@@ -1,8 +1,11 @@
-// Compare the current shots/ with the shots/ of a git ref, and write a before/after report.
+// Compare the current shots/ with those of a git ref, and write a before/after report.
+// Screenshots aren't committed, so the ref's are built first: in a temporary worktree, with this folder's node_modules.
 // Usage: node tools/compare.mjs <base-ref> [out-dir]
 //   node tools/compare.mjs main changes/work-item-list
 // Prints changed, new and removed routes; exits 0. With out-dir, writes report.html and images there.
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, symlinkSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,8 +17,20 @@ const [base, outDir] = process.argv.slice(2);
 if (!base) { console.error('usage: node tools/compare.mjs <base-ref> [out-dir]'); process.exit(2); }
 const git = (...a) => execFileSync('git', a, { cwd: ROOT, maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] });
 const now = JSON.parse(readFileSync(resolve(ROOT, 'routes.json'), 'utf8'));
-let before;
-try { before = JSON.parse(git('show', `${base}:./routes.json`).toString()); } catch { before = { routes: [] }; }
+
+const top = git('rev-parse', '--show-toplevel').toString().trim();
+const sub = git('rev-parse', '--show-prefix').toString().trim();
+const tree = mkdtempSync(join(tmpdir(), 'design-base-'));
+git('worktree', 'add', '--detach', tree, base);
+const baseDir = join(tree, sub);
+let before = { routes: [] };
+try {
+  before = JSON.parse(readFileSync(join(baseDir, 'routes.json'), 'utf8'));
+  symlinkSync(resolve(ROOT, 'node_modules'), join(baseDir, 'node_modules'));
+  const run = (...a) => execFileSync(a[0], a.slice(1), { cwd: baseDir, stdio: ['ignore', 'ignore', 'inherit'] });
+  run('npx', 'vite', 'build');
+  run('node', 'tools/shoot.mjs');
+} catch { /* no design at the base ref: every route is new */ }
 const baseNames = new Set(before.routes.map(r => r.name));
 const nowNames = new Set(now.routes.map(r => r.name));
 
@@ -23,7 +38,7 @@ const rows = [];
 for (const r of now.routes) {
   const cur = PNG.sync.read(readFileSync(resolve(ROOT, 'shots', r.name + '.png')));
   let old = null;
-  try { old = PNG.sync.read(git('show', `${base}:./shots/${r.name}.png`)); } catch { /* new route */ }
+  try { old = PNG.sync.read(readFileSync(join(baseDir, 'shots', r.name + '.png'))); } catch { /* new route */ }
   if (!old) { rows.push({ r, kind: 'new', pct: 100, cur }); continue; }
   if (old.width !== cur.width || old.height !== cur.height) { rows.push({ r, kind: 'changed', pct: 100, cur, old }); continue; }
   const diff = new PNG({ width: cur.width, height: cur.height });
@@ -55,3 +70,6 @@ if (outDir) {
 <h1>Changes since ${base}</h1><p>${same} routes unchanged.</p>${cells.join('\n')}`);
   console.log('report: ' + outDir + '/report.html');
 }
+
+rmSync(tree, { recursive: true, force: true });
+git('-C', top, 'worktree', 'prune');

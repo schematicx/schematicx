@@ -1,1 +1,8 @@
+# Only text is committed: src/, routes.json, refs/app.html and the change briefs.
+# Screenshots and compare reports are built locally or in CI (PNGs add about 4 MB per ref).
 node_modules/
+shots/
+changes/*
+!changes/*/
+changes/*/*
+!changes/*/BRIEF.md
