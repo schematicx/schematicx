@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit reviews every PR against the repo's conventions in CLAUDE.md.
+reviews:
+  profile: chill
+  poem: false
+  path_filters:
+    # Generated or built files: reviewed at their source instead.
+    - "!**/*.sql.go"
+    - "!internal/store/db.go"
+    - "!internal/store/models.go"
+    - "!design/refs/**"
+    - "!**/package-lock.json"
+    - "!go.sum"
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "CLAUDE.md"
+      - "**/CLAUDE.md"
+issue_enrichment:
+  # The factory's agents read issues; keep CodeRabbit's plans out of them.
+  planning:
+    enabled: false
