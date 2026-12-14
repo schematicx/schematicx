@@ -1,0 +1,146 @@
+# Definition format
+
+A definition describes the factories Schematicx runs: which stations a work item passes through, what each station's agent may do, and where it goes next. It is a folder of plain files, kept in `~/.schematicx/definition/` by default.
+
+## Layout
+
+```
+definition/
+  factories/
+    feature/
+      factory.yaml
+      pr-summary.md        optional
+      stations/
+        triage.md
+        build.md
+        ...
+  templates/<key>/         optional; same layout, checked but not served
+```
+
+A factory's key is its folder name, in lowercase kebab-case.
+
+## factory.yaml
+
+```yaml
+name: Feature                 # required
+letter: F                     # required, 1–2 characters, unique across factories
+color: oklch(0.68 0.12 230)   # required
+description: Features and fixes from a spec through plan, build, review and merge.
+model: claude-opus-5-5        # default model for every station
+```
+
+The letter and a number make a work item's reference, such as `F-12`.
+
+## Stations
+
+A station is a Markdown file: front matter, then the prompt its agent gets. The station's name is the file name, in kebab-case. Every key is optional except `next`:
+
+```yaml
+---
+starts_on:                    # what starts a work item here; any of the three
+  label: ready                #   an issue with this label (plus factory:<key>)
+  schedule: "@hourly"         #   a cron string or macro
+  repos: [owner/repo]         #   with a schedule: the repos its ticks run on; default all
+  manual: true                #   Run on the page
+tools:                        # what the agent may use beyond reading
+  - Bash
+  - create_issue: { max_open: 3, approval: none, into: feature }
+next: { pass: merge, changes: build }
+waits_for: spec_pr_merged
+spawns: [implement]
+context: resume
+model: claude-sonnet-5-5
+time_limit: 2h
+max_visits: 3
+---
+The prompt.
+```
+
+| Key | Meaning |
+|---|---|
+| `starts_on` | Makes this a starting station. `label`: an open issue with this label and `factory:<key>` starts a work item here. `schedule`: each tick starts one, on every repo or those in `repos`. `manual`: a person can start one from the page. |
+| `tools` | The tools the agent may use. `Read`, `Grep` and `Glob` are always given, as are `report` and `finish`. A tool's settings follow it as a map. |
+| `next` | Where the work item goes when the agent finishes: a station name, `end`, or a map from outcome to station. With a map, the agent names its outcome when it calls `finish`. |
+| `waits_for` | After the agent finishes, wait for this before following `next`: `spec_pr_merged`, `spec_pr_approved`, `pr_merged`, `person_approval` or `person_reply`. |
+| `spawns` | Stations this station's agent may start helper agents at, and wait for. |
+| `context` | `fresh` (default): every visit starts a new agent session. `resume`: when the work item comes back to this station, its last session continues. |
+| `model` | Overrides the factory's model. |
+| `time_limit` | How long one run may take, such as `90m` or `2h`. Default `1h`. |
+| `max_visits` | How many times one work item may enter this station. |
+
+A work item at a station carries the GitHub label `factory:<station name>`. At the end it gets `factory:done`.
+
+## What follows from the tools
+
+The engine works these out, so a station never states them:
+
+- **Workspace:** a station with `Edit`, `Write` or `Bash` runs in its own worktree. Any other station gets a read-only checkout, of the PR branch when there is one.
+- **Checks before `finish`:** `open_pr` needs an open PR, `open_spec_pr` a spec PR, `push_branch` a pushed branch, `create_subissue` at least one sub-issue, `start_subissue` all sub-issues done.
+- **The merge station** is the one with `merge_pr`. When a person must approve, the wait comes before it.
+
+## Tool settings
+
+`create_issue` files an issue for a factory to build. Its settings keep a station that files issues from flooding the repo:
+
+| Setting | Meaning |
+|---|---|
+| `max_open` | At most this many work items started from this station's issues at once, per repo. Default 3. |
+| `approval` | `person_approval` (default): a person approves their work before it merges. `none`: the factory merges it on its own. |
+| `into` | The factory that builds the issues. Default: the station's own. |
+
+## pr-summary.md
+
+The prompt that writes the description of each PR the factory opens. Optional: without it, a built-in prompt is used.
+
+## Outcomes
+
+When an agent names an outcome `next` doesn't list, `finish` is refused with the valid ones. Close matches (case, quotes, trailing punctuation) are accepted. After two refusals the run stops, and a person can retry it from the page.
+
+## Example: the feature factory
+
+- `triage`: `xs` and `s` go to `build`, `m` to `plan`, `l` and `xl` to `spec`.
+- `spec` waits for its PR to merge, then `plan`, then `build`.
+- `build` goes to `review`. `review`: `pass` goes to `merge`, `changes` back to `build`.
+- `merge`: `merged` goes to the end, `conflict` back to `build`.
+
+
+```yaml
+# factory.yaml
+model: claude-opus-5-5
+
+# triage.md
+starts_on: { label: factory:ready }
+model: claude-sonnet-5-5
+next: { xs: build, s: build, m: plan, l: spec, xl: spec }
+
+# spec.md
+tools: [ask_person, open_spec_pr]
+waits_for: spec_pr_merged
+next: plan
+
+# plan.md
+tools: [create_subissue]
+next: build
+
+# build.md
+tools: [Edit, Write, Bash, fetch_design, open_pr, push_branch, read_pr, list_subissues, start_subissue, merge_subissue, skip_subissue]
+context: resume
+spawns: [implement]
+time_limit: 2h
+next: review
+
+# implement.md
+tools: [Edit, Write, Bash]
+next: end
+
+# review.md
+tools: [read_pr]
+next: { pass: merge, changes: build }
+
+# merge.md
+tools: [merge_pr]
+model: claude-sonnet-5-5
+next: { merged: end, conflict: build }
+```
+
+When review asks for changes, the work item goes back to build, which resumes its session and so remembers what it built and why.
