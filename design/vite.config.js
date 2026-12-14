@@ -4,7 +4,19 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 
+// The page is app.html, so the preview's root sends you there.
+const rootToApp = {
+  name: 'root-to-app',
+  configureServer(server) {
+    server.middlewares.use((req, res, next) => {
+      if (req.url !== '/') return next();
+      res.writeHead(302, { Location: '/app.html' }).end();
+    });
+  },
+};
+
 export default defineConfig({
-  plugins: [react(), viteSingleFile()],
+  plugins: [react(), viteSingleFile(), rootToApp],
+  server: { open: '/app.html' },
   build: { outDir: 'refs', emptyOutDir: true, rollupOptions: { input: 'app.html' } },
 });
