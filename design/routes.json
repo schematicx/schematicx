@@ -1,0 +1,9 @@
+{
+  "viewport": { "width": 1440, "height": 900, "deviceScaleFactor": 1 },
+  "page": "refs/app.html",
+  "query": "?static=1",
+  "routes": [
+    { "name": "sample", "hash": "#sample", "state": "The sample page with two work items" },
+    { "name": "sample-empty", "hash": "#sample/state=empty", "state": "The sample page with no work items" }
+  ]
+}
