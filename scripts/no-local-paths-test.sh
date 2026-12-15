@@ -41,6 +41,7 @@ check_case() {
 check_case "FailsOnARealAddress" fail "contact $(printf '%s@%s' jane.doe company.io) today"
 check_case "FailsOnARealAddressNextToAPlaceholder" fail \
   "$(printf '%s@%s' a example.com) or $(printf '%s@%s' jane company.io)"
+check_case "FailsOnAnAddressWithPunctuationBeforeTheAt" fail "$(printf '%s@%s' 'foo!' company.io)"
 check_case "FailsOnAnAbsoluteHomePath" fail "see $(printf '/%s/%s/x' home someone)"
 check_case "AllowsAnExampleComAddress" pass "$(printf '%s@%s' jane example.com)"
 check_case "AllowsAnExampleOrgAddress" pass "$(printf '%s@%s' jane example.org)"

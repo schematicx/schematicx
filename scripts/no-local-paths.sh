@@ -9,7 +9,8 @@ if git grep -nE '/Users/[^/<]+/|/home/[^/<]+/|[A-Za-z]:\\Users\\[^\\<]+\\' -- . 
 fi
 
 # One match per line (file:line:address) so a placeholder address cannot hide a real one on the same line.
-emails=$(git grep -noE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' -- . ':!scripts/no-local-paths.sh' |
+# The local part takes every unquoted RFC 5322 atom character, so only a `<placeholder>` local part escapes it.
+emails=$(git grep -noE '[A-Za-z0-9.!#$%&'"'"'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' -- . ':!scripts/no-local-paths.sh' |
   grep -ivE '@([A-Za-z0-9-]+\.)*example\.(com|org|net)$')
 if [ -n "$emails" ]; then
   printf '%s\n' "$emails"
