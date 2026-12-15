@@ -10,7 +10,7 @@ fi
 
 # One match per line (file:line:address) so a placeholder address cannot hide a real one on the same line.
 emails=$(git grep -noE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' -- . ':!scripts/no-local-paths.sh' |
-  grep -vE '@([A-Za-z0-9-]+\.)*example\.(com|org|net)$')
+  grep -ivE '@([A-Za-z0-9-]+\.)*example\.(com|org|net)$')
 if [ -n "$emails" ]; then
   printf '%s\n' "$emails"
   echo "E-mail addresses found (above). Use placeholders like <name>@example.com." >&2
