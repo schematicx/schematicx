@@ -55,6 +55,8 @@ check_case "AllowsAScopedPackagePath" pass "node_modules/@socket.io/component-em
 check_case "AllowsASingleQuotedScopedImport" pass "import e from '@socket.io/component-emitter'"
 check_case "AllowsABacktickQuotedScopedPackage" pass 'run `@socket.io/component-emitter` here'
 check_case "AllowsAnAssignedScopedPackage" pass "pkg=@socket.io/component-emitter {@socket.io/x} |@socket.io/y"
+check_case "AllowsAMarkdownBoldScopedPackage" pass "**@socket.io/component-emitter**"
+check_case "FailsOnAnAddressWithAnEqualsSignBeforeTheAt" fail "$(printf '%s@%s' 'foo=' company.io)"
 check_case "FailsOnARealAddressNextToAScopedPackagePath" fail \
   "node_modules/@socket.io/x and $(printf '%s@%s' jane company.io)"
 
