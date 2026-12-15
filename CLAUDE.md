@@ -2,9 +2,9 @@
 
 Conventions for this repo. Agents and people follow them in every change.
 
-**Check command:** `make check`. It runs, in order: `scripts/no-local-paths.sh`, `golangci-lint fmt --diff`, `golangci-lint run`, `sqlc diff`, `go test -race ./...`. The Go steps join the `Makefile` with the first Go code, and the client's checks later. A change is done when `make check` passes; CI runs the same command.
+**Check command:** `make check`. It runs, in order: `scripts/no-local-paths.sh`, `scripts/no-local-paths-test.sh`, `golangci-lint fmt --diff`, `golangci-lint run`, `sqlc diff`, `go test -race ./...`. The Go steps join the `Makefile` with the first Go code, and the client's checks later. A change is done when `make check` passes; CI runs the same command.
 
-**No local details:** never write absolute paths from a machine (`/Users/<name>/…`, `/home/<name>/…`, `C:\Users\<name>\…`), user names or e-mail addresses into the repo. Use paths relative to the repo, or placeholders like `<repo>`. `scripts/no-local-paths.sh` fails the check on such paths.
+**No local details:** never write absolute paths from a machine (`/Users/<name>/…`, `/home/<name>/…`, `C:\Users\<name>\…`), user names or e-mail addresses into the repo. Use paths relative to the repo, or placeholders like `<repo>`. `scripts/no-local-paths.sh` fails the check on such paths and e-mail addresses.
 
 **Go version:** `go 1.27` in `go.mod`, with `toolchain go1.27.5`. Move to each new Go release within a month of it.
 
