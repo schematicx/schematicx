@@ -51,6 +51,12 @@ check_case "AllowsAPlaceholderLocalPart" pass "<name>@<domain>"
 check_case "AllowsAnNpmScope" pass "@types/node"
 check_case "AllowsAnNpmScopeWithADash" pass "@vitejs/plugin-react"
 check_case "AllowsACssAtRule" pass "@media (max-width: 600px)"
+check_case "AllowsAScopedPackagePath" pass "node_modules/@socket.io/component-emitter"
+check_case "AllowsASingleQuotedScopedImport" pass "import e from '@socket.io/component-emitter'"
+check_case "AllowsABacktickQuotedScopedPackage" pass 'run `@socket.io/component-emitter` here'
+check_case "AllowsAnAssignedScopedPackage" pass "pkg=@socket.io/component-emitter {@socket.io/x} |@socket.io/y"
+check_case "FailsOnARealAddressNextToAScopedPackagePath" fail \
+  "node_modules/@socket.io/x and $(printf '%s@%s' jane company.io)"
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures no-local-paths case(s) failed" >&2
