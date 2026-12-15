@@ -1,0 +1,61 @@
+import { useEffect, useState } from 'react';
+
+/**
+ * The hash router: `#<page>[/<id>][/key=value...]`.
+ * A segment without "=" after the page is the id (the first one) or a flag ("empty", "offline").
+ *
+ *   #token                               #token/state=wrong|locked|offline
+ *   #work-items                          #work-items/empty  #work-items/github-error  #work-items/q=csv
+ *   #work-item/w-13                      #work-item/w-13/agent=build  #work-item/w-13/agent=build/offline
+ *   #work-item/w-6/agent=build/scroll=mid
+ */
+export interface Route {
+  page: string;
+  id?: string;
+  params: Record<string, string>;
+  flags: Set<string>;
+}
+
+export function parseRoute(hash: string): Route {
+  const parts = hash.replace(/^#/, '').split('/').filter(Boolean).map(decodeURIComponent);
+  const route: Route = { page: parts[0] || 'work-items', params: {}, flags: new Set() };
+  for (const part of parts.slice(1)) {
+    const eq = part.indexOf('=');
+    if (eq > 0) route.params[part.slice(0, eq)] = part.slice(eq + 1);
+    else if (!route.id && route.page === 'work-item') route.id = part;
+    else route.flags.add(part);
+  }
+  return route;
+}
+
+export function useRoute(): Route {
+  const [route, setRoute] = useState(() => parseRoute(window.location.hash));
+  useEffect(() => {
+    const onHash = () => setRoute(parseRoute(window.location.hash));
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+  return route;
+}
+
+/** Named routes, one per pixel-diff target. */
+export const ROUTES: { name: string; hash: string; shows: string }[] = [
+  { name: 'token', hash: '#token', shows: 'The approved token page, empty; Continue enabled.' },
+  { name: 'token-wrong', hash: '#token/state=wrong', shows: 'A pasted token (dots) with a red border and “That token is not valid.”' },
+  { name: 'token-locked', hash: '#token/state=locked', shows: '“Too many attempts. Try again in 12 minutes.” Continue disabled.' },
+  { name: 'token-offline', hash: '#token/state=offline', shows: '“The server could not be reached. Try again.”' },
+  { name: 'work-items', hash: '#work-items', shows: 'Eight work items, newest first: issue number and title, repository, station, start time, status.' },
+  { name: 'work-items-empty', hash: '#work-items/empty', shows: 'No work items yet, and how to start one: label an issue ready in acme/layout-studio or acme/billing.' },
+  { name: 'work-items-github-error', hash: '#work-items/github-error', shows: 'A red line above the list: GitHub can’t be read, gh is not signed in, run gh auth login. The list still shows.' },
+  { name: 'work-items-search', hash: '#work-items/q=csv', shows: 'Search by title, one match.' },
+  { name: 'work-items-search-empty', hash: '#work-items/q=zzz', shows: 'Search with no match.' },
+  { name: 'work-item-running', hash: '#work-item/w-13', shows: 'The work item page: title, source line, “Build is running” banner with Open Build, Timeline, Issue.' },
+  { name: 'work-item-done', hash: '#work-item/w-12', shows: 'The work item page with “Docs finished” and how long it ran.' },
+  { name: 'work-item-failed', hash: '#work-item/w-11', shows: 'The work item page with “Build failed”, the reason, Retry and Open Build.' },
+  { name: 'work-item-not-found', hash: '#work-item/w-999', shows: 'An unknown work item address, with Back to Work items.' },
+  { name: 'work-item-running-chat', hash: '#work-item/w-13/agent=build', shows: 'The Build chat: the issue, the agent’s messages and tool calls, Thinking.' },
+  { name: 'work-item-done-chat', hash: '#work-item/w-12/agent=docs', shows: 'The Docs chat: the final summary and the Done outcome.' },
+  { name: 'work-item-failed-chat', hash: '#work-item/w-11/agent=build', shows: 'The Build chat ending in the Failed outcome with the reason and Retry.' },
+  { name: 'work-item-long-output', hash: '#work-item/w-6/agent=build/scroll=mid', shows: 'A long run (40+ entries) scrolled to the middle, with Latest ↓.' },
+  { name: 'offline-banner', hash: '#work-item/w-13/agent=build/offline', shows: 'The running chat with the strip saying live updates stopped and the page is polling.' },
+];
