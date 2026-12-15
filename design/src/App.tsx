@@ -25,7 +25,7 @@ export default function App() {
   }
 
   if (route.page === 'work-item') {
-    const item = (route.id && WORK_ITEM_DETAILS[route.id]) || null;
+    const item = (route.id && Object.hasOwn(WORK_ITEM_DETAILS, route.id) && WORK_ITEM_DETAILS[route.id]) || null;
     const agent = route.params.agent;
     if (item && agent && agent === item.station.toLowerCase()) {
       return (

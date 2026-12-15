@@ -8,6 +8,7 @@ The first real design version. It replaces the sample page with the MVP's screen
 
 ```
 npm ci
+npx playwright install chromium     # once per machine: npm ci doesn't fetch the browser
 npm run check                            # vite build into refs/app.html, then a screenshot per route
 node tools/compare.mjs main changes/mvp  # report.html beside this file
 ```
@@ -34,7 +35,7 @@ These are the export's own, from its README; the factory follows them in the cli
 - **Page bar:** Work items has no button; work only starts from issues.
 - **List rows:** the issue number in grey, then the title; no work item ids. Done items use the grey check ring and a dimmed title.
 - **Filters:** only a search field, by title, with a count on the right.
-- **Empty state:** "No work items yet", then how to start one: add the label `ready` to an open issue in each served repository, named. It shows up within a minute.
+- **Empty state:** "No work items yet", then how to start one: add the label `ready` to an open issue in one of the served repositories, named. It shows up within a minute.
 - **GitHub error:** a red line between the search field and the list, not a page banner, so it stays apart from the offline banner.
 - **Two pages per work item:** its own page and its agent's chat page; both breadcrumbs lead back.
 - **Work item page:** the status banner (running, finished, or failed with Retry), a Timeline with the single agent row, and an Issue section linking to GitHub.
@@ -48,4 +49,4 @@ These are the export's own, from its README; the factory follows them in the cli
 
 ## For the client issue
 
-Copy `src/components/` into `web/` and wire it to the API; the props already separate state and data from the components. Fixed sample data is in `src/data/`, kept apart. Add `mvp-tokens.css`'s names to the client's `theme.css`, in both themes, and drop the file.
+Copy `src/components/` and `src/data/types.ts` into `web/src/` at the same relative paths, so the components' type imports from `../data/types` resolve, and wire them to the API; the props already separate state and data from the components. The sample data in `src/data/sample.ts` stays here, or seeds the client's fixtures page. Only the listed states have detail data: rows such as `w-14` open the not-found page in the design. Add `mvp-tokens.css`'s names to the client's `theme.css`, in both themes, and drop the file.

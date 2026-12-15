@@ -16,8 +16,17 @@ export interface Route {
   flags: Set<string>;
 }
 
+// A malformed escape such as `%` is kept as typed instead of failing the page.
+function decodeSegment(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
 export function parseRoute(hash: string): Route {
-  const parts = hash.replace(/^#/, '').split('/').filter(Boolean).map(decodeURIComponent);
+  const parts = hash.replace(/^#/, '').split('/').filter(Boolean).map(decodeSegment);
   const route: Route = { page: parts[0] || 'work-items', params: {}, flags: new Set() };
   for (const part of parts.slice(1)) {
     const eq = part.indexOf('=');
