@@ -400,15 +400,15 @@ func TestRunOnce_GivesAStationWithOutcomesAHowToFinishSectionListingEachOutcomeA
 	// Given a station with outcomes approve and rework, and a claude that records how it was run
 	f := newFixture(t, "")
 	withOutcomes(f)
-	called := recordClaude(t)
+	starts := countingClaude(t, "cat '"+testdataPath(t, "success.jsonl")+"'", "")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then the prompt's How to finish section lists each outcome with the station it leads to
-	prompt := flagValue(t, called().args, "-p")
+	// Then the first prompt's How to finish section lists each outcome with the station it leads to
+	prompt := flagValue(t, starts()[0].args, "-p")
 	_, section, ok := strings.Cut(prompt, "\n\n## How to finish\n\n")
 	want := "- `approve`: the ticket goes to **Merge**.\n- `rework`: the ticket goes to **Implement**."
 	if !ok || !strings.Contains(section, want) {
