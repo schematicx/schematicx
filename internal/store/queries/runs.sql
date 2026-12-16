@@ -107,3 +107,14 @@ WHERE r.work_item_id = (SELECT o.work_item_id FROM runs o WHERE o.id = sqlc.arg(
     AND r.id > COALESCE((SELECT MAX(f.id) FROM runs f
         WHERE f.work_item_id = r.work_item_id AND f.status = 'failed' AND f.failure_reason = sqlc.arg(limit_reason)
             AND EXISTS (SELECT 1 FROM runs later WHERE later.work_item_id = f.work_item_id AND later.id > f.id)), 0);
+
+-- name: ListAgentRuns :many
+SELECT r.* FROM runs r
+WHERE r.work_item_id = sqlc.arg(work_item_id)
+    AND r.id = (SELECT MAX(v.id) FROM runs v
+        WHERE v.work_item_id = r.work_item_id AND v.station = r.station AND v.agent_number = r.agent_number)
+ORDER BY (SELECT MIN(v.id) FROM runs v
+    WHERE v.work_item_id = r.work_item_id AND v.station = r.station AND v.agent_number = r.agent_number);
+
+-- name: LatestRunOfAgent :one
+SELECT * FROM runs WHERE work_item_id = ? AND station = ? AND agent_number = ? ORDER BY id DESC LIMIT 1;

@@ -63,12 +63,33 @@ export interface RunWire {
   entries: RunEntryWire[];
 }
 
+/** One agent of a work item, one per visit to a station, at the state of its latest run; times are UTC RFC 3339. */
+export interface AgentWire {
+  station: string;
+  /** 1 for the first visit to the station, 2 for the next, and so on. */
+  number: number;
+  status: WorkItemWire["status"];
+  startedAt: string;
+  /** Only for done and failed agents. */
+  endedAt?: string;
+  /** Only for a done agent: the outcome it chose, absent at a station with one exit. */
+  outcome?: string;
+  /** Only for a done agent: its result in a few words. */
+  short?: string;
+}
+
 /** GET /api/work-items/{id}'s body with status 200. */
 export interface WorkItemDetailResponse extends WorkItemWire {
   /** The work item's change count: it grows by one with each new entry or status change and never goes back. */
   seq: number;
+  /** The run of the current agent. */
   run: RunWire;
+  /** Oldest first; a work item without a run yet has one running agent at its station, number 1. */
+  agents: AgentWire[];
 }
+
+/** GET /api/work-items/{id}/agents/{station}/{number}'s body with status 200: that agent's latest run. */
+export type AgentResponse = RunWire;
 
 /**
  * The JSON `data` of one unnamed event on GET /api/work-items/{id}/events. `seq` is the work item's change count after

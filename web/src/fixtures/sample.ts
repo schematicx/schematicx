@@ -27,6 +27,7 @@ const RUNNING: WorkItemDetail = {
   issueLabel: 'ready',
   banner: { title: 'Build is running', body: 'Started at 14:20, running for 4m 12s. Open its chat to follow along.' },
   duration: '4m 12s · now',
+  agents: [{ station: 'Build', number: 1, status: 'running' }],
   chat: [
     { kind: 'issue', label: 'Issue #142 · labelled ready · 14:20', title: 'Snap guides between frames',
       body: 'When I drag a frame near another frame, it should snap to that frame’s edges and centre, like other design tools do.\n\n• Show a thin line while a frame is snapping\n• Holding Alt drags without snapping\n• Snap within about 6 px' },
@@ -44,6 +45,7 @@ const DONE: WorkItemDetail = {
   issueLabel: 'ready',
   banner: { title: 'Docs finished', body: 'Done at 13:09 after 6m 40s. Its summary is the last message in its chat.' },
   duration: '6m 40s',
+  agents: [{ station: 'Docs', number: 1, status: 'done', short: 'documented the grid' }],
   chat: [
     { kind: 'issue', label: 'Issue #138 · labelled ready · 13:02', title: 'Document the new grid settings',
       body: 'The grid settings shipped last week (column count, gutter, snap to grid) have no docs page yet. Add one and link it from the docs index.' },
@@ -61,6 +63,7 @@ const FAILED: WorkItemDetail = {
   issueLabel: 'ready',
   banner: { title: 'Build failed', body: 'Stopped at the 30-minute time limit at 12:17, while tests were running.' },
   duration: '30m 00s',
+  agents: [{ station: 'Build', number: 1, status: 'failed' }],
   chat: [
     { kind: 'issue', label: 'Issue #57 · labelled ready · 11:47', title: 'Prorate seat changes mid-cycle',
       body: 'Customers who add or remove seats mid-cycle are charged the full amount at the next renewal. Charge or credit the difference for the days left in the cycle instead.\n\nCover upgrades and downgrades with tests.' },
@@ -92,6 +95,7 @@ const LONG: WorkItemDetail = {
   issueLabel: 'ready',
   banner: { title: 'Build is running', body: 'Started at 09:05, running for 26m 30s. Open its chat to follow along.' },
   duration: '26m 30s · now',
+  agents: [{ station: 'Build', number: 1, status: 'running' }],
   chat: [
     { kind: 'issue', label: 'Issue #61 · labelled ready · 09:05', title: 'Move invoice rendering to the new template engine',
       body: 'Invoices are still rendered by hand-built HTML. Render them with the template engine the emails use, and keep the output identical.' },

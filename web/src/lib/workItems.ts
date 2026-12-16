@@ -1,5 +1,5 @@
-import type { ChatEntry, WorkItemDetail, WorkItemSummary } from "../data/types";
-import type { RunEntryWire, WorkItemDetailResponse, WorkItemEventWire, WorkItemWire } from "../types";
+import type { AgentSummary, ChatEntry, WorkItemDetail, WorkItemSummary } from "../data/types";
+import type { AgentWire, RunEntryWire, WorkItemDetailResponse, WorkItemEventWire, WorkItemWire } from "../types";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -82,8 +82,15 @@ function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): Cha
 }
 
 /** A wire work item with its run as its page and chat show it, times in `timeZone` (default local). */
+function toAgentSummary({ station, number, status, outcome, short }: AgentWire): AgentSummary {
+  const agent: AgentSummary = { station, number, status };
+  if (outcome !== undefined) agent.outcome = outcome;
+  if (short !== undefined) agent.short = short;
+  return agent;
+}
+
 export function toWorkItemDetail(wire: WorkItemDetailResponse, timeZone?: string): WorkItemDetail {
-  const { run, ...item } = wire;
+  const { run, agents, ...item } = wire;
   const chat = run.entries.map((entry) => toChatEntry(wire.issue, entry, timeZone));
   if (wire.status === "running") chat.push({ kind: "thinking" });
   const elapsed = elapsedText(run.elapsedSeconds);
@@ -95,6 +102,7 @@ export function toWorkItemDetail(wire: WorkItemDetailResponse, timeZone?: string
     issueLabel: issue?.label ?? "",
     duration: wire.status === "running" ? `${elapsed} · now` : elapsed,
     chat,
+    agents: agents.map(toAgentSummary),
   };
 }
 

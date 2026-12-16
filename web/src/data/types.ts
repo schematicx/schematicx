@@ -29,6 +29,17 @@ export type ChatEntry =
   | { kind: 'done'; label: string; text: string }
   | { kind: 'failed'; label: string; text: string };
 
+/** One agent of a work item, one per visit to a station, at the state of its latest run. */
+export interface AgentSummary {
+  station: string;
+  number: number;
+  status: WorkItemStatus;
+  /** Only for a done agent at a station with more than one exit. */
+  outcome?: string;
+  /** Only for a done agent. */
+  short?: string;
+}
+
 /** A work item with what its page and its agent's chat page show. */
 export interface WorkItemDetail extends WorkItemSummary {
   /** Clock time the agent started, e.g. "14:20". */
@@ -39,4 +50,6 @@ export interface WorkItemDetail extends WorkItemSummary {
   /** Timeline duration text, e.g. "4m 12s · now". */
   duration: string;
   chat: ChatEntry[];
+  /** Oldest first. */
+  agents: AgentSummary[];
 }

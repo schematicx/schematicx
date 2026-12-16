@@ -76,7 +76,31 @@ const DETAIL: WorkItemDetailResponse = {
     elapsedSeconds: 252,
     entries: [{ kind: "issue", title: WIRE.title, body: "Snap.", label: "ready", at: "2026-12-03T13:20:00Z" }],
   },
+  agents: [{ station: "Build", number: 1, status: "running", startedAt: "2026-12-03T13:20:00Z" }],
 };
+
+test("Given a work item with agents When shown Then it lists each agent oldest first with its status, outcome and short", () => {
+  // Given
+  const wire: WorkItemDetailResponse = {
+    ...DETAIL,
+    agents: [
+      {
+        station: "Build", number: 1, status: "done", startedAt: "2026-12-03T12:00:00Z", endedAt: "2026-12-03T12:10:00Z",
+        outcome: "built", short: "built it",
+      },
+      { station: "Build", number: 2, status: "running", startedAt: "2026-12-03T13:20:00Z" },
+    ],
+  };
+
+  // When
+  const detail = toWorkItemDetail(wire, "UTC");
+
+  // Then
+  expect(detail.agents).toEqual([
+    { station: "Build", number: 1, status: "done", outcome: "built", short: "built it" },
+    { station: "Build", number: 2, status: "running" },
+  ]);
+});
 
 test("Given a running run When shown Then the banner says the station is running since its start, for how long", () => {
   // Given
