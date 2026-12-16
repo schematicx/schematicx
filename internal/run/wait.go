@@ -3,8 +3,10 @@ package run
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -33,35 +35,82 @@ func (r *Runner) CheckWaits(ctx context.Context) error {
 	return nil
 }
 
-// waitOver reports whether what w waits for has happened, with the event entry's data saying what did.
+// waitOver reports whether what w waits for has happened, with the event entry's data saying what did. A merged PR
+// ends a person_approval wait too, as merging by hand is the strongest approval.
 func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, bool) {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR)
-	switch w.WaitFor {
-	case WaitPRMerged:
-		if w.PR == 0 {
-			log.Warn("the work item has no PR; it keeps waiting")
-			return EventData{}, false
-		}
-		if r.Pulls == nil {
-			log.Error("cannot check the wait: no GitHub client is set up")
-			return EventData{}, false
-		}
-		pr, err := r.Pulls.PullRequest(ctx, w.Item.Repo, w.PR)
-		if err != nil {
-			log.Error("read PR of a waiting work item", "err", err)
-			return EventData{}, false
-		}
-		if pr.Merged {
-			return EventData{Event: EventMerged, PR: w.PR, At: formatTime(r.now())}, true
-		}
-		if pr.State == "closed" {
-			log.Warn("PR closed without merging; the work item keeps waiting")
-		}
+	if w.WaitFor != WaitPRMerged && w.WaitFor != WaitPersonApproval {
+		log.Error("cannot check the wait: unknown waits_for value")
 		return EventData{}, false
 	}
-	log.Error("cannot check the wait: unknown waits_for value")
-	return EventData{}, false
+	if w.PR == 0 {
+		log.Warn("the work item has no PR; it keeps waiting")
+		return EventData{}, false
+	}
+	if r.Pulls == nil {
+		log.Error("cannot check the wait: no GitHub client is set up")
+		return EventData{}, false
+	}
+	pr, err := r.Pulls.PullRequest(ctx, w.Item.Repo, w.PR)
+	if err != nil {
+		log.Error("read PR of a waiting work item", "err", err)
+		return EventData{}, false
+	}
+	if pr.Merged {
+		return EventData{Event: EventMerged, PR: w.PR, At: formatTime(r.now())}, true
+	}
+	if pr.State == "closed" {
+		log.Warn("PR closed without merging; the work item keeps waiting")
+		return EventData{}, false
+	}
+	if w.WaitFor == WaitPRMerged {
+		return EventData{}, false
+	}
+	reviews, err := r.Pulls.Reviews(ctx, w.Item.Repo, w.PR)
+	if err != nil {
+		log.Error("read reviews of a waiting work item's PR", "err", err)
+		return EventData{}, false
+	}
+	tokenLogin := ""
+	if r.Trust != nil {
+		tokenLogin = r.Trust.TokenLogin()
+	}
+	if !approvalFrom(reviews, pr.HeadSHA, r.trusted, tokenLogin) {
+		return EventData{}, false
+	}
+	return EventData{Event: EventApproved, PR: w.PR, At: formatTime(r.now())}, true
 }
+
+// approvalFrom reports whether reviews approve the PR at headSHA: among the latest APPROVED or CHANGES_REQUESTED
+// review of each trusted login other than tokenLogin, none requests changes and one approves headSHA. A COMMENTED
+// review does not replace an earlier verdict. Recreates approvalFrom of the old engine at 723c29a5.
+func approvalFrom(reviews []github.Review, headSHA string, trusted func(login string) bool, tokenLogin string) bool {
+	latest := map[string]github.Review{}
+	for _, rv := range reviews {
+		if rv.State != reviewApproved && rv.State != reviewChangesRequested {
+			continue
+		}
+		if !trusted(rv.Author) || (tokenLogin != "" && strings.EqualFold(rv.Author, tokenLogin)) {
+			continue
+		}
+		latest[strings.ToLower(rv.Author)] = rv
+	}
+	approved := false
+	for _, rv := range latest {
+		if rv.State == reviewChangesRequested {
+			return false
+		}
+		if rv.CommitID == headSHA {
+			approved = true
+		}
+	}
+	return approved
+}
+
+const (
+	reviewApproved         = "APPROVED"
+	reviewChangesRequested = "CHANGES_REQUESTED"
+)
 
 // settle ends w's wait with an event entry holding data and moves its work item on, publishing the entry, then the
 // move, followed by the waiting status when the exit is a wait station, or the done status when the exit is End.

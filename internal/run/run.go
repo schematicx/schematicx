@@ -210,11 +210,15 @@ type EventData struct {
 // merges.
 const WaitPRMerged = "pr_merged"
 
+// WaitPersonApproval is the waits_for value of a station that holds a work item, once its agent finished, until a
+// trusted person approves its PR's head commit or merges the PR.
+const WaitPersonApproval = "person_approval"
+
 // WaitingOn is who a work item waiting for waitFor waits on, as the web API names it: "github" for a PR wait, "" for a
 // value it does not know.
 func WaitingOn(waitFor string) string {
 	switch waitFor {
-	case WaitPRMerged:
+	case WaitPRMerged, WaitPersonApproval:
 		return "github"
 	}
 	return ""
