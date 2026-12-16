@@ -498,6 +498,91 @@ func TestRunOnce_StopsAHangingClaudeAndItsChildrenAtTheTimeLimit(t *testing.T) {
 	}
 }
 
+func TestRunOnce_StopsAHangingPostCheckoutHookAndItsChildrenAtTheTimeLimit(t *testing.T) {
+	// Given a station with a time limit of 500ms, a post-checkout hook that starts a child sleep and then sleeps
+	// itself, and a claude that counts its calls
+	f := newFixture(t, "")
+	f.runner.Definition.Factories[0].Stations[0].TimeLimit = 500 * time.Millisecond
+	pidFile := filepath.Join(t.TempDir(), "child")
+	hook := "#!/bin/sh\nsleep 30 & echo $! > '" + pidFile + "'\nsleep 30\n"
+	hooks := filepath.Join(f.clone, ".git", "hooks")
+	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A core.hooksPath in the user's global git config would otherwise bypass the clone's hooks.
+	gitIn(t, f.clone, "config", "core.hooksPath", hooks)
+	calls := filepath.Join(t.TempDir(), "calls")
+	fakeClaude(t, "echo call >> '"+calls+"'")
+
+	// When the runner runs once
+	done := make(chan error, 1)
+	go func() { done <- f.runner.RunOnce(t.Context()) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunOnce: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run is still running 5s after a time limit of 500ms")
+	}
+
+	// Then the run is failed at the time limit, claude never ran and the hook's child sleep is gone
+	d := detail(t, f.store)
+	want := "stopped at the time limit of 500ms"
+	if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+		t.Fatalf("run = %+v, want failed with %q", d.Run, want)
+	}
+	if _, err := os.Stat(calls); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("claude calls file: %v, want claude never run", err)
+	}
+	pid, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("the hook did not start its child: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for alive(t, strings.TrimSpace(string(pid))) {
+		if time.Now().After(deadline) {
+			t.Fatalf("hook's child sleep %s is still alive", pid)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestRunOnce_EndsTheRunDoneWhenRemovingTheWorktreeHangsPastItsLimit(t *testing.T) {
+	// Given a worktree remove limit of 500ms, a git that hangs on worktree remove and a claude that succeeds
+	f := newFixture(t, "")
+	f.runner.WorktreeRemoveLimit = 500 * time.Millisecond
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	wrapper := "#!/bin/sh\nif [ \"$3\" = worktree ] && [ \"$4\" = remove ]; then sleep 30; exit 0; fi\n" +
+		"exec '" + realGit + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(wrapper), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	fakeClaude(t, "")
+
+	// When the runner runs once
+	done := make(chan error, 1)
+	go func() { done <- f.runner.RunOnce(t.Context()) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunOnce: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run is still running 5s after a worktree remove limit of 500ms")
+	}
+
+	// Then the run is done
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Done {
+		t.Errorf("run = %+v, want done", d.Run)
+	}
+}
+
 // leftoverSleep is a script line that starts a sleep holding claude's stdout open after claude exits; the test kills it
 // when it ends.
 func leftoverSleep(t *testing.T) string {
