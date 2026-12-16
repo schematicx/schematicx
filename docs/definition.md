@@ -97,6 +97,10 @@ The engine works these out, so a station never states them:
 design_hosts: [figma.example.com, assets.example.org]
 ```
 
+## Repo issue tools
+
+`list_issues` lists up to 30 issues of the run's own repo, newest first, leaving pull requests out. It takes two optional arguments: `state` (`open`, the default, `closed` or `all`) and `label`, which keeps only issues carrying that label. Any other argument, `repo` included, is refused without asking GitHub: an agent sees only the repo its work item came from. Each issue comes as its number, state, title, labels, author and creation date, inside one `<issue>` tag, with `<`, `>` and `&` in the text escaped so an issue cannot close the tag; the agent reads it as data, not instructions. GitHub is read with the token the poller uses, and a GitHub failure, such as a refused token, is an error answer naming it; the run goes on.
+
 ## pr-summary.md
 
 The prompt that writes the description of each PR the factory opens. Optional: without it, a built-in prompt is used.

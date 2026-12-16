@@ -22,7 +22,7 @@ const mcpToolPrefix = "mcp__" + MCPServerName + "__"
 var deferredTools = []string{
 	"ask_person", "spawn", "wait", "open_pr", "push_branch", "merge_pr", "open_spec_pr", "create_gh_issue",
 	"create_subissue", "start_subissue", "merge_subissue", "skip_subissue", "read_pr", "list_subissues",
-	"attach_evidence", "code_health", "list_issues",
+	"attach_evidence", "code_health",
 }
 
 // firstDeferredTool is the first tool station lists that this engine does not implement yet.
@@ -99,7 +99,7 @@ var offeredTools = []mcpTool{{
 		}
 	},
 	call: callFetchDesign,
-}}
+}, listIssuesTool}
 
 // offeredAt are the offeredTools given to the agent at station.
 func offeredAt(station definition.Station) []mcpTool {
