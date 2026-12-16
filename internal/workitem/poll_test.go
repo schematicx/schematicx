@@ -37,14 +37,21 @@ type fakeIssue struct {
 	number      int
 	labels      []string
 	pullRequest bool
+	// addedBy names who added a label; a label not in it was added by the token's login.
+	addedBy map[string]string
 }
 
-// fakeGitHub serves the issues list of each repo, filtered by the labels query like GitHub, perPage issues a page.
+const botLogin = "factory-bot"
+
+// fakeGitHub serves the issues list of each repo, filtered by the labels query like GitHub, perPage issues a page,
+// each issue's label events, and /user with login (botLogin when empty).
 type fakeGitHub struct {
 	mu      sync.Mutex
 	repos   map[string][]fakeIssue
 	perPage int
+	login   string
 	methods []string
+	paths   []string
 	// status, when not zero, is the status every request is answered with instead of the issues.
 	status int
 	// cutOff makes every answer a 200 whose body breaks off in the middle of the array.
@@ -76,9 +83,10 @@ func (f *fakeGitHub) answerWith(status int) {
 func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.methods = append(f.methods, r.Method)
-	status, cutOff, stall := f.status, f.cutOff, f.stall
+	f.paths = append(f.paths, r.URL.Path)
+	status, cutOff, stall, repos := f.status, f.cutOff, f.stall, f.repos
 	f.mu.Unlock()
-	if f.requests != nil {
+	if f.requests != nil && strings.HasSuffix(r.URL.Path, "/issues") {
 		select {
 		case f.requests <- r.Method:
 		default:
@@ -102,10 +110,18 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`[{"number": 7, "title": "Iss`))
 		return
 	}
+	if r.URL.Path == "/user" {
+		_ = json.NewEncoder(w).Encode(map[string]any{"login": firstSet(f.login, botLogin)})
+		return
+	}
+	if strings.HasSuffix(r.URL.Path, "/events") {
+		f.serveEvents(w, r, repos)
+		return
+	}
 	repo := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/"), "/issues")
 	label := r.URL.Query().Get("labels")
 	var matching []map[string]any
-	for _, is := range f.repos[repo] {
+	for _, is := range repos[repo] {
 		if !slices.Contains(is.labels, label) {
 			continue
 		}
@@ -139,6 +155,49 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(matching)
 }
 
+// serveEvents answers /repos/{owner}/{repo}/issues/{n}/events with a labeled event per label of the issue, each by its
+// addedBy login or the token's login, after an unlabeled one by the token's login.
+func (f *fakeGitHub) serveEvents(w http.ResponseWriter, r *http.Request, repos map[string][]fakeIssue) {
+	rest := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/"), "/events")
+	repo, number, _ := strings.Cut(rest, "/issues/")
+	events := []map[string]any{}
+	for _, is := range repos[repo] {
+		if strconv.Itoa(is.number) != number {
+			continue
+		}
+		for _, l := range is.labels {
+			events = append(events,
+				map[string]any{
+					"event": "unlabeled", "label": map[string]any{"name": l}, "actor": map[string]any{"login": botLogin},
+					"created_at": issueCreated,
+				},
+				map[string]any{
+					"event": "labeled", "label": map[string]any{"name": l},
+					"actor": map[string]any{"login": firstSet(is.addedBy[l], f.login, botLogin)}, "created_at": issueCreated,
+				})
+		}
+	}
+	_ = json.NewEncoder(w).Encode(events)
+}
+
+func (f *fakeGitHub) setAddedBy(repo string, number int, addedBy map[string]string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	issues := slices.Clone(f.repos[repo])
+	for i := range issues {
+		if issues[i].number == number {
+			issues[i].addedBy = addedBy
+		}
+	}
+	f.repos[repo] = issues
+}
+
+func (f *fakeGitHub) requestedPaths() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.paths)
+}
+
 type pollFixture struct {
 	poller *workitem.Poller
 	store  *store.Store
@@ -149,7 +208,15 @@ type pollFixture struct {
 
 // useTokens makes the poller read the fake GitHub with tokens.
 func (f pollFixture) useTokens(tokens github.TokenSource) {
-	f.poller.Issues = &github.Client{BaseURL: f.server.URL, HTTP: f.server.Client(), Tokens: tokens}
+	f.useClient(&github.Client{BaseURL: f.server.URL, HTTP: f.server.Client(), Tokens: tokens})
+}
+
+// useClient makes the poller read GitHub with client, trusting the login it reads, as start does; a failed read
+// leaves the login unknown.
+func (f pollFixture) useClient(client *github.Client) {
+	login, _ := client.Login(context.Background())
+	f.poller.Issues = client
+	f.poller.Trust = github.NewTrust(login, nil)
 }
 
 // newPoller returns a poller over acme/widgets and factory g with stations build (label ready) and fix (label bug).
@@ -172,14 +239,15 @@ func newPoller(t *testing.T, fake *fakeGitHub) pollFixture {
 		},
 	}}}
 	p := &workitem.Poller{
-		Issues:     &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")},
 		Store:      s,
 		Definition: def,
 		Repos:      []string{"acme/widgets"},
 		Logger:     slog.New(slog.NewTextHandler(&logs, nil)),
 		Now:        func() time.Time { return pollTime },
 	}
-	return pollFixture{poller: p, store: s, logs: &logs, github: fake, server: server}
+	f := pollFixture{poller: p, store: s, logs: &logs, github: fake, server: server}
+	f.useTokens(staticToken("t"))
+	return f
 }
 
 func (f pollFixture) issues(t *testing.T) []int {
@@ -678,10 +746,11 @@ func TestPollOnce_AFailedPollAdmitsNothingFurtherThatRound(t *testing.T) {
 	fake.answerWith(http.StatusUnauthorized)
 
 	// When polling once
+	before := len(fake.requestedPaths())
 	_ = f.poller.PollOnce(t.Context())
 
 	// Then GitHub was asked only once
-	if got := len(fake.methods); got != 1 {
+	if got := len(fake.requestedPaths()) - before; got != 1 {
 		t.Errorf("requests = %d, want 1", got)
 	}
 }
@@ -709,7 +778,7 @@ func TestPollOnce_AGoodPollAfterA403ClearsTheProblem(t *testing.T) {
 func (f pollFixture) useShortTimeout() {
 	httpClient := f.server.Client()
 	httpClient.Timeout = 250 * time.Millisecond
-	f.poller.Issues = &github.Client{BaseURL: f.server.URL, HTTP: httpClient, Tokens: staticToken("t")}
+	f.useClient(&github.Client{BaseURL: f.server.URL, HTTP: httpClient, Tokens: staticToken("t")})
 }
 
 func TestPollOnce_ABodyStalledAfterAnAdmittingPollKeepsTheItemAndStoresCheckTheNetwork(t *testing.T) {

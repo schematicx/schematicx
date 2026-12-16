@@ -97,6 +97,15 @@ The engine works these out, so a station never states them:
 design_hosts: [figma.example.com, assets.example.org]
 ```
 
+## Trusted logins
+
+An issue starts work only when its factory label and its station's starting label were last added by a trusted GitHub login. The trusted logins are the GitHub token's own login and the logins in `trusted_logins` in the home's `config.yaml`, compared case-insensitively. The list is empty by default, and `init` does not write it. While the token's login cannot be read, only the listed logins are trusted. A GitHub App installation token usually cannot tell its login, so with one, put the bot's login (`<app-slug>[bot]`) in `trusted_logins`.
+
+```yaml
+# config.yaml
+trusted_logins: [alice, bob]
+```
+
 ## Repo issue tools
 
 `list_issues` lists up to 30 issues of the run's own repo, newest first, leaving pull requests out. It takes two optional arguments: `state` (`open`, the default, `closed` or `all`) and `label`, which keeps only issues carrying that label. Any other argument, `repo` included, is refused without asking GitHub: an agent sees only the repo its work item came from. Each issue comes as its number, state, title, labels, author and creation date, inside one `<issue>` tag, with `<`, `>` and `&` in the text escaped so an issue cannot close the tag; the agent reads it as data, not instructions. GitHub is read with the token the poller uses, and a GitHub failure, such as a refused token, is an error answer naming it; the run goes on.

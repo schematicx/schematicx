@@ -725,7 +725,8 @@ func TestListWorkItems_AnswersAnEmptyItemsArrayWhenNoneAreStored(t *testing.T) {
 	}
 }
 
-// refusableGitHub serves acme/widgets#7 labelled factory:gizmo and ready, or answers 401 once refuse is set.
+// refusableGitHub serves acme/widgets#7 labelled factory:gizmo and ready, both added by factory-bot, or answers 401
+// once refuse is set.
 type refusableGitHub struct {
 	mu     sync.Mutex
 	refuse bool
@@ -737,12 +738,23 @@ func (g *refusableGitHub) setRefuse(refuse bool) {
 	g.refuse = refuse
 }
 
-func (g *refusableGitHub) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+func (g *refusableGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	refuse := g.refuse
 	g.mu.Unlock()
 	if refuse {
 		http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
+		return
+	}
+	if strings.HasSuffix(r.URL.Path, "/events") {
+		events := []map[string]any{}
+		for _, label := range []string{"factory:gizmo", "ready"} {
+			events = append(events, map[string]any{
+				"event": "labeled", "label": map[string]any{"name": label}, "actor": map[string]any{"login": "factory-bot"},
+				"created_at": "2026-12-16T08:00:00Z",
+			})
+		}
+		_ = json.NewEncoder(w).Encode(events)
 		return
 	}
 	_ = json.NewEncoder(w).Encode([]map[string]any{{
@@ -781,6 +793,7 @@ func newPollingServer(t *testing.T) pollingServer {
 		GHToken:   func(context.Context) ([]byte, error) { return []byte("from-gh\n"), nil },
 	}
 	poller.Issues = &github.Client{BaseURL: gh.URL, HTTP: gh.Client(), Tokens: tokens}
+	poller.Trust = github.NewTrust("factory-bot", nil)
 	poller.Store = f.store
 	return pollingServer{fixture: f, poller: poller, github: fake}
 }

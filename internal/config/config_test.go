@@ -225,6 +225,87 @@ func TestLoad_ReadsTheDesignHosts(t *testing.T) {
 	}
 }
 
+func TestLoad_ReadsTheTrustedLogins(t *testing.T) {
+	// Given a config file listing two trusted logins
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("trusted_logins: [alice, Bob]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When loading it
+	got, err := Load(path)
+	// Then it holds both logins in order, as written
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if diff := cmp.Diff([]string{"alice", "Bob"}, got.TrustedLogins); diff != "" {
+		t.Errorf("trusted logins (-want +got):\n%s", diff)
+	}
+}
+
+func TestLoad_ReadsNoTrustedLoginsWhenTheKeyIsMissing(t *testing.T) {
+	// Given a config file without trusted_logins
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("listen: 127.0.0.1:4600\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When loading it
+	got, err := Load(path)
+	// Then the list is empty
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(got.TrustedLogins) != 0 {
+		t.Errorf("trusted logins = %q, want none", got.TrustedLogins)
+	}
+}
+
+func TestLoad_RejectsTrustedLoginsThatAreNotAListOfStrings(t *testing.T) {
+	cases := map[string]string{
+		"scalar":      "trusted_logins: alice\n",
+		"map":         "trusted_logins: {alice: true}\n",
+		"nested list": "trusted_logins: [[alice]]\n",
+	}
+	for name, data := range cases {
+		t.Run(name, func(t *testing.T) {
+			// Given a config file whose trusted_logins is not a list of strings
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			// When loading it
+			_, err := Load(path)
+
+			// Then it fails naming the key
+			if err == nil || !strings.Contains(err.Error(), "trusted_logins") {
+				t.Errorf("load error = %v, want one naming trusted_logins", err)
+			}
+		})
+	}
+}
+
+func TestWrite_LeavesOutTrustedLoginsWhenThereAreNone(t *testing.T) {
+	// Given a config without trusted logins
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	c := Config{Definition: "definition", Listen: DefaultListen, SessionIdleDays: 90, MaxWorking: 2}
+
+	// When writing it
+	if err := Write(path, c); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the file has no trusted_logins key
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "trusted_logins") {
+		t.Errorf("config.yaml = %q, want no trusted_logins key", data)
+	}
+}
+
 func TestLoad_RejectsAMisspelledDesignHostsKey(t *testing.T) {
 	// Given a config file with design_host instead of design_hosts
 	path := filepath.Join(t.TempDir(), "config.yaml")

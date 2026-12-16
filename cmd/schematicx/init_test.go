@@ -61,6 +61,27 @@ func TestInit_CreatesTheHomeWithConfigDefinitionAndDatabase(t *testing.T) {
 	}
 }
 
+func TestInit_WritesNoTrustedLoginsKey(t *testing.T) {
+	// Given an empty home and a clone directory
+	home := t.TempDir()
+	repo := t.TempDir()
+
+	// When running init with flags
+	code, _, stderr := runCommand("init", "--home", home, "--repo", repo, "--github", "acme/widgets", "--yes")
+
+	// Then the config.yaml it writes has no trusted_logins key
+	if code != 0 {
+		t.Fatalf("init = %d, stderr %q; want 0", code, stderr)
+	}
+	data, err := os.ReadFile(filepath.Join(home, "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "trusted_logins") {
+		t.Errorf("config.yaml = %q, want no trusted_logins key", data)
+	}
+}
+
 func TestInit_MakesARelativeRepoPathAbsolute(t *testing.T) {
 	// Given a clone directory named relative to the working directory
 	home := t.TempDir()

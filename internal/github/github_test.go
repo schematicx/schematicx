@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -466,5 +469,365 @@ func TestListIssues_A401IsAnUnauthorizedError(t *testing.T) {
 	var unauthorized *github.UnauthorizedError
 	if !errors.As(err, &unauthorized) {
 		t.Errorf("err = %v, want an *UnauthorizedError", err)
+	}
+}
+
+func TestLogin_ReadsTheLoginFromUserOnce(t *testing.T) {
+	// Given a fake GitHub answering /user with login factory-bot
+	var mu sync.Mutex
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"login": "factory-bot", "id": 1})
+	}))
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When asking for the login twice
+	first, err := client.Login(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := client.Login(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then both answers are factory-bot and GitHub was asked once, at /user
+	if first != "factory-bot" || second != "factory-bot" {
+		t.Errorf("logins = %q, %q, want factory-bot twice", first, second)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if diff := cmp.Diff([]string{"/user"}, paths); diff != "" {
+		t.Errorf("requested paths (-want +got):\n%s", diff)
+	}
+}
+
+func TestLogin_A401IsAnUnauthorizedError(t *testing.T) {
+	// Given a fake GitHub that refuses every token
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When asking for the login
+	_, err := client.Login(t.Context())
+
+	// Then the error is an *UnauthorizedError
+	var unauthorized *github.UnauthorizedError
+	if !errors.As(err, &unauthorized) {
+		t.Errorf("err = %v, want an *UnauthorizedError", err)
+	}
+}
+
+// loginGitHub answers /user with users' next entry (a login, or a status code as "403"), /installation/repositories
+// with installation (a status code, or a JSON body), /repos/acme/widgets/issues with status when not zero, and records
+// every path.
+type loginGitHub struct {
+	mu           sync.Mutex
+	users        []string
+	installation string
+	issuesStatus int
+	paths        []string
+}
+
+func (f *loginGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.paths = append(f.paths, r.URL.Path)
+	answer := func(body string) {
+		if code, err := strconv.Atoi(body); err == nil {
+			http.Error(w, `{"message":"refused"}`, code)
+			return
+		}
+		_, _ = io.WriteString(w, body)
+	}
+	switch r.URL.Path {
+	case "/user":
+		user := f.users[0]
+		if len(f.users) > 1 {
+			f.users = f.users[1:]
+		}
+		if _, err := strconv.Atoi(user); err == nil {
+			answer(user)
+			return
+		}
+		answer(`{"login":"` + user + `"}`)
+	case "/installation/repositories":
+		answer(f.installation)
+	default:
+		if f.issuesStatus != 0 {
+			answer(strconv.Itoa(f.issuesStatus))
+			return
+		}
+		answer("[]")
+	}
+}
+
+func (f *loginGitHub) userReads() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return strings.Count(strings.Join(f.paths, " "), "/user")
+}
+
+func TestLogin_TakesTheAppSlugAsABotLoginWhenUserIsRefused(t *testing.T) {
+	// Given a fake GitHub refusing /user with 403 and naming app slug schematicx-dev at /installation/repositories
+	fake := &loginGitHub{
+		users:        []string{"403"},
+		installation: `{"total_count":0,"repositories":[],"app_slug":"schematicx-dev"}`,
+	}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When asking for the login
+	login, err := client.Login(t.Context())
+
+	// Then the login is schematicx-dev[bot]
+	if err != nil || login != "schematicx-dev[bot]" {
+		t.Errorf("Login = %q, %v; want schematicx-dev[bot]", login, err)
+	}
+}
+
+func TestLogin_IsUnknownForGitHubsDocumentedInstallationRepositoriesAnswer(t *testing.T) {
+	// Given a fake GitHub refusing /user with 403 and answering /installation/repositories as GitHub documents it,
+	// without an app slug
+	fake := &loginGitHub{
+		users:        []string{"403"},
+		installation: `{"total_count":0,"repository_selection":"selected","repositories":[]}`,
+	}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When asking for the login
+	login, err := client.Login(t.Context())
+
+	// Then the login is unknown with an error
+	if login != "" || err == nil {
+		t.Errorf("Login = %q, %v; want an unknown login and an error", login, err)
+	}
+}
+
+func TestLogin_IsUnknownWhenBothReadsFailAndTheClientStillServesOtherCalls(t *testing.T) {
+	// Given a fake GitHub refusing /user with 403 and /installation/repositories with 403, but listing issues
+	fake := &loginGitHub{users: []string{"403"}, installation: "403"}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When asking for the login and then listing issues
+	login, loginErr := client.Login(t.Context())
+	issues, listErr := client.ListIssues(t.Context(), "acme/widgets", "", "", 30)
+
+	// Then the login is unknown with an error, and the issues list still answers
+	if login != "" || loginErr == nil {
+		t.Errorf("Login = %q, %v; want an unknown login and an error", login, loginErr)
+	}
+	if listErr != nil || len(issues) != 0 {
+		t.Errorf("ListIssues = %v, %v; want no issues and no error", issues, listErr)
+	}
+}
+
+func TestLogin_ReadsUserAgainAfterACallAnswers401(t *testing.T) {
+	// Given a fake GitHub answering /user with old-bot then new-bot, and a client that has read old-bot
+	fake := &loginGitHub{users: []string{"old-bot", "new-bot"}, issuesStatus: http.StatusUnauthorized}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+	if _, err := client.Login(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// When a call answers 401 and the login is asked for again
+	_, _ = client.ListIssues(t.Context(), "acme/widgets", "", "", 30)
+	login, err := client.Login(t.Context())
+
+	// Then /user was read a second time and the login is new-bot
+	if err != nil || login != "new-bot" {
+		t.Errorf("Login = %q, %v; want new-bot", login, err)
+	}
+	if got := fake.userReads(); got != 2 {
+		t.Errorf("/user reads = %d, want 2", got)
+	}
+}
+
+func TestLogin_KeepsTheLoginWhileNoCallAnswers401(t *testing.T) {
+	// Given a fake GitHub answering /user with old-bot then new-bot and listing issues, and a client that has read old-bot
+	fake := &loginGitHub{users: []string{"old-bot", "new-bot"}}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+	if _, err := client.Login(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// When a call succeeds and the login is asked for again
+	if _, err := client.ListIssues(t.Context(), "acme/widgets", "", "", 30); err != nil {
+		t.Fatal(err)
+	}
+	login, err := client.Login(t.Context())
+
+	// Then /user was read once and the login is still old-bot
+	if err != nil || login != "old-bot" {
+		t.Errorf("Login = %q, %v; want old-bot", login, err)
+	}
+	if got := fake.userReads(); got != 1 {
+		t.Errorf("/user reads = %d, want 1", got)
+	}
+}
+
+func TestTokenTrust_TrustsTheTokensNewLoginAfterA401(t *testing.T) {
+	// Given token trust over a client whose /user answers old-bot then new-bot, and which has read old-bot
+	fake := &loginGitHub{users: []string{"old-bot", "new-bot"}, issuesStatus: http.StatusUnauthorized}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+	trust := github.NewTokenTrust(t.Context(), client, nil)
+	if !trust.Trusted("old-bot") {
+		t.Fatal("old-bot not trusted before the 401")
+	}
+
+	// When a call answers 401
+	_, _ = client.ListIssues(t.Context(), "acme/widgets", "", "", 30)
+
+	// Then new-bot is trusted and old-bot is not
+	if !trust.Trusted("new-bot") || trust.Trusted("old-bot") {
+		t.Errorf("Trusted(new-bot) = %v, Trusted(old-bot) = %v; want true, false",
+			trust.Trusted("new-bot"), trust.Trusted("old-bot"))
+	}
+}
+
+func labelEvent(event, label, actor, at string) map[string]any {
+	return map[string]any{
+		"event": event, "label": map[string]any{"name": label}, "actor": map[string]any{"login": actor}, "created_at": at,
+	}
+}
+
+func TestLabelAdders_NamesTheActorOfTheLatestLabeledEventPerLabelAcrossPages(t *testing.T) {
+	// Given events over two pages: ready added by alice then bob, factory:g added by carol then unlabelled by dave,
+	// bug added by erin and closed by frank
+	fake := &fakeGitHub{
+		pages: map[string][]map[string]any{
+			"": {
+				labelEvent("labeled", "ready", "alice", "2026-12-01T10:00:00Z"),
+				labelEvent("labeled", "factory:g", "carol", "2026-12-01T10:01:00Z"),
+				labelEvent("labeled", "bug", "erin", "2026-12-01T10:02:00Z"),
+			},
+			"2": {
+				labelEvent("unlabeled", "factory:g", "dave", "2026-12-01T11:00:00Z"),
+				{"event": "closed", "actor": map[string]any{"login": "frank"}, "created_at": "2026-12-01T11:01:00Z"},
+				labelEvent("labeled", "ready", "bob", "2026-12-01T12:00:00Z"),
+			},
+		},
+		next: map[string]string{"": "2"},
+	}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When reading who added each label of acme/widgets#7
+	got, err := client.LabelAdders(t.Context(), "acme/widgets", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then ready names bob, factory:g carol and bug erin, read from the issue's events
+	want := map[string]string{"ready": "bob", "factory:g": "carol", "bug": "erin"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("label adders (-want +got):\n%s", diff)
+	}
+	if path := fake.recorded()[0].URL.Path; path != "/repos/acme/widgets/issues/7/events" {
+		t.Errorf("path = %s, want /repos/acme/widgets/issues/7/events", path)
+	}
+}
+
+func TestLatestLabelAdders_TakesTheLaterOfTwoEventsAtTheSameTimeByListOrder(t *testing.T) {
+	// Given two labeled events for ready at the same instant, by alice then bob
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	events := []github.LabelEvent{{Label: "ready", Actor: "alice", CreatedAt: at}, {Label: "ready", Actor: "bob", CreatedAt: at}}
+
+	// When picking the latest adder per label
+	got := github.LatestLabelAdders(events)
+
+	// Then ready names bob
+	if diff := cmp.Diff(map[string]string{"ready": "bob"}, got); diff != "" {
+		t.Errorf("label adders (-want +got):\n%s", diff)
+	}
+}
+
+func TestLatestLabelAdders_KeepsALaterEventListedBeforeAnEarlierOne(t *testing.T) {
+	// Given a labeled event for ready by bob listed before an earlier one by alice
+	events := []github.LabelEvent{
+		{Label: "ready", Actor: "bob", CreatedAt: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)},
+		{Label: "ready", Actor: "alice", CreatedAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)},
+	}
+
+	// When picking the latest adder per label
+	got := github.LatestLabelAdders(events)
+
+	// Then ready names bob
+	if diff := cmp.Diff(map[string]string{"ready": "bob"}, got); diff != "" {
+		t.Errorf("label adders (-want +got):\n%s", diff)
+	}
+}
+
+func TestTrust_TrustsTheTokensLoginInAnyCaseAndNobodyElse(t *testing.T) {
+	cases := []struct {
+		name, login, asked string
+		want               bool
+	}{
+		{name: "same login", login: "factory-bot", asked: "factory-bot", want: true},
+		{name: "other case", login: "Bot-User", asked: "bot-user", want: true},
+		{name: "stranger", login: "factory-bot", asked: "mallory", want: false},
+		{name: "unknown login", login: "", asked: "", want: false},
+		{name: "unknown login asked a name", login: "", asked: "mallory", want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given trust built from the token's login
+			trust := github.NewTrust(tc.login, nil)
+
+			// When asking whether the login is trusted
+			got := trust.Trusted(tc.asked)
+
+			// Then it is trusted only when it is the token's login
+			if got != tc.want {
+				t.Errorf("Trusted(%q) with login %q = %v, want %v", tc.asked, tc.login, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTrust_TrustsTheListedLoginsInAnyCaseBesideTheTokensLogin(t *testing.T) {
+	cases := []struct {
+		name, login, asked string
+		want               bool
+	}{
+		{name: "token's login", login: "factory-bot", asked: "factory-bot", want: true},
+		{name: "listed login in other case", login: "factory-bot", asked: "ALICE", want: true},
+		{name: "second listed login", login: "factory-bot", asked: "bob", want: true},
+		{name: "stranger", login: "factory-bot", asked: "mallory", want: false},
+		{name: "unknown login, listed login", login: "", asked: "alice", want: true},
+		{name: "unknown login, stranger", login: "", asked: "mallory", want: false},
+		{name: "unknown login, empty login", login: "", asked: "", want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given trust built from the token's login and the list alice, Bob
+			trust := github.NewTrust(tc.login, []string{"alice", "Bob"})
+
+			// When asking whether the login is trusted
+			got := trust.Trusted(tc.asked)
+
+			// Then it is trusted only when it is the token's login or a listed one
+			if got != tc.want {
+				t.Errorf("Trusted(%q) with login %q = %v, want %v", tc.asked, tc.login, got, tc.want)
+			}
+		})
 	}
 }
