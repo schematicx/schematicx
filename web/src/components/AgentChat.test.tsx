@@ -102,3 +102,15 @@ test("Given an earlier agent with its own chat When it is shown Then the page na
   expect(screen.getByTestId("work-item-entry-1").textContent).toContain("Built the first version.");
   expect(screen.getByTestId("agent-sub").textContent).toContain("finished");
 });
+
+test("Given a chat ending in a replied event When shown Then its last entry reads the line with its time", () => {
+  // Given
+  const base = WORK_ITEM_DETAILS["w-6"]!;
+  const item = { ...base, chat: [...base.chat, { kind: "event", event: "replied", pr: 12, text: "Replied on PR #12", label: "14:30" } as const] };
+
+  // When
+  render(<AgentChat item={item} />);
+
+  // Then
+  expect(screen.getByTestId(`work-item-entry-${item.chat.length}`).textContent).toBe("14:30Replied on PR #12");
+});

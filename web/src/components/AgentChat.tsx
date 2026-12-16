@@ -110,6 +110,13 @@ function Entry({ entry, station, n, onRetry, handoff }: EntryProps) {
           <div className="ch-box-text">{entry.text}</div>
         </div>
       );
+    case 'event':
+      return (
+        <div className="ch-box" data-testid={`work-item-entry-${n}`}>
+          <div className="ch-box-label">{entry.label}</div>
+          <div className="ch-box-text">{entry.text}</div>
+        </div>
+      );
     case 'failed':
       return (
         <div className="ch-box ch-box-failed" data-testid="work-item-failed">

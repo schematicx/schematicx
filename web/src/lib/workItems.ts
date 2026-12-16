@@ -15,6 +15,8 @@ function shownStatus(status: WorkItemWire["status"] | AgentStatusWire): WorkItem
   return status === "needs-input" ? "waiting" : status;
 }
 
+const EVENT_VERBS = { merged: "Merged", approved: "Approved", replied: "Replied on" } as const;
+
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 function startedText(startedAt: string, timeZone?: string): string {
@@ -70,6 +72,11 @@ function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): Cha
       return { kind: "message", text: entry.text };
     case "reply":
       return { kind: "reply", text: entry.text };
+    case "event": {
+      const { at, kind, ...event } = entry;
+      const text = `${EVENT_VERBS[entry.event]} ${entry.pr === undefined ? "the PR" : `PR #${entry.pr}`}`;
+      return { kind, ...event, text, label: clockText(at, timeZone) };
+    }
     default:
       return entry;
   }
