@@ -96,8 +96,7 @@ func gitHubProblem(err error) *GitHubProblem {
 	return nil
 }
 
-// refusesEveryRepo tells a status that stops the whole poll (a rate limit, GitHub down) from one about a single repo,
-// such as 404 for a repo that does not exist.
+// A rate limit or GitHub being down stops the whole poll; a 404 is about one repo only.
 func refusesEveryRepo(code int) bool {
 	return code == http.StatusForbidden || code == http.StatusTooManyRequests || code >= http.StatusInternalServerError
 }
@@ -230,8 +229,7 @@ func admittingStation(issue github.Issue, starting []definition.Station, def def
 	}
 }
 
-// isFactorySelector tells whether label puts an issue in a factory: factory:<key> of a defined factory always does,
-// even when a station also starts on it; another factory: label does unless it is only a trigger (factory:ready).
+// Defined factory labels still select their factory when used as triggers; trigger-only ones like factory:ready don't.
 func isFactorySelector(def definition.Definition, label string) bool {
 	key, ok := strings.CutPrefix(label, FactoryLabelPrefix)
 	if !ok {
@@ -256,8 +254,7 @@ func isTriggerLabel(def definition.Definition, label string) bool {
 	return false
 }
 
-// startingStations are f's stations with a starts_on label. starts_on.repos limits only a schedule's ticks, so a
-// labelled issue starts work in any served repo.
+// starts_on.repos limits only a schedule's ticks, so a labelled issue starts work in any served repo.
 func startingStations(f definition.Factory) []definition.Station {
 	var starting []definition.Station
 	for _, st := range f.Stations {

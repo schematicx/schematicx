@@ -10,8 +10,7 @@ import (
 // WorkItem is one GitHub issue admitted into a factory, numbered within its factory's letter.
 type WorkItem struct {
 	Factory string
-	// Letter is the factory's letter when the work item was admitted; it stays the work item's even if the
-	// factory's letter changes later.
+	// Letter is the factory's letter at admission; it stays even if the factory's letter changes.
 	Letter         string
 	Number         int
 	Repo           string

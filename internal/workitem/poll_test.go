@@ -296,8 +296,7 @@ func TestPollOnce_LogsAnIssueInTwoDefinedFactoriesOnce(t *testing.T) {
 }
 
 func TestPollOnce_SkipsAnIssueInTwoFactoriesWhenOneFactoryLabelIsAlsoATrigger(t *testing.T) {
-	// Given factories g and h starting on ready, factory k starting on factory:h, and an issue labelled
-	// factory:g, factory:h and ready
+	// Given an issue selecting g and h, where factory:h also starts k
 	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{
 		"acme/widgets": {{number: 4, labels: []string{"factory:g", "factory:h", "ready"}}},
 	}})
@@ -341,8 +340,7 @@ func TestPollOnce_AdmitsALabelledIssueInARepoOutsideTheStationsScheduleRepos(t *
 }
 
 func TestPollOnce_AdmitsAnIssueWhoseStartingLabelBeginsWithFactory(t *testing.T) {
-	// Given station build starting on factory:ready, as the documented feature factory does, and an issue labelled
-	// factory:g and factory:ready
+	// Given station build starting on factory:ready, as in the docs, and an issue labelled factory:g and factory:ready
 	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{
 		"acme/widgets": {{number: 7, labels: []string{"factory:g", "factory:ready"}}},
 	}})
