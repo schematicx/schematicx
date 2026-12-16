@@ -293,7 +293,7 @@ func storeNewToken(ctx context.Context, s *store.Store) (string, error) {
 }
 
 func exampleNames() ([]string, error) {
-	entries, err := fs.ReadDir(examples.FS, ".")
+	entries, err := fs.ReadDir(exampleFS, ".")
 	if err != nil {
 		return nil, fmt.Errorf("list examples: %w", err)
 	}
@@ -343,8 +343,45 @@ func dirIsEmpty(dir string) (bool, error) {
 	return len(entries) == 0, nil
 }
 
+// exampleFS is the source of the examples init copies; a variable so tests can make a copy fail partway.
+var exampleFS fs.FS = examples.FS
+
+// copyExample replaces the empty folder dest with a copy of example. It copies into a staging folder beside dest and
+// renames it into place, so a copy that fails partway leaves dest empty and a retry copies again.
 func copyExample(example, dest string) error {
-	err := fs.WalkDir(examples.FS, example, func(path string, d fs.DirEntry, err error) error {
+	if err := copyExampleViaStaging(example, dest); err != nil {
+		return fmt.Errorf("copy example %s into %s: %w", example, dest, err)
+	}
+	return nil
+}
+
+func copyExampleViaStaging(example, dest string) (err error) {
+	staging, err := os.MkdirTemp(filepath.Dir(dest), "."+filepath.Base(dest)+"-staging-")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.RemoveAll(staging))
+		}
+	}()
+	if err := os.Chmod(staging, 0o755); err != nil {
+		return err
+	}
+	if err := copyTree(example, staging); err != nil {
+		return err
+	}
+	if err := os.Remove(dest); err != nil {
+		return err
+	}
+	if err := os.Rename(staging, dest); err != nil {
+		return errors.Join(err, os.Mkdir(dest, 0o755))
+	}
+	return nil
+}
+
+func copyTree(example, dest string) error {
+	return fs.WalkDir(exampleFS, example, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -353,14 +390,10 @@ func copyExample(example, dest string) error {
 		if d.IsDir() {
 			return os.MkdirAll(target, 0o755)
 		}
-		data, err := fs.ReadFile(examples.FS, path)
+		data, err := fs.ReadFile(exampleFS, path)
 		if err != nil {
 			return err
 		}
 		return os.WriteFile(target, data, 0o644)
 	})
-	if err != nil {
-		return fmt.Errorf("copy example %s into %s: %w", example, dest, err)
-	}
-	return nil
 }
