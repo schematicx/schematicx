@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/schematicx/schematicx/examples"
@@ -43,7 +44,8 @@ var githubSlug = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`
 // the minimal example and, if not, the definition folder. With example set, or with yes and no definition, it copies
 // that embedded example into an empty definition folder; with definition set, config.yaml points at that folder
 // instead. A definition that does not read is reported without failing init, as is a claude that is missing or not
-// signed in. Without github, the GitHub owner/repo comes from the clone's origin. It returns 2 for a malformed or
+// signed in. Without github, the GitHub owner/repo comes from the clone's origin. It holds the home's .init.lock
+// throughout and fails while another init holds it. It returns 2 for a malformed or
 // conflicting flag or answer or a GitHub repository it cannot find, and 1 when anything else fails, including stdin
 // ending before a question without a default is answered.
 func initHome(opts initOptions, stdin io.Reader, stdout, stderr io.Writer, logger *slog.Logger) int {
@@ -74,6 +76,19 @@ func initHome(opts initOptions, stdin io.Reader, stdout, stderr io.Writer, logge
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	lock, err := lockHome(home)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	homeUsed := false
+	defer func() {
+		if homeUsed {
+			lock.release()
+		} else {
+			lock.discard()
+		}
+	}()
 	if !opts.force {
 		existing, err := homeExists(home)
 		if err != nil {
@@ -150,6 +165,7 @@ func initHome(opts initOptions, stdin io.Reader, stdout, stderr io.Writer, logge
 		definition: filepath.Join(home, "definition"),
 		database:   filepath.Join(home, "schematicx.db"),
 	}
+	homeUsed = true
 	if err := createFolders(home, paths.definition, logger); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -166,18 +182,15 @@ func initHome(opts initOptions, stdin io.Reader, stdout, stderr io.Writer, logge
 		return 1
 	}
 	fmt.Fprintf(stdout, "created database %s\n", paths.database)
-	// config.yaml marks the home as set up, so it is written last: a run that fails before it can simply be retried.
-	configErr := writeConfig(paths, repoConfig, definitionDir)
-	if configErr == nil {
-		fmt.Fprintf(stdout, "wrote config %s\n", paths.config)
-		fmt.Fprintln(stdout, claudeStatus(ctx))
-	}
-	// The token is already stored, so it is printed even when the config fails, or it would be lost.
+	// The token is stored now, so it is shown at once; a failed config or interrupted claude check would lose it.
 	printToken(stdout, token)
-	if configErr != nil {
-		fmt.Fprintln(stderr, configErr)
+	// config.yaml marks the home as set up, so it is written last: a run that fails before it can simply be retried.
+	if err := writeConfig(paths, repoConfig, definitionDir); err != nil {
+		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	fmt.Fprintf(stdout, "wrote config %s\n", paths.config)
+	fmt.Fprintln(stdout, claudeStatus(ctx))
 	return 0
 }
 
@@ -217,6 +230,58 @@ func resolveHome(flagHome string) (string, error) {
 		return "", fmt.Errorf("home %s: %w", home, err)
 	}
 	return abs, nil
+}
+
+type homeLock struct {
+	file        *os.File
+	path        string
+	home        string
+	createdHome bool
+}
+
+// lockHome creates home and takes an exclusive lock on its .init.lock, so two inits cannot both find config.yaml absent
+// and overwrite each other's token.
+func lockHome(home string) (*homeLock, error) {
+	_, statErr := os.Stat(home)
+	createdHome := errors.Is(statErr, fs.ErrNotExist)
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return nil, fmt.Errorf("create home %s: %w", home, err)
+	}
+	path := filepath.Join(home, ".init.lock")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open init lock %s: %w", path, err)
+	}
+	busy := fmt.Errorf("another schematicx init is running for home %s; wait for it to finish and try again", home)
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, busy
+		}
+		return nil, fmt.Errorf("lock %s: %w", path, err)
+	}
+	// discard unlinks the lock file, so a lock taken on a file no longer at path guards nothing.
+	locked, lockedErr := f.Stat()
+	current, currentErr := os.Stat(path)
+	if lockedErr != nil || currentErr != nil || !os.SameFile(locked, current) {
+		_ = f.Close()
+		return nil, busy
+	}
+	return &homeLock{file: f, path: path, home: home, createdHome: createdHome}, nil
+}
+
+func (l *homeLock) release() {
+	_ = l.file.Close()
+}
+
+// discard unlocks and, when lockHome created the home, removes the lock file and the then empty home, so a run that
+// fails before setting anything up leaves no home behind.
+func (l *homeLock) discard() {
+	if l.createdHome {
+		_ = os.Remove(l.path)
+		_ = os.Remove(l.home)
+	}
+	l.release()
 }
 
 func homeExists(home string) (bool, error) {
@@ -296,7 +361,7 @@ func storeNewToken(ctx context.Context, s *store.Store) (string, error) {
 }
 
 func exampleNames() ([]string, error) {
-	entries, err := fs.ReadDir(examples.FS, ".")
+	entries, err := fs.ReadDir(exampleFS, ".")
 	if err != nil {
 		return nil, fmt.Errorf("list examples: %w", err)
 	}
@@ -309,8 +374,8 @@ func exampleNames() ([]string, error) {
 	return names, nil
 }
 
-// setUpDefinition copies example into homeDefinition when that folder is empty, then reads whichever definition the
-// config points at, printing its problems to stderr. Only a failure to copy is returned.
+// setUpDefinition copies example into homeDefinition when that folder is empty and keeps its files otherwise, then
+// reads whichever definition the config points at, printing its problems to stderr. Only a failure to copy is returned.
 func setUpDefinition(example, definitionDir, homeDefinition string, stdout, stderr io.Writer) error {
 	switch {
 	case definitionDir != "":
@@ -320,14 +385,14 @@ func setUpDefinition(example, definitionDir, homeDefinition string, stdout, stde
 		if err != nil {
 			return err
 		}
-		if !empty {
+		if empty {
+			if err := copyExample(example, homeDefinition); err != nil {
+				return err
+			}
+			fmt.Fprintf(stdout, "copied example %s into %s\n", example, homeDefinition)
+		} else {
 			fmt.Fprintf(stdout, "kept the existing definition in %s\n", homeDefinition)
-			return nil
 		}
-		if err := copyExample(example, homeDefinition); err != nil {
-			return err
-		}
-		fmt.Fprintf(stdout, "copied example %s into %s\n", example, homeDefinition)
 		definitionDir = homeDefinition
 	default:
 		return nil
@@ -346,8 +411,45 @@ func dirIsEmpty(dir string) (bool, error) {
 	return len(entries) == 0, nil
 }
 
+// exampleFS is the source of the examples init copies; a variable so tests can make a copy fail partway.
+var exampleFS fs.FS = examples.FS
+
+// copyExample replaces the empty folder dest with a copy of example. It copies into a staging folder beside dest and
+// renames it into place, so a copy that fails partway leaves dest empty and a retry copies again.
 func copyExample(example, dest string) error {
-	err := fs.WalkDir(examples.FS, example, func(path string, d fs.DirEntry, err error) error {
+	if err := copyExampleViaStaging(example, dest); err != nil {
+		return fmt.Errorf("copy example %s into %s: %w", example, dest, err)
+	}
+	return nil
+}
+
+func copyExampleViaStaging(example, dest string) (err error) {
+	staging, err := os.MkdirTemp(filepath.Dir(dest), "."+filepath.Base(dest)+"-staging-")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.RemoveAll(staging))
+		}
+	}()
+	if err := os.Chmod(staging, 0o755); err != nil {
+		return err
+	}
+	if err := copyTree(example, staging); err != nil {
+		return err
+	}
+	if err := os.Remove(dest); err != nil {
+		return err
+	}
+	if err := os.Rename(staging, dest); err != nil {
+		return errors.Join(err, os.Mkdir(dest, 0o755))
+	}
+	return nil
+}
+
+func copyTree(example, dest string) error {
+	return fs.WalkDir(exampleFS, example, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -356,14 +458,10 @@ func copyExample(example, dest string) error {
 		if d.IsDir() {
 			return os.MkdirAll(target, 0o755)
 		}
-		data, err := fs.ReadFile(examples.FS, path)
+		data, err := fs.ReadFile(exampleFS, path)
 		if err != nil {
 			return err
 		}
 		return os.WriteFile(target, data, 0o644)
 	})
-	if err != nil {
-		return fmt.Errorf("copy example %s into %s: %w", example, dest, err)
-	}
-	return nil
 }

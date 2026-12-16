@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -496,6 +497,85 @@ func TestInit_ExampleMinimalCopiesTheExampleIntoTheDefinitionFolder(t *testing.T
 	}
 }
 
+type failingFS struct {
+	fs.FS
+	fail string
+}
+
+func (f failingFS) Open(name string) (fs.File, error) {
+	if name == f.fail {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+	}
+	return f.FS.Open(name)
+}
+
+const failingExampleFile = "minimal/factories/minimal/stations/answer.md"
+
+func failExampleCopy(t *testing.T) func() {
+	t.Helper()
+	realFS := exampleFS
+	restore := func() { exampleFS = realFS }
+	t.Cleanup(restore)
+	exampleFS = failingFS{FS: realFS, fail: failingExampleFile}
+	return restore
+}
+
+func TestInit_AFailedExampleCopyLeavesTheDefinitionFolderEmpty(t *testing.T) {
+	// Given an empty home and an example source that fails on its second file
+	home := t.TempDir()
+	args := []string{"--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes"}
+	failExampleCopy(t)
+
+	// When running init --yes
+	code, _, stderr := runCommand(append([]string{"init"}, args...)...)
+
+	// Then it exits 1, the definition folder is empty, the home holds no staging folder and no config.yaml
+	if code != 1 {
+		t.Fatalf("init = %d, stderr %q; want 1", code, stderr)
+	}
+	definitionEntries, err := os.ReadDir(filepath.Join(home, "definition"))
+	if err != nil {
+		t.Fatalf("read definition folder: %v", err)
+	}
+	if len(definitionEntries) != 0 {
+		t.Errorf("definition folder holds %d entries, want none", len(definitionEntries))
+	}
+	homeEntries, err := os.ReadDir(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range homeEntries {
+		if entry.IsDir() && entry.Name() != "definition" {
+			t.Errorf("home holds leftover folder %s", entry.Name())
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, "config.yaml")); !os.IsNotExist(err) {
+		t.Errorf("stat config.yaml = %v, want not exist", err)
+	}
+}
+
+func TestInit_RetryAfterAFailedExampleCopyCopiesTheWholeExample(t *testing.T) {
+	// Given a home where init failed partway through copying the example
+	home := t.TempDir()
+	args := []string{"--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes"}
+	restore := failExampleCopy(t)
+	if code, _, stderr := runCommand(append([]string{"init"}, args...)...); code != 1 {
+		t.Fatalf("failing init = %d, stderr %q; want 1", code, stderr)
+	}
+	restore()
+
+	// When retrying init --yes with a working example source
+	mustInit(t, args...)
+
+	// Then the example is copied whole, including the file the first copy failed on
+	definition := filepath.Join(home, "definition")
+	for _, name := range []string{"factories/minimal/factory.yaml", strings.TrimPrefix(failingExampleFile, "minimal/")} {
+		if _, err := os.Stat(filepath.Join(definition, filepath.FromSlash(name))); err != nil {
+			t.Errorf("copied %s: %v", name, err)
+		}
+	}
+}
+
 func TestInit_YesWithoutExampleOrDefinitionCopiesMinimal(t *testing.T) {
 	// Given an empty home
 	home := t.TempDir()
@@ -524,6 +604,55 @@ func TestInit_ExampleKeepsANonEmptyDefinitionFolder(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "kept") {
 		t.Errorf("stdout %q does not say the existing definition was kept", stdout)
+	}
+}
+
+func TestInit_ReportsTheProblemOfAKeptDefinitionWithoutFactories(t *testing.T) {
+	// Given a home whose definition folder holds only mine.yaml
+	home := t.TempDir()
+	defDir := filepath.Join(home, "definition")
+	writeFile(t, defDir, "mine.yaml", "name: mine\n")
+
+	// When running init --yes
+	code, stdout, stderr := runCommand("init", "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+
+	// Then init exits 0, prints a token, copies nothing and stderr names the definition folder
+	if code != 0 {
+		t.Fatalf("init = %d, stderr %q; want 0", code, stderr)
+	}
+	if tokenLine.FindString(stdout) == "" {
+		t.Errorf("stdout %q holds no token line", stdout)
+	}
+	entries, err := os.ReadDir(defDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "mine.yaml" {
+		t.Errorf("definition folder holds %v, want only mine.yaml", entries)
+	}
+	if !strings.Contains(stderr, defDir) {
+		t.Errorf("stderr %q does not name the definition folder %s", stderr, defDir)
+	}
+}
+
+func TestInit_ForceOverAKeptReadableDefinitionReportsNoProblem(t *testing.T) {
+	// Given a home set up by init --yes with the minimal example
+	home := t.TempDir()
+	args := []string{"--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes"}
+	mustInit(t, args...)
+
+	// When running init --force, which keeps the copied definition
+	code, stdout, stderr := runCommand(append(append([]string{"init"}, args...), "--force")...)
+
+	// Then init exits 0, keeps the definition and stderr holds no definition problem
+	if code != 0 {
+		t.Fatalf("init --force = %d, stderr %q; want 0", code, stderr)
+	}
+	if !strings.Contains(stdout, "kept") {
+		t.Errorf("stdout %q does not say the existing definition was kept", stdout)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want no definition problem", stderr)
 	}
 }
 
@@ -608,5 +737,107 @@ func TestInit_RejectsBothExampleAndDefinition(t *testing.T) {
 	}
 	if _, err := os.Stat(home); !os.IsNotExist(err) {
 		t.Errorf("home exists: %v", err)
+	}
+}
+
+func holdInitLock(t *testing.T, home string) func() {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(home, ".init.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	release := func() {
+		if released {
+			return
+		}
+		released = true
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}
+	t.Cleanup(release)
+	return release
+}
+
+func TestInit_RefusesWhileAnotherInitHoldsTheLock(t *testing.T) {
+	// Given an empty home whose init lock another process holds
+	home := t.TempDir()
+	holdInitLock(t, home)
+
+	// When running init
+	code, stdout, stderr := runCommand("init", "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+
+	// Then it exits 1 naming the home, and creates no config, database or token
+	if code != 1 {
+		t.Fatalf("init = %d, stderr %q; want 1", code, stderr)
+	}
+	if !strings.Contains(stderr, home) || !strings.Contains(stderr, "another schematicx init is running") {
+		t.Errorf("stderr %q does not say another init is running for %s", stderr, home)
+	}
+	for _, name := range []string{"config.yaml", "schematicx.db"} {
+		if _, err := os.Stat(filepath.Join(home, name)); !os.IsNotExist(err) {
+			t.Errorf("%s exists: %v", name, err)
+		}
+	}
+	if tokenLine.MatchString(stdout) {
+		t.Errorf("stdout %q holds a token", stdout)
+	}
+}
+
+func TestInit_ForceRefusesWhileAnotherInitHoldsTheLockAndKeepsTheHome(t *testing.T) {
+	// Given a set-up home whose init lock another process holds
+	home := t.TempDir()
+	args := []string{"--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes"}
+	mustInit(t, args...)
+	configPath := filepath.Join(home, "config.yaml")
+	configBefore, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hashBefore := storedTokenHash(t, home)
+	holdInitLock(t, home)
+
+	// When running init --force
+	code, _, stderr := runCommand(append([]string{"init", "--force"}, args...)...)
+
+	// Then it exits 1 and the config and stored hash are unchanged
+	if code != 1 {
+		t.Fatalf("init --force = %d, stderr %q; want 1", code, stderr)
+	}
+	configAfter, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(configBefore, configAfter) {
+		t.Errorf("config.yaml changed:\nbefore %q\nafter  %q", configBefore, configAfter)
+	}
+	if got := storedTokenHash(t, home); got != hashBefore {
+		t.Errorf("stored hash %s, want unchanged %s", got, hashBefore)
+	}
+}
+
+func TestInit_SetsUpTheHomeOnceTheLockIsReleased(t *testing.T) {
+	// Given a home whose init lock was held and then released
+	home := t.TempDir()
+	args := []string{"--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes"}
+	release := holdInitLock(t, home)
+	if code, _, stderr := runCommand(append([]string{"init"}, args...)...); code != 1 {
+		t.Fatalf("locked init = %d, stderr %q; want 1", code, stderr)
+	}
+	release()
+
+	// When running init, then init again
+	first := mustInit(t, args...)
+	second := mustInit(t, args...)
+
+	// Then the first sets up the home with a token and the second says it is already set up
+	if tokenLine.FindString(first) == "" {
+		t.Errorf("stdout %q holds no token line", first)
+	}
+	if !strings.Contains(second, "already set up") {
+		t.Errorf("second stdout %q does not say already set up", second)
 	}
 }
