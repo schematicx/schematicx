@@ -2,6 +2,7 @@ check:
 	./scripts/no-local-paths.sh
 	golangci-lint fmt --diff
 	golangci-lint run
+	sqlc diff
 	go test -race ./...
 	go run ./cmd/schematicx check
 	$(MAKE) check-web
