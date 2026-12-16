@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/schematicx/schematicx/examples"
@@ -43,7 +44,8 @@ var githubSlug = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`
 // the minimal example and, if not, the definition folder. With example set, or with yes and no definition, it copies
 // that embedded example into an empty definition folder; with definition set, config.yaml points at that folder
 // instead. A definition that does not read is reported without failing init, as is a claude that is missing or not
-// signed in. Without github, the GitHub owner/repo comes from the clone's origin. It returns 2 for a malformed or
+// signed in. Without github, the GitHub owner/repo comes from the clone's origin. It holds the home's .init.lock
+// throughout and fails while another init holds it. It returns 2 for a malformed or
 // conflicting flag or answer or a GitHub repository it cannot find, and 1 when anything else fails, including stdin
 // ending before a question without a default is answered.
 func initHome(opts initOptions, stdin io.Reader, stdout, stderr io.Writer, logger *slog.Logger) int {
@@ -74,6 +76,19 @@ func initHome(opts initOptions, stdin io.Reader, stdout, stderr io.Writer, logge
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	lock, err := lockHome(home)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	homeUsed := false
+	defer func() {
+		if homeUsed {
+			lock.release()
+		} else {
+			lock.discard()
+		}
+	}()
 	if !opts.force {
 		existing, err := homeExists(home)
 		if err != nil {
@@ -150,6 +165,7 @@ func initHome(opts initOptions, stdin io.Reader, stdout, stderr io.Writer, logge
 		definition: filepath.Join(home, "definition"),
 		database:   filepath.Join(home, "schematicx.db"),
 	}
+	homeUsed = true
 	if err := createFolders(home, paths.definition, logger); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -214,6 +230,59 @@ func resolveHome(flagHome string) (string, error) {
 		return "", fmt.Errorf("home %s: %w", home, err)
 	}
 	return abs, nil
+}
+
+type homeLock struct {
+	file        *os.File
+	path        string
+	home        string
+	createdHome bool
+}
+
+// lockHome creates home and takes an exclusive lock on its .init.lock, so two inits cannot both find config.yaml absent
+// and overwrite each other's token.
+func lockHome(home string) (*homeLock, error) {
+	_, statErr := os.Stat(home)
+	createdHome := errors.Is(statErr, fs.ErrNotExist)
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return nil, fmt.Errorf("create home %s: %w", home, err)
+	}
+	path := filepath.Join(home, ".init.lock")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open init lock %s: %w", path, err)
+	}
+	busy := fmt.Errorf("another schematicx init is running for home %s; wait for it to finish and try again", home)
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, busy
+		}
+		return nil, fmt.Errorf("lock %s: %w", path, err)
+	}
+	// discard unlinks the lock file, so a lock taken on a file no longer at path guards nothing.
+	locked, lockedErr := f.Stat()
+	current, currentErr := os.Stat(path)
+	if lockedErr != nil || currentErr != nil || !os.SameFile(locked, current) {
+		_ = f.Close()
+		return nil, busy
+	}
+	return &homeLock{file: f, path: path, home: home, createdHome: createdHome}, nil
+}
+
+// release unlocks and leaves the lock file in the home.
+func (l *homeLock) release() {
+	_ = l.file.Close()
+}
+
+// discard unlocks and, when lockHome created the home, removes the lock file and the then empty home, so a run that
+// fails before setting anything up leaves no home behind.
+func (l *homeLock) discard() {
+	if l.createdHome {
+		_ = os.Remove(l.path)
+		_ = os.Remove(l.home)
+	}
+	l.release()
 }
 
 func homeExists(home string) (bool, error) {
