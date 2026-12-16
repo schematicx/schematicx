@@ -65,33 +65,43 @@ type ToolResult struct {
 }
 
 type mcpTool struct {
-	info ToolInfo
+	name string
+	info func(station definition.Station) ToolInfo
 	call func(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error)
 }
 
 // offeredTools are the engine's tools that are wired, in the order tools/list answers them.
 var offeredTools = []mcpTool{{
-	info: ToolInfo{
-		Name:        "report",
-		Description: "Tell the person watching what you are doing now. Changes nothing.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{"progress":{"type":"string",` +
-			`"description":"One short sentence."}},"required":["progress"],"additionalProperties":false}`),
+	name: "report",
+	info: func(definition.Station) ToolInfo {
+		return ToolInfo{
+			Name:        "report",
+			Description: "Tell the person watching what you are doing now. Changes nothing.",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"progress":{"type":"string",` +
+				`"description":"One short sentence."}},"required":["progress"],"additionalProperties":false}`),
+		}
 	},
 	call: callReport,
+}, {
+	name: "finish",
+	info: finishInfo,
+	call: callFinish,
 }}
 
 // offeredToolNames are the names of offeredTools.
 func offeredToolNames() []string {
 	names := make([]string, 0, len(offeredTools))
 	for _, t := range offeredTools {
-		names = append(names, t.info.Name)
+		names = append(names, t.name)
 	}
 	return names
 }
 
 // ToolSet is the MCP tools offered to one running run.
 type ToolSet struct {
-	run StationRun
+	run     StationRun
+	station definition.Station
+	runner  *Runner
 }
 
 // MCPTools returns the tools of the running run whose MCP token is token, and false when no running run has it.
@@ -103,28 +113,34 @@ func (r *Runner) MCPTools(ctx context.Context, token string) (ToolSet, bool, err
 	if err != nil || !ok {
 		return ToolSet{}, false, err
 	}
-	return ToolSet{run: rr}, true, nil
+	_, station, _ := r.findStation(rr.Factory, rr.Station)
+	return ToolSet{run: rr, station: station, runner: r}, true, nil
 }
 
 // List returns the offered tools.
 func (s ToolSet) List() []ToolInfo {
 	infos := make([]ToolInfo, 0, len(offeredTools))
 	for _, t := range offeredTools {
-		infos = append(infos, t.info)
+		infos = append(infos, t.info(s.station))
 	}
 	return infos
 }
 
-// Call runs the tool name with args. A tool that is not offered, or arguments it refuses, answer an error result; the
-// error is only a failing store.
+// Call runs the tool name with args. A tool that is not offered, arguments it refuses, or any call once the run has
+// finished answer an error result; the error is only a failing store.
 func (s ToolSet) Call(ctx context.Context, name string, args json.RawMessage) (ToolResult, error) {
+	if box, ok := s.runner.finishBox(s.run.ID); ok && box.finished() {
+		return runEnded, nil
+	}
 	for _, t := range offeredTools {
-		if t.info.Name == name {
+		if t.name == name {
 			return t.call(ctx, s, args)
 		}
 	}
 	return ToolResult{Text: fmt.Sprintf("The tool %s is not offered at station %s.", name, s.run.Station), IsError: true}, nil
 }
+
+var runEnded = ToolResult{Text: "the run has ended, so it can no longer change the ticket; end your turn", IsError: true}
 
 func callReport(_ context.Context, _ ToolSet, args json.RawMessage) (ToolResult, error) {
 	var in struct {

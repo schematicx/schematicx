@@ -6,6 +6,8 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -244,7 +246,19 @@ func TestQueuedRunsMigration_KeepsTheRunsAndTheirEntries(t *testing.T) {
 	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 7, admitted)); err != nil {
 		t.Fatalf("insert work item: %v", err)
 	}
-	runID := failedRun(t, s)
+	runID, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	// EndRun sets columns later migrations add, so the run is ended in SQL the 0005 schema has.
+	_, err = s.writer.ExecContext(t.Context(),
+		"UPDATE runs SET status = 'failed', failure_reason = 'boom', ended_at = ? WHERE id = ?", formatTime(admitted), runID)
+	if err != nil {
+		t.Fatalf("end run: %v", err)
+	}
+	if _, err := s.writer.ExecContext(t.Context(), "UPDATE work_items SET seq = seq + 1"); err != nil {
+		t.Fatalf("bump seq: %v", err)
+	}
 	if err := s.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
@@ -272,7 +286,7 @@ func TestEndRunWithEntry_StoresTheEntryAndTheEndAtTheNextTwoSeq(t *testing.T) {
 
 	// When ending it failed with a failed entry
 	entrySeq, endSeq, err := s.EndRunWithEntry(t.Context(), runID, newEntry(t, run.KindFailed), run.Failed, "boom",
-		admitted)
+		run.Finish{}, admitted)
 	if err != nil {
 		t.Fatalf("EndRunWithEntry: %v", err)
 	}
@@ -290,6 +304,31 @@ func TestEndRunWithEntry_StoresTheEntryAndTheEndAtTheNextTwoSeq(t *testing.T) {
 	}
 }
 
+func TestEndRunWithEntry_StoresWhatTheAgentHandedInThroughFinishOnADoneRun(t *testing.T) {
+	// Given G-1 with a running run
+	s := openRunStore(t)
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+
+	// When ending it done with what the agent handed in through finish
+	finish := run.Finish{Summary: "Labelled it.\nNext: **Review**", Short: "labelled it", Next: "review"}
+	if _, _, err := s.EndRunWithEntry(t.Context(), runID, newEntry(t, run.KindDone), run.Done, "", finish,
+		admitted); err != nil {
+		t.Fatalf("EndRunWithEntry: %v", err)
+	}
+
+	// Then the run holds the summary, the short phrase and the station its exit leads to
+	d, err := s.WorkItemDetail(t.Context(), "G", 1)
+	if err != nil {
+		t.Fatalf("read G-1: %v", err)
+	}
+	if diff := cmp.Diff(finish, d.Run.Finish); d.Run.Status != run.Done || diff != "" {
+		t.Errorf("run %+v; finish (-want +got):\n%s", d.Run, diff)
+	}
+}
+
 func TestEndRunWithEntry_StoresNoEntryWhenTheRunAlreadyEnded(t *testing.T) {
 	// Given G-1 with a run that ended done, so seq 2
 	s := openRunStore(t)
@@ -302,7 +341,8 @@ func TestEndRunWithEntry_StoresNoEntryWhenTheRunAlreadyEnded(t *testing.T) {
 	}
 
 	// When ending it again with a failed entry
-	_, _, err = s.EndRunWithEntry(t.Context(), runID, newEntry(t, run.KindFailed), run.Failed, "late", admitted)
+	_, _, err = s.EndRunWithEntry(t.Context(), runID, newEntry(t, run.KindFailed), run.Failed, "late",
+		run.Finish{}, admitted)
 
 	// Then it answers ErrNotFound and neither the entry nor a seq change is stored
 	if !errors.Is(err, ErrNotFound) {

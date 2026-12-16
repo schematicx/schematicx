@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
 
 const (
@@ -17,6 +19,7 @@ const (
 
 // TestMain puts a fake claude that is ready in front of PATH, so no test ever runs a real claude.
 func TestMain(m *testing.M) {
+	fakeclaude.Main()
 	dir, err := os.MkdirTemp("", "fake-claude-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

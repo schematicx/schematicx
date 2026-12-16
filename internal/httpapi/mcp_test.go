@@ -182,14 +182,14 @@ func TestMCP_PingAnswersAnEmptyObject(t *testing.T) {
 	}
 }
 
-func TestMCP_ToolsListAnswersReportWithItsSchema(t *testing.T) {
+func TestMCP_ToolsListAnswersReportAndFinishWithTheirSchemas(t *testing.T) {
 	// Given a running run with an MCP token at a station whose only listed tool is Edit
 	f := newMCPServer(t)
 
 	// When listing the tools
 	reply := call(t, f, "tools/list", "")
 
-	// Then the one tool is report, taking a progress string
+	// Then the tools are report, taking a progress string, and finish, taking a summary and a short phrase
 	var result struct {
 		Tools []struct {
 			Name        string `json:"name"`
@@ -202,12 +202,18 @@ func TestMCP_ToolsListAnswersReportWithItsSchema(t *testing.T) {
 	if err := json.Unmarshal(reply.Result, &result); err != nil {
 		t.Fatalf("decode %s: %v", reply.Result, err)
 	}
-	if len(result.Tools) != 1 || result.Tools[0].Name != "report" {
-		t.Fatalf("tools = %+v, want report only", result.Tools)
+	if len(result.Tools) != 2 || result.Tools[0].Name != "report" || result.Tools[1].Name != "finish" {
+		t.Fatalf("tools = %+v, want report and finish", result.Tools)
 	}
-	schema := result.Tools[0].InputSchema
-	if _, ok := schema.Properties["progress"]; schema.Type != "object" || !ok {
-		t.Errorf("report schema = %+v, want an object with progress", schema)
+	report := result.Tools[0].InputSchema
+	if _, ok := report.Properties["progress"]; report.Type != "object" || !ok {
+		t.Errorf("report schema = %+v, want an object with progress", report)
+	}
+	finish := result.Tools[1].InputSchema
+	_, hasSummary := finish.Properties["summary"]
+	_, hasShort := finish.Properties["short"]
+	if finish.Type != "object" || !hasSummary || !hasShort {
+		t.Errorf("finish schema = %+v, want an object with summary and short", finish)
 	}
 }
 
