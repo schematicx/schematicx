@@ -1,6 +1,7 @@
 import type { ChatEntry, ToolCall, WorkItemDetail } from '../data/types';
 import { issueUrl } from './WorkItemPage';
 import { OfflineBanner } from './OfflineBanner';
+import { RetryFailed } from './RetryFailed';
 import { useStickyScroll } from '../lib/useStickyScroll';
 
 export interface AgentChatProps {
@@ -10,6 +11,8 @@ export interface AgentChatProps {
   /** Scroll the output to this many pixels on mount instead of following the bottom. */
   scrollTo?: number;
   onRetry?: () => void;
+  /** The last Retry did not reach the server. */
+  retryFailed?: boolean;
 }
 
 function ToolRow({ tool, testid }: { tool: ToolCall; testid: string }) {
@@ -79,7 +82,7 @@ function Entry({ entry, station, n, onRetry }: { entry: ChatEntry; station: stri
 const STATUS_WORD = { running: 'running', done: 'finished', failed: 'failed' } as const;
 
 /** A work item's agent chat page: the issue, then the agent's output. No reply box. */
-export function AgentChat({ item, offline = false, scrollTo, onRetry }: AgentChatProps) {
+export function AgentChat({ item, offline = false, scrollTo, onRetry, retryFailed = false }: AgentChatProps) {
   const { ref: scroller, onScroll, atBottom, jumpToLatest } = useStickyScroll<HTMLDivElement>(item.chat, scrollTo);
 
   return (
@@ -103,6 +106,7 @@ export function AgentChat({ item, offline = false, scrollTo, onRetry }: AgentCha
           </header>
           <div className="ch-output" data-testid="work-item-output">
             {item.chat.map((e, i) => <Entry key={i} entry={e} station={item.station} n={i + 1} onRetry={onRetry} />)}
+            {retryFailed && <RetryFailed />}
           </div>
         </div>
       </div>

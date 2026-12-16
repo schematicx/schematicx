@@ -20,7 +20,8 @@ export const POLL_INTERVAL_MS = 5000;
 // The design asks for 520, but its ref settles at 509 once its fonts swap in; the ref is what pixel-diff compares.
 const SCROLL_MID = 509;
 
-// Answers `load`, asking again every POLL_INTERVAL_MS while the server can't be reached; `reload` asks once more.
+// Answers `load`, asking again every POLL_INTERVAL_MS while the server can't be reached or gives no usable answer;
+// `reload` asks once more.
 function useAnswer<R extends { kind: string }>(load: () => Promise<R>) {
   const [answer, setAnswer] = useState<Exclude<R, { kind: "offline" }>>();
   const [offline, setOffline] = useState(false);
@@ -28,13 +29,20 @@ function useAnswer<R extends { kind: string }>(load: () => Promise<R>) {
   useEffect(() => {
     let active = true;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    const tryLater = () => {
+      setOffline(true);
+      retry = setTimeout(attempt, POLL_INTERVAL_MS);
+    };
     const attempt = () =>
-      void load().then((result) => {
-        if (!active) return;
-        setOffline(result.kind === "offline");
-        if (result.kind === "offline") retry = setTimeout(attempt, POLL_INTERVAL_MS);
-        else setAnswer(result as Exclude<R, { kind: "offline" }>);
-      });
+      void load().then(
+        (result) => {
+          if (!active) return;
+          if (result.kind === "offline") return tryLater();
+          setOffline(false);
+          setAnswer(result as Exclude<R, { kind: "offline" }>);
+        },
+        () => active && tryLater(),
+      );
     attempt();
     return () => {
       active = false;
@@ -43,6 +51,17 @@ function useAnswer<R extends { kind: string }>(load: () => Promise<R>) {
   }, [load, round]);
   const reload = useCallback(() => setRound((r) => r + 1), []);
   return { answer, offline, reload };
+}
+
+// Retry for a failed work item; `failed` is set while the last Retry did not reach the server.
+function useRetry(api: Api, id: string, after: () => unknown) {
+  const [failed, setFailed] = useState(false);
+  const retry = useCallback(async () => {
+    const result = await api.retryWorkItem(id).catch(() => ({ kind: "offline" }) as const);
+    setFailed(result.kind === "offline");
+    if (result.kind === "ok") await after();
+  }, [api, id, after]);
+  return { retry, failed };
 }
 
 function WorkItems({ api, query }: { api: Api; query: string }) {
@@ -66,55 +85,70 @@ function WorkItems({ api, query }: { api: Api; query: string }) {
 
 function WorkItem({ api, id }: { api: Api; id: string }) {
   const { answer, offline, reload } = useAnswer(useCallback(() => api.getWorkItem(id), [api, id]));
+  const { retry, failed } = useRetry(api, id, reload);
   if (!answer) return offline ? <OfflineBanner /> : null;
-  async function retry() {
-    await api.retryWorkItem(id);
-    reload();
-  }
-  return <WorkItemPage item={answer.kind === "ok" ? answer.item : null} onRetry={() => void retry()} />;
+  const item = answer.kind === "ok" ? answer.item : null;
+  return <WorkItemPage item={item} onRetry={() => void retry()} retryFailed={failed} />;
 }
 
-// The work item, kept up to date by its event stream; while the stream is down it is polled and `offline` is set.
+// The work item, kept up to date by its event stream. While the stream is down, or an event shows a change was
+// missed, it is polled; `offline` is set while the stream is down or the first answer can't be had.
 function useLiveWorkItem(api: Api, id: string) {
   const [live, dispatch] = useReducer(reduceLiveWorkItem, NO_LIVE_WORK_ITEM);
   const [streamDown, setStreamDown] = useState(false);
   const [unreachable, setUnreachable] = useState(false);
 
   const refresh = useCallback(async () => {
-    const result = await api.getWorkItem(id);
-    setUnreachable(result.kind === "offline");
-    if (result.kind === "ok") dispatch({ type: "answer", item: result.item, seq: result.seq });
-    else if (result.kind === "not-found") dispatch({ type: "not-found" });
+    try {
+      const result = await api.getWorkItem(id);
+      setUnreachable(result.kind === "offline");
+      if (result.kind === "ok") dispatch({ type: "answer", item: result.item, seq: result.seq });
+      else if (result.kind === "not-found") dispatch({ type: "not-found" });
+    } catch {
+      setUnreachable(true);
+    }
   }, [api, id]);
 
   useEffect(() => {
+    let dropped = false;
     void refresh();
     return api.subscribeWorkItem(id, {
       onEvent: (event) => dispatch({ type: "event", event }),
-      onOpen: () => setStreamDown(false),
-      onError: () => setStreamDown(true),
+      onOpen: () => {
+        setStreamDown(false);
+        // Changes made while the stream was down are not sent again, so ask for them.
+        if (dropped) void refresh();
+        dropped = false;
+      },
+      onError: () => {
+        dropped = true;
+        setStreamDown(true);
+      },
     });
   }, [api, id, refresh]);
 
-  const offline = streamDown || (unreachable && live.item === undefined);
+  const behind = live.item !== undefined && live.pending.length > 0;
   useEffect(() => {
-    if (!offline) return;
+    if (behind) void refresh();
+  }, [behind, refresh]);
+
+  const offline = streamDown || (unreachable && live.item === undefined);
+  const polling = offline || behind;
+  useEffect(() => {
+    if (!polling) return;
     const poll = setInterval(() => void refresh(), POLL_INTERVAL_MS);
     return () => clearInterval(poll);
-  }, [offline, refresh]);
+  }, [polling, refresh]);
 
   return { item: live.item, offline, refresh };
 }
 
 function Chat({ api, id, agent, scrollTo }: { api: Api; id: string; agent: string; scrollTo?: number }) {
   const { item, offline, refresh } = useLiveWorkItem(api, id);
+  const { retry, failed } = useRetry(api, id, refresh);
   if (item === undefined) return offline ? <OfflineBanner /> : null;
   if (item === null || agent !== item.station.toLowerCase()) return <WorkItemPage item={null} />;
-  async function retry() {
-    await api.retryWorkItem(id);
-    await refresh();
-  }
-  return <AgentChat item={item} offline={offline} scrollTo={scrollTo} onRetry={() => void retry()} />;
+  return <AgentChat item={item} offline={offline} scrollTo={scrollTo} onRetry={() => void retry()} retryFailed={failed} />;
 }
 
 function Pages({ api }: { api: Api }) {

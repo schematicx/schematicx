@@ -110,14 +110,14 @@ export function applyWorkItemEvent(item: WorkItemDetail, event: WorkItemEventWir
   return { ...item, status, chat };
 }
 
-/** A chat's work item built from GET answers and stream events, which can arrive in either order. */
+/** A chat's work item built from GET answers and stream events, which can arrive in any order. */
 export interface LiveWorkItem {
   /** undefined until the first answer, null for an unknown id. */
   item: WorkItemDetail | null | undefined;
   /** The change count `item` holds. */
   seq: number;
-  /** Events that came before the first answer. */
-  early: WorkItemEventWire[];
+  /** Events not applied yet: they came before the first answer, or after a change `item` lacks. */
+  pending: WorkItemEventWire[];
 }
 
 export type LiveWorkItemChange =
@@ -125,23 +125,36 @@ export type LiveWorkItemChange =
   | { type: "not-found" }
   | { type: "event"; event: WorkItemEventWire };
 
-export const NO_LIVE_WORK_ITEM: LiveWorkItem = { item: undefined, seq: 0, early: [] };
+export const NO_LIVE_WORK_ITEM: LiveWorkItem = { item: undefined, seq: 0, pending: [] };
 
-function applyNewer(live: LiveWorkItem, event: WorkItemEventWire): LiveWorkItem {
-  if (!live.item || event.seq <= live.seq) return live;
-  return { ...live, item: applyWorkItemEvent(live.item, event), seq: event.seq };
+// Applies the pending events that follow on from `seq` without a gap; the rest wait for an answer that fills it.
+function settle(live: LiveWorkItem): LiveWorkItem {
+  if (!live.item) return live;
+  let { item, seq } = live;
+  const pending: WorkItemEventWire[] = [];
+  for (const event of [...live.pending].sort((a, b) => a.seq - b.seq)) {
+    if (event.seq <= seq) continue;
+    if (event.seq === seq + 1) {
+      item = applyWorkItemEvent(item, event);
+      seq = event.seq;
+    } else pending.push(event);
+  }
+  return { item, seq, pending };
 }
 
-/** Keeps the newest state: an answer older than what is shown is dropped, and an event the answer holds is skipped. */
+/**
+ * Keeps the newest state without losing a change: an answer older than what is shown is dropped, an event the shown
+ * state holds is skipped, and an event after a missed one waits until an answer brings the missed one.
+ */
 export function reduceLiveWorkItem(live: LiveWorkItem, change: LiveWorkItemChange): LiveWorkItem {
   switch (change.type) {
     case "not-found":
-      return { item: null, seq: 0, early: [] };
+      return { item: null, seq: 0, pending: [] };
     case "answer":
       if (live.item && change.seq < live.seq) return live;
-      return live.early.reduce(applyNewer, { item: change.item, seq: change.seq, early: [] });
+      return settle({ item: change.item, seq: change.seq, pending: live.pending });
     case "event":
-      if (live.item === undefined) return { ...live, early: [...live.early, change.event] };
-      return applyNewer(live, change.event);
+      if (live.item === null) return live;
+      return settle({ ...live, pending: [...live.pending, change.event] });
   }
 }

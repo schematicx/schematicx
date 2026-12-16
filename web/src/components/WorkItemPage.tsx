@@ -1,4 +1,5 @@
 import type { WorkItemDetail } from '../data/types';
+import { RetryFailed } from './RetryFailed';
 import { CheckIcon } from './Shell';
 
 export function chatHref(item: WorkItemDetail) {
@@ -21,10 +22,12 @@ export interface WorkItemPageProps {
   /** The work item, or null for an unknown address. */
   item: WorkItemDetail | null;
   onRetry?: () => void;
+  /** The last Retry did not reach the server. */
+  retryFailed?: boolean;
 }
 
 /** A work item's page: header, status banner, Timeline (its one agent) and Issue. */
-export function WorkItemPage({ item, onRetry }: WorkItemPageProps) {
+export function WorkItemPage({ item, onRetry, retryFailed = false }: WorkItemPageProps) {
   if (!item) return <WorkItemNotFound />;
   const href = chatHref(item);
   return (
@@ -58,6 +61,7 @@ export function WorkItemPage({ item, onRetry }: WorkItemPageProps) {
               <a className="wk-btn" href={href} data-testid="open-agent">Open {item.station}</a>
             </div>
           </section>
+          {retryFailed && <RetryFailed />}
 
           <section aria-label="Timeline" data-testid="work-item-timeline">
             <div className="wk-section-head"><Chevron /><span className="wk-section-title">Timeline</span><span className="wk-section-count">1</span></div>
