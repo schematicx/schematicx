@@ -24,6 +24,8 @@ export interface WorkItemList {
   /** Newest first. */
   items: WorkItemSummary[];
   repositories: string[];
+  /** factory:<key> of the factory that triggerLabel starts; an issue needs both labels. */
+  factoryLabel: string;
   triggerLabel: string;
   /** Set when GitHub can't be read: the tool that is not signed in and the command that fixes it. */
   githubError: { tool: string; fix: string } | null;
@@ -116,7 +118,7 @@ export function createApi(
     },
 
     /**
-     * GET /api/work-items: 200 `{ items, repos, triggerLabel, github: { ok, error? } }`, items newest first.
+     * GET /api/work-items: 200 `{ items, repos, factoryLabel, triggerLabel, github: { ok, error? } }`, items newest first.
      * Each item is `{ id, issue, title, repo, station, status, startedAt, elapsedSeconds? }`; see WorkItemWire.
      */
     async getWorkItems() {
@@ -129,6 +131,7 @@ export function createApi(
         list: {
           items: body.items.map((item) => toWorkItemSummary(item)),
           repositories: body.repos,
+          factoryLabel: body.factoryLabel,
           triggerLabel: body.triggerLabel,
           githubError: !body.github.ok && body.github.error ? body.github.error : null,
         },

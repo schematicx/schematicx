@@ -49,6 +49,8 @@ type Retrier interface {
 type WorkItems struct {
 	// Repos are the GitHub repositories worked on, as owner/repo.
 	Repos []string
+	// FactoryLabel is the label, factory:<key>, that names the factory TriggerLabel starts.
+	FactoryLabel string
 	// TriggerLabel is the label that admits an issue into a factory.
 	TriggerLabel string
 	// GitHub tells whether GitHub can be read.
@@ -194,6 +196,7 @@ type workItemWire struct {
 type workItemsResponse struct {
 	Items        []workItemWire `json:"items"`
 	Repos        []string       `json:"repos"`
+	FactoryLabel string         `json:"factoryLabel"`
 	TriggerLabel string         `json:"triggerLabel"`
 	GitHub       GitHubStatus   `json:"github"`
 }
@@ -232,7 +235,7 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, now time.Time) workItemW
 }
 
 // listWorkItems handles GET /api/work-items: every work item newest first, at the state of its latest run, with the
-// repositories, the trigger label and whether GitHub can be read.
+// repositories, the factory and trigger labels and whether GitHub can be read.
 func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
 	stored, err := a.store.ListWorkItemsWithRuns(r.Context())
 	if err != nil {
@@ -251,6 +254,7 @@ func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
 	a.writeJSON(w, r, http.StatusOK, workItemsResponse{
 		Items:        items,
 		Repos:        repos,
+		FactoryLabel: a.workItems.FactoryLabel,
 		TriggerLabel: a.workItems.TriggerLabel,
 		GitHub:       a.workItems.GitHub(),
 	})

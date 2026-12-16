@@ -158,6 +158,7 @@ function workItems(overrides: Partial<WorkItemsResponse> = {}): RouteTable {
   const body: WorkItemsResponse = {
     items: ITEMS,
     repos: ["acme/layout-studio", "acme/billing"],
+    factoryLabel: "factory:minimal",
     triggerLabel: "ready",
     github: { ok: true },
     ...overrides,
@@ -165,9 +166,14 @@ function workItems(overrides: Partial<WorkItemsResponse> = {}): RouteTable {
   return { "GET /api/session": { status: 204 }, "GET /api/work-items": { status: 200, body } };
 }
 
-test("Given a server with no work items When the list loads Then the empty state names each repository and the label", async () => {
+test("Given a server with no work items When the list loads Then the empty state names each repository and both labels", async () => {
   // Given
-  const routes = workItems({ items: [], repos: ["acme/layout-studio", "acme/billing"], triggerLabel: "ready" });
+  const routes = workItems({
+    items: [],
+    repos: ["acme/layout-studio", "acme/billing"],
+    factoryLabel: "factory:minimal",
+    triggerLabel: "ready",
+  });
 
   // When
   renderApp(routes);
@@ -176,7 +182,8 @@ test("Given a server with no work items When the list loads Then the empty state
   const how = within(await screen.findByTestId("work-items-empty")).getByTestId("work-items-empty-how");
   expect(how.textContent).toContain("acme/layout-studio");
   expect(how.textContent).toContain("acme/billing");
-  expect(how.querySelector(".wi-label")?.textContent).toBe("ready");
+  const labels = Array.from(how.querySelectorAll(".wi-label"), (label) => label.textContent);
+  expect(labels).toEqual(["factory:minimal", "ready"]);
 });
 
 test("Given GitHub can't be read When the list loads Then it shows the GitHub error and still lists the work items", async () => {
@@ -296,7 +303,7 @@ test("Given an unreachable server When the list loads Then it shows the offline 
     "GET /api/work-items": () => {
       loads += 1;
       if (loads === 1) return "network down";
-      return { status: 200, body: { items: ITEMS, repos: ["acme/web"], triggerLabel: "ready", github: { ok: true } } };
+      return { status: 200, body: { items: ITEMS, repos: ["acme/web"], factoryLabel: "factory:minimal", triggerLabel: "ready", github: { ok: true } } };
     },
   });
   await screen.findByTestId("offline-banner");
@@ -364,7 +371,7 @@ test("Given a server answering 503 When the list loads Then it shows the list on
     "GET /api/work-items": () => {
       loads += 1;
       if (loads === 1) return { status: 503 };
-      return { status: 200, body: { items: ITEMS, repos: ["acme/web"], triggerLabel: "ready", github: { ok: true } } };
+      return { status: 200, body: { items: ITEMS, repos: ["acme/web"], factoryLabel: "factory:minimal", triggerLabel: "ready", github: { ok: true } } };
     },
   });
   await screen.findByTestId("offline-banner");
