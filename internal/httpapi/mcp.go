@@ -7,11 +7,12 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"unicode/utf8"
 
 	"github.com/schematicx/schematicx/internal/run"
 )
 
-// maxMCPBody is the largest MCP request body accepted, in bytes.
+// maxMCPBody is the largest MCP request body accepted, in characters.
 const maxMCPBody = 100_000
 
 // defaultMCPProtocolVersion is answered to an initialize that names no protocol version.
@@ -68,7 +69,7 @@ func (a *api) mcpMethodNotAllowed(w http.ResponseWriter, r *http.Request) {
 // mcp handles POST /mcp/{token}, the MCP endpoint of the running run whose token is token: one JSON-RPC 2.0 message
 // per request, answered as one JSON body. It serves initialize, ping, tools/list and tools/call; a notification
 // answers 202 without a body. An unknown token or a run that is not running answers 404, and a body over 100 000
-// bytes 413.
+// characters 413.
 func (a *api) mcp(w http.ResponseWriter, r *http.Request) {
 	tools, ok, err := a.mcpTools.MCPTools(r.Context(), r.PathValue("token"))
 	if err != nil {
@@ -79,9 +80,9 @@ func (a *api) mcp(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, http.StatusNotFound, "no such run")
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxMCPBody))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxMCPBody*utf8.UTFMax))
 	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
+	if errors.As(err, &tooLarge) || utf8.RuneCount(body) > maxMCPBody {
 		a.writeError(w, r, http.StatusRequestEntityTooLarge, "the request body is too large")
 		return
 	}

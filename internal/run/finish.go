@@ -28,7 +28,7 @@ const (
 const NoValidOutcomeReason = "no valid outcome"
 
 var (
-	nextLine = regexp.MustCompile(`(?i)\s*\bNext:[^\n]*$`)
+	nextLine = regexp.MustCompile(`(?i)(?:^|\n)[ \t]*Next:[^\n]*\s*$`)
 	markup   = regexp.MustCompile("[`*_~<>\\[\\]|\\\\]")
 )
 

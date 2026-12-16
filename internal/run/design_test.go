@@ -147,6 +147,20 @@ func TestFetchDesign_WritesAFileFromAListedHostWithTheRightHashIntoTheGitIgnored
 	}
 }
 
+func TestFetchDesign_WritesAFileNamedOnALineEndingInCRLF(t *testing.T) {
+	// Given an issue body with Windows line endings naming mock.png on a listed host with its sha256
+	server := newDesignHost(t)
+	body := "Label the save button.\r\n\r\n" + designLine(server.URL+"/files/mock.png", mockPNG) + "\r\n"
+
+	// When the agent calls fetch_design
+	got := fetchDesignRun(t, body, "{}", serving(server))
+
+	// Then design/mock.png holds the file
+	if diff := cmp.Diff(map[string][]byte{"mock.png": mockPNG}, got.files); diff != "" {
+		t.Errorf("design folder (-want +got):\n%s", diff)
+	}
+}
+
 func TestFetchDesign_WritesNothingForARefusedFileAndNamesTheReason(t *testing.T) {
 	server := newDesignHost(t)
 	tests := []struct {

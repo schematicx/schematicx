@@ -30,7 +30,7 @@ const maxDesignBytes = 10 << 20
 // designDir is the worktree folder design files go to; it is git-ignored through the clone's info/exclude.
 const designDir = "design"
 
-var designLine = regexp.MustCompile(`(?m)^[ \t]*Design:[ \t]*(\S+)[ \t]+sha256:(\S*)[ \t]*$`)
+var designLine = regexp.MustCompile(`(?m)^[ \t]*Design:[ \t]*(\S+)[ \t]+sha256:(\S*)[ \t]*\r?$`)
 
 // designRef is one `Design: <url> sha256:<hex>` line of an issue body.
 type designRef struct {

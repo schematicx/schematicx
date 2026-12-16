@@ -343,6 +343,20 @@ func TestMCP_RefusesABodyOver100000Characters(t *testing.T) {
 	}
 }
 
+func TestMCP_AcceptsABodyOf100000CharactersThatTakeMoreBytes(t *testing.T) {
+	// Given a running run with an MCP token
+	f := newMCPServer(t)
+
+	// When posting a ping whose id holds 50 000 two-byte characters, well under 100 000 characters in all
+	body := `{"jsonrpc":"2.0","id":"` + strings.Repeat("é", 50_000) + `","method":"ping"}`
+	r := postMCP(t, f, body)
+
+	// Then it answers 200
+	if r.status != http.StatusOK {
+		t.Errorf("status = %d, want 200", r.status)
+	}
+}
+
 func TestMCP_GetAnswers405AllowingPost(t *testing.T) {
 	// Given a running run with an MCP token
 	f := newMCPServer(t)

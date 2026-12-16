@@ -99,6 +99,25 @@ func TestRunOnce_EndsTheRunDoneWithWhatTheAgentHandedInThroughFinish(t *testing.
 	}
 }
 
+func TestRunOnce_KeepsASummaryLineThatOnlyContainsNextAndAddsTheNextLine(t *testing.T) {
+	// Given a claude that calls finish with a summary whose last line has "Next:" inside it
+	f := newFixture(t, "")
+	fakeClaudeStream(t, "success.jsonl",
+		`finish '{"summary":"Updated Next: the button now works","short":"labelled the button"}'`)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the summary keeps that line whole and ends in the factory's Next line
+	d := detail(t, f.store)
+	want := "Updated Next: the button now works\nNext: **Review**"
+	if d.Run == nil || d.Run.Finish.Summary != want {
+		t.Errorf("run = %+v, want summary %q", d.Run, want)
+	}
+}
+
 func TestFinish_RefusesWithAnErrorResultThatLeavesTheRunRunning(t *testing.T) {
 	tests := []struct {
 		name string
