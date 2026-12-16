@@ -197,6 +197,52 @@ func TestAskPerson_ASecondAskInTheSameTurnAnswersThatTheAgentAlreadyAsked(t *tes
 	}
 }
 
+func TestAskPerson_AnAskAfterTheFirstHasParkedTheRunAnswersThatTheAgentAlreadyAsked(t *testing.T) {
+	// Given a station listing ask_person and a claude that asks, and once that ask has answered asks again
+	f := newFixture(t, "")
+	withAskPerson(f)
+	out := filepath.Join(t.TempDir(), "answer")
+	askingClaude(t, "tool ask_person '"+`{"question":"First?"}`+"'\n"+
+		"tool ask_person '"+`{"question":"Second?"}`+"' '"+out+"'")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the second ask answered that the agent already asked, and the run waits with the first question
+	answer := readToolAnswer(t, out)
+	if !answer.IsError || answer.Content[0].Text != "you already asked; end your turn" {
+		t.Errorf("answer = %+v, want the error that the agent already asked", answer)
+	}
+	if d := detail(t, f.store); d.Run.Status != run.Waiting || d.Run.Question != "First?" {
+		t.Errorf("run = %+v, want waiting with the first question", d.Run)
+	}
+}
+
+func TestAskPerson_AnotherToolCalledInTheTurnAfterTheAskAnswersThatTheRunHasEnded(t *testing.T) {
+	// Given a station listing ask_person and a claude that asks, and once that ask has answered calls finish
+	f := newFixture(t, "")
+	withAskPerson(f)
+	out := filepath.Join(t.TempDir(), "answer")
+	askingClaude(t, "tool ask_person '"+`{"question":"First?"}`+"'\n"+
+		"tool finish '"+fakeclaude.OKFinishArgs+"' '"+out+"'")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then finish answered that the run has ended, and the run still waits
+	answer := readToolAnswer(t, out)
+	if !answer.IsError || !strings.HasPrefix(answer.Content[0].Text, "the run has ended") {
+		t.Errorf("answer = %+v, want the error that the run has ended", answer)
+	}
+	if d := detail(t, f.store); d.Run.Status != run.Waiting {
+		t.Errorf("run = %+v, want waiting", d.Run)
+	}
+}
+
 func TestAskPerson_TheTokenOfAWaitingRunAnswers404(t *testing.T) {
 	// Given a station listing ask_person and a claude that notes its MCP config and asks the person, run to its end
 	f := newFixture(t, "")

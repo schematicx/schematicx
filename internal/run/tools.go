@@ -119,14 +119,20 @@ type ToolSet struct {
 	runner  *Runner
 }
 
-// MCPTools returns the tools of the running run whose MCP token is token, and false when no running run has it.
+// MCPTools returns the tools of the run whose MCP token is token, and false when no run has it that is running or
+// still in the turn that asked the person.
 func (r *Runner) MCPTools(ctx context.Context, token string) (ToolSet, bool, error) {
 	if token == "" {
 		return ToolSet{}, false, nil
 	}
-	rr, ok, err := r.Store.RunningRunByMCPTokenHash(ctx, hashToken(token))
+	rr, ok, err := r.Store.LiveRunByMCPTokenHash(ctx, hashToken(token))
 	if err != nil || !ok {
 		return ToolSet{}, false, err
+	}
+	if rr.Waiting {
+		if box, live := r.finishBox(rr.ID); !live || !box.hasAsked() {
+			return ToolSet{}, false, nil
+		}
 	}
 	_, station, _ := r.findStation(rr.Factory, rr.Station)
 	return ToolSet{run: rr, station: station, runner: r}, true, nil
@@ -147,6 +153,11 @@ func (s ToolSet) List() []ToolInfo {
 func (s ToolSet) Call(ctx context.Context, name string, args json.RawMessage) (ToolResult, error) {
 	if box, ok := s.runner.finishBox(s.run.ID); ok && box.finished() {
 		return runEnded, nil
+	} else if ok && box.hasAsked() {
+		if name == askPersonName {
+			return alreadyAsked, nil
+		}
+		return runEnded, nil
 	}
 	for _, t := range offeredAt(s.station) {
 		if t.name == name {
@@ -155,6 +166,8 @@ func (s ToolSet) Call(ctx context.Context, name string, args json.RawMessage) (T
 	}
 	return ToolResult{Text: fmt.Sprintf("The tool %s is not offered at station %s.", name, s.run.Station), IsError: true}, nil
 }
+
+var alreadyAsked = ToolResult{Text: "you already asked; end your turn", IsError: true}
 
 var runEnded = ToolResult{Text: "the run has ended, so it can no longer change the ticket; end your turn", IsError: true}
 

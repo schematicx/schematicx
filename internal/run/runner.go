@@ -73,10 +73,10 @@ type Store interface {
 	// CountedVisits is the number of done runs at station on run runID's work item that count toward its limit:
 	// those after the latest run that failed with limitReason and was retried, which starts a fresh allowance.
 	CountedVisits(ctx context.Context, runID int64, station, limitReason string) (int, error)
-	// SetRunMCPTokenHash stores the SHA-256 hex of run runID's MCP token; RunningRunByMCPTokenHash finds the running run
-	// with that hash, answering false when none has it.
+	// SetRunMCPTokenHash stores the SHA-256 hex of run runID's MCP token; LiveRunByMCPTokenHash finds the running or
+	// waiting run with that hash, answering false when none has it.
 	SetRunMCPTokenHash(ctx context.Context, runID int64, hash string) error
-	RunningRunByMCPTokenHash(ctx context.Context, hash string) (StationRun, bool, error)
+	LiveRunByMCPTokenHash(ctx context.Context, hash string) (StationRun, bool, error)
 	// SetPullRequest records the PR number at url as run runID's work item's pull request; PullRequest returns it,
 	// number 0 when it has none.
 	SetPullRequest(ctx context.Context, runID int64, number int, url string) error

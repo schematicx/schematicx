@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -502,8 +503,8 @@ func (a *api) replyToAgent(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Text *string `json:"text"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxReplyBody)).Decode(&body); err != nil ||
-		body.Text == nil {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxReplyBody))
+	if err := dec.Decode(&body); err != nil || body.Text == nil || !errors.Is(dec.Decode(&struct{}{}), io.EOF) {
 		a.writeError(w, r, http.StatusBadRequest, "the body must be {\"text\": \"…\"}")
 		return
 	}

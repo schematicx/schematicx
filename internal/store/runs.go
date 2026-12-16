@@ -562,10 +562,10 @@ func (s *Store) SetRunMCPTokenHash(ctx context.Context, runID int64, hash string
 	return nil
 }
 
-// RunningRunByMCPTokenHash returns the running run whose MCP token has the SHA-256 hex hash, and false when no
-// running run has it.
-func (s *Store) RunningRunByMCPTokenHash(ctx context.Context, hash string) (run.StationRun, bool, error) {
-	row, err := New(s.reader).RunningRunByMCPTokenHash(ctx, hash)
+// LiveRunByMCPTokenHash returns the running or waiting run whose MCP token has the SHA-256 hex hash, and false when
+// no such run has it.
+func (s *Store) LiveRunByMCPTokenHash(ctx context.Context, hash string) (run.StationRun, bool, error) {
+	row, err := New(s.reader).LiveRunByMCPTokenHash(ctx, hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return run.StationRun{}, false, nil
 	}
@@ -577,6 +577,7 @@ func (s *Store) RunningRunByMCPTokenHash(ctx context.Context, hash string) (run.
 		Factory:    row.Factory,
 		Station:    row.Station,
 		RunStation: row.RunStation,
+		Waiting:    run.Status(row.Status) == run.Waiting,
 	}, true, nil
 }
 

@@ -63,6 +63,8 @@ func TestReplyToAgent_AnswersBadRequestForATextThatIsMissingEmptyTooLongOrMalfor
 		"blank":     `{"text":"  "}`,
 		"too long":  `{"text":"` + strings.Repeat("ä", 20_001) + `"}`,
 		"malformed": `{"text":`,
+		"trailing":  `{"text":"yes"}junk`,
+		"two":       `{"text":"yes"}{"text":"no"}`,
 		"not text":  `{"text":7}`,
 	}
 	for name, reply := range cases {

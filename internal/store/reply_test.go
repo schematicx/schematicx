@@ -176,7 +176,7 @@ func TestResumeRun_MovesTheRepliedRunToRunningAndOffTheRepliedList(t *testing.T)
 	if replied, err := s.ListRepliedRuns(t.Context()); err != nil || len(replied) != 0 {
 		t.Errorf("replied = %+v, %v; want none", replied, err)
 	}
-	if _, found, err := s.RunningRunByMCPTokenHash(t.Context(), "old"); err != nil || found {
+	if _, found, err := s.LiveRunByMCPTokenHash(t.Context(), "old"); err != nil || found {
 		t.Errorf("run by old token found = %v, %v; want not found", found, err)
 	}
 }

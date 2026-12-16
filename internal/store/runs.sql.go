@@ -633,6 +633,41 @@ func (q *Queries) ListWaitingWorkItems(ctx context.Context) ([]WorkItem, error) 
 	return items, nil
 }
 
+const liveRunByMCPTokenHash = `-- name: LiveRunByMCPTokenHash :one
+SELECT runs.id, work_items.letter, work_items.number, work_items.repo, work_items.factory, work_items.station,
+    runs.station AS run_station, runs.status
+FROM runs
+JOIN work_items ON work_items.id = runs.work_item_id
+WHERE runs.mcp_token_hash = ? AND runs.mcp_token_hash != '' AND runs.status IN ('running', 'waiting')
+`
+
+type LiveRunByMCPTokenHashRow struct {
+	ID         int64
+	Letter     string
+	Number     int64
+	Repo       string
+	Factory    string
+	Station    string
+	RunStation string
+	Status     string
+}
+
+func (q *Queries) LiveRunByMCPTokenHash(ctx context.Context, mcpTokenHash string) (LiveRunByMCPTokenHashRow, error) {
+	row := q.db.QueryRowContext(ctx, liveRunByMCPTokenHash, mcpTokenHash)
+	var i LiveRunByMCPTokenHashRow
+	err := row.Scan(
+		&i.ID,
+		&i.Letter,
+		&i.Number,
+		&i.Repo,
+		&i.Factory,
+		&i.Station,
+		&i.RunStation,
+		&i.Status,
+	)
+	return i, err
+}
+
 const markWorkItemBranchMadeForRun = `-- name: MarkWorkItemBranchMadeForRun :execrows
 UPDATE work_items SET branch_made = 1
 WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?)
@@ -708,39 +743,6 @@ func (q *Queries) ResumeRun(ctx context.Context, id int64) (int64, error) {
 		return 0, err
 	}
 	return result.RowsAffected()
-}
-
-const runningRunByMCPTokenHash = `-- name: RunningRunByMCPTokenHash :one
-SELECT runs.id, work_items.letter, work_items.number, work_items.repo, work_items.factory, work_items.station,
-    runs.station AS run_station
-FROM runs
-JOIN work_items ON work_items.id = runs.work_item_id
-WHERE runs.mcp_token_hash = ? AND runs.mcp_token_hash != '' AND runs.status = 'running'
-`
-
-type RunningRunByMCPTokenHashRow struct {
-	ID         int64
-	Letter     string
-	Number     int64
-	Repo       string
-	Factory    string
-	Station    string
-	RunStation string
-}
-
-func (q *Queries) RunningRunByMCPTokenHash(ctx context.Context, mcpTokenHash string) (RunningRunByMCPTokenHashRow, error) {
-	row := q.db.QueryRowContext(ctx, runningRunByMCPTokenHash, mcpTokenHash)
-	var i RunningRunByMCPTokenHashRow
-	err := row.Scan(
-		&i.ID,
-		&i.Letter,
-		&i.Number,
-		&i.Repo,
-		&i.Factory,
-		&i.Station,
-		&i.RunStation,
-	)
-	return i, err
 }
 
 const setRunMCPTokenHash = `-- name: SetRunMCPTokenHash :execrows

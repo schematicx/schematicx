@@ -104,7 +104,7 @@ func (b *finishBox) startAsking() (refusal ToolResult, ok bool) {
 	defer b.mu.Unlock()
 	switch {
 	case b.asking || b.asked:
-		return ToolResult{Text: "you already asked; end your turn", IsError: true}, false
+		return alreadyAsked, false
 	case b.finish != nil || b.failure != "":
 		return runEnded, false
 	}

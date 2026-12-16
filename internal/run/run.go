@@ -111,6 +111,8 @@ type StationRun struct {
 	Factory    string
 	Station    string
 	RunStation string
+	// Waiting is set when the run's agent has asked the person and the run waits for the reply.
+	Waiting bool
 }
 
 // Entry is one thing that happened in a run, oldest first: the issue it started from, a message, the outcome.
