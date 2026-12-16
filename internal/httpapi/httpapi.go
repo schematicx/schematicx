@@ -31,7 +31,7 @@ type api struct {
 
 // New returns the router: the built client's files at / and the API under /api/, where every path but POST
 // /api/session needs a session. Sessions last idleDays days unused; now is the clock, so tests can move it. Every
-// request must name listen (host:port), or localhost with its port, as its Host, and a non-GET/HEAD request with an
+// request must name listen (host:port), or localhost with its port, as its Host, and a non-GET request with an
 // Origin must come from http:// plus one of those; anything else answers 403 before any route runs.
 func New(logger *slog.Logger, s *store.Store, listen string, idleDays int, now func() time.Time) http.Handler {
 	client, err := fs.Sub(web.FS, "dist")
@@ -69,7 +69,7 @@ func (a *api) requireLocalHost(listen string, next http.Handler) http.Handler {
 			a.writeError(w, r, http.StatusForbidden, "forbidden host")
 			return
 		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		if r.Method != http.MethodGet {
 			if origin, ok := r.Header["Origin"]; ok {
 				host, isHTTP := strings.CutPrefix(origin[0], "http://")
 				if !isHTTP || !isAllowed(host) {

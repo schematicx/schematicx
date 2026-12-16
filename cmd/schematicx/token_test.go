@@ -2,13 +2,16 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/access"
 )
@@ -39,6 +42,71 @@ func TestTokenReset_StoresTheHashOfTheNewlyPrintedToken(t *testing.T) {
 	}
 	if got == hashBefore {
 		t.Errorf("stored hash unchanged from init's")
+	}
+}
+
+func postSignIn(t *testing.T, base, token string) *http.Response {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	body := strings.NewReader(`{"token":"` + token + `"}`)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/session", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST /api/session: %v", err)
+	}
+	_ = resp.Body.Close()
+	return resp
+}
+
+func sessionStatus(t *testing.T, base string, cookie *http.Cookie) int {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/session", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(cookie)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /api/session: %v", err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode
+}
+
+func TestTokenReset_SignsOutARunningServersSessionsAndOnlyTheNewTokenSignsIn(t *testing.T) {
+	// Given a started server on an init home, and a browser signed in to it with init's token
+	home := t.TempDir()
+	oldToken := tokenLine.FindString(mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes"))
+	base, _ := startOnFreePort(t, home)
+	signedIn := postSignIn(t, base, oldToken)
+	if signedIn.StatusCode != http.StatusNoContent || len(signedIn.Cookies()) == 0 {
+		t.Fatalf("sign in with init's token = %d with cookies %v, want 204 and a cookie",
+			signedIn.StatusCode, signedIn.Cookies())
+	}
+	cookie := signedIn.Cookies()[0]
+
+	// When running token reset on that home while the server runs
+	code, stdout, stderr := runCommand("token", "reset", "--home", home)
+	if code != 0 {
+		t.Fatalf("token reset = %d, stderr %q; want 0", code, stderr)
+	}
+	newToken := tokenLine.FindString(stdout)
+
+	// Then the old cookie and the old token answer 401, and the printed token signs in with 204
+	if got := sessionStatus(t, base, cookie); got != http.StatusUnauthorized {
+		t.Errorf("GET /api/session with the old cookie = %d, want 401", got)
+	}
+	if got := postSignIn(t, base, oldToken).StatusCode; got != http.StatusUnauthorized {
+		t.Errorf("sign in with the old token = %d, want 401", got)
+	}
+	if got := postSignIn(t, base, newToken).StatusCode; got != http.StatusNoContent {
+		t.Errorf("sign in with the new token = %d, want 204", got)
 	}
 }
 
