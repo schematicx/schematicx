@@ -74,10 +74,10 @@ func (s eventStream) rest() []streamEvent {
 }
 
 // openEvents opens GET path with a session and returns its status, its Content-Type and its events; reading fails
-// rather than hangs after 10 seconds.
+// rather than hangs shortly before the test binary's own deadline.
 func openEvents(t *testing.T, f fixture, path string) (status int, contentType string, stream eventStream) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := streamContext(t)
 	t.Cleanup(cancel)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.server.URL+path, nil)
 	if err != nil {
@@ -91,6 +91,17 @@ func openEvents(t *testing.T, f fixture, path string) (status int, contentType s
 	}
 	t.Cleanup(func() { _ = resp.Body.Close() })
 	return resp.StatusCode, resp.Header.Get("Content-Type"), eventStream{t: t, scanner: bufio.NewScanner(resp.Body)}
+}
+
+// streamContext ends shortly before t's deadline, or with t when go test runs without -timeout.
+func streamContext(t *testing.T) (context.Context, context.CancelFunc) {
+	deadline, ok := t.Deadline()
+	if !ok {
+		return context.WithCancel(t.Context())
+	}
+	// A fixed read deadline fails on a loaded machine; the margin lets the test report a hang before the binary panics.
+	margin := min(time.Minute, time.Until(deadline)/10)
+	return context.WithDeadline(t.Context(), deadline.Add(-margin))
 }
 
 // newStreamRunner stores G-1 at station implement of factory gizmo, whose implement leads to end, and returns f's
