@@ -61,7 +61,7 @@ tools:
   - create_issue: { max_open: 3, approval: none, into: feature }
 next: { pass: merge, changes: review }
 waits_for: pr_merged
-spawns: [implement]
+spawns: [merge]
 context: resume
 model: claude-sonnet-5-5
 time_limit: 2h
@@ -105,7 +105,7 @@ The prompt.
 				},
 				Next:      definition.Next{Outcomes: map[string]string{"pass": "merge", "changes": "review"}},
 				WaitsFor:  "pr_merged",
-				Spawns:    []string{"implement"},
+				Spawns:    []string{"merge"},
 				Context:   "resume",
 				Model:     "claude-sonnet-5-5",
 				TimeLimit: 2 * time.Hour,
@@ -767,6 +767,120 @@ func TestRead_AcceptsAnAgentStationThatWaitsAndHasOutcomes(t *testing.T) {
 	writeMinimalFactory(t, dir)
 	writeFile(t, dir, "factories/minimal/stations/answer.md",
 		"---\nstarts_on: { label: ready }\ntools: [Bash]\nwaits_for: pr_merged\nnext: { pass: end, fail: answer }\n---\nA.\n")
+
+	// When reading it
+	_, err := definition.Read(dir)
+	// Then there are no problems
+	if err != nil {
+		t.Errorf("Read error = %v, want none", err)
+	}
+}
+
+func TestRead_RefusesSpawnsThatCannotWork(t *testing.T) {
+	tests := []struct {
+		name        string
+		station     string
+		front       string
+		wantKey     string
+		wantMessage string
+	}{
+		{
+			name:        "spawning itself",
+			station:     "answer",
+			front:       "starts_on: { label: ready }\nspawns: [answer]\nnext: end",
+			wantKey:     "spawns",
+			wantMessage: "answer spawns itself: list other stations",
+		},
+		{
+			name:        "an unknown target",
+			station:     "answer",
+			front:       "starts_on: { label: ready }\nspawns: [missing]\nnext: end",
+			wantKey:     "spawns",
+			wantMessage: "no station missing in factory minimal",
+		},
+		{
+			name:        "a wait-station target",
+			station:     "answer",
+			front:       "starts_on: { label: ready }\nspawns: [approve]\nnext: end",
+			wantKey:     "spawns",
+			wantMessage: "approve is a wait station: it has no agent to spawn",
+		},
+		{
+			name:        "a wait station with spawns",
+			station:     "approve",
+			front:       "waits_for: person_approval\nspawns: [merge]\nnext: end",
+			wantKey:     "spawns",
+			wantMessage: "a wait station has no agent to spawn helpers",
+		},
+		{
+			name:        "a duplicate target",
+			station:     "answer",
+			front:       "starts_on: { label: ready }\nspawns: [merge, merge]\nnext: end",
+			wantKey:     "spawns",
+			wantMessage: "merge is listed more than once",
+		},
+		{
+			name:        "spawn under tools",
+			station:     "answer",
+			front:       "starts_on: { label: ready }\ntools: [spawn]\nnext: end",
+			wantKey:     "tools",
+			wantMessage: "spawn comes with spawns: list the stations under spawns instead",
+		},
+		{
+			name:        "wait under tools",
+			station:     "answer",
+			front:       "starts_on: { label: ready }\ntools: [wait]\nnext: end",
+			wantKey:     "tools",
+			wantMessage: "wait comes with spawns: list the stations under spawns instead",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a factory with an agent station answer, a wait station approve and an agent station merge
+			dir := t.TempDir()
+			writeMinimalFactory(t, dir)
+			files := map[string]string{
+				"answer":  "---\nstarts_on: { label: ready }\nnext: end\n---\nA.\n",
+				"approve": "---\nwaits_for: person_approval\nnext: end\n---\n",
+				"merge":   "---\nnext: end\n---\nM.\n",
+			}
+			body := "A.\n"
+			if tc.station == "approve" {
+				body = ""
+			}
+			files[tc.station] = "---\n" + tc.front + "\n---\n" + body
+			for name, content := range files {
+				writeFile(t, dir, "factories/minimal/stations/"+name+".md", content)
+			}
+
+			// When reading it
+			_, err := definition.Read(dir)
+
+			// Then exactly one problem names the station's file, the key and the message
+			var problems definition.Problems
+			if !errors.As(err, &problems) {
+				t.Fatalf("Read error = %v, want Problems", err)
+			}
+			want := definition.Problems{{
+				File:    "factories/minimal/stations/" + tc.station + ".md",
+				Key:     tc.wantKey,
+				Message: tc.wantMessage,
+			}}
+			if diff := cmp.Diff(want, problems); diff != "" {
+				t.Errorf("problems mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestRead_AcceptsAStationThatSpawnsTwoAgentStations(t *testing.T) {
+	// Given a station that spawns review and implement, both agent stations
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/build.md",
+		"---\nstarts_on: { label: ready }\nspawns: [review, implement]\nnext: end\n---\nB.\n")
+	writeFile(t, dir, "factories/minimal/stations/review.md", "---\nnext: end\n---\nR.\n")
+	writeFile(t, dir, "factories/minimal/stations/implement.md", "---\nnext: end\n---\nI.\n")
 
 	// When reading it
 	_, err := definition.Read(dir)
