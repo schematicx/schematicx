@@ -22,9 +22,15 @@ const FactoryLabelPrefix = "factory:"
 // DefaultPollInterval is how often GitHub is polled for labelled issues.
 const DefaultPollInterval = 60 * time.Second
 
-// Issues lists a repository's open issues carrying a label.
+// Issues lists a repository's open issues carrying a label, and who last added each label of an issue.
 type Issues interface {
 	ListOpenIssues(ctx context.Context, repo, label string) ([]github.Issue, error)
+	LabelAdders(ctx context.Context, repo string, number int) (map[string]string, error)
+}
+
+// Trust says whether a GitHub login may start work by labelling an issue.
+type Trust interface {
+	Trusted(login string) bool
 }
 
 // Store keeps work items.
@@ -35,7 +41,9 @@ type Store interface {
 
 // Poller admits labelled GitHub issues as work items.
 type Poller struct {
-	Issues     Issues
+	Issues Issues
+	// Trust decides whose labels admit an issue; nil trusts nobody.
+	Trust      Trust
 	Store      Store
 	Definition definition.Definition
 	// Repos are the GitHub repositories polled, as owner/repo.
@@ -47,6 +55,8 @@ type Poller struct {
 
 	mu      sync.Mutex
 	problem *GitHubProblem
+	// untrustedLogged holds the issues already logged as labelled by an untrusted login, keyed by untrustedKey.
+	untrustedLogged map[string]bool
 }
 
 // GitHubProblem is why the last poll could not read GitHub: the tool that is not signed in and what fixes it.
@@ -181,6 +191,13 @@ func (p *Poller) pollFactory(ctx context.Context, repo string, f definition.Fact
 		if known {
 			continue
 		}
+		trusted, err := p.labelledByTrusted(ctx, repo, issue, station, f)
+		if err != nil {
+			return err
+		}
+		if !trusted {
+			continue
+		}
 		_, err = p.Store.InsertWorkItem(ctx, WorkItem{
 			Factory:        f.Key,
 			Letter:         f.Letter,
@@ -198,6 +215,56 @@ func (p *Poller) pollFactory(ctx context.Context, repo string, f definition.Fact
 		}
 	}
 	return nil
+}
+
+// labelledByTrusted reports whether the latest adders of station's trigger label and of f's label are both trusted,
+// logging the first that is not once per issue and label set. A label never seen added counts as untrusted.
+func (p *Poller) labelledByTrusted(ctx context.Context, repo string, issue github.Issue, station string,
+	f definition.Factory,
+) (bool, error) {
+	adders, err := p.Issues.LabelAdders(ctx, repo, issue.Number)
+	if err != nil {
+		return false, err
+	}
+	for _, label := range []string{triggerLabel(f, station), FactoryLabelPrefix + f.Key} {
+		login := adders[label]
+		if p.Trust != nil && p.Trust.Trusted(login) {
+			continue
+		}
+		if p.firstUntrustedLog(untrustedKey(repo, issue)) {
+			p.Logger.Info("skipping an issue: a label was added by a login that is not trusted",
+				"repo", repo, "issue", issue.Number, "label", label, "login", login)
+		}
+		return false, nil
+	}
+	return true, nil
+}
+
+func (p *Poller) firstUntrustedLog(key string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.untrustedLogged[key] {
+		return false
+	}
+	if p.untrustedLogged == nil {
+		p.untrustedLogged = map[string]bool{}
+	}
+	p.untrustedLogged[key] = true
+	return true
+}
+
+func untrustedKey(repo string, issue github.Issue) string {
+	labels := slices.Sorted(slices.Values(issue.Labels))
+	return fmt.Sprintf("%s#%d %s", strings.ToLower(repo), issue.Number, strings.Join(labels, ","))
+}
+
+func triggerLabel(f definition.Factory, station string) string {
+	for _, st := range f.Stations {
+		if st.Name == station {
+			return st.StartsOn.Label
+		}
+	}
+	return ""
 }
 
 // admittingStation returns the one starting station whose label issue carries, or "" when it carries none. An issue

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -37,6 +38,9 @@ type Client struct {
 	HTTP *http.Client
 	// Tokens is asked before every request.
 	Tokens TokenSource
+
+	loginMu sync.Mutex
+	login   string
 }
 
 type issueWire struct {
@@ -154,47 +158,12 @@ func (c *Client) token(ctx context.Context) (token, source string, err error) {
 	return token, "", err
 }
 
-// getPage returns one page of issues and its Link header. A 401 is an *UnauthorizedError; a failure to reach GitHub
-// stays the *url.Error the HTTP client gave. A body that breaks off or stalls past the client's timeout is a
-// *BodyReadError; a whole body that is not the expected JSON stays a JSON syntax or type error.
+// getPage returns one page of issues and its Link header, failing as get does.
 func (c *Client) getPage(ctx context.Context, pageURL string) ([]Issue, string, error) {
-	token, source, err := c.token(ctx)
-	if err != nil {
-		return nil, "", err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
-	if err != nil {
-		return nil, "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	httpClient := c.HTTP
-	if httpClient == nil {
-		httpClient = http.DefaultClient
-	}
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return nil, "", err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		if resp.StatusCode == http.StatusUnauthorized {
-			return nil, "", &UnauthorizedError{Source: source, Detail: strings.TrimSpace(string(detail))}
-		}
-		return nil, "", &StatusError{
-			Path: req.URL.Path, Code: resp.StatusCode, Status: resp.Status, Detail: strings.TrimSpace(string(detail)),
-		}
-	}
 	var wire []issueWire
-	if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
-		var syntax *json.SyntaxError
-		var typeErr *json.UnmarshalTypeError
-		if errors.As(err, &syntax) || errors.As(err, &typeErr) {
-			return nil, "", fmt.Errorf("decode GET %s: %w", req.URL.Path, err)
-		}
-		return nil, "", &BodyReadError{Path: req.URL.Path, Err: err}
+	link, err := c.get(ctx, pageURL, &wire)
+	if err != nil {
+		return nil, "", err
 	}
 	issues := make([]Issue, 0, len(wire))
 	for _, w := range wire {
@@ -213,7 +182,52 @@ func (c *Client) getPage(ctx context.Context, pageURL string) ([]Issue, string, 
 			PullRequest: len(w.PullRequest) > 0 && string(w.PullRequest) != "null",
 		})
 	}
-	return issues, resp.Header.Get("Link"), nil
+	return issues, link, nil
+}
+
+// get decodes the JSON GitHub answers at getURL into into and returns the Link header. A 401 is an
+// *UnauthorizedError; a failure to reach GitHub stays the *url.Error the HTTP client gave. A body that breaks off or
+// stalls past the client's timeout is a *BodyReadError; a whole body that is not the expected JSON stays a JSON syntax
+// or type error.
+func (c *Client) get(ctx context.Context, getURL string, into any) (string, error) {
+	token, source, err := c.token(ctx)
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, getURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	httpClient := c.HTTP
+	if httpClient == nil {
+		httpClient = http.DefaultClient
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		if resp.StatusCode == http.StatusUnauthorized {
+			return "", &UnauthorizedError{Source: source, Detail: strings.TrimSpace(string(detail))}
+		}
+		return "", &StatusError{
+			Path: req.URL.Path, Code: resp.StatusCode, Status: resp.Status, Detail: strings.TrimSpace(string(detail)),
+		}
+	}
+	if err := json.NewDecoder(resp.Body).Decode(into); err != nil {
+		var syntax *json.SyntaxError
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &syntax) || errors.As(err, &typeErr) {
+			return "", fmt.Errorf("decode GET %s: %w", req.URL.Path, err)
+		}
+		return "", &BodyReadError{Path: req.URL.Path, Err: err}
+	}
+	return resp.Header.Get("Link"), nil
 }
 
 var nextRel = regexp.MustCompile(`<([^>]+)>\s*;\s*rel="next"`)

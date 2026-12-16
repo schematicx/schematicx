@@ -1,4 +1,5 @@
-// Package github reads GitHub: the token to read it with and the open issues of a repository. It never writes.
+// Package github reads GitHub: the token to read it with, its login, and the issues of a repository and their label
+// events. It never writes.
 package github
 
 import (

@@ -44,6 +44,22 @@ func startOnFreePort(t *testing.T, home string) (string, func() startResult) {
 
 type staticToken string
 
+// serveTokensLoginAndLabelEvents answers /user with login factory-bot, and an issue's events with factory:minimal and
+// ready added by factory-bot, reporting whether r was one of those.
+func serveTokensLoginAndLabelEvents(w http.ResponseWriter, r *http.Request) bool {
+	switch {
+	case r.URL.Path == "/user":
+		_, _ = io.WriteString(w, `{"login":"factory-bot"}`)
+	case strings.HasSuffix(r.URL.Path, "/events"):
+		_, _ = io.WriteString(w, `[`+
+			`{"event":"labeled","label":{"name":"factory:minimal"},"actor":{"login":"factory-bot"},"created_at":"2026-12-01T10:00:00Z"},`+
+			`{"event":"labeled","label":{"name":"ready"},"actor":{"login":"factory-bot"},"created_at":"2026-12-01T10:00:00Z"}]`)
+	default:
+		return false
+	}
+	return true
+}
+
 func (s staticToken) Token(context.Context) (string, error) { return string(s), nil }
 
 // startWithOptions is startOnFreePort with every start option given.
@@ -432,6 +448,9 @@ func TestStart_AdmitsALabelledIssueFromGitHubIntoTheWorkItems(t *testing.T) {
 	home := t.TempDir()
 	token := tokenLine.FindString(mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes"))
 	fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveTokensLoginAndLabelEvents(w, r) {
+			return
+		}
 		if r.URL.Path != "/repos/acme/widgets/issues" || r.URL.Query().Get("labels") != "factory:minimal" {
 			_, _ = io.WriteString(w, "[]")
 			return
@@ -516,6 +535,9 @@ func TestStart_ShutsDownWithinTheTimeoutWhileAnEventStreamIsOpen(t *testing.T) {
 	home := t.TempDir()
 	token := tokenLine.FindString(mustInit(t, "--home", home, "--repo", clone, "--github", "acme/widgets", "--yes"))
 	fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveTokensLoginAndLabelEvents(w, r) {
+			return
+		}
 		if r.URL.Query().Get("labels") != "factory:minimal" {
 			_, _ = io.WriteString(w, "[]")
 			return
@@ -609,6 +631,9 @@ func runHome(t *testing.T) (home, clone, token string, opts startOptions) {
 	home = t.TempDir()
 	token = tokenLine.FindString(mustInit(t, "--home", home, "--repo", clone, "--github", "acme/widgets", "--yes"))
 	fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveTokensLoginAndLabelEvents(w, r) {
+			return
+		}
 		if r.URL.Query().Get("labels") != "factory:minimal" {
 			_, _ = io.WriteString(w, "[]")
 			return
