@@ -37,8 +37,8 @@ type startResult struct {
 func startOnFreePort(t *testing.T, home string) (string, func() startResult) {
 	t.Helper()
 	noIssues := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/user" {
-			_, _ = io.WriteString(w, `{"login":"factory-bot"}`)
+		if r.URL.Path == "/graphql" {
+			_, _ = io.WriteString(w, `{"data":{"viewer":{"login":"factory-bot"}}}`)
 			return
 		}
 		_, _ = io.WriteString(w, "[]")
@@ -49,12 +49,11 @@ func startOnFreePort(t *testing.T, home string) (string, func() startResult) {
 
 type staticToken string
 
-// serveTokensLoginAndLabelEvents answers /user with login factory-bot, and an issue's events with factory:minimal and
-// ready added by factory-bot, reporting whether r was one of those.
+// serveTokensLoginAndLabelEvents answers viewer and an issue's label events as factory-bot, reporting if r was either.
 func serveTokensLoginAndLabelEvents(w http.ResponseWriter, r *http.Request) bool {
 	switch {
-	case r.URL.Path == "/user":
-		_, _ = io.WriteString(w, `{"login":"factory-bot"}`)
+	case r.URL.Path == "/graphql":
+		_, _ = io.WriteString(w, `{"data":{"viewer":{"login":"factory-bot"}}}`)
 	case strings.HasSuffix(r.URL.Path, "/events"):
 		_, _ = io.WriteString(w, `[`+
 			`{"event":"labeled","label":{"name":"factory:minimal"},"actor":{"login":"factory-bot"},"created_at":"2026-12-01T10:00:00Z"},`+
@@ -483,14 +482,14 @@ func TestStart_AdmitsALabelledIssueFromGitHubIntoTheWorkItems(t *testing.T) {
 }
 
 func TestStart_WarnsOnceWhenTheTokensLoginCannotBeLearned(t *testing.T) {
-	// Given a fresh init home on acme/widgets and a fake GitHub refusing /user and /installation/repositories with 403
+	// Given a fresh init home on acme/widgets and a fake GitHub answering /graphql with a GraphQL error
 	home := t.TempDir()
 	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
 	listed := make(chan struct{}, 16)
 	fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/user", "/installation/repositories":
-			http.Error(w, `{"message":"Resource not accessible by integration"}`, http.StatusForbidden)
+		case "/graphql":
+			_, _ = io.WriteString(w, `{"errors":[{"message":"Resource not accessible by integration"}]}`)
 			return
 		case "/repos/acme/widgets/issues":
 			select {
@@ -804,7 +803,7 @@ func TestStart_FailsARunLeftRunningByARestartAndLetsItBeRetried(t *testing.T) {
 
 func TestStart_TrustsTheTokensNewLoginAfterARunsListIssuesAnswers401(t *testing.T) {
 	// Given a home on acme/widgets whose fake GitHub lists issues 7 and 8, with 7's labels added by old-bot and 8's by
-	// new-bot, answers /user old-bot first and new-bot after, and refuses list_issues' read with 401; and a claude that
+	// new-bot, answers viewer old-bot first and new-bot after, and refuses list_issues' read with 401; and a claude that
 	// calls list_issues and finishes
 	stream, err := filepath.Abs(filepath.Join("..", "..", "internal", "run", "testdata", "success.jsonl"))
 	if err != nil {
@@ -822,15 +821,15 @@ func TestStart_TrustsTheTokensNewLoginAfterARunsListIssuesAnswers401(t *testing.
 		[]byte(station), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var userReads atomic.Int32
+	var loginReads atomic.Int32
 	fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/user":
+		case "/graphql":
 			login := "new-bot"
-			if userReads.Add(1) == 1 {
+			if loginReads.Add(1) == 1 {
 				login = "old-bot"
 			}
-			_, _ = io.WriteString(w, `{"login":"`+login+`"}`)
+			_, _ = io.WriteString(w, `{"data":{"viewer":{"login":"`+login+`"}}}`)
 		case "/repos/acme/widgets/issues/7/events":
 			_, _ = io.WriteString(w, labelEventsBy("old-bot"))
 		case "/repos/acme/widgets/issues/8/events":
@@ -863,7 +862,7 @@ func TestStart_TrustsTheTokensNewLoginAfterARunsListIssuesAnswers401(t *testing.
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("M-2 was not admitted; /user was read %d times", userReads.Load())
+			t.Fatalf("M-2 was not admitted; /graphql was read %d times", loginReads.Load())
 		}
 	}
 }

@@ -85,7 +85,7 @@ func TestPollOnce_SkipsAnIssueWhoseFactoryLabelAStrangerAdded(t *testing.T) {
 }
 
 func TestPollOnce_AdmitsAnIssueLabelledByTheTokensLoginInAnotherCase(t *testing.T) {
-	// Given /user answering Bot-User, and acme/widgets#7 whose labels events say bot-user added
+	// Given viewer answering Bot-User, and acme/widgets#7 whose labels events say bot-user added
 	f := newPoller(t, &fakeGitHub{login: "Bot-User", repos: map[string][]fakeIssue{"acme/widgets": {{
 		number: 7, labels: []string{"factory:g", "ready"}, addedBy: map[string]string{"factory:g": "bot-user", "ready": "bot-user"},
 	}}}})
@@ -189,12 +189,12 @@ func TestPollOnce_TrustsOnlyTheListedLoginsWhileTheTokensLoginIsUnknown(t *testi
 }
 
 func TestPollOnce_SkipsALabelByTheTokensWouldBeLoginWhenTheLoginCannotBeLearned(t *testing.T) {
-	// Given #7 labelled by factory-bot, the token's would-be login, which is not listed, and a GitHub refusing both
-	// /user and /installation/repositories, so the token's login is unknown
+	// Given #7 labelled by factory-bot, the token's would-be login, which is not listed, and a GitHub refusing
+	// /graphql, so the token's login is unknown
 	fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}}
 	f := newPoller(t, fake)
 	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/user" || r.URL.Path == "/installation/repositories" {
+		if r.URL.Path == "/graphql" {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
