@@ -17,6 +17,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/access"
 	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/store"
 )
 
@@ -439,5 +440,146 @@ func TestInit_ForceLeavesFilesInTheDefinitionFolder(t *testing.T) {
 	}
 	if string(data) != "name: widgets\n" {
 		t.Errorf("definition file %q, want %q", data, "name: widgets\n")
+	}
+}
+
+func TestInit_ExampleMinimalCopiesTheExampleIntoTheDefinitionFolder(t *testing.T) {
+	// Given an empty home
+	home := t.TempDir()
+
+	// When running init --example minimal
+	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--example", "minimal", "--yes")
+
+	// Then the definition folder holds the example's files byte for byte, and reads as a definition
+	for _, rel := range []string{"factories/minimal/factory.yaml", "factories/minimal/stations/answer.md"} {
+		want, err := os.ReadFile(filepath.Join("..", "..", "examples", "minimal", filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(home, "definition", filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("copied %s: %v", rel, err)
+		}
+		if !bytes.Equal(want, got) {
+			t.Errorf("%s = %q, want %q", rel, got, want)
+		}
+	}
+	if _, err := definition.Read(filepath.Join(home, "definition")); err != nil {
+		t.Errorf("read definition: %v", err)
+	}
+}
+
+func TestInit_YesWithoutExampleOrDefinitionCopiesMinimal(t *testing.T) {
+	// Given an empty home
+	home := t.TempDir()
+
+	// When running init --yes with neither --example nor --definition
+	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+
+	// Then the minimal example is in the definition folder
+	if _, err := os.Stat(filepath.Join(home, "definition", "factories", "minimal", "factory.yaml")); err != nil {
+		t.Errorf("copied factory.yaml: %v", err)
+	}
+}
+
+func TestInit_ExampleKeepsANonEmptyDefinitionFolder(t *testing.T) {
+	// Given a home whose definition folder already holds a file
+	home := t.TempDir()
+	args := []string{"--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes"}
+	writeFile(t, filepath.Join(home, "definition"), "mine.yaml", "name: mine\n")
+
+	// When running init --example minimal
+	stdout := mustInit(t, append(args, "--example", "minimal")...)
+
+	// Then nothing is copied and stdout says the existing definition was kept
+	if _, err := os.Stat(filepath.Join(home, "definition", "factories")); !os.IsNotExist(err) {
+		t.Errorf("factories copied: %v", err)
+	}
+	if !strings.Contains(stdout, "kept") {
+		t.Errorf("stdout %q does not say the existing definition was kept", stdout)
+	}
+}
+
+func TestInit_DefinitionRecordsTheAbsolutePathAndCopiesNothing(t *testing.T) {
+	// Given an empty home and a definition folder elsewhere
+	home := t.TempDir()
+	defDir := t.TempDir()
+
+	// When running init --definition with that folder
+	code, _, stderr := runCommand("init", "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets",
+		"--definition", defDir, "--yes")
+
+	// Then config.yaml points at the folder and the home's definition folder holds no files
+	if code != 0 {
+		t.Fatalf("init = %d, stderr %q; want 0", code, stderr)
+	}
+	got, err := config.Load(filepath.Join(home, "config.yaml"))
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	if got.Definition != defDir {
+		t.Errorf("definition = %q, want %q", got.Definition, defDir)
+	}
+	entries, err := os.ReadDir(filepath.Join(home, "definition"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("home definition folder holds %d entries, want none", len(entries))
+	}
+}
+
+func TestInit_DefinitionThatDoesNotReadPrintsProblemsAndStillSucceeds(t *testing.T) {
+	// Given a definition folder with no factories
+	home := t.TempDir()
+	defDir := t.TempDir()
+
+	// When running init --definition with that folder
+	code, stdout, stderr := runCommand("init", "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets",
+		"--definition", defDir, "--yes")
+
+	// Then init exits 0 with the token printed, and stderr names the folder
+	if code != 0 {
+		t.Fatalf("init = %d, stderr %q; want 0", code, stderr)
+	}
+	if tokenLine.FindString(stdout) == "" {
+		t.Errorf("stdout %q holds no token", stdout)
+	}
+	if !strings.Contains(stderr, defDir) {
+		t.Errorf("stderr %q does not name %s", stderr, defDir)
+	}
+}
+
+func TestInit_RejectsAnUnknownExampleListingTheAvailableOnes(t *testing.T) {
+	// Given an example name that does not exist
+	home := filepath.Join(t.TempDir(), "home")
+
+	// When running init --example nope
+	code, _, stderr := runCommand("init", "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets",
+		"--example", "nope", "--yes")
+
+	// Then it exits 2 naming minimal and creates no home
+	if code != 2 || !strings.Contains(stderr, "minimal") {
+		t.Errorf("init = %d, stderr %q; want 2 naming minimal", code, stderr)
+	}
+	if _, err := os.Stat(home); !os.IsNotExist(err) {
+		t.Errorf("home exists: %v", err)
+	}
+}
+
+func TestInit_RejectsBothExampleAndDefinition(t *testing.T) {
+	// Given both --example and --definition
+	home := filepath.Join(t.TempDir(), "home")
+
+	// When running init with both
+	code, _, stderr := runCommand("init", "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets",
+		"--example", "minimal", "--definition", t.TempDir(), "--yes")
+
+	// Then it exits 2 and creates no home
+	if code != 2 {
+		t.Errorf("init = %d, stderr %q; want 2", code, stderr)
+	}
+	if _, err := os.Stat(home); !os.IsNotExist(err) {
+		t.Errorf("home exists: %v", err)
 	}
 }

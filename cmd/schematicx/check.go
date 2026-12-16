@@ -30,19 +30,24 @@ func check(folders []string, stdout, stderr io.Writer, logger *slog.Logger) int 
 	for _, folder := range folders {
 		logger.Debug("reading definition", "folder", folder)
 		if _, err := definition.Read(folder); err != nil {
-			var problems definition.Problems
-			if errors.As(err, &problems) {
-				for _, p := range problems {
-					p.File = filepath.Join(folder, filepath.FromSlash(p.File))
-					fmt.Fprintln(stderr, p)
-				}
-			} else {
-				fmt.Fprintln(stderr, err)
-			}
+			printDefinitionError(stderr, folder, err)
 			code = 1
 			continue
 		}
 		fmt.Fprintf(stdout, "ok %s\n", folder)
 	}
 	return code
+}
+
+// printDefinitionError writes each problem from definition.Read on its own line, with its file joined to folder.
+func printDefinitionError(w io.Writer, folder string, err error) {
+	var problems definition.Problems
+	if !errors.As(err, &problems) {
+		fmt.Fprintln(w, err)
+		return
+	}
+	for _, p := range problems {
+		p.File = filepath.Join(folder, filepath.FromSlash(p.File))
+		fmt.Fprintln(w, p)
+	}
 }

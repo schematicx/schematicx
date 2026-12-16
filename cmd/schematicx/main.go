@@ -13,8 +13,10 @@ const usage = `usage: schematicx <command> [arguments]
 
 commands:
   check [<folder>]   read a definition folder, or every folder under examples/
-  init [--home <dir>] [--repo <path>] --github <owner/repo> [--yes] [--force]
-                     create the home with config.yaml, the database and the definition folder
+  init [--home <dir>] [--repo <path>] --github <owner/repo> [--example <name> | --definition <path>]
+       [--yes] [--force]
+                     create the home with config.yaml, the database and the definition folder,
+                     copying an example definition or pointing at an existing one
 `
 
 func main() {
@@ -48,6 +50,8 @@ func run(args []string, stdout, stderr io.Writer, logger *slog.Logger) int {
 		flags.StringVar(&opts.repo, "repo", "", "local path to a clone of the repository (default the working directory)")
 		flags.StringVar(&opts.github, "github", "", "the GitHub repository as owner/repo")
 		flags.BoolVar(&opts.yes, "yes", false, "answer yes to every question")
+		flags.StringVar(&opts.example, "example", "", "copy this built-in example into the home's definition folder")
+		flags.StringVar(&opts.definition, "definition", "", "use the definition in this folder instead of copying one")
 		flags.BoolVar(&opts.force, "force", false, "redo an existing home: rewrite config.yaml and replace the access token")
 		if err := flags.Parse(args[1:]); err != nil || flags.NArg() > 0 {
 			if err == nil {
