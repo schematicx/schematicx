@@ -66,6 +66,9 @@ type Store interface {
 	// BranchMade reports whether an earlier run of run runID's work item made its branch; MarkBranchMade records it.
 	BranchMade(ctx context.Context, runID int64) (bool, error)
 	MarkBranchMade(ctx context.Context, runID int64) error
+	// CountedVisits is the number of done runs at station on run runID's work item that count toward its limit:
+	// those after the latest run that failed with limitReason and was retried, which starts a fresh allowance.
+	CountedVisits(ctx context.Context, runID int64, station, limitReason string) (int, error)
 	// SetRunMCPTokenHash stores the SHA-256 hex of run runID's MCP token; RunningRunByMCPTokenHash finds the running run
 	// with that hash, answering false when none has it.
 	SetRunMCPTokenHash(ctx context.Context, runID int64, hash string) error

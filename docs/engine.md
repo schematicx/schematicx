@@ -42,5 +42,16 @@ At `end` no run is queued: the work item stays at its last station and reads don
 When the run already ended before the finish was stored, at the time limit or by a restart, the finish is dropped and
 the work item does not move.
 
+### Failure
+
+A station's `max_visits` caps how often a work item may enter it; `end` has no limit. Its visits are the done runs at
+it, counted from the latest Retry of a run that failed with its limit reached. When the chosen exit leads to a station
+that has reached its `max_visits`:
+
+- while another exit of the station (another outcome's station, or `end`) has not, finish is refused with an error
+  naming the full station and telling the agent to choose another exit; the run keeps running;
+- when every exit has, the run fails with the reason `<Station> limit reached` and the work item does not move. A Retry
+  reruns the agent with a fresh allowance for that station.
+
 The work item's event stream sends the done entry, then `{"type":"moved","seq":n,"station":"review","number":1}` for a
 move, and stays open for the next visit's entries. It ends after the status `done` at `end`, or `failed`.

@@ -434,3 +434,127 @@ func TestRunOnce_GivesAStationWithOutcomesAHowToFinishSectionListingEachOutcomeA
 		t.Errorf("prompt = %q, want a How to finish section containing %q", prompt, want)
 	}
 }
+
+// Recreates the max_visits cases of FactoryToolsTest and the full-station case of FactoryToolsGuardsTest of the old
+// engine at 723c29a5.
+
+// limited is station name leading to next, entered at most maxVisits times.
+func limited(name string, next definition.Next, maxVisits int) definition.Station {
+	s := station(name, next)
+	s.MaxVisits = maxVisits
+	return s
+}
+
+func TestFinish_RefusesAnExitToAFullStationWhileAnotherExitIsOpen(t *testing.T) {
+	// Given G-1 at build of build (max_visits 1) → review, whose review leads to merge on pass and back to build on
+	// changes, and a review agent that asks for changes, then passes
+	f := newFixture(t, "")
+	withStations(t, f, limited("build", to("review"), 1),
+		station("review", definition.Next{Outcomes: map[string]string{"pass": "merge", "changes": "build"}}),
+		station("merge", to(run.End)))
+	out := filepath.Join(t.TempDir(), "answer")
+	scriptedClaude(t, "finish_ok", `finish '{"outcome":"changes","summary":"Did it.","short":"did it"}' '`+out+"'\n"+
+		finishWith("pass"), "finish_ok")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then changes answered an error naming Build and asking for another exit, and the same review run went on to merge
+	answer := readToolAnswer(t, out)
+	text := answer.Content[0].Text
+	if !answer.IsError || !strings.Contains(text, "Build") || !strings.Contains(text, "choose another exit") {
+		t.Errorf("answer = %+v, want isError naming Build and saying to choose another exit", answer)
+	}
+	want := []visit{
+		{Station: "build", Number: 1, Status: run.Done, Next: "review"},
+		{Station: "review", Number: 1, Status: run.Done, Outcome: "pass", Next: "merge"},
+		{Station: "merge", Number: 1, Status: run.Done, Next: run.End},
+	}
+	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+}
+
+func TestFinish_FailsTheRunWithLimitReachedWhenEveryExitIsFull(t *testing.T) {
+	// Given G-1 at build of build (max_visits 1) → review → build, and agents that finish at both
+	f := newFixture(t, "")
+	withStations(t, f, limited("build", to("review"), 1), station("review", to("build")))
+	out := filepath.Join(t.TempDir(), "answer")
+	scriptedClaude(t, "finish_ok", `finish '{"summary":"Did it.","short":"did it"}' '`+out+"'")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then review's finish answered that the run has failed, the run failed with "Build limit reached", and G-1 stays
+	// at review
+	answer := readToolAnswer(t, out)
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "the run has failed") {
+		t.Errorf("answer = %+v, want isError saying the run has failed", answer)
+	}
+	d := detail(t, f.store)
+	if d.Run.Status != run.Failed || d.Run.FailureReason != "Build limit reached" || d.Item.Station != "review" {
+		t.Errorf("G-1 at %q with run %+v, want failed with Build limit reached at review", d.Item.Station, d.Run)
+	}
+}
+
+func TestRetry_GivesTheStationWhoseLimitFailedTheRunAFreshAllowance(t *testing.T) {
+	// Given G-1 whose review run failed with "Build limit reached" at build (max_visits 1) → review → build
+	f := newFixture(t, "")
+	withStations(t, f, limited("build", to("review"), 1), station("review", to("build")))
+	scriptedClaude(t, "finish_ok", "finish_ok", "finish_ok", "exit 1")
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// When retrying G-1 and running once
+	if err := f.runner.Retry(t.Context(), "G", 1); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the retried review's finish moved G-1 to build, whose new agent ran
+	want := []visit{
+		{Station: "build", Number: 1, Status: run.Done, Next: "review"},
+		{Station: "review", Number: 1, Status: run.Failed},
+		{Station: "review", Number: 1, Status: run.Done, Next: "build"},
+		{Station: "build", Number: 2, Status: run.Failed},
+	}
+	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+}
+
+func TestFinish_NeverRefusesAStationWithoutMaxVisits(t *testing.T) {
+	// Given G-1 at build of build → review, whose review leads to merge on pass and back to build on changes, and a
+	// claude that asks for changes three times, then passes
+	f := newFixture(t, "")
+	withStations(t, f, station("build", to("review")),
+		station("review", definition.Next{Outcomes: map[string]string{"pass": "merge", "changes": "build"}}),
+		station("merge", to(run.End)))
+	changes := finishWith("changes")
+	scriptedClaude(t, "finish_ok", changes, "finish_ok", changes, "finish_ok", changes, "finish_ok",
+		finishWith("pass"), "finish_ok")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then every run is done and G-1 reached merge after its fourth build
+	visits := visitsOf(t, f, "G", 1)
+	for _, v := range visits {
+		if v.Status != run.Done {
+			t.Errorf("run %+v, want done", v)
+		}
+	}
+	want := visit{Station: "merge", Number: 1, Status: run.Done, Next: run.End}
+	if diff := cmp.Diff(want, visits[len(visits)-1]); len(visits) != 9 || diff != "" {
+		t.Errorf("runs %+v; last (-want +got):\n%s", visits, diff)
+	}
+}

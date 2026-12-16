@@ -23,6 +23,28 @@ func (q *Queries) BumpWorkItemSeqForRun(ctx context.Context, id int64) (int64, e
 	return seq, err
 }
 
+const countedVisits = `-- name: CountedVisits :one
+SELECT COUNT(*) FROM runs r
+WHERE r.work_item_id = (SELECT o.work_item_id FROM runs o WHERE o.id = ?1)
+    AND r.station = ?2 AND r.status = 'done'
+    AND r.id > COALESCE((SELECT MAX(f.id) FROM runs f
+        WHERE f.work_item_id = r.work_item_id AND f.status = 'failed' AND f.failure_reason = ?3
+            AND EXISTS (SELECT 1 FROM runs later WHERE later.work_item_id = f.work_item_id AND later.id > f.id)), 0)
+`
+
+type CountedVisitsParams struct {
+	RunID       int64
+	Station     string
+	LimitReason string
+}
+
+func (q *Queries) CountedVisits(ctx context.Context, arg CountedVisitsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countedVisits, arg.RunID, arg.Station, arg.LimitReason)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const endRun = `-- name: EndRun :execrows
 UPDATE runs SET status = ?, failure_reason = ?, ended_at = ?,
     finish_summary = ?, finish_short = ?, finish_outcome = ?, finish_next = ?

@@ -73,6 +73,18 @@ func (b *finishBox) refuseOutcome() (left int, ok bool) {
 	return left, true
 }
 
+// fail fails the run with reason and closes done, or answers false when the run has finished already.
+func (b *finishBox) fail(reason string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.finish != nil || b.failure != "" {
+		return false
+	}
+	b.failure = reason
+	close(b.done)
+	return true
+}
+
 func (b *finishBox) finished() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -150,7 +162,7 @@ func finishInfo(station definition.Station) ToolInfo {
 	}
 }
 
-func callFinish(_ context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
+func callFinish(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
 	box, ok := s.runner.finishBox(s.run.ID)
 	if !ok {
 		return runEnded, nil
@@ -165,6 +177,9 @@ func callFinish(_ context.Context, s ToolSet, args json.RawMessage) (ToolResult,
 	}
 	if next == "" {
 		return refuseOutcome(box, s.station, stringField(in, "outcome")), nil
+	}
+	if result, limited, err := limitResult(ctx, s, box, next); err != nil || limited {
+		return result, err
 	}
 	summary := strings.TrimSpace(stringField(in, "summary"))
 	if summary == "" {
@@ -246,6 +261,86 @@ func refuseOutcome(box *finishBox, station definition.Station, given string) Too
 	}
 	return ToolResult{Text: fmt.Sprintf("%s outcome must be exactly one of:\n%s\nCall finish again with one of them; "+
 		"%s before the run fails.", problem, outcomeLines(station), tries), IsError: true}
+}
+
+// limitResult answers a finish whose exit leads to next when next's station has used up its max_visits: a refusal
+// naming it while another exit of the station is open, else the run failed with limitReason. limited is false when
+// next is open. The error is only a failing store.
+func limitResult(ctx context.Context, s ToolSet, box *finishBox, next string) (result ToolResult, limited bool,
+	err error,
+) {
+	maxVisits, full, err := s.full(ctx, next)
+	if err != nil || !full {
+		return ToolResult{}, false, err
+	}
+	for _, exit := range exits(s.station) {
+		if exit == next {
+			continue
+		}
+		_, exitFull, err := s.full(ctx, exit)
+		if err != nil {
+			return ToolResult{}, true, err
+		}
+		if !exitFull {
+			return ToolResult{Text: limitRefusal(s.station, next, maxVisits), IsError: true}, true, nil
+		}
+	}
+	reason := limitReason(next)
+	if !box.fail(reason) {
+		return runEnded, true, nil
+	}
+	return ToolResult{
+		Text: fmt.Sprintf("%s has reached its limit, and so has every other exit of %s, so the run has failed with %q. "+
+			"Stop now: end your turn without another tool call.", stationTitle(next), stationTitle(s.station.Name),
+			reason),
+		IsError: true,
+	}, true, nil
+}
+
+// full reports whether station has max_visits and the work item's visits to it that count have reached it. End and
+// stations without max_visits are never full.
+func (s ToolSet) full(ctx context.Context, station string) (maxVisits int, full bool, err error) {
+	if station == End {
+		return 0, false, nil
+	}
+	_, st, ok := s.runner.findStation(s.run.Factory, station)
+	if !ok || st.MaxVisits <= 0 {
+		return 0, false, nil
+	}
+	visits, err := s.runner.Store.CountedVisits(ctx, s.run.ID, station, limitReason(station))
+	if err != nil {
+		return 0, false, err
+	}
+	return st.MaxVisits, visits >= st.MaxVisits, nil
+}
+
+// exits are the stations station's exits lead to, sorted and each once.
+func exits(station definition.Station) []string {
+	if len(station.Next.Outcomes) == 0 {
+		return []string{station.Next.Station}
+	}
+	return slices.Compact(slices.Sorted(maps.Values(station.Next.Outcomes)))
+}
+
+// limitReason is the failure reason of a run whose every exit was full, next among them. A Retry of such a run gives
+// next a fresh allowance, so the store finds those runs by this reason.
+func limitReason(next string) string {
+	return stationTitle(next) + " limit reached"
+}
+
+// limitRefusal answers a finish at station whose exit leads to full, which has had its maxVisits visits.
+// Recreates limitRefusal of the old engine's FactoryTools at 723c29a5.
+func limitRefusal(station definition.Station, full string, maxVisits int) string {
+	visits := fmt.Sprintf("%d visits", maxVisits)
+	if maxVisits == 1 {
+		visits = "1 visit"
+	}
+	text := fmt.Sprintf("%s has reached its limit of %s (max_visits), so the ticket cannot go there again; "+
+		"choose another exit", stationTitle(full), visits)
+	if len(station.Next.Outcomes) == 0 {
+		return text + "."
+	}
+	return text + ". The outcomes of " + station.Name + " are:\n" + outcomeLines(station)
 }
 
 // outcomeLines lists each outcome of station with the station it leads to, sorted, one per line.
