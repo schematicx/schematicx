@@ -95,16 +95,22 @@ function WorkItems({ api, query }: { api: Api; query: string }) {
 
 function WorkItem({ api, id }: { api: Api; id: string }) {
   const { answer, offline, reload } = useAnswer(useCallback(() => api.getWorkItem(id), [api, id]));
-  const { retry, failed } = useRetry(api, id, reload);
-  // A move adds a Timeline row and a new current agent, which only a new answer holds.
+  // The stream ends with the run's done or failed status; a Retry runs the item again, so it opens a new one.
+  const [streamsOpened, setStreamsOpened] = useState(0);
+  const reopen = useCallback(async () => {
+    await reload();
+    setStreamsOpened((n) => n + 1);
+  }, [reload]);
+  const { retry, failed } = useRetry(api, id, reopen);
+  // A move or a status changes the Timeline rows and the current agent, which only a new answer holds.
   useEffect(
     () =>
       api.subscribeWorkItem(id, {
-        onEvent: (event) => event.type === "moved" && reload(),
-        onOpen: () => {},
+        onEvent: (event) => (event.type === "moved" || event.type === "status") && reload(),
+        onOpen: () => void reload(),
         onError: () => {},
       }),
-    [api, id, reload],
+    [api, id, reload, streamsOpened],
   );
   if (!answer) return offline ? <OfflineBanner /> : null;
   const item = answer.kind === "ok" ? answer.item : null;

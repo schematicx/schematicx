@@ -82,9 +82,9 @@ function toDetailWire(item: WorkItemDetail): WorkItemDetailResponse {
     seq: 0,
     ...toWire(summary),
     run,
-    agents: agents.map(({ startTime: _start, endTime: _end, duration: _dur, ...agent }): AgentWire => {
-      const wire: AgentWire = { ...agent, startedAt: run.startedAt };
-      if (run.endedAt !== undefined) wire.endedAt = run.endedAt;
+    agents: agents.map(({ startTime, endTime, duration: _dur, ...agent }): AgentWire => {
+      const wire: AgentWire = { ...agent, startedAt: atClock(item.started, startTime) };
+      if (endTime !== undefined) wire.endedAt = atClock(item.started, endTime);
       return wire;
     }),
   };

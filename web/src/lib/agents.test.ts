@@ -28,6 +28,21 @@ test("Given a station with two agents When naming each Then each name carries it
   expect(names).toEqual(["Build (1)", "Build (2)"]);
 });
 
+test("Given the lower-case station keys the server sends When naming the agents Then each reads with a capital", () => {
+  // Given
+  const agents = [
+    { station: "code_review", number: 1 },
+    { station: "review", number: 1 },
+    { station: "review", number: 2 },
+  ];
+
+  // When
+  const names = agents.map((agent) => agentName(agents, agent));
+
+  // Then
+  expect(names).toEqual(["Code review", "Review (1)", "Review (2)"]);
+});
+
 test("Given agents build 1, review 1 and build 2 When addressing each Then build carries its number and review does not", () => {
   // Given
   const agents = AGENTS;

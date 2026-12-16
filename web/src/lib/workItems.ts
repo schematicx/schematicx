@@ -1,5 +1,5 @@
 import type { AgentSummary, ChatEntry, WorkItemDetail, WorkItemSummary } from "../data/types";
-import { agentName } from "./agents";
+import { agentName, stationTitle } from "./agents";
 import type { AgentWire, RunEntryWire, RunWire, WorkItemDetailResponse, WorkItemEventWire, WorkItemWire } from "../types";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -52,7 +52,7 @@ function clockText(at: string, timeZone?: string): string {
 function bannerOf(wire: WorkItemDetailResponse, timeZone?: string): WorkItemDetail["banner"] {
   const { run } = wire;
   const current = wire.agents.findLast((agent) => agent.station === wire.station);
-  const station = current ? agentName(wire.agents, current) : wire.station;
+  const station = current ? agentName(wire.agents, current) : stationTitle(wire.station);
   const elapsed = elapsedText(run.elapsedSeconds);
   if (wire.status === "running") {
     const body = `Started at ${clockText(run.startedAt, timeZone)}, running for ${elapsed}. Open its chat to follow along.`;

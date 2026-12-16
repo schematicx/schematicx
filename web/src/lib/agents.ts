@@ -4,9 +4,16 @@ type AgentKey = Pick<AgentSummary, "station" | "number">;
 
 const atStation = (agents: readonly AgentKey[], station: string) => agents.filter((a) => a.station === station);
 
+/** A station key as people read it, as the engine names it: "code_review" reads "Code review". */
+export function stationTitle(station: string): string {
+  const spaced = station.replaceAll("_", " ");
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
 /** How the agent is named everywhere: "Review" when its station has one agent, else "Review (1)", "Review (2)". */
 export function agentName(agents: readonly AgentKey[], agent: AgentKey): string {
-  return atStation(agents, agent.station).length > 1 ? `${agent.station} (${agent.number})` : agent.station;
+  const title = stationTitle(agent.station);
+  return atStation(agents, agent.station).length > 1 ? `${title} (${agent.number})` : title;
 }
 
 /** The agent's part of a chat address: "review" when its station has one agent, else "review-1", "review-2". */
@@ -19,7 +26,6 @@ export function agentParam(agents: readonly AgentKey[], agent: AgentKey): string
 export function findAgent<A extends AgentKey>(agents: readonly A[], param: string): A | undefined {
   return agents.find((agent) => agentParam(agents, agent) === param);
 }
-
 
 /**
  * The agent a chat address's `agent=` opens: "<station>" for the newest agent at that station, "<station>-<k>" for its

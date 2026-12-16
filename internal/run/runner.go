@@ -89,8 +89,8 @@ type Store interface {
 // RestartReason is the failure reason of a run that a restart found running.
 const RestartReason = "stopped by a restart"
 
-// Runner starts a run for each work item that has none or whose latest run is queued: a worktree of its repo's clone, `claude -p` in it, and the
-// output stream stored as entries. At most MaxWorking runs go at once.
+// Runner starts a run for each work item that has none or whose latest run is queued: a worktree of its repo's
+// clone, `claude -p` in it, and the output stream stored as entries. At most MaxWorking runs go at once.
 type Runner struct {
 	Store      Store
 	Definition definition.Definition
@@ -117,6 +117,10 @@ type Runner struct {
 
 	wakeOnce sync.Once
 	wake     chan struct{}
+
+	// publishing is held from a store change that bumps a work item's seq until its events are published, so they go
+	// out in seq order: the event stream drops an event whose seq is not above the last one it sent.
+	publishing sync.Mutex
 
 	mu       sync.Mutex
 	working  int
@@ -166,9 +170,9 @@ func (r *Runner) Run(ctx context.Context) {
 	}
 }
 
-// RunOnce runs every work item that has never had a run or has a queued one, oldest first and at most MaxWorking at once, and returns
-// when they have all ended. A run that cannot start or fails is stored as failed; only a failing store ends RunOnce
-// early, after the runs already going have ended.
+// RunOnce runs every work item that has never had a run or has a queued one, oldest first and at most MaxWorking at
+// once, and returns when they have all ended. A run that cannot start or fails is stored as failed; only a failing
+// store ends RunOnce early, after the runs already going have ended.
 func (r *Runner) RunOnce(ctx context.Context) error {
 	var runs sync.WaitGroup
 	var mu sync.Mutex
@@ -199,9 +203,9 @@ func (r *Runner) RunOnce(ctx context.Context) error {
 	}
 }
 
-// startWaiting starts runs for work items without one or with a queued one, oldest first, while fewer than MaxWorking are going. Each run
-// goes on in runs, reports a failing store to failed and wakes the runner when it ends. left says whether work items
-// may be waiting for a free place; the error is only a failing store or ctx ending.
+// startWaiting starts runs for work items without one or with a queued one, oldest first, while fewer than MaxWorking
+// are going. Each run goes on in runs, reports a failing store to failed and wakes the runner when it ends. left says
+// whether work items may be waiting for a free place; the error is only a failing store or ctx ending.
 func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed func(error)) (left bool, err error) {
 	if r.workingCount() >= r.maxWorking() {
 		return true, nil
@@ -238,6 +242,8 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 // ErrNotRetryable. The old runs and their entries stay stored.
 func (r *Runner) Retry(ctx context.Context, letter string, number int) error {
 	ref := workitem.Ref(letter, number)
+	r.publishing.Lock()
+	defer r.publishing.Unlock()
 	seq, err := r.Store.QueueRun(ctx, letter, number, Failed, r.now())
 	if errors.Is(err, ErrStatusDiffers) {
 		return fmt.Errorf("retry %s: %w", ref, ErrNotRetryable)
@@ -335,17 +341,22 @@ func (r *Runner) addWorking(n int) {
 // startRun stores a new running run of w that opens with its issue entry and, when w had an earlier agent, the
 // handoff from them, which it returns.
 func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, *HandoffData, error) {
-	_, station, _ := r.station(w)
 	started := r.now()
-	issue, err := NewEntry(KindIssue, IssueData{
-		Title: w.Title, Body: w.Body, Label: station.StartsOn.Label, At: formatTime(started),
-	}, started)
-	if err != nil {
-		return 0, nil, fmt.Errorf("start run of %s: %w", w.Ref(), err)
-	}
 	earlier, err := r.Store.EarlierAgents(ctx, w.Letter, w.Number)
 	if err != nil {
 		return 0, nil, err
+	}
+	// The work item entered its factory at its first agent's station, so that station's label is the one it carries.
+	entry := w.Station
+	if len(earlier) > 0 {
+		entry = earlier[0].Station
+	}
+	_, entered, _ := r.findStation(w.Factory, entry)
+	issue, err := NewEntry(KindIssue, IssueData{
+		Title: w.Title, Body: w.Body, Label: entered.StartsOn.Label, At: formatTime(started),
+	}, started)
+	if err != nil {
+		return 0, nil, fmt.Errorf("start run of %s: %w", w.Ref(), err)
 	}
 	entries := []Entry{issue}
 	data, hasHandoff := newHandoff(earlier)
@@ -356,8 +367,10 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, *Han
 		}
 		entries = append(entries, handoff)
 	}
+	r.publishing.Lock()
 	runID, seq, err := r.Store.StartRun(ctx, w.Letter, w.Number, started, entries[0], entries[1:]...)
 	if err != nil {
+		r.publishing.Unlock()
 		return 0, nil, err
 	}
 	first := seq - int64(len(entries)) + 1
@@ -365,6 +378,7 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, *Han
 		entries[i].Seq = first + int64(i)
 		r.Events.Publish(Event{WorkItem: w.Ref(), Seq: entries[i].Seq, Entry: &entries[i]})
 	}
+	r.publishing.Unlock()
 	if !hasHandoff {
 		return runID, nil, nil
 	}
@@ -411,6 +425,8 @@ func (r *Runner) end(ctx context.Context, runID int64, ref, reason string, finis
 	if err != nil {
 		return fmt.Errorf("end run %d: %w", runID, err)
 	}
+	r.publishing.Lock()
+	defer r.publishing.Unlock()
 	entrySeq, endSeq, err := r.Store.EndRunWithEntry(ctx, runID, entry, Failed, reason, Finish{}, at)
 	if err != nil {
 		return err
@@ -428,6 +444,8 @@ func (r *Runner) endDone(ctx context.Context, runID int64, ref string, finish Fi
 	if err != nil {
 		return fmt.Errorf("end run %d: %w", runID, err)
 	}
+	r.publishing.Lock()
+	defer r.publishing.Unlock()
 	entrySeq, endSeq, moved, err := r.Store.FinishRunAndMove(ctx, runID, entry, finish, at)
 	if err != nil {
 		return err
@@ -444,6 +462,8 @@ func (r *Runner) endDone(ctx context.Context, runID int64, ref string, finish Fi
 
 // addEntry stores e in run runID of the work item ref and publishes it.
 func (r *Runner) addEntry(ctx context.Context, runID int64, ref string, e Entry) error {
+	r.publishing.Lock()
+	defer r.publishing.Unlock()
 	seq, err := r.Store.AddRunEntry(ctx, runID, e)
 	if err != nil {
 		return err

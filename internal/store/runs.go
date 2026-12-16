@@ -33,8 +33,9 @@ func (s *Store) ListWaitingWorkItems(ctx context.Context) ([]workitem.WorkItem, 
 }
 
 // QueueRun adds a queued run, at at, to the work item letter-number when its latest run has status after, bumps the
-// work item's seq and returns it. The queued run is the same agent as the latest run: its station and number. It answers run.ErrStatusDiffers when the latest run has another status or there is
-// none, and ErrNotFound for an unknown work item.
+// work item's seq and returns it. The queued run is the same agent as the latest run: its station and number. It
+// answers run.ErrStatusDiffers when the latest run has another status or there is none, and ErrNotFound for an
+// unknown work item.
 func (s *Store) QueueRun(ctx context.Context, letter string, number int, after run.Status, at time.Time) (int64,
 	error,
 ) {

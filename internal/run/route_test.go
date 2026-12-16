@@ -1,6 +1,7 @@
 package run_test
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/store"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -297,5 +299,94 @@ func TestRunOnce_TheNextStationsWorktreeHoldsWhatTheFirstStationCommitted(t *tes
 	}
 	if out := gitIn(t, f.clone, "log", "--format=%s", "schematicx/G-1"); !strings.HasPrefix(out, "handed\n") {
 		t.Errorf("schematicx/G-1 log = %q, want the commit handed on top", out)
+	}
+}
+
+func TestRunOnce_TheNextStationsIssueEntryCarriesTheLabelTheWorkItemEnteredOn(t *testing.T) {
+	// Given G-1 at a, which starts on the label ready, of a factory a → b → end, where b starts on no label
+	f := newFixture(t, "")
+	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
+	f.runner.Events = &run.Events{}
+	events, stop := f.runner.Events.Subscribe("G-1")
+	defer stop()
+	scriptedClaude(t, "finish_ok", "finish_ok")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then both runs' issue entries carry the label ready
+	var labels []string
+	for _, e := range drain(events) {
+		if e.Entry == nil || e.Entry.Kind != run.KindIssue {
+			continue
+		}
+		var data run.IssueData
+		if err := json.Unmarshal(e.Entry.Data, &data); err != nil {
+			t.Fatalf("issue entry %s: %v", e.Entry.Data, err)
+		}
+		labels = append(labels, data.Label)
+	}
+	if diff := cmp.Diff([]string{"ready", "ready"}, labels); diff != "" {
+		t.Errorf("issue entries' labels (-want +got):\n%s", diff)
+	}
+}
+
+// moveHeldStore holds each move after its commit until the work item's next run has published its issue entry, or
+// until a short wait shows the runner keeps that run back.
+type moveHeldStore struct {
+	*store.Store
+	runner *run.Runner
+	events <-chan run.Event
+}
+
+func (s moveHeldStore) FinishRunAndMove(ctx context.Context, runID int64, last run.Entry, finish run.Finish,
+	at time.Time,
+) (int64, int64, *run.Move, error) {
+	entrySeq, endSeq, moved, err := s.Store.FinishRunAndMove(ctx, runID, last, finish, at)
+	if err != nil || moved == nil {
+		return entrySeq, endSeq, moved, err
+	}
+	drain(s.events)
+	s.runner.Wake()
+	held := time.After(300 * time.Millisecond)
+	for {
+		select {
+		case e := <-s.events:
+			if e.Entry != nil && e.Entry.Kind == run.KindIssue {
+				return entrySeq, endSeq, moved, err
+			}
+		case <-held:
+			return entrySeq, endSeq, moved, err
+		}
+	}
+}
+
+func TestRunOnce_PublishesTheMoveBeforeTheNextStationsRunPublishesAnything(t *testing.T) {
+	// Given G-1 at a of a factory a → b → end with a spare working slot, and a store that, right after the move
+	// commits, wakes the runner and holds back the move's events until b's run published its issue entry
+	f := newFixture(t, "")
+	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
+	f.runner.Events = &run.Events{}
+	barrier, stopBarrier := f.runner.Events.Subscribe("G-1")
+	defer stopBarrier()
+	f.runner.Store = moveHeldStore{Store: f.store, runner: f.runner, events: barrier}
+	events, stop := f.runner.Events.Subscribe("G-1")
+	defer stop()
+	scriptedClaude(t, "finish_ok", "finish_ok")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then every event of G-1 came out with a seq above the one before
+	var last int64
+	for _, e := range drain(events) {
+		if e.Seq <= last {
+			t.Fatalf("event %+v has seq %d after seq %d", e, e.Seq, last)
+		}
+		last = e.Seq
 	}
 }
