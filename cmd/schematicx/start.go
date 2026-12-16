@@ -73,7 +73,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		return 1
 	}
 	server := &http.Server{
-		Handler:           httpapi.New(logger, time.Now),
+		Handler:           httpapi.New(logger, s, cfg.SessionIdleDays, time.Now),
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}

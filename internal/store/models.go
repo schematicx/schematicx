@@ -14,3 +14,9 @@ type SchemaMigration struct {
 	Version   int64
 	AppliedAt string
 }
+
+type Session struct {
+	Sha256     string
+	CreatedAt  string
+	LastUsedAt string
+}
