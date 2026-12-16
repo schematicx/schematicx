@@ -18,6 +18,11 @@ commands:
                      create the home with config.yaml, the database and the definition folder,
                      copying an example definition or pointing at an existing one; without --yes,
                      ask on stdin for each value no flag gave
+  start [--home <dir>]
+                     serve the client and the API on the config's listen address, printing only that address,
+                     until interrupted
+  token reset [--home <dir>]
+                     make a new access token, print it once and end every session
 `
 
 func main() {
@@ -61,6 +66,35 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, logger *slog.
 			return 2
 		}
 		return initHome(opts, stdin, stdout, stderr, logger)
+	case "start":
+		var opts startOptions
+		flags := flag.NewFlagSet("start", flag.ContinueOnError)
+		flags.SetOutput(stderr)
+		flags.Usage = func() { fmt.Fprint(stderr, usage) }
+		flags.StringVar(&opts.home, "home", "", "the home folder (default $SCHEMATICX_HOME, then ~/.schematicx)")
+		if err := flags.Parse(args[1:]); err != nil || flags.NArg() > 0 {
+			if err == nil {
+				fmt.Fprint(stderr, usage)
+			}
+			return 2
+		}
+		return start(opts, stdout, stderr, logger)
+	case "token":
+		if len(args) < 2 || args[1] != "reset" {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		flags := flag.NewFlagSet("token reset", flag.ContinueOnError)
+		flags.SetOutput(stderr)
+		flags.Usage = func() { fmt.Fprint(stderr, usage) }
+		home := flags.String("home", "", "the home folder (default $SCHEMATICX_HOME, then ~/.schematicx)")
+		if err := flags.Parse(args[2:]); err != nil || flags.NArg() > 0 {
+			if err == nil {
+				fmt.Fprint(stderr, usage)
+			}
+			return 2
+		}
+		return tokenReset(*home, stdout, stderr, logger)
 	default:
 		fmt.Fprint(stderr, usage)
 		return 2
