@@ -14,8 +14,9 @@ afterEach(() => {
   window.location.hash = "";
 });
 
-function renderApp(routes: RouteTable) {
-  render(<App api={createApi(strictFetch(routes))} />);
+// Event streams stay silent unless the test passes its own.
+function renderApp(routes: RouteTable, streams: StreamFactory = fakeStreams().factory) {
+  render(<App api={createApi(strictFetch(routes), streams)} />);
 }
 
 async function pasteAndContinue(token: string) {
@@ -507,6 +508,36 @@ const RUNNING_ITEM_LATER: WorkItemDetailResponse = {
 };
 
 const runningItem = (): Answer => ({ status: 200, body: RUNNING_ITEM });
+
+test("Given a work item's page When the stream says it moved on Then the page asks again and shows the new visit", async () => {
+  // Given
+  window.location.hash = "#work-item/w-2";
+  const streams = fakeStreams();
+  const build1 = { ...RUNNING_ITEM.agents[0]!, status: "done" as const, endedAt: "2026-12-03T14:30:00Z" };
+  const review = { station: "Review", number: 1, status: "running" as const, startedAt: "2026-12-03T14:30:00Z" };
+  const moved: WorkItemDetailResponse = { ...RUNNING_ITEM, station: "Review", seq: 2, agents: [build1, review] };
+  let loads = 0;
+  renderApp(
+    {
+      "GET /api/session": { status: 204 },
+      "GET /api/work-items/w-2": () => {
+        loads += 1;
+        return { status: 200, body: loads === 1 ? RUNNING_ITEM : moved };
+      },
+    },
+    streams.factory,
+  );
+  await screen.findByTestId("tl-agent");
+  streams.open();
+
+  // When
+  streams.send({ type: "moved", seq: 2, station: "Review", number: 1 });
+
+  // Then
+  await waitFor(() => expect(screen.getAllByTestId("tl-agent")).toHaveLength(2));
+  expect(screen.getByTestId("status-title").textContent).toBe("Review is running");
+  expect(screen.getByTestId("open-agent").getAttribute("href")).toBe("#work-item/w-2/agent=review");
+});
 
 // Opens w-2's chat; `answer` gives the nth GET of the work item.
 function renderChat(streams: StreamFactory, answer: (n: number) => Answer | Promise<Answer> = runningItem) {

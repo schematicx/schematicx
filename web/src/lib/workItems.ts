@@ -1,4 +1,5 @@
 import type { AgentSummary, ChatEntry, WorkItemDetail, WorkItemSummary } from "../data/types";
+import { agentName } from "./agents";
 import type { AgentWire, RunEntryWire, WorkItemDetailResponse, WorkItemEventWire, WorkItemWire } from "../types";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -49,7 +50,9 @@ function clockText(at: string, timeZone?: string): string {
 }
 
 function bannerOf(wire: WorkItemDetailResponse, timeZone?: string): WorkItemDetail["banner"] {
-  const { run, station } = wire;
+  const { run } = wire;
+  const current = wire.agents.findLast((agent) => agent.station === wire.station);
+  const station = current ? agentName(wire.agents, current) : wire.station;
   const elapsed = elapsedText(run.elapsedSeconds);
   if (wire.status === "running") {
     const body = `Started at ${clockText(run.startedAt, timeZone)}, running for ${elapsed}. Open its chat to follow along.`;
@@ -81,28 +84,42 @@ function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): Cha
   }
 }
 
-/** A wire work item with its run as its page and chat show it, times in `timeZone` (default local). */
-function toAgentSummary({ station, number, status, outcome, short }: AgentWire): AgentSummary {
-  const agent: AgentSummary = { station, number, status };
+function toAgentSummary(wire: AgentWire, timeZone?: string): AgentSummary {
+  const { station, number, status, startedAt, endedAt, outcome, short } = wire;
+  const agent: AgentSummary = {
+    station,
+    number,
+    status,
+    startTime: clockText(startedAt, timeZone),
+    duration: endedAt ? elapsedText((Date.parse(endedAt) - Date.parse(startedAt)) / 1000) : "",
+  };
+  if (endedAt !== undefined) agent.endTime = clockText(endedAt, timeZone);
   if (outcome !== undefined) agent.outcome = outcome;
   if (short !== undefined) agent.short = short;
   return agent;
 }
 
+/** A wire work item with its run as its page and chat show it, times in `timeZone` (default local). */
 export function toWorkItemDetail(wire: WorkItemDetailResponse, timeZone?: string): WorkItemDetail {
   const { run, agents, ...item } = wire;
   const chat = run.entries.map((entry) => toChatEntry(wire.issue, entry, timeZone));
   if (wire.status === "running") chat.push({ kind: "thinking" });
   const elapsed = elapsedText(run.elapsedSeconds);
   const issue = run.entries.find((entry) => entry.kind === "issue");
+  const startTime = clockText(run.startedAt, timeZone);
+  const duration = wire.status === "running" ? `${elapsed} · now` : elapsed;
+  // The current agent's times come from its run, which the server keeps more exactly than the agents list.
+  const summaries = agents.map((agent, i) =>
+    i === agents.length - 1 ? { ...toAgentSummary(agent, timeZone), startTime, duration } : toAgentSummary(agent, timeZone),
+  );
   return {
     ...toWorkItemSummary(item, timeZone),
-    startTime: clockText(run.startedAt, timeZone),
+    startTime,
     banner: bannerOf(wire, timeZone),
     issueLabel: issue?.label ?? "",
-    duration: wire.status === "running" ? `${elapsed} · now` : elapsed,
+    duration,
     chat,
-    agents: agents.map(toAgentSummary),
+    agents: summaries,
   };
 }
 

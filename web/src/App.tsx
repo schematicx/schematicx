@@ -94,6 +94,16 @@ function WorkItems({ api, query }: { api: Api; query: string }) {
 function WorkItem({ api, id }: { api: Api; id: string }) {
   const { answer, offline, reload } = useAnswer(useCallback(() => api.getWorkItem(id), [api, id]));
   const { retry, failed } = useRetry(api, id, reload);
+  // A move adds a Timeline row and a new current agent, which only a new answer holds.
+  useEffect(
+    () =>
+      api.subscribeWorkItem(id, {
+        onEvent: (event) => event.type === "moved" && reload(),
+        onOpen: () => {},
+        onError: () => {},
+      }),
+    [api, id, reload],
+  );
   if (!answer) return offline ? <OfflineBanner /> : null;
   const item = answer.kind === "ok" ? answer.item : null;
   return <WorkItemPage item={item} onRetry={() => void retry()} retryFailed={failed} />;

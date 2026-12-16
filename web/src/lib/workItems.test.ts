@@ -79,7 +79,7 @@ const DETAIL: WorkItemDetailResponse = {
   agents: [{ station: "Build", number: 1, status: "running", startedAt: "2026-12-03T13:20:00Z" }],
 };
 
-test("Given a work item with agents When shown Then it lists each agent oldest first with its status, outcome and short", () => {
+test("Given a work item with agents When shown Then it lists each agent oldest first with its status, times, outcome and short", () => {
   // Given
   const wire: WorkItemDetailResponse = {
     ...DETAIL,
@@ -97,9 +97,30 @@ test("Given a work item with agents When shown Then it lists each agent oldest f
 
   // Then
   expect(detail.agents).toEqual([
-    { station: "Build", number: 1, status: "done", outcome: "built", short: "built it" },
-    { station: "Build", number: 2, status: "running" },
+    {
+      station: "Build", number: 1, status: "done", startTime: "12:00", endTime: "12:10", duration: "10m 00s",
+      outcome: "built", short: "built it",
+    },
+    { station: "Build", number: 2, status: "running", startTime: "13:20", duration: "4m 12s · now" },
   ]);
+});
+
+test("Given a station visited twice When shown Then the banner names the current agent with its number", () => {
+  // Given
+  const wire: WorkItemDetailResponse = {
+    ...DETAIL,
+    agents: [
+      { station: "Build", number: 1, status: "done", startedAt: "2026-12-03T12:00:00Z", endedAt: "2026-12-03T12:10:00Z" },
+      { station: "Review", number: 1, status: "done", startedAt: "2026-12-03T12:10:00Z", endedAt: "2026-12-03T12:20:00Z" },
+      { station: "Build", number: 2, status: "running", startedAt: "2026-12-03T13:20:00Z" },
+    ],
+  };
+
+  // When
+  const detail = toWorkItemDetail(wire, "UTC");
+
+  // Then
+  expect(detail.banner.title).toBe("Build (2) is running");
 });
 
 test("Given a running run When shown Then the banner says the station is running since its start, for how long", () => {
