@@ -80,7 +80,8 @@ WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?);
 UPDATE runs SET mcp_token_hash = ? WHERE id = ?;
 
 -- name: RunningRunByMCPTokenHash :one
-SELECT runs.id, work_items.letter, work_items.number, work_items.repo, work_items.factory, work_items.station
+SELECT runs.id, work_items.letter, work_items.number, work_items.repo, work_items.factory, work_items.station,
+    runs.station AS run_station
 FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE runs.mcp_token_hash = ? AND runs.mcp_token_hash != '' AND runs.status = 'running';
@@ -127,3 +128,9 @@ WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?);
 SELECT work_items.pr_number, work_items.pr_url FROM work_items
 JOIN runs ON runs.work_item_id = work_items.id
 WHERE runs.id = ?;
+
+-- name: SetRunSession :exec
+UPDATE runs SET session_id = ? WHERE id = ? AND session_id = '';
+
+-- name: ParkRun :execrows
+UPDATE runs SET status = 'waiting', question = ? WHERE id = ? AND status = 'running';

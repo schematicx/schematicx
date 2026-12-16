@@ -11,10 +11,12 @@ import (
 // Status is where a run stands.
 type Status string
 
-// A run is queued until the runner starts it, running until claude exits, then done or failed.
+// A run is queued until the runner starts it, running until claude exits, then done or failed. A running run whose
+// agent asked the person a question waits, holding no working slot, until the reply.
 const (
 	Queued  Status = "queued"
 	Running Status = "running"
+	Waiting Status = "waiting"
 	Done    Status = "done"
 	Failed  Status = "failed"
 )
@@ -27,12 +29,13 @@ var ErrNotRetryable = errors.New("only a work item whose latest run failed can b
 
 // The kinds of entry a run holds.
 const (
-	KindIssue   = "issue"
-	KindHandoff = "handoff"
-	KindMessage = "message"
-	KindTools   = "tools"
-	KindDone    = "done"
-	KindFailed  = "failed"
+	KindIssue    = "issue"
+	KindHandoff  = "handoff"
+	KindMessage  = "message"
+	KindTools    = "tools"
+	KindQuestion = "question"
+	KindDone     = "done"
+	KindFailed   = "failed"
 )
 
 // Run is one agent run of a work item at a station: one agent's visit, numbered 1, 2, … per station on the work item.
@@ -49,6 +52,10 @@ type Run struct {
 	OutputTokens int64
 	// Finish is zero unless the run ended done.
 	Finish Finish
+	// SessionID is claude's session of the run, empty until its stream names it.
+	SessionID string
+	// Question is what the agent asked the person through ask_person, empty unless it asked.
+	Question string
 }
 
 // Finish is what the agent handed in through the finish tool.
@@ -96,11 +103,13 @@ type RunningRun struct {
 	Repo   string
 }
 
-// StationRun is a running run with the factory and station its work item is at.
+// StationRun is a running run with the factory and station its work item is at, and the station the run is an agent
+// of, which differs from Station once the work item has moved on.
 type StationRun struct {
 	RunningRun
-	Factory string
-	Station string
+	Factory    string
+	Station    string
+	RunStation string
 }
 
 // Entry is one thing that happened in a run, oldest first: the issue it started from, a message, the outcome.
@@ -154,6 +163,12 @@ type ToolCall struct {
 	Arg    string `json:"arg"`
 	Detail string `json:"detail"`
 	State  string `json:"state"`
+}
+
+// QuestionData is a question entry's data: what the agent asked the person and when.
+type QuestionData struct {
+	Text string `json:"text"`
+	At   string `json:"at"`
 }
 
 // EndData is a done or failed entry's data: when the run ended and the agent's final text or why it failed, and for
