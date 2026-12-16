@@ -1,0 +1,638 @@
+package workitem_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/workitem"
+)
+
+var (
+	issueCreated = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	pollTime     = time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
+)
+
+type staticToken string
+
+func (s staticToken) Token(context.Context) (string, error) { return string(s), nil }
+
+type fakeIssue struct {
+	number      int
+	labels      []string
+	pullRequest bool
+}
+
+// fakeGitHub serves the issues list of each repo, filtered by the labels query like GitHub, perPage issues a page.
+type fakeGitHub struct {
+	mu      sync.Mutex
+	repos   map[string][]fakeIssue
+	perPage int
+	methods []string
+	// status, when not zero, is the status every request is answered with instead of the issues.
+	status int
+	// cutOff makes every answer a 200 whose body breaks off in the middle of the array.
+	cutOff bool
+	// requests, when not nil, gets each request's method, dropped when the channel is full.
+	requests chan string
+}
+
+func (f *fakeGitHub) cutOffBodies(cut bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cutOff = cut
+}
+
+func (f *fakeGitHub) answerWith(status int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.status = status
+}
+
+func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	f.methods = append(f.methods, r.Method)
+	status, cutOff := f.status, f.cutOff
+	f.mu.Unlock()
+	if f.requests != nil {
+		select {
+		case f.requests <- r.Method:
+		default:
+		}
+	}
+	if status != 0 {
+		http.Error(w, `{"message":"Bad credentials"}`, status)
+		return
+	}
+	if cutOff {
+		w.Header().Set("Content-Length", "1000")
+		_, _ = w.Write([]byte(`[{"number": 7, "title": "Iss`))
+		return
+	}
+	repo := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/"), "/issues")
+	label := r.URL.Query().Get("labels")
+	var matching []map[string]any
+	for _, is := range f.repos[repo] {
+		if !slices.Contains(is.labels, label) {
+			continue
+		}
+		labels := make([]map[string]any, 0, len(is.labels))
+		for _, l := range is.labels {
+			labels = append(labels, map[string]any{"name": l})
+		}
+		item := map[string]any{
+			"number": is.number, "title": "Issue " + strconv.Itoa(is.number), "body": "Body", "created_at": issueCreated,
+			"user": map[string]any{"login": "octo"}, "labels": labels,
+		}
+		if is.pullRequest {
+			item["pull_request"] = map[string]any{}
+		}
+		matching = append(matching, item)
+	}
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	if f.perPage > 0 {
+		start := min(page*f.perPage, len(matching))
+		end := min(start+f.perPage, len(matching))
+		if end < len(matching) {
+			q := r.URL.Query()
+			q.Set("page", strconv.Itoa(page+1))
+			w.Header().Set("Link", `<http://`+r.Host+r.URL.Path+"?"+q.Encode()+`>; rel="next"`)
+		}
+		matching = matching[start:end]
+	}
+	if matching == nil {
+		matching = []map[string]any{}
+	}
+	_ = json.NewEncoder(w).Encode(matching)
+}
+
+type pollFixture struct {
+	poller *workitem.Poller
+	store  *store.Store
+	logs   *bytes.Buffer
+	github *fakeGitHub
+	server *httptest.Server
+}
+
+// useTokens makes the poller read the fake GitHub with tokens.
+func (f pollFixture) useTokens(tokens github.TokenSource) {
+	f.poller.Issues = &github.Client{BaseURL: f.server.URL, HTTP: f.server.Client(), Tokens: tokens}
+}
+
+// newPoller returns a poller over acme/widgets and factory g with stations build (label ready) and fix (label bug).
+func newPoller(t *testing.T, fake *fakeGitHub) pollFixture {
+	t.Helper()
+	server := httptest.NewServer(fake)
+	t.Cleanup(server.Close)
+	s, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	var logs bytes.Buffer
+	def := definition.Definition{Factories: []definition.Factory{{
+		Key: "g", Letter: "G",
+		Stations: []definition.Station{
+			{Name: "build", StartsOn: definition.StartsOn{Label: "ready"}},
+			{Name: "fix", StartsOn: definition.StartsOn{Label: "bug"}},
+			{Name: "review"},
+		},
+	}}}
+	p := &workitem.Poller{
+		Issues:     &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")},
+		Store:      s,
+		Definition: def,
+		Repos:      []string{"acme/widgets"},
+		Logger:     slog.New(slog.NewTextHandler(&logs, nil)),
+		Now:        func() time.Time { return pollTime },
+	}
+	return pollFixture{poller: p, store: s, logs: &logs, github: fake, server: server}
+}
+
+func (f pollFixture) issues(t *testing.T) []int {
+	t.Helper()
+	items, err := f.store.ListWorkItems(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var numbers []int
+	for _, w := range items {
+		numbers = append(numbers, w.Issue)
+	}
+	return numbers
+}
+
+func TestPollOnce_AdmitsALabelledIssueAtItsStartingStation(t *testing.T) {
+	// Given acme/widgets#7 labelled factory:g and ready
+	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}})
+
+	// When polling once
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then one work item holds the issue, factory g and station build, created at the poll time
+	items, err := f.store.ListWorkItems(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []workitem.WorkItem{{
+		Factory: "g", Letter: "G", Number: 1, Repo: "acme/widgets", Issue: 7, Title: "Issue 7", Body: "Body", Author: "octo",
+		IssueCreatedAt: issueCreated, Station: "build", CreatedAt: pollTime,
+	}}
+	if diff := cmp.Diff(want, items); diff != "" {
+		t.Errorf("work items (-want +got):\n%s", diff)
+	}
+}
+
+func TestPollOnce_ASecondPollAddsNothing(t *testing.T) {
+	// Given a labelled issue already admitted by one poll
+	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}})
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// When polling again
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then there is still one work item
+	if diff := cmp.Diff([]int{7}, f.issues(t)); diff != "" {
+		t.Errorf("admitted issues (-want +got):\n%s", diff)
+	}
+}
+
+func TestPollOnce_LeavesOutIssuesThatAreNotPlainlyInOneFactoryAndStation(t *testing.T) {
+	cases := []struct {
+		name  string
+		issue fakeIssue
+		logs  int
+	}{
+		{name: "starting label without factory label", issue: fakeIssue{number: 1, labels: []string{"ready"}}},
+		{name: "factory label without starting label", issue: fakeIssue{number: 2, labels: []string{"factory:g"}}},
+		{
+			name:  "pull request",
+			issue: fakeIssue{number: 3, labels: []string{"factory:g", "ready"}, pullRequest: true},
+		},
+		{
+			name:  "two factory labels",
+			issue: fakeIssue{number: 4, labels: []string{"factory:g", "factory:h", "ready"}},
+			logs:  1,
+		},
+		{
+			name:  "two starting stations' labels",
+			issue: fakeIssue{number: 5, labels: []string{"factory:g", "ready", "bug"}},
+			logs:  1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given the issue in acme/widgets
+			f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {tc.issue}}})
+
+			// When polling once
+			if err := f.poller.PollOnce(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+
+			// Then it is not admitted, and the log holds the expected lines naming the repo and the issue
+			if got := f.issues(t); len(got) != 0 {
+				t.Errorf("admitted issues = %v, want none", got)
+			}
+			lines := strings.Split(strings.TrimSpace(f.logs.String()), "\n")
+			if f.logs.Len() == 0 {
+				lines = nil
+			}
+			if len(lines) != tc.logs {
+				t.Fatalf("log lines = %q, want %d", lines, tc.logs)
+			}
+			for _, l := range lines {
+				if !strings.Contains(l, "repo=acme/widgets") || !strings.Contains(l, "issue="+strconv.Itoa(tc.issue.number)) {
+					t.Errorf("log line %q does not name acme/widgets and issue %d", l, tc.issue.number)
+				}
+			}
+		})
+	}
+}
+
+func TestPollOnce_LogsAnIssueInTwoDefinedFactoriesOnce(t *testing.T) {
+	// Given factories g and h both starting on ready, and an issue labelled for both
+	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{
+		"acme/widgets": {{number: 4, labels: []string{"factory:g", "factory:h", "ready"}}},
+	}})
+	f.poller.Definition.Factories = append(f.poller.Definition.Factories, definition.Factory{
+		Key: "h", Letter: "H", Stations: []definition.Station{{Name: "start", StartsOn: definition.StartsOn{Label: "ready"}}},
+	})
+
+	// When polling once
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then it is not admitted and one line is logged
+	if got := f.issues(t); len(got) != 0 {
+		t.Errorf("admitted issues = %v, want none", got)
+	}
+	if n := strings.Count(f.logs.String(), "\n"); n != 1 {
+		t.Errorf("log = %q, want one line", f.logs.String())
+	}
+}
+
+func TestPollOnce_SkipsAnIssueInTwoFactoriesWhenOneFactoryLabelIsAlsoATrigger(t *testing.T) {
+	// Given an issue selecting g and h, where factory:h also starts k
+	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{
+		"acme/widgets": {{number: 4, labels: []string{"factory:g", "factory:h", "ready"}}},
+	}})
+	f.poller.Definition.Factories = append(f.poller.Definition.Factories,
+		definition.Factory{
+			Key: "h", Letter: "H", Stations: []definition.Station{{Name: "start", StartsOn: definition.StartsOn{Label: "ready"}}},
+		},
+		definition.Factory{
+			Key: "k", Letter: "K", Stations: []definition.Station{{Name: "start", StartsOn: definition.StartsOn{Label: "factory:h"}}},
+		},
+	)
+
+	// When polling once
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then it is not admitted and one line is logged
+	if got := f.issues(t); len(got) != 0 {
+		t.Errorf("admitted issues = %v, want none", got)
+	}
+	if n := strings.Count(f.logs.String(), "\n"); n != 1 {
+		t.Errorf("log = %q, want one line", f.logs.String())
+	}
+}
+
+func TestPollOnce_AdmitsALabelledIssueInARepoOutsideTheStationsScheduleRepos(t *testing.T) {
+	// Given station build whose schedule runs on acme/other only, and an issue in acme/widgets labelled for it
+	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}})
+	f.poller.Definition.Factories[0].Stations[0].StartsOn.Repos = []string{"acme/other"}
+
+	// When polling once
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then it is admitted
+	if diff := cmp.Diff([]int{7}, f.issues(t)); diff != "" {
+		t.Errorf("admitted issues (-want +got):\n%s", diff)
+	}
+}
+
+func TestPollOnce_AdmitsAnIssueWhoseStartingLabelBeginsWithFactory(t *testing.T) {
+	// Given station build starting on factory:ready, as in the docs, and an issue labelled factory:g and factory:ready
+	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{
+		"acme/widgets": {{number: 7, labels: []string{"factory:g", "factory:ready"}}},
+	}})
+	f.poller.Definition.Factories[0].Stations[0].StartsOn.Label = "factory:ready"
+
+	// When polling once
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then it is admitted and nothing is logged
+	if diff := cmp.Diff([]int{7}, f.issues(t)); diff != "" {
+		t.Errorf("admitted issues (-want +got):\n%s", diff)
+	}
+	if f.logs.Len() != 0 {
+		t.Errorf("log = %q, want nothing", f.logs.String())
+	}
+}
+
+func TestPollOnce_AdmitsIssuesSpreadOverTwoPages(t *testing.T) {
+	// Given three labelled issues served two a page
+	labels := []string{"factory:g", "ready"}
+	f := newPoller(t, &fakeGitHub{perPage: 2, repos: map[string][]fakeIssue{
+		"acme/widgets": {{number: 1, labels: labels}, {number: 2, labels: labels}, {number: 3, labels: labels}},
+	}})
+
+	// When polling once
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then all three are admitted
+	got := f.issues(t)
+	if diff := cmp.Diff([]int{1, 2, 3}, slices.Sorted(slices.Values(got))); diff != "" {
+		t.Errorf("admitted issues (-want +got):\n%s", diff)
+	}
+}
+
+func TestPollOnce_SendsOnlyGETRequests(t *testing.T) {
+	// Given a labelled issue
+	fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}}
+	f := newPoller(t, fake)
+
+	// When polling twice
+	for range 2 {
+		if err := f.poller.PollOnce(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Then GitHub saw only GETs
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	for _, m := range fake.methods {
+		if m != http.MethodGet {
+			t.Errorf("methods = %v, want only GET", fake.methods)
+			break
+		}
+	}
+}
+
+func TestRun_PollsUntilTheContextIsDone(t *testing.T) {
+	// Given a poller with a short interval and a labelled issue
+	fake := &fakeGitHub{
+		repos:    map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}},
+		requests: make(chan string, 16),
+	}
+	f := newPoller(t, fake)
+	f.poller.Interval = 5 * time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+
+	// When running it until GitHub has been polled twice, then cancelling
+	go func() {
+		f.poller.Run(ctx)
+		close(done)
+	}()
+	for i := range 2 {
+		select {
+		case <-fake.requests:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("GitHub was polled %d times, want 2", i)
+		}
+	}
+	cancel()
+
+	// Then Run returns
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after the context was done")
+	}
+}
+
+func noEnv(string) (string, bool) { return "", false }
+
+func failingGH(context.Context) ([]byte, error) { return nil, errors.New("not logged in") }
+
+func ghPrinting(token string) func(context.Context) ([]byte, error) {
+	return func(context.Context) ([]byte, error) { return []byte(token + "\n"), nil }
+}
+
+func TestPollOnce_A401AfterAnAdmittingPollKeepsTheItemAndStoresTheProblem(t *testing.T) {
+	cases := []struct {
+		name   string
+		tokens github.TokenSource
+		want   workitem.GitHubProblem
+	}{
+		{
+			name:   "token from gh",
+			tokens: github.EnvOrGH{LookupEnv: noEnv, GHToken: ghPrinting("from-gh")},
+			want:   workitem.GitHubProblem{Tool: "gh", Fix: "gh auth login"},
+		},
+		{
+			name: "token from GITHUB_TOKEN",
+			tokens: github.EnvOrGH{
+				LookupEnv: func(string) (string, bool) { return "from-env", true }, GHToken: ghPrinting("from-gh"),
+			},
+			want: workitem.GitHubProblem{Tool: "GITHUB_TOKEN", Fix: "set GITHUB_TOKEN to a valid token"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a poll that admitted acme/widgets#7, then GitHub answering 401
+			fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}}
+			f := newPoller(t, fake)
+			f.useTokens(tc.tokens)
+			if err := f.poller.PollOnce(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			fake.answerWith(http.StatusUnauthorized)
+
+			// When polling again
+			err := f.poller.PollOnce(t.Context())
+
+			// Then the poll fails, the item is still stored and the problem names the tool and fix
+			if err == nil {
+				t.Fatal("PollOnce error = nil, want the 401")
+			}
+			if diff := cmp.Diff([]int{7}, f.issues(t)); diff != "" {
+				t.Errorf("stored issues (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(&tc.want, f.poller.Problem()); diff != "" {
+				t.Errorf("problem (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestPollOnce_NoTokenStoresSignInWithGH(t *testing.T) {
+	// Given no GITHUB_TOKEN and a failing gh
+	f := newPoller(t, &fakeGitHub{})
+	f.useTokens(github.EnvOrGH{LookupEnv: noEnv, GHToken: failingGH})
+
+	// When polling once
+	_ = f.poller.PollOnce(t.Context())
+
+	// Then the problem is gh, fixed by gh auth login
+	want := &workitem.GitHubProblem{Tool: "gh", Fix: "gh auth login"}
+	if diff := cmp.Diff(want, f.poller.Problem()); diff != "" {
+		t.Errorf("problem (-want +got):\n%s", diff)
+	}
+}
+
+func TestPollOnce_AnUnreachableGitHubStoresCheckTheNetwork(t *testing.T) {
+	// Given a fake GitHub that has been closed
+	f := newPoller(t, &fakeGitHub{})
+	f.server.Close()
+
+	// When polling once
+	_ = f.poller.PollOnce(t.Context())
+
+	// Then the problem is github.com, fixed by checking the network
+	want := &workitem.GitHubProblem{Tool: "github.com", Fix: "check this machine's network connection"}
+	if diff := cmp.Diff(want, f.poller.Problem()); diff != "" {
+		t.Errorf("problem (-want +got):\n%s", diff)
+	}
+}
+
+func TestPollOnce_ABodyCutOffAfterAnAdmittingPollKeepsTheItemAndStoresCheckTheNetwork(t *testing.T) {
+	// Given a poll that admitted acme/widgets#7, then GitHub answering 200 with a body that breaks off
+	fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}}
+	f := newPoller(t, fake)
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	fake.cutOffBodies(true)
+
+	// When polling again
+	_ = f.poller.PollOnce(t.Context())
+
+	// Then the item is still stored and the problem is github.com, fixed by checking the network
+	if diff := cmp.Diff([]int{7}, f.issues(t)); diff != "" {
+		t.Errorf("stored issues (-want +got):\n%s", diff)
+	}
+	want := &workitem.GitHubProblem{Tool: "github.com", Fix: "check this machine's network connection"}
+	if diff := cmp.Diff(want, f.poller.Problem()); diff != "" {
+		t.Errorf("problem (-want +got):\n%s", diff)
+	}
+}
+
+func TestPollOnce_A503AfterAnAdmittingPollKeepsTheItemAndStoresWaitForGitHub(t *testing.T) {
+	// Given a poll that admitted acme/widgets#7, then GitHub answering 503
+	fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}}
+	f := newPoller(t, fake)
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	fake.answerWith(http.StatusServiceUnavailable)
+
+	// When polling again
+	_ = f.poller.PollOnce(t.Context())
+
+	// Then the item is still stored and the problem is github.com, naming the status
+	if diff := cmp.Diff([]int{7}, f.issues(t)); diff != "" {
+		t.Errorf("stored issues (-want +got):\n%s", diff)
+	}
+	want := &workitem.GitHubProblem{
+		Tool: "github.com", Fix: "wait for GitHub to answer again; it answered 503 Service Unavailable",
+	}
+	if diff := cmp.Diff(want, f.poller.Problem()); diff != "" {
+		t.Errorf("problem (-want +got):\n%s", diff)
+	}
+}
+
+func TestPollOnce_A404ForOneRepoLeavesGitHubOK(t *testing.T) {
+	// Given GitHub answering 404, as for a repo that does not exist
+	fake := &fakeGitHub{}
+	f := newPoller(t, fake)
+	fake.answerWith(http.StatusNotFound)
+
+	// When polling once
+	err := f.poller.PollOnce(t.Context())
+
+	// Then the poll fails but no GitHub problem is stored
+	if err == nil {
+		t.Error("PollOnce error = nil, want the 404")
+	}
+	if problem := f.poller.Problem(); problem != nil {
+		t.Errorf("problem = %+v, want nil", problem)
+	}
+}
+
+func TestPollOnce_AWholeBodyAfterACutOffOneClearsTheProblem(t *testing.T) {
+	// Given a poll whose answer broke off
+	fake := &fakeGitHub{cutOff: true}
+	f := newPoller(t, fake)
+	_ = f.poller.PollOnce(t.Context())
+
+	// When GitHub answers whole again and the poller polls
+	fake.cutOffBodies(false)
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then there is no problem
+	if problem := f.poller.Problem(); problem != nil {
+		t.Errorf("problem = %+v, want nil", problem)
+	}
+}
+
+func TestPollOnce_ASuccessfulPollClearsTheProblem(t *testing.T) {
+	// Given a poll answered 401
+	fake := &fakeGitHub{}
+	f := newPoller(t, fake)
+	fake.answerWith(http.StatusUnauthorized)
+	_ = f.poller.PollOnce(t.Context())
+
+	// When GitHub answers again and the poller polls
+	fake.answerWith(0)
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then there is no problem
+	if problem := f.poller.Problem(); problem != nil {
+		t.Errorf("problem = %+v, want nil", problem)
+	}
+}
+
+func TestPollOnce_AFailedPollAdmitsNothingFurtherThatRound(t *testing.T) {
+	// Given two repos where GitHub refuses the token
+	fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/gadgets": {{number: 3, labels: []string{"factory:g", "ready"}}}}}
+	f := newPoller(t, fake)
+	f.poller.Repos = []string{"acme/widgets", "acme/gadgets"}
+	fake.answerWith(http.StatusUnauthorized)
+
+	// When polling once
+	_ = f.poller.PollOnce(t.Context())
+
+	// Then GitHub was asked only once
+	if got := len(fake.methods); got != 1 {
+		t.Errorf("requests = %d, want 1", got)
+	}
+}

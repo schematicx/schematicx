@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,7 +16,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/definition"
 )
 
 type startResult struct {
@@ -27,6 +31,20 @@ type startResult struct {
 // cancels it and waits for it to return, and that result.
 func startOnFreePort(t *testing.T, home string) (string, func() startResult) {
 	t.Helper()
+	noIssues := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "[]")
+	}))
+	t.Cleanup(noIssues.Close)
+	return startWithOptions(t, startOptions{home: home, githubURL: noIssues.URL, githubTokens: staticToken("t")})
+}
+
+type staticToken string
+
+func (s staticToken) Token(context.Context) (string, error) { return string(s), nil }
+
+// startWithOptions is startOnFreePort with every start option given.
+func startWithOptions(t *testing.T, opts startOptions) (string, func() startResult) {
+	t.Helper()
 	var lc net.ListenConfig
 	listener, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
@@ -37,7 +55,7 @@ func startOnFreePort(t *testing.T, home string) (string, func() startResult) {
 	done := make(chan int, 1)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	go func() {
-		done <- serveHome(ctx, startOptions{home: home}, func(string) (net.Listener, error) { return listener, nil },
+		done <- serveHome(ctx, opts, func(string) (net.Listener, error) { return listener, nil },
 			&out, &errOut, logger)
 	}()
 	stop := sync.OnceValue(func() startResult {
@@ -240,4 +258,147 @@ func TestStart_WarnsOnStderrForANonDefaultListenAddress(t *testing.T) {
 	if want := base + "/\n"; result.stdout != want {
 		t.Errorf("stdout = %q, want %q", result.stdout, want)
 	}
+}
+
+func TestStart_RefusesADefinitionThatDoesNotReadWithoutListening(t *testing.T) {
+	// Given a home whose definition's factory has lost its letter
+	home := t.TempDir()
+	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+	cfg, err := config.Load(filepath.Join(home, "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	factoryFile := filepath.Join(cfg.Definition, "factories", "minimal", "factory.yaml")
+	if err := os.WriteFile(factoryFile, []byte("name: Minimal\ncolor: blue\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	listened := false
+	listen := func(string) (net.Listener, error) {
+		listened = true
+		return nil, net.ErrClosed
+	}
+
+	// When serving the home
+	var out, errOut bytes.Buffer
+	code := serveHome(t.Context(), startOptions{home: home}, listen, &out, &errOut,
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	// Then it returns 2, names the factory file and the missing letter, and never listens
+	if code != 2 {
+		t.Errorf("serveHome = %d, want 2", code)
+	}
+	if !strings.Contains(errOut.String(), factoryFile) || !strings.Contains(errOut.String(), "letter") {
+		t.Errorf("stderr = %q, want the problem naming %s and letter", errOut.String(), factoryFile)
+	}
+	if listened {
+		t.Error("serveHome listened despite the bad definition")
+	}
+}
+
+func TestWorkItemsSettings_TakesTheReposAndTheFirstLabelOfTheFirstFactoryByKey(t *testing.T) {
+	// Given two repos and two factories out of key order, the first by key labelling only its second station
+	cfg := config.Config{Repos: []config.Repo{{GitHub: "acme/widgets"}, {GitHub: "acme/gadgets"}}}
+	def := definition.Definition{Factories: []definition.Factory{
+		{Key: "zeta", Letter: "Z", Stations: []definition.Station{{StartsOn: definition.StartsOn{Label: "zeta-label"}}}},
+		{Key: "alpha", Letter: "A", Stations: []definition.Station{
+			{StartsOn: definition.StartsOn{Manual: true}},
+			{StartsOn: definition.StartsOn{Label: "ready"}},
+		}},
+	}}
+
+	// When building the work items settings
+	got := workItemsSettings(cfg, def)
+
+	// Then they hold the repos and alpha's label
+	if diff := cmp.Diff([]string{"acme/widgets", "acme/gadgets"}, got.Repos); diff != "" {
+		t.Errorf("repos (-want +got):\n%s", diff)
+	}
+	if got.TriggerLabel != "ready" {
+		t.Errorf("trigger label = %q, want ready", got.TriggerLabel)
+	}
+}
+
+func TestWorkItemsSettings_TakesTheLabelOfALaterFactoryWhenTheFirstHasNone(t *testing.T) {
+	// Given alpha starting only by hand and beta starting on the label ready
+	def := definition.Definition{Factories: []definition.Factory{
+		{Key: "beta", Letter: "B", Stations: []definition.Station{{StartsOn: definition.StartsOn{Label: "ready"}}}},
+		{Key: "alpha", Letter: "A", Stations: []definition.Station{{StartsOn: definition.StartsOn{Manual: true}}}},
+	}}
+
+	// When building the work items settings
+	got := workItemsSettings(config.Config{}, def)
+
+	// Then the trigger label is beta's
+	if got.TriggerLabel != "ready" {
+		t.Errorf("trigger label = %q, want ready", got.TriggerLabel)
+	}
+}
+
+func TestStart_AdmitsALabelledIssueFromGitHubIntoTheWorkItems(t *testing.T) {
+	// Given a fresh init home on acme/widgets and a fake GitHub with issue 7 labelled factory:minimal and ready
+	home := t.TempDir()
+	token := tokenLine.FindString(mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes"))
+	fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/acme/widgets/issues" || r.URL.Query().Get("labels") != "factory:minimal" {
+			_, _ = io.WriteString(w, "[]")
+			return
+		}
+		_, _ = io.WriteString(w, `[{"number":7,"title":"Add a widget","body":"Please","created_at":"2026-12-01T10:00:00Z",`+
+			`"user":{"login":"octo"},"labels":[{"name":"factory:minimal"},{"name":"ready"}]}]`)
+	}))
+	defer fakeGitHub.Close()
+
+	// When starting with a short poll interval and getting the work items until one shows
+	base, _ := startWithOptions(t, startOptions{
+		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
+	})
+	cookie := signInCookie(t, base, token)
+	var body string
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(body, "Add a widget") && time.Now().Before(deadline) {
+		body = getWithCookie(t, base+"/api/work-items", cookie)
+	}
+
+	// Then the work items hold issue 7 as M-1
+	if !strings.Contains(body, `"id":"M-1"`) || !strings.Contains(body, `"title":"Add a widget"`) {
+		t.Errorf("GET /api/work-items = %s, want issue 7 as M-1", body)
+	}
+}
+
+func signInCookie(t *testing.T, base, token string) *http.Cookie {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/api/session",
+		strings.NewReader(`{"token":"`+token+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent || len(resp.Cookies()) == 0 {
+		t.Fatalf("sign in = %d with %d cookies, want 204 with a cookie", resp.StatusCode, len(resp.Cookies()))
+	}
+	return resp.Cookies()[0]
+}
+
+func getWithCookie(t *testing.T, url string, cookie *http.Cookie) string {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(cookie)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
 }

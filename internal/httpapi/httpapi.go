@@ -14,6 +14,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/access"
 	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/workitem"
 	"github.com/schematicx/schematicx/web"
 )
 
@@ -23,24 +24,68 @@ const SessionCookie = "schematicx_session"
 const maxSignInBody = 4 << 10
 
 type api struct {
-	logger   *slog.Logger
-	guard    *access.Guard
-	throttle *access.Throttle
-	idleDays int
+	logger    *slog.Logger
+	store     *store.Store
+	guard     *access.Guard
+	throttle  *access.Throttle
+	idleDays  int
+	now       func() time.Time
+	workItems WorkItems
+}
+
+// WorkItems is what GET /api/work-items answers besides the stored work items.
+type WorkItems struct {
+	// Repos are the GitHub repositories worked on, as owner/repo.
+	Repos []string
+	// TriggerLabel is the label that admits an issue into a factory.
+	TriggerLabel string
+	// GitHub tells whether GitHub can be read.
+	GitHub func() GitHubStatus
+}
+
+// GitHubStatus is whether GitHub can be read, and when not, why.
+type GitHubStatus struct {
+	OK    bool         `json:"ok"`
+	Error *GitHubError `json:"error,omitempty"`
+}
+
+// GitHubError is the tool that is not signed in to GitHub, or cannot reach it, and what fixes it.
+type GitHubError struct {
+	Tool string `json:"tool"`
+	Fix  string `json:"fix"`
+}
+
+// GitHubStatusOf is the status for the last poll's problem: ok when problem is nil.
+func GitHubStatusOf(problem *workitem.GitHubProblem) GitHubStatus {
+	if problem == nil {
+		return GitHubStatus{OK: true}
+	}
+	return GitHubStatus{Error: &GitHubError{Tool: problem.Tool, Fix: problem.Fix}}
 }
 
 // New returns the router: the built client's files at / and the API under /api/, where every path but POST
 // /api/session needs a session. Sessions last idleDays days unused; now is the clock, so tests can move it. Every
 // request must name listen (host:port), or localhost with its port, as its Host, and a non-GET request with an
 // Origin must come from http:// plus one of those; anything else answers 403 before any route runs.
-func New(logger *slog.Logger, s *store.Store, listen string, idleDays int, now func() time.Time) http.Handler {
+func New(logger *slog.Logger, s *store.Store, listen string, idleDays int, now func() time.Time,
+	workItems WorkItems,
+) http.Handler {
 	client, err := fs.Sub(web.FS, "dist")
 	if err != nil {
 		panic(fmt.Sprintf("the embedded client has no dist folder: %v", err))
 	}
-	a := &api{logger: logger, guard: access.NewGuard(s, idleDays, now), throttle: access.NewThrottle(now), idleDays: idleDays}
+	a := &api{
+		logger:    logger,
+		store:     s,
+		guard:     access.NewGuard(s, idleDays, now),
+		throttle:  access.NewThrottle(now),
+		idleDays:  idleDays,
+		now:       now,
+		workItems: workItems,
+	}
 	guarded := http.NewServeMux()
 	guarded.HandleFunc("GET /api/session", a.session)
+	guarded.HandleFunc("GET /api/work-items", a.listWorkItems)
 	guarded.HandleFunc("/api/", a.notFound)
 
 	mux := http.NewServeMux()
@@ -115,6 +160,58 @@ func (a *api) signIn(w http.ResponseWriter, r *http.Request) {
 // session handles GET /api/session: 204 when the caller has a live session, which requireSession has checked.
 func (a *api) session(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
+}
+
+type workItemWire struct {
+	ID             string `json:"id"`
+	Issue          int    `json:"issue"`
+	Title          string `json:"title"`
+	Repo           string `json:"repo"`
+	Station        string `json:"station"`
+	Status         string `json:"status"`
+	StartedAt      string `json:"startedAt"`
+	ElapsedSeconds int64  `json:"elapsedSeconds"`
+}
+
+type workItemsResponse struct {
+	Items        []workItemWire `json:"items"`
+	Repos        []string       `json:"repos"`
+	TriggerLabel string         `json:"triggerLabel"`
+	GitHub       GitHubStatus   `json:"github"`
+}
+
+// listWorkItems handles GET /api/work-items: every work item newest first, with the repositories, the trigger label
+// and whether GitHub can be read. Every work item is running at its current station, started when it was admitted.
+func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
+	stored, err := a.store.ListWorkItems(r.Context())
+	if err != nil {
+		a.internalError(w, r, err)
+		return
+	}
+	now := a.now()
+	items := make([]workItemWire, 0, len(stored))
+	for _, item := range stored {
+		items = append(items, workItemWire{
+			ID:             item.Ref(),
+			Issue:          item.Issue,
+			Title:          item.Title,
+			Repo:           item.Repo,
+			Station:        item.Station,
+			Status:         "running",
+			StartedAt:      item.CreatedAt.UTC().Format(time.RFC3339),
+			ElapsedSeconds: int64(now.Sub(item.CreatedAt) / time.Second),
+		})
+	}
+	repos := a.workItems.Repos
+	if repos == nil {
+		repos = []string{}
+	}
+	a.writeJSON(w, r, http.StatusOK, workItemsResponse{
+		Items:        items,
+		Repos:        repos,
+		TriggerLabel: a.workItems.TriggerLabel,
+		GitHub:       a.workItems.GitHub(),
+	})
 }
 
 func (a *api) requireSession(next http.Handler) http.Handler {

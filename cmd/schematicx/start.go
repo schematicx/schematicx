@@ -12,23 +12,34 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
 	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 type startOptions struct {
 	home string
+	// githubURL is GitHub's API root; empty means github.DefaultBaseURL.
+	githubURL string
+	// githubTokens gives the GitHub token; nil means GITHUB_TOKEN, else `gh auth token`.
+	githubTokens github.TokenSource
+	// pollInterval is the time between GitHub polls; zero means workitem.DefaultPollInterval.
+	pollInterval time.Duration
 }
 
 const shutdownTimeout = 5 * time.Second
 
 // start serves the home's client and API on the config's listen address until SIGINT or SIGTERM, printing only the
 // address to stdout and warning on stderr when the address is not config.DefaultListen. It returns 2 when the config
-// is invalid, and 1 when the home has no config or anything else fails before serving.
+// or the definition is invalid, and 1 when the home has no config or anything else fails before serving.
 func start(opts startOptions, stdout, stderr io.Writer, logger *slog.Logger) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -37,6 +48,58 @@ func start(opts startOptions, stdout, stderr io.Writer, logger *slog.Logger) int
 		return lc.Listen(ctx, "tcp", addr)
 	}
 	return serveHome(ctx, opts, listen, stdout, stderr, logger)
+}
+
+// workItemsSettings gives GET /api/work-items the config's repositories and the trigger label of the first labelled
+// station, taking factories by key; GitHub reads as ok until a poller's status is set.
+func workItemsSettings(cfg config.Config, def definition.Definition) httpapi.WorkItems {
+	repos := make([]string, 0, len(cfg.Repos))
+	for _, r := range cfg.Repos {
+		repos = append(repos, r.GitHub)
+	}
+	return httpapi.WorkItems{
+		Repos:        repos,
+		TriggerLabel: triggerLabel(def),
+		GitHub:       func() httpapi.GitHubStatus { return httpapi.GitHubStatus{OK: true} },
+	}
+}
+
+func triggerLabel(def definition.Definition) string {
+	factories := slices.SortedFunc(slices.Values(def.Factories), func(a, b definition.Factory) int {
+		return strings.Compare(a.Key, b.Key)
+	})
+	for _, f := range factories {
+		for _, st := range f.Stations {
+			if st.StartsOn.Label != "" {
+				return st.StartsOn.Label
+			}
+		}
+	}
+	return ""
+}
+
+// newPoller polls the config's repositories for issues labelled for the definition's factories, reading GitHub with
+// the token from opts, else GITHUB_TOKEN, else `gh auth token`.
+func newPoller(opts startOptions, cfg config.Config, def definition.Definition, s *store.Store,
+	logger *slog.Logger,
+) *workitem.Poller {
+	tokens := opts.githubTokens
+	if tokens == nil {
+		tokens = github.EnvOrGH{LookupEnv: os.LookupEnv, GHToken: github.GHAuthToken("gh")}
+	}
+	repos := make([]string, 0, len(cfg.Repos))
+	for _, r := range cfg.Repos {
+		repos = append(repos, r.GitHub)
+	}
+	return &workitem.Poller{
+		Issues:     &github.Client{BaseURL: opts.githubURL, HTTP: &http.Client{Timeout: 30 * time.Second}, Tokens: tokens},
+		Store:      s,
+		Definition: def,
+		Repos:      repos,
+		Interval:   opts.pollInterval,
+		Logger:     logger,
+		Now:        time.Now,
+	}
 }
 
 // serveHome serves until ctx is done, then shuts the server down and returns 0; listen opens the config's address.
@@ -58,6 +121,11 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
+	def, err := definition.Read(cfg.Definition)
+	if err != nil {
+		printDefinitionError(stderr, cfg.Definition, err)
+		return 2
+	}
 	if cfg.Listen != config.DefaultListen {
 		fmt.Fprintf(stderr, "warning: listening on %s, which more than this machine may reach; sessions last %d days\n",
 			cfg.Listen, cfg.SessionIdleDays)
@@ -77,13 +145,26 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		fmt.Fprintf(stderr, "listen on %s: %v\n", cfg.Listen, err)
 		return 1
 	}
+	poller := newPoller(opts, cfg, def, s, logger)
+	workItems := workItemsSettings(cfg, def)
+	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	server := &http.Server{
-		Handler:           httpapi.New(logger, s, listener.Addr().String(), cfg.SessionIdleDays, time.Now),
+		Handler:           httpapi.New(logger, s, listener.Addr().String(), cfg.SessionIdleDays, time.Now, workItems),
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
+	pollCtx, stopPolling := context.WithCancel(ctx)
+	polled := make(chan struct{})
+	go func() {
+		defer close(polled)
+		poller.Run(pollCtx)
+	}()
+	defer func() {
+		stopPolling()
+		<-polled
+	}()
 	fmt.Fprintf(stdout, "http://%s/\n", listener.Addr())
 	select {
 	case err := <-served:

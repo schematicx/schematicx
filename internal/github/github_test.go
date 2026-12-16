@@ -1,0 +1,317 @@
+package github_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/github"
+)
+
+type staticToken string
+
+func (s staticToken) Token(context.Context) (string, error) { return string(s), nil }
+
+// fakeGitHub answers every request from pages by the page query value ("" for the first) and records each request.
+type fakeGitHub struct {
+	mu       sync.Mutex
+	requests []*http.Request
+	pages    map[string][]map[string]any
+	next     map[string]string
+}
+
+func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	f.requests = append(f.requests, r.Clone(context.Background()))
+	f.mu.Unlock()
+	page := r.URL.Query().Get("page")
+	if next, ok := f.next[page]; ok {
+		w.Header().Set("Link", `<http://`+r.Host+r.URL.Path+`?page=`+next+`>; rel="next", <http://x/last>; rel="last"`)
+	}
+	items := f.pages[page]
+	if items == nil {
+		items = []map[string]any{}
+	}
+	_ = json.NewEncoder(w).Encode(items)
+}
+
+func (f *fakeGitHub) recorded() []*http.Request {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]*http.Request(nil), f.requests...)
+}
+
+func issueJSON(number int, labels ...string) map[string]any {
+	ls := make([]map[string]any, 0, len(labels))
+	for _, l := range labels {
+		ls = append(ls, map[string]any{"name": l})
+	}
+	return map[string]any{
+		"number": number, "title": "Title", "body": "Body", "created_at": "2026-12-01T10:00:00Z",
+		"user": map[string]any{"login": "octo"}, "labels": ls,
+	}
+}
+
+func TestListOpenIssues_ReturnsTheIssueFieldsAndAsksForOpenIssuesWithTheLabel(t *testing.T) {
+	// Given a fake GitHub with one labelled issue and one pull request
+	pr := issueJSON(8, "factory:g")
+	pr["pull_request"] = map[string]any{"url": "x"}
+	fake := &fakeGitHub{pages: map[string][]map[string]any{"": {issueJSON(7, "factory:g", "ready"), pr}}}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When listing acme/widgets' open issues labelled factory:g
+	got, err := client.ListOpenIssues(t.Context(), "acme/widgets", "factory:g")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then both come back with their fields, and the request asked for open issues with the label, 100 a page
+	created := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	want := []github.Issue{
+		{Number: 7, Title: "Title", Body: "Body", Author: "octo", CreatedAt: created, Labels: []string{"factory:g", "ready"}},
+		{
+			Number: 8, Title: "Title", Body: "Body", Author: "octo", CreatedAt: created, Labels: []string{"factory:g"},
+			PullRequest: true,
+		},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("issues (-want +got):\n%s", diff)
+	}
+	req := fake.recorded()[0]
+	q := req.URL.Query()
+	if req.URL.Path != "/repos/acme/widgets/issues" || q.Get("state") != "open" || q.Get("labels") != "factory:g" ||
+		q.Get("per_page") != "100" {
+		t.Errorf("request = %s, want /repos/acme/widgets/issues?state=open&labels=factory:g&per_page=100", req.URL)
+	}
+}
+
+func TestListOpenIssues_FollowsTheNextLinkAcrossPages(t *testing.T) {
+	// Given a fake GitHub with issues on two pages linked by Link: rel="next"
+	fake := &fakeGitHub{
+		pages: map[string][]map[string]any{"": {issueJSON(1)}, "2": {issueJSON(2)}},
+		next:  map[string]string{"": "2"},
+	}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When listing the open issues
+	got, err := client.ListOpenIssues(t.Context(), "acme/widgets", "factory:g")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the issues of both pages come back
+	var numbers []int
+	for _, i := range got {
+		numbers = append(numbers, i.Number)
+	}
+	if diff := cmp.Diff([]int{1, 2}, numbers); diff != "" {
+		t.Errorf("numbers (-want +got):\n%s", diff)
+	}
+}
+
+func TestListOpenIssues_SendsOnlyGETsWithTheBearerToken(t *testing.T) {
+	// Given a fake GitHub with two pages and a token source
+	fake := &fakeGitHub{
+		pages: map[string][]map[string]any{"": {issueJSON(1)}, "2": {issueJSON(2)}},
+		next:  map[string]string{"": "2"},
+	}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When listing the open issues
+	if _, err := client.ListOpenIssues(t.Context(), "acme/widgets", "factory:g"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then every request is a GET carrying Authorization: Bearer t1
+	reqs := fake.recorded()
+	if len(reqs) != 2 {
+		t.Fatalf("requests = %d, want 2", len(reqs))
+	}
+	for _, r := range reqs {
+		if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer t1" {
+			t.Errorf("request %s %s with Authorization %q, want GET with Bearer t1", r.Method, r.URL,
+				r.Header.Get("Authorization"))
+		}
+	}
+}
+
+func TestListOpenIssues_FailsOnANon200Answer(t *testing.T) {
+	// Given a GitHub answering 401
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "Bad credentials", http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When listing the open issues
+	_, err := client.ListOpenIssues(t.Context(), "acme/widgets", "factory:g")
+
+	// Then it fails
+	if err == nil {
+		t.Error("ListOpenIssues succeeded, want an error")
+	}
+}
+
+// fakeGH writes a gh script printing token to stdout and returns its path.
+func fakeGH(t *testing.T, token string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "gh")
+	script := "#!/bin/sh\n[ \"$1 $2\" = \"auth token\" ] || exit 1\necho '" + token + "'\n"
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func envOf(vars map[string]string) func(string) (string, bool) {
+	return func(key string) (string, bool) {
+		v, ok := vars[key]
+		return v, ok
+	}
+}
+
+func TestEnvOrGH_PrefersGITHUB_TOKENOverGH(t *testing.T) {
+	// Given GITHUB_TOKEN set and a gh printing another token
+	source := github.EnvOrGH{
+		LookupEnv: envOf(map[string]string{"GITHUB_TOKEN": "from-env"}),
+		GHToken:   github.GHAuthToken(fakeGH(t, "from-gh")),
+	}
+
+	// When asking for a token
+	got, err := source.Token(t.Context())
+
+	// Then it is GITHUB_TOKEN's value
+	if err != nil || got != "from-env" {
+		t.Errorf("Token = %q, %v; want from-env", got, err)
+	}
+}
+
+func TestEnvOrGH_UsesTheTrimmedGHTokenWhenGITHUB_TOKENIsUnset(t *testing.T) {
+	// Given no GITHUB_TOKEN and a gh printing a token and a newline
+	source := github.EnvOrGH{LookupEnv: envOf(nil), GHToken: github.GHAuthToken(fakeGH(t, "from-gh"))}
+
+	// When asking for a token
+	got, err := source.Token(t.Context())
+
+	// Then it is gh's token without the newline
+	if err != nil || got != "from-gh" {
+		t.Errorf("Token = %q, %v; want from-gh", got, err)
+	}
+}
+
+func TestEnvOrGH_FailsWithErrNoTokenWhenNeitherGivesOne(t *testing.T) {
+	// Given no GITHUB_TOKEN and a gh that fails
+	source := github.EnvOrGH{
+		LookupEnv: envOf(nil),
+		GHToken:   github.GHAuthToken(filepath.Join(t.TempDir(), "no-such-gh")),
+	}
+
+	// When asking for a token
+	_, err := source.Token(t.Context())
+
+	// Then the error is ErrNoToken
+	if !errors.Is(err, github.ErrNoToken) {
+		t.Errorf("Token error = %v, want ErrNoToken", err)
+	}
+}
+
+func TestClient_SendsTheTokenSourcesChoiceToGitHub(t *testing.T) {
+	cases := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{name: "GITHUB_TOKEN set", env: map[string]string{"GITHUB_TOKEN": "from-env"}, want: "Bearer from-env"},
+		{name: "GITHUB_TOKEN unset", env: nil, want: "Bearer from-gh"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a fake GitHub and the env-or-gh token source with a gh printing from-gh
+			fake := &fakeGitHub{}
+			server := httptest.NewServer(fake)
+			defer server.Close()
+			tokens := github.EnvOrGH{LookupEnv: envOf(tc.env), GHToken: github.GHAuthToken(fakeGH(t, "from-gh"))}
+			client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: tokens}
+
+			// When listing the open issues
+			if _, err := client.ListOpenIssues(t.Context(), "acme/widgets", "factory:g"); err != nil {
+				t.Fatal(err)
+			}
+
+			// Then the fake GitHub sees the chosen token
+			if got := fake.recorded()[0].Header.Get("Authorization"); got != tc.want {
+				t.Errorf("Authorization = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestListOpenIssues_A401SaysWhichSourceGaveTheRefusedToken(t *testing.T) {
+	cases := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{name: "GITHUB_TOKEN set", env: map[string]string{"GITHUB_TOKEN": "from-env"}, want: github.SourceEnv},
+		{name: "GITHUB_TOKEN unset", env: nil, want: github.SourceGH},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a GitHub answering 401 and the env-or-gh token source
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
+			}))
+			defer server.Close()
+			tokens := github.EnvOrGH{LookupEnv: envOf(tc.env), GHToken: github.GHAuthToken(fakeGH(t, "from-gh"))}
+			client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: tokens}
+
+			// When listing the open issues
+			_, err := client.ListOpenIssues(t.Context(), "acme/widgets", "factory:g")
+
+			// Then the error is an UnauthorizedError naming the token's source
+			var unauthorized *github.UnauthorizedError
+			if !errors.As(err, &unauthorized) {
+				t.Fatalf("error = %v, want an UnauthorizedError", err)
+			}
+			if unauthorized.Source != tc.want {
+				t.Errorf("Source = %q, want %q", unauthorized.Source, tc.want)
+			}
+		})
+	}
+}
+
+func TestListOpenIssues_AnUnreachableGitHubGivesAURLError(t *testing.T) {
+	// Given a GitHub server that has been closed
+	server := httptest.NewServer(http.NotFoundHandler())
+	server.Close()
+	client := &github.Client{BaseURL: server.URL, Tokens: staticToken("t1")}
+
+	// When listing the open issues
+	_, err := client.ListOpenIssues(t.Context(), "acme/widgets", "factory:g")
+
+	// Then the error is a *url.Error and not an UnauthorizedError
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		t.Fatalf("error = %v, want a *url.Error", err)
+	}
+	var unauthorized *github.UnauthorizedError
+	if errors.As(err, &unauthorized) {
+		t.Errorf("error = %v, want no UnauthorizedError", err)
+	}
+}

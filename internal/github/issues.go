@@ -1,0 +1,191 @@
+package github
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// DefaultBaseURL is GitHub's REST API.
+const DefaultBaseURL = "https://api.github.com"
+
+// Issue is an open issue, or a pull request when PullRequest is true, as GitHub's issues list gives it.
+type Issue struct {
+	Number      int
+	Title       string
+	Body        string
+	Author      string
+	CreatedAt   time.Time
+	Labels      []string
+	PullRequest bool
+}
+
+// Client reads GitHub's REST API.
+type Client struct {
+	// BaseURL is the API's root; empty means DefaultBaseURL.
+	BaseURL string
+	// HTTP sends the requests; nil means http.DefaultClient.
+	HTTP *http.Client
+	// Tokens is asked before every request.
+	Tokens TokenSource
+}
+
+type issueWire struct {
+	Number    int       `json:"number"`
+	Title     string    `json:"title"`
+	Body      string    `json:"body"`
+	CreatedAt time.Time `json:"created_at"`
+	User      struct {
+		Login string `json:"login"`
+	} `json:"user"`
+	Labels []struct {
+		Name string `json:"name"`
+	} `json:"labels"`
+	PullRequest json.RawMessage `json:"pull_request"`
+}
+
+// ListOpenIssues returns every open issue and pull request in repo (owner/repo) carrying label, following each page.
+func (c *Client) ListOpenIssues(ctx context.Context, repo, label string) ([]Issue, error) {
+	base := c.BaseURL
+	if base == "" {
+		base = DefaultBaseURL
+	}
+	query := url.Values{"state": {"open"}, "labels": {label}, "per_page": {"100"}}
+	next := strings.TrimSuffix(base, "/") + "/repos/" + repo + "/issues?" + query.Encode()
+	var issues []Issue
+	for next != "" {
+		page, link, err := c.getPage(ctx, next)
+		if err != nil {
+			return nil, fmt.Errorf("list open issues of %s labelled %s: %w", repo, label, err)
+		}
+		issues = append(issues, page...)
+		next = nextLink(link)
+	}
+	return issues, nil
+}
+
+// UnauthorizedError is GitHub answering 401: it refused the token, which came from Source (SourceEnv, SourceGH, or
+// "" when the token source does not say).
+type UnauthorizedError struct {
+	Source string
+	Detail string
+}
+
+func (e *UnauthorizedError) Error() string {
+	from := ""
+	if e.Source != "" {
+		from = " from " + e.Source
+	}
+	return fmt.Sprintf("GitHub refused the token%s: 401 Unauthorized: %s", from, e.Detail)
+}
+
+// StatusError is GitHub answering a status other than 200 or 401.
+type StatusError struct {
+	Path   string
+	Code   int
+	Status string
+	Detail string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("GET %s: %s: %s", e.Path, e.Status, e.Detail)
+}
+
+// BodyReadError is a response from GitHub that broke off before its body was read whole, such as a connection that
+// closed mid-array; like a request that never reached GitHub, it means GitHub could not be read.
+type BodyReadError struct {
+	Path string
+	Err  error
+}
+
+func (e *BodyReadError) Error() string {
+	return fmt.Sprintf("read GET %s: %v", e.Path, e.Err)
+}
+
+func (e *BodyReadError) Unwrap() error { return e.Err }
+
+func (c *Client) token(ctx context.Context) (token, source string, err error) {
+	if s, ok := c.Tokens.(SourcedTokenSource); ok {
+		return s.SourcedToken(ctx)
+	}
+	token, err = c.Tokens.Token(ctx)
+	return token, "", err
+}
+
+// getPage returns one page of issues and its Link header. A 401 is an *UnauthorizedError; a failure to reach GitHub
+// stays the *url.Error the HTTP client gave.
+func (c *Client) getPage(ctx context.Context, pageURL string) ([]Issue, string, error) {
+	token, source, err := c.token(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	httpClient := c.HTTP
+	if httpClient == nil {
+		httpClient = http.DefaultClient
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		if resp.StatusCode == http.StatusUnauthorized {
+			return nil, "", &UnauthorizedError{Source: source, Detail: strings.TrimSpace(string(detail))}
+		}
+		return nil, "", &StatusError{
+			Path: req.URL.Path, Code: resp.StatusCode, Status: resp.Status, Detail: strings.TrimSpace(string(detail)),
+		}
+	}
+	var wire []issueWire
+	if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
+		var syntax *json.SyntaxError
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &syntax) || errors.As(err, &typeErr) {
+			return nil, "", fmt.Errorf("decode GET %s: %w", req.URL.Path, err)
+		}
+		return nil, "", &BodyReadError{Path: req.URL.Path, Err: err}
+	}
+	issues := make([]Issue, 0, len(wire))
+	for _, w := range wire {
+		labels := make([]string, 0, len(w.Labels))
+		for _, l := range w.Labels {
+			labels = append(labels, l.Name)
+		}
+		issues = append(issues, Issue{
+			Number:      w.Number,
+			Title:       w.Title,
+			Body:        w.Body,
+			Author:      w.User.Login,
+			CreatedAt:   w.CreatedAt,
+			Labels:      labels,
+			PullRequest: len(w.PullRequest) > 0 && string(w.PullRequest) != "null",
+		})
+	}
+	return issues, resp.Header.Get("Link"), nil
+}
+
+var nextRel = regexp.MustCompile(`<([^>]+)>\s*;\s*rel="next"`)
+
+func nextLink(header string) string {
+	for _, part := range strings.Split(header, ",") {
+		if m := nextRel.FindStringSubmatch(part); m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}

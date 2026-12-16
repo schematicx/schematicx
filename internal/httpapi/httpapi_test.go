@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -18,13 +19,24 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
 	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 const accessToken = "the-access-token"
 
 var start = time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
+
+var testWorkItems = httpapi.WorkItems{
+	Repos:        []string{"acme/widgets", "acme/gadgets"},
+	TriggerLabel: "ready",
+	GitHub:       func() httpapi.GitHubStatus { return httpapi.GitHubStatus{OK: true} },
+}
 
 type clock struct {
 	mu sync.Mutex
@@ -55,6 +67,11 @@ type fixture struct {
 // days.
 func newRouter(t *testing.T, listen string) fixture {
 	t.Helper()
+	return newRouterWith(t, listen, testWorkItems)
+}
+
+func newRouterWith(t *testing.T, listen string, workItems httpapi.WorkItems) fixture {
+	t.Helper()
 	s, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -66,14 +83,20 @@ func newRouter(t *testing.T, listen string) fixture {
 	}
 	c := &clock{t: start}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return fixture{handler: httpapi.New(logger, s, listen, 90, c.now), listen: listen, store: s, clock: c}
+	h := httpapi.New(logger, s, listen, 90, c.now, workItems)
+	return fixture{handler: h, listen: listen, store: s, clock: c}
 }
 
 // newServer serves the real router, built for the server's own address, through newRouter.
 func newServer(t *testing.T) fixture {
 	t.Helper()
+	return newServerWith(t, testWorkItems)
+}
+
+func newServerWith(t *testing.T, workItems httpapi.WorkItems) fixture {
+	t.Helper()
 	server := httptest.NewUnstartedServer(nil)
-	f := newRouter(t, server.Listener.Addr().String())
+	f := newRouterWith(t, server.Listener.Addr().String(), workItems)
 	server.Config.Handler = f.handler
 	server.Start()
 	t.Cleanup(server.Close)
@@ -502,5 +525,247 @@ func TestRouter_RefusesAForeignHostOrAMismatchedOriginWith403(t *testing.T) {
 				t.Errorf("refused request set cookies %v", resp.Cookies())
 			}
 		})
+	}
+}
+
+type workItemWire struct {
+	ID             string `json:"id"`
+	Issue          int    `json:"issue"`
+	Title          string `json:"title"`
+	Repo           string `json:"repo"`
+	Station        string `json:"station"`
+	Status         string `json:"status"`
+	StartedAt      string `json:"startedAt"`
+	ElapsedSeconds *int   `json:"elapsedSeconds,omitempty"`
+}
+
+type gitHubError struct {
+	Tool string `json:"tool"`
+	Fix  string `json:"fix"`
+}
+
+type gitHubWire struct {
+	OK    bool         `json:"ok"`
+	Error *gitHubError `json:"error,omitempty"`
+}
+
+// workItemsResponse mirrors WorkItemsResponse in web/src/types.ts.
+type workItemsResponse struct {
+	Items        []workItemWire `json:"items"`
+	Repos        []string       `json:"repos"`
+	TriggerLabel string         `json:"triggerLabel"`
+	GitHub       gitHubWire     `json:"github"`
+}
+
+func getWorkItems(t *testing.T, f fixture) (int, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.server.URL+"/api/work-items", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := sessionCookie(t, f.server)
+	req.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
+	resp, err := f.server.Client().Do(req)
+	if err != nil {
+		t.Fatalf("GET /api/work-items: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read GET /api/work-items: %v", err)
+	}
+	return resp.StatusCode, string(body)
+}
+
+func decodeWorkItems(t *testing.T, body string) workItemsResponse {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(body))
+	dec.DisallowUnknownFields()
+	var got workItemsResponse
+	if err := dec.Decode(&got); err != nil {
+		t.Fatalf("decode %q: %v", body, err)
+	}
+	return got
+}
+
+func insertWorkItem(t *testing.T, s *store.Store, w workitem.WorkItem) {
+	t.Helper()
+	if _, err := s.InsertWorkItem(t.Context(), w); err != nil {
+		t.Fatalf("insert work item: %v", err)
+	}
+}
+
+func TestListWorkItems_AnswersTheStoredItemsNewestFirstWithReposLabelAndGitHub(t *testing.T) {
+	// Given a session and two stored work items of factory gizmo, admitted 10 and 5 minutes before now
+	f := newServer(t)
+	older := start.Add(-10 * time.Minute)
+	newer := start.Add(-5 * time.Minute)
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Older", Body: "b", Author: "octocat",
+		IssueCreatedAt: older.Add(-time.Hour), Station: "implement", CreatedAt: older,
+	})
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/gadgets", Issue: 3, Title: "Newer", Body: "b", Author: "octocat",
+		IssueCreatedAt: newer.Add(-time.Hour), Station: "review", CreatedAt: newer,
+	})
+
+	// When getting the work items
+	code, body := getWorkItems(t, f)
+
+	// Then it answers 200 with both items newest first, the repos, the trigger label and GitHub ok
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+	}
+	elapsedNewer, elapsedOlder := 300, 600
+	want := workItemsResponse{
+		Items: []workItemWire{
+			{
+				ID: "G-2", Issue: 3, Title: "Newer", Repo: "acme/gadgets", Station: "review", Status: "running",
+				StartedAt: "2026-12-16T08:55:00Z", ElapsedSeconds: &elapsedNewer,
+			},
+			{
+				ID: "G-1", Issue: 7, Title: "Older", Repo: "acme/widgets", Station: "implement", Status: "running",
+				StartedAt: "2026-12-16T08:50:00Z", ElapsedSeconds: &elapsedOlder,
+			},
+		},
+		Repos:        []string{"acme/widgets", "acme/gadgets"},
+		TriggerLabel: "ready",
+		GitHub:       gitHubWire{OK: true},
+	}
+	if diff := cmp.Diff(want, decodeWorkItems(t, body)); diff != "" {
+		t.Errorf("work items (-want +got):\n%s", diff)
+	}
+}
+
+func TestListWorkItems_AnswersAnEmptyItemsArrayWhenNoneAreStored(t *testing.T) {
+	// Given a session and no stored work items
+	f := newServer(t)
+
+	// When getting the work items
+	code, body := getWorkItems(t, f)
+
+	// Then it answers 200 with "items": [] rather than null
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &raw); err != nil {
+		t.Fatalf("decode %q: %v", body, err)
+	}
+	if got := string(raw["items"]); got != "[]" {
+		t.Errorf("items = %s, want []", got)
+	}
+}
+
+// refusableGitHub serves acme/widgets#7 labelled factory:gizmo and ready, or answers 401 once refuse is set.
+type refusableGitHub struct {
+	mu     sync.Mutex
+	refuse bool
+}
+
+func (g *refusableGitHub) setRefuse(refuse bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.refuse = refuse
+}
+
+func (g *refusableGitHub) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+	g.mu.Lock()
+	refuse := g.refuse
+	g.mu.Unlock()
+	if refuse {
+		http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
+		return
+	}
+	_ = json.NewEncoder(w).Encode([]map[string]any{{
+		"number": 7, "title": "Seven", "body": "b", "created_at": "2026-12-16T08:00:00Z",
+		"user":   map[string]any{"login": "octocat"},
+		"labels": []map[string]any{{"name": "factory:gizmo"}, {"name": "ready"}},
+	}})
+}
+
+type pollingServer struct {
+	fixture
+	poller *workitem.Poller
+	github *refusableGitHub
+}
+
+// newPollingServer serves the real router with a poller over acme/widgets reading a refusableGitHub with a gh token.
+func newPollingServer(t *testing.T) pollingServer {
+	t.Helper()
+	fake := &refusableGitHub{}
+	gh := httptest.NewServer(fake)
+	t.Cleanup(gh.Close)
+	poller := &workitem.Poller{
+		Definition: definition.Definition{Factories: []definition.Factory{{
+			Key: "gizmo", Letter: "G",
+			Stations: []definition.Station{{Name: "implement", StartsOn: definition.StartsOn{Label: "ready"}}},
+		}}},
+		Repos:  []string{"acme/widgets"},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Now:    func() time.Time { return start },
+	}
+	workItems := testWorkItems
+	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
+	f := newServerWith(t, workItems)
+	tokens := github.EnvOrGH{
+		LookupEnv: func(string) (string, bool) { return "", false },
+		GHToken:   func(context.Context) ([]byte, error) { return []byte("from-gh\n"), nil },
+	}
+	poller.Issues = &github.Client{BaseURL: gh.URL, HTTP: gh.Client(), Tokens: tokens}
+	poller.Store = f.store
+	return pollingServer{fixture: f, poller: poller, github: fake}
+}
+
+func TestListWorkItems_KeepsTheItemsAndAnswersTheGitHubErrorAfterARefusedPoll(t *testing.T) {
+	// Given a poll that admitted acme/widgets#7, then a poll GitHub answered 401
+	f := newPollingServer(t)
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.github.setRefuse(true)
+	if err := f.poller.PollOnce(t.Context()); err == nil {
+		t.Fatal("second PollOnce error = nil, want the 401")
+	}
+
+	// When getting the work items
+	code, body := getWorkItems(t, f.fixture)
+
+	// Then the item is still listed and github is not ok, naming gh and gh auth login
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+	}
+	got := decodeWorkItems(t, body)
+	if len(got.Items) != 1 || got.Items[0].Issue != 7 {
+		t.Errorf("items = %+v, want acme/widgets#7", got.Items)
+	}
+	want := gitHubWire{OK: false, Error: &gitHubError{Tool: "gh", Fix: "gh auth login"}}
+	if diff := cmp.Diff(want, got.GitHub); diff != "" {
+		t.Errorf("github (-want +got):\n%s", diff)
+	}
+}
+
+func TestListWorkItems_AnswersGitHubOKWithoutAnErrorKeyAfterALaterSuccessfulPoll(t *testing.T) {
+	// Given a poll GitHub answered 401, then a poll it answered
+	f := newPollingServer(t)
+	f.github.setRefuse(true)
+	_ = f.poller.PollOnce(t.Context())
+	f.github.setRefuse(false)
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// When getting the work items
+	_, body := getWorkItems(t, f.fixture)
+
+	// Then github is {"ok": true} with no error key
+	var raw struct {
+		GitHub json.RawMessage `json:"github"`
+	}
+	if err := json.Unmarshal([]byte(body), &raw); err != nil {
+		t.Fatalf("decode %q: %v", body, err)
+	}
+	if got := string(raw.GitHub); got != `{"ok":true}` {
+		t.Errorf("github = %s, want {\"ok\":true}", got)
 	}
 }
