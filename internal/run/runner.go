@@ -128,6 +128,8 @@ type Runner struct {
 	Labels workitem.Labeler
 	// Pulls finds and opens the work item's PR for open_pr and the finish check; nil answers both an error.
 	Pulls Pulls
+	// PRSummaryLimit is how long claude may take to write a PR's summary; zero means DefaultPRSummaryLimit.
+	PRSummaryLimit time.Duration
 
 	wakeOnce sync.Once
 	wake     chan struct{}
