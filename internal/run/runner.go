@@ -92,6 +92,11 @@ type Store interface {
 		moved *Move, err error)
 	// ListRunningRuns returns every running run, oldest first.
 	ListRunningRuns(ctx context.Context) ([]RunningRun, error)
+	// SetRunSession stores claude's session of run runID unless the run has one already.
+	SetRunSession(ctx context.Context, runID int64, session string) error
+	// ParkRun moves the running run to waiting with text as its question and appends the question entry in one
+	// change, returning the entry's seq and the seq after the status change; a run not running answers an error.
+	ParkRun(ctx context.Context, runID int64, question Entry, text string) (entrySeq, waitSeq int64, err error)
 }
 
 // RestartReason is the failure reason of a run that a restart found running.
@@ -458,6 +463,10 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 	} else {
 		var err error
 		reason, finish, err = r.runAgent(ctx, runID, w, handoff, factory, station, box, log)
+		if box.hasAsked() {
+			// The run waits for the person's reply; returning frees its working slot.
+			return err
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return err
@@ -604,7 +613,12 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			return "", nil, err
 		}
 	}
-	defer r.gitRemoveWorktree(ctx, repo.Path, worktree, log)
+	defer func() {
+		// A waiting run's resumed turn goes on with the agent's uncommitted work in the same worktree.
+		if !box.hasAsked() {
+			r.gitRemoveWorktree(ctx, repo.Path, worktree, log)
+		}
+	}()
 
 	token, err := newMCPToken()
 	if err != nil {
@@ -621,7 +635,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	defer stop(nil)
 	go r.stopAfterFinish(procCtx, box, stop)
 	t := turn{
-		claude: claude, dir: worktree, runID: runID, ref: ref, log: log,
+		claude: claude, dir: worktree, runID: runID, ref: ref, log: log, session: &sessionStore{},
 		// claude's own MCP call timeout would otherwise end a long tool call before the run's time limit does.
 		env: append(os.Environ(), fmt.Sprintf("MCP_TOOL_TIMEOUT=%d", limit.Milliseconds())),
 	}
@@ -638,6 +652,9 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		}
 		if end.startFailure != "" {
 			return end.startFailure, nil, nil
+		}
+		if box.hasAsked() {
+			return "", nil, nil
 		}
 		if reason := box.failed(); reason != "" {
 			return reason, nil, nil
@@ -682,6 +699,12 @@ type turn struct {
 	runID  int64
 	ref    string
 	log    *slog.Logger
+	// session records whether claude's session of the run is stored, which happens once per run.
+	session *sessionStore
+}
+
+type sessionStore struct {
+	stored bool
 }
 
 // turnEnd is how one claude process ended: startFailure when it never started, else the parser that read its stream,
@@ -737,7 +760,7 @@ func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, to
 	defer close(drained)
 	go closeAfterDrain(exited, drained, stdout, stderrR)
 
-	parser, readErr := r.readStream(ctx, t.runID, t.ref, stdout, t.log)
+	parser, readErr := r.readStream(ctx, t, stdout)
 	if readErr != nil {
 		// Nobody reads claude's stdout any more, so it would block on a full pipe until the time limit.
 		kill(readErr)
@@ -843,14 +866,13 @@ func (b *tailBuffer) String() string {
 	return string(b.buf)
 }
 
-// readStream stores the entries of claude's output as they complete and returns the parser
-// that read them. The result's own done entry is not stored: a run's done entry holds the summary finish handed in.
-// Its error is only a failing store; a line it cannot read is logged and skipped. stdout closed under it ends the
-// stream as EOF does.
-func (r *Runner) readStream(ctx context.Context, runID int64, ref string, stdout io.Reader, log *slog.Logger) (
-	*StreamParser, error,
-) {
+// readStream stores the entries of t's claude output as they complete, and claude's session once the stream names it
+// unless t's run has it already, and returns the parser that read them. The result's own done entry is not stored: a
+// run's done entry holds the summary finish handed in. Its error is only a failing store; a line it cannot read is
+// logged and skipped. stdout closed under it ends the stream as EOF does.
+func (r *Runner) readStream(ctx context.Context, t turn, stdout io.Reader) (*StreamParser, error) {
 	ctx = context.WithoutCancel(ctx)
+	runID, ref, log := t.runID, t.ref, t.log
 	parser := NewStreamParser(log)
 	reader := bufio.NewReaderSize(stdout, 64<<10)
 	for {
@@ -861,6 +883,12 @@ func (r *Runner) readStream(ctx context.Context, runID int64, ref string, stdout
 			entries, err := parser.Feed(line, r.now())
 			if err != nil {
 				return nil, fmt.Errorf("read output of run %d: %w", runID, err)
+			}
+			if session := parser.SessionID(); session != "" && !t.session.stored {
+				if err := r.Store.SetRunSession(ctx, runID, session); err != nil {
+					return nil, err
+				}
+				t.session.stored = true
 			}
 			for _, e := range entries {
 				if e.Kind == KindDone {

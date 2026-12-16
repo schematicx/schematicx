@@ -257,6 +257,55 @@ func (s *Store) EndRunWithEntry(ctx context.Context, runID int64, last run.Entry
 	return entrySeq, endSeq, nil
 }
 
+// ParkRun moves the running run runID to waiting with text as its question and appends the question entry, in one
+// transaction, and returns the seq of the entry and of the status change. The run keeps no ended_at, as it goes on
+// once the person replies. A run that is not running answers ErrNotFound and nothing changes.
+func (s *Store) ParkRun(ctx context.Context, runID int64, question run.Entry, text string) (entrySeq, waitSeq int64,
+	err error,
+) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, 0, fmt.Errorf("park run %d: %w", runID, err)
+	}
+	entrySeq, waitSeq, err = parkRunWithEntry(ctx, New(tx), runID, question, text)
+	if err != nil {
+		return 0, 0, errors.Join(fmt.Errorf("park run %d: %w", runID, err), tx.Rollback())
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, 0, fmt.Errorf("park run %d: commit: %w", runID, err)
+	}
+	return entrySeq, waitSeq, nil
+}
+
+func parkRunWithEntry(ctx context.Context, q *Queries, runID int64, question run.Entry, text string) (entrySeq, waitSeq int64,
+	err error,
+) {
+	n, err := q.ParkRun(ctx, ParkRunParams{Question: text, ID: runID})
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	entrySeq, err = addEntry(ctx, q, runID, question)
+	if err != nil {
+		return 0, 0, fmt.Errorf("add %s entry: %w", question.Kind, err)
+	}
+	waitSeq, err = q.BumpWorkItemSeqForRun(ctx, runID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("bump seq: %w", err)
+	}
+	return entrySeq, waitSeq, nil
+}
+
+// SetRunSession stores session as claude's session of run runID unless the run has one already, which it keeps.
+func (s *Store) SetRunSession(ctx context.Context, runID int64, session string) error {
+	if err := New(s.writer).SetRunSession(ctx, SetRunSessionParams{SessionID: session, ID: runID}); err != nil {
+		return fmt.Errorf("set session of run %d: %w", runID, err)
+	}
+	return nil
+}
+
 // FinishRunAndMove appends the run's done entry and ends it done with finish, in one transaction, and unless
 // finish.Next is run.End moves its work item to finish.Next with a queued run there, numbered one above the highest
 // number of the work item's earlier runs at that station. At run.End nothing is queued and the work item stays at its
@@ -428,6 +477,7 @@ func (s *Store) RunningRunByMCPTokenHash(ctx context.Context, hash string) (run.
 		RunningRun: run.RunningRun{ID: row.ID, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo},
 		Factory:    row.Factory,
 		Station:    row.Station,
+		RunStation: row.RunStation,
 	}, true, nil
 }
 
@@ -693,6 +743,8 @@ func toRun(row Run) (run.Run, error) {
 		Finish: run.Finish{
 			Summary: row.FinishSummary, Short: row.FinishShort, Outcome: row.FinishOutcome, Next: row.FinishNext,
 		},
+		SessionID: row.SessionID,
+		Question:  row.Question,
 	}
 	if row.EndedAt.Valid {
 		r.EndedAt, err = time.Parse(time.RFC3339, row.EndedAt.String)

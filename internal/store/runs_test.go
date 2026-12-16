@@ -876,3 +876,123 @@ func TestWorkItemDetail_HasNoPRWhenNoneIsSet(t *testing.T) {
 		t.Errorf("PR = %+v, want nil", d.PR)
 	}
 }
+
+func questionEntry(t *testing.T, text string) run.Entry {
+	t.Helper()
+	e, err := run.NewEntry(run.KindQuestion, run.QuestionData{Text: text, At: formatTime(admitted)}, admitted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func TestParkRun_MovesTheRunToWaitingWithItsQuestionAndEntryAtTheNextTwoSeq(t *testing.T) {
+	// Given G-1 with a running run holding its issue entry, so seq 1
+	s := openRunStore(t)
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+
+	// When parking it with a question
+	entrySeq, waitSeq, err := s.ParkRun(t.Context(), runID, questionEntry(t, "Which colour?"), "Which colour?")
+	if err != nil {
+		t.Fatalf("ParkRun: %v", err)
+	}
+
+	// Then the question entry is at seq 2 and the run waits at seq 3 holding the question, without an end
+	d := readG1(t, s)
+	last := d.Entries[len(d.Entries)-1]
+	if entrySeq != 2 || waitSeq != 3 || d.Seq != 3 || last.Kind != run.KindQuestion || last.Seq != 2 {
+		t.Errorf("seqs %d, %d; work item seq %d; last entry %s at %d; want 2, 3, 3, question at 2",
+			entrySeq, waitSeq, d.Seq, last.Kind, last.Seq)
+	}
+	if d.Run.Status != run.Waiting || d.Run.Question != "Which colour?" || !d.Run.EndedAt.IsZero() {
+		t.Errorf("run = %+v, want waiting with the question and no end", d.Run)
+	}
+}
+
+func TestParkRun_RefusesARunThatIsNotRunningAndChangesNothing(t *testing.T) {
+	// Given G-1 with a run that ended failed, so seq 2
+	s := openRunStore(t)
+	runID := failedRun(t, s)
+
+	// When parking it
+	_, _, err := s.ParkRun(t.Context(), runID, questionEntry(t, "Which colour?"), "Which colour?")
+
+	// Then it answers ErrNotFound and the run stays failed with no question, its one entry and seq 2
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("ParkRun = %v, want ErrNotFound", err)
+	}
+	d := readG1(t, s)
+	if d.Run.Status != run.Failed || d.Run.Question != "" || len(d.Entries) != 1 || d.Seq != 2 {
+		t.Errorf("run %+v with %d entries at seq %d; want failed, no question, 1 entry at seq 2", d.Run,
+			len(d.Entries), d.Seq)
+	}
+}
+
+func TestSetRunSession_KeepsTheFirstSessionOfTheRun(t *testing.T) {
+	// Given G-1 with a running run whose session is set
+	s := openRunStore(t)
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if err := s.SetRunSession(t.Context(), runID, "session-1"); err != nil {
+		t.Fatalf("SetRunSession: %v", err)
+	}
+
+	// When setting another session
+	if err := s.SetRunSession(t.Context(), runID, "session-2"); err != nil {
+		t.Fatalf("second SetRunSession: %v", err)
+	}
+
+	// Then the run keeps the first
+	if got := readG1(t, s).Run.SessionID; got != "session-1" {
+		t.Errorf("session = %q, want session-1", got)
+	}
+}
+
+func TestRunWaitingMigration_KeepsEveryColumnOfTheRunsAndTheirEntries(t *testing.T) {
+	// Given a database at migration 0011 holding G-1 with a done run of one entry that holds every column
+	path := filepath.Join(t.TempDir(), "schematicx.db")
+	s, _, err := open(t.Context(), path, migrationsUpTo(t, 11))
+	if err != nil {
+		t.Fatalf("open at 0011: %v", err)
+	}
+	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 7, admitted)); err != nil {
+		t.Fatalf("insert work item: %v", err)
+	}
+	runID := insertRunAtSchema(t, s, "done")
+	if _, err := s.writer.ExecContext(t.Context(), "UPDATE runs SET failure_reason = 'none', input_tokens = 5, "+
+		"output_tokens = 6, mcp_token_hash = 'hash', finish_summary = 'Did it.', finish_short = 'did it', "+
+		"finish_outcome = 'ok', finish_next = 'end', station = 'review', agent_number = 2 WHERE id = ?",
+		runID); err != nil {
+		t.Fatalf("fill run: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	// When opening it with every migration
+	s, _ = openFS(t, path, migrationFiles)
+
+	// Then the run keeps every column, with no session or question, and its entry
+	d := detail(t, s)
+	want := run.Run{
+		ID: runID, Station: "review", Number: 2, Status: run.Done, FailureReason: "none", StartedAt: admitted,
+		EndedAt: admitted, InputTokens: 5, OutputTokens: 6,
+		Finish: run.Finish{Summary: "Did it.", Short: "did it", Outcome: "ok", Next: "end"},
+	}
+	if d.Run == nil {
+		t.Fatal("no run after the migration")
+	}
+	if diff := cmp.Diff(want, *d.Run); diff != "" || len(d.Entries) != 1 {
+		t.Errorf("%d entries; run (-want +got):\n%s", len(d.Entries), diff)
+	}
+	var hash string
+	if err := s.reader.QueryRowContext(t.Context(), "SELECT mcp_token_hash FROM runs").Scan(&hash); err != nil ||
+		hash != "hash" {
+		t.Errorf("mcp_token_hash = %q, %v; want hash", hash, err)
+	}
+}

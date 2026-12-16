@@ -15,7 +15,23 @@ type faultStore struct {
 	addRunEntry     func(ctx context.Context, runID int64, e run.Entry) (int64, error)
 	endRunWithEntry func(ctx context.Context, runID int64, last run.Entry, status run.Status, reason string,
 		finish run.Finish, at time.Time) (int64, int64, error)
-	markBranchMade func(ctx context.Context, runID int64) error
+	markBranchMade     func(ctx context.Context, runID int64) error
+	setRunMCPTokenHash func(ctx context.Context, runID int64, hash string) error
+	parkRun            func(ctx context.Context, runID int64, question run.Entry, text string) (int64, int64, error)
+}
+
+func (f *faultStore) SetRunMCPTokenHash(ctx context.Context, runID int64, hash string) error {
+	if f.setRunMCPTokenHash != nil {
+		return f.setRunMCPTokenHash(ctx, runID, hash)
+	}
+	return f.Store.SetRunMCPTokenHash(ctx, runID, hash)
+}
+
+func (f *faultStore) ParkRun(ctx context.Context, runID int64, question run.Entry, text string) (int64, int64, error) {
+	if f.parkRun != nil {
+		return f.parkRun(ctx, runID, question, text)
+	}
+	return f.Store.ParkRun(ctx, runID, question, text)
 }
 
 func (f *faultStore) AddRunEntry(ctx context.Context, runID int64, e run.Entry) (int64, error) {

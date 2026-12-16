@@ -35,6 +35,8 @@ type Run struct {
 	FinishNext    string
 	Station       string
 	AgentNumber   int64
+	SessionID     string
+	Question      string
 }
 
 type RunEntry struct {
