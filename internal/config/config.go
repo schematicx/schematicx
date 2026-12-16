@@ -1,6 +1,7 @@
 // Package config reads and writes the home's config.yaml: the repositories to work on, the definition folder, the
-// address to listen on, how long sessions last, how many agents run at once and the hosts fetch_design may download
-// design files from (design_hosts).
+// address to listen on, how long sessions last, how many agents run at once, the hosts fetch_design may download
+// design files from (design_hosts) and the GitHub logins, besides the token's own, whose labels start work
+// (trusted_logins).
 package config
 
 import (
@@ -32,6 +33,8 @@ type Config struct {
 	MaxWorking      int    `yaml:"max_working"`
 	// DesignHosts are the hosts fetch_design may download design files from, matched case-insensitively.
 	DesignHosts []string `yaml:"design_hosts,omitempty"`
+	// TrustedLogins are the GitHub logins, besides the token's own, whose labels start work, matched case-insensitively.
+	TrustedLogins []string `yaml:"trusted_logins,omitempty"`
 }
 
 // Repo is one repository: a local clone and the GitHub repository it belongs to, as owner/repo.
@@ -86,6 +89,7 @@ type fileConfig struct {
 	SessionIdleDays yaml.Node `yaml:"session_idle_days"`
 	MaxWorking      yaml.Node `yaml:"max_working"`
 	DesignHosts     []string  `yaml:"design_hosts"`
+	TrustedLogins   yaml.Node `yaml:"trusted_logins"`
 }
 
 // Load reads the config at path, rejecting unknown keys. It fills DefaultListen where listen is left out, and where
@@ -116,7 +120,28 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("read config %s: %w", path, err)
 	}
+	c.TrustedLogins, err = stringList(f.TrustedLogins, "trusted_logins")
+	if err != nil {
+		return Config{}, fmt.Errorf("read config %s: %w", path, err)
+	}
 	return c, nil
+}
+
+// stringList decodes the value of key as a list of strings, giving nil when the key is missing.
+func stringList(node yaml.Node, key string) ([]string, error) {
+	if node.Kind == 0 {
+		return nil, nil
+	}
+	var list []string
+	if node.Kind != yaml.SequenceNode || node.Decode(&list) != nil {
+		return nil, fmt.Errorf("%s is not a list of strings", key)
+	}
+	for _, item := range node.Content {
+		if item.Kind != yaml.ScalarNode || item.ShortTag() != "!!str" {
+			return nil, fmt.Errorf("%s holds %q, which is not a string", key, item.Value)
+		}
+	}
+	return list, nil
 }
 
 func sessionIdleDays(node yaml.Node, listen string) (int, error) {

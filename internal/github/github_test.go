@@ -609,12 +609,41 @@ func TestTrust_TrustsTheTokensLoginInAnyCaseAndNobodyElse(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// Given trust built from the token's login
-			trust := github.NewTrust(tc.login)
+			trust := github.NewTrust(tc.login, nil)
 
 			// When asking whether the login is trusted
 			got := trust.Trusted(tc.asked)
 
 			// Then it is trusted only when it is the token's login
+			if got != tc.want {
+				t.Errorf("Trusted(%q) with login %q = %v, want %v", tc.asked, tc.login, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTrust_TrustsTheListedLoginsInAnyCaseBesideTheTokensLogin(t *testing.T) {
+	cases := []struct {
+		name, login, asked string
+		want               bool
+	}{
+		{name: "token's login", login: "factory-bot", asked: "factory-bot", want: true},
+		{name: "listed login in other case", login: "factory-bot", asked: "ALICE", want: true},
+		{name: "second listed login", login: "factory-bot", asked: "bob", want: true},
+		{name: "stranger", login: "factory-bot", asked: "mallory", want: false},
+		{name: "unknown login, listed login", login: "", asked: "alice", want: true},
+		{name: "unknown login, stranger", login: "", asked: "mallory", want: false},
+		{name: "unknown login, empty login", login: "", asked: "", want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given trust built from the token's login and the list alice, Bob
+			trust := github.NewTrust(tc.login, []string{"alice", "Bob"})
+
+			// When asking whether the login is trusted
+			got := trust.Trusted(tc.asked)
+
+			// Then it is trusted only when it is the token's login or a listed one
 			if got != tc.want {
 				t.Errorf("Trusted(%q) with login %q = %v, want %v", tc.asked, tc.login, got, tc.want)
 			}
