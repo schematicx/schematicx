@@ -1,21 +1,17 @@
 import type { WorkItemDetail } from '../data/types';
+import { agentName } from '../lib/agents';
+import { agentHref, currentAgent } from '../lib/timeline';
 import { RetryFailed } from './RetryFailed';
-import { CheckIcon } from './Shell';
+import { CheckIcon, Chevron } from './Shell';
+import { Timeline } from './Timeline';
 
+/** The address of the chat of the work item's current agent. */
 export function chatHref(item: WorkItemDetail) {
-  return `#work-item/${item.id}/agent=${item.station.toLowerCase()}`;
+  return agentHref(item, currentAgent(item));
 }
 
 export function issueUrl(item: { repo: string; issue: number }) {
   return `https://github.com/${item.repo}/issues/${item.issue}`;
-}
-
-function Chevron() {
-  return (
-    <svg className="wk-chev" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M3 4.5L6 7.5L9 4.5" />
-    </svg>
-  );
 }
 
 export interface WorkItemPageProps {
@@ -26,10 +22,11 @@ export interface WorkItemPageProps {
   retryFailed?: boolean;
 }
 
-/** A work item's page: header, status banner, Timeline (its one agent) and Issue. */
+/** A work item's page: header, status banner, Timeline (a row per station visit) and Issue. */
 export function WorkItemPage({ item, onRetry, retryFailed = false }: WorkItemPageProps) {
   if (!item) return <WorkItemNotFound />;
   const href = chatHref(item);
+  const current = currentAgent(item);
   return (
     <div className="wk-page" data-testid="page-work-item">
       <div className="bar" data-testid="breadcrumb">
@@ -58,20 +55,12 @@ export function WorkItemPage({ item, onRetry, retryFailed = false }: WorkItemPag
               {item.status === 'failed' && (
                 <button type="button" className="wk-btn wk-btn-retry" data-testid="work-item-retry" onClick={onRetry}>Retry</button>
               )}
-              <a className="wk-btn" href={href} data-testid="open-agent">Open {item.station}</a>
+              <a className="wk-btn" href={href} data-testid="open-agent">Open {agentName(item.agents, current)}</a>
             </div>
           </section>
           {retryFailed && <RetryFailed />}
 
-          <section aria-label="Timeline" data-testid="work-item-timeline">
-            <div className="wk-section-head"><Chevron /><span className="wk-section-title">Timeline</span><span className="wk-section-count">1</span></div>
-            <a className={`wk-tl wk-tl-${item.status}`} href={href} data-testid="tl-agent">
-              <span className="wk-tl-when">{item.startTime}</span>
-              <span className="wk-tl-icon" aria-hidden="true">{item.status === 'done' ? <CheckIcon /> : <span className="wk-tl-mark" />}</span>
-              <span className="wk-tl-name">{item.station}</span>
-              <span className="wk-tl-dur">{item.duration}</span>
-            </a>
-          </section>
+          <Timeline item={item} />
 
           <section aria-label="Issue" data-testid="work-item-issue-section">
             <div className="wk-section-head wk-section-head-link"><Chevron /><span className="wk-section-title">Issue</span></div>

@@ -34,6 +34,12 @@ export interface AgentSummary {
   station: string;
   number: number;
   status: WorkItemStatus;
+  /** Clock time the agent started, e.g. "14:20". */
+  startTime: string;
+  /** Clock time the agent ended, e.g. "14:24"; only for done and failed agents. */
+  endTime?: string;
+  /** Timeline duration text, e.g. "4m 12s", or "4m 12s · now" while running. */
+  duration: string;
   /** Only for a done agent at a station with more than one exit. */
   outcome?: string;
   /** Only for a done agent. */
