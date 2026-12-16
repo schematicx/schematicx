@@ -1,0 +1,136 @@
+package main
+
+import (
+	"bytes"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func runCommand(args ...string) (code int, stdout, stderr string) {
+	var out, errOut bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	code = run(args, &out, &errOut, logger)
+	return code, out.String(), errOut.String()
+}
+
+func TestCheck_PrintsOkForAFolderThatReads(t *testing.T) {
+	// Given the minimal example folder
+	dir := filepath.Join("..", "..", "examples", "minimal")
+
+	// When checking it
+	code, stdout, _ := runCommand("check", dir)
+
+	// Then it prints ok with the folder and exits 0
+	if code != 0 || stdout != "ok "+dir+"\n" {
+		t.Errorf("check = %d, %q; want 0, %q", code, stdout, "ok "+dir+"\n")
+	}
+}
+
+func TestCheck_FailsNamingAFolderThatDoesNotExist(t *testing.T) {
+	// Given a folder that does not exist
+	dir := filepath.Join(t.TempDir(), "does-not-exist")
+
+	// When checking it
+	code, _, stderr := runCommand("check", dir)
+
+	// Then it names the folder on stderr and exits 1
+	if code != 1 || !strings.Contains(stderr, dir) {
+		t.Errorf("check = %d, stderr %q; want 1 and the folder named", code, stderr)
+	}
+}
+
+func TestCheck_PrintsEveryProblemAndFails(t *testing.T) {
+	// Given a definition with a fault in factory.yaml and another in a station
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolour: red\n")
+	writeFile(t, dir, "factories/minimal/stations/answer.md", "---\nstarts_on: { label: ready }\n---\nA.\n")
+
+	// When checking it
+	code, stdout, stderr := runCommand("check", dir)
+
+	// Then it prints each problem as folder and file, key and message on stderr, no ok, and exits 1
+	want := filepath.Join(dir, "factories/minimal/factory.yaml") + ": color: required key is missing\n" +
+		filepath.Join(dir, "factories/minimal/factory.yaml") + ": colour: unknown key\n" +
+		filepath.Join(dir, "factories/minimal/stations/answer.md") + ": next: required key is missing\n"
+	if code != 1 || stdout != "" || stderr != want {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 1, empty, %q", code, stdout, stderr, want)
+	}
+}
+
+func TestCheck_NamesTheDefinitionOfEachProblemAcrossTwoDefinitions(t *testing.T) {
+	// Given two definitions with the same fault in the same relative file
+	first, second := t.TempDir(), t.TempDir()
+	for _, dir := range []string{first, second} {
+		writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\n")
+		writeFile(t, dir, "factories/minimal/stations/a.md", "---\nstarts_on: { label: ready }\nnext: end\n---\nA.\n")
+	}
+
+	// When checking both, as check does for every folder under examples/
+	var stdout, stderr bytes.Buffer
+	code := check([]string{first, second}, &stdout, &stderr, slog.New(slog.DiscardHandler))
+
+	// Then each problem names its own definition folder
+	want := filepath.Join(first, "factories/minimal/factory.yaml") + ": color: required key is missing\n" +
+		filepath.Join(second, "factories/minimal/factory.yaml") + ": color: required key is missing\n"
+	if code != 1 || stderr.String() != want {
+		t.Errorf("check = %d, stderr %q; want 1, %q", code, stderr.String(), want)
+	}
+}
+
+func TestCheck_FailsOnTwoFactoriesWithOneLetter(t *testing.T) {
+	// Given two factories that both use the letter F
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/feature/factory.yaml", "name: Feature\nletter: F\ncolor: red\n")
+	writeFile(t, dir, "factories/feature/stations/a.md", "---\nstarts_on: { label: ready }\nnext: end\n---\nA.\n")
+	writeFile(t, dir, "factories/fix/factory.yaml", "name: Fix\nletter: F\ncolor: blue\n")
+	writeFile(t, dir, "factories/fix/stations/a.md", "---\nstarts_on: { label: fix }\nnext: end\n---\nA.\n")
+
+	// When checking it
+	code, stdout, stderr := runCommand("check", dir)
+
+	// Then it prints the letter problem of the second factory on stderr and exits 1
+	if code != 1 || stdout != "" || !strings.HasPrefix(stderr, filepath.Join(dir, "factories/fix/factory.yaml")+": letter: ") {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 1 and the letter problem", code, stdout, stderr)
+	}
+}
+
+func writeFile(t *testing.T, dir, name, content string) {
+	t.Helper()
+	path := filepath.Join(dir, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRun_PrintsUsageForAnUnknownSubcommand(t *testing.T) {
+	// Given an unknown subcommand
+	args := []string{"frobnicate"}
+
+	// When running it
+	code, _, stderr := runCommand(args...)
+
+	// Then it prints usage and exits 2
+	if code != 2 || !strings.Contains(stderr, "usage:") {
+		t.Errorf("run = %d, stderr %q; want 2 and usage", code, stderr)
+	}
+}
+
+func TestRun_PrintsUsageWithoutASubcommand(t *testing.T) {
+	// Given no arguments
+	var args []string
+
+	// When running
+	code, _, stderr := runCommand(args...)
+
+	// Then it prints usage and exits 2
+	if code != 2 || !strings.Contains(stderr, "usage:") {
+		t.Errorf("run = %d, stderr %q; want 2 and usage", code, stderr)
+	}
+}

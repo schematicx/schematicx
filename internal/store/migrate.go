@@ -1,0 +1,117 @@
+package store
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"embed"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+//go:embed migrations/*.sql
+var embeddedMigrations embed.FS
+
+var migrationFiles = mustSub(embeddedMigrations, "migrations")
+
+func mustSub(fsys fs.FS, dir string) fs.FS {
+	sub, err := fs.Sub(fsys, dir)
+	if err != nil {
+		panic(err) // impossible: dir is a valid, embedded path
+	}
+	return sub
+}
+
+// Must match the table in migrations/0001_init.sql, which declares it for sqlc.
+const createSchemaMigrations = `CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    applied_at TEXT NOT NULL
+)`
+
+type migration struct {
+	version int64
+	name    string
+	sql     string
+}
+
+// loadMigrations reads the files named NNNN_name.sql at the root of fsys, sorted by number.
+func loadMigrations(fsys fs.FS) ([]migration, error) {
+	names, err := fs.Glob(fsys, "*.sql")
+	if err != nil {
+		return nil, fmt.Errorf("list migrations: %w", err)
+	}
+	ms := make([]migration, 0, len(names))
+	for _, name := range names {
+		prefix, _, ok := strings.Cut(path.Base(name), "_")
+		if !ok {
+			return nil, fmt.Errorf("migration %s: name is not NNNN_name.sql", name)
+		}
+		version, err := strconv.ParseInt(prefix, 10, 64)
+		if err != nil || version <= 0 {
+			return nil, fmt.Errorf("migration %s: name does not start with a positive number", name)
+		}
+		data, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return nil, fmt.Errorf("read migration %s: %w", name, err)
+		}
+		ms = append(ms, migration{version: version, name: name, sql: string(data)})
+	}
+	slices.SortFunc(ms, func(a, b migration) int { return cmp.Compare(a.version, b.version) })
+	for i := 1; i < len(ms); i++ {
+		if ms[i].version == ms[i-1].version {
+			return nil, fmt.Errorf("migrations %s and %s share number %d", ms[i-1].name, ms[i].name, ms[i].version)
+		}
+	}
+	return ms, nil
+}
+
+// migrate applies, in order, each migration numbered above the highest one recorded, each in its own transaction,
+// and returns how many it applied.
+func migrate(ctx context.Context, db *sql.DB, fsys fs.FS) (int, error) {
+	ms, err := loadMigrations(fsys)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := db.ExecContext(ctx, createSchemaMigrations); err != nil {
+		return 0, fmt.Errorf("create schema_migrations: %w", err)
+	}
+	latest, err := New(db).LatestMigration(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("read latest migration: %w", err)
+	}
+	applied := 0
+	for _, m := range ms {
+		if m.version <= latest {
+			continue
+		}
+		if err := apply(ctx, db, m); err != nil {
+			return applied, err
+		}
+		applied++
+	}
+	return applied, nil
+}
+
+func apply(ctx context.Context, db *sql.DB, m migration) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("apply migration %s: %w", m.name, err)
+	}
+	if _, err := tx.ExecContext(ctx, m.sql); err != nil {
+		return errors.Join(fmt.Errorf("apply migration %s: %w", m.name, err), tx.Rollback())
+	}
+	record := RecordMigrationParams{Version: m.version, AppliedAt: time.Now().UTC().Format(time.RFC3339)}
+	if err := New(tx).RecordMigration(ctx, record); err != nil {
+		return errors.Join(fmt.Errorf("record migration %s: %w", m.name, err), tx.Rollback())
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit migration %s: %w", m.name, err)
+	}
+	return nil
+}

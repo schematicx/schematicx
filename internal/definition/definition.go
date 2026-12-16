@@ -1,0 +1,437 @@
+// Package definition reads a factory definition folder in the format of docs/definition.md.
+package definition
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// Definition is every factory in a definition folder, sorted by key.
+type Definition struct {
+	Factories []Factory
+}
+
+// Factory is one folder under factories/: its factory.yaml, its optional pr-summary.md and its stations.
+type Factory struct {
+	Key         string    `yaml:"-"`
+	Name        string    `yaml:"name"`
+	Letter      string    `yaml:"letter"`
+	Color       string    `yaml:"color"`
+	Description string    `yaml:"description"`
+	Model       string    `yaml:"model"`
+	PRSummary   string    `yaml:"-"`
+	Stations    []Station `yaml:"-"`
+}
+
+// Station is one stations/<name>.md file: its front matter and the prompt after it.
+type Station struct {
+	Name      string        `yaml:"-"`
+	StartsOn  StartsOn      `yaml:"starts_on"`
+	Tools     []Tool        `yaml:"tools"`
+	Next      Next          `yaml:"next"`
+	WaitsFor  string        `yaml:"waits_for"`
+	Spawns    []string      `yaml:"spawns"`
+	Context   string        `yaml:"context"`
+	Model     string        `yaml:"model"`
+	TimeLimit time.Duration `yaml:"time_limit"`
+	MaxVisits int           `yaml:"max_visits"`
+	Prompt    string        `yaml:"-"`
+}
+
+// StartsOn says what starts a work item at a station.
+type StartsOn struct {
+	Label    string   `yaml:"label"`
+	Schedule string   `yaml:"schedule"`
+	Repos    []string `yaml:"repos"`
+	Manual   bool     `yaml:"manual"`
+}
+
+// Tool is a tool a station's agent may use, with its settings when it has any.
+type Tool struct {
+	Name     string
+	Settings ToolSettings
+}
+
+// ToolSettings are the settings a tool may carry; create_issue uses all three.
+type ToolSettings struct {
+	MaxOpen  int    `yaml:"max_open"`
+	Approval string `yaml:"approval"`
+	Into     string `yaml:"into"`
+}
+
+// UnmarshalYAML reads a tool written as a bare name or as a one-key map from the name to its settings.
+func (t *Tool) UnmarshalYAML(node *yaml.Node) error {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		t.Name = node.Value
+		return nil
+	case yaml.MappingNode:
+		if len(node.Content) != 2 {
+			return fmt.Errorf("line %d: a tool with settings is a map with one key", node.Line)
+		}
+		t.Name = node.Content[0].Value
+		return node.Content[1].Decode(&t.Settings)
+	default:
+		return fmt.Errorf("line %d: a tool is a name or a map from its name to settings", node.Line)
+	}
+}
+
+// Next is where a work item goes when the agent finishes: one station (or "end"), or a station per outcome.
+type Next struct {
+	Station  string
+	Outcomes map[string]string
+}
+
+// UnmarshalYAML reads next written as a station name or as a map from outcome to station.
+func (n *Next) UnmarshalYAML(node *yaml.Node) error {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		n.Station = node.Value
+		return nil
+	case yaml.MappingNode:
+		return node.Decode(&n.Outcomes)
+	default:
+		return fmt.Errorf("line %d: next is a station name or a map from outcome to station", node.Line)
+	}
+}
+
+// Problem is one fault in a definition: the file it is in, relative to the definition folder, and the key at fault.
+type Problem struct {
+	File    string
+	Key     string
+	Message string
+}
+
+func (p Problem) String() string {
+	if p.Key == "" {
+		return p.File + ": " + p.Message
+	}
+	return p.File + ": " + p.Key + ": " + p.Message
+}
+
+// Problems is every fault found in a definition, in file order. Read returns it as its error.
+type Problems []Problem
+
+func (ps Problems) Error() string {
+	lines := make([]string, len(ps))
+	for i, p := range ps {
+		lines[i] = p.String()
+	}
+	return strings.Join(lines, "\n")
+}
+
+// keys is the keys a map may hold; a key's value is the keys allowed below it, or nil when it is not a checked map.
+type keys map[string]keys
+
+var (
+	factoryKeys = keys{"name": nil, "letter": nil, "color": nil, "description": nil, "model": nil}
+	stationKeys = keys{
+		"starts_on":  {"label": nil, "schedule": nil, "repos": nil, "manual": nil},
+		"tools":      nil,
+		"next":       nil,
+		"waits_for":  nil,
+		"spawns":     nil,
+		"context":    nil,
+		"model":      nil,
+		"time_limit": nil,
+		"max_visits": nil,
+	}
+	toolSettingKeys = keys{"max_open": nil, "approval": nil, "into": nil}
+
+	requiredFactoryKeys = []string{"name", "letter", "color"}
+	requiredStationKeys = []string{"next"}
+)
+
+var kebabCase = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+// Read loads every factory under dir/factories. A fault in the definition files comes back as a Problems error
+// holding every fault across all files; any other error means the folder itself could not be read.
+func Read(dir string) (Definition, error) {
+	factoriesDir := filepath.Join(dir, "factories")
+	entries, err := os.ReadDir(factoriesDir)
+	if err != nil {
+		return Definition{}, fmt.Errorf("read definition %s: %w", dir, err)
+	}
+	r := reader{dir: dir}
+	var def Definition
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		def.Factories = append(def.Factories, r.readFactory(entry.Name()))
+	}
+	r.checkConsistency(def)
+	if len(r.problems) > 0 {
+		return def, r.problems
+	}
+	return def, nil
+}
+
+type reader struct {
+	dir      string
+	problems Problems
+}
+
+func (r *reader) add(file, key, message string) {
+	r.problems = append(r.problems, Problem{File: file, Key: key, Message: message})
+}
+
+func (r *reader) readFactory(key string) Factory {
+	factory := Factory{Key: key}
+	rel := "factories/" + key
+	if !kebabCase.MatchString(key) {
+		r.add(rel, key, "factory folder name is not lowercase kebab-case")
+	}
+	dir := filepath.Join(r.dir, filepath.FromSlash(rel))
+
+	file := rel + "/factory.yaml"
+	data, err := os.ReadFile(filepath.Join(dir, "factory.yaml"))
+	if err != nil {
+		r.add(file, "", fmt.Sprintf("read factory: %v", err))
+	} else {
+		r.decode(file, data, factoryKeys, requiredFactoryKeys, &factory)
+	}
+
+	summary, err := os.ReadFile(filepath.Join(dir, "pr-summary.md"))
+	switch {
+	case err == nil:
+		factory.PRSummary = string(summary)
+	case !errors.Is(err, os.ErrNotExist):
+		r.add(rel+"/pr-summary.md", "", fmt.Sprintf("read pr summary: %v", err))
+	}
+
+	entries, err := os.ReadDir(filepath.Join(dir, "stations"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		r.add(rel+"/stations", "", fmt.Sprintf("list stations: %v", err))
+		return factory
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+			continue
+		}
+		path := filepath.Join(dir, "stations", entry.Name())
+		factory.Stations = append(factory.Stations, r.readStation(rel+"/stations/"+entry.Name(), path))
+	}
+	return factory
+}
+
+func (r *reader) readStation(file, path string) Station {
+	station := Station{Name: strings.TrimSuffix(filepath.Base(path), ".md")}
+	if !kebabCase.MatchString(station.Name) {
+		r.add(file, station.Name, "station file name is not lowercase kebab-case")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		r.add(file, "", fmt.Sprintf("read station: %v", err))
+		return station
+	}
+	front, body, err := splitFrontMatter(data)
+	if err != nil {
+		r.add(file, "", err.Error())
+		return station
+	}
+	station.Prompt = string(body)
+	r.decode(file, front, stationKeys, requiredStationKeys, &station)
+	return station
+}
+
+// decode checks the keys of a YAML map before decoding it, so a fault names its key rather than only a line.
+// Decoding into a yaml.Node keeps duplicate keys, and decoding one pair at a time would let the last one win silently.
+func (r *reader) checkDuplicates(file string, root *yaml.Node) {
+	seen := map[string]bool{}
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		key := root.Content[i].Value
+		if seen[key] {
+			r.add(file, key, fmt.Sprintf("line %d: key appears more than once", root.Content[i].Line))
+		}
+		seen[key] = true
+	}
+}
+
+func (r *reader) decode(file string, data []byte, allowed keys, required []string, out any) {
+	var doc yaml.Node
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	if err := decoder.Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
+		r.add(file, "", err.Error())
+		return
+	}
+	// yaml.Unmarshal would read only the first document and ignore a broken second one.
+	var next yaml.Node
+	if err := decoder.Decode(&next); !errors.Is(err, io.EOF) {
+		r.add(file, "", "holds more than one YAML document")
+		return
+	}
+	root := &yaml.Node{Kind: yaml.MappingNode}
+	if len(doc.Content) > 0 {
+		root = doc.Content[0]
+	}
+	if root.Kind != yaml.MappingNode {
+		r.add(file, "", fmt.Sprintf("line %d: must be a map of keys", root.Line))
+		return
+	}
+	for _, key := range required {
+		switch value := mapValue(root, key); {
+		case value == nil:
+			r.add(file, key, "required key is missing")
+		case isEmpty(value):
+			r.add(file, key, "required key has no value")
+		}
+	}
+	if letter := mapValue(root, "letter"); letter != nil && letter.Kind == yaml.ScalarNode {
+		if n := utf8.RuneCountInString(letter.Value); n > 2 {
+			r.add(file, "letter", fmt.Sprintf("letter %s is %d characters, at most 2", letter.Value, n))
+		}
+	}
+	r.checkDuplicates(file, root)
+	r.checkKeys(file, root, allowed, "")
+	if tools := mapValue(root, "tools"); tools != nil && tools.Kind == yaml.SequenceNode {
+		for _, tool := range tools.Content {
+			tool = resolve(tool)
+			if tool.Kind != yaml.MappingNode || len(tool.Content) != 2 {
+				continue
+			}
+			if settings := resolve(tool.Content[1]); settings.Kind == yaml.MappingNode {
+				r.checkKeys(file, settings, toolSettingKeys, "tools."+tool.Content[0].Value+".")
+			}
+		}
+	}
+	// One key at a time, so a bad value is reported under its key and its siblings are still read and checked.
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		pair := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: root.Content[i : i+2]}
+		if err := pair.Decode(out); err != nil {
+			r.add(file, root.Content[i].Value, err.Error())
+		}
+	}
+}
+
+func (r *reader) checkKeys(file string, node *yaml.Node, allowed keys, prefix string) {
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key, value := node.Content[i].Value, resolve(node.Content[i+1])
+		below, ok := allowed[key]
+		if !ok {
+			r.add(file, prefix+key, "unknown key")
+			continue
+		}
+		if below != nil && value.Kind == yaml.MappingNode {
+			r.checkKeys(file, value, below, prefix+key+".")
+		}
+	}
+}
+
+// checkConsistency runs the rules that span files, as the Kotlin engine's ValidateDefinition did.
+func (r *reader) checkConsistency(def Definition) {
+	letters := map[string]string{}
+	for _, factory := range def.Factories {
+		rel := "factories/" + factory.Key
+		if factory.Letter != "" {
+			if other, ok := letters[factory.Letter]; ok {
+				r.add(rel+"/factory.yaml", "letter", fmt.Sprintf("letter %s is also used by factory %s", factory.Letter, other))
+			} else {
+				letters[factory.Letter] = factory.Key
+			}
+		}
+		r.checkFactory(rel, factory)
+	}
+}
+
+func (r *reader) checkFactory(rel string, factory Factory) {
+	names := map[string]bool{"end": true}
+	for _, station := range factory.Stations {
+		names[station.Name] = true
+	}
+	labels := map[string]string{}
+	started := false
+	for _, station := range factory.Stations {
+		file := rel + "/stations/" + station.Name + ".md"
+		if station.Next.Station != "" && !names[station.Next.Station] {
+			r.add(file, "next", fmt.Sprintf("no station %s in factory %s", station.Next.Station, factory.Key))
+		}
+		outcomes := make([]string, 0, len(station.Next.Outcomes))
+		for outcome := range station.Next.Outcomes {
+			outcomes = append(outcomes, outcome)
+		}
+		sort.Strings(outcomes)
+		for _, outcome := range outcomes {
+			if target := station.Next.Outcomes[outcome]; !names[target] {
+				r.add(file, "next."+outcome, fmt.Sprintf("no station %s in factory %s", target, factory.Key))
+			}
+		}
+		on := station.StartsOn
+		on.Label, on.Schedule = strings.TrimSpace(on.Label), strings.TrimSpace(on.Schedule)
+		if on.Label != "" || on.Schedule != "" || on.Manual {
+			started = true
+		}
+		if on.Label != "" {
+			if other, ok := labels[on.Label]; ok {
+				r.add(file, "starts_on.label", fmt.Sprintf("label %s also starts station %s", on.Label, other))
+			} else {
+				labels[on.Label] = station.Name
+			}
+		}
+	}
+	if !started {
+		r.add(rel+"/factory.yaml", "starts_on", "no station has starts_on, so nothing can start the factory")
+	}
+}
+
+// resolve follows a YAML alias to its anchored node, so a rule sees the value an alias stands for.
+func resolve(node *yaml.Node) *yaml.Node {
+	for node.Kind == yaml.AliasNode && node.Alias != nil {
+		node = node.Alias
+	}
+	return node
+}
+
+func isEmpty(node *yaml.Node) bool {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		return node.Tag == "!!null" || strings.TrimSpace(node.Value) == ""
+	case yaml.MappingNode:
+		// Decode rather than count nodes, so merge keys such as `<<: {}` count by what they contribute.
+		var m map[string]any
+		return node.Decode(&m) == nil && len(m) == 0
+	case yaml.SequenceNode:
+		return len(node.Content) == 0
+	default:
+		return false
+	}
+}
+
+func mapValue(node *yaml.Node, key string) *yaml.Node {
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return resolve(node.Content[i+1])
+		}
+	}
+	return nil
+}
+
+func splitFrontMatter(data []byte) (front, body []byte, err error) {
+	data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+	rest, ok := bytes.CutPrefix(data, []byte("---\n"))
+	if !ok {
+		return nil, nil, errors.New("no front matter: the file must start with a --- line")
+	}
+	if after, ok := bytes.CutPrefix(rest, []byte("---\n")); ok {
+		return nil, after, nil
+	}
+	front, body, ok = bytes.Cut(rest, []byte("\n---\n"))
+	if ok {
+		return front, body, nil
+	}
+	if front, ok = bytes.CutSuffix(rest, []byte("\n---")); ok {
+		return front, nil, nil
+	}
+	return nil, nil, errors.New("front matter has no closing --- line")
+}
