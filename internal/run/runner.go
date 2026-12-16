@@ -93,7 +93,7 @@ type Runner struct {
 	Events *Events
 	// Listen is the host:port the HTTP server listens on, where each run's claude reaches its MCP endpoint.
 	Listen string
-	// FinishGrace is how long claude may take to exit after a successful finish; zero means DefaultFinishGrace.
+	// FinishGrace is how long claude may take to exit after finish ended the run; zero means DefaultFinishGrace.
 	FinishGrace time.Duration
 
 	wakeOnce sync.Once
@@ -474,6 +474,9 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	if readErr != nil {
 		return "", nil, readErr
 	}
+	if reason := box.failed(); reason != "" {
+		return reason, nil, nil
+	}
 	if finish, ok := box.result(); ok {
 		return "", &finish, nil
 	}
@@ -491,7 +494,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	return "the agent ended its turn without calling finish", nil, nil
 }
 
-// stopAfterFinish stops claude, as the time limit does, once FinishGrace has passed after a successful finish.
+// stopAfterFinish stops claude, as the time limit does, once FinishGrace has passed after finish ended the run.
 func (r *Runner) stopAfterFinish(ctx context.Context, box *finishBox, stop context.CancelCauseFunc) {
 	select {
 	case <-box.done:

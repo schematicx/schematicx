@@ -20,25 +20,33 @@ import (
 const (
 	summaryLimit = 2000
 	shortLimit   = 40
+	// outcomeTries is how many finish calls with a missing or unknown outcome a run gets before it fails.
+	outcomeTries = 3
 )
+
+// NoValidOutcomeReason is the failure reason of a run whose agent used up its tries at naming a valid outcome.
+const NoValidOutcomeReason = "no valid outcome"
 
 var (
 	nextLine = regexp.MustCompile(`(?i)\s*\bNext:[^\n]*$`)
 	markup   = regexp.MustCompile("[`*_~<>\\[\\]|\\\\]")
 )
 
-// finishBox holds what the agent of one run handed in through finish; done is closed once it has.
+// finishBox holds what the agent of one run handed in through finish, or why finish failed the run; done is closed
+// once either is known.
 type finishBox struct {
-	mu     sync.Mutex
-	finish *Finish
-	done   chan struct{}
+	mu       sync.Mutex
+	finish   *Finish
+	failure  string
+	refusals int
+	done     chan struct{}
 }
 
 // set keeps f and closes done, or answers false when the run has finished already.
 func (b *finishBox) set(f Finish) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.finish != nil {
+	if b.finish != nil || b.failure != "" {
 		return false
 	}
 	b.finish = &f
@@ -46,9 +54,34 @@ func (b *finishBox) set(f Finish) bool {
 	return true
 }
 
+// refuseOutcome counts a finish refused for its outcome and answers the tries left; at none it fails the run with
+// NoValidOutcomeReason and closes done. ok is false when the run has finished already.
+func (b *finishBox) refuseOutcome() (left int, ok bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.finish != nil || b.failure != "" {
+		return 0, false
+	}
+	b.refusals++
+	left = outcomeTries - b.refusals
+	if left <= 0 {
+		b.failure = NoValidOutcomeReason
+		close(b.done)
+	}
+	return left, true
+}
+
 func (b *finishBox) finished() bool {
-	_, ok := b.result()
-	return ok
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.finish != nil || b.failure != ""
+}
+
+// failed is why finish failed the run, or "" when it has not.
+func (b *finishBox) failed() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.failure
 }
 
 func (b *finishBox) result() (Finish, bool) {
@@ -123,9 +156,12 @@ func callFinish(_ context.Context, s ToolSet, args json.RawMessage) (ToolResult,
 	// Arguments that are not an object leave every field missing, which is refused below.
 	_ = json.Unmarshal(args, &in)
 	_, hasOutcome := in["outcome"]
-	next, refusal := exitFor(s.station, hasOutcome)
+	outcome, next, refusal := exitFor(s.station, hasOutcome, stringField(in, "outcome"))
 	if refusal != "" {
 		return ToolResult{Text: refusal, IsError: true}, nil
+	}
+	if next == "" {
+		return refuseOutcome(box, s.station, stringField(in, "outcome")), nil
 	}
 	summary := strings.TrimSpace(stringField(in, "summary"))
 	if summary == "" {
@@ -135,7 +171,9 @@ func callFinish(_ context.Context, s ToolSet, args json.RawMessage) (ToolResult,
 	if problem := shortProblem(short); problem != "" {
 		return ToolResult{Text: problem, IsError: true}, nil
 	}
-	f := Finish{Summary: withNextLine(truncateRunes(summary, summaryLimit), next), Short: short, Next: next}
+	f := Finish{
+		Summary: withNextLine(truncateRunes(summary, summaryLimit), next), Short: short, Outcome: outcome, Next: next,
+	}
 	if !box.set(f) {
 		return runEnded, nil
 	}
@@ -143,19 +181,78 @@ func callFinish(_ context.Context, s ToolSet, args json.RawMessage) (ToolResult,
 		"Stop now: end your turn without another tool call.", stationTitle(s.station.Name), stationTitle(next))}, nil
 }
 
-// exitFor is the station the run's exit leads to, or why finish is refused: a station with one exit takes no outcome.
-func exitFor(station definition.Station, outcomeGiven bool) (next, refusal string) {
+// exitFor is the outcome, as the definition writes it, and the station the run's exit leads to, or why finish is
+// refused: a station with one exit takes no outcome. At a station with outcomes, a missing or unknown outcome answers
+// neither an exit nor a refusal.
+func exitFor(station definition.Station, outcomeGiven bool, given string) (outcome, next, refusal string) {
 	if len(station.Next.Outcomes) > 0 {
-		return "", fmt.Sprintf("%s has outcomes, which this engine does not implement yet", station.Name)
+		if key, ok := matchOutcome(station.Next.Outcomes, given); ok {
+			return key, station.Next.Outcomes[key], ""
+		}
+		return "", "", ""
 	}
 	if station.Next.Station == "" {
-		return "", fmt.Sprintf("%s has no next station in the definition, so it cannot be finished", station.Name)
+		return "", "", fmt.Sprintf("%s has no next station in the definition, so it cannot be finished", station.Name)
 	}
 	if outcomeGiven {
-		return "", fmt.Sprintf("%s has one exit, %s, so finish takes no outcome; call finish again without it",
+		return "", "", fmt.Sprintf("%s has one exit, %s, so finish takes no outcome; call finish again without it",
 			station.Name, station.Next.Station)
 	}
-	return station.Next.Station, ""
+	return "", station.Next.Station, ""
+}
+
+// matchOutcome is the key of outcomes that given names, ignoring case, surrounding quotes and backticks, and trailing
+// punctuation, as agents write them.
+func matchOutcome(outcomes map[string]string, given string) (string, bool) {
+	given = strings.TrimSpace(given)
+	given = strings.TrimRight(given, ".,;:!?")
+	given = strings.TrimSpace(strings.Trim(given, "\"'`"))
+	given = strings.TrimRight(given, ".,;:!?")
+	if given == "" {
+		return "", false
+	}
+	for _, key := range slices.Sorted(maps.Keys(outcomes)) {
+		if strings.EqualFold(key, given) {
+			return key, true
+		}
+	}
+	return "", false
+}
+
+// refuseOutcome answers a finish whose outcome is missing or unknown: the outcomes to pick from and the tries left,
+// or, once they are used up, that the run has failed.
+func refuseOutcome(box *finishBox, station definition.Station, given string) ToolResult {
+	left, ok := box.refuseOutcome()
+	if !ok {
+		return runEnded
+	}
+	if left <= 0 {
+		return ToolResult{
+			Text: fmt.Sprintf("finish was called %d times without a valid outcome, so the run has failed "+
+				"with %q. Stop now: end your turn without another tool call.", outcomeTries, NoValidOutcomeReason),
+			IsError: true,
+		}
+	}
+	problem := "finish needs an outcome."
+	if strings.TrimSpace(given) != "" {
+		problem = fmt.Sprintf("%q is not an outcome of %s.", given, station.Name)
+	}
+	tries := fmt.Sprintf("%d tries left", left)
+	if left == 1 {
+		tries = "1 try left"
+	}
+	return ToolResult{Text: fmt.Sprintf("%s outcome must be exactly one of:\n%s\nCall finish again with one of them; "+
+		"%s before the run fails.", problem, outcomeLines(station), tries), IsError: true}
+}
+
+// outcomeLines lists each outcome of station with the station it leads to, sorted, one per line.
+func outcomeLines(station definition.Station) string {
+	lines := make([]string, 0, len(station.Next.Outcomes))
+	for _, outcome := range slices.Sorted(maps.Keys(station.Next.Outcomes)) {
+		lines = append(lines, fmt.Sprintf("- `%s`: the ticket goes to **%s**.", outcome,
+			stationTitle(station.Next.Outcomes[outcome])))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // shortProblem is why short is not acceptable, worded for the agent to fix, or "" when it is.
@@ -204,12 +301,7 @@ func finishSection(station definition.Station) string {
 	} else {
 		parts = append(parts, "Call `finish` once, as the last thing you do.",
 			"`outcome` says what your work found and decides where the ticket goes next. It must be exactly one of:")
-		lines := make([]string, 0, len(station.Next.Outcomes))
-		for _, outcome := range slices.Sorted(maps.Keys(station.Next.Outcomes)) {
-			lines = append(lines, fmt.Sprintf("- `%s`: the ticket goes to **%s**.", outcome,
-				stationTitle(station.Next.Outcomes[outcome])))
-		}
-		parts = append(parts, strings.Join(lines, "\n"))
+		parts = append(parts, outcomeLines(station))
 	}
 	parts = append(parts,
 		"`summary` is one line that states the result as a fact. Do not write a \"Next:\" line; the factory adds it.",
