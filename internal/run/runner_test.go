@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -494,6 +495,79 @@ func TestRunOnce_StopsAHangingClaudeAndItsChildrenAtTheTimeLimit(t *testing.T) {
 			t.Fatalf("child sleep %s is still alive", pid)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// leftoverSleep is a script line that starts a sleep holding claude's stdout open after claude exits; the test kills it
+// when it ends.
+func leftoverSleep(t *testing.T) string {
+	t.Helper()
+	pidFile := filepath.Join(t.TempDir(), "leftover")
+	t.Cleanup(func() {
+		pid, err := os.ReadFile(pidFile)
+		if err != nil {
+			return
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(string(pid)))
+		if err != nil {
+			return
+		}
+		if p, err := os.FindProcess(n); err == nil {
+			_ = p.Kill()
+		}
+	})
+	return "sleep 30 & echo $! > '" + pidFile + "'"
+}
+
+// runOnceWithin runs the runner once and fails the test when it has not returned within limit.
+func runOnceWithin(t *testing.T, f fixture, limit time.Duration) {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- f.runner.RunOnce(t.Context()) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunOnce: %v", err)
+		}
+	case <-time.After(limit):
+		t.Fatalf("the run is still running %v after claude exited", limit)
+	}
+}
+
+func TestRunOnce_EndsTheRunDoneWhenAChildOfClaudeKeepsItsOutputOpen(t *testing.T) {
+	// Given a time limit and finish grace of 1 minute and a claude that calls finish, prints the successful stream,
+	// leaves a sleep holding its stdout and exits 0
+	f := newFixture(t, "")
+	f.runner.Definition.Factories[0].Stations[0].TimeLimit = time.Minute
+	f.runner.FinishGrace = time.Minute
+	fakeClaudeStream(t, "success.jsonl", "finish_ok\n"+leftoverSleep(t))
+
+	// When the runner runs once
+	runOnceWithin(t, f, 5*time.Second)
+
+	// Then the run is done with the result's tokens
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.Status != run.Done || d.Run.InputTokens != 120 || d.Run.OutputTokens != 18 {
+		t.Errorf("run = %+v, want done with 120 input and 18 output tokens", d.Run)
+	}
+}
+
+func TestRunOnce_EndsTheRunFailedWithoutAResultWhenAChildOfASilentClaudeKeepsItsOutputOpen(t *testing.T) {
+	// Given a time limit and finish grace of 1 minute and a claude that leaves a sleep holding its stdout and exits 0
+	// having printed nothing
+	f := newFixture(t, "")
+	f.runner.Definition.Factories[0].Stations[0].TimeLimit = time.Minute
+	f.runner.FinishGrace = time.Minute
+	fakeClaudeScript(t, leftoverSleep(t)+"\nexit 0")
+
+	// When the runner runs once
+	runOnceWithin(t, f, 5*time.Second)
+
+	// Then the run is failed because claude exited without a result
+	d := detail(t, f.store)
+	want := "claude exited without a result"
+	if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+		t.Errorf("run = %+v, want failed with %q", d.Run, want)
 	}
 }
 
