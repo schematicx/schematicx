@@ -558,6 +558,45 @@ func TestRunOnce_EndsTheRunFailedWhenAnEntryCannotBeStored(t *testing.T) {
 	}
 }
 
+func TestRunOnce_StopsClaudeAndItsChildrenAtOnceWhenAnEntryCannotBeStored(t *testing.T) {
+	// Given a station with a time limit of 1 minute, a store whose first entry write fails, and a claude that starts a
+	// child sleep, then prints the recorded stream over and over
+	injected := errors.New("disk I/O error")
+	f := newFaultFixture(t, func(fs *faultStore) {
+		fs.addRunEntry = func(context.Context, int64, run.Entry) (int64, error) { return 0, injected }
+	})
+	f.runner.Definition.Factories[0].Stations[0].TimeLimit = time.Minute
+	pidFile := filepath.Join(t.TempDir(), "child")
+	stream := testdataPath(t, "success.jsonl")
+	fakeClaudeScript(t, "sleep 30 & echo $! > '"+pidFile+"'; while :; do cat '"+stream+"'; done")
+
+	// When the runner runs once
+	done := make(chan error, 1)
+	go func() { done <- f.runner.RunOnce(t.Context()) }()
+	var err error
+	select {
+	case err = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunOnce is still running 5s after the store failed, with a time limit of 1 minute")
+	}
+
+	// Then RunOnce reports the store failure and claude's child sleep is gone
+	if !errors.Is(err, injected) {
+		t.Fatalf("RunOnce = %v, want it to wrap %v", err, injected)
+	}
+	pid, readErr := os.ReadFile(pidFile)
+	if readErr != nil {
+		t.Fatalf("claude did not start its child: %v", readErr)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for alive(t, strings.TrimSpace(string(pid))) {
+		if time.Now().After(deadline) {
+			t.Fatalf("child sleep %s is still alive", pid)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func TestRunOnce_LeavesTheRunRunningWhenTheStoreCannotEndIt(t *testing.T) {
 	// Given a claude that prints the recorded successful stream and a store that fails every entry write and end
 	f := newFaultFixture(t, func(fs *faultStore) {
