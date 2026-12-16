@@ -372,6 +372,7 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 		}
 		r.checkWorktree(file, station.Tools)
 		r.checkWaits(file, station)
+		r.checkSpawns(file, station, factory)
 		on := station.StartsOn
 		on.Label, on.Schedule = strings.TrimSpace(on.Label), strings.TrimSpace(on.Schedule)
 		if on.Label != "" || on.Schedule != "" || on.Manual {
@@ -420,6 +421,42 @@ func (r *reader) checkWaits(file string, station Station) {
 	}
 	if station.Model != "" {
 		r.add(file, "model", "a wait station has no agent to run a model")
+	}
+}
+
+// checkSpawns refuses spawns no helper agent could run at, and spawn or wait listed as tools, as spawns gives them.
+// Recreates GraphValidation.spawnProblem of the Kotlin engine.
+func (r *reader) checkSpawns(file string, station Station, factory Factory) {
+	for _, tool := range station.Tools {
+		if tool.Name == "spawn" || tool.Name == "wait" {
+			r.add(file, "tools", tool.Name+" comes with spawns: list the stations under spawns instead")
+		}
+	}
+	if len(station.Spawns) == 0 {
+		return
+	}
+	if station.IsWaitStation() {
+		r.add(file, "spawns", "a wait station has no agent to spawn helpers")
+		return
+	}
+	stations := map[string]Station{}
+	for _, s := range factory.Stations {
+		stations[s.Name] = s
+	}
+	seen := map[string]bool{}
+	for _, name := range station.Spawns {
+		target, ok := stations[name]
+		switch {
+		case seen[name]:
+			r.add(file, "spawns", name+" is listed more than once")
+		case name == station.Name:
+			r.add(file, "spawns", name+" spawns itself: list other stations")
+		case !ok:
+			r.add(file, "spawns", fmt.Sprintf("no station %s in factory %s", name, factory.Key))
+		case target.IsWaitStation():
+			r.add(file, "spawns", name+" is a wait station: it has no agent to spawn")
+		}
+		seen[name] = true
 	}
 }
 
