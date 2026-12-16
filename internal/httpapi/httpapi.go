@@ -3,42 +3,116 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/access"
+	"github.com/schematicx/schematicx/internal/store"
 	"github.com/schematicx/schematicx/web"
 )
 
+// SessionCookie is the name of the cookie that carries the session id.
+const SessionCookie = "schematicx_session"
+
+const maxSignInBody = 4 << 10
+
 type api struct {
-	logger *slog.Logger
-	now    func() time.Time
+	logger   *slog.Logger
+	guard    *access.Guard
+	idleDays int
 }
 
-// New returns the router: the built client's files at / and the API under /api/, where every path answers 401 until
-// sessions exist. now is the clock the API reads, so tests can move it.
-func New(logger *slog.Logger, now func() time.Time) http.Handler {
+// New returns the router: the built client's files at / and the API under /api/, where every path but POST
+// /api/session needs a session. Sessions last idleDays days unused; now is the clock, so tests can move it.
+func New(logger *slog.Logger, s *store.Store, idleDays int, now func() time.Time) http.Handler {
 	client, err := fs.Sub(web.FS, "dist")
 	if err != nil {
 		panic(fmt.Sprintf("the embedded client has no dist folder: %v", err))
 	}
-	a := &api{logger: logger, now: now}
+	a := &api{logger: logger, guard: access.NewGuard(s, idleDays, now), idleDays: idleDays}
+	guarded := http.NewServeMux()
+	guarded.HandleFunc("GET /api/session", a.session)
+	guarded.HandleFunc("/api/", a.notFound)
+
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServerFS(client))
-	mux.HandleFunc("GET /api/session", a.session)
-	mux.HandleFunc("/api/", a.unauthorized)
+	mux.HandleFunc("POST /api/session", a.signIn)
+	mux.Handle("/api/", a.requireSession(guarded))
 	return mux
 }
 
-// session reports the caller's session; with no sessions yet, it always answers 401.
-func (a *api) session(w http.ResponseWriter, r *http.Request) {
-	a.unauthorized(w, r)
+// signIn handles POST /api/session with the body {"token": "…"}. On a match with the access token it sets the session
+// cookie and answers 204; a wrong token or a malformed body answers 401.
+func (a *api) signIn(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSignInBody)).Decode(&body); err != nil {
+		a.writeError(w, r, http.StatusUnauthorized, "wrong access token")
+		return
+	}
+	id, err := a.guard.SignIn(r.Context(), body.Token)
+	if errors.Is(err, access.ErrWrongToken) {
+		a.writeError(w, r, http.StatusUnauthorized, "wrong access token")
+		return
+	}
+	if err != nil {
+		a.internalError(w, r, err)
+		return
+	}
+	a.setSessionCookie(w, id)
+	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *api) unauthorized(w http.ResponseWriter, r *http.Request) {
-	a.writeError(w, r, http.StatusUnauthorized, "sign in first")
+// session handles GET /api/session: 204 when the caller has a live session, which requireSession has checked.
+func (a *api) session(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *api) requireSession(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cookie, err := r.Cookie(SessionCookie)
+		if err != nil {
+			a.writeError(w, r, http.StatusUnauthorized, "sign in first")
+			return
+		}
+		ok, err := a.guard.Check(r.Context(), cookie.Value)
+		if err != nil {
+			a.internalError(w, r, err)
+			return
+		}
+		if !ok {
+			a.writeError(w, r, http.StatusUnauthorized, "sign in first")
+			return
+		}
+		// Renewing the cookie's lifetime with the session keeps the browser from dropping a session still in use.
+		a.setSessionCookie(w, cookie.Value)
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (a *api) setSessionCookie(w http.ResponseWriter, id string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     SessionCookie,
+		Value:    id,
+		Path:     "/",
+		MaxAge:   a.idleDays * 24 * 60 * 60,
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	})
+}
+
+func (a *api) notFound(w http.ResponseWriter, r *http.Request) {
+	a.writeError(w, r, http.StatusNotFound, "no such API path")
+}
+
+func (a *api) internalError(w http.ResponseWriter, r *http.Request, err error) {
+	a.logger.Error("api request", "method", r.Method, "path", r.URL.Path, "err", err)
+	a.writeError(w, r, http.StatusInternalServerError, "internal error")
 }
 
 func (a *api) writeError(w http.ResponseWriter, r *http.Request, status int, message string) {
