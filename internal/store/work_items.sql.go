@@ -27,12 +27,13 @@ func (q *Queries) HasWorkItem(ctx context.Context, arg HasWorkItemParams) (bool,
 
 const insertWorkItem = `-- name: InsertWorkItem :exec
 INSERT INTO work_items (
-    factory, number, repo, issue_number, title, body, author, issue_created_at, station, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertWorkItemParams struct {
 	Factory        string
+	Letter         string
 	Number         int64
 	Repo           string
 	IssueNumber    int64
@@ -47,6 +48,7 @@ type InsertWorkItemParams struct {
 func (q *Queries) InsertWorkItem(ctx context.Context, arg InsertWorkItemParams) error {
 	_, err := q.db.ExecContext(ctx, insertWorkItem,
 		arg.Factory,
+		arg.Letter,
 		arg.Number,
 		arg.Repo,
 		arg.IssueNumber,
@@ -61,7 +63,7 @@ func (q *Queries) InsertWorkItem(ctx context.Context, arg InsertWorkItemParams) 
 }
 
 const listWorkItems = `-- name: ListWorkItems :many
-SELECT id, factory, number, repo, issue_number, title, body, author, issue_created_at, station, created_at FROM work_items ORDER BY created_at DESC, id DESC
+SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at FROM work_items ORDER BY created_at DESC, id DESC
 `
 
 func (q *Queries) ListWorkItems(ctx context.Context) ([]WorkItem, error) {
@@ -76,6 +78,7 @@ func (q *Queries) ListWorkItems(ctx context.Context) ([]WorkItem, error) {
 		if err := rows.Scan(
 			&i.ID,
 			&i.Factory,
+			&i.Letter,
 			&i.Number,
 			&i.Repo,
 			&i.IssueNumber,
@@ -100,13 +103,13 @@ func (q *Queries) ListWorkItems(ctx context.Context) ([]WorkItem, error) {
 }
 
 const nextWorkItemNumber = `-- name: NextWorkItemNumber :one
-INSERT INTO factory_counters (factory, last_number) VALUES (?, 1)
-ON CONFLICT (factory) DO UPDATE SET last_number = last_number + 1
+INSERT INTO letter_counters (letter, last_number) VALUES (?, 1)
+ON CONFLICT (letter) DO UPDATE SET last_number = last_number + 1
 RETURNING last_number
 `
 
-func (q *Queries) NextWorkItemNumber(ctx context.Context, factory string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, nextWorkItemNumber, factory)
+func (q *Queries) NextWorkItemNumber(ctx context.Context, letter string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, nextWorkItemNumber, letter)
 	var last_number int64
 	err := row.Scan(&last_number)
 	return last_number, err

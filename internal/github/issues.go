@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -85,6 +86,19 @@ func (e *UnauthorizedError) Error() string {
 	return fmt.Sprintf("GitHub refused the token%s: 401 Unauthorized: %s", from, e.Detail)
 }
 
+// BodyReadError is a response from GitHub that broke off before its body was read whole, such as a connection that
+// closed mid-array; like a request that never reached GitHub, it means GitHub could not be read.
+type BodyReadError struct {
+	Path string
+	Err  error
+}
+
+func (e *BodyReadError) Error() string {
+	return fmt.Sprintf("read GET %s: %v", e.Path, e.Err)
+}
+
+func (e *BodyReadError) Unwrap() error { return e.Err }
+
 func (c *Client) token(ctx context.Context) (token, source string, err error) {
 	if s, ok := c.Tokens.(SourcedTokenSource); ok {
 		return s.SourcedToken(ctx)
@@ -125,7 +139,12 @@ func (c *Client) getPage(ctx context.Context, pageURL string) ([]Issue, string, 
 	}
 	var wire []issueWire
 	if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
-		return nil, "", fmt.Errorf("decode GET %s: %w", req.URL.Path, err)
+		var syntax *json.SyntaxError
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &syntax) || errors.As(err, &typeErr) {
+			return nil, "", fmt.Errorf("decode GET %s: %w", req.URL.Path, err)
+		}
+		return nil, "", &BodyReadError{Path: req.URL.Path, Err: err}
 	}
 	issues := make([]Issue, 0, len(wire))
 	for _, w := range wire {

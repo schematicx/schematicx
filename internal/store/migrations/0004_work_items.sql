@@ -1,6 +1,7 @@
 CREATE TABLE work_items (
     id INTEGER PRIMARY KEY,
     factory TEXT NOT NULL,
+    letter TEXT NOT NULL,
     number INTEGER NOT NULL,
     repo TEXT NOT NULL,
     issue_number INTEGER NOT NULL,
@@ -10,11 +11,12 @@ CREATE TABLE work_items (
     issue_created_at TEXT NOT NULL,
     station TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    UNIQUE (factory, number),
+    UNIQUE (letter, number),
     UNIQUE (repo, issue_number)
 );
 
-CREATE TABLE factory_counters (
-    factory TEXT PRIMARY KEY,
+-- Keyed by letter, not factory: a letter moved to another factory goes on counting, so no reference is reused.
+CREATE TABLE letter_counters (
+    letter TEXT PRIMARY KEY,
     last_number INTEGER NOT NULL
 );

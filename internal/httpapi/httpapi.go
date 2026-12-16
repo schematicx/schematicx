@@ -39,8 +39,6 @@ type WorkItems struct {
 	Repos []string
 	// TriggerLabel is the label that admits an issue into a factory.
 	TriggerLabel string
-	// Letter gives the letter of the factory with the key factory, for references like G-12.
-	Letter func(factory string) string
 	// GitHub tells whether GitHub can be read.
 	GitHub func() GitHubStatus
 }
@@ -194,7 +192,7 @@ func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
 	items := make([]workItemWire, 0, len(stored))
 	for _, item := range stored {
 		items = append(items, workItemWire{
-			ID:             workitem.Ref(a.workItems.Letter(item.Factory), item.Number),
+			ID:             item.Ref(),
 			Issue:          item.Issue,
 			Title:          item.Title,
 			Repo:           item.Repo,

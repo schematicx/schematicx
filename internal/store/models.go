@@ -10,8 +10,8 @@ type AccessToken struct {
 	CreatedAt string
 }
 
-type FactoryCounter struct {
-	Factory    string
+type LetterCounter struct {
+	Letter     string
 	LastNumber int64
 }
 
@@ -29,6 +29,7 @@ type Session struct {
 type WorkItem struct {
 	ID             int64
 	Factory        string
+	Letter         string
 	Number         int64
 	Repo           string
 	IssueNumber    int64

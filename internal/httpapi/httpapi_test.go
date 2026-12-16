@@ -35,7 +35,6 @@ var start = time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
 var testWorkItems = httpapi.WorkItems{
 	Repos:        []string{"acme/widgets", "acme/gadgets"},
 	TriggerLabel: "ready",
-	Letter:       func(factory string) string { return map[string]string{"gizmo": "G", "hammer": "H"}[factory] },
 	GitHub:       func() httpapi.GitHubStatus { return httpapi.GitHubStatus{OK: true} },
 }
 
@@ -602,11 +601,11 @@ func TestListWorkItems_AnswersTheStoredItemsNewestFirstWithReposLabelAndGitHub(t
 	older := start.Add(-10 * time.Minute)
 	newer := start.Add(-5 * time.Minute)
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Repo: "acme/widgets", Issue: 7, Title: "Older", Body: "b", Author: "octocat",
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Older", Body: "b", Author: "octocat",
 		IssueCreatedAt: older.Add(-time.Hour), Station: "implement", CreatedAt: older,
 	})
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Repo: "acme/gadgets", Issue: 3, Title: "Newer", Body: "b", Author: "octocat",
+		Factory: "gizmo", Letter: "G", Repo: "acme/gadgets", Issue: 3, Title: "Newer", Body: "b", Author: "octocat",
 		IssueCreatedAt: newer.Add(-time.Hour), Station: "review", CreatedAt: newer,
 	})
 

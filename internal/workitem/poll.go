@@ -77,6 +77,7 @@ func gitHubProblem(err error) *GitHubProblem {
 	signInWithGH := &GitHubProblem{Tool: "gh", Fix: "gh auth login"}
 	var unauthorized *github.UnauthorizedError
 	var urlErr *url.Error
+	var bodyErr *github.BodyReadError
 	switch {
 	case errors.Is(err, github.ErrNoToken):
 		return signInWithGH
@@ -85,7 +86,7 @@ func gitHubProblem(err error) *GitHubProblem {
 			return &GitHubProblem{Tool: "GITHUB_TOKEN", Fix: "set GITHUB_TOKEN to a valid token"}
 		}
 		return signInWithGH
-	case errors.As(err, &urlErr):
+	case errors.As(err, &urlErr), errors.As(err, &bodyErr):
 		return &GitHubProblem{Tool: "github.com", Fix: "check this machine's network connection"}
 	}
 	return nil
@@ -141,7 +142,7 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 // pollFactory admits repo's new issues into f; skipped holds the ambiguous issues already logged in this poll, as
 // repo#number, since an issue with two factory labels is listed for each factory.
 func (p *Poller) pollFactory(ctx context.Context, repo string, f definition.Factory, skipped map[string]bool) error {
-	starting := startingStations(f, repo)
+	starting := startingStations(f)
 	if len(starting) == 0 {
 		return nil
 	}
@@ -153,7 +154,7 @@ func (p *Poller) pollFactory(ctx context.Context, repo string, f definition.Fact
 		if issue.PullRequest {
 			continue
 		}
-		station, why := admittingStation(issue, starting)
+		station, why := admittingStation(issue, starting, p.Definition)
 		if why != "" {
 			if key := fmt.Sprintf("%s#%d", repo, issue.Number); !skipped[key] {
 				skipped[key] = true
@@ -173,6 +174,7 @@ func (p *Poller) pollFactory(ctx context.Context, repo string, f definition.Fact
 		}
 		_, err = p.Store.InsertWorkItem(ctx, WorkItem{
 			Factory:        f.Key,
+			Letter:         f.Letter,
 			Repo:           repo,
 			Issue:          issue.Number,
 			Title:          issue.Title,
@@ -190,11 +192,12 @@ func (p *Poller) pollFactory(ctx context.Context, repo string, f definition.Fact
 }
 
 // admittingStation returns the one starting station whose label issue carries, or "" when it carries none. An issue
-// in two factories or at two starting stations is ambiguous, so it is left out with why rather than guessed at.
-func admittingStation(issue github.Issue, starting []definition.Station) (station, why string) {
+// in two factories or at two starting stations is ambiguous, so it is left out with why rather than guessed at. A
+// starting station's label counts as a trigger, not a factory, even when it begins with factory: (factory:ready).
+func admittingStation(issue github.Issue, starting []definition.Station, def definition.Definition) (station, why string) {
 	factories := 0
 	for _, l := range issue.Labels {
-		if strings.HasPrefix(l, FactoryLabelPrefix) {
+		if strings.HasPrefix(l, FactoryLabelPrefix) && !isTriggerLabel(def, l) {
 			factories++
 		}
 	}
@@ -217,16 +220,25 @@ func admittingStation(issue github.Issue, starting []definition.Station) (statio
 	}
 }
 
-func startingStations(f definition.Factory, repo string) []definition.Station {
+func isTriggerLabel(def definition.Definition, label string) bool {
+	for _, f := range def.Factories {
+		for _, st := range f.Stations {
+			if st.StartsOn.Label == label {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// startingStations are f's stations with a starts_on label. starts_on.repos limits only a schedule's ticks, so a
+// labelled issue starts work in any served repo.
+func startingStations(f definition.Factory) []definition.Station {
 	var starting []definition.Station
 	for _, st := range f.Stations {
-		if st.StartsOn.Label == "" {
-			continue
+		if st.StartsOn.Label != "" {
+			starting = append(starting, st)
 		}
-		if len(st.StartsOn.Repos) > 0 && !slices.Contains(st.StartsOn.Repos, repo) {
-			continue
-		}
-		starting = append(starting, st)
 	}
 	return starting
 }

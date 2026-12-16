@@ -50,35 +50,32 @@ func start(opts startOptions, stdout, stderr io.Writer, logger *slog.Logger) int
 	return serveHome(ctx, opts, listen, stdout, stderr, logger)
 }
 
-// workItemsSettings gives GET /api/work-items the config's repositories, the trigger label of the first labelled
-// station in the first factory by key, and each factory's letter; GitHub reads as ok until a poller's status is set.
+// workItemsSettings gives GET /api/work-items the config's repositories and the trigger label of the first labelled
+// station, taking factories by key; GitHub reads as ok until a poller's status is set.
 func workItemsSettings(cfg config.Config, def definition.Definition) httpapi.WorkItems {
 	repos := make([]string, 0, len(cfg.Repos))
 	for _, r := range cfg.Repos {
 		repos = append(repos, r.GitHub)
 	}
+	return httpapi.WorkItems{
+		Repos:        repos,
+		TriggerLabel: triggerLabel(def),
+		GitHub:       func() httpapi.GitHubStatus { return httpapi.GitHubStatus{OK: true} },
+	}
+}
+
+func triggerLabel(def definition.Definition) string {
 	factories := slices.SortedFunc(slices.Values(def.Factories), func(a, b definition.Factory) int {
 		return strings.Compare(a.Key, b.Key)
 	})
-	letters := make(map[string]string, len(factories))
 	for _, f := range factories {
-		letters[f.Key] = f.Letter
-	}
-	var label string
-	if len(factories) > 0 {
-		for _, st := range factories[0].Stations {
+		for _, st := range f.Stations {
 			if st.StartsOn.Label != "" {
-				label = st.StartsOn.Label
-				break
+				return st.StartsOn.Label
 			}
 		}
 	}
-	return httpapi.WorkItems{
-		Repos:        repos,
-		TriggerLabel: label,
-		Letter:       func(factory string) string { return letters[factory] },
-		GitHub:       func() httpapi.GitHubStatus { return httpapi.GitHubStatus{OK: true} },
-	}
+	return ""
 }
 
 // newPoller polls the config's repositories for issues labelled for the definition's factories, reading GitHub with

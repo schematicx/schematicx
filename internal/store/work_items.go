@@ -9,20 +9,26 @@ import (
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
-// InsertWorkItem stores w under the next number of its factory and returns that number. The counter and the row
-// change in one transaction, and a number is never handed out twice, even after its row is gone. w.Number is ignored.
+// InsertWorkItem stores w under the next number of its letter and returns that number. The counter and the row
+// change in one transaction, and a reference is never handed out twice, even after its row is gone or its letter
+// moves to another factory. w.Number is ignored.
 func (s *Store) InsertWorkItem(ctx context.Context, w workitem.WorkItem) (int, error) {
+	if w.Letter == "" {
+		return 0, fmt.Errorf("insert work item %s#%d: no letter", w.Repo, w.Issue)
+	}
+	letter := workitem.NormalLetter(w.Letter)
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("insert work item %s#%d: %w", w.Repo, w.Issue, err)
 	}
 	q := New(tx)
-	number, err := q.NextWorkItemNumber(ctx, w.Factory)
+	number, err := q.NextWorkItemNumber(ctx, letter)
 	if err != nil {
 		return 0, errors.Join(fmt.Errorf("insert work item %s#%d: next number: %w", w.Repo, w.Issue, err), tx.Rollback())
 	}
 	err = q.InsertWorkItem(ctx, InsertWorkItemParams{
 		Factory:        w.Factory,
+		Letter:         letter,
 		Number:         number,
 		Repo:           w.Repo,
 		IssueNumber:    int64(w.Issue),
@@ -79,6 +85,7 @@ func toWorkItem(row WorkItem) (workitem.WorkItem, error) {
 	}
 	return workitem.WorkItem{
 		Factory:        row.Factory,
+		Letter:         row.Letter,
 		Number:         int(row.Number),
 		Repo:           row.Repo,
 		Issue:          int(row.IssueNumber),

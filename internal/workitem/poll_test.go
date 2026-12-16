@@ -47,6 +47,16 @@ type fakeGitHub struct {
 	methods []string
 	// status, when not zero, is the status every request is answered with instead of the issues.
 	status int
+	// cutOff makes every answer a 200 whose body breaks off in the middle of the array.
+	cutOff bool
+	// requests, when not nil, gets each request's method, dropped when the channel is full.
+	requests chan string
+}
+
+func (f *fakeGitHub) cutOffBodies(cut bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cutOff = cut
 }
 
 func (f *fakeGitHub) answerWith(status int) {
@@ -58,10 +68,21 @@ func (f *fakeGitHub) answerWith(status int) {
 func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.methods = append(f.methods, r.Method)
-	status := f.status
+	status, cutOff := f.status, f.cutOff
 	f.mu.Unlock()
+	if f.requests != nil {
+		select {
+		case f.requests <- r.Method:
+		default:
+		}
+	}
 	if status != 0 {
 		http.Error(w, `{"message":"Bad credentials"}`, status)
+		return
+	}
+	if cutOff {
+		w.Header().Set("Content-Length", "1000")
+		_, _ = w.Write([]byte(`[{"number": 7, "title": "Iss`))
 		return
 	}
 	repo := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/"), "/issues")
@@ -172,7 +193,7 @@ func TestPollOnce_AdmitsALabelledIssueAtItsStartingStation(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []workitem.WorkItem{{
-		Factory: "g", Number: 1, Repo: "acme/widgets", Issue: 7, Title: "Issue 7", Body: "Body", Author: "octo",
+		Factory: "g", Letter: "G", Number: 1, Repo: "acme/widgets", Issue: 7, Title: "Issue 7", Body: "Body", Author: "octo",
 		IssueCreatedAt: issueCreated, Station: "build", CreatedAt: pollTime,
 	}}
 	if diff := cmp.Diff(want, items); diff != "" {
@@ -274,8 +295,8 @@ func TestPollOnce_LogsAnIssueInTwoDefinedFactoriesOnce(t *testing.T) {
 	}
 }
 
-func TestPollOnce_SkipsAStationWhoseReposLackTheRepo(t *testing.T) {
-	// Given station build limited to acme/other, and an issue in acme/widgets labelled for it
+func TestPollOnce_AdmitsALabelledIssueInARepoOutsideTheStationsScheduleRepos(t *testing.T) {
+	// Given station build whose schedule runs on acme/other only, and an issue in acme/widgets labelled for it
 	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}})
 	f.poller.Definition.Factories[0].Stations[0].StartsOn.Repos = []string{"acme/other"}
 
@@ -284,9 +305,31 @@ func TestPollOnce_SkipsAStationWhoseReposLackTheRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Then it is not admitted
-	if got := f.issues(t); len(got) != 0 {
-		t.Errorf("admitted issues = %v, want none", got)
+	// Then it is admitted
+	if diff := cmp.Diff([]int{7}, f.issues(t)); diff != "" {
+		t.Errorf("admitted issues (-want +got):\n%s", diff)
+	}
+}
+
+func TestPollOnce_AdmitsAnIssueWhoseStartingLabelBeginsWithFactory(t *testing.T) {
+	// Given station build starting on factory:ready, as the documented feature factory does, and an issue labelled
+	// factory:g and factory:ready
+	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{
+		"acme/widgets": {{number: 7, labels: []string{"factory:g", "factory:ready"}}},
+	}})
+	f.poller.Definition.Factories[0].Stations[0].StartsOn.Label = "factory:ready"
+
+	// When polling once
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then it is admitted and nothing is logged
+	if diff := cmp.Diff([]int{7}, f.issues(t)); diff != "" {
+		t.Errorf("admitted issues (-want +got):\n%s", diff)
+	}
+	if f.logs.Len() != 0 {
+		t.Errorf("log = %q, want nothing", f.logs.String())
 	}
 }
 
@@ -334,23 +377,25 @@ func TestPollOnce_SendsOnlyGETRequests(t *testing.T) {
 
 func TestRun_PollsUntilTheContextIsDone(t *testing.T) {
 	// Given a poller with a short interval and a labelled issue
-	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}})
+	fake := &fakeGitHub{
+		repos:    map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}},
+		requests: make(chan string, 16),
+	}
+	f := newPoller(t, fake)
 	f.poller.Interval = 5 * time.Millisecond
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 
-	// When running it until the issue is admitted, then cancelling
+	// When running it until GitHub has been polled twice, then cancelling
 	go func() {
 		f.poller.Run(ctx)
 		close(done)
 	}()
-	deadline := time.After(10 * time.Second)
-	for len(f.issues(t)) == 0 {
+	for i := range 2 {
 		select {
-		case <-deadline:
-			t.Fatal("the issue was never admitted")
-		default:
-			time.Sleep(time.Millisecond)
+		case <-fake.requests:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("GitHub was polled %d times, want 2", i)
 		}
 	}
 	cancel()
@@ -445,6 +490,46 @@ func TestPollOnce_AnUnreachableGitHubStoresCheckTheNetwork(t *testing.T) {
 	want := &workitem.GitHubProblem{Tool: "github.com", Fix: "check this machine's network connection"}
 	if diff := cmp.Diff(want, f.poller.Problem()); diff != "" {
 		t.Errorf("problem (-want +got):\n%s", diff)
+	}
+}
+
+func TestPollOnce_ABodyCutOffAfterAnAdmittingPollKeepsTheItemAndStoresCheckTheNetwork(t *testing.T) {
+	// Given a poll that admitted acme/widgets#7, then GitHub answering 200 with a body that breaks off
+	fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}}
+	f := newPoller(t, fake)
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	fake.cutOffBodies(true)
+
+	// When polling again
+	_ = f.poller.PollOnce(t.Context())
+
+	// Then the item is still stored and the problem is github.com, fixed by checking the network
+	if diff := cmp.Diff([]int{7}, f.issues(t)); diff != "" {
+		t.Errorf("stored issues (-want +got):\n%s", diff)
+	}
+	want := &workitem.GitHubProblem{Tool: "github.com", Fix: "check this machine's network connection"}
+	if diff := cmp.Diff(want, f.poller.Problem()); diff != "" {
+		t.Errorf("problem (-want +got):\n%s", diff)
+	}
+}
+
+func TestPollOnce_AWholeBodyAfterACutOffOneClearsTheProblem(t *testing.T) {
+	// Given a poll whose answer broke off
+	fake := &fakeGitHub{cutOff: true}
+	f := newPoller(t, fake)
+	_ = f.poller.PollOnce(t.Context())
+
+	// When GitHub answers whole again and the poller polls
+	fake.cutOffBodies(false)
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then there is no problem
+	if problem := f.poller.Problem(); problem != nil {
+		t.Errorf("problem = %+v, want nil", problem)
 	}
 }
 

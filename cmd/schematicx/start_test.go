@@ -309,15 +309,28 @@ func TestWorkItemsSettings_TakesTheReposAndTheFirstLabelOfTheFirstFactoryByKey(t
 	// When building the work items settings
 	got := workItemsSettings(cfg, def)
 
-	// Then they hold the repos, alpha's label and each factory's letter
+	// Then they hold the repos and alpha's label
 	if diff := cmp.Diff([]string{"acme/widgets", "acme/gadgets"}, got.Repos); diff != "" {
 		t.Errorf("repos (-want +got):\n%s", diff)
 	}
 	if got.TriggerLabel != "ready" {
 		t.Errorf("trigger label = %q, want ready", got.TriggerLabel)
 	}
-	if a, z := got.Letter("alpha"), got.Letter("zeta"); a != "A" || z != "Z" {
-		t.Errorf("letters = %q, %q; want A, Z", a, z)
+}
+
+func TestWorkItemsSettings_TakesTheLabelOfALaterFactoryWhenTheFirstHasNone(t *testing.T) {
+	// Given alpha starting only by hand and beta starting on the label ready
+	def := definition.Definition{Factories: []definition.Factory{
+		{Key: "beta", Letter: "B", Stations: []definition.Station{{StartsOn: definition.StartsOn{Label: "ready"}}}},
+		{Key: "alpha", Letter: "A", Stations: []definition.Station{{StartsOn: definition.StartsOn{Manual: true}}}},
+	}}
+
+	// When building the work items settings
+	got := workItemsSettings(config.Config{}, def)
+
+	// Then the trigger label is beta's
+	if got.TriggerLabel != "ready" {
+		t.Errorf("trigger label = %q, want ready", got.TriggerLabel)
 	}
 }
 

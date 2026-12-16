@@ -2,6 +2,7 @@ package store
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ var admitted = time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 func newWorkItem(factory, repo string, issue int, created time.Time) workitem.WorkItem {
 	return workitem.WorkItem{
 		Factory:        factory,
+		Letter:         strings.ToUpper(factory),
 		Repo:           repo,
 		Issue:          issue,
 		Title:          "Issue title",
@@ -93,6 +95,36 @@ func TestInsertWorkItem_NeverReusesANumberAfterItsRowIsGone(t *testing.T) {
 	// Then its number is 2
 	if n != 2 {
 		t.Errorf("number = %d, want 2", n)
+	}
+}
+
+func TestInsertWorkItem_GoesOnCountingALetterThatMovesToAnotherFactory(t *testing.T) {
+	// Given work item G-1 of factory gizmo, whose letter G then goes to factory gauge
+	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	gizmo := newWorkItem("gizmo", "acme/widgets", 1, admitted)
+	gizmo.Letter = "G"
+	if _, err := s.InsertWorkItem(t.Context(), gizmo); err != nil {
+		t.Fatalf("first insert: %v", err)
+	}
+	gauge := newWorkItem("gauge", "acme/widgets", 2, admitted.Add(time.Minute))
+	gauge.Letter = "g"
+
+	// When inserting gauge's first work item and listing them all
+	if _, err := s.InsertWorkItem(t.Context(), gauge); err != nil {
+		t.Fatalf("second insert: %v", err)
+	}
+	items, err := s.ListWorkItems(t.Context())
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+
+	// Then gauge's is G-2 and gizmo's keeps G-1
+	var refs []string
+	for _, w := range items {
+		refs = append(refs, w.Ref())
+	}
+	if diff := cmp.Diff([]string{"G-2", "G-1"}, refs); diff != "" {
+		t.Errorf("references (-want +got):\n%s", diff)
 	}
 }
 

@@ -520,6 +520,25 @@ func TestRead_DuplicateLetterNamesTheOtherFactory(t *testing.T) {
 	}
 }
 
+func TestRead_RefusesLettersThatDifferOnlyInCase(t *testing.T) {
+	// Given factory feature with the letter g and factory fix with the letter G
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/feature/factory.yaml", "name: Feature\nletter: g\ncolor: red\n")
+	writeFile(t, dir, "factories/feature/stations/a.md", "---\nstarts_on: { manual: true }\nnext: end\n---\nA.\n")
+	writeFile(t, dir, "factories/fix/factory.yaml", "name: Fix\nletter: G\ncolor: red\n")
+	writeFile(t, dir, "factories/fix/stations/a.md", "---\nstarts_on: { manual: true }\nnext: end\n---\nA.\n")
+
+	// When reading it
+	_, err := definition.Read(dir)
+
+	// Then one letter problem names factory feature
+	var problems definition.Problems
+	if !errors.As(err, &problems) || len(problems) != 1 || problems[0].Key != "letter" ||
+		!strings.Contains(problems[0].Message, "feature") {
+		t.Errorf("Read error = %v, want one letter problem naming factory feature", err)
+	}
+}
+
 func TestRead_AcceptsAConsistentFactory(t *testing.T) {
 	tests := []struct {
 		name  string
