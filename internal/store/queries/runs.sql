@@ -79,11 +79,12 @@ WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?);
 -- name: SetRunMCPTokenHash :execrows
 UPDATE runs SET mcp_token_hash = ? WHERE id = ?;
 
--- name: RunningRunByMCPTokenHash :one
-SELECT runs.id, work_items.letter, work_items.number, work_items.repo, work_items.factory, work_items.station
+-- name: LiveRunByMCPTokenHash :one
+SELECT runs.id, work_items.letter, work_items.number, work_items.repo, work_items.factory, work_items.station,
+    runs.station AS run_station, runs.status
 FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
-WHERE runs.mcp_token_hash = ? AND runs.mcp_token_hash != '' AND runs.status = 'running';
+WHERE runs.mcp_token_hash = ? AND runs.mcp_token_hash != '' AND runs.status IN ('running', 'waiting');
 
 -- name: ListRunsOfWorkItem :many
 SELECT * FROM runs WHERE work_item_id = ? ORDER BY id;
@@ -127,3 +128,22 @@ WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?);
 SELECT work_items.pr_number, work_items.pr_url FROM work_items
 JOIN runs ON runs.work_item_id = work_items.id
 WHERE runs.id = ?;
+
+-- name: SetRunSession :exec
+UPDATE runs SET session_id = ? WHERE id = ? AND session_id = '';
+
+-- name: ParkRun :execrows
+UPDATE runs SET status = 'waiting', question = ? WHERE id = ? AND status = 'running';
+
+-- name: ReplyToRun :execrows
+UPDATE runs SET reply = ?, replied_at = ? WHERE id = ? AND status = 'waiting' AND replied_at IS NULL;
+
+-- name: ListRepliedRuns :many
+SELECT runs.id AS run_id, runs.session_id, runs.reply, runs.input_tokens, runs.output_tokens, sqlc.embed(work_items) FROM runs
+JOIN work_items ON work_items.id = runs.work_item_id
+WHERE runs.status = 'waiting' AND runs.replied_at IS NOT NULL
+ORDER BY runs.replied_at, runs.id;
+
+-- name: ResumeRun :execrows
+UPDATE runs SET status = 'running', replied_at = NULL, mcp_token_hash = ''
+WHERE id = ? AND status = 'waiting' AND replied_at IS NOT NULL;

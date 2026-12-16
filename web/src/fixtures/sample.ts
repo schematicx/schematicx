@@ -137,6 +137,21 @@ const BUILD_AGAIN: WorkItemDetail = {
   ],
 };
 
+// Not in WORK_ITEMS, so the list's screenshots stay as the design has them; only tests open it.
+const WAITING: WorkItemDetail = {
+  id: 'w-15', issue: 66, title: 'Send invoices to a billing contact', repo: 'acme/billing', station: 'Build', status: 'waiting', started: '3 Dec 14:40',
+  startTime: '14:40',
+  issueLabel: 'ready',
+  banner: { title: 'Build is waiting for you', body: 'Open its chat to answer.' },
+  duration: '2m 30s · now',
+  agents: [{ station: 'Build', number: 1, status: 'waiting', startTime: '14:40', duration: '2m 30s · now' }],
+  chat: [
+    { kind: 'issue', label: 'Issue #66 · labelled ready · 14:40', title: 'Send invoices to a billing contact',
+      body: 'Let a customer name a billing contact who gets the invoices instead of the account owner.' },
+    { kind: 'message', text: 'Should the account owner still get a copy of each invoice?' },
+  ],
+};
+
 /** The entries of agents before a work item's current one, by work item id, then "<station>/<number>". */
 export const EARLIER_AGENT_CHATS: Record<string, Record<string, ChatEntry[]>> = {
   'w-1': {
@@ -159,4 +174,5 @@ export const WORK_ITEM_DETAILS: Record<string, WorkItemDetail> = {
   'w-12': DONE,
   'w-11': FAILED,
   'w-6': LONG,
+  'w-15': WAITING,
 };

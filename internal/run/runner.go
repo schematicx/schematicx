@@ -73,10 +73,10 @@ type Store interface {
 	// CountedVisits is the number of done runs at station on run runID's work item that count toward its limit:
 	// those after the latest run that failed with limitReason and was retried, which starts a fresh allowance.
 	CountedVisits(ctx context.Context, runID int64, station, limitReason string) (int, error)
-	// SetRunMCPTokenHash stores the SHA-256 hex of run runID's MCP token; RunningRunByMCPTokenHash finds the running run
-	// with that hash, answering false when none has it.
+	// SetRunMCPTokenHash stores the SHA-256 hex of run runID's MCP token; LiveRunByMCPTokenHash finds the running or
+	// waiting run with that hash, answering false when none has it.
 	SetRunMCPTokenHash(ctx context.Context, runID int64, hash string) error
-	RunningRunByMCPTokenHash(ctx context.Context, hash string) (StationRun, bool, error)
+	LiveRunByMCPTokenHash(ctx context.Context, hash string) (StationRun, bool, error)
 	// SetPullRequest records the PR number at url as run runID's work item's pull request; PullRequest returns it,
 	// number 0 when it has none.
 	SetPullRequest(ctx context.Context, runID int64, number int, url string) error
@@ -92,6 +92,21 @@ type Store interface {
 		moved *Move, err error)
 	// ListRunningRuns returns every running run, oldest first.
 	ListRunningRuns(ctx context.Context) ([]RunningRun, error)
+	// SetRunSession stores claude's session of run runID unless the run has one already.
+	SetRunSession(ctx context.Context, runID int64, session string) error
+	// ParkRun moves the running run to waiting with text as its question and appends the question entry in one
+	// change, returning the entry's seq and the seq after the status change; a run not running answers an error.
+	ParkRun(ctx context.Context, runID int64, question Entry, text string) (entrySeq, waitSeq int64, err error)
+	// ReplyToRun stores text as the pending reply to the waiting latest run of agent agentNumber at station of the work
+	// item letter-number and appends reply in one change, returning the entry's seq. A run not waiting, or with a reply
+	// pending already, answers ErrStatusDiffers.
+	ReplyToRun(ctx context.Context, letter string, number int, station string, agentNumber int, reply Entry,
+		text string) (int64, error)
+	// ListRepliedRuns returns the waiting runs with a pending reply, oldest reply first.
+	ListRepliedRuns(ctx context.Context) ([]RepliedRun, error)
+	// ResumeRun moves the waiting run with a pending reply back to running, clearing the reply's pending mark and the
+	// run's MCP token, and returns the seq after the change.
+	ResumeRun(ctx context.Context, runID int64) (int64, error)
 }
 
 // RestartReason is the failure reason of a run that a restart found running.
@@ -243,6 +258,34 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 	if r.workingCount() >= r.maxWorking() {
 		return true, nil
 	}
+	replied, err := r.Store.ListRepliedRuns(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, rr := range replied {
+		if r.workingCount() >= r.maxWorking() {
+			return true, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return true, err
+		}
+		if _, going := r.finishBox(rr.ID); going {
+			// The turn that asked has not ended yet; its end wakes the runner.
+			left = true
+			continue
+		}
+		if err := r.resumeRun(ctx, rr.ID, rr.Item.Ref()); err != nil {
+			return true, err
+		}
+		r.addWorking(1)
+		runs.Go(func() {
+			defer r.Wake()
+			defer r.addWorking(-1)
+			if err := r.runStarted(ctx, rr.ID, rr.Item, nil, &rr); err != nil {
+				failed(err)
+			}
+		})
+	}
 	items, err := r.Store.ListWaitingWorkItems(ctx)
 	if err != nil {
 		return false, err
@@ -262,12 +305,24 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 		runs.Go(func() {
 			defer r.Wake()
 			defer r.addWorking(-1)
-			if err := r.runStarted(ctx, runID, w, handoff); err != nil {
+			if err := r.runStarted(ctx, runID, w, handoff, nil); err != nil {
 				failed(err)
 			}
 		})
 	}
-	return false, nil
+	return left, nil
+}
+
+// resumeRun moves the replied waiting run runID of the work item ref back to running and publishes its status.
+func (r *Runner) resumeRun(ctx context.Context, runID int64, ref string) error {
+	unlock := r.lockRef(ref)
+	defer unlock()
+	seq, err := r.Store.ResumeRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	r.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: Running})
+	return nil
 }
 
 // Retry queues a new run of the work item letter-number, which the runner starts as it would a new work item, and
@@ -297,8 +352,10 @@ func (r *Runner) queueRun(ctx context.Context, letter string, number int, ref st
 }
 
 // Recover ends every run left running by an earlier process as failed with RestartReason and a failed entry saying
-// it, then removes those runs' worktrees and prunes each clone's worktree list. Call it before Run or RunOnce: a run
-// they started would be failed too. Its error is only a failing store; a worktree that will not go is logged.
+// it, then removes those runs' worktrees and prunes each clone's worktree list. Waiting runs, and their worktrees, are
+// left as they are: no process of theirs was lost, and a reply resumes them from the stored session. Call it before
+// Run or RunOnce: a run they started would be failed too. Its error is only a failing store; a worktree that will not
+// go is logged.
 func (r *Runner) Recover(ctx context.Context) error {
 	running, err := r.Store.ListRunningRuns(ctx)
 	if err != nil {
@@ -442,10 +499,13 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, *Han
 	return runID, &data, nil
 }
 
-// runStarted runs the agent of the started run runID of w and ends the run. Its error is only a failing store or a
-// shutdown. A shutdown leaves the run running for the restart to pick up; a store failure ends it failed when the
-// store still accepts that, else leaves it running too.
-func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkItem, handoff *HandoffData) error {
+// runStarted runs the agent of the started run runID of w, or resumes its claude session with the person's reply
+// when resume is not nil, and ends the run. Its error is only a failing store or a shutdown. A shutdown leaves the
+// run running for the restart to pick up; a store failure ends it failed when the store still accepts that, else
+// leaves it running too.
+func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkItem, handoff *HandoffData,
+	resume *RepliedRun,
+) error {
 	factory, station, found := r.station(w)
 	log := r.Logger.With("work_item", w.Ref(), "run", runID)
 	box := r.openFinishBox(runID, w)
@@ -457,7 +517,12 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 		reason = fmt.Sprintf("Station %s of factory %s is not in the definition.", w.Station, w.Factory)
 	} else {
 		var err error
-		reason, finish, err = r.runAgent(ctx, runID, w, handoff, factory, station, box, log)
+		reason, finish, err = r.runAgent(ctx, runID, w, agentStart{handoff: handoff, resume: resume}, factory, station,
+			box, log)
+		if box.hasAsked() {
+			// The run waits for the person's reply; returning frees its working slot.
+			return err
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return err
@@ -541,10 +606,17 @@ func (r *Runner) addEntry(ctx context.Context, runID int64, ref string, e Entry)
 	return nil
 }
 
-// runAgent runs claude for w in a fresh worktree, handed handoff when it is not nil, and stores its output; it returns
-// why the run failed, or "" and what the agent handed in through finish, which box receives. Its error is only a
-// failing store, which the caller turns into a failed run when the store still accepts it.
-func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem, handoff *HandoffData,
+// agentStart is how a run's claude starts: fresh, handed handoff when it is not nil, or resuming the session of a
+// waiting run with the person's reply when resume is not nil.
+type agentStart struct {
+	handoff *HandoffData
+	resume  *RepliedRun
+}
+
+// runAgent runs claude for w in a fresh worktree, or in the waiting run's own one when resuming it, and stores its
+// output; it returns why the run failed, or "" and what the agent handed in through finish, which box receives. Its
+// error is only a failing store, which the caller turns into a failed run when the store still accepts it.
+func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem, start agentStart,
 	factory definition.Factory, station definition.Station, box *finishBox, log *slog.Logger,
 ) (string, *Finish, error) {
 	if tool, ok := firstDeferredTool(station); ok {
@@ -561,50 +633,28 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	ref := w.Ref()
 	worktree := filepath.Join(r.Home, "worktrees", ref)
 	storeCtx := context.WithoutCancel(ctx)
-	branchMade, err := r.Store.BranchMade(storeCtx, runID)
-	if err != nil {
-		return "", nil, err
-	}
 	limit := station.TimeLimit
 	if limit <= 0 {
 		limit = DefaultTimeLimit
 	}
 	runCtx, cancel := context.WithTimeoutCause(ctx, limit, errTimeLimit)
 	defer cancel()
-	branch, err := branchOf(runCtx, repo.Path, w, branchMade)
-	if err != nil {
-		log.Error("find branch", "err", err)
-		if errors.Is(context.Cause(runCtx), errTimeLimit) {
-			return "stopped at the time limit of " + formatLimit(limit), nil, nil
-		}
-		return fmt.Sprintf("Could not add a git worktree for %s: %v", ref, err), nil, nil
+	if start.resume != nil && start.resume.Session == "" {
+		return "the waiting run has no claude session to resume", nil, nil
 	}
-	branchExisted, err := hasBranch(runCtx, repo.Path, branch)
-	if err != nil {
-		branchExisted = true
-	}
-	added := addition{
-		clone: repo.Path, branch: branch, worktree: worktree, branchExisted: branchExisted,
-		worktreeExisted: occupied(worktree),
-	}
-	if out, err := addWorktree(runCtx, repo.Path, branch, worktree, branchMade); err != nil {
-		log.Error("add worktree", "err", err, "output", out)
-		if !errors.Is(err, errCloneBusy) {
-			r.undoAdd(ctx, added, log)
-		}
-		if errors.Is(context.Cause(runCtx), errTimeLimit) {
-			return "stopped at the time limit of " + formatLimit(limit), nil, nil
-		}
-		return fmt.Sprintf("Could not add a git worktree for %s: %s", ref, firstLine(out, err)), nil, nil
-	}
-	if !branchMade {
-		if err := r.Store.MarkBranchMade(storeCtx, runID); err != nil {
-			// An unrecorded branch would refuse every retry, so it goes with its worktree.
-			r.undoAdd(ctx, added, log)
-			return "", nil, err
+	// A resumed turn goes on in the worktree the asking turn left, re-added from the branch when it is gone.
+	if start.resume == nil || !occupied(worktree) {
+		if reason, err := r.addRunWorktree(ctx, runCtx, runID, w, repo.Path, worktree, limit, log); reason != "" ||
+			err != nil {
+			return reason, nil, err
 		}
 	}
-	defer r.gitRemoveWorktree(ctx, repo.Path, worktree, log)
+	defer func() {
+		// A waiting run's resumed turn goes on with the agent's uncommitted work in the same worktree.
+		if !box.hasAsked() {
+			r.gitRemoveWorktree(ctx, repo.Path, worktree, log)
+		}
+	}()
 
 	token, err := newMCPToken()
 	if err != nil {
@@ -621,16 +671,26 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	defer stop(nil)
 	go r.stopAfterFinish(procCtx, box, stop)
 	t := turn{
-		claude: claude, dir: worktree, runID: runID, ref: ref, log: log,
+		claude: claude, dir: worktree, runID: runID, ref: ref, log: log, session: &sessionStore{},
 		// claude's own MCP call timeout would otherwise end a long tool call before the run's time limit does.
 		env: append(os.Environ(), fmt.Sprintf("MCP_TOOL_TIMEOUT=%d", limit.Milliseconds())),
 	}
-	prompt := station.Prompt + "\n\n# " + w.Title + "\n\n" + w.Body + "\n\n"
-	if handoff != nil {
-		prompt += handoffBlock(*handoff) + "\n\n"
+	var args []string
+	if start.resume != nil {
+		t.session.stored = true
+		args = append(claudeArgs(replyPrompt(start.resume.Reply), factory, station, mcpConfig),
+			"--resume", start.resume.Session)
+	} else {
+		prompt := station.Prompt + "\n\n# " + w.Title + "\n\n" + w.Body + "\n\n"
+		if start.handoff != nil {
+			prompt += handoffBlock(*start.handoff) + "\n\n"
+		}
+		args = claudeArgs(prompt+finishSection(station), factory, station, mcpConfig)
 	}
-	args := claudeArgs(prompt+finishSection(station), factory, station, mcpConfig)
 	var total Usage
+	if start.resume != nil {
+		total = start.resume.Usage
+	}
 	for reminded := false; ; reminded = true {
 		end, err := r.runTurn(ctx, procCtx, t, args, &total)
 		if err != nil {
@@ -638,6 +698,9 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		}
 		if end.startFailure != "" {
 			return end.startFailure, nil, nil
+		}
+		if box.hasAsked() {
+			return "", nil, nil
 		}
 		if reason := box.failed(); reason != "" {
 			return reason, nil, nil
@@ -661,11 +724,60 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			return last, nil, nil
 		}
 		session := end.parser.SessionID()
+		if session == "" && start.resume != nil {
+			session = start.resume.Session
+		}
 		if reminded || session == "" {
 			return "the agent ended its turn without calling finish", nil, nil
 		}
 		args = append(claudeArgs(finishReminder, factory, station, mcpConfig), "--resume", session)
 	}
+}
+
+// addRunWorktree checks the work item w's branch out at worktree in clone under runCtx, making the branch when no
+// earlier run did and recording it, and returns why it could not. Its error is only a failing store.
+func (r *Runner) addRunWorktree(ctx, runCtx context.Context, runID int64, w workitem.WorkItem, clone, worktree string,
+	limit time.Duration, log *slog.Logger,
+) (string, error) {
+	storeCtx := context.WithoutCancel(ctx)
+	branchMade, err := r.Store.BranchMade(storeCtx, runID)
+	if err != nil {
+		return "", err
+	}
+	branch, err := branchOf(runCtx, clone, w, branchMade)
+	if err != nil {
+		log.Error("find branch", "err", err)
+		if errors.Is(context.Cause(runCtx), errTimeLimit) {
+			return "stopped at the time limit of " + formatLimit(limit), nil
+		}
+		return fmt.Sprintf("Could not add a git worktree for %s: %v", w.Ref(), err), nil
+	}
+	branchExisted, err := hasBranch(runCtx, clone, branch)
+	if err != nil {
+		branchExisted = true
+	}
+	added := addition{
+		clone: clone, branch: branch, worktree: worktree, branchExisted: branchExisted,
+		worktreeExisted: occupied(worktree),
+	}
+	if out, err := addWorktree(runCtx, clone, branch, worktree, branchMade); err != nil {
+		log.Error("add worktree", "err", err, "output", out)
+		if !errors.Is(err, errCloneBusy) {
+			r.undoAdd(ctx, added, log)
+		}
+		if errors.Is(context.Cause(runCtx), errTimeLimit) {
+			return "stopped at the time limit of " + formatLimit(limit), nil
+		}
+		return fmt.Sprintf("Could not add a git worktree for %s: %s", w.Ref(), firstLine(out, err)), nil
+	}
+	if !branchMade {
+		if err := r.Store.MarkBranchMade(storeCtx, runID); err != nil {
+			// An unrecorded branch would refuse every retry, so it goes with its worktree.
+			r.undoAdd(ctx, added, log)
+			return "", err
+		}
+	}
+	return "", nil
 }
 
 // finishReminder is the prompt of the one extra turn an agent gets when it ends its turn without calling finish.
@@ -682,6 +794,12 @@ type turn struct {
 	runID  int64
 	ref    string
 	log    *slog.Logger
+	// session records whether claude's session of the run is stored, which happens once per run.
+	session *sessionStore
+}
+
+type sessionStore struct {
+	stored bool
 }
 
 // turnEnd is how one claude process ended: startFailure when it never started, else the parser that read its stream,
@@ -737,7 +855,7 @@ func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, to
 	defer close(drained)
 	go closeAfterDrain(exited, drained, stdout, stderrR)
 
-	parser, readErr := r.readStream(ctx, t.runID, t.ref, stdout, t.log)
+	parser, readErr := r.readStream(ctx, t, stdout)
 	if readErr != nil {
 		// Nobody reads claude's stdout any more, so it would block on a full pipe until the time limit.
 		kill(readErr)
@@ -843,14 +961,13 @@ func (b *tailBuffer) String() string {
 	return string(b.buf)
 }
 
-// readStream stores the entries of claude's output as they complete and returns the parser
-// that read them. The result's own done entry is not stored: a run's done entry holds the summary finish handed in.
-// Its error is only a failing store; a line it cannot read is logged and skipped. stdout closed under it ends the
-// stream as EOF does.
-func (r *Runner) readStream(ctx context.Context, runID int64, ref string, stdout io.Reader, log *slog.Logger) (
-	*StreamParser, error,
-) {
+// readStream stores the entries of t's claude output as they complete, and claude's session once the stream names it
+// unless t's run has it already, and returns the parser that read them. The result's own done entry is not stored: a
+// run's done entry holds the summary finish handed in. Its error is only a failing store; a line it cannot read is
+// logged and skipped. stdout closed under it ends the stream as EOF does.
+func (r *Runner) readStream(ctx context.Context, t turn, stdout io.Reader) (*StreamParser, error) {
 	ctx = context.WithoutCancel(ctx)
+	runID, ref, log := t.runID, t.ref, t.log
 	parser := NewStreamParser(log)
 	reader := bufio.NewReaderSize(stdout, 64<<10)
 	for {
@@ -861,6 +978,12 @@ func (r *Runner) readStream(ctx context.Context, runID int64, ref string, stdout
 			entries, err := parser.Feed(line, r.now())
 			if err != nil {
 				return nil, fmt.Errorf("read output of run %d: %w", runID, err)
+			}
+			if session := parser.SessionID(); session != "" && !t.session.stored {
+				if err := r.Store.SetRunSession(ctx, runID, session); err != nil {
+					return nil, err
+				}
+				t.session.stored = true
 			}
 			for _, e := range entries {
 				if e.Kind == KindDone {

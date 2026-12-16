@@ -3,6 +3,7 @@ import { browserStreams, openFeed, type StreamFactory } from "./lib/feed";
 import { toWorkItemDetail, toWorkItemSummary } from "./lib/workItems";
 import type {
   AgentResponse,
+  ReplyRequest,
   SignInLocked,
   SignInRequest,
   WorkItemDetailResponse,
@@ -40,6 +41,9 @@ export type AgentResult = { kind: "ok"; run: AgentResponse } | { kind: "not-foun
 
 export type RetryResult = { kind: "ok" } | { kind: "offline" };
 
+/** `not-waiting`: the agent does not wait for a reply, or one is already on its way to it. */
+export type ReplyResult = { kind: "ok" } | { kind: "not-waiting" } | { kind: "offline" };
+
 export interface WorkItemStreamHandlers {
   onEvent(event: WorkItemEventWire): void;
   /** The stream is live, at first and after each reconnect. */
@@ -57,6 +61,7 @@ export interface Api {
   getWorkItem(id: string): Promise<WorkItemResult>;
   getAgent(id: string, station: string, number: number): Promise<AgentResult>;
   retryWorkItem(id: string): Promise<RetryResult>;
+  replyToAgent(id: string, station: string, number: number, text: string): Promise<ReplyResult>;
   /** Returns the function that stops listening, safe to call after the stream ended on its own. */
   subscribeWorkItem(id: string, handlers: WorkItemStreamHandlers): () => void;
 }
@@ -86,6 +91,10 @@ function isWorkItemEvent(data: unknown): data is WorkItemEventWire {
   if (typeof data !== "object" || data === null) return false;
   const { type, seq } = data as { type?: unknown; seq?: unknown };
   return (type === "entry" || type === "status" || type === "moved") && typeof seq === "number";
+}
+
+function agentPath(id: string, station: string, number: number): string {
+  return `/api/work-items/${encodeURIComponent(id)}/agents/${encodeURIComponent(station)}/${number}`;
 }
 
 export function createApi(
@@ -163,7 +172,7 @@ export function createApi(
      * 404 no such work item or agent.
      */
     async getAgent(id, station, number) {
-      const path = `/api/work-items/${encodeURIComponent(id)}/agents/${encodeURIComponent(station)}/${number}`;
+      const path = agentPath(id, station, number);
       const res = await send(fetcher, path);
       if (res === "offline") return { kind: "offline" };
       if (res.status === 404) return { kind: "not-found" };
@@ -178,6 +187,24 @@ export function createApi(
       if (res === "offline") return { kind: "offline" };
       if (res.status !== 204) throw new UnexpectedResponseError(`POST ${path}`, res.status);
       return { kind: "ok" };
+    },
+
+    /**
+     * POST /api/work-items/{id}/agents/{station}/{number}/reply `{ text }`: 202 the waiting agent got the reply and
+     * resumes with it, 409 the agent is not waiting for a reply.
+     */
+    async replyToAgent(id, station, number, text) {
+      const path = `${agentPath(id, station, number)}/reply`;
+      const request: ReplyRequest = { text };
+      const res = await send(fetcher, path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+      });
+      if (res === "offline") return { kind: "offline" };
+      if (res.status === 202) return { kind: "ok" };
+      if (res.status === 409) return { kind: "not-waiting" };
+      throw new UnexpectedResponseError(`POST ${path}`, res.status);
     },
 
     /**

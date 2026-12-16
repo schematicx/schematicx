@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/schematicx/schematicx/internal/access"
 	"github.com/schematicx/schematicx/internal/run"
@@ -36,6 +38,7 @@ type api struct {
 	now       func() time.Time
 	workItems WorkItems
 	retrier   Retrier
+	replier   Replier
 	mcpTools  MCPTools
 }
 
@@ -44,6 +47,13 @@ type Retrier interface {
 	// Retry answers run.ErrNotRetryable when the work item's latest run has not failed, and an error wrapping
 	// store.ErrNotFound for an unknown work item.
 	Retry(ctx context.Context, letter string, number int) error
+}
+
+// Replier hands the person's reply to an agent waiting for one; *run.Runner is one.
+type Replier interface {
+	// Reply answers run.ErrNotWaiting when the agent's latest run is not waiting for a reply, and an error wrapping
+	// store.ErrNotFound for an unknown work item or agent.
+	Reply(ctx context.Context, letter string, number int, station string, agentNumber int, text string) error
 }
 
 // WorkItems is what GET /api/work-items answers besides the stored work items.
@@ -83,10 +93,10 @@ func GitHubStatusOf(problem *workitem.GitHubProblem) GitHubStatus {
 // now is the clock, so tests can move it. Every request must name listen (host:port), or localhost with its port, as
 // its Host; when the listen host is a wildcard or loopback, any loopback IP with its port is accepted too. A
 // non-GET request with an Origin must come from http:// plus one of those; anything else answers 403 before any route
-// runs. Retries go to retrier. Each running run's MCP endpoint is at /mcp/{token}, outside sessions, with its tools
+// runs. Retries go to retrier and replies to replier. Each running run's MCP endpoint is at /mcp/{token}, outside sessions, with its tools
 // from mcpTools.
 func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string, idleDays int, now func() time.Time,
-	workItems WorkItems, retrier Retrier, mcpTools MCPTools,
+	workItems WorkItems, retrier Retrier, replier Replier, mcpTools MCPTools,
 ) http.Handler {
 	client, err := fs.Sub(web.FS, "dist")
 	if err != nil {
@@ -102,6 +112,7 @@ func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string,
 		now:       now,
 		workItems: workItems,
 		retrier:   retrier,
+		replier:   replier,
 		mcpTools:  mcpTools,
 	}
 	guarded := http.NewServeMux()
@@ -111,6 +122,7 @@ func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string,
 	guarded.HandleFunc("GET /api/work-items/{id}/agents/{station}/{number}", a.getAgent)
 	guarded.HandleFunc("GET /api/work-items/{id}/events", a.workItemEvents)
 	guarded.HandleFunc("POST /api/work-items/{id}/retry", a.retryWorkItem)
+	guarded.HandleFunc("POST /api/work-items/{id}/agents/{station}/{number}/reply", a.replyToAgent)
 	guarded.HandleFunc("/api/", a.notFound)
 
 	mux := http.NewServeMux()
@@ -223,7 +235,7 @@ type workItemsResponse struct {
 }
 
 // shownRun is r as the client sees it: a work item without a run is running since it was admitted, and a queued run
-// is running since it was queued.
+// is running since it was queued. Any other status, waiting included, is shown as it is.
 func shownRun(item workitem.WorkItem, r *run.Run) *run.Run {
 	if r == nil {
 		return &run.Run{Status: run.Running, StartedAt: item.CreatedAt}
@@ -236,16 +248,23 @@ func shownRun(item workitem.WorkItem, r *run.Run) *run.Run {
 	return r
 }
 
-// toWorkItemWire shows item at the state of r, its latest run.
+// needsInput is the status of a work item whose latest run waits for the person's reply.
+const needsInput = "needs-input"
+
+// toWorkItemWire shows item at the state of r, its latest run: running, needs-input while r waits, done or failed.
 func toWorkItemWire(item workitem.WorkItem, r *run.Run, now time.Time) workItemWire {
 	r = shownRun(item, r)
+	status := string(r.Status)
+	if r.Status == run.Waiting {
+		status = needsInput
+	}
 	wire := workItemWire{
 		ID:        item.Ref(),
 		Issue:     item.Issue,
 		Title:     item.Title,
 		Repo:      item.Repo,
 		Station:   item.Station,
-		Status:    string(r.Status),
+		Status:    status,
 		StartedAt: formatTime(r.StartedAt),
 	}
 	if r.Status == run.Running {
@@ -255,7 +274,8 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, now time.Time) workItemW
 	return wire
 }
 
-// listWorkItems handles GET /api/work-items: every work item newest first, at the state of its latest run, with the
+// listWorkItems handles GET /api/work-items: every work item newest first, at the state of its latest run (status
+// running, needs-input while its agent waits for the person, done or failed; elapsedSeconds only when running), with the
 // repositories, the factory and trigger labels and whether GitHub can be read.
 func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
 	stored, err := a.store.ListWorkItemsWithRuns(r.Context())
@@ -321,7 +341,9 @@ func toPRWire(pr *store.PullRequest) *prWire {
 
 // getWorkItem handles GET /api/work-items/{id}, where id is a reference such as G-12 in either letter case: the work
 // item at the state of its latest run, its change count, that run with its entries, its agents, one per visit to a
-// station, oldest first, each at the state of its latest run, and its PR when one is stored. A work item without a run
+// station, oldest first, each at the state of its latest run (running, waiting for the person, done or failed), and
+// its PR when one is stored. The run's entries include a question entry {kind: "question", text, at} for each question
+// its agent asked the person. A work item without a run
 // yet shows a running run without entries, started when it was admitted, and one running agent at its station, number
 // 1. An unknown id answers 404.
 func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
@@ -354,7 +376,8 @@ func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// toAgentWires shows each agent at the state of its latest run; a work item without a run has one running agent.
+// toAgentWires shows each agent at the state of its latest run, a waiting run as waiting; a work item without a run
+// has one running agent.
 func toAgentWires(item workitem.WorkItem, agents []run.Run) []agentWire {
 	if len(agents) == 0 {
 		return []agentWire{{
@@ -407,7 +430,8 @@ func toRunWire(shown *run.Run, entries []run.Entry, now time.Time) (runWire, err
 
 // getAgent handles GET /api/work-items/{id}/agents/{station}/{number}: the latest run of agent number at station of
 // the work item id, with its entries, in the shape of run in GET /api/work-items/{id}. An unknown work item, station
-// or number, or a number that is not a positive integer, answers 404.
+// or number, or a number that is not a positive integer, answers 404. A run waiting for the person holds its question
+// entry and has no endedAt.
 func (a *api) getAgent(w http.ResponseWriter, r *http.Request) {
 	letter, number, ok := parseRef(r.PathValue("id"))
 	agentNumber, err := strconv.Atoi(r.PathValue("number"))
@@ -455,6 +479,50 @@ func (a *api) retryWorkItem(w http.ResponseWriter, r *http.Request) {
 		a.internalError(w, r, err)
 	default:
 		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// maxReplyRunes is the longest reply the person may send an agent, in characters.
+const maxReplyRunes = 20_000
+
+// maxReplyBody bounds a reply's request body: 20,000 characters of up to 4 bytes, each escaped at most as \uXXXX.
+const maxReplyBody = maxReplyRunes*12 + 1<<10
+
+// replyToAgent handles POST /api/work-items/{id}/agents/{station}/{number}/reply with the body {"text": "…"}: it
+// stores the person's reply to the agent waiting for one, which the run's reply entry and the event stream then show,
+// and answers 202; the runner resumes the agent with it once a working slot is free. A text that is missing, blank or
+// over 20,000 characters, or a malformed body, answers 400; an agent not waiting for a reply answers 409; an unknown
+// work item or agent answers 404.
+func (a *api) replyToAgent(w http.ResponseWriter, r *http.Request) {
+	letter, number, ok := parseRef(r.PathValue("id"))
+	agentNumber, err := strconv.Atoi(r.PathValue("number"))
+	if !ok || err != nil || agentNumber <= 0 {
+		a.writeError(w, r, http.StatusNotFound, "no such agent")
+		return
+	}
+	var body struct {
+		Text *string `json:"text"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxReplyBody))
+	if err := dec.Decode(&body); err != nil || body.Text == nil || !errors.Is(dec.Decode(&struct{}{}), io.EOF) {
+		a.writeError(w, r, http.StatusBadRequest, "the body must be {\"text\": \"…\"}")
+		return
+	}
+	text := *body.Text
+	if strings.TrimSpace(text) == "" || utf8.RuneCountInString(text) > maxReplyRunes {
+		a.writeError(w, r, http.StatusBadRequest, "the reply must hold 1 to 20,000 characters")
+		return
+	}
+	err = a.replier.Reply(r.Context(), letter, number, r.PathValue("station"), agentNumber, text)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		a.writeError(w, r, http.StatusNotFound, "no such agent")
+	case errors.Is(err, run.ErrNotWaiting):
+		a.writeError(w, r, http.StatusConflict, "not waiting for a reply")
+	case err != nil:
+		a.internalError(w, r, err)
+	default:
+		w.WriteHeader(http.StatusAccepted)
 	}
 }
 

@@ -33,14 +33,17 @@ var (
 	markup   = regexp.MustCompile("[`*_~<>\\[\\]|\\\\]")
 )
 
-// finishBox holds what the agent of one run handed in through finish, or why finish failed the run; done is closed
-// once either is known.
+// finishBox holds what the agent of one run handed in through finish, why finish failed the run, or that the agent
+// asked the person through ask_person; done is closed once one of them is known.
 type finishBox struct {
 	mu       sync.Mutex
 	finish   *Finish
 	failure  string
 	refusals int
-	done     chan struct{}
+	// asking is set while an ask_person call parks the run, asked once it has.
+	asking bool
+	asked  bool
+	done   chan struct{}
 	// body is the work item's issue body, where fetch_design finds the design files to fetch.
 	body string
 	// issue and title are the work item's issue number and title, which open_pr's PR closes and is titled.
@@ -52,7 +55,7 @@ type finishBox struct {
 func (b *finishBox) set(f Finish) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.finish != nil || b.failure != "" {
+	if b.ended() {
 		return false
 	}
 	b.finish = &f
@@ -65,7 +68,7 @@ func (b *finishBox) set(f Finish) bool {
 func (b *finishBox) refuseOutcome() (left int, ok bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.finish != nil || b.failure != "" {
+	if b.ended() {
 		return 0, false
 	}
 	b.refusals++
@@ -81,12 +84,51 @@ func (b *finishBox) refuseOutcome() (left int, ok bool) {
 func (b *finishBox) fail(reason string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.finish != nil || b.failure != "" {
+	if b.ended() {
 		return false
 	}
 	b.failure = reason
 	close(b.done)
 	return true
+}
+
+// ended reports whether the run has finished or its agent has asked, or is asking, the person. Call it with mu held.
+func (b *finishBox) ended() bool {
+	return b.finish != nil || b.failure != "" || b.asking || b.asked
+}
+
+// startAsking marks an ask_person call as parking the run, or answers why it may not: the agent asked already, or the
+// run has finished.
+func (b *finishBox) startAsking() (refusal ToolResult, ok bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch {
+	case b.asking || b.asked:
+		return alreadyAsked, false
+	case b.finish != nil || b.failure != "":
+		return runEnded, false
+	}
+	b.asking = true
+	return ToolResult{}, true
+}
+
+// endAsking ends the ask startAsking began: parked marks the run as asked and closes done, else finish and
+// ask_person are open again.
+func (b *finishBox) endAsking(parked bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.asking = false
+	if parked {
+		b.asked = true
+		close(b.done)
+	}
+}
+
+// hasAsked reports whether the agent's question parked the run.
+func (b *finishBox) hasAsked() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.asked
 }
 
 func (b *finishBox) finished() bool {

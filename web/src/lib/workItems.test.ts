@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { RunEntryWire, WorkItemDetailResponse, WorkItemWire } from "../types";
-import { applyWorkItemEvent, toAgentChat, toWorkItemDetail, toWorkItemSummary } from "./workItems";
+import { applyWorkItemEvent, NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat, toWorkItemDetail, toWorkItemSummary } from "./workItems";
 
 const WIRE: WorkItemWire = {
   id: "w-13",
@@ -105,72 +105,30 @@ test("Given a work item with agents When shown Then it lists each agent oldest f
   ]);
 });
 
-test("Given a station visited twice When shown Then the banner names the current agent with its number", () => {
+test("Given a running run When shown Then its duration runs on to now", () => {
   // Given
-  const wire: WorkItemDetailResponse = {
-    ...DETAIL,
-    agents: [
-      { station: "Build", number: 1, status: "done", startedAt: "2026-12-03T12:00:00Z", endedAt: "2026-12-03T12:10:00Z" },
-      { station: "Review", number: 1, status: "done", startedAt: "2026-12-03T12:10:00Z", endedAt: "2026-12-03T12:20:00Z" },
-      { station: "Build", number: 2, status: "running", startedAt: "2026-12-03T13:20:00Z" },
-    ],
-  };
+  const wire = DETAIL;
 
   // When
   const detail = toWorkItemDetail(wire, "UTC");
 
   // Then
-  expect(detail.banner.title).toBe("Build (2) is running");
-});
-
-test("Given a running run When shown Then the banner says the station is running since its start, for how long", () => {
-  // Given
-  const wire = DETAIL;
-
-  // When
-  const detail = toWorkItemDetail(wire, "Europe/Stockholm");
-
-  // Then
-  expect(detail.banner).toEqual({
-    title: "Build is running",
-    body: "Started at 14:20, running for 4m 12s. Open its chat to follow along.",
-  });
   expect(detail.duration).toBe("4m 12s · now");
 });
 
-test("Given a finished run When shown Then the banner says when it was done and how long it ran", () => {
+test("Given a finished run When shown Then its duration is how long it ran", () => {
   // Given
   const wire: WorkItemDetailResponse = {
     ...DETAIL,
-    station: "Docs",
     status: "done",
     run: { ...DETAIL.run, endedAt: "2026-12-03T12:09:00Z", elapsedSeconds: 400 },
   };
 
   // When
-  const detail = toWorkItemDetail(wire, "Europe/Stockholm");
-
-  // Then
-  expect(detail.banner).toEqual({
-    title: "Docs finished",
-    body: "Done at 13:09 after 6m 40s. Its summary is the last message in its chat.",
-  });
-  expect(detail.duration).toBe("6m 40s");
-});
-
-test("Given a failed run When shown Then the banner gives the server's reason", () => {
-  // Given
-  const wire: WorkItemDetailResponse = {
-    ...DETAIL,
-    status: "failed",
-    run: { ...DETAIL.run, endedAt: "2026-12-03T13:50:00Z", failureReason: "Stopped at the time limit." },
-  };
-
-  // When
   const detail = toWorkItemDetail(wire, "UTC");
 
   // Then
-  expect(detail.banner).toEqual({ title: "Build failed", body: "Stopped at the time limit." });
+  expect(detail.duration).toBe("6m 40s");
 });
 
 test("Given a run's issue entry When shown Then its label names the issue, the label and the local time", () => {
@@ -272,4 +230,79 @@ test("Given an earlier agent's run When shown as a chat Then its entries map as 
 
   // Then
   expect(chat.map((entry) => entry.kind)).toEqual(["issue", "handoff"]);
+});
+
+const QUESTION = { kind: "question", text: "Should the owner get a copy?", at: "2026-12-03T13:22:00Z" } as const;
+const REPLY = { kind: "reply", text: "Yes, a copy.", at: "2026-12-03T13:23:00Z" } as const;
+
+const WAITING: WorkItemDetailResponse = {
+  ...DETAIL,
+  status: "needs-input",
+  seq: 2,
+  run: { ...DETAIL.run, entries: [...DETAIL.run.entries, QUESTION] },
+  agents: [{ ...DETAIL.agents[0]!, status: "waiting" }],
+};
+
+test("Given an item that needs the person's input When listed Then it shows as waiting", () => {
+  // Given
+  const wire: WorkItemWire = { ...WIRE, status: "needs-input" };
+
+  // When
+  const summary = toWorkItemSummary(wire, "UTC");
+
+  // Then
+  expect(summary.status).toBe("waiting");
+});
+
+test("Given a run that asked the person When shown Then the question is the agent's message and no Thinking follows", () => {
+  // Given
+  const wire = WAITING;
+
+  // When
+  const detail = toWorkItemDetail(wire, "UTC");
+
+  // Then
+  expect([detail.status, detail.chat.slice(1)]).toEqual(["waiting", [{ kind: "message", text: "Should the owner get a copy?" }]]);
+});
+
+test("Given a run with the person's reply When shown Then the reply is the person's message", () => {
+  // Given
+  const wire: WorkItemDetailResponse = { ...WAITING, status: "running", run: { ...WAITING.run, entries: [QUESTION, REPLY] } };
+
+  // When
+  const detail = toWorkItemDetail(wire, "UTC");
+
+  // Then
+  expect(detail.chat.slice(0, 2)).toEqual([
+    { kind: "message", text: "Should the owner get a copy?" },
+    { kind: "reply", text: "Yes, a copy." },
+  ]);
+});
+
+test("Given a running item When the stream says it waits Then it reads waiting and Thinking is gone", () => {
+  // Given
+  const item = toWorkItemDetail(DETAIL, "UTC");
+
+  // When
+  const next = applyWorkItemEvent(item, { type: "status", seq: 2, status: "waiting" }, "UTC");
+
+  // Then
+  expect([next.status, next.chat.map((entry) => entry.kind)]).toEqual(["waiting", ["issue"]]);
+});
+
+test("Given a waiting item When the stream sends the reply and running Then the same run goes on without a new answer", () => {
+  // Given
+  const live = reduceLiveWorkItem(NO_LIVE_WORK_ITEM, { type: "answer", item: toWorkItemDetail(WAITING, "UTC"), seq: 2 });
+
+  // When
+  const replied = reduceLiveWorkItem(live, { type: "event", event: { type: "entry", seq: 3, entry: REPLY } });
+  const resumed = reduceLiveWorkItem(replied, { type: "event", event: { type: "status", seq: 4, status: "running" } });
+
+  // Then
+  expect([resumed.seq, resumed.pending, resumed.item?.status, resumed.item?.chat.map((entry) => entry.kind)]).toEqual([
+    4,
+    [],
+    "running",
+    ["issue", "message", "reply", "thinking"],
+  ]);
 });

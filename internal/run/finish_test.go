@@ -38,7 +38,7 @@ func serveMCP(t *testing.T, s *store.Store, runner *run.Runner) {
 	server := httptest.NewUnstartedServer(nil)
 	runner.Listen = server.Listener.Addr().String()
 	server.Config.Handler = httpapi.New(slog.New(slog.NewTextHandler(io.Discard, nil)), s, &run.Events{},
-		runner.Listen, 30, func() time.Time { return now }, httpapi.WorkItems{}, runner, runner)
+		runner.Listen, 30, func() time.Time { return now }, httpapi.WorkItems{}, runner, runner, runner)
 	server.Start()
 	t.Cleanup(server.Close)
 }

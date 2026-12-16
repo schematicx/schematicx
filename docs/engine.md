@@ -56,3 +56,27 @@ that has reached its `max_visits`:
 
 The work item's event stream sends the done entry, then `{"type":"moved","seq":n,"station":"review","number":1}` for a
 move, and stays open for the next visit's entries. It ends after the status `done` at `end`, or `failed`.
+
+## Waiting
+
+An agent at a station that lists `ask_person` may ask the person a question instead of finishing. In one change the
+engine appends the run's question entry and moves the run to `waiting`; the agent's turn then ends. A waiting run holds
+no working slot, so other work items' runs go on, and it keeps its worktree, its uncommitted work and its claude
+session for the reply. The work item reads `needs-input` until then. A waiting run survives a restart: only running
+runs are failed by one.
+
+## Retry and replies
+
+A failed run is retried as the same agent; a waiting one goes on with the person's reply. The person replies on the
+agent's chat page (`POST /api/work-items/{id}/agents/{station}/{number}/reply`, see [web-api.md](web-api.md)). The
+engine appends the reply entry at once and starts the run again when a working slot is free, sharing `max_working`
+with queued visits, so a reply never jumps past the limit. Starting it moves the run back to `running`; the turn:
+
+- goes on in the run's worktree, checked out again from the work item's branch when it is gone;
+- gets a new MCP token, so the earlier turn's token is refused, and the station's `time_limit` afresh;
+- resumes the stored claude session with a prompt that holds the reply between `<person_reply>` tags, with `&`, `<`
+  and `>` escaped.
+
+The run then ends as any run does: `finish` moves the work item on, another `ask_person` makes it wait again, and any
+other ending fails it, after the one finish reminder. One reply is taken at a time: while a reply waits for a slot,
+another answers 409.

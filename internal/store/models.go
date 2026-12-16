@@ -35,6 +35,10 @@ type Run struct {
 	FinishNext    string
 	Station       string
 	AgentNumber   int64
+	SessionID     string
+	Question      string
+	Reply         string
+	RepliedAt     sql.NullString
 }
 
 type RunEntry struct {

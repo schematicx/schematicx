@@ -257,6 +257,154 @@ func (s *Store) EndRunWithEntry(ctx context.Context, runID int64, last run.Entry
 	return entrySeq, endSeq, nil
 }
 
+// ParkRun moves the running run runID to waiting with text as its question and appends the question entry, in one
+// transaction, and returns the seq of the entry and of the status change. The run keeps no ended_at, as it goes on
+// once the person replies. A run that is not running answers ErrNotFound and nothing changes.
+func (s *Store) ParkRun(ctx context.Context, runID int64, question run.Entry, text string) (entrySeq, waitSeq int64,
+	err error,
+) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, 0, fmt.Errorf("park run %d: %w", runID, err)
+	}
+	entrySeq, waitSeq, err = parkRunWithEntry(ctx, New(tx), runID, question, text)
+	if err != nil {
+		return 0, 0, errors.Join(fmt.Errorf("park run %d: %w", runID, err), tx.Rollback())
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, 0, fmt.Errorf("park run %d: commit: %w", runID, err)
+	}
+	return entrySeq, waitSeq, nil
+}
+
+func parkRunWithEntry(ctx context.Context, q *Queries, runID int64, question run.Entry, text string) (entrySeq, waitSeq int64,
+	err error,
+) {
+	n, err := q.ParkRun(ctx, ParkRunParams{Question: text, ID: runID})
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	entrySeq, err = addEntry(ctx, q, runID, question)
+	if err != nil {
+		return 0, 0, fmt.Errorf("add %s entry: %w", question.Kind, err)
+	}
+	waitSeq, err = q.BumpWorkItemSeqForRun(ctx, runID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("bump seq: %w", err)
+	}
+	return entrySeq, waitSeq, nil
+}
+
+// ReplyToRun stores text as the reply to the latest run of agent agentNumber at station of the work item
+// letter-number, pending for the runner, and appends the reply entry, in one transaction, returning the entry's seq.
+// A run that is not waiting, or whose reply is already pending, answers run.ErrStatusDiffers; an unknown work item or
+// agent answers ErrNotFound.
+func (s *Store) ReplyToRun(ctx context.Context, letter string, number int, station string, agentNumber int,
+	reply run.Entry, text string,
+) (int64, error) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err == nil {
+		var seq int64
+		seq, err = replyToAgent(ctx, New(tx), letter, number, station, agentNumber, reply, text)
+		if err != nil {
+			err = errors.Join(err, tx.Rollback())
+		} else if err = tx.Commit(); err == nil {
+			return seq, nil
+		}
+	}
+	return 0, fmt.Errorf("reply to agent %s %d of %s: %w", station, agentNumber, workitem.Ref(letter, number), err)
+}
+
+func replyToAgent(ctx context.Context, q *Queries, letter string, number int, station string, agentNumber int,
+	reply run.Entry, text string,
+) (int64, error) {
+	workItemID, err := q.WorkItemIDByRef(ctx, WorkItemIDByRefParams{
+		Letter: workitem.NormalLetter(letter), Number: int64(number),
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, err
+	}
+	latest, err := q.LatestRunOfAgent(ctx, LatestRunOfAgentParams{
+		WorkItemID: workItemID, Station: station, AgentNumber: int64(agentNumber),
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("latest run: %w", err)
+	}
+	n, err := q.ReplyToRun(ctx, ReplyToRunParams{
+		Reply: text, RepliedAt: sql.NullString{String: formatTime(reply.At), Valid: true}, ID: latest.ID,
+	})
+	if err != nil {
+		return 0, err
+	}
+	if n == 0 {
+		return 0, run.ErrStatusDiffers
+	}
+	return addEntry(ctx, q, latest.ID, reply)
+}
+
+// ListRepliedRuns returns the waiting runs whose reply is pending, with their work items, oldest reply first.
+func (s *Store) ListRepliedRuns(ctx context.Context) ([]run.RepliedRun, error) {
+	rows, err := New(s.reader).ListRepliedRuns(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list replied runs: %w", err)
+	}
+	runs := make([]run.RepliedRun, 0, len(rows))
+	for _, row := range rows {
+		w, err := toWorkItem(row.WorkItem)
+		if err != nil {
+			return nil, fmt.Errorf("list replied runs: %w", err)
+		}
+		runs = append(runs, run.RepliedRun{
+			ID: row.RunID, Item: w, Session: row.SessionID, Reply: row.Reply,
+			Usage: run.Usage{InputTokens: row.InputTokens, OutputTokens: row.OutputTokens},
+		})
+	}
+	return runs, nil
+}
+
+// ResumeRun moves the waiting run runID whose reply is pending back to running, clearing the pending reply and its
+// MCP token so the token of its earlier turn is refused, bumps its work item's seq and returns it. A run that is not
+// waiting with a pending reply answers ErrNotFound and nothing changes.
+func (s *Store) ResumeRun(ctx context.Context, runID int64) (int64, error) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("resume run %d: %w", runID, err)
+	}
+	q := New(tx)
+	n, err := q.ResumeRun(ctx, runID)
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	var seq int64
+	if err == nil {
+		seq, err = q.BumpWorkItemSeqForRun(ctx, runID)
+	}
+	if err != nil {
+		return 0, errors.Join(fmt.Errorf("resume run %d: %w", runID, err), tx.Rollback())
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("resume run %d: commit: %w", runID, err)
+	}
+	return seq, nil
+}
+
+// SetRunSession stores session as claude's session of run runID unless the run has one already, which it keeps.
+func (s *Store) SetRunSession(ctx context.Context, runID int64, session string) error {
+	if err := New(s.writer).SetRunSession(ctx, SetRunSessionParams{SessionID: session, ID: runID}); err != nil {
+		return fmt.Errorf("set session of run %d: %w", runID, err)
+	}
+	return nil
+}
+
 // FinishRunAndMove appends the run's done entry and ends it done with finish, in one transaction, and unless
 // finish.Next is run.End moves its work item to finish.Next with a queued run there, numbered one above the highest
 // number of the work item's earlier runs at that station. At run.End nothing is queued and the work item stays at its
@@ -414,10 +562,10 @@ func (s *Store) SetRunMCPTokenHash(ctx context.Context, runID int64, hash string
 	return nil
 }
 
-// RunningRunByMCPTokenHash returns the running run whose MCP token has the SHA-256 hex hash, and false when no
-// running run has it.
-func (s *Store) RunningRunByMCPTokenHash(ctx context.Context, hash string) (run.StationRun, bool, error) {
-	row, err := New(s.reader).RunningRunByMCPTokenHash(ctx, hash)
+// LiveRunByMCPTokenHash returns the running or waiting run whose MCP token has the SHA-256 hex hash, and false when
+// no such run has it.
+func (s *Store) LiveRunByMCPTokenHash(ctx context.Context, hash string) (run.StationRun, bool, error) {
+	row, err := New(s.reader).LiveRunByMCPTokenHash(ctx, hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return run.StationRun{}, false, nil
 	}
@@ -428,6 +576,8 @@ func (s *Store) RunningRunByMCPTokenHash(ctx context.Context, hash string) (run.
 		RunningRun: run.RunningRun{ID: row.ID, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo},
 		Factory:    row.Factory,
 		Station:    row.Station,
+		RunStation: row.RunStation,
+		Waiting:    run.Status(row.Status) == run.Waiting,
 	}, true, nil
 }
 
@@ -693,6 +843,8 @@ func toRun(row Run) (run.Run, error) {
 		Finish: run.Finish{
 			Summary: row.FinishSummary, Short: row.FinishShort, Outcome: row.FinishOutcome, Next: row.FinishNext,
 		},
+		SessionID: row.SessionID,
+		Question:  row.Question,
 	}
 	if row.EndedAt.Valid {
 		r.EndedAt, err = time.Parse(time.RFC3339, row.EndedAt.String)

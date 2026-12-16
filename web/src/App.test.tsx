@@ -1016,3 +1016,161 @@ test("Given a failed chat whose Retry did not reach the server When Retry is pre
   await waitFor(() => expect(screen.getByTestId("agent-sub").textContent).toContain("running"));
   expect(screen.queryByTestId("work-item-retry-failed")).toBeNull();
 });
+
+const QUESTION = { kind: "question", text: "Should the export include voided invoices?", at: "2026-12-03T14:24:00Z" } as const;
+
+const WAITING_ITEM: WorkItemDetailResponse = {
+  ...RUNNING_ITEM,
+  status: "needs-input",
+  seq: 3,
+  run: { ...RUNNING_ITEM.run, entries: [...RUNNING_ITEM.run.entries, QUESTION] },
+  agents: [{ ...RUNNING_ITEM.agents[0]!, status: "waiting" }],
+};
+
+// Opens w-2's chat while its Build agent waits; `reply` answers the reply POST.
+function renderWaitingChat(streams: StreamFactory, reply: RouteTable[string]) {
+  window.location.hash = "#work-item/w-2/agent=build";
+  render(
+    <App
+      api={createApi(
+        strictFetch({
+          "GET /api/session": { status: 204 },
+          "GET /api/work-items/w-2": { status: 200, body: WAITING_ITEM },
+          "POST /api/work-items/w-2/agents/Build/1/reply": reply,
+        }),
+        streams,
+      )}
+    />,
+  );
+}
+
+async function typeReply(text: string) {
+  fireEvent.change(await screen.findByRole("textbox", { name: "Reply" }), { target: { value: text } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+}
+
+test("Given an agent that asked the person When its turn ended Then the chip says Your turn, the question shows and the reply box is open with the agent's name", async () => {
+  // Given
+  const streams = fakeStreams();
+  renderChat(streams.factory);
+  await screen.findByTestId("work-item-entry-1");
+  streams.open();
+
+  // When
+  streams.send({ type: "entry", seq: 2, entry: QUESTION });
+  streams.send({ type: "status", seq: 3, status: "waiting" });
+
+  // Then
+  expect(screen.getByTestId("agent-chip").textContent).toBe("Your turn");
+  expect(screen.getByTestId("work-item-entry-2").textContent).toBe("BuildShould the export include voided invoices?");
+  const reply = screen.getByRole("textbox", { name: "Reply" }) as HTMLTextAreaElement;
+  expect([reply.disabled, reply.placeholder]).toEqual([false, "Message Build"]);
+  expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+  expect(screen.queryByTestId("work-item-thinking")).toBeNull();
+});
+
+test("Given a running agent When its chat shows Then there is no reply box", async () => {
+  // Given
+  const streams = fakeStreams();
+
+  // When
+  renderChat(streams.factory);
+  await screen.findByTestId("work-item-entry-1");
+
+  // Then
+  expect(screen.queryByRole("textbox", { name: "Reply" })).toBeNull();
+  expect(screen.queryByTestId("agent-chip")).toBeNull();
+});
+
+test("Given a finished agent When its chat shows Then there is no reply box", async () => {
+  // Given
+  const streams = fakeStreams();
+  const done: WorkItemDetailResponse = {
+    ...RUNNING_ITEM,
+    status: "done",
+    run: { ...RUNNING_ITEM.run, endedAt: "2026-12-03T14:30:00Z" },
+    agents: [{ ...RUNNING_ITEM.agents[0]!, status: "done", endedAt: "2026-12-03T14:30:00Z" }],
+  };
+
+  // When
+  renderChat(streams.factory, () => ({ status: 200, body: done }));
+  await screen.findByTestId("work-item-entry-1");
+
+  // Then
+  expect(screen.queryByRole("textbox", { name: "Reply" })).toBeNull();
+});
+
+test("Given a waiting agent When the person types a reply and presses Send Then the server gets it and it shows as the person's message", async () => {
+  // Given
+  const streams = fakeStreams();
+  const posted: unknown[] = [];
+  renderWaitingChat(streams.factory, (request) => {
+    posted.push(request.body);
+    return { status: 202 };
+  });
+
+  // When
+  await typeReply("Leave voided invoices out.");
+
+  // Then
+  await waitFor(() => expect(screen.getByTestId("work-item-entry-3").textContent).toBe("YouLeave voided invoices out."));
+  expect(posted).toEqual([{ text: "Leave voided invoices out." }]);
+  expect((screen.getByRole("textbox", { name: "Reply" }) as HTMLTextAreaElement).value).toBe("");
+});
+
+test("Given a sent reply When the stream sends the reply and running Then the reply shows once and the reply box is gone", async () => {
+  // Given
+  const streams = fakeStreams();
+  renderWaitingChat(streams.factory, { status: 202 });
+  await screen.findByTestId("work-item-entry-2");
+  streams.open();
+  await typeReply("Leave voided invoices out.");
+  await screen.findByTestId("work-item-entry-3");
+
+  // When
+  streams.send({ type: "entry", seq: 4, entry: { kind: "reply", text: "Leave voided invoices out.", at: "2026-12-03T14:25:00Z" } });
+  streams.send({ type: "status", seq: 5, status: "running" });
+
+  // Then
+  expect(screen.queryByRole("textbox", { name: "Reply" })).toBeNull();
+  expect(screen.getAllByText("Leave voided invoices out.")).toHaveLength(1);
+  expect(screen.getByTestId("agent-sub").textContent).toContain("running");
+});
+
+test("Given an agent that no longer waits When the person sends a reply Then the text stays in the reply box with an error", async () => {
+  // Given
+  const streams = fakeStreams();
+  renderWaitingChat(streams.factory, { status: 409, body: { error: "not waiting for a reply" } });
+
+  // When
+  await typeReply("Leave voided invoices out.");
+
+  // Then
+  expect((await screen.findByTestId("agent-reply-error")).textContent).toBe("Not sent: the agent is not waiting for a reply.");
+  expect((screen.getByRole("textbox", { name: "Reply" }) as HTMLTextAreaElement).value).toBe("Leave voided invoices out.");
+  expect(screen.queryByTestId("work-item-entry-3")).toBeNull();
+});
+
+test("Given a work item waiting for the person When its page loads Then the status card says its agent waits for an answer in its chat", async () => {
+  // Given
+  window.location.hash = "#work-item/w-2";
+
+  // When
+  renderApp({ "GET /api/session": { status: 204 }, "GET /api/work-items/w-2": { status: 200, body: WAITING_ITEM } });
+
+  // Then
+  const card = await screen.findByTestId("status-card");
+  expect(card.textContent).toContain("Build is waiting for youOpen its chat to answer.");
+});
+
+test("Given an item that needs the person's input When the list loads Then its row looks running and says Your turn", async () => {
+  // Given
+  const items: WorkItemWire[] = [{ ...ITEMS[0]!, status: "needs-input", elapsedSeconds: undefined }];
+
+  // When
+  renderApp(workItems({ items }));
+
+  // Then
+  expect((await screen.findByTestId("work-item-status-w-2")).textContent).toBe("Your turn");
+  expect(screen.getByTestId("work-item-row-w-2").className).toContain("wi-running");
+});

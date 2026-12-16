@@ -1,4 +1,5 @@
-export type WorkItemStatus = 'running' | 'done' | 'failed';
+/** "waiting" while the current agent waits for the person's reply. */
+export type WorkItemStatus = 'running' | 'waiting' | 'done' | 'failed';
 
 /** One row of the Work items list. */
 export interface WorkItemSummary {
@@ -25,7 +26,10 @@ export type ChatEntry =
   | { kind: 'issue'; label: string; title: string; body: string }
   /** `label` is "Handoff from Review · 14:30"; `earlier` holds one line per earlier agent, oldest first. */
   | { kind: 'handoff'; label: string; from: string; text: string; outcome?: string; earlier: string[] }
+  /** What the agent said, or asked the person. */
   | { kind: 'message'; text: string }
+  /** What the person replied to the agent. */
+  | { kind: 'reply'; text: string }
   | { kind: 'tools'; tools: ToolCall[] }
   | { kind: 'thinking' }
   /** `outcome` only at a station with more than one exit; `next` is the station it leads to, or "end". */
