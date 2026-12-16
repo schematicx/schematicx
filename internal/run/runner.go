@@ -120,6 +120,8 @@ type Runner struct {
 	DesignClient *http.Client
 	// Issues lists the run's repo's issues for list_issues; nil answers list_issues an error.
 	Issues IssueLister
+	// Labels mirrors each move onto the work item's issue as its station label; nil writes no labels.
+	Labels workitem.Labeler
 
 	wakeOnce sync.Once
 	wake     chan struct{}
@@ -298,7 +300,8 @@ func (r *Runner) Recover(ctx context.Context) error {
 			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
 		}
 		r.removeWorktree(ctx, rr.Repo, ref)
-		if err := r.end(ctx, rr.ID, ref, RestartReason, nil); err != nil {
+		w := workitem.WorkItem{Letter: rr.Letter, Number: rr.Number, Repo: rr.Repo}
+		if err := r.end(ctx, rr.ID, w, RestartReason, nil); err != nil {
 			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
 		}
 	}
@@ -450,23 +453,29 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 				return err
 			}
 			reason := "Could not store the run's output: " + err.Error()
-			return errors.Join(err, r.end(context.WithoutCancel(ctx), runID, w.Ref(), reason, nil))
+			return errors.Join(err, r.end(context.WithoutCancel(ctx), runID, w, reason, nil))
 		}
 		if reason != "" && ctx.Err() != nil {
 			return ctx.Err()
 		}
 	}
-	return r.end(context.WithoutCancel(ctx), runID, w.Ref(), reason, finish)
+	return r.end(context.WithoutCancel(ctx), runID, w, reason, finish)
 }
 
-// end stores the run of the work item ref as done with a done entry holding finish's summary when reason is empty,
-// moving the work item to finish's exit, else as failed with a failed entry saying reason. It publishes the entry,
-// then the move, or the status when the run failed or its exit is End.
-func (r *Runner) end(ctx context.Context, runID int64, ref, reason string, finish *Finish) error {
+// end stores the run of w as done with a done entry holding finish's summary when reason is empty, moving w to
+// finish's exit and its issue's station label with it, else as failed with a failed entry saying reason. It publishes
+// the entry, then the move, or the status when the run failed or its exit is End.
+func (r *Runner) end(ctx context.Context, runID int64, w workitem.WorkItem, reason string, finish *Finish) error {
 	at := r.now()
 	if reason == "" && finish != nil {
-		return r.endDone(ctx, runID, ref, *finish, at)
+		if err := r.endDone(ctx, runID, w.Ref(), *finish, at); err != nil {
+			return err
+		}
+		// Outside lockRef: GitHub may be slow, and a failed label call must not hold up or fail the move.
+		workitem.MoveLabels(ctx, r.Labels, r.Logger, w, w.Station, finish.Next)
+		return nil
 	}
+	ref := w.Ref()
 	if reason == "" {
 		reason = "claude exited without a result"
 	}
