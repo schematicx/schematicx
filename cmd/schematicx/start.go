@@ -27,7 +27,8 @@ type startOptions struct {
 const shutdownTimeout = 5 * time.Second
 
 // start serves the home's client and API on the config's listen address until SIGINT or SIGTERM, printing only the
-// address to stdout. It returns 1 when the home has no config or anything fails before serving.
+// address to stdout and warning on stderr when the address is not config.DefaultListen. It returns 2 when the config
+// is invalid, and 1 when the home has no config or anything else fails before serving.
 func start(opts startOptions, stdout, stderr io.Writer, logger *slog.Logger) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -55,7 +56,11 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
-		return 1
+		return 2
+	}
+	if cfg.Listen != config.DefaultListen {
+		fmt.Fprintf(stderr, "warning: listening on %s, which more than this machine may reach; sessions last %d days\n",
+			cfg.Listen, cfg.SessionIdleDays)
 	}
 	s, err := store.Open(ctx, filepath.Join(home, "schematicx.db"))
 	if err != nil {

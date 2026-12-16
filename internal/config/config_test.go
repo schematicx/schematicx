@@ -60,12 +60,12 @@ func TestWrite_LeavesNoFileBehindWhenItCannotPutTheConfigInPlace(t *testing.T) {
 func TestWrite_ReplacesAnExistingConfig(t *testing.T) {
 	// Given a config file that is already there
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := Write(path, Config{Definition: "/old"}); err != nil {
+	if err := Write(path, Config{Definition: "/old", SessionIdleDays: 90}); err != nil {
 		t.Fatal(err)
 	}
 
 	// When writing a new config over it
-	writeErr := Write(path, Config{Definition: "/new"})
+	writeErr := Write(path, Config{Definition: "/new", SessionIdleDays: 90})
 
 	// Then the file holds the new config
 	if writeErr != nil {
@@ -112,5 +112,57 @@ func TestLoad_RejectsAnUnknownKeyNamingTheFile(t *testing.T) {
 	// Then it fails naming the file
 	if err == nil || !strings.Contains(err.Error(), path) {
 		t.Errorf("load error = %v, want one naming %s", err, path)
+	}
+}
+
+func TestLoad_FillsSessionIdleDaysByListenAddress(t *testing.T) {
+	tests := []struct {
+		name       string
+		yaml       string
+		wantListen string
+		wantDays   int
+	}{
+		{"default listen without idle days", "definition: /d\n", "127.0.0.1:4600", 90},
+		{"other listen without idle days", "listen: 0.0.0.0:4600\n", "0.0.0.0:4600", 7},
+		{"other listen with idle days", "listen: 0.0.0.0:4600\nsession_idle_days: 30\n", "0.0.0.0:4600", 30},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a config file with that content
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(tt.yaml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			// When loading it
+			got, err := Load(path)
+			// Then listen and session_idle_days are the expected values
+			if err != nil {
+				t.Fatalf("load: %v", err)
+			}
+			if got.Listen != tt.wantListen || got.SessionIdleDays != tt.wantDays {
+				t.Errorf("listen, days = %q, %d; want %q, %d", got.Listen, got.SessionIdleDays, tt.wantListen, tt.wantDays)
+			}
+		})
+	}
+}
+
+func TestLoad_RejectsASessionIdleDaysThatIsNotAWholeNumberOfAtLeastOne(t *testing.T) {
+	for _, value := range []string{"0", "-1", "1.5", `"ten"`, `"10"`} {
+		t.Run(value, func(t *testing.T) {
+			// Given a config file with that session_idle_days
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte("session_idle_days: "+value+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			// When loading it
+			_, err := Load(path)
+
+			// Then it fails naming session_idle_days
+			if err == nil || !strings.Contains(err.Error(), "session_idle_days") {
+				t.Errorf("load error = %v, want one naming session_idle_days", err)
+			}
+		})
 	}
 }
