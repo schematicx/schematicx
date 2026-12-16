@@ -78,4 +78,8 @@ type WorkItem struct {
 	BranchMade     int64
 	PrNumber       sql.NullInt64
 	PrUrl          sql.NullString
+	WaitFor        string
+	WaitNext       string
+	WaitOutcome    string
+	WaitRunID      sql.NullInt64
 }

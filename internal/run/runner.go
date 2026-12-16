@@ -90,6 +90,16 @@ type Store interface {
 	// returns the entry's seq and the seq after the whole change; a run already ended answers an error and moves nothing.
 	FinishRunAndMove(ctx context.Context, runID int64, last Entry, finish Finish, at time.Time) (entrySeq, endSeq int64,
 		moved *Move, err error)
+	// FinishRunAndHold appends the done entry last and ends the running run done with finish in one change, holding
+	// the work item at its station until waitFor happens, with finish's exit kept for SettleWait; nothing moves.
+	FinishRunAndHold(ctx context.Context, runID int64, last Entry, finish Finish, waitFor string, at time.Time) (
+		entrySeq, endSeq int64, err error)
+	// ListGitHubWaits returns every held work item that is not settled yet.
+	ListGitHubWaits(ctx context.Context) ([]Wait, error)
+	// SettleWait appends event to the held run runID, clears its work item's wait and moves it to the stored exit as
+	// FinishRunAndMove does, in one change. A work item no longer held by the run answers an error and nothing changes.
+	SettleWait(ctx context.Context, runID int64, event Entry, at time.Time) (eventSeq, endSeq int64, moved *Move,
+		err error)
 	// ListRunningRuns returns every running run, oldest first.
 	ListRunningRuns(ctx context.Context) ([]RunningRun, error)
 	// SetRunSession stores claude's session of run runID unless the run has one already.
@@ -539,10 +549,14 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 
 // end stores the run of w as done with a done entry holding finish's summary when reason is empty, moving w to
 // finish's exit and its issue's station label with it, else as failed with a failed entry saying reason. It publishes
-// the entry, then the move, or the status when the run failed or its exit is End.
+// the entry, then the move, or the status when the run failed or its exit is End. At a station that waits_for something
+// a done run whose exit leaves the station holds w there instead, waiting, until CheckWaits settles it.
 func (r *Runner) end(ctx context.Context, runID int64, w workitem.WorkItem, reason string, finish *Finish) error {
 	at := r.now()
 	if reason == "" && finish != nil {
+		if _, st, _ := r.station(w); st.WaitsFor != "" && finish.Next != w.Station {
+			return r.endHeld(ctx, runID, w.Ref(), *finish, st.WaitsFor, at)
+		}
 		if err := r.endDone(ctx, runID, w.Ref(), *finish, at); err != nil {
 			return err
 		}
@@ -570,12 +584,41 @@ func (r *Runner) end(ctx context.Context, runID int64, w workitem.WorkItem, reas
 	return nil
 }
 
-func (r *Runner) endDone(ctx context.Context, runID int64, ref string, finish Finish, at time.Time) error {
+func doneEntry(runID int64, finish Finish, at time.Time) (Entry, error) {
 	entry, err := NewEntry(KindDone, EndData{
 		At: formatTime(at), Text: finish.Summary, Outcome: finish.Outcome, Next: finish.Next,
 	}, at)
 	if err != nil {
-		return fmt.Errorf("end run %d: %w", runID, err)
+		return Entry{}, fmt.Errorf("end run %d: %w", runID, err)
+	}
+	return entry, nil
+}
+
+// endHeld stores the run done and holds its work item ref at its station waiting for waitFor, then publishes the done
+// entry and the waiting status.
+func (r *Runner) endHeld(ctx context.Context, runID int64, ref string, finish Finish, waitFor string,
+	at time.Time,
+) error {
+	entry, err := doneEntry(runID, finish, at)
+	if err != nil {
+		return err
+	}
+	unlock := r.lockRef(ref)
+	defer unlock()
+	entrySeq, endSeq, err := r.Store.FinishRunAndHold(ctx, runID, entry, finish, waitFor, at)
+	if err != nil {
+		return err
+	}
+	entry.Seq = entrySeq
+	r.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry})
+	r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: Waiting})
+	return nil
+}
+
+func (r *Runner) endDone(ctx context.Context, runID int64, ref string, finish Finish, at time.Time) error {
+	entry, err := doneEntry(runID, finish, at)
+	if err != nil {
+		return err
 	}
 	unlock := r.lockRef(ref)
 	defer unlock()

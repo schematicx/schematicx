@@ -54,6 +54,8 @@ type Poller struct {
 	Interval time.Duration
 	Logger   *slog.Logger
 	Now      func() time.Time
+	// AfterPass, when set, runs at the end of every PollOnce, whatever its result.
+	AfterPass func(context.Context)
 
 	mu      sync.Mutex
 	problem *GitHubProblem
@@ -139,6 +141,9 @@ func (p *Poller) Run(ctx context.Context) {
 // without failures clears Problem. This recreates the Kotlin AgentsScheduler.enter and its "Factory labels" rules,
 // reading GitHub only.
 func (p *Poller) PollOnce(ctx context.Context) error {
+	if p.AfterPass != nil {
+		defer p.AfterPass(ctx)
+	}
 	var errs []error
 	skipped := map[string]bool{}
 	for _, repo := range p.Repos {

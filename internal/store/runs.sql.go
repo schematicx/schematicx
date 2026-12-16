@@ -23,6 +23,19 @@ func (q *Queries) BumpWorkItemSeqForRun(ctx context.Context, id int64) (int64, e
 	return seq, err
 }
 
+const clearWaitOfRun = `-- name: ClearWaitOfRun :execrows
+UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_run_id = NULL
+WHERE wait_run_id = ?1 AND wait_for != ''
+`
+
+func (q *Queries) ClearWaitOfRun(ctx context.Context, runID sql.NullInt64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, clearWaitOfRun, runID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const countedVisits = `-- name: CountedVisits :one
 SELECT COUNT(*) FROM runs r
 WHERE r.work_item_id = (SELECT o.work_item_id FROM runs o WHERE o.id = ?1)
@@ -80,7 +93,7 @@ func (q *Queries) EndRun(ctx context.Context, arg EndRunParams) (int64, error) {
 }
 
 const getWorkItemByRef = `-- name: GetWorkItemByRef :one
-SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made, pr_number, pr_url FROM work_items WHERE letter = ? AND number = ?
+SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made, pr_number, pr_url, wait_for, wait_next, wait_outcome, wait_run_id FROM work_items WHERE letter = ? AND number = ?
 `
 
 type GetWorkItemByRefParams struct {
@@ -108,8 +121,38 @@ func (q *Queries) GetWorkItemByRef(ctx context.Context, arg GetWorkItemByRefPara
 		&i.BranchMade,
 		&i.PrNumber,
 		&i.PrUrl,
+		&i.WaitFor,
+		&i.WaitNext,
+		&i.WaitOutcome,
+		&i.WaitRunID,
 	)
 	return i, err
+}
+
+const holdWorkItemForRun = `-- name: HoldWorkItemForRun :execrows
+UPDATE work_items SET wait_for = ?1, wait_next = ?2,
+    wait_outcome = ?3, wait_run_id = ?4
+WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?4)
+`
+
+type HoldWorkItemForRunParams struct {
+	WaitFor     string
+	WaitNext    string
+	WaitOutcome string
+	RunID       sql.NullInt64
+}
+
+func (q *Queries) HoldWorkItemForRun(ctx context.Context, arg HoldWorkItemForRunParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, holdWorkItemForRun,
+		arg.WaitFor,
+		arg.WaitNext,
+		arg.WaitOutcome,
+		arg.RunID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const insertQueuedRun = `-- name: InsertQueuedRun :one
@@ -403,7 +446,7 @@ func (q *Queries) ListLatestRuns(ctx context.Context) ([]Run, error) {
 }
 
 const listRepliedRuns = `-- name: ListRepliedRuns :many
-SELECT runs.id AS run_id, runs.session_id, runs.reply, runs.input_tokens, runs.output_tokens, work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.issue_number, work_items.title, work_items.body, work_items.author, work_items.issue_created_at, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url FROM runs
+SELECT runs.id AS run_id, runs.session_id, runs.reply, runs.input_tokens, runs.output_tokens, work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.issue_number, work_items.title, work_items.body, work_items.author, work_items.issue_created_at, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE runs.status = 'waiting' AND runs.replied_at IS NOT NULL
 ORDER BY runs.replied_at, runs.id
@@ -449,6 +492,10 @@ func (q *Queries) ListRepliedRuns(ctx context.Context) ([]ListRepliedRunsRow, er
 			&i.WorkItem.BranchMade,
 			&i.WorkItem.PrNumber,
 			&i.WorkItem.PrUrl,
+			&i.WorkItem.WaitFor,
+			&i.WorkItem.WaitNext,
+			&i.WorkItem.WaitOutcome,
+			&i.WorkItem.WaitRunID,
 		); err != nil {
 			return nil, err
 		}
@@ -587,7 +634,7 @@ func (q *Queries) ListRunsOfWorkItem(ctx context.Context, workItemID int64) ([]R
 }
 
 const listWaitingWorkItems = `-- name: ListWaitingWorkItems :many
-SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made, pr_number, pr_url FROM work_items
+SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made, pr_number, pr_url, wait_for, wait_next, wait_outcome, wait_run_id FROM work_items
 WHERE NOT EXISTS (SELECT 1 FROM runs WHERE runs.work_item_id = work_items.id)
     OR (SELECT runs.status FROM runs WHERE runs.work_item_id = work_items.id ORDER BY runs.id DESC LIMIT 1) = 'queued'
 ORDER BY created_at, id
@@ -619,6 +666,67 @@ func (q *Queries) ListWaitingWorkItems(ctx context.Context) ([]WorkItem, error) 
 			&i.BranchMade,
 			&i.PrNumber,
 			&i.PrUrl,
+			&i.WaitFor,
+			&i.WaitNext,
+			&i.WaitOutcome,
+			&i.WaitRunID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWaits = `-- name: ListWaits :many
+SELECT letter, number, repo, issue_number, factory, station, pr_number, wait_for, wait_next, wait_outcome,
+    CAST(wait_run_id AS INTEGER) AS wait_run_id
+FROM work_items
+WHERE wait_for != '' AND wait_run_id IS NOT NULL
+ORDER BY id
+`
+
+type ListWaitsRow struct {
+	Letter      string
+	Number      int64
+	Repo        string
+	IssueNumber int64
+	Factory     string
+	Station     string
+	PrNumber    sql.NullInt64
+	WaitFor     string
+	WaitNext    string
+	WaitOutcome string
+	WaitRunID   int64
+}
+
+func (q *Queries) ListWaits(ctx context.Context) ([]ListWaitsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listWaits)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListWaitsRow
+	for rows.Next() {
+		var i ListWaitsRow
+		if err := rows.Scan(
+			&i.Letter,
+			&i.Number,
+			&i.Repo,
+			&i.IssueNumber,
+			&i.Factory,
+			&i.Station,
+			&i.PrNumber,
+			&i.WaitFor,
+			&i.WaitNext,
+			&i.WaitOutcome,
+			&i.WaitRunID,
 		); err != nil {
 			return nil, err
 		}
@@ -847,6 +955,17 @@ func (q *Queries) StartQueuedRun(ctx context.Context, arg StartQueuedRunParams) 
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const waitNextOfRun = `-- name: WaitNextOfRun :one
+SELECT wait_next FROM work_items WHERE wait_run_id = ?1 AND wait_for != ''
+`
+
+func (q *Queries) WaitNextOfRun(ctx context.Context, runID sql.NullInt64) (string, error) {
+	row := q.db.QueryRowContext(ctx, waitNextOfRun, runID)
+	var wait_next string
+	err := row.Scan(&wait_next)
+	return wait_next, err
 }
 
 const workItemBranchMadeForRun = `-- name: WorkItemBranchMadeForRun :one

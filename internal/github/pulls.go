@@ -18,6 +18,8 @@ type PullRequest struct {
 	// State is open or closed; a merged PR is closed with Merged set.
 	State  string
 	Merged bool
+	// HeadSHA is the commit the PR's branch points at.
+	HeadSHA string
 }
 
 type pullWire struct {
@@ -25,10 +27,16 @@ type pullWire struct {
 	HTMLURL  string  `json:"html_url"`
 	State    string  `json:"state"`
 	MergedAt *string `json:"merged_at"`
+	Head     struct {
+		SHA string `json:"sha"`
+	} `json:"head"`
 }
 
 func (w pullWire) pullRequest() PullRequest {
-	return PullRequest{Number: w.Number, URL: w.HTMLURL, State: w.State, Merged: w.MergedAt != nil}
+	return PullRequest{
+		Number: w.Number, URL: w.HTMLURL, State: w.State, Merged: w.MergedAt != nil,
+		HeadSHA: w.Head.SHA,
+	}
 }
 
 // FindPullRequest returns the first pull request of repo (owner/repo) from owner's branch in any state, or nil when
@@ -44,6 +52,15 @@ func (c *Client) FindPullRequest(ctx context.Context, repo, owner, branch string
 	}
 	pr := wire[0].pullRequest()
 	return &pr, nil
+}
+
+// PullRequest returns pull request number of repo (owner/repo).
+func (c *Client) PullRequest(ctx context.Context, repo string, number int) (PullRequest, error) {
+	var wire pullWire
+	if _, err := c.get(ctx, c.base()+"/repos/"+repo+"/pulls/"+strconv.Itoa(number), &wire); err != nil {
+		return PullRequest{}, fmt.Errorf("read PR #%d in %s: %w", number, repo, err)
+	}
+	return wire.pullRequest(), nil
 }
 
 // OpenPullRequest opens a pull request in repo (owner/repo) from the branch head into base and returns it.

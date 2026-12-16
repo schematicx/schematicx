@@ -626,6 +626,39 @@ func TestPollOnce_AnUnreachableGitHubStoresCheckTheNetwork(t *testing.T) {
 	}
 }
 
+func TestPollOnce_CallsAfterPassAtTheEndOfAGoodPoll(t *testing.T) {
+	// Given a poller over a fake GitHub with one labelled issue and an AfterPass hook that counts the issues it sees
+	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}})
+	var seen [][]int
+	f.poller.AfterPass = func(context.Context) { seen = append(seen, f.issues(t)) }
+
+	// When polling once
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the hook ran once, after the issue was admitted
+	if diff := cmp.Diff([][]int{{7}}, seen); diff != "" {
+		t.Errorf("issues seen by AfterPass (-want +got):\n%s", diff)
+	}
+}
+
+func TestPollOnce_CallsAfterPassWhenGitHubIsUnreachable(t *testing.T) {
+	// Given a poller over a closed fake GitHub and an AfterPass hook
+	f := newPoller(t, &fakeGitHub{})
+	f.server.Close()
+	calls := 0
+	f.poller.AfterPass = func(context.Context) { calls++ }
+
+	// When polling once
+	_ = f.poller.PollOnce(t.Context())
+
+	// Then the hook still ran once
+	if calls != 1 {
+		t.Errorf("AfterPass calls = %d, want 1", calls)
+	}
+}
+
 func TestPollOnce_ABodyCutOffAfterAnAdmittingPollKeepsTheItemAndStoresCheckTheNetwork(t *testing.T) {
 	// Given a poll that admitted acme/widgets#7, then GitHub answering 200 with a body that breaks off
 	fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}}

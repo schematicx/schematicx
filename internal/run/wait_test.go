@@ -1,0 +1,339 @@
+package run_test
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/store"
+)
+
+// Recreates the pr_merged cases of WaitingTest and the restart case of FailureHandlingTest of the old engine at
+// 723c29a5.
+
+// prGitHub is a fake GitHub holding one PR, #12 of acme/widgets, open until it is closed or merged; with status set
+// it answers every request with that status instead.
+type prGitHub struct {
+	mu     sync.Mutex
+	state  string
+	merged bool
+	status int
+}
+
+func (g *prGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.status != 0 {
+		http.Error(w, "fault", g.status)
+		return
+	}
+	if r.Method != http.MethodGet || r.URL.Path != "/repos/acme/widgets/pulls/12" {
+		http.NotFound(w, r)
+		return
+	}
+	pr := ghPull(12, g.state, g.merged)
+	pr["head"] = map[string]any{"sha": "abc123"}
+	_ = json.NewEncoder(w).Encode(pr)
+}
+
+func (g *prGitHub) set(state string, merged bool, status int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.state, g.merged, g.status = state, merged, status
+}
+
+// waitFixture is G-1 at station review, which waits for pr_merged and leads to deploy, then end; G-1 has PR #12 when
+// withPR is set, and the runner reads the fake GitHub gh and logs into the returned buffer.
+func waitFixture(t *testing.T, gh *prGitHub, withPR bool) (fixture, *bytes.Buffer) {
+	t.Helper()
+	f := newFixture(t, "")
+	review := station("review", to("deploy"))
+	review.WaitsFor = run.WaitPRMerged
+	withStations(t, f, review, station("deploy", to(run.End)))
+	if withPR {
+		setPR(t, f, 12)
+	}
+	gh.set("open", false, 0)
+	f.runner.Pulls = githubClient(t, gh)
+	var logs bytes.Buffer
+	f.runner.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	return f, &logs
+}
+
+func githubClient(t *testing.T, gh http.Handler) *github.Client {
+	t.Helper()
+	server := httptest.NewServer(gh)
+	t.Cleanup(server.Close)
+	return &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+}
+
+// setPR records PR number as G-1's in SQL.
+func setPR(t *testing.T, f fixture, number int) {
+	t.Helper()
+	db, err := sql.Open("sqlite", f.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.ExecContext(t.Context(), "UPDATE work_items SET pr_number = ?, pr_url = ? WHERE number = 1",
+		number, "https://github.com/acme/widgets/pull/12"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// finishHeld runs G-1's agent at review, which finishes, so G-1 is held there.
+func finishHeld(t *testing.T, f fixture) {
+	t.Helper()
+	scriptedClaude(t, "finish_ok", "finish_ok")
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+}
+
+func checkWaits(t *testing.T, r *run.Runner) {
+	t.Helper()
+	if err := r.CheckWaits(t.Context()); err != nil {
+		t.Fatalf("CheckWaits: %v", err)
+	}
+}
+
+// assertHeld fails unless G-1 is at review with its one run done and waiting for pr_merged.
+func assertHeld(t *testing.T, f fixture) {
+	t.Helper()
+	d := detail(t, f.store)
+	want := []visit{{Station: "review", Number: 1, Status: run.Done, Next: "deploy"}}
+	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+	if d.Item.Station != "review" || d.WaitFor != run.WaitPRMerged {
+		t.Errorf("G-1 at %q waiting for %q, want review waiting for pr_merged", d.Item.Station, d.WaitFor)
+	}
+}
+
+func TestRunOnce_HoldsTheWorkItemAtAPRMergedStationWhenItsAgentFinishes(t *testing.T) {
+	// Given G-1 with PR #12 at review, which waits for pr_merged, a claude that finishes, a labeler and a subscriber
+	f, _ := waitFixture(t, &prGitHub{}, true)
+	labels := &fakeLabeler{}
+	f.runner.Labels = labels
+	f.runner.Events = &run.Events{}
+	events, unsubscribe := f.runner.Events.Subscribe("G-1")
+	defer unsubscribe()
+
+	// When the runner runs once
+	finishHeld(t, f)
+
+	// Then G-1 stays at review with its run done and waiting, no label changed, and the done entry was published
+	// before the waiting status
+	assertHeld(t, f)
+	if got := labels.recorded(); len(got) != 0 {
+		t.Errorf("label calls = %v, want none", got)
+	}
+	var last []string
+	for len(events) > 0 {
+		e := <-events
+		if e.Entry != nil {
+			last = append(last, e.Entry.Kind)
+		} else {
+			last = append(last, string(e.Status))
+		}
+	}
+	if len(last) < 2 || !cmp.Equal(last[len(last)-2:], []string{run.KindDone, string(run.Waiting)}) {
+		t.Errorf("events = %v, want them to end with done, waiting", last)
+	}
+}
+
+func TestCheckWaits_KeepsWaitingWhileThePRIsOpen(t *testing.T) {
+	// Given G-1 held at review and its PR #12 open
+	f, _ := waitFixture(t, &prGitHub{}, true)
+	finishHeld(t, f)
+
+	// When the waits are checked
+	checkWaits(t, f.runner)
+
+	// Then G-1 is still held at review
+	assertHeld(t, f)
+}
+
+func TestCheckWaits_PublishesTheMergedEventThenMovesToTheExitWithAQueuedRun(t *testing.T) {
+	// Given G-1 held at review after a pass that saw PR #12 open, then PR #12 merged, a labeler and a subscriber
+	gh := &prGitHub{}
+	f, _ := waitFixture(t, gh, true)
+	finishHeld(t, f)
+	checkWaits(t, f.runner)
+	gh.set("closed", true, 0)
+	labels := &fakeLabeler{}
+	f.runner.Labels = labels
+	f.runner.Events = &run.Events{}
+	events, unsubscribe := f.runner.Events.Subscribe("G-1")
+	defer unsubscribe()
+
+	// When the waits are checked
+	checkWaits(t, f.runner)
+
+	// Then the merged event entry of PR #12 is published, then the move to deploy at a higher seq; G-1 is at deploy
+	// with a queued run there, and its label moved from review to deploy
+	entry := <-events
+	if entry.Entry == nil || entry.Entry.Kind != run.KindEvent {
+		t.Fatalf("first event = %+v, want the event entry", entry)
+	}
+	var data map[string]any
+	if err := json.Unmarshal(entry.Entry.Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(map[string]any{"event": "merged", "pr": 12.0, "at": now.UTC().Format(time.RFC3339)}, data); diff != "" {
+		t.Errorf("event data (-want +got):\n%s", diff)
+	}
+	moved := <-events
+	if diff := cmp.Diff(&run.Move{Station: "deploy", Number: 1}, moved.Moved); diff != "" || moved.Seq <= entry.Seq {
+		t.Errorf("second event at seq %d after %d; move (-want +got):\n%s", moved.Seq, entry.Seq, diff)
+	}
+	d := detail(t, f.store)
+	if d.Item.Station != "deploy" || d.Run.Station != "deploy" || d.Run.Status != run.Queued || d.WaitFor != "" {
+		t.Errorf("G-1 at %q waiting for %q, latest run %+v; want deploy, not waiting, a queued run there",
+			d.Item.Station, d.WaitFor, d.Run)
+	}
+	want := []string{"add factory:deploy to acme/widgets#7", "remove factory:review from acme/widgets#7"}
+	if diff := cmp.Diff(want, labels.recorded()); diff != "" {
+		t.Errorf("label calls (-want +got):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_KeepsWaitingOnAPRClosedWithoutMergingAndLogsEachPass(t *testing.T) {
+	// Given G-1 held at review and its PR #12 closed without merging
+	gh := &prGitHub{}
+	f, logs := waitFixture(t, gh, true)
+	finishHeld(t, f)
+	gh.set("closed", false, 0)
+
+	// When the waits are checked three times
+	for range 3 {
+		checkWaits(t, f.runner)
+	}
+
+	// Then G-1 is still held at review, and each pass logged the closed PR with the work item
+	assertHeld(t, f)
+	if n := strings.Count(logs.String(), "closed without merging"); n != 3 {
+		t.Errorf("log has %d lines on the closed PR, want 3:\n%s", n, logs)
+	}
+	if !strings.Contains(logs.String(), "work_item=G-1") || !strings.Contains(logs.String(), "pr=12") {
+		t.Errorf("log %q does not name work item G-1 and PR 12", logs)
+	}
+}
+
+func TestCheckWaits_KeepsWaitingWhenGitHubFailsAndSettlesOnTheNextPass(t *testing.T) {
+	// Given G-1 held at review, its PR #12 merged, and GitHub answering 500
+	gh := &prGitHub{}
+	f, logs := waitFixture(t, gh, true)
+	finishHeld(t, f)
+	gh.set("closed", true, http.StatusInternalServerError)
+
+	// When the waits are checked, then GitHub answers again and they are checked once more
+	checkWaits(t, f.runner)
+	heldAfterFailure := detail(t, f.store).Item.Station
+	gh.set("closed", true, 0)
+	checkWaits(t, f.runner)
+
+	// Then the failing pass left G-1 at review and logged it, and the next moved it to deploy
+	if heldAfterFailure != "review" || !strings.Contains(logs.String(), "work_item=G-1") {
+		t.Errorf("after the failing pass G-1 at %q, log %q; want review and a line naming G-1", heldAfterFailure, logs)
+	}
+	if d := detail(t, f.store); d.Item.Station != "deploy" {
+		t.Errorf("G-1 at %q, want deploy", d.Item.Station)
+	}
+}
+
+func TestCheckWaits_ARestartedRunnerSettlesAWaitStoredBeforeTheRestart(t *testing.T) {
+	// Given G-1 held at review by one runner, and its PR #12 merged
+	gh := &prGitHub{}
+	f, _ := waitFixture(t, gh, true)
+	finishHeld(t, f)
+	gh.set("closed", true, 0)
+
+	// When a new runner on a newly opened store of the same database recovers and checks the waits once
+	s, err := store.Open(t.Context(), f.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	restarted := &run.Runner{
+		Store: s, Definition: f.runner.Definition, Repos: f.runner.Repos, Home: f.runner.Home,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.runner.Now, Pulls: githubClient(t, gh),
+	}
+	if err := restarted.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	checkWaits(t, restarted)
+
+	// Then G-1 is at deploy with a queued run there
+	want := []visit{
+		{Station: "review", Number: 1, Status: run.Done, Next: "deploy"},
+		{Station: "deploy", Number: 1, Status: run.Queued},
+	}
+	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+}
+
+func TestFinish_RefusesToLeaveAPRMergedStationWhenTheWorkItemHasNoPR(t *testing.T) {
+	// Given G-1 without a PR at review, which waits for pr_merged, and a claude that calls finish, then gives up
+	f, _ := waitFixture(t, &prGitHub{}, false)
+	out := filepath.Join(t.TempDir(), "answer")
+	fakeClaudeStream(t, "success.jsonl", "finish '{\"summary\":\"Reviewed.\",\"short\":\"reviewed\"}' '"+out+"'")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then finish answered the refusal naming the station and its wait, and G-1 was not held
+	answer := readToolAnswer(t, out)
+	want := "cannot leave Review yet: it waits for pr_merged and the work item has no PR"
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+	if d := detail(t, f.store); d.WaitFor != "" {
+		t.Errorf("G-1 waits for %q, want nothing", d.WaitFor)
+	}
+}
+
+func TestRunOnce_AnExitBackToAPRMergedStationMovesAtOnce(t *testing.T) {
+	// Given G-1 with PR #12 at review, which waits for pr_merged and whose outcome again leads back to review and
+	// done to end, and a claude that finishes with again, then with done
+	f := newFixture(t, "")
+	review := definition.Station{
+		Name: "review", WaitsFor: run.WaitPRMerged,
+		Next: definition.Next{Outcomes: map[string]string{"again": "review", "done": run.End}},
+	}
+	withStations(t, f, review)
+	setPR(t, f, 12)
+	scriptedClaude(t, `finish '{"outcome":"again","summary":"Again.","short":"again"}'`,
+		`finish '{"outcome":"done","summary":"Done.","short":"done"}'`)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the finish with again moved G-1 back to review at once, where a second agent ran
+	want := []visit{
+		{Station: "review", Number: 1, Status: run.Done, Outcome: "again", Next: "review"},
+		{Station: "review", Number: 2, Status: run.Done, Outcome: "done", Next: run.End},
+	}
+	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+}

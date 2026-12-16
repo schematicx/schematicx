@@ -114,6 +114,30 @@ func TestFindPullRequest_AnswersNilWhenTheBranchHasNoPR(t *testing.T) {
 	}
 }
 
+func TestPullRequest_GetsThePRByNumberAndAnswersItsStateMergeAndHead(t *testing.T) {
+	// Given a fake GitHub with PR #12 merged at head abc123
+	fake := &pullGitHub{answer: `{"number":12,"html_url":"https://github.com/acme/widgets/pull/12",` +
+		`"state":"closed","merged_at":"2026-12-01T10:00:00Z","head":{"sha":"abc123"}}`}
+	client := newPullClient(t, fake)
+
+	// When reading PR #12
+	pr, err := client.PullRequest(t.Context(), "acme/widgets", 12)
+	// Then GitHub is asked for that PR and the answer is closed, merged, at head abc123
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantReq := []pullRequest{{Method: http.MethodGet, Path: "/repos/acme/widgets/pulls/12"}}
+	if diff := cmp.Diff(wantReq, fake.requests); diff != "" {
+		t.Errorf("requests (-want +got):\n%s", diff)
+	}
+	want := github.PullRequest{
+		Number: 12, URL: "https://github.com/acme/widgets/pull/12", State: "closed", Merged: true, HeadSHA: "abc123",
+	}
+	if diff := cmp.Diff(want, pr); diff != "" {
+		t.Errorf("PR (-want +got):\n%s", diff)
+	}
+}
+
 func TestPullRequestDiff_AsksForTheDiffMediaTypeAndAnswersTheRawText(t *testing.T) {
 	// Given a fake GitHub that answers PR #12's diff only when asked for the diff media type
 	const diff = "diff --git a/x.go b/x.go\n+added\n"

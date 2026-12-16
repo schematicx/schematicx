@@ -440,6 +440,118 @@ func (s *Store) FinishRunAndMove(ctx context.Context, runID int64, last run.Entr
 	return entrySeq, endSeq, moved, nil
 }
 
+// FinishRunAndHold appends the run's done entry and ends it done with finish, and holds its work item at its station
+// until waitFor happens, keeping finish's exit for SettleWait, in one transaction. Nothing moves and nothing is queued.
+// It returns the seq of the entry and the seq after the whole change. A run already ended answers ErrNotFound and
+// nothing changes.
+func (s *Store) FinishRunAndHold(ctx context.Context, runID int64, last run.Entry, finish run.Finish, waitFor string,
+	at time.Time,
+) (entrySeq, endSeq int64, err error) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err == nil {
+		entrySeq, endSeq, err = finishRunAndHold(ctx, New(tx), runID, last, finish, waitFor, at)
+		if err != nil {
+			err = errors.Join(err, tx.Rollback())
+		} else if err = tx.Commit(); err == nil {
+			return entrySeq, endSeq, nil
+		}
+	}
+	return 0, 0, fmt.Errorf("finish and hold run %d: %w", runID, err)
+}
+
+func finishRunAndHold(ctx context.Context, q *Queries, runID int64, last run.Entry, finish run.Finish, waitFor string,
+	at time.Time,
+) (entrySeq, endSeq int64, err error) {
+	entrySeq, err = addEntry(ctx, q, runID, last)
+	if err != nil {
+		return 0, 0, fmt.Errorf("add %s entry: %w", last.Kind, err)
+	}
+	endSeq, err = finishRun(ctx, q, runID, run.Done, "", finish, at)
+	if err != nil {
+		return 0, 0, err
+	}
+	_, err = q.HoldWorkItemForRun(ctx, HoldWorkItemForRunParams{
+		WaitFor: waitFor, WaitNext: finish.Next, WaitOutcome: finish.Outcome,
+		RunID: sql.NullInt64{Int64: runID, Valid: true},
+	})
+	if err != nil {
+		return 0, 0, fmt.Errorf("hold: %w", err)
+	}
+	return entrySeq, endSeq, nil
+}
+
+// ListGitHubWaits returns every work item held at its station by FinishRunAndHold and not settled yet, oldest
+// admission first, for the runner to check against GitHub.
+func (s *Store) ListGitHubWaits(ctx context.Context) ([]run.Wait, error) {
+	rows, err := New(s.reader).ListWaits(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list waits: %w", err)
+	}
+	waits := make([]run.Wait, 0, len(rows))
+	for _, row := range rows {
+		waits = append(waits, run.Wait{
+			RunID: row.WaitRunID,
+			Item: workitem.WorkItem{
+				Factory: row.Factory, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo,
+				Issue: int(row.IssueNumber), Station: row.Station,
+			},
+			WaitFor: row.WaitFor, Next: row.WaitNext, Outcome: row.WaitOutcome, PR: int(row.PrNumber.Int64),
+		})
+	}
+	return waits, nil
+}
+
+// SettleWait ends the wait of the work item held by run runID, in one transaction: it appends event to the run, clears
+// the wait, and unless the stored exit is run.End moves the work item there as FinishRunAndMove does. It returns the
+// event's seq, the seq after the whole change and the move, nil at run.End. A work item no longer held by the run
+// answers ErrNotFound and nothing changes.
+func (s *Store) SettleWait(ctx context.Context, runID int64, event run.Entry, at time.Time) (eventSeq, endSeq int64,
+	moved *run.Move, err error,
+) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err == nil {
+		eventSeq, endSeq, moved, err = settleWait(ctx, New(tx), runID, event, at)
+		if err != nil {
+			err = errors.Join(err, tx.Rollback())
+		} else if err = tx.Commit(); err == nil {
+			return eventSeq, endSeq, moved, nil
+		}
+	}
+	return 0, 0, nil, fmt.Errorf("settle wait of run %d: %w", runID, err)
+}
+
+func settleWait(ctx context.Context, q *Queries, runID int64, event run.Entry, at time.Time) (eventSeq, endSeq int64,
+	moved *run.Move, err error,
+) {
+	held := sql.NullInt64{Int64: runID, Valid: true}
+	next, err := q.WaitNextOfRun(ctx, held)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	if _, err := q.ClearWaitOfRun(ctx, held); err != nil {
+		return 0, 0, nil, fmt.Errorf("clear: %w", err)
+	}
+	eventSeq, err = addEntry(ctx, q, runID, event)
+	if err != nil {
+		return 0, 0, nil, fmt.Errorf("add %s entry: %w", event.Kind, err)
+	}
+	if next == run.End {
+		endSeq, err = q.BumpWorkItemSeqForRun(ctx, runID)
+		if err != nil {
+			return 0, 0, nil, fmt.Errorf("bump seq: %w", err)
+		}
+		return eventSeq, endSeq, nil, nil
+	}
+	moved, endSeq, err = moveWorkItem(ctx, q, runID, next, at)
+	if err != nil {
+		return 0, 0, nil, fmt.Errorf("move to %s: %w", next, err)
+	}
+	return eventSeq, endSeq, moved, nil
+}
+
 // moveWorkItem sets run runID's work item at station with a queued run of its next agent number there, and returns
 // the move and the work item's seq after it.
 func moveWorkItem(ctx context.Context, q *Queries, runID int64, station string, at time.Time) (*run.Move, int64,
@@ -645,6 +757,9 @@ func (s *Store) Runs(ctx context.Context, letter string, number int) ([]run.Run,
 type WorkItemRun struct {
 	Item workitem.WorkItem
 	Run  *run.Run
+	// WaitFor is what the work item is held at its station for, "" when it is not held; WaitPR is its PR, 0 for none.
+	WaitFor string
+	WaitPR  int
 }
 
 // ListWorkItemsWithRuns returns every work item with its latest run, newest admission first.
@@ -677,7 +792,9 @@ func (s *Store) ListWorkItemsWithRuns(ctx context.Context) ([]WorkItemRun, error
 		if err != nil {
 			return nil, fmt.Errorf("list work items with runs: %w", err)
 		}
-		items = append(items, WorkItemRun{Item: w, Run: latest[row.ID]})
+		items = append(items, WorkItemRun{
+			Item: w, Run: latest[row.ID], WaitFor: row.WaitFor, WaitPR: int(row.PrNumber.Int64),
+		})
 	}
 	return items, nil
 }
@@ -693,6 +810,8 @@ type WorkItemDetail struct {
 	Agents []run.Run
 	// PR is the work item's pull request, nil until one is recorded.
 	PR *PullRequest
+	// WaitFor is what the work item is held at its station for, "" when it is not held.
+	WaitFor string
 }
 
 // PullRequest is the number and URL of a work item's pull request.
@@ -723,7 +842,7 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 	if err != nil {
 		return WorkItemDetail{}, fmt.Errorf("read work item %s: %w", ref, err)
 	}
-	detail := WorkItemDetail{Item: w, Seq: row.Seq}
+	detail := WorkItemDetail{Item: w, Seq: row.Seq, WaitFor: row.WaitFor}
 	if row.PrNumber.Valid {
 		detail.PR = &PullRequest{Number: int(row.PrNumber.Int64), URL: row.PrUrl.String}
 	}
