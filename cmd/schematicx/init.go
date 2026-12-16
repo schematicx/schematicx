@@ -145,22 +145,40 @@ func initHome(opts initOptions, stdin io.Reader, stdout, stderr io.Writer, logge
 		definitionDir = abs
 	}
 	repoConfig := config.Repo{Path: repo, GitHub: github}
-	paths, token, err := createHome(ctx, home, repoConfig, definitionDir, logger)
-	if err != nil {
+	paths := homePaths{
+		config:     filepath.Join(home, "config.yaml"),
+		definition: filepath.Join(home, "definition"),
+		database:   filepath.Join(home, "schematicx.db"),
+	}
+	if err := createFolders(home, paths.definition, logger); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
 	fmt.Fprintf(stdout, "created home %s\n", home)
-	fmt.Fprintf(stdout, "wrote config %s\n", paths.config)
 	fmt.Fprintf(stdout, "created definition folder %s\n", paths.definition)
-	fmt.Fprintf(stdout, "created database %s\n", paths.database)
 	if err := setUpDefinition(opts.example, definitionDir, paths.definition, stdout, stderr); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	fmt.Fprintln(stdout, claudeStatus(ctx))
+	token, err := replaceToken(ctx, paths.database, logger)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "created database %s\n", paths.database)
+	// config.yaml marks the home as set up, so it is written last: a run that fails before it can simply be retried.
+	configErr := writeConfig(paths, repoConfig, definitionDir)
+	if configErr == nil {
+		fmt.Fprintf(stdout, "wrote config %s\n", paths.config)
+		fmt.Fprintln(stdout, claudeStatus(ctx))
+	}
+	// The token is already stored, so it is printed even when the config fails, or it would be lost.
 	fmt.Fprintf(stdout, "\naccess token:\n%s\n", token)
 	fmt.Fprintln(stdout, "This token isn't shown again; `schematicx token reset` makes a new one.")
+	if configErr != nil {
+		fmt.Fprintln(stderr, configErr)
+		return 1
+	}
 	return 0
 }
 
@@ -220,48 +238,46 @@ type homePaths struct {
 	database   string
 }
 
-// createHome returns the access token so the caller can print it; the token must never reach the logger or an error.
-// An empty definitionDir points config.yaml at the home's own definition folder.
-func createHome(
-	ctx context.Context, home string, repo config.Repo, definitionDir string, logger *slog.Logger,
-) (homePaths, string, error) {
-	paths := homePaths{
-		config:     filepath.Join(home, "config.yaml"),
-		definition: filepath.Join(home, "definition"),
-		database:   filepath.Join(home, "schematicx.db"),
-	}
+func createFolders(home, definitionFolder string, logger *slog.Logger) error {
 	logger.Debug("creating home", "home", home)
 	if err := os.MkdirAll(home, 0o700); err != nil {
-		return paths, "", fmt.Errorf("create home %s: %w", home, err)
+		return fmt.Errorf("create home %s: %w", home, err)
 	}
-	if err := os.MkdirAll(paths.definition, 0o755); err != nil {
-		return paths, "", fmt.Errorf("create definition folder %s: %w", paths.definition, err)
+	if err := os.MkdirAll(definitionFolder, 0o755); err != nil {
+		return fmt.Errorf("create definition folder %s: %w", definitionFolder, err)
 	}
+	return nil
+}
+
+// writeConfig points config.yaml at definitionDir, or at the home's own definition folder when it is empty.
+func writeConfig(paths homePaths, repo config.Repo, definitionDir string) error {
 	if definitionDir == "" {
 		definitionDir = paths.definition
 	}
-	c := config.Config{
+	return config.Write(paths.config, config.Config{
 		Repos:           []config.Repo{repo},
 		Definition:      definitionDir,
 		Listen:          config.DefaultListen,
 		SessionIdleDays: config.DefaultSessionIdleDays,
-	}
-	if err := config.Write(paths.config, c); err != nil {
-		return paths, "", err
-	}
-	s, err := store.Open(ctx, paths.database)
+	})
+}
+
+// replaceToken migrates the database and stores the hash of a new access token, returning the token so the caller
+// can print it; the token must never reach the logger or an error.
+func replaceToken(ctx context.Context, database string, logger *slog.Logger) (string, error) {
+	s, err := store.Open(ctx, database)
 	if err != nil {
-		return paths, "", err
+		return "", err
 	}
 	token, err := storeNewToken(ctx, s)
 	if err != nil {
-		return paths, "", errors.Join(err, s.Close())
+		return "", errors.Join(err, s.Close())
 	}
-	logger.Debug("stored access token hash", "database", paths.database)
+	logger.Debug("stored access token hash", "database", database)
 	if err := s.Close(); err != nil {
-		return paths, "", fmt.Errorf("close database %s: %w", paths.database, err)
+		return "", fmt.Errorf("close database %s: %w", database, err)
 	}
-	return paths, token, nil
+	return token, nil
 }
 
 func storeNewToken(ctx context.Context, s *store.Store) (string, error) {

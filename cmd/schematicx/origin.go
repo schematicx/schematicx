@@ -8,7 +8,8 @@ import (
 	"strings"
 )
 
-var errNotGitHub = errors.New("not a GitHub URL")
+// errNotGitHub never carries the URL itself, which may hold credentials.
+var errNotGitHub = errors.New("origin is not a GitHub repository URL")
 
 // originGitHub returns the owner/repo of the GitHub repository that the clone at repo has as its origin.
 func originGitHub(ctx context.Context, repo string) (string, error) {
@@ -29,11 +30,11 @@ func parseGitHubURL(url string) (string, error) {
 		}
 	}
 	if !found {
-		return "", fmt.Errorf("origin %q: %w", url, errNotGitHub)
+		return "", errNotGitHub
 	}
 	slug := strings.TrimSuffix(strings.TrimSuffix(rest, "/"), ".git")
 	if !githubSlug.MatchString(slug) {
-		return "", fmt.Errorf("origin %q: %w", url, errNotGitHub)
+		return "", errNotGitHub
 	}
 	return slug, nil
 }

@@ -238,6 +238,33 @@ func initWithLogBuffer(t *testing.T, home string) (stdout, stderr, logs string) 
 	return out.String(), errOut.String(), logBuf.String()
 }
 
+func TestInit_SetsUpTheHomeOnARetryAfterAFailedRun(t *testing.T) {
+	// Given a home where a first init failed because a folder stood where the database goes
+	home := t.TempDir()
+	dbPath := filepath.Join(home, "schematicx.db")
+	if err := os.Mkdir(dbPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	if code, _, stderr := runCommand("init", "--home", home, "--repo", repo, "--github", "acme/widgets", "--yes"); code != 1 {
+		t.Fatalf("first init = %d, stderr %q; want 1", code, stderr)
+	}
+	if err := os.Remove(dbPath); err != nil {
+		t.Fatal(err)
+	}
+
+	// When running init again
+	code, stdout, stderr := runCommand("init", "--home", home, "--repo", repo, "--github", "acme/widgets", "--yes")
+
+	// Then it sets up the home and prints a token
+	if code != 0 {
+		t.Fatalf("second init = %d, stderr %q; want 0", code, stderr)
+	}
+	if tokenLine.FindString(stdout) == "" {
+		t.Errorf("stdout %q holds no token line", stdout)
+	}
+}
+
 func TestInit_PrintsTheAccessTokenWhoseHashIsStored(t *testing.T) {
 	// Given an empty home
 	home := t.TempDir()

@@ -94,6 +94,23 @@ func TestInit_FailsAskingForGitHubWhenTheOriginIsNotGitHub(t *testing.T) {
 	}
 }
 
+func TestInit_DoesNotPrintAnOriginItCannotRead(t *testing.T) {
+	// Given a clone whose origin URL carries a password
+	home := t.TempDir()
+	repo := cloneWithOrigin(t, "https://user:SECRET@github.com/acme/widgets.git")
+
+	// When running init without --github
+	code, stdout, stderr := runCommand("init", "--home", home, "--repo", repo, "--yes")
+
+	// Then it exits 2 and the password appears in neither output
+	if code != 2 {
+		t.Errorf("init = %d, want 2", code)
+	}
+	if strings.Contains(stderr, "SECRET") || strings.Contains(stdout, "SECRET") {
+		t.Errorf("output names the origin's password: stdout %q, stderr %q", stdout, stderr)
+	}
+}
+
 func TestInit_GitHubFlagWinsOverTheOrigin(t *testing.T) {
 	// Given a clone whose origin is a GitHub repository
 	home := t.TempDir()
