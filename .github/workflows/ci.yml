@@ -37,6 +37,6 @@ jobs:
           node-version: 24
 
       # pixel-diff's tests drive a real Chromium; without one they skip.
-      - run: cd web/pixel-diff && npm ci --no-audit --no-fund && npx playwright-core install --with-deps --only-shell chromium
+      - run: cd web/pixel-diff && npm ci --no-audit --no-fund && npx playwright-core install --with-deps chromium
 
       - run: make check

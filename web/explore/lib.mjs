@@ -33,9 +33,19 @@ async function waitForServer(url) {
 
 /**
  * Starts the web dev server on the port, or a free one, and resolves once fixtures.html answers.
- * Rejects when vite exits first or does not answer within 20 seconds. `stop` kills vite and waits for it to exit.
+ * Rejects when a given port is already taken, when vite exits first, or when it does not answer within 20 seconds. `stop` kills vite and waits for it to exit.
  */
+// Resolves when nothing listens on the port, so a server already there can't answer for the one about to start.
+function portFree(port) {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once("error", () => reject(new Error(`port ${port} is already in use`)));
+    server.listen(port, "127.0.0.1", () => server.close(() => resolve()));
+  });
+}
+
 export async function startFixturesServer(port) {
+  if (port !== undefined) await portFree(port);
   const chosen = port ?? (await freePort());
   const url = fixturesUrl(chosen);
   const vite = spawn(path.join(webDir, "node_modules", ".bin", "vite"), ["--host", "127.0.0.1", "--port", String(chosen), "--strictPort"], {

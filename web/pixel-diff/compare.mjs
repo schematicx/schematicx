@@ -67,6 +67,8 @@ try {
 const STATES = stateSet.states;
 const OUT = values.out ?? path.join(tmpdir(), "schematicx-pixel-diff");
 const ONLY = values.only?.split(",");
+const unknownOnly = ONLY?.filter((name) => !STATES.some((s) => s.name === name)) ?? [];
+if (unknownOnly.length > 0) fail(`--only names states the state set lacks: ${unknownOnly.join(", ")}.`);
 const PORT = await choosePort(values.port, freePort);
 // The design is dark only for now, so dark is the default.
 const THEMES = values.theme === undefined ? ["dark"] : values.theme === "both" ? ["dark", "light"] : [values.theme];
@@ -253,7 +255,12 @@ try {
   } catch {
     throw new UsageError("Chromium could not be launched, so install it or point PLAYWRIGHT_BROWSERS_PATH at it (the default is ~/.cache/ms-playwright).");
   }
-  server = await startFixturesServer(PORT);
+  try {
+    server = await startFixturesServer(PORT);
+  } catch (error) {
+    if (/already in use/.test(error.message)) throw new UsageError(`Pick another --port: ${error.message}.`);
+    throw error;
+  }
   const live = server.url;
   const warm = await prepare(browser, live, { side: "live", theme: "dark" });
   await warm.context.close();
@@ -281,7 +288,7 @@ try {
         for (const region of regions) region.element = await describe(cur.page, region.x + region.w / 2, region.y + region.h / 2);
         const hot = new Set();
         for (const r of regions) for (let x = r.x; x < r.x + r.w; x += CELL) for (let y = r.y; y < r.y + r.h; y += CELL) hot.add(`${x / CELL},${y / CELL}`);
-        results.push({ state: state.name, theme, mismatch: +((count / (a.width * a.height)) * 100).toFixed(3), pixels: count, regions, solidFill: flatFills(a, b, hot, a.width, a.height).slice(0, 8) });
+        results.push({ state: state.name, theme, mismatch: (count / (a.width * a.height)) * 100, pixels: count, regions, solidFill: flatFills(a, b, hot, a.width, a.height).slice(0, 8) });
       }
       await ref.context.close();
       await cur.context.close();
@@ -296,7 +303,7 @@ try {
 if (usageError) fail(usageError.message);
 writeFileSync(path.join(OUT, "results.json"), JSON.stringify(results, null, 1));
 console.log(JSON.stringify(results, null, 1));
-for (const r of results) console.error(`${r.theme.padEnd(5)} ${r.state.padEnd(24)} ${r.error ?? `${r.mismatch}%`}`);
+for (const r of results) console.error(`${r.theme.padEnd(5)} ${r.state.padEnd(24)} ${r.error ?? `${+r.mismatch.toFixed(3)}%`}`);
 const decision = exitDecision(results, MAX_MISMATCH);
 for (const line of decision.failures) console.error(line);
 process.exitCode = decision.code;

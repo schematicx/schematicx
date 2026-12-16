@@ -88,5 +88,8 @@ async function warm() {
 // A fingerprint left by an earlier run must never be compared against this run's cache.
 rmSync(fingerprintPath, { force: true });
 const reason = await browserUnavailable(here);
-if (reason) console.error(`\n!!! The pixel-diff warm-up did NOT run: ${reason}. !!!\n`);
-else process.exitCode = await warm();
+if (reason) {
+  console.error(`\n!!! The pixel-diff warm-up did NOT run: ${reason}. !!!\n`);
+  // In CI a skip would pass the check without testing anything, so it fails instead.
+  if (process.env.CI) process.exitCode = 1;
+} else process.exitCode = await warm();

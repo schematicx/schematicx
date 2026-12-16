@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -566,6 +567,21 @@ describe("setup errors", { skip: modulesMissing }, () => {
     });
   }
 
+  test("Given an --only name the state set lacks When comparing Then exit code 2 with one sentence naming it", async () => {
+    // Given
+    const args = ["--reference", designFile, "--only", "x,nope"];
+
+    // When
+    const result = await runCompare(args);
+
+    // Then
+    assert.equal(result.code, 2);
+    assertOneSentence(result.stderr);
+    assert.ok(result.stderr.includes("nope"), result.stderr);
+    assert.ok(!result.stderr.includes("x,"), result.stderr);
+    assert.equal(result.stdout, "");
+  });
+
   test("Given no launchable Chromium When comparing Then exit code 2 with one sentence naming where Chromium is looked for", async () => {
     // Given
     const empty = mkdtempSync(path.join(dir, "empty-"));
@@ -615,6 +631,22 @@ describe("unknown route", { skip: reason ? `pixel-diff tests did NOT run: ${reas
     assertOneSentence(result.stderr);
     assert.equal(result.stderr.trim(), `Route #x is not in ${designFile}`);
     assert.equal(result.stdout, "");
+  });
+
+  test("Given a --port another server already listens on When comparing Then exit code 2 and the message asks for another port", async () => {
+    // Given
+    const taken = createServer();
+    await new Promise((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    const { port } = taken.address();
+
+    // When
+    const result = await runCompare(["--reference", designFile, "--theme", "dark", "--out", out, "--port", String(port)]);
+    await new Promise((resolve) => taken.close(resolve));
+
+    // Then
+    assert.equal(result.code, 2);
+    assertOneSentence(result.stderr);
+    assert.ok(result.stderr.includes("Pick another --port"), result.stderr);
   });
 });
 
@@ -685,6 +717,17 @@ describe("exit decision", () => {
 
     // Then
     assert.equal(decision.code, 0);
+  });
+
+  test("Given one differing pixel of 1440 by 900 When deciding the exit with a limit of 0 Then the run fails", () => {
+    // Given
+    const results = [{ state: "token", theme: "dark", mismatch: (1 / (1440 * 900)) * 100 }];
+
+    // When
+    const decision = exitDecision(results, 0);
+
+    // Then
+    assert.equal(decision.code, 1);
   });
 
   test("Given a mismatch just above the limit When deciding the exit Then the run fails with a FAIL line", () => {
