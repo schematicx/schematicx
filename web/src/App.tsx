@@ -132,6 +132,8 @@ function useLiveWorkItem(api: Api, id: string) {
       onError: () => setStreamDown(true),
       onEnd: () => {
         setStreamDown(false);
+        // The stream sends every change before its end status, so nothing is owed; a gap still shows as `behind`.
+        setOwed(false);
         setEnded(true);
       },
     });

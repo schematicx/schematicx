@@ -561,6 +561,27 @@ test.each(["done", "failed"] as const)(
   },
 );
 
+test.each(["done", "failed"] as const)(
+  "Given a chat whose ask on open got 503 When the stream says %s and ends Then no poll follows",
+  async (status) => {
+    // Given
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const streams = fakeStreams();
+    const loads = renderChat(streams.factory, (n) => (n === 2 ? { status: 503 } : runningItem()));
+    await screen.findByTestId("work-item-output");
+    streams.open();
+    await waitFor(() => expect(loads.count).toBe(2));
+
+    // When
+    streams.send({ type: "status", seq: 2, status });
+    streams.end();
+    await advance(3 * POLL_INTERVAL_MS);
+
+    // Then
+    expect(loads.count).toBe(2);
+  },
+);
+
 test("Given an open running chat When the stream drops before any end status Then it stays open, the banner shows and it polls", async () => {
   // Given
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
