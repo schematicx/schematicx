@@ -9,6 +9,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -35,7 +36,7 @@ func postRetry(t *testing.T, f fixture, ref, origin string) int {
 }
 
 // failFirstClaude puts a claude first on PATH that exits 1 on its first call and prints the recorded successful
-// stream on every later one, counting its calls in a file.
+// stream after calling finish on every later one, counting its calls in a file.
 func failFirstClaude(t *testing.T) {
 	t.Helper()
 	stream, err := filepath.Abs(filepath.Join("..", "run", "testdata", "success.jsonl"))
@@ -44,9 +45,9 @@ func failFirstClaude(t *testing.T) {
 	}
 	calls := filepath.Join(t.TempDir(), "calls")
 	bin := t.TempDir()
-	script := "#!/bin/sh\necho call >> '" + calls + "'\n" +
+	script := "#!/bin/sh\n" + fakeclaude.Header(t) + "echo call >> '" + calls + "'\n" +
 		"if [ \"$(wc -l < '" + calls + "')\" -eq 1 ]; then echo 'first call fails' >&2; exit 1; fi\n" +
-		"cat '" + stream + "'\n"
+		"finish_ok\ncat '" + stream + "'\n"
 	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

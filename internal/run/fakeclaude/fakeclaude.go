@@ -1,0 +1,113 @@
+// Package fakeclaude lets a test's fake claude script call tools on its run's MCP endpoint as claude does, by running
+// the test binary itself as the MCP client. It is for tests only.
+package fakeclaude
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+)
+
+// The fake claude runs the test binary with these set to call a tool on the run's MCP endpoint.
+const (
+	envTool      = "SCHEMATICX_FAKE_CLAUDE_TOOL"
+	envArgs      = "SCHEMATICX_FAKE_CLAUDE_ARGS"
+	envOut       = "SCHEMATICX_FAKE_CLAUDE_OUT"
+	envMCPConfig = "SCHEMATICX_FAKE_CLAUDE_MCP_CONFIG"
+)
+
+// OKFinishArgs are the finish arguments the header's finish_ok hands in.
+const OKFinishArgs = `{"summary":"The button gets the label Save.","short":"labelled the button"}`
+
+// Main acts as the MCP client and exits when the test binary was run by a fake claude's tool call; else it returns.
+// Call it first in TestMain.
+func Main() {
+	tool := os.Getenv(envTool)
+	if tool == "" {
+		return
+	}
+	if err := callTool(tool); err != nil {
+		fmt.Fprintln(os.Stderr, "fake claude:", err)
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
+// Header opens a fake claude's sh script. It defines `tool NAME ARGS [OUT]`, which calls the tool NAME with the JSON
+// ARGS on the run's MCP endpoint as claude would, writing the JSON-RPC answer to OUT when given and exiting 9 when the
+// call fails, `finish ARGS [OUT]`, which calls finish that way, and `finish_ok`, which calls finish with OKFinishArgs.
+// $mcp_config is the --mcp-config claude got.
+func Header(t testing.TB) string {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return `mcp_config=; prev=
+for a in "$@"; do [ "$prev" = --mcp-config ] && mcp_config=$a; prev=$a; done
+tool() { ` + envTool + `="$1" ` + envArgs + `="$2" ` + envOut + `="$3" ` + envMCPConfig + `="$mcp_config" '` +
+		self + `' || exit 9; }
+finish() { tool finish "$1" "$2"; }
+finish_ok() { finish '` + OKFinishArgs + `'; }
+`
+}
+
+// Post posts one JSON-RPC body to an MCP endpoint, never through a proxy.
+func Post(ctx context.Context, url, body string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	return (&http.Client{Transport: &http.Transport{}}).Do(req)
+}
+
+// callTool initializes the server named schematicx in the MCP config, then calls tool with the arguments.
+func callTool(tool string) error {
+	var config struct {
+		MCPServers map[string]struct {
+			URL string `json:"url"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(os.Getenv(envMCPConfig)), &config); err != nil {
+		return fmt.Errorf("read the MCP config: %w", err)
+	}
+	url := config.MCPServers["schematicx"].URL
+	initialize := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`
+	if _, err := postRPC(url, initialize); err != nil {
+		return err
+	}
+	params, err := json.Marshal(map[string]any{"name": tool, "arguments": json.RawMessage(os.Getenv(envArgs))})
+	if err != nil {
+		return err
+	}
+	answer, err := postRPC(url, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":`+string(params)+`}`)
+	if err != nil {
+		return err
+	}
+	if out := os.Getenv(envOut); out != "" {
+		return os.WriteFile(out, answer, 0o600)
+	}
+	return nil
+}
+
+func postRPC(url, body string) ([]byte, error) {
+	resp, err := Post(context.Background(), url, body)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	answer, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("POST %s: %d %s", url, resp.StatusCode, answer)
+	}
+	return answer, nil
+}

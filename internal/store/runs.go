@@ -166,7 +166,7 @@ func (s *Store) EndRun(ctx context.Context, runID int64, status run.Status, reas
 	if err != nil {
 		return 0, fmt.Errorf("end run %d: %w", runID, err)
 	}
-	seq, err := finishRun(ctx, New(tx), runID, status, reason, at)
+	seq, err := finishRun(ctx, New(tx), runID, status, reason, run.Finish{}, at)
 	if err != nil {
 		return 0, errors.Join(fmt.Errorf("end run %d: %w", runID, err), tx.Rollback())
 	}
@@ -176,10 +176,11 @@ func (s *Store) EndRun(ctx context.Context, runID int64, status run.Status, reas
 	return seq, nil
 }
 
-// EndRunWithEntry appends the run's last entry and ends it as EndRun does, in one transaction, so a reader never sees
-// the entry without the end or the end without the entry. It returns the seq of the entry and of the end.
+// EndRunWithEntry appends the run's last entry and ends it as EndRun does, with finish as what the agent handed in
+// (zero for a failed run), in one transaction, so a reader never sees the entry without the end or the end without
+// the entry. It returns the seq of the entry and of the end.
 func (s *Store) EndRunWithEntry(ctx context.Context, runID int64, last run.Entry, status run.Status, reason string,
-	at time.Time,
+	finish run.Finish, at time.Time,
 ) (entrySeq, endSeq int64, err error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
@@ -190,7 +191,7 @@ func (s *Store) EndRunWithEntry(ctx context.Context, runID int64, last run.Entry
 	if err != nil {
 		return 0, 0, errors.Join(fmt.Errorf("end run %d: add %s entry: %w", runID, last.Kind, err), tx.Rollback())
 	}
-	endSeq, err = finishRun(ctx, q, runID, status, reason, at)
+	endSeq, err = finishRun(ctx, q, runID, status, reason, finish, at)
 	if err != nil {
 		return 0, 0, errors.Join(fmt.Errorf("end run %d: %w", runID, err), tx.Rollback())
 	}
@@ -200,12 +201,13 @@ func (s *Store) EndRunWithEntry(ctx context.Context, runID int64, last run.Entry
 	return entrySeq, endSeq, nil
 }
 
-func finishRun(ctx context.Context, q *Queries, runID int64, status run.Status, reason string, at time.Time) (int64,
-	error,
-) {
+func finishRun(ctx context.Context, q *Queries, runID int64, status run.Status, reason string, finish run.Finish,
+	at time.Time,
+) (int64, error) {
 	n, err := q.EndRun(ctx, EndRunParams{
 		Status: string(status), FailureReason: reason, EndedAt: sql.NullString{String: formatTime(at), Valid: true},
-		ID: runID,
+		FinishSummary: finish.Summary, FinishShort: finish.Short, FinishOutcome: finish.Outcome,
+		FinishNext: finish.Next, ID: runID,
 	})
 	if err == nil && n == 0 {
 		err = ErrNotFound
@@ -243,6 +245,35 @@ func (s *Store) MarkBranchMade(ctx context.Context, runID int64) error {
 		return fmt.Errorf("mark branch of run %d: %w", runID, err)
 	}
 	return nil
+}
+
+// SetRunMCPTokenHash stores hash as the SHA-256 hex of run runID's MCP token; an unknown run answers ErrNotFound.
+func (s *Store) SetRunMCPTokenHash(ctx context.Context, runID int64, hash string) error {
+	n, err := New(s.writer).SetRunMCPTokenHash(ctx, SetRunMCPTokenHashParams{McpTokenHash: hash, ID: runID})
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("set MCP token of run %d: %w", runID, err)
+	}
+	return nil
+}
+
+// RunningRunByMCPTokenHash returns the running run whose MCP token has the SHA-256 hex hash, and false when no
+// running run has it.
+func (s *Store) RunningRunByMCPTokenHash(ctx context.Context, hash string) (run.StationRun, bool, error) {
+	row, err := New(s.reader).RunningRunByMCPTokenHash(ctx, hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return run.StationRun{}, false, nil
+	}
+	if err != nil {
+		return run.StationRun{}, false, fmt.Errorf("find run by MCP token: %w", err)
+	}
+	return run.StationRun{
+		RunningRun: run.RunningRun{ID: row.ID, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo},
+		Factory:    row.Factory,
+		Station:    row.Station,
+	}, true, nil
 }
 
 // SetRunTokens stores the input and output tokens of run runID's result; an unknown run answers ErrNotFound.
@@ -384,6 +415,9 @@ func toRun(row Run) (run.Run, error) {
 		StartedAt:     started,
 		InputTokens:   row.InputTokens,
 		OutputTokens:  row.OutputTokens,
+		Finish: run.Finish{
+			Summary: row.FinishSummary, Short: row.FinishShort, Outcome: row.FinishOutcome, Next: row.FinishNext,
+		},
 	}
 	if row.EndedAt.Valid {
 		r.EndedAt, err = time.Parse(time.RFC3339, row.EndedAt.String)

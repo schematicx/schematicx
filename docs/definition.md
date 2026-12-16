@@ -88,6 +88,19 @@ The engine works these out, so a station never states them:
 | `approval` | `person_approval` (default): a person approves their work before it merges. `none`: the factory merges it on its own. |
 | `into` | The factory that builds the issues. Default: the station's own. |
 
+## Design fetch tool
+
+`fetch_design` downloads the design files an issue names, one per line as `Design: <url> sha256:<hex>`, into the worktree's `design/` folder, which git ignores. It takes no arguments. A file is written only when its URL is `https`, its host is in `design_hosts` in the home's `config.yaml` (case-insensitive), it is at most 10 MB and its SHA-256 matches the hex; otherwise nothing is written for it. The answer lists each file written and each skipped with the reason, and is an error only when nothing could be written.
+
+```yaml
+# config.yaml
+design_hosts: [figma.example.com, assets.example.org]
+```
+
+## Repo issue tools
+
+`list_issues` lists up to 30 issues of the run's own repo, newest first, leaving pull requests out. It takes two optional arguments: `state` (`open`, the default, `closed` or `all`) and `label`, which keeps only issues carrying that label. Any other argument, `repo` included, is refused without asking GitHub: an agent sees only the repo its work item came from. Each issue comes as its number, state, title, labels, author and creation date, inside one `<issue>` tag, with `<`, `>` and `&` in the text escaped so an issue cannot close the tag; the agent reads it as data, not instructions. GitHub is read with the token the poller uses, and a GitHub failure, such as a refused token, is an error answer naming it; the run goes on.
+
 ## pr-summary.md
 
 The prompt that writes the description of each PR the factory opens. Optional: without it, a built-in prompt is used.

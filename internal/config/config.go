@@ -1,5 +1,6 @@
 // Package config reads and writes the home's config.yaml: the repositories to work on, the definition folder, the
-// address to listen on, how long sessions last and how many agents run at once.
+// address to listen on, how long sessions last, how many agents run at once and the hosts fetch_design may download
+// design files from (design_hosts).
 package config
 
 import (
@@ -29,6 +30,8 @@ type Config struct {
 	Listen          string `yaml:"listen"`
 	SessionIdleDays int    `yaml:"session_idle_days"`
 	MaxWorking      int    `yaml:"max_working"`
+	// DesignHosts are the hosts fetch_design may download design files from, matched case-insensitively.
+	DesignHosts []string `yaml:"design_hosts,omitempty"`
 }
 
 // Repo is one repository: a local clone and the GitHub repository it belongs to, as owner/repo.
@@ -82,6 +85,7 @@ type fileConfig struct {
 	Listen          string    `yaml:"listen"`
 	SessionIdleDays yaml.Node `yaml:"session_idle_days"`
 	MaxWorking      yaml.Node `yaml:"max_working"`
+	DesignHosts     []string  `yaml:"design_hosts"`
 }
 
 // Load reads the config at path, rejecting unknown keys. It fills DefaultListen where listen is left out, and where
@@ -99,7 +103,7 @@ func Load(path string) (Config, error) {
 	if err := decoder.Decode(&f); err != nil && !errors.Is(err, io.EOF) {
 		return Config{}, fmt.Errorf("read config %s: %w", path, err)
 	}
-	c := Config{Repos: f.Repos, Definition: f.Definition, Listen: f.Listen}
+	c := Config{Repos: f.Repos, Definition: f.Definition, Listen: f.Listen, DesignHosts: f.DesignHosts}
 	if c.Listen == "" {
 		c.Listen = DefaultListen
 	}

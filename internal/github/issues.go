@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -21,6 +22,7 @@ type Issue struct {
 	Number      int
 	Title       string
 	Body        string
+	State       string
 	Author      string
 	CreatedAt   time.Time
 	Labels      []string
@@ -41,6 +43,7 @@ type issueWire struct {
 	Number    int       `json:"number"`
 	Title     string    `json:"title"`
 	Body      string    `json:"body"`
+	State     string    `json:"state"`
 	CreatedAt time.Time `json:"created_at"`
 	User      struct {
 		Login string `json:"login"`
@@ -53,12 +56,8 @@ type issueWire struct {
 
 // ListOpenIssues returns every open issue and pull request in repo (owner/repo) carrying label, following each page.
 func (c *Client) ListOpenIssues(ctx context.Context, repo, label string) ([]Issue, error) {
-	base := c.BaseURL
-	if base == "" {
-		base = DefaultBaseURL
-	}
 	query := url.Values{"state": {"open"}, "labels": {label}, "per_page": {"100"}}
-	next := strings.TrimSuffix(base, "/") + "/repos/" + repo + "/issues?" + query.Encode()
+	next := c.base() + "/repos/" + repo + "/issues?" + query.Encode()
 	var issues []Issue
 	for next != "" {
 		page, link, err := c.getPage(ctx, next)
@@ -69,6 +68,42 @@ func (c *Client) ListOpenIssues(ctx context.Context, repo, label string) ([]Issu
 		next = nextLink(link)
 	}
 	return issues, nil
+}
+
+// ListIssues returns up to limit issues of repo (owner/repo) in state (open, closed or all; "" means open), newest
+// first, carrying label when it is not "", leaving pull requests out.
+func (c *Client) ListIssues(ctx context.Context, repo, state, label string, limit int) ([]Issue, error) {
+	if state == "" {
+		state = "open"
+	}
+	query := url.Values{
+		"state": {state}, "sort": {"created"}, "direction": {"desc"}, "per_page": {strconv.Itoa(min(max(limit, 1), 100))},
+	}
+	if label != "" {
+		query.Set("labels", label)
+	}
+	next := c.base() + "/repos/" + repo + "/issues?" + query.Encode()
+	var issues []Issue
+	for next != "" && len(issues) < limit {
+		page, link, err := c.getPage(ctx, next)
+		if err != nil {
+			return nil, fmt.Errorf("list %s issues of %s: %w", state, repo, err)
+		}
+		for _, issue := range page {
+			if !issue.PullRequest && len(issues) < limit {
+				issues = append(issues, issue)
+			}
+		}
+		next = nextLink(link)
+	}
+	return issues, nil
+}
+
+func (c *Client) base() string {
+	if c.BaseURL == "" {
+		return DefaultBaseURL
+	}
+	return strings.TrimSuffix(c.BaseURL, "/")
 }
 
 // UnauthorizedError is GitHub answering 401: it refused the token, which came from Source (SourceEnv, SourceGH, or
@@ -171,6 +206,7 @@ func (c *Client) getPage(ctx context.Context, pageURL string) ([]Issue, string, 
 			Number:      w.Number,
 			Title:       w.Title,
 			Body:        w.Body,
+			State:       w.State,
 			Author:      w.User.Login,
 			CreatedAt:   w.CreatedAt,
 			Labels:      labels,

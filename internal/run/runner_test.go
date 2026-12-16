@@ -31,6 +31,7 @@ type fixture struct {
 	runner *run.Runner
 	clone  string
 	home   string
+	dbPath string
 }
 
 func gitIn(t *testing.T, dir string, args ...string) string {
@@ -43,8 +44,15 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 }
 
 // newFixture makes a clone of acme/widgets with one commit, a migrated store holding work item G-1 at station
-// implement, and a runner for a factory gizmo whose implement station has its own model when stationModel is set.
+// implement, and a runner for a factory gizmo whose implement station leads to review and has its own model when
+// stationModel is set. The runner's MCP endpoints are served by the real router.
 func newFixture(t *testing.T, stationModel string) fixture {
+	t.Helper()
+	return newFixtureWithBody(t, stationModel, "The save button has no label.")
+}
+
+// newFixtureWithBody is newFixture with body as G-1's issue body.
+func newFixtureWithBody(t *testing.T, stationModel, body string) fixture {
 	t.Helper()
 	clone := t.TempDir()
 	gitIn(t, clone, "init", "--quiet")
@@ -53,14 +61,15 @@ func newFixture(t *testing.T, stationModel string) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
+	dbPath := filepath.Join(t.TempDir(), "schematicx.db")
+	s, err := store.Open(t.Context(), dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	_, err = s.InsertWorkItem(t.Context(), workitem.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button",
-		Body: "The save button has no label.", Author: "octocat", IssueCreatedAt: now.Add(-time.Hour),
+		Body: body, Author: "octocat", IssueCreatedAt: now.Add(-time.Hour),
 		Station: "implement", CreatedAt: now.Add(-time.Minute),
 	})
 	if err != nil {
@@ -72,6 +81,7 @@ func newFixture(t *testing.T, stationModel string) fixture {
 			Name:     "implement",
 			StartsOn: definition.StartsOn{Label: "ready"},
 			Tools:    []definition.Tool{{Name: "Edit"}, {Name: "Bash"}},
+			Next:     definition.Next{Station: "review"},
 			Model:    stationModel,
 			Prompt:   "Build what the issue asks for.",
 		}},
@@ -84,28 +94,21 @@ func newFixture(t *testing.T, stationModel string) fixture {
 		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Now:        func() time.Time { return now },
 	}
-	return fixture{store: s, runner: runner, clone: clone, home: home}
+	serveMCP(t, s, runner)
+	return fixture{store: s, runner: runner, clone: clone, home: home, dbPath: dbPath}
 }
 
-// fakeClaude puts a claude first on PATH that runs script after printing the recorded successful stream.
+// fakeClaude puts a claude first on PATH that runs script, then calls finish with fakeclaude.OKFinishArgs and prints the
+// recorded successful stream.
 func fakeClaude(t *testing.T, script string) {
 	t.Helper()
-	fakeClaudeStream(t, "success.jsonl", script)
+	fakeClaudeStream(t, "success.jsonl", script+"\nfinish_ok")
 }
 
-// fakeClaudeStream puts a claude first on PATH that runs script after printing the recorded stream testdata/name.
+// fakeClaudeStream puts a claude first on PATH that runs script, then prints the recorded stream testdata/name.
 func fakeClaudeStream(t *testing.T, name, script string) {
 	t.Helper()
-	stream, err := filepath.Abs(filepath.Join("testdata", name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	body := "#!/bin/sh\n" + script + "\ncat '" + stream + "'\n"
-	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	fakeClaudeScript(t, script+"\ncat '"+testdataPath(t, name)+"'")
 }
 
 func detail(t *testing.T, s *store.Store) store.WorkItemDetail {
@@ -118,7 +121,7 @@ func detail(t *testing.T, s *store.Store) store.WorkItemDetail {
 }
 
 func TestRunOnce_EndsTheRunDoneWithTheIssueMessageAndDoneEntriesInOrder(t *testing.T) {
-	// Given work item G-1 with no run and a claude that prints the recorded successful stream
+	// Given work item G-1 with no run and a claude that calls finish and prints the recorded successful stream
 	f := newFixture(t, "")
 	fakeClaude(t, "")
 
@@ -127,7 +130,7 @@ func TestRunOnce_EndsTheRunDoneWithTheIssueMessageAndDoneEntriesInOrder(t *testi
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then the run is done and holds the issue, the assistant's text and the result, in that order
+	// Then the run is done and holds the issue, the assistant's text and finish's summary with its Next line, in order
 	d := detail(t, f.store)
 	if d.Run == nil || d.Run.Status != run.Done || !d.Run.EndedAt.Equal(now) {
 		t.Fatalf("run = %+v, want done, ended at %v", d.Run, now)
@@ -150,7 +153,9 @@ func TestRunOnce_EndsTheRunDoneWithTheIssueMessageAndDoneEntriesInOrder(t *testi
 			"at": "2026-12-16T09:00:00Z",
 		}},
 		{Kind: "message", Data: map[string]string{"text": "I read the issue and the code; the button needs a label."}},
-		{Kind: "done", Data: map[string]string{"at": "2026-12-16T09:00:00Z", "text": "The button gets the label Save."}},
+		{Kind: "done", Data: map[string]string{
+			"at": "2026-12-16T09:00:00Z", "text": "The button gets the label Save.\nNext: **Review**",
+		}},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("entries (-want +got):\n%s", diff)
@@ -177,13 +182,17 @@ func TestRunOnce_RemovesTheWorktreeAndKeepsTheBranch(t *testing.T) {
 type claudeCall struct {
 	dir  string
 	args []string
+	// mcpToolTimeout is the MCP_TOOL_TIMEOUT claude was started with.
+	mcpToolTimeout string
 }
 
-// recordClaude puts a claude on PATH that writes its working dir and arguments to a file and returns a reader of them.
+// recordClaude puts a claude on PATH that writes its working dir, arguments and MCP_TOOL_TIMEOUT to files and returns
+// a reader of them.
 func recordClaude(t *testing.T) func() claudeCall {
 	t.Helper()
 	out := t.TempDir()
 	fakeClaude(t, `pwd -P > '`+out+`/dir'
+printf '%s' "$MCP_TOOL_TIMEOUT" > '`+out+`/timeout'
 for a in "$@"; do printf '%s\0' "$a"; done > '`+out+`/args'`)
 	return func() claudeCall {
 		t.Helper()
@@ -195,9 +204,14 @@ for a in "$@"; do printf '%s\0' "$a"; done > '`+out+`/args'`)
 		if err != nil {
 			t.Fatalf("claude did not run: %v", err)
 		}
+		timeout, err := os.ReadFile(filepath.Join(out, "timeout"))
+		if err != nil {
+			t.Fatalf("claude did not run: %v", err)
+		}
 		return claudeCall{
-			dir:  strings.TrimSpace(string(dir)),
-			args: strings.Split(strings.TrimSuffix(string(args), "\x00"), "\x00"),
+			dir:            strings.TrimSpace(string(dir)),
+			args:           strings.Split(strings.TrimSuffix(string(args), "\x00"), "\x00"),
+			mcpToolTimeout: string(timeout),
 		}
 	}
 }
@@ -233,15 +247,16 @@ func TestRunOnce_RunsClaudeInTheWorktreeWithTheFlagsToolsModelAndPrompt(t *testi
 		t.Errorf("args %q lack --verbose", call.args)
 	}
 	tools := strings.Split(flagValue(t, call.args, "--allowedTools"), ",")
-	if diff := cmp.Diff([]string{"Read", "Grep", "Glob", "Edit", "Bash"}, tools); diff != "" {
+	want := []string{"Read", "Grep", "Glob", "Edit", "Bash", "mcp__schematicx__report", "mcp__schematicx__finish"}
+	if diff := cmp.Diff(want, tools); diff != "" {
 		t.Errorf("--allowedTools (-want +got):\n%s", diff)
 	}
 	if got := flagValue(t, call.args, "--model"); got != "claude-sonnet-5-5" {
 		t.Errorf("--model = %q, want the station's claude-sonnet-5-5", got)
 	}
-	want := "Build what the issue asks for.\n\n# Label the button\n\nThe save button has no label."
-	if got := flagValue(t, call.args, "-p"); got != want {
-		t.Errorf("prompt = %q, want %q", got, want)
+	prompt := "Build what the issue asks for.\n\n# Label the button\n\nThe save button has no label.\n\n## How to finish"
+	if got := flagValue(t, call.args, "-p"); !strings.HasPrefix(got, prompt) {
+		t.Errorf("prompt = %q, want it to start with %q", got, prompt)
 	}
 }
 
@@ -286,9 +301,10 @@ func TestRunOnce_DoesNotStartAWorkItemThatAlreadyHasARun(t *testing.T) {
 }
 
 func TestRunOnce_StoresTheResultsTokensOnTheRun(t *testing.T) {
-	// Given a claude that prints the recorded stream with tool calls, whose result used 1545 input and 210 output tokens
+	// Given a claude that calls finish and prints the recorded stream with tool calls, whose result used 1545 input and
+	// 210 output tokens
 	f := newFixture(t, "")
-	fakeClaudeStream(t, "tools.jsonl", "")
+	fakeClaudeStream(t, "tools.jsonl", "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -303,9 +319,10 @@ func TestRunOnce_StoresTheResultsTokensOnTheRun(t *testing.T) {
 }
 
 func TestRunOnce_SkipsMalformedAndUnknownLinesAndEndsTheRunDone(t *testing.T) {
-	// Given a claude whose stream holds a non-JSON line, a cut-off line and unknown line types among the others
+	// Given a claude that calls finish and whose stream holds a non-JSON line, a cut-off line and unknown line types
+	// among the others
 	f := newFixture(t, "")
-	fakeClaudeStream(t, "malformed.jsonl", "")
+	fakeClaudeStream(t, "malformed.jsonl", "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -703,11 +720,13 @@ func TestRetry_RefusesAWorkItemWhoseLatestRunIsDoneAndStartsNothing(t *testing.T
 	}
 }
 
-// fakeClaudeScript puts a claude first on PATH that runs script.
+// fakeClaudeScript puts a claude first on PATH that runs script, which can call finish through the run's MCP endpoint
+// as fakeClaudeHeader says.
 func fakeClaudeScript(t *testing.T, script string) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+	body := "#!/bin/sh\n" + fakeClaudeHeader(t) + script + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -762,7 +781,7 @@ func TestRetry_GoesOnFromTheCommitOfTheFailedRun(t *testing.T) {
 		"if [ \"$(wc -l < '"+calls+"')\" -eq 1 ]; then\n"+
 		"  git -c user.name=test -c user.email=test commit --quiet --allow-empty -m 'first run'\n"+
 		"  git rev-parse HEAD > '"+first+"'; exit 1\nfi\n"+
-		"git rev-parse HEAD > '"+second+"'\ncat '"+testdataPath(t, "success.jsonl")+"'")
+		"git rev-parse HEAD > '"+second+"'\nfinish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("first RunOnce: %v", err)
 	}
@@ -841,7 +860,8 @@ func TestRunOnce_StoresAndPublishesOnlyTheFailureWhenClaudeExitsNonZeroAfterARes
 func TestRunOnce_SkipsALineOverTheLimitAndKeepsTheResultAfterIt(t *testing.T) {
 	// Given a claude that prints a line of 11 MiB, then the recorded successful stream
 	f := newFixture(t, "")
-	fakeClaudeScript(t, "head -c 11534336 /dev/zero | tr '\\0' a\necho\ncat '"+testdataPath(t, "success.jsonl")+"'")
+	fakeClaudeScript(t, "finish_ok\nhead -c 11534336 /dev/zero | tr '\\0' a\necho\ncat '"+
+		testdataPath(t, "success.jsonl")+"'")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {

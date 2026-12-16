@@ -23,6 +23,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
 
 type startResult struct {
@@ -677,7 +678,7 @@ func TestStart_FailsARunLeftRunningByARestartAndLetsItBeRetried(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fakeClaudeOnPath(t, "echo call >> '"+calls+"'; cat '"+stream+"'")
+	fakeClaudeOnPath(t, fakeclaude.Header(t)+"echo call >> '"+calls+"'; finish_ok; cat '"+stream+"'")
 
 	// When starting again, reading M-1, retrying it and reading it until its new run ends
 	base, _ := startWithOptions(t, opts)

@@ -368,3 +368,103 @@ func TestListOpenIssues_AWholeButMalformedBodyStaysAJSONSyntaxError(t *testing.T
 		t.Errorf("error = %v, want no *github.BodyReadError", err)
 	}
 }
+
+func TestListIssues_AsksForTheNewestIssuesInTheStateWithTheLabelAndLeavesPullRequestsOut(t *testing.T) {
+	// Given a fake GitHub with two issues and a pull request between them
+	pr := issueJSON(8)
+	pr["pull_request"] = map[string]any{"url": "x"}
+	fake := &fakeGitHub{pages: map[string][]map[string]any{"": {issueJSON(9, "bug"), pr, issueJSON(7, "bug")}}}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When listing up to 30 closed issues of acme/widgets labelled bug
+	got, err := client.ListIssues(t.Context(), "acme/widgets", "closed", "bug", 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the two issues come back in GitHub's order, and the request asked for them newest first
+	var numbers []int
+	for _, i := range got {
+		numbers = append(numbers, i.Number)
+	}
+	if diff := cmp.Diff([]int{9, 7}, numbers); diff != "" {
+		t.Errorf("numbers (-want +got):\n%s", diff)
+	}
+	req := fake.recorded()[0]
+	want := url.Values{
+		"state": {"closed"}, "labels": {"bug"}, "sort": {"created"}, "direction": {"desc"}, "per_page": {"30"},
+	}
+	if diff := cmp.Diff(want, req.URL.Query()); req.URL.Path != "/repos/acme/widgets/issues" || diff != "" {
+		t.Errorf("request %s, query (-want +got):\n%s", req.URL.Path, diff)
+	}
+}
+
+func TestListIssues_AsksForOpenIssuesWithoutALabelByDefault(t *testing.T) {
+	// Given a fake GitHub
+	fake := &fakeGitHub{}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When listing issues with no state and no label
+	if _, err := client.ListIssues(t.Context(), "acme/widgets", "", "", 30); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the request asked for open issues and named no label
+	q := fake.recorded()[0].URL.Query()
+	if q.Get("state") != "open" || q.Has("labels") {
+		t.Errorf("query = %v, want state=open and no labels", q)
+	}
+}
+
+func TestListIssues_StopsAtTheLimitAcrossPages(t *testing.T) {
+	// Given a fake GitHub with two issues on each of three linked pages
+	fake := &fakeGitHub{
+		pages: map[string][]map[string]any{
+			"": {issueJSON(6), issueJSON(5)}, "2": {issueJSON(4), issueJSON(3)}, "3": {issueJSON(2), issueJSON(1)},
+		},
+		next: map[string]string{"": "2", "2": "3"},
+	}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When listing up to 3 issues
+	got, err := client.ListIssues(t.Context(), "acme/widgets", "all", "", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the newest 3 come back, and the third page was never asked for
+	var numbers []int
+	for _, i := range got {
+		numbers = append(numbers, i.Number)
+	}
+	if diff := cmp.Diff([]int{6, 5, 4}, numbers); diff != "" {
+		t.Errorf("numbers (-want +got):\n%s", diff)
+	}
+	if n := len(fake.recorded()); n != 2 {
+		t.Errorf("requests = %d, want 2", n)
+	}
+}
+
+func TestListIssues_A401IsAnUnauthorizedError(t *testing.T) {
+	// Given a fake GitHub that refuses every token
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When listing issues
+	_, err := client.ListIssues(t.Context(), "acme/widgets", "", "", 30)
+
+	// Then the error is an *UnauthorizedError
+	var unauthorized *github.UnauthorizedError
+	if !errors.As(err, &unauthorized) {
+		t.Errorf("err = %v, want an *UnauthorizedError", err)
+	}
+}

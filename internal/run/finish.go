@@ -1,0 +1,329 @@
+package run
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/schematicx/schematicx/internal/definition"
+)
+
+// Recreates FactoryTools.finish, FinishShort.kt and FinishSection.kt of the old engine at 723c29a5.
+
+const (
+	summaryLimit = 2000
+	shortLimit   = 40
+	// outcomeTries is how many finish calls with a missing or unknown outcome a run gets before it fails.
+	outcomeTries = 3
+)
+
+// NoValidOutcomeReason is the failure reason of a run whose agent used up its tries at naming a valid outcome.
+const NoValidOutcomeReason = "no valid outcome"
+
+var (
+	nextLine = regexp.MustCompile(`(?i)(?:^|\n)[ \t]*Next:[^\n]*\s*$`)
+	markup   = regexp.MustCompile("[`*_~<>\\[\\]|\\\\]")
+)
+
+// finishBox holds what the agent of one run handed in through finish, or why finish failed the run; done is closed
+// once either is known.
+type finishBox struct {
+	mu       sync.Mutex
+	finish   *Finish
+	failure  string
+	refusals int
+	done     chan struct{}
+	// body is the work item's issue body, where fetch_design finds the design files to fetch.
+	body string
+}
+
+// set keeps f and closes done, or answers false when the run has finished already.
+func (b *finishBox) set(f Finish) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.finish != nil || b.failure != "" {
+		return false
+	}
+	b.finish = &f
+	close(b.done)
+	return true
+}
+
+// refuseOutcome counts a finish refused for its outcome and answers the tries left; at none it fails the run with
+// NoValidOutcomeReason and closes done. ok is false when the run has finished already.
+func (b *finishBox) refuseOutcome() (left int, ok bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.finish != nil || b.failure != "" {
+		return 0, false
+	}
+	b.refusals++
+	left = outcomeTries - b.refusals
+	if left <= 0 {
+		b.failure = NoValidOutcomeReason
+		close(b.done)
+	}
+	return left, true
+}
+
+func (b *finishBox) finished() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.finish != nil || b.failure != ""
+}
+
+// failed is why finish failed the run, or "" when it has not.
+func (b *finishBox) failed() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.failure
+}
+
+func (b *finishBox) result() (Finish, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.finish == nil {
+		return Finish{}, false
+	}
+	return *b.finish, true
+}
+
+// openFinishBox makes the box where finish hands in run runID's result; until it is closed, finish calls go to it.
+// body is the run's work item's issue body.
+func (r *Runner) openFinishBox(runID int64, body string) *finishBox {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.finishes == nil {
+		r.finishes = map[int64]*finishBox{}
+	}
+	box := &finishBox{done: make(chan struct{}), body: body}
+	r.finishes[runID] = box
+	return box
+}
+
+func (r *Runner) closeFinishBox(runID int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.finishes, runID)
+}
+
+func (r *Runner) finishBox(runID int64) (*finishBox, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	box, ok := r.finishes[runID]
+	return box, ok
+}
+
+func finishInfo(station definition.Station) ToolInfo {
+	properties := map[string]any{}
+	required := []string{"summary", "short"}
+	if len(station.Next.Outcomes) > 0 {
+		properties["outcome"] = map[string]any{
+			"type": "string", "enum": slices.Sorted(maps.Keys(station.Next.Outcomes)),
+			"description": "The outcome of your work; it decides where the ticket goes next.",
+		}
+		required = append([]string{"outcome"}, required...)
+	}
+	properties["summary"] = map[string]any{
+		"type":        "string",
+		"description": "One or two sentences stated as facts. The person and the next station read it.",
+	}
+	properties["short"] = map[string]any{
+		"type": "string",
+		"description": "The result as a lower-case phrase under about 30 characters, plain text, no markup: " +
+			"`labelled feature`, `PR #130 opened`, `made 2 changes`. It is the line on the station's card.",
+	}
+	// Marshalling maps of strings and string slices cannot fail.
+	schema, _ := json.Marshal(map[string]any{"type": "object", "properties": properties, "required": required})
+	return ToolInfo{
+		Name: "finish",
+		Description: "End your work at this station and move the ticket on. The call is refused, with the reason, " +
+			"if the move is not allowed.",
+		InputSchema: schema,
+	}
+}
+
+func callFinish(_ context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
+	box, ok := s.runner.finishBox(s.run.ID)
+	if !ok {
+		return runEnded, nil
+	}
+	var in map[string]json.RawMessage
+	// Arguments that are not an object leave every field missing, which is refused below.
+	_ = json.Unmarshal(args, &in)
+	_, hasOutcome := in["outcome"]
+	outcome, next, refusal := exitFor(s.station, hasOutcome, stringField(in, "outcome"))
+	if refusal != "" {
+		return ToolResult{Text: refusal, IsError: true}, nil
+	}
+	if next == "" {
+		return refuseOutcome(box, s.station, stringField(in, "outcome")), nil
+	}
+	summary := strings.TrimSpace(stringField(in, "summary"))
+	if summary == "" {
+		return ToolResult{Text: "summary must say in a sentence what you found or did", IsError: true}, nil
+	}
+	short := strings.TrimSpace(stringField(in, "short"))
+	if problem := shortProblem(short); problem != "" {
+		return ToolResult{Text: problem, IsError: true}, nil
+	}
+	f := Finish{
+		Summary: withNextLine(truncateRunes(summary, summaryLimit), next), Short: short, Outcome: outcome, Next: next,
+	}
+	if !box.set(f) {
+		return runEnded, nil
+	}
+	return ToolResult{Text: fmt.Sprintf("Done. Your work at %s is finished and goes on to %s. "+
+		"Stop now: end your turn without another tool call.", stationTitle(s.station.Name), stationTitle(next))}, nil
+}
+
+// exitFor is the outcome, as the definition writes it, and the station the run's exit leads to, or why finish is
+// refused: a station with one exit takes no outcome. At a station with outcomes, a missing or unknown outcome answers
+// neither an exit nor a refusal.
+func exitFor(station definition.Station, outcomeGiven bool, given string) (outcome, next, refusal string) {
+	if len(station.Next.Outcomes) > 0 {
+		if key, ok := matchOutcome(station.Next.Outcomes, given); ok {
+			return key, station.Next.Outcomes[key], ""
+		}
+		return "", "", ""
+	}
+	if station.Next.Station == "" {
+		return "", "", fmt.Sprintf("%s has no next station in the definition, so it cannot be finished", station.Name)
+	}
+	if outcomeGiven {
+		return "", "", fmt.Sprintf("%s has one exit, %s, so finish takes no outcome; call finish again without it",
+			station.Name, station.Next.Station)
+	}
+	return "", station.Next.Station, ""
+}
+
+// matchOutcome is the key of outcomes that given names, ignoring case, surrounding quotes and backticks, and trailing
+// punctuation, as agents write them.
+func matchOutcome(outcomes map[string]string, given string) (string, bool) {
+	given = strings.TrimSpace(given)
+	given = strings.TrimRight(given, ".,;:!?")
+	given = strings.TrimSpace(strings.Trim(given, "\"'`"))
+	given = strings.TrimRight(given, ".,;:!?")
+	if given == "" {
+		return "", false
+	}
+	for _, key := range slices.Sorted(maps.Keys(outcomes)) {
+		if strings.EqualFold(key, given) {
+			return key, true
+		}
+	}
+	return "", false
+}
+
+// refuseOutcome answers a finish whose outcome is missing or unknown: the outcomes to pick from and the tries left,
+// or, once they are used up, that the run has failed.
+func refuseOutcome(box *finishBox, station definition.Station, given string) ToolResult {
+	left, ok := box.refuseOutcome()
+	if !ok {
+		return runEnded
+	}
+	if left <= 0 {
+		return ToolResult{
+			Text: fmt.Sprintf("finish was called %d times without a valid outcome, so the run has failed "+
+				"with %q. Stop now: end your turn without another tool call.", outcomeTries, NoValidOutcomeReason),
+			IsError: true,
+		}
+	}
+	problem := "finish needs an outcome."
+	if strings.TrimSpace(given) != "" {
+		problem = fmt.Sprintf("%q is not an outcome of %s.", given, station.Name)
+	}
+	tries := fmt.Sprintf("%d tries left", left)
+	if left == 1 {
+		tries = "1 try left"
+	}
+	return ToolResult{Text: fmt.Sprintf("%s outcome must be exactly one of:\n%s\nCall finish again with one of them; "+
+		"%s before the run fails.", problem, outcomeLines(station), tries), IsError: true}
+}
+
+// outcomeLines lists each outcome of station with the station it leads to, sorted, one per line.
+func outcomeLines(station definition.Station) string {
+	lines := make([]string, 0, len(station.Next.Outcomes))
+	for _, outcome := range slices.Sorted(maps.Keys(station.Next.Outcomes)) {
+		lines = append(lines, fmt.Sprintf("- `%s`: the ticket goes to **%s**.", outcome,
+			stationTitle(station.Next.Outcomes[outcome])))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// shortProblem is why short is not acceptable, worded for the agent to fix, or "" when it is.
+func shortProblem(short string) string {
+	n := utf8.RuneCountInString(short)
+	switch {
+	case strings.TrimSpace(short) == "":
+		return `short must be a lower-case phrase of about 30 characters that says what happened, such as "PR #130 opened"`
+	case n > shortLimit:
+		return fmt.Sprintf("short is %d characters; keep it under about 30 (the most allowed is %d)", n, shortLimit)
+	case strings.ContainsAny(short, "\n\r"):
+		return "short must be one line"
+	case markup.MatchString(short):
+		return "short is plain text: no markup characters such as backticks, asterisks, underscores, brackets or " +
+			"angle brackets"
+	}
+	return ""
+}
+
+// withNextLine is summary ending in the line "Next: **<title>**", replacing a "Next:" line the agent wrote at its end.
+func withNextLine(summary, next string) string {
+	kept := strings.TrimRightFunc(nextLine.ReplaceAllString(summary, ""), unicode.IsSpace)
+	line := "Next: **" + stationTitle(next) + "**"
+	if kept == "" {
+		return line
+	}
+	return kept + "\n" + line
+}
+
+// stationTitle is how a station's name reads to people: underscores as spaces, the first letter upper case.
+func stationTitle(name string) string {
+	name = strings.ReplaceAll(name, "_", " ")
+	first, size := utf8.DecodeRuneInString(name)
+	if size == 0 {
+		return name
+	}
+	return string(unicode.ToUpper(first)) + name[size:]
+}
+
+// finishSection is the "How to finish" section appended to the prompt, written from the station's exits.
+func finishSection(station definition.Station) string {
+	parts := []string{"## How to finish"}
+	if len(station.Next.Outcomes) == 0 {
+		parts = append(parts, fmt.Sprintf("Call `finish` once, as the last thing you do. It takes no outcome: "+
+			"your work goes on to **%s**.", stationTitle(station.Next.Station)))
+	} else {
+		parts = append(parts, "Call `finish` once, as the last thing you do.",
+			"`outcome` says what your work found and decides where the ticket goes next. It must be exactly one of:")
+		parts = append(parts, outcomeLines(station))
+	}
+	parts = append(parts,
+		"`summary` is one line that states the result as a fact. Do not write a \"Next:\" line; the factory adds it.",
+		"`short` is a lower-case phrase under about 30 characters, plain text with no markup, shown on the "+
+			"station's card. A longer or multi-line phrase is refused.",
+		"If `finish` returns an error, read the reason and call it again.",
+	)
+	return strings.Join(parts, "\n\n")
+}
+
+func stringField(fields map[string]json.RawMessage, name string) string {
+	var v string
+	_ = json.Unmarshal(fields[name], &v)
+	return v
+}
+
+func truncateRunes(s string, limit int) string {
+	if utf8.RuneCountInString(s) <= limit {
+		return s
+	}
+	return string([]rune(s)[:limit])
+}

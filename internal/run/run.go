@@ -44,6 +44,19 @@ type Run struct {
 	EndedAt      time.Time
 	InputTokens  int64
 	OutputTokens int64
+	// Finish is zero unless the run ended done.
+	Finish Finish
+}
+
+// Finish is what the agent handed in through the finish tool.
+type Finish struct {
+	// Summary ends in the line "Next: **<Station>**".
+	Summary string
+	Short   string
+	// Outcome is empty at a station with one exit.
+	Outcome string
+	// Next is the name of the station the run's exit leads to, or "end".
+	Next string
 }
 
 // Elapsed is how long the run has taken: up to now while running, else up to its end.
@@ -60,6 +73,13 @@ type RunningRun struct {
 	Letter string
 	Number int
 	Repo   string
+}
+
+// StationRun is a running run with the factory and station its work item is at.
+type StationRun struct {
+	RunningRun
+	Factory string
+	Station string
 }
 
 // Entry is one thing that happened in a run, oldest first: the issue it started from, a message, the outcome.

@@ -129,16 +129,12 @@ func triggerLabels(def definition.Definition) (factoryLabel, trigger string) {
 func newPoller(opts startOptions, cfg config.Config, def definition.Definition, s *store.Store,
 	logger *slog.Logger,
 ) *workitem.Poller {
-	tokens := opts.githubTokens
-	if tokens == nil {
-		tokens = github.EnvOrGH{LookupEnv: os.LookupEnv, GHToken: github.GHAuthToken("gh")}
-	}
 	repos := make([]string, 0, len(cfg.Repos))
 	for _, r := range cfg.Repos {
 		repos = append(repos, r.GitHub)
 	}
 	return &workitem.Poller{
-		Issues:     &github.Client{BaseURL: opts.githubURL, HTTP: &http.Client{Timeout: 30 * time.Second}, Tokens: tokens},
+		Issues:     newGitHubClient(opts),
 		Store:      s,
 		Definition: def,
 		Repos:      repos,
@@ -146,6 +142,15 @@ func newPoller(opts startOptions, cfg config.Config, def definition.Definition, 
 		Logger:     logger,
 		Now:        time.Now,
 	}
+}
+
+// newGitHubClient reads GitHub with the token from opts, else GITHUB_TOKEN, else `gh auth token`.
+func newGitHubClient(opts startOptions) *github.Client {
+	tokens := opts.githubTokens
+	if tokens == nil {
+		tokens = github.EnvOrGH{LookupEnv: os.LookupEnv, GHToken: github.GHAuthToken("gh")}
+	}
+	return &github.Client{BaseURL: opts.githubURL, HTTP: &http.Client{Timeout: 30 * time.Second}, Tokens: tokens}
 }
 
 // serveHome serves until ctx is done, then shuts the server down and returns 0; listen opens the config's address.
@@ -193,14 +198,15 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		}
 	}()
 	events := &agentrun.Events{}
-	runner := &agentrun.Runner{
-		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
-		MaxWorking: cfg.MaxWorking, Events: events,
-	}
 	listener, err := listen(cfg.Listen)
 	if err != nil {
 		fmt.Fprintf(stderr, "listen on %s: %v\n", cfg.Listen, err)
 		return 1
+	}
+	runner := &agentrun.Runner{
+		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
+		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
+		Issues: newGitHubClient(opts),
 	}
 	if err := runner.Recover(ctx); err != nil {
 		_ = listener.Close()
@@ -212,7 +218,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	server := &http.Server{
 		Handler: httpapi.New(logger, s, events, listener.Addr().String(), cfg.SessionIdleDays, time.Now,
-			workItems, runner),
+			workItems, runner, runner),
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 		// Requests end with ctx, so open event streams do not hold Shutdown until its timeout.
