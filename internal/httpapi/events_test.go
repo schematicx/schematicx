@@ -73,8 +73,6 @@ func (s eventStream) rest() []streamEvent {
 	}
 }
 
-// openEvents opens GET path with a session and returns its status, its Content-Type and its events; reading fails
-// rather than hangs shortly before the test binary's own deadline.
 func openEvents(t *testing.T, f fixture, path string) (status int, contentType string, stream eventStream) {
 	t.Helper()
 	ctx, cancel := streamContext(t)
