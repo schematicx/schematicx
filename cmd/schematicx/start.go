@@ -173,7 +173,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	}
 	runner := &agentrun.Runner{
 		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
-		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(),
+		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
 	}
 	if err := runner.Recover(ctx); err != nil {
 		_ = listener.Close()

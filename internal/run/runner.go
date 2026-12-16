@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -95,6 +96,9 @@ type Runner struct {
 	Listen string
 	// FinishGrace is how long claude may take to exit after finish ended the run; zero means DefaultFinishGrace.
 	FinishGrace time.Duration
+	// DesignHosts are the hosts fetch_design may download from; DesignClient downloads, nil meaning a plain client.
+	DesignHosts  []string
+	DesignClient *http.Client
 
 	wakeOnce sync.Once
 	wake     chan struct{}
@@ -337,7 +341,7 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, erro
 func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkItem) error {
 	factory, station, found := r.station(w)
 	log := r.Logger.With("work_item", w.Ref(), "run", runID)
-	box := r.openFinishBox(runID)
+	box := r.openFinishBox(runID, w.Body)
 	// The box stays open until the run has ended, so a finish call in between answers that the run has ended.
 	defer r.closeFinishBox(runID)
 	var reason string
@@ -703,8 +707,8 @@ func (r *Runner) mcpConfig(token string) (string, error) {
 func claudeArgs(prompt string, factory definition.Factory, station definition.Station, mcpConfig string) []string {
 	tools := append([]string{}, alwaysAllowed...)
 	tools = append(tools, builtinTools(station)...)
-	for _, name := range offeredToolNames() {
-		tools = append(tools, mcpToolPrefix+name)
+	for _, t := range offeredAt(station) {
+		tools = append(tools, mcpToolPrefix+t.name)
 	}
 	args := []string{
 		"-p", prompt, "--output-format", "stream-json", "--verbose", "--allowedTools", strings.Join(tools, ","),

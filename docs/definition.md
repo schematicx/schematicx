@@ -88,6 +88,15 @@ The engine works these out, so a station never states them:
 | `approval` | `person_approval` (default): a person approves their work before it merges. `none`: the factory merges it on its own. |
 | `into` | The factory that builds the issues. Default: the station's own. |
 
+## Design fetch tool
+
+`fetch_design` downloads the design files an issue names, one per line as `Design: <url> sha256:<hex>`, into the worktree's `design/` folder, which git ignores. It takes no arguments. A file is written only when its URL is `https`, its host is in `design_hosts` in the home's `config.yaml` (case-insensitive), it is at most 10 MB and its SHA-256 matches the hex; otherwise nothing is written for it. The answer lists each file written and each skipped with the reason, and is an error only when nothing could be written.
+
+```yaml
+# config.yaml
+design_hosts: [figma.example.com, assets.example.org]
+```
+
 ## pr-summary.md
 
 The prompt that writes the description of each PR the factory opens. Optional: without it, a built-in prompt is used.

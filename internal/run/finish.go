@@ -40,6 +40,8 @@ type finishBox struct {
 	failure  string
 	refusals int
 	done     chan struct{}
+	// body is the work item's issue body, where fetch_design finds the design files to fetch.
+	body string
 }
 
 // set keeps f and closes done, or answers false when the run has finished already.
@@ -94,13 +96,14 @@ func (b *finishBox) result() (Finish, bool) {
 }
 
 // openFinishBox makes the box where finish hands in run runID's result; until it is closed, finish calls go to it.
-func (r *Runner) openFinishBox(runID int64) *finishBox {
+// body is the run's work item's issue body.
+func (r *Runner) openFinishBox(runID int64, body string) *finishBox {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.finishes == nil {
 		r.finishes = map[int64]*finishBox{}
 	}
-	box := &finishBox{done: make(chan struct{})}
+	box := &finishBox{done: make(chan struct{}), body: body}
 	r.finishes[runID] = box
 	return box
 }

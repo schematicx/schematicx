@@ -24,7 +24,7 @@ const (
 // OKFinishArgs are the finish arguments the header's finish_ok hands in.
 const OKFinishArgs = `{"summary":"The button gets the label Save.","short":"labelled the button"}`
 
-// Main acts as the MCP client and exits when the test binary was run by a fake claude's finish; else it returns.
+// Main acts as the MCP client and exits when the test binary was run by a fake claude's tool call; else it returns.
 // Call it first in TestMain.
 func Main() {
 	tool := os.Getenv(envTool)
@@ -38,9 +38,10 @@ func Main() {
 	os.Exit(0)
 }
 
-// Header opens a fake claude's sh script. It defines `finish ARGS [OUT]`, which calls finish with the JSON ARGS on the
-// run's MCP endpoint as claude would, writing the JSON-RPC answer to OUT when given and exiting 9 when the call fails,
-// and `finish_ok`, which calls finish with OKFinishArgs. $mcp_config is the --mcp-config claude got.
+// Header opens a fake claude's sh script. It defines `tool NAME ARGS [OUT]`, which calls the tool NAME with the JSON
+// ARGS on the run's MCP endpoint as claude would, writing the JSON-RPC answer to OUT when given and exiting 9 when the
+// call fails, `finish ARGS [OUT]`, which calls finish that way, and `finish_ok`, which calls finish with OKFinishArgs.
+// $mcp_config is the --mcp-config claude got.
 func Header(t testing.TB) string {
 	t.Helper()
 	self, err := os.Executable()
@@ -49,8 +50,9 @@ func Header(t testing.TB) string {
 	}
 	return `mcp_config=; prev=
 for a in "$@"; do [ "$prev" = --mcp-config ] && mcp_config=$a; prev=$a; done
-finish() { ` + envTool + `=finish ` + envArgs + `="$1" ` + envOut + `="$2" ` + envMCPConfig + `="$mcp_config" '` +
+tool() { ` + envTool + `="$1" ` + envArgs + `="$2" ` + envOut + `="$3" ` + envMCPConfig + `="$mcp_config" '` +
 		self + `' || exit 9; }
+finish() { tool finish "$1" "$2"; }
 finish_ok() { finish '` + OKFinishArgs + `'; }
 `
 }

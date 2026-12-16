@@ -52,6 +52,12 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 // stationModel is set. The runner's MCP endpoints are served by the real router.
 func newFixture(t *testing.T, stationModel string) fixture {
 	t.Helper()
+	return newFixtureWithBody(t, stationModel, "The save button has no label.")
+}
+
+// newFixtureWithBody is newFixture with body as G-1's issue body.
+func newFixtureWithBody(t *testing.T, stationModel, body string) fixture {
+	t.Helper()
 	clone := t.TempDir()
 	gitIn(t, clone, "init", "--quiet")
 	gitIn(t, clone, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "init")
@@ -67,7 +73,7 @@ func newFixture(t *testing.T, stationModel string) fixture {
 	t.Cleanup(func() { _ = s.Close() })
 	_, err = s.InsertWorkItem(t.Context(), workitem.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button",
-		Body: "The save button has no label.", Author: "octocat", IssueCreatedAt: now.Add(-time.Hour),
+		Body: body, Author: "octocat", IssueCreatedAt: now.Add(-time.Hour),
 		Station: "implement", CreatedAt: now.Add(-time.Minute),
 	})
 	if err != nil {

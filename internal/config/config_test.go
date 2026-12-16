@@ -205,3 +205,38 @@ func TestLoad_ReadsAMaxWorkingOfOne(t *testing.T) {
 		t.Errorf("max_working = %d, want 1", got.MaxWorking)
 	}
 }
+
+func TestLoad_ReadsTheDesignHosts(t *testing.T) {
+	// Given a config file listing two design hosts
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	data := "design_hosts: [figma.example.com, assets.example.org]\n"
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When loading it
+	got, err := Load(path)
+	// Then it holds both hosts in order
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if diff := cmp.Diff([]string{"figma.example.com", "assets.example.org"}, got.DesignHosts); diff != "" {
+		t.Errorf("design hosts (-want +got):\n%s", diff)
+	}
+}
+
+func TestLoad_RejectsAMisspelledDesignHostsKey(t *testing.T) {
+	// Given a config file with design_host instead of design_hosts
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("design_host: [figma.example.com]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When loading it
+	_, err := Load(path)
+
+	// Then it fails naming the key
+	if err == nil || !strings.Contains(err.Error(), "design_host") {
+		t.Errorf("load error = %v, want one naming design_host", err)
+	}
+}
