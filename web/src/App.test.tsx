@@ -239,6 +239,9 @@ const FAILED_ITEM: WorkItemDetailResponse = {
     failureReason: "Stopped at the 30-minute time limit.",
     entries: [{ kind: "failed", at: "2026-12-02T10:00:00Z", text: "Stopped at the 30-minute time limit." }],
   },
+  agents: [
+    { station: ITEMS[1]!.station, number: 1, status: "failed", startedAt: "2026-12-02T09:30:00Z", endedAt: "2026-12-02T10:00:00Z" },
+  ],
 };
 
 test("Given a work item the server does not know When its page loads Then it shows not found with a way back to the list", async () => {
@@ -492,6 +495,7 @@ const RUNNING_ITEM: WorkItemDetailResponse = {
     elapsedSeconds: 252,
     entries: [{ kind: "message", text: "I’ll read the invoice export first." }],
   },
+  agents: [{ station: ITEMS[0]!.station, number: 1, status: "running", startedAt: "2026-12-03T14:20:00Z" }],
 };
 
 const SECOND_MESSAGE = { kind: "message", text: "Adding the CSV writer now." } as const;

@@ -108,6 +108,7 @@ func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string,
 	guarded.HandleFunc("GET /api/session", a.session)
 	guarded.HandleFunc("GET /api/work-items", a.listWorkItems)
 	guarded.HandleFunc("GET /api/work-items/{id}", a.getWorkItem)
+	guarded.HandleFunc("GET /api/work-items/{id}/agents/{station}/{number}", a.getAgent)
 	guarded.HandleFunc("GET /api/work-items/{id}/events", a.workItemEvents)
 	guarded.HandleFunc("POST /api/work-items/{id}/retry", a.retryWorkItem)
 	guarded.HandleFunc("/api/", a.notFound)
@@ -288,15 +289,28 @@ type runWire struct {
 	Entries        []json.RawMessage `json:"entries"`
 }
 
+type agentWire struct {
+	Station   string `json:"station"`
+	Number    int    `json:"number"`
+	Status    string `json:"status"`
+	StartedAt string `json:"startedAt"`
+	EndedAt   string `json:"endedAt,omitempty"`
+	Outcome   string `json:"outcome,omitempty"`
+	Short     string `json:"short,omitempty"`
+}
+
 type workItemDetailResponse struct {
 	workItemWire
-	Seq int64   `json:"seq"`
-	Run runWire `json:"run"`
+	Seq    int64       `json:"seq"`
+	Run    runWire     `json:"run"`
+	Agents []agentWire `json:"agents"`
 }
 
 // getWorkItem handles GET /api/work-items/{id}, where id is a reference such as G-12 in either letter case: the work
-// item at the state of its latest run, its change count, and that run with its entries. A work item without a run yet
-// shows a running run without entries, started when it was admitted. An unknown id answers 404.
+// item at the state of its latest run, its change count, that run with its entries, and its agents, one per visit to a
+// station, oldest first, each at the state of its latest run. A work item without a run yet shows a running run
+// without entries, started when it was admitted, and one running agent at its station, number 1. An unknown id
+// answers 404.
 func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
 	letter, number, ok := parseRef(r.PathValue("id"))
 	if !ok {
@@ -312,33 +326,100 @@ func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
 		a.internalError(w, r, err)
 		return
 	}
-	latest := shownRun(d.Item, d.Run)
 	now := a.now()
-	entries := make([]json.RawMessage, 0, len(d.Entries))
-	for _, e := range d.Entries {
-		wire, err := entryWire(e)
-		if err != nil {
-			a.internalError(w, r, err)
-			return
-		}
-		entries = append(entries, wire)
-	}
-	runBody := runWire{
-		StartedAt:      formatTime(latest.StartedAt),
-		ElapsedSeconds: seconds(latest.Elapsed(now)),
-		Entries:        entries,
-	}
-	if !latest.EndedAt.IsZero() {
-		runBody.EndedAt = formatTime(latest.EndedAt)
-	}
-	if latest.Status == run.Failed {
-		runBody.FailureReason = latest.FailureReason
+	runBody, err := toRunWire(shownRun(d.Item, d.Run), d.Entries, now)
+	if err != nil {
+		a.internalError(w, r, err)
+		return
 	}
 	a.writeJSON(w, r, http.StatusOK, workItemDetailResponse{
 		workItemWire: toWorkItemWire(d.Item, d.Run, now),
 		Seq:          d.Seq,
 		Run:          runBody,
+		Agents:       toAgentWires(d.Item, d.Agents),
 	})
+}
+
+// toAgentWires shows each agent at the state of its latest run; a work item without a run has one running agent.
+func toAgentWires(item workitem.WorkItem, agents []run.Run) []agentWire {
+	if len(agents) == 0 {
+		return []agentWire{{
+			Station: item.Station, Number: 1, Status: string(run.Running), StartedAt: formatTime(item.CreatedAt),
+		}}
+	}
+	wires := make([]agentWire, 0, len(agents))
+	for _, agent := range agents {
+		shown := shownRun(item, &agent)
+		wire := agentWire{
+			Station:   shown.Station,
+			Number:    shown.Number,
+			Status:    string(shown.Status),
+			StartedAt: formatTime(shown.StartedAt),
+		}
+		if !shown.EndedAt.IsZero() {
+			wire.EndedAt = formatTime(shown.EndedAt)
+		}
+		if shown.Status == run.Done {
+			wire.Outcome, wire.Short = shown.Finish.Outcome, shown.Finish.Short
+		}
+		wires = append(wires, wire)
+	}
+	return wires
+}
+
+// toRunWire is shown, a run as the client sees it, with its entries in the shape of RunEntryWire.
+func toRunWire(shown *run.Run, entries []run.Entry, now time.Time) (runWire, error) {
+	wires := make([]json.RawMessage, 0, len(entries))
+	for _, e := range entries {
+		wire, err := entryWire(e)
+		if err != nil {
+			return runWire{}, err
+		}
+		wires = append(wires, wire)
+	}
+	body := runWire{
+		StartedAt:      formatTime(shown.StartedAt),
+		ElapsedSeconds: seconds(shown.Elapsed(now)),
+		Entries:        wires,
+	}
+	if !shown.EndedAt.IsZero() {
+		body.EndedAt = formatTime(shown.EndedAt)
+	}
+	if shown.Status == run.Failed {
+		body.FailureReason = shown.FailureReason
+	}
+	return body, nil
+}
+
+// getAgent handles GET /api/work-items/{id}/agents/{station}/{number}: the latest run of agent number at station of
+// the work item id, with its entries, in the shape of run in GET /api/work-items/{id}. An unknown work item, station
+// or number, or a number that is not a positive integer, answers 404.
+func (a *api) getAgent(w http.ResponseWriter, r *http.Request) {
+	letter, number, ok := parseRef(r.PathValue("id"))
+	agentNumber, err := strconv.Atoi(r.PathValue("number"))
+	if !ok || err != nil || agentNumber <= 0 {
+		a.writeError(w, r, http.StatusNotFound, "no such agent")
+		return
+	}
+	agent, err := a.store.AgentRun(r.Context(), letter, number, r.PathValue("station"), agentNumber)
+	if errors.Is(err, store.ErrNotFound) {
+		a.writeError(w, r, http.StatusNotFound, "no such agent")
+		return
+	}
+	if err != nil {
+		a.internalError(w, r, err)
+		return
+	}
+	shown := agent.Run
+	if shown.Status == run.Queued {
+		shown.Status = run.Running
+	}
+	body, err := toRunWire(&shown, agent.Entries, a.now())
+	if err != nil {
+		a.internalError(w, r, err)
+		return
+	}
+	a.writeJSON(w, r, http.StatusOK, body)
 }
 
 // retryWorkItem handles POST /api/work-items/{id}/retry: it runs a work item whose latest run failed again as a new

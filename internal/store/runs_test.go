@@ -639,6 +639,144 @@ func TestEarlierAgents_ListsNoneForAWorkItemAtItsFirstAgent(t *testing.T) {
 	}
 }
 
+// buildReviewBuild takes G-1 implement → review (outcome changes) → implement, and returns the three runs' ids; the
+// second implement run is running.
+func buildReviewBuild(t *testing.T, s *Store) (first, review, second int64) {
+	t.Helper()
+	first, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	built := run.Finish{Summary: "Built it.\nNext: **Review**", Short: "built it", Next: "review"}
+	if _, _, _, err := s.FinishRunAndMove(t.Context(), first, newEntry(t, run.KindDone), built,
+		admitted.Add(time.Minute)); err != nil {
+		t.Fatalf("finish implement: %v", err)
+	}
+	review, _, err = s.StartRun(t.Context(), "g", 1, admitted.Add(2*time.Minute), newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start review: %v", err)
+	}
+	reviewed := run.Finish{
+		Summary: "Needs tests.\nNext: **Implement**", Short: "needs tests", Outcome: "changes", Next: "implement",
+	}
+	if _, _, _, err := s.FinishRunAndMove(t.Context(), review, newEntry(t, run.KindDone), reviewed,
+		admitted.Add(3*time.Minute)); err != nil {
+		t.Fatalf("finish review: %v", err)
+	}
+	second, _, err = s.StartRun(t.Context(), "g", 1, admitted.Add(4*time.Minute), newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start implement again: %v", err)
+	}
+	return first, review, second
+}
+
+type agentSeen struct {
+	Station string
+	Number  int
+	Status  run.Status
+	Outcome string
+	Short   string
+}
+
+func agentsSeen(agents []run.Run) []agentSeen {
+	seen := make([]agentSeen, 0, len(agents))
+	for _, a := range agents {
+		seen = append(seen, agentSeen{a.Station, a.Number, a.Status, a.Finish.Outcome, a.Finish.Short})
+	}
+	return seen
+}
+
+func TestWorkItemDetail_ListsEachAgentOnceInStartOrderWithItsLatestRun(t *testing.T) {
+	// Given G-1 that went implement → review → implement
+	s := openRunStore(t)
+	_, _, second := buildReviewBuild(t, s)
+
+	// When reading G-1
+	d := readG1(t, s)
+
+	// Then its agents are implement 1 done, review 1 done with changes and implement 2 running
+	want := []agentSeen{
+		{"implement", 1, run.Done, "", "built it"},
+		{"review", 1, run.Done, "changes", "needs tests"},
+		{"implement", 2, run.Running, "", ""},
+	}
+	if diff := cmp.Diff(want, agentsSeen(d.Agents)); diff != "" {
+		t.Errorf("agents (-want +got):\n%s", diff)
+	}
+	if d.Agents[2].ID != second {
+		t.Errorf("last agent's run = %d, want %d", d.Agents[2].ID, second)
+	}
+}
+
+func TestWorkItemDetail_ListsARetriedAgentOnceWithItsLatestRunsStatus(t *testing.T) {
+	// Given G-1 whose first agent failed and was queued again
+	s := openRunStore(t)
+	runID := failedRun(t, s)
+	if _, err := s.QueueRun(t.Context(), "g", 1, run.Failed, admitted); err != nil {
+		t.Fatalf("QueueRun: %v", err)
+	}
+
+	// When reading G-1
+	d := readG1(t, s)
+
+	// Then it has one agent, implement 1, at its queued run
+	want := []agentSeen{{"implement", 1, run.Queued, "", ""}}
+	if diff := cmp.Diff(want, agentsSeen(d.Agents)); diff != "" {
+		t.Errorf("agents (-want +got):\n%s", diff)
+	}
+	if d.Agents[0].ID == runID {
+		t.Errorf("agent's run = %d, the failed one; want the queued one", runID)
+	}
+}
+
+func TestAgentRun_AnswersTheAgentsLatestRunWithItsEntries(t *testing.T) {
+	// Given G-1 that went implement → review → implement
+	s := openRunStore(t)
+	first, _, _ := buildReviewBuild(t, s)
+
+	// When reading agent implement 1 of g-1
+	got, err := s.AgentRun(t.Context(), "g", 1, "implement", 1)
+	// Then it is the first run, done at its end, with its issue and done entries
+	if err != nil {
+		t.Fatalf("AgentRun: %v", err)
+	}
+	if got.Run.ID != first || got.Run.Status != run.Done || !got.Run.EndedAt.Equal(admitted.Add(time.Minute)) {
+		t.Errorf("run %+v, want run %d done at %v", got.Run, first, admitted.Add(time.Minute))
+	}
+	kinds := make([]string, 0, len(got.Entries))
+	for _, e := range got.Entries {
+		kinds = append(kinds, e.Kind)
+	}
+	if diff := cmp.Diff([]string{run.KindIssue, run.KindDone}, kinds); diff != "" {
+		t.Errorf("entry kinds (-want +got):\n%s", diff)
+	}
+}
+
+func TestAgentRun_AnswersErrNotFoundForAnUnknownWorkItemOrAgent(t *testing.T) {
+	// Given G-1 that went implement → review → implement
+	s := openRunStore(t)
+	buildReviewBuild(t, s)
+
+	for _, tc := range []struct {
+		name, letter, station string
+		number, agent         int
+	}{
+		{"unknown work item", "g", "implement", 2, 1},
+		{"unknown station", "g", "nope", 1, 1},
+		{"unknown number", "g", "implement", 1, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// When reading the agent
+			_, err := s.AgentRun(t.Context(), tc.letter, tc.number, tc.station, tc.agent)
+
+			// Then it answers ErrNotFound
+			if !errors.Is(err, ErrNotFound) {
+				t.Errorf("AgentRun = %v, want ErrNotFound", err)
+			}
+		})
+	}
+}
+
 func TestStartRun_StoresEveryEntryInOrderAndReturnsTheSeqAfterTheLast(t *testing.T) {
 	// Given G-1 without a run
 	s := openRunStore(t)

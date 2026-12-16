@@ -176,6 +176,39 @@ func (q *Queries) InsertRunEntry(ctx context.Context, arg InsertRunEntryParams) 
 	return err
 }
 
+const latestRunOfAgent = `-- name: LatestRunOfAgent :one
+SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens, mcp_token_hash, finish_summary, finish_short, finish_outcome, finish_next, station, agent_number FROM runs WHERE work_item_id = ? AND station = ? AND agent_number = ? ORDER BY id DESC LIMIT 1
+`
+
+type LatestRunOfAgentParams struct {
+	WorkItemID  int64
+	Station     string
+	AgentNumber int64
+}
+
+func (q *Queries) LatestRunOfAgent(ctx context.Context, arg LatestRunOfAgentParams) (Run, error) {
+	row := q.db.QueryRowContext(ctx, latestRunOfAgent, arg.WorkItemID, arg.Station, arg.AgentNumber)
+	var i Run
+	err := row.Scan(
+		&i.ID,
+		&i.WorkItemID,
+		&i.Status,
+		&i.FailureReason,
+		&i.StartedAt,
+		&i.EndedAt,
+		&i.InputTokens,
+		&i.OutputTokens,
+		&i.McpTokenHash,
+		&i.FinishSummary,
+		&i.FinishShort,
+		&i.FinishOutcome,
+		&i.FinishNext,
+		&i.Station,
+		&i.AgentNumber,
+	)
+	return i, err
+}
+
 const latestRunOfWorkItem = `-- name: LatestRunOfWorkItem :one
 SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens, mcp_token_hash, finish_summary, finish_short, finish_outcome, finish_next, station, agent_number FROM runs WHERE work_item_id = ? ORDER BY id DESC LIMIT 1
 `
@@ -201,6 +234,54 @@ func (q *Queries) LatestRunOfWorkItem(ctx context.Context, workItemID int64) (Ru
 		&i.AgentNumber,
 	)
 	return i, err
+}
+
+const listAgentRuns = `-- name: ListAgentRuns :many
+SELECT r.id, r.work_item_id, r.status, r.failure_reason, r.started_at, r.ended_at, r.input_tokens, r.output_tokens, r.mcp_token_hash, r.finish_summary, r.finish_short, r.finish_outcome, r.finish_next, r.station, r.agent_number FROM runs r
+WHERE r.work_item_id = ?1
+    AND r.id = (SELECT MAX(v.id) FROM runs v
+        WHERE v.work_item_id = r.work_item_id AND v.station = r.station AND v.agent_number = r.agent_number)
+ORDER BY (SELECT MIN(v.id) FROM runs v
+    WHERE v.work_item_id = r.work_item_id AND v.station = r.station AND v.agent_number = r.agent_number)
+`
+
+func (q *Queries) ListAgentRuns(ctx context.Context, workItemID int64) ([]Run, error) {
+	rows, err := q.db.QueryContext(ctx, listAgentRuns, workItemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Run
+	for rows.Next() {
+		var i Run
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkItemID,
+			&i.Status,
+			&i.FailureReason,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.McpTokenHash,
+			&i.FinishSummary,
+			&i.FinishShort,
+			&i.FinishOutcome,
+			&i.FinishNext,
+			&i.Station,
+			&i.AgentNumber,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listEarlierAgents = `-- name: ListEarlierAgents :many

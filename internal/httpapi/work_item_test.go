@@ -20,8 +20,9 @@ type WorkItem = workItemWire
 // workItemDetailResponse mirrors WorkItemDetailResponse in web/src/types.ts.
 type workItemDetailResponse struct {
 	WorkItem
-	Seq int64   `json:"seq"`
-	Run runWire `json:"run"`
+	Seq    int64       `json:"seq"`
+	Run    runWire     `json:"run"`
+	Agents []agentWire `json:"agents"`
 }
 
 // runWire mirrors RunWire in web/src/types.ts, with entries left as JSON objects.
@@ -131,6 +132,10 @@ func TestGetWorkItem_AnswersTheRunWithItsEntriesAndTheChangeCount(t *testing.T) 
 				{"kind": "done", "at": "2026-12-16T08:57:00Z", "text": "Labelled."},
 			},
 		},
+		Agents: []agentWire{{
+			Station: "implement", Number: 1, Status: "done", StartedAt: "2026-12-16T08:52:00Z",
+			EndedAt: "2026-12-16T08:57:00Z",
+		}},
 	}
 	if diff := cmp.Diff(want, decodeDetail(t, body)); diff != "" {
 		t.Errorf("work item (-want +got):\n%s", diff)
@@ -204,6 +209,9 @@ func TestGetWorkItem_ShowsAWorkItemWithoutARunAsRunningSinceItsAdmission(t *test
 			Status: "running", StartedAt: "2026-12-16T08:55:00Z", ElapsedSeconds: &elapsed,
 		},
 		Run: runWire{StartedAt: "2026-12-16T08:55:00Z", ElapsedSeconds: 300, Entries: []map[string]any{}},
+		Agents: []agentWire{{
+			Station: "implement", Number: 1, Status: "running", StartedAt: "2026-12-16T08:55:00Z",
+		}},
 	}
 	if diff := cmp.Diff(want, decodeDetail(t, body)); diff != "" {
 		t.Errorf("work item (-want +got):\n%s", diff)
