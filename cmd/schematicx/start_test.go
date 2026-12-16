@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/schematicx/schematicx/internal/config"
 )
 
 type startResult struct {
@@ -152,5 +154,90 @@ func TestStart_FailsNamingInitWhenTheHomeHasNoConfig(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, "schematicx.db")); err == nil {
 		t.Errorf("start created the database in a home without config")
+	}
+}
+
+// rewriteConfig loads the home's config.yaml, applies change and writes it back.
+func rewriteConfig(t *testing.T, home string, change func(*config.Config)) {
+	t.Helper()
+	path := filepath.Join(home, "config.yaml")
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change(&cfg)
+	if err := config.Write(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func freeAddress(t *testing.T) string {
+	t.Helper()
+	var lc net.ListenConfig
+	listener, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return addr
+}
+
+func TestStart_RefusesAZeroSessionIdleDaysWithoutListening(t *testing.T) {
+	// Given a home whose config listens on a free address with session_idle_days 0
+	home := t.TempDir()
+	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+	addr := freeAddress(t)
+	rewriteConfig(t, home, func(c *config.Config) {
+		c.Listen = addr
+		c.SessionIdleDays = 0
+	})
+
+	// When running start
+	code, stdout, stderr := runCommand("start", "--home", home)
+
+	// Then it exits 2 naming session_idle_days, prints no address, and nothing accepts a connection there
+	if code != 2 {
+		t.Errorf("start = %d, want 2", code)
+	}
+	if !strings.Contains(stderr, "session_idle_days") {
+		t.Errorf("stderr %q does not name session_idle_days", stderr)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want no address", stdout)
+	}
+	var d net.Dialer
+	if conn, err := d.DialContext(t.Context(), "tcp", addr); err == nil {
+		_ = conn.Close()
+		t.Errorf("a connection to %s was accepted", addr)
+	}
+}
+
+func TestStart_WarnsOnStderrForANonDefaultListenAddress(t *testing.T) {
+	// Given a home whose config listens on 127.0.0.1:0 without session_idle_days
+	home := t.TempDir()
+	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+	path := filepath.Join(home, "config.yaml")
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("definition: "+cfg.Definition+"\nlisten: 127.0.0.1:0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When starting, serving one request and stopping
+	base, stop := startOnFreePort(t, home)
+	httpGet(t, base+"/")
+	result := stop()
+
+	// Then stderr warns naming the address and the 7-day session, and stdout is exactly the address line
+	if !strings.Contains(result.stderr, "127.0.0.1:0") || !strings.Contains(result.stderr, "7 days") {
+		t.Errorf("stderr = %q, want a warning naming 127.0.0.1:0 and 7 days", result.stderr)
+	}
+	if want := base + "/\n"; result.stdout != want {
+		t.Errorf("stdout = %q, want %q", result.stdout, want)
 	}
 }
