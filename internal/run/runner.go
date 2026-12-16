@@ -45,7 +45,7 @@ type Store interface {
 }
 
 // Runner starts a run for each work item that has none: a worktree of its repo's clone, `claude -p` in it, and the
-// output stream stored as entries.
+// output stream stored as entries. At most MaxWorking runs go at once.
 type Runner struct {
 	Store      Store
 	Definition definition.Definition
@@ -54,11 +54,16 @@ type Runner struct {
 	Home string
 	// Interval is the time between looks for work; zero means DefaultInterval.
 	Interval time.Duration
-	Logger   *slog.Logger
-	Now      func() time.Time
+	// MaxWorking is how many runs may go at once; zero means config.DefaultMaxWorking.
+	MaxWorking int
+	Logger     *slog.Logger
+	Now        func() time.Time
 
 	wakeOnce sync.Once
 	wake     chan struct{}
+
+	mu      sync.Mutex
+	working int
 }
 
 // Wake makes a running Run look for work at once rather than at its next tick. It never blocks.
@@ -74,7 +79,8 @@ func (r *Runner) wakeChan() chan struct{} {
 	return r.wake
 }
 
-// Run looks for work at once, then on every tick or Wake, until ctx is done, logging each failure.
+// Run looks for work at once, then on every tick, Wake or end of a run, until ctx is done, logging each failure. It
+// returns once the runs it started have stopped.
 func (r *Runner) Run(ctx context.Context) {
 	interval := r.Interval
 	if interval <= 0 {
@@ -83,9 +89,16 @@ func (r *Runner) Run(ctx context.Context) {
 	wake := r.wakeChan()
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	for {
-		if err := r.RunOnce(ctx); err != nil && ctx.Err() == nil {
+	var runs sync.WaitGroup
+	defer runs.Wait()
+	logFailure := func(err error) {
+		if ctx.Err() == nil {
 			r.Logger.Error("run work items", "err", err)
+		}
+	}
+	for {
+		if _, err := r.startWaiting(ctx, &runs, logFailure); err != nil {
+			logFailure(err)
 		}
 		select {
 		case <-ctx.Done():
@@ -96,48 +109,119 @@ func (r *Runner) Run(ctx context.Context) {
 	}
 }
 
-// RunOnce runs, one after another, every work item that has never had a run, oldest first. A run that cannot start
-// or fails is stored as failed; only a failing store ends RunOnce early.
+// RunOnce runs every work item that has never had a run, oldest first and at most MaxWorking at once, and returns
+// when they have all ended. A run that cannot start or fails is stored as failed; only a failing store ends RunOnce
+// early, after the runs already going have ended.
 func (r *Runner) RunOnce(ctx context.Context) error {
-	items, err := r.Store.ListWorkItemsWithoutRun(ctx)
-	if err != nil {
-		return err
+	var runs sync.WaitGroup
+	var mu sync.Mutex
+	var failure error
+	failed := func(err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		failure = errors.Join(failure, err)
 	}
-	for _, w := range items {
-		if err := ctx.Err(); err != nil {
-			return err
+	failedErr := func() error {
+		mu.Lock()
+		defer mu.Unlock()
+		return failure
+	}
+	wake := r.wakeChan()
+	for {
+		left, err := r.startWaiting(ctx, &runs, failed)
+		if err != nil || failedErr() != nil || (!left && r.workingCount() == 0) {
+			runs.Wait()
+			return errors.Join(err, failedErr())
 		}
-		if err := r.runItem(ctx, w); err != nil {
-			return err
+		select {
+		case <-ctx.Done():
+			runs.Wait()
+			return errors.Join(ctx.Err(), failedErr())
+		case <-wake:
 		}
 	}
-	return nil
 }
 
-func (r *Runner) runItem(ctx context.Context, w workitem.WorkItem) error {
-	ref := w.Ref()
-	factory, station, found := r.station(w)
+// startWaiting starts runs for work items without one, oldest first, while fewer than MaxWorking are going. Each run
+// goes on in runs, reports a failing store to failed and wakes the runner when it ends. left says whether work items
+// may be waiting for a free place; the error is only a failing store or ctx ending.
+func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed func(error)) (left bool, err error) {
+	if r.workingCount() >= r.maxWorking() {
+		return true, nil
+	}
+	items, err := r.Store.ListWorkItemsWithoutRun(ctx)
+	if err != nil {
+		return false, err
+	}
+	for i, w := range items {
+		if r.workingCount() >= r.maxWorking() {
+			return i < len(items), nil
+		}
+		if err := ctx.Err(); err != nil {
+			return true, err
+		}
+		runID, err := r.startRun(ctx, w)
+		if err != nil {
+			return true, err
+		}
+		r.addWorking(1)
+		runs.Go(func() {
+			defer r.Wake()
+			defer r.addWorking(-1)
+			if err := r.runStarted(ctx, runID, w); err != nil {
+				failed(err)
+			}
+		})
+	}
+	return false, nil
+}
+
+func (r *Runner) maxWorking() int {
+	if r.MaxWorking <= 0 {
+		return config.DefaultMaxWorking
+	}
+	return r.MaxWorking
+}
+
+func (r *Runner) workingCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.working
+}
+
+func (r *Runner) addWorking(n int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.working += n
+}
+
+// startRun stores a new running run of w that opens with its issue entry.
+func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, error) {
+	_, station, _ := r.station(w)
 	started := r.now()
 	issue, err := NewEntry(KindIssue, IssueData{
 		Title: w.Title, Body: w.Body, Label: station.StartsOn.Label, At: formatTime(started),
 	}, started)
 	if err != nil {
-		return fmt.Errorf("start run of %s: %w", ref, err)
+		return 0, fmt.Errorf("start run of %s: %w", w.Ref(), err)
 	}
-	runID, err := r.Store.StartRun(ctx, w.Letter, w.Number, started, issue)
-	if err != nil {
-		return err
-	}
-	log := r.Logger.With("work_item", ref, "run", runID)
+	return r.Store.StartRun(ctx, w.Letter, w.Number, started, issue)
+}
+
+// runStarted runs the agent of the started run runID of w and ends the run. Its error is only a failing store or a
+// shutdown, which leaves the run running for the restart to pick up.
+func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkItem) error {
+	factory, station, found := r.station(w)
+	log := r.Logger.With("work_item", w.Ref(), "run", runID)
 	var reason string
 	if !found {
 		reason = fmt.Sprintf("Station %s of factory %s is not in the definition.", w.Station, w.Factory)
 	} else {
+		var err error
 		reason, err = r.runAgent(ctx, runID, w, factory, station, log)
 		if err != nil {
 			return err
 		}
-		// A shutdown is not the run's failure: the run stays running for the restart to pick up.
 		if reason != "" && ctx.Err() != nil {
 			return ctx.Err()
 		}

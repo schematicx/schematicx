@@ -168,6 +168,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	}()
 	runner := &agentrun.Runner{
 		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
+		MaxWorking: cfg.MaxWorking,
 	}
 	runCtx, stopRunning := context.WithCancel(ctx)
 	ran := make(chan struct{})

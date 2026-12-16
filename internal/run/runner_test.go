@@ -495,3 +495,85 @@ func TestRunOnce_LeavesTheRunRunningWhenShutDown(t *testing.T) {
 		t.Fatalf("run = %+v, want running", d.Run)
 	}
 }
+
+func waitFor(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !done() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestRun_RunsAtMostMaxWorkingClaudesAtOnceAndStartsTheNextWhenOneEnds(t *testing.T) {
+	// Given three work items, max_working 2, no tick within the test, and a claude that counts the claudes running
+	// beside it on start and waits for a release file
+	f := newFixture(t, "")
+	for issue := 8; issue <= 9; issue++ {
+		_, err := f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
+			Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: issue, Title: "Another", Body: "More.",
+			Author: "octocat", IssueCreatedAt: now.Add(-time.Hour), Station: "implement", CreatedAt: now,
+		})
+		if err != nil {
+			t.Fatalf("insert work item: %v", err)
+		}
+	}
+	f.runner.MaxWorking = 2
+	f.runner.Interval = time.Hour
+	dir := t.TempDir()
+	running, counts, release := filepath.Join(dir, "running"), filepath.Join(dir, "counts"), filepath.Join(dir, "release")
+	if err := os.Mkdir(running, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeClaude(t, "touch '"+running+"'/$$; ls '"+running+"' | wc -l >> '"+counts+"'\n"+
+		"while [ ! -e '"+release+"' ]; do sleep 0.01; done; rm '"+running+"'/$$")
+
+	// When the runner runs, and once two claudes are running they are released
+	ctx, cancel := context.WithCancel(t.Context())
+	ran := make(chan struct{})
+	go func() {
+		defer close(ran)
+		f.runner.Run(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-ran
+	}()
+	waitFor(t, "two claudes running", func() bool {
+		entries, err := os.ReadDir(running)
+		return err == nil && len(entries) >= 2
+	})
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "three runs ended", func() bool {
+		for number := 1; number <= 3; number++ {
+			d, err := f.store.WorkItemDetail(t.Context(), "G", number)
+			if err != nil || d.Run == nil || d.Run.Status == run.Running {
+				return false
+			}
+		}
+		return true
+	})
+
+	// Then three claudes ran, never more than two at once, and all three runs are done
+	data, err := os.ReadFile(counts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := strings.Fields(string(data))
+	if len(seen) != 3 || slices.Max(seen) != "2" {
+		t.Errorf("running counts at each start = %v; want three, at most 2", seen)
+	}
+	for number := 1; number <= 3; number++ {
+		d, err := f.store.WorkItemDetail(t.Context(), "G", number)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Run.Status != run.Done {
+			t.Errorf("G-%d run = %+v, want done", number, d.Run)
+		}
+	}
+}

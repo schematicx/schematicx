@@ -323,6 +323,7 @@ func writeConfig(paths homePaths, repo config.Repo, definitionDir string) error 
 		Definition:      definitionDir,
 		Listen:          config.DefaultListen,
 		SessionIdleDays: config.DefaultSessionIdleDays,
+		MaxWorking:      config.DefaultMaxWorking,
 	})
 }
 
