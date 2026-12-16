@@ -102,11 +102,14 @@ function WorkItem({ api, id }: { api: Api; id: string }) {
     setStreamsOpened((n) => n + 1);
   }, [reload]);
   const { retry, failed } = useRetry(api, id, reopen);
-  // A move or a status changes the Timeline rows and the current agent, which only a new answer holds.
+  // A move, a queued visit's run starting (its issue entry) or a status changes the Timeline rows and the current
+  // agent, which only a new answer holds.
   useEffect(
     () =>
       api.subscribeWorkItem(id, {
-        onEvent: (event) => (event.type === "moved" || event.type === "status") && reload(),
+        onEvent: (event) =>
+          (event.type === "moved" || event.type === "status" || (event.type === "entry" && event.entry.kind === "issue")) &&
+          reload(),
         onOpen: () => void reload(),
         onError: () => {},
       }),

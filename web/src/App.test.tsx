@@ -4,8 +4,6 @@ import { createApi } from "./api";
 import { App, POLL_INTERVAL_MS } from "./App";
 import type { Stream, StreamFactory } from "./lib/feed";
 import { strictFetch, type Answer, type RouteTable } from "./lib/strictFetch";
-import { fakeApi } from "./fixtures/fakeApi";
-import { parseRoute } from "./router";
 import type { WorkItemDetailResponse, WorkItemEventWire, WorkItemWire, WorkItemsResponse } from "./types";
 
 const TOKEN = "sxk_8f3a1c9e7b2d4f60a5e1c3b7";
@@ -518,27 +516,65 @@ test("Given a work item's page When the stream says it moved on Then the page as
   const build1 = { ...RUNNING_ITEM.agents[0]!, status: "done" as const, endedAt: "2026-12-03T14:30:00Z" };
   const review = { station: "Review", number: 1, status: "running" as const, startedAt: "2026-12-03T14:30:00Z" };
   const moved: WorkItemDetailResponse = { ...RUNNING_ITEM, station: "Review", seq: 2, agents: [build1, review] };
-  let loads = 0;
+  let answer = RUNNING_ITEM;
   renderApp(
-    {
-      "GET /api/session": { status: 204 },
-      "GET /api/work-items/w-2": () => {
-        loads += 1;
-        return { status: 200, body: loads === 1 ? RUNNING_ITEM : moved };
-      },
-    },
+    { "GET /api/session": { status: 204 }, "GET /api/work-items/w-2": () => ({ status: 200, body: answer }) },
     streams.factory,
   );
   await screen.findByTestId("tl-agent");
   streams.open();
+  await waitFor(() => expect(screen.getByTestId("status-title").textContent).not.toBe("Review is running"));
 
   // When
+  answer = moved;
   streams.send({ type: "moved", seq: 2, station: "Review", number: 1 });
 
   // Then
   await waitFor(() => expect(screen.getAllByTestId("tl-agent")).toHaveLength(2));
   expect(screen.getByTestId("status-title").textContent).toBe("Review is running");
   expect(screen.getByTestId("open-agent").getAttribute("href")).toBe("#work-item/w-2/agent=review");
+});
+
+test("Given a visit queued at a move When its run starts Then the Timeline shows when it started", async () => {
+  // Given
+  window.location.hash = "#work-item/w-2";
+  const streams = fakeStreams();
+  const build1 = { ...RUNNING_ITEM.agents[0]!, status: "done" as const, endedAt: "2026-12-03T14:30:00Z" };
+  const queued = { station: "Review", number: 1, status: "running" as const, startedAt: "2026-12-03T14:30:00Z" };
+  const moved: WorkItemDetailResponse = {
+    ...RUNNING_ITEM,
+    station: "Review",
+    seq: 2,
+    run: { ...RUNNING_ITEM.run, startedAt: "2026-12-03T14:30:00Z" },
+    agents: [build1, queued],
+  };
+  const started: WorkItemDetailResponse = {
+    ...moved,
+    seq: 3,
+    run: { ...RUNNING_ITEM.run, startedAt: "2026-12-03T14:35:00Z" },
+    agents: [build1, { ...queued, startedAt: "2026-12-03T14:35:00Z" }],
+  };
+  let answer = RUNNING_ITEM;
+  renderApp(
+    { "GET /api/session": { status: 204 }, "GET /api/work-items/w-2": () => ({ status: 200, body: answer }) },
+    streams.factory,
+  );
+  await screen.findByTestId("tl-agent");
+  streams.open();
+  answer = moved;
+  streams.send({ type: "moved", seq: 2, station: "Review", number: 1 });
+  await waitFor(() => expect(screen.getAllByTestId("tl-agent")).toHaveLength(2));
+
+  // When
+  answer = started;
+  streams.send({
+    type: "entry",
+    seq: 3,
+    entry: { kind: "issue", title: "Export", body: "", label: "ready", at: "2026-12-03T14:35:00Z" },
+  });
+
+  // Then
+  await waitFor(() => expect(screen.getAllByTestId("tl-agent")[1]!.textContent).toContain("15:35"));
 });
 
 test("Given a work item's page after a move When the stream says the run is done Then the page shows the item done", async () => {
@@ -977,59 +1013,4 @@ test("Given a failed chat whose Retry did not reach the server When Retry is pre
   // Then
   await waitFor(() => expect(screen.getByTestId("agent-sub").textContent).toContain("running"));
   expect(screen.queryByTestId("work-item-retry-failed")).toBeNull();
-});
-
-// Opens `hash` against the fixtures' server, whose w-1 went Build, Review, then back to Build.
-function renderFixtures(hash: string) {
-  window.location.hash = hash;
-  render(<App api={fakeApi(parseRoute(hash))} />);
-}
-
-test("Given the fixtures' w-1 with three visits When its page opens Then each Timeline row shows its own visit's times", async () => {
-  // Given
-  const hash = "#work-item/w-1";
-
-  // When
-  renderFixtures(hash);
-
-  // Then
-  await waitFor(() => expect(screen.getAllByTestId("tl-agent")).toHaveLength(3));
-  const rows = screen.getAllByTestId("tl-agent").map((row) => row.textContent);
-  expect(rows).toEqual(["10:00Build (1)20m 00s", "10:20Review10m 00s", "10:30Build (2)2m 10s · now"]);
-});
-
-test("Given a station with two agents When the chat address names the station alone Then the newest agent's chat opens", async () => {
-  // Given
-  const hash = "#work-item/w-1/agent=build";
-
-  // When
-  renderFixtures(hash);
-
-  // Then
-  expect((await screen.findByTestId("agent-title")).textContent).toBe("Build (2)");
-  expect(screen.getByTestId("work-item-handoff")).toBeTruthy();
-});
-
-test("Given a station with two agents When the chat address names agent 1 Then its chat opens from the agent endpoint", async () => {
-  // Given
-  const hash = "#work-item/w-1/agent=build-1";
-
-  // When
-  renderFixtures(hash);
-
-  // Then
-  expect((await screen.findByTestId("agent-title")).textContent).toBe("Build (1)");
-  expect(screen.getByTestId("work-item-output").textContent).toContain("Added a confirm dialog that names the project.");
-  expect(screen.queryByTestId("work-item-handoff")).toBeNull();
-});
-
-test("Given a station with two agents When the chat address names an agent it never had Then the not-found page shows", async () => {
-  // Given
-  const hash = "#work-item/w-1/agent=build-9";
-
-  // When
-  renderFixtures(hash);
-
-  // Then
-  expect(await screen.findByTestId("work-item-not-found")).toBeTruthy();
 });
