@@ -1,0 +1,2 @@
+{"type":"system","subtype":"init","cwd":"<worktree>","session_id":"5f2c9a3e-1b7d-4c1e-9a0b-2f6d8e4c7a10","tools":["Read","Grep","Glob"],"model":"claude-sonnet-5-5"}
+{"type":"result","subtype":"success","is_error":true,"duration_ms":900,"num_turns":1,"result":"API Error: 401 invalid x-api-key\nPlease run /login","usage":{"input_tokens":5,"output_tokens":0}}

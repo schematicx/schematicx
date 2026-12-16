@@ -1,6 +1,7 @@
 package run_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -322,5 +323,175 @@ func TestRunOnce_SkipsMalformedAndUnknownLinesAndEndsTheRunDone(t *testing.T) {
 	}
 	if diff := cmp.Diff([]string{"issue", "message", "tools", "done"}, kinds); diff != "" {
 		t.Errorf("entry kinds (-want +got):\n%s", diff)
+	}
+}
+
+func entriesOfKind(t *testing.T, d store.WorkItemDetail, kind string) []map[string]string {
+	t.Helper()
+	var out []map[string]string
+	for _, e := range d.Entries {
+		if e.Kind != kind {
+			continue
+		}
+		var data map[string]string
+		if err := json.Unmarshal(e.Data, &data); err != nil {
+			t.Fatalf("entry %s data %s: %v", e.Kind, e.Data, err)
+		}
+		out = append(out, data)
+	}
+	return out
+}
+
+func TestRunOnce_EndsTheRunFailedWithTheErrorClaudePrintedWhenItExitsNonZero(t *testing.T) {
+	// Given a claude that prints a blank line and boom: bad credentials to stderr and exits 3
+	f := newFixture(t, "")
+	fakeClaude(t, "echo >&2; echo 'boom: bad credentials' >&2; echo 'second line' >&2; exit 3")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run is failed with that line as reason and a failed entry, and the worktree is gone
+	d := detail(t, f.store)
+	want := "boom: bad credentials"
+	if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want || !d.Run.EndedAt.Equal(now) {
+		t.Fatalf("run = %+v, want failed with %q, ended at %v", d.Run, want, now)
+	}
+	wantEntries := []map[string]string{{"at": "2026-12-16T09:00:00Z", "text": want}}
+	if diff := cmp.Diff(wantEntries, entriesOfKind(t, d, run.KindFailed)); diff != "" {
+		t.Errorf("failed entries (-want +got):\n%s", diff)
+	}
+	if _, err := os.Stat(filepath.Join(f.home, "worktrees", "G-1")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stat worktree: %v, want it gone", err)
+	}
+}
+
+func TestRunOnce_EndsTheRunFailed(t *testing.T) {
+	tests := []struct {
+		name   string
+		stream string
+		script string
+		want   string
+	}{
+		{
+			name: "WithTheExitCodeWhenClaudeExitsNonZeroSilently", stream: "success.jsonl", script: "exit 3",
+			want: "claude exited with code 3",
+		},
+		{
+			name: "WhenClaudeExitsZeroWithoutAResult", stream: "success.jsonl", script: "exit 0",
+			want: "claude exited without a result",
+		},
+		{
+			name: "WithTheFirstLineOfAnErrorResult", stream: "error_result.jsonl", script: "",
+			want: "API Error: 401 invalid x-api-key",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a claude that runs the case's script, then prints its stream
+			f := newFixture(t, "")
+			fakeClaudeStream(t, tt.stream, tt.script)
+
+			// When the runner runs once
+			if err := f.runner.RunOnce(t.Context()); err != nil {
+				t.Fatalf("RunOnce: %v", err)
+			}
+
+			// Then the run is failed with the case's reason and holds no done entry
+			d := detail(t, f.store)
+			if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != tt.want {
+				t.Fatalf("run = %+v, want failed with %q", d.Run, tt.want)
+			}
+			if done := entriesOfKind(t, d, run.KindDone); len(done) != 0 {
+				t.Errorf("done entries = %v, want none", done)
+			}
+		})
+	}
+}
+
+// alive reports whether pid is a process that has not exited; a zombie counts as exited.
+func alive(t *testing.T, pid string) bool {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "ps", "-o", "stat=", "-p", pid).Output()
+	if err != nil {
+		return false
+	}
+	state := strings.TrimSpace(string(out))
+	return state != "" && !strings.HasPrefix(state, "Z")
+}
+
+func TestRunOnce_StopsAHangingClaudeAndItsChildrenAtTheTimeLimit(t *testing.T) {
+	// Given a station with a time limit of 200ms and a claude that starts a child sleep and then sleeps itself
+	f := newFixture(t, "")
+	f.runner.Definition.Factories[0].Stations[0].TimeLimit = 200 * time.Millisecond
+	pidFile := filepath.Join(t.TempDir(), "child")
+	fakeClaude(t, "sleep 30 & echo $! > '"+pidFile+"'; exec sleep 30")
+
+	// When the runner runs once
+	done := make(chan error, 1)
+	go func() { done <- f.runner.RunOnce(t.Context()) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunOnce: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run is still running 5s after a time limit of 200ms")
+	}
+
+	// Then the run is failed at the time limit and the child sleep is gone
+	d := detail(t, f.store)
+	want := "stopped at the time limit of 200ms"
+	if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+		t.Fatalf("run = %+v, want failed with %q", d.Run, want)
+	}
+	pid, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("claude did not start its child: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for alive(t, strings.TrimSpace(string(pid))) {
+		if time.Now().After(deadline) {
+			t.Fatalf("child sleep %s is still alive", pid)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestRunOnce_LeavesTheRunRunningWhenShutDown(t *testing.T) {
+	// Given a claude that signals it started and then hangs
+	f := newFixture(t, "")
+	started := filepath.Join(t.TempDir(), "started")
+	fakeClaude(t, "touch '"+started+"'; exec sleep 30")
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- f.runner.RunOnce(ctx) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("claude did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// When the runner's context is cancelled
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatalf("RunOnce: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunOnce did not return after shutdown")
+	}
+
+	// Then the run is still running
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.Status != run.Running {
+		t.Fatalf("run = %+v, want running", d.Run)
 	}
 }

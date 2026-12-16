@@ -244,3 +244,77 @@ func TestListWorkItems_ShowsAWorkItemWhoseRunIsDoneAsDoneWithoutElapsedSeconds(t
 		t.Errorf("items (-want +got):\n%s", diff)
 	}
 }
+
+// insertFailedRun stores G-1, admitted 10 minutes before now, with a run started 8 minutes before now that ended
+// failed 3 minutes before now, saying boom: bad credentials.
+func insertFailedRun(t *testing.T, f fixture) {
+	t.Helper()
+	admitted := start.Add(-10 * time.Minute)
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Body: "No label.",
+		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "implement", CreatedAt: admitted,
+	})
+	started, ended := start.Add(-8*time.Minute), start.Add(-3*time.Minute)
+	runID, err := f.store.StartRun(t.Context(), "G", 1, started, entry(t, run.KindIssue, run.IssueData{
+		Title: "Label the button", Body: "No label.", Label: "ready", At: "2026-12-16T08:52:00Z",
+	}, started))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	reason := "boom: bad credentials"
+	if err := f.store.AddRunEntry(t.Context(), runID,
+		entry(t, run.KindFailed, run.EndData{At: "2026-12-16T08:57:00Z", Text: reason}, ended)); err != nil {
+		t.Fatalf("add failed: %v", err)
+	}
+	if err := f.store.EndRun(t.Context(), runID, run.Failed, reason, ended); err != nil {
+		t.Fatalf("end run: %v", err)
+	}
+}
+
+func TestGetWorkItem_AnswersAFailedRunWithItsEndAndFailureReason(t *testing.T) {
+	// Given a session and G-1 whose run ended failed with boom: bad credentials
+	f := newServer(t)
+	insertFailedRun(t, f)
+
+	// When getting G-1
+	code, body := getAuthed(t, f, "/api/work-items/G-1")
+
+	// Then it answers the work item as failed, and the run with its end, its reason and the failed entry
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
+	}
+	got := decodeDetail(t, body)
+	if got.Status != "failed" {
+		t.Errorf("status = %q, want failed", got.Status)
+	}
+	if got.Run.EndedAt != "2026-12-16T08:57:00Z" || got.Run.FailureReason != "boom: bad credentials" {
+		t.Errorf("run ended %q with reason %q, want 2026-12-16T08:57:00Z and boom: bad credentials",
+			got.Run.EndedAt, got.Run.FailureReason)
+	}
+	last := got.Run.Entries[len(got.Run.Entries)-1]
+	want := map[string]any{"kind": "failed", "at": "2026-12-16T08:57:00Z", "text": "boom: bad credentials"}
+	if diff := cmp.Diff(want, last); diff != "" {
+		t.Errorf("last entry (-want +got):\n%s", diff)
+	}
+}
+
+func TestListWorkItems_ShowsAWorkItemWhoseRunFailedAsFailed(t *testing.T) {
+	// Given a session and G-1 whose run ended failed
+	f := newServer(t)
+	insertFailedRun(t, f)
+
+	// When getting the work items
+	code, body := getWorkItems(t, f)
+
+	// Then G-1 is failed, without elapsedSeconds
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+	}
+	want := []workItemWire{{
+		ID: "G-1", Issue: 7, Title: "Label the button", Repo: "acme/widgets", Station: "implement", Status: "failed",
+		StartedAt: "2026-12-16T08:52:00Z",
+	}}
+	if diff := cmp.Diff(want, decodeWorkItems(t, body).Items); diff != "" {
+		t.Errorf("items (-want +got):\n%s", diff)
+	}
+}
