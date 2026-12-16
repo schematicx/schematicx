@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -694,16 +695,30 @@ func newMCPToken() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// mcpConfig is claude's --mcp-config naming one server, the run's endpoint at Listen.
+// mcpConfig is claude's --mcp-config naming one server, the run's endpoint at Listen. A wildcard listen host is not an
+// address to connect to (and a proxy that exempts only loopback names refuses it), so claude gets 127.0.0.1 instead.
 func (r *Runner) mcpConfig(token string) (string, error) {
 	type server struct {
 		Type string `json:"type"`
 		URL  string `json:"url"`
 	}
 	raw, err := json.Marshal(map[string]map[string]server{"mcpServers": {
-		MCPServerName: {Type: "http", URL: "http://" + r.Listen + "/mcp/" + token},
+		MCPServerName: {Type: "http", URL: "http://" + dialAddress(r.Listen) + "/mcp/" + token},
 	}})
 	return string(raw), err
+}
+
+// dialAddress is listen with a wildcard host (empty, 0.0.0.0 or ::) replaced by 127.0.0.1, so a local client can
+// connect to it.
+func dialAddress(listen string) string {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return listen
+	}
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		return net.JoinHostPort("127.0.0.1", port)
+	}
+	return listen
 }
 
 func claudeArgs(prompt string, factory definition.Factory, station definition.Station, mcpConfig string) []string {
