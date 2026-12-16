@@ -1,0 +1,279 @@
+package httpapi_test
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/workitem"
+)
+
+// streamEvent mirrors WorkItemEventWire in web/src/types.ts, with the entry left as a JSON object.
+type streamEvent struct {
+	Type   string         `json:"type"`
+	Seq    int64          `json:"seq"`
+	Entry  map[string]any `json:"entry,omitempty"`
+	Status string         `json:"status,omitempty"`
+}
+
+// eventStream reads the unnamed events of a server-sent event stream.
+type eventStream struct {
+	t       *testing.T
+	scanner *bufio.Scanner
+}
+
+// next returns the next event, or false when the body ended.
+func (s eventStream) next() (streamEvent, bool) {
+	s.t.Helper()
+	for s.scanner.Scan() {
+		data, ok := strings.CutPrefix(s.scanner.Text(), "data: ")
+		if !ok {
+			continue
+		}
+		dec := json.NewDecoder(strings.NewReader(data))
+		dec.DisallowUnknownFields()
+		var e streamEvent
+		if err := dec.Decode(&e); err != nil {
+			s.t.Fatalf("decode event %q: %v", data, err)
+		}
+		return e, true
+	}
+	if err := s.scanner.Err(); err != nil {
+		s.t.Fatalf("read event stream: %v", err)
+	}
+	return streamEvent{}, false
+}
+
+// rest returns the events up to the end of the body.
+func (s eventStream) rest() []streamEvent {
+	s.t.Helper()
+	var events []streamEvent
+	for {
+		e, ok := s.next()
+		if !ok {
+			return events
+		}
+		events = append(events, e)
+	}
+}
+
+// openEvents opens GET path with a session and returns its status, its Content-Type and its events; reading fails
+// rather than hangs after 10 seconds.
+func openEvents(t *testing.T, f fixture, path string) (status int, contentType string, stream eventStream) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(cancel)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.server.URL+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := sessionCookie(t, f.server)
+	req.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
+	resp, err := f.server.Client().Do(req)
+	if err != nil {
+		t.Fatalf("GET %s: %v", path, err)
+	}
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	return resp.StatusCode, resp.Header.Get("Content-Type"), eventStream{t: t, scanner: bufio.NewScanner(resp.Body)}
+}
+
+// newStreamRunner stores G-1 at station implement of factory gizmo and returns a runner for it on a fresh clone,
+// publishing to f's events, with a claude that waits for the file gate and then prints the recorded successful stream
+// one line every 50ms.
+func newStreamRunner(t *testing.T, f fixture) (runner *run.Runner, gate string) {
+	t.Helper()
+	clone := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "--quiet"},
+		{"-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "init"},
+	} {
+		if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", clone}, args...)...).
+			CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button",
+		Body: "The save button has no label.", Author: "octocat", IssueCreatedAt: start.Add(-time.Hour),
+		Station: "implement", CreatedAt: start,
+	})
+	stream, err := filepath.Abs(filepath.Join("..", "run", "testdata", "success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	gate = filepath.Join(t.TempDir(), "gate")
+	script := "#!/bin/sh\nwhile [ ! -e '" + gate + "' ]; do sleep 0.01; done\n" +
+		"while IFS= read -r line; do printf '%s\\n' \"$line\"; sleep 0.05; done < '" + stream + "'\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	runner = &run.Runner{
+		Store: f.store,
+		Definition: definition.Definition{Factories: []definition.Factory{{
+			Key: "gizmo", Letter: "G",
+			Stations: []definition.Station{{
+				Name: "implement", StartsOn: definition.StartsOn{Label: "ready"}, Prompt: "Build it.",
+			}},
+		}}},
+		Repos:  []config.Repo{{Path: clone, GitHub: "acme/widgets"}},
+		Home:   t.TempDir(),
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Now:    time.Now,
+		Events: f.events,
+	}
+	return runner, gate
+}
+
+func openGate(t *testing.T, gate string) {
+	t.Helper()
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type kindAndStatus struct {
+	Type, Kind, Status string
+}
+
+func kindsOf(events []streamEvent) []kindAndStatus {
+	got := make([]kindAndStatus, 0, len(events))
+	for _, e := range events {
+		kind, _ := e.Entry["kind"].(string)
+		got = append(got, kindAndStatus{Type: e.Type, Kind: kind, Status: e.Status})
+	}
+	return got
+}
+
+var doneRunEvents = []kindAndStatus{
+	{Type: "entry", Kind: run.KindIssue},
+	{Type: "entry", Kind: run.KindMessage},
+	{Type: "entry", Kind: run.KindDone},
+	{Type: "status", Status: "done"},
+}
+
+func assertIncreasingSeq(t *testing.T, events []streamEvent) {
+	t.Helper()
+	for i := 1; i < len(events); i++ {
+		if events[i].Seq <= events[i-1].Seq {
+			t.Errorf("event %d seq %d after seq %d, want strictly increasing", i, events[i].Seq, events[i-1].Seq)
+		}
+	}
+}
+
+func TestWorkItemEvents_StreamsTheRunsEntriesThenItsDoneStatusAndEnds(t *testing.T) {
+	// Given G-1 whose run is going, held by its claude before printing anything
+	f := newServer(t)
+	runner, gate := newStreamRunner(t, f)
+	ran := make(chan error, 1)
+	go func() { ran <- runner.RunOnce(t.Context()) }()
+	ranErr := sync.OnceValue(func() error { return <-ran })
+	t.Cleanup(func() {
+		openGate(t, gate)
+		_ = ranErr()
+	})
+
+	// When opening G-1's event stream, reading its first event, then letting claude print slowly to the end
+	status, contentType, stream := openEvents(t, f, "/api/work-items/G-1/events")
+	first, ok := stream.next()
+	if !ok {
+		t.Fatal("the stream ended before its first event")
+	}
+	openGate(t, gate)
+	events := append([]streamEvent{first}, stream.rest()...)
+
+	// Then it answers an event stream of the issue, message and done entries with increasing seq, the done status,
+	// and then the end of the body
+	if status != http.StatusOK || contentType != "text/event-stream" {
+		t.Errorf("GET events = %d %q, want 200 text/event-stream", status, contentType)
+	}
+	if diff := cmp.Diff(doneRunEvents, kindsOf(events)); diff != "" {
+		t.Errorf("events (-want +got):\n%s", diff)
+	}
+	assertIncreasingSeq(t, events)
+	if err := ranErr(); err != nil {
+		t.Errorf("RunOnce: %v", err)
+	}
+}
+
+func TestWorkItemEvents_ReplaysAnEndedRunsEntriesAndStatusThenEnds(t *testing.T) {
+	// Given G-1 whose run has ended done
+	f := newServer(t)
+	runner, gate := newStreamRunner(t, f)
+	openGate(t, gate)
+	if err := runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// When opening G-1's event stream and reading it to its end
+	_, _, stream := openEvents(t, f, "/api/work-items/G-1/events")
+	events := stream.rest()
+
+	// Then it holds the stored entries as GET /api/work-items/G-1 shows them, then the done status at the item's seq
+	if diff := cmp.Diff(doneRunEvents, kindsOf(events)); diff != "" {
+		t.Fatalf("events (-want +got):\n%s", diff)
+	}
+	_, body := getAuthed(t, f, "/api/work-items/G-1")
+	detail := decodeDetail(t, body)
+	entries := make([]map[string]any, 0, len(events))
+	for _, e := range events[:len(events)-1] {
+		entries = append(entries, e.Entry)
+	}
+	if diff := cmp.Diff(detail.Run.Entries, entries); diff != "" {
+		t.Errorf("entries (-GET +events):\n%s", diff)
+	}
+	if last := events[len(events)-1]; last.Seq != detail.Seq {
+		t.Errorf("status seq = %d, want the item's seq %d", last.Seq, detail.Seq)
+	}
+	assertIncreasingSeq(t, events)
+}
+
+func TestWorkItemEvents_AnswersNotFoundForAnUnknownWorkItem(t *testing.T) {
+	// Given a server without work items
+	f := newServer(t)
+
+	// When opening the event stream of G-999
+	code, _ := getAuthed(t, f, "/api/work-items/G-999/events")
+
+	// Then it answers 404
+	if code != http.StatusNotFound {
+		t.Errorf("GET /api/work-items/G-999/events = %d, want 404", code)
+	}
+}
+
+func TestWorkItemEvents_AnswersUnauthorizedWithoutASession(t *testing.T) {
+	// Given a server without a session for the caller
+	f := newServer(t)
+
+	// When opening the event stream of G-1 without a cookie
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.server.URL+"/api/work-items/G-1/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := f.server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+
+	// Then it answers 401
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("GET events without a session = %d, want 401", resp.StatusCode)
+	}
+}

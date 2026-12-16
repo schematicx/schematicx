@@ -83,21 +83,21 @@ func insertDoneRun(t *testing.T, f fixture) {
 		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "implement", CreatedAt: admitted,
 	})
 	started, ended := start.Add(-8*time.Minute), start.Add(-3*time.Minute)
-	runID, err := f.store.StartRun(t.Context(), "G", 1, started, entry(t, run.KindIssue, run.IssueData{
+	runID, _, err := f.store.StartRun(t.Context(), "G", 1, started, entry(t, run.KindIssue, run.IssueData{
 		Title: "Label the button", Body: "No label.", Label: "ready", At: "2026-12-16T08:52:00Z",
 	}, started))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
-	if err := f.store.AddRunEntry(t.Context(), runID,
+	if _, err := f.store.AddRunEntry(t.Context(), runID,
 		entry(t, run.KindMessage, run.MessageData{Text: "Adding the label."}, started)); err != nil {
 		t.Fatalf("add message: %v", err)
 	}
-	if err := f.store.AddRunEntry(t.Context(), runID,
+	if _, err := f.store.AddRunEntry(t.Context(), runID,
 		entry(t, run.KindDone, run.EndData{At: "2026-12-16T08:57:00Z", Text: "Labelled."}, ended)); err != nil {
 		t.Fatalf("add done: %v", err)
 	}
-	if err := f.store.EndRun(t.Context(), runID, run.Done, "", ended); err != nil {
+	if _, err := f.store.EndRun(t.Context(), runID, run.Done, "", ended); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
 }
@@ -145,7 +145,7 @@ func TestGetWorkItem_AnswersAToolsEntryAsRunEntryWire(t *testing.T) {
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Body: "No label.",
 		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "implement", CreatedAt: admitted,
 	})
-	runID, err := f.store.StartRun(t.Context(), "G", 1, admitted, entry(t, run.KindIssue, run.IssueData{
+	runID, _, err := f.store.StartRun(t.Context(), "G", 1, admitted, entry(t, run.KindIssue, run.IssueData{
 		Title: "Label the button", Body: "No label.", Label: "ready", At: "2026-12-16T08:55:00Z",
 	}, admitted))
 	if err != nil {
@@ -155,7 +155,7 @@ func TestGetWorkItem_AnswersAToolsEntryAsRunEntryWire(t *testing.T) {
 		{Name: "Read", Arg: "web/src/Button.tsx", Detail: "export function Button() {", State: run.ToolOK},
 		{Name: "Bash", Arg: "npm test", Detail: "npm ERR! missing script: test", State: run.ToolFailed},
 	}}
-	if err := f.store.AddRunEntry(t.Context(), runID, entry(t, run.KindTools, tools, admitted)); err != nil {
+	if _, err := f.store.AddRunEntry(t.Context(), runID, entry(t, run.KindTools, tools, admitted)); err != nil {
 		t.Fatalf("add tools: %v", err)
 	}
 
@@ -255,18 +255,18 @@ func insertFailedRun(t *testing.T, f fixture) {
 		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "implement", CreatedAt: admitted,
 	})
 	started, ended := start.Add(-8*time.Minute), start.Add(-3*time.Minute)
-	runID, err := f.store.StartRun(t.Context(), "G", 1, started, entry(t, run.KindIssue, run.IssueData{
+	runID, _, err := f.store.StartRun(t.Context(), "G", 1, started, entry(t, run.KindIssue, run.IssueData{
 		Title: "Label the button", Body: "No label.", Label: "ready", At: "2026-12-16T08:52:00Z",
 	}, started))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
 	reason := "boom: bad credentials"
-	if err := f.store.AddRunEntry(t.Context(), runID,
+	if _, err := f.store.AddRunEntry(t.Context(), runID,
 		entry(t, run.KindFailed, run.EndData{At: "2026-12-16T08:57:00Z", Text: reason}, ended)); err != nil {
 		t.Fatalf("add failed: %v", err)
 	}
-	if err := f.store.EndRun(t.Context(), runID, run.Failed, reason, ended); err != nil {
+	if _, err := f.store.EndRun(t.Context(), runID, run.Failed, reason, ended); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
 }

@@ -32,12 +32,15 @@ func (s *Store) ListWorkItemsWithoutRun(ctx context.Context) ([]workitem.WorkIte
 }
 
 // StartRun stores a running run of the work item letter-number started at, with first as its first entry, and returns
-// the run's id. The entry bumps the work item's seq; starting the run itself does not, as the item was running.
-func (s *Store) StartRun(ctx context.Context, letter string, number int, at time.Time, first run.Entry) (int64, error) {
+// the run's id and the work item's seq after the entry. The entry bumps the seq; starting the run itself does not, as
+// the item was running.
+func (s *Store) StartRun(ctx context.Context, letter string, number int, at time.Time, first run.Entry) (runID,
+	seq int64, err error,
+) {
 	ref := workitem.Ref(letter, number)
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, fmt.Errorf("start run of %s: %w", ref, err)
+		return 0, 0, fmt.Errorf("start run of %s: %w", ref, err)
 	}
 	q := New(tx)
 	workItemID, err := q.WorkItemIDByRef(ctx, WorkItemIDByRefParams{
@@ -47,55 +50,63 @@ func (s *Store) StartRun(ctx context.Context, letter string, number int, at time
 		err = ErrNotFound
 	}
 	if err != nil {
-		return 0, errors.Join(fmt.Errorf("start run of %s: %w", ref, err), tx.Rollback())
+		return 0, 0, errors.Join(fmt.Errorf("start run of %s: %w", ref, err), tx.Rollback())
 	}
-	runID, err := q.InsertRun(ctx, InsertRunParams{WorkItemID: workItemID, StartedAt: formatTime(at)})
+	runID, err = q.InsertRun(ctx, InsertRunParams{WorkItemID: workItemID, StartedAt: formatTime(at)})
 	if err != nil {
-		return 0, errors.Join(fmt.Errorf("start run of %s: %w", ref, err), tx.Rollback())
+		return 0, 0, errors.Join(fmt.Errorf("start run of %s: %w", ref, err), tx.Rollback())
 	}
-	if err := addEntry(ctx, q, runID, first); err != nil {
-		return 0, errors.Join(fmt.Errorf("start run of %s: %w", ref, err), tx.Rollback())
+	seq, err = addEntry(ctx, q, runID, first)
+	if err != nil {
+		return 0, 0, errors.Join(fmt.Errorf("start run of %s: %w", ref, err), tx.Rollback())
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("start run of %s: commit: %w", ref, err)
+		return 0, 0, fmt.Errorf("start run of %s: commit: %w", ref, err)
 	}
-	return runID, nil
+	return runID, seq, nil
 }
 
-// AddRunEntry appends e to run runID and bumps its work item's seq, in one transaction.
-func (s *Store) AddRunEntry(ctx context.Context, runID int64, e run.Entry) error {
+// AddRunEntry appends e to run runID and bumps its work item's seq, in one transaction, and returns the new seq.
+func (s *Store) AddRunEntry(ctx context.Context, runID int64, e run.Entry) (int64, error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("add %s entry to run %d: %w", e.Kind, runID, err)
+		return 0, fmt.Errorf("add %s entry to run %d: %w", e.Kind, runID, err)
 	}
-	if err := addEntry(ctx, New(tx), runID, e); err != nil {
-		return errors.Join(fmt.Errorf("add %s entry to run %d: %w", e.Kind, runID, err), tx.Rollback())
+	seq, err := addEntry(ctx, New(tx), runID, e)
+	if err != nil {
+		return 0, errors.Join(fmt.Errorf("add %s entry to run %d: %w", e.Kind, runID, err), tx.Rollback())
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("add %s entry to run %d: commit: %w", e.Kind, runID, err)
+		return 0, fmt.Errorf("add %s entry to run %d: commit: %w", e.Kind, runID, err)
 	}
-	return nil
+	return seq, nil
 }
 
-func addEntry(ctx context.Context, q *Queries, runID int64, e run.Entry) error {
+func addEntry(ctx context.Context, q *Queries, runID int64, e run.Entry) (int64, error) {
 	seq, err := q.BumpWorkItemSeqForRun(ctx, runID)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
 	}
 	if err != nil {
-		return fmt.Errorf("bump seq: %w", err)
+		return 0, fmt.Errorf("bump seq: %w", err)
 	}
-	return q.InsertRunEntry(ctx, InsertRunEntryParams{
+	err = q.InsertRunEntry(ctx, InsertRunEntryParams{
 		RunID: runID, Seq: seq, Kind: e.Kind, Data: string(e.Data), CreatedAt: formatTime(e.At),
 	})
+	if err != nil {
+		return 0, err
+	}
+	return seq, nil
 }
 
-// EndRun moves the running run runID to status (done or failed) at at, with reason when it failed, and bumps its work
-// item's seq. A run already ended is left as it is and answers ErrNotFound.
-func (s *Store) EndRun(ctx context.Context, runID int64, status run.Status, reason string, at time.Time) error {
+// EndRun moves the running run runID to status (done or failed) at at, with reason when it failed, bumps its work
+// item's seq and returns the new seq. A run already ended is left as it is and answers ErrNotFound.
+func (s *Store) EndRun(ctx context.Context, runID int64, status run.Status, reason string, at time.Time) (int64,
+	error,
+) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("end run %d: %w", runID, err)
+		return 0, fmt.Errorf("end run %d: %w", runID, err)
 	}
 	q := New(tx)
 	n, err := q.EndRun(ctx, EndRunParams{
@@ -106,15 +117,16 @@ func (s *Store) EndRun(ctx context.Context, runID int64, status run.Status, reas
 		err = ErrNotFound
 	}
 	if err != nil {
-		return errors.Join(fmt.Errorf("end run %d: %w", runID, err), tx.Rollback())
+		return 0, errors.Join(fmt.Errorf("end run %d: %w", runID, err), tx.Rollback())
 	}
-	if _, err := q.BumpWorkItemSeqForRun(ctx, runID); err != nil {
-		return errors.Join(fmt.Errorf("end run %d: bump seq: %w", runID, err), tx.Rollback())
+	seq, err := q.BumpWorkItemSeqForRun(ctx, runID)
+	if err != nil {
+		return 0, errors.Join(fmt.Errorf("end run %d: bump seq: %w", runID, err), tx.Rollback())
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("end run %d: commit: %w", runID, err)
+		return 0, fmt.Errorf("end run %d: commit: %w", runID, err)
 	}
-	return nil
+	return seq, nil
 }
 
 // SetRunTokens stores the input and output tokens of run runID's result; an unknown run answers ErrNotFound.
