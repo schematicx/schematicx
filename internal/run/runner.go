@@ -538,6 +538,8 @@ type turnEnd struct {
 // runTurn starts claude with args under procCtx, stores its stream as run entries until it exits and adds its result's
 // tokens to total, storing the sum. Its error is only a failing store.
 func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, total *Usage) (turnEnd, error) {
+	procCtx, kill := context.WithCancelCause(procCtx)
+	defer kill(nil)
 	cmd := exec.CommandContext(procCtx, t.claude, args...)
 	cmd.Dir = t.dir
 	cmd.Env = t.env
@@ -554,10 +556,13 @@ func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, to
 		return turnEnd{startFailure: fmt.Sprintf("Could not start claude: %v", err)}, nil
 	}
 	parser, readErr := r.readStream(ctx, t.runID, t.ref, stdout, t.log)
-	waitErr := cmd.Wait()
 	if readErr != nil {
+		// Nobody reads claude's stdout any more, so it would block on a full pipe until the time limit.
+		kill(readErr)
+		_ = cmd.Wait()
 		return turnEnd{}, readErr
 	}
+	waitErr := cmd.Wait()
 	if usage, ok := parser.Result(); ok {
 		total.InputTokens += usage.InputTokens
 		total.OutputTokens += usage.OutputTokens
