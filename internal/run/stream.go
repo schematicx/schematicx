@@ -28,6 +28,8 @@ type StreamParser struct {
 	usage     Usage
 	sawResult bool
 	errorText string
+	sessionID string
+	lastText  string
 }
 
 // toolGroup is the tool calls of one assistant message, waiting for their results.
@@ -59,8 +61,9 @@ type contentBlock struct {
 }
 
 type parsedLine struct {
-	Type    string `json:"type"`
-	Message struct {
+	Type      string `json:"type"`
+	SessionID string `json:"session_id"`
+	Message   struct {
 		ID      string         `json:"id"`
 		Content []contentBlock `json:"content"`
 	} `json:"message"`
@@ -81,6 +84,9 @@ func (p *StreamParser) Feed(line []byte, at time.Time) ([]Entry, error) {
 	if err := json.Unmarshal(line, &l); err != nil {
 		p.log.Debug("skip a claude output line that is not JSON", "err", err)
 		return nil, nil
+	}
+	if l.SessionID != "" {
+		p.sessionID = l.SessionID
 	}
 	switch l.Type {
 	case "assistant":
@@ -121,6 +127,16 @@ func (p *StreamParser) ResultError() string {
 	return p.errorText
 }
 
+// SessionID is the session_id of the stream's lines, "" when none carried one.
+func (p *StreamParser) SessionID() string {
+	return p.sessionID
+}
+
+// LastMessage is the text of the last assistant text block, "" when there was none.
+func (p *StreamParser) LastMessage() string {
+	return p.lastText
+}
+
 func (p *StreamParser) assistant(l parsedLine, at time.Time) ([]Entry, error) {
 	var entries []Entry
 	for _, c := range l.Message.Content {
@@ -129,6 +145,7 @@ func (p *StreamParser) assistant(l parsedLine, at time.Time) ([]Entry, error) {
 			if strings.TrimSpace(c.Text) == "" {
 				continue
 			}
+			p.lastText = c.Text
 			e, err := NewEntry(KindMessage, MessageData{Text: c.Text}, at)
 			if err != nil {
 				return nil, err

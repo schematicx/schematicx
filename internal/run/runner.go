@@ -453,10 +453,82 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	procCtx, stop := context.WithCancelCause(runCtx)
 	defer stop(nil)
 	go r.stopAfterFinish(procCtx, box, stop)
-	cmd := exec.CommandContext(procCtx, claude, claudeArgs(w, factory, station, mcpConfig)...)
-	cmd.Dir = worktree
-	// claude's own MCP call timeout would otherwise end a long tool call before the run's time limit does.
-	cmd.Env = append(os.Environ(), fmt.Sprintf("MCP_TOOL_TIMEOUT=%d", limit.Milliseconds()))
+	t := turn{
+		claude: claude, dir: worktree, runID: runID, ref: ref, log: log,
+		// claude's own MCP call timeout would otherwise end a long tool call before the run's time limit does.
+		env: append(os.Environ(), fmt.Sprintf("MCP_TOOL_TIMEOUT=%d", limit.Milliseconds())),
+	}
+	args := claudeArgs(station.Prompt+"\n\n# "+w.Title+"\n\n"+w.Body+"\n\n"+finishSection(station), factory, station,
+		mcpConfig)
+	var total Usage
+	for reminded := false; ; reminded = true {
+		end, err := r.runTurn(ctx, procCtx, t, args, &total)
+		if err != nil {
+			return "", nil, err
+		}
+		if end.startFailure != "" {
+			return end.startFailure, nil, nil
+		}
+		if reason := box.failed(); reason != "" {
+			return reason, nil, nil
+		}
+		if finish, ok := box.result(); ok {
+			return "", &finish, nil
+		}
+		_, sawResult := end.parser.Result()
+		switch {
+		case errors.Is(context.Cause(runCtx), errTimeLimit):
+			return "stopped at the time limit of " + formatLimit(limit), nil, nil
+		case end.parser.ResultError() != "":
+			return end.parser.ResultError(), nil, nil
+		case end.waitErr != nil:
+			return exitReason(end.stderr, end.waitErr), nil, nil
+		case !sawResult:
+			return "claude exited without a result", nil, nil
+		}
+		last := strings.TrimSpace(end.parser.LastMessage())
+		if strings.HasPrefix(last, "I stopped:") {
+			return last, nil, nil
+		}
+		session := end.parser.SessionID()
+		if reminded || session == "" {
+			return "the agent ended its turn without calling finish", nil, nil
+		}
+		args = append(claudeArgs(finishReminder, factory, station, mcpConfig), "--resume", session)
+	}
+}
+
+// finishReminder is the prompt of the one extra turn an agent gets when it ends its turn without calling finish.
+// Recreates FINISH_REMINDER of the old engine's StationLauncher at 723c29a5.
+const finishReminder = "You ended your turn without calling `finish`, so your work has not been handed on. " +
+	"If the work is done, call `finish` now, as the How to finish section says. " +
+	"If you cannot do it, end your turn with one message that starts with \"I stopped:\" and gives the reason."
+
+// turn is what every claude process of one run shares.
+type turn struct {
+	claude string
+	dir    string
+	env    []string
+	runID  int64
+	ref    string
+	log    *slog.Logger
+}
+
+// turnEnd is how one claude process ended: startFailure when it never started, else the parser that read its stream,
+// its exit and the tail of its stderr.
+type turnEnd struct {
+	startFailure string
+	parser       *StreamParser
+	waitErr      error
+	stderr       string
+}
+
+// runTurn starts claude with args under procCtx, stores its stream as run entries until it exits and adds its result's
+// tokens to total, storing the sum. Its error is only a failing store.
+func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, total *Usage) (turnEnd, error) {
+	cmd := exec.CommandContext(procCtx, t.claude, args...)
+	cmd.Dir = t.dir
+	cmd.Env = t.env
 	stderr := &tailBuffer{max: maxStderrBytes}
 	cmd.Stderr = stderr
 	killGroupOnCancel(cmd)
@@ -464,34 +536,24 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	cmd.WaitDelay = time.Second
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return fmt.Sprintf("Could not start claude: %v", err), nil, nil
+		return turnEnd{startFailure: fmt.Sprintf("Could not start claude: %v", err)}, nil
 	}
 	if err := cmd.Start(); err != nil {
-		return fmt.Sprintf("Could not start claude: %v", err), nil, nil
+		return turnEnd{startFailure: fmt.Sprintf("Could not start claude: %v", err)}, nil
 	}
-	parser, readErr := r.readStream(ctx, runID, ref, stdout, log)
+	parser, readErr := r.readStream(ctx, t.runID, t.ref, stdout, t.log)
 	waitErr := cmd.Wait()
 	if readErr != nil {
-		return "", nil, readErr
+		return turnEnd{}, readErr
 	}
-	if reason := box.failed(); reason != "" {
-		return reason, nil, nil
+	if usage, ok := parser.Result(); ok {
+		total.InputTokens += usage.InputTokens
+		total.OutputTokens += usage.OutputTokens
+		if err := r.Store.SetRunTokens(context.WithoutCancel(ctx), t.runID, *total); err != nil {
+			return turnEnd{}, err
+		}
 	}
-	if finish, ok := box.result(); ok {
-		return "", &finish, nil
-	}
-	_, sawResult := parser.Result()
-	switch {
-	case errors.Is(context.Cause(runCtx), errTimeLimit):
-		return "stopped at the time limit of " + formatLimit(limit), nil, nil
-	case parser.ResultError() != "":
-		return parser.ResultError(), nil, nil
-	case waitErr != nil:
-		return exitReason(stderr.String(), waitErr), nil, nil
-	case !sawResult:
-		return "claude exited without a result", nil, nil
-	}
-	return "the agent ended its turn without calling finish", nil, nil
+	return turnEnd{parser: parser, waitErr: waitErr, stderr: stderr.String()}, nil
 }
 
 // stopAfterFinish stops claude, as the time limit does, once FinishGrace has passed after finish ended the run.
@@ -559,7 +621,7 @@ func (b *tailBuffer) String() string {
 	return string(b.buf)
 }
 
-// readStream stores the entries of claude's output as they complete, and the result's tokens, and returns the parser
+// readStream stores the entries of claude's output as they complete and returns the parser
 // that read them. The result's own done entry is not stored: a run's done entry holds the summary finish handed in.
 // Its error is only a failing store; a line it cannot read is logged and skipped.
 func (r *Runner) readStream(ctx context.Context, runID int64, ref string, stdout io.Reader, log *slog.Logger) (
@@ -595,11 +657,7 @@ func (r *Runner) readStream(ctx context.Context, runID int64, ref string, stdout
 			break
 		}
 	}
-	usage, sawResult := parser.Result()
-	if !sawResult {
-		return parser, nil
-	}
-	return parser, r.Store.SetRunTokens(ctx, runID, usage)
+	return parser, nil
 }
 
 // readLine reads up to the next newline and returns the line without it, or tooLong and no line when it is longer than
@@ -642,14 +700,12 @@ func (r *Runner) mcpConfig(token string) (string, error) {
 	return string(raw), err
 }
 
-func claudeArgs(w workitem.WorkItem, factory definition.Factory, station definition.Station, mcpConfig string,
-) []string {
+func claudeArgs(prompt string, factory definition.Factory, station definition.Station, mcpConfig string) []string {
 	tools := append([]string{}, alwaysAllowed...)
 	tools = append(tools, builtinTools(station)...)
 	for _, name := range offeredToolNames() {
 		tools = append(tools, mcpToolPrefix+name)
 	}
-	prompt := station.Prompt + "\n\n# " + w.Title + "\n\n" + w.Body + "\n\n" + finishSection(station)
 	args := []string{
 		"-p", prompt, "--output-format", "stream-json", "--verbose", "--allowedTools", strings.Join(tools, ","),
 		"--mcp-config", mcpConfig, "--strict-mcp-config",

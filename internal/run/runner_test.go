@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -419,9 +420,10 @@ func TestRunOnce_DoesNotStartAWorkItemThatAlreadyHasARun(t *testing.T) {
 }
 
 func TestRunOnce_StoresTheResultsTokensOnTheRun(t *testing.T) {
-	// Given a claude that prints the recorded stream with tool calls, whose result used 1545 input and 210 output tokens
+	// Given a claude that calls finish and prints the recorded stream with tool calls, whose result used 1545 input and
+	// 210 output tokens
 	f := newFixture(t, "")
-	fakeClaudeStream(t, "tools.jsonl", "")
+	fakeClaudeStream(t, "tools.jsonl", "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -989,5 +991,160 @@ func TestRunOnce_SkipsALineOverTheLimitAndKeepsTheResultAfterIt(t *testing.T) {
 	d := detail(t, f.store)
 	if d.Run == nil || d.Run.Status != run.Done || d.Run.InputTokens != 120 || d.Run.OutputTokens != 18 {
 		t.Errorf("run = %+v, want done with 120 input and 18 output tokens", d.Run)
+	}
+}
+
+// reminderPrompt is the prompt of the reminder turn an agent gets when it ends its turn without calling finish.
+const reminderPrompt = "You ended your turn without calling `finish`, so your work has not been handed on. " +
+	"If the work is done, call `finish` now, as the How to finish section says. " +
+	"If you cannot do it, end your turn with one message that starts with \"I stopped:\" and gives the reason."
+
+// countingClaude puts a claude on PATH that records its working dir and arguments for each start, then runs the
+// script for that start: first on the first start, then on every later one. It returns a reader of the starts.
+func countingClaude(t *testing.T, first, then string) func() []claudeCall {
+	t.Helper()
+	out := t.TempDir()
+	fakeClaudeScript(t, `n=$(( $(ls '`+out+`' | wc -l) + 1 ))
+{ pwd -P; for a in "$@"; do printf '%s\0' "$a"; done; } > '`+out+`/'$n
+if [ "$n" -eq 1 ]; then
+`+first+`
+else
+`+then+`
+fi`)
+	return func() []claudeCall {
+		t.Helper()
+		files, err := os.ReadDir(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := make([]claudeCall, len(files))
+		for i := range files {
+			raw, err := os.ReadFile(filepath.Join(out, strconv.Itoa(i+1)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir, args, _ := strings.Cut(string(raw), "\n")
+			calls[i] = claudeCall{dir: dir, args: strings.Split(strings.TrimSuffix(args, "\x00"), "\x00")}
+		}
+		return calls
+	}
+}
+
+func TestRunOnce_GivesAnAgentThatNeverCallsFinishOneReminderTurnThenFailsTheRun(t *testing.T) {
+	// Given a claude that prints the successful stream and exits 0 without calling finish, every time it is started
+	f := newFixture(t, "")
+	stream := "cat '" + testdataPath(t, "success.jsonl") + "'"
+	starts := countingClaude(t, stream, stream)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then claude was started twice, the second time resuming the stream's session in the same worktree with the
+	// reminder prompt and the same MCP config and tools, and the run failed for want of finish
+	calls := starts()
+	if len(calls) != 2 {
+		t.Fatalf("claude was started %d times, want 2", len(calls))
+	}
+	first, second := calls[0], calls[1]
+	if got, want := flagValue(t, second.args, "--resume"), "5f2c9a3e-1b7d-4c1e-9a0b-2f6d8e4c7a10"; got != want {
+		t.Errorf("--resume = %q, want %q", got, want)
+	}
+	if got := flagValue(t, second.args, "-p"); got != reminderPrompt {
+		t.Errorf("reminder prompt = %q, want %q", got, reminderPrompt)
+	}
+	if second.dir != first.dir {
+		t.Errorf("reminder ran in %q, want the first turn's %q", second.dir, first.dir)
+	}
+	for _, flag := range []string{"--mcp-config", "--allowedTools", "--model"} {
+		if a, b := flagValue(t, first.args, flag), flagValue(t, second.args, flag); a != b {
+			t.Errorf("reminder %s = %q, want the first turn's %q", flag, b, a)
+		}
+	}
+	d := detail(t, f.store)
+	want := "the agent ended its turn without calling finish"
+	if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+		t.Fatalf("run = %+v, want failed with %q", d.Run, want)
+	}
+}
+
+func TestRunOnce_EndsTheRunDoneWhenTheAgentCallsFinishOnTheReminderTurn(t *testing.T) {
+	// Given a claude that skips finish on its first start and calls it on the next
+	f := newFixture(t, "")
+	stream := "cat '" + testdataPath(t, "success.jsonl") + "'"
+	countingClaude(t, stream, "finish_ok\n"+stream)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run is done
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.Status != run.Done {
+		t.Fatalf("run = %+v, want done", d.Run)
+	}
+}
+
+func TestRunOnce_FailsWithTheAgentsMessageWithoutAReminderWhenItStartsWithIStopped(t *testing.T) {
+	// Given a claude whose last message starts with "I stopped:" and that does not call finish
+	f := newFixture(t, "")
+	stream := "cat '" + testdataPath(t, "stopped.jsonl") + "'"
+	starts := countingClaude(t, stream, stream)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then claude was started once and the run failed with that message
+	if n := len(starts()); n != 1 {
+		t.Errorf("claude was started %d times, want 1", n)
+	}
+	d := detail(t, f.store)
+	want := "I stopped: the issue names a file that is not in the repository."
+	if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+		t.Fatalf("run = %+v, want failed with %q", d.Run, want)
+	}
+}
+
+func TestRunOnce_GivesNoReminderToAFirstTurnThatHangsPastTheTimeLimit(t *testing.T) {
+	// Given a station with a time limit of 200ms and a claude that hangs on its first start
+	f := newFixture(t, "")
+	f.runner.Definition.Factories[0].Stations[0].TimeLimit = 200 * time.Millisecond
+	starts := countingClaude(t, "exec sleep 30", "finish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then claude was started once and the run failed at the time limit
+	if n := len(starts()); n != 1 {
+		t.Errorf("claude was started %d times, want 1", n)
+	}
+	d := detail(t, f.store)
+	want := "stopped at the time limit of 200ms"
+	if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+		t.Fatalf("run = %+v, want failed with %q", d.Run, want)
+	}
+}
+
+func TestRunOnce_StoresTheTokensOfBothTurnsWhenTheAgentGetsAReminder(t *testing.T) {
+	// Given a claude that prints the stream with tool calls, of 1545 input and 210 output tokens, and never calls finish
+	f := newFixture(t, "")
+	stream := "cat '" + testdataPath(t, "tools.jsonl") + "'"
+	countingClaude(t, stream, stream)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run holds the tokens of both turns
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.InputTokens != 3090 || d.Run.OutputTokens != 420 {
+		t.Errorf("run = %+v, want 3090 input and 420 output tokens", d.Run)
 	}
 }

@@ -177,3 +177,33 @@ func TestStreamParser_ReportsTheResultsTokensWithCacheTokensAsInput(t *testing.T
 		t.Errorf("usage (-want +got):\n%s", diff)
 	}
 }
+
+func TestStreamParser_KeepsTheSessionIDOfTheStream(t *testing.T) {
+	// Given the recorded successful stream
+	lines := recordedLines(t, "success.jsonl")
+
+	// When the parser reads it
+	p, _ := feedAll(t, lines)
+
+	// Then it reports the stream's session id
+	if got, want := p.SessionID(), "5f2c9a3e-1b7d-4c1e-9a0b-2f6d8e4c7a10"; got != want {
+		t.Errorf("SessionID() = %q, want %q", got, want)
+	}
+}
+
+func TestStreamParser_KeepsTheTextOfTheLastAssistantMessage(t *testing.T) {
+	// Given a stream with two assistant messages, the second with a text block and then a tool call
+	lines := []string{
+		`{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"First."}]}}`,
+		`{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"I stopped: no access."}]}}`,
+		`{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","id":"t1","name":"Read","input":{}}]}}`,
+	}
+
+	// When the parser reads it
+	p, _ := feedAll(t, lines)
+
+	// Then the last message is the second message's text
+	if got, want := p.LastMessage(), "I stopped: no access."; got != want {
+		t.Errorf("LastMessage() = %q, want %q", got, want)
+	}
+}
