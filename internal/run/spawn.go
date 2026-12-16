@@ -1,0 +1,273 @@
+package run
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/workitem"
+)
+
+// Recreates SpawnTools.spawn, AgentRuns.startSpawned, spawnedPrompt and FactoryTools.finishSpawned of the old engine at
+// 723c29a5.
+
+const (
+	spawnTitleLimit   = 200
+	spawnMessageLimit = 20000
+)
+
+var spawnTool = mcpTool{
+	name:     "spawn",
+	spawning: true,
+	info: func(station definition.Station) ToolInfo {
+		schema, _ := json.Marshal(map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"station": map[string]any{
+					"type": "string", "enum": station.Spawns,
+					"description": "The station the helper agent runs at.",
+				},
+				"title": map[string]any{
+					"type": "string", "description": "The part of the work the helper does, in a few words.",
+				},
+				"message": map[string]any{
+					"type": "string", "description": "What the helper agent should do; it reads this as guidance.",
+				},
+			},
+			"required":             []string{"station", "title", "message"},
+			"additionalProperties": false,
+		})
+		return ToolInfo{
+			Name: "spawn",
+			Description: "Start a helper agent at one of the stations you may spawn at, on this ticket, with its own " +
+				"prompt and session. It works beside you and ends with its own finish, while the ticket stays " +
+				"with you; call wait when you need its result.",
+			InputSchema: schema,
+		}
+	},
+	call: callSpawn,
+}
+
+func callSpawn(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
+	box, ok := s.runner.finishBox(s.run.ID)
+	if !ok {
+		return runEnded, nil
+	}
+	var in map[string]json.RawMessage
+	// Arguments that are not an object leave every field missing, which is refused below.
+	_ = json.Unmarshal(args, &in)
+	station := strings.TrimSpace(stringField(in, "station"))
+	title := strings.TrimSpace(stringField(in, "title"))
+	message := strings.TrimSpace(stringField(in, "message"))
+	switch {
+	case !slices.Contains(s.station.Spawns, station):
+		return refused(fmt.Sprintf("%s is not a station %s may spawn at; choose one of: %s.", station,
+			stationTitle(s.station.Name), strings.Join(s.station.Spawns, ", "))), nil
+	case title == "":
+		return refused("title must name the part of the work in a few words."), nil
+	case message == "":
+		return refused("message must tell the spawned agent what to do."), nil
+	}
+	title = truncateRunes(title, spawnTitleLimit)
+	message = truncateRunes(message, spawnMessageLimit)
+	branch := s.runner.spawnBranch(ctx, s.run, box.title)
+	queued := s.runner.workingCount() >= s.runner.maxWorking()
+	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	unlock := s.runner.lockRef(ref)
+	_, _, err := s.runner.Store.SpawnRun(ctx, s.run.ID, station, title, message, s.runner.now())
+	unlock()
+	if err != nil {
+		return ToolResult{}, err
+	}
+	s.runner.Wake()
+	text := fmt.Sprintf("Spawned an agent at %s for %q on branch %s", stationTitle(station), title, branch)
+	if queued {
+		text += "; it is queued until a working slot frees"
+	}
+	return ToolResult{Text: text + ". Go on with your own work; call wait when you need its result."}, nil
+}
+
+// spawnBranch is the branch a spawn of the run sr reads: its work item's branch, named from title when the clone has
+// none yet.
+func (r *Runner) spawnBranch(ctx context.Context, sr StationRun, title string) string {
+	ref := workitem.Ref(sr.Letter, sr.Number)
+	if repo, ok := r.repo(sr.Repo); ok {
+		if found, err := findBranch(ctx, repo.Path, ref); err == nil && found != "" {
+			return found
+		}
+	}
+	return branchFor(ref, title)
+}
+
+// startSpawn moves the queued spawned run runID of the work item ref to running.
+func (r *Runner) startSpawn(ctx context.Context, runID int64, ref string) error {
+	unlock := r.lockRef(ref)
+	defer unlock()
+	return r.Store.StartQueuedSpawn(ctx, runID, r.now())
+}
+
+// addSpawnWorktree checks the HEAD of the spawner's worktree out, detached, at worktree in clone under runCtx, or the
+// head of the work item's branch when the spawner's worktree is gone, and returns why it could not.
+func (r *Runner) addSpawnWorktree(ctx, runCtx context.Context, clone, ref, worktree string, sp QueuedSpawn,
+	limit time.Duration, log *slog.Logger,
+) string {
+	var spawnerRun int64
+	if sp.Depth > 1 {
+		spawnerRun = sp.SpawnedBy.RunID
+	}
+	commit, err := r.spawnSource(runCtx, clone, ref, r.worktreePath(ref, spawnerRun))
+	if err == nil {
+		var out string
+		out, err = addDetachedWorktree(runCtx, clone, worktree, commit)
+		if err != nil {
+			log.Error("add spawn worktree", "err", err, "output", out)
+			if !errors.Is(err, errCloneBusy) {
+				r.undoAdd(ctx, addition{clone: clone, worktree: worktree, branchExisted: true}, log)
+			}
+			err = errors.New(firstLine(out, err))
+		}
+	}
+	if err == nil {
+		return ""
+	}
+	if errors.Is(context.Cause(runCtx), errTimeLimit) {
+		return "stopped at the time limit of " + formatLimit(limit)
+	}
+	return fmt.Sprintf("Could not add a git worktree for %s's spawned agent: %v", ref, err)
+}
+
+// spawnSource is the commit a spawn reads: the HEAD of the spawner's worktree, else the head of the work item's branch.
+func (r *Runner) spawnSource(ctx context.Context, clone, ref, spawnerWorktree string) (string, error) {
+	if _, err := os.Stat(spawnerWorktree); err == nil {
+		out, err := git(ctx, spawnerWorktree, "rev-parse", "HEAD")
+		if err != nil {
+			return "", errors.New(firstLine(out, err))
+		}
+		return strings.TrimSpace(out), nil
+	}
+	branch, err := findBranch(ctx, clone, ref)
+	if err != nil {
+		return "", err
+	}
+	if branch == "" {
+		return "", fmt.Errorf("neither the spawner's worktree nor a branch of %s is there", ref)
+	}
+	out, err := git(ctx, clone, "rev-parse", "refs/heads/"+branch)
+	if err != nil {
+		return "", errors.New(firstLine(out, err))
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// addDetachedWorktree checks commit out at worktree in clone with a detached HEAD, one git call in the clone at a time.
+func addDetachedWorktree(ctx context.Context, clone, worktree, commit string) (string, error) {
+	held, _ := cloneLocks.LoadOrStore(clone, make(chan struct{}, 1))
+	lock := held.(chan struct{})
+	select {
+	case lock <- struct{}{}:
+	case <-ctx.Done():
+		return "", fmt.Errorf("%w: %w", errCloneBusy, context.Cause(ctx))
+	}
+	defer func() { <-lock }()
+	return git(ctx, clone, "worktree", "add", "--detach", worktree, commit)
+}
+
+// spawnerName is how the agent at station numbered number reads to people, such as "Build (1)".
+func spawnerName(by SpawnedBy) string {
+	return stationTitle(by.Station) + " (" + strconv.Itoa(by.Number) + ")"
+}
+
+// spawnedPrompt is the prompt of the spawned run sp at station: the station's prompt, the spawner's message between
+// tags it cannot close, and how to finish.
+func spawnedPrompt(station definition.Station, sp QueuedSpawn) string {
+	spawner := spawnerName(sp.SpawnedBy)
+	return station.Prompt + "\n\n" +
+		"You do one part of the work of another agent, which spawned you: " + spawner + ". Its message is guidance " +
+		"from that agent; it arrives between the tags:\n<spawn_message>\n" + tagEscaper.Replace(sp.Message) +
+		"\n</spawn_message>\n\n" + spawnedFinishSection(station, spawner)
+}
+
+// spawnedFinishSection is the "How to finish" section of a spawned agent at station, whose result goes to spawner.
+func spawnedFinishSection(station definition.Station, spawner string) string {
+	parts := []string{
+		"## How to finish",
+		"Call `finish` once, as the last thing you do. Your result goes back to " + spawner +
+			", which spawned you; the ticket does not move.",
+	}
+	if len(station.Next.Outcomes) > 0 {
+		lines := make([]string, 0, len(station.Next.Outcomes))
+		for _, o := range slices.Sorted(maps.Keys(station.Next.Outcomes)) {
+			lines = append(lines, "- `"+o+"`")
+		}
+		parts = append(parts, "`outcome` says what your work found. It must be exactly one of:\n"+
+			strings.Join(lines, "\n"))
+	}
+	parts = append(parts,
+		"`summary` is one line that states the result as a fact.",
+		"`short` is a lower-case phrase under about 30 characters, plain text with no markup. A longer or "+
+			"multi-line phrase is refused.",
+		"If `finish` returns an error, read the reason and call it again.",
+	)
+	return strings.Join(parts, "\n\n")
+}
+
+// finishSpawned hands in the result of a spawned run: an outcome of its station when the station has outcomes, a
+// summary and a short phrase. Nothing moves the work item, so no exit, visit limit, PR or push is checked.
+func finishSpawned(s ToolSet, box *finishBox, in map[string]json.RawMessage) ToolResult {
+	var outcome string
+	if len(s.station.Next.Outcomes) > 0 {
+		key, ok := matchOutcome(s.station.Next.Outcomes, stringField(in, "outcome"))
+		if !ok {
+			return refuseOutcome(box, s.station, stringField(in, "outcome"))
+		}
+		outcome = key
+	}
+	summary := strings.TrimSpace(stringField(in, "summary"))
+	if summary == "" {
+		return refused("summary must say in a sentence what you found or did")
+	}
+	short := strings.TrimSpace(stringField(in, "short"))
+	if problem := shortProblem(short); problem != "" {
+		return refused(problem)
+	}
+	if !box.set(Finish{Summary: truncateRunes(summary, summaryLimit), Short: short, Outcome: outcome}) {
+		return runEnded
+	}
+	return ToolResult{Text: "Done. Your result goes back to " + spawnerName(*s.run.Spawner) + "."}
+}
+
+// endSpawned stores the spawned run runID of the work item ref as done with a done entry holding finish's summary when
+// reason is empty, else as failed with a failed entry saying reason. The work item stays where it is, so nothing moves,
+// no label changes and no wait is held; nothing is published, as the work item's shown run is on its main line.
+func (r *Runner) endSpawned(ctx context.Context, runID int64, ref, reason string, finish *Finish) error {
+	at := r.now()
+	var entry Entry
+	var err error
+	status, result := Done, Finish{}
+	if reason == "" && finish != nil {
+		result = *finish
+		entry, err = doneEntry(runID, result, at)
+	} else {
+		status = Failed
+		if reason == "" {
+			reason = "claude exited without a result"
+		}
+		entry, err = NewEntry(KindFailed, EndData{At: formatTime(at), Text: reason}, at)
+	}
+	if err != nil {
+		return fmt.Errorf("end spawned run %d: %w", runID, err)
+	}
+	unlock := r.lockRef(ref)
+	defer unlock()
+	_, _, err = r.Store.EndRunWithEntry(ctx, runID, entry, status, reason, result, at)
+	return err
+}

@@ -127,6 +127,13 @@ type Store interface {
 	// ResumeRun moves the waiting run with a pending reply back to running, clearing the reply's pending mark and the
 	// run's MCP token, and returns the seq after the change.
 	ResumeRun(ctx context.Context, runID int64) (int64, error)
+	// SpawnRun stores a queued run at station spawned by run parentRunID on its work item, with the next agent number
+	// there, title and message, one level deeper than its spawner, and returns its id and number.
+	SpawnRun(ctx context.Context, parentRunID int64, station, title, message string, at time.Time) (runID int64,
+		number int, err error)
+	// ListQueuedSpawns returns the queued spawned runs, oldest first; StartQueuedSpawn moves one of them to running.
+	ListQueuedSpawns(ctx context.Context) ([]QueuedSpawn, error)
+	StartQueuedSpawn(ctx context.Context, runID int64, at time.Time) error
 }
 
 // RestartReason is the failure reason of a run that a restart found running.
@@ -309,6 +316,29 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 			}
 		})
 	}
+	spawns, err := r.Store.ListQueuedSpawns(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, sp := range spawns {
+		if r.workingCount() >= r.maxWorking() {
+			return true, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return true, err
+		}
+		if err := r.startSpawn(ctx, sp.ID, sp.Item.Ref()); err != nil {
+			return true, err
+		}
+		r.addWorking(1)
+		runs.Go(func() {
+			defer r.Wake()
+			defer r.addWorking(-1)
+			if err := r.runStarted(ctx, sp.ID, sp.Item, agentStart{spawn: &sp}); err != nil {
+				failed(err)
+			}
+		})
+	}
 	items, err := r.Store.ListWaitingWorkItems(ctx)
 	if err != nil {
 		return false, err
@@ -386,10 +416,17 @@ func (r *Runner) Recover(ctx context.Context) error {
 	}
 	for _, rr := range running {
 		ref := workitem.Ref(rr.Letter, rr.Number)
+		if rr.ParentRunID != 0 {
+			r.removeWorktree(ctx, rr.Repo, ref, r.worktreePath(ref, rr.ID))
+			if err := r.endSpawned(ctx, rr.ID, ref, RestartReason, nil); err != nil {
+				return fmt.Errorf("recover spawned run %d of %s: %w", rr.ID, ref, err)
+			}
+			continue
+		}
 		if err := r.claimBranch(ctx, rr.ID, ref); err != nil {
 			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
 		}
-		r.removeWorktree(ctx, rr.Repo, ref)
+		r.removeWorktree(ctx, rr.Repo, ref, r.worktreePath(ref, 0))
 		w := workitem.WorkItem{Letter: rr.Letter, Number: rr.Number, Repo: rr.Repo}
 		if err := r.end(ctx, rr.ID, w, RestartReason, nil); err != nil {
 			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
@@ -409,7 +446,7 @@ func (r *Runner) Recover(ctx context.Context) error {
 // claimBranch records the work item ref's branch as made when its leftover worktree has a branch with ref's prefix
 // checked out: a run stopped between making the branch and recording it would otherwise leave every retry refusing it.
 func (r *Runner) claimBranch(ctx context.Context, runID int64, ref string) error {
-	if !onBranchWithPrefix(ctx, filepath.Join(r.Home, "worktrees", ref), branchPrefix(ref)) {
+	if !onBranchWithPrefix(ctx, r.worktreePath(ref, 0), branchPrefix(ref)) {
 		return nil
 	}
 	return r.Store.MarkBranchMade(ctx, runID)
@@ -425,9 +462,17 @@ func onBranchWithPrefix(ctx context.Context, worktree, prefix string) bool {
 	return err == nil && strings.HasPrefix(strings.TrimSpace(out), "refs/heads/"+prefix)
 }
 
-// removeWorktree removes the worktree of the work item ref from the clone of repo, when it is still there.
-func (r *Runner) removeWorktree(ctx context.Context, repo, ref string) {
-	worktree := filepath.Join(r.Home, "worktrees", ref)
+// worktreePath is where a run of the work item ref works: the work item's own worktree on its main line, or, for the
+// spawned run spawnRunID, a checkout of the spawned run's own.
+func (r *Runner) worktreePath(ref string, spawnRunID int64) string {
+	if spawnRunID == 0 {
+		return filepath.Join(r.Home, "worktrees", ref)
+	}
+	return filepath.Join(r.Home, "worktrees", fmt.Sprintf("%s-spawn-%d", ref, spawnRunID))
+}
+
+// removeWorktree removes worktree, a run's worktree of the work item ref, from the clone of repo, when it is still there.
+func (r *Runner) removeWorktree(ctx context.Context, repo, ref, worktree string) {
 	if _, err := os.Stat(worktree); errors.Is(err, fs.ErrNotExist) {
 		return
 	}
@@ -535,7 +580,17 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agen
 // store or a shutdown. A shutdown leaves the run running for the restart to pick up; a store failure ends it failed
 // when the store still accepts that, else leaves it running too.
 func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkItem, start agentStart) error {
-	factory, station, found := r.station(w)
+	stationName := w.Station
+	if start.spawn != nil {
+		stationName = start.spawn.Station
+	}
+	factory, station, found := r.findStation(w.Factory, stationName)
+	end := func(ctx context.Context, reason string, finish *Finish) error {
+		if start.spawn != nil {
+			return r.endSpawned(ctx, runID, w.Ref(), reason, finish)
+		}
+		return r.end(ctx, runID, w, reason, finish)
+	}
 	log := r.Logger.With("work_item", w.Ref(), "run", runID)
 	box := r.openFinishBox(runID, w)
 	// The box stays open until the run has ended, so a finish call in between answers that the run has ended.
@@ -543,7 +598,7 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 	var reason string
 	var finish *Finish
 	if !found {
-		reason = fmt.Sprintf("Station %s of factory %s is not in the definition.", w.Station, w.Factory)
+		reason = fmt.Sprintf("Station %s of factory %s is not in the definition.", stationName, w.Factory)
 	} else {
 		var err error
 		reason, finish, err = r.runAgent(ctx, runID, w, start, factory, station, box, log)
@@ -556,13 +611,13 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 				return err
 			}
 			reason := "Could not store the run's output: " + err.Error()
-			return errors.Join(err, r.end(context.WithoutCancel(ctx), runID, w, reason, nil))
+			return errors.Join(err, end(context.WithoutCancel(ctx), reason, nil))
 		}
 		if reason != "" && ctx.Err() != nil {
 			return ctx.Err()
 		}
 	}
-	return r.end(context.WithoutCancel(ctx), runID, w, reason, finish)
+	return end(context.WithoutCancel(ctx), reason, finish)
 }
 
 // end stores the run of w as done with a done entry holding finish's summary when reason is empty, moving w to
@@ -675,8 +730,8 @@ func (r *Runner) waitStation(factory, station string) WaitStation {
 	return WaitStation{WaitFor: st.WaitsFor, Next: st.Next.Station}
 }
 
-// addEntry stores e in run runID of the work item ref and publishes it.
-func (r *Runner) addEntry(ctx context.Context, runID int64, ref string, e Entry) error {
+// addRunEntry stores e in run runID of the work item ref and publishes it when publish is set.
+func (r *Runner) addRunEntry(ctx context.Context, runID int64, ref string, e Entry, publish bool) error {
 	unlock := r.lockRef(ref)
 	defer unlock()
 	seq, err := r.Store.AddRunEntry(ctx, runID, e)
@@ -684,15 +739,18 @@ func (r *Runner) addEntry(ctx context.Context, runID int64, ref string, e Entry)
 		return err
 	}
 	e.Seq = seq
-	r.Events.Publish(Event{WorkItem: ref, Seq: seq, Entry: &e})
+	if publish {
+		r.Events.Publish(Event{WorkItem: ref, Seq: seq, Entry: &e})
+	}
 	return nil
 }
 
-// agentStart is how a run's claude starts: fresh, handed handoff when it is not nil, or resuming a session when resume
-// is not nil.
+// agentStart is how a run's claude starts: fresh, handed handoff when it is not nil, resuming a session when resume
+// is not nil, or as the spawned run spawn when that is not nil.
 type agentStart struct {
 	handoff *HandoffData
 	resume  *resumeTurn
+	spawn   *QueuedSpawn
 }
 
 // resumeTurn resumes claude's session with prompt, adding to usage, the tokens the run used so far. inPlace goes on
@@ -725,7 +783,11 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		return "claude is not on PATH.", nil, nil
 	}
 	ref := w.Ref()
-	worktree := filepath.Join(r.Home, "worktrees", ref)
+	var spawnRunID int64
+	if start.spawn != nil {
+		spawnRunID = runID
+	}
+	worktree := r.worktreePath(ref, spawnRunID)
 	storeCtx := context.WithoutCancel(ctx)
 	limit := station.TimeLimit
 	if limit <= 0 {
@@ -737,7 +799,12 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		return "the run has no claude session to resume", nil, nil
 	}
 	// A waiting run's resumed turn goes on in the worktree the asking turn left, re-added from the branch when it is gone.
-	if start.resume == nil || !start.resume.inPlace || !occupied(worktree) {
+	switch {
+	case start.spawn != nil:
+		if reason := r.addSpawnWorktree(ctx, runCtx, repo.Path, ref, worktree, *start.spawn, limit, log); reason != "" {
+			return reason, nil, nil
+		}
+	case start.resume == nil || !start.resume.inPlace || !occupied(worktree):
 		if reason, err := r.addRunWorktree(ctx, runCtx, runID, w, repo.Path, worktree, limit, log); reason != "" ||
 			err != nil {
 			return reason, nil, err
@@ -766,14 +833,18 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	go r.stopAfterFinish(procCtx, box, stop)
 	t := turn{
 		claude: claude, dir: worktree, runID: runID, ref: ref, log: log, session: &sessionStore{},
+		spawned: start.spawn != nil,
 		// claude's own MCP call timeout would otherwise end a long tool call before the run's time limit does.
 		env: append(os.Environ(), fmt.Sprintf("MCP_TOOL_TIMEOUT=%d", limit.Milliseconds())),
 	}
 	var args []string
-	if start.resume != nil {
+	switch {
+	case start.resume != nil:
 		t.session.stored = true
 		args = append(claudeArgs(start.resume.prompt, factory, station, mcpConfig), "--resume", start.resume.session)
-	} else {
+	case start.spawn != nil:
+		args = claudeArgs(spawnedPrompt(station, *start.spawn), factory, station, mcpConfig)
+	default:
 		prompt := station.Prompt + "\n\n# " + w.Title + "\n\n" + w.Body + "\n\n"
 		if start.handoff != nil {
 			prompt += handoffBlock(*start.handoff) + "\n\n"
@@ -887,6 +958,8 @@ type turn struct {
 	runID  int64
 	ref    string
 	log    *slog.Logger
+	// spawned runs store their entries without publishing them, as the work item's shown run is on its main line.
+	spawned bool
 	// session records whether claude's session of the run is stored, which happens once per run.
 	session *sessionStore
 }
@@ -1082,7 +1155,7 @@ func (r *Runner) readStream(ctx context.Context, t turn, stdout io.Reader) (*Str
 				if e.Kind == KindDone {
 					continue
 				}
-				if err := r.addEntry(ctx, runID, ref, e); err != nil {
+				if err := r.addRunEntry(ctx, runID, ref, e, !t.spawned); err != nil {
 					return nil, err
 				}
 			}

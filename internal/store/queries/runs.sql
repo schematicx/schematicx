@@ -1,7 +1,8 @@
 -- name: ListWaitingWorkItems :many
 SELECT * FROM work_items
-WHERE NOT EXISTS (SELECT 1 FROM runs WHERE runs.work_item_id = work_items.id)
-    OR (SELECT runs.status FROM runs WHERE runs.work_item_id = work_items.id ORDER BY runs.id DESC LIMIT 1) = 'queued'
+WHERE NOT EXISTS (SELECT 1 FROM runs WHERE runs.work_item_id = work_items.id AND runs.parent_run_id IS NULL)
+    OR (SELECT runs.status FROM runs WHERE runs.work_item_id = work_items.id AND runs.parent_run_id IS NULL
+        ORDER BY runs.id DESC LIMIT 1) = 'queued'
 ORDER BY created_at, id;
 
 -- name: WorkItemIDByRef :one
@@ -29,7 +30,7 @@ SELECT work_item_id FROM runs WHERE id = ?;
 
 -- name: StartQueuedRun :one
 UPDATE runs SET status = 'running', started_at = ?
-WHERE work_item_id = ? AND status = 'queued'
+WHERE work_item_id = ? AND status = 'queued' AND parent_run_id IS NULL
 RETURNING id;
 
 -- name: BumpWorkItemSeqForRun :one
@@ -49,20 +50,21 @@ WHERE id = ? AND status = 'running';
 SELECT * FROM work_items WHERE letter = ? AND number = ?;
 
 -- name: LatestRunOfWorkItem :one
-SELECT * FROM runs WHERE work_item_id = ? ORDER BY id DESC LIMIT 1;
+SELECT * FROM runs WHERE work_item_id = ? AND parent_run_id IS NULL ORDER BY id DESC LIMIT 1;
 
 -- name: ListRunEntries :many
 SELECT * FROM run_entries WHERE run_id = ? ORDER BY seq, id;
 
 -- name: ListLatestRuns :many
 SELECT runs.* FROM runs
-WHERE runs.id = (SELECT MAX(r.id) FROM runs r WHERE r.work_item_id = runs.work_item_id);
+WHERE runs.id = (SELECT MAX(r.id) FROM runs r WHERE r.work_item_id = runs.work_item_id AND r.parent_run_id IS NULL);
 
 -- name: SetRunTokens :execrows
 UPDATE runs SET input_tokens = ?, output_tokens = ? WHERE id = ?;
 
 -- name: ListRunningRuns :many
-SELECT runs.id, work_items.letter, work_items.number, work_items.repo FROM runs
+SELECT runs.id, work_items.letter, work_items.number, work_items.repo,
+    CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE runs.status = 'running'
 ORDER BY runs.id;
@@ -81,7 +83,8 @@ UPDATE runs SET mcp_token_hash = ? WHERE id = ?;
 
 -- name: LiveRunByMCPTokenHash :one
 SELECT runs.id, work_items.letter, work_items.number, work_items.repo, work_items.factory, work_items.station,
-    runs.station AS run_station, runs.status
+    runs.station AS run_station, runs.status, runs.agent_number, CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id,
+    runs.parent_station, runs.parent_number, runs.depth
 FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE runs.mcp_token_hash = ? AND runs.mcp_token_hash != '' AND runs.status IN ('running', 'waiting');
@@ -93,8 +96,9 @@ SELECT * FROM runs WHERE work_item_id = ? ORDER BY id;
 SELECT r.station, r.agent_number, r.status, r.ended_at, r.finish_summary, r.finish_short, r.finish_outcome,
     r.finish_next
 FROM runs r
-JOIN runs latest ON latest.id = (SELECT MAX(l.id) FROM runs l WHERE l.work_item_id = r.work_item_id)
-WHERE r.work_item_id = sqlc.arg(work_item_id)
+JOIN runs latest ON latest.id = (SELECT MAX(l.id) FROM runs l
+    WHERE l.work_item_id = r.work_item_id AND l.parent_run_id IS NULL)
+WHERE r.work_item_id = sqlc.arg(work_item_id) AND r.parent_run_id IS NULL
     AND NOT (r.station = latest.station AND r.agent_number = latest.agent_number)
     AND r.id = (SELECT MAX(v.id) FROM runs v
         WHERE v.work_item_id = r.work_item_id AND v.station = r.station AND v.agent_number = r.agent_number)
@@ -104,10 +108,12 @@ ORDER BY (SELECT MIN(v.id) FROM runs v
 -- name: CountedVisits :one
 SELECT COUNT(*) FROM runs r
 WHERE r.work_item_id = (SELECT o.work_item_id FROM runs o WHERE o.id = sqlc.arg(run_id))
-    AND r.station = sqlc.arg(station) AND r.status = 'done'
+    AND r.station = sqlc.arg(station) AND r.status = 'done' AND r.parent_run_id IS NULL
     AND r.id > COALESCE((SELECT MAX(f.id) FROM runs f
         WHERE f.work_item_id = r.work_item_id AND f.status = 'failed' AND f.failure_reason = sqlc.arg(limit_reason)
-            AND EXISTS (SELECT 1 FROM runs later WHERE later.work_item_id = f.work_item_id AND later.id > f.id)), 0);
+            AND f.parent_run_id IS NULL
+            AND EXISTS (SELECT 1 FROM runs later WHERE later.work_item_id = f.work_item_id AND later.id > f.id
+                AND later.parent_run_id IS NULL)), 0);
 
 -- name: ListAgentRuns :many
 SELECT r.* FROM runs r
@@ -185,5 +191,25 @@ ORDER BY comment_id;
 -- name: QueuedRunResume :one
 SELECT runs.session_id, runs.resume_prompt FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
-WHERE work_items.letter = ? AND work_items.number = ? AND runs.status = 'queued'
+WHERE work_items.letter = ? AND work_items.number = ? AND runs.status = 'queued' AND runs.parent_run_id IS NULL
 ORDER BY runs.id DESC LIMIT 1;
+
+-- name: InsertSpawnedRun :one
+INSERT INTO runs (work_item_id, status, started_at, station, agent_number, parent_run_id, parent_station, parent_number,
+    spawn_title, spawn_message, depth)
+SELECT parent.work_item_id, 'queued', sqlc.arg(started_at), sqlc.arg(station), sqlc.arg(agent_number), parent.id,
+    parent.station, parent.agent_number, sqlc.arg(spawn_title), sqlc.arg(spawn_message), parent.depth + 1
+FROM runs parent WHERE parent.id = sqlc.arg(parent_run_id)
+RETURNING id;
+
+-- name: ListQueuedSpawns :many
+SELECT runs.id AS run_id, runs.station AS run_station, runs.agent_number, CAST(runs.parent_run_id AS INTEGER) AS parent_run_id,
+    runs.parent_station, runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, sqlc.embed(work_items)
+FROM runs
+JOIN work_items ON work_items.id = runs.work_item_id
+WHERE runs.status = 'queued' AND runs.parent_run_id IS NOT NULL
+ORDER BY runs.id;
+
+-- name: StartQueuedSpawn :execrows
+UPDATE runs SET status = 'running', started_at = ?
+WHERE id = ? AND status = 'queued' AND parent_run_id IS NOT NULL;
