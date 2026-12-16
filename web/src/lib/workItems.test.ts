@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import type { WorkItemWire } from "../types";
-import { toWorkItemSummary } from "./workItems";
+import type { WorkItemDetailResponse, WorkItemWire } from "../types";
+import { toWorkItemDetail, toWorkItemSummary } from "./workItems";
 
 const WIRE: WorkItemWire = {
   id: "w-13",
@@ -66,4 +66,79 @@ test("Given a finished item with elapsed seconds When shown Then it has no elaps
 
   // Then
   expect(summary.elapsed).toBeUndefined();
+});
+
+const DETAIL: WorkItemDetailResponse = {
+  ...WIRE,
+  run: {
+    startedAt: "2026-12-03T13:20:00Z",
+    elapsedSeconds: 252,
+    entries: [{ kind: "issue", title: WIRE.title, body: "Snap.", label: "ready", at: "2026-12-03T13:20:00Z" }],
+  },
+};
+
+test("Given a running run When shown Then the banner says the station is running since its start, for how long", () => {
+  // Given
+  const wire = DETAIL;
+
+  // When
+  const detail = toWorkItemDetail(wire, "Europe/Stockholm");
+
+  // Then
+  expect(detail.banner).toEqual({
+    title: "Build is running",
+    body: "Started at 14:20, running for 4m 12s. Open its chat to follow along.",
+  });
+  expect(detail.duration).toBe("4m 12s · now");
+});
+
+test("Given a finished run When shown Then the banner says when it was done and how long it ran", () => {
+  // Given
+  const wire: WorkItemDetailResponse = {
+    ...DETAIL,
+    station: "Docs",
+    status: "done",
+    run: { ...DETAIL.run, endedAt: "2026-12-03T12:09:00Z", elapsedSeconds: 400 },
+  };
+
+  // When
+  const detail = toWorkItemDetail(wire, "Europe/Stockholm");
+
+  // Then
+  expect(detail.banner).toEqual({
+    title: "Docs finished",
+    body: "Done at 13:09 after 6m 40s. Its summary is the last message in its chat.",
+  });
+  expect(detail.duration).toBe("6m 40s");
+});
+
+test("Given a failed run When shown Then the banner gives the server's reason", () => {
+  // Given
+  const wire: WorkItemDetailResponse = {
+    ...DETAIL,
+    status: "failed",
+    run: { ...DETAIL.run, endedAt: "2026-12-03T13:50:00Z", failureReason: "Stopped at the time limit." },
+  };
+
+  // When
+  const detail = toWorkItemDetail(wire, "UTC");
+
+  // Then
+  expect(detail.banner).toEqual({ title: "Build failed", body: "Stopped at the time limit." });
+});
+
+test("Given a run's issue entry When shown Then its label names the issue, the label and the local time", () => {
+  // Given
+  const wire = DETAIL;
+
+  // When
+  const detail = toWorkItemDetail(wire, "Europe/Stockholm");
+
+  // Then
+  expect(detail.chat[0]).toEqual({
+    kind: "issue",
+    label: "Issue #142 · labelled ready · 14:20",
+    title: WIRE.title,
+    body: "Snap.",
+  });
 });

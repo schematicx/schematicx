@@ -1,9 +1,9 @@
 import { createApi, type Api } from "../api";
 import { strictFetch, type Answer } from "../lib/strictFetch";
 import type { Route } from "../router";
-import type { WorkItemWire, WorkItemsResponse } from "../types";
-import type { WorkItemSummary } from "../data/types";
-import { GITHUB_ERROR, REPOSITORIES, TRIGGER_LABEL, WORK_ITEMS } from "./sample";
+import type { RunEntryWire, WorkItemDetailResponse, WorkItemWire, WorkItemsResponse } from "../types";
+import type { ChatEntry, WorkItemDetail, WorkItemSummary } from "../data/types";
+import { GITHUB_ERROR, REPOSITORIES, TRIGGER_LABEL, WORK_ITEMS, WORK_ITEM_DETAILS } from "./sample";
 
 const SIGN_IN_ANSWERS: Record<string, Answer> = {
   wrong: { status: 401 },
@@ -33,6 +33,54 @@ function toWire(item: WorkItemSummary): WorkItemWire {
   return wire;
 }
 
+// The sample's times of day ("14:20", or "Done · 13:09") on the day the work item started.
+function atClock(started: string, label: string): string {
+  const [day, month] = started.split(" ");
+  const clock = label.slice(-5);
+  return startedAt(`${day} ${month} ${clock}`);
+}
+
+function toEntryWire(item: WorkItemDetail, entry: ChatEntry): RunEntryWire | null {
+  switch (entry.kind) {
+    case "issue":
+      return { kind: "issue", title: entry.title, body: entry.body, label: TRIGGER_LABEL, at: atClock(item.started, entry.label) };
+    case "done":
+    case "failed":
+      return { kind: entry.kind, at: atClock(item.started, entry.label), text: entry.text };
+    case "thinking":
+      return null;
+    default:
+      return entry;
+  }
+}
+
+function toDetailWire(item: WorkItemDetail): WorkItemDetailResponse {
+  const { startTime, banner, duration, chat, ...summary } = item;
+  const outcome = chat.find((entry) => entry.kind === "done" || entry.kind === "failed");
+  const response: WorkItemDetailResponse = {
+    ...toWire(summary),
+    run: {
+      startedAt: atClock(item.started, startTime),
+      elapsedSeconds: elapsedSeconds(duration),
+      entries: chat.map((entry) => toEntryWire(item, entry)).filter((entry) => entry !== null),
+    },
+  };
+  if (outcome && "label" in outcome) response.run.endedAt = atClock(item.started, outcome.label);
+  if (item.status === "failed") response.run.failureReason = banner.body;
+  return response;
+}
+
+function workItemAnswer(route: Route): Record<string, Answer> {
+  const id = route.page === "work-item" ? route.id : undefined;
+  if (id === undefined) return {};
+  const path = `/api/work-items/${encodeURIComponent(id)}`;
+  const item = Object.hasOwn(WORK_ITEM_DETAILS, id) ? WORK_ITEM_DETAILS[id] : undefined;
+  return {
+    [`GET ${path}`]: item ? { status: 200, body: toDetailWire(item) } : { status: 404 },
+    [`POST ${path}/retry`]: { status: 204 },
+  };
+}
+
 function workItemsAnswer(route: Route): Answer {
   const body: WorkItemsResponse = {
     items: route.flags.has("empty") ? [] : WORK_ITEMS.map(toWire),
@@ -46,6 +94,7 @@ function workItemsAnswer(route: Route): Answer {
 /**
  * The server as the fixtures page shows it: signed out on `#token…`, and signing in as `state=` says.
  * The flag `empty` empties the work items list; `github-error` makes GitHub unreadable.
+ * `#work-item/<id>` answers from the sample's work item details, 404 for any other id; Retry answers 204.
  */
 export function fakeApi(route: Route): Api {
   const state = route.params.state;
@@ -56,6 +105,7 @@ export function fakeApi(route: Route): Api {
         status: 204,
       },
       "GET /api/work-items": workItemsAnswer(route),
+      ...workItemAnswer(route),
     }),
   );
 }

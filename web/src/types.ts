@@ -33,3 +33,35 @@ export interface WorkItemsResponse {
   /** Whether GitHub could be read; when not, the tool that is not signed in and the command that fixes it. */
   github: { ok: boolean; error?: { tool: string; fix: string } };
 }
+
+/** One tool call in a run's entries. */
+export interface ToolCallWire {
+  name: string;
+  arg: string;
+  detail: string;
+  state: "ok" | "running" | "failed";
+}
+
+/** One entry of a run, oldest first: the issue it started from, the agent's messages and tool calls, the outcome. */
+export type RunEntryWire =
+  | { kind: "issue"; title: string; body: string; label: string; at: string }
+  | { kind: "message"; text: string }
+  | { kind: "tools"; tools: ToolCallWire[] }
+  | { kind: "done"; at: string; text: string }
+  | { kind: "failed"; at: string; text: string };
+
+/** The run of a work item's current station; times are UTC RFC 3339. */
+export interface RunWire {
+  startedAt: string;
+  /** Only for finished and failed runs. */
+  endedAt?: string;
+  elapsedSeconds: number;
+  /** Why a failed run stopped, one sentence. */
+  failureReason?: string;
+  entries: RunEntryWire[];
+}
+
+/** GET /api/work-items/{id}'s body with status 200. */
+export interface WorkItemDetailResponse extends WorkItemWire {
+  run: RunWire;
+}

@@ -1,5 +1,5 @@
-import type { WorkItemSummary } from "../data/types";
-import type { WorkItemWire } from "../types";
+import type { ChatEntry, WorkItemDetail, WorkItemSummary } from "../data/types";
+import type { RunEntryWire, WorkItemDetailResponse, WorkItemWire } from "../types";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -40,4 +40,58 @@ export function toWorkItemSummary(wire: WorkItemWire, timeZone?: string): WorkIt
     summary.elapsed = elapsedText(wire.elapsedSeconds);
   }
   return summary;
+}
+
+function clockText(at: string, timeZone?: string): string {
+  return new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(
+    new Date(at),
+  );
+}
+
+function bannerOf(wire: WorkItemDetailResponse, timeZone?: string): WorkItemDetail["banner"] {
+  const { run, station } = wire;
+  const elapsed = elapsedText(run.elapsedSeconds);
+  if (wire.status === "running") {
+    const body = `Started at ${clockText(run.startedAt, timeZone)}, running for ${elapsed}. Open its chat to follow along.`;
+    return { title: `${station} is running`, body };
+  }
+  if (wire.status === "failed") return { title: `${station} failed`, body: run.failureReason ?? "" };
+  const ended = run.endedAt ? clockText(run.endedAt, timeZone) : "";
+  return {
+    title: `${station} finished`,
+    body: `Done at ${ended} after ${elapsed}. Its summary is the last message in its chat.`,
+  };
+}
+
+function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): ChatEntry {
+  switch (entry.kind) {
+    case "issue":
+      return {
+        kind: "issue",
+        label: `Issue #${issue} · labelled ${entry.label} · ${clockText(entry.at, timeZone)}`,
+        title: entry.title,
+        body: entry.body,
+      };
+    case "done":
+      return { kind: "done", label: `Done · ${clockText(entry.at, timeZone)}`, text: entry.text };
+    case "failed":
+      return { kind: "failed", label: `Failed · ${clockText(entry.at, timeZone)}`, text: entry.text };
+    default:
+      return entry;
+  }
+}
+
+/** A wire work item with its run as its page and chat show it, times in `timeZone` (default local). */
+export function toWorkItemDetail(wire: WorkItemDetailResponse, timeZone?: string): WorkItemDetail {
+  const { run, ...item } = wire;
+  const chat = run.entries.map((entry) => toChatEntry(wire.issue, entry, timeZone));
+  if (wire.status === "running") chat.push({ kind: "thinking" });
+  const elapsed = elapsedText(run.elapsedSeconds);
+  return {
+    ...toWorkItemSummary(item, timeZone),
+    startTime: clockText(run.startedAt, timeZone),
+    banner: bannerOf(wire, timeZone),
+    duration: wire.status === "running" ? `${elapsed} · now` : elapsed,
+    chat,
+  };
 }

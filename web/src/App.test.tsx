@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "vitest";
 import { createApi } from "./api";
 import { App } from "./App";
 import { strictFetch, type RouteTable } from "./lib/strictFetch";
-import type { WorkItemWire, WorkItemsResponse } from "./types";
+import type { WorkItemDetailResponse, WorkItemWire, WorkItemsResponse } from "./types";
 
 const TOKEN = "sxk_8f3a1c9e7b2d4f60a5e1c3b7";
 
@@ -195,4 +195,53 @@ test("Given a search with no matching title When the list loads Then it says no 
   // Then
   expect((await screen.findByTestId("work-items-no-match")).textContent).toContain("No work items match “zzz”");
   expect(screen.getByTestId("work-items-list").children).toHaveLength(0);
+});
+
+const FAILED_ITEM: WorkItemDetailResponse = {
+  ...ITEMS[1]!,
+  run: {
+    startedAt: "2026-12-02T09:30:00Z",
+    endedAt: "2026-12-02T10:00:00Z",
+    elapsedSeconds: 1800,
+    failureReason: "Stopped at the 30-minute time limit.",
+    entries: [{ kind: "failed", at: "2026-12-02T10:00:00Z", text: "Stopped at the 30-minute time limit." }],
+  },
+};
+
+test("Given a work item the server does not know When its page loads Then it shows not found with a way back to the list", async () => {
+  // Given
+  window.location.hash = "#work-item/w-999";
+
+  // When
+  renderApp({ "GET /api/session": { status: 204 }, "GET /api/work-items/w-999": { status: 404 } });
+
+  // Then
+  expect(await screen.findByTestId("work-item-not-found")).toBeTruthy();
+  expect(screen.getByTestId("work-item-back").getAttribute("href")).toBe("#work-items");
+});
+
+test("Given a failed work item When Retry is clicked Then it asks the server to retry it and shows the item again", async () => {
+  // Given
+  window.location.hash = "#work-item/w-1";
+  const retried: string[] = [];
+  let loads = 0;
+  renderApp({
+    "GET /api/session": { status: 204 },
+    "GET /api/work-items/w-1": () => {
+      loads += 1;
+      return { status: 200, body: FAILED_ITEM };
+    },
+    "POST /api/work-items/w-1/retry": (request) => {
+      retried.push(request.path);
+      return { status: 204 };
+    },
+  });
+
+  // When
+  fireEvent.click(await screen.findByTestId("work-item-retry"));
+
+  // Then
+  await waitFor(() => expect(loads).toBe(2));
+  expect(retried).toEqual(["/api/work-items/w-1/retry"]);
+  expect(screen.getByTestId("status-title").textContent).toBe("Build failed");
 });
