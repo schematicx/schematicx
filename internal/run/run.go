@@ -60,6 +60,8 @@ type Run struct {
 	SessionID string
 	// Question is what the agent asked the person through ask_person, empty unless it asked.
 	Question string
+	// WaitsOnSpawns is set while the run waits, through wait, for the runs it spawned rather than for the person.
+	WaitsOnSpawns bool
 	// SpawnedBy is the agent that spawned the run, nil on the work item's main line; SpawnTitle is the part of the
 	// work it was given, and Depth is 0 on the main line and one above its spawner's for a spawned run.
 	SpawnedBy  *SpawnedBy
@@ -279,6 +281,35 @@ type QueuedSpawn struct {
 	Title     string
 	Message   string
 	Depth     int
+}
+
+// WaitingSpawner is a run that waits on its spawns, every one of which it has not collected having ended: its work
+// item and, when it is a spawned run itself, its own spawn.
+type WaitingSpawner struct {
+	ID    int64
+	Item  workitem.WorkItem
+	Spawn *QueuedSpawn
+}
+
+// Collected is what collecting a spawner's spawns gives: their results, oldest first, the spawner's claude session and
+// the tokens its turns so far used, and the work item's seq after the change.
+type Collected struct {
+	Results []SpawnResult
+	Session string
+	Usage   Usage
+	Seq     int64
+}
+
+// SpawnResult is what a spawned run of agent Number at Station, given Title, hands its spawner: a done run's Outcome,
+// "" when its station has none, and Summary, or a failed run's Reason.
+type SpawnResult struct {
+	Station string
+	Number  int
+	Title   string
+	Status  Status
+	Outcome string
+	Summary string
+	Reason  string
 }
 
 // EndData is a done or failed entry's data: when the run ended and the agent's final text or why it failed, and for

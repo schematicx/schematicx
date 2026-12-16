@@ -17,8 +17,8 @@ import (
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
-// Recreates SpawnTools.spawn, AgentRuns.startSpawned, spawnedPrompt and FactoryTools.finishSpawned of the old engine at
-// 723c29a5.
+// Recreates SpawnTools.spawn, SpawnTools.wait, AgentRuns.startSpawned, AgentRuns.parkOnSpawns, AgentRuns.collect,
+// StationLauncher.resumeSpawner, spawnedPrompt and FactoryTools.finishSpawned of the old engine at 723c29a5.
 
 const (
 	spawnTitleLimit   = 200
@@ -94,6 +94,96 @@ func callSpawn(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult
 		text += "; it is queued until a working slot frees"
 	}
 	return ToolResult{Text: text + ". Go on with your own work; call wait when you need its result."}, nil
+}
+
+const (
+	nothingToWaitFor = "You have no spawned agent whose result is still to come, so there is nothing to wait for."
+	waitingOnSpawns  = "Your spawned agents are working. Your turn ends now: stop without writing anything more. " +
+		"Their results will continue this conversation."
+)
+
+var waitTool = mcpTool{
+	name:     "wait",
+	spawning: true,
+	info: func(definition.Station) ToolInfo {
+		return ToolInfo{
+			Name: "wait",
+			Description: "End your turn until every agent you spawned and have not had the result of yet has ended; " +
+				"this conversation then goes on with all their results. Takes no arguments.",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
+		}
+	},
+	call: callWait,
+}
+
+func callWait(ctx context.Context, s ToolSet, _ json.RawMessage) (ToolResult, error) {
+	box, ok := s.runner.finishBox(s.run.ID)
+	if !ok {
+		return runEnded, nil
+	}
+	uncollected, err := s.runner.Store.CountUncollectedSpawns(ctx, s.run.ID)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if uncollected == 0 {
+		return refused(nothingToWaitFor), nil
+	}
+	if refusal, ok := box.startAsking(); !ok {
+		return refusal, nil
+	}
+	parked := false
+	defer func() { box.endAsking(parked) }()
+	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	unlock := s.runner.lockRef(ref)
+	defer unlock()
+	seq, err := s.runner.Store.ParkRunOnSpawns(ctx, s.run.ID)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	parked = true
+	if s.run.Spawner == nil {
+		s.runner.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: Waiting})
+	}
+	return ToolResult{Text: waitingOnSpawns}, nil
+}
+
+// collect takes the results of the waiting spawner ws's ended spawns and moves it back to running, publishing its
+// status when it is on the work item's main line. Its session is read here, not when ws was listed, as the turn that
+// called wait may have stored it since.
+func (r *Runner) collect(ctx context.Context, ws WaitingSpawner) (Collected, error) {
+	ref := ws.Item.Ref()
+	unlock := r.lockRef(ref)
+	defer unlock()
+	c, err := r.Store.CollectSpawns(ctx, ws.ID)
+	if err != nil {
+		return Collected{}, err
+	}
+	if ws.Spawn == nil {
+		r.Events.Publish(Event{WorkItem: ref, Seq: c.Seq, Status: Running})
+	}
+	return c, nil
+}
+
+// spawnResultsPrompt is the prompt of the turn that resumes a spawner with its spawns' results, each escaped so it
+// cannot close the tags, separated by a blank line.
+func spawnResultsPrompt(results []SpawnResult) string {
+	blocks := make([]string, 0, len(results))
+	for _, res := range results {
+		outcome, last := res.Outcome, "Summary: "+res.Summary
+		if outcome == "" {
+			outcome = "none"
+		}
+		if res.Status == Failed {
+			outcome, last = "failed", "Reason: "+res.Reason
+		}
+		lines := []string{
+			"Station: " + res.Station, "Title: " + res.Title, "Outcome: " + outcome, "Branch: none", last,
+		}
+		blocks = append(blocks, tagEscaper.Replace(strings.Join(lines, "\n")))
+	}
+	return "Every agent you spawned and waited for has ended. Their results are what those agents reported, or " +
+		"Outcome: failed with the reason when an agent failed; deciding what to do next is yours. They arrive " +
+		"between the tags:\n<spawn_results>\n" + strings.Join(blocks, "\n\n") + "\n</spawn_results>"
 }
 
 // spawnBranch is the branch a spawn of the run sr reads: its work item's branch, named from title when the clone has
@@ -268,6 +358,10 @@ func (r *Runner) endSpawned(ctx context.Context, runID int64, ref, reason string
 	}
 	unlock := r.lockRef(ref)
 	defer unlock()
-	_, _, err = r.Store.EndRunWithEntry(ctx, runID, entry, status, reason, result, at)
-	return err
+	if _, _, err = r.Store.EndRunWithEntry(ctx, runID, entry, status, reason, result, at); err != nil {
+		return err
+	}
+	// Its spawner may be waiting on it alone.
+	r.Wake()
+	return nil
 }

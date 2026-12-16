@@ -95,3 +95,127 @@ func (s *Store) StartQueuedSpawn(ctx context.Context, runID int64, at time.Time)
 	}
 	return nil
 }
+
+// CountUncollectedSpawns returns how many runs the run runID spawned whose results it has not collected, ended or not.
+func (s *Store) CountUncollectedSpawns(ctx context.Context, runID int64) (int, error) {
+	n, err := New(s.reader).CountUncollectedSpawns(ctx, sql.NullInt64{Int64: runID, Valid: true})
+	if err != nil {
+		return 0, fmt.Errorf("count uncollected spawns of run %d: %w", runID, err)
+	}
+	return int(n), nil
+}
+
+// ParkRunOnSpawns moves the running run runID to waiting on its spawns and bumps its work item's seq, in one
+// transaction, returning the seq. A run that is not running answers ErrNotFound and nothing changes.
+func (s *Store) ParkRunOnSpawns(ctx context.Context, runID int64) (int64, error) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err == nil {
+		q := New(tx)
+		var n, seq int64
+		n, err = q.ParkRunOnSpawns(ctx, runID)
+		if err == nil && n == 0 {
+			err = ErrNotFound
+		}
+		if err == nil {
+			seq, err = q.BumpWorkItemSeqForRun(ctx, runID)
+		}
+		if err != nil {
+			err = errors.Join(err, tx.Rollback())
+		} else if err = tx.Commit(); err == nil {
+			return seq, nil
+		}
+	}
+	return 0, fmt.Errorf("park run %d on its spawns: %w", runID, err)
+}
+
+// ListCollectableSpawners returns the runs waiting on their spawns that have at least one uncollected spawn and whose
+// uncollected spawns have all ended, done or failed, with their work items, oldest run first.
+func (s *Store) ListCollectableSpawners(ctx context.Context) ([]run.WaitingSpawner, error) {
+	rows, err := New(s.reader).ListCollectableSpawners(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list collectable spawners: %w", err)
+	}
+	spawners := make([]run.WaitingSpawner, 0, len(rows))
+	for _, row := range rows {
+		w, err := toWorkItem(row.WorkItem)
+		if err != nil {
+			return nil, fmt.Errorf("list collectable spawners: %w", err)
+		}
+		spawner := run.WaitingSpawner{ID: row.RunID, Item: w}
+		if row.ParentRunID != 0 {
+			spawner.Spawn = &run.QueuedSpawn{
+				ID: row.RunID, Item: w, Station: row.RunStation, Number: int(row.AgentNumber),
+				SpawnedBy: run.SpawnedBy{
+					RunID: row.ParentRunID, Station: row.ParentStation, Number: int(row.ParentNumber),
+				},
+				Title: row.SpawnTitle, Message: row.SpawnMessage, Depth: int(row.Depth),
+			}
+		}
+		spawners = append(spawners, spawner)
+	}
+	return spawners, nil
+}
+
+// CollectSpawns marks the ended uncollected spawns of the run runID, which waits on them, as collected, moves the run
+// back to running, clearing its MCP token so the token of its earlier turn is refused, and bumps its work item's seq,
+// in one transaction. It returns the collected spawns' results, oldest first, with the run's session and tokens and
+// the seq. A run that is not waiting on its spawns, has none uncollected, or has one that has not ended answers
+// ErrNotFound and nothing changes.
+func (s *Store) CollectSpawns(ctx context.Context, runID int64) (run.Collected, error) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err == nil {
+		var c run.Collected
+		c, err = collectSpawns(ctx, New(tx), runID)
+		if err != nil {
+			err = errors.Join(err, tx.Rollback())
+		} else if err = tx.Commit(); err == nil {
+			return c, nil
+		}
+	}
+	return run.Collected{}, fmt.Errorf("collect spawns of run %d: %w", runID, err)
+}
+
+func collectSpawns(ctx context.Context, q *Queries, runID int64) (run.Collected, error) {
+	parent := sql.NullInt64{Int64: runID, Valid: true}
+	unended, err := q.CountUnendedSpawns(ctx, parent)
+	if err != nil {
+		return run.Collected{}, err
+	}
+	if unended > 0 {
+		return run.Collected{}, ErrNotFound
+	}
+	rows, err := q.ListEndedUncollectedSpawns(ctx, parent)
+	if err != nil {
+		return run.Collected{}, err
+	}
+	if len(rows) == 0 {
+		return run.Collected{}, ErrNotFound
+	}
+	c := run.Collected{Results: make([]run.SpawnResult, 0, len(rows))}
+	for _, row := range rows {
+		if _, err := q.MarkSpawnCollected(ctx, row.ID); err != nil {
+			return run.Collected{}, fmt.Errorf("mark run %d collected: %w", row.ID, err)
+		}
+		c.Results = append(c.Results, run.SpawnResult{
+			Station: row.Station, Number: int(row.AgentNumber), Title: row.SpawnTitle, Status: run.Status(row.Status),
+			Outcome: row.FinishOutcome, Summary: row.FinishSummary, Reason: row.FailureReason,
+		})
+	}
+	n, err := q.ResumeSpawner(ctx, runID)
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return run.Collected{}, err
+	}
+	spawner, err := q.SessionAndTokensOfRun(ctx, runID)
+	if err != nil {
+		return run.Collected{}, fmt.Errorf("session: %w", err)
+	}
+	c.Session = spawner.SessionID
+	c.Usage = run.Usage{InputTokens: spawner.InputTokens, OutputTokens: spawner.OutputTokens}
+	if c.Seq, err = q.BumpWorkItemSeqForRun(ctx, runID); err != nil {
+		return run.Collected{}, fmt.Errorf("bump seq: %w", err)
+	}
+	return c, nil
+}

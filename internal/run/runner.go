@@ -134,6 +134,18 @@ type Store interface {
 	// ListQueuedSpawns returns the queued spawned runs, oldest first; StartQueuedSpawn moves one of them to running.
 	ListQueuedSpawns(ctx context.Context) ([]QueuedSpawn, error)
 	StartQueuedSpawn(ctx context.Context, runID int64, at time.Time) error
+	// CountUncollectedSpawns returns how many runs run runID spawned whose results it has not collected, ended or not.
+	CountUncollectedSpawns(ctx context.Context, runID int64) (int, error)
+	// ParkRunOnSpawns moves the running run to waiting on its spawns and returns the seq after the change; a run not
+	// running answers an error.
+	ParkRunOnSpawns(ctx context.Context, runID int64) (int64, error)
+	// ListCollectableSpawners returns the runs waiting on their spawns whose uncollected spawns, at least one, have all
+	// ended, oldest first.
+	ListCollectableSpawners(ctx context.Context) ([]WaitingSpawner, error)
+	// CollectSpawns marks the ended spawns of the waiting run runID collected and moves it back to running, clearing
+	// its MCP token, in one change, returning their results, oldest first, its session and tokens, and the seq after
+	// the change. A run that is not waiting on spawns that have all ended answers an error and nothing changes.
+	CollectSpawns(ctx context.Context, runID int64) (Collected, error)
 }
 
 // RestartReason is the failure reason of a run that a restart found running.
@@ -312,6 +324,38 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 				session: rr.Session, prompt: replyPrompt(rr.Reply), usage: rr.Usage, inPlace: true,
 			}}
 			if err := r.runStarted(ctx, rr.ID, rr.Item, start); err != nil {
+				failed(err)
+			}
+		})
+	}
+	spawners, err := r.Store.ListCollectableSpawners(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, ws := range spawners {
+		if r.workingCount() >= r.maxWorking() {
+			return true, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return true, err
+		}
+		if _, going := r.finishBox(ws.ID); going {
+			// The turn that called wait has not ended yet; its end wakes the runner.
+			left = true
+			continue
+		}
+		c, err := r.collect(ctx, ws)
+		if err != nil {
+			return true, err
+		}
+		r.addWorking(1)
+		runs.Go(func() {
+			defer r.Wake()
+			defer r.addWorking(-1)
+			start := agentStart{spawn: ws.Spawn, resume: &resumeTurn{
+				session: c.Session, prompt: spawnResultsPrompt(c.Results), usage: c.Usage, inPlace: true,
+			}}
+			if err := r.runStarted(ctx, ws.ID, ws.Item, start); err != nil {
 				failed(err)
 			}
 		})
@@ -746,7 +790,7 @@ func (r *Runner) addRunEntry(ctx context.Context, runID int64, ref string, e Ent
 }
 
 // agentStart is how a run's claude starts: fresh, handed handoff when it is not nil, resuming a session when resume
-// is not nil, or as the spawned run spawn when that is not nil.
+// is not nil, or as the spawned run spawn when that is not nil; with both, the spawned run resumes its own session.
 type agentStart struct {
 	handoff *HandoffData
 	resume  *resumeTurn
@@ -798,13 +842,14 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	if start.resume != nil && start.resume.session == "" {
 		return "the run has no claude session to resume", nil, nil
 	}
-	// A waiting run's resumed turn goes on in the worktree the asking turn left, re-added from the branch when it is gone.
+	// A waiting run's resumed turn goes on in the worktree the parking turn left, re-added when it is gone.
 	switch {
+	case start.resume != nil && start.resume.inPlace && occupied(worktree):
 	case start.spawn != nil:
 		if reason := r.addSpawnWorktree(ctx, runCtx, repo.Path, ref, worktree, *start.spawn, limit, log); reason != "" {
 			return reason, nil, nil
 		}
-	case start.resume == nil || !start.resume.inPlace || !occupied(worktree):
+	default:
 		if reason, err := r.addRunWorktree(ctx, runCtx, runID, w, repo.Path, worktree, limit, log); reason != "" ||
 			err != nil {
 			return reason, nil, err

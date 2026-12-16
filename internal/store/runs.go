@@ -866,10 +866,11 @@ func toRun(row Run) (run.Run, error) {
 		Finish: run.Finish{
 			Summary: row.FinishSummary, Short: row.FinishShort, Outcome: row.FinishOutcome, Next: row.FinishNext,
 		},
-		SessionID:  row.SessionID,
-		Question:   row.Question,
-		SpawnTitle: row.SpawnTitle,
-		Depth:      int(row.Depth),
+		SessionID:     row.SessionID,
+		Question:      row.Question,
+		WaitsOnSpawns: row.WaitsOnSpawns != 0,
+		SpawnTitle:    row.SpawnTitle,
+		Depth:         int(row.Depth),
 	}
 	if row.ParentRunID.Valid {
 		r.SpawnedBy = &run.SpawnedBy{

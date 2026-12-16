@@ -142,7 +142,8 @@ UPDATE runs SET session_id = ? WHERE id = ? AND session_id = '';
 UPDATE runs SET status = 'waiting', question = ? WHERE id = ? AND status = 'running';
 
 -- name: ReplyToRun :execrows
-UPDATE runs SET reply = ?, replied_at = ? WHERE id = ? AND status = 'waiting' AND replied_at IS NULL;
+UPDATE runs SET reply = ?, replied_at = ?
+WHERE id = ? AND status = 'waiting' AND replied_at IS NULL AND waits_on_spawns = 0;
 
 -- name: ListRepliedRuns :many
 SELECT runs.id AS run_id, runs.session_id, runs.reply, runs.input_tokens, runs.output_tokens, sqlc.embed(work_items) FROM runs
@@ -213,3 +214,38 @@ ORDER BY runs.id;
 -- name: StartQueuedSpawn :execrows
 UPDATE runs SET status = 'running', started_at = ?
 WHERE id = ? AND status = 'queued' AND parent_run_id IS NOT NULL;
+
+-- name: CountUncollectedSpawns :one
+SELECT COUNT(*) FROM runs WHERE parent_run_id = ? AND collected = 0;
+
+-- name: ParkRunOnSpawns :execrows
+UPDATE runs SET status = 'waiting', waits_on_spawns = 1 WHERE id = ? AND status = 'running';
+
+-- name: ListCollectableSpawners :many
+SELECT runs.id AS run_id, runs.station AS run_station, runs.agent_number, CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id, runs.parent_station,
+    runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, sqlc.embed(work_items)
+FROM runs
+JOIN work_items ON work_items.id = runs.work_item_id
+WHERE runs.status = 'waiting' AND runs.waits_on_spawns = 1
+    AND EXISTS (SELECT 1 FROM runs s WHERE s.parent_run_id = runs.id AND s.collected = 0)
+    AND NOT EXISTS (SELECT 1 FROM runs s
+        WHERE s.parent_run_id = runs.id AND s.collected = 0 AND s.status NOT IN ('done', 'failed'))
+ORDER BY runs.id;
+
+-- name: CountUnendedSpawns :one
+SELECT COUNT(*) FROM runs WHERE parent_run_id = ? AND collected = 0 AND status NOT IN ('done', 'failed');
+
+-- name: ListEndedUncollectedSpawns :many
+SELECT id, station, agent_number, spawn_title, status, failure_reason, finish_summary, finish_outcome FROM runs
+WHERE parent_run_id = ? AND collected = 0 AND status IN ('done', 'failed')
+ORDER BY id;
+
+-- name: MarkSpawnCollected :execrows
+UPDATE runs SET collected = 1 WHERE id = ? AND collected = 0;
+
+-- name: ResumeSpawner :execrows
+UPDATE runs SET status = 'running', waits_on_spawns = 0, mcp_token_hash = ''
+WHERE id = ? AND status = 'waiting' AND waits_on_spawns = 1;
+
+-- name: SessionAndTokensOfRun :one
+SELECT session_id, input_tokens, output_tokens FROM runs WHERE id = ?;
