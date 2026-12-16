@@ -142,3 +142,24 @@ func TestRunOnce_FailsAStationWithADeferredToolWithoutStartingClaude(t *testing.
 		})
 	}
 }
+
+func TestRunOnce_PointsClaudeAtLoopbackWhenTheServerListensOnEveryAddress(t *testing.T) {
+	for _, listen := range []string{"0.0.0.0:4620", "[::]:4620", ":4620"} {
+		t.Run(listen, func(t *testing.T) {
+			// Given a runner whose server listens on a wildcard address, and a claude that records how it was run
+			f := newFixture(t, "")
+			f.runner.Listen = listen
+			called := recordClaude(t)
+
+			// When the runner runs once
+			if err := f.runner.RunOnce(t.Context()); err != nil {
+				t.Fatalf("RunOnce: %v", err)
+			}
+
+			// Then claude's MCP server is on 127.0.0.1 with the listen port
+			if got := mcpServerURL(t, called().args); !strings.HasPrefix(got, "http://127.0.0.1:4620/mcp/") {
+				t.Errorf("MCP URL = %q, want it under http://127.0.0.1:4620/mcp/", got)
+			}
+		})
+	}
+}

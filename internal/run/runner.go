@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -43,6 +44,9 @@ var errTimeLimit = errors.New("time limit reached")
 const DefaultFinishGrace = 10 * time.Second
 
 var errFinished = errors.New("the agent called finish")
+
+// DefaultWorktreeRemoveLimit is how long removing a run's worktree may take before git is stopped.
+const DefaultWorktreeRemoveLimit = time.Minute
 
 // claude's stream-json lines can carry whole files, far beyond bufio's 64 KiB default.
 const maxLineBytes = 10 << 20
@@ -109,6 +113,8 @@ type Runner struct {
 	Listen string
 	// FinishGrace is how long claude may take to exit after finish ended the run; zero means DefaultFinishGrace.
 	FinishGrace time.Duration
+	// WorktreeRemoveLimit is how long removing a run's worktree may take; zero means DefaultWorktreeRemoveLimit.
+	WorktreeRemoveLimit time.Duration
 	// DesignHosts are the hosts fetch_design may download from; DesignClient downloads, nil meaning a plain client.
 	DesignHosts  []string
 	DesignClient *http.Client
@@ -118,13 +124,28 @@ type Runner struct {
 	wakeOnce sync.Once
 	wake     chan struct{}
 
-	// publishing is held from a store change that bumps a work item's seq until its events are published, so they go
-	// out in seq order: the event stream drops an event whose seq is not above the last one it sent.
-	publishing sync.Mutex
-
 	mu       sync.Mutex
 	working  int
 	finishes map[int64]*finishBox
+	// refLocks holds one lock per work item ref, taken around each store change and its publication so subscribers
+	// see them in seq order. Never hold one while waiting on claude or git.
+	refLocks map[string]*sync.Mutex
+}
+
+// lockRef locks the work item ref's state changes and returns the unlock.
+func (r *Runner) lockRef(ref string) func() {
+	r.mu.Lock()
+	if r.refLocks == nil {
+		r.refLocks = map[string]*sync.Mutex{}
+	}
+	l, ok := r.refLocks[ref]
+	if !ok {
+		l = &sync.Mutex{}
+		r.refLocks[ref] = l
+	}
+	r.mu.Unlock()
+	l.Lock()
+	return l.Unlock
 }
 
 // Wake makes a running Run look for work at once rather than at its next tick. It never blocks.
@@ -242,8 +263,16 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 // ErrNotRetryable. The old runs and their entries stay stored.
 func (r *Runner) Retry(ctx context.Context, letter string, number int) error {
 	ref := workitem.Ref(letter, number)
-	r.publishing.Lock()
-	defer r.publishing.Unlock()
+	if err := r.queueRun(ctx, letter, number, ref); err != nil {
+		return err
+	}
+	r.Wake()
+	return nil
+}
+
+func (r *Runner) queueRun(ctx context.Context, letter string, number int, ref string) error {
+	unlock := r.lockRef(ref)
+	defer unlock()
 	seq, err := r.Store.QueueRun(ctx, letter, number, Failed, r.now())
 	if errors.Is(err, ErrStatusDiffers) {
 		return fmt.Errorf("retry %s: %w", ref, ErrNotRetryable)
@@ -252,7 +281,6 @@ func (r *Runner) Retry(ctx context.Context, letter string, number int) error {
 		return fmt.Errorf("retry %s: %w", ref, err)
 	}
 	r.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: Running})
-	r.Wake()
 	return nil
 }
 
@@ -266,13 +294,13 @@ func (r *Runner) Recover(ctx context.Context) error {
 	}
 	for _, rr := range running {
 		ref := workitem.Ref(rr.Letter, rr.Number)
-		if err := r.end(ctx, rr.ID, ref, RestartReason, nil); err != nil {
-			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
-		}
 		if err := r.claimBranch(ctx, rr.ID, ref); err != nil {
 			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
 		}
 		r.removeWorktree(ctx, rr.Repo, ref)
+		if err := r.end(ctx, rr.ID, ref, RestartReason, nil); err != nil {
+			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
+		}
 	}
 	if len(running) == 0 {
 		return nil
@@ -299,8 +327,9 @@ func onBranch(ctx context.Context, worktree, branch string) bool {
 	if _, err := os.Stat(worktree); err != nil {
 		return false
 	}
-	out, err := git(ctx, worktree, "symbolic-ref", "--short", "HEAD")
-	return err == nil && strings.TrimSpace(out) == branch
+	// Not --short: git prints heads/<branch> for it when a tag shares the branch's name.
+	out, err := git(ctx, worktree, "symbolic-ref", "HEAD")
+	return err == nil && strings.TrimSpace(out) == "refs/heads/"+branch
 }
 
 // removeWorktree removes the worktree of the work item ref from the clone of repo, when it is still there.
@@ -314,9 +343,24 @@ func (r *Runner) removeWorktree(ctx context.Context, repo, ref string) {
 		r.Logger.Error("remove worktree", "work_item", ref, "err", "no clone of "+repo+" is in the config")
 		return
 	}
-	if out, err := git(ctx, clone.Path, "worktree", "remove", "--force", worktree); err != nil {
-		r.Logger.Error("remove worktree", "work_item", ref, "err", err, "output", out)
+	r.gitRemoveWorktree(ctx, clone.Path, worktree, r.Logger.With("work_item", ref))
+}
+
+// gitRemoveWorktree force-removes worktree from clone within WorktreeRemoveLimit, even after ctx is done, logging a
+// failure.
+func (r *Runner) gitRemoveWorktree(ctx context.Context, clone, worktree string, log *slog.Logger) {
+	limit := r.worktreeRemoveLimit()
+	ctx, cancel := r.removeLimitContext(ctx)
+	defer cancel()
+	out, err := git(ctx, clone, "worktree", "remove", "--force", worktree)
+	if err == nil {
+		return
 	}
+	if ctx.Err() != nil {
+		log.Error("remove worktree: stopped at its time limit", "limit", limit, "err", err, "output", out)
+		return
+	}
+	log.Error("remove worktree", "err", err, "output", out)
 }
 
 func (r *Runner) maxWorking() int {
@@ -367,10 +411,10 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, *Han
 		}
 		entries = append(entries, handoff)
 	}
-	r.publishing.Lock()
+	unlock := r.lockRef(w.Ref())
 	runID, seq, err := r.Store.StartRun(ctx, w.Letter, w.Number, started, entries[0], entries[1:]...)
 	if err != nil {
-		r.publishing.Unlock()
+		unlock()
 		return 0, nil, err
 	}
 	first := seq - int64(len(entries)) + 1
@@ -378,7 +422,7 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, *Han
 		entries[i].Seq = first + int64(i)
 		r.Events.Publish(Event{WorkItem: w.Ref(), Seq: entries[i].Seq, Entry: &entries[i]})
 	}
-	r.publishing.Unlock()
+	unlock()
 	if !hasHandoff {
 		return runID, nil, nil
 	}
@@ -386,7 +430,8 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, *Han
 }
 
 // runStarted runs the agent of the started run runID of w and ends the run. Its error is only a failing store or a
-// shutdown, which leaves the run running for the restart to pick up.
+// shutdown. A shutdown leaves the run running for the restart to pick up; a store failure ends it failed when the
+// store still accepts that, else leaves it running too.
 func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkItem, handoff *HandoffData) error {
 	factory, station, found := r.station(w)
 	log := r.Logger.With("work_item", w.Ref(), "run", runID)
@@ -401,7 +446,11 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 		var err error
 		reason, finish, err = r.runAgent(ctx, runID, w, handoff, factory, station, box, log)
 		if err != nil {
-			return err
+			if ctx.Err() != nil {
+				return err
+			}
+			reason := "Could not store the run's output: " + err.Error()
+			return errors.Join(err, r.end(context.WithoutCancel(ctx), runID, w.Ref(), reason, nil))
 		}
 		if reason != "" && ctx.Err() != nil {
 			return ctx.Err()
@@ -425,8 +474,8 @@ func (r *Runner) end(ctx context.Context, runID int64, ref, reason string, finis
 	if err != nil {
 		return fmt.Errorf("end run %d: %w", runID, err)
 	}
-	r.publishing.Lock()
-	defer r.publishing.Unlock()
+	unlock := r.lockRef(ref)
+	defer unlock()
 	entrySeq, endSeq, err := r.Store.EndRunWithEntry(ctx, runID, entry, Failed, reason, Finish{}, at)
 	if err != nil {
 		return err
@@ -444,8 +493,8 @@ func (r *Runner) endDone(ctx context.Context, runID int64, ref string, finish Fi
 	if err != nil {
 		return fmt.Errorf("end run %d: %w", runID, err)
 	}
-	r.publishing.Lock()
-	defer r.publishing.Unlock()
+	unlock := r.lockRef(ref)
+	defer unlock()
 	entrySeq, endSeq, moved, err := r.Store.FinishRunAndMove(ctx, runID, entry, finish, at)
 	if err != nil {
 		return err
@@ -462,8 +511,8 @@ func (r *Runner) endDone(ctx context.Context, runID int64, ref string, finish Fi
 
 // addEntry stores e in run runID of the work item ref and publishes it.
 func (r *Runner) addEntry(ctx context.Context, runID int64, ref string, e Entry) error {
-	r.publishing.Lock()
-	defer r.publishing.Unlock()
+	unlock := r.lockRef(ref)
+	defer unlock()
 	seq, err := r.Store.AddRunEntry(ctx, runID, e)
 	if err != nil {
 		return err
@@ -475,7 +524,7 @@ func (r *Runner) addEntry(ctx context.Context, runID int64, ref string, e Entry)
 
 // runAgent runs claude for w in a fresh worktree, handed handoff when it is not nil, and stores its output; it returns
 // why the run failed, or "" and what the agent handed in through finish, which box receives. Its error is only a
-// failing store.
+// failing store, which the caller turns into a failed run when the store still accepts it.
 func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem, handoff *HandoffData,
 	factory definition.Factory, station definition.Station, box *finishBox, log *slog.Logger,
 ) (string, *Finish, error) {
@@ -497,25 +546,38 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	if err != nil {
 		return "", nil, err
 	}
-	if out, err := addWorktree(ctx, repo.Path, "schematicx/"+ref, worktree, branchMade); err != nil {
-		log.Error("add worktree", "err", err, "output", out)
-		return fmt.Sprintf("Could not add a git worktree for %s: %s", ref, firstLine(out, err)), nil, nil
-	}
-	if !branchMade {
-		if err := r.Store.MarkBranchMade(storeCtx, runID); err != nil {
-			return "", nil, err
-		}
-	}
-	defer func() {
-		if out, err := git(context.WithoutCancel(ctx), repo.Path, "worktree", "remove", "--force", worktree); err != nil {
-			log.Error("remove worktree", "err", err, "output", out)
-		}
-	}()
-
 	limit := station.TimeLimit
 	if limit <= 0 {
 		limit = DefaultTimeLimit
 	}
+	runCtx, cancel := context.WithTimeoutCause(ctx, limit, errTimeLimit)
+	defer cancel()
+	branch := "schematicx/" + ref
+	branchExisted, err := hasBranch(runCtx, repo.Path, branch)
+	if err != nil {
+		branchExisted = true
+	}
+	added := addition{
+		clone: repo.Path, branch: branch, worktree: worktree, branchExisted: branchExisted,
+		worktreeExisted: occupied(worktree),
+	}
+	if out, err := addWorktree(runCtx, repo.Path, branch, worktree, branchMade); err != nil {
+		log.Error("add worktree", "err", err, "output", out)
+		r.undoAdd(ctx, added, log)
+		if errors.Is(context.Cause(runCtx), errTimeLimit) {
+			return "stopped at the time limit of " + formatLimit(limit), nil, nil
+		}
+		return fmt.Sprintf("Could not add a git worktree for %s: %s", ref, firstLine(out, err)), nil, nil
+	}
+	if !branchMade {
+		if err := r.Store.MarkBranchMade(storeCtx, runID); err != nil {
+			// An unrecorded branch would refuse every retry, so it goes with its worktree.
+			r.undoAdd(ctx, added, log)
+			return "", nil, err
+		}
+	}
+	defer r.gitRemoveWorktree(ctx, repo.Path, worktree, log)
+
 	token, err := newMCPToken()
 	if err != nil {
 		return fmt.Sprintf("Could not make the run's MCP token: %v", err), nil, nil
@@ -527,8 +589,6 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	if err != nil {
 		return fmt.Sprintf("Could not write the MCP config: %v", err), nil, nil
 	}
-	runCtx, cancel := context.WithTimeoutCause(ctx, limit, errTimeLimit)
-	defer cancel()
 	procCtx, stop := context.WithCancelCause(runCtx)
 	defer stop(nil)
 	go r.stopAfterFinish(procCtx, box, stop)
@@ -608,23 +668,54 @@ type turnEnd struct {
 // runTurn starts claude with args under procCtx, stores its stream as run entries until it exits and adds its result's
 // tokens to total, storing the sum. Its error is only a failing store.
 func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, total *Usage) (turnEnd, error) {
+	procCtx, kill := context.WithCancelCause(procCtx)
+	defer kill(nil)
 	cmd := exec.CommandContext(procCtx, t.claude, args...)
 	cmd.Dir = t.dir
 	cmd.Env = t.env
-	stderr := &tailBuffer{max: maxStderrBytes}
-	cmd.Stderr = stderr
 	killGroupOnCancel(cmd)
-	// A grandchild holding a pipe open must not keep Wait blocked once claude is gone.
-	cmd.WaitDelay = time.Second
-	stdout, err := cmd.StdoutPipe()
+	cmd.WaitDelay = drainDelay
+	// Pipes of our own, not exec's, so Wait returns when claude exits even while a child of it holds them open.
+	stdout, stdoutW, err := os.Pipe()
 	if err != nil {
 		return turnEnd{startFailure: fmt.Sprintf("Could not start claude: %v", err)}, nil
 	}
-	if err := cmd.Start(); err != nil {
+	defer func() { _ = stdout.Close() }()
+	stderrR, stderrW, err := os.Pipe()
+	if err != nil {
+		_ = stdoutW.Close()
 		return turnEnd{startFailure: fmt.Sprintf("Could not start claude: %v", err)}, nil
 	}
+	defer func() { _ = stderrR.Close() }()
+	cmd.Stdout, cmd.Stderr = stdoutW, stderrW
+	startErr := cmd.Start()
+	_, _ = stdoutW.Close(), stderrW.Close()
+	if startErr != nil {
+		return turnEnd{startFailure: fmt.Sprintf("Could not start claude: %v", startErr)}, nil
+	}
+	stderr := &tailBuffer{max: maxStderrBytes}
+	stderrDone := make(chan struct{})
+	go func() {
+		defer close(stderrDone)
+		_, _ = io.Copy(stderr, stderrR)
+	}()
+	var waitErr error
+	exited := make(chan struct{})
+	go func() {
+		defer close(exited)
+		waitErr = cmd.Wait()
+	}()
+	drained := make(chan struct{})
+	defer close(drained)
+	go closeAfterDrain(exited, drained, stdout, stderrR)
+
 	parser, readErr := r.readStream(ctx, t.runID, t.ref, stdout, t.log)
-	waitErr := cmd.Wait()
+	if readErr != nil {
+		// Nobody reads claude's stdout any more, so it would block on a full pipe until the time limit.
+		kill(readErr)
+	}
+	<-exited
+	<-stderrDone
 	if readErr != nil {
 		return turnEnd{}, readErr
 	}
@@ -636,6 +727,27 @@ func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, to
 		}
 	}
 	return turnEnd{parser: parser, waitErr: waitErr, stderr: stderr.String()}, nil
+}
+
+// drainDelay is how long claude's output is still read after claude exits, for a child of it that inherited the pipes.
+const drainDelay = time.Second
+
+// closeAfterDrain closes files drainDelay after exited, so their readers end, unless done comes first.
+func closeAfterDrain(exited, done <-chan struct{}, files ...*os.File) {
+	select {
+	case <-exited:
+	case <-done:
+		return
+	}
+	timer := time.NewTimer(drainDelay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		for _, f := range files {
+			_ = f.Close()
+		}
+	case <-done:
+	}
 }
 
 // stopAfterFinish stops claude, as the time limit does, once FinishGrace has passed after finish ended the run.
@@ -705,7 +817,8 @@ func (b *tailBuffer) String() string {
 
 // readStream stores the entries of claude's output as they complete and returns the parser
 // that read them. The result's own done entry is not stored: a run's done entry holds the summary finish handed in.
-// Its error is only a failing store; a line it cannot read is logged and skipped.
+// Its error is only a failing store; a line it cannot read is logged and skipped. stdout closed under it ends the
+// stream as EOF does.
 func (r *Runner) readStream(ctx context.Context, runID int64, ref string, stdout io.Reader, log *slog.Logger) (
 	*StreamParser, error,
 ) {
@@ -731,7 +844,7 @@ func (r *Runner) readStream(ctx context.Context, runID int64, ref string, stdout
 			}
 		}
 		if readErr != nil {
-			if !errors.Is(readErr, io.EOF) {
+			if !errors.Is(readErr, io.EOF) && !errors.Is(readErr, os.ErrClosed) {
 				log.Warn("read claude output", "err", readErr)
 				// Drain the rest so claude is not blocked writing to a full pipe.
 				_, _ = io.Copy(io.Discard, stdout)
@@ -770,16 +883,30 @@ func newMCPToken() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// mcpConfig is claude's --mcp-config naming one server, the run's endpoint at Listen.
+// mcpConfig is claude's --mcp-config naming one server, the run's endpoint at Listen. A wildcard listen host is not an
+// address to connect to (and a proxy that exempts only loopback names refuses it), so claude gets 127.0.0.1 instead.
 func (r *Runner) mcpConfig(token string) (string, error) {
 	type server struct {
 		Type string `json:"type"`
 		URL  string `json:"url"`
 	}
 	raw, err := json.Marshal(map[string]map[string]server{"mcpServers": {
-		MCPServerName: {Type: "http", URL: "http://" + r.Listen + "/mcp/" + token},
+		MCPServerName: {Type: "http", URL: "http://" + dialAddress(r.Listen) + "/mcp/" + token},
 	}})
 	return string(raw), err
+}
+
+// dialAddress is listen with a wildcard host (empty, 0.0.0.0 or ::) replaced by 127.0.0.1, so a local client can
+// connect to it.
+func dialAddress(listen string) string {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return listen
+	}
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		return net.JoinHostPort("127.0.0.1", port)
+	}
+	return listen
 }
 
 func claudeArgs(prompt string, factory definition.Factory, station definition.Station, mcpConfig string) []string {
@@ -830,6 +957,77 @@ func (r *Runner) repo(github string) (config.Repo, bool) {
 	return config.Repo{}, false
 }
 
+// hasBranch reports whether branch exists in clone; its error means git could not tell.
+func hasBranch(ctx context.Context, clone, branch string) (bool, error) {
+	out, err := git(ctx, clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	if err == nil {
+		return true, nil
+	}
+	var exitErr *exec.ExitError
+	if ctx.Err() == nil && errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && strings.TrimSpace(out) == "" {
+		return false, nil
+	}
+	return false, err
+}
+
+// addition is a git worktree add of branch at worktree in clone, with what was there before it.
+type addition struct {
+	clone, branch, worktree string
+	// Unknown counts as existing, so an undo never deletes what may not be the add's own.
+	branchExisted, worktreeExisted bool
+}
+
+// occupied reports whether dir holds anything, or may: git worktree add checks out into an empty or missing dir only.
+func occupied(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	return err != nil || len(entries) > 0
+}
+
+// undoAdd removes the worktree folder and the branch a git worktree add made, unless they existed before it, and
+// prunes the worktree's record. Each step runs within WorktreeRemoveLimit, even after ctx is done.
+func (r *Runner) undoAdd(ctx context.Context, a addition, log *slog.Logger) {
+	if _, err := os.Stat(a.worktree); err == nil && !a.worktreeExisted {
+		r.gitRemoveWorktree(ctx, a.clone, a.worktree, log)
+	}
+	if out, err := r.boundedGit(ctx, a.clone, "worktree", "prune"); err != nil {
+		log.Error("prune worktrees", "err", err, "output", out)
+	}
+	if a.branchExisted {
+		return
+	}
+	checkCtx, cancel := r.removeLimitContext(ctx)
+	exists, err := hasBranch(checkCtx, a.clone, a.branch)
+	cancel()
+	if err != nil || !exists {
+		return
+	}
+	if out, err := r.boundedGit(ctx, a.clone, "branch", "-D", a.branch); err != nil {
+		log.Error("delete branch", "branch", a.branch, "err", err, "output", out)
+	}
+}
+
+// boundedGit runs git in dir within WorktreeRemoveLimit, even after ctx is done.
+func (r *Runner) boundedGit(ctx context.Context, dir string, args ...string) (string, error) {
+	ctx, cancel := r.removeLimitContext(ctx)
+	defer cancel()
+	return git(ctx, dir, args...)
+}
+
+// removeLimitContext is ctx without its cancel, ended after WorktreeRemoveLimit.
+func (r *Runner) removeLimitContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), r.worktreeRemoveLimit())
+}
+
+func (r *Runner) worktreeRemoveLimit() time.Duration {
+	if r.WorktreeRemoveLimit <= 0 {
+		return DefaultWorktreeRemoveLimit
+	}
+	return r.WorktreeRemoveLimit
+}
+
 // addWorktree checks branch out at worktree. When an earlier run of the work item made the branch, it keeps its
 // commits so a retry goes on from them; else the branch is made new from the clone's HEAD, and git refuses a branch of
 // that name that is already there, as it is not this work item's.
@@ -843,8 +1041,12 @@ func addWorktree(ctx context.Context, clone, branch, worktree string, branchMade
 	return git(ctx, clone, "worktree", "add", "-b", branch, worktree)
 }
 
+// git runs git in dir in its own process group, killed whole when ctx ends, so a hanging hook and its children go too.
 func git(ctx context.Context, dir string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	killGroupOnCancel(cmd)
+	cmd.WaitDelay = drainDelay
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return string(out), fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
