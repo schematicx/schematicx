@@ -35,6 +35,7 @@ var start = time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
 
 var testWorkItems = httpapi.WorkItems{
 	Repos:        []string{"acme/widgets", "acme/gadgets"},
+	FactoryLabel: "factory:gizmo",
 	TriggerLabel: "ready",
 	GitHub:       func() httpapi.GitHubStatus { return httpapi.GitHubStatus{OK: true} },
 }
@@ -559,6 +560,7 @@ type gitHubWire struct {
 type workItemsResponse struct {
 	Items        []workItemWire `json:"items"`
 	Repos        []string       `json:"repos"`
+	FactoryLabel string         `json:"factoryLabel"`
 	TriggerLabel string         `json:"triggerLabel"`
 	GitHub       gitHubWire     `json:"github"`
 }
@@ -618,7 +620,7 @@ func TestListWorkItems_AnswersTheStoredItemsNewestFirstWithReposLabelAndGitHub(t
 	// When getting the work items
 	code, body := getWorkItems(t, f)
 
-	// Then it answers 200 with both items newest first, the repos, the trigger label and GitHub ok
+	// Then it answers 200 with both items newest first, the repos, the factory and trigger labels and GitHub ok
 	if code != http.StatusOK {
 		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
 	}
@@ -635,6 +637,7 @@ func TestListWorkItems_AnswersTheStoredItemsNewestFirstWithReposLabelAndGitHub(t
 			},
 		},
 		Repos:        []string{"acme/widgets", "acme/gadgets"},
+		FactoryLabel: "factory:gizmo",
 		TriggerLabel: "ready",
 		GitHub:       gitHubWire{OK: true},
 	}

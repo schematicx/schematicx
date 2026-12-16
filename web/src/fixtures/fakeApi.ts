@@ -4,7 +4,7 @@ import { strictFetch, type Answer } from "../lib/strictFetch";
 import type { Route } from "../router";
 import type { RunEntryWire, WorkItemDetailResponse, WorkItemWire, WorkItemsResponse } from "../types";
 import type { ChatEntry, WorkItemDetail, WorkItemSummary } from "../data/types";
-import { GITHUB_ERROR, REPOSITORIES, TRIGGER_LABEL, WORK_ITEMS, WORK_ITEM_DETAILS } from "./sample";
+import { FACTORY_LABEL, GITHUB_ERROR, REPOSITORIES, TRIGGER_LABEL, WORK_ITEMS, WORK_ITEM_DETAILS } from "./sample";
 
 const SIGN_IN_ANSWERS: Record<string, Answer> = {
   wrong: { status: 401 },
@@ -87,6 +87,7 @@ function workItemsAnswer(route: Route): Answer {
   const body: WorkItemsResponse = {
     items: route.flags.has("empty") ? [] : WORK_ITEMS.map(toWire),
     repos: REPOSITORIES,
+    factoryLabel: FACTORY_LABEL,
     triggerLabel: TRIGGER_LABEL,
     github: route.flags.has("github-error") ? { ok: false, error: GITHUB_ERROR } : { ok: true },
   };

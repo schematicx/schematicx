@@ -2,6 +2,7 @@
 import type { ToolCall, WorkItemDetail, WorkItemSummary } from '../data/types';
 
 export const REPOSITORIES = ['acme/layout-studio', 'acme/billing'];
+export const FACTORY_LABEL = 'factory:minimal';
 export const TRIGGER_LABEL = 'ready';
 
 /** Newest first. */
