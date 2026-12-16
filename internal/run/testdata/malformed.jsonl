@@ -1,0 +1,7 @@
+{"type":"system","subtype":"init","cwd":"<worktree>","session_id":"s2"}
+this line is not JSON
+{"type":"stream_event","event":{"type":"content_block_delta"},"session_id":"s2"}
+{"type":"assistant","message":{"id":"msg_01","type":"message","role":"assistant","content":[{"type":"text","text":"Looking around."},{"type":"tool_use","id":"toolu_01","name":"Glob","input":{"pattern":"**/*.go"}}]},"session_id":"s2"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_01","content":"main.go"}]},"session_id":"s2"}
+{"truncated":
+{"type":"result","subtype":"success","is_error":false,"result":"Nothing to change.","session_id":"s2","usage":{"input_tokens":50,"output_tokens":7}}

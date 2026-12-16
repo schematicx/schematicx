@@ -89,7 +89,13 @@ func newFixture(t *testing.T, stationModel string) fixture {
 // fakeClaude puts a claude first on PATH that runs script after printing the recorded successful stream.
 func fakeClaude(t *testing.T, script string) {
 	t.Helper()
-	stream, err := filepath.Abs(filepath.Join("testdata", "success.jsonl"))
+	fakeClaudeStream(t, "success.jsonl", script)
+}
+
+// fakeClaudeStream puts a claude first on PATH that runs script after printing the recorded stream testdata/name.
+func fakeClaudeStream(t *testing.T, name, script string) {
+	t.Helper()
+	stream, err := filepath.Abs(filepath.Join("testdata", name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,5 +281,46 @@ func TestRunOnce_DoesNotStartAWorkItemThatAlreadyHasARun(t *testing.T) {
 	}
 	if runs := strings.Count(string(data), "run\n"); runs != 1 {
 		t.Errorf("claude ran %d times, want 1", runs)
+	}
+}
+
+func TestRunOnce_StoresTheResultsTokensOnTheRun(t *testing.T) {
+	// Given a claude that prints the recorded stream with tool calls, whose result used 1545 input and 210 output tokens
+	f := newFixture(t, "")
+	fakeClaudeStream(t, "tools.jsonl", "")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run holds those tokens
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.InputTokens != 1545 || d.Run.OutputTokens != 210 {
+		t.Errorf("run = %+v, want 1545 input and 210 output tokens", d.Run)
+	}
+}
+
+func TestRunOnce_SkipsMalformedAndUnknownLinesAndEndsTheRunDone(t *testing.T) {
+	// Given a claude whose stream holds a non-JSON line, a cut-off line and unknown line types among the others
+	f := newFixture(t, "")
+	fakeClaudeStream(t, "malformed.jsonl", "")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run is done with the issue, the message, the tools and the done entries
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.Status != run.Done {
+		t.Fatalf("run = %+v, want done", d.Run)
+	}
+	kinds := make([]string, 0, len(d.Entries))
+	for _, e := range d.Entries {
+		kinds = append(kinds, e.Kind)
+	}
+	if diff := cmp.Diff([]string{"issue", "message", "tools", "done"}, kinds); diff != "" {
+		t.Errorf("entry kinds (-want +got):\n%s", diff)
 	}
 }

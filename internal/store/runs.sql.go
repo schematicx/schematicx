@@ -252,6 +252,24 @@ func (q *Queries) ListWorkItemsWithoutRun(ctx context.Context) ([]WorkItem, erro
 	return items, nil
 }
 
+const setRunTokens = `-- name: SetRunTokens :execrows
+UPDATE runs SET input_tokens = ?, output_tokens = ? WHERE id = ?
+`
+
+type SetRunTokensParams struct {
+	InputTokens  int64
+	OutputTokens int64
+	ID           int64
+}
+
+func (q *Queries) SetRunTokens(ctx context.Context, arg SetRunTokensParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setRunTokens, arg.InputTokens, arg.OutputTokens, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const workItemIDByRef = `-- name: WorkItemIDByRef :one
 SELECT id FROM work_items WHERE letter = ? AND number = ?
 `
