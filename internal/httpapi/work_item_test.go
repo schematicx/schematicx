@@ -392,3 +392,71 @@ func TestGetWorkItem_OmitsPRWhenNoneIsStored(t *testing.T) {
 		t.Errorf("pr = %s, want no pr field", pr)
 	}
 }
+
+// parkRun parks the running run runID with the question "Which label?" asked at start, as ask_person does, and answers
+// the stored question entry and the seq of the waiting status.
+func parkRun(t *testing.T, f fixture, runID int64) (question run.Entry, waitSeq int64) {
+	t.Helper()
+	question = entry(t, run.KindQuestion, run.QuestionData{Text: "Which label?", At: "2026-12-16T09:00:00Z"}, start)
+	entrySeq, waitSeq, err := f.store.ParkRun(t.Context(), runID, question, "Which label?")
+	if err != nil {
+		t.Fatalf("park run: %v", err)
+	}
+	question.Seq = entrySeq
+	return question, waitSeq
+}
+
+func TestListWorkItems_ShowsAWorkItemWhoseRunWaitsAsNeedsInputWithoutElapsedSeconds(t *testing.T) {
+	// Given a session and G-1 whose run started 5 minutes before now and waits for the person
+	f := newServer(t)
+	parkRun(t, f, insertRunningRun(t, f))
+
+	// When getting the work items
+	code, body := getWorkItems(t, f)
+
+	// Then G-1 needs input, started when its run started, without elapsedSeconds
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+	}
+	want := []workItemWire{{
+		ID: "G-1", Issue: 7, Title: "Label the button", Repo: "acme/widgets", Station: "implement",
+		Status: "needs-input", StartedAt: "2026-12-16T08:55:00Z",
+	}}
+	if diff := cmp.Diff(want, decodeWorkItems(t, body).Items); diff != "" {
+		t.Errorf("items (-want +got):\n%s", diff)
+	}
+}
+
+func TestGetWorkItem_ShowsAWaitingRunsAgentAsWaitingWithItsQuestionEntry(t *testing.T) {
+	// Given a session and G-1 whose run asked "Which label?" and waits for the person
+	f := newServer(t)
+	parkRun(t, f, insertRunningRun(t, f))
+
+	// When getting G-1
+	code, body := getAuthed(t, f, "/api/work-items/G-1")
+
+	// Then the work item needs input, its agent waits without an end, and the run's last entry is the question
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
+	}
+	got := decodeDetail(t, body)
+	if got.Status != "needs-input" {
+		t.Errorf("status = %q, want needs-input", got.Status)
+	}
+	wantAgents := []agentWire{{
+		Station: "implement", Number: 1, Status: "waiting", StartedAt: "2026-12-16T08:55:00Z",
+	}}
+	if diff := cmp.Diff(wantAgents, got.Agents); diff != "" {
+		t.Errorf("agents (-want +got):\n%s", diff)
+	}
+	wantEntries := []map[string]any{
+		{
+			"kind": "issue", "title": "Label the button", "body": "No label.", "label": "ready",
+			"at": "2026-12-16T08:55:00Z",
+		},
+		{"kind": "question", "text": "Which label?", "at": "2026-12-16T09:00:00Z"},
+	}
+	if diff := cmp.Diff(wantEntries, got.Run.Entries); diff != "" {
+		t.Errorf("entries (-want +got):\n%s", diff)
+	}
+}

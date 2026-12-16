@@ -24,10 +24,11 @@ type eventWire struct {
 
 // workItemEvents handles GET /api/work-items/{id}/events: server-sent events, each unnamed with the data
 // {"type":"entry","seq":n,"entry":{…}}, {"type":"moved","seq":n,"station":"review","number":1} or
-// {"type":"status","seq":n,"status":"done"}. It sends the stored entries of the latest run and, when that run has
-// ended, its status; then each new entry, move to the next station and status change. A move leaves the stream open
-// for the next station's run. The stream ends after a done or failed status, or when the request ends. An unknown id
-// answers 404.
+// {"type":"status","seq":n,"status":"done"}, where status is running, waiting, done or failed. It sends the stored
+// entries of the latest run, a question entry among them, and, when that run has ended or waits for the person, its
+// status; then each new entry, move to the next station and status change. A move or a waiting status leaves the stream
+// open, for the next station's run or for the run going on after the reply. The stream ends after a done or failed
+// status, or when the request ends. An unknown id answers 404.
 func (a *api) workItemEvents(w http.ResponseWriter, r *http.Request) {
 	letter, number, ok := parseRef(r.PathValue("id"))
 	if !ok {
@@ -61,6 +62,12 @@ func (a *api) workItemEvents(w http.ResponseWriter, r *http.Request) {
 			a.streamFailed(r, err)
 		}
 		return
+	}
+	if d.Run != nil && d.Run.Status == run.Waiting {
+		if err := stream.send(eventWire{Type: "status", Seq: d.Seq, Status: string(run.Waiting)}); err != nil {
+			a.streamFailed(r, err)
+			return
+		}
 	}
 	if err := stream.flush(); err != nil {
 		a.streamFailed(r, err)

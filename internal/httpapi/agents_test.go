@@ -189,3 +189,30 @@ func TestGetAgent_AnswersAnUnknownWorkItemOrAgentWith404(t *testing.T) {
 		})
 	}
 }
+
+func TestGetAgent_AnswersAWaitingRunWithItsQuestionEntryAndNoEnd(t *testing.T) {
+	// Given a session and G-1 whose run started 5 minutes before now, asked "Which label?" and waits for the person
+	f := newServer(t)
+	parkRun(t, f, insertRunningRun(t, f))
+
+	// When getting agent implement 1 of G-1
+	code, body := getAuthed(t, f, "/api/work-items/G-1/agents/implement/1")
+
+	// Then it answers the run without an end, its last entry the question
+	if code != http.StatusOK {
+		t.Fatalf("GET agent implement 1 = %d %q, want 200", code, body)
+	}
+	want := runWire{
+		StartedAt: "2026-12-16T08:55:00Z", ElapsedSeconds: 300,
+		Entries: []map[string]any{
+			{
+				"kind": "issue", "title": "Label the button", "body": "No label.", "label": "ready",
+				"at": "2026-12-16T08:55:00Z",
+			},
+			{"kind": "question", "text": "Which label?", "at": "2026-12-16T09:00:00Z"},
+		},
+	}
+	if diff := cmp.Diff(want, decodeRun(t, body)); diff != "" {
+		t.Errorf("run (-want +got):\n%s", diff)
+	}
+}

@@ -223,7 +223,7 @@ type workItemsResponse struct {
 }
 
 // shownRun is r as the client sees it: a work item without a run is running since it was admitted, and a queued run
-// is running since it was queued.
+// is running since it was queued. Any other status, waiting included, is shown as it is.
 func shownRun(item workitem.WorkItem, r *run.Run) *run.Run {
 	if r == nil {
 		return &run.Run{Status: run.Running, StartedAt: item.CreatedAt}
@@ -236,16 +236,23 @@ func shownRun(item workitem.WorkItem, r *run.Run) *run.Run {
 	return r
 }
 
-// toWorkItemWire shows item at the state of r, its latest run.
+// needsInput is the status of a work item whose latest run waits for the person's reply.
+const needsInput = "needs-input"
+
+// toWorkItemWire shows item at the state of r, its latest run: running, needs-input while r waits, done or failed.
 func toWorkItemWire(item workitem.WorkItem, r *run.Run, now time.Time) workItemWire {
 	r = shownRun(item, r)
+	status := string(r.Status)
+	if r.Status == run.Waiting {
+		status = needsInput
+	}
 	wire := workItemWire{
 		ID:        item.Ref(),
 		Issue:     item.Issue,
 		Title:     item.Title,
 		Repo:      item.Repo,
 		Station:   item.Station,
-		Status:    string(r.Status),
+		Status:    status,
 		StartedAt: formatTime(r.StartedAt),
 	}
 	if r.Status == run.Running {
@@ -255,7 +262,8 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, now time.Time) workItemW
 	return wire
 }
 
-// listWorkItems handles GET /api/work-items: every work item newest first, at the state of its latest run, with the
+// listWorkItems handles GET /api/work-items: every work item newest first, at the state of its latest run (status
+// running, needs-input while its agent waits for the person, done or failed; elapsedSeconds only when running), with the
 // repositories, the factory and trigger labels and whether GitHub can be read.
 func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
 	stored, err := a.store.ListWorkItemsWithRuns(r.Context())
@@ -321,7 +329,9 @@ func toPRWire(pr *store.PullRequest) *prWire {
 
 // getWorkItem handles GET /api/work-items/{id}, where id is a reference such as G-12 in either letter case: the work
 // item at the state of its latest run, its change count, that run with its entries, its agents, one per visit to a
-// station, oldest first, each at the state of its latest run, and its PR when one is stored. A work item without a run
+// station, oldest first, each at the state of its latest run (running, waiting for the person, done or failed), and
+// its PR when one is stored. The run's entries include a question entry {kind: "question", text, at} for each question
+// its agent asked the person. A work item without a run
 // yet shows a running run without entries, started when it was admitted, and one running agent at its station, number
 // 1. An unknown id answers 404.
 func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
@@ -354,7 +364,8 @@ func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// toAgentWires shows each agent at the state of its latest run; a work item without a run has one running agent.
+// toAgentWires shows each agent at the state of its latest run, a waiting run as waiting; a work item without a run
+// has one running agent.
 func toAgentWires(item workitem.WorkItem, agents []run.Run) []agentWire {
 	if len(agents) == 0 {
 		return []agentWire{{
@@ -407,7 +418,8 @@ func toRunWire(shown *run.Run, entries []run.Entry, now time.Time) (runWire, err
 
 // getAgent handles GET /api/work-items/{id}/agents/{station}/{number}: the latest run of agent number at station of
 // the work item id, with its entries, in the shape of run in GET /api/work-items/{id}. An unknown work item, station
-// or number, or a number that is not a positive integer, answers 404.
+// or number, or a number that is not a positive integer, answers 404. A run waiting for the person holds its question
+// entry and has no endedAt.
 func (a *api) getAgent(w http.ResponseWriter, r *http.Request) {
 	letter, number, ok := parseRef(r.PathValue("id"))
 	agentNumber, err := strconv.Atoi(r.PathValue("number"))
