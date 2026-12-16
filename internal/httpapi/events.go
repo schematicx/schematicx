@@ -17,12 +17,17 @@ type eventWire struct {
 	Seq    int64           `json:"seq"`
 	Entry  json.RawMessage `json:"entry,omitempty"`
 	Status string          `json:"status,omitempty"`
+	// Station and Number name the agent a moved event queued.
+	Station string `json:"station,omitempty"`
+	Number  int    `json:"number,omitempty"`
 }
 
 // workItemEvents handles GET /api/work-items/{id}/events: server-sent events, each unnamed with the data
-// {"type":"entry","seq":n,"entry":{…}} or {"type":"status","seq":n,"status":"done"}. It sends the stored entries of
-// the latest run and, when that run has ended, its status; then each new entry and status change. The stream ends
-// after a done or failed status, or when the request ends. An unknown id answers 404.
+// {"type":"entry","seq":n,"entry":{…}}, {"type":"moved","seq":n,"station":"review","number":1} or
+// {"type":"status","seq":n,"status":"done"}. It sends the stored entries of the latest run and, when that run has
+// ended, its status; then each new entry, move to the next station and status change. A move leaves the stream open
+// for the next station's run. The stream ends after a done or failed status, or when the request ends. An unknown id
+// answers 404.
 func (a *api) workItemEvents(w http.ResponseWriter, r *http.Request) {
 	letter, number, ok := parseRef(r.PathValue("id"))
 	if !ok {
@@ -74,16 +79,19 @@ func (a *api) workItemEvents(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			sent = e.Seq
-			if e.Entry != nil {
+			switch {
+			case e.Entry != nil:
 				err = stream.sendEntry(*e.Entry)
-			} else {
+			case e.Moved != nil:
+				err = stream.send(eventWire{Type: "moved", Seq: e.Seq, Station: e.Moved.Station, Number: e.Moved.Number})
+			default:
 				err = stream.send(eventWire{Type: "status", Seq: e.Seq, Status: string(e.Status)})
 			}
 			if err != nil {
 				a.streamFailed(r, err)
 				return
 			}
-			if e.Entry == nil && (e.Status == run.Done || e.Status == run.Failed) {
+			if e.Entry == nil && e.Moved == nil && (e.Status == run.Done || e.Status == run.Failed) {
 				return
 			}
 		}

@@ -34,9 +34,11 @@ const (
 	KindFailed  = "failed"
 )
 
-// Run is one agent run of a work item at a station.
+// Run is one agent run of a work item at a station: one agent's visit, numbered 1, 2, … per station on the work item.
 type Run struct {
 	ID            int64
+	Station       string
+	Number        int
 	Status        Status
 	FailureReason string
 	StartedAt     time.Time
@@ -58,6 +60,15 @@ type Finish struct {
 	// Next is the name of the station the run's exit leads to, or "end".
 	Next string
 }
+
+// Move is where a done run sent its work item: the station and the number of the agent queued there.
+type Move struct {
+	Station string
+	Number  int
+}
+
+// End is the exit that ends a work item's way through its factory.
+const End = "end"
 
 // Elapsed is how long the run has taken: up to now while running, else up to its end.
 func (r Run) Elapsed(now time.Time) time.Duration {
@@ -125,10 +136,13 @@ type ToolCall struct {
 	State  string `json:"state"`
 }
 
-// EndData is a done or failed entry's data: when the run ended and the agent's final text or why it failed.
+// EndData is a done or failed entry's data: when the run ended and the agent's final text or why it failed, and for
+// a done run the outcome it chose, if any, and the station its exit leads to.
 type EndData struct {
-	At   string `json:"at"`
-	Text string `json:"text"`
+	At      string `json:"at"`
+	Text    string `json:"text"`
+	Outcome string `json:"outcome,omitempty"`
+	Next    string `json:"next,omitempty"`
 }
 
 // NewEntry is an entry of kind with data encoded as JSON, made at at.

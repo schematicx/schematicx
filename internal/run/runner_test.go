@@ -44,7 +44,7 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 }
 
 // newFixture makes a clone of acme/widgets with one commit, a migrated store holding work item G-1 at station
-// implement, and a runner for a factory gizmo whose implement station leads to review and has its own model when
+// implement, and a runner for a factory gizmo whose implement station leads to end and has its own model when
 // stationModel is set. The runner's MCP endpoints are served by the real router.
 func newFixture(t *testing.T, stationModel string) fixture {
 	t.Helper()
@@ -81,7 +81,7 @@ func newFixtureWithBody(t *testing.T, stationModel, body string) fixture {
 			Name:     "implement",
 			StartsOn: definition.StartsOn{Label: "ready"},
 			Tools:    []definition.Tool{{Name: "Edit"}, {Name: "Bash"}},
-			Next:     definition.Next{Station: "review"},
+			Next:     definition.Next{Station: run.End},
 			Model:    stationModel,
 			Prompt:   "Build what the issue asks for.",
 		}},
@@ -130,7 +130,8 @@ func TestRunOnce_EndsTheRunDoneWithTheIssueMessageAndDoneEntriesInOrder(t *testi
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then the run is done and holds the issue, the assistant's text and finish's summary with its Next line, in order
+	// Then the run is done and holds the issue, the assistant's text and finish's summary with its Next line and exit,
+	// in order
 	d := detail(t, f.store)
 	if d.Run == nil || d.Run.Status != run.Done || !d.Run.EndedAt.Equal(now) {
 		t.Fatalf("run = %+v, want done, ended at %v", d.Run, now)
@@ -154,7 +155,7 @@ func TestRunOnce_EndsTheRunDoneWithTheIssueMessageAndDoneEntriesInOrder(t *testi
 		}},
 		{Kind: "message", Data: map[string]string{"text": "I read the issue and the code; the button needs a label."}},
 		{Kind: "done", Data: map[string]string{
-			"at": "2026-12-16T09:00:00Z", "text": "The button gets the label Save.\nNext: **Review**",
+			"at": "2026-12-16T09:00:00Z", "text": "The button gets the label Save.\nNext: **End**", "next": "end",
 		}},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {

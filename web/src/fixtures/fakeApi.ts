@@ -46,8 +46,9 @@ function toEntryWire(item: WorkItemDetail, entry: ChatEntry): RunEntryWire | nul
     case "issue":
       return { kind: "issue", title: entry.title, body: entry.body, label: item.issueLabel, at: atClock(item.started, entry.label) };
     case "done":
+      return { kind: "done", at: atClock(item.started, entry.label), text: entry.text, next: "end" };
     case "failed":
-      return { kind: entry.kind, at: atClock(item.started, entry.label), text: entry.text };
+      return { kind: "failed", at: atClock(item.started, entry.label), text: entry.text };
     case "thinking":
       return null;
     default:

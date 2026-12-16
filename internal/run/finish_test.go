@@ -89,8 +89,8 @@ func TestRunOnce_EndsTheRunDoneWithWhatTheAgentHandedInThroughFinish(t *testing.
 	// Then the run is done holding the summary with the factory's Next line in place of the agent's, the short phrase
 	// and the exit station, and its done entry's text is that summary
 	d := detail(t, f.store)
-	summary := "Labelled the save button.\nNext: **Review**"
-	want := run.Finish{Summary: summary, Short: "labelled the button", Next: "review"}
+	summary := "Labelled the save button.\nNext: **End**"
+	want := run.Finish{Summary: summary, Short: "labelled the button", Next: run.End}
 	if diff := cmp.Diff(want, d.Run.Finish); d.Run.Status != run.Done || diff != "" {
 		t.Fatalf("run %+v; finish (-want +got):\n%s", d.Run, diff)
 	}
@@ -112,7 +112,7 @@ func TestRunOnce_KeepsASummaryLineThatOnlyContainsNextAndAddsTheNextLine(t *test
 
 	// Then the summary keeps that line whole and ends in the factory's Next line
 	d := detail(t, f.store)
-	want := "Updated Next: the button now works\nNext: **Review**"
+	want := "Updated Next: the button now works\nNext: **End**"
 	if d.Run == nil || d.Run.Finish.Summary != want {
 		t.Errorf("run = %+v, want summary %q", d.Run, want)
 	}
@@ -127,7 +127,7 @@ func TestFinish_RefusesWithAnErrorResultThatLeavesTheRunRunning(t *testing.T) {
 		{
 			name: "AnOutcomeAtAStationWithOneExit",
 			args: `{"outcome":"approved","summary":"Labelled it.","short":"labelled it"}`,
-			want: "implement has one exit, review, so finish takes no outcome",
+			want: "implement has one exit, end, so finish takes no outcome",
 		},
 		{name: "ABlankSummary", args: `{"summary":"   ","short":"labelled it"}`, want: "summary must say"},
 		{name: "AMissingShort", args: `{"summary":"Labelled it."}`, want: "short must be a lower-case phrase"},
@@ -270,7 +270,7 @@ func TestRunOnce_StopsAClaudeThatHangsAfterFinishAndEndsTheRunDone(t *testing.T)
 }
 
 func TestRunOnce_GivesClaudeAHowToFinishSectionNamingTheNextStation(t *testing.T) {
-	// Given a station whose next is review, and a claude that records how it was run
+	// Given a station whose next is end, and a claude that records how it was run
 	f := newFixture(t, "")
 	called := recordClaude(t)
 
@@ -279,18 +279,18 @@ func TestRunOnce_GivesClaudeAHowToFinishSectionNamingTheNextStation(t *testing.T
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then the prompt ends in a How to finish section that names no outcome and the station Review
+	// Then the prompt ends in a How to finish section that names no outcome and the station End
 	prompt := flagValue(t, called().args, "-p")
 	_, section, ok := strings.Cut(prompt, "\n\n## How to finish\n\n")
-	if !ok || !strings.Contains(section, "It takes no outcome: your work goes on to **Review**.") {
-		t.Errorf("prompt = %q, want a How to finish section naming Review", prompt)
+	if !ok || !strings.Contains(section, "It takes no outcome: your work goes on to **End**.") {
+		t.Errorf("prompt = %q, want a How to finish section naming End", prompt)
 	}
 }
 
-// withOutcomes makes f's implement station lead to merge on approve and back to implement on rework.
+// withOutcomes makes f's implement station lead to end on approve and back to implement on rework.
 func withOutcomes(f fixture) {
 	f.runner.Definition.Factories[0].Stations[0].Next = definition.Next{
-		Outcomes: map[string]string{"rework": "implement", "approve": "merge"},
+		Outcomes: map[string]string{"rework": "implement", "approve": run.End},
 	}
 }
 
@@ -310,10 +310,10 @@ func TestFinish_MatchesAnOutcomeIgnoringCaseQuotesBackticksAndTrailingPunctuatio
 				t.Fatalf("RunOnce: %v", err)
 			}
 
-			// Then the run is done with the outcome approve as the definition writes it, leading to merge
+			// Then the run is done with the outcome approve as the definition writes it, leading to end
 			d := detail(t, f.store)
-			if d.Run.Status != run.Done || d.Run.Finish.Outcome != "approve" || d.Run.Finish.Next != "merge" {
-				t.Errorf("run = %+v, want done with outcome approve leading to merge", d.Run)
+			if d.Run.Status != run.Done || d.Run.Finish.Outcome != "approve" || d.Run.Finish.Next != run.End {
+				t.Errorf("run = %+v, want done with outcome approve leading to end", d.Run)
 			}
 		})
 	}
@@ -330,9 +330,9 @@ func TestFinish_ARunWithAValidOutcomeEndsDoneHoldingTheOutcomeAndItsExitStation(
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then the run is done holding approve, its exit station merge and a summary naming Merge as next
+	// Then the run is done holding approve, its exit end and a summary naming End as next
 	d := detail(t, f.store)
-	want := run.Finish{Summary: "Looked it over.\nNext: **Merge**", Short: "approved it", Outcome: "approve", Next: "merge"}
+	want := run.Finish{Summary: "Looked it over.\nNext: **End**", Short: "approved it", Outcome: "approve", Next: run.End}
 	if diff := cmp.Diff(want, d.Run.Finish); d.Run.Status != run.Done || diff != "" {
 		t.Errorf("run %+v; finish (-want +got):\n%s", d.Run, diff)
 	}
@@ -364,7 +364,7 @@ func TestFinish_RefusesAnInvalidOutcomeListingEveryOutcomeAndTheTriesLeft(t *tes
 
 			// Then both calls answered an error listing every outcome with its station and the tries left, and the
 			// run went on to end done by the valid finish
-			outcomes := "- `approve`: the ticket goes to **Merge**.\n- `rework`: the ticket goes to **Implement**."
+			outcomes := "- `approve`: the ticket goes to **End**.\n- `rework`: the ticket goes to **Implement**."
 			for path, left := range map[string]string{first: "2 tries left", second: "1 try left"} {
 				answer := readToolAnswer(t, path)
 				text := answer.Content[0].Text
@@ -429,7 +429,7 @@ func TestRunOnce_GivesAStationWithOutcomesAHowToFinishSectionListingEachOutcomeA
 	// Then the first prompt's How to finish section lists each outcome with the station it leads to
 	prompt := flagValue(t, starts()[0].args, "-p")
 	_, section, ok := strings.Cut(prompt, "\n\n## How to finish\n\n")
-	want := "- `approve`: the ticket goes to **Merge**.\n- `rework`: the ticket goes to **Implement**."
+	want := "- `approve`: the ticket goes to **End**.\n- `rework`: the ticket goes to **Implement**."
 	if !ok || !strings.Contains(section, want) {
 		t.Errorf("prompt = %q, want a How to finish section containing %q", prompt, want)
 	}

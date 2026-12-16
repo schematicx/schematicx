@@ -5,13 +5,15 @@ import "sync"
 // EventBuffer is how many events a subscriber may fall behind before it is dropped.
 const EventBuffer = 256
 
-// Event is a change to a work item's run: a stored entry, or a new status when Entry is nil.
+// Event is a change to a work item's run: a stored entry, a move to the next station, or else a new status.
 type Event struct {
 	// WorkItem is the work item's reference, such as G-12.
 	WorkItem string
 	// Seq is the work item's change count after the change.
-	Seq    int64
-	Entry  *Entry
+	Seq   int64
+	Entry *Entry
+	// Moved is where a done run sent the work item, with a new agent queued there.
+	Moved  *Move
 	Status Status
 }
 

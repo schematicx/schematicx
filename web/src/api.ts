@@ -81,7 +81,7 @@ async function send(fetcher: Fetcher, path: string, init?: RequestInit): Promise
 function isWorkItemEvent(data: unknown): data is WorkItemEventWire {
   if (typeof data !== "object" || data === null) return false;
   const { type, seq } = data as { type?: unknown; seq?: unknown };
-  return (type === "entry" || type === "status") && typeof seq === "number";
+  return (type === "entry" || type === "status" || type === "moved") && typeof seq === "number";
 }
 
 export function createApi(

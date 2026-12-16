@@ -1,0 +1,301 @@
+package run_test
+
+import (
+	"database/sql"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/workitem"
+)
+
+// Recreates the move cases of FactoryToolsTest, TriageEndToEndTest, RenamedStationsTest and the re-entry case of
+// FailureHandlingTest of the old engine at 723c29a5.
+
+// withStations makes f's factory the stations, G-1 waiting at the first.
+func withStations(t *testing.T, f fixture, stations ...definition.Station) {
+	t.Helper()
+	for i := range stations {
+		stations[i].Prompt = "At station " + stations[i].Name + "."
+	}
+	stations[0].StartsOn = definition.StartsOn{Label: "ready"}
+	f.runner.Definition.Factories[0].Stations = stations
+	setStation(t, f, stations[0].Name)
+}
+
+// setStation puts G-1 at station in SQL, as the store admits work items only at their factory's first station.
+func setStation(t *testing.T, f fixture, station string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", f.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.ExecContext(t.Context(), "UPDATE work_items SET station = ? WHERE number = 1", station); err != nil {
+		t.Fatalf("set station of G-1: %v", err)
+	}
+}
+
+func station(name string, next definition.Next) definition.Station {
+	return definition.Station{Name: name, Next: next}
+}
+
+func to(name string) definition.Next { return definition.Next{Station: name} }
+
+// scriptedClaude puts a claude on PATH whose nth start runs the nth script, then prints the recorded successful
+// stream. It returns a reader of the station each start was at, read from its prompt.
+func scriptedClaude(t *testing.T, scripts ...string) func() []string {
+	t.Helper()
+	out := t.TempDir()
+	var cases strings.Builder
+	for i, s := range scripts {
+		cases.WriteString(strconv.Itoa(i+1) + ")\n" + s + "\n;;\n")
+	}
+	fakeClaudeScript(t, `n=$(( $(ls '`+out+`' | wc -l) + 1 ))
+prompt=; prev=
+for a in "$@"; do [ "$prev" = -p ] && prompt=$a; prev=$a; done
+printf '%s' "$prompt" | head -n 1 > '`+out+`/'$n
+case $n in
+`+cases.String()+`esac
+cat '`+testdataPath(t, "success.jsonl")+`'`)
+	return func() []string {
+		t.Helper()
+		files, err := os.ReadDir(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stations := make([]string, len(files))
+		for i := range files {
+			raw, err := os.ReadFile(filepath.Join(out, strconv.Itoa(i+1)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			stations[i] = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(string(raw)), "At station "), ".")
+		}
+		return stations
+	}
+}
+
+func finishWith(outcome string) string {
+	return `finish '{"outcome":"` + outcome + `","summary":"Did it.","short":"did it"}'`
+}
+
+type visit struct {
+	Station string
+	Number  int
+	Status  run.Status
+	Outcome string
+	Next    string
+}
+
+func visitsOf(t *testing.T, f fixture, letter string, number int) []visit {
+	t.Helper()
+	runs, err := f.store.Runs(t.Context(), letter, number)
+	if err != nil {
+		t.Fatalf("runs of %s-%d: %v", letter, number, err)
+	}
+	visits := make([]visit, 0, len(runs))
+	for _, r := range runs {
+		visits = append(visits, visit{
+			Station: r.Station, Number: r.Number, Status: r.Status, Outcome: r.Finish.Outcome, Next: r.Finish.Next,
+		})
+	}
+	return visits
+}
+
+func TestRunOnce_TakesAWorkItemThroughEveryStationToEnd(t *testing.T) {
+	// Given G-1 at station a of a factory a → b → c → end, and a claude that finishes at every station
+	f := newFixture(t, "")
+	withStations(t, f, station("a", to("b")), station("b", to("c")), station("c", to(run.End)))
+	started := scriptedClaude(t, "finish_ok", "finish_ok", "finish_ok")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then an agent ran at a, b and c, each run is done as number 1, and G-1 reads done at c with nothing waiting
+	if diff := cmp.Diff([]string{"a", "b", "c"}, started()); diff != "" {
+		t.Errorf("stations of claude's starts (-want +got):\n%s", diff)
+	}
+	want := []visit{
+		{Station: "a", Number: 1, Status: run.Done, Next: "b"},
+		{Station: "b", Number: 1, Status: run.Done, Next: "c"},
+		{Station: "c", Number: 1, Status: run.Done, Next: run.End},
+	}
+	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+	d := detail(t, f.store)
+	if d.Item.Station != "c" || d.Run.Status != run.Done {
+		t.Errorf("G-1 at %q with latest run %s, want c and done", d.Item.Station, d.Run.Status)
+	}
+	if waiting, err := f.store.ListWaitingWorkItems(t.Context()); err != nil || len(waiting) != 0 {
+		t.Errorf("waiting work items = %v, %v; want none", waiting, err)
+	}
+}
+
+func TestRunOnce_SendsTheWorkItemWhereTheChosenOutcomeLeadsAndNumbersEachRevisit(t *testing.T) {
+	for _, names := range [][3]string{{"build", "review", "merge"}, {"make_it", "look_over", "ship_it"}} {
+		build, review, merge := names[0], names[1], names[2]
+		t.Run(build, func(t *testing.T) {
+			// Given G-1 at build of a factory build → review, whose review leads to merge on pass and back to build on
+			// changes, and a claude that asks for changes once and then passes
+			f := newFixture(t, "")
+			withStations(t, f, station(build, to(review)),
+				station(review, definition.Next{Outcomes: map[string]string{"pass": merge, "changes": build}}),
+				station(merge, to(run.End)))
+			f.runner.Events = &run.Events{}
+			events, stop := f.runner.Events.Subscribe("G-1")
+			defer stop()
+			scriptedClaude(t, "finish_ok", finishWith("changes"), "finish_ok", finishWith("pass"), "finish_ok")
+
+			// When the runner runs once
+			if err := f.runner.RunOnce(t.Context()); err != nil {
+				t.Fatalf("RunOnce: %v", err)
+			}
+
+			// Then changes queued build again as number 2 and pass went to merge, each review run holding its outcome
+			// and exit, as its done entry does
+			want := []visit{
+				{Station: build, Number: 1, Status: run.Done, Next: review},
+				{Station: review, Number: 1, Status: run.Done, Outcome: "changes", Next: build},
+				{Station: build, Number: 2, Status: run.Done, Next: review},
+				{Station: review, Number: 2, Status: run.Done, Outcome: "pass", Next: merge},
+				{Station: merge, Number: 1, Status: run.Done, Next: run.End},
+			}
+			if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+				t.Errorf("runs (-want +got):\n%s", diff)
+			}
+			var exits []visit
+			for _, e := range drain(events) {
+				if e.Entry == nil || e.Entry.Kind != run.KindDone {
+					continue
+				}
+				var data run.EndData
+				if err := json.Unmarshal(e.Entry.Data, &data); err != nil {
+					t.Fatalf("done entry %s: %v", e.Entry.Data, err)
+				}
+				exits = append(exits, visit{Outcome: data.Outcome, Next: data.Next})
+			}
+			wantExits := []visit{
+				{Next: review},
+				{Outcome: "changes", Next: build},
+				{Next: review},
+				{Outcome: "pass", Next: merge},
+				{Next: run.End},
+			}
+			if diff := cmp.Diff(wantExits, exits); diff != "" {
+				t.Errorf("done entries' outcome and next (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// drain returns the events already published on events.
+func drain(events <-chan run.Event) []run.Event {
+	var got []run.Event
+	for {
+		select {
+		case e := <-events:
+			got = append(got, e)
+		default:
+			return got
+		}
+	}
+}
+
+func TestRetry_QueuesTheSameAgentAsTheFailedVisit(t *testing.T) {
+	// Given G-1 that went from a to b, whose agent at b failed
+	f := newFixture(t, "")
+	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
+	scriptedClaude(t, "finish_ok", "exit 1")
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// When retrying G-1
+	if err := f.runner.Retry(t.Context(), "G", 1); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+
+	// Then a run is queued at b as number 1, the agent that failed
+	visits := visitsOf(t, f, "G", 1)
+	want := visit{Station: "b", Number: 1, Status: run.Queued}
+	if diff := cmp.Diff(want, visits[len(visits)-1]); len(visits) != 3 || diff != "" {
+		t.Errorf("runs %+v; latest (-want +got):\n%s", visits, diff)
+	}
+}
+
+func TestRunOnce_ANextStationsRunWaitsForAWorkingSlot(t *testing.T) {
+	// Given MaxWorking 1, G-1 at a of a factory a → b → end, G-2 admitted after it at a, and a claude that logs when
+	// it starts and when it is about to exit
+	f := newFixture(t, "")
+	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
+	_, err := f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 8, Title: "Colour the button",
+		Body: "The save button is grey.", Author: "octocat", IssueCreatedAt: now.Add(-time.Hour),
+		Station: "a", CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("insert G-2: %v", err)
+	}
+	f.runner.MaxWorking = 1
+	log := filepath.Join(t.TempDir(), "log")
+	logged := "echo start >> '" + log + "'\nfinish_ok\necho end >> '" + log + "'"
+	scriptedClaude(t, logged, logged, logged, logged)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the four runs went one at a time, and both items ended done
+	raw, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Repeat("start\nend\n", 4)
+	if string(raw) != want {
+		t.Errorf("log = %q, want four starts each followed by its end", raw)
+	}
+	for _, n := range []int{1, 2} {
+		visits := visitsOf(t, f, "G", n)
+		if last := visits[len(visits)-1]; last.Status != run.Done || last.Next != run.End {
+			t.Errorf("G-%d runs %+v, want its last done at end", n, visits)
+		}
+	}
+}
+
+func TestRunOnce_TheNextStationsWorktreeHoldsWhatTheFirstStationCommitted(t *testing.T) {
+	// Given G-1 at a of a factory a → b → end, and a claude that commits a file at a and copies it out at b
+	f := newFixture(t, "")
+	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
+	seen := filepath.Join(t.TempDir(), "seen")
+	scriptedClaude(t,
+		"echo from-a > handed.txt && git add handed.txt && "+
+			"git -c user.name=test -c user.email=test commit --quiet -m handed || exit 1\nfinish_ok",
+		"cp handed.txt '"+seen+"'\nfinish_ok")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then b's agent found the file a's agent committed on schematicx/G-1
+	raw, err := os.ReadFile(seen)
+	if err != nil || string(raw) != "from-a\n" {
+		t.Errorf("b saw %q, %v; want from-a", raw, err)
+	}
+	if out := gitIn(t, f.clone, "log", "--format=%s", "schematicx/G-1"); !strings.HasPrefix(out, "handed\n") {
+		t.Errorf("schematicx/G-1 log = %q, want the commit handed on top", out)
+	}
+}

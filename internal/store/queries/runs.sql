@@ -8,12 +8,24 @@ ORDER BY created_at, id;
 SELECT id FROM work_items WHERE letter = ? AND number = ?;
 
 -- name: InsertRun :one
-INSERT INTO runs (work_item_id, status, started_at) VALUES (?, 'running', ?)
+INSERT INTO runs (work_item_id, status, started_at, station, agent_number)
+SELECT work_items.id, 'running', sqlc.arg(started_at), work_items.station, 1 FROM work_items
+WHERE work_items.id = sqlc.arg(work_item_id)
 RETURNING id;
 
 -- name: InsertQueuedRun :one
-INSERT INTO runs (work_item_id, status, started_at) VALUES (?, 'queued', ?)
+INSERT INTO runs (work_item_id, status, started_at, station, agent_number) VALUES (?, 'queued', ?, ?, ?)
 RETURNING id;
+
+-- name: NextAgentNumber :one
+SELECT CAST(COALESCE(MAX(agent_number), 0) + 1 AS INTEGER) FROM runs WHERE work_item_id = ? AND station = ?;
+
+-- name: SetWorkItemStationForRun :execrows
+UPDATE work_items SET station = ?
+WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?);
+
+-- name: WorkItemIDOfRun :one
+SELECT work_item_id FROM runs WHERE id = ?;
 
 -- name: StartQueuedRun :one
 UPDATE runs SET status = 'running', started_at = ?
@@ -72,3 +84,6 @@ SELECT runs.id, work_items.letter, work_items.number, work_items.repo, work_item
 FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE runs.mcp_token_hash = ? AND runs.mcp_token_hash != '' AND runs.status = 'running';
+
+-- name: ListRunsOfWorkItem :many
+SELECT * FROM runs WHERE work_item_id = ? ORDER BY id;
