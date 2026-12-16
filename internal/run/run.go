@@ -238,6 +238,8 @@ type Wait struct {
 	Next    string
 	Outcome string
 	PR      int
+	// Answered holds the ids of the review comments a person_reply wait already resumed the agent for.
+	Answered []string
 }
 
 // QueuedResume is how a queued run resumes its agent's claude session instead of starting fresh: the session and the

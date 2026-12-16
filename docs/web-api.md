@@ -50,7 +50,8 @@ Each entry of `run.entries` is a `RunEntryWire` with its `kind`. A question the 
 `{ kind: "question", text, at }`: what it asked, and when. The run waits after it until the reply, which is
 `{ kind: "reply", text, at }`: what the person replied, and when. A held work item's run, done, gets one more entry when what it
 waited for happens: `{ kind: "event", event: "merged" | "approved" | "replied", pr?, at }`: what happened, the PR's
-number for a PR event, and when the engine saw it.
+number for a PR event, and when the engine saw it. A `replied` event at an agent station is instead the first entry of
+the run that resumes the same agent.
 
 ## The event stream
 

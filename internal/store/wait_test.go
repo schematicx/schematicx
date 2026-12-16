@@ -268,7 +268,7 @@ func TestResumeHeldRun_QueuesTheSameAgentToResumeItsSessionWithThePromptWithoutM
 	}
 
 	// When the held run is resumed with a prompt
-	if _, _, err := s.ResumeHeldRun(t.Context(), runID, eventEntry(t), "Answer the reply.", admitted); err != nil {
+	if _, _, err := s.ResumeHeldRun(t.Context(), runID, eventEntry(t), "Answer the reply.", nil, admitted); err != nil {
 		t.Fatalf("ResumeHeldRun: %v", err)
 	}
 
@@ -298,7 +298,7 @@ func TestResumeHeldRun_RefusesARunNoLongerHoldingTheWorkItemAndChangesNothing(t 
 	before := readG1(t, s)
 
 	// When the held run is resumed
-	_, _, err := s.ResumeHeldRun(t.Context(), runID, eventEntry(t), "Answer the reply.", admitted)
+	_, _, err := s.ResumeHeldRun(t.Context(), runID, eventEntry(t), "Answer the reply.", nil, admitted)
 
 	// Then it answers ErrNotFound and the work item's seq is unchanged
 	if !errors.Is(err, ErrNotFound) {
@@ -306,5 +306,58 @@ func TestResumeHeldRun_RefusesARunNoLongerHoldingTheWorkItemAndChangesNothing(t 
 	}
 	if after := readG1(t, s); after.Seq != before.Seq {
 		t.Errorf("seq = %d, want %d", after.Seq, before.Seq)
+	}
+}
+
+func TestResumeHeldRun_PutsTheEventEntryOnTheResumedRunSoAReloadShowsIt(t *testing.T) {
+	// Given G-1 held at implement by its run of agent 1
+	s := openRunStore(t)
+	runID, _ := heldG1(t, s)
+
+	// When the held run is resumed with an event entry
+	eventSeq, _, err := s.ResumeHeldRun(t.Context(), runID, eventEntry(t), "Answer the reply.", nil, admitted)
+	if err != nil {
+		t.Fatalf("ResumeHeldRun: %v", err)
+	}
+
+	// Then reading G-1 and its agent implement 1 again both show the event entry on the queued run
+	d := readG1(t, s)
+	if len(d.Entries) != 1 || d.Entries[0].Kind != run.KindEvent || d.Entries[0].Seq != eventSeq {
+		t.Errorf("work item entries = %+v, want the event entry at seq %d", d.Entries, eventSeq)
+	}
+	a, err := s.AgentRun(t.Context(), "G", 1, "implement", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Entries) != 1 || a.Entries[0].Kind != run.KindEvent {
+		t.Errorf("agent entries = %+v, want the event entry", a.Entries)
+	}
+}
+
+func TestResumeHeldRun_RecordsTheAnsweredCommentsForTheNextWaitOfTheWorkItem(t *testing.T) {
+	// Given G-1 resumed for the review comments C1 and C2, whose resumed run finished and is held again
+	s := openRunStore(t)
+	runID, finish := heldG1(t, s)
+	if _, _, err := s.ResumeHeldRun(t.Context(), runID, eventEntry(t), "Answer.", []string{"C1", "C2"}, admitted); err != nil {
+		t.Fatalf("ResumeHeldRun: %v", err)
+	}
+	resumed, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start resumed run: %v", err)
+	}
+	if _, _, err := s.FinishRunAndHold(t.Context(), resumed, newEntry(t, run.KindDone), finish, run.WaitPersonReply,
+		admitted); err != nil {
+		t.Fatalf("FinishRunAndHold: %v", err)
+	}
+
+	// When listing the waits
+	waits, err := s.ListGitHubWaits(t.Context())
+
+	// Then G-1's wait carries C1 and C2 as answered
+	if err != nil || len(waits) != 1 {
+		t.Fatalf("waits = %+v, %v; want one", waits, err)
+	}
+	if diff := cmp.Diff([]string{"C1", "C2"}, waits[0].Answered); diff != "" {
+		t.Errorf("answered (-want +got):\n%s", diff)
 	}
 }

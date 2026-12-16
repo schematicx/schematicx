@@ -12,6 +12,9 @@ const GITHUB_WAIT_TITLES: Record<NonNullable<WorkItemDetailResponse["waitingFor"
 function githubWaitBanner(wire: WorkItemDetailResponse): WorkItemDetail["banner"] | undefined {
   if (wire.waitingOn !== "github" || !wire.waitingFor) return undefined;
   const number = wire.waitingPr ?? wire.pr?.number;
+  if (number === undefined) {
+    return { title: "Waiting for a PR", body: "This work item has no PR yet, so what it waits for cannot happen." };
+  }
   const banner: WorkItemDetail["banner"] = {
     title: `${GITHUB_WAIT_TITLES[wire.waitingFor]} #${number}`,
     body: "It goes on by itself once GitHub shows it.",

@@ -10,6 +10,21 @@ import (
 	"database/sql"
 )
 
+const addAnsweredComment = `-- name: AddAnsweredComment :exec
+INSERT OR IGNORE INTO answered_comments (work_item_id, comment_id)
+SELECT work_item_id, ?1 FROM runs WHERE runs.id = ?2
+`
+
+type AddAnsweredCommentParams struct {
+	CommentID string
+	RunID     int64
+}
+
+func (q *Queries) AddAnsweredComment(ctx context.Context, arg AddAnsweredCommentParams) error {
+	_, err := q.db.ExecContext(ctx, addAnsweredComment, arg.CommentID, arg.RunID)
+	return err
+}
+
 const bumpWorkItemSeqForRun = `-- name: BumpWorkItemSeqForRun :one
 UPDATE work_items SET seq = seq + 1
 WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?)
@@ -334,6 +349,35 @@ func (q *Queries) ListAgentRuns(ctx context.Context, workItemID int64) ([]Run, e
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAnsweredComments = `-- name: ListAnsweredComments :many
+SELECT comment_id FROM answered_comments
+WHERE work_item_id = (SELECT work_item_id FROM runs WHERE runs.id = ?1)
+ORDER BY comment_id
+`
+
+func (q *Queries) ListAnsweredComments(ctx context.Context, runID int64) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listAnsweredComments, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var comment_id string
+		if err := rows.Scan(&comment_id); err != nil {
+			return nil, err
+		}
+		items = append(items, comment_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

@@ -17,11 +17,12 @@ import (
 	"github.com/schematicx/schematicx/internal/run"
 )
 
-// replyGitHub is a fake GitHub with PR #12 of acme/widgets open, answering the GraphQL review threads query with
-// threads, a GraphQL answer.
+// replyGitHub is a fake GitHub with PR #12 of acme/widgets open, or merged, answering the GraphQL review threads query
+// with threads, a GraphQL answer.
 type replyGitHub struct {
 	mu      sync.Mutex
 	threads string
+	merged  bool
 }
 
 func (g *replyGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -30,6 +31,9 @@ func (g *replyGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/12":
 		pr := ghPull(12, "open", false)
+		if g.merged {
+			pr = ghPull(12, "closed", true)
+		}
 		pr["head"] = map[string]any{"sha": "abc123"}
 		_ = json.NewEncoder(w).Encode(pr)
 	case r.Method == http.MethodPost && r.URL.Path == "/graphql":
@@ -58,7 +62,11 @@ func threadsAnswer(resolved bool, comments ...string) string {
 }
 
 func ghComment(login, body string) string {
-	raw, _ := json.Marshal(map[string]any{"author": map[string]any{"login": login}, "body": body})
+	return ghCommentWithID(login+":"+body, login, body)
+}
+
+func ghCommentWithID(id, login, body string) string {
+	raw, _ := json.Marshal(map[string]any{"id": id, "author": map[string]any{"login": login}, "body": body})
 	return string(raw)
 }
 
@@ -239,4 +247,87 @@ func TestCheckWaits_MovesFromAPersonReplyWaitStationWithTheRepliedEventOnATruste
 	if d := detail(t, f.store); d.Item.Station != "deploy" || d.WaitFor != "" {
 		t.Errorf("G-1 at %q waiting for %q, want deploy, not waiting", d.Item.Station, d.WaitFor)
 	}
+}
+
+func TestCheckWaits_DoesNotResumeAgainForAReplyTheAgentWasAlreadyResumedFor(t *testing.T) {
+	// Given G-1 resumed once for alice's comment C1, whose resumed run finished and is held at review again, with C1
+	// still the last comment of its thread
+	gh := &replyGitHub{}
+	f, starts := personReplyFixture(t, gh)
+	gh.set(threadsAnswer(false, ghCommentWithID("C1", "alice", "Rename this.")))
+	checkWaits(t, f.runner)
+	runOnce(t, f.runner)
+	assertHeldForReply(t, f, 2)
+
+	// When the waits are checked again and the runner runs once
+	checkWaits(t, f.runner)
+	runOnce(t, f.runner)
+
+	// Then claude was not started a third time and G-1 still waits at review
+	if _, prompts := starts(); len(prompts) != 2 {
+		t.Errorf("claude started %d times, want 2", len(prompts))
+	}
+	assertHeldForReply(t, f, 2)
+}
+
+func TestCheckWaits_ResumesAgainForANewReplyAfterAnAnsweredOne(t *testing.T) {
+	// Given G-1 resumed once for alice's comment C1 and held at review again
+	gh := &replyGitHub{}
+	f, starts := personReplyFixture(t, gh)
+	gh.set(threadsAnswer(false, ghCommentWithID("C1", "alice", "Rename this.")))
+	checkWaits(t, f.runner)
+	runOnce(t, f.runner)
+	assertHeldForReply(t, f, 2)
+
+	// When alice adds comment C2 to the thread and the waits are checked and the runner runs once
+	gh.set(threadsAnswer(false, ghCommentWithID("C1", "alice", "Rename this."),
+		ghCommentWithID("C2", "alice", "Still waiting.")))
+	checkWaits(t, f.runner)
+	runOnce(t, f.runner)
+
+	// Then claude was started a third time with the new reply
+	_, prompts := starts()
+	if len(prompts) != 3 || !strings.Contains(prompts[2], "Still waiting.") {
+		t.Errorf("prompts = %q, want a third one holding the new reply", prompts)
+	}
+	assertHeldForReply(t, f, 3)
+}
+
+func TestCheckWaits_KeepsTheRepliedEventInTheResumedAgentsChat(t *testing.T) {
+	// Given G-1 held at review for person_reply, then alice's reply on PR #12
+	gh := &replyGitHub{}
+	f, _ := personReplyFixture(t, gh)
+	gh.set(threadsAnswer(false, ghComment("alice", "Rename this.")))
+
+	// When the waits are checked and the resumed run runs
+	checkWaits(t, f.runner)
+	runOnce(t, f.runner)
+
+	// Then reading G-1 again shows the replied event among its latest run's entries
+	var found bool
+	for _, e := range detail(t, f.store).Entries {
+		found = found || e.Kind == run.KindEvent
+	}
+	if !found {
+		t.Errorf("latest run's entries hold no event entry")
+	}
+}
+
+func TestCheckWaits_KeepsAPersonReplyStationWaitingWhenThePRIsMergedWithoutAReply(t *testing.T) {
+	// Given G-1 held at review for person_reply, then PR #12 merged with no review thread
+	gh := &replyGitHub{}
+	f, starts := personReplyFixture(t, gh)
+	gh.mu.Lock()
+	gh.merged = true
+	gh.mu.Unlock()
+
+	// When the waits are checked and the runner runs once
+	checkWaits(t, f.runner)
+	runOnce(t, f.runner)
+
+	// Then claude started no more and G-1 still waits at review
+	if _, prompts := starts(); len(prompts) != 1 {
+		t.Errorf("claude started %d times, want 1", len(prompts))
+	}
+	assertHeldForReply(t, f, 1)
 }

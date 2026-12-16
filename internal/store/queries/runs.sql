@@ -173,6 +173,15 @@ SELECT work_item_id, 'queued', sqlc.arg(started_at), station, agent_number, sess
 FROM runs WHERE runs.id = sqlc.arg(run_id)
 RETURNING id;
 
+-- name: AddAnsweredComment :exec
+INSERT OR IGNORE INTO answered_comments (work_item_id, comment_id)
+SELECT work_item_id, sqlc.arg(comment_id) FROM runs WHERE runs.id = sqlc.arg(run_id);
+
+-- name: ListAnsweredComments :many
+SELECT comment_id FROM answered_comments
+WHERE work_item_id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id))
+ORDER BY comment_id;
+
 -- name: QueuedRunResume :one
 SELECT runs.session_id, runs.resume_prompt FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id

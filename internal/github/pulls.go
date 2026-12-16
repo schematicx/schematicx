@@ -96,8 +96,9 @@ type ReviewThread struct {
 	Comments []ReviewComment
 }
 
-// ReviewComment is one comment of a review thread; Author is "" for a deleted account.
+// ReviewComment is one comment of a review thread; Author is "" for a deleted account. ID is GitHub's node id.
 type ReviewComment struct {
+	ID     string
 	Author string
 	Body   string
 }
@@ -107,7 +108,7 @@ const reviewThreadsQuery = `query($owner: String!, $name: String!, $number: Int!
     pullRequest(number: $number) {
       reviewThreads(first: 100) {
         pageInfo { hasNextPage }
-        nodes { path line isResolved comments(first: 100) { pageInfo { hasNextPage } nodes { author { login } body } } }
+        nodes { path line isResolved comments(first: 100) { pageInfo { hasNextPage } nodes { id author { login } body } } }
       }
     }
   }
@@ -130,6 +131,7 @@ type reviewThreadsWire struct {
 								HasNextPage bool `json:"hasNextPage"`
 							} `json:"pageInfo"`
 							Nodes []struct {
+								ID     string `json:"id"`
 								Author *struct {
 									Login string `json:"login"`
 								} `json:"author"`
@@ -187,7 +189,7 @@ func (c *Client) ReviewThreads(ctx context.Context, repo string, number int) ([]
 			thread.Line = *n.Line
 		}
 		for _, cm := range n.Comments.Nodes {
-			comment := ReviewComment{Body: cm.Body}
+			comment := ReviewComment{ID: cm.ID, Body: cm.Body}
 			if cm.Author != nil {
 				comment.Author = cm.Author.Login
 			}

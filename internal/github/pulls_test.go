@@ -166,7 +166,7 @@ func TestReviewThreads_PostsTheQueryToGraphQLAndAnswersEachThreadWithItsComments
 	// Given a fake GitHub whose GraphQL answer has one resolved thread with two comments, one by a deleted account
 	fake := &pullGitHub{answer: `{"data":{"repository":{"pullRequest":{"reviewThreads":{` +
 		`"pageInfo":{"hasNextPage":false},"nodes":[{"path":"x.go","line":4,"isResolved":true,"comments":{"nodes":[` +
-		`{"author":{"login":"alice"},"body":"Rename this."},{"author":null,"body":"Gone."}]}}]}}}}}`}
+		`{"id":"C1","author":{"login":"alice"},"body":"Rename this."},{"id":"C2","author":null,"body":"Gone."}]}}]}}}}}`}
 	client := newPullClient(t, fake)
 
 	// When reading PR #12's review threads
@@ -189,7 +189,7 @@ func TestReviewThreads_PostsTheQueryToGraphQLAndAnswersEachThreadWithItsComments
 		t.Errorf("variables (-want +got):\n%s", diff)
 	}
 	want := []github.ReviewThread{{Path: "x.go", Line: 4, Resolved: true, Comments: []github.ReviewComment{
-		{Author: "alice", Body: "Rename this."}, {Author: "", Body: "Gone."},
+		{ID: "C1", Author: "alice", Body: "Rename this."}, {ID: "C2", Author: "", Body: "Gone."},
 	}}}
 	if diff := cmp.Diff(want, threads); diff != "" {
 		t.Errorf("threads (-want +got):\n%s", diff)

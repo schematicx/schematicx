@@ -14,6 +14,11 @@ type AccessToken struct {
 	CreatedAt string
 }
 
+type AnsweredComment struct {
+	WorkItemID int64
+	CommentID  string
+}
+
 type LetterCounter struct {
 	Letter     string
 	LastNumber int64

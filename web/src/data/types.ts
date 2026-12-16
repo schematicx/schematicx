@@ -70,4 +70,6 @@ export interface WorkItemDetail extends WorkItemSummary {
   agents: AgentSummary[];
   /** The work item's pull request, absent until one is opened. */
   pr?: { number: number; url: string };
+  /** True while it waits on GitHub rather than for a reply in the chat. */
+  waitingOnGitHub?: boolean;
 }

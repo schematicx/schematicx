@@ -125,6 +125,7 @@ export function toWorkItemDetail(wire: WorkItemDetailResponse, timeZone?: string
     agents: summaries,
   };
   if (pr) detail.pr = { number: pr.number, url: pr.url };
+  if (wire.status === "needs-input" && wire.waitingOn === "github") detail.waitingOnGitHub = true;
   return detail;
 }
 
@@ -137,7 +138,13 @@ export function applyWorkItemEvent(item: WorkItemDetail, event: WorkItemEventWir
   if (event.type === "entry") said.push(toChatEntry(item.issue, event.entry, timeZone));
   const status = event.type === "status" ? shownStatus(event.status) : item.status;
   const chat: ChatEntry[] = status === "running" ? [...said, { kind: "thinking" }] : said;
-  return { ...item, status, chat };
+  const next: WorkItemDetail = { ...item, status, chat };
+  // A hold on GitHub waits after the agent's done entry; a question to the person waits after the question.
+  if (event.type === "status") {
+    if (status === "waiting" && said.at(-1)?.kind === "done") next.waitingOnGitHub = true;
+    else delete next.waitingOnGitHub;
+  }
+  return next;
 }
 
 /** A chat's work item built from GET answers and stream events, which can arrive in any order. */

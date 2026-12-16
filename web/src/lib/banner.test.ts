@@ -173,3 +173,17 @@ test("Given an agent's question with a PR open When choosing the banner Then it 
   // Then
   expect(banner).toEqual({ title: "Build is waiting for you", body: "Open its chat to answer." });
 });
+
+test("Given a work item at a GitHub wait without any PR When choosing the banner Then it says it waits for a PR, naming no number", () => {
+  // Given
+  const { pr: _pr, waitingPr: _waitingPr, ...wire } = HELD_FOR_GITHUB;
+
+  // When
+  const banner = bannerOf(wire, "UTC");
+
+  // Then
+  expect(banner).toEqual({
+    title: "Waiting for a PR",
+    body: "This work item has no PR yet, so what it waits for cannot happen.",
+  });
+});

@@ -86,6 +86,15 @@ of each held work item:
   merging the PR ends it;
 - GitHub failing: logged; the next pass tries again.
 
+`person_approval` settles the same way, with `{ event: "approved" }`, once a trusted login other than the token's own
+approves the PR's head commit and no trusted login's latest verdict requests changes; a merged PR settles it too.
+`person_reply` settles on an unresolved review thread whose last comment is by a trusted login other than the token's
+own and is not schematicx's own comment; a merged PR does not settle it. At a wait station it moves on as above. At an
+agent station the work item does not move: in one change the engine ends the hold, queues a run of the same agent that
+resumes its claude session with the replies inside `<review_threads>`, puts the `{ event: "replied" }` entry first on
+that run so the agent's chat shows it, and records the replied comments, which never wake that work item again. A new
+comment does.
+
 ### Wait stations
 
 A station with `waits_for` and no prompt is a wait station: no agent runs there, it only waits, and it has a single

@@ -103,11 +103,11 @@ type Store interface {
 	// changes.
 	SettleWait(ctx context.Context, runID int64, event Entry, wait WaitStation, at time.Time) (eventSeq, endSeq int64,
 		moved *Move, err error)
-	// ResumeHeldRun appends event to the held run runID, clears its work item's wait and queues a run of the same agent
-	// that resumes the held run's claude session with prompt, in one change. A work item no longer held by the run
-	// answers an error and nothing changes.
-	ResumeHeldRun(ctx context.Context, runID int64, event Entry, prompt string, at time.Time) (eventSeq, endSeq int64,
-		err error)
+	// ResumeHeldRun clears the wait of the work item held by run runID, queues a run of the same agent that resumes the
+	// held run's claude session with prompt, appends event to that queued run and records the answered review comment
+	// ids, in one change. A work item no longer held by the run answers an error and nothing changes.
+	ResumeHeldRun(ctx context.Context, runID int64, event Entry, prompt string, answered []string, at time.Time) (
+		eventSeq, endSeq int64, err error)
 	// QueuedResume returns how the work item's queued run resumes its agent's session, zero for a fresh start.
 	QueuedResume(ctx context.Context, letter string, number int) (QueuedResume, error)
 	// ListRunningRuns returns every running run, oldest first.

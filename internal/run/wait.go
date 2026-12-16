@@ -48,7 +48,8 @@ func (r *Runner) atWaitStation(w Wait) bool {
 }
 
 // waitOver reports whether what w waits for has happened, with the event entry's data saying what did and, for a
-// reply, the threads needing one. A merged PR ends every wait, as merging by hand is the strongest approval.
+// reply, the threads needing one. A merged PR ends a pr_merged or person_approval wait, as merging by hand is the
+// strongest approval, but not a person_reply wait: only a reply ends that.
 func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.ReviewThread, bool) {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR)
 	if w.WaitFor != WaitPRMerged && w.WaitFor != WaitPersonApproval && w.WaitFor != WaitPersonReply {
@@ -68,10 +69,10 @@ func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.Revi
 		log.Error("read PR of a waiting work item", "err", err)
 		return EventData{}, nil, false
 	}
-	if pr.Merged {
+	if pr.Merged && w.WaitFor != WaitPersonReply {
 		return r.event(EventMerged, w), nil, true
 	}
-	if pr.State == "closed" {
+	if pr.State == "closed" && !pr.Merged {
 		log.Warn("PR closed without merging; the work item keeps waiting")
 		return EventData{}, nil, false
 	}
@@ -105,7 +106,8 @@ func (r *Runner) approved(ctx context.Context, w Wait, headSHA string, log *slog
 	return approvalFrom(reviews, headSHA, r.trusted, r.tokenLogin())
 }
 
-// repliedThreads returns the threads of w's PR that a trusted person replied on, none when reading them fails.
+// repliedThreads returns the threads of w's PR that a trusted person replied on with a comment not answered yet, none
+// when reading them fails.
 func (r *Runner) repliedThreads(ctx context.Context, w Wait, log *slog.Logger) []github.ReviewThread {
 	threads, err := r.Pulls.ReviewThreads(ctx, w.Item.Repo, w.PR)
 	if err != nil {
@@ -116,7 +118,23 @@ func (r *Runner) repliedThreads(ctx context.Context, w Wait, log *slog.Logger) [
 	if r.Trust != nil {
 		isOwn = r.Trust.IsOwnComment
 	}
-	return threadsNeedingReply(threads, r.trusted, r.tokenLogin(), isOwn)
+	answered := make(map[string]bool, len(w.Answered))
+	for _, id := range w.Answered {
+		answered[id] = true
+	}
+	var fresh []github.ReviewThread
+	for _, t := range threadsNeedingReply(threads, r.trusted, r.tokenLogin(), isOwn) {
+		if !answered[lastCommentID(t)] {
+			fresh = append(fresh, t)
+		}
+	}
+	return fresh
+}
+
+// lastCommentID is the id of t's last comment, which a person_reply wait answers; "" for a comment without an id,
+// which is then never recorded as answered.
+func lastCommentID(t github.ReviewThread) string {
+	return t.Comments[len(t.Comments)-1].ID
 }
 
 // threadsNeedingReply returns the unresolved threads whose last comment is by a trusted login other than tokenLogin
@@ -201,9 +219,9 @@ func (r *Runner) settleLocked(ctx context.Context, w Wait, entry Entry, at time.
 	return nil
 }
 
-// resumeHeld ends w's wait at its agent's station with an event entry holding data and queues a run of the same agent
-// that resumes its claude session with the threads a trusted person replied on, publishing the entry, then the
-// running status; the work item does not move.
+// resumeHeld ends w's wait at its agent's station and queues a run of the same agent that resumes its claude session
+// with the threads a trusted person replied on, starting with an event entry holding data, and publishes the entry,
+// then the running status; the work item does not move. The replied comments are recorded so they wake it only once.
 func (r *Runner) resumeHeld(ctx context.Context, w Wait, data EventData, threads []github.ReviewThread) error {
 	at := r.now()
 	entry, err := NewEntry(KindEvent, data, at)
@@ -212,7 +230,14 @@ func (r *Runner) resumeHeld(ctx context.Context, w Wait, data EventData, threads
 	}
 	ref := w.Item.Ref()
 	unlock := r.lockRef(ref)
-	eventSeq, endSeq, err := r.Store.ResumeHeldRun(ctx, w.RunID, entry, r.personReplyPrompt(w.PR, threads), at)
+	answered := make([]string, 0, len(threads))
+	for _, t := range threads {
+		if id := lastCommentID(t); id != "" {
+			answered = append(answered, id)
+		}
+	}
+	eventSeq, endSeq, err := r.Store.ResumeHeldRun(ctx, w.RunID, entry, r.personReplyPrompt(w.PR, threads), answered,
+		at)
 	if err != nil {
 		unlock()
 		return fmt.Errorf("resume held run of %s: %w", ref, err)

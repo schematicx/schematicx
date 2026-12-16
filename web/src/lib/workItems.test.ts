@@ -336,3 +336,40 @@ test("Given a waiting item When the stream sends a merged event Then the chat ga
   // Then
   expect(next.chat.at(-1)).toMatchObject({ kind: "event", text: "Merged PR #12" });
 });
+
+test("Given a detail held on GitHub When shown Then it reads waiting on GitHub", () => {
+  // Given
+  const wire: WorkItemDetailResponse = { ...WAITING, waitingOn: "github", waitingFor: "pr_merged", waitingPr: 12 };
+
+  // When
+  const detail = toWorkItemDetail(wire, "UTC");
+
+  // Then
+  expect([detail.status, detail.waitingOnGitHub]).toEqual(["waiting", true]);
+});
+
+test("Given a running item When the stream sends the done entry and then waiting Then it reads waiting on GitHub", () => {
+  // Given
+  const item = toWorkItemDetail(DETAIL, "UTC");
+  const done = { kind: "done", at: "2026-12-03T13:30:00Z", text: "Built.", next: "review" } as const;
+
+  // When
+  const ended = applyWorkItemEvent(item, { type: "entry", seq: 2, entry: done }, "UTC");
+  const held = applyWorkItemEvent(ended, { type: "status", seq: 3, status: "waiting" }, "UTC");
+
+  // Then
+  expect([held.status, held.waitingOnGitHub]).toEqual(["waiting", true]);
+});
+
+test("Given a running item When the stream sends a question and then waiting Then it does not read waiting on GitHub", () => {
+  // Given
+  const item = toWorkItemDetail(DETAIL, "UTC");
+  const question = { kind: "question", at: "2026-12-03T13:30:00Z", text: "Which one?" } as const;
+
+  // When
+  const asked = applyWorkItemEvent(item, { type: "entry", seq: 2, entry: question }, "UTC");
+  const waiting = applyWorkItemEvent(asked, { type: "status", seq: 3, status: "waiting" }, "UTC");
+
+  // Then
+  expect([waiting.status, waiting.waitingOnGitHub]).toEqual(["waiting", undefined]);
+});
