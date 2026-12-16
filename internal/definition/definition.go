@@ -369,6 +369,7 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 				r.add(file, "next."+outcome, fmt.Sprintf("no station %s in factory %s", target, factory.Key))
 			}
 		}
+		r.checkWorktree(file, station.Tools)
 		on := station.StartsOn
 		on.Label, on.Schedule = strings.TrimSpace(on.Label), strings.TrimSpace(on.Schedule)
 		if on.Label != "" || on.Schedule != "" || on.Manual {
@@ -385,6 +386,44 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 	if !started {
 		r.add(rel+"/factory.yaml", "starts_on", "no station has starts_on, so nothing can start the factory")
 	}
+}
+
+// checkWorktree refuses a pushing tool on a station without a worktree tool, as it would have no branch to push.
+func (r *reader) checkWorktree(file string, tools []Tool) {
+	listed := map[string]bool{}
+	for _, tool := range tools {
+		listed[tool.Name] = true
+	}
+	if listed["Edit"] || listed["Write"] || listed["Bash"] {
+		return
+	}
+	for _, name := range []string{"open_pr", "push_branch"} {
+		if listed[name] {
+			r.add(file, "tools", name+" needs a worktree: add Edit, Write or Bash")
+		}
+	}
+}
+
+// LabelNames is every GitHub label the definition's work items use, sorted, each once: a factory:<station> label
+// per station, each trigger label, factory:done and a factory:<key> label per factory.
+// Recreates labelNames of the Kotlin engine's LabelSuffixes.
+func LabelNames(def Definition) []string {
+	set := map[string]bool{"factory:done": true}
+	for _, factory := range def.Factories {
+		set["factory:"+factory.Key] = true
+		for _, station := range factory.Stations {
+			set["factory:"+station.Name] = true
+			if label := strings.TrimSpace(station.StartsOn.Label); label != "" {
+				set[label] = true
+			}
+		}
+	}
+	names := make([]string, 0, len(set))
+	for name := range set {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // resolve follows a YAML alias to its anchored node, so a rule sees the value an alias stands for.
