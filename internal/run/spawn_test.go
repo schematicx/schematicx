@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -264,5 +265,193 @@ func TestSpawnedFinish_RefusesWhatItsResultCannotBe(t *testing.T) {
 				t.Errorf("runs = %+v, want the spawned review run done approved", runs)
 			}
 		})
+	}
+}
+
+const (
+	implementSpawnArgs = `{"station":"implement","title":"Implement the label","message":"Label the button."}`
+	fixSpawnArgs       = `{"station":"fix","title":"Fix the edge","message":"Fix the edge."}`
+	implementBranch    = "schematicx/G-1-spawn-implement-1"
+)
+
+// writingTools are the tools of a station whose agent changes code.
+var writingTools = []definition.Tool{{Name: "Edit"}, {Name: "Write"}, {Name: "Bash"}}
+
+// withWritingSpawns makes f's factory a build station that may spawn at implement, an implement station with
+// writingTools and open_pr and push_branch that may spawn at fix, and a fix station with writingTools, with G-1 at build.
+func withWritingSpawns(t *testing.T, f fixture) {
+	t.Helper()
+	implementTools := append(slices.Clone(writingTools), definition.Tool{Name: "open_pr"}, definition.Tool{Name: "push_branch"})
+	withStations(t, f,
+		definition.Station{Name: "build", Next: to(run.End), Spawns: []string{"implement"}},
+		definition.Station{Name: "implement", Next: to(run.End), Tools: implementTools, Spawns: []string{"fix"}},
+		definition.Station{Name: "fix", Next: to(run.End), Tools: writingTools},
+	)
+}
+
+// writingSpawnClaude puts a claude first on PATH, writing what it sees into dir. Build, started fresh, commits, notes
+// its HEAD in build-head, spawns an implement agent, answer in spawn, and waits; resumed, it keeps its prompt in
+// build-prompt and finishes. Implement notes the HEAD and branch it starts on in implement-start, commits, notes its
+// HEAD in implement-head and runs implement, then finishes once resumed. Fix notes its start in fix-start and finishes.
+func writingSpawnClaude(t *testing.T, dir, implement string) {
+	t.Helper()
+	note := `echo "$(git rev-parse HEAD) $(git symbolic-ref --short HEAD)" > '` + dir + `/`
+	commit := "git -c user.name=test -c user.email=test commit --quiet --allow-empty -m "
+	fakeClaudeStream(t, "success.jsonl", `case "$prompt" in
+*'Fix the edge.'*)
+`+note+`fix-start'
+finish_ok ;;
+*'<spawn_message>'*)
+if [ -z "$resume" ]; then
+`+note+`implement-start'
+`+commit+`implement
+git rev-parse HEAD > '`+dir+`/implement-head'
+`+implement+`
+else
+finish_ok
+fi ;;
+*)
+if [ -z "$resume" ]; then
+`+commit+`build
+git rev-parse HEAD > '`+dir+`/build-head'
+tool spawn '`+implementSpawnArgs+`' '`+dir+`/spawn'
+tool wait '{}'
+else
+printf '%s' "$prompt" > '`+dir+`/build-prompt'
+finish_ok
+fi ;;
+esac`)
+}
+
+func readNote(t *testing.T, dir, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatalf("the fake claude noted no %s: %v", name, err)
+	}
+	return strings.TrimSpace(string(data))
+}
+
+func TestSpawn_StartsAWritingSpawnOnItsOwnBranchAtTheSpawnersUnpushedHead(t *testing.T) {
+	// Given G-1 at build, a build agent that commits without pushing and spawns an implement agent with Edit, Write and
+	// Bash, which commits and finishes
+	f := newFixture(t, "")
+	withWritingSpawns(t, f)
+	dir := t.TempDir()
+	writingSpawnClaude(t, dir, "finish_ok")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then spawn names the spawn's own branch, and the implement agent started on that branch at build's commit
+	want := `Spawned an agent at Implement for "Implement the label" on its own local branch ` + implementBranch +
+		`, started at your HEAD. Go on with your own work; call wait when you need its result.`
+	if answer := readToolAnswer(t, filepath.Join(dir, "spawn")); answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("spawn answer = %+v, want %q", answer, want)
+	}
+	if got, want := readNote(t, dir, "implement-start"), readNote(t, dir, "build-head")+" "+implementBranch; got != want {
+		t.Errorf("implement started on %q, want %q", got, want)
+	}
+}
+
+func TestSpawn_KeepsAWritingSpawnsBranchLocalAndNamesItInTheSpawnersResults(t *testing.T) {
+	// Given G-1 at build, a build agent that spawns an implement agent and waits, and an implement agent that commits
+	// and finishes
+	f := newFixture(t, "")
+	withWritingSpawns(t, f)
+	dir := t.TempDir()
+	writingSpawnClaude(t, dir, "finish_ok")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the clone keeps the branch at implement's commit with no worktree on it, origin lacks it, and build's
+	// results name it
+	if head := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", "refs/heads/"+implementBranch)); head !=
+		readNote(t, dir, "implement-head") {
+		t.Errorf("branch %s at %s, want implement's commit %s", implementBranch, head, readNote(t, dir, "implement-head"))
+	}
+	if list := gitIn(t, f.clone, "worktree", "list", "--porcelain"); strings.Contains(list, implementBranch) {
+		t.Errorf("worktrees = %q, want none on %s", list, implementBranch)
+	}
+	if remote := gitIn(t, f.clone, "ls-remote", "origin", "refs/heads/"+implementBranch); remote != "" {
+		t.Errorf("origin has %q, want no %s", remote, implementBranch)
+	}
+	result := "Station: implement\nTitle: Implement the label\nOutcome: none\nBranch: " + implementBranch +
+		"\nSummary: The button gets the label Save."
+	if prompt := readNote(t, dir, "build-prompt"); !strings.Contains(prompt, result) {
+		t.Errorf("build's resumed prompt = %q, want the result %q", prompt, result)
+	}
+}
+
+func TestSpawn_StartsASpawnOfASpawnAtTheFirstSpawnsHead(t *testing.T) {
+	// Given G-1 at build, a build agent that spawns an implement agent, which commits, spawns a fix agent and waits
+	f := newFixture(t, "")
+	withWritingSpawns(t, f)
+	dir := t.TempDir()
+	writingSpawnClaude(t, dir, "tool spawn '"+fixSpawnArgs+"'\ntool wait '{}'")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the fix agent started on its own branch at implement's commit
+	want := readNote(t, dir, "implement-head") + " schematicx/G-1-spawn-fix-1"
+	if got := readNote(t, dir, "fix-start"); got != want {
+		t.Errorf("fix started on %q, want %q", got, want)
+	}
+}
+
+func TestSpawn_OffersAWritingSpawnNoToolThatPushes(t *testing.T) {
+	// Given G-1 at build, which spawns an implement agent whose station lists push_branch, and an implement agent that
+	// calls push_branch and finishes
+	f := newFixture(t, "")
+	withWritingSpawns(t, f)
+	dir := t.TempDir()
+	writingSpawnClaude(t, dir, "tool push_branch '{}' '"+dir+"/push'\nfinish_ok")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then push_branch is refused as not offered and origin has no branch of the spawn
+	if answer := readToolAnswer(t, filepath.Join(dir, "push")); !answer.IsError ||
+		!strings.Contains(answer.Content[0].Text, "push_branch is not offered") {
+		t.Errorf("push_branch answer = %+v, want that it is not offered", answer)
+	}
+	if remote := gitIn(t, f.clone, "ls-remote", "origin", "refs/heads/schematicx/*"); remote != "" {
+		t.Errorf("origin has %q, want no schematicx branch", remote)
+	}
+}
+
+func TestSpawn_ChecksAReadOnlySpawnOutWithoutABranchAndReportsBranchNone(t *testing.T) {
+	// Given G-1 at build, a build agent that spawns a review and waits, and a review agent without writing tools that
+	// notes its branch and finishes approved
+	f := newFixture(t, "")
+	withSpawns(t, f)
+	seen := filepath.Join(t.TempDir(), "seen")
+	starts := waitingSpawner(t, "(git symbolic-ref -q --short HEAD || echo detached) > '"+seen+"'\n"+reviewByMessage,
+		labelSpawnArgs)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the review ran detached, the clone has no spawn branch, and build's results say Branch: none
+	if got := readNote(t, filepath.Dir(seen), "seen"); got != "detached" {
+		t.Errorf("review's branch = %q, want detached", got)
+	}
+	if refs := gitIn(t, f.clone, "for-each-ref", "refs/heads/schematicx/G-1-spawn-*"); refs != "" {
+		t.Errorf("spawn branches = %q, want none", refs)
+	}
+	if prompt := starts.read(t, "prompt"); !strings.Contains(prompt, labelResult) {
+		t.Errorf("build's resumed prompt = %q, want the result %q", prompt, labelResult)
 	}
 }

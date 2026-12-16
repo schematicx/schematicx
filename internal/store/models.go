@@ -53,6 +53,7 @@ type Run struct {
 	Depth         int64
 	Collected     int64
 	WaitsOnSpawns int64
+	SpawnBranch   string
 }
 
 type RunEntry struct {

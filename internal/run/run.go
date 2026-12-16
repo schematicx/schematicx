@@ -301,7 +301,8 @@ type Collected struct {
 }
 
 // SpawnResult is what a spawned run of agent Number at Station, given Title, hands its spawner: a done run's Outcome,
-// "" when its station has none, and Summary, or a failed run's Reason.
+// "" when its station has none, and Summary, or a failed run's Reason, and the Branch it worked on, "" for a read-only
+// spawn.
 type SpawnResult struct {
 	Station string
 	Number  int
@@ -310,6 +311,7 @@ type SpawnResult struct {
 	Outcome string
 	Summary string
 	Reason  string
+	Branch  string
 }
 
 // EndData is a done or failed entry's data: when the run ended and the agent's final text or why it failed, and for

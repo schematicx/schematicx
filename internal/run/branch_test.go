@@ -84,3 +84,40 @@ func TestFindBranch_DoesNotTakeTheBranchOfARefThatSharesItsStart(t *testing.T) {
 		t.Errorf("findBranch(G-12) = %q, %v; want schematicx/G-12-other-work", g12, err12)
 	}
 }
+
+func TestFindBranch_SkipsTheBranchesOfSpawnedAgents(t *testing.T) {
+	// Given a clone with G-1's branch and, sorting before it, branches of its spawned implement and review agents
+	clone := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "--quiet"},
+		{"-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "init"},
+		{"branch", "schematicx/G-1-spawn-implement-1"},
+		{"branch", "schematicx/G-1-spawn-code-review-12"},
+		{"branch", "schematicx/G-1-the-button"},
+	} {
+		if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", clone}, args...)...).
+			CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	// When finding G-1's branch
+	got, err := findBranch(t.Context(), clone, "G-1")
+
+	// Then it is the work item's own branch
+	if err != nil || got != "schematicx/G-1-the-button" {
+		t.Errorf("findBranch(G-1) = %q, %v; want schematicx/G-1-the-button", got, err)
+	}
+}
+
+func TestBranchFor_PutsIssueBeforeASlugShapedLikeASpawnsBranch(t *testing.T) {
+	// Given work item G-1 titled like a spawn's branch
+
+	// When naming its branch
+	got := branchFor("G-1", "Spawn review 2")
+
+	// Then the slug starts with issue, so it is not taken for a spawn's branch
+	if got != "schematicx/G-1-issue-spawn-review-2" {
+		t.Errorf("branchFor = %q, want schematicx/G-1-issue-spawn-review-2", got)
+	}
+}

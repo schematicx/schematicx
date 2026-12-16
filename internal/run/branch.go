@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -18,9 +20,23 @@ func branchPrefix(ref string) string {
 	return "schematicx/" + ref + "-"
 }
 
-// branchFor is the name of the branch a first visit to the work item ref titled title makes.
+// branchFor is the name of the branch a first visit to the work item ref titled title makes. A slug shaped like a
+// spawn's gets fallbackSlug in front, so findBranch never mistakes the work item's branch for a spawn's.
 func branchFor(ref, title string) string {
-	return branchPrefix(ref) + slugFor(title)
+	slug := slugFor(title)
+	if spawnSlug.MatchString(slug) {
+		slug = fallbackSlug + "-" + slug
+	}
+	return branchPrefix(ref) + slug
+}
+
+// spawnSlug matches what spawnBranchFor puts after the work item's prefix.
+var spawnSlug = regexp.MustCompile(`^spawn-[a-z0-9]+(-[a-z0-9]+)*-[0-9]+$`)
+
+// spawnBranchFor is the local branch of the spawned agent number at station on the work item ref. Agent numbers count
+// per station, so the station keeps two stations' agents of one number apart.
+func spawnBranchFor(ref, station string, number int) string {
+	return branchPrefix(ref) + "spawn-" + station + "-" + strconv.Itoa(number)
 }
 
 // slugFor is title's lowercase words, runs of ASCII letters and digits, joined by dashes and cut to maxSlug characters
@@ -51,7 +67,7 @@ func slugFor(title string) string {
 	return slug
 }
 
-// findBranch returns the clone's branch with the work item ref's prefix, or "" when it has none.
+// findBranch returns the clone's branch with the work item ref's prefix that is not a spawn's, or "" when it has none.
 func findBranch(ctx context.Context, clone, ref string) (string, error) {
 	// Not refname:short: git prints heads/<branch> for it when a tag shares the branch's name.
 	out, err := git(ctx, clone, "for-each-ref", "--format=%(refname)", "refs/heads/"+branchPrefix(ref)+"*")
@@ -60,7 +76,7 @@ func findBranch(ctx context.Context, clone, ref string) (string, error) {
 	}
 	for line := range strings.SplitSeq(out, "\n") {
 		if name, ok := strings.CutPrefix(strings.TrimSpace(line), "refs/heads/"); ok &&
-			strings.HasPrefix(name, branchPrefix(ref)) {
+			strings.HasPrefix(name, branchPrefix(ref)) && !spawnSlug.MatchString(strings.TrimPrefix(name, branchPrefix(ref))) {
 			return name, nil
 		}
 	}

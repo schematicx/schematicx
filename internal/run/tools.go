@@ -120,6 +120,25 @@ func offeredAt(station definition.Station) []mcpTool {
 	return tools
 }
 
+// pushingTools are the tools that push a branch to origin; a spawned run is never offered them, so its branch stays
+// local for its spawner to take.
+var pushingTools = []string{openPRName, pushBranchName}
+
+// spawnedStation is station as a spawned agent works at it: without pushingTools.
+func spawnedStation(station definition.Station) definition.Station {
+	station.Tools = slices.DeleteFunc(slices.Clone(station.Tools), func(t definition.Tool) bool {
+		return slices.Contains(pushingTools, t.Name)
+	})
+	return station
+}
+
+// writesCode reports whether station lets its agent change files: it lists Edit, Write or Bash.
+func writesCode(station definition.Station) bool {
+	return slices.ContainsFunc(station.Tools, func(t definition.Tool) bool {
+		return t.Name == "Edit" || t.Name == "Write" || t.Name == "Bash"
+	})
+}
+
 // ToolSet is the MCP tools offered to one running run.
 type ToolSet struct {
 	run     StationRun
@@ -156,6 +175,9 @@ func (r *Runner) MCPTools(ctx context.Context, token string) (ToolSet, bool, err
 		stationName = rr.RunStation
 	}
 	_, station, _ := r.findStation(rr.Factory, stationName)
+	if rr.Spawner != nil {
+		station = spawnedStation(station)
+	}
 	return ToolSet{run: rr, station: station, runner: r}, true, nil
 }
 

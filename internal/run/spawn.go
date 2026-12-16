@@ -79,17 +79,21 @@ func callSpawn(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult
 	}
 	title = truncateRunes(title, spawnTitleLimit)
 	message = truncateRunes(message, spawnMessageLimit)
-	branch := s.runner.spawnBranch(ctx, s.run, box.title)
 	queued := s.runner.workingCount() >= s.runner.maxWorking()
 	ref := workitem.Ref(s.run.Letter, s.run.Number)
 	unlock := s.runner.lockRef(ref)
-	_, _, err := s.runner.Store.SpawnRun(ctx, s.run.ID, station, title, message, s.runner.now())
+	_, number, err := s.runner.Store.SpawnRun(ctx, s.run.ID, station, title, message, s.runner.now())
 	unlock()
 	if err != nil {
 		return ToolResult{}, err
 	}
 	s.runner.Wake()
-	text := fmt.Sprintf("Spawned an agent at %s for %q on branch %s", stationTitle(station), title, branch)
+	text := fmt.Sprintf("Spawned an agent at %s for %q on branch %s", stationTitle(station), title,
+		s.runner.spawnBranch(ctx, s.run, box.title))
+	if _, target, _ := s.runner.findStation(s.run.Factory, station); writesCode(target) {
+		text = fmt.Sprintf("Spawned an agent at %s for %q on its own local branch %s, started at your HEAD",
+			stationTitle(station), title, spawnBranchFor(ref, station, number))
+	}
 	if queued {
 		text += "; it is queued until a working slot frees"
 	}
@@ -176,8 +180,12 @@ func spawnResultsPrompt(results []SpawnResult) string {
 		if res.Status == Failed {
 			outcome, last = "failed", "Reason: "+res.Reason
 		}
+		branch := res.Branch
+		if branch == "" {
+			branch = "none"
+		}
 		lines := []string{
-			"Station: " + res.Station, "Title: " + res.Title, "Outcome: " + outcome, "Branch: none", last,
+			"Station: " + res.Station, "Title: " + res.Title, "Outcome: " + outcome, "Branch: " + branch, last,
 		}
 		blocks = append(blocks, tagEscaper.Replace(strings.Join(lines, "\n")))
 	}
@@ -205,34 +213,53 @@ func (r *Runner) startSpawn(ctx context.Context, runID int64, ref string) error 
 	return r.Store.StartQueuedSpawn(ctx, runID, r.now())
 }
 
-// addSpawnWorktree checks the HEAD of the spawner's worktree out, detached, at worktree in clone under runCtx, or the
-// head of the work item's branch when the spawner's worktree is gone, and returns why it could not.
+// addSpawnWorktree adds the checkout of the spawned run sp at worktree in clone under runCtx and returns why it could
+// not. A spawn at a station that writes code gets its own local branch, stored on the run, started at the HEAD of its
+// spawner's worktree, or at the head of the work item's branch when that worktree is gone; a branch an earlier turn
+// made is checked out as it is. Any other spawn gets that commit detached. Its error is only a failing store.
 func (r *Runner) addSpawnWorktree(ctx, runCtx context.Context, clone, ref, worktree string, sp QueuedSpawn,
-	limit time.Duration, log *slog.Logger,
-) string {
+	writes bool, limit time.Duration, log *slog.Logger,
+) (string, error) {
 	var spawnerRun int64
 	if sp.Depth > 1 {
 		spawnerRun = sp.SpawnedBy.RunID
 	}
-	commit, err := r.spawnSource(runCtx, clone, ref, r.worktreePath(ref, spawnerRun))
+	var branch string
+	if writes {
+		branch = spawnBranchFor(ref, sp.Station, sp.Number)
+	}
+	var branchExisted bool
+	var err error
+	if branch != "" {
+		branchExisted, err = hasBranch(runCtx, clone, branch)
+	}
+	var commit string
+	if err == nil && !branchExisted {
+		commit, err = r.spawnSource(runCtx, clone, ref, r.worktreePath(ref, spawnerRun))
+	}
 	if err == nil {
 		var out string
-		out, err = addDetachedWorktree(runCtx, clone, worktree, commit)
+		out, err = addSpawnCheckout(runCtx, clone, worktree, branch, commit)
 		if err != nil {
 			log.Error("add spawn worktree", "err", err, "output", out)
 			if !errors.Is(err, errCloneBusy) {
-				r.undoAdd(ctx, addition{clone: clone, worktree: worktree, branchExisted: true}, log)
+				r.undoAdd(ctx, addition{
+					clone: clone, branch: branch, worktree: worktree, branchExisted: branch == "" || branchExisted,
+				}, log)
 			}
 			err = errors.New(firstLine(out, err))
 		}
 	}
 	if err == nil {
-		return ""
+		if branch == "" {
+			return "", nil
+		}
+		return "", r.Store.SetSpawnBranch(context.WithoutCancel(ctx), sp.ID, branch)
 	}
 	if errors.Is(context.Cause(runCtx), errTimeLimit) {
-		return "stopped at the time limit of " + formatLimit(limit)
+		return "stopped at the time limit of " + formatLimit(limit), nil
 	}
-	return fmt.Sprintf("Could not add a git worktree for %s's spawned agent: %v", ref, err)
+	return fmt.Sprintf("Could not add a git worktree for %s's spawned agent: %v", ref, err), nil
 }
 
 // spawnSource is the commit a spawn reads: the HEAD of the spawner's worktree, else the head of the work item's branch.
@@ -258,8 +285,9 @@ func (r *Runner) spawnSource(ctx context.Context, clone, ref, spawnerWorktree st
 	return strings.TrimSpace(out), nil
 }
 
-// addDetachedWorktree checks commit out at worktree in clone with a detached HEAD, one git call in the clone at a time.
-func addDetachedWorktree(ctx context.Context, clone, worktree, commit string) (string, error) {
+// addSpawnCheckout adds worktree in clone, one git call in the clone at a time: on branch, made at commit when commit
+// is not "", or with commit detached when branch is "".
+func addSpawnCheckout(ctx context.Context, clone, worktree, branch, commit string) (string, error) {
 	held, _ := cloneLocks.LoadOrStore(clone, make(chan struct{}, 1))
 	lock := held.(chan struct{})
 	select {
@@ -268,7 +296,14 @@ func addDetachedWorktree(ctx context.Context, clone, worktree, commit string) (s
 		return "", fmt.Errorf("%w: %w", errCloneBusy, context.Cause(ctx))
 	}
 	defer func() { <-lock }()
-	return git(ctx, clone, "worktree", "add", "--detach", worktree, commit)
+	switch {
+	case branch == "":
+		return git(ctx, clone, "worktree", "add", "--detach", worktree, commit)
+	case commit == "":
+		return git(ctx, clone, "worktree", "add", worktree, branch)
+	default:
+		return git(ctx, clone, "worktree", "add", "-b", branch, worktree, commit)
+	}
 }
 
 // spawnerName is how the agent at station numbered number reads to people, such as "Build (1)".
