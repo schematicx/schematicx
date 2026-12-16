@@ -385,22 +385,27 @@ function deferred() {
 
 // Event streams the test drives by hand: each one stays silent until told to open, fail or send.
 function fakeStreams() {
-  const opened: { url: string; stream: Stream }[] = [];
+  const opened: { url: string; stream: Stream; closed: boolean }[] = [];
   const factory: StreamFactory = (url) => {
-    const stream: Stream = { onopen: null, onmessage: null, onerror: null, close: () => {} };
-    opened.push({ url, stream });
-    return stream;
+    const entry = { url, stream: undefined as unknown as Stream, closed: false };
+    entry.stream = { onopen: null, onmessage: null, onerror: null, close: () => (entry.closed = true) };
+    opened.push(entry);
+    return entry.stream;
   };
-  const latest = () => {
-    const last = opened.at(-1);
-    if (!last) throw new Error("no stream was opened");
-    return last.stream;
+  const last = () => {
+    const entry = opened.at(-1);
+    if (!entry) throw new Error("no stream was opened");
+    return entry;
   };
+  const latest = () => last().stream;
   return {
     factory,
     urls: () => opened.map((o) => o.url),
+    latestClosed: () => last().closed,
     open: () => act(() => latest().onopen?.(new Event("open"))),
     fail: () => act(() => latest().onerror?.(new Event("error"))),
+    // The server closing the stream: a browser fires error on it, even on a stream the client already closed.
+    end: () => act(() => latest().onerror?.(new Event("error"))),
     send: (event: WorkItemEventWire) =>
       act(() => latest().onmessage?.(new MessageEvent("message", { data: JSON.stringify(event) }))),
   };
@@ -530,6 +535,87 @@ test("Given an open chat When the stream drops Then the offline banner shows and
   // Then
   expect(screen.getByTestId("offline-banner")).toBeTruthy();
   expect((await screen.findByTestId("work-item-entry-2")).textContent).toContain("Adding the CSV writer now.");
+});
+
+test.each(["done", "failed"] as const)(
+  "Given an open running chat When the stream says %s and the server ends it Then the feed is closed without a banner or polling",
+  async (status) => {
+    // Given
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const streams = fakeStreams();
+    const loads = renderChat(streams.factory);
+    await screen.findByTestId("work-item-output");
+    streams.open();
+    await waitFor(() => expect(loads.count).toBe(2));
+
+    // When
+    streams.send({ type: "status", seq: 2, status });
+    streams.end();
+    await advance(3 * POLL_INTERVAL_MS);
+
+    // Then
+    expect(streams.latestClosed()).toBe(true);
+    expect(screen.queryByTestId("offline-banner")).toBeNull();
+    expect(loads.count).toBe(2);
+    expect(streams.urls()).toHaveLength(1);
+  },
+);
+
+test("Given an open running chat When the stream drops before any end status Then it stays open, the banner shows and it polls", async () => {
+  // Given
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const streams = fakeStreams();
+  const loads = renderChat(streams.factory);
+  await screen.findByTestId("work-item-output");
+  streams.open();
+  await waitFor(() => expect(loads.count).toBe(2));
+
+  // When
+  streams.fail();
+  await advance(2 * POLL_INTERVAL_MS);
+
+  // Then
+  expect(streams.latestClosed()).toBe(false);
+  expect(screen.getByTestId("offline-banner")).toBeTruthy();
+  await waitFor(() => expect(loads.count).toBe(4));
+});
+
+test("Given a chat whose feed ended on failed When Retry brings the item back to running Then a new stream brings its entries", async () => {
+  // Given
+  const streams = fakeStreams();
+  window.location.hash = "#work-item/w-1/agent=build";
+  let retried = false;
+  const rerun: WorkItemDetailResponse = { ...FAILED_ITEM, status: "running", seq: 2, run: { ...FAILED_ITEM.run, entries: [] } };
+  render(
+    <App
+      api={createApi(
+        strictFetch({
+          "GET /api/session": { status: 204 },
+          "GET /api/work-items/w-1": () => ({ status: 200, body: retried ? rerun : FAILED_ITEM }),
+          "POST /api/work-items/w-1/retry": () => {
+            retried = true;
+            return { status: 204 };
+          },
+        }),
+        streams.factory,
+      )}
+    />,
+  );
+  await screen.findByTestId("work-item-failed");
+  streams.open();
+  streams.send({ type: "status", seq: 1, status: "failed" });
+  streams.end();
+  expect(streams.latestClosed()).toBe(true);
+
+  // When
+  fireEvent.click(screen.getByTestId("work-item-retry"));
+  await waitFor(() => expect(streams.urls()).toHaveLength(2));
+  streams.open();
+  streams.send({ type: "entry", seq: 3, entry: SECOND_MESSAGE });
+
+  // Then
+  const output = await screen.findByTestId("work-item-output");
+  await waitFor(() => expect(within(output).getByTestId("work-item-entry-1").textContent).toContain("Adding the CSV writer now."));
 });
 
 test("Given a dropped stream that is polling When the stream opens again Then the banner hides and polling stops", async () => {

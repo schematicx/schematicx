@@ -20,7 +20,7 @@ export interface FeedHandlers {
   onError?(): void;
 }
 
-/** Listens to a server-sent event stream until the returned function is called. */
+/** Listens to a server-sent event stream until the returned function is called; calling it again does nothing. */
 export function openFeed(url: string, handlers: FeedHandlers, streams: StreamFactory = browserStreams): () => void {
   const stream = streams(url);
   stream.onopen = () => handlers.onOpen?.();
@@ -34,7 +34,10 @@ export function openFeed(url: string, handlers: FeedHandlers, streams: StreamFac
     }
     handlers.onMessage(data);
   };
+  let stopped = false;
   return () => {
+    if (stopped) return;
+    stopped = true;
     stream.onopen = null;
     stream.onmessage = null;
     stream.onerror = null;
