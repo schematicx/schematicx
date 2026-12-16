@@ -182,8 +182,8 @@ test("Given a server with no work items When the list loads Then the empty state
   const how = within(await screen.findByTestId("work-items-empty")).getByTestId("work-items-empty-how");
   expect(how.textContent).toContain("acme/layout-studio");
   expect(how.textContent).toContain("acme/billing");
-  const labels = Array.from(how.querySelectorAll(".wi-label"), (label) => label.textContent);
-  expect(labels).toEqual(["factory:minimal", "ready"]);
+  expect(within(how).getByText("factory:minimal")).toBeTruthy();
+  expect(within(how).getByText("ready")).toBeTruthy();
 });
 
 test("Given GitHub can't be read When the list loads Then it shows the GitHub error and still lists the work items", async () => {

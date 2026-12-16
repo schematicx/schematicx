@@ -578,27 +578,40 @@ func TestPollOnce_ABodyCutOffAfterAnAdmittingPollKeepsTheItemAndStoresCheckTheNe
 	}
 }
 
-func TestPollOnce_A503AfterAnAdmittingPollKeepsTheItemAndStoresWaitForGitHub(t *testing.T) {
-	// Given a poll that admitted acme/widgets#7, then GitHub answering 503
-	fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}}
-	f := newPoller(t, fake)
-	if err := f.poller.PollOnce(t.Context()); err != nil {
-		t.Fatal(err)
+func TestPollOnce_ARefusalAfterAnAdmittingPollKeepsTheItemAndStoresWaitForGitHub(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		fix    string
+	}{
+		{name: "403", status: http.StatusForbidden, fix: "wait for GitHub to answer again; it answered 403 Forbidden"},
+		{
+			name: "503", status: http.StatusServiceUnavailable,
+			fix: "wait for GitHub to answer again; it answered 503 Service Unavailable",
+		},
 	}
-	fake.answerWith(http.StatusServiceUnavailable)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a poll that admitted acme/widgets#7, then GitHub answering the status
+			fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}}
+			f := newPoller(t, fake)
+			if err := f.poller.PollOnce(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			fake.answerWith(tc.status)
 
-	// When polling again
-	_ = f.poller.PollOnce(t.Context())
+			// When polling again
+			_ = f.poller.PollOnce(t.Context())
 
-	// Then the item is still stored and the problem is github.com, naming the status
-	if diff := cmp.Diff([]int{7}, f.issues(t)); diff != "" {
-		t.Errorf("stored issues (-want +got):\n%s", diff)
-	}
-	want := &workitem.GitHubProblem{
-		Tool: "github.com", Fix: "wait for GitHub to answer again; it answered 503 Service Unavailable",
-	}
-	if diff := cmp.Diff(want, f.poller.Problem()); diff != "" {
-		t.Errorf("problem (-want +got):\n%s", diff)
+			// Then the item is still stored and the problem is github.com, naming the status
+			if diff := cmp.Diff([]int{7}, f.issues(t)); diff != "" {
+				t.Errorf("stored issues (-want +got):\n%s", diff)
+			}
+			want := &workitem.GitHubProblem{Tool: "github.com", Fix: tc.fix}
+			if diff := cmp.Diff(want, f.poller.Problem()); diff != "" {
+				t.Errorf("problem (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 
@@ -670,30 +683,6 @@ func TestPollOnce_AFailedPollAdmitsNothingFurtherThatRound(t *testing.T) {
 	// Then GitHub was asked only once
 	if got := len(fake.methods); got != 1 {
 		t.Errorf("requests = %d, want 1", got)
-	}
-}
-
-func TestPollOnce_A403AfterAnAdmittingPollKeepsTheItemAndStoresWaitForGitHub(t *testing.T) {
-	// Given a poll that admitted acme/widgets#7, then GitHub answering 403
-	fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}}
-	f := newPoller(t, fake)
-	if err := f.poller.PollOnce(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	fake.answerWith(http.StatusForbidden)
-
-	// When polling again
-	_ = f.poller.PollOnce(t.Context())
-
-	// Then the item is still stored and the problem is github.com, naming the status
-	if diff := cmp.Diff([]int{7}, f.issues(t)); diff != "" {
-		t.Errorf("stored issues (-want +got):\n%s", diff)
-	}
-	want := &workitem.GitHubProblem{
-		Tool: "github.com", Fix: "wait for GitHub to answer again; it answered 403 Forbidden",
-	}
-	if diff := cmp.Diff(want, f.poller.Problem()); diff != "" {
-		t.Errorf("problem (-want +got):\n%s", diff)
 	}
 }
 

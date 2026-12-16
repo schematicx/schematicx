@@ -85,37 +85,33 @@ func TestCheck_NamesTheDefinitionOfEachProblemAcrossTwoDefinitions(t *testing.T)
 	}
 }
 
-func TestCheck_FailsOnTwoFactoriesWithOneLetter(t *testing.T) {
-	// Given two factories that both use the letter F
-	dir := t.TempDir()
-	writeFile(t, dir, "factories/feature/factory.yaml", "name: Feature\nletter: F\ncolor: red\n")
-	writeFile(t, dir, "factories/feature/stations/a.md", "---\nstarts_on: { label: ready }\nnext: end\n---\nA.\n")
-	writeFile(t, dir, "factories/fix/factory.yaml", "name: Fix\nletter: F\ncolor: blue\n")
-	writeFile(t, dir, "factories/fix/stations/a.md", "---\nstarts_on: { label: fix }\nnext: end\n---\nA.\n")
-
-	// When checking it
-	code, stdout, stderr := runCommand("check", dir)
-
-	// Then it prints the letter problem of the second factory on stderr and exits 1
-	if code != 1 || stdout != "" || !strings.HasPrefix(stderr, filepath.Join(dir, "factories/fix/factory.yaml")+": letter: ") {
-		t.Errorf("check = %d, stdout %q, stderr %q; want 1 and the letter problem", code, stdout, stderr)
+func TestCheck_FailsOnTwoFactoriesWhoseLettersMakeOneRef(t *testing.T) {
+	cases := []struct {
+		name          string
+		first, second string
+	}{
+		{name: "the same letter", first: "F", second: "F"},
+		{name: "letters that differ only in case", first: "g", second: "G"},
 	}
-}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given two factories whose letters would both make the same refs
+			dir := t.TempDir()
+			writeFile(t, dir, "factories/feature/factory.yaml", "name: Feature\nletter: "+tc.first+"\ncolor: red\n")
+			writeFile(t, dir, "factories/feature/stations/a.md", "---\nstarts_on: { label: ready }\nnext: end\n---\nA.\n")
+			writeFile(t, dir, "factories/fix/factory.yaml", "name: Fix\nletter: "+tc.second+"\ncolor: blue\n")
+			writeFile(t, dir, "factories/fix/stations/a.md", "---\nstarts_on: { label: fix }\nnext: end\n---\nA.\n")
 
-func TestCheck_FailsOnTwoFactoriesWhoseLettersDifferOnlyInCase(t *testing.T) {
-	// Given two factories lettered g and G, which would both make refs G-1
-	dir := t.TempDir()
-	writeFile(t, dir, "factories/alpha/factory.yaml", "name: Alpha\nletter: g\ncolor: red\n")
-	writeFile(t, dir, "factories/alpha/stations/a.md", "---\nstarts_on: { label: ready }\nnext: end\n---\nA.\n")
-	writeFile(t, dir, "factories/beta/factory.yaml", "name: Beta\nletter: G\ncolor: blue\n")
-	writeFile(t, dir, "factories/beta/stations/a.md", "---\nstarts_on: { label: fix }\nnext: end\n---\nA.\n")
+			// When checking it
+			code, stdout, stderr := runCommand("check", dir)
 
-	// When checking it
-	code, stdout, stderr := runCommand("check", dir)
-
-	// Then it prints that the letter is also used by the other factory and exits 1
-	if code != 1 || stdout != "" || !strings.Contains(stderr, ": letter: ") || !strings.Contains(stderr, "is also used by factory") {
-		t.Errorf("check = %d, stdout %q, stderr %q; want 1 and the letter problem", code, stdout, stderr)
+			// Then it prints on stderr that the second factory's letter is also used by the first, and exits 1
+			wantPrefix := filepath.Join(dir, "factories/fix/factory.yaml") + ": letter: "
+			if code != 1 || stdout != "" || !strings.HasPrefix(stderr, wantPrefix) ||
+				!strings.Contains(stderr, "is also used by factory") {
+				t.Errorf("check = %d, stdout %q, stderr %q; want 1 and the letter problem", code, stdout, stderr)
+			}
+		})
 	}
 }
 
