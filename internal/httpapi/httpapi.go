@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"time"
 
@@ -23,6 +24,7 @@ const maxSignInBody = 4 << 10
 type api struct {
 	logger   *slog.Logger
 	guard    *access.Guard
+	throttle *access.Throttle
 	idleDays int
 }
 
@@ -33,7 +35,7 @@ func New(logger *slog.Logger, s *store.Store, idleDays int, now func() time.Time
 	if err != nil {
 		panic(fmt.Sprintf("the embedded client has no dist folder: %v", err))
 	}
-	a := &api{logger: logger, guard: access.NewGuard(s, idleDays, now), idleDays: idleDays}
+	a := &api{logger: logger, guard: access.NewGuard(s, idleDays, now), throttle: access.NewThrottle(now), idleDays: idleDays}
 	guarded := http.NewServeMux()
 	guarded.HandleFunc("GET /api/session", a.session)
 	guarded.HandleFunc("/api/", a.notFound)
@@ -46,8 +48,14 @@ func New(logger *slog.Logger, s *store.Store, idleDays int, now func() time.Time
 }
 
 // signIn handles POST /api/session with the body {"token": "…"}. On a match with the access token it sets the session
-// cookie and answers 204; a wrong token or a malformed body answers 401.
+// cookie and answers 204; a wrong token or a malformed body answers 401. After 5 wrong tokens from one address within 15
+// minutes, that address gets 429 with {"retryAfterMinutes": n} until the window passes, even for the right token.
 func (a *api) signIn(w http.ResponseWriter, r *http.Request) {
+	addr := remoteIP(r)
+	if minutes, locked := a.throttle.Locked(addr); locked {
+		a.writeJSON(w, r, http.StatusTooManyRequests, map[string]int{"retryAfterMinutes": minutes})
+		return
+	}
 	var body struct {
 		Token string `json:"token"`
 	}
@@ -57,6 +65,7 @@ func (a *api) signIn(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := a.guard.SignIn(r.Context(), body.Token)
 	if errors.Is(err, access.ErrWrongToken) {
+		a.throttle.RecordFailure(addr)
 		a.writeError(w, r, http.StatusUnauthorized, "wrong access token")
 		return
 	}
@@ -116,9 +125,21 @@ func (a *api) internalError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func (a *api) writeError(w http.ResponseWriter, r *http.Request, status int, message string) {
+	a.writeJSON(w, r, status, map[string]string{"error": message})
+}
+
+func (a *api) writeJSON(w http.ResponseWriter, r *http.Request, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(map[string]string{"error": message}); err != nil {
-		a.logger.Debug("write error response", "path", r.URL.Path, "err", err)
+	if err := json.NewEncoder(w).Encode(body); err != nil {
+		a.logger.Debug("write response", "path", r.URL.Path, "err", err)
 	}
+}
+
+func remoteIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }

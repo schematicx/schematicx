@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -43,9 +44,10 @@ func (c *clock) advanceDays(days int) {
 }
 
 type fixture struct {
-	server *httptest.Server
-	store  *store.Store
-	clock  *clock
+	handler http.Handler
+	server  *httptest.Server
+	store   *store.Store
+	clock   *clock
 }
 
 // newServer serves the real router on a migrated database whose access token is accessToken, with 90 idle days.
@@ -62,9 +64,10 @@ func newServer(t *testing.T) fixture {
 	}
 	c := &clock{t: start}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	server := httptest.NewServer(httpapi.New(logger, s, 90, c.now))
+	handler := httpapi.New(logger, s, 90, c.now)
+	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	return fixture{server: server, store: s, clock: c}
+	return fixture{handler: handler, server: server, store: s, clock: c}
 }
 
 type signInResult struct {
@@ -317,5 +320,114 @@ func TestRouter_AnswersAPIPathsWith401WithoutASession(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func (c *clock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+// signInFrom posts token to POST /api/session on the router as if from the IP address ip.
+func signInFrom(t *testing.T, f fixture, ip, token string) *http.Response {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/session",
+		strings.NewReader(`{"token":"`+token+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = ip + ":51234"
+	rec := httptest.NewRecorder()
+	f.handler.ServeHTTP(rec, req)
+	return rec.Result()
+}
+
+func failFiveTimes(t *testing.T, f fixture, ip string) {
+	t.Helper()
+	for i := range 5 {
+		resp := signInFrom(t, f, ip, "wrong-token")
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("wrong token %d = %d, want 401", i+1, resp.StatusCode)
+		}
+	}
+}
+
+func TestSignIn_SixthWrongTokenFromOneAddressAnswers429WithTheMinutesLeft(t *testing.T) {
+	// Given five wrong tokens from one address, each answered 401
+	f := newServer(t)
+	failFiveTimes(t, f, "192.0.2.7")
+
+	// When a sixth wrong token comes from that address
+	resp := signInFrom(t, f, "192.0.2.7", "wrong-token")
+	defer func() { _ = resp.Body.Close() }()
+
+	// Then it answers 429 with a JSON body whose retryAfterMinutes is a whole number from 1 to 15
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("sixth wrong token = %d, want 429", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Content-Type"); got != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", got)
+	}
+	var body map[string]json.RawMessage
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode 429 body: %v", err)
+	}
+	minutes, err := strconv.Atoi(string(body["retryAfterMinutes"]))
+	if err != nil || minutes < 1 || minutes > 15 {
+		t.Errorf("retryAfterMinutes = %s, want a whole number from 1 to 15", body["retryAfterMinutes"])
+	}
+}
+
+func TestSignIn_RightTokenFromALockedAddressAnswers429WithoutACookie(t *testing.T) {
+	// Given an address locked by five wrong tokens
+	f := newServer(t)
+	failFiveTimes(t, f, "192.0.2.7")
+
+	// When the right token comes from that address
+	resp := signInFrom(t, f, "192.0.2.7", accessToken)
+	_ = resp.Body.Close()
+
+	// Then it answers 429 and sets no cookie
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Errorf("right token while locked = %d, want 429", resp.StatusCode)
+	}
+	if got := resp.Header.Values("Set-Cookie"); len(got) != 0 {
+		t.Errorf("Set-Cookie = %q, want none", got)
+	}
+}
+
+func TestSignIn_RightTokenAnswers204OnceTheLockWindowHasPassed(t *testing.T) {
+	// Given an address locked by five wrong tokens, and 15 minutes passed since
+	f := newServer(t)
+	failFiveTimes(t, f, "192.0.2.7")
+	f.clock.advance(15 * time.Minute)
+
+	// When the right token comes from that address
+	resp := signInFrom(t, f, "192.0.2.7", accessToken)
+	_ = resp.Body.Close()
+
+	// Then it answers 204
+	if resp.StatusCode != http.StatusNoContent {
+		t.Errorf("right token after the window = %d, want 204", resp.StatusCode)
+	}
+}
+
+func TestSignIn_LockOnOneAddressLeavesAnotherAddressOpen(t *testing.T) {
+	// Given an address locked by five wrong tokens
+	f := newServer(t)
+	failFiveTimes(t, f, "192.0.2.7")
+
+	// When a wrong token and then the right token come from a different address
+	wrong := signInFrom(t, f, "198.51.100.3", "wrong-token")
+	_ = wrong.Body.Close()
+	right := signInFrom(t, f, "198.51.100.3", accessToken)
+	_ = right.Body.Close()
+
+	// Then the wrong token answers 401 and the right one 204
+	if wrong.StatusCode != http.StatusUnauthorized {
+		t.Errorf("wrong token from another address = %d, want 401", wrong.StatusCode)
+	}
+	if right.StatusCode != http.StatusNoContent {
+		t.Errorf("right token from another address = %d, want 204", right.StatusCode)
 	}
 }
