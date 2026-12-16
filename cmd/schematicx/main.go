@@ -13,18 +13,19 @@ const usage = `usage: schematicx <command> [arguments]
 
 commands:
   check [<folder>]   read a definition folder, or every folder under examples/
-  init [--home <dir>] [--repo <path>] --github <owner/repo> [--example <name> | --definition <path>]
+  init [--home <dir>] [--repo <path>] [--github <owner/repo>] [--example <name> | --definition <path>]
        [--yes] [--force]
                      create the home with config.yaml, the database and the definition folder,
-                     copying an example definition or pointing at an existing one
+                     copying an example definition or pointing at an existing one; without --yes,
+                     ask on stdin for each value no flag gave
 `
 
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, logger))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, logger))
 }
 
-func run(args []string, stdout, stderr io.Writer, logger *slog.Logger) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer, logger *slog.Logger) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -59,7 +60,7 @@ func run(args []string, stdout, stderr io.Writer, logger *slog.Logger) int {
 			}
 			return 2
 		}
-		return initHome(opts, stdout, stderr, logger)
+		return initHome(opts, stdin, stdout, stderr, logger)
 	default:
 		fmt.Fprint(stderr, usage)
 		return 2

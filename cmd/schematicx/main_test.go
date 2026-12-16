@@ -11,9 +11,13 @@ import (
 )
 
 func runCommand(args ...string) (code int, stdout, stderr string) {
+	return runCommandWithInput("", args...)
+}
+
+func runCommandWithInput(input string, args ...string) (code int, stdout, stderr string) {
 	var out, errOut bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	code = run(args, &out, &errOut, logger)
+	code = run(args, strings.NewReader(input), &out, &errOut, logger)
 	return code, out.String(), errOut.String()
 }
 
