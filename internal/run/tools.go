@@ -17,16 +17,12 @@ const MCPServerName = "schematicx"
 
 const mcpToolPrefix = "mcp__" + MCPServerName + "__"
 
-// engineTools are the MCP tools this engine serves, given to every agent as docs/definition.md says. Recreates the old
-// engine's IMPLEMENTED_TOOLS (FactoryTools at 723c29a5).
-var engineTools = []string{"report", "finish"}
-
 // deferredTools are the factory tools docs/definition.md names that this engine does not implement yet; a station
 // listing one cannot run.
 var deferredTools = []string{
 	"ask_person", "spawn", "wait", "open_pr", "push_branch", "merge_pr", "open_spec_pr", "create_gh_issue",
 	"create_subissue", "start_subissue", "merge_subissue", "skip_subissue", "read_pr", "list_subissues",
-	"attach_evidence", "code_health", "fetch_design", "list_issues",
+	"attach_evidence", "code_health", "list_issues",
 }
 
 // firstDeferredTool is the first tool station lists that this engine does not implement yet.
@@ -43,7 +39,8 @@ func firstDeferredTool(station definition.Station) (string, bool) {
 func builtinTools(station definition.Station) []string {
 	var tools []string
 	for _, t := range station.Tools {
-		if !slices.Contains(engineTools, t.Name) && !slices.Contains(deferredTools, t.Name) {
+		engine := slices.ContainsFunc(offeredTools, func(o mcpTool) bool { return o.name == t.Name })
+		if !engine && !slices.Contains(deferredTools, t.Name) {
 			tools = append(tools, t.Name)
 		}
 	}
@@ -66,11 +63,14 @@ type ToolResult struct {
 
 type mcpTool struct {
 	name string
-	info func(station definition.Station) ToolInfo
-	call func(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error)
+	// listed tools are offered only at a station that lists them; the others are given to every agent.
+	listed bool
+	info   func(station definition.Station) ToolInfo
+	call   func(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error)
 }
 
-// offeredTools are the engine's tools that are wired, in the order tools/list answers them.
+// offeredTools are the engine's tools that are wired, in the order tools/list answers them. Recreates the old engine's
+// IMPLEMENTED_TOOLS (FactoryTools at 723c29a5).
 var offeredTools = []mcpTool{{
 	name: "report",
 	info: func(definition.Station) ToolInfo {
@@ -86,15 +86,30 @@ var offeredTools = []mcpTool{{
 	name: "finish",
 	info: finishInfo,
 	call: callFinish,
+}, {
+	name:   "fetch_design",
+	listed: true,
+	info: func(definition.Station) ToolInfo {
+		return ToolInfo{
+			Name: "fetch_design",
+			Description: "Download the design files the issue names on `Design: <url> sha256:<hex>` lines into the " +
+				"worktree's git-ignored design/ folder. Only https URLs on the allowed hosts, up to 10 MB, with a " +
+				"matching sha256 are written. Takes no arguments.",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
+		}
+	},
+	call: callFetchDesign,
 }}
 
-// offeredToolNames are the names of offeredTools.
-func offeredToolNames() []string {
-	names := make([]string, 0, len(offeredTools))
+// offeredAt are the offeredTools given to the agent at station.
+func offeredAt(station definition.Station) []mcpTool {
+	var tools []mcpTool
 	for _, t := range offeredTools {
-		names = append(names, t.name)
+		if !t.listed || slices.ContainsFunc(station.Tools, func(st definition.Tool) bool { return st.Name == t.name }) {
+			tools = append(tools, t)
+		}
 	}
-	return names
+	return tools
 }
 
 // ToolSet is the MCP tools offered to one running run.
@@ -119,8 +134,9 @@ func (r *Runner) MCPTools(ctx context.Context, token string) (ToolSet, bool, err
 
 // List returns the offered tools.
 func (s ToolSet) List() []ToolInfo {
-	infos := make([]ToolInfo, 0, len(offeredTools))
-	for _, t := range offeredTools {
+	tools := offeredAt(s.station)
+	infos := make([]ToolInfo, 0, len(tools))
+	for _, t := range tools {
 		infos = append(infos, t.info(s.station))
 	}
 	return infos
@@ -132,7 +148,7 @@ func (s ToolSet) Call(ctx context.Context, name string, args json.RawMessage) (T
 	if box, ok := s.runner.finishBox(s.run.ID); ok && box.finished() {
 		return runEnded, nil
 	}
-	for _, t := range offeredTools {
+	for _, t := range offeredAt(s.station) {
 		if t.name == name {
 			return t.call(ctx, s, args)
 		}

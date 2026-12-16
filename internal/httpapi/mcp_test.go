@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/workitem"
@@ -214,6 +216,32 @@ func TestMCP_ToolsListAnswersReportAndFinishWithTheirSchemas(t *testing.T) {
 	_, hasShort := finish.Properties["short"]
 	if finish.Type != "object" || !hasSummary || !hasShort {
 		t.Errorf("finish schema = %+v, want an object with summary and short", finish)
+	}
+}
+
+func TestMCP_ToolsListOffersFetchDesignAtAStationThatListsIt(t *testing.T) {
+	// Given a running run with an MCP token at a station that lists Edit and fetch_design
+	f := newMCPServer(t)
+	f.runner.Definition.Factories[0].Stations[0].Tools = []definition.Tool{{Name: "Edit"}, {Name: "fetch_design"}}
+
+	// When listing the tools
+	reply := call(t, f, "tools/list", "")
+
+	// Then the tools are report, finish and fetch_design
+	var result struct {
+		Tools []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(reply.Result, &result); err != nil {
+		t.Fatalf("decode %s: %v", reply.Result, err)
+	}
+	var names []string
+	for _, tool := range result.Tools {
+		names = append(names, tool.Name)
+	}
+	if diff := cmp.Diff([]string{"report", "finish", "fetch_design"}, names); diff != "" {
+		t.Errorf("tools (-want +got):\n%s", diff)
 	}
 }
 
