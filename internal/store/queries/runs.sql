@@ -1,0 +1,36 @@
+-- name: ListWorkItemsWithoutRun :many
+SELECT * FROM work_items
+WHERE NOT EXISTS (SELECT 1 FROM runs WHERE runs.work_item_id = work_items.id)
+ORDER BY created_at, id;
+
+-- name: WorkItemIDByRef :one
+SELECT id FROM work_items WHERE letter = ? AND number = ?;
+
+-- name: InsertRun :one
+INSERT INTO runs (work_item_id, status, started_at) VALUES (?, 'running', ?)
+RETURNING id;
+
+-- name: BumpWorkItemSeqForRun :one
+UPDATE work_items SET seq = seq + 1
+WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?)
+RETURNING seq;
+
+-- name: InsertRunEntry :exec
+INSERT INTO run_entries (run_id, seq, kind, data, created_at) VALUES (?, ?, ?, ?, ?);
+
+-- name: EndRun :execrows
+UPDATE runs SET status = ?, failure_reason = ?, ended_at = ?
+WHERE id = ? AND status = 'running';
+
+-- name: GetWorkItemByRef :one
+SELECT * FROM work_items WHERE letter = ? AND number = ?;
+
+-- name: LatestRunOfWorkItem :one
+SELECT * FROM runs WHERE work_item_id = ? ORDER BY id DESC LIMIT 1;
+
+-- name: ListRunEntries :many
+SELECT * FROM run_entries WHERE run_id = ? ORDER BY seq, id;
+
+-- name: ListLatestRuns :many
+SELECT runs.* FROM runs
+WHERE runs.id = (SELECT MAX(r.id) FROM runs r WHERE r.work_item_id = runs.work_item_id);

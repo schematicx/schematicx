@@ -1,0 +1,88 @@
+// Package run runs a work item's agent at its station: a git worktree, `claude -p` in it, its output stream stored as
+// entries, and the run's end state.
+package run
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// Status is where a run stands.
+type Status string
+
+// A run is running until claude exits, then done or failed.
+const (
+	Running Status = "running"
+	Done    Status = "done"
+	Failed  Status = "failed"
+)
+
+// The kinds of entry a run holds.
+const (
+	KindIssue   = "issue"
+	KindMessage = "message"
+	KindDone    = "done"
+	KindFailed  = "failed"
+)
+
+// Run is one agent run of a work item at a station.
+type Run struct {
+	ID            int64
+	Status        Status
+	FailureReason string
+	StartedAt     time.Time
+	// EndedAt is zero while the run is running.
+	EndedAt      time.Time
+	InputTokens  int64
+	OutputTokens int64
+}
+
+// Elapsed is how long the run has taken: up to now while running, else up to its end.
+func (r Run) Elapsed(now time.Time) time.Duration {
+	if r.EndedAt.IsZero() {
+		return now.Sub(r.StartedAt)
+	}
+	return r.EndedAt.Sub(r.StartedAt)
+}
+
+// Entry is one thing that happened in a run, oldest first: the issue it started from, a message, the outcome.
+type Entry struct {
+	// Seq is the work item's change count once the entry was added.
+	Seq  int64
+	Kind string
+	// Data is the entry's fields as a JSON object, in the shape of RunEntryWire in web/src/types.ts without kind.
+	Data json.RawMessage
+	At   time.Time
+}
+
+// IssueData is an issue entry's data: the issue the run started from and the label that started it.
+type IssueData struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+	Label string `json:"label"`
+	At    string `json:"at"`
+}
+
+// MessageData is a message entry's data: text the agent wrote.
+type MessageData struct {
+	Text string `json:"text"`
+}
+
+// EndData is a done or failed entry's data: when the run ended and the agent's final text or why it failed.
+type EndData struct {
+	At   string `json:"at"`
+	Text string `json:"text"`
+}
+
+// NewEntry is an entry of kind with data encoded as JSON, made at at.
+func NewEntry(kind string, data any, at time.Time) (Entry, error) {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return Entry{}, err
+	}
+	return Entry{Kind: kind, Data: raw, At: at}, nil
+}
+
+func formatTime(t time.Time) string {
+	return t.UTC().Format(time.RFC3339)
+}
