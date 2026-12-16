@@ -29,7 +29,7 @@ type streamEvent struct {
 	Entry   map[string]any `json:"entry,omitempty"`
 	Status  string         `json:"status,omitempty"`
 	Station string         `json:"station,omitempty"`
-	Number  int            `json:"number,omitempty"`
+	Number  *int           `json:"number,omitempty"`
 }
 
 // eventStream reads the unnamed events of a server-sent event stream.
@@ -171,7 +171,11 @@ func kindsOf(events []streamEvent) []kindAndStatus {
 	got := make([]kindAndStatus, 0, len(events))
 	for _, e := range events {
 		kind, _ := e.Entry["kind"].(string)
-		got = append(got, kindAndStatus{Type: e.Type, Kind: kind, Status: e.Status, Station: e.Station, Number: e.Number})
+		var number int
+		if e.Number != nil {
+			number = *e.Number
+		}
+		got = append(got, kindAndStatus{Type: e.Type, Kind: kind, Status: e.Status, Station: e.Station, Number: number})
 	}
 	return got
 }
@@ -460,5 +464,29 @@ func TestWorkItemEvents_ReplaysAHeldWorkItemAsWaitingAndStaysOpenForTheMergedEve
 	}
 	if !open || later.Type != "entry" || later.Entry["kind"] != run.KindEvent {
 		t.Errorf("event after waiting = %+v, open %v, want the event entry", later, open)
+	}
+}
+
+func TestWorkItemEvents_StreamsAMoveIntoAWaitStationWithNumberZeroThenWaiting(t *testing.T) {
+	// Given G-1 with a running run and its event stream open past the stored issue entry
+	f := newServer(t)
+	insertRunningRun(t, f)
+	_, _, stream := openEvents(t, f, "/api/work-items/G-1/events")
+	if first, ok := stream.next(); !ok || first.Type != "entry" {
+		t.Fatalf("first event = %+v, %v, want the issue entry", first, ok)
+	}
+
+	// When the runner publishes a move into the wait station merge, with no agent, then the waiting status
+	f.events.Publish(run.Event{WorkItem: "G-1", Seq: 10, Moved: &run.Move{Station: "merge"}})
+	f.events.Publish(run.Event{WorkItem: "G-1", Seq: 11, Status: run.Waiting})
+	moved, _ := stream.next()
+	waiting, open := stream.next()
+
+	// Then it sends the moved event with number 0 written out, then waiting, and stays open
+	if moved.Type != "moved" || moved.Station != "merge" || moved.Number == nil || *moved.Number != 0 {
+		t.Errorf("moved event = %+v, want moved to merge with number 0", moved)
+	}
+	if !open || waiting.Type != "status" || waiting.Status != "waiting" {
+		t.Errorf("event after the move = %+v, open %v, want the waiting status", waiting, open)
 	}
 }

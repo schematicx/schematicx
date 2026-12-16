@@ -17,9 +17,9 @@ type eventWire struct {
 	Seq    int64           `json:"seq"`
 	Entry  json.RawMessage `json:"entry,omitempty"`
 	Status string          `json:"status,omitempty"`
-	// Station and Number name the agent a moved event queued.
+	// Station and Number name the agent a moved event queued; Number is 0 at a wait station, where no agent runs.
 	Station string `json:"station,omitempty"`
-	Number  int    `json:"number,omitempty"`
+	Number  *int   `json:"number,omitempty"`
 }
 
 // workItemEvents handles GET /api/work-items/{id}/events: server-sent events, each unnamed with the data
@@ -92,7 +92,7 @@ func (a *api) workItemEvents(w http.ResponseWriter, r *http.Request) {
 			case e.Entry != nil:
 				err = stream.sendEntry(*e.Entry)
 			case e.Moved != nil:
-				err = stream.send(eventWire{Type: "moved", Seq: e.Seq, Station: e.Moved.Station, Number: e.Moved.Number})
+				err = stream.send(eventWire{Type: "moved", Seq: e.Seq, Station: e.Moved.Station, Number: &e.Moved.Number})
 			default:
 				err = stream.send(eventWire{Type: "status", Seq: e.Seq, Status: string(e.Status)})
 			}

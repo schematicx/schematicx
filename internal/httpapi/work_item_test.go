@@ -482,6 +482,40 @@ func TestGetWorkItem_ShowsAWorkItemHeldForItsPRAsNeedsInputWaitingOnGitHub(t *te
 	}
 }
 
+func TestGetWorkItem_ShowsAWorkItemAtAWaitStationAsNeedsInputWithNoAgentThere(t *testing.T) {
+	// Given a session and G-1 with PR #12 whose run at implement finished into merge, a wait station for pr_merged
+	f := newServer(t)
+	runID := insertRunningRun(t, f)
+	if err := f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
+		t.Fatalf("set PR: %v", err)
+	}
+	done := entry(t, run.KindDone, run.EndData{At: "2026-12-16T09:00:00Z", Text: "Done.", Next: "merge"}, start)
+	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, run.Finish{Short: "done", Next: "merge"},
+		run.WaitStation{WaitFor: run.WaitPRMerged, Next: "deploy"}, start); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+
+	// When getting G-1
+	code, body := getAuthed(t, f, "/api/work-items/G-1")
+
+	// Then G-1 is at merge and needs input, waiting on GitHub for pr_merged of PR #12, with only implement's agent
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
+	}
+	got := decodeDetail(t, body)
+	wait := []any{got.Station, got.Status, got.WaitingOn, got.WaitingFor, got.WaitingPR}
+	if diff := cmp.Diff([]any{"merge", "needs-input", "github", "pr_merged", 12}, wait); diff != "" {
+		t.Errorf("station, status and wait (-want +got):\n%s", diff)
+	}
+	stations := make([]string, 0, len(got.Agents))
+	for _, a := range got.Agents {
+		stations = append(stations, a.Station)
+	}
+	if diff := cmp.Diff([]string{"implement"}, stations); diff != "" {
+		t.Errorf("agents' stations (-want +got):\n%s", diff)
+	}
+}
+
 func TestGetWorkItem_LeavesOutTheWaitFieldsOfAWorkItemThatIsNotHeld(t *testing.T) {
 	// Given a session and G-1 with a running run
 	f := newServer(t)

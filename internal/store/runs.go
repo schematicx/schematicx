@@ -407,12 +407,13 @@ func (s *Store) SetRunSession(ctx context.Context, runID int64, session string) 
 
 // FinishRunAndMove appends the run's done entry and ends it done with finish, in one transaction, and unless
 // finish.Next is run.End moves its work item to finish.Next with a queued run there, numbered one above the highest
-// number of the work item's earlier runs at that station. At run.End nothing is queued and the work item stays at its
+// number of the work item's earlier runs at that station. When finish.Next is a wait station, which wait describes, it
+// holds the work item there as moveWorkItem does instead. At run.End nothing is queued and the work item stays at its
 // last station. It returns the seq of the entry, the seq after the whole change and the move, nil at run.End. A run
 // already ended answers ErrNotFound and nothing changes.
-func (s *Store) FinishRunAndMove(ctx context.Context, runID int64, last run.Entry, finish run.Finish, at time.Time) (
-	entrySeq, endSeq int64, moved *run.Move, err error,
-) {
+func (s *Store) FinishRunAndMove(ctx context.Context, runID int64, last run.Entry, finish run.Finish,
+	wait run.WaitStation, at time.Time,
+) (entrySeq, endSeq int64, moved *run.Move, err error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, 0, nil, fmt.Errorf("finish run %d: %w", runID, err)
@@ -428,7 +429,7 @@ func (s *Store) FinishRunAndMove(ctx context.Context, runID int64, last run.Entr
 		return 0, 0, nil, errors.Join(fmt.Errorf("finish run %d: %w", runID, err), tx.Rollback())
 	}
 	if finish.Next != run.End {
-		moved, endSeq, err = moveWorkItem(ctx, q, runID, finish.Next, at)
+		moved, endSeq, err = moveWorkItem(ctx, q, runID, finish.Next, wait, at)
 		if err != nil {
 			return 0, 0, nil, errors.Join(fmt.Errorf("finish run %d: move to %s: %w", runID, finish.Next, err),
 				tx.Rollback())
@@ -502,15 +503,15 @@ func (s *Store) ListGitHubWaits(ctx context.Context) ([]run.Wait, error) {
 }
 
 // SettleWait ends the wait of the work item held by run runID, in one transaction: it appends event to the run, clears
-// the wait, and unless the stored exit is run.End moves the work item there as FinishRunAndMove does. It returns the
-// event's seq, the seq after the whole change and the move, nil at run.End. A work item no longer held by the run
-// answers ErrNotFound and nothing changes.
-func (s *Store) SettleWait(ctx context.Context, runID int64, event run.Entry, at time.Time) (eventSeq, endSeq int64,
-	moved *run.Move, err error,
+// the wait, and unless the stored exit is run.End moves the work item there as FinishRunAndMove does, holding it again
+// when the exit is a wait station, which wait describes. It returns the event's seq, the seq after the whole change and
+// the move, nil at run.End. A work item no longer held by the run answers ErrNotFound and nothing changes.
+func (s *Store) SettleWait(ctx context.Context, runID int64, event run.Entry, wait run.WaitStation, at time.Time) (
+	eventSeq, endSeq int64, moved *run.Move, err error,
 ) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err == nil {
-		eventSeq, endSeq, moved, err = settleWait(ctx, New(tx), runID, event, at)
+		eventSeq, endSeq, moved, err = settleWait(ctx, New(tx), runID, event, wait, at)
 		if err != nil {
 			err = errors.Join(err, tx.Rollback())
 		} else if err = tx.Commit(); err == nil {
@@ -520,8 +521,8 @@ func (s *Store) SettleWait(ctx context.Context, runID int64, event run.Entry, at
 	return 0, 0, nil, fmt.Errorf("settle wait of run %d: %w", runID, err)
 }
 
-func settleWait(ctx context.Context, q *Queries, runID int64, event run.Entry, at time.Time) (eventSeq, endSeq int64,
-	moved *run.Move, err error,
+func settleWait(ctx context.Context, q *Queries, runID int64, event run.Entry, wait run.WaitStation, at time.Time) (
+	eventSeq, endSeq int64, moved *run.Move, err error,
 ) {
 	held := sql.NullInt64{Int64: runID, Valid: true}
 	next, err := q.WaitNextOfRun(ctx, held)
@@ -545,7 +546,7 @@ func settleWait(ctx context.Context, q *Queries, runID int64, event run.Entry, a
 		}
 		return eventSeq, endSeq, nil, nil
 	}
-	moved, endSeq, err = moveWorkItem(ctx, q, runID, next, at)
+	moved, endSeq, err = moveWorkItem(ctx, q, runID, next, wait, at)
 	if err != nil {
 		return 0, 0, nil, fmt.Errorf("move to %s: %w", next, err)
 	}
@@ -553,10 +554,15 @@ func settleWait(ctx context.Context, q *Queries, runID int64, event run.Entry, a
 }
 
 // moveWorkItem sets run runID's work item at station with a queued run of its next agent number there, and returns
-// the move and the work item's seq after it.
-func moveWorkItem(ctx context.Context, q *Queries, runID int64, station string, at time.Time) (*run.Move, int64,
-	error,
+// the move and the work item's seq after it. At a wait station it queues nothing and holds the work item there by run
+// runID until wait.WaitFor happens, with wait.Next as its exit; the move, numbered 0, then takes the seq before the one
+// returned, which is the hold's.
+func moveWorkItem(ctx context.Context, q *Queries, runID int64, station string, wait run.WaitStation, at time.Time) (
+	*run.Move, int64, error,
 ) {
+	if wait.WaitFor != "" {
+		return moveToWaitStation(ctx, q, runID, station, wait)
+	}
 	workItemID, err := q.WorkItemIDOfRun(ctx, runID)
 	if err != nil {
 		return nil, 0, fmt.Errorf("work item: %w", err)
@@ -573,6 +579,28 @@ func moveWorkItem(ctx context.Context, q *Queries, runID int64, station string, 
 		return nil, 0, err
 	}
 	return &run.Move{Station: station, Number: int(number)}, seq, nil
+}
+
+func moveToWaitStation(ctx context.Context, q *Queries, runID int64, station string, wait run.WaitStation) (
+	*run.Move, int64, error,
+) {
+	if _, err := q.SetWorkItemStationForRun(ctx, SetWorkItemStationForRunParams{Station: station, ID: runID}); err != nil {
+		return nil, 0, fmt.Errorf("set station: %w", err)
+	}
+	if _, err := q.BumpWorkItemSeqForRun(ctx, runID); err != nil {
+		return nil, 0, fmt.Errorf("bump seq: %w", err)
+	}
+	_, err := q.HoldWorkItemForRun(ctx, HoldWorkItemForRunParams{
+		WaitFor: wait.WaitFor, WaitNext: wait.Next, RunID: sql.NullInt64{Int64: runID, Valid: true},
+	})
+	if err != nil {
+		return nil, 0, fmt.Errorf("hold: %w", err)
+	}
+	seq, err := q.BumpWorkItemSeqForRun(ctx, runID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("bump seq: %w", err)
+	}
+	return &run.Move{Station: station}, seq, nil
 }
 
 func finishRun(ctx context.Context, q *Queries, runID int64, status run.Status, reason string, finish run.Finish,

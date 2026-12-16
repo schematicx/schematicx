@@ -86,6 +86,18 @@ of each held work item:
   merging the PR ends it;
 - GitHub failing: logged; the next pass tries again.
 
+### Wait stations
+
+A station with `waits_for` and no prompt is a wait station: no agent runs there, it only waits, and it has a single
+`next`. A move into it, from `finish` or from a settled hold, sets the work item at the station and holds it there in
+the same change, with the station's `next` as the exit; it queues no run and starts no claude. The issue's station label
+moves to the wait station as for any move. The event stream sends `{"type":"moved","seq":n,"station":"merge","number":0}`
+(number 0: no agent) and then `status: waiting`. The work item reads `needs-input`, waiting on GitHub, and its agents
+list has none at the wait station. The hold belongs to the work item's latest run, the agent run before the wait
+station: when the PR merges, the `event` entry goes on that run, and the work item moves to `next` as above. A work item
+that enters a wait station without a PR keeps waiting, and the engine logs that it has no PR on every pass. Should a
+queued run at a wait station ever be found, it fails, saying the station is a wait station, without starting claude.
+
 Holds live only in the database, so they survive a restart: the restarted server checks them on its first pass, and
 the restart's recovery, which fails running runs, leaves them alone.
 
