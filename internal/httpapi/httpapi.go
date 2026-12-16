@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/access"
@@ -29,8 +30,10 @@ type api struct {
 }
 
 // New returns the router: the built client's files at / and the API under /api/, where every path but POST
-// /api/session needs a session. Sessions last idleDays days unused; now is the clock, so tests can move it.
-func New(logger *slog.Logger, s *store.Store, idleDays int, now func() time.Time) http.Handler {
+// /api/session needs a session. Sessions last idleDays days unused; now is the clock, so tests can move it. Every
+// request must name listen (host:port), or localhost with its port, as its Host, and a non-GET/HEAD request with an
+// Origin must come from http:// plus one of those; anything else answers 403 before any route runs.
+func New(logger *slog.Logger, s *store.Store, listen string, idleDays int, now func() time.Time) http.Handler {
 	client, err := fs.Sub(web.FS, "dist")
 	if err != nil {
 		panic(fmt.Sprintf("the embedded client has no dist folder: %v", err))
@@ -44,7 +47,39 @@ func New(logger *slog.Logger, s *store.Store, idleDays int, now func() time.Time
 	mux.Handle("/", http.FileServerFS(client))
 	mux.HandleFunc("POST /api/session", a.signIn)
 	mux.Handle("/api/", a.requireSession(guarded))
-	return mux
+	return a.requireLocalHost(listen, mux)
+}
+
+// requireLocalHost guards against DNS rebinding (a foreign Host) and cross-site writes (a foreign Origin).
+func (a *api) requireLocalHost(listen string, next http.Handler) http.Handler {
+	allowed := []string{listen}
+	if _, port, err := net.SplitHostPort(listen); err == nil {
+		allowed = append(allowed, net.JoinHostPort("localhost", port))
+	}
+	isAllowed := func(host string) bool {
+		for _, h := range allowed {
+			if strings.EqualFold(host, h) {
+				return true
+			}
+		}
+		return false
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isAllowed(r.Host) {
+			a.writeError(w, r, http.StatusForbidden, "forbidden host")
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			if origin, ok := r.Header["Origin"]; ok {
+				host, isHTTP := strings.CutPrefix(origin[0], "http://")
+				if !isHTTP || !isAllowed(host) {
+					a.writeError(w, r, http.StatusForbidden, "forbidden origin")
+					return
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // signIn handles POST /api/session with the body {"token": "…"}. On a match with the access token it sets the session
