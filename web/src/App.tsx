@@ -14,15 +14,18 @@ import "./styles/token.css";
 import "./styles/work-items.css";
 import "./styles/work-item.css";
 
-/** How often a page asks the server again while its live stream is down or the server can't be reached. */
+/**
+ * How often a page asks the server again while its live stream is down or the server can't be reached, and how often
+ * the work items list asks again while it is open.
+ */
 export const POLL_INTERVAL_MS = 5000;
 /** How far `scroll=mid` scrolls the chat's output, in px. */
 // The design asks for 520, but its ref settles at 509 once its fonts swap in; the ref is what pixel-diff compares.
 const SCROLL_MID = 509;
 
-// Answers `load`, asking again every POLL_INTERVAL_MS while the server can't be reached or gives no usable answer;
-// `reload` asks once more.
-function useAnswer<R extends { kind: string }>(load: () => Promise<R>) {
+// Answers `load`, asking again every POLL_INTERVAL_MS while the server can't be reached or gives no usable answer, and
+// with `poll` also after each usable answer; the last usable answer stays meanwhile. `reload` asks once more.
+function useAnswer<R extends { kind: string }>(load: () => Promise<R>, { poll = false } = {}) {
   const [answer, setAnswer] = useState<Exclude<R, { kind: "offline" }>>();
   const [offline, setOffline] = useState(false);
   const [round, setRound] = useState(0);
@@ -40,6 +43,7 @@ function useAnswer<R extends { kind: string }>(load: () => Promise<R>) {
           if (result.kind === "offline") return tryLater();
           setOffline(false);
           setAnswer(result as Exclude<R, { kind: "offline" }>);
+          if (poll) retry = setTimeout(attempt, POLL_INTERVAL_MS);
         },
         () => active && tryLater(),
       );
@@ -48,7 +52,7 @@ function useAnswer<R extends { kind: string }>(load: () => Promise<R>) {
       active = false;
       clearTimeout(retry);
     };
-  }, [load, round]);
+  }, [load, round, poll]);
   const reload = useCallback(() => setRound((r) => r + 1), []);
   return { answer, offline, reload };
 }
@@ -65,7 +69,10 @@ function useRetry(api: Api, id: string, after: () => unknown) {
 }
 
 function WorkItems({ api, query }: { api: Api; query: string }) {
-  const { answer, offline } = useAnswer(useCallback(() => api.getWorkItems(), [api]));
+  const { answer, offline } = useAnswer(
+    useCallback(() => api.getWorkItems(), [api]),
+    { poll: true },
+  );
   if (!answer) return offline ? <OfflineBanner /> : null;
   const list = answer.list;
   return (
