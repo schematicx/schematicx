@@ -499,7 +499,7 @@ describe("design reference run", { skip: reason ? `pixel-diff tests did NOT run:
   });
 });
 
-const runCompare =async (args, env = {}) => {
+const runCompare = async (args, env = {}) => {
   try {
     const { stdout, stderr } = await run(process.execPath, [path.join(here, "compare.mjs"), ...args], { env: { ...process.env, ...env }, maxBuffer: 64 * 1024 * 1024 });
     return { code: 0, stdout, stderr };
