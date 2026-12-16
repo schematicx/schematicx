@@ -32,4 +32,11 @@ jobs:
         with:
           sqlc-version: 1.31.1
 
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      # pixel-diff's tests drive a real Chromium; without one they skip.
+      - run: cd web/pixel-diff && npm ci --no-audit --no-fund && npx playwright-core install --with-deps chromium
+
       - run: make check
