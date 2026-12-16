@@ -39,8 +39,13 @@ type Client struct {
 	// Tokens is asked before every request.
 	Tokens TokenSource
 
-	loginMu sync.Mutex
-	login   string
+	// loginMu lets one Login read at a time; cacheMu guards the kept login, which a 401 on any call drops.
+	loginMu         sync.Mutex
+	cacheMu         sync.Mutex
+	loginRead       bool
+	login           string
+	loginErr        error
+	loginGeneration uint64
 }
 
 type issueWire struct {
@@ -213,6 +218,7 @@ func (c *Client) get(ctx context.Context, getURL string, into any) (string, erro
 	if resp.StatusCode != http.StatusOK {
 		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		if resp.StatusCode == http.StatusUnauthorized {
+			c.forgetLogin()
 			return "", &UnauthorizedError{Source: source, Detail: strings.TrimSpace(string(detail))}
 		}
 		return "", &StatusError{

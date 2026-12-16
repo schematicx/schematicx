@@ -35,7 +35,11 @@ type startResult struct {
 // cancels it and waits for it to return, and that result.
 func startOnFreePort(t *testing.T, home string) (string, func() startResult) {
 	t.Helper()
-	noIssues := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	noIssues := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/user" {
+			_, _ = io.WriteString(w, `{"login":"factory-bot"}`)
+			return
+		}
 		_, _ = io.WriteString(w, "[]")
 	}))
 	t.Cleanup(noIssues.Close)
@@ -474,6 +478,45 @@ func TestStart_AdmitsALabelledIssueFromGitHubIntoTheWorkItems(t *testing.T) {
 	// Then the work items hold issue 7 as M-1
 	if !strings.Contains(body, `"id":"M-1"`) || !strings.Contains(body, `"title":"Add a widget"`) {
 		t.Errorf("GET /api/work-items = %s, want issue 7 as M-1", body)
+	}
+}
+
+func TestStart_WarnsOnceWhenTheTokensLoginCannotBeLearned(t *testing.T) {
+	// Given a fresh init home on acme/widgets and a fake GitHub refusing /user and /installation/repositories with 403
+	home := t.TempDir()
+	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+	listed := make(chan struct{}, 16)
+	fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/user", "/installation/repositories":
+			http.Error(w, `{"message":"Resource not accessible by integration"}`, http.StatusForbidden)
+			return
+		case "/repos/acme/widgets/issues":
+			select {
+			case listed <- struct{}{}:
+			default:
+			}
+		}
+		_, _ = io.WriteString(w, "[]")
+	}))
+	defer fakeGitHub.Close()
+
+	// When starting with a short poll interval, waiting for two polls and stopping
+	_, stop := startWithOptions(t, startOptions{
+		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
+	})
+	for range 2 {
+		select {
+		case <-listed:
+		case <-time.After(10 * time.Second):
+			t.Fatal("GitHub's issues were not listed twice")
+		}
+	}
+	result := stop()
+
+	// Then stderr holds the warning exactly once
+	if got := strings.Count(result.stderr, unknownLoginWarning); got != 1 {
+		t.Errorf("warnings = %d in stderr %q, want 1", got, result.stderr)
 	}
 }
 
