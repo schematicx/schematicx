@@ -383,6 +383,72 @@ test("Given a server answering 503 When the list loads Then it shows the list on
   expect(await screen.findByTestId("work-items-list")).toBeTruthy();
 });
 
+function listBody(items: WorkItemWire[]): WorkItemsResponse {
+  return { items, repos: ["acme/billing"], factoryLabel: "factory:minimal", triggerLabel: "ready", github: { ok: true } };
+}
+
+test("Given an open list with no work items When the server starts listing one Then the item shows after POLL_INTERVAL_MS", async () => {
+  // Given
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  let admitted = false;
+  renderApp({
+    "GET /api/session": { status: 204 },
+    "GET /api/work-items": () => ({ status: 200, body: listBody(admitted ? [ITEMS[1]!] : []) }),
+  });
+  await screen.findByTestId("work-items-empty");
+
+  // When
+  admitted = true;
+  await advance(POLL_INTERVAL_MS);
+
+  // Then
+  expect((await screen.findByTestId("work-item-row-w-1")).textContent).toContain("Retry flaky uploads");
+});
+
+test("Given an open list When an item's status changes on the server Then the list shows the new status after POLL_INTERVAL_MS", async () => {
+  // Given
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  let status: WorkItemWire["status"] = "failed";
+  renderApp({
+    "GET /api/session": { status: 204 },
+    "GET /api/work-items": () => ({ status: 200, body: listBody([{ ...ITEMS[1]!, status }]) }),
+  });
+  expect((await screen.findByTestId("work-item-status-w-1")).textContent).toBe("Failed");
+
+  // When
+  status = "done";
+  await advance(POLL_INTERVAL_MS);
+
+  // Then
+  await waitFor(() => expect(screen.getByTestId("work-item-status-w-1").textContent).toBe("Done"));
+});
+
+test("Given the list was open When the hash moves to a work item page Then the list is not asked for again", async () => {
+  // Given
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  let listLoads = 0;
+  renderApp({
+    "GET /api/session": { status: 204 },
+    "GET /api/work-items": () => {
+      listLoads += 1;
+      return { status: 200, body: listBody([ITEMS[1]!]) };
+    },
+    "GET /api/work-items/w-1": { status: 200, body: FAILED_ITEM },
+  });
+  await screen.findByTestId("work-item-row-w-1");
+
+  // When
+  act(() => {
+    window.location.hash = "#work-item/w-1";
+  });
+  await screen.findByTestId("status-title");
+  const loadsOnLeaving = listLoads;
+  await advance(POLL_INTERVAL_MS * 3);
+
+  // Then
+  expect(listLoads).toBe(loadsOnLeaving);
+});
+
 // An answer the test gives when it chooses, to put responses and stream events in a set order.
 function deferred() {
   let give: (answer: Answer) => void = () => {};
