@@ -343,6 +343,7 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 			}
 		}
 		on := station.StartsOn
+		on.Label, on.Schedule = strings.TrimSpace(on.Label), strings.TrimSpace(on.Schedule)
 		if on.Label != "" || on.Schedule != "" || on.Manual {
 			started = true
 		}
@@ -371,7 +372,11 @@ func isEmpty(node *yaml.Node) bool {
 	switch node.Kind {
 	case yaml.ScalarNode:
 		return node.Tag == "!!null" || strings.TrimSpace(node.Value) == ""
-	case yaml.MappingNode, yaml.SequenceNode:
+	case yaml.MappingNode:
+		// Decode rather than count nodes, so merge keys such as `<<: {}` count by what they contribute.
+		var m map[string]any
+		return node.Decode(&m) == nil && len(m) == 0
+	case yaml.SequenceNode:
 		return len(node.Content) == 0
 	default:
 		return false

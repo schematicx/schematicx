@@ -259,6 +259,15 @@ func TestRead_RefusesAMalformedFile(t *testing.T) {
 			wantKey:  "next",
 		},
 		{
+			name: "station with a next map that only merges an empty map",
+			files: map[string]string{
+				"factories/minimal/factory.yaml":       factoryYAML,
+				"factories/minimal/stations/answer.md": "---\nstarts_on: { label: ready }\nnext: { <<: {} }\n---\nAnswer it.\n",
+			},
+			wantFile: "factories/minimal/stations/answer.md",
+			wantKey:  "next",
+		},
+		{
 			name: "unknown top-level key in factory.yaml",
 			files: map[string]string{
 				"factories/minimal/factory.yaml":       factoryYAML + "colour: red\n",
@@ -367,6 +376,15 @@ func TestRead_RefusesAnInconsistentFactory(t *testing.T) {
 			files: map[string]string{
 				"factories/feature/factory.yaml":      factoryYAML,
 				"factories/feature/stations/build.md": "---\nnext: end\n---\nB.\n",
+			},
+			wantFile: "factories/feature/factory.yaml",
+			wantKey:  "starts_on",
+		},
+		{
+			name: "the only station's schedule is blank",
+			files: map[string]string{
+				"factories/feature/factory.yaml":      factoryYAML,
+				"factories/feature/stations/build.md": "---\nstarts_on: { schedule: '   ' }\nnext: end\n---\nB.\n",
 			},
 			wantFile: "factories/feature/factory.yaml",
 			wantKey:  "starts_on",
