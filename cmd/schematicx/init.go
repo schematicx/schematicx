@@ -270,7 +270,6 @@ func lockHome(home string) (*homeLock, error) {
 	return &homeLock{file: f, path: path, home: home, createdHome: createdHome}, nil
 }
 
-// release unlocks and leaves the lock file in the home.
 func (l *homeLock) release() {
 	_ = l.file.Close()
 }

@@ -509,13 +509,22 @@ func (f failingFS) Open(name string) (fs.File, error) {
 	return f.FS.Open(name)
 }
 
-func TestInit_AFailedExampleCopyLeavesTheDefinitionFolderEmptyAndARetryCopiesIt(t *testing.T) {
+const failingExampleFile = "minimal/factories/minimal/stations/answer.md"
+
+func failExampleCopy(t *testing.T) func() {
+	t.Helper()
+	realFS := exampleFS
+	restore := func() { exampleFS = realFS }
+	t.Cleanup(restore)
+	exampleFS = failingFS{FS: realFS, fail: failingExampleFile}
+	return restore
+}
+
+func TestInit_AFailedExampleCopyLeavesTheDefinitionFolderEmpty(t *testing.T) {
 	// Given an empty home and an example source that fails on its second file
 	home := t.TempDir()
 	args := []string{"--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes"}
-	realFS := exampleFS
-	t.Cleanup(func() { exampleFS = realFS })
-	exampleFS = failingFS{FS: realFS, fail: "minimal/factories/minimal/stations/answer.md"}
+	failExampleCopy(t)
 
 	// When running init --yes
 	code, _, stderr := runCommand(append([]string{"init"}, args...)...)
@@ -543,14 +552,27 @@ func TestInit_AFailedExampleCopyLeavesTheDefinitionFolderEmptyAndARetryCopiesIt(
 	if _, err := os.Stat(filepath.Join(home, "config.yaml")); !os.IsNotExist(err) {
 		t.Errorf("stat config.yaml = %v, want not exist", err)
 	}
+}
+
+func TestInit_RetryAfterAFailedExampleCopyCopiesTheWholeExample(t *testing.T) {
+	// Given a home where init failed partway through copying the example
+	home := t.TempDir()
+	args := []string{"--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes"}
+	restore := failExampleCopy(t)
+	if code, _, stderr := runCommand(append([]string{"init"}, args...)...); code != 1 {
+		t.Fatalf("failing init = %d, stderr %q; want 1", code, stderr)
+	}
+	restore()
 
 	// When retrying init --yes with a working example source
-	exampleFS = realFS
 	mustInit(t, args...)
 
-	// Then the whole example is copied
-	if _, err := os.Stat(filepath.Join(home, "definition", "factories", "minimal", "factory.yaml")); err != nil {
-		t.Errorf("copied factory.yaml: %v", err)
+	// Then the example is copied whole, including the file the first copy failed on
+	definition := filepath.Join(home, "definition")
+	for _, name := range []string{"factories/minimal/factory.yaml", strings.TrimPrefix(failingExampleFile, "minimal/")} {
+		if _, err := os.Stat(filepath.Join(definition, filepath.FromSlash(name))); err != nil {
+			t.Errorf("copied %s: %v", name, err)
+		}
 	}
 }
 
@@ -718,7 +740,6 @@ func TestInit_RejectsBothExampleAndDefinition(t *testing.T) {
 	}
 }
 
-// holdInitLock takes the home's init lock the way a concurrent init would and returns its release.
 func holdInitLock(t *testing.T, home string) func() {
 	t.Helper()
 	f, err := os.OpenFile(filepath.Join(home, ".init.lock"), os.O_CREATE|os.O_RDWR, 0o600)
