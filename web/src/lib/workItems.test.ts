@@ -306,3 +306,33 @@ test("Given a waiting item When the stream sends the reply and running Then the 
     ["issue", "message", "reply", "thinking"],
   ]);
 });
+
+test.each([
+  ["merged", "Merged PR #12"],
+  ["approved", "Approved PR #12"],
+  ["replied", "Replied on PR #12"],
+] as const)("Given a run's %s event entry When shown as a chat Then it reads as one line naming the PR", (event, text) => {
+  // Given
+  const run = { ...DETAIL.run, entries: [{ kind: "event", event, pr: 12, at: "2026-12-03T14:30:00Z" } as const] };
+
+  // When
+  const chat = toAgentChat(WIRE.issue, run, "UTC");
+
+  // Then
+  expect(chat).toEqual([{ kind: "event", event, pr: 12, text, label: "14:30" }]);
+});
+
+test("Given a waiting item When the stream sends a merged event Then the chat gains its line", () => {
+  // Given
+  const item = toWorkItemDetail(WAITING, "UTC");
+
+  // When
+  const next = applyWorkItemEvent(
+    item,
+    { type: "entry", seq: 3, entry: { kind: "event", event: "merged", pr: 12, at: "2026-12-03T14:30:00Z" } },
+    "UTC",
+  );
+
+  // Then
+  expect(next.chat.at(-1)).toMatchObject({ kind: "event", text: "Merged PR #12" });
+});

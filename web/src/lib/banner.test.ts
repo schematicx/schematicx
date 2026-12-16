@@ -115,3 +115,61 @@ test("Given a waiting second visit to a station When choosing the banner Then it
   // Then
   expect(banner.title).toBe("Build (2) is waiting for you");
 });
+
+const HELD_FOR_GITHUB: WorkItemDetailResponse = {
+  ...RUNNING,
+  station: "merge",
+  status: "needs-input",
+  waitingOn: "github",
+  waitingFor: "person_approval",
+  waitingPr: 12,
+  pr: { number: 12, url: "https://github.com/acme/layout-studio/pull/12" },
+};
+
+test.each([
+  ["pr_merged", "Waiting for you to merge PR #12"],
+  ["person_approval", "Waiting for you to approve PR #12"],
+  ["person_reply", "Waiting for you to answer on PR #12"],
+] as const)(
+  "Given a work item held for GitHub's %s When choosing the banner Then it says what to do on the PR and links to it",
+  (waitingFor, title) => {
+    // Given
+    const wire: WorkItemDetailResponse = { ...HELD_FOR_GITHUB, waitingFor };
+
+    // When
+    const banner = bannerOf(wire, "UTC");
+
+    // Then
+    expect({ title: banner.title, link: banner.link }).toEqual({
+      title,
+      link: { text: "Open PR #12", url: "https://github.com/acme/layout-studio/pull/12" },
+    });
+  },
+);
+
+test("Given a work item held for GitHub without a PR in its detail When choosing the banner Then it has no link", () => {
+  // Given
+  const { pr: _pr, ...wire } = HELD_FOR_GITHUB;
+
+  // When
+  const banner = bannerOf(wire, "UTC");
+
+  // Then
+  expect(banner.link).toBeUndefined();
+});
+
+test("Given an agent's question with a PR open When choosing the banner Then it still says the agent waits for you", () => {
+  // Given
+  const wire: WorkItemDetailResponse = {
+    ...RUNNING,
+    status: "needs-input",
+    pr: { number: 12, url: "https://github.com/acme/layout-studio/pull/12" },
+    agents: [{ station: "Build", number: 1, status: "waiting", startedAt: "2026-12-03T13:20:00Z" }],
+  };
+
+  // When
+  const banner = bannerOf(wire, "UTC");
+
+  // Then
+  expect(banner).toEqual({ title: "Build is waiting for you", body: "Open its chat to answer." });
+});

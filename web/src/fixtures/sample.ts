@@ -19,6 +19,9 @@ export const WORK_ITEMS: WorkItemSummary[] = [
 
 export const GITHUB_ERROR = { tool: 'gh', fix: 'gh auth login' };
 
+/** What each work item held at a wait station waits for on GitHub, by id; the design shows none. */
+export const GITHUB_WAITS: Record<string, { waitingFor: 'pr_merged' | 'person_approval' | 'person_reply'; waitingPr: number }> = {};
+
 const tool = (name: string, arg: string, detail: string, state: ToolCall['state'] = 'ok'): ToolCall => ({ name, arg, detail, state });
 
 const RUNNING: WorkItemDetail = {
