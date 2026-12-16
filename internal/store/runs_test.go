@@ -802,3 +802,40 @@ func TestStartRun_StoresEveryEntryInOrderAndReturnsTheSeqAfterTheLast(t *testing
 		t.Errorf("returned seq %d, want 2; entries (-want +got):\n%s", seq, diff)
 	}
 }
+
+func TestPullRequest_AnswersThePRSetForTheRunsWorkItem(t *testing.T) {
+	// Given G-1 with a run whose work item has had PR #12 set
+	s := openRunStore(t)
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if err := s.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
+		t.Fatalf("set PR: %v", err)
+	}
+
+	// When reading the run's PR
+	number, url, err := s.PullRequest(t.Context(), runID)
+
+	// Then it is PR #12 with its URL
+	if err != nil || number != 12 || url != "https://github.com/acme/widgets/pull/12" {
+		t.Errorf("PullRequest = %d, %q, %v; want 12 and its URL", number, url, err)
+	}
+}
+
+func TestPullRequest_AnswersNoneForAWorkItemWithoutAPR(t *testing.T) {
+	// Given G-1 with a run and no PR
+	s := openRunStore(t)
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+
+	// When reading the run's PR
+	number, url, err := s.PullRequest(t.Context(), runID)
+
+	// Then it is number 0 and no URL
+	if err != nil || number != 0 || url != "" {
+		t.Errorf("PullRequest = %d, %q, %v; want 0, \"\", nil", number, url, err)
+	}
+}

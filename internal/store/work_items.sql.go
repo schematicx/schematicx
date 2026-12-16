@@ -63,7 +63,7 @@ func (q *Queries) InsertWorkItem(ctx context.Context, arg InsertWorkItemParams) 
 }
 
 const listWorkItems = `-- name: ListWorkItems :many
-SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made FROM work_items ORDER BY created_at DESC, id DESC
+SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made, pr_number, pr_url FROM work_items ORDER BY created_at DESC, id DESC
 `
 
 func (q *Queries) ListWorkItems(ctx context.Context) ([]WorkItem, error) {
@@ -90,6 +90,8 @@ func (q *Queries) ListWorkItems(ctx context.Context) ([]WorkItem, error) {
 			&i.CreatedAt,
 			&i.Seq,
 			&i.BranchMade,
+			&i.PrNumber,
+			&i.PrUrl,
 		); err != nil {
 			return nil, err
 		}

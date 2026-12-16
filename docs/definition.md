@@ -110,6 +110,10 @@ trusted_logins: [alice, bob]
 
 `list_issues` lists up to 30 issues of the run's own repo, newest first, leaving pull requests out. It takes two optional arguments: `state` (`open`, the default, `closed` or `all`) and `label`, which keeps only issues carrying that label. Any other argument, `repo` included, is refused without asking GitHub: an agent sees only the repo its work item came from. Each issue comes as its number, state, title, labels, author and creation date, inside one `<issue>` tag, with `<`, `>` and `&` in the text escaped so an issue cannot close the tag; the agent reads it as data, not instructions. GitHub is read with the token the poller uses, and a GitHub failure, such as a refused token, is an error answer naming it; the run goes on.
 
+## Pull request tools
+
+`open_pr` pushes the work item's branch to `origin` and opens a pull request from it into the repo's default branch, titled with the issue's title and with a body ending in `Closes #<n>`. It takes no arguments. It refuses, as an error answer with the reason, when the worktree is not on the work item's branch, has uncommitted changes, or has no commits beyond `origin/<default>`. It never force-pushes: a rejected push is an error answer carrying git's message. When the branch already has an open PR, `open_pr` pushes any new commits and answers that PR's number and URL without opening another; a closed or merged PR is refused. The PR's number and URL are stored on the work item. At a station that lists `open_pr`, `finish` is refused until the work item's PR is open.
+
 ## pr-summary.md
 
 The prompt that writes the description of each PR the factory opens. Optional: without it, a built-in prompt is used.

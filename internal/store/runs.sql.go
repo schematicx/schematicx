@@ -80,7 +80,7 @@ func (q *Queries) EndRun(ctx context.Context, arg EndRunParams) (int64, error) {
 }
 
 const getWorkItemByRef = `-- name: GetWorkItemByRef :one
-SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made FROM work_items WHERE letter = ? AND number = ?
+SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made, pr_number, pr_url FROM work_items WHERE letter = ? AND number = ?
 `
 
 type GetWorkItemByRefParams struct {
@@ -106,6 +106,8 @@ func (q *Queries) GetWorkItemByRef(ctx context.Context, arg GetWorkItemByRefPara
 		&i.CreatedAt,
 		&i.Seq,
 		&i.BranchMade,
+		&i.PrNumber,
+		&i.PrUrl,
 	)
 	return i, err
 }
@@ -504,7 +506,7 @@ func (q *Queries) ListRunsOfWorkItem(ctx context.Context, workItemID int64) ([]R
 }
 
 const listWaitingWorkItems = `-- name: ListWaitingWorkItems :many
-SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made FROM work_items
+SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made, pr_number, pr_url FROM work_items
 WHERE NOT EXISTS (SELECT 1 FROM runs WHERE runs.work_item_id = work_items.id)
     OR (SELECT runs.status FROM runs WHERE runs.work_item_id = work_items.id ORDER BY runs.id DESC LIMIT 1) = 'queued'
 ORDER BY created_at, id
@@ -534,6 +536,8 @@ func (q *Queries) ListWaitingWorkItems(ctx context.Context) ([]WorkItem, error) 
 			&i.CreatedAt,
 			&i.Seq,
 			&i.BranchMade,
+			&i.PrNumber,
+			&i.PrUrl,
 		); err != nil {
 			return nil, err
 		}
@@ -642,6 +646,25 @@ func (q *Queries) SetRunTokens(ctx context.Context, arg SetRunTokensParams) (int
 	return result.RowsAffected()
 }
 
+const setWorkItemPullRequestForRun = `-- name: SetWorkItemPullRequestForRun :execrows
+UPDATE work_items SET pr_number = ?, pr_url = ?
+WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?)
+`
+
+type SetWorkItemPullRequestForRunParams struct {
+	PrNumber sql.NullInt64
+	PrUrl    sql.NullString
+	ID       int64
+}
+
+func (q *Queries) SetWorkItemPullRequestForRun(ctx context.Context, arg SetWorkItemPullRequestForRunParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setWorkItemPullRequestForRun, arg.PrNumber, arg.PrUrl, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setWorkItemStationForRun = `-- name: SetWorkItemStationForRun :execrows
 UPDATE work_items SET station = ?
 WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?)
@@ -716,4 +739,22 @@ func (q *Queries) WorkItemIDOfRun(ctx context.Context, id int64) (int64, error) 
 	var work_item_id int64
 	err := row.Scan(&work_item_id)
 	return work_item_id, err
+}
+
+const workItemPullRequestForRun = `-- name: WorkItemPullRequestForRun :one
+SELECT work_items.pr_number, work_items.pr_url FROM work_items
+JOIN runs ON runs.work_item_id = work_items.id
+WHERE runs.id = ?
+`
+
+type WorkItemPullRequestForRunRow struct {
+	PrNumber sql.NullInt64
+	PrUrl    sql.NullString
+}
+
+func (q *Queries) WorkItemPullRequestForRun(ctx context.Context, id int64) (WorkItemPullRequestForRunRow, error) {
+	row := q.db.QueryRowContext(ctx, workItemPullRequestForRun, id)
+	var i WorkItemPullRequestForRunRow
+	err := row.Scan(&i.PrNumber, &i.PrUrl)
+	return i, err
 }

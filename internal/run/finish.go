@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // Recreates FactoryTools.finish, FinishShort.kt and FinishSection.kt of the old engine at 723c29a5.
@@ -42,6 +43,9 @@ type finishBox struct {
 	done     chan struct{}
 	// body is the work item's issue body, where fetch_design finds the design files to fetch.
 	body string
+	// issue and title are the work item's issue number and title, which open_pr's PR closes and is titled.
+	issue int
+	title string
 }
 
 // set keeps f and closes done, or answers false when the run has finished already.
@@ -108,14 +112,13 @@ func (b *finishBox) result() (Finish, bool) {
 }
 
 // openFinishBox makes the box where finish hands in run runID's result; until it is closed, finish calls go to it.
-// body is the run's work item's issue body.
-func (r *Runner) openFinishBox(runID int64, body string) *finishBox {
+func (r *Runner) openFinishBox(runID int64, w workitem.WorkItem) *finishBox {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.finishes == nil {
 		r.finishes = map[int64]*finishBox{}
 	}
-	box := &finishBox{done: make(chan struct{}), body: body}
+	box := &finishBox{done: make(chan struct{}), body: w.Body, issue: w.Issue, title: w.Title}
 	r.finishes[runID] = box
 	return box
 }
@@ -188,6 +191,9 @@ func callFinish(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	short := strings.TrimSpace(stringField(in, "short"))
 	if problem := shortProblem(short); problem != "" {
 		return ToolResult{Text: problem, IsError: true}, nil
+	}
+	if refusal, err := s.needsOpenPR(ctx); err != nil || refusal != "" {
+		return refused(refusal), err
 	}
 	f := Finish{
 		Summary: withNextLine(truncateRunes(summary, summaryLimit), next), Short: short, Outcome: outcome, Next: next,

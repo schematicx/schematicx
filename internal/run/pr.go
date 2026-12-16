@@ -1,0 +1,154 @@
+package run
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/workitem"
+)
+
+// Recreates FactoryTools.openPr and the open-PR guard on finish of the old engine at 723c29a5.
+
+// Pulls finds and opens pull requests on GitHub; *github.Client is one.
+type Pulls interface {
+	// FindPullRequest returns the first PR of repo (owner/repo) from owner's branch in any state, or nil.
+	FindPullRequest(ctx context.Context, repo, owner, branch string) (*github.PullRequest, error)
+	// OpenPullRequest opens a PR in repo from head into base.
+	OpenPullRequest(ctx context.Context, repo, title, head, base, body string) (github.PullRequest, error)
+}
+
+const openPRName = "open_pr"
+
+var openPRTool = mcpTool{
+	name:   openPRName,
+	listed: true,
+	info: func(definition.Station) ToolInfo {
+		return ToolInfo{
+			Name: openPRName,
+			Description: "Push the work item's branch and open a pull request that closes its issue. An open PR " +
+				"for the branch is answered as it is after pushing new commits. Commit your work first. Takes no " +
+				"arguments.",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
+		}
+	},
+	call: callOpenPR,
+}
+
+func callOpenPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
+	if !noArguments(args) {
+		return refused("open_pr takes no arguments."), nil
+	}
+	box, ok := s.runner.finishBox(s.run.ID)
+	if !ok {
+		return runEnded, nil
+	}
+	if s.runner.Pulls == nil {
+		return refused("open_pr cannot reach GitHub: no GitHub client is set up."), nil
+	}
+	target, refusal := s.prTarget(ctx)
+	if refusal != "" {
+		return refused("open_pr: " + refusal), nil
+	}
+	existing, err := s.runner.Pulls.FindPullRequest(ctx, s.run.Repo, target.owner, target.branch)
+	if err != nil {
+		return refused("open_pr could not read GitHub: " + firstLine(err.Error(), err)), nil
+	}
+	if existing != nil && existing.State != "open" {
+		state := "closed"
+		if existing.Merged {
+			state = "merged"
+		}
+		return refused(fmt.Sprintf("open_pr: PR #%d of %s is %s, so no new PR is opened for it: %s", existing.Number,
+			target.branch, state, existing.URL)), nil
+	}
+	if refusal := push(ctx, target.worktree, target.branch, target.base); refusal != "" {
+		return refused("open_pr: " + refusal), nil
+	}
+	if existing == nil {
+		opened, err := s.runner.Pulls.OpenPullRequest(ctx, s.run.Repo, box.title, target.branch, target.base,
+			prBody(box.issue, box.title))
+		if err != nil {
+			return refused(fmt.Sprintf("open_pr pushed %s but could not open the PR: %s", target.branch,
+				firstLine(err.Error(), err))), nil
+		}
+		existing = &opened
+	}
+	if err := s.runner.Store.SetPullRequest(ctx, s.run.ID, existing.Number, existing.URL); err != nil {
+		return ToolResult{}, err
+	}
+	return ToolResult{Text: fmt.Sprintf("PR #%d is open: %s", existing.Number, existing.URL)}, nil
+}
+
+// prBody is the description of the PR that implements issue titled title.
+func prBody(issue int, title string) string {
+	return fmt.Sprintf("This PR implements #%d: %s\n\nCloses #%d", issue, title, issue)
+}
+
+type prTarget struct {
+	worktree, branch, base, owner string
+}
+
+// prTarget is where the run's PR comes from and goes to, or why that cannot be told.
+func (s ToolSet) prTarget(ctx context.Context) (prTarget, string) {
+	clone, ok := s.runner.repo(s.run.Repo)
+	if !ok {
+		return prTarget{}, "no clone of " + s.run.Repo + " is in the config"
+	}
+	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	branch, err := findBranch(ctx, clone.Path, ref)
+	if err != nil {
+		return prTarget{}, err.Error()
+	}
+	if branch == "" {
+		return prTarget{}, "the clone has no branch of " + ref
+	}
+	base, err := defaultBranch(ctx, clone.Path)
+	if err != nil {
+		return prTarget{}, "could not read origin's default branch: " + err.Error()
+	}
+	owner, _, _ := strings.Cut(s.run.Repo, "/")
+	return prTarget{
+		worktree: filepath.Join(s.runner.Home, "worktrees", ref), branch: branch, base: base, owner: owner,
+	}, ""
+}
+
+// needsOpenPR is why a finish at a station listing open_pr is refused, or "" when the work item's stored PR is open
+// or the station does not list open_pr.
+func (s ToolSet) needsOpenPR(ctx context.Context) (string, error) {
+	if !slices.ContainsFunc(s.station.Tools, func(t definition.Tool) bool { return t.Name == openPRName }) {
+		return "", nil
+	}
+	const refusal = "this station needs an open PR before finish: call open_pr"
+	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
+	if err != nil {
+		return "", err
+	}
+	if number == 0 {
+		return refusal, nil
+	}
+	if s.runner.Pulls == nil {
+		return refusal + "; no GitHub client is set up to check PR #" + fmt.Sprint(number), nil
+	}
+	target, problem := s.prTarget(ctx)
+	if problem != "" {
+		return refusal + "; " + problem, nil
+	}
+	pr, err := s.runner.Pulls.FindPullRequest(ctx, s.run.Repo, target.owner, target.branch)
+	if err != nil {
+		return refusal + "; could not read GitHub: " + firstLine(err.Error(), err), nil
+	}
+	if pr == nil || pr.Number != number || pr.State != "open" {
+		return fmt.Sprintf("%s; PR #%d is no longer open", refusal, number), nil
+	}
+	return "", nil
+}
+
+func refused(text string) ToolResult {
+	return ToolResult{Text: text, IsError: true}
+}
