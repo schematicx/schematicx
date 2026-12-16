@@ -1,0 +1,179 @@
+import type { WorkItemDetail, WorkItemSummary } from "./data/types";
+import { browserStreams, openFeed, type StreamFactory } from "./lib/feed";
+import { toWorkItemDetail, toWorkItemSummary } from "./lib/workItems";
+import type {
+  SignInLocked,
+  SignInRequest,
+  WorkItemDetailResponse,
+  WorkItemEventWire,
+  WorkItemsResponse,
+} from "./types";
+
+/** The one way to reach the server: the browser's fetch, or a fake in tests and on the fixtures page. */
+export type Fetcher = (path: string, init?: RequestInit) => Promise<Response>;
+
+export type SignInResult =
+  | { kind: "ok" }
+  | { kind: "wrong" }
+  | { kind: "locked"; retryAfterMinutes: number }
+  | { kind: "offline" };
+
+export type SessionStatus = "signed-in" | "signed-out" | "offline";
+
+export interface WorkItemList {
+  /** Newest first. */
+  items: WorkItemSummary[];
+  repositories: string[];
+  triggerLabel: string;
+  /** Set when GitHub can't be read: the tool that is not signed in and the command that fixes it. */
+  githubError: { tool: string; fix: string } | null;
+}
+
+export type WorkItemsResult = { kind: "ok"; list: WorkItemList } | { kind: "offline" };
+
+export type WorkItemResult = { kind: "ok"; item: WorkItemDetail; seq: number } | { kind: "not-found" } | { kind: "offline" };
+
+export type RetryResult = { kind: "ok" } | { kind: "offline" };
+
+export interface WorkItemStreamHandlers {
+  onEvent(event: WorkItemEventWire): void;
+  /** The stream is live, at first and after each reconnect. */
+  onOpen(): void;
+  /** The stream dropped; it keeps trying to reconnect. */
+  onError(): void;
+}
+
+export interface Api {
+  signIn(token: string): Promise<SignInResult>;
+  getSession(): Promise<SessionStatus>;
+  getWorkItems(): Promise<WorkItemsResult>;
+  getWorkItem(id: string): Promise<WorkItemResult>;
+  retryWorkItem(id: string): Promise<RetryResult>;
+  /** Returns the function that stops listening. */
+  subscribeWorkItem(id: string, handlers: WorkItemStreamHandlers): () => void;
+}
+
+export class UnexpectedResponseError extends Error {
+  constructor(request: string, status: number) {
+    super(`${request}: unexpected status ${status}`);
+    this.name = "UnexpectedResponseError";
+  }
+}
+
+function isLockedBody(body: unknown): body is SignInLocked {
+  return typeof body === "object" && body !== null && typeof (body as SignInLocked).retryAfterMinutes === "number";
+}
+
+// fetch rejects with a TypeError only when the request never got an answer.
+async function send(fetcher: Fetcher, path: string, init?: RequestInit): Promise<Response | "offline"> {
+  try {
+    return await fetcher(path, init);
+  } catch (err) {
+    if (err instanceof TypeError) return "offline";
+    throw err;
+  }
+}
+
+function isWorkItemEvent(data: unknown): data is WorkItemEventWire {
+  if (typeof data !== "object" || data === null) return false;
+  const { type, seq } = data as { type?: unknown; seq?: unknown };
+  return (type === "entry" || type === "status") && typeof seq === "number";
+}
+
+export function createApi(
+  fetcher: Fetcher = (path, init) => fetch(path, init),
+  streams: StreamFactory = browserStreams,
+): Api {
+  return {
+    /**
+     * POST /api/session `{ token }`.
+     * 204 signed in (the server sets the session cookie), 401 wrong token, 429 `{ retryAfterMinutes }` locked out.
+     */
+    async signIn(token) {
+      const request: SignInRequest = { token };
+      const res = await send(fetcher, "/api/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+      });
+      if (res === "offline") return { kind: "offline" };
+      if (res.status === 204) return { kind: "ok" };
+      if (res.status === 401) return { kind: "wrong" };
+      if (res.status === 429) {
+        const body: unknown = await res.json();
+        if (isLockedBody(body)) return { kind: "locked", retryAfterMinutes: body.retryAfterMinutes };
+      }
+      throw new UnexpectedResponseError("POST /api/session", res.status);
+    },
+
+    /** GET /api/session: 204 signed in, 401 not. */
+    async getSession() {
+      const res = await send(fetcher, "/api/session");
+      if (res === "offline") return "offline";
+      if (res.status === 204) return "signed-in";
+      if (res.status === 401) return "signed-out";
+      throw new UnexpectedResponseError("GET /api/session", res.status);
+    },
+
+    /**
+     * GET /api/work-items: 200 `{ items, repos, triggerLabel, github: { ok, error? } }`, items newest first.
+     * Each item is `{ id, issue, title, repo, station, status, startedAt, elapsedSeconds? }`; see WorkItemWire.
+     */
+    async getWorkItems() {
+      const res = await send(fetcher, "/api/work-items");
+      if (res === "offline") return { kind: "offline" };
+      if (res.status !== 200) throw new UnexpectedResponseError("GET /api/work-items", res.status);
+      const body = (await res.json()) as WorkItemsResponse;
+      return {
+        kind: "ok",
+        list: {
+          items: body.items.map((item) => toWorkItemSummary(item)),
+          repositories: body.repos,
+          triggerLabel: body.triggerLabel,
+          githubError: !body.github.ok && body.github.error ? body.github.error : null,
+        },
+      };
+    },
+
+    /**
+     * GET /api/work-items/{id}: 200 the work item with its run and the run's entries (see WorkItemDetailResponse),
+     * 404 no work item with that id.
+     */
+    async getWorkItem(id) {
+      const path = `/api/work-items/${encodeURIComponent(id)}`;
+      const res = await send(fetcher, path);
+      if (res === "offline") return { kind: "offline" };
+      if (res.status === 404) return { kind: "not-found" };
+      if (res.status !== 200) throw new UnexpectedResponseError(`GET ${path}`, res.status);
+      const body = (await res.json()) as WorkItemDetailResponse;
+      return { kind: "ok", item: toWorkItemDetail(body), seq: body.seq };
+    },
+
+    /** POST /api/work-items/{id}/retry: 204 the work item's failed station runs again. */
+    async retryWorkItem(id) {
+      const path = `/api/work-items/${encodeURIComponent(id)}/retry`;
+      const res = await send(fetcher, path, { method: "POST" });
+      if (res === "offline") return { kind: "offline" };
+      if (res.status !== 204) throw new UnexpectedResponseError(`POST ${path}`, res.status);
+      return { kind: "ok" };
+    },
+
+    /**
+     * GET /api/work-items/{id}/events: server-sent events, each unnamed with JSON data (see WorkItemEventWire):
+     * `{ type: "entry", entry }` a new run entry to append, `{ type: "status", status }` the work item's new status.
+     */
+    subscribeWorkItem(id, handlers) {
+      return openFeed(
+        `/api/work-items/${encodeURIComponent(id)}/events`,
+        {
+          onMessage: (data) => {
+            if (isWorkItemEvent(data)) handlers.onEvent(data);
+          },
+          onOpen: () => handlers.onOpen(),
+          onError: () => handlers.onError(),
+        },
+        streams,
+      );
+    },
+  };
+}

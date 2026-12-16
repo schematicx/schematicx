@@ -1,0 +1,131 @@
+import { createApi, type Api } from "../api";
+import type { Stream, StreamFactory } from "../lib/feed";
+import { strictFetch, type Answer } from "../lib/strictFetch";
+import type { Route } from "../router";
+import type { RunEntryWire, WorkItemDetailResponse, WorkItemWire, WorkItemsResponse } from "../types";
+import type { ChatEntry, WorkItemDetail, WorkItemSummary } from "../data/types";
+import { GITHUB_ERROR, REPOSITORIES, TRIGGER_LABEL, WORK_ITEMS, WORK_ITEM_DETAILS } from "./sample";
+
+const SIGN_IN_ANSWERS: Record<string, Answer> = {
+  wrong: { status: 401 },
+  locked: { status: 429, body: { retryAfterMinutes: 12 } },
+  offline: "network down",
+};
+
+const SAMPLE_YEAR = 2026;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// The sample's "3 Dec 14:20" is read as local time, so the page formats it back to the same text in any time zone.
+function startedAt(started: string): string {
+  const [day, month, time] = started.split(" ");
+  const [hour, minute] = (time ?? "").split(":").map(Number);
+  return new Date(SAMPLE_YEAR, MONTHS.indexOf(month ?? ""), Number(day), hour, minute).toISOString();
+}
+
+function elapsedSeconds(elapsed: string): number {
+  const [minutes, seconds] = elapsed.split(" ").map((part) => Number.parseInt(part, 10));
+  return (minutes ?? 0) * 60 + (seconds ?? 0);
+}
+
+function toWire(item: WorkItemSummary): WorkItemWire {
+  const { started, elapsed, ...rest } = item;
+  const wire: WorkItemWire = { ...rest, startedAt: startedAt(started) };
+  if (elapsed !== undefined) wire.elapsedSeconds = elapsedSeconds(elapsed);
+  return wire;
+}
+
+// The sample's times of day ("14:20", or "Done · 13:09") on the day the work item started.
+function atClock(started: string, label: string): string {
+  const [day, month] = started.split(" ");
+  const clock = label.slice(-5);
+  return startedAt(`${day} ${month} ${clock}`);
+}
+
+function toEntryWire(item: WorkItemDetail, entry: ChatEntry): RunEntryWire | null {
+  switch (entry.kind) {
+    case "issue":
+      return { kind: "issue", title: entry.title, body: entry.body, label: item.issueLabel, at: atClock(item.started, entry.label) };
+    case "done":
+    case "failed":
+      return { kind: entry.kind, at: atClock(item.started, entry.label), text: entry.text };
+    case "thinking":
+      return null;
+    default:
+      return entry;
+  }
+}
+
+function toDetailWire(item: WorkItemDetail): WorkItemDetailResponse {
+  const { startTime, banner, duration, chat, ...summary } = item;
+  const outcome = chat.find((entry) => entry.kind === "done" || entry.kind === "failed");
+  const response: WorkItemDetailResponse = {
+    seq: 0,
+    ...toWire(summary),
+    run: {
+      startedAt: atClock(item.started, startTime),
+      elapsedSeconds: elapsedSeconds(duration),
+      entries: chat.map((entry) => toEntryWire(item, entry)).filter((entry) => entry !== null),
+    },
+  };
+  if (outcome && "label" in outcome) response.run.endedAt = atClock(item.started, outcome.label);
+  if (item.status === "failed") response.run.failureReason = banner.body;
+  return response;
+}
+
+function workItemAnswer(route: Route): Record<string, Answer> {
+  const id = route.page === "work-item" ? route.id : undefined;
+  if (id === undefined) return {};
+  const path = `/api/work-items/${encodeURIComponent(id)}`;
+  const item = Object.hasOwn(WORK_ITEM_DETAILS, id) ? WORK_ITEM_DETAILS[id] : undefined;
+  return {
+    [`GET ${path}`]: item ? { status: 200, body: toDetailWire(item) } : { status: 404 },
+    [`POST ${path}/retry`]: { status: 204 },
+  };
+}
+
+function workItemsAnswer(route: Route): Answer {
+  const body: WorkItemsResponse = {
+    items: route.flags.has("empty") ? [] : WORK_ITEMS.map(toWire),
+    repos: REPOSITORIES,
+    triggerLabel: TRIGGER_LABEL,
+    github: route.flags.has("github-error") ? { ok: false, error: GITHUB_ERROR } : { ok: true },
+  };
+  return { status: 200, body };
+}
+
+// Handlers are set after the factory returns, so the stream answers on a later task, as EventSource does.
+function quietStreams(failing: boolean): StreamFactory {
+  return () => {
+    const stream: Stream = { onopen: null, onmessage: null, onerror: null, close: () => clearTimeout(timer) };
+    const timer = setTimeout(() => {
+      const event = new Event(failing ? "error" : "open");
+      if (failing) stream.onerror?.(event);
+      else stream.onopen?.(event);
+    }, 0);
+    return stream;
+  };
+}
+
+/**
+ * The server as the fixtures page shows it: signed out on `#token…`, and signing in as `state=` says.
+ * The flag `empty` empties the work items list; `github-error` makes GitHub unreadable.
+ * `#work-item/<id>` answers from the sample's work item details, 404 for any other id; Retry answers 204.
+ * A work item's event stream opens and stays quiet; with the flag `offline` it fails at once, so the chat polls.
+ */
+export function fakeApi(route: Route): Api {
+  const state = route.params.state;
+  return createApi(
+    strictFetch({
+      "GET /api/session": { status: route.page === "token" ? 401 : 204 },
+      "POST /api/session": (state !== undefined && Object.hasOwn(SIGN_IN_ANSWERS, state) && SIGN_IN_ANSWERS[state]) || {
+        status: 204,
+      },
+      "GET /api/work-items": workItemsAnswer(route),
+      ...workItemAnswer(route),
+    }),
+    quietStreams(route.flags.has("offline")),
+  );
+}
+
+/** The states in which the fixtures page pastes the sample token and presses Continue. */
+export const SIGN_IN_STATES = Object.keys(SIGN_IN_ANSWERS);

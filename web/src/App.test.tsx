@@ -1,14 +1,699 @@
-import { render, screen } from "@testing-library/react";
-import { expect, test } from "vitest";
-import { App } from "./App";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { createApi } from "./api";
+import { App, POLL_INTERVAL_MS } from "./App";
+import type { Stream, StreamFactory } from "./lib/feed";
+import { strictFetch, type Answer, type RouteTable } from "./lib/strictFetch";
+import type { WorkItemDetailResponse, WorkItemEventWire, WorkItemWire, WorkItemsResponse } from "./types";
 
-test("Given the empty app When it renders Then its main element is there", () => {
+const TOKEN = "sxk_8f3a1c9e7b2d4f60a5e1c3b7";
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  window.location.hash = "";
+});
+
+function renderApp(routes: RouteTable) {
+  render(<App api={createApi(strictFetch(routes))} />);
+}
+
+async function pasteAndContinue(token: string) {
+  const input = await screen.findByTestId("token-input");
+  fireEvent.change(input, { target: { value: token } });
+  fireEvent.click(screen.getByTestId("token-continue"));
+}
+
+test("Given no session When the app loads Then it shows the token card", async () => {
   // Given
-  const app = <App />;
+  const routes: RouteTable = { "GET /api/session": { status: 401 } };
 
   // When
-  render(app);
+  renderApp(routes);
 
   // Then
-  expect(screen.getByTestId("app")).toBeTruthy();
+  expect(await screen.findByTestId("token-card")).toBeTruthy();
+});
+
+test("Given a session When the app loads Then it shows the app", async () => {
+  // Given
+  const routes: RouteTable = { "GET /api/session": { status: 204 } };
+
+  // When
+  renderApp(routes);
+
+  // Then
+  expect(await screen.findByTestId("sidebar")).toBeTruthy();
+});
+
+test("Given a server that accepts the token When Continue is pressed Then the app shows", async () => {
+  // Given
+  renderApp({
+    "GET /api/session": { status: 401 },
+    "POST /api/session": (request) => ({ status: (request.body as { token: string }).token === TOKEN ? 204 : 401 }),
+  });
+
+  // When
+  await pasteAndContinue(TOKEN);
+
+  // Then
+  expect(await screen.findByTestId("sidebar")).toBeTruthy();
+});
+
+test("Given a server that refuses the token When Continue is pressed Then it says the token is not valid", async () => {
+  // Given
+  renderApp({ "GET /api/session": { status: 401 }, "POST /api/session": { status: 401 } });
+
+  // When
+  await pasteAndContinue(TOKEN);
+
+  // Then
+  expect((await screen.findByTestId("token-error")).textContent).toBe("That token is not valid.");
+});
+
+test("Given a refused token When the error shows Then the pasted token stays in the field", async () => {
+  // Given
+  renderApp({ "GET /api/session": { status: 401 }, "POST /api/session": { status: 401 } });
+
+  // When
+  await pasteAndContinue(TOKEN);
+  await screen.findByTestId("token-error");
+
+  // Then
+  expect((screen.getByTestId("token-input") as HTMLInputElement).value).toBe(TOKEN);
+});
+
+test("Given a locked-out server When Continue is pressed Then it shows the server's minutes and disables Continue", async () => {
+  // Given
+  renderApp({
+    "GET /api/session": { status: 401 },
+    "POST /api/session": { status: 429, body: { retryAfterMinutes: 5 } },
+  });
+
+  // When
+  await pasteAndContinue(TOKEN);
+
+  // Then
+  expect((await screen.findByTestId("token-error")).textContent).toBe("Too many attempts. Try again in 5 minutes.");
+  expect((screen.getByTestId("token-continue") as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("Given a lock-out of 5 minutes When the 5 minutes pass Then Continue signs in again", async () => {
+  // Given
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  let attempts = 0;
+  renderApp({
+    "GET /api/session": { status: 401 },
+    "POST /api/session": () => {
+      attempts += 1;
+      return attempts === 1 ? { status: 429, body: { retryAfterMinutes: 5 } } : { status: 204 };
+    },
+  });
+  await pasteAndContinue(TOKEN);
+  await screen.findByTestId("token-error");
+
+  // When
+  await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+  vi.useRealTimers();
+  await pasteAndContinue(TOKEN);
+
+  // Then
+  expect(await screen.findByTestId("sidebar")).toBeTruthy();
+});
+
+test("Given an unreachable server When Continue is pressed Then it says the server could not be reached", async () => {
+  // Given
+  renderApp({ "GET /api/session": { status: 401 }, "POST /api/session": "network down" });
+
+  // When
+  await pasteAndContinue(TOKEN);
+
+  // Then
+  expect((await screen.findByTestId("token-error")).textContent).toBe("The server could not be reached. Try again.");
+});
+
+const ITEMS: WorkItemWire[] = [
+  {
+    id: "w-2",
+    issue: 52,
+    title: "Add a CSV export to the invoice list",
+    repo: "acme/billing",
+    station: "Build",
+    status: "running",
+    startedAt: "2026-12-03T14:20:00Z",
+    elapsedSeconds: 252,
+  },
+  {
+    id: "w-1",
+    issue: 119,
+    title: "Retry flaky uploads",
+    repo: "acme/layout-studio",
+    station: "Build",
+    status: "failed",
+    startedAt: "2026-12-02T09:30:00Z",
+  },
+];
+
+function workItems(overrides: Partial<WorkItemsResponse> = {}): RouteTable {
+  const body: WorkItemsResponse = {
+    items: ITEMS,
+    repos: ["acme/layout-studio", "acme/billing"],
+    triggerLabel: "ready",
+    github: { ok: true },
+    ...overrides,
+  };
+  return { "GET /api/session": { status: 204 }, "GET /api/work-items": { status: 200, body } };
+}
+
+test("Given a server with no work items When the list loads Then the empty state names each repository and the label", async () => {
+  // Given
+  const routes = workItems({ items: [], repos: ["acme/layout-studio", "acme/billing"], triggerLabel: "ready" });
+
+  // When
+  renderApp(routes);
+
+  // Then
+  const how = within(await screen.findByTestId("work-items-empty")).getByTestId("work-items-empty-how");
+  expect(how.textContent).toContain("acme/layout-studio");
+  expect(how.textContent).toContain("acme/billing");
+  expect(how.querySelector(".wi-label")?.textContent).toBe("ready");
+});
+
+test("Given GitHub can't be read When the list loads Then it shows the GitHub error and still lists the work items", async () => {
+  // Given
+  const routes = workItems({ github: { ok: false, error: { tool: "gh", fix: "gh auth login" } } });
+
+  // When
+  renderApp(routes);
+
+  // Then
+  const error = await screen.findByTestId("work-items-github-error");
+  expect(error.textContent).toContain("gh is not signed in");
+  expect(error.textContent).toContain("Run gh auth login");
+  const list = screen.getByTestId("work-items-list");
+  expect(within(list).getByTestId("work-item-row-w-2")).toBeTruthy();
+  expect(within(list).getByTestId("work-item-row-w-1")).toBeTruthy();
+});
+
+test("Given a loaded list When typing in the search Then only titles that match show and the count says so", async () => {
+  // Given
+  renderApp(workItems());
+  const search = await screen.findByTestId("work-items-search");
+  expect(screen.getByTestId("work-items-count").textContent).toBe("2 work items");
+
+  // When
+  fireEvent.change(search, { target: { value: "csv" } });
+
+  // Then
+  await waitFor(() => expect(screen.getByTestId("work-items-count").textContent).toBe("1 match"));
+  expect(screen.getByTestId("work-item-row-w-2")).toBeTruthy();
+  expect(screen.queryByTestId("work-item-row-w-1")).toBeNull();
+});
+
+test("Given a search with no matching title When the list loads Then it says no work items match", async () => {
+  // Given
+  window.location.hash = "#work-items/q=zzz";
+
+  // When
+  renderApp(workItems());
+
+  // Then
+  expect((await screen.findByTestId("work-items-no-match")).textContent).toContain("No work items match “zzz”");
+  expect(screen.getByTestId("work-items-list").children).toHaveLength(0);
+});
+
+const FAILED_ITEM: WorkItemDetailResponse = {
+  ...ITEMS[1]!,
+  seq: 1,
+  run: {
+    startedAt: "2026-12-02T09:30:00Z",
+    endedAt: "2026-12-02T10:00:00Z",
+    elapsedSeconds: 1800,
+    failureReason: "Stopped at the 30-minute time limit.",
+    entries: [{ kind: "failed", at: "2026-12-02T10:00:00Z", text: "Stopped at the 30-minute time limit." }],
+  },
+};
+
+test("Given a work item the server does not know When its page loads Then it shows not found with a way back to the list", async () => {
+  // Given
+  window.location.hash = "#work-item/w-999";
+
+  // When
+  renderApp({ "GET /api/session": { status: 204 }, "GET /api/work-items/w-999": { status: 404 } });
+
+  // Then
+  expect(await screen.findByTestId("work-item-not-found")).toBeTruthy();
+  expect(screen.getByTestId("work-item-back").getAttribute("href")).toBe("#work-items");
+});
+
+test("Given a work item started by the label triage When its page loads Then the Issue section names triage", async () => {
+  // Given
+  window.location.hash = "#work-item/w-1";
+  const issue = { kind: "issue", title: "Export invoices", body: "As CSV.", label: "triage", at: "2026-12-02T09:30:00Z" } as const;
+  const item: WorkItemDetailResponse = { ...FAILED_ITEM, run: { ...FAILED_ITEM.run, entries: [issue, ...FAILED_ITEM.run.entries] } };
+
+  // When
+  renderApp({ "GET /api/session": { status: 204 }, "GET /api/work-items/w-1": { status: 200, body: item } });
+
+  // Then
+  const section = await screen.findByTestId("work-item-issue-section");
+  expect(section.textContent).toContain("labelled triage");
+});
+
+test("Given a failed work item When Retry is clicked Then it asks the server to retry it and shows the item running", async () => {
+  // Given
+  window.location.hash = "#work-item/w-1";
+  const rerun: WorkItemDetailResponse = {
+    ...FAILED_ITEM,
+    status: "running",
+    elapsedSeconds: 3,
+    seq: 2,
+    run: { startedAt: "2026-12-02T10:05:00Z", elapsedSeconds: 3, entries: [] },
+  };
+  let retried = false;
+  renderApp({
+    "GET /api/session": { status: 204 },
+    "GET /api/work-items/w-1": () => ({ status: 200, body: retried ? rerun : FAILED_ITEM }),
+    "POST /api/work-items/w-1/retry": () => {
+      retried = true;
+      return { status: 204 };
+    },
+  });
+
+  // When
+  fireEvent.click(await screen.findByTestId("work-item-retry"));
+
+  // Then
+  await waitFor(() => expect(screen.getByTestId("status-title").textContent).toBe("Build is running"));
+});
+
+test("Given an unreachable server When the list loads Then it shows the offline banner, then the list once the server answers", async () => {
+  // Given
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  let loads = 0;
+  renderApp({
+    "GET /api/session": { status: 204 },
+    "GET /api/work-items": () => {
+      loads += 1;
+      if (loads === 1) return "network down";
+      return { status: 200, body: { items: ITEMS, repos: ["acme/web"], triggerLabel: "ready", github: { ok: true } } };
+    },
+  });
+  await screen.findByTestId("offline-banner");
+
+  // When
+  await advance(POLL_INTERVAL_MS);
+
+  // Then
+  expect(await screen.findByTestId("work-items-list")).toBeTruthy();
+  expect(screen.queryByTestId("offline-banner")).toBeNull();
+});
+
+test("Given an unreachable server When a work item's page loads Then it shows the item once the server answers", async () => {
+  // Given
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  window.location.hash = "#work-item/w-1";
+  let loads = 0;
+  renderApp({
+    "GET /api/session": { status: 204 },
+    "GET /api/work-items/w-1": () => {
+      loads += 1;
+      return loads === 1 ? "network down" : { status: 200, body: FAILED_ITEM };
+    },
+  });
+  await screen.findByTestId("offline-banner");
+
+  // When
+  await advance(POLL_INTERVAL_MS);
+
+  // Then
+  expect((await screen.findByTestId("status-title")).textContent).toBe("Build failed");
+  expect(screen.queryByTestId("offline-banner")).toBeNull();
+});
+
+test("Given a work item whose Retry did not reach the server When Retry is pressed again Then the item runs", async () => {
+  // Given
+  window.location.hash = "#work-item/w-1";
+  let posts = 0;
+  const rerun: WorkItemDetailResponse = { ...FAILED_ITEM, status: "running", seq: 2, run: { ...FAILED_ITEM.run, entries: [] } };
+  renderApp({
+    "GET /api/session": { status: 204 },
+    "GET /api/work-items/w-1": () => ({ status: 200, body: posts >= 2 ? rerun : FAILED_ITEM }),
+    "POST /api/work-items/w-1/retry": () => {
+      posts += 1;
+      return posts === 1 ? "network down" : { status: 204 };
+    },
+  });
+  fireEvent.click(await screen.findByTestId("work-item-retry"));
+  await screen.findByTestId("work-item-retry-failed");
+
+  // When
+  fireEvent.click(screen.getByTestId("work-item-retry"));
+
+  // Then
+  await waitFor(() => expect(screen.getByTestId("status-title").textContent).toBe("Build is running"));
+  expect(screen.queryByTestId("work-item-retry-failed")).toBeNull();
+});
+
+test("Given a server answering 503 When the list loads Then it shows the list once the server answers 200", async () => {
+  // Given
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  let loads = 0;
+  renderApp({
+    "GET /api/session": { status: 204 },
+    "GET /api/work-items": () => {
+      loads += 1;
+      if (loads === 1) return { status: 503 };
+      return { status: 200, body: { items: ITEMS, repos: ["acme/web"], triggerLabel: "ready", github: { ok: true } } };
+    },
+  });
+  await screen.findByTestId("offline-banner");
+
+  // When
+  await advance(POLL_INTERVAL_MS);
+
+  // Then
+  expect(await screen.findByTestId("work-items-list")).toBeTruthy();
+});
+
+// An answer the test gives when it chooses, to put responses and stream events in a set order.
+function deferred() {
+  let give: (answer: Answer) => void = () => {};
+  const answer = new Promise<Answer>((resolve) => (give = resolve));
+  return { answer, give: (a: Answer) => act(async () => give(a)) };
+}
+
+// Event streams the test drives by hand: each one stays silent until told to open, fail or send.
+function fakeStreams() {
+  const opened: { url: string; stream: Stream }[] = [];
+  const factory: StreamFactory = (url) => {
+    const stream: Stream = { onopen: null, onmessage: null, onerror: null, close: () => {} };
+    opened.push({ url, stream });
+    return stream;
+  };
+  const latest = () => {
+    const last = opened.at(-1);
+    if (!last) throw new Error("no stream was opened");
+    return last.stream;
+  };
+  return {
+    factory,
+    urls: () => opened.map((o) => o.url),
+    open: () => act(() => latest().onopen?.(new Event("open"))),
+    fail: () => act(() => latest().onerror?.(new Event("error"))),
+    send: (event: WorkItemEventWire) =>
+      act(() => latest().onmessage?.(new MessageEvent("message", { data: JSON.stringify(event) }))),
+  };
+}
+
+const RUNNING_ITEM: WorkItemDetailResponse = {
+  ...ITEMS[0]!,
+  seq: 1,
+  run: {
+    startedAt: "2026-12-03T14:20:00Z",
+    elapsedSeconds: 252,
+    entries: [{ kind: "message", text: "I’ll read the invoice export first." }],
+  },
+};
+
+const SECOND_MESSAGE = { kind: "message", text: "Adding the CSV writer now." } as const;
+
+const RUNNING_ITEM_LATER: WorkItemDetailResponse = {
+  ...RUNNING_ITEM,
+  seq: 2,
+  run: { ...RUNNING_ITEM.run, entries: [...RUNNING_ITEM.run.entries, SECOND_MESSAGE] },
+};
+
+const runningItem = (): Answer => ({ status: 200, body: RUNNING_ITEM });
+
+// Opens w-2's chat; `answer` gives the nth GET of the work item.
+function renderChat(streams: StreamFactory, answer: (n: number) => Answer | Promise<Answer> = runningItem) {
+  window.location.hash = "#work-item/w-2/agent=build";
+  const loads = { count: 0 };
+  const routes: RouteTable = {
+    "GET /api/session": { status: 204 },
+    "GET /api/work-items/w-2": () => {
+      loads.count += 1;
+      return answer(loads.count);
+    },
+  };
+  render(<App api={createApi(strictFetch(routes), streams)} />);
+  return loads;
+}
+
+async function advance(ms: number) {
+  await act(() => vi.advanceTimersByTimeAsync(ms));
+}
+
+test("Given an open chat When a new entry arrives on the stream Then the output shows the message", async () => {
+  // Given
+  const streams = fakeStreams();
+  renderChat(streams.factory);
+  await screen.findByTestId("work-item-entry-1");
+  streams.open();
+
+  // When
+  streams.send({ type: "entry", seq: 2, entry: SECOND_MESSAGE });
+
+  // Then
+  const output = screen.getByTestId("work-item-output");
+  expect(within(output).getByTestId("work-item-entry-2").textContent).toContain("Adding the CSV writer now.");
+  expect(streams.urls()).toEqual(["/api/work-items/w-2/events"]);
+});
+
+test("Given an open chat When its status changes to failed Then the header says failed", async () => {
+  // Given
+  const streams = fakeStreams();
+  renderChat(streams.factory);
+  await screen.findByTestId("agent-sub");
+  streams.open();
+
+  // When
+  streams.send({ type: "status", seq: 2, status: "failed" });
+
+  // Then
+  expect(screen.getByTestId("agent-sub").textContent).toContain("failed");
+  expect(screen.queryByTestId("work-item-thinking")).toBeNull();
+});
+
+test("Given a chat whose first answer is late When an entry arrives before it Then the entry shows after the answer", async () => {
+  // Given
+  const streams = fakeStreams();
+  const first = deferred();
+  renderChat(streams.factory, () => first.answer);
+  await waitFor(() => expect(streams.urls()).toHaveLength(1));
+  streams.open();
+  streams.send({ type: "entry", seq: 2, entry: SECOND_MESSAGE });
+
+  // When
+  await first.give({ status: 200, body: RUNNING_ITEM });
+
+  // Then
+  const output = await screen.findByTestId("work-item-output");
+  expect(within(output).getByTestId("work-item-entry-2").textContent).toContain("Adding the CSV writer now.");
+});
+
+test("Given a poll in flight when the stream returns with a new entry When the poll answers Then the entry stays", async () => {
+  // Given
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const streams = fakeStreams();
+  const poll = deferred();
+  const loads = renderChat(streams.factory, (n) => (n === 1 ? runningItem() : poll.answer));
+  await screen.findByTestId("work-item-output");
+  streams.fail();
+  await advance(POLL_INTERVAL_MS);
+  await waitFor(() => expect(loads.count).toBe(2));
+  streams.open();
+  streams.send({ type: "entry", seq: 2, entry: SECOND_MESSAGE });
+
+  // When
+  await poll.give({ status: 200, body: RUNNING_ITEM });
+
+  // Then
+  expect(screen.getByTestId("work-item-entry-2").textContent).toContain("Adding the CSV writer now.");
+});
+
+test("Given an open chat When the stream drops Then the offline banner shows and the poll's answer adds the new entry", async () => {
+  // Given
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const streams = fakeStreams();
+  const loads = renderChat(streams.factory, (n) => (n <= 2 ? runningItem() : { status: 200, body: RUNNING_ITEM_LATER }));
+  await screen.findByTestId("work-item-output");
+  streams.open();
+  await waitFor(() => expect(loads.count).toBe(2));
+  expect(screen.queryByTestId("work-item-entry-2")).toBeNull();
+
+  // When
+  streams.fail();
+  await advance(POLL_INTERVAL_MS);
+
+  // Then
+  expect(screen.getByTestId("offline-banner")).toBeTruthy();
+  expect((await screen.findByTestId("work-item-entry-2")).textContent).toContain("Adding the CSV writer now.");
+});
+
+test("Given a dropped stream that is polling When the stream opens again Then the banner hides and polling stops", async () => {
+  // Given
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const streams = fakeStreams();
+  const loads = renderChat(streams.factory);
+  await screen.findByTestId("work-item-output");
+  streams.fail();
+  await advance(POLL_INTERVAL_MS);
+  await waitFor(() => expect(loads.count).toBe(2));
+
+  // When
+  streams.open();
+  await waitFor(() => expect(loads.count).toBe(3));
+  await advance(2 * POLL_INTERVAL_MS);
+
+  // Then
+  expect(screen.queryByTestId("offline-banner")).toBeNull();
+  expect(loads.count).toBe(3);
+});
+
+test("Given a stream that drops and comes back before any poll When it stays quiet Then the change made meanwhile shows", async () => {
+  // Given
+  const streams = fakeStreams();
+  const loads = renderChat(streams.factory, (n) => (n <= 2 ? runningItem() : { status: 200, body: RUNNING_ITEM_LATER }));
+  await screen.findByTestId("work-item-output");
+  streams.open();
+  await waitFor(() => expect(loads.count).toBe(2));
+  streams.fail();
+  expect(screen.queryByTestId("work-item-entry-2")).toBeNull();
+
+  // When
+  streams.open();
+
+  // Then
+  expect((await screen.findByTestId("work-item-entry-2")).textContent).toContain("Adding the CSV writer now.");
+});
+
+test("Given a run that failed before the stream listened When the stream opens and stays quiet Then the chat says failed", async () => {
+  // Given
+  const streams = fakeStreams();
+  const failed: WorkItemDetailResponse = { ...RUNNING_ITEM, status: "failed", seq: 2 };
+  renderChat(streams.factory, (n) => (n === 1 ? runningItem() : { status: 200, body: failed }));
+  await screen.findByTestId("work-item-output");
+
+  // When
+  streams.open();
+
+  // Then
+  await waitFor(() => expect(screen.getByTestId("agent-sub").textContent).toContain("failed"));
+});
+
+test("Given a quiet reconnect whose first ask gets 503 When the next poll gets 200 Then the change made meanwhile shows", async () => {
+  // Given
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const streams = fakeStreams();
+  const loads = renderChat(streams.factory, (n) => {
+    if (n <= 2) return runningItem();
+    return n === 3 ? { status: 503 } : { status: 200, body: RUNNING_ITEM_LATER };
+  });
+  await screen.findByTestId("work-item-output");
+  streams.open();
+  await waitFor(() => expect(loads.count).toBe(2));
+  streams.fail();
+  streams.open();
+  await waitFor(() => expect(loads.count).toBe(3));
+  expect(screen.queryByTestId("work-item-entry-2")).toBeNull();
+
+  // When
+  await advance(POLL_INTERVAL_MS);
+
+  // Then
+  expect((await screen.findByTestId("work-item-entry-2")).textContent).toContain("Adding the CSV writer now.");
+});
+
+test("Given a failed chat When the stream says it runs again Then the new run replaces the old outcome", async () => {
+  // Given
+  const streams = fakeStreams();
+  window.location.hash = "#work-item/w-1/agent=build";
+  const rerun: WorkItemDetailResponse = { ...FAILED_ITEM, status: "running", seq: 2, run: { ...FAILED_ITEM.run, entries: [] } };
+  let loads = 0;
+  const routes: RouteTable = {
+    "GET /api/session": { status: 204 },
+    "GET /api/work-items/w-1": () => {
+      loads += 1;
+      return { status: 200, body: loads <= 2 ? FAILED_ITEM : rerun };
+    },
+  };
+  render(<App api={createApi(strictFetch(routes), streams.factory)} />);
+  await screen.findByTestId("work-item-failed");
+  streams.open();
+  await waitFor(() => expect(loads).toBe(2));
+
+  // When
+  streams.send({ type: "status", seq: 2, status: "running" });
+
+  // Then
+  await waitFor(() => expect(screen.queryByTestId("work-item-failed")).toBeNull());
+  expect(screen.getByTestId("agent-sub").textContent).toContain("running");
+});
+
+test("Given a reconnect that sends seq 3 before the answer holding seq 2 When that answer comes Then both entries show", async () => {
+  // Given
+  const streams = fakeStreams();
+  const late = deferred();
+  renderChat(streams.factory, (n) => (n === 1 ? runningItem() : late.answer));
+  await screen.findByTestId("work-item-output");
+  streams.open();
+  streams.fail();
+  streams.open();
+  streams.send({ type: "entry", seq: 3, entry: { kind: "message", text: "Tests pass." } });
+
+  // When
+  await late.give({ status: 200, body: RUNNING_ITEM_LATER });
+
+  // Then
+  expect(screen.getByTestId("work-item-entry-2").textContent).toContain("Adding the CSV writer now.");
+  expect(screen.getByTestId("work-item-entry-3").textContent).toContain("Tests pass.");
+});
+
+test("Given a server answering 503 When the chat loads Then it shows the chat once the server answers 200", async () => {
+  // Given
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const streams = fakeStreams();
+  const loads = renderChat(streams.factory, (n) => (n === 1 ? { status: 503 } : runningItem()));
+  await waitFor(() => expect(loads.count).toBe(1));
+  await screen.findByTestId("offline-banner");
+
+  // When
+  await advance(POLL_INTERVAL_MS);
+
+  // Then
+  expect(await screen.findByTestId("work-item-entry-1")).toBeTruthy();
+});
+
+test("Given a failed chat whose Retry did not reach the server When Retry is pressed again Then the item runs", async () => {
+  // Given
+  const streams = fakeStreams();
+  window.location.hash = "#work-item/w-1/agent=build";
+  let posts = 0;
+  const rerun: WorkItemDetailResponse = { ...FAILED_ITEM, status: "running", seq: 2, run: { ...FAILED_ITEM.run, entries: [] } };
+  render(
+    <App
+      api={createApi(
+        strictFetch({
+          "GET /api/session": { status: 204 },
+          "GET /api/work-items/w-1": () => ({ status: 200, body: posts >= 2 ? rerun : FAILED_ITEM }),
+          "POST /api/work-items/w-1/retry": () => {
+            posts += 1;
+            return posts === 1 ? "network down" : { status: 204 };
+          },
+        }),
+        streams.factory,
+      )}
+    />,
+  );
+  fireEvent.click(await screen.findByTestId("work-item-retry"));
+  await screen.findByTestId("work-item-retry-failed");
+
+  // When
+  fireEvent.click(screen.getByTestId("work-item-retry"));
+
+  // Then
+  await waitFor(() => expect(screen.getByTestId("agent-sub").textContent).toContain("running"));
+  expect(screen.queryByTestId("work-item-retry-failed")).toBeNull();
 });

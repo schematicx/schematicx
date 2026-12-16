@@ -1,0 +1,43 @@
+import type { Fetcher } from "../api";
+
+/** A route's answer: a status with an optional JSON body, or no answer at all. */
+export type Answer = { status: number; body?: unknown } | "network down";
+
+export interface SentRequest {
+  method: string;
+  path: string;
+  body: unknown;
+}
+
+/** Keyed by `"<METHOD> <path>"`, e.g. `"POST /api/session"`; a function may answer later by returning a promise. */
+export type RouteTable = Record<string, Answer | ((request: SentRequest) => Answer | Promise<Answer>)>;
+
+const NO_BODY_STATUSES = new Set([101, 204, 205, 304]);
+
+function parseBody(body: RequestInit["body"]): unknown {
+  if (body === undefined || body === null) return undefined;
+  if (typeof body !== "string") throw new TypeError("strictFetch: only string request bodies are supported");
+  return JSON.parse(body);
+}
+
+/**
+ * A fetcher that answers like the browser's fetch from a fixed route table, and rejects with a TypeError for a
+ * route the table does not have, so a test fails on a call it did not expect.
+ */
+export function strictFetch(routes: RouteTable): Fetcher {
+  return async (path, init) => {
+    const method = (init?.method ?? "GET").toUpperCase();
+    const key = `${method} ${path}`;
+    const route = Object.hasOwn(routes, key) ? routes[key] : undefined;
+    if (route === undefined) throw new TypeError(`strictFetch: no route for ${key}`);
+    const answer = typeof route === "function" ? await route({ method, path, body: parseBody(init?.body) }) : route;
+    if (answer === "network down") throw new TypeError("Failed to fetch");
+    if (NO_BODY_STATUSES.has(answer.status) || answer.body === undefined) {
+      return new Response(null, { status: answer.status });
+    }
+    return new Response(JSON.stringify(answer.body), {
+      status: answer.status,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+}
