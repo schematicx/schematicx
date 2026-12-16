@@ -137,6 +137,17 @@ func TestStreamParser_TurnsRecordedLinesIntoEntriesInOrder(t *testing.T) {
 			}}}},
 		},
 		{
+			name: "a later group whose results all came is emitted while an earlier one still waits",
+			lines: []string{
+				toolUse("a", "Read", `{"file_path":"a.go"}`),
+				toolUse("b", "Read", `{"file_path":"b.go"}`),
+				toolResult("b", `"package b"`),
+			},
+			want: []parsedEntry{{Kind: "tools", Data: run.ToolsData{Tools: []run.ToolCall{
+				{Name: "Read", Arg: "b.go", Detail: "package b", State: "ok"},
+			}}}},
+		},
+		{
 			name:  "a tool call without its result yet gives no entry",
 			lines: []string{toolUse("t1", "Read", `{"file_path":"a.go"}`)},
 			want:  nil,
