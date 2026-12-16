@@ -139,6 +139,40 @@ func TestCheck_FailsOnTwoFactoriesWhoseLettersMakeOneRef(t *testing.T) {
 	}
 }
 
+func TestCheck_FailsOnAWaitsForValueThatIsNotImplemented(t *testing.T) {
+	// Given a station that waits for a spec PR to merge
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolor: red\n")
+	writeFile(t, dir, "factories/minimal/stations/spec.md",
+		"---\nstarts_on: { label: ready }\nwaits_for: spec_pr_merged\nnext: end\n---\nS.\n")
+
+	// When checking it
+	code, stdout, stderr := runCommand("check", dir)
+
+	// Then it prints the file, waits_for and that the value is not implemented yet, and exits 1
+	want := filepath.Join(dir, "factories/minimal/stations/spec.md") + ": waits_for: spec_pr_merged is not implemented yet\n"
+	if code != 1 || stdout != "" || stderr != want {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 1, empty, %q", code, stdout, stderr, want)
+	}
+}
+
+func TestCheck_FailsOnAWaitStationWithTools(t *testing.T) {
+	// Given a front-matter-only wait station that lists a tool
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolor: red\n")
+	writeFile(t, dir, "factories/minimal/stations/answer.md", "---\nstarts_on: { label: ready }\nnext: approve\n---\nA.\n")
+	writeFile(t, dir, "factories/minimal/stations/approve.md", "---\nwaits_for: person_approval\ntools: [Bash]\nnext: end\n---\n")
+
+	// When checking it
+	code, stdout, stderr := runCommand("check", dir)
+
+	// Then it prints the wait station's file and the tools key, and exits 1
+	wantPrefix := filepath.Join(dir, "factories/minimal/stations/approve.md") + ": tools: a wait station has no agent"
+	if code != 1 || stdout != "" || !strings.HasPrefix(stderr, wantPrefix) {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 1, empty, prefix %q", code, stdout, stderr, wantPrefix)
+	}
+}
+
 func writeFile(t *testing.T, dir, name, content string) {
 	t.Helper()
 	path := filepath.Join(dir, filepath.FromSlash(name))
