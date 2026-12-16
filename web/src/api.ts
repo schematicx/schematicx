@@ -1,6 +1,6 @@
-import type { WorkItemSummary } from "./data/types";
-import { toWorkItemSummary } from "./lib/workItems";
-import type { SignInLocked, SignInRequest, WorkItemsResponse } from "./types";
+import type { WorkItemDetail, WorkItemSummary } from "./data/types";
+import { toWorkItemDetail, toWorkItemSummary } from "./lib/workItems";
+import type { SignInLocked, SignInRequest, WorkItemDetailResponse, WorkItemsResponse } from "./types";
 
 /** The one way to reach the server: the browser's fetch, or a fake in tests and on the fixtures page. */
 export type Fetcher = (path: string, init?: RequestInit) => Promise<Response>;
@@ -24,10 +24,16 @@ export interface WorkItemList {
 
 export type WorkItemsResult = { kind: "ok"; list: WorkItemList } | { kind: "offline" };
 
+export type WorkItemResult = { kind: "ok"; item: WorkItemDetail } | { kind: "not-found" } | { kind: "offline" };
+
+export type RetryResult = { kind: "ok" } | { kind: "offline" };
+
 export interface Api {
   signIn(token: string): Promise<SignInResult>;
   getSession(): Promise<SessionStatus>;
   getWorkItems(): Promise<WorkItemsResult>;
+  getWorkItem(id: string): Promise<WorkItemResult>;
+  retryWorkItem(id: string): Promise<RetryResult>;
 }
 
 export class UnexpectedResponseError extends Error {
@@ -101,6 +107,29 @@ export function createApi(fetcher: Fetcher = (path, init) => fetch(path, init)):
           githubError: !body.github.ok && body.github.error ? body.github.error : null,
         },
       };
+    },
+
+    /**
+     * GET /api/work-items/{id}: 200 the work item with its run and the run's entries (see WorkItemDetailResponse),
+     * 404 no work item with that id.
+     */
+    async getWorkItem(id) {
+      const path = `/api/work-items/${encodeURIComponent(id)}`;
+      const res = await send(fetcher, path);
+      if (res === "offline") return { kind: "offline" };
+      if (res.status === 404) return { kind: "not-found" };
+      if (res.status !== 200) throw new UnexpectedResponseError(`GET ${path}`, res.status);
+      const body = (await res.json()) as WorkItemDetailResponse;
+      return { kind: "ok", item: toWorkItemDetail(body) };
+    },
+
+    /** POST /api/work-items/{id}/retry: 204 the work item's failed station runs again. */
+    async retryWorkItem(id) {
+      const path = `/api/work-items/${encodeURIComponent(id)}/retry`;
+      const res = await send(fetcher, path, { method: "POST" });
+      if (res === "offline") return { kind: "offline" };
+      if (res.status !== 204) throw new UnexpectedResponseError(`POST ${path}`, res.status);
+      return { kind: "ok" };
     },
   };
 }
