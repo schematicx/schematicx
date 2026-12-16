@@ -253,3 +253,13 @@ WHERE id = ? AND status = 'waiting' AND waits_on_spawns = 1;
 
 -- name: SessionAndTokensOfRun :one
 SELECT session_id, input_tokens, output_tokens FROM runs WHERE id = ?;
+
+-- name: SpawnTally :one
+SELECT CAST(COALESCE(SUM(s.collected = 0), 0) AS INTEGER) AS uncollected,
+    CAST(COUNT(s.id) AS INTEGER) AS total,
+    CAST(COALESCE(SUM(s.station = CAST(sqlc.arg(station) AS TEXT)), 0) AS INTEGER) AS at_station
+FROM runs agent
+JOIN runs spawner ON spawner.work_item_id = agent.work_item_id AND spawner.station = agent.station
+    AND spawner.agent_number = agent.agent_number
+JOIN runs s ON s.parent_run_id = spawner.id
+WHERE agent.id = sqlc.arg(run_id);

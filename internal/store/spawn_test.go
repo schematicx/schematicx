@@ -232,3 +232,72 @@ func TestReplyToRun_RefusesARunWaitingOnItsSpawns(t *testing.T) {
 		t.Errorf("reply = %v, want ErrStatusDiffers", err)
 	}
 }
+
+func TestSpawnTally_CountsTheSpawnsOfEveryRunOfTheAgentButNotThoseOfItsSpawns(t *testing.T) {
+	// Given G-1 whose first run of agent 1 spawned two reviews and a docs run and failed, whose retry of the same agent
+	// spawned one review, and whose first review spawned a docs run of its own
+	s := openRunStore(t)
+	first, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	spawn := func(parent int64, station string) int64 {
+		t.Helper()
+		id, _, err := s.SpawnRun(t.Context(), parent, station, "Look", "Look at it.", admitted)
+		if err != nil {
+			t.Fatalf("spawn: %v", err)
+		}
+		return id
+	}
+	review := spawn(first, "review")
+	spawn(first, "review")
+	spawn(first, "docs")
+	spawn(review, "docs")
+	if _, err := s.EndRun(t.Context(), first, run.Failed, "boom", admitted); err != nil {
+		t.Fatalf("end run: %v", err)
+	}
+	if _, err := s.QueueRun(t.Context(), "G", 1, run.Failed, admitted); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	second, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start retry: %v", err)
+	}
+	spawn(second, "review")
+
+	// When tallying the spawns at review of the retry's agent
+	got, err := s.SpawnTally(t.Context(), second, "review")
+	if err != nil {
+		t.Fatalf("tally: %v", err)
+	}
+
+	// Then the agent has four uncollected spawns, four in all and three at review
+	if diff := cmp.Diff(run.SpawnTally{Uncollected: 4, Total: 4, AtStation: 3}, got); diff != "" {
+		t.Errorf("tally (-want +got):\n%s", diff)
+	}
+}
+
+func TestSpawnTally_CountsCollectedSpawnsInTheTotalOnly(t *testing.T) {
+	// Given a spawner whose two review spawns ended and were collected
+	s := openRunStore(t)
+	spawner, first, second := spawnerWithTwoSpawns(t, s)
+	if _, err := s.ParkRunOnSpawns(t.Context(), spawner); err != nil {
+		t.Fatalf("park: %v", err)
+	}
+	endSpawn(t, s, first, run.Done, "", run.Finish{Summary: "Fine.", Short: "fine"})
+	endSpawn(t, s, second, run.Done, "", run.Finish{Summary: "Fine.", Short: "fine"})
+	if _, err := s.CollectSpawns(t.Context(), spawner); err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+
+	// When tallying its spawns at review
+	got, err := s.SpawnTally(t.Context(), spawner, "review")
+	if err != nil {
+		t.Fatalf("tally: %v", err)
+	}
+
+	// Then none is uncollected, and both count in all and at review
+	if diff := cmp.Diff(run.SpawnTally{Total: 2, AtStation: 2}, got); diff != "" {
+		t.Errorf("tally (-want +got):\n%s", diff)
+	}
+}

@@ -283,6 +283,14 @@ type QueuedSpawn struct {
 	Depth     int
 }
 
+// SpawnTally counts the spawns of every run of one agent: those whose results are not collected yet, all of them, and
+// those at one station.
+type SpawnTally struct {
+	Uncollected int
+	Total       int
+	AtStation   int
+}
+
 // WaitingSpawner is a run that waits on its spawns, every one of which it has not collected having ended: its work
 // item and, when it is a spawned run itself, its own spawn.
 type WaitingSpawner struct {

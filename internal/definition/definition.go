@@ -465,6 +465,29 @@ func (s Station) IsWaitStation() bool {
 	return s.WaitsFor != "" && strings.TrimSpace(s.Prompt) == ""
 }
 
+// IsReviewStation reports whether the station reviews: an agent station that lists read_pr and none of Edit, Write
+// and Bash, so it reads the PR and cannot change it.
+func (s Station) IsReviewStation() bool {
+	if s.IsWaitStation() || !s.lists("read_pr") {
+		return false
+	}
+	return !s.lists("Edit") && !s.lists("Write") && !s.lists("Bash")
+}
+
+func (s Station) lists(tool string) bool {
+	return slices.ContainsFunc(s.Tools, func(t Tool) bool { return t.Name == tool })
+}
+
+// MergeStation returns the factory's station that lists merge_pr, false when none does.
+func MergeStation(factory Factory) (Station, bool) {
+	for _, station := range factory.Stations {
+		if station.lists("merge_pr") {
+			return station, true
+		}
+	}
+	return Station{}, false
+}
+
 // checkWorktree refuses a pushing tool on a station without a worktree tool, as it would have no branch to push.
 func (r *reader) checkWorktree(file string, tools []Tool) {
 	listed := map[string]bool{}

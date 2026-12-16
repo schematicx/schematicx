@@ -149,6 +149,24 @@ Otherwise the run moves to `waiting` on its spawns, and the agent's turn ends. A
 no working slot, so its queued spawns can start, and it keeps its worktree and claude session; a person cannot reply to
 it.
 
+### Spawn limits
+
+Spawning stays bounded. An agent is its work item, station and agent number, so its limits count over every run of
+it, resumed or retried. After the checks of its arguments, `spawn` refuses with the first limit that applies, in this
+order, and stores no run:
+
+1. A spawn of a spawn of a spawn: spawns go at most 2 levels deep. A spawn at depth 2 gets
+   `Not spawned: spawns go at most 2 levels deep, and you are a spawn at depth 2.`
+2. At most 4 spawns whose results the agent has not collected yet:
+   `Not spawned: at most 4 spawns may wait at once per agent.` Once `wait` collects them, the agent may spawn again.
+3. At most 12 spawns in all, collected ones too: `Not spawned: an agent may make at most 12 spawns in all.`
+4. At most 4 spawns at a review station, so a build and its review cannot loop forever:
+   `Not spawned: an agent may spawn <station> at most 4 times. Call finish with outcome failed and say in the summary
+   why the review still fails.` A review station is an agent station that lists `read_pr` and none of `Edit`, `Write`
+   and `Bash` (see "What follows from the tools" in [definition.md](definition.md)).
+
+The count and the new run are stored under the work item's lock, so two spawn calls cannot both pass a limit.
+
 ### Resume with spawns
 
 Each time the engine looks for work, before queued spawns and new work items, it looks for runs waiting on their spawns

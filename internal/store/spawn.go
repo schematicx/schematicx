@@ -109,6 +109,18 @@ func (s *Store) SetSpawnBranch(ctx context.Context, runID int64, branch string) 
 	return nil
 }
 
+// SpawnTally counts the spawns of every run of the agent of run runID (its work item, station and agent number): those
+// not collected yet, all of them, and those at station. Recreates RunQueries.spawnTally of the old engine at 723c29a5.
+func (s *Store) SpawnTally(ctx context.Context, runID int64, station string) (run.SpawnTally, error) {
+	row, err := New(s.reader).SpawnTally(ctx, SpawnTallyParams{Station: station, RunID: runID})
+	if err != nil {
+		return run.SpawnTally{}, fmt.Errorf("tally spawns of run %d's agent: %w", runID, err)
+	}
+	return run.SpawnTally{
+		Uncollected: int(row.Uncollected), Total: int(row.Total), AtStation: int(row.AtStation),
+	}, nil
+}
+
 // CountUncollectedSpawns returns how many runs the run runID spawned whose results it has not collected, ended or not.
 func (s *Store) CountUncollectedSpawns(ctx context.Context, runID int64) (int, error) {
 	n, err := New(s.reader).CountUncollectedSpawns(ctx, sql.NullInt64{Int64: runID, Valid: true})
