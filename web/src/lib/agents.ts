@@ -20,3 +20,24 @@ export function findAgent<A extends AgentKey>(agents: readonly A[], param: strin
   return agents.find((agent) => agentParam(agents, agent) === param);
 }
 
+
+/**
+ * The agent a chat address's `agent=` opens: "<station>" for the newest agent at that station, "<station>-<k>" for its
+ * agent k, or undefined when there is none.
+ */
+export function chatAgent<A extends AgentKey>(agents: readonly A[], param: string): A | undefined {
+  const found = findAgent(agents, param);
+  if (found) return found;
+  const numbered = /^(.+)-(\d+)$/.exec(param);
+  if (numbered) {
+    const [, station, number] = numbered;
+    const agent = agents.find((a) => a.station.toLowerCase() === station && a.number === Number(number));
+    if (agent) return agent;
+  }
+  return agents.findLast((a) => a.station.toLowerCase() === param);
+}
+
+/** The agent whose handoff `agent` started from: the latest done agent before it, as the engine picks it. */
+export function handedFrom<A extends AgentKey & Pick<AgentSummary, "status">>(agents: readonly A[], agent: A): A | undefined {
+  return agents.slice(0, agents.indexOf(agent)).findLast((a) => a.status === "done");
+}

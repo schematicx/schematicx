@@ -1,6 +1,6 @@
 import type { AgentSummary, ChatEntry, WorkItemDetail, WorkItemSummary } from "../data/types";
 import { agentName } from "./agents";
-import type { AgentWire, RunEntryWire, WorkItemDetailResponse, WorkItemEventWire, WorkItemWire } from "../types";
+import type { AgentWire, RunEntryWire, RunWire, WorkItemDetailResponse, WorkItemEventWire, WorkItemWire } from "../types";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -75,13 +75,24 @@ function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): Cha
         title: entry.title,
         body: entry.body,
       };
-    case "done":
-      return { kind: "done", label: `Done · ${clockText(entry.at, timeZone)}`, text: entry.text };
+    case "handoff": {
+      const { at, kind: _kind, ...handoff } = entry;
+      return { kind: "handoff", label: `Handoff from ${entry.from} · ${clockText(at, timeZone)}`, ...handoff };
+    }
+    case "done": {
+      const { at, kind: _kind, ...done } = entry;
+      return { kind: "done", label: `Done · ${clockText(at, timeZone)}`, ...done };
+    }
     case "failed":
       return { kind: "failed", label: `Failed · ${clockText(entry.at, timeZone)}`, text: entry.text };
     default:
       return entry;
   }
+}
+
+/** The chat of an agent's run that is not running, as given by the agent endpoint, times in `timeZone`. */
+export function toAgentChat(issue: number, run: RunWire, timeZone?: string): ChatEntry[] {
+  return run.entries.map((entry) => toChatEntry(issue, entry, timeZone));
 }
 
 function toAgentSummary(wire: AgentWire, timeZone?: string): AgentSummary {

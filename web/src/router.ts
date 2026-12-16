@@ -8,6 +8,8 @@ import { useEffect, useState } from 'react';
  *   #work-items                          #work-items/empty  #work-items/github-error  #work-items/q=csv
  *   #work-item/w-13                      #work-item/w-13/agent=build  #work-item/w-13/agent=build/offline
  *   #work-item/w-6/agent=build/scroll=mid
+ *
+ * `agent=` opens one agent's chat: `<station>` for the newest agent at that station, `<station>-<k>` for its agent k.
  */
 export interface Route {
   page: string;
