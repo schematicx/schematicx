@@ -50,6 +50,8 @@ type Retrier interface {
 type WorkItems struct {
 	// Repos are the GitHub repositories worked on, as owner/repo.
 	Repos []string
+	// FactoryLabel is the label, factory:<key>, that names the factory TriggerLabel starts.
+	FactoryLabel string
 	// TriggerLabel is the label that admits an issue into a factory.
 	TriggerLabel string
 	// GitHub tells whether GitHub can be read.
@@ -77,10 +79,12 @@ func GitHubStatusOf(problem *workitem.GitHubProblem) GitHubStatus {
 }
 
 // New returns the router: the built client's files at / and the API under /api/, where every path but POST
-// /api/session needs a session. Event streams follow what is published to events. Sessions last idleDays days unused; now is the clock, so tests can move it. Every
-// request must name listen (host:port), or localhost with its port, as its Host, and a non-GET request with an
-// Origin must come from http:// plus one of those; anything else answers 403 before any route runs. Retries go to
-// retrier. Each running run's MCP endpoint is at /mcp/{token}, outside sessions, with its tools from mcpTools.
+// /api/session needs a session. Event streams follow what is published to events. Sessions last idleDays days unused;
+// now is the clock, so tests can move it. Every request must name listen (host:port), or localhost with its port, as
+// its Host; when the listen host is a wildcard or loopback, any loopback IP with its port is accepted too. A
+// non-GET request with an Origin must come from http:// plus one of those; anything else answers 403 before any route
+// runs. Retries go to retrier. Each running run's MCP endpoint is at /mcp/{token}, outside sessions, with its tools
+// from mcpTools.
 func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string, idleDays int, now func() time.Time,
 	workItems WorkItems, retrier Retrier, mcpTools MCPTools,
 ) http.Handler {
@@ -120,8 +124,10 @@ func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string,
 // requireLocalHost guards against DNS rebinding (a foreign Host) and cross-site writes (a foreign Origin).
 func (a *api) requireLocalHost(listen string, next http.Handler) http.Handler {
 	allowed := []string{listen}
-	if _, port, err := net.SplitHostPort(listen); err == nil {
+	listenPort, loopbackAllowed := "", false
+	if host, port, err := net.SplitHostPort(listen); err == nil {
 		allowed = append(allowed, net.JoinHostPort("localhost", port))
+		listenPort, loopbackAllowed = port, isWildcardOrLoopback(host)
 	}
 	isAllowed := func(host string) bool {
 		for _, h := range allowed {
@@ -129,7 +135,11 @@ func (a *api) requireLocalHost(listen string, next http.Handler) http.Handler {
 				return true
 			}
 		}
-		return false
+		if !loopbackAllowed {
+			return false
+		}
+		ip, port, err := net.SplitHostPort(host)
+		return err == nil && port == listenPort && net.ParseIP(ip).IsLoopback()
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !isAllowed(r.Host) {
@@ -147,6 +157,14 @@ func (a *api) requireLocalHost(listen string, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func isWildcardOrLoopback(host string) bool {
+	if host == "" || strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsUnspecified() || ip.IsLoopback())
 }
 
 // signIn handles POST /api/session with the body {"token": "…"}. On a match with the access token it sets the session
@@ -198,6 +216,7 @@ type workItemWire struct {
 type workItemsResponse struct {
 	Items        []workItemWire `json:"items"`
 	Repos        []string       `json:"repos"`
+	FactoryLabel string         `json:"factoryLabel"`
 	TriggerLabel string         `json:"triggerLabel"`
 	GitHub       GitHubStatus   `json:"github"`
 }
@@ -236,7 +255,7 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, now time.Time) workItemW
 }
 
 // listWorkItems handles GET /api/work-items: every work item newest first, at the state of its latest run, with the
-// repositories, the trigger label and whether GitHub can be read.
+// repositories, the factory and trigger labels and whether GitHub can be read.
 func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
 	stored, err := a.store.ListWorkItemsWithRuns(r.Context())
 	if err != nil {
@@ -255,6 +274,7 @@ func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
 	a.writeJSON(w, r, http.StatusOK, workItemsResponse{
 		Items:        items,
 		Repos:        repos,
+		FactoryLabel: a.workItems.FactoryLabel,
 		TriggerLabel: a.workItems.TriggerLabel,
 		GitHub:       a.workItems.GitHub(),
 	})

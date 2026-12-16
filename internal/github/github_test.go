@@ -316,6 +316,59 @@ func TestListOpenIssues_AnUnreachableGitHubGivesAURLError(t *testing.T) {
 	}
 }
 
+func TestListOpenIssues_ABodyThatStallsPastTheClientTimeoutGivesABodyReadError(t *testing.T) {
+	// Given a GitHub that sends 200 and part of an array, then stalls, and a client with a 100ms timeout
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[{"number": 7, "title": "Iss`))
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+	httpClient := server.Client()
+	httpClient.Timeout = 100 * time.Millisecond
+	client := &github.Client{BaseURL: server.URL, HTTP: httpClient, Tokens: staticToken("t1")}
+
+	// When listing the open issues
+	_, err := client.ListOpenIssues(t.Context(), "acme/widgets", "factory:g")
+
+	// Then the error is a *BodyReadError and not a *json.SyntaxError
+	var bodyErr *github.BodyReadError
+	if !errors.As(err, &bodyErr) {
+		t.Fatalf("error = %v, want a *github.BodyReadError", err)
+	}
+	var syntax *json.SyntaxError
+	if errors.As(err, &syntax) {
+		t.Errorf("error = %v, want no *json.SyntaxError", err)
+	}
+}
+
+func TestListOpenIssues_AWholeButMalformedBodyStaysAJSONSyntaxError(t *testing.T) {
+	// Given a GitHub that answers 200 with the complete but malformed body [{}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{}}`))
+	}))
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When listing the open issues
+	_, err := client.ListOpenIssues(t.Context(), "acme/widgets", "factory:g")
+
+	// Then the error is a *json.SyntaxError and not a *BodyReadError
+	var syntax *json.SyntaxError
+	if !errors.As(err, &syntax) {
+		t.Fatalf("error = %v, want a *json.SyntaxError", err)
+	}
+	var bodyErr *github.BodyReadError
+	if errors.As(err, &bodyErr) {
+		t.Errorf("error = %v, want no *github.BodyReadError", err)
+	}
+}
+
 func TestListIssues_AsksForTheNewestIssuesInTheStateWithTheLabelAndLeavesPullRequestsOut(t *testing.T) {
 	// Given a fake GitHub with two issues and a pull request between them
 	pr := issueJSON(8)

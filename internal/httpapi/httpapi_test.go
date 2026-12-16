@@ -35,6 +35,7 @@ var start = time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
 
 var testWorkItems = httpapi.WorkItems{
 	Repos:        []string{"acme/widgets", "acme/gadgets"},
+	FactoryLabel: "factory:gizmo",
 	TriggerLabel: "ready",
 	GitHub:       func() httpapi.GitHubStatus { return httpapi.GitHubStatus{OK: true} },
 }
@@ -534,6 +535,65 @@ func TestRouter_RefusesAForeignHostOrAMismatchedOriginWith403(t *testing.T) {
 	}
 }
 
+func TestRouter_AcceptsLoopbackHostsOnlyWhenTheListenHostIsAWildcardOrLoopback(t *testing.T) {
+	const right = `{"token":"` + accessToken + `"}`
+	for _, tc := range []struct {
+		name   string
+		listen string
+		method string
+		host   string
+		origin string
+		want   int
+	}{
+		{"ipv4 loopback on a dual-stack wildcard", "[::]:4600", http.MethodGet, "127.0.0.1:4600", "", http.StatusOK},
+		{"ipv6 loopback on a dual-stack wildcard", "[::]:4600", http.MethodGet, "[::1]:4600", "", http.StatusOK},
+		{"localhost on a dual-stack wildcard", "[::]:4600", http.MethodGet, "localhost:4600", "", http.StatusOK},
+		{"ipv4 loopback on an ipv4 wildcard", "0.0.0.0:4600", http.MethodGet, "127.0.0.1:4600", "", http.StatusOK},
+		{"ipv6 loopback on an ipv4 wildcard", "0.0.0.0:4600", http.MethodGet, "[::1]:4600", "", http.StatusOK},
+		{"localhost on an ipv4 wildcard", "0.0.0.0:4600", http.MethodGet, "localhost:4600", "", http.StatusOK},
+		{"ipv6 loopback on an ipv4 loopback listen", "127.0.0.1:4600", http.MethodGet, "[::1]:4600", "", http.StatusOK},
+		{"other 127/8 address on a wildcard", "0.0.0.0:4600", http.MethodGet, "127.1.2.3:4600", "", http.StatusOK},
+		{"other 127/8 address on another port", "0.0.0.0:4600", http.MethodGet, "127.1.2.3:9999", "", http.StatusForbidden},
+		{"loopback on another port", "[::]:4600", http.MethodGet, "127.0.0.1:9999", "", http.StatusForbidden},
+		{"foreign host on a wildcard", "[::]:4600", http.MethodGet, "evil.example:4600", "", http.StatusForbidden},
+		{"loopback on a specific lan listen", "192.168.1.5:4600", http.MethodGet, "127.0.0.1:4600", "", http.StatusForbidden},
+		{
+			"sign-in from a loopback origin on a wildcard", "[::]:4600", http.MethodPost, "127.0.0.1:4600",
+			"http://127.0.0.1:4600", http.StatusNoContent,
+		},
+		{
+			"sign-in from a foreign origin on a wildcard", "[::]:4600", http.MethodPost, "127.0.0.1:4600",
+			"http://evil.example:4600", http.StatusForbidden,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given the router listening on the case's address
+			f := newRouter(t, tc.listen)
+
+			// When a request arrives with the case's Host and Origin, carrying the right token when it posts
+			path, body := "/", io.Reader(nil)
+			if tc.method == http.MethodPost {
+				path, body = "/api/session", strings.NewReader(right)
+			}
+			req := httptest.NewRequestWithContext(t.Context(), tc.method, path, body)
+			req.Host = tc.host
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			rec := httptest.NewRecorder()
+			f.handler.ServeHTTP(rec, req)
+			resp := rec.Result()
+			_ = resp.Body.Close()
+
+			// Then it answers the case's status
+			if resp.StatusCode != tc.want {
+				t.Errorf("listen %s: %s with Host %q and Origin %q = %d, want %d",
+					tc.listen, tc.method, tc.host, tc.origin, resp.StatusCode, tc.want)
+			}
+		})
+	}
+}
+
 type workItemWire struct {
 	ID             string `json:"id"`
 	Issue          int    `json:"issue"`
@@ -559,6 +619,7 @@ type gitHubWire struct {
 type workItemsResponse struct {
 	Items        []workItemWire `json:"items"`
 	Repos        []string       `json:"repos"`
+	FactoryLabel string         `json:"factoryLabel"`
 	TriggerLabel string         `json:"triggerLabel"`
 	GitHub       gitHubWire     `json:"github"`
 }
@@ -618,7 +679,7 @@ func TestListWorkItems_AnswersTheStoredItemsNewestFirstWithReposLabelAndGitHub(t
 	// When getting the work items
 	code, body := getWorkItems(t, f)
 
-	// Then it answers 200 with both items newest first, the repos, the trigger label and GitHub ok
+	// Then it answers 200 with both items newest first, the repos, the factory and trigger labels and GitHub ok
 	if code != http.StatusOK {
 		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
 	}
@@ -635,6 +696,7 @@ func TestListWorkItems_AnswersTheStoredItemsNewestFirstWithReposLabelAndGitHub(t
 			},
 		},
 		Repos:        []string{"acme/widgets", "acme/gadgets"},
+		FactoryLabel: "factory:gizmo",
 		TriggerLabel: "ready",
 		GitHub:       gitHubWire{OK: true},
 	}

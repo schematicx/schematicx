@@ -24,6 +24,8 @@ export interface WorkItemList {
   /** Newest first. */
   items: WorkItemSummary[];
   repositories: string[];
+  /** factory:<key> of the factory that triggerLabel starts; an issue needs both labels. */
+  factoryLabel: string;
   triggerLabel: string;
   /** Set when GitHub can't be read: the tool that is not signed in and the command that fixes it. */
   githubError: { tool: string; fix: string } | null;
@@ -41,6 +43,8 @@ export interface WorkItemStreamHandlers {
   onOpen(): void;
   /** The stream dropped; it keeps trying to reconnect. */
   onError(): void;
+  /** The work item reached done or failed, after which the server ends the stream; it has been closed, not dropped. */
+  onEnd?(): void;
 }
 
 export interface Api {
@@ -49,7 +53,7 @@ export interface Api {
   getWorkItems(): Promise<WorkItemsResult>;
   getWorkItem(id: string): Promise<WorkItemResult>;
   retryWorkItem(id: string): Promise<RetryResult>;
-  /** Returns the function that stops listening. */
+  /** Returns the function that stops listening, safe to call after the stream ended on its own. */
   subscribeWorkItem(id: string, handlers: WorkItemStreamHandlers): () => void;
 }
 
@@ -116,7 +120,7 @@ export function createApi(
     },
 
     /**
-     * GET /api/work-items: 200 `{ items, repos, triggerLabel, github: { ok, error? } }`, items newest first.
+     * GET /api/work-items: 200 `{ items, repos, factoryLabel, triggerLabel, github: { ok, error? } }`, items newest first.
      * Each item is `{ id, issue, title, repo, station, status, startedAt, elapsedSeconds? }`; see WorkItemWire.
      */
     async getWorkItems() {
@@ -129,6 +133,7 @@ export function createApi(
         list: {
           items: body.items.map((item) => toWorkItemSummary(item)),
           repositories: body.repos,
+          factoryLabel: body.factoryLabel,
           triggerLabel: body.triggerLabel,
           githubError: !body.github.ok && body.github.error ? body.github.error : null,
         },
@@ -161,19 +166,26 @@ export function createApi(
     /**
      * GET /api/work-items/{id}/events: server-sent events, each unnamed with JSON data (see WorkItemEventWire):
      * `{ type: "entry", entry }` a new run entry to append, `{ type: "status", status }` the work item's new status.
+     * The server ends the stream after a done or failed status, so the feed closes itself there instead of reconnecting.
      */
     subscribeWorkItem(id, handlers) {
-      return openFeed(
+      const stop = openFeed(
         `/api/work-items/${encodeURIComponent(id)}/events`,
         {
           onMessage: (data) => {
-            if (isWorkItemEvent(data)) handlers.onEvent(data);
+            if (!isWorkItemEvent(data)) return;
+            handlers.onEvent(data);
+            if (data.type === "status" && (data.status === "done" || data.status === "failed")) {
+              stop();
+              handlers.onEnd?.();
+            }
           },
           onOpen: () => handlers.onOpen(),
           onError: () => handlers.onError(),
         },
         streams,
       );
+      return stop;
     },
   };
 }

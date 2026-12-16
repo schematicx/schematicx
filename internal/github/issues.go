@@ -155,7 +155,8 @@ func (c *Client) token(ctx context.Context) (token, source string, err error) {
 }
 
 // getPage returns one page of issues and its Link header. A 401 is an *UnauthorizedError; a failure to reach GitHub
-// stays the *url.Error the HTTP client gave.
+// stays the *url.Error the HTTP client gave. A body that breaks off or stalls past the client's timeout is a
+// *BodyReadError; a whole body that is not the expected JSON stays a JSON syntax or type error.
 func (c *Client) getPage(ctx context.Context, pageURL string) ([]Issue, string, error) {
 	token, source, err := c.token(ctx)
 	if err != nil {

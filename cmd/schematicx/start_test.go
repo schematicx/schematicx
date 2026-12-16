@@ -237,18 +237,24 @@ func TestStart_RefusesAZeroSessionIdleDaysWithoutListening(t *testing.T) {
 	}
 }
 
-func TestStart_WarnsOnStderrForANonDefaultListenAddress(t *testing.T) {
-	// Given a home whose config listens on 127.0.0.1:0 without session_idle_days
-	home := t.TempDir()
-	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+// writeListen rewrites home's config to the given listen address and no session_idle_days.
+func writeListen(t *testing.T, home, listen string) {
+	t.Helper()
 	path := filepath.Join(home, "config.yaml")
 	cfg, err := config.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("definition: "+cfg.Definition+"\nlisten: 127.0.0.1:0\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("definition: "+cfg.Definition+"\nlisten: "+listen+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestStart_WarnsOnStderrForANonLoopbackListenAddress(t *testing.T) {
+	// Given a home whose config listens on 0.0.0.0:0 without session_idle_days
+	home := t.TempDir()
+	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+	writeListen(t, home, "0.0.0.0:0")
 
 	// When starting, serving one request and stopping
 	base, stop := startOnFreePort(t, home)
@@ -256,11 +262,88 @@ func TestStart_WarnsOnStderrForANonDefaultListenAddress(t *testing.T) {
 	result := stop()
 
 	// Then stderr warns naming the address and the 7-day session, and stdout is exactly the address line
-	if !strings.Contains(result.stderr, "127.0.0.1:0") || !strings.Contains(result.stderr, "7 days") {
-		t.Errorf("stderr = %q, want a warning naming 127.0.0.1:0 and 7 days", result.stderr)
+	if !strings.Contains(result.stderr, "0.0.0.0:0") || !strings.Contains(result.stderr, "7 days") {
+		t.Errorf("stderr = %q, want a warning naming 0.0.0.0:0 and 7 days", result.stderr)
 	}
 	if want := base + "/\n"; result.stdout != want {
 		t.Errorf("stdout = %q, want %q", result.stdout, want)
+	}
+}
+
+func TestStart_DoesNotWarnForALoopbackListenAddressOnANonDefaultPort(t *testing.T) {
+	// Given a home whose config listens on 127.0.0.1:4620
+	home := t.TempDir()
+	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+	writeListen(t, home, "127.0.0.1:4620")
+
+	// When starting, serving one request and stopping
+	base, stop := startOnFreePort(t, home)
+	httpGet(t, base+"/")
+	result := stop()
+
+	// Then it exits 0 with nothing on stderr
+	if result.code != 0 {
+		t.Errorf("start = %d, want 0", result.code)
+	}
+	if result.stderr != "" {
+		t.Errorf("stderr = %q, want empty", result.stderr)
+	}
+}
+
+func TestIsLoopbackListen_HoldsOnlyForLoopbackHosts(t *testing.T) {
+	tests := []struct {
+		addr string
+		want bool
+	}{
+		{"127.0.0.1:4620", true},
+		{"127.1.2.3:80", true},
+		{"[::1]:4620", true},
+		{"localhost:4620", true},
+		{"LOCALHOST:4620", true},
+		{"0.0.0.0:4620", false},
+		{"[::]:4620", false},
+		{"192.168.1.5:4620", false},
+		{"example.com:4620", false},
+		{":4620", false},
+		{"127.0.0.1", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.addr, func(t *testing.T) {
+			// Given a listen address
+			// When checking whether only this machine may reach it
+			got := isLoopbackListen(tt.addr)
+
+			// Then it holds exactly for loopback hosts
+			if got != tt.want {
+				t.Errorf("isLoopbackListen(%q) = %v, want %v", tt.addr, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestBrowserURL_UsesLocalhostOnlyForAWildcardHost(t *testing.T) {
+	tests := []struct {
+		name string
+		addr *net.TCPAddr
+		want string
+	}{
+		{"ipv4 wildcard", &net.TCPAddr{IP: net.IPv4zero, Port: 4620}, "http://localhost:4620/"},
+		{"ipv6 wildcard", &net.TCPAddr{IP: net.IPv6unspecified, Port: 4620}, "http://localhost:4620/"},
+		{"no host", &net.TCPAddr{Port: 4620}, "http://localhost:4620/"},
+		{"loopback", &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 4620}, "http://127.0.0.1:4620/"},
+		{"lan host", &net.TCPAddr{IP: net.ParseIP("192.168.1.5"), Port: 4620}, "http://192.168.1.5:4620/"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a listener address
+			// When turning it into the URL to print
+			got := browserURL(tt.addr)
+
+			// Then a wildcard host becomes localhost and a specific host is kept
+			if got != tt.want {
+				t.Errorf("browserURL(%v) = %q, want %q", tt.addr, got, tt.want)
+			}
+		})
 	}
 }
 
@@ -313,12 +396,15 @@ func TestWorkItemsSettings_TakesTheReposAndTheFirstLabelOfTheFirstFactoryByKey(t
 	// When building the work items settings
 	got := workItemsSettings(cfg, def)
 
-	// Then they hold the repos and alpha's label
+	// Then they hold the repos, alpha's label and alpha's factory label
 	if diff := cmp.Diff([]string{"acme/widgets", "acme/gadgets"}, got.Repos); diff != "" {
 		t.Errorf("repos (-want +got):\n%s", diff)
 	}
 	if got.TriggerLabel != "ready" {
 		t.Errorf("trigger label = %q, want ready", got.TriggerLabel)
+	}
+	if got.FactoryLabel != "factory:alpha" {
+		t.Errorf("factory label = %q, want factory:alpha", got.FactoryLabel)
 	}
 }
 
@@ -332,9 +418,12 @@ func TestWorkItemsSettings_TakesTheLabelOfALaterFactoryWhenTheFirstHasNone(t *te
 	// When building the work items settings
 	got := workItemsSettings(config.Config{}, def)
 
-	// Then the trigger label is beta's
+	// Then the trigger label and the factory label are beta's
 	if got.TriggerLabel != "ready" {
 		t.Errorf("trigger label = %q, want ready", got.TriggerLabel)
+	}
+	if got.FactoryLabel != "factory:beta" {
+		t.Errorf("factory label = %q, want factory:beta", got.FactoryLabel)
 	}
 }
 

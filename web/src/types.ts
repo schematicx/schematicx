@@ -29,6 +29,7 @@ export interface WorkItemsResponse {
   /** Newest first. */
   items: WorkItemWire[];
   repos: string[];
+  factoryLabel: string;
   triggerLabel: string;
   /** Whether GitHub could be read; when not, the tool that is not signed in and the command that fixes it. */
   github: { ok: boolean; error?: { tool: string; fix: string } };
