@@ -28,6 +28,7 @@ const maxSignInBody = 4 << 10
 type api struct {
 	logger    *slog.Logger
 	store     *store.Store
+	events    *run.Events
 	guard     *access.Guard
 	throttle  *access.Throttle
 	idleDays  int
@@ -66,10 +67,10 @@ func GitHubStatusOf(problem *workitem.GitHubProblem) GitHubStatus {
 }
 
 // New returns the router: the built client's files at / and the API under /api/, where every path but POST
-// /api/session needs a session. Sessions last idleDays days unused; now is the clock, so tests can move it. Every
+// /api/session needs a session. Event streams follow what is published to events. Sessions last idleDays days unused; now is the clock, so tests can move it. Every
 // request must name listen (host:port), or localhost with its port, as its Host, and a non-GET request with an
 // Origin must come from http:// plus one of those; anything else answers 403 before any route runs.
-func New(logger *slog.Logger, s *store.Store, listen string, idleDays int, now func() time.Time,
+func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string, idleDays int, now func() time.Time,
 	workItems WorkItems,
 ) http.Handler {
 	client, err := fs.Sub(web.FS, "dist")
@@ -79,6 +80,7 @@ func New(logger *slog.Logger, s *store.Store, listen string, idleDays int, now f
 	a := &api{
 		logger:    logger,
 		store:     s,
+		events:    events,
 		guard:     access.NewGuard(s, idleDays, now),
 		throttle:  access.NewThrottle(now),
 		idleDays:  idleDays,
@@ -89,6 +91,7 @@ func New(logger *slog.Logger, s *store.Store, listen string, idleDays int, now f
 	guarded.HandleFunc("GET /api/session", a.session)
 	guarded.HandleFunc("GET /api/work-items", a.listWorkItems)
 	guarded.HandleFunc("GET /api/work-items/{id}", a.getWorkItem)
+	guarded.HandleFunc("GET /api/work-items/{id}/events", a.workItemEvents)
 	guarded.HandleFunc("/api/", a.notFound)
 
 	mux := http.NewServeMux()

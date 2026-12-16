@@ -577,3 +577,42 @@ func TestRun_RunsAtMostMaxWorkingClaudesAtOnceAndStartsTheNextWhenOneEnds(t *tes
 		}
 	}
 }
+
+func TestRunOnce_PublishesEachStoredEntryAndTheEndStatusWithTheirSeq(t *testing.T) {
+	// Given work item G-1 with no run, a claude that prints the recorded successful stream and a subscriber to G-1
+	f := newFixture(t, "")
+	fakeClaude(t, "")
+	f.runner.Events = &run.Events{}
+	events, unsubscribe := f.runner.Events.Subscribe("G-1")
+	defer unsubscribe()
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the subscriber got the issue, message and done entries, then the done status, at seq 1 to 4
+	type published struct {
+		Seq   int64
+		Kind  string
+		State run.Status
+	}
+	var got []published
+	for len(got) < 4 {
+		e := <-events
+		p := published{Seq: e.Seq, State: e.Status}
+		if e.Entry != nil {
+			p.Kind = e.Entry.Kind
+		}
+		got = append(got, p)
+	}
+	want := []published{
+		{Seq: 1, Kind: run.KindIssue},
+		{Seq: 2, Kind: run.KindMessage},
+		{Seq: 3, Kind: run.KindDone},
+		{Seq: 4, State: run.Done},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("events (-want +got):\n%s", diff)
+	}
+}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -401,4 +403,70 @@ func getWithCookie(t *testing.T, url string, cookie *http.Cookie) string {
 		t.Fatal(err)
 	}
 	return string(body)
+}
+
+func TestStart_ShutsDownWithinTheTimeoutWhileAnEventStreamIsOpen(t *testing.T) {
+	// Given a started server whose work item M-1 has a run held by a claude that sleeps, and M-1's event stream open
+	clone := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "--quiet"},
+		{"-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "init"},
+	} {
+		if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", clone}, args...)...).
+			CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\nsleep 60\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	home := t.TempDir()
+	token := tokenLine.FindString(mustInit(t, "--home", home, "--repo", clone, "--github", "acme/widgets", "--yes"))
+	fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("labels") != "factory:minimal" {
+			_, _ = io.WriteString(w, "[]")
+			return
+		}
+		_, _ = io.WriteString(w, `[{"number":7,"title":"Add a widget","body":"Please","created_at":"2026-12-01T10:00:00Z",`+
+			`"user":{"login":"octo"},"labels":[{"name":"factory:minimal"},{"name":"ready"}]}]`)
+	}))
+	defer fakeGitHub.Close()
+	base, stop := startWithOptions(t, startOptions{
+		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
+	})
+	cookie := signInCookie(t, base, token)
+	deadline := time.Now().Add(10 * time.Second)
+	for body := ""; !strings.Contains(body, `"id":"M-1"`); body = getWithCookie(t, base+"/api/work-items", cookie) {
+		if time.Now().After(deadline) {
+			t.Fatalf("M-1 was not admitted; work items %s", body)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/work-items/M-1/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(cookie)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	stream := bufio.NewReader(resp.Body)
+	if line, err := stream.ReadString('\n'); err != nil || !strings.Contains(line, `"kind":"issue"`) {
+		t.Fatalf("first line of the stream = %q, %v; want the issue entry", line, err)
+	}
+
+	// When stopping the server
+	began := time.Now()
+	result := stop()
+	took := time.Since(began)
+
+	// Then it exits 0 within the shutdown timeout
+	if result.code != 0 || took >= shutdownTimeout {
+		t.Errorf("stop = %d after %s, stderr %q; want 0 within %s", result.code, took, result.stderr, shutdownTimeout)
+	}
 }

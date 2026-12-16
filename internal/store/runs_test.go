@@ -33,19 +33,19 @@ func newEntry(t *testing.T, kind string) run.Entry {
 func TestEndRun_RefusesARunAlreadyEndedAndLeavesTheSeq(t *testing.T) {
 	// Given G-1 with a run of two entries that ended done, so seq 3
 	s := openRunStore(t)
-	runID, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
-	if err := s.AddRunEntry(t.Context(), runID, newEntry(t, run.KindMessage)); err != nil {
+	if _, err := s.AddRunEntry(t.Context(), runID, newEntry(t, run.KindMessage)); err != nil {
 		t.Fatalf("add entry: %v", err)
 	}
-	if err := s.EndRun(t.Context(), runID, run.Done, "", admitted); err != nil {
+	if _, err := s.EndRun(t.Context(), runID, run.Done, "", admitted); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
 
 	// When ending it again as failed
-	err = s.EndRun(t.Context(), runID, run.Failed, "late", admitted)
+	_, err = s.EndRun(t.Context(), runID, run.Failed, "late", admitted)
 
 	// Then it answers ErrNotFound and the run stays done at seq 3
 	if !errors.Is(err, ErrNotFound) {
@@ -66,7 +66,7 @@ func TestListWorkItemsWithoutRun_LeavesOutAWorkItemWithARun(t *testing.T) {
 	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 8, admitted)); err != nil {
 		t.Fatalf("insert work item: %v", err)
 	}
-	if _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue)); err != nil {
+	if _, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue)); err != nil {
 		t.Fatalf("start run: %v", err)
 	}
 
@@ -79,5 +79,36 @@ func TestListWorkItemsWithoutRun_LeavesOutAWorkItemWithARun(t *testing.T) {
 	// Then only G-2 is listed
 	if len(items) != 1 || items[0].Ref() != "G-2" {
 		t.Errorf("items = %+v, want only G-2", items)
+	}
+}
+
+func TestRunWrites_ReturnTheWorkItemsSeqAfterEachChange(t *testing.T) {
+	// Given G-1 at seq 0 without a run
+	s := openRunStore(t)
+
+	// When starting a run, adding an entry and ending the run
+	runID, started, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	added, err := s.AddRunEntry(t.Context(), runID, newEntry(t, run.KindMessage))
+	if err != nil {
+		t.Fatalf("add entry: %v", err)
+	}
+	ended, err := s.EndRun(t.Context(), runID, run.Done, "", admitted)
+	if err != nil {
+		t.Fatalf("end run: %v", err)
+	}
+
+	// Then they return seq 1, 2 and 3, and the stored entries carry 1 and 2
+	if started != 1 || added != 2 || ended != 3 {
+		t.Errorf("seqs = %d, %d, %d; want 1, 2, 3", started, added, ended)
+	}
+	d, err := s.WorkItemDetail(t.Context(), "G", 1)
+	if err != nil {
+		t.Fatalf("read G-1: %v", err)
+	}
+	if len(d.Entries) != 2 || d.Entries[0].Seq != 1 || d.Entries[1].Seq != 2 {
+		t.Errorf("entries = %+v, want seq 1 and 2", d.Entries)
 	}
 }

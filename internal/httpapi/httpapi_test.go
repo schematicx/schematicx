@@ -24,6 +24,7 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
+	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -61,6 +62,7 @@ type fixture struct {
 	server  *httptest.Server
 	store   *store.Store
 	clock   *clock
+	events  *run.Events
 }
 
 // newRouter builds the real router for listen on a migrated database whose access token is accessToken, with 90 idle
@@ -83,8 +85,9 @@ func newRouterWith(t *testing.T, listen string, workItems httpapi.WorkItems) fix
 	}
 	c := &clock{t: start}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	h := httpapi.New(logger, s, listen, 90, c.now, workItems)
-	return fixture{handler: h, listen: listen, store: s, clock: c}
+	events := &run.Events{}
+	h := httpapi.New(logger, s, events, listen, 90, c.now, workItems)
+	return fixture{handler: h, listen: listen, store: s, clock: c, events: events}
 }
 
 // newServer serves the real router, built for the server's own address, through newRouter.

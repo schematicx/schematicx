@@ -38,10 +38,11 @@ const maxLineBytes = 10 << 20
 // Store keeps runs and their entries.
 type Store interface {
 	ListWorkItemsWithoutRun(ctx context.Context) ([]workitem.WorkItem, error)
-	StartRun(ctx context.Context, letter string, number int, at time.Time, first Entry) (int64, error)
-	AddRunEntry(ctx context.Context, runID int64, e Entry) error
+	// StartRun, AddRunEntry and EndRun return the work item's seq after their change.
+	StartRun(ctx context.Context, letter string, number int, at time.Time, first Entry) (runID, seq int64, err error)
+	AddRunEntry(ctx context.Context, runID int64, e Entry) (int64, error)
 	SetRunTokens(ctx context.Context, runID int64, usage Usage) error
-	EndRun(ctx context.Context, runID int64, status Status, reason string, at time.Time) error
+	EndRun(ctx context.Context, runID int64, status Status, reason string, at time.Time) (int64, error)
 }
 
 // Runner starts a run for each work item that has none: a worktree of its repo's clone, `claude -p` in it, and the
@@ -58,6 +59,8 @@ type Runner struct {
 	MaxWorking int
 	Logger     *slog.Logger
 	Now        func() time.Time
+	// Events gets each stored entry and status change; nil publishes nothing.
+	Events *Events
 
 	wakeOnce sync.Once
 	wake     chan struct{}
@@ -205,7 +208,13 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, erro
 	if err != nil {
 		return 0, fmt.Errorf("start run of %s: %w", w.Ref(), err)
 	}
-	return r.Store.StartRun(ctx, w.Letter, w.Number, started, issue)
+	runID, seq, err := r.Store.StartRun(ctx, w.Letter, w.Number, started, issue)
+	if err != nil {
+		return 0, err
+	}
+	issue.Seq = seq
+	r.Events.Publish(Event{WorkItem: w.Ref(), Seq: seq, Entry: &issue})
+	return runID, nil
 }
 
 // runStarted runs the agent of the started run runID of w and ends the run. Its error is only a failing store or a
@@ -226,23 +235,45 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 			return ctx.Err()
 		}
 	}
-	return r.end(context.WithoutCancel(ctx), runID, reason)
+	return r.end(context.WithoutCancel(ctx), runID, w.Ref(), reason)
 }
 
-// end stores the run as done when reason is empty, else as failed with a failed entry saying reason.
-func (r *Runner) end(ctx context.Context, runID int64, reason string) error {
+// end stores the run of the work item ref as done when reason is empty, else as failed with a failed entry saying
+// reason.
+func (r *Runner) end(ctx context.Context, runID int64, ref, reason string) error {
 	at := r.now()
 	if reason == "" {
-		return r.Store.EndRun(ctx, runID, Done, "", at)
+		return r.endRun(ctx, runID, ref, Done, "", at)
 	}
 	failed, err := NewEntry(KindFailed, EndData{At: formatTime(at), Text: reason}, at)
 	if err != nil {
 		return fmt.Errorf("end run %d: %w", runID, err)
 	}
-	if err := r.Store.AddRunEntry(ctx, runID, failed); err != nil {
+	if err := r.addEntry(ctx, runID, ref, failed); err != nil {
 		return err
 	}
-	return r.Store.EndRun(ctx, runID, Failed, reason, at)
+	return r.endRun(ctx, runID, ref, Failed, reason, at)
+}
+
+// addEntry stores e in run runID of the work item ref and publishes it.
+func (r *Runner) addEntry(ctx context.Context, runID int64, ref string, e Entry) error {
+	seq, err := r.Store.AddRunEntry(ctx, runID, e)
+	if err != nil {
+		return err
+	}
+	e.Seq = seq
+	r.Events.Publish(Event{WorkItem: ref, Seq: seq, Entry: &e})
+	return nil
+}
+
+// endRun stores run runID of the work item ref as ended with status and publishes the status.
+func (r *Runner) endRun(ctx context.Context, runID int64, ref string, status Status, reason string, at time.Time) error {
+	seq, err := r.Store.EndRun(ctx, runID, status, reason, at)
+	if err != nil {
+		return err
+	}
+	r.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: status})
+	return nil
 }
 
 // runAgent runs claude for w in a fresh worktree and stores its output; it returns why the run failed, or "" when
@@ -290,7 +321,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	if err := cmd.Start(); err != nil {
 		return fmt.Sprintf("Could not start claude: %v", err), nil
 	}
-	parser, readErr := r.readStream(ctx, runID, stdout, log)
+	parser, readErr := r.readStream(ctx, runID, ref, stdout, log)
 	waitErr := cmd.Wait()
 	if readErr != nil {
 		return "", readErr
@@ -356,8 +387,8 @@ func (b *tailBuffer) String() string {
 
 // readStream stores the entries of claude's output as they complete, and the result's tokens, and returns the parser
 // that read them. Its error is only a failing store; a line it cannot read is logged and skipped.
-func (r *Runner) readStream(ctx context.Context, runID int64, stdout io.Reader, log *slog.Logger) (*StreamParser,
-	error,
+func (r *Runner) readStream(ctx context.Context, runID int64, ref string, stdout io.Reader, log *slog.Logger) (
+	*StreamParser, error,
 ) {
 	ctx = context.WithoutCancel(ctx)
 	parser := NewStreamParser(log)
@@ -369,7 +400,7 @@ func (r *Runner) readStream(ctx context.Context, runID int64, stdout io.Reader, 
 			return nil, fmt.Errorf("read output of run %d: %w", runID, err)
 		}
 		for _, e := range entries {
-			if err := r.Store.AddRunEntry(ctx, runID, e); err != nil {
+			if err := r.addEntry(ctx, runID, ref, e); err != nil {
 				return nil, err
 			}
 		}
