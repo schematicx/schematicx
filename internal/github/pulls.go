@@ -18,6 +18,8 @@ type PullRequest struct {
 	// State is open or closed; a merged PR is closed with Merged set.
 	State  string
 	Merged bool
+	// HeadSHA is the commit the PR's branch points at.
+	HeadSHA string
 }
 
 type pullWire struct {
@@ -25,10 +27,16 @@ type pullWire struct {
 	HTMLURL  string  `json:"html_url"`
 	State    string  `json:"state"`
 	MergedAt *string `json:"merged_at"`
+	Head     struct {
+		SHA string `json:"sha"`
+	} `json:"head"`
 }
 
 func (w pullWire) pullRequest() PullRequest {
-	return PullRequest{Number: w.Number, URL: w.HTMLURL, State: w.State, Merged: w.MergedAt != nil}
+	return PullRequest{
+		Number: w.Number, URL: w.HTMLURL, State: w.State, Merged: w.MergedAt != nil,
+		HeadSHA: w.Head.SHA,
+	}
 }
 
 // FindPullRequest returns the first pull request of repo (owner/repo) from owner's branch in any state, or nil when
@@ -44,6 +52,15 @@ func (c *Client) FindPullRequest(ctx context.Context, repo, owner, branch string
 	}
 	pr := wire[0].pullRequest()
 	return &pr, nil
+}
+
+// PullRequest returns pull request number of repo (owner/repo).
+func (c *Client) PullRequest(ctx context.Context, repo string, number int) (PullRequest, error) {
+	var wire pullWire
+	if _, err := c.get(ctx, c.base()+"/repos/"+repo+"/pulls/"+strconv.Itoa(number), &wire); err != nil {
+		return PullRequest{}, fmt.Errorf("read PR #%d in %s: %w", number, repo, err)
+	}
+	return wire.pullRequest(), nil
 }
 
 // OpenPullRequest opens a pull request in repo (owner/repo) from the branch head into base and returns it.
@@ -79,8 +96,9 @@ type ReviewThread struct {
 	Comments []ReviewComment
 }
 
-// ReviewComment is one comment of a review thread; Author is "" for a deleted account.
+// ReviewComment is one comment of a review thread; Author is "" for a deleted account. ID is GitHub's node id.
 type ReviewComment struct {
+	ID     string
 	Author string
 	Body   string
 }
@@ -90,7 +108,7 @@ const reviewThreadsQuery = `query($owner: String!, $name: String!, $number: Int!
     pullRequest(number: $number) {
       reviewThreads(first: 100) {
         pageInfo { hasNextPage }
-        nodes { path line isResolved comments(first: 100) { pageInfo { hasNextPage } nodes { author { login } body } } }
+        nodes { path line isResolved comments(first: 100) { pageInfo { hasNextPage } nodes { id author { login } body } } }
       }
     }
   }
@@ -113,6 +131,7 @@ type reviewThreadsWire struct {
 								HasNextPage bool `json:"hasNextPage"`
 							} `json:"pageInfo"`
 							Nodes []struct {
+								ID     string `json:"id"`
 								Author *struct {
 									Login string `json:"login"`
 								} `json:"author"`
@@ -170,7 +189,7 @@ func (c *Client) ReviewThreads(ctx context.Context, repo string, number int) ([]
 			thread.Line = *n.Line
 		}
 		for _, cm := range n.Comments.Nodes {
-			comment := ReviewComment{Body: cm.Body}
+			comment := ReviewComment{ID: cm.ID, Body: cm.Body}
 			if cm.Author != nil {
 				comment.Author = cm.Author.Login
 			}
@@ -182,3 +201,44 @@ func (c *Client) ReviewThreads(ctx context.Context, repo string, number int) ([]
 }
 
 var errNoPullRequest = errors.New("GitHub answered no such pull request")
+
+// Review is one review of a pull request; Author is "" for a deleted account.
+type Review struct {
+	Author string
+	// State is APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED or PENDING.
+	State string
+	// CommitID is the commit the review was given on.
+	CommitID    string
+	SubmittedAt string
+}
+
+type reviewWire struct {
+	User *struct {
+		Login string `json:"login"`
+	} `json:"user"`
+	State       string `json:"state"`
+	CommitID    string `json:"commit_id"`
+	SubmittedAt string `json:"submitted_at"`
+}
+
+// Reviews returns every review of pull request number in repo (owner/repo), oldest first, following GitHub's pages.
+func (c *Client) Reviews(ctx context.Context, repo string, number int) ([]Review, error) {
+	next := c.base() + "/repos/" + repo + "/pulls/" + strconv.Itoa(number) + "/reviews?per_page=100"
+	var reviews []Review
+	for next != "" {
+		var page []reviewWire
+		link, err := c.get(ctx, next, &page)
+		if err != nil {
+			return nil, fmt.Errorf("read reviews of PR #%d in %s: %w", number, repo, err)
+		}
+		for _, w := range page {
+			review := Review{State: w.State, CommitID: w.CommitID, SubmittedAt: w.SubmittedAt}
+			if w.User != nil {
+				review.Author = w.User.Login
+			}
+			reviews = append(reviews, review)
+		}
+		next = nextLink(link)
+	}
+	return reviews, nil
+}

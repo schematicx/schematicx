@@ -15,6 +15,8 @@ function shownStatus(status: WorkItemWire["status"] | AgentStatusWire): WorkItem
   return status === "needs-input" ? "waiting" : status;
 }
 
+const EVENT_VERBS = { merged: "Merged", approved: "Approved", replied: "Replied on" } as const;
+
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 function startedText(startedAt: string, timeZone?: string): string {
@@ -70,6 +72,11 @@ function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): Cha
       return { kind: "message", text: entry.text };
     case "reply":
       return { kind: "reply", text: entry.text };
+    case "event": {
+      const { at, kind, ...event } = entry;
+      const text = `${EVENT_VERBS[entry.event]} ${entry.pr === undefined ? "the PR" : `PR #${entry.pr}`}`;
+      return { kind, ...event, text, label: clockText(at, timeZone) };
+    }
     default:
       return entry;
   }
@@ -118,6 +125,7 @@ export function toWorkItemDetail(wire: WorkItemDetailResponse, timeZone?: string
     agents: summaries,
   };
   if (pr) detail.pr = { number: pr.number, url: pr.url };
+  if (wire.status === "needs-input" && wire.waitingOn === "github") detail.waitingOnGitHub = true;
   return detail;
 }
 
@@ -130,7 +138,14 @@ export function applyWorkItemEvent(item: WorkItemDetail, event: WorkItemEventWir
   if (event.type === "entry") said.push(toChatEntry(item.issue, event.entry, timeZone));
   const status = event.type === "status" ? shownStatus(event.status) : item.status;
   const chat: ChatEntry[] = status === "running" ? [...said, { kind: "thinking" }] : said;
-  return { ...item, status, chat };
+  const next: WorkItemDetail = { ...item, status, chat };
+  // Only a question to the person waits right after the question; every other wait, after a done or event entry, is a
+  // hold on GitHub.
+  if (event.type === "status") {
+    if (status === "waiting" && said.at(-1)?.kind !== "message") next.waitingOnGitHub = true;
+    else delete next.waitingOnGitHub;
+  }
+  return next;
 }
 
 /** A chat's work item built from GET answers and stream events, which can arrive in any order. */

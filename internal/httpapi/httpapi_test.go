@@ -603,6 +603,9 @@ type workItemWire struct {
 	Status         string `json:"status"`
 	StartedAt      string `json:"startedAt"`
 	ElapsedSeconds *int   `json:"elapsedSeconds,omitempty"`
+	WaitingOn      string `json:"waitingOn,omitempty"`
+	WaitingFor     string `json:"waitingFor,omitempty"`
+	WaitingPR      int    `json:"waitingPr,omitempty"`
 }
 
 type gitHubError struct {

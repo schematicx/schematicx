@@ -37,3 +37,11 @@ func (t *Trust) Trusted(login string) bool {
 	}
 	return strings.EqualFold(t.tokenLogin(), login)
 }
+
+// TokenLogin returns the token's own login, "" while it is unknown.
+func (t *Trust) TokenLogin() string {
+	if t == nil {
+		return ""
+	}
+	return t.tokenLogin()
+}

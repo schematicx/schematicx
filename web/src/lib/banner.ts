@@ -3,6 +3,26 @@ import type { WorkItemDetailResponse } from "../types";
 import { agentName, stationTitle } from "./agents";
 import { clockText, elapsedText } from "./time";
 
+const GITHUB_WAIT_TITLES: Record<NonNullable<WorkItemDetailResponse["waitingFor"]>, string> = {
+  pr_merged: "Waiting for you to merge PR",
+  person_approval: "Waiting for you to approve PR",
+  person_reply: "Waiting for you to answer on PR",
+};
+
+function githubWaitBanner(wire: WorkItemDetailResponse): WorkItemDetail["banner"] | undefined {
+  if (wire.waitingOn !== "github" || !wire.waitingFor) return undefined;
+  const number = wire.waitingPr ?? wire.pr?.number;
+  if (number === undefined) {
+    return { title: "Waiting for a PR", body: "This work item has no PR yet, so what it waits for cannot happen." };
+  }
+  const banner: WorkItemDetail["banner"] = {
+    title: `${GITHUB_WAIT_TITLES[wire.waitingFor]} #${number}`,
+    body: "It goes on by itself once GitHub shows it.",
+  };
+  if (wire.pr) banner.link = { text: `Open PR #${wire.pr.number}`, url: wire.pr.url };
+  return banner;
+}
+
 /** What a work item's status card says, about its current agent, times in `timeZone` (default local). */
 export function bannerOf(wire: WorkItemDetailResponse, timeZone?: string): WorkItemDetail["banner"] {
   const { run } = wire;
@@ -15,7 +35,7 @@ export function bannerOf(wire: WorkItemDetailResponse, timeZone?: string): WorkI
       return { title: `${station} is running`, body };
     }
     case "needs-input":
-      return { title: `${station} is waiting for you`, body: "Open its chat to answer." };
+      return githubWaitBanner(wire) ?? { title: `${station} is waiting for you`, body: "Open its chat to answer." };
     case "failed":
       return { title: `${station} failed`, body: run.failureReason ?? "" };
     case "done": {

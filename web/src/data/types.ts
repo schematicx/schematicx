@@ -34,7 +34,9 @@ export type ChatEntry =
   | { kind: 'thinking' }
   /** `outcome` only at a station with more than one exit; `next` is the station it leads to, or "end". */
   | { kind: 'done'; label: string; text: string; outcome?: string; next?: string }
-  | { kind: 'failed'; label: string; text: string };
+  | { kind: 'failed'; label: string; text: string }
+  /** What a held work item waited for happened: `text` is "Merged PR #12", `label` the clock time it was seen. */
+  | { kind: 'event'; event: 'merged' | 'approved' | 'replied'; pr?: number; text: string; label: string };
 
 /** One agent of a work item, one per visit to a station, at the state of its latest run. */
 export interface AgentSummary {
@@ -57,7 +59,8 @@ export interface AgentSummary {
 export interface WorkItemDetail extends WorkItemSummary {
   /** Clock time the agent started, e.g. "14:20". */
   startTime: string;
-  banner: { title: string; body: string };
+  /** `link` is where the person acts, such as the PR a GitHub wait is for. */
+  banner: { title: string; body: string; link?: { text: string; url: string } };
   /** The label that started the work, e.g. "ready". */
   issueLabel: string;
   /** Timeline duration text, e.g. "4m 12s · now". */
@@ -67,4 +70,6 @@ export interface WorkItemDetail extends WorkItemSummary {
   agents: AgentSummary[];
   /** The work item's pull request, absent until one is opened. */
   pr?: { number: number; url: string };
+  /** True while it waits on GitHub rather than for a reply in the chat. */
+  waitingOnGitHub?: boolean;
 }

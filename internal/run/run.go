@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // Status is where a run stands.
@@ -35,6 +37,7 @@ const (
 	KindTools    = "tools"
 	KindQuestion = "question"
 	KindReply    = "reply"
+	KindEvent    = "event"
 	KindDone     = "done"
 	KindFailed   = "failed"
 )
@@ -79,10 +82,18 @@ type Agent struct {
 	Finish  Finish
 }
 
-// Move is where a done run sent its work item: the station and the number of the agent queued there.
+// Move is where a done run sent its work item: the station and the number of the agent queued there, 0 at a wait
+// station, where no agent runs.
 type Move struct {
 	Station string
 	Number  int
+}
+
+// WaitStation is what a move's target station waits for and the station it leads to once that happens, when the
+// target is a wait station; the zero value is a station with an agent.
+type WaitStation struct {
+	WaitFor string
+	Next    string
 }
 
 // End is the exit that ends a work item's way through its factory.
@@ -178,6 +189,64 @@ type QuestionData struct {
 type ReplyData struct {
 	Text string `json:"text"`
 	At   string `json:"at"`
+}
+
+// The kinds of event entry: what a held work item waited for happened.
+const (
+	EventMerged   = "merged"
+	EventApproved = "approved"
+	EventReplied  = "replied"
+)
+
+// EventData is an event entry's data: what happened that a held work item waited for, the PR it happened to, if any,
+// and when it was seen. The field is "event", not "kind", as the web API puts the entry's own kind under "kind".
+type EventData struct {
+	Event string `json:"event"`
+	PR    int    `json:"pr,omitempty"`
+	At    string `json:"at"`
+}
+
+// WaitPRMerged is the waits_for value of a station that holds a work item, once its agent finished, until its PR
+// merges.
+const WaitPRMerged = "pr_merged"
+
+// WaitPersonApproval is the waits_for value of a station that holds a work item, once its agent finished, until a
+// trusted person approves its PR's head commit or merges the PR.
+const WaitPersonApproval = "person_approval"
+
+// WaitPersonReply is the waits_for value of a station that holds a work item, once its agent finished, until a trusted
+// person replies on an unresolved review thread of its PR.
+const WaitPersonReply = "person_reply"
+
+// WaitingOn is who a work item waiting for waitFor waits on, as the web API names it: "github" for a PR wait, "" for a
+// value it does not know.
+func WaitingOn(waitFor string) string {
+	switch waitFor {
+	case WaitPRMerged, WaitPersonApproval, WaitPersonReply:
+		return "github"
+	}
+	return ""
+}
+
+// Wait is a work item held at its station after its agent finished: the run that finished, what the station waits
+// for, the exit the agent chose and the work item's PR, 0 when it has none.
+type Wait struct {
+	// RunID is the held run, which settling the wait appends its event entry to.
+	RunID   int64
+	Item    workitem.WorkItem
+	WaitFor string
+	Next    string
+	Outcome string
+	PR      int
+	// Answered holds the ids of the review comments a person_reply wait already resumed the agent for.
+	Answered []string
+}
+
+// QueuedResume is how a queued run resumes its agent's claude session instead of starting fresh: the session and the
+// prompt of the resuming turn, both "" for a fresh start.
+type QueuedResume struct {
+	Session string
+	Prompt  string
 }
 
 // EndData is a done or failed entry's data: when the run ended and the agent's final text or why it failed, and for

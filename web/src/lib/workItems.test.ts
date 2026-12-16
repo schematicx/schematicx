@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { RunEntryWire, WorkItemDetailResponse, WorkItemWire } from "../types";
+import type { RunEntryWire, WorkItemDetailResponse, WorkItemEventWire, WorkItemWire } from "../types";
 import { applyWorkItemEvent, NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat, toWorkItemDetail, toWorkItemSummary } from "./workItems";
 
 const WIRE: WorkItemWire = {
@@ -305,4 +305,89 @@ test("Given a waiting item When the stream sends the reply and running Then the 
     "running",
     ["issue", "message", "reply", "thinking"],
   ]);
+});
+
+test.each([
+  ["merged", "Merged PR #12"],
+  ["approved", "Approved PR #12"],
+  ["replied", "Replied on PR #12"],
+] as const)("Given a run's %s event entry When shown as a chat Then it reads as one line naming the PR", (event, text) => {
+  // Given
+  const run = { ...DETAIL.run, entries: [{ kind: "event", event, pr: 12, at: "2026-12-03T14:30:00Z" } as const] };
+
+  // When
+  const chat = toAgentChat(WIRE.issue, run, "UTC");
+
+  // Then
+  expect(chat).toEqual([{ kind: "event", event, pr: 12, text, label: "14:30" }]);
+});
+
+test("Given a waiting item When the stream sends a merged event Then the chat gains its line", () => {
+  // Given
+  const item = toWorkItemDetail(WAITING, "UTC");
+
+  // When
+  const next = applyWorkItemEvent(
+    item,
+    { type: "entry", seq: 3, entry: { kind: "event", event: "merged", pr: 12, at: "2026-12-03T14:30:00Z" } },
+    "UTC",
+  );
+
+  // Then
+  expect(next.chat.at(-1)).toMatchObject({ kind: "event", text: "Merged PR #12" });
+});
+
+test("Given a detail held on GitHub When shown Then it reads waiting on GitHub", () => {
+  // Given
+  const wire: WorkItemDetailResponse = { ...WAITING, waitingOn: "github", waitingFor: "pr_merged", waitingPr: 12 };
+
+  // When
+  const detail = toWorkItemDetail(wire, "UTC");
+
+  // Then
+  expect([detail.status, detail.waitingOnGitHub]).toEqual(["waiting", true]);
+});
+
+test("Given a running item When the stream sends the done entry and then waiting Then it reads waiting on GitHub", () => {
+  // Given
+  const item = toWorkItemDetail(DETAIL, "UTC");
+  const done = { kind: "done", at: "2026-12-03T13:30:00Z", text: "Built.", next: "review" } as const;
+
+  // When
+  const ended = applyWorkItemEvent(item, { type: "entry", seq: 2, entry: done }, "UTC");
+  const held = applyWorkItemEvent(ended, { type: "status", seq: 3, status: "waiting" }, "UTC");
+
+  // Then
+  expect([held.status, held.waitingOnGitHub]).toEqual(["waiting", true]);
+});
+
+test("Given a running item When the stream sends a question and then waiting Then it does not read waiting on GitHub", () => {
+  // Given
+  const item = toWorkItemDetail(DETAIL, "UTC");
+  const question = { kind: "question", at: "2026-12-03T13:30:00Z", text: "Which one?" } as const;
+
+  // When
+  const asked = applyWorkItemEvent(item, { type: "entry", seq: 2, entry: question }, "UTC");
+  const waiting = applyWorkItemEvent(asked, { type: "status", seq: 3, status: "waiting" }, "UTC");
+
+  // Then
+  expect([waiting.status, waiting.waitingOnGitHub]).toEqual(["waiting", undefined]);
+});
+
+test("Given a held item When the stream settles an approval into a wait station Then it still reads waiting on GitHub", () => {
+  // Given
+  const held = toWorkItemDetail({ ...WAITING, waitingOn: "github", waitingFor: "person_approval", waitingPr: 12 }, "UTC");
+  const live = reduceLiveWorkItem(NO_LIVE_WORK_ITEM, { type: "answer", item: held, seq: 2 });
+  const approved = { kind: "event", event: "approved", pr: 12, at: "2026-12-03T13:40:00Z" } as const;
+
+  // When
+  const events: WorkItemEventWire[] = [
+    { type: "entry", seq: 3, entry: approved },
+    { type: "moved", seq: 4, station: "merge", number: 0 },
+    { type: "status", seq: 5, status: "waiting" },
+  ];
+  const after = events.reduce((state, event) => reduceLiveWorkItem(state, { type: "event", event }), live);
+
+  // Then
+  expect([after.item?.status, after.item?.waitingOnGitHub]).toEqual(["waiting", true]);
 });

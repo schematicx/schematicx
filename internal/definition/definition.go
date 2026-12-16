@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -370,6 +371,7 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 			}
 		}
 		r.checkWorktree(file, station.Tools)
+		r.checkWaits(file, station)
 		on := station.StartsOn
 		on.Label, on.Schedule = strings.TrimSpace(on.Label), strings.TrimSpace(on.Schedule)
 		if on.Label != "" || on.Schedule != "" || on.Manual {
@@ -386,6 +388,44 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 	if !started {
 		r.add(rel+"/factory.yaml", "starts_on", "no station has starts_on, so nothing can start the factory")
 	}
+}
+
+var (
+	implementedWaits = []string{"pr_merged", "person_approval", "person_reply"}
+	deferredWaits    = []string{"spec_pr_merged", "spec_pr_approved"}
+)
+
+// checkWaits refuses a waits_for value the engine cannot wait for, and a wait station that carries agent settings.
+// Recreates the WAITS_FOR rules of the Kotlin engine's FactoryDefinition.
+func (r *reader) checkWaits(file string, station Station) {
+	switch {
+	case station.WaitsFor == "", slices.Contains(implementedWaits, station.WaitsFor):
+	case slices.Contains(deferredWaits, station.WaitsFor):
+		r.add(file, "waits_for", station.WaitsFor+" is not implemented yet")
+	default:
+		r.add(file, "waits_for", fmt.Sprintf("unknown value %s: use %s", station.WaitsFor,
+			strings.Join(implementedWaits, ", ")))
+	}
+	if !station.IsWaitStation() {
+		return
+	}
+	if len(station.Next.Outcomes) > 0 {
+		r.add(file, "next", "a wait station has no agent to name an outcome: next is one station or end")
+	}
+	if len(station.Tools) > 0 {
+		r.add(file, "tools", "a wait station has no agent to use tools")
+	}
+	if on := station.StartsOn; on.Label != "" || on.Schedule != "" || len(on.Repos) > 0 || on.Manual {
+		r.add(file, "starts_on", "a wait station has no agent to start: a work item only waits there")
+	}
+	if station.Model != "" {
+		r.add(file, "model", "a wait station has no agent to run a model")
+	}
+}
+
+// IsWaitStation reports whether the station only waits: it has waits_for and no prompt, so no agent runs there.
+func (s Station) IsWaitStation() bool {
+	return s.WaitsFor != "" && strings.TrimSpace(s.Prompt) == ""
 }
 
 // checkWorktree refuses a pushing tool on a station without a worktree tool, as it would have no branch to push.

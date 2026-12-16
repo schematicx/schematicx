@@ -46,7 +46,7 @@ tools:                        # what the agent may use beyond reading
   - Bash
   - create_issue: { max_open: 3, approval: none, into: feature }
 next: { pass: merge, changes: build }
-waits_for: spec_pr_merged
+waits_for: pr_merged
 spawns: [implement]
 context: resume
 model: claude-sonnet-5-5
@@ -61,12 +61,14 @@ The prompt.
 | `starts_on` | Makes this a starting station. `label`: an open issue with this label and `factory:<key>` starts a work item here. `schedule`: each tick starts one, on every repo or those in `repos`. `manual`: a person can start one from the page. |
 | `tools` | The tools the agent may use. `Read`, `Grep` and `Glob` are always given, as are `report` and `finish`. A tool's settings follow it as a map. |
 | `next` | Where the work item goes when the agent finishes: a station name, `end`, or a map from outcome to station. With a map, the agent names its outcome when it calls `finish`. |
-| `waits_for` | After the agent finishes, wait for this before following `next`: `spec_pr_merged`, `spec_pr_approved`, `pr_merged`, `person_approval` or `person_reply`. |
+| `waits_for` | After the agent finishes, wait for this before following `next`: `pr_merged`, `person_approval` or `person_reply`. `spec_pr_merged` and `spec_pr_approved` are not implemented yet, and `check` refuses them. |
 | `spawns` | Stations this station's agent may start helper agents at, and wait for. |
 | `context` | `fresh` (default): every visit starts a new agent session. `resume`: when the work item comes back to this station, its last session continues. |
 | `model` | Overrides the factory's model. |
 | `time_limit` | How long one run may take, such as `90m` or `2h`. Default `1h`. |
 | `max_visits` | How many times one work item may enter this station. |
+
+**Station kinds.** An agent station has a prompt: an agent runs there, and it may have any of the keys above, `waits_for` included, in which case the wait comes after the agent finishes. A wait station has `waits_for` and no prompt (front matter only): no agent runs there, the work item only waits. So a wait station has exactly one `next`, a station name or `end`, never an outcome map, and no `tools`, `starts_on` or `model`; `check` refuses each of these naming its key.
 
 A work item at a station carries the GitHub label `factory:<station name>`. At the end it gets `factory:done`. Schematicx creates no labels: `schematicx check <folder>` lists every label the definition needs (each station's, each trigger label, `factory:done` and `factory:<key>` per factory), and a person creates them in the repo.
 
@@ -129,7 +131,7 @@ When an agent names an outcome `next` doesn't list, `finish` is refused with the
 ## Example: the feature factory
 
 - `triage`: `xs` and `s` go to `build`, `m` to `plan`, `l` and `xl` to `spec`.
-- `spec` waits for its PR to merge, then `plan`, then `build`.
+- `spec` waits for its PR to merge, then `plan`, then `build`. (`spec_pr_merged` is not implemented yet, so `check` refuses this station today.)
 - `build` goes to `review`. `review`: `pass` goes to `merge`, `changes` back to `build`.
 - `merge`: `merged` goes to the end, `conflict` back to `build`.
 

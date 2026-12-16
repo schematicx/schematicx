@@ -23,6 +23,12 @@ export interface WorkItemWire {
   startedAt: string;
   /** Seconds the current station has run; only for running items. */
   elapsedSeconds?: number;
+  /** Who a work item held at its station waits on; absent unless it is held. */
+  waitingOn?: "github";
+  /** The held station's `waits_for` value. */
+  waitingFor?: "pr_merged" | "person_approval" | "person_reply";
+  /** The number of the PR a held work item waits on. */
+  waitingPr?: number;
 }
 
 /** GET /api/work-items's body with status 200. */
@@ -60,7 +66,9 @@ export type RunEntryWire =
   | { kind: "reply"; text: string; at: string }
   /** `outcome` is the one the agent chose, absent at a station with one exit; `next` is the station it leads to, or "end". */
   | { kind: "done"; at: string; text: string; outcome?: string; next: string }
-  | { kind: "failed"; at: string; text: string };
+  | { kind: "failed"; at: string; text: string }
+  /** What a held work item waited for happened, and when the engine saw it; `pr` is the PR's number for a PR event. */
+  | { kind: "event"; event: "merged" | "approved" | "replied"; pr?: number; at: string };
 
 /** The run of a work item's current station; times are UTC RFC 3339. */
 export interface RunWire {
@@ -119,5 +127,8 @@ export type WorkItemEventWire =
   | { type: "entry"; seq: number; entry: RunEntryWire }
   /** A "waiting" status leaves the stream open; "done" and "failed" end it. */
   | { type: "status"; seq: number; status: AgentStatusWire }
-  /** The work item moved on to `station`, where its agent `number` is queued; the stream goes on with that run. */
+  /**
+   * The work item moved on to `station`, where its agent `number` is queued; the stream goes on with that run. `number`
+   * is 0 at a wait station, where no agent runs.
+   */
   | { type: "moved"; seq: number; station: string; number: number };

@@ -60,7 +60,7 @@ tools:
   - Bash
   - create_issue: { max_open: 3, approval: none, into: feature }
 next: { pass: merge, changes: review }
-waits_for: spec_pr_merged
+waits_for: pr_merged
 spawns: [implement]
 context: resume
 model: claude-sonnet-5-5
@@ -104,7 +104,7 @@ The prompt.
 					{Name: "create_issue", Settings: definition.ToolSettings{MaxOpen: 3, Approval: "none", Into: "feature"}},
 				},
 				Next:      definition.Next{Outcomes: map[string]string{"pass": "merge", "changes": "review"}},
-				WaitsFor:  "spec_pr_merged",
+				WaitsFor:  "pr_merged",
 				Spawns:    []string{"implement"},
 				Context:   "resume",
 				Model:     "claude-sonnet-5-5",
@@ -646,6 +646,133 @@ func TestRead_AcceptsAPushingToolWithAWorktree(t *testing.T) {
 				t.Errorf("Read error = %v, want none", err)
 			}
 		})
+	}
+}
+
+func TestRead_AcceptsEachImplementedWaitsForValue(t *testing.T) {
+	for _, value := range []string{"pr_merged", "person_approval", "person_reply"} {
+		t.Run(value, func(t *testing.T) {
+			// Given an agent station that waits for the value
+			dir := t.TempDir()
+			writeMinimalFactory(t, dir)
+			writeFile(t, dir, "factories/minimal/stations/answer.md",
+				"---\nstarts_on: { label: ready }\nwaits_for: "+value+"\nnext: end\n---\nA.\n")
+
+			// When reading it
+			_, err := definition.Read(dir)
+			// Then there are no problems
+			if err != nil {
+				t.Errorf("Read error = %v, want none", err)
+			}
+		})
+	}
+}
+
+func TestRead_RefusesAWaitsForValueItCannotWaitFor(t *testing.T) {
+	tests := []struct {
+		value       string
+		wantMessage string
+	}{
+		{value: "spec_pr_merged", wantMessage: "spec_pr_merged is not implemented yet"},
+		{value: "spec_pr_approved", wantMessage: "spec_pr_approved is not implemented yet"},
+		{value: "coffee", wantMessage: "unknown value coffee: use pr_merged, person_approval, person_reply"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.value, func(t *testing.T) {
+			// Given an agent station that waits for the value
+			dir := t.TempDir()
+			writeMinimalFactory(t, dir)
+			writeFile(t, dir, "factories/minimal/stations/answer.md",
+				"---\nstarts_on: { label: ready }\nwaits_for: "+tc.value+"\nnext: end\n---\nA.\n")
+
+			// When reading it
+			_, err := definition.Read(dir)
+
+			// Then exactly one problem names waits_for with the message
+			var problems definition.Problems
+			if !errors.As(err, &problems) {
+				t.Fatalf("Read error = %v, want problems", err)
+			}
+			want := definition.Problems{{File: "factories/minimal/stations/answer.md", Key: "waits_for", Message: tc.wantMessage}}
+			if diff := cmp.Diff(want, problems); diff != "" {
+				t.Errorf("problems mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestRead_AcceptsAWaitStationWithOneNext(t *testing.T) {
+	for _, next := range []string{"merge", "end"} {
+		t.Run(next, func(t *testing.T) {
+			// Given a front-matter-only station that waits for a person and goes on to one station
+			dir := t.TempDir()
+			writeMinimalFactory(t, dir)
+			writeFile(t, dir, "factories/minimal/stations/answer.md", "---\nstarts_on: { label: ready }\nnext: approve\n---\nA.\n")
+			writeFile(t, dir, "factories/minimal/stations/approve.md", "---\nwaits_for: person_approval\nnext: "+next+"\n---\n")
+			writeFile(t, dir, "factories/minimal/stations/merge.md", "---\nnext: end\n---\nM.\n")
+
+			// When reading it
+			def, err := definition.Read(dir)
+			// Then there are no problems and approve is a wait station
+			if err != nil {
+				t.Fatalf("Read error = %v, want none", err)
+			}
+			if !def.Factories[0].Stations[1].IsWaitStation() {
+				t.Errorf("approve IsWaitStation = false, want true")
+			}
+		})
+	}
+}
+
+func TestRead_RefusesAWaitStationWithAgentSettings(t *testing.T) {
+	tests := []struct {
+		name    string
+		front   string
+		wantKey string
+	}{
+		{name: "an outcome map", front: "next: { pass: merge, fail: end }", wantKey: "next"},
+		{name: "tools", front: "tools: [Bash]\nnext: merge", wantKey: "tools"},
+		{name: "starts_on", front: "starts_on: { manual: true }\nnext: merge", wantKey: "starts_on"},
+		{name: "model", front: "model: claude-sonnet-5-5\nnext: merge", wantKey: "model"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a front-matter-only wait station with the setting
+			dir := t.TempDir()
+			writeMinimalFactory(t, dir)
+			writeFile(t, dir, "factories/minimal/stations/answer.md", "---\nstarts_on: { label: ready }\nnext: approve\n---\nA.\n")
+			writeFile(t, dir, "factories/minimal/stations/approve.md", "---\nwaits_for: person_approval\n"+tc.front+"\n---\n")
+			writeFile(t, dir, "factories/minimal/stations/merge.md", "---\nnext: end\n---\nM.\n")
+
+			// When reading it
+			_, err := definition.Read(dir)
+
+			// Then exactly one problem names the key and says a wait station has no agent
+			var problems definition.Problems
+			if !errors.As(err, &problems) || len(problems) != 1 {
+				t.Fatalf("Read error = %v, want exactly one problem", err)
+			}
+			got := problems[0]
+			if got.File != "factories/minimal/stations/approve.md" || got.Key != tc.wantKey ||
+				!strings.Contains(got.Message, "a wait station has no agent") {
+				t.Errorf("problem = %+v, want approve.md, key %s, a wait station has no agent", got, tc.wantKey)
+			}
+		})
+	}
+}
+
+func TestRead_AcceptsAnAgentStationThatWaitsAndHasOutcomes(t *testing.T) {
+	// Given a station with a prompt, tools, waits_for and an outcome map
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/answer.md",
+		"---\nstarts_on: { label: ready }\ntools: [Bash]\nwaits_for: pr_merged\nnext: { pass: end, fail: answer }\n---\nA.\n")
+
+	// When reading it
+	_, err := definition.Read(dir)
+	// Then there are no problems
+	if err != nil {
+		t.Errorf("Read error = %v, want none", err)
 	}
 }
 

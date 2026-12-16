@@ -173,6 +173,14 @@ func (l *laterTrust) set(t *github.Trust) { l.trust.Store(t) }
 // Trusted reports whether the poller's trust trusts login; nobody is trusted before it is set.
 func (l *laterTrust) Trusted(login string) bool { return l.trust.Load().Trusted(login) }
 
+// TokenLogin returns the token's login once the poller's trust is set, "" until then.
+func (l *laterTrust) TokenLogin() string { return l.trust.Load().TokenLogin() }
+
+// IsOwnComment reports whether schematicx wrote the comment, false before the poller's trust is set.
+func (l *laterTrust) IsOwnComment(author, body string) bool {
+	return l.trust.Load().IsOwnComment(author, body)
+}
+
 // newGitHubClient reads GitHub with the token from opts, else GITHUB_TOKEN, else `gh auth token`.
 func newGitHubClient(opts startOptions) *github.Client {
 	tokens := opts.githubTokens
@@ -246,6 +254,11 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		return 1
 	}
 	poller := newPoller(client, opts, cfg, def, s, logger)
+	poller.AfterPass = func(ctx context.Context) {
+		if err := runner.CheckWaits(ctx); err != nil && ctx.Err() == nil {
+			logger.Error("check waits", "err", err)
+		}
+	}
 	workItems := workItemsSettings(cfg, def)
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	server := &http.Server{

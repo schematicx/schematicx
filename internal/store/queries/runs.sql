@@ -147,3 +147,43 @@ ORDER BY runs.replied_at, runs.id;
 -- name: ResumeRun :execrows
 UPDATE runs SET status = 'running', replied_at = NULL, mcp_token_hash = ''
 WHERE id = ? AND status = 'waiting' AND replied_at IS NOT NULL;
+
+-- name: HoldWorkItemForRun :execrows
+UPDATE work_items SET wait_for = sqlc.arg(wait_for), wait_next = sqlc.arg(wait_next),
+    wait_outcome = sqlc.arg(wait_outcome), wait_run_id = sqlc.arg(run_id)
+WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id));
+
+-- name: ListWaits :many
+SELECT letter, number, repo, issue_number, factory, station, pr_number, wait_for, wait_next, wait_outcome,
+    CAST(wait_run_id AS INTEGER) AS wait_run_id
+FROM work_items
+WHERE wait_for != '' AND wait_run_id IS NOT NULL
+ORDER BY id;
+
+-- name: WaitNextOfRun :one
+SELECT wait_next FROM work_items WHERE wait_run_id = sqlc.arg(run_id) AND wait_for != '';
+
+-- name: ClearWaitOfRun :execrows
+UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_run_id = NULL
+WHERE wait_run_id = sqlc.arg(run_id) AND wait_for != '';
+
+-- name: QueueResumeOfRun :one
+INSERT INTO runs (work_item_id, status, started_at, station, agent_number, session_id, resume_prompt)
+SELECT work_item_id, 'queued', sqlc.arg(started_at), station, agent_number, session_id, sqlc.arg(resume_prompt)
+FROM runs WHERE runs.id = sqlc.arg(run_id)
+RETURNING id;
+
+-- name: AddAnsweredComment :exec
+INSERT OR IGNORE INTO answered_comments (work_item_id, comment_id)
+SELECT work_item_id, sqlc.arg(comment_id) FROM runs WHERE runs.id = sqlc.arg(run_id);
+
+-- name: ListAnsweredComments :many
+SELECT comment_id FROM answered_comments
+WHERE work_item_id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id))
+ORDER BY comment_id;
+
+-- name: QueuedRunResume :one
+SELECT runs.session_id, runs.resume_prompt FROM runs
+JOIN work_items ON work_items.id = runs.work_item_id
+WHERE work_items.letter = ? AND work_items.number = ? AND runs.status = 'queued'
+ORDER BY runs.id DESC LIMIT 1;

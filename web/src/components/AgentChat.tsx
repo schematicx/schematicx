@@ -110,6 +110,13 @@ function Entry({ entry, station, n, onRetry, handoff }: EntryProps) {
           <div className="ch-box-text">{entry.text}</div>
         </div>
       );
+    case 'event':
+      return (
+        <div className="ch-box" data-testid={`work-item-entry-${n}`}>
+          <div className="ch-box-label">{entry.label}</div>
+          <div className="ch-box-text">{entry.text}</div>
+        </div>
+      );
     case 'failed':
       return (
         <div className="ch-box ch-box-failed" data-testid="work-item-failed">
@@ -195,7 +202,7 @@ export function AgentChat({ item, agent, chat, offline = false, scrollTo, onRetr
   // The sent reply shows until the chat gains an entry, which is the server's copy of it.
   const [sent, setSent] = useState<{ text: string; after: number } | null>(null);
   const shownSent = sent !== null && entries.length <= sent.after ? sent.text : null;
-  const replyTo = isCurrent && status === 'waiting' ? onReply : undefined;
+  const replyTo = isCurrent && status === 'waiting' && !item.waitingOnGitHub ? onReply : undefined;
   const reply = async (send: (text: string) => Promise<string | null>, text: string) => {
     const after = entries.length;
     const problem = await send(text);

@@ -21,16 +21,24 @@ type Pulls interface {
 	FindPullRequest(ctx context.Context, repo, owner, branch string) (*github.PullRequest, error)
 	// OpenPullRequest opens a PR in repo from head into base.
 	OpenPullRequest(ctx context.Context, repo, title, head, base, body string) (github.PullRequest, error)
+	// PullRequest returns PR number of repo, for CheckWaits to see whether it merged.
+	PullRequest(ctx context.Context, repo string, number int) (github.PullRequest, error)
 	// PullRequestDiff returns the diff of PR number in repo.
 	PullRequestDiff(ctx context.Context, repo string, number int) (string, error)
 	// ReviewThreads returns the review threads of PR number in repo, failing rather than cutting a long list.
 	ReviewThreads(ctx context.Context, repo string, number int) ([]github.ReviewThread, error)
+	// Reviews returns every review of PR number in repo, oldest first.
+	Reviews(ctx context.Context, repo string, number int) ([]github.Review, error)
 }
 
 // Trust tells the logins whose words an agent may read; *github.Trust is one.
 type Trust interface {
 	// Trusted reports whether login is trusted.
 	Trusted(login string) bool
+	// TokenLogin returns the token's own login, "" while it is unknown.
+	TokenLogin() string
+	// IsOwnComment reports whether the comment by author with body is one schematicx wrote.
+	IsOwnComment(author, body string) bool
 }
 
 const openPRName = "open_pr"
@@ -239,6 +247,20 @@ func (s ToolSet) needsOpenPR(ctx context.Context) (string, error) {
 	return "", nil
 }
 
+// needsPRForWait is why a finish to next at a station that waits_for something is refused: the work item must have a
+// PR to wait on. An exit back to the station itself is not held, so it needs none.
+func (s ToolSet) needsPRForWait(ctx context.Context, next string) (string, error) {
+	if s.station.WaitsFor == "" || next == s.station.Name {
+		return "", nil
+	}
+	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
+	if err != nil || number != 0 {
+		return "", err
+	}
+	return fmt.Sprintf("cannot leave %s yet: it waits for %s and the work item has no PR", stationTitle(s.station.Name),
+		s.station.WaitsFor), nil
+}
+
 const readPRName = "read_pr"
 
 // Recreates PullRequestTools.read of the old engine at 723c29a5.
@@ -291,7 +313,16 @@ func prReading(diff string, threads []github.ReviewThread, trusted func(string) 
 	var b strings.Builder
 	b.WriteString("<pr_diff>\n")
 	b.WriteString(tagEscaper.Replace(diff))
-	b.WriteString("\n</pr_diff>\n<review_threads>\n")
+	b.WriteString("\n</pr_diff>\n")
+	left := writeReviewThreads(&b, threads, trusted)
+	fmt.Fprintf(&b, "%d %s by untrusted logins left out.", left, plural(left, "comment", "comments"))
+	return b.String()
+}
+
+// writeReviewThreads writes the trusted comments of threads inside a review_threads tag, escaping their text so it
+// cannot close the tags, and returns how many comments it left out.
+func writeReviewThreads(b *strings.Builder, threads []github.ReviewThread, trusted func(string) bool) int {
+	b.WriteString("<review_threads>\n")
 	left := 0
 	for _, t := range threads {
 		var kept []github.ReviewComment
@@ -305,17 +336,16 @@ func prReading(diff string, threads []github.ReviewThread, trusted func(string) 
 		if len(kept) == 0 {
 			continue
 		}
-		fmt.Fprintf(&b, "<thread path=\"%s\" line=\"%d\" resolved=\"%t\">\n", attrEscaper.Replace(t.Path), t.Line,
+		fmt.Fprintf(b, "<thread path=\"%s\" line=\"%d\" resolved=\"%t\">\n", attrEscaper.Replace(t.Path), t.Line,
 			t.Resolved)
 		for _, c := range kept {
-			fmt.Fprintf(&b, "<comment author=\"%s\">\n%s\n</comment>\n", attrEscaper.Replace(c.Author),
+			fmt.Fprintf(b, "<comment author=\"%s\">\n%s\n</comment>\n", attrEscaper.Replace(c.Author),
 				tagEscaper.Replace(c.Body))
 		}
 		b.WriteString("</thread>\n")
 	}
 	b.WriteString("</review_threads>\n")
-	fmt.Fprintf(&b, "%d %s by untrusted logins left out.", left, plural(left, "comment", "comments"))
-	return b.String()
+	return left
 }
 
 var attrEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")

@@ -14,6 +14,11 @@ type AccessToken struct {
 	CreatedAt string
 }
 
+type AnsweredComment struct {
+	WorkItemID int64
+	CommentID  string
+}
+
 type LetterCounter struct {
 	Letter     string
 	LastNumber int64
@@ -39,6 +44,7 @@ type Run struct {
 	Question      string
 	Reply         string
 	RepliedAt     sql.NullString
+	ResumePrompt  string
 }
 
 type RunEntry struct {
@@ -78,4 +84,8 @@ type WorkItem struct {
 	BranchMade     int64
 	PrNumber       sql.NullInt64
 	PrUrl          sql.NullString
+	WaitFor        string
+	WaitNext       string
+	WaitOutcome    string
+	WaitRunID      sql.NullInt64
 }

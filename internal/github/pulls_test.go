@@ -114,6 +114,30 @@ func TestFindPullRequest_AnswersNilWhenTheBranchHasNoPR(t *testing.T) {
 	}
 }
 
+func TestPullRequest_GetsThePRByNumberAndAnswersItsStateMergeAndHead(t *testing.T) {
+	// Given a fake GitHub with PR #12 merged at head abc123
+	fake := &pullGitHub{answer: `{"number":12,"html_url":"https://github.com/acme/widgets/pull/12",` +
+		`"state":"closed","merged_at":"2026-12-01T10:00:00Z","head":{"sha":"abc123"}}`}
+	client := newPullClient(t, fake)
+
+	// When reading PR #12
+	pr, err := client.PullRequest(t.Context(), "acme/widgets", 12)
+	// Then GitHub is asked for that PR and the answer is closed, merged, at head abc123
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantReq := []pullRequest{{Method: http.MethodGet, Path: "/repos/acme/widgets/pulls/12"}}
+	if diff := cmp.Diff(wantReq, fake.requests); diff != "" {
+		t.Errorf("requests (-want +got):\n%s", diff)
+	}
+	want := github.PullRequest{
+		Number: 12, URL: "https://github.com/acme/widgets/pull/12", State: "closed", Merged: true, HeadSHA: "abc123",
+	}
+	if diff := cmp.Diff(want, pr); diff != "" {
+		t.Errorf("PR (-want +got):\n%s", diff)
+	}
+}
+
 func TestPullRequestDiff_AsksForTheDiffMediaTypeAndAnswersTheRawText(t *testing.T) {
 	// Given a fake GitHub that answers PR #12's diff only when asked for the diff media type
 	const diff = "diff --git a/x.go b/x.go\n+added\n"
@@ -142,7 +166,7 @@ func TestReviewThreads_PostsTheQueryToGraphQLAndAnswersEachThreadWithItsComments
 	// Given a fake GitHub whose GraphQL answer has one resolved thread with two comments, one by a deleted account
 	fake := &pullGitHub{answer: `{"data":{"repository":{"pullRequest":{"reviewThreads":{` +
 		`"pageInfo":{"hasNextPage":false},"nodes":[{"path":"x.go","line":4,"isResolved":true,"comments":{"nodes":[` +
-		`{"author":{"login":"alice"},"body":"Rename this."},{"author":null,"body":"Gone."}]}}]}}}}}`}
+		`{"id":"C1","author":{"login":"alice"},"body":"Rename this."},{"id":"C2","author":null,"body":"Gone."}]}}]}}}}}`}
 	client := newPullClient(t, fake)
 
 	// When reading PR #12's review threads
@@ -165,7 +189,7 @@ func TestReviewThreads_PostsTheQueryToGraphQLAndAnswersEachThreadWithItsComments
 		t.Errorf("variables (-want +got):\n%s", diff)
 	}
 	want := []github.ReviewThread{{Path: "x.go", Line: 4, Resolved: true, Comments: []github.ReviewComment{
-		{Author: "alice", Body: "Rename this."}, {Author: "", Body: "Gone."},
+		{ID: "C1", Author: "alice", Body: "Rename this."}, {ID: "C2", Author: "", Body: "Gone."},
 	}}}
 	if diff := cmp.Diff(want, threads); diff != "" {
 		t.Errorf("threads (-want +got):\n%s", diff)
@@ -210,5 +234,42 @@ func TestReviewThreads_FailsInsteadOfCuttingTheList(t *testing.T) {
 				t.Errorf("ReviewThreads = %+v, %v, want an error containing %q", threads, err, tt.want)
 			}
 		})
+	}
+}
+
+func TestReviews_AnswersEachReviewsAuthorStateCommitAndTimeAcrossPages(t *testing.T) {
+	// Given a fake GitHub with one review of PR #12 on page 1 and one by a deleted account on page 2
+	mux := http.NewServeMux()
+	var queries []string
+	mux.HandleFunc("GET /repos/acme/widgets/pulls/12/reviews", func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.RawQuery)
+		if r.URL.Query().Get("page") == "" {
+			w.Header().Set("Link", `<http://`+r.Host+r.URL.Path+`?per_page=100&page=2>; rel="next"`)
+			_, _ = w.Write([]byte(`[{"user":{"login":"alice"},"state":"APPROVED","commit_id":"abc123",` +
+				`"submitted_at":"2026-12-01T10:00:00Z"}]`))
+			return
+		}
+		_, _ = w.Write([]byte(`[{"user":null,"state":"COMMENTED","commit_id":"def456",` +
+			`"submitted_at":"2026-12-02T10:00:00Z"}]`))
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When reading the reviews of PR #12
+	reviews, err := client.Reviews(t.Context(), "acme/widgets", 12)
+	// Then both pages were asked for 100 reviews each and both reviews are answered in order
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]string{"per_page=100", "per_page=100&page=2"}, queries); diff != "" {
+		t.Errorf("queries (-want +got):\n%s", diff)
+	}
+	want := []github.Review{
+		{Author: "alice", State: "APPROVED", CommitID: "abc123", SubmittedAt: "2026-12-01T10:00:00Z"},
+		{State: "COMMENTED", CommitID: "def456", SubmittedAt: "2026-12-02T10:00:00Z"},
+	}
+	if diff := cmp.Diff(want, reviews); diff != "" {
+		t.Errorf("reviews (-want +got):\n%s", diff)
 	}
 }

@@ -4,7 +4,16 @@ import { strictFetch, type Answer } from "../lib/strictFetch";
 import type { Route } from "../router";
 import type { AgentWire, RunEntryWire, RunWire, WorkItemDetailResponse, WorkItemWire, WorkItemsResponse } from "../types";
 import type { ChatEntry, WorkItemDetail, WorkItemSummary } from "../data/types";
-import { EARLIER_AGENT_CHATS, FACTORY_LABEL, GITHUB_ERROR, REPOSITORIES, TRIGGER_LABEL, WORK_ITEMS, WORK_ITEM_DETAILS } from "./sample";
+import {
+  EARLIER_AGENT_CHATS,
+  FACTORY_LABEL,
+  GITHUB_ERROR,
+  GITHUB_WAITS,
+  REPOSITORIES,
+  TRIGGER_LABEL,
+  WORK_ITEMS,
+  WORK_ITEM_DETAILS,
+} from "./sample";
 
 const SIGN_IN_ANSWERS: Record<string, Answer> = {
   wrong: { status: 401 },
@@ -57,6 +66,10 @@ function toEntryWire(item: WorkItemDetail, entry: ChatEntry): RunEntryWire | nul
       return { kind: "failed", at: atClock(item.started, entry.label), text: entry.text };
     case "reply":
       return { kind: "reply", text: entry.text, at: atClock(item.started, item.startTime) };
+    case "event": {
+      const { label, text: _text, ...event } = entry;
+      return { ...event, at: atClock(item.started, label) };
+    }
     case "thinking":
       return null;
     default:
@@ -96,6 +109,12 @@ function toDetailWire(item: WorkItemDetail): WorkItemDetailResponse {
     }),
   };
   if (pr) detail.pr = pr;
+  const wait = Object.hasOwn(GITHUB_WAITS, item.id) ? GITHUB_WAITS[item.id] : undefined;
+  if (wait) {
+    detail.waitingOn = "github";
+    detail.waitingFor = wait.waitingFor;
+    detail.waitingPr = wait.waitingPr;
+  }
   return detail;
 }
 

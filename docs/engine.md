@@ -65,6 +65,51 @@ no working slot, so other work items' runs go on, and it keeps its worktree, its
 session for the reply. The work item reads `needs-input` until then. A waiting run survives a restart: only running
 runs are failed by one.
 
+## Holding for a merge
+
+A station with `waits_for: pr_merged` and a prompt runs its agent as any station does, but the work item does not
+leave when the agent finishes. `finish` there is refused with `cannot leave <Station> yet: it waits for pr_merged and
+the work item has no PR` until the work item has a PR (from `open_pr`, here or at an earlier station). In one change the
+engine then appends the done entry, ends the run done, and holds the work item at the station with the chosen exit
+stored; it moves nothing, queues nothing and leaves the issue's station label. The work item reads `needs-input`,
+waiting on GitHub (see [web-api.md](web-api.md)), and its event stream sends `status: waiting` after the done entry.
+An exit that leads back to the station itself is neither refused nor held: it moves at once.
+
+Review and merge happen on GitHub, by people. After every poll of GitHub, whatever its result, the engine reads the PR
+of each held work item:
+
+- merged: in one change it appends an `event` entry, `{ event: "merged", pr, at }`, to the held run, ends the hold
+  and moves the work item to the stored exit with its next agent queued there, as `finish` does; it then sends the
+  entry, then the move (or `status: done` at `end`), and swaps the station label;
+- open: the work item keeps waiting;
+- closed without merging: it keeps waiting, and the engine logs the work item and PR on every pass. Reopening and
+  merging the PR ends it;
+- GitHub failing: logged; the next pass tries again.
+
+`person_approval` settles the same way, with `{ event: "approved" }`, once a trusted login other than the token's own
+approves the PR's head commit and no trusted login's latest verdict requests changes; a merged PR settles it too.
+`person_reply` settles on an unresolved review thread whose last comment is by a trusted login other than the token's
+own and is not schematicx's own comment; a merged PR does not settle it. At a wait station it moves on as above. At an
+agent station the work item does not move: in one change the engine ends the hold, queues a run of the same agent that
+resumes its claude session with the replies inside `<review_threads>`, puts the `{ event: "replied" }` entry first on
+that run so the agent's chat shows it, and records the replied comments, which never wake that work item again. A new
+comment does.
+
+### Wait stations
+
+A station with `waits_for` and no prompt is a wait station: no agent runs there, it only waits, and it has a single
+`next`. A move into it, from `finish` or from a settled hold, sets the work item at the station and holds it there in
+the same change, with the station's `next` as the exit; it queues no run and starts no claude. The issue's station label
+moves to the wait station as for any move. The event stream sends `{"type":"moved","seq":n,"station":"merge","number":0}`
+(number 0: no agent) and then `status: waiting`. The work item reads `needs-input`, waiting on GitHub, and its agents
+list has none at the wait station. The hold belongs to the work item's latest run, the agent run before the wait
+station: when the PR merges, the `event` entry goes on that run, and the work item moves to `next` as above. A work item
+that enters a wait station without a PR keeps waiting, and the engine logs that it has no PR on every pass. Should a
+queued run at a wait station ever be found, it fails, saying the station is a wait station, without starting claude.
+
+Holds live only in the database, so they survive a restart: the restarted server checks them on its first pass, and
+the restart's recovery, which fails running runs, leaves them alone.
+
 ## Retry and replies
 
 A failed run is retried as the same agent; a waiting one goes on with the person's reply. The person replies on the

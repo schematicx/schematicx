@@ -61,6 +61,11 @@ export function WorkItemPage({ item, onRetry, retryFailed = false }: WorkItemPag
               {item.status === 'failed' && (
                 <button type="button" className="wk-btn wk-btn-retry" data-testid="work-item-retry" onClick={onRetry}>Retry</button>
               )}
+              {item.banner.link && (
+                <a className="wk-btn" href={item.banner.link.url} target="_blank" rel="noreferrer" data-testid="status-link">
+                  {item.banner.link.text}
+                </a>
+              )}
               <a className="wk-btn" href={href} data-testid="open-agent">Open {agentName(item.agents, current)}</a>
             </div>
           </section>

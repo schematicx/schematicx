@@ -407,12 +407,13 @@ func (s *Store) SetRunSession(ctx context.Context, runID int64, session string) 
 
 // FinishRunAndMove appends the run's done entry and ends it done with finish, in one transaction, and unless
 // finish.Next is run.End moves its work item to finish.Next with a queued run there, numbered one above the highest
-// number of the work item's earlier runs at that station. At run.End nothing is queued and the work item stays at its
+// number of the work item's earlier runs at that station. When finish.Next is a wait station, which wait describes, it
+// holds the work item there as moveWorkItem does instead. At run.End nothing is queued and the work item stays at its
 // last station. It returns the seq of the entry, the seq after the whole change and the move, nil at run.End. A run
 // already ended answers ErrNotFound and nothing changes.
-func (s *Store) FinishRunAndMove(ctx context.Context, runID int64, last run.Entry, finish run.Finish, at time.Time) (
-	entrySeq, endSeq int64, moved *run.Move, err error,
-) {
+func (s *Store) FinishRunAndMove(ctx context.Context, runID int64, last run.Entry, finish run.Finish,
+	wait run.WaitStation, at time.Time,
+) (entrySeq, endSeq int64, moved *run.Move, err error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, 0, nil, fmt.Errorf("finish run %d: %w", runID, err)
@@ -428,7 +429,7 @@ func (s *Store) FinishRunAndMove(ctx context.Context, runID int64, last run.Entr
 		return 0, 0, nil, errors.Join(fmt.Errorf("finish run %d: %w", runID, err), tx.Rollback())
 	}
 	if finish.Next != run.End {
-		moved, endSeq, err = moveWorkItem(ctx, q, runID, finish.Next, at)
+		moved, endSeq, err = moveWorkItem(ctx, q, runID, finish.Next, wait, at)
 		if err != nil {
 			return 0, 0, nil, errors.Join(fmt.Errorf("finish run %d: move to %s: %w", runID, finish.Next, err),
 				tx.Rollback())
@@ -441,10 +442,15 @@ func (s *Store) FinishRunAndMove(ctx context.Context, runID int64, last run.Entr
 }
 
 // moveWorkItem sets run runID's work item at station with a queued run of its next agent number there, and returns
-// the move and the work item's seq after it.
-func moveWorkItem(ctx context.Context, q *Queries, runID int64, station string, at time.Time) (*run.Move, int64,
-	error,
+// the move and the work item's seq after it. At a wait station it queues nothing and holds the work item there by run
+// runID until wait.WaitFor happens, with wait.Next as its exit; the move, numbered 0, then takes the seq before the one
+// returned, which is the hold's.
+func moveWorkItem(ctx context.Context, q *Queries, runID int64, station string, wait run.WaitStation, at time.Time) (
+	*run.Move, int64, error,
 ) {
+	if wait.WaitFor != "" {
+		return moveToWaitStation(ctx, q, runID, station, wait)
+	}
 	workItemID, err := q.WorkItemIDOfRun(ctx, runID)
 	if err != nil {
 		return nil, 0, fmt.Errorf("work item: %w", err)
@@ -645,6 +651,9 @@ func (s *Store) Runs(ctx context.Context, letter string, number int) ([]run.Run,
 type WorkItemRun struct {
 	Item workitem.WorkItem
 	Run  *run.Run
+	// WaitFor is what the work item is held at its station for, "" when it is not held; WaitPR is its PR, 0 for none.
+	WaitFor string
+	WaitPR  int
 }
 
 // ListWorkItemsWithRuns returns every work item with its latest run, newest admission first.
@@ -677,7 +686,9 @@ func (s *Store) ListWorkItemsWithRuns(ctx context.Context) ([]WorkItemRun, error
 		if err != nil {
 			return nil, fmt.Errorf("list work items with runs: %w", err)
 		}
-		items = append(items, WorkItemRun{Item: w, Run: latest[row.ID]})
+		items = append(items, WorkItemRun{
+			Item: w, Run: latest[row.ID], WaitFor: row.WaitFor, WaitPR: int(row.PrNumber.Int64),
+		})
 	}
 	return items, nil
 }
@@ -693,6 +704,8 @@ type WorkItemDetail struct {
 	Agents []run.Run
 	// PR is the work item's pull request, nil until one is recorded.
 	PR *PullRequest
+	// WaitFor is what the work item is held at its station for, "" when it is not held.
+	WaitFor string
 }
 
 // PullRequest is the number and URL of a work item's pull request.
@@ -723,7 +736,7 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 	if err != nil {
 		return WorkItemDetail{}, fmt.Errorf("read work item %s: %w", ref, err)
 	}
-	detail := WorkItemDetail{Item: w, Seq: row.Seq}
+	detail := WorkItemDetail{Item: w, Seq: row.Seq, WaitFor: row.WaitFor}
 	if row.PrNumber.Valid {
 		detail.PR = &PullRequest{Number: int(row.PrNumber.Int64), URL: row.PrUrl.String}
 	}

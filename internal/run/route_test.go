@@ -342,9 +342,9 @@ type moveHeldStore struct {
 }
 
 func (s moveHeldStore) FinishRunAndMove(ctx context.Context, runID int64, last run.Entry, finish run.Finish,
-	at time.Time,
+	wait run.WaitStation, at time.Time,
 ) (int64, int64, *run.Move, error) {
-	entrySeq, endSeq, moved, err := s.Store.FinishRunAndMove(ctx, runID, last, finish, at)
+	entrySeq, endSeq, moved, err := s.Store.FinishRunAndMove(ctx, runID, last, finish, wait, at)
 	if err != nil || moved == nil {
 		return entrySeq, endSeq, moved, err
 	}

@@ -102,3 +102,37 @@ test("Given an earlier agent with its own chat When it is shown Then the page na
   expect(screen.getByTestId("work-item-entry-1").textContent).toContain("Built the first version.");
   expect(screen.getByTestId("agent-sub").textContent).toContain("finished");
 });
+
+test("Given a chat ending in a replied event When shown Then its last entry reads the line with its time", () => {
+  // Given
+  const base = WORK_ITEM_DETAILS["w-6"]!;
+  const item = { ...base, chat: [...base.chat, { kind: "event", event: "replied", pr: 12, text: "Replied on PR #12", label: "14:30" } as const] };
+
+  // When
+  render(<AgentChat item={item} />);
+
+  // Then
+  expect(screen.getByTestId(`work-item-entry-${item.chat.length}`).textContent).toBe("14:30Replied on PR #12");
+});
+
+test("Given the current agent waits for the person's reply When its chat shows Then it offers Send", () => {
+  // Given
+  const item = WORK_ITEM_DETAILS["w-15"]!;
+
+  // When
+  render(<AgentChat item={item} onReply={async () => null} />);
+
+  // Then
+  expect(screen.queryByRole("button", { name: "Send" })).not.toBeNull();
+});
+
+test("Given the work item is held on GitHub after its agent finished When its chat shows Then it offers no Send", () => {
+  // Given
+  const item = { ...WORK_ITEM_DETAILS["w-15"]!, waitingOnGitHub: true };
+
+  // When
+  render(<AgentChat item={item} onReply={async () => null} />);
+
+  // Then
+  expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+});
