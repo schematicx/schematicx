@@ -50,7 +50,7 @@ export function WorkItemPage({ item, onRetry, retryFailed = false }: WorkItemPag
           </header>
 
           <section className={`wk-banner wk-banner-${item.status}`} aria-label="Status" data-testid="status-card">
-            {item.status === 'running' && <span className="mark-run" aria-hidden="true" />}
+            {(item.status === 'running' || item.status === 'waiting') && <span className="mark-run" aria-hidden="true" />}
             {item.status === 'failed' && <span className="mark-fail" aria-hidden="true" />}
             {item.status === 'done' && <span className="mark-done wk-done-mark" aria-hidden="true"><CheckIcon /></span>}
             <div className="wk-banner-text">

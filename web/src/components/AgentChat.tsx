@@ -1,3 +1,4 @@
+import { useState, type KeyboardEvent } from 'react';
 import type { AgentSummary, ChatEntry, ToolCall, WorkItemDetail } from '../data/types';
 import { agentName, agentParam, handedFrom } from '../lib/agents';
 import { issueUrl } from './WorkItemPage';
@@ -18,6 +19,8 @@ export interface AgentChatProps {
   onRetry?: () => void;
   /** The last Retry did not reach the server. */
   retryFailed?: boolean;
+  /** Sends the person's reply to the waiting current agent; resolves to why it was not sent, or null once it was. */
+  onReply?: (text: string) => Promise<string | null>;
 }
 
 function ToolRow({ tool, testid }: { tool: ToolCall; testid: string }) {
@@ -85,6 +88,13 @@ function Entry({ entry, station, n, onRetry, handoff }: EntryProps) {
           <div className="ch-text">{entry.text}</div>
         </div>
       );
+    case 'reply':
+      return (
+        <div className="ch-msg ch-msg-person" data-testid={`work-item-entry-${n}`}>
+          <div className="ch-who">You</div>
+          <div className="ch-text">{entry.text}</div>
+        </div>
+      );
     case 'tools':
       return (
         <div className="ch-tools" data-testid={`work-item-entry-${n}`}>
@@ -115,10 +125,63 @@ function Entry({ entry, station, n, onRetry, handoff }: EntryProps) {
   }
 }
 
-const STATUS_WORD = { running: 'running', done: 'finished', failed: 'failed' } as const;
+const STATUS_WORD = { running: 'running', waiting: 'waiting for you', done: 'finished', failed: 'failed' } as const;
 
-/** A work item's agent chat page: the issue, then the agent's output. No reply box. */
-export function AgentChat({ item, agent, chat, offline = false, scrollTo, onRetry, retryFailed = false }: AgentChatProps) {
+interface ComposerProps {
+  name: string;
+  onSend: (text: string) => Promise<string | null>;
+}
+
+/** The person's reply box under the chat of an agent that waits for them. Enter sends, Shift+Enter adds a line. */
+function Composer({ name, onSend }: ComposerProps) {
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  const canSend = draft.trim() !== '' && !sending;
+
+  const send = async () => {
+    if (!canSend) return;
+    const text = draft.trim();
+    setSending(true);
+    setError('');
+    const problem = await onSend(text);
+    setSending(false);
+    if (problem === null) setDraft('');
+    else setError(problem);
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    void send();
+  };
+
+  return (
+    <div className="ch-foot" data-testid="agent-composer">
+      <div className="ch-foot-col">
+        <span className="ch-chip" data-testid="agent-chip"><span className="ch-chip-dot" aria-hidden="true" />Your turn</span>
+        <div className="ch-composer">
+          <textarea
+            className="ch-composer-input"
+            rows={2}
+            value={draft}
+            placeholder={`Message ${name}`}
+            aria-label="Reply"
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={onKeyDown}
+          />
+          <button type="button" className={`ch-send${canSend ? ' ch-send-ready' : ''}`} disabled={!canSend} onClick={() => void send()}>
+            Send
+          </button>
+        </div>
+        {error && <div className="ch-composer-error" role="alert" data-testid="agent-reply-error">{error}</div>}
+      </div>
+    </div>
+  );
+}
+
+/** A work item's agent chat page: the issue, then the agent's output, and a reply box while the agent waits for the person. */
+export function AgentChat({ item, agent, chat, offline = false, scrollTo, onRetry, retryFailed = false, onReply }: AgentChatProps) {
   const current = item.agents.at(-1);
   const shown = agent ?? current;
   const isCurrent = shown === current;
@@ -129,10 +192,21 @@ export function AgentChat({ item, agent, chat, offline = false, scrollTo, onRetr
   const handoff = previous
     ? { from: agentName(item.agents, previous), href: `#work-item/${item.id}/agent=${agentParam(item.agents, previous)}` }
     : {};
-  const { ref: scroller, onScroll, atBottom, jumpToLatest } = useStickyScroll<HTMLDivElement>(entries.length, scrollTo);
+  // The sent reply shows until the chat gains an entry, which is the server's copy of it.
+  const [sent, setSent] = useState<{ text: string; after: number } | null>(null);
+  const shownSent = sent !== null && entries.length <= sent.after ? sent.text : null;
+  const replyTo = isCurrent && status === 'waiting' ? onReply : undefined;
+  const reply = async (send: (text: string) => Promise<string | null>, text: string) => {
+    const after = entries.length;
+    const problem = await send(text);
+    if (problem === null) setSent({ text, after });
+    return problem;
+  };
+  const shownCount = entries.length + (shownSent === null ? 0 : 1);
+  const { ref: scroller, onScroll, atBottom, jumpToLatest } = useStickyScroll<HTMLDivElement>(shownCount, scrollTo);
 
   return (
-    <div className={`ch-page${offline ? ' ch-offline' : ''}`} data-testid="page-agent">
+    <div className={`ch-page${offline ? ' ch-offline' : ''}${replyTo ? ' ch-replying' : ''}`} data-testid="page-agent">
       <div className="bar" data-testid="breadcrumb">
         <a className="bar-crumb" href="#work-items" data-testid="crumb-work-items">Work items</a>
         <span className="bar-sep" aria-hidden="true">›</span>
@@ -154,6 +228,9 @@ export function AgentChat({ item, agent, chat, offline = false, scrollTo, onRetr
             {entries.map((e, i) => (
               <Entry key={i} entry={e} station={name} n={i + 1} onRetry={onRetry} handoff={handoff} />
             ))}
+            {shownSent !== null && (
+              <Entry entry={{ kind: 'reply', text: shownSent }} station={name} n={entries.length + 1} handoff={handoff} />
+            )}
             {retryFailed && <RetryFailed />}
           </div>
         </div>
@@ -163,6 +240,7 @@ export function AgentChat({ item, agent, chat, offline = false, scrollTo, onRetr
           Latest <span aria-hidden="true">↓</span>
         </button>
       )}
+      {replyTo && <Composer name={name} onSend={(text) => reply(replyTo, text)} />}
     </div>
   );
 }

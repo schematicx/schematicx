@@ -103,6 +103,11 @@ export interface WorkItemDetailResponse extends WorkItemWire {
   pr?: { number: number; url: string };
 }
 
+/** POST /api/work-items/{id}/agents/{station}/{number}/reply's request body. */
+export interface ReplyRequest {
+  text: string;
+}
+
 /** GET /api/work-items/{id}/agents/{station}/{number}'s body with status 200: that agent's latest run. */
 export type AgentResponse = RunWire;
 

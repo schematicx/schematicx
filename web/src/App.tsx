@@ -200,14 +200,38 @@ function EarlierAgentChat({ api, item, agent, offline }: { api: Api; item: WorkI
   return <AgentChat item={item} agent={agent} chat={toAgentChat(issue, answer.run)} offline={offline || unreachable} />;
 }
 
+// The current agent's reply: resolves to why it was not sent, or null once the server took it.
+function useReply(api: Api, id: string, agent: AgentSummary | undefined) {
+  return useCallback(
+    async (text: string) => {
+      if (!agent) return "There is no agent to reply to.";
+      const result = await api.replyToAgent(id, agent.station, agent.number, text).catch(() => ({ kind: "error" }) as const);
+      switch (result.kind) {
+        case "ok":
+          return null;
+        case "not-waiting":
+          return "Not sent: the agent is not waiting for a reply.";
+        case "offline":
+          return "Not sent: the server could not be reached. Try again.";
+        case "error":
+          return "Not sent: the server could not take the reply. Try again.";
+      }
+    },
+    [api, id, agent],
+  );
+}
+
 function Chat({ api, id, agent: param, scrollTo }: { api: Api; id: string; agent: string; scrollTo?: number }) {
   const { item, offline, refresh } = useLiveWorkItem(api, id);
   const { retry, failed } = useRetry(api, id, refresh);
+  const reply = useReply(api, id, item?.agents.at(-1));
   if (item === undefined) return offline ? <OfflineBanner /> : null;
   const agent = item && chatAgent(item.agents, param);
   if (!item || !agent) return <WorkItemPage item={null} />;
   if (agent !== item.agents.at(-1)) return <EarlierAgentChat api={api} item={item} agent={agent} offline={offline} />;
-  return <AgentChat item={item} offline={offline} scrollTo={scrollTo} onRetry={() => void retry()} retryFailed={failed} />;
+  return (
+    <AgentChat item={item} offline={offline} scrollTo={scrollTo} onRetry={() => void retry()} retryFailed={failed} onReply={reply} />
+  );
 }
 
 function Pages({ api }: { api: Api }) {

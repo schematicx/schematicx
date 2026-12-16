@@ -1,5 +1,6 @@
 import type { AgentSummary, ChatEntry, WorkItemDetail, WorkItemStatus, WorkItemSummary } from "../data/types";
-import { agentName, stationTitle } from "./agents";
+import { bannerOf } from "./banner";
+import { clockText, elapsedText } from "./time";
 import type {
   AgentStatusWire,
   AgentWire,
@@ -10,9 +11,8 @@ import type {
   WorkItemWire,
 } from "../types";
 
-// The page has no waiting state yet (#143), so a waiting agent shows as running.
 function shownStatus(status: WorkItemWire["status"] | AgentStatusWire): WorkItemStatus {
-  return status === "needs-input" || status === "waiting" ? "running" : status;
+  return status === "needs-input" ? "waiting" : status;
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -30,15 +30,6 @@ function startedText(startedAt: string, timeZone?: string): string {
   return `${Number(part("day"))} ${MONTHS[Number(part("month")) - 1]} ${part("hour")}:${part("minute")}`;
 }
 
-function elapsedText(seconds: number): string {
-  const whole = Math.max(0, Math.floor(seconds));
-  const h = Math.floor(whole / 3600);
-  const m = Math.floor((whole % 3600) / 60);
-  const s = whole % 60;
-  const two = (n: number) => String(n).padStart(2, "0");
-  return h > 0 ? `${h}h ${two(m)}m` : `${m}m ${two(s)}s`;
-}
-
 /** A wire work item as the list shows it: started "3 Dec 14:20" in `timeZone` (default local), elapsed "4m 12s". */
 export function toWorkItemSummary(wire: WorkItemWire, timeZone?: string): WorkItemSummary {
   const summary: WorkItemSummary = {
@@ -54,29 +45,6 @@ export function toWorkItemSummary(wire: WorkItemWire, timeZone?: string): WorkIt
     summary.elapsed = elapsedText(wire.elapsedSeconds);
   }
   return summary;
-}
-
-function clockText(at: string, timeZone?: string): string {
-  return new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(
-    new Date(at),
-  );
-}
-
-function bannerOf(wire: WorkItemDetailResponse, timeZone?: string): WorkItemDetail["banner"] {
-  const { run } = wire;
-  const current = wire.agents.findLast((agent) => agent.station === wire.station);
-  const station = current ? agentName(wire.agents, current) : stationTitle(wire.station);
-  const elapsed = elapsedText(run.elapsedSeconds);
-  if (wire.status === "running") {
-    const body = `Started at ${clockText(run.startedAt, timeZone)}, running for ${elapsed}. Open its chat to follow along.`;
-    return { title: `${station} is running`, body };
-  }
-  if (wire.status === "failed") return { title: `${station} failed`, body: run.failureReason ?? "" };
-  const ended = run.endedAt ? clockText(run.endedAt, timeZone) : "";
-  return {
-    title: `${station} finished`,
-    body: `Done at ${ended} after ${elapsed}. Its summary is the last message in its chat.`,
-  };
 }
 
 function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): ChatEntry {
@@ -99,8 +67,9 @@ function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): Cha
     case "failed":
       return { kind: "failed", label: `Failed · ${clockText(entry.at, timeZone)}`, text: entry.text };
     case "question":
-    case "reply":
       return { kind: "message", text: entry.text };
+    case "reply":
+      return { kind: "reply", text: entry.text };
     default:
       return entry;
   }
@@ -134,7 +103,7 @@ export function toWorkItemDetail(wire: WorkItemDetailResponse, timeZone?: string
   const elapsed = elapsedText(run.elapsedSeconds);
   const issue = run.entries.find((entry) => entry.kind === "issue");
   const startTime = clockText(run.startedAt, timeZone);
-  const duration = wire.status === "running" ? `${elapsed} · now` : elapsed;
+  const duration = wire.status === "running" || wire.status === "needs-input" ? `${elapsed} · now` : elapsed;
   // The current agent's times come from its run, which the server keeps more exactly than the agents list.
   const summaries = agents.map((agent, i) =>
     i === agents.length - 1 ? { ...toAgentSummary(agent, timeZone), startTime, duration } : toAgentSummary(agent, timeZone),
@@ -154,7 +123,7 @@ export function toWorkItemDetail(wire: WorkItemDetailResponse, timeZone?: string
 
 /**
  * A work item after one event of its live stream: a new entry goes before Thinking, and Thinking shows only while
- * the item is running.
+ * the item is running, not while it waits for the person's reply.
  */
 export function applyWorkItemEvent(item: WorkItemDetail, event: WorkItemEventWire, timeZone?: string): WorkItemDetail {
   const said: ChatEntry[] = item.chat.filter((entry) => entry.kind !== "thinking");
@@ -181,9 +150,10 @@ export type LiveWorkItemChange =
 
 export const NO_LIVE_WORK_ITEM: LiveWorkItem = { item: undefined, seq: 0, pending: [] };
 
-// A finished or failed item that runs again starts a new run, which only an answer can show.
+// A finished or failed item that runs again starts a new run, which only an answer can show; a waiting run that
+// resumes goes on as the same run.
 const startsNewRun = (item: WorkItemDetail, event: WorkItemEventWire) =>
-  event.type === "status" && event.status === "running" && item.status !== "running";
+  event.type === "status" && event.status === "running" && (item.status === "done" || item.status === "failed");
 
 // Applies the pending events that follow on from `seq` without a gap or a new run; the rest wait for an answer.
 function settle(live: LiveWorkItem): LiveWorkItem {

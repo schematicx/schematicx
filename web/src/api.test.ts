@@ -56,3 +56,48 @@ test("Given a station name with a slash When getting its agent Then the station 
   // Then
   expect(result.kind).toBe("ok");
 });
+
+test("Given agent build 1 waits for a reply When replying Then the text is posted to its reply path and the answer is ok", async () => {
+  // Given
+  const posted: unknown[] = [];
+  const api = createApi(
+    strictFetch({
+      "POST /api/work-items/G-1/agents/build/1/reply": (request) => {
+        posted.push(request.body);
+        return { status: 202 };
+      },
+    }),
+  );
+
+  // When
+  const result = await api.replyToAgent("G-1", "build", 1, "Use the staging bucket.");
+
+  // Then
+  expect([result, posted]).toEqual([{ kind: "ok" }, [{ text: "Use the staging bucket." }]]);
+});
+
+test("Given an agent that is not waiting When replying Then the answer is not waiting", async () => {
+  // Given
+  const api = createApi(
+    strictFetch({
+      "POST /api/work-items/G-1/agents/build/1/reply": { status: 409, body: { error: "not waiting for a reply" } },
+    }),
+  );
+
+  // When
+  const result = await api.replyToAgent("G-1", "build", 1, "Hello");
+
+  // Then
+  expect(result).toEqual({ kind: "not-waiting" });
+});
+
+test("Given the server cannot be reached When replying Then the answer is offline", async () => {
+  // Given
+  const api = createApi(strictFetch({ "POST /api/work-items/G-1/agents/build/1/reply": "network down" }));
+
+  // When
+  const result = await api.replyToAgent("G-1", "build", 1, "Hello");
+
+  // Then
+  expect(result).toEqual({ kind: "offline" });
+});
