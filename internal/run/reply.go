@@ -12,14 +12,15 @@ import (
 // ErrNotWaiting is Reply's answer for an agent whose latest run is not waiting for a reply.
 var ErrNotWaiting = errors.New("the agent is not waiting for a reply")
 
-// RepliedRun is a waiting run whose reply is pending: its work item, claude's session, the person's reply and the
-// tokens its turns so far used.
+// RepliedRun is a waiting run whose reply is pending: its work item, claude's session, the person's reply, the
+// tokens its turns so far used and, when it is a spawned run, its own spawn.
 type RepliedRun struct {
 	ID      int64
 	Item    workitem.WorkItem
 	Session string
 	Reply   string
 	Usage   Usage
+	Spawn   *QueuedSpawn
 }
 
 // Reply stores text as the person's reply to agent agentNumber at station of the work item letter-number, publishes

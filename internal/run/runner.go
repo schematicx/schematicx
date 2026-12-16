@@ -317,14 +317,14 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 			left = true
 			continue
 		}
-		if err := r.resumeRun(ctx, rr.ID, rr.Item.Ref()); err != nil {
+		if err := r.resumeRun(ctx, rr.ID, rr.Item.Ref(), rr.Spawn == nil); err != nil {
 			return true, err
 		}
 		r.addWorking(1)
 		runs.Go(func() {
 			defer r.Wake()
 			defer r.addWorking(-1)
-			start := agentStart{resume: &resumeTurn{
+			start := agentStart{spawn: rr.Spawn, resume: &resumeTurn{
 				session: rr.Session, prompt: replyPrompt(rr.Reply), usage: rr.Usage, inPlace: true,
 			}}
 			if err := r.runStarted(ctx, rr.ID, rr.Item, start); err != nil {
@@ -414,15 +414,18 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 	return left, nil
 }
 
-// resumeRun moves the replied waiting run runID of the work item ref back to running and publishes its status.
-func (r *Runner) resumeRun(ctx context.Context, runID int64, ref string) error {
+// resumeRun moves the replied waiting run runID of the work item ref back to running, publishing its status when
+// publish is set, as it is for a run on the work item's main line.
+func (r *Runner) resumeRun(ctx context.Context, runID int64, ref string, publish bool) error {
 	unlock := r.lockRef(ref)
 	defer unlock()
 	seq, err := r.Store.ResumeRun(ctx, runID)
 	if err != nil {
 		return err
 	}
-	r.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: Running})
+	if publish {
+		r.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: Running})
+	}
 	return nil
 }
 

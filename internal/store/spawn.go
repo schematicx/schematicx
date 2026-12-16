@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // SpawnRun stores a queued run at station spawned by the run parentRunID on its work item, numbered one above the
@@ -166,19 +167,31 @@ func (s *Store) ListCollectableSpawners(ctx context.Context) ([]run.WaitingSpawn
 		if err != nil {
 			return nil, fmt.Errorf("list collectable spawners: %w", err)
 		}
-		spawner := run.WaitingSpawner{ID: row.RunID, Item: w}
-		if row.ParentRunID != 0 {
-			spawner.Spawn = &run.QueuedSpawn{
-				ID: row.RunID, Item: w, Station: row.RunStation, Number: int(row.AgentNumber),
-				SpawnedBy: run.SpawnedBy{
-					RunID: row.ParentRunID, Station: row.ParentStation, Number: int(row.ParentNumber),
-				},
-				Title: row.SpawnTitle, Message: row.SpawnMessage, Depth: int(row.Depth),
-			}
-		}
-		spawners = append(spawners, spawner)
+		spawners = append(spawners, run.WaitingSpawner{ID: row.RunID, Item: w, Spawn: spawnColumns{
+			runID: row.RunID, station: row.RunStation, number: row.AgentNumber, parentRunID: row.ParentRunID,
+			parentStation: row.ParentStation, parentNumber: row.ParentNumber, title: row.SpawnTitle,
+			message: row.SpawnMessage, depth: row.Depth,
+		}.spawn(w)})
 	}
 	return spawners, nil
+}
+
+// spawnColumns are a run's columns that describe it as a spawn.
+type spawnColumns struct {
+	runID, number, parentRunID, parentNumber, depth int64
+	station, parentStation, title, message          string
+}
+
+// spawn is the run of w these columns describe as its spawn, nil when it is on w's main line.
+func (c spawnColumns) spawn(w workitem.WorkItem) *run.QueuedSpawn {
+	if c.parentRunID == 0 {
+		return nil
+	}
+	return &run.QueuedSpawn{
+		ID: c.runID, Item: w, Station: c.station, Number: int(c.number),
+		SpawnedBy: run.SpawnedBy{RunID: c.parentRunID, Station: c.parentStation, Number: int(c.parentNumber)},
+		Title:     c.title, Message: c.message, Depth: int(c.depth),
+	}
 }
 
 // CollectSpawns marks the ended uncollected spawns of the run runID, which waits on them, as collected, moves the run

@@ -146,7 +146,9 @@ UPDATE runs SET reply = ?, replied_at = ?
 WHERE id = ? AND status = 'waiting' AND replied_at IS NULL AND waits_on_spawns = 0;
 
 -- name: ListRepliedRuns :many
-SELECT runs.id AS run_id, runs.session_id, runs.reply, runs.input_tokens, runs.output_tokens, sqlc.embed(work_items) FROM runs
+SELECT runs.id AS run_id, runs.session_id, runs.reply, runs.input_tokens, runs.output_tokens, runs.station AS run_station,
+    runs.agent_number, CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id, runs.parent_station,
+    runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, sqlc.embed(work_items) FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE runs.status = 'waiting' AND runs.replied_at IS NOT NULL
 ORDER BY runs.replied_at, runs.id;

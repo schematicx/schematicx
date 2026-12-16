@@ -351,7 +351,8 @@ func replyToAgent(ctx context.Context, q *Queries, letter string, number int, st
 	return addEntry(ctx, q, latest.ID, reply)
 }
 
-// ListRepliedRuns returns the waiting runs whose reply is pending, with their work items, oldest reply first.
+// ListRepliedRuns returns the waiting runs whose reply is pending, with their work items and, for a spawned run, its
+// spawn, oldest reply first.
 func (s *Store) ListRepliedRuns(ctx context.Context) ([]run.RepliedRun, error) {
 	rows, err := New(s.reader).ListRepliedRuns(ctx)
 	if err != nil {
@@ -366,6 +367,11 @@ func (s *Store) ListRepliedRuns(ctx context.Context) ([]run.RepliedRun, error) {
 		runs = append(runs, run.RepliedRun{
 			ID: row.RunID, Item: w, Session: row.SessionID, Reply: row.Reply,
 			Usage: run.Usage{InputTokens: row.InputTokens, OutputTokens: row.OutputTokens},
+			Spawn: spawnColumns{
+				runID: row.RunID, station: row.RunStation, number: row.AgentNumber, parentRunID: row.ParentRunID,
+				parentStation: row.ParentStation, parentNumber: row.ParentNumber, title: row.SpawnTitle,
+				message: row.SpawnMessage, depth: row.Depth,
+			}.spawn(w),
 		})
 	}
 	return runs, nil
