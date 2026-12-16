@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -246,10 +247,29 @@ func (r *reader) readStation(file, path string) Station {
 }
 
 // decode checks the keys of a YAML map before decoding it, so a fault names its key rather than only a line.
+// Decoding into a yaml.Node keeps duplicate keys, and decoding one pair at a time would let the last one win silently.
+func (r *reader) checkDuplicates(file string, root *yaml.Node) {
+	seen := map[string]bool{}
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		key := root.Content[i].Value
+		if seen[key] {
+			r.add(file, key, fmt.Sprintf("line %d: key appears more than once", root.Content[i].Line))
+		}
+		seen[key] = true
+	}
+}
+
 func (r *reader) decode(file string, data []byte, allowed keys, required []string, out any) {
 	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	if err := decoder.Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
 		r.add(file, "", err.Error())
+		return
+	}
+	// yaml.Unmarshal would read only the first document and ignore a broken second one.
+	var next yaml.Node
+	if err := decoder.Decode(&next); !errors.Is(err, io.EOF) {
+		r.add(file, "", "holds more than one YAML document")
 		return
 	}
 	root := &yaml.Node{Kind: yaml.MappingNode}
@@ -273,6 +293,7 @@ func (r *reader) decode(file string, data []byte, allowed keys, required []strin
 			r.add(file, "letter", fmt.Sprintf("letter %s is %d characters, at most 2", letter.Value, n))
 		}
 	}
+	r.checkDuplicates(file, root)
 	r.checkKeys(file, root, allowed, "")
 	if tools := mapValue(root, "tools"); tools != nil && tools.Kind == yaml.SequenceNode {
 		for _, tool := range tools.Content {

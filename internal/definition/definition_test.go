@@ -157,6 +157,32 @@ func TestRead_RefusesAFactoryFileWithBadYAML(t *testing.T) {
 	assertProblem(t, err, "factories/f/factory.yaml", "")
 }
 
+func TestRead_RefusesAFactoryFileWithASecondBrokenDocument(t *testing.T) {
+	// Given a valid factory file followed by a second, malformed YAML document
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolor: red\n---\nname: [unclosed\n")
+	writeFile(t, dir, "factories/minimal/stations/answer.md", "---\nstarts_on: { manual: true }\nnext: end\n---\nA.\n")
+
+	// When reading the definition
+	_, err := definition.Read(dir)
+
+	// Then the problem names the factory file
+	assertProblem(t, err, "factories/minimal/factory.yaml", "")
+}
+
+func TestRead_RefusesAStationWithADuplicateKey(t *testing.T) {
+	// Given a station whose front matter names next twice
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/answer.md", "---\nstarts_on: { manual: true }\nnext: end\nnext: end\n---\nA.\n")
+
+	// When reading the definition
+	_, err := definition.Read(dir)
+
+	// Then the problem names the duplicated key
+	assertProblem(t, err, "factories/minimal/stations/answer.md", "next")
+}
+
 func TestRead_ABadToolStillChecksTheStationsOtherKeys(t *testing.T) {
 	// Given a sole manual station whose tool has two keys and whose next names no station
 	dir := t.TempDir()
