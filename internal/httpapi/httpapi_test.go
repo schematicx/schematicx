@@ -552,6 +552,8 @@ func TestRouter_AcceptsLoopbackHostsOnlyWhenTheListenHostIsAWildcardOrLoopback(t
 		{"ipv6 loopback on an ipv4 wildcard", "0.0.0.0:4600", http.MethodGet, "[::1]:4600", "", http.StatusOK},
 		{"localhost on an ipv4 wildcard", "0.0.0.0:4600", http.MethodGet, "localhost:4600", "", http.StatusOK},
 		{"ipv6 loopback on an ipv4 loopback listen", "127.0.0.1:4600", http.MethodGet, "[::1]:4600", "", http.StatusOK},
+		{"other 127/8 address on a wildcard", "0.0.0.0:4600", http.MethodGet, "127.1.2.3:4600", "", http.StatusOK},
+		{"other 127/8 address on another port", "0.0.0.0:4600", http.MethodGet, "127.1.2.3:9999", "", http.StatusForbidden},
 		{"loopback on another port", "[::]:4600", http.MethodGet, "127.0.0.1:9999", "", http.StatusForbidden},
 		{"foreign host on a wildcard", "[::]:4600", http.MethodGet, "evil.example:4600", "", http.StatusForbidden},
 		{"loopback on a specific lan listen", "192.168.1.5:4600", http.MethodGet, "127.0.0.1:4600", "", http.StatusForbidden},
