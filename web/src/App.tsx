@@ -78,6 +78,7 @@ function WorkItems({ api, query }: { api: Api; query: string }) {
       }}
       githubError={list.githubError}
       repositories={list.repositories}
+      factoryLabel={list.factoryLabel}
       triggerLabel={list.triggerLabel}
     />
   );

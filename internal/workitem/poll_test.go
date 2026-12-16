@@ -49,6 +49,8 @@ type fakeGitHub struct {
 	status int
 	// cutOff makes every answer a 200 whose body breaks off in the middle of the array.
 	cutOff bool
+	// stall, when not nil, makes every answer a 200 that sends part of the array and then blocks until stall closes.
+	stall chan struct{}
 	// requests, when not nil, gets each request's method, dropped when the channel is full.
 	requests chan string
 }
@@ -57,6 +59,12 @@ func (f *fakeGitHub) cutOffBodies(cut bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.cutOff = cut
+}
+
+func (f *fakeGitHub) stallBodies(stall chan struct{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stall = stall
 }
 
 func (f *fakeGitHub) answerWith(status int) {
@@ -68,7 +76,7 @@ func (f *fakeGitHub) answerWith(status int) {
 func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.methods = append(f.methods, r.Method)
-	status, cutOff := f.status, f.cutOff
+	status, cutOff, stall := f.status, f.cutOff, f.stall
 	f.mu.Unlock()
 	if f.requests != nil {
 		select {
@@ -78,6 +86,15 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if status != 0 {
 		http.Error(w, `{"message":"Bad credentials"}`, status)
+		return
+	}
+	if stall != nil {
+		_, _ = w.Write([]byte(`[{"number": 7, "title": "Iss`))
+		w.(http.Flusher).Flush()
+		select {
+		case <-stall:
+		case <-r.Context().Done():
+		}
 		return
 	}
 	if cutOff {
@@ -215,6 +232,25 @@ func TestPollOnce_ASecondPollAddsNothing(t *testing.T) {
 
 	// Then there is still one work item
 	if diff := cmp.Diff([]int{7}, f.issues(t)); diff != "" {
+		t.Errorf("admitted issues (-want +got):\n%s", diff)
+	}
+}
+
+func TestPollOnce_AdmitsOneIssueOnceUnderTwoSpellingsOfItsRepo(t *testing.T) {
+	// Given issue #7 labelled factory:g and ready, listed under acme/widgets and Acme/Widgets
+	issue := []fakeIssue{{number: 7, labels: []string{"factory:g", "ready"}}}
+	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": issue, "Acme/Widgets": issue}})
+	f.poller.Repos = []string{"acme/widgets", "Acme/Widgets"}
+
+	// When polling once
+	err := f.poller.PollOnce(t.Context())
+	admitted := f.issues(t)
+
+	// Then the poll succeeds and one work item holds the issue
+	if err != nil {
+		t.Errorf("PollOnce = %v, want nil", err)
+	}
+	if diff := cmp.Diff([]int{7}, admitted); diff != "" {
 		t.Errorf("admitted issues (-want +got):\n%s", diff)
 	}
 }
@@ -542,27 +578,40 @@ func TestPollOnce_ABodyCutOffAfterAnAdmittingPollKeepsTheItemAndStoresCheckTheNe
 	}
 }
 
-func TestPollOnce_A503AfterAnAdmittingPollKeepsTheItemAndStoresWaitForGitHub(t *testing.T) {
-	// Given a poll that admitted acme/widgets#7, then GitHub answering 503
-	fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}}
-	f := newPoller(t, fake)
-	if err := f.poller.PollOnce(t.Context()); err != nil {
-		t.Fatal(err)
+func TestPollOnce_ARefusalAfterAnAdmittingPollKeepsTheItemAndStoresWaitForGitHub(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		fix    string
+	}{
+		{name: "403", status: http.StatusForbidden, fix: "wait for GitHub to answer again; it answered 403 Forbidden"},
+		{
+			name: "503", status: http.StatusServiceUnavailable,
+			fix: "wait for GitHub to answer again; it answered 503 Service Unavailable",
+		},
 	}
-	fake.answerWith(http.StatusServiceUnavailable)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a poll that admitted acme/widgets#7, then GitHub answering the status
+			fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}}
+			f := newPoller(t, fake)
+			if err := f.poller.PollOnce(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			fake.answerWith(tc.status)
 
-	// When polling again
-	_ = f.poller.PollOnce(t.Context())
+			// When polling again
+			_ = f.poller.PollOnce(t.Context())
 
-	// Then the item is still stored and the problem is github.com, naming the status
-	if diff := cmp.Diff([]int{7}, f.issues(t)); diff != "" {
-		t.Errorf("stored issues (-want +got):\n%s", diff)
-	}
-	want := &workitem.GitHubProblem{
-		Tool: "github.com", Fix: "wait for GitHub to answer again; it answered 503 Service Unavailable",
-	}
-	if diff := cmp.Diff(want, f.poller.Problem()); diff != "" {
-		t.Errorf("problem (-want +got):\n%s", diff)
+			// Then the item is still stored and the problem is github.com, naming the status
+			if diff := cmp.Diff([]int{7}, f.issues(t)); diff != "" {
+				t.Errorf("stored issues (-want +got):\n%s", diff)
+			}
+			want := &workitem.GitHubProblem{Tool: "github.com", Fix: tc.fix}
+			if diff := cmp.Diff(want, f.poller.Problem()); diff != "" {
+				t.Errorf("problem (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 
@@ -634,5 +683,136 @@ func TestPollOnce_AFailedPollAdmitsNothingFurtherThatRound(t *testing.T) {
 	// Then GitHub was asked only once
 	if got := len(fake.methods); got != 1 {
 		t.Errorf("requests = %d, want 1", got)
+	}
+}
+
+func TestPollOnce_AGoodPollAfterA403ClearsTheProblem(t *testing.T) {
+	// Given a poll answered 403
+	fake := &fakeGitHub{}
+	f := newPoller(t, fake)
+	fake.answerWith(http.StatusForbidden)
+	_ = f.poller.PollOnce(t.Context())
+
+	// When GitHub answers again and the poller polls
+	fake.answerWith(0)
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then there is no problem
+	if problem := f.poller.Problem(); problem != nil {
+		t.Errorf("problem = %+v, want nil", problem)
+	}
+}
+
+// useShortTimeout makes the poller read the fake GitHub with a client that gives up on a request after 250ms.
+func (f pollFixture) useShortTimeout() {
+	httpClient := f.server.Client()
+	httpClient.Timeout = 250 * time.Millisecond
+	f.poller.Issues = &github.Client{BaseURL: f.server.URL, HTTP: httpClient, Tokens: staticToken("t")}
+}
+
+func TestPollOnce_ABodyStalledAfterAnAdmittingPollKeepsTheItemAndStoresCheckTheNetwork(t *testing.T) {
+	// Given a client with a short timeout, a poll that admitted acme/widgets#7, then GitHub stalling mid-body
+	fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}}
+	f := newPoller(t, fake)
+	f.useShortTimeout()
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	stall := make(chan struct{})
+	t.Cleanup(func() { close(stall) })
+	fake.stallBodies(stall)
+
+	// When polling again
+	_ = f.poller.PollOnce(t.Context())
+
+	// Then the item is still stored and the problem is github.com, fixed by checking the network
+	if diff := cmp.Diff([]int{7}, f.issues(t)); diff != "" {
+		t.Errorf("stored issues (-want +got):\n%s", diff)
+	}
+	want := &workitem.GitHubProblem{Tool: "github.com", Fix: "check this machine's network connection"}
+	if diff := cmp.Diff(want, f.poller.Problem()); diff != "" {
+		t.Errorf("problem (-want +got):\n%s", diff)
+	}
+}
+
+func TestPollOnce_AGoodPollAfterAStalledBodyClearsTheProblem(t *testing.T) {
+	// Given a client with a short timeout and a poll whose answer stalled mid-body
+	fake := &fakeGitHub{}
+	f := newPoller(t, fake)
+	f.useShortTimeout()
+	stall := make(chan struct{})
+	t.Cleanup(func() { close(stall) })
+	fake.stallBodies(stall)
+	_ = f.poller.PollOnce(t.Context())
+
+	// When GitHub answers whole again and the poller polls
+	fake.stallBodies(nil)
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then there is no problem
+	if problem := f.poller.Problem(); problem != nil {
+		t.Errorf("problem = %+v, want nil", problem)
+	}
+}
+
+// failingStore is the real store with HasWorkItem or InsertWorkItem failing, as a full disk would.
+type failingStore struct {
+	workitem.Store
+	failHas, failInsert bool
+}
+
+var errDiskFull = errors.New("disk full")
+
+func (s failingStore) HasWorkItem(ctx context.Context, repo string, issue int) (bool, error) {
+	if s.failHas {
+		return false, errDiskFull
+	}
+	return s.Store.HasWorkItem(ctx, repo, issue)
+}
+
+func (s failingStore) InsertWorkItem(ctx context.Context, w workitem.WorkItem) (int, error) {
+	if s.failInsert {
+		return 0, errDiskFull
+	}
+	return s.Store.InsertWorkItem(ctx, w)
+}
+
+func TestPollOnce_AStoreFailureAfterAGitHubProblemKeepsTheProblem(t *testing.T) {
+	cases := []struct {
+		name  string
+		store failingStore
+	}{
+		{name: "HasWorkItem fails", store: failingStore{failHas: true}},
+		{name: "InsertWorkItem fails", store: failingStore{failInsert: true}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a poll GitHub answered 503, then GitHub listing a new labelled issue and a store that fails
+			fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}}
+			f := newPoller(t, fake)
+			fake.answerWith(http.StatusServiceUnavailable)
+			_ = f.poller.PollOnce(t.Context())
+			fake.answerWith(0)
+			tc.store.Store = f.store
+			f.poller.Store = tc.store
+
+			// When polling again
+			err := f.poller.PollOnce(t.Context())
+
+			// Then the poll fails with the store error and the 503 problem is still stored
+			if !errors.Is(err, errDiskFull) {
+				t.Errorf("PollOnce error = %v, want the store's error", err)
+			}
+			want := &workitem.GitHubProblem{
+				Tool: "github.com", Fix: "wait for GitHub to answer again; it answered 503 Service Unavailable",
+			}
+			if diff := cmp.Diff(want, f.poller.Problem()); diff != "" {
+				t.Errorf("problem (-want +got):\n%s", diff)
+			}
+		})
 	}
 }

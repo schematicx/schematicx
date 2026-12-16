@@ -11,6 +11,7 @@ export interface WorkItemsPageProps {
   /** GitHub can't be read: the tool and the command that fixes it. */
   githubError?: { tool: string; fix: string } | null;
   repositories: string[];
+  factoryLabel: string;
   triggerLabel: string;
 }
 
@@ -41,7 +42,7 @@ function WorkItemRow({ item }: { item: WorkItemSummary }) {
   );
 }
 
-export function WorkItemsPage({ items, empty = false, query = '', onQueryChange, githubError, repositories, triggerLabel }: WorkItemsPageProps) {
+export function WorkItemsPage({ items, empty = false, query = '', onQueryChange, githubError, repositories, factoryLabel, triggerLabel }: WorkItemsPageProps) {
   const q = query.trim().toLowerCase();
   const shown = empty ? [] : items.filter((it) => !q || it.title.toLowerCase().includes(q));
   const count = q ? (shown.length === 1 ? '1 match' : `${shown.length} matches`) : `${items.length} work items`;
@@ -92,7 +93,8 @@ export function WorkItemsPage({ items, empty = false, query = '', onQueryChange,
             <div className="empty wi-empty" data-testid="work-items-empty">
               <span className="empty-title">No work items yet</span>
               <span className="empty-text wi-empty-how" data-testid="work-items-empty-how">
-                To start one, add the label <code className="wi-label">{triggerLabel}</code> to an open issue in{' '}
+                To start one, add the labels <code className="wi-label">{factoryLabel}</code> and{' '}
+                <code className="wi-label">{triggerLabel}</code> to an open issue in{' '}
                 {repositories.map((r, i) => (
                   <span key={r}>
                     {i > 0 && (i === repositories.length - 1 ? ' or ' : ', ')}
