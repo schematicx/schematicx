@@ -565,6 +565,39 @@ test("Given a stream that drops and comes back before any poll When it stays qui
   expect((await screen.findByTestId("work-item-entry-2")).textContent).toContain("Adding the CSV writer now.");
 });
 
+test("Given a run that failed before the stream listened When the stream opens and stays quiet Then the chat says failed", async () => {
+  // Given
+  const streams = fakeStreams();
+  const failed: WorkItemDetailResponse = { ...RUNNING_ITEM, status: "failed", seq: 2 };
+  renderChat(streams.factory, (n) => (n === 1 ? runningItem() : { status: 200, body: failed }));
+  await screen.findByTestId("work-item-output");
+
+  // When
+  streams.open();
+
+  // Then
+  await waitFor(() => expect(screen.getByTestId("agent-sub").textContent).toContain("failed"));
+});
+
+test("Given a quiet reconnect whose first ask gets 503 When the next poll gets 200 Then the change made meanwhile shows", async () => {
+  // Given
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const streams = fakeStreams();
+  const loads = renderChat(streams.factory, (n) => {
+    if (n === 1) return runningItem();
+    return n === 2 ? { status: 503 } : { status: 200, body: RUNNING_ITEM_LATER };
+  });
+  await screen.findByTestId("work-item-output");
+  streams.open();
+  await waitFor(() => expect(loads.count).toBe(2));
+
+  // When
+  await advance(POLL_INTERVAL_MS);
+
+  // Then
+  expect((await screen.findByTestId("work-item-entry-2")).textContent).toContain("Adding the CSV writer now.");
+});
+
 test("Given a reconnect that sends seq 3 before the answer holding seq 2 When that answer comes Then both entries show", async () => {
   // Given
   const streams = fakeStreams();

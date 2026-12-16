@@ -83,7 +83,7 @@ const STATUS_WORD = { running: 'running', done: 'finished', failed: 'failed' } a
 
 /** A work item's agent chat page: the issue, then the agent's output. No reply box. */
 export function AgentChat({ item, offline = false, scrollTo, onRetry, retryFailed = false }: AgentChatProps) {
-  const { ref: scroller, onScroll, atBottom, jumpToLatest } = useStickyScroll<HTMLDivElement>(item.chat, scrollTo);
+  const { ref: scroller, onScroll, atBottom, jumpToLatest } = useStickyScroll<HTMLDivElement>(item.chat.length, scrollTo);
 
   return (
     <div className={`ch-page${offline ? ' ch-offline' : ''}`} data-testid="page-agent">

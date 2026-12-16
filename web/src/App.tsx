@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import type { Api } from "./api";
 import { Gate } from "./Gate";
 import { Shell } from "./components/Shell";
@@ -91,39 +91,42 @@ function WorkItem({ api, id }: { api: Api; id: string }) {
   return <WorkItemPage item={item} onRetry={() => void retry()} retryFailed={failed} />;
 }
 
-// The work item, kept up to date by its event stream. While the stream is down, or an event shows a change was
-// missed, it is polled; `offline` is set while the stream is down or the first answer can't be had.
+// The work item, kept up to date by its event stream. Each time the stream opens it is asked for once, since changes
+// made before the stream was listening are not sent; until that answer comes, while the stream is down, or while an
+// event shows a change was missed, it is polled. `offline` is set while the stream is down or no answer can be had.
 function useLiveWorkItem(api: Api, id: string) {
   const [live, dispatch] = useReducer(reduceLiveWorkItem, NO_LIVE_WORK_ITEM);
   const [streamDown, setStreamDown] = useState(false);
   const [unreachable, setUnreachable] = useState(false);
+  const [owed, setOwed] = useState(false);
+  const opens = useRef(0);
 
   const refresh = useCallback(async () => {
+    const asked = opens.current;
     try {
       const result = await api.getWorkItem(id);
       setUnreachable(result.kind === "offline");
+      if (result.kind === "offline") return;
       if (result.kind === "ok") dispatch({ type: "answer", item: result.item, seq: result.seq });
-      else if (result.kind === "not-found") dispatch({ type: "not-found" });
+      else dispatch({ type: "not-found" });
+      // Only an answer asked for after the latest open holds every change made before the stream listened.
+      if (asked === opens.current) setOwed(false);
     } catch {
       setUnreachable(true);
     }
   }, [api, id]);
 
   useEffect(() => {
-    let dropped = false;
     void refresh();
     return api.subscribeWorkItem(id, {
       onEvent: (event) => dispatch({ type: "event", event }),
       onOpen: () => {
+        opens.current += 1;
         setStreamDown(false);
-        // Changes made while the stream was down are not sent again, so ask for them.
-        if (dropped) void refresh();
-        dropped = false;
+        setOwed(true);
+        void refresh();
       },
-      onError: () => {
-        dropped = true;
-        setStreamDown(true);
-      },
+      onError: () => setStreamDown(true),
     });
   }, [api, id, refresh]);
 
@@ -133,7 +136,7 @@ function useLiveWorkItem(api: Api, id: string) {
   }, [behind, refresh]);
 
   const offline = streamDown || (unreachable && live.item === undefined);
-  const polling = offline || behind;
+  const polling = offline || behind || owed;
   useEffect(() => {
     if (!polling) return;
     const poll = setInterval(() => void refresh(), POLL_INTERVAL_MS);
