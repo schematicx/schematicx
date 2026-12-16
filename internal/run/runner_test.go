@@ -54,6 +54,23 @@ func newFixture(t *testing.T, stationModel string) fixture {
 // newFixtureWithBody is newFixture with body as G-1's issue body.
 func newFixtureWithBody(t *testing.T, stationModel, body string) fixture {
 	t.Helper()
+	return newFixtureWithStore(t, stationModel, body, nil)
+}
+
+// newFaultFixture is newFixture with the runner's store wrapped in a faultStore that faults sets up. The wrapper is in
+// place before the MCP server starts, as the server reads the runner's store from its own goroutines.
+func newFaultFixture(t *testing.T, faults func(*faultStore)) fixture {
+	t.Helper()
+	return newFixtureWithStore(t, "", "The save button has no label.", func(s *store.Store) run.Store {
+		fs := &faultStore{Store: s}
+		faults(fs)
+		return fs
+	})
+}
+
+// newFixtureWithStore is newFixtureWithBody with the runner's store made by wrap from the real one; nil uses it as is.
+func newFixtureWithStore(t *testing.T, stationModel, body string, wrap func(*store.Store) run.Store) fixture {
+	t.Helper()
 	clone := t.TempDir()
 	gitIn(t, clone, "init", "--quiet")
 	gitIn(t, clone, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "init")
@@ -86,8 +103,12 @@ func newFixtureWithBody(t *testing.T, stationModel, body string) fixture {
 			Prompt:   "Build what the issue asks for.",
 		}},
 	}}}
+	var runStore run.Store = s
+	if wrap != nil {
+		runStore = wrap(s)
+	}
 	runner := &run.Runner{
-		Store:      s,
+		Store:      runStore,
 		Definition: def,
 		Repos:      []config.Repo{{Path: clone, GitHub: "Acme/Widgets"}},
 		Home:       home,
@@ -509,6 +530,56 @@ func TestRunOnce_LeavesTheRunRunningWhenShutDown(t *testing.T) {
 	// Then the run is still running
 	d := detail(t, f.store)
 	if d.Run == nil || d.Run.Status != run.Running {
+		t.Fatalf("run = %+v, want running", d.Run)
+	}
+}
+
+func TestRunOnce_EndsTheRunFailedWhenAnEntryCannotBeStored(t *testing.T) {
+	// Given a claude that prints the recorded successful stream and a store whose first entry write fails
+	injected := errors.New("disk I/O error")
+	f := newFaultFixture(t, func(fs *faultStore) {
+		fs.addRunEntry = func(context.Context, int64, run.Entry) (int64, error) { return 0, injected }
+	})
+	fakeClaude(t, "")
+
+	// When the runner runs once
+	err := f.runner.RunOnce(t.Context())
+
+	// Then RunOnce reports the store failure and the run is failed with a last failed entry naming it
+	if !errors.Is(err, injected) {
+		t.Fatalf("RunOnce = %v, want it to wrap %v", err, injected)
+	}
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.Status != run.Failed || !strings.Contains(d.Run.FailureReason, injected.Error()) {
+		t.Fatalf("run = %+v, want failed with a reason containing %q", d.Run, injected)
+	}
+	if last := d.Entries[len(d.Entries)-1]; last.Kind != run.KindFailed {
+		t.Errorf("last entry kind = %q, want %q", last.Kind, run.KindFailed)
+	}
+}
+
+func TestRunOnce_LeavesTheRunRunningWhenTheStoreCannotEndIt(t *testing.T) {
+	// Given a claude that prints the recorded successful stream and a store that fails every entry write and end
+	f := newFaultFixture(t, func(fs *faultStore) {
+		fs.addRunEntry = func(context.Context, int64, run.Entry) (int64, error) {
+			return 0, errors.New("disk I/O error")
+		}
+		fs.endRunWithEntry = func(context.Context, int64, run.Entry, run.Status, string, run.Finish, time.Time) (
+			int64, int64, error,
+		) {
+			return 0, 0, errors.New("database is closed")
+		}
+	})
+	fakeClaude(t, "")
+
+	// When the runner runs once
+	err := f.runner.RunOnce(t.Context())
+
+	// Then RunOnce reports the failure and the run is still running, left for restart recovery
+	if err == nil {
+		t.Fatal("RunOnce = nil, want the store failure")
+	}
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Running {
 		t.Fatalf("run = %+v, want running", d.Run)
 	}
 }
