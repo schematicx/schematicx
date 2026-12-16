@@ -9,10 +9,11 @@ check:
 	go run ./cmd/schematicx check
 	$(MAKE) check-web
 
-# The client's types, unit tests and lint, then pixel-diff's own tests (they skip loudly without Chromium). The build
-# and its npm ci run earlier in check.
+# The client's types, unit tests and lint, then pixel-diff's own tests and the compare against design/refs/app.html
+# (both skip loudly without Chromium). The compare runs after cache-check, so its vite server does not count against
+# that check. The build and its npm ci run earlier in check.
 check-web:
 	cd web && npm test && npm run lint
-	cd web/pixel-diff && npm ci --no-audit --no-fund && node warm.mjs && node --test && node cache-check.mjs
+	cd web/pixel-diff && npm ci --no-audit --no-fund && node warm.mjs && node --test && node cache-check.mjs && node check-design.mjs
 
 .PHONY: check check-web
