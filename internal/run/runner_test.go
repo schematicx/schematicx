@@ -47,7 +47,8 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 }
 
 // newFixture makes a clone of acme/widgets with one commit, a migrated store holding work item G-1 at station
-// implement, and a runner for a factory gizmo whose implement station has its own model when stationModel is set.
+// implement, and a runner for a factory gizmo whose implement station leads to review and has its own model when
+// stationModel is set. The runner's MCP endpoints are served by the real router.
 func newFixture(t *testing.T, stationModel string) fixture {
 	t.Helper()
 	clone := t.TempDir()
@@ -77,6 +78,7 @@ func newFixture(t *testing.T, stationModel string) fixture {
 			Name:     "implement",
 			StartsOn: definition.StartsOn{Label: "ready"},
 			Tools:    []definition.Tool{{Name: "Edit"}, {Name: "Bash"}},
+			Next:     definition.Next{Station: "review"},
 			Model:    stationModel,
 			Prompt:   "Build what the issue asks for.",
 		}},
@@ -89,28 +91,21 @@ func newFixture(t *testing.T, stationModel string) fixture {
 		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Now:        func() time.Time { return now },
 	}
+	serveMCP(t, s, runner)
 	return fixture{store: s, runner: runner, clone: clone, home: home, dbPath: dbPath}
 }
 
-// fakeClaude puts a claude first on PATH that runs script after printing the recorded successful stream.
+// fakeClaude puts a claude first on PATH that runs script, then calls finish with fakeclaude.OKFinishArgs and prints the
+// recorded successful stream.
 func fakeClaude(t *testing.T, script string) {
 	t.Helper()
-	fakeClaudeStream(t, "success.jsonl", script)
+	fakeClaudeStream(t, "success.jsonl", script+"\nfinish_ok")
 }
 
-// fakeClaudeStream puts a claude first on PATH that runs script after printing the recorded stream testdata/name.
+// fakeClaudeStream puts a claude first on PATH that runs script, then prints the recorded stream testdata/name.
 func fakeClaudeStream(t *testing.T, name, script string) {
 	t.Helper()
-	stream, err := filepath.Abs(filepath.Join("testdata", name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	body := "#!/bin/sh\n" + script + "\ncat '" + stream + "'\n"
-	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	fakeClaudeScript(t, script+"\ncat '"+testdataPath(t, name)+"'")
 }
 
 func detail(t *testing.T, s *store.Store) store.WorkItemDetail {
@@ -123,7 +118,7 @@ func detail(t *testing.T, s *store.Store) store.WorkItemDetail {
 }
 
 func TestRunOnce_EndsTheRunDoneWithTheIssueMessageAndDoneEntriesInOrder(t *testing.T) {
-	// Given work item G-1 with no run and a claude that prints the recorded successful stream
+	// Given work item G-1 with no run and a claude that calls finish and prints the recorded successful stream
 	f := newFixture(t, "")
 	fakeClaude(t, "")
 
@@ -132,7 +127,7 @@ func TestRunOnce_EndsTheRunDoneWithTheIssueMessageAndDoneEntriesInOrder(t *testi
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then the run is done and holds the issue, the assistant's text and the result, in that order
+	// Then the run is done and holds the issue, the assistant's text and finish's summary with its Next line, in order
 	d := detail(t, f.store)
 	if d.Run == nil || d.Run.Status != run.Done || !d.Run.EndedAt.Equal(now) {
 		t.Fatalf("run = %+v, want done, ended at %v", d.Run, now)
@@ -155,7 +150,9 @@ func TestRunOnce_EndsTheRunDoneWithTheIssueMessageAndDoneEntriesInOrder(t *testi
 			"at": "2026-12-16T09:00:00Z",
 		}},
 		{Kind: "message", Data: map[string]string{"text": "I read the issue and the code; the button needs a label."}},
-		{Kind: "done", Data: map[string]string{"at": "2026-12-16T09:00:00Z", "text": "The button gets the label Save."}},
+		{Kind: "done", Data: map[string]string{
+			"at": "2026-12-16T09:00:00Z", "text": "The button gets the label Save.\nNext: **Review**",
+		}},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("entries (-want +got):\n%s", diff)
@@ -247,15 +244,16 @@ func TestRunOnce_RunsClaudeInTheWorktreeWithTheFlagsToolsModelAndPrompt(t *testi
 		t.Errorf("args %q lack --verbose", call.args)
 	}
 	tools := strings.Split(flagValue(t, call.args, "--allowedTools"), ",")
-	if diff := cmp.Diff([]string{"Read", "Grep", "Glob", "Edit", "Bash", "mcp__schematicx__report"}, tools); diff != "" {
+	want := []string{"Read", "Grep", "Glob", "Edit", "Bash", "mcp__schematicx__report", "mcp__schematicx__finish"}
+	if diff := cmp.Diff(want, tools); diff != "" {
 		t.Errorf("--allowedTools (-want +got):\n%s", diff)
 	}
 	if got := flagValue(t, call.args, "--model"); got != "claude-sonnet-5-5" {
 		t.Errorf("--model = %q, want the station's claude-sonnet-5-5", got)
 	}
-	want := "Build what the issue asks for.\n\n# Label the button\n\nThe save button has no label."
-	if got := flagValue(t, call.args, "-p"); got != want {
-		t.Errorf("prompt = %q, want %q", got, want)
+	prompt := "Build what the issue asks for.\n\n# Label the button\n\nThe save button has no label.\n\n## How to finish"
+	if got := flagValue(t, call.args, "-p"); !strings.HasPrefix(got, prompt) {
+		t.Errorf("prompt = %q, want it to start with %q", got, prompt)
 	}
 }
 
@@ -279,9 +277,8 @@ func mcpServerURL(t *testing.T, args []string) string {
 }
 
 func TestRunOnce_PointsClaudeAtTheRunsOwnMCPEndpointOnly(t *testing.T) {
-	// Given a runner whose server listens on 127.0.0.1:7777, and a claude that records how it was run
+	// Given a runner whose server listens at its Listen address, and a claude that records how it was run
 	f := newFixture(t, "")
-	f.runner.Listen = "127.0.0.1:7777"
 	called := recordClaude(t)
 
 	// When the runner runs once
@@ -291,9 +288,10 @@ func TestRunOnce_PointsClaudeAtTheRunsOwnMCPEndpointOnly(t *testing.T) {
 
 	// Then claude gets one MCP server at the listen address with a long token in its path, and no other servers
 	args := called().args
-	token, ok := strings.CutPrefix(mcpServerURL(t, args), "http://127.0.0.1:7777/mcp/")
+	base := "http://" + f.runner.Listen + "/mcp/"
+	token, ok := strings.CutPrefix(mcpServerURL(t, args), base)
 	if !ok || len(token) < 43 || strings.Contains(token, "/") {
-		t.Errorf("MCP URL token = %q, want a long token under http://127.0.0.1:7777/mcp/", token)
+		t.Errorf("MCP URL token = %q, want a long token under %s", token, base)
 	}
 	if !slices.Contains(args, "--strict-mcp-config") {
 		t.Errorf("args %q lack --strict-mcp-config", args)
@@ -303,7 +301,6 @@ func TestRunOnce_PointsClaudeAtTheRunsOwnMCPEndpointOnly(t *testing.T) {
 func TestRunOnce_StoresOnlyTheSHA256OfTheRunsMCPToken(t *testing.T) {
 	// Given a claude that records how it was run
 	f := newFixture(t, "")
-	f.runner.Listen = "127.0.0.1:7777"
 	called := recordClaude(t)
 
 	// When the runner runs once
@@ -312,7 +309,7 @@ func TestRunOnce_StoresOnlyTheSHA256OfTheRunsMCPToken(t *testing.T) {
 	}
 
 	// Then the runs table holds the SHA-256 hex of the token claude got, and not the token
-	token := strings.TrimPrefix(mcpServerURL(t, called().args), "http://127.0.0.1:7777/mcp/")
+	token := strings.TrimPrefix(mcpServerURL(t, called().args), "http://"+f.runner.Listen+"/mcp/")
 	db, err := sql.Open("sqlite", f.dbPath)
 	if err != nil {
 		t.Fatal(err)
@@ -439,9 +436,10 @@ func TestRunOnce_StoresTheResultsTokensOnTheRun(t *testing.T) {
 }
 
 func TestRunOnce_SkipsMalformedAndUnknownLinesAndEndsTheRunDone(t *testing.T) {
-	// Given a claude whose stream holds a non-JSON line, a cut-off line and unknown line types among the others
+	// Given a claude that calls finish and whose stream holds a non-JSON line, a cut-off line and unknown line types
+	// among the others
 	f := newFixture(t, "")
-	fakeClaudeStream(t, "malformed.jsonl", "")
+	fakeClaudeStream(t, "malformed.jsonl", "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -839,11 +837,13 @@ func TestRetry_RefusesAWorkItemWhoseLatestRunIsDoneAndStartsNothing(t *testing.T
 	}
 }
 
-// fakeClaudeScript puts a claude first on PATH that runs script.
+// fakeClaudeScript puts a claude first on PATH that runs script, which can call finish through the run's MCP endpoint
+// as fakeClaudeHeader says.
 func fakeClaudeScript(t *testing.T, script string) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+	body := "#!/bin/sh\n" + fakeClaudeHeader(t) + script + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -898,7 +898,7 @@ func TestRetry_GoesOnFromTheCommitOfTheFailedRun(t *testing.T) {
 		"if [ \"$(wc -l < '"+calls+"')\" -eq 1 ]; then\n"+
 		"  git -c user.name=test -c user.email=test commit --quiet --allow-empty -m 'first run'\n"+
 		"  git rev-parse HEAD > '"+first+"'; exit 1\nfi\n"+
-		"git rev-parse HEAD > '"+second+"'\ncat '"+testdataPath(t, "success.jsonl")+"'")
+		"git rev-parse HEAD > '"+second+"'\nfinish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("first RunOnce: %v", err)
 	}
@@ -977,7 +977,8 @@ func TestRunOnce_StoresAndPublishesOnlyTheFailureWhenClaudeExitsNonZeroAfterARes
 func TestRunOnce_SkipsALineOverTheLimitAndKeepsTheResultAfterIt(t *testing.T) {
 	// Given a claude that prints a line of 11 MiB, then the recorded successful stream
 	f := newFixture(t, "")
-	fakeClaudeScript(t, "head -c 11534336 /dev/zero | tr '\\0' a\necho\ncat '"+testdataPath(t, "success.jsonl")+"'")
+	fakeClaudeScript(t, "finish_ok\nhead -c 11534336 /dev/zero | tr '\\0' a\necho\ncat '"+
+		testdataPath(t, "success.jsonl")+"'")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {

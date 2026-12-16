@@ -29,7 +29,8 @@ RETURNING seq;
 INSERT INTO run_entries (run_id, seq, kind, data, created_at) VALUES (?, ?, ?, ?, ?);
 
 -- name: EndRun :execrows
-UPDATE runs SET status = ?, failure_reason = ?, ended_at = ?
+UPDATE runs SET status = ?, failure_reason = ?, ended_at = ?,
+    finish_summary = ?, finish_short = ?, finish_outcome = ?, finish_next = ?
 WHERE id = ? AND status = 'running';
 
 -- name: GetWorkItemByRef :one

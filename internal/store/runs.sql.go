@@ -24,7 +24,8 @@ func (q *Queries) BumpWorkItemSeqForRun(ctx context.Context, id int64) (int64, e
 }
 
 const endRun = `-- name: EndRun :execrows
-UPDATE runs SET status = ?, failure_reason = ?, ended_at = ?
+UPDATE runs SET status = ?, failure_reason = ?, ended_at = ?,
+    finish_summary = ?, finish_short = ?, finish_outcome = ?, finish_next = ?
 WHERE id = ? AND status = 'running'
 `
 
@@ -32,6 +33,10 @@ type EndRunParams struct {
 	Status        string
 	FailureReason string
 	EndedAt       sql.NullString
+	FinishSummary string
+	FinishShort   string
+	FinishOutcome string
+	FinishNext    string
 	ID            int64
 }
 
@@ -40,6 +45,10 @@ func (q *Queries) EndRun(ctx context.Context, arg EndRunParams) (int64, error) {
 		arg.Status,
 		arg.FailureReason,
 		arg.EndedAt,
+		arg.FinishSummary,
+		arg.FinishShort,
+		arg.FinishOutcome,
+		arg.FinishNext,
 		arg.ID,
 	)
 	if err != nil {
@@ -137,7 +146,7 @@ func (q *Queries) InsertRunEntry(ctx context.Context, arg InsertRunEntryParams) 
 }
 
 const latestRunOfWorkItem = `-- name: LatestRunOfWorkItem :one
-SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens, mcp_token_hash FROM runs WHERE work_item_id = ? ORDER BY id DESC LIMIT 1
+SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens, mcp_token_hash, finish_summary, finish_short, finish_outcome, finish_next FROM runs WHERE work_item_id = ? ORDER BY id DESC LIMIT 1
 `
 
 func (q *Queries) LatestRunOfWorkItem(ctx context.Context, workItemID int64) (Run, error) {
@@ -153,12 +162,16 @@ func (q *Queries) LatestRunOfWorkItem(ctx context.Context, workItemID int64) (Ru
 		&i.InputTokens,
 		&i.OutputTokens,
 		&i.McpTokenHash,
+		&i.FinishSummary,
+		&i.FinishShort,
+		&i.FinishOutcome,
+		&i.FinishNext,
 	)
 	return i, err
 }
 
 const listLatestRuns = `-- name: ListLatestRuns :many
-SELECT runs.id, runs.work_item_id, runs.status, runs.failure_reason, runs.started_at, runs.ended_at, runs.input_tokens, runs.output_tokens, runs.mcp_token_hash FROM runs
+SELECT runs.id, runs.work_item_id, runs.status, runs.failure_reason, runs.started_at, runs.ended_at, runs.input_tokens, runs.output_tokens, runs.mcp_token_hash, runs.finish_summary, runs.finish_short, runs.finish_outcome, runs.finish_next FROM runs
 WHERE runs.id = (SELECT MAX(r.id) FROM runs r WHERE r.work_item_id = runs.work_item_id)
 `
 
@@ -181,6 +194,10 @@ func (q *Queries) ListLatestRuns(ctx context.Context) ([]Run, error) {
 			&i.InputTokens,
 			&i.OutputTokens,
 			&i.McpTokenHash,
+			&i.FinishSummary,
+			&i.FinishShort,
+			&i.FinishOutcome,
+			&i.FinishNext,
 		); err != nil {
 			return nil, err
 		}

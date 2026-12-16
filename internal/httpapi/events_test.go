@@ -18,6 +18,7 @@ import (
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -91,7 +92,8 @@ func openEvents(t *testing.T, f fixture, path string) (status int, contentType s
 }
 
 // newStreamRunner stores G-1 at station implement of factory gizmo and returns f's runner, set up for it on a fresh
-// clone, with a claude that waits for the file gate and then prints the recorded successful stream one line every 50ms.
+// clone, with a claude that waits for the file gate, calls finish and then prints the recorded successful stream one
+// line every 50ms.
 func newStreamRunner(t *testing.T, f fixture) (runner *run.Runner, gate string) {
 	t.Helper()
 	clone := t.TempDir()
@@ -115,7 +117,7 @@ func newStreamRunner(t *testing.T, f fixture) (runner *run.Runner, gate string) 
 	}
 	bin := t.TempDir()
 	gate = filepath.Join(t.TempDir(), "gate")
-	script := "#!/bin/sh\nwhile [ ! -e '" + gate + "' ]; do sleep 0.01; done\n" +
+	script := "#!/bin/sh\n" + fakeclaude.Header(t) + "while [ ! -e '" + gate + "' ]; do sleep 0.01; done\nfinish_ok\n" +
 		"while IFS= read -r line; do printf '%s\\n' \"$line\"; sleep 0.05; done < '" + stream + "'\n"
 	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -125,7 +127,8 @@ func newStreamRunner(t *testing.T, f fixture) (runner *run.Runner, gate string) 
 	runner.Definition = definition.Definition{Factories: []definition.Factory{{
 		Key: "gizmo", Letter: "G",
 		Stations: []definition.Station{{
-			Name: "implement", StartsOn: definition.StartsOn{Label: "ready"}, Prompt: "Build it.",
+			Name: "implement", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: "review"},
+			Prompt: "Build it.",
 		}},
 	}}}
 	runner.Repos = []config.Repo{{Path: clone, GitHub: "acme/widgets"}}

@@ -146,7 +146,7 @@ func TestRecover_LetsARetryGoOnFromTheBranchOfARunStoppedBeforeItWasRecorded(t *
 		"-m", "stopped run")
 	stopped := strings.TrimSpace(gitIn(t, worktree, "rev-parse", "HEAD"))
 	seen := filepath.Join(t.TempDir(), "seen")
-	fakeClaudeScript(t, "git rev-parse HEAD > '"+seen+"'\ncat '"+testdataPath(t, "success.jsonl")+"'")
+	fakeClaudeScript(t, "git rev-parse HEAD > '"+seen+"'\nfinish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
 
 	// When the runner recovers, G-1 is retried and the runner runs once
 	if err := f.runner.Recover(t.Context()); err != nil {
