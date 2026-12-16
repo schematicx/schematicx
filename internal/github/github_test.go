@@ -468,3 +468,156 @@ func TestListIssues_A401IsAnUnauthorizedError(t *testing.T) {
 		t.Errorf("err = %v, want an *UnauthorizedError", err)
 	}
 }
+
+func TestLogin_ReadsTheLoginFromUserOnce(t *testing.T) {
+	// Given a fake GitHub answering /user with login factory-bot
+	var mu sync.Mutex
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"login": "factory-bot", "id": 1})
+	}))
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When asking for the login twice
+	first, err := client.Login(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := client.Login(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then both answers are factory-bot and GitHub was asked once, at /user
+	if first != "factory-bot" || second != "factory-bot" {
+		t.Errorf("logins = %q, %q, want factory-bot twice", first, second)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if diff := cmp.Diff([]string{"/user"}, paths); diff != "" {
+		t.Errorf("requested paths (-want +got):\n%s", diff)
+	}
+}
+
+func TestLogin_A401IsAnUnauthorizedError(t *testing.T) {
+	// Given a fake GitHub that refuses every token
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When asking for the login
+	_, err := client.Login(t.Context())
+
+	// Then the error is an *UnauthorizedError
+	var unauthorized *github.UnauthorizedError
+	if !errors.As(err, &unauthorized) {
+		t.Errorf("err = %v, want an *UnauthorizedError", err)
+	}
+}
+
+func labelEvent(event, label, actor, at string) map[string]any {
+	return map[string]any{
+		"event": event, "label": map[string]any{"name": label}, "actor": map[string]any{"login": actor}, "created_at": at,
+	}
+}
+
+func TestLabelAdders_NamesTheActorOfTheLatestLabeledEventPerLabelAcrossPages(t *testing.T) {
+	// Given events over two pages: ready added by alice then bob, factory:g added by carol then unlabelled by dave,
+	// bug added by erin and closed by frank
+	fake := &fakeGitHub{
+		pages: map[string][]map[string]any{
+			"": {
+				labelEvent("labeled", "ready", "alice", "2026-12-01T10:00:00Z"),
+				labelEvent("labeled", "factory:g", "carol", "2026-12-01T10:01:00Z"),
+				labelEvent("labeled", "bug", "erin", "2026-12-01T10:02:00Z"),
+			},
+			"2": {
+				labelEvent("unlabeled", "factory:g", "dave", "2026-12-01T11:00:00Z"),
+				{"event": "closed", "actor": map[string]any{"login": "frank"}, "created_at": "2026-12-01T11:01:00Z"},
+				labelEvent("labeled", "ready", "bob", "2026-12-01T12:00:00Z"),
+			},
+		},
+		next: map[string]string{"": "2"},
+	}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When reading who added each label of acme/widgets#7
+	got, err := client.LabelAdders(t.Context(), "acme/widgets", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then ready names bob, factory:g carol and bug erin, read from the issue's events
+	want := map[string]string{"ready": "bob", "factory:g": "carol", "bug": "erin"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("label adders (-want +got):\n%s", diff)
+	}
+	if path := fake.recorded()[0].URL.Path; path != "/repos/acme/widgets/issues/7/events" {
+		t.Errorf("path = %s, want /repos/acme/widgets/issues/7/events", path)
+	}
+}
+
+func TestLatestLabelAdders_TakesTheLaterOfTwoEventsAtTheSameTimeByListOrder(t *testing.T) {
+	// Given two labeled events for ready at the same instant, by alice then bob
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	events := []github.LabelEvent{{Label: "ready", Actor: "alice", CreatedAt: at}, {Label: "ready", Actor: "bob", CreatedAt: at}}
+
+	// When picking the latest adder per label
+	got := github.LatestLabelAdders(events)
+
+	// Then ready names bob
+	if diff := cmp.Diff(map[string]string{"ready": "bob"}, got); diff != "" {
+		t.Errorf("label adders (-want +got):\n%s", diff)
+	}
+}
+
+func TestLatestLabelAdders_KeepsALaterEventListedBeforeAnEarlierOne(t *testing.T) {
+	// Given a labeled event for ready by bob listed before an earlier one by alice
+	events := []github.LabelEvent{
+		{Label: "ready", Actor: "bob", CreatedAt: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)},
+		{Label: "ready", Actor: "alice", CreatedAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)},
+	}
+
+	// When picking the latest adder per label
+	got := github.LatestLabelAdders(events)
+
+	// Then ready names bob
+	if diff := cmp.Diff(map[string]string{"ready": "bob"}, got); diff != "" {
+		t.Errorf("label adders (-want +got):\n%s", diff)
+	}
+}
+
+func TestTrust_TrustsTheTokensLoginInAnyCaseAndNobodyElse(t *testing.T) {
+	cases := []struct {
+		name, login, asked string
+		want               bool
+	}{
+		{name: "same login", login: "factory-bot", asked: "factory-bot", want: true},
+		{name: "other case", login: "Bot-User", asked: "bot-user", want: true},
+		{name: "stranger", login: "factory-bot", asked: "mallory", want: false},
+		{name: "unknown login", login: "", asked: "", want: false},
+		{name: "unknown login asked a name", login: "", asked: "mallory", want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given trust built from the token's login
+			trust := github.NewTrust(tc.login)
+
+			// When asking whether the login is trusted
+			got := trust.Trusted(tc.asked)
+
+			// Then it is trusted only when it is the token's login
+			if got != tc.want {
+				t.Errorf("Trusted(%q) with login %q = %v, want %v", tc.asked, tc.login, got, tc.want)
+			}
+		})
+	}
+}

@@ -125,8 +125,8 @@ func triggerLabels(def definition.Definition) (factoryLabel, trigger string) {
 }
 
 // newPoller polls the config's repositories for issues labelled for the definition's factories, reading GitHub with
-// the token from opts, else GITHUB_TOKEN, else `gh auth token`.
-func newPoller(opts startOptions, cfg config.Config, def definition.Definition, s *store.Store,
+// client. It trusts nobody until trustTokensLogin sets its Trust.
+func newPoller(client *github.Client, opts startOptions, cfg config.Config, def definition.Definition, s *store.Store,
 	logger *slog.Logger,
 ) *workitem.Poller {
 	repos := make([]string, 0, len(cfg.Repos))
@@ -134,7 +134,7 @@ func newPoller(opts startOptions, cfg config.Config, def definition.Definition, 
 		repos = append(repos, r.GitHub)
 	}
 	return &workitem.Poller{
-		Issues:     newGitHubClient(opts),
+		Issues:     client,
 		Store:      s,
 		Definition: def,
 		Repos:      repos,
@@ -142,6 +142,15 @@ func newPoller(opts startOptions, cfg config.Config, def definition.Definition, 
 		Logger:     logger,
 		Now:        time.Now,
 	}
+}
+
+// trustTokensLogin trusts the login of client's token, read once; when it cannot be read, it trusts nobody.
+func trustTokensLogin(ctx context.Context, client *github.Client, logger *slog.Logger) *github.Trust {
+	login, err := client.Login(ctx)
+	if err != nil && ctx.Err() == nil {
+		logger.Info("read the GitHub token's login", "err", err)
+	}
+	return github.NewTrust(login)
 }
 
 // newGitHubClient reads GitHub with the token from opts, else GITHUB_TOKEN, else `gh auth token`.
@@ -213,7 +222,8 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	poller := newPoller(opts, cfg, def, s, logger)
+	pollClient := newGitHubClient(opts)
+	poller := newPoller(pollClient, opts, cfg, def, s, logger)
 	workItems := workItemsSettings(cfg, def)
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	server := &http.Server{
@@ -230,6 +240,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	polled := make(chan struct{})
 	go func() {
 		defer close(polled)
+		poller.Trust = trustTokensLogin(pollCtx, pollClient, logger)
 		poller.Run(pollCtx)
 	}()
 	defer func() {
