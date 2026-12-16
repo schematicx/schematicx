@@ -76,9 +76,9 @@ function toRunWire(item: WorkItemDetail): RunWire {
 }
 
 function toDetailWire(item: WorkItemDetail): WorkItemDetailResponse {
-  const { startTime: _startTime, banner: _banner, duration: _duration, chat: _chat, agents, ...summary } = item;
+  const { startTime: _startTime, banner: _banner, duration: _duration, chat: _chat, agents, pr, ...summary } = item;
   const run = toRunWire(item);
-  return {
+  const detail: WorkItemDetailResponse = {
     seq: 0,
     ...toWire(summary),
     run,
@@ -88,6 +88,8 @@ function toDetailWire(item: WorkItemDetail): WorkItemDetailResponse {
       return wire;
     }),
   };
+  if (pr) detail.pr = pr;
+  return detail;
 }
 
 function workItemAnswer(route: Route): Record<string, Answer> {

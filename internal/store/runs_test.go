@@ -839,3 +839,40 @@ func TestPullRequest_AnswersNoneForAWorkItemWithoutAPR(t *testing.T) {
 		t.Errorf("PullRequest = %d, %q, %v; want 0, \"\", nil", number, url, err)
 	}
 }
+
+func TestWorkItemDetail_CarriesTheWorkItemsPR(t *testing.T) {
+	// Given G-1 with a run whose work item has had PR #12 set
+	s := openRunStore(t)
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if err := s.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
+		t.Fatalf("set PR: %v", err)
+	}
+
+	// When reading G-1's detail
+	d := detail(t, s)
+
+	// Then it holds PR #12 with its URL
+	want := &PullRequest{Number: 12, URL: "https://github.com/acme/widgets/pull/12"}
+	if diff := cmp.Diff(want, d.PR); diff != "" {
+		t.Errorf("PR (-want +got):\n%s", diff)
+	}
+}
+
+func TestWorkItemDetail_HasNoPRWhenNoneIsSet(t *testing.T) {
+	// Given G-1 with a run and no PR
+	s := openRunStore(t)
+	if _, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue)); err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+
+	// When reading G-1's detail
+	d := detail(t, s)
+
+	// Then it has no PR
+	if d.PR != nil {
+		t.Errorf("PR = %+v, want nil", d.PR)
+	}
+}

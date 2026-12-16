@@ -541,6 +541,14 @@ type WorkItemDetail struct {
 	Entries []run.Entry
 	// Agents holds the latest run of each agent, one per visit to a station, in the order the agents first started.
 	Agents []run.Run
+	// PR is the work item's pull request, nil until one is recorded.
+	PR *PullRequest
+}
+
+// PullRequest is the number and URL of a work item's pull request.
+type PullRequest struct {
+	Number int
+	URL    string
 }
 
 // WorkItemDetail returns the work item letter-number read in one snapshot, or ErrNotFound when there is none.
@@ -566,6 +574,9 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 		return WorkItemDetail{}, fmt.Errorf("read work item %s: %w", ref, err)
 	}
 	detail := WorkItemDetail{Item: w, Seq: row.Seq}
+	if row.PrNumber.Valid {
+		detail.PR = &PullRequest{Number: int(row.PrNumber.Int64), URL: row.PrUrl.String}
+	}
 	agentRows, err := q.ListAgentRuns(ctx, row.ID)
 	if err != nil {
 		return WorkItemDetail{}, fmt.Errorf("read work item %s: agents: %w", ref, err)

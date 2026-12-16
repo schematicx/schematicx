@@ -23,6 +23,13 @@ type workItemDetailResponse struct {
 	Seq    int64       `json:"seq"`
 	Run    runWire     `json:"run"`
 	Agents []agentWire `json:"agents"`
+	PR     *prWire     `json:"pr"`
+}
+
+// prWire mirrors the pr field of WorkItemDetailResponse in web/src/types.ts.
+type prWire struct {
+	Number int    `json:"number"`
+	URL    string `json:"url"`
 }
 
 // runWire mirrors RunWire in web/src/types.ts, with entries left as JSON objects.
@@ -324,5 +331,64 @@ func TestListWorkItems_ShowsAWorkItemWhoseRunFailedAsFailed(t *testing.T) {
 	}}
 	if diff := cmp.Diff(want, decodeWorkItems(t, body).Items); diff != "" {
 		t.Errorf("items (-want +got):\n%s", diff)
+	}
+}
+
+// insertRunningRun stores G-1 with a running run that holds its issue entry and answers the run's id.
+func insertRunningRun(t *testing.T, f fixture) int64 {
+	t.Helper()
+	admitted := start.Add(-5 * time.Minute)
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Body: "No label.",
+		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "implement", CreatedAt: admitted,
+	})
+	runID, _, err := f.store.StartRun(t.Context(), "G", 1, admitted, entry(t, run.KindIssue, run.IssueData{
+		Title: "Label the button", Body: "No label.", Label: "ready", At: "2026-12-16T08:55:00Z",
+	}, admitted))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	return runID
+}
+
+func TestGetWorkItem_AnswersTheStoredPRWithItsNumberAndURL(t *testing.T) {
+	// Given a session and G-1 whose work item has PR #12 stored
+	f := newServer(t)
+	runID := insertRunningRun(t, f)
+	if err := f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
+		t.Fatalf("set PR: %v", err)
+	}
+
+	// When getting G-1
+	code, body := getAuthed(t, f, "/api/work-items/G-1")
+
+	// Then it answers pr with number 12 and the PR's URL
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
+	}
+	want := &prWire{Number: 12, URL: "https://github.com/acme/widgets/pull/12"}
+	if diff := cmp.Diff(want, decodeDetail(t, body).PR); diff != "" {
+		t.Errorf("pr (-want +got):\n%s", diff)
+	}
+}
+
+func TestGetWorkItem_OmitsPRWhenNoneIsStored(t *testing.T) {
+	// Given a session and G-1 without a PR
+	f := newServer(t)
+	insertRunningRun(t, f)
+
+	// When getting G-1
+	code, body := getAuthed(t, f, "/api/work-items/G-1")
+
+	// Then the answer has no pr field
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &fields); err != nil {
+		t.Fatalf("decode %q: %v", body, err)
+	}
+	if pr, ok := fields["pr"]; ok {
+		t.Errorf("pr = %s, want no pr field", pr)
 	}
 }

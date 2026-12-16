@@ -40,6 +40,12 @@ export function WorkItemPage({ item, onRetry, retryFailed = false }: WorkItemPag
             <h1 className="wk-title" data-testid="work-item-title"><span className="wk-num">#{item.issue}</span> {item.title}</h1>
             <div className="wk-source" data-testid="work-item-source">
               {item.repo}<span className="wk-dot">·</span>{item.station}<span className="wk-dot">·</span>{item.started}
+              {item.pr && (
+                <>
+                  <span className="wk-dot">·</span>
+                  <a href={item.pr.url} target="_blank" rel="noreferrer" data-testid="work-item-pr-link">PR #{item.pr.number}</a>
+                </>
+              )}
             </div>
           </header>
 
