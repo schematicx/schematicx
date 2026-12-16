@@ -574,7 +574,9 @@ test("Given a visit queued at a move When its run starts Then the Timeline shows
   });
 
   // Then
-  await waitFor(() => expect(screen.getAllByTestId("tl-agent")[1]!.textContent).toContain("15:35"));
+  const local = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const startedAt = local.format(new Date("2026-12-03T14:35:00Z"));
+  await waitFor(() => expect(screen.getAllByTestId("tl-agent")[1]!.textContent).toContain(startedAt));
 });
 
 test("Given a work item's page after a move When the stream says the run is done Then the page shows the item done", async () => {
