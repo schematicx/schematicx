@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -83,6 +84,20 @@ func TestOpen_SecondOpenAppliesNoMigration(t *testing.T) {
 	}
 	if diff := cmp.Diff(embeddedMigrationNumbers(t), appliedVersions(t, s)); diff != "" {
 		t.Errorf("applied versions (-want +got):\n%s", diff)
+	}
+}
+
+func TestOpen_CreatesTheFileAtAPathWithURICharacters(t *testing.T) {
+	// Given a path whose file name holds a # and a ?
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a#b?c.db")
+
+	// When opening the store
+	openFS(t, path, migrationFiles)
+
+	// Then the database is that exact file
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("stat %s: %v", path, err)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -209,14 +210,17 @@ func (r *reader) readFactory(key string) Factory {
 		r.add(rel+"/pr-summary.md", "", fmt.Sprintf("read pr summary: %v", err))
 	}
 
-	paths, err := filepath.Glob(filepath.Join(dir, "stations", "*.md"))
-	if err != nil {
+	entries, err := os.ReadDir(filepath.Join(dir, "stations"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		r.add(rel+"/stations", "", fmt.Sprintf("list stations: %v", err))
 		return factory
 	}
-	sort.Strings(paths)
-	for _, path := range paths {
-		factory.Stations = append(factory.Stations, r.readStation(rel+"/stations/"+filepath.Base(path), path))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+			continue
+		}
+		path := filepath.Join(dir, "stations", entry.Name())
+		factory.Stations = append(factory.Stations, r.readStation(rel+"/stations/"+entry.Name(), path))
 	}
 	return factory
 }
@@ -257,8 +261,16 @@ func (r *reader) decode(file string, data []byte, allowed keys, required []strin
 		return
 	}
 	for _, key := range required {
-		if mapValue(root, key) == nil {
+		switch value := mapValue(root, key); {
+		case value == nil:
 			r.add(file, key, "required key is missing")
+		case isEmpty(value):
+			r.add(file, key, "required key has no value")
+		}
+	}
+	if letter := mapValue(root, "letter"); letter != nil && letter.Kind == yaml.ScalarNode {
+		if n := utf8.RuneCountInString(letter.Value); n > 2 {
+			r.add(file, "letter", fmt.Sprintf("letter %s is %d characters, at most 2", letter.Value, n))
 		}
 	}
 	r.checkKeys(file, root, allowed, "")
@@ -340,6 +352,17 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 	}
 	if !started {
 		r.add(rel+"/factory.yaml", "starts_on", "no station has starts_on, so nothing can start the factory")
+	}
+}
+
+func isEmpty(node *yaml.Node) bool {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		return node.Tag == "!!null" || strings.TrimSpace(node.Value) == ""
+	case yaml.MappingNode, yaml.SequenceNode:
+		return len(node.Content) == 0
+	default:
+		return false
 	}
 }
 

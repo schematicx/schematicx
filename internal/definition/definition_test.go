@@ -205,6 +205,42 @@ func TestRead_RefusesAMalformedFile(t *testing.T) {
 			wantKey:  "next",
 		},
 		{
+			name: "factory with a blank name",
+			files: map[string]string{
+				"factories/minimal/factory.yaml":       "name: \"\"\nletter: M\ncolor: red\n",
+				"factories/minimal/stations/answer.md": stationMD,
+			},
+			wantFile: "factories/minimal/factory.yaml",
+			wantKey:  "name",
+		},
+		{
+			name: "factory letter longer than two characters",
+			files: map[string]string{
+				"factories/minimal/factory.yaml":       "name: Minimal\nletter: ABC\ncolor: red\n",
+				"factories/minimal/stations/answer.md": stationMD,
+			},
+			wantFile: "factories/minimal/factory.yaml",
+			wantKey:  "letter",
+		},
+		{
+			name: "station with a null next",
+			files: map[string]string{
+				"factories/minimal/factory.yaml":       factoryYAML,
+				"factories/minimal/stations/answer.md": "---\nstarts_on: { label: ready }\nnext:\n---\nAnswer it.\n",
+			},
+			wantFile: "factories/minimal/stations/answer.md",
+			wantKey:  "next",
+		},
+		{
+			name: "station with an empty next map",
+			files: map[string]string{
+				"factories/minimal/factory.yaml":       factoryYAML,
+				"factories/minimal/stations/answer.md": "---\nstarts_on: { label: ready }\nnext: {}\n---\nAnswer it.\n",
+			},
+			wantFile: "factories/minimal/stations/answer.md",
+			wantKey:  "next",
+		},
+		{
 			name: "unknown top-level key in factory.yaml",
 			files: map[string]string{
 				"factories/minimal/factory.yaml":       factoryYAML + "colour: red\n",
@@ -479,6 +515,23 @@ func TestRead_ReportsEveryProblemAcrossFiles(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, problems); diff != "" {
 		t.Errorf("problems mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestRead_ReadsStationsInAFolderWhoseNameHasGlobCharacters(t *testing.T) {
+	// Given the minimal definition in a folder named def[1]
+	dir := filepath.Join(t.TempDir(), "def[1]")
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/answer.md", "---\nstarts_on: { label: ready }\nnext: end\n---\nA.\n")
+
+	// When reading it
+	def, err := definition.Read(dir)
+	// Then its station is read
+	if err != nil {
+		t.Fatalf("Read error = %v, want none", err)
+	}
+	if got := len(def.Factories[0].Stations); got != 1 {
+		t.Errorf("stations = %d, want 1", got)
 	}
 }
 

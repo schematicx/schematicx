@@ -56,7 +56,8 @@ func openPool(ctx context.Context, path string, readOnly bool) (*sql.DB, error) 
 		// Take the write lock at BEGIN, so a transaction never fails upgrading from a read to a write lock.
 		q.Set("_txlock", "immediate")
 	}
-	db, err := sql.Open("sqlite", "file:"+path+"?"+q.Encode())
+	uri := url.URL{Scheme: "file", OmitHost: true, Path: path, RawQuery: q.Encode()}
+	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
 		return nil, fmt.Errorf("open database %s: %w", path, err)
 	}
