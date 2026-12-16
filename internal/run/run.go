@@ -78,6 +78,8 @@ type Finish struct {
 	Outcome string
 	// Next is the name of the station the run's exit leads to, or "end".
 	Next string
+	// ReviewedHead is the PR's head commit a passing review approved, "" for any other finish.
+	ReviewedHead string
 }
 
 // Agent is one agent of a work item, its station and number, with its latest run's status, end and finish.

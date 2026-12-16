@@ -481,7 +481,7 @@ func finishRun(ctx context.Context, q *Queries, runID int64, status run.Status, 
 	n, err := q.EndRun(ctx, EndRunParams{
 		Status: string(status), FailureReason: reason, EndedAt: sql.NullString{String: formatTime(at), Valid: true},
 		FinishSummary: finish.Summary, FinishShort: finish.Short, FinishOutcome: finish.Outcome,
-		FinishNext: finish.Next, ID: runID,
+		FinishNext: finish.Next, ReviewedHead: finish.ReviewedHead, ID: runID,
 	})
 	if err == nil && n == 0 {
 		err = ErrNotFound
@@ -494,6 +494,19 @@ func finishRun(ctx context.Context, q *Queries, runID int64, status run.Status, 
 		return 0, fmt.Errorf("bump seq: %w", err)
 	}
 	return seq, nil
+}
+
+// ReviewedHead returns the PR head commit run runID's passing review approved, "" for any other run; an unknown run
+// answers ErrNotFound.
+func (s *Store) ReviewedHead(ctx context.Context, runID int64) (string, error) {
+	head, err := New(s.reader).RunReviewedHead(ctx, runID)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("read reviewed head of run %d: %w", runID, err)
+	}
+	return head, nil
 }
 
 // BranchMade reports whether an earlier run of run runID's work item made its branch; an unknown run answers
