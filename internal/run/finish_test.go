@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/httpapi"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
@@ -264,5 +265,153 @@ func TestRunOnce_GivesClaudeAHowToFinishSectionNamingTheNextStation(t *testing.T
 	_, section, ok := strings.Cut(prompt, "\n\n## How to finish\n\n")
 	if !ok || !strings.Contains(section, "It takes no outcome: your work goes on to **Review**.") {
 		t.Errorf("prompt = %q, want a How to finish section naming Review", prompt)
+	}
+}
+
+// withOutcomes makes f's implement station lead to merge on approve and back to implement on rework.
+func withOutcomes(f fixture) {
+	f.runner.Definition.Factories[0].Stations[0].Next = definition.Next{
+		Outcomes: map[string]string{"rework": "implement", "approve": "merge"},
+	}
+}
+
+const approveFinish = `finish '{"outcome":"approve","summary":"Looked it over.","short":"approved it"}'`
+
+func TestFinish_MatchesAnOutcomeIgnoringCaseQuotesBackticksAndTrailingPunctuation(t *testing.T) {
+	for _, outcome := range []string{`Approve`, `\"approve\"`, "`approve`", `approve.`} {
+		t.Run(outcome, func(t *testing.T) {
+			// Given a station with outcomes and a claude that finishes with the case's spelling of approve
+			f := newFixture(t, "")
+			withOutcomes(f)
+			fakeClaudeStream(t, "success.jsonl",
+				`finish '{"outcome":"`+outcome+`","summary":"Looked it over.","short":"approved it"}'`)
+
+			// When the runner runs once
+			if err := f.runner.RunOnce(t.Context()); err != nil {
+				t.Fatalf("RunOnce: %v", err)
+			}
+
+			// Then the run is done with the outcome approve as the definition writes it, leading to merge
+			d := detail(t, f.store)
+			if d.Run.Status != run.Done || d.Run.Finish.Outcome != "approve" || d.Run.Finish.Next != "merge" {
+				t.Errorf("run = %+v, want done with outcome approve leading to merge", d.Run)
+			}
+		})
+	}
+}
+
+func TestFinish_ARunWithAValidOutcomeEndsDoneHoldingTheOutcomeAndItsExitStation(t *testing.T) {
+	// Given a station with outcomes and a claude that finishes with the outcome approve
+	f := newFixture(t, "")
+	withOutcomes(f)
+	fakeClaudeStream(t, "success.jsonl", approveFinish)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run is done holding approve, its exit station merge and a summary naming Merge as next
+	d := detail(t, f.store)
+	want := run.Finish{Summary: "Looked it over.\nNext: **Merge**", Short: "approved it", Outcome: "approve", Next: "merge"}
+	if diff := cmp.Diff(want, d.Run.Finish); d.Run.Status != run.Done || diff != "" {
+		t.Errorf("run %+v; finish (-want +got):\n%s", d.Run, diff)
+	}
+}
+
+func TestFinish_RefusesAnInvalidOutcomeListingEveryOutcomeAndTheTriesLeft(t *testing.T) {
+	tests := []struct {
+		name string
+		args string
+	}{
+		{name: "Missing", args: `{"summary":"Looked it over.","short":"approved it"}`},
+		{name: "Unknown", args: `{"outcome":"ship","summary":"Looked it over.","short":"approved it"}`},
+		{name: "AWordStartingLikeOne", args: `{"outcome":"approved","summary":"Looked it over.","short":"approved it"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a station with outcomes and a claude that finishes twice with the case's arguments, then validly
+			f := newFixture(t, "")
+			withOutcomes(f)
+			dir := t.TempDir()
+			first, second := filepath.Join(dir, "first"), filepath.Join(dir, "second")
+			fakeClaudeStream(t, "success.jsonl",
+				"finish '"+tt.args+"' '"+first+"'\nfinish '"+tt.args+"' '"+second+"'\n"+approveFinish)
+
+			// When the runner runs once
+			if err := f.runner.RunOnce(t.Context()); err != nil {
+				t.Fatalf("RunOnce: %v", err)
+			}
+
+			// Then both calls answered an error listing every outcome with its station and the tries left, and the
+			// run went on to end done by the valid finish
+			outcomes := "- `approve`: the ticket goes to **Merge**.\n- `rework`: the ticket goes to **Implement**."
+			for path, left := range map[string]string{first: "2 tries left", second: "1 try left"} {
+				answer := readToolAnswer(t, path)
+				text := answer.Content[0].Text
+				if !answer.IsError || !strings.Contains(text, outcomes) || !strings.Contains(text, left) {
+					t.Errorf("answer = %+v, want isError listing the outcomes and %q", answer, left)
+				}
+			}
+			if d := detail(t, f.store); d.Run.Status != run.Done || d.Run.Finish.Outcome != "approve" {
+				t.Errorf("run = %+v, want done by the valid finish", d.Run)
+			}
+		})
+	}
+}
+
+func TestFinish_TheThirdInvalidOutcomeFailsTheRunWithNoValidOutcome(t *testing.T) {
+	// Given a station with outcomes, a subscriber to G-1, and a claude that finishes three times with an unknown outcome
+	f := newFixture(t, "")
+	withOutcomes(f)
+	f.runner.Events = &run.Events{}
+	events, unsubscribe := f.runner.Events.Subscribe("G-1")
+	defer unsubscribe()
+	third := filepath.Join(t.TempDir(), "third")
+	wrong := `finish '{"outcome":"ship","summary":"Looked it over.","short":"approved it"}'`
+	fakeClaudeStream(t, "success.jsonl", wrong+"\n"+wrong+"\n"+wrong+" '"+third+"'")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the third call answered an error telling the agent to stop, the run is failed with "no valid outcome", and
+	// a failed entry and the failed status were published
+	answer := readToolAnswer(t, third)
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "Stop now") {
+		t.Errorf("answer = %+v, want isError telling the agent to stop", answer)
+	}
+	if d := detail(t, f.store); d.Run.Status != run.Failed || d.Run.FailureReason != "no valid outcome" {
+		t.Errorf("run = %+v, want failed with no valid outcome", d.Run)
+	}
+	var failedEntry, failedStatus bool
+	for !failedStatus {
+		e := <-events
+		failedEntry = failedEntry || (e.Entry != nil && e.Entry.Kind == run.KindFailed)
+		failedStatus = e.Entry == nil && e.Status == run.Failed
+	}
+	if !failedEntry {
+		t.Error("no failed entry was published before the failed status")
+	}
+}
+
+func TestRunOnce_GivesAStationWithOutcomesAHowToFinishSectionListingEachOutcomeAndItsStation(t *testing.T) {
+	// Given a station with outcomes approve and rework, and a claude that records how it was run
+	f := newFixture(t, "")
+	withOutcomes(f)
+	called := recordClaude(t)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the prompt's How to finish section lists each outcome with the station it leads to
+	prompt := flagValue(t, called().args, "-p")
+	_, section, ok := strings.Cut(prompt, "\n\n## How to finish\n\n")
+	want := "- `approve`: the ticket goes to **Merge**.\n- `rework`: the ticket goes to **Implement**."
+	if !ok || !strings.Contains(section, want) {
+		t.Errorf("prompt = %q, want a How to finish section containing %q", prompt, want)
 	}
 }
