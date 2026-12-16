@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/definition"
@@ -41,6 +43,52 @@ type Poller struct {
 	Interval time.Duration
 	Logger   *slog.Logger
 	Now      func() time.Time
+
+	mu      sync.Mutex
+	problem *GitHubProblem
+}
+
+// GitHubProblem is why the last poll could not read GitHub: the tool that is not signed in and what fixes it.
+type GitHubProblem struct {
+	Tool string
+	Fix  string
+}
+
+// Problem returns why the last poll could not read GitHub, or nil when it could or no poll has run.
+func (p *Poller) Problem() *GitHubProblem {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.problem == nil {
+		return nil
+	}
+	problem := *p.problem
+	return &problem
+}
+
+func (p *Poller) setProblem(problem *GitHubProblem) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.problem = problem
+}
+
+// gitHubProblem names the tool and fix for an error from reading GitHub, or nil when err is not about reaching or
+// signing in to GitHub.
+func gitHubProblem(err error) *GitHubProblem {
+	signInWithGH := &GitHubProblem{Tool: "gh", Fix: "gh auth login"}
+	var unauthorized *github.UnauthorizedError
+	var urlErr *url.Error
+	switch {
+	case errors.Is(err, github.ErrNoToken):
+		return signInWithGH
+	case errors.As(err, &unauthorized):
+		if unauthorized.Source == github.SourceEnv {
+			return &GitHubProblem{Tool: "GITHUB_TOKEN", Fix: "set GITHUB_TOKEN to a valid token"}
+		}
+		return signInWithGH
+	case errors.As(err, &urlErr):
+		return &GitHubProblem{Tool: "github.com", Fix: "check this machine's network connection"}
+	}
+	return nil
 }
 
 // Run polls at once and then every Interval until ctx is done, logging each failed poll.
@@ -64,17 +112,28 @@ func (p *Poller) Run(ctx context.Context) {
 }
 
 // PollOnce lists, for each repo and factory, the open issues labelled factory:<key> and admits each new one at the
-// starting station whose label it carries. It carries on past a failing repo or factory and returns every failure.
-// This recreates the Kotlin AgentsScheduler.enter and its "Factory labels" rules, reading GitHub only.
+// starting station whose label it carries. It carries on past a failing repo or factory and returns every failure,
+// except that GitHub being unreachable or refusing the token ends the poll at once and is kept as Problem; a poll
+// without failures clears Problem. This recreates the Kotlin AgentsScheduler.enter and its "Factory labels" rules,
+// reading GitHub only.
 func (p *Poller) PollOnce(ctx context.Context) error {
 	var errs []error
 	skipped := map[string]bool{}
 	for _, repo := range p.Repos {
 		for _, f := range p.Definition.Factories {
-			if err := p.pollFactory(ctx, repo, f, skipped); err != nil {
-				errs = append(errs, err)
+			err := p.pollFactory(ctx, repo, f, skipped)
+			if err == nil {
+				continue
 			}
+			if problem := gitHubProblem(err); problem != nil && ctx.Err() == nil {
+				p.setProblem(problem)
+				return err
+			}
+			errs = append(errs, err)
 		}
+	}
+	if len(errs) == 0 {
+		p.setProblem(nil)
 	}
 	return errors.Join(errs...)
 }

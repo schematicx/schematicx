@@ -45,9 +45,24 @@ type WorkItems struct {
 	GitHub func() GitHubStatus
 }
 
-// GitHubStatus is whether GitHub can be read.
+// GitHubStatus is whether GitHub can be read, and when not, why.
 type GitHubStatus struct {
-	OK bool `json:"ok"`
+	OK    bool         `json:"ok"`
+	Error *GitHubError `json:"error,omitempty"`
+}
+
+// GitHubError is the tool that is not signed in to GitHub, or cannot reach it, and what fixes it.
+type GitHubError struct {
+	Tool string `json:"tool"`
+	Fix  string `json:"fix"`
+}
+
+// GitHubStatusOf is the status for the last poll's problem: ok when problem is nil.
+func GitHubStatusOf(problem *workitem.GitHubProblem) GitHubStatus {
+	if problem == nil {
+		return GitHubStatus{OK: true}
+	}
+	return GitHubStatus{Error: &GitHubError{Tool: problem.Tool, Fix: problem.Fix}}
 }
 
 // New returns the router: the built client's files at / and the API under /api/, where every path but POST

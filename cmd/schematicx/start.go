@@ -51,7 +51,7 @@ func start(opts startOptions, stdout, stderr io.Writer, logger *slog.Logger) int
 }
 
 // workItemsSettings gives GET /api/work-items the config's repositories, the trigger label of the first labelled
-// station in the first factory by key, and each factory's letter; GitHub is always readable until it is polled.
+// station in the first factory by key, and each factory's letter; GitHub reads as ok until a poller's status is set.
 func workItemsSettings(cfg config.Config, def definition.Definition) httpapi.WorkItems {
 	repos := make([]string, 0, len(cfg.Repos))
 	for _, r := range cfg.Repos {
@@ -148,9 +148,11 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		fmt.Fprintf(stderr, "listen on %s: %v\n", cfg.Listen, err)
 		return 1
 	}
+	poller := newPoller(opts, cfg, def, s, logger)
+	workItems := workItemsSettings(cfg, def)
+	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	server := &http.Server{
-		Handler: httpapi.New(logger, s, listener.Addr().String(), cfg.SessionIdleDays, time.Now,
-			workItemsSettings(cfg, def)),
+		Handler:           httpapi.New(logger, s, listener.Addr().String(), cfg.SessionIdleDays, time.Now, workItems),
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
@@ -160,7 +162,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	polled := make(chan struct{})
 	go func() {
 		defer close(polled)
-		newPoller(opts, cfg, def, s, logger).Run(pollCtx)
+		poller.Run(pollCtx)
 	}()
 	defer func() {
 		stopPolling()

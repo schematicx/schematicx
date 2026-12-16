@@ -70,8 +70,33 @@ func (c *Client) ListOpenIssues(ctx context.Context, repo, label string) ([]Issu
 	return issues, nil
 }
 
+// UnauthorizedError is GitHub answering 401: it refused the token, which came from Source (SourceEnv, SourceGH, or
+// "" when the token source does not say).
+type UnauthorizedError struct {
+	Source string
+	Detail string
+}
+
+func (e *UnauthorizedError) Error() string {
+	from := ""
+	if e.Source != "" {
+		from = " from " + e.Source
+	}
+	return fmt.Sprintf("GitHub refused the token%s: 401 Unauthorized: %s", from, e.Detail)
+}
+
+func (c *Client) token(ctx context.Context) (token, source string, err error) {
+	if s, ok := c.Tokens.(SourcedTokenSource); ok {
+		return s.SourcedToken(ctx)
+	}
+	token, err = c.Tokens.Token(ctx)
+	return token, "", err
+}
+
+// getPage returns one page of issues and its Link header. A 401 is an *UnauthorizedError; a failure to reach GitHub
+// stays the *url.Error the HTTP client gave.
 func (c *Client) getPage(ctx context.Context, pageURL string) ([]Issue, string, error) {
-	token, err := c.Tokens.Token(ctx)
+	token, source, err := c.token(ctx)
 	if err != nil {
 		return nil, "", err
 	}
@@ -93,6 +118,9 @@ func (c *Client) getPage(ctx context.Context, pageURL string) ([]Issue, string, 
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		if resp.StatusCode == http.StatusUnauthorized {
+			return nil, "", &UnauthorizedError{Source: source, Detail: strings.TrimSpace(string(detail))}
+		}
 		return nil, "", fmt.Errorf("GET %s: %s: %s", req.URL.Path, resp.Status, strings.TrimSpace(string(detail)))
 	}
 	var wire []issueWire
