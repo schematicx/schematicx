@@ -77,6 +77,10 @@ type Store interface {
 	// with that hash, answering false when none has it.
 	SetRunMCPTokenHash(ctx context.Context, runID int64, hash string) error
 	RunningRunByMCPTokenHash(ctx context.Context, hash string) (StationRun, bool, error)
+	// SetPullRequest records the PR number at url as run runID's work item's pull request; PullRequest returns it,
+	// number 0 when it has none.
+	SetPullRequest(ctx context.Context, runID int64, number int, url string) error
+	PullRequest(ctx context.Context, runID int64) (number int, url string, err error)
 	// EndRunWithEntry appends last and ends the running run with status in one change, returning both seqs.
 	// finish is what the agent handed in, zero for a failed run.
 	EndRunWithEntry(ctx context.Context, runID int64, last Entry, status Status, reason string, finish Finish,
@@ -122,6 +126,8 @@ type Runner struct {
 	Issues IssueLister
 	// Labels mirrors each move onto the work item's issue as its station label; nil writes no labels.
 	Labels workitem.Labeler
+	// Pulls finds and opens the work item's PR for open_pr and the finish check; nil answers both an error.
+	Pulls Pulls
 
 	wakeOnce sync.Once
 	wake     chan struct{}
@@ -438,7 +444,7 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, *Han
 func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkItem, handoff *HandoffData) error {
 	factory, station, found := r.station(w)
 	log := r.Logger.With("work_item", w.Ref(), "run", runID)
-	box := r.openFinishBox(runID, w.Body)
+	box := r.openFinishBox(runID, w)
 	// The box stays open until the run has ended, so a finish call in between answers that the run has ended.
 	defer r.closeFinishBox(runID)
 	var reason string

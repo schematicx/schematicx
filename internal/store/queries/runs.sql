@@ -118,3 +118,12 @@ ORDER BY (SELECT MIN(v.id) FROM runs v
 
 -- name: LatestRunOfAgent :one
 SELECT * FROM runs WHERE work_item_id = ? AND station = ? AND agent_number = ? ORDER BY id DESC LIMIT 1;
+
+-- name: SetWorkItemPullRequestForRun :execrows
+UPDATE work_items SET pr_number = ?, pr_url = ?
+WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?);
+
+-- name: WorkItemPullRequestForRun :one
+SELECT work_items.pr_number, work_items.pr_url FROM work_items
+JOIN runs ON runs.work_item_id = work_items.id
+WHERE runs.id = ?;

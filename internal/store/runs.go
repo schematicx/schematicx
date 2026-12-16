@@ -373,6 +373,35 @@ func (s *Store) MarkBranchMade(ctx context.Context, runID int64) error {
 	return nil
 }
 
+// SetPullRequest records the PR number at url as run runID's work item's pull request; an unknown run answers
+// ErrNotFound.
+func (s *Store) SetPullRequest(ctx context.Context, runID int64, number int, url string) error {
+	n, err := New(s.writer).SetWorkItemPullRequestForRun(ctx, SetWorkItemPullRequestForRunParams{
+		PrNumber: sql.NullInt64{Int64: int64(number), Valid: true}, PrUrl: sql.NullString{String: url, Valid: true},
+		ID: runID,
+	})
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("set PR of run %d: %w", runID, err)
+	}
+	return nil
+}
+
+// PullRequest returns the number and URL of run runID's work item's pull request, 0 and "" when it has none; an
+// unknown run answers ErrNotFound.
+func (s *Store) PullRequest(ctx context.Context, runID int64) (number int, url string, err error) {
+	row, err := New(s.reader).WorkItemPullRequestForRun(ctx, runID)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return 0, "", fmt.Errorf("read PR of run %d: %w", runID, err)
+	}
+	return int(row.PrNumber.Int64), row.PrUrl.String, nil
+}
+
 // SetRunMCPTokenHash stores hash as the SHA-256 hex of run runID's MCP token; an unknown run answers ErrNotFound.
 func (s *Store) SetRunMCPTokenHash(ctx context.Context, runID int64, hash string) error {
 	n, err := New(s.writer).SetRunMCPTokenHash(ctx, SetRunMCPTokenHashParams{McpTokenHash: hash, ID: runID})
