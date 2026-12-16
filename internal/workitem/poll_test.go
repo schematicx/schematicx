@@ -515,6 +515,48 @@ func TestPollOnce_ABodyCutOffAfterAnAdmittingPollKeepsTheItemAndStoresCheckTheNe
 	}
 }
 
+func TestPollOnce_A503AfterAnAdmittingPollKeepsTheItemAndStoresWaitForGitHub(t *testing.T) {
+	// Given a poll that admitted acme/widgets#7, then GitHub answering 503
+	fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}}
+	f := newPoller(t, fake)
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	fake.answerWith(http.StatusServiceUnavailable)
+
+	// When polling again
+	_ = f.poller.PollOnce(t.Context())
+
+	// Then the item is still stored and the problem is github.com, naming the status
+	if diff := cmp.Diff([]int{7}, f.issues(t)); diff != "" {
+		t.Errorf("stored issues (-want +got):\n%s", diff)
+	}
+	want := &workitem.GitHubProblem{
+		Tool: "github.com", Fix: "wait for GitHub to answer again; it answered 503 Service Unavailable",
+	}
+	if diff := cmp.Diff(want, f.poller.Problem()); diff != "" {
+		t.Errorf("problem (-want +got):\n%s", diff)
+	}
+}
+
+func TestPollOnce_A404ForOneRepoLeavesGitHubOK(t *testing.T) {
+	// Given GitHub answering 404, as for a repo that does not exist
+	fake := &fakeGitHub{}
+	f := newPoller(t, fake)
+	fake.answerWith(http.StatusNotFound)
+
+	// When polling once
+	err := f.poller.PollOnce(t.Context())
+
+	// Then the poll fails but no GitHub problem is stored
+	if err == nil {
+		t.Error("PollOnce error = nil, want the 404")
+	}
+	if problem := f.poller.Problem(); problem != nil {
+		t.Errorf("problem = %+v, want nil", problem)
+	}
+}
+
 func TestPollOnce_AWholeBodyAfterACutOffOneClearsTheProblem(t *testing.T) {
 	// Given a poll whose answer broke off
 	fake := &fakeGitHub{cutOff: true}

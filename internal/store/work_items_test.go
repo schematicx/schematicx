@@ -128,6 +128,22 @@ func TestInsertWorkItem_GoesOnCountingALetterThatMovesToAnotherFactory(t *testin
 	}
 }
 
+func TestHasWorkItem_FindsTheRepoSpelledInAnotherCase(t *testing.T) {
+	// Given a stored work item for acme/widgets#7
+	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 7, admitted)); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	// When asking for Acme/Widgets#7
+	found, err := s.HasWorkItem(t.Context(), "Acme/Widgets", 7)
+
+	// Then it is found
+	if err != nil || !found {
+		t.Errorf("HasWorkItem = %t, %v; want true, nil", found, err)
+	}
+}
+
 func TestHasWorkItem_FindsOnlyTheStoredRepoAndIssue(t *testing.T) {
 	// Given a stored work item for acme/widgets#7
 	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)

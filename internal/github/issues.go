@@ -86,6 +86,18 @@ func (e *UnauthorizedError) Error() string {
 	return fmt.Sprintf("GitHub refused the token%s: 401 Unauthorized: %s", from, e.Detail)
 }
 
+// StatusError is GitHub answering a status other than 200 or 401.
+type StatusError struct {
+	Path   string
+	Code   int
+	Status string
+	Detail string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("GET %s: %s: %s", e.Path, e.Status, e.Detail)
+}
+
 // BodyReadError is a response from GitHub that broke off before its body was read whole, such as a connection that
 // closed mid-array; like a request that never reached GitHub, it means GitHub could not be read.
 type BodyReadError struct {
@@ -135,7 +147,9 @@ func (c *Client) getPage(ctx context.Context, pageURL string) ([]Issue, string, 
 		if resp.StatusCode == http.StatusUnauthorized {
 			return nil, "", &UnauthorizedError{Source: source, Detail: strings.TrimSpace(string(detail))}
 		}
-		return nil, "", fmt.Errorf("GET %s: %s: %s", req.URL.Path, resp.Status, strings.TrimSpace(string(detail)))
+		return nil, "", &StatusError{
+			Path: req.URL.Path, Code: resp.StatusCode, Status: resp.Status, Detail: strings.TrimSpace(string(detail)),
+		}
 	}
 	var wire []issueWire
 	if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {

@@ -3,7 +3,8 @@ CREATE TABLE work_items (
     factory TEXT NOT NULL,
     letter TEXT NOT NULL,
     number INTEGER NOT NULL,
-    repo TEXT NOT NULL,
+    -- GitHub treats owner/repo case-insensitively, so Acme/Widgets and acme/widgets are one repository.
+    repo TEXT NOT NULL COLLATE NOCASE,
     issue_number INTEGER NOT NULL,
     title TEXT NOT NULL,
     body TEXT NOT NULL,

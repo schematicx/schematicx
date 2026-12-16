@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -78,6 +79,7 @@ func gitHubProblem(err error) *GitHubProblem {
 	var unauthorized *github.UnauthorizedError
 	var urlErr *url.Error
 	var bodyErr *github.BodyReadError
+	var status *github.StatusError
 	switch {
 	case errors.Is(err, github.ErrNoToken):
 		return signInWithGH
@@ -88,8 +90,16 @@ func gitHubProblem(err error) *GitHubProblem {
 		return signInWithGH
 	case errors.As(err, &urlErr), errors.As(err, &bodyErr):
 		return &GitHubProblem{Tool: "github.com", Fix: "check this machine's network connection"}
+	case errors.As(err, &status) && refusesEveryRepo(status.Code):
+		return &GitHubProblem{Tool: "github.com", Fix: "wait for GitHub to answer again; it answered " + status.Status}
 	}
 	return nil
+}
+
+// refusesEveryRepo tells a status that stops the whole poll (a rate limit, GitHub down) from one about a single repo,
+// such as 404 for a repo that does not exist.
+func refusesEveryRepo(code int) bool {
+	return code == http.StatusForbidden || code == http.StatusTooManyRequests || code >= http.StatusInternalServerError
 }
 
 // Run polls at once and then every Interval until ctx is done, logging each failed poll.
