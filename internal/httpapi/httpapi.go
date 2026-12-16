@@ -36,6 +36,7 @@ type api struct {
 	now       func() time.Time
 	workItems WorkItems
 	retrier   Retrier
+	mcpTools  MCPTools
 }
 
 // Retrier runs a failed work item again; *run.Runner is one.
@@ -79,9 +80,9 @@ func GitHubStatusOf(problem *workitem.GitHubProblem) GitHubStatus {
 // /api/session needs a session. Event streams follow what is published to events. Sessions last idleDays days unused; now is the clock, so tests can move it. Every
 // request must name listen (host:port), or localhost with its port, as its Host, and a non-GET request with an
 // Origin must come from http:// plus one of those; anything else answers 403 before any route runs. Retries go to
-// retrier.
+// retrier. Each running run's MCP endpoint is at /mcp/{token}, outside sessions, with its tools from mcpTools.
 func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string, idleDays int, now func() time.Time,
-	workItems WorkItems, retrier Retrier,
+	workItems WorkItems, retrier Retrier, mcpTools MCPTools,
 ) http.Handler {
 	client, err := fs.Sub(web.FS, "dist")
 	if err != nil {
@@ -97,6 +98,7 @@ func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string,
 		now:       now,
 		workItems: workItems,
 		retrier:   retrier,
+		mcpTools:  mcpTools,
 	}
 	guarded := http.NewServeMux()
 	guarded.HandleFunc("GET /api/session", a.session)
@@ -110,6 +112,8 @@ func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string,
 	mux.Handle("/", http.FileServerFS(client))
 	mux.HandleFunc("POST /api/session", a.signIn)
 	mux.Handle("/api/", a.requireSession(guarded))
+	mux.HandleFunc("POST /mcp/{token}", a.mcp)
+	mux.HandleFunc("/mcp/{token}", a.mcpMethodNotAllowed)
 	return a.requireLocalHost(listen, mux)
 }
 

@@ -62,6 +62,13 @@ type RunningRun struct {
 	Repo   string
 }
 
+// StationRun is a running run with the factory and station its work item is at.
+type StationRun struct {
+	RunningRun
+	Factory string
+	Station string
+}
+
 // Entry is one thing that happened in a run, oldest first: the issue it started from, a message, the outcome.
 type Entry struct {
 	// Seq is the work item's change count once the entry was added.
