@@ -1,0 +1,43 @@
+import type { ReactNode } from 'react';
+import { Logo } from './Brand';
+
+export function CheckIcon() {
+  return (
+    <svg viewBox="0 0 8 8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M1.5 4.2L3.3 6L6.5 2" />
+    </svg>
+  );
+}
+
+/** The sidebar: the Schematicx name and one tab. Nothing at the bottom. */
+export function Sidebar() {
+  return (
+    <aside className="sb" data-testid="sidebar">
+      <div className="sb-head" data-testid="sidebar-header">
+        <Logo className="sb-logo" />
+        <span className="sb-divider" aria-hidden="true" />
+        <span className="sb-name" data-testid="sidebar-name">Schematicx</span>
+      </div>
+      <nav className="sb-nav" aria-label="Main">
+        <a className="sb-row" data-testid="nav-work-items" href="#work-items" aria-current="page">
+          <span className="sb-icon">
+            <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+              <circle cx="8" cy="8" r="5.5" />
+              <circle cx="8" cy="8" r="1.4" fill="currentColor" />
+            </svg>
+          </span>
+          <span>Work items</span>
+        </a>
+      </nav>
+    </aside>
+  );
+}
+
+export function Shell({ children }: { children: ReactNode }) {
+  return (
+    <div className="app-shell">
+      <Sidebar />
+      <main className="app-main" data-testid="main">{children}</main>
+    </div>
+  );
+}
