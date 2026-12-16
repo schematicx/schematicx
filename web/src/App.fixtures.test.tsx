@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { App } from "./App";
 import { fakeApi } from "./fixtures/fakeApi";
@@ -77,4 +77,17 @@ test("Given the fixtures' w-1 with a PR When its page opens Then the source line
   const link = await screen.findByTestId("work-item-pr-link");
   expect(link.textContent).toBe(`PR #${pr.number}`);
   expect(link.getAttribute("href")).toBe(pr.url);
+});
+
+test("Given the fixtures' waiting w-15 When the person replies in its chat Then the fake server takes it and it shows as theirs", async () => {
+  // Given
+  renderFixtures("#work-item/w-15/agent=build");
+  fireEvent.change(await screen.findByRole("textbox", { name: "Reply" }), { target: { value: "Yes, send a copy." } });
+
+  // When
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+  // Then
+  await waitFor(() => expect(screen.getByTestId("work-item-entry-3").textContent).toBe("YouYes, send a copy."));
+  expect(screen.queryByTestId("agent-reply-error")).toBeNull();
 });

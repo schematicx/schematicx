@@ -28,8 +28,8 @@ function elapsedSeconds(elapsed: string): number {
 }
 
 function toWire(item: WorkItemSummary): WorkItemWire {
-  const { started, elapsed, ...rest } = item;
-  const wire: WorkItemWire = { ...rest, startedAt: startedAt(started) };
+  const { started, elapsed, status, ...rest } = item;
+  const wire: WorkItemWire = { ...rest, status: status === "waiting" ? "needs-input" : status, startedAt: startedAt(started) };
   if (elapsed !== undefined) wire.elapsedSeconds = elapsedSeconds(elapsed);
   return wire;
 }
@@ -55,6 +55,8 @@ function toEntryWire(item: WorkItemDetail, entry: ChatEntry): RunEntryWire | nul
     }
     case "failed":
       return { kind: "failed", at: atClock(item.started, entry.label), text: entry.text };
+    case "reply":
+      return { kind: "reply", text: entry.text, at: atClock(item.started, item.startTime) };
     case "thinking":
       return null;
     default:
@@ -62,13 +64,18 @@ function toEntryWire(item: WorkItemDetail, entry: ChatEntry): RunEntryWire | nul
   }
 }
 
-// The sample's agents each show the work item's one run.
+// The sample's agents each show the work item's one run; a waiting run's last message is the agent's question.
 function toRunWire(item: WorkItemDetail): RunWire {
   const outcome = item.chat.find((entry) => entry.kind === "done" || entry.kind === "failed");
+  const entries = item.chat.map((entry) => toEntryWire(item, entry)).filter((entry) => entry !== null);
+  const last = entries.at(-1);
+  if (item.status === "waiting" && last?.kind === "message") {
+    entries[entries.length - 1] = { kind: "question", text: last.text, at: atClock(item.started, item.startTime) };
+  }
   const run: RunWire = {
     startedAt: atClock(item.started, item.startTime),
     elapsedSeconds: elapsedSeconds(item.duration),
-    entries: item.chat.map((entry) => toEntryWire(item, entry)).filter((entry) => entry !== null),
+    entries,
   };
   if (outcome && "label" in outcome) run.endedAt = atClock(item.started, outcome.label);
   if (item.status === "failed") run.failureReason = item.banner.body;
@@ -105,9 +112,14 @@ function workItemAnswer(route: Route): Record<string, Answer> {
     const body = chat ? toRunWire({ ...item, chat, startTime: agent.startTime, duration: agent.duration, status: agent.status }) : run;
     return [`GET ${path}/agents/${encodeURIComponent(agent.station)}/${agent.number}`, { status: 200, body }];
   });
+  const replies = item.agents.map((agent): [string, Answer] => [
+    `POST ${path}/agents/${encodeURIComponent(agent.station)}/${agent.number}/reply`,
+    agent.status === "waiting" ? { status: 202 } : { status: 409, body: { error: "not waiting for a reply" } },
+  ]);
   return {
     [`GET ${path}`]: { status: 200, body: toDetailWire(item) },
     ...Object.fromEntries(agents),
+    ...Object.fromEntries(replies),
     [`POST ${path}/retry`]: { status: 204 },
   };
 }
@@ -140,7 +152,8 @@ function quietStreams(failing: boolean): StreamFactory {
  * The server as the fixtures page shows it: signed out on `#token…`, and signing in as `state=` says.
  * The flag `empty` empties the work items list; `github-error` makes GitHub unreadable.
  * `#work-item/<id>` answers from the sample's work item details, 404 for any other id, and each agent with the
- * work item's run, or with its own from EARLIER_AGENT_CHATS; Retry answers 204.
+ * work item's run, or with its own from EARLIER_AGENT_CHATS; Retry answers 204, and a reply 202 to a waiting agent,
+ * 409 to any other.
  * A work item's event stream opens and stays quiet; with the flag `offline` it fails at once, so the chat polls.
  */
 export function fakeApi(route: Route): Api {

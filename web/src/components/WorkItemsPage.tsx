@@ -16,19 +16,23 @@ export interface WorkItemsPageProps {
 }
 
 function StatusMark({ status }: { status: WorkItemSummary['status'] }) {
-  if (status === 'running') return <span className="mark-run" aria-hidden="true" />;
+  if (status === 'running' || status === 'waiting') return <span className="mark-run" aria-hidden="true" />;
   if (status === 'failed') return <span className="mark-fail" aria-hidden="true" />;
   return <span className="mark-done" aria-hidden="true"><CheckIcon /></span>;
 }
 
 function statusText(it: WorkItemSummary) {
   if (it.status === 'running') return `Running · ${it.elapsed}`;
+  if (it.status === 'waiting') return 'Your turn';
   return it.status === 'done' ? 'Done' : 'Failed';
 }
 
+// The design has no chip of its own for an item that waits for the person, so it looks like a running one.
+const ROW_LOOK = { running: 'running', waiting: 'running', done: 'done', failed: 'failed' } as const;
+
 function WorkItemRow({ item }: { item: WorkItemSummary }) {
   return (
-    <a className={`wi-row wi-${item.status}`} data-testid={`work-item-row-${item.id}`} href={`#work-item/${item.id}`}>
+    <a className={`wi-row wi-${ROW_LOOK[item.status]}`} data-testid={`work-item-row-${item.id}`} href={`#work-item/${item.id}`}>
       <span className="wi-mark"><StatusMark status={item.status} /></span>
       <span className="wi-text">
         <span className="wi-title"><span className="wi-num">#{item.issue}</span> {item.title}</span>
