@@ -14,26 +14,81 @@ import (
 // ErrNotFound is returned when no row matches.
 var ErrNotFound = errors.New("not found")
 
-// ListWorkItemsWithoutRun returns the work items that have never had a run, oldest admission first.
-func (s *Store) ListWorkItemsWithoutRun(ctx context.Context) ([]workitem.WorkItem, error) {
-	rows, err := New(s.reader).ListWorkItemsWithoutRun(ctx)
+// ListWaitingWorkItems returns the work items that have never had a run or whose latest run is queued, oldest
+// admission first.
+func (s *Store) ListWaitingWorkItems(ctx context.Context) ([]workitem.WorkItem, error) {
+	rows, err := New(s.reader).ListWaitingWorkItems(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list work items without run: %w", err)
+		return nil, fmt.Errorf("list waiting work items: %w", err)
 	}
 	items := make([]workitem.WorkItem, 0, len(rows))
 	for _, row := range rows {
 		w, err := toWorkItem(row)
 		if err != nil {
-			return nil, fmt.Errorf("list work items without run: %w", err)
+			return nil, fmt.Errorf("list waiting work items: %w", err)
 		}
 		items = append(items, w)
 	}
 	return items, nil
 }
 
-// StartRun stores a running run of the work item letter-number started at, with first as its first entry, and returns
-// the run's id and the work item's seq after the entry. The entry bumps the seq; starting the run itself does not, as
-// the item was running.
+// QueueRun adds a queued run, at at, to the work item letter-number when its latest run has status after, bumps the
+// work item's seq and returns it. It answers run.ErrStatusDiffers when the latest run has another status or there is
+// none, and ErrNotFound for an unknown work item.
+func (s *Store) QueueRun(ctx context.Context, letter string, number int, after run.Status, at time.Time) (int64,
+	error,
+) {
+	ref := workitem.Ref(letter, number)
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("queue run of %s: %w", ref, err)
+	}
+	seq, err := queueRun(ctx, New(tx), letter, number, after, at)
+	if err != nil {
+		return 0, errors.Join(fmt.Errorf("queue run of %s: %w", ref, err), tx.Rollback())
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("queue run of %s: commit: %w", ref, err)
+	}
+	return seq, nil
+}
+
+func queueRun(ctx context.Context, q *Queries, letter string, number int, after run.Status, at time.Time) (int64,
+	error,
+) {
+	workItemID, err := q.WorkItemIDByRef(ctx, WorkItemIDByRefParams{
+		Letter: workitem.NormalLetter(letter), Number: int64(number),
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, err
+	}
+	latest, err := q.LatestRunOfWorkItem(ctx, workItemID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, run.ErrStatusDiffers
+	}
+	if err != nil {
+		return 0, fmt.Errorf("latest run: %w", err)
+	}
+	if run.Status(latest.Status) != after {
+		return 0, run.ErrStatusDiffers
+	}
+	runID, err := q.InsertQueuedRun(ctx, InsertQueuedRunParams{WorkItemID: workItemID, StartedAt: formatTime(at)})
+	if err != nil {
+		return 0, err
+	}
+	seq, err := q.BumpWorkItemSeqForRun(ctx, runID)
+	if err != nil {
+		return 0, fmt.Errorf("bump seq: %w", err)
+	}
+	return seq, nil
+}
+
+// StartRun moves the queued run of the work item letter-number to running, or stores a new running run when it has
+// none, started at at with first as its first entry, and returns the run's id and the work item's seq after the
+// entry. The entry bumps the seq; starting the run itself does not, as the item was already shown running.
 func (s *Store) StartRun(ctx context.Context, letter string, number int, at time.Time, first run.Entry) (runID,
 	seq int64, err error,
 ) {
@@ -52,7 +107,10 @@ func (s *Store) StartRun(ctx context.Context, letter string, number int, at time
 	if err != nil {
 		return 0, 0, errors.Join(fmt.Errorf("start run of %s: %w", ref, err), tx.Rollback())
 	}
-	runID, err = q.InsertRun(ctx, InsertRunParams{WorkItemID: workItemID, StartedAt: formatTime(at)})
+	runID, err = q.StartQueuedRun(ctx, StartQueuedRunParams{StartedAt: formatTime(at), WorkItemID: workItemID})
+	if errors.Is(err, sql.ErrNoRows) {
+		runID, err = q.InsertRun(ctx, InsertRunParams{WorkItemID: workItemID, StartedAt: formatTime(at)})
+	}
 	if err != nil {
 		return 0, 0, errors.Join(fmt.Errorf("start run of %s: %w", ref, err), tx.Rollback())
 	}

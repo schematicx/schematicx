@@ -2,6 +2,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,6 +35,14 @@ type api struct {
 	idleDays  int
 	now       func() time.Time
 	workItems WorkItems
+	retrier   Retrier
+}
+
+// Retrier runs a failed work item again; *run.Runner is one.
+type Retrier interface {
+	// Retry answers run.ErrNotRetryable when the work item's latest run has not failed, and an error wrapping
+	// store.ErrNotFound for an unknown work item.
+	Retry(ctx context.Context, letter string, number int) error
 }
 
 // WorkItems is what GET /api/work-items answers besides the stored work items.
@@ -69,9 +78,10 @@ func GitHubStatusOf(problem *workitem.GitHubProblem) GitHubStatus {
 // New returns the router: the built client's files at / and the API under /api/, where every path but POST
 // /api/session needs a session. Event streams follow what is published to events. Sessions last idleDays days unused; now is the clock, so tests can move it. Every
 // request must name listen (host:port), or localhost with its port, as its Host, and a non-GET request with an
-// Origin must come from http:// plus one of those; anything else answers 403 before any route runs.
+// Origin must come from http:// plus one of those; anything else answers 403 before any route runs. Retries go to
+// retrier.
 func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string, idleDays int, now func() time.Time,
-	workItems WorkItems,
+	workItems WorkItems, retrier Retrier,
 ) http.Handler {
 	client, err := fs.Sub(web.FS, "dist")
 	if err != nil {
@@ -86,12 +96,14 @@ func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string,
 		idleDays:  idleDays,
 		now:       now,
 		workItems: workItems,
+		retrier:   retrier,
 	}
 	guarded := http.NewServeMux()
 	guarded.HandleFunc("GET /api/session", a.session)
 	guarded.HandleFunc("GET /api/work-items", a.listWorkItems)
 	guarded.HandleFunc("GET /api/work-items/{id}", a.getWorkItem)
 	guarded.HandleFunc("GET /api/work-items/{id}/events", a.workItemEvents)
+	guarded.HandleFunc("POST /api/work-items/{id}/retry", a.retryWorkItem)
 	guarded.HandleFunc("/api/", a.notFound)
 
 	mux := http.NewServeMux()
@@ -186,12 +198,23 @@ type workItemsResponse struct {
 	GitHub       GitHubStatus   `json:"github"`
 }
 
-// toWorkItemWire shows item at the state of r, its latest run; a work item without a run is running since it was
-// admitted.
-func toWorkItemWire(item workitem.WorkItem, r *run.Run, now time.Time) workItemWire {
+// shownRun is r as the client sees it: a work item without a run is running since it was admitted, and a queued run
+// is running since it was queued.
+func shownRun(item workitem.WorkItem, r *run.Run) *run.Run {
 	if r == nil {
-		r = &run.Run{Status: run.Running, StartedAt: item.CreatedAt}
+		return &run.Run{Status: run.Running, StartedAt: item.CreatedAt}
 	}
+	if r.Status == run.Queued {
+		shown := *r
+		shown.Status = run.Running
+		return &shown
+	}
+	return r
+}
+
+// toWorkItemWire shows item at the state of r, its latest run.
+func toWorkItemWire(item workitem.WorkItem, r *run.Run, now time.Time) workItemWire {
+	r = shownRun(item, r)
 	wire := workItemWire{
 		ID:        item.Ref(),
 		Issue:     item.Issue,
@@ -265,10 +288,7 @@ func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
 		a.internalError(w, r, err)
 		return
 	}
-	latest := d.Run
-	if latest == nil {
-		latest = &run.Run{Status: run.Running, StartedAt: d.Item.CreatedAt}
-	}
+	latest := shownRun(d.Item, d.Run)
 	now := a.now()
 	entries := make([]json.RawMessage, 0, len(d.Entries))
 	for _, e := range d.Entries {
@@ -295,6 +315,28 @@ func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
 		Seq:          d.Seq,
 		Run:          runBody,
 	})
+}
+
+// retryWorkItem handles POST /api/work-items/{id}/retry: it runs a work item whose latest run failed again as a new
+// run, which GET /api/work-items/{id} and the event stream then show, and answers 204. A work item whose latest run
+// has not failed answers 409; an unknown id answers 404.
+func (a *api) retryWorkItem(w http.ResponseWriter, r *http.Request) {
+	letter, number, ok := parseRef(r.PathValue("id"))
+	if !ok {
+		a.writeError(w, r, http.StatusNotFound, "no such work item")
+		return
+	}
+	err := a.retrier.Retry(r.Context(), letter, number)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		a.writeError(w, r, http.StatusNotFound, "no such work item")
+	case errors.Is(err, run.ErrNotRetryable):
+		a.writeError(w, r, http.StatusConflict, "only a failed work item can be retried")
+	case err != nil:
+		a.internalError(w, r, err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 // entryWire is e in the shape of RunEntryWire in web/src/types.ts: its data's fields with its kind.

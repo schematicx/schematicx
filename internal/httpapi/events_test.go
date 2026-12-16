@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"io"
-	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -92,9 +90,8 @@ func openEvents(t *testing.T, f fixture, path string) (status int, contentType s
 	return resp.StatusCode, resp.Header.Get("Content-Type"), eventStream{t: t, scanner: bufio.NewScanner(resp.Body)}
 }
 
-// newStreamRunner stores G-1 at station implement of factory gizmo and returns a runner for it on a fresh clone,
-// publishing to f's events, with a claude that waits for the file gate and then prints the recorded successful stream
-// one line every 50ms.
+// newStreamRunner stores G-1 at station implement of factory gizmo and returns f's runner, set up for it on a fresh
+// clone, with a claude that waits for the file gate and then prints the recorded successful stream one line every 50ms.
 func newStreamRunner(t *testing.T, f fixture) (runner *run.Runner, gate string) {
 	t.Helper()
 	clone := t.TempDir()
@@ -124,20 +121,16 @@ func newStreamRunner(t *testing.T, f fixture) (runner *run.Runner, gate string) 
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	runner = &run.Runner{
-		Store: f.store,
-		Definition: definition.Definition{Factories: []definition.Factory{{
-			Key: "gizmo", Letter: "G",
-			Stations: []definition.Station{{
-				Name: "implement", StartsOn: definition.StartsOn{Label: "ready"}, Prompt: "Build it.",
-			}},
-		}}},
-		Repos:  []config.Repo{{Path: clone, GitHub: "acme/widgets"}},
-		Home:   t.TempDir(),
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Now:    time.Now,
-		Events: f.events,
-	}
+	runner = f.runner
+	runner.Definition = definition.Definition{Factories: []definition.Factory{{
+		Key: "gizmo", Letter: "G",
+		Stations: []definition.Station{{
+			Name: "implement", StartsOn: definition.StartsOn{Label: "ready"}, Prompt: "Build it.",
+		}},
+	}}}
+	runner.Repos = []config.Repo{{Path: clone, GitHub: "acme/widgets"}}
+	runner.Home = t.TempDir()
+	runner.Now = time.Now
 	return runner, gate
 }
 

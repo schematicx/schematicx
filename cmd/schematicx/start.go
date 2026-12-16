@@ -150,9 +150,13 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	workItems := workItemsSettings(cfg, def)
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	events := &agentrun.Events{}
+	runner := &agentrun.Runner{
+		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
+		MaxWorking: cfg.MaxWorking, Events: events,
+	}
 	server := &http.Server{
 		Handler: httpapi.New(logger, s, events, listener.Addr().String(), cfg.SessionIdleDays, time.Now,
-			workItems),
+			workItems, runner),
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 		// Requests end with ctx, so open event streams do not hold Shutdown until its timeout.
@@ -170,10 +174,6 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		stopPolling()
 		<-polled
 	}()
-	runner := &agentrun.Runner{
-		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
-		MaxWorking: cfg.MaxWorking, Events: events,
-	}
 	runCtx, stopRunning := context.WithCancel(ctx)
 	ran := make(chan struct{})
 	go func() {

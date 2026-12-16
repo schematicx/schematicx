@@ -78,6 +78,23 @@ func (q *Queries) GetWorkItemByRef(ctx context.Context, arg GetWorkItemByRefPara
 	return i, err
 }
 
+const insertQueuedRun = `-- name: InsertQueuedRun :one
+INSERT INTO runs (work_item_id, status, started_at) VALUES (?, 'queued', ?)
+RETURNING id
+`
+
+type InsertQueuedRunParams struct {
+	WorkItemID int64
+	StartedAt  string
+}
+
+func (q *Queries) InsertQueuedRun(ctx context.Context, arg InsertQueuedRunParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, insertQueuedRun, arg.WorkItemID, arg.StartedAt)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const insertRun = `-- name: InsertRun :one
 INSERT INTO runs (work_item_id, status, started_at) VALUES (?, 'running', ?)
 RETURNING id
@@ -209,14 +226,15 @@ func (q *Queries) ListRunEntries(ctx context.Context, runID int64) ([]RunEntry, 
 	return items, nil
 }
 
-const listWorkItemsWithoutRun = `-- name: ListWorkItemsWithoutRun :many
+const listWaitingWorkItems = `-- name: ListWaitingWorkItems :many
 SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq FROM work_items
 WHERE NOT EXISTS (SELECT 1 FROM runs WHERE runs.work_item_id = work_items.id)
+    OR (SELECT runs.status FROM runs WHERE runs.work_item_id = work_items.id ORDER BY runs.id DESC LIMIT 1) = 'queued'
 ORDER BY created_at, id
 `
 
-func (q *Queries) ListWorkItemsWithoutRun(ctx context.Context) ([]WorkItem, error) {
-	rows, err := q.db.QueryContext(ctx, listWorkItemsWithoutRun)
+func (q *Queries) ListWaitingWorkItems(ctx context.Context) ([]WorkItem, error) {
+	rows, err := q.db.QueryContext(ctx, listWaitingWorkItems)
 	if err != nil {
 		return nil, err
 	}
@@ -268,6 +286,24 @@ func (q *Queries) SetRunTokens(ctx context.Context, arg SetRunTokensParams) (int
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const startQueuedRun = `-- name: StartQueuedRun :one
+UPDATE runs SET status = 'running', started_at = ?
+WHERE work_item_id = ? AND status = 'queued'
+RETURNING id
+`
+
+type StartQueuedRunParams struct {
+	StartedAt  string
+	WorkItemID int64
+}
+
+func (q *Queries) StartQueuedRun(ctx context.Context, arg StartQueuedRunParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, startQueuedRun, arg.StartedAt, arg.WorkItemID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const workItemIDByRef = `-- name: WorkItemIDByRef :one
