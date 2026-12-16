@@ -1,5 +1,5 @@
 // Compares the client against the design and fails when a state is above MAX_MISMATCH; skips loudly without Chromium.
-// Usage: node check-design.mjs [--reference <design html>]; CHECK_DESIGN_COMPARE replaces the path of compare.mjs.
+// Usage: node check-design.mjs [--reference <design html>]
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -12,7 +12,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const MAX_MISMATCH = 0.2;
 
 const { values } = parseArgs({ options: { reference: { type: "string" } } });
-const comparePath = process.env.CHECK_DESIGN_COMPARE ?? path.join(here, "compare.mjs");
+const comparePath = path.join(here, "compare.mjs");
 const reference = values.reference ?? path.join(here, "..", "..", "design", "refs", "app.html");
 
 async function check() {

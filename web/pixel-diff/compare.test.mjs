@@ -482,9 +482,24 @@ describe("design reference run", { skip: reason ? `pixel-diff tests did NOT run:
     // Then
     assert.equal(result.code, 0);
   });
+
+  test("Given a state far above the design check's limit When running check-design on that reference Then it exits 1 with the state's FAIL line last", async () => {
+    // Given
+    const args = [path.join(here, "check-design.mjs"), "--reference", designFile];
+
+    // When
+    const result = await run(process.execPath, args, { maxBuffer: 64 * 1024 * 1024 }).then(
+      ({ stderr }) => ({ code: 0, lines: stderr.trimEnd().split("\n") }),
+      (error) => ({ code: error.code, lines: error.stderr.trimEnd().split("\n") }),
+    );
+
+    // Then
+    assert.equal(result.code, 1);
+    assert.match(result.lines.at(-1), /^FAIL dark other \d+(?:\.\d+)?%$/);
+  });
 });
 
-const runCompare = async (args, env = {}) => {
+const runCompare =async (args, env = {}) => {
   try {
     const { stdout, stderr } = await run(process.execPath, [path.join(here, "compare.mjs"), ...args], { env: { ...process.env, ...env }, maxBuffer: 64 * 1024 * 1024 });
     return { code: 0, stdout, stderr };
