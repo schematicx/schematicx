@@ -1,0 +1,251 @@
+package run_test
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/schematicx/schematicx/internal/run"
+)
+
+func TestRunOnce_StopsAHangingPostCheckoutHookAndItsChildrenAtTheTimeLimit(t *testing.T) {
+	// Given a station with a time limit of 500ms, a post-checkout hook that starts a child sleep and then sleeps
+	// itself, and a claude that counts its calls
+	f := newFixture(t, "")
+	f.runner.Definition.Factories[0].Stations[0].TimeLimit = 500 * time.Millisecond
+	pidFile := filepath.Join(t.TempDir(), "child")
+	hook := "#!/bin/sh\nsleep 30 & echo $! > '" + pidFile + "'\nsleep 30\n"
+	hooks := filepath.Join(f.clone, ".git", "hooks")
+	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A core.hooksPath in the user's global git config would otherwise bypass the clone's hooks.
+	gitIn(t, f.clone, "config", "core.hooksPath", hooks)
+	calls := filepath.Join(t.TempDir(), "calls")
+	fakeClaude(t, "echo call >> '"+calls+"'")
+
+	// When the runner runs once
+	done := make(chan error, 1)
+	go func() { done <- f.runner.RunOnce(t.Context()) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunOnce: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run is still running 5s after a time limit of 500ms")
+	}
+
+	// Then the run is failed at the time limit, claude never ran and the hook's child sleep is gone
+	d := detail(t, f.store)
+	want := "stopped at the time limit of 500ms"
+	if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+		t.Fatalf("run = %+v, want failed with %q", d.Run, want)
+	}
+	if _, err := os.Stat(calls); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("claude calls file: %v, want claude never run", err)
+	}
+	pid, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("the hook did not start its child: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for alive(t, strings.TrimSpace(string(pid))) {
+		if time.Now().After(deadline) {
+			t.Fatalf("hook's child sleep %s is still alive", pid)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestRunOnce_EndsTheRunDoneWhenRemovingTheWorktreeHangsPastItsLimit(t *testing.T) {
+	// Given a worktree remove limit of 500ms, a git that hangs on worktree remove and a claude that succeeds
+	f := newFixture(t, "")
+	f.runner.WorktreeRemoveLimit = 500 * time.Millisecond
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	wrapper := "#!/bin/sh\nif [ \"$3\" = worktree ] && [ \"$4\" = remove ]; then sleep 30; exit 0; fi\n" +
+		"exec '" + realGit + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(wrapper), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	fakeClaude(t, "")
+
+	// When the runner runs once
+	done := make(chan error, 1)
+	go func() { done <- f.runner.RunOnce(t.Context()) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunOnce: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run is still running 5s after a worktree remove limit of 500ms")
+	}
+
+	// Then the run is done
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Done {
+		t.Errorf("run = %+v, want done", d.Run)
+	}
+}
+
+// failingPostCheckoutHook installs a post-checkout hook in f's clone that exits 1 while the returned flag file exists.
+func failingPostCheckoutHook(t *testing.T, f fixture) string {
+	t.Helper()
+	flag := filepath.Join(t.TempDir(), "fail")
+	if err := os.WriteFile(flag, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hook := "#!/bin/sh\nif [ -e '" + flag + "' ]; then echo 'hook refuses' >&2; exit 1; fi\n"
+	hooks := filepath.Join(f.clone, ".git", "hooks")
+	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A core.hooksPath in the user's global git config would otherwise bypass the clone's hooks.
+	gitIn(t, f.clone, "config", "core.hooksPath", hooks)
+	return flag
+}
+
+func branchExists(t *testing.T, clone, branch string) bool {
+	t.Helper()
+	err := exec.CommandContext(t.Context(), "git", "-C", clone, "rev-parse", "--verify", "--quiet",
+		"refs/heads/"+branch).Run()
+	return err == nil
+}
+
+func TestRunOnce_RemovesTheWorktreeAndNewBranchAFailedAddLeftSoARetryEndsDone(t *testing.T) {
+	// Given G-1 whose first run failed on a post-checkout hook that exits 1
+	f := newFixture(t, "")
+	flag := failingPostCheckoutHook(t, f)
+	fakeClaude(t, "true")
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("first RunOnce: %v", err)
+	}
+	failed := detail(t, f.store)
+	_, folderErr := os.Stat(filepath.Join(f.home, "worktrees", "G-1"))
+	branchLeft := branchExists(t, f.clone, "schematicx/G-1")
+
+	// When the hook is fixed and G-1 is retried and run once more
+	if err := os.Remove(flag); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.runner.Retry(t.Context(), "g", 1); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("second RunOnce: %v", err)
+	}
+
+	// Then the first run failed adding the worktree and left neither folder nor branch, and the new run is done
+	if failed.Run.Status != run.Failed ||
+		!strings.HasPrefix(failed.Run.FailureReason, "Could not add a git worktree for G-1") {
+		t.Errorf("first run = %+v, want failed adding the worktree", failed.Run)
+	}
+	if !errors.Is(folderErr, fs.ErrNotExist) {
+		t.Errorf("worktree folder after the failed add: %v, want it gone", folderErr)
+	}
+	if branchLeft {
+		t.Error("branch schematicx/G-1 is still there after the failed add")
+	}
+	d := detail(t, f.store)
+	if d.Run.ID == failed.Run.ID || d.Run.Status != run.Done {
+		t.Errorf("latest run = %+v, want a new done run", d.Run)
+	}
+}
+
+func TestRunOnce_KeepsABranchThatExistedBeforeAFailedAdd(t *testing.T) {
+	// Given a branch schematicx/G-1 someone else made with its own commit, and a post-checkout hook that exits 1
+	f := newFixture(t, "")
+	gitIn(t, f.clone, "checkout", "--quiet", "-b", "schematicx/G-1")
+	gitIn(t, f.clone, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty",
+		"-m", "someone else's work")
+	theirs := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", "HEAD"))
+	gitIn(t, f.clone, "checkout", "--quiet", "-")
+	failingPostCheckoutHook(t, f)
+	fakeClaude(t, "true")
+
+	// When the runner runs G-1's first run
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run failed and the branch still points at its own commit
+	d := detail(t, f.store)
+	if d.Run.Status != run.Failed {
+		t.Errorf("run = %+v, want failed", d.Run)
+	}
+	if tip := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", "schematicx/G-1")); tip != theirs {
+		t.Errorf("schematicx/G-1 = %s, want its own commit %s", tip, theirs)
+	}
+}
+
+func TestRunOnce_KeepsAWorktreeThatWasAtItsPathBeforeAFailedAdd(t *testing.T) {
+	// Given a worktree someone else added at G-1's worktree path, holding an edit not yet committed
+	f := newFixture(t, "")
+	worktree := filepath.Join(f.home, "worktrees", "G-1")
+	gitIn(t, f.clone, "worktree", "add", "--quiet", "--detach", worktree)
+	edit := filepath.Join(worktree, "edit.txt")
+	if err := os.WriteFile(edit, []byte("work in progress"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fakeClaude(t, "true")
+
+	// When the runner runs G-1, whose worktree add refuses the occupied path
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run failed adding the worktree and the edit is still there
+	d := detail(t, f.store)
+	if d.Run.Status != run.Failed || !strings.HasPrefix(d.Run.FailureReason, "Could not add a git worktree for G-1") {
+		t.Errorf("run = %+v, want failed adding the worktree", d.Run)
+	}
+	if data, err := os.ReadFile(edit); err != nil || string(data) != "work in progress" {
+		t.Errorf("edit = %q, %v, want it kept", data, err)
+	}
+}
+
+func TestRetry_EndsDoneAfterRecordingTheNewBranchFailedOnce(t *testing.T) {
+	// Given a store whose first record of a made branch fails, and a claude that succeeds
+	var calls atomic.Int32
+	f := newFaultFixture(t, func(fs *faultStore) {
+		fs.markBranchMade = func(ctx context.Context, runID int64) error {
+			if calls.Add(1) == 1 {
+				return errors.New("database is locked")
+			}
+			return fs.Store.MarkBranchMade(ctx, runID)
+		}
+	})
+	fakeClaude(t, "")
+	if err := f.runner.RunOnce(t.Context()); err == nil {
+		t.Fatal("first RunOnce = nil, want the store failure")
+	}
+	failed := detail(t, f.store)
+
+	// When G-1 is retried and run once more
+	if err := f.runner.Retry(t.Context(), "G", 1); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("second RunOnce: %v", err)
+	}
+
+	// Then the first run failed and the retry made the branch afresh and ended done
+	if failed.Run.Status != run.Failed {
+		t.Errorf("first run = %+v, want failed", failed.Run)
+	}
+	if d := detail(t, f.store); d.Run.ID == failed.Run.ID || d.Run.Status != run.Done {
+		t.Errorf("latest run = %+v, want a new done run", d.Run)
+	}
+}

@@ -494,12 +494,16 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	branch := "schematicx/" + ref
 	branchExisted, err := hasBranch(runCtx, repo.Path, branch)
 	if err != nil {
-		// Unknown counts as existing, so cleanup never deletes a branch that may not be this add's.
 		branchExisted = true
+	}
+	_, statErr := os.Stat(worktree)
+	added := addition{
+		clone: repo.Path, branch: branch, worktree: worktree, branchExisted: branchExisted,
+		worktreeExisted: !errors.Is(statErr, fs.ErrNotExist),
 	}
 	if out, err := addWorktree(runCtx, repo.Path, branch, worktree, branchMade); err != nil {
 		log.Error("add worktree", "err", err, "output", out)
-		r.undoFailedAdd(ctx, repo.Path, branch, worktree, branchExisted, log)
+		r.undoAdd(ctx, added, log)
 		if errors.Is(context.Cause(runCtx), errTimeLimit) {
 			return "stopped at the time limit of " + formatLimit(limit), nil, nil
 		}
@@ -507,6 +511,8 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	}
 	if !branchMade {
 		if err := r.Store.MarkBranchMade(storeCtx, runID); err != nil {
+			// An unrecorded branch would refuse every retry, so it goes with its worktree.
+			r.undoAdd(ctx, added, log)
 			return "", nil, err
 		}
 	}
@@ -887,28 +893,33 @@ func hasBranch(ctx context.Context, clone, branch string) (bool, error) {
 	return false, err
 }
 
-// undoFailedAdd removes the worktree folder a failed git worktree add left behind, prunes its record, and deletes
-// branch unless it existed before the add. Each step runs within WorktreeRemoveLimit, even after ctx is done.
-func (r *Runner) undoFailedAdd(ctx context.Context, clone, branch, worktree string, branchExisted bool,
-	log *slog.Logger,
-) {
-	if _, err := os.Stat(worktree); err == nil {
-		r.gitRemoveWorktree(ctx, clone, worktree, log)
+// addition is a git worktree add of branch at worktree in clone, with what was there before it.
+type addition struct {
+	clone, branch, worktree string
+	// Unknown counts as existing, so an undo never deletes what may not be the add's own.
+	branchExisted, worktreeExisted bool
+}
+
+// undoAdd removes the worktree folder and the branch a git worktree add made, unless they existed before it, and
+// prunes the worktree's record. Each step runs within WorktreeRemoveLimit, even after ctx is done.
+func (r *Runner) undoAdd(ctx context.Context, a addition, log *slog.Logger) {
+	if _, err := os.Stat(a.worktree); err == nil && !a.worktreeExisted {
+		r.gitRemoveWorktree(ctx, a.clone, a.worktree, log)
 	}
-	if out, err := r.boundedGit(ctx, clone, "worktree", "prune"); err != nil {
+	if out, err := r.boundedGit(ctx, a.clone, "worktree", "prune"); err != nil {
 		log.Error("prune worktrees", "err", err, "output", out)
 	}
-	if branchExisted {
+	if a.branchExisted {
 		return
 	}
 	checkCtx, cancel := r.removeLimitContext(ctx)
-	exists, err := hasBranch(checkCtx, clone, branch)
+	exists, err := hasBranch(checkCtx, a.clone, a.branch)
 	cancel()
 	if err != nil || !exists {
 		return
 	}
-	if out, err := r.boundedGit(ctx, clone, "branch", "-D", branch); err != nil {
-		log.Error("delete branch", "branch", branch, "err", err, "output", out)
+	if out, err := r.boundedGit(ctx, a.clone, "branch", "-D", a.branch); err != nil {
+		log.Error("delete branch", "branch", a.branch, "err", err, "output", out)
 	}
 }
 
