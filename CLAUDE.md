@@ -2,7 +2,7 @@
 
 Conventions for this repo. Agents and people follow them in every change.
 
-**Check command:** `make check`. It runs, in order: `scripts/no-local-paths.sh`, `golangci-lint fmt --diff`, `golangci-lint run`, `sqlc diff`, `go test -race ./...`. The client's checks run after the path check (`make check-web`: `web/`'s types, vitest, oxlint and build, then `web/pixel-diff`'s tests); the Go steps join the `Makefile` with the first Go code. A change is done when `make check` passes; CI runs the same command.
+**Check command:** `make check`. It runs, in order: `scripts/no-local-paths.sh`, the client's `npm ci` and build into `web/dist` (which `web/embed.go` embeds, so it comes before every Go step), `golangci-lint fmt --diff`, `golangci-lint run`, `sqlc diff`, `go test -race ./...`, `schematicx check` on the examples, then `make check-web`: `web/`'s types, vitest and oxlint, then `web/pixel-diff`'s tests. A change is done when `make check` passes; CI runs the same command.
 
 **No local details:** never write absolute paths from a machine (`/Users/<name>/…`, `/home/<name>/…`, `C:\Users\<name>\…`), user names or e-mail addresses into the repo. Use paths relative to the repo, or placeholders like `<repo>`. `scripts/no-local-paths.sh` fails the check on such paths.
 
