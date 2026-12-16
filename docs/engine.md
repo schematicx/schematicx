@@ -12,8 +12,9 @@ back to `build` a second time gets `build`'s agent 2.
 A new work item's first visit starts when a working slot is free (`max_working` in the config). A visit queued by a move
 waits for a slot the same way, oldest work item first, so moving on never jumps ahead of other work items' runs.
 
-The agent works in a git worktree under `<home>/worktrees/<ref>` on the work item's branch `schematicx/<ref>`. The first
-visit makes the branch from the clone's HEAD; every later visit, at any station, checks the same branch out again, so
+The agent works in a git worktree under `<home>/worktrees/<ref>` on the work item's branch `schematicx/<ref>-<slug>`, the
+slug being the issue title in lowercase words joined by `-`, at most 30 characters. The first visit fetches origin and
+makes the branch from `origin/<default branch>`; the name is then kept after a title edit. Every later visit, at any station, checks the same branch out again, so
 it starts from the commits the earlier visits' agents made. The worktree is removed when the run ends; the branch
 stays.
 

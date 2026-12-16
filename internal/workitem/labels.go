@@ -36,10 +36,10 @@ func MoveLabels(ctx context.Context, labels Labeler, log *slog.Logger, w WorkIte
 	if err := labels.AddLabels(ctx, w.Repo, w.Issue, added); err != nil {
 		log.Error("add station label", "label", added, "work_item", w.Ref(), "repo", w.Repo, "issue", w.Issue, "err", err)
 	}
-	if from == "" {
+	removed := StationLabel(from)
+	if from == "" || removed == added {
 		return
 	}
-	removed := StationLabel(from)
 	if err := labels.RemoveLabel(ctx, w.Repo, w.Issue, removed); err != nil {
 		log.Error("remove station label", "label", removed, "work_item", w.Ref(), "repo", w.Repo, "issue", w.Issue,
 			"err", err)

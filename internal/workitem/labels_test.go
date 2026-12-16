@@ -72,6 +72,20 @@ func TestMoveLabels_AMoveToEndAddsFactoryDone(t *testing.T) {
 	}
 }
 
+func TestMoveLabels_AMoveBackToTheSameStationKeepsItsLabel(t *testing.T) {
+	// Given a labeler
+	labels := &fakeLabeler{}
+
+	// When moving G-3 from build to build
+	workitem.MoveLabels(t.Context(), labels, slog.New(slog.DiscardHandler), movedItem, "build", "build")
+
+	// Then factory:build is added and not removed
+	want := []string{"add factory:build to acme/widgets#7"}
+	if diff := cmp.Diff(want, labels.calls); diff != "" {
+		t.Errorf("label calls (-want +got):\n%s", diff)
+	}
+}
+
 func TestMoveLabels_LogsEachFailingCallWithItsLabelAndWorkItem(t *testing.T) {
 	// Given a labeler failing every call
 	labels := &fakeLabeler{err: errors.New("boom")}

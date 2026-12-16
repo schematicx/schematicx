@@ -546,3 +546,30 @@ func TestFinish_IsRefusedWithAnUnpushedCommitAndAcceptedAfterPushBranch(t *testi
 		t.Errorf("run = %+v, want done", d.Run)
 	}
 }
+
+func TestFinish_IsRefusedWhenAnUnpushedCommitIsHiddenByADetachedHead(t *testing.T) {
+	// Given a claude that commits and pushes, commits again, then detaches HEAD at the pushed commit and finishes
+	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	dir := t.TempDir()
+	pushed, finished := filepath.Join(dir, "push"), filepath.Join(dir, "finish")
+	ran := filepath.Join(dir, "ran")
+	fakeClaudeStream(t, "success.jsonl", "if [ ! -e '"+ran+"' ]; then touch '"+ran+"'\n"+
+		commitScript(filepath.Join(dir, "head"))+"\n"+
+		"tool push_branch '{}' '"+pushed+"'\n"+
+		"echo more > more.txt && git add more.txt && git -c user.name=t -c user.email=t commit -q -m more && "+
+		"git checkout -q --detach HEAD~1\n"+
+		`finish '{"summary":"Pushed the fix.","short":"pushed"}' '`+finished+"'\nfi")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the finish is refused, since the branch holds a commit origin lacks
+	if answer := readToolAnswer(t, pushed); answer.IsError {
+		t.Fatalf("push_branch answer = %+v, want it pushed", answer)
+	}
+	if answer := readToolAnswer(t, finished); !answer.IsError {
+		t.Errorf("finish answer = %+v, want a refusal", answer)
+	}
+}

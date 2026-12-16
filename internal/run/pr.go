@@ -169,7 +169,11 @@ func (s ToolSet) needsPush(ctx context.Context) string {
 	if strings.TrimSpace(status) != "" {
 		return "the worktree has uncommitted changes: commit them and call push_branch"
 	}
-	count, err := git(ctx, target.worktree, "rev-list", "--count", "origin/"+target.branch+"..HEAD")
+	head, err := git(ctx, target.worktree, "symbolic-ref", "HEAD")
+	if err != nil || strings.TrimSpace(head) != "refs/heads/"+target.branch {
+		return "the worktree is not on the work item's branch " + target.branch + ": check it out and call push_branch"
+	}
+	count, err := git(ctx, target.worktree, "rev-list", "--count", "origin/"+target.branch+"..refs/heads/"+target.branch)
 	if err != nil || strings.TrimSpace(count) != "0" {
 		return refusal
 	}

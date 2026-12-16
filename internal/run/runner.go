@@ -1054,10 +1054,17 @@ func (r *Runner) worktreeRemoveLimit() time.Duration {
 	return r.WorktreeRemoveLimit
 }
 
+// cloneLocks holds a *sync.Mutex per clone path, serialising the git calls of addWorktree in that clone.
+var cloneLocks sync.Map
+
 // addWorktree checks branch out at worktree. When an earlier run of the work item made the branch, it keeps its
 // commits so a retry goes on from them; else the branch is made new from origin's default branch, fetched first, and
 // git refuses a branch of that name that is already there, as it is not this work item's.
 func addWorktree(ctx context.Context, clone, branch, worktree string, branchMade bool) (string, error) {
+	// Two first visits fetching and adding in one clone at once fail on git's ref locks.
+	lock, _ := cloneLocks.LoadOrStore(clone, &sync.Mutex{})
+	lock.(*sync.Mutex).Lock()
+	defer lock.(*sync.Mutex).Unlock()
 	if branchMade {
 		if _, err := git(ctx, clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
 			return git(ctx, clone, "worktree", "add", worktree, branch)

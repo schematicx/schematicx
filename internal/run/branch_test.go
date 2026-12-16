@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestSlugFor(t *testing.T) {
+func TestSlugFor_FormsALowercaseSlugOrFallsBackToIssue(t *testing.T) {
 	tests := []struct {
 		name, title, want string
 	}{

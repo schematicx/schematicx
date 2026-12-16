@@ -90,7 +90,7 @@ const reviewThreadsQuery = `query($owner: String!, $name: String!, $number: Int!
     pullRequest(number: $number) {
       reviewThreads(first: 100) {
         pageInfo { hasNextPage }
-        nodes { path line isResolved comments(first: 100) { nodes { author { login } body } } }
+        nodes { path line isResolved comments(first: 100) { pageInfo { hasNextPage } nodes { author { login } body } } }
       }
     }
   }
@@ -109,6 +109,9 @@ type reviewThreadsWire struct {
 						Line       *int   `json:"line"`
 						IsResolved bool   `json:"isResolved"`
 						Comments   struct {
+							PageInfo struct {
+								HasNextPage bool `json:"hasNextPage"`
+							} `json:"pageInfo"`
 							Nodes []struct {
 								Author *struct {
 									Login string `json:"login"`
@@ -158,6 +161,10 @@ func (c *Client) ReviewThreads(ctx context.Context, repo string, number int) ([]
 	}
 	out := make([]ReviewThread, 0, len(threads.Nodes))
 	for _, n := range threads.Nodes {
+		if n.Comments.PageInfo.HasNextPage {
+			return nil, fmt.Errorf("read review threads of PR #%d in %s: a thread on %s has more than 100 comments",
+				number, repo, n.Path)
+		}
 		thread := ReviewThread{Path: n.Path, Resolved: n.IsResolved}
 		if n.Line != nil {
 			thread.Line = *n.Line

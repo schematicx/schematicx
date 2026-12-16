@@ -185,6 +185,13 @@ func TestReviewThreads_FailsInsteadOfCuttingTheList(t *testing.T) {
 			want: "more than 100 review threads",
 		},
 		{
+			name: "more than 100 comments on one thread",
+			answer: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false},` +
+				`"nodes":[{"path":"x.go","line":4,"isResolved":false,"comments":{"pageInfo":{"hasNextPage":true},` +
+				`"nodes":[{"author":{"login":"alice"},"body":"one"}]}}]}}}}}`,
+			want: "a thread on x.go has more than 100 comments",
+		},
+		{
 			name:   "GraphQL errors",
 			answer: `{"data":null,"errors":[{"message":"Could not resolve to a PullRequest"}]}`,
 			want:   "Could not resolve to a PullRequest",
