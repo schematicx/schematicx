@@ -44,7 +44,7 @@ type fakeIssue struct {
 const botLogin = "factory-bot"
 
 // fakeGitHub serves the issues list of each repo, filtered by the labels query like GitHub, perPage issues a page,
-// each issue's label events, and /user with login (botLogin when empty).
+// each issue's label events, and GraphQL's viewer with login (botLogin when empty).
 type fakeGitHub struct {
 	mu      sync.Mutex
 	repos   map[string][]fakeIssue
@@ -110,8 +110,10 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`[{"number": 7, "title": "Iss`))
 		return
 	}
-	if r.URL.Path == "/user" {
-		_ = json.NewEncoder(w).Encode(map[string]any{"login": firstSet(f.login, botLogin)})
+	if r.URL.Path == "/graphql" {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{"viewer": map[string]any{"login": firstSet(f.login, botLogin)}},
+		})
 		return
 	}
 	if strings.HasSuffix(r.URL.Path, "/events") {
@@ -483,7 +485,7 @@ func TestPollOnce_AdmitsIssuesSpreadOverTwoPages(t *testing.T) {
 	}
 }
 
-func TestPollOnce_SendsOnlyGETRequests(t *testing.T) {
+func TestPollOnce_SendsOnlyReadRequests(t *testing.T) {
 	// Given a labelled issue
 	fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}}
 	f := newPoller(t, fake)
@@ -495,12 +497,12 @@ func TestPollOnce_SendsOnlyGETRequests(t *testing.T) {
 		}
 	}
 
-	// Then GitHub saw only GETs
+	// Then GitHub saw only GETs, besides the POST to /graphql that reads the token's login
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
-	for _, m := range fake.methods {
-		if m != http.MethodGet {
-			t.Errorf("methods = %v, want only GET", fake.methods)
+	for i, m := range fake.methods {
+		if m != http.MethodGet && (m != http.MethodPost || fake.paths[i] != "/graphql") {
+			t.Errorf("methods = %v at paths %v, want only GET besides POST /graphql", fake.methods, fake.paths)
 			break
 		}
 	}
