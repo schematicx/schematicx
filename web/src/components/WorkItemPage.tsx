@@ -77,7 +77,7 @@ export function WorkItemPage({ item, onRetry }: WorkItemPageProps) {
                 <circle cx="8" cy="8" r="2" fill="currentColor" />
               </svg>
               <span className="wk-issue-title">{item.title} <span className="wk-num">#{item.issue}</span></span>
-              <span className="wk-issue-meta">{item.repo} · labelled <code>ready</code></span>
+              <span className="wk-issue-meta">{item.repo} · labelled <code>{item.issueLabel}</code></span>
             </a>
           </section>
         </div>

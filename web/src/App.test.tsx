@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { createApi } from "./api";
 import { App, POLL_INTERVAL_MS } from "./App";
 import type { Stream, StreamFactory } from "./lib/feed";
-import { strictFetch, type RouteTable } from "./lib/strictFetch";
+import { strictFetch, type Answer, type RouteTable } from "./lib/strictFetch";
 import type { WorkItemDetailResponse, WorkItemEventWire, WorkItemWire, WorkItemsResponse } from "./types";
 
 const TOKEN = "sxk_8f3a1c9e7b2d4f60a5e1c3b7";
@@ -96,6 +96,29 @@ test("Given a locked-out server When Continue is pressed Then it shows the serve
   // Then
   expect((await screen.findByTestId("token-error")).textContent).toBe("Too many attempts. Try again in 5 minutes.");
   expect((screen.getByTestId("token-continue") as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("Given a lock-out of 5 minutes When the 5 minutes pass Then Continue signs in again", async () => {
+  // Given
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  let attempts = 0;
+  renderApp({
+    "GET /api/session": { status: 401 },
+    "POST /api/session": () => {
+      attempts += 1;
+      return attempts === 1 ? { status: 429, body: { retryAfterMinutes: 5 } } : { status: 204 };
+    },
+  });
+  await pasteAndContinue(TOKEN);
+  await screen.findByTestId("token-error");
+
+  // When
+  await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+  vi.useRealTimers();
+  await pasteAndContinue(TOKEN);
+
+  // Then
+  expect(await screen.findByTestId("sidebar")).toBeTruthy();
 });
 
 test("Given an unreachable server When Continue is pressed Then it says the server could not be reached", async () => {
@@ -201,6 +224,7 @@ test("Given a search with no matching title When the list loads Then it says no 
 
 const FAILED_ITEM: WorkItemDetailResponse = {
   ...ITEMS[1]!,
+  seq: 1,
   run: {
     startedAt: "2026-12-02T09:30:00Z",
     endedAt: "2026-12-02T10:00:00Z",
@@ -222,19 +246,36 @@ test("Given a work item the server does not know When its page loads Then it sho
   expect(screen.getByTestId("work-item-back").getAttribute("href")).toBe("#work-items");
 });
 
-test("Given a failed work item When Retry is clicked Then it asks the server to retry it and shows the item again", async () => {
+test("Given a work item started by the label triage When its page loads Then the Issue section names triage", async () => {
   // Given
   window.location.hash = "#work-item/w-1";
-  const retried: string[] = [];
-  let loads = 0;
+  const issue = { kind: "issue", title: "Export invoices", body: "As CSV.", label: "triage", at: "2026-12-02T09:30:00Z" } as const;
+  const item: WorkItemDetailResponse = { ...FAILED_ITEM, run: { ...FAILED_ITEM.run, entries: [issue, ...FAILED_ITEM.run.entries] } };
+
+  // When
+  renderApp({ "GET /api/session": { status: 204 }, "GET /api/work-items/w-1": { status: 200, body: item } });
+
+  // Then
+  const section = await screen.findByTestId("work-item-issue-section");
+  expect(section.textContent).toContain("labelled triage");
+});
+
+test("Given a failed work item When Retry is clicked Then it asks the server to retry it and shows the item running", async () => {
+  // Given
+  window.location.hash = "#work-item/w-1";
+  const rerun: WorkItemDetailResponse = {
+    ...FAILED_ITEM,
+    status: "running",
+    elapsedSeconds: 3,
+    seq: 2,
+    run: { startedAt: "2026-12-02T10:05:00Z", elapsedSeconds: 3, entries: [] },
+  };
+  let retried = false;
   renderApp({
     "GET /api/session": { status: 204 },
-    "GET /api/work-items/w-1": () => {
-      loads += 1;
-      return { status: 200, body: FAILED_ITEM };
-    },
-    "POST /api/work-items/w-1/retry": (request) => {
-      retried.push(request.path);
+    "GET /api/work-items/w-1": () => ({ status: 200, body: retried ? rerun : FAILED_ITEM }),
+    "POST /api/work-items/w-1/retry": () => {
+      retried = true;
       return { status: 204 };
     },
   });
@@ -243,10 +284,59 @@ test("Given a failed work item When Retry is clicked Then it asks the server to 
   fireEvent.click(await screen.findByTestId("work-item-retry"));
 
   // Then
-  await waitFor(() => expect(loads).toBe(2));
-  expect(retried).toEqual(["/api/work-items/w-1/retry"]);
-  expect(screen.getByTestId("status-title").textContent).toBe("Build failed");
+  await waitFor(() => expect(screen.getByTestId("status-title").textContent).toBe("Build is running"));
 });
+
+test("Given an unreachable server When the list loads Then it shows the offline banner, then the list once the server answers", async () => {
+  // Given
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  let loads = 0;
+  renderApp({
+    "GET /api/session": { status: 204 },
+    "GET /api/work-items": () => {
+      loads += 1;
+      if (loads === 1) return "network down";
+      return { status: 200, body: { items: ITEMS, repos: ["acme/web"], triggerLabel: "ready", github: { ok: true } } };
+    },
+  });
+  await screen.findByTestId("offline-banner");
+
+  // When
+  await advance(POLL_INTERVAL_MS);
+
+  // Then
+  expect(await screen.findByTestId("work-items-list")).toBeTruthy();
+  expect(screen.queryByTestId("offline-banner")).toBeNull();
+});
+
+test("Given an unreachable server When a work item's page loads Then it shows the item once the server answers", async () => {
+  // Given
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  window.location.hash = "#work-item/w-1";
+  let loads = 0;
+  renderApp({
+    "GET /api/session": { status: 204 },
+    "GET /api/work-items/w-1": () => {
+      loads += 1;
+      return loads === 1 ? "network down" : { status: 200, body: FAILED_ITEM };
+    },
+  });
+  await screen.findByTestId("offline-banner");
+
+  // When
+  await advance(POLL_INTERVAL_MS);
+
+  // Then
+  expect((await screen.findByTestId("status-title")).textContent).toBe("Build failed");
+  expect(screen.queryByTestId("offline-banner")).toBeNull();
+});
+
+// An answer the test gives when it chooses, to put responses and stream events in a set order.
+function deferred() {
+  let give: (answer: Answer) => void = () => {};
+  const answer = new Promise<Answer>((resolve) => (give = resolve));
+  return { answer, give: (a: Answer) => act(async () => give(a)) };
+}
 
 // Event streams the test drives by hand: each one stays silent until told to open, fail or send.
 function fakeStreams() {
@@ -273,6 +363,7 @@ function fakeStreams() {
 
 const RUNNING_ITEM: WorkItemDetailResponse = {
   ...ITEMS[0]!,
+  seq: 1,
   run: {
     startedAt: "2026-12-03T14:20:00Z",
     elapsedSeconds: 252,
@@ -280,14 +371,25 @@ const RUNNING_ITEM: WorkItemDetailResponse = {
   },
 };
 
-function renderChat(streams: StreamFactory) {
+const SECOND_MESSAGE = { kind: "message", text: "Adding the CSV writer now." } as const;
+
+const RUNNING_ITEM_LATER: WorkItemDetailResponse = {
+  ...RUNNING_ITEM,
+  seq: 2,
+  run: { ...RUNNING_ITEM.run, entries: [...RUNNING_ITEM.run.entries, SECOND_MESSAGE] },
+};
+
+const runningItem = (): Answer => ({ status: 200, body: RUNNING_ITEM });
+
+// Opens w-2's chat; `answer` gives the nth GET of the work item.
+function renderChat(streams: StreamFactory, answer: (n: number) => Answer | Promise<Answer> = runningItem) {
   window.location.hash = "#work-item/w-2/agent=build";
   const loads = { count: 0 };
   const routes: RouteTable = {
     "GET /api/session": { status: 204 },
     "GET /api/work-items/w-2": () => {
       loads.count += 1;
-      return { status: 200, body: RUNNING_ITEM };
+      return answer(loads.count);
     },
   };
   render(<App api={createApi(strictFetch(routes), streams)} />);
@@ -306,7 +408,7 @@ test("Given an open chat When a new entry arrives on the stream Then the output 
   streams.open();
 
   // When
-  streams.send({ type: "entry", entry: { kind: "message", text: "Adding the CSV writer now." } });
+  streams.send({ type: "entry", seq: 2, entry: SECOND_MESSAGE });
 
   // Then
   const output = screen.getByTestId("work-item-output");
@@ -322,21 +424,57 @@ test("Given an open chat When its status changes to failed Then the header says 
   streams.open();
 
   // When
-  streams.send({ type: "status", status: "failed" });
+  streams.send({ type: "status", seq: 2, status: "failed" });
 
   // Then
   expect(screen.getByTestId("agent-sub").textContent).toContain("failed");
   expect(screen.queryByTestId("work-item-thinking")).toBeNull();
 });
 
-test("Given an open chat When the stream drops Then the offline banner shows and the item is fetched again after the interval", async () => {
+test("Given a chat whose first answer is late When an entry arrives before it Then the entry shows after the answer", async () => {
+  // Given
+  const streams = fakeStreams();
+  const first = deferred();
+  renderChat(streams.factory, () => first.answer);
+  await waitFor(() => expect(streams.urls()).toHaveLength(1));
+  streams.open();
+  streams.send({ type: "entry", seq: 2, entry: SECOND_MESSAGE });
+
+  // When
+  await first.give({ status: 200, body: RUNNING_ITEM });
+
+  // Then
+  const output = await screen.findByTestId("work-item-output");
+  expect(within(output).getByTestId("work-item-entry-2").textContent).toContain("Adding the CSV writer now.");
+});
+
+test("Given a poll in flight when the stream returns with a new entry When the poll answers Then the entry stays", async () => {
   // Given
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   const streams = fakeStreams();
-  const loads = renderChat(streams.factory);
+  const poll = deferred();
+  const loads = renderChat(streams.factory, (n) => (n === 1 ? runningItem() : poll.answer));
+  await screen.findByTestId("work-item-output");
+  streams.fail();
+  await advance(POLL_INTERVAL_MS);
+  await waitFor(() => expect(loads.count).toBe(2));
+  streams.open();
+  streams.send({ type: "entry", seq: 2, entry: SECOND_MESSAGE });
+
+  // When
+  await poll.give({ status: 200, body: RUNNING_ITEM });
+
+  // Then
+  expect(screen.getByTestId("work-item-entry-2").textContent).toContain("Adding the CSV writer now.");
+});
+
+test("Given an open chat When the stream drops Then the offline banner shows and the poll's answer adds the new entry", async () => {
+  // Given
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const streams = fakeStreams();
+  renderChat(streams.factory, (n) => (n === 1 ? runningItem() : { status: 200, body: RUNNING_ITEM_LATER }));
   await screen.findByTestId("work-item-output");
   streams.open();
-  expect(loads.count).toBe(1);
 
   // When
   streams.fail();
@@ -344,7 +482,7 @@ test("Given an open chat When the stream drops Then the offline banner shows and
 
   // Then
   expect(screen.getByTestId("offline-banner")).toBeTruthy();
-  await waitFor(() => expect(loads.count).toBe(2));
+  expect((await screen.findByTestId("work-item-entry-2")).textContent).toContain("Adding the CSV writer now.");
 });
 
 test("Given a dropped stream that is polling When the stream opens again Then the banner hides and polling stops", async () => {

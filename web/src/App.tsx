@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
-import type { Api, WorkItemList } from "./api";
-import type { WorkItemDetail } from "./data/types";
+import { useCallback, useEffect, useReducer, useState } from "react";
+import type { Api } from "./api";
 import { Gate } from "./Gate";
 import { Shell } from "./components/Shell";
 import { WorkItemsPage } from "./components/WorkItemsPage";
 import { WorkItemPage } from "./components/WorkItemPage";
 import { AgentChat } from "./components/AgentChat";
-import { applyWorkItemEvent } from "./lib/workItems";
+import { OfflineBanner } from "./components/OfflineBanner";
+import { NO_LIVE_WORK_ITEM, reduceLiveWorkItem } from "./lib/workItems";
 import { useRoute } from "./router";
 import "./styles/theme.css";
 import "./styles/app.css";
@@ -14,29 +14,41 @@ import "./styles/token.css";
 import "./styles/work-items.css";
 import "./styles/work-item.css";
 
-/** How often the chat asks for the work item while its live stream is down. */
+/** How often a page asks the server again while its live stream is down or the server can't be reached. */
 export const POLL_INTERVAL_MS = 5000;
 /** How far `scroll=mid` scrolls the chat's output, in px. */
 // The design asks for 520, but its ref settles at 509 once its fonts swap in; the ref is what pixel-diff compares.
 const SCROLL_MID = 509;
 
-function useWorkItems(api: Api): WorkItemList | null {
-  const [list, setList] = useState<WorkItemList | null>(null);
+// Answers `load`, asking again every POLL_INTERVAL_MS while the server can't be reached; `reload` asks once more.
+function useAnswer<R extends { kind: string }>(load: () => Promise<R>) {
+  const [answer, setAnswer] = useState<Exclude<R, { kind: "offline" }>>();
+  const [offline, setOffline] = useState(false);
+  const [round, setRound] = useState(0);
   useEffect(() => {
     let active = true;
-    void api.getWorkItems().then((result) => {
-      if (active && result.kind === "ok") setList(result.list);
-    });
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const attempt = () =>
+      void load().then((result) => {
+        if (!active) return;
+        setOffline(result.kind === "offline");
+        if (result.kind === "offline") retry = setTimeout(attempt, POLL_INTERVAL_MS);
+        else setAnswer(result as Exclude<R, { kind: "offline" }>);
+      });
+    attempt();
     return () => {
       active = false;
+      clearTimeout(retry);
     };
-  }, [api]);
-  return list;
+  }, [load, round]);
+  const reload = useCallback(() => setRound((r) => r + 1), []);
+  return { answer, offline, reload };
 }
 
 function WorkItems({ api, query }: { api: Api; query: string }) {
-  const list = useWorkItems(api);
-  if (!list) return null;
+  const { answer, offline } = useAnswer(useCallback(() => api.getWorkItems(), [api]));
+  if (!answer) return offline ? <OfflineBanner /> : null;
+  const list = answer.list;
   return (
     <WorkItemsPage
       items={list.items}
@@ -52,87 +64,55 @@ function WorkItems({ api, query }: { api: Api; query: string }) {
   );
 }
 
-// undefined while loading or offline, null for an unknown id.
-function useWorkItem(api: Api, id: string, version: number): WorkItemDetail | null | undefined {
-  const [item, setItem] = useState<WorkItemDetail | null | undefined>(undefined);
-  useEffect(() => {
-    let active = true;
-    void api.getWorkItem(id).then((result) => {
-      if (!active) return;
-      if (result.kind === "ok") setItem(result.item);
-      else if (result.kind === "not-found") setItem(null);
-    });
-    return () => {
-      active = false;
-    };
-  }, [api, id, version]);
-  return item;
-}
-
 function WorkItem({ api, id }: { api: Api; id: string }) {
-  const [version, setVersion] = useState(0);
-  const item = useWorkItem(api, id, version);
-  if (item === undefined) return null;
+  const { answer, offline, reload } = useAnswer(useCallback(() => api.getWorkItem(id), [api, id]));
+  if (!answer) return offline ? <OfflineBanner /> : null;
   async function retry() {
     await api.retryWorkItem(id);
-    setVersion((v) => v + 1);
+    reload();
   }
-  return <WorkItemPage item={item} onRetry={() => void retry()} />;
+  return <WorkItemPage item={answer.kind === "ok" ? answer.item : null} onRetry={() => void retry()} />;
 }
 
 // The work item, kept up to date by its event stream; while the stream is down it is polled and `offline` is set.
 function useLiveWorkItem(api: Api, id: string) {
-  const [item, setItem] = useState<WorkItemDetail | null | undefined>(undefined);
-  const [offline, setOffline] = useState(false);
+  const [live, dispatch] = useReducer(reduceLiveWorkItem, NO_LIVE_WORK_ITEM);
+  const [streamDown, setStreamDown] = useState(false);
+  const [unreachable, setUnreachable] = useState(false);
+
+  const refresh = useCallback(async () => {
+    const result = await api.getWorkItem(id);
+    setUnreachable(result.kind === "offline");
+    if (result.kind === "ok") dispatch({ type: "answer", item: result.item, seq: result.seq });
+    else if (result.kind === "not-found") dispatch({ type: "not-found" });
+  }, [api, id]);
 
   useEffect(() => {
-    let active = true;
-    let poll: ReturnType<typeof setInterval> | undefined;
-    const refresh = () =>
-      void api.getWorkItem(id).then((result) => {
-        if (!active) return;
-        if (result.kind === "ok") setItem(result.item);
-        else if (result.kind === "not-found") setItem(null);
-      });
-    const stopPolling = () => {
-      if (poll === undefined) return;
-      clearInterval(poll);
-      poll = undefined;
-    };
-    refresh();
-    const unsubscribe = api.subscribeWorkItem(id, {
-      onEvent: (event) => setItem((current) => (current ? applyWorkItemEvent(current, event) : current)),
-      onOpen: () => {
-        stopPolling();
-        setOffline(false);
-      },
-      onError: () => {
-        setOffline(true);
-        poll ??= setInterval(refresh, POLL_INTERVAL_MS);
-      },
+    void refresh();
+    return api.subscribeWorkItem(id, {
+      onEvent: (event) => dispatch({ type: "event", event }),
+      onOpen: () => setStreamDown(false),
+      onError: () => setStreamDown(true),
     });
-    return () => {
-      active = false;
-      stopPolling();
-      unsubscribe();
-    };
-  }, [api, id]);
+  }, [api, id, refresh]);
 
-  const reload = useCallback(async () => {
-    const result = await api.getWorkItem(id);
-    if (result.kind === "ok") setItem(result.item);
-  }, [api, id]);
+  const offline = streamDown || (unreachable && live.item === undefined);
+  useEffect(() => {
+    if (!offline) return;
+    const poll = setInterval(() => void refresh(), POLL_INTERVAL_MS);
+    return () => clearInterval(poll);
+  }, [offline, refresh]);
 
-  return { item, offline, reload };
+  return { item: live.item, offline, refresh };
 }
 
 function Chat({ api, id, agent, scrollTo }: { api: Api; id: string; agent: string; scrollTo?: number }) {
-  const { item, offline, reload } = useLiveWorkItem(api, id);
-  if (item === undefined) return null;
+  const { item, offline, refresh } = useLiveWorkItem(api, id);
+  if (item === undefined) return offline ? <OfflineBanner /> : null;
   if (item === null || agent !== item.station.toLowerCase()) return <WorkItemPage item={null} />;
   async function retry() {
     await api.retryWorkItem(id);
-    await reload();
+    await refresh();
   }
   return <AgentChat item={item} offline={offline} scrollTo={scrollTo} onRetry={() => void retry()} />;
 }

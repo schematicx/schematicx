@@ -13,7 +13,7 @@ export interface SessionControl {
   signIn(token: string): Promise<TokenState | null>;
 }
 
-/** Asks the server for the session once, then signs in with a pasted token. */
+/** Asks the server for the session once, then signs in with a pasted token; a lock-out ends after its minutes. */
 export function useSession(api: Api): SessionControl {
   const [session, setSession] = useState<Session>({ status: "loading" });
 
@@ -31,6 +31,12 @@ export function useSession(api: Api): SessionControl {
       active = false;
     };
   }, [api]);
+
+  useEffect(() => {
+    if (session.status !== "signed-out" || session.lockedMinutes === undefined) return;
+    const unlock = setTimeout(() => setSession({ status: "signed-out", token: "empty" }), session.lockedMinutes * 60_000);
+    return () => clearTimeout(unlock);
+  }, [session]);
 
   const signIn = useCallback(
     async (token: string) => {

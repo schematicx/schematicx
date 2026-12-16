@@ -9,8 +9,8 @@ export interface SentRequest {
   body: unknown;
 }
 
-/** Keyed by `"<METHOD> <path>"`, e.g. `"POST /api/session"`. */
-export type RouteTable = Record<string, Answer | ((request: SentRequest) => Answer)>;
+/** Keyed by `"<METHOD> <path>"`, e.g. `"POST /api/session"`; a function may answer later by returning a promise. */
+export type RouteTable = Record<string, Answer | ((request: SentRequest) => Answer | Promise<Answer>)>;
 
 const NO_BODY_STATUSES = new Set([101, 204, 205, 304]);
 
@@ -30,7 +30,7 @@ export function strictFetch(routes: RouteTable): Fetcher {
     const key = `${method} ${path}`;
     const route = Object.hasOwn(routes, key) ? routes[key] : undefined;
     if (route === undefined) throw new TypeError(`strictFetch: no route for ${key}`);
-    const answer = typeof route === "function" ? route({ method, path, body: parseBody(init?.body) }) : route;
+    const answer = typeof route === "function" ? await route({ method, path, body: parseBody(init?.body) }) : route;
     if (answer === "network down") throw new TypeError("Failed to fetch");
     if (NO_BODY_STATUSES.has(answer.status) || answer.body === undefined) {
       return new Response(null, { status: answer.status });

@@ -34,6 +34,8 @@ export interface WorkItemDetail extends WorkItemSummary {
   /** Clock time the agent started, e.g. "14:20". */
   startTime: string;
   banner: { title: string; body: string };
+  /** The label that started the work, e.g. "ready". */
+  issueLabel: string;
   /** Timeline duration text, e.g. "4m 12s · now". */
   duration: string;
   chat: ChatEntry[];

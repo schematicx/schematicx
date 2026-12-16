@@ -31,7 +31,7 @@ export interface WorkItemList {
 
 export type WorkItemsResult = { kind: "ok"; list: WorkItemList } | { kind: "offline" };
 
-export type WorkItemResult = { kind: "ok"; item: WorkItemDetail } | { kind: "not-found" } | { kind: "offline" };
+export type WorkItemResult = { kind: "ok"; item: WorkItemDetail; seq: number } | { kind: "not-found" } | { kind: "offline" };
 
 export type RetryResult = { kind: "ok" } | { kind: "offline" };
 
@@ -76,8 +76,8 @@ async function send(fetcher: Fetcher, path: string, init?: RequestInit): Promise
 
 function isWorkItemEvent(data: unknown): data is WorkItemEventWire {
   if (typeof data !== "object" || data === null) return false;
-  const type = (data as { type?: unknown }).type;
-  return type === "entry" || type === "status";
+  const { type, seq } = data as { type?: unknown; seq?: unknown };
+  return (type === "entry" || type === "status") && typeof seq === "number";
 }
 
 export function createApi(
@@ -146,7 +146,7 @@ export function createApi(
       if (res.status === 404) return { kind: "not-found" };
       if (res.status !== 200) throw new UnexpectedResponseError(`GET ${path}`, res.status);
       const body = (await res.json()) as WorkItemDetailResponse;
-      return { kind: "ok", item: toWorkItemDetail(body) };
+      return { kind: "ok", item: toWorkItemDetail(body), seq: body.seq };
     },
 
     /** POST /api/work-items/{id}/retry: 204 the work item's failed station runs again. */

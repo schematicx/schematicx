@@ -70,6 +70,7 @@ test("Given a finished item with elapsed seconds When shown Then it has no elaps
 
 const DETAIL: WorkItemDetailResponse = {
   ...WIRE,
+  seq: 1,
   run: {
     startedAt: "2026-12-03T13:20:00Z",
     elapsedSeconds: 252,
@@ -148,7 +149,7 @@ test("Given a running item When a new message arrives Then it goes after the las
   const item = toWorkItemDetail(DETAIL, "UTC");
 
   // When
-  const next = applyWorkItemEvent(item, { type: "entry", entry: { kind: "message", text: "Reading drag.ts." } }, "UTC");
+  const next = applyWorkItemEvent(item, { type: "entry", seq: 2, entry: { kind: "message", text: "Reading drag.ts." } }, "UTC");
 
   // Then
   expect(next.chat.slice(1)).toEqual([{ kind: "message", text: "Reading drag.ts." }, { kind: "thinking" }]);
@@ -159,7 +160,7 @@ test("Given a running item When its status changes to done Then it reads done an
   const item = toWorkItemDetail(DETAIL, "UTC");
 
   // When
-  const next = applyWorkItemEvent(item, { type: "status", status: "done" }, "UTC");
+  const next = applyWorkItemEvent(item, { type: "status", seq: 2, status: "done" }, "UTC");
 
   // Then
   expect(next.status).toBe("done");

@@ -87,10 +87,12 @@ export function toWorkItemDetail(wire: WorkItemDetailResponse, timeZone?: string
   const chat = run.entries.map((entry) => toChatEntry(wire.issue, entry, timeZone));
   if (wire.status === "running") chat.push({ kind: "thinking" });
   const elapsed = elapsedText(run.elapsedSeconds);
+  const issue = run.entries.find((entry) => entry.kind === "issue");
   return {
     ...toWorkItemSummary(item, timeZone),
     startTime: clockText(run.startedAt, timeZone),
     banner: bannerOf(wire, timeZone),
+    issueLabel: issue?.label ?? "",
     duration: wire.status === "running" ? `${elapsed} · now` : elapsed,
     chat,
   };
@@ -106,4 +108,40 @@ export function applyWorkItemEvent(item: WorkItemDetail, event: WorkItemEventWir
   const status = event.type === "status" ? event.status : item.status;
   const chat: ChatEntry[] = status === "running" ? [...said, { kind: "thinking" }] : said;
   return { ...item, status, chat };
+}
+
+/** A chat's work item built from GET answers and stream events, which can arrive in either order. */
+export interface LiveWorkItem {
+  /** undefined until the first answer, null for an unknown id. */
+  item: WorkItemDetail | null | undefined;
+  /** The change count `item` holds. */
+  seq: number;
+  /** Events that came before the first answer. */
+  early: WorkItemEventWire[];
+}
+
+export type LiveWorkItemChange =
+  | { type: "answer"; item: WorkItemDetail; seq: number }
+  | { type: "not-found" }
+  | { type: "event"; event: WorkItemEventWire };
+
+export const NO_LIVE_WORK_ITEM: LiveWorkItem = { item: undefined, seq: 0, early: [] };
+
+function applyNewer(live: LiveWorkItem, event: WorkItemEventWire): LiveWorkItem {
+  if (!live.item || event.seq <= live.seq) return live;
+  return { ...live, item: applyWorkItemEvent(live.item, event), seq: event.seq };
+}
+
+/** Keeps the newest state: an answer older than what is shown is dropped, and an event the answer holds is skipped. */
+export function reduceLiveWorkItem(live: LiveWorkItem, change: LiveWorkItemChange): LiveWorkItem {
+  switch (change.type) {
+    case "not-found":
+      return { item: null, seq: 0, early: [] };
+    case "answer":
+      if (live.item && change.seq < live.seq) return live;
+      return live.early.reduce(applyNewer, { item: change.item, seq: change.seq, early: [] });
+    case "event":
+      if (live.item === undefined) return { ...live, early: [...live.early, change.event] };
+      return applyNewer(live, change.event);
+  }
 }

@@ -63,10 +63,15 @@ export interface RunWire {
 
 /** GET /api/work-items/{id}'s body with status 200. */
 export interface WorkItemDetailResponse extends WorkItemWire {
+  /** The work item's change count: it grows by one with each new entry or status change and never goes back. */
+  seq: number;
   run: RunWire;
 }
 
-/** The JSON `data` of one unnamed event on GET /api/work-items/{id}/events. */
+/**
+ * The JSON `data` of one unnamed event on GET /api/work-items/{id}/events. `seq` is the work item's change count after
+ * the event, so the client can tell which events a GET's answer already holds.
+ */
 export type WorkItemEventWire =
-  | { type: "entry"; entry: RunEntryWire }
-  | { type: "status"; status: WorkItemWire["status"] };
+  | { type: "entry"; seq: number; entry: RunEntryWire }
+  | { type: "status"; seq: number; status: WorkItemWire["status"] };

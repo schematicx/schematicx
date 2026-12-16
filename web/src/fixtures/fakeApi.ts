@@ -44,7 +44,7 @@ function atClock(started: string, label: string): string {
 function toEntryWire(item: WorkItemDetail, entry: ChatEntry): RunEntryWire | null {
   switch (entry.kind) {
     case "issue":
-      return { kind: "issue", title: entry.title, body: entry.body, label: TRIGGER_LABEL, at: atClock(item.started, entry.label) };
+      return { kind: "issue", title: entry.title, body: entry.body, label: item.issueLabel, at: atClock(item.started, entry.label) };
     case "done":
     case "failed":
       return { kind: entry.kind, at: atClock(item.started, entry.label), text: entry.text };
@@ -59,6 +59,7 @@ function toDetailWire(item: WorkItemDetail): WorkItemDetailResponse {
   const { startTime, banner, duration, chat, ...summary } = item;
   const outcome = chat.find((entry) => entry.kind === "done" || entry.kind === "failed");
   const response: WorkItemDetailResponse = {
+    seq: 0,
     ...toWire(summary),
     run: {
       startedAt: atClock(item.started, startTime),

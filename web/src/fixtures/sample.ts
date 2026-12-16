@@ -23,6 +23,7 @@ const tool = (name: string, arg: string, detail: string, state: ToolCall['state'
 const RUNNING: WorkItemDetail = {
   ...WORK_ITEMS[1]!,
   startTime: '14:20',
+  issueLabel: 'ready',
   banner: { title: 'Build is running', body: 'Started at 14:20, running for 4m 12s. Open its chat to follow along.' },
   duration: '4m 12s · now',
   chat: [
@@ -39,6 +40,7 @@ const RUNNING: WorkItemDetail = {
 const DONE: WorkItemDetail = {
   ...WORK_ITEMS[2]!,
   startTime: '13:02',
+  issueLabel: 'ready',
   banner: { title: 'Docs finished', body: 'Done at 13:09 after 6m 40s. Its summary is the last message in its chat.' },
   duration: '6m 40s',
   chat: [
@@ -55,6 +57,7 @@ const DONE: WorkItemDetail = {
 const FAILED: WorkItemDetail = {
   ...WORK_ITEMS[3]!,
   startTime: '11:47',
+  issueLabel: 'ready',
   banner: { title: 'Build failed', body: 'Stopped at the 30-minute time limit at 12:17, while tests were running.' },
   duration: '30m 00s',
   chat: [
@@ -85,6 +88,7 @@ const LONG_FILES = ['templates/invoice.html', 'render/engine.go', 'render/invoic
 const LONG: WorkItemDetail = {
   id: 'w-6', issue: 61, title: 'Move invoice rendering to the new template engine', repo: 'acme/billing', station: 'Build', status: 'running', elapsed: '26m 30s', started: '3 Dec 09:05',
   startTime: '09:05',
+  issueLabel: 'ready',
   banner: { title: 'Build is running', body: 'Started at 09:05, running for 26m 30s. Open its chat to follow along.' },
   duration: '26m 30s · now',
   chat: [
