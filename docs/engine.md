@@ -65,6 +65,30 @@ no working slot, so other work items' runs go on, and it keeps its worktree, its
 session for the reply. The work item reads `needs-input` until then. A waiting run survives a restart: only running
 runs are failed by one.
 
+## Holding for a merge
+
+A station with `waits_for: pr_merged` and a prompt runs its agent as any station does, but the work item does not
+leave when the agent finishes. `finish` there is refused with `cannot leave <Station> yet: it waits for pr_merged and
+the work item has no PR` until the work item has a PR (from `open_pr`, here or at an earlier station). In one change the
+engine then appends the done entry, ends the run done, and holds the work item at the station with the chosen exit
+stored; it moves nothing, queues nothing and leaves the issue's station label. The work item reads `needs-input`,
+waiting on GitHub (see [web-api.md](web-api.md)), and its event stream sends `status: waiting` after the done entry.
+An exit that leads back to the station itself is neither refused nor held: it moves at once.
+
+Review and merge happen on GitHub, by people. After every poll of GitHub, whatever its result, the engine reads the PR
+of each held work item:
+
+- merged: in one change it appends an `event` entry, `{ event: "merged", pr, at }`, to the held run, ends the hold
+  and moves the work item to the stored exit with its next agent queued there, as `finish` does; it then sends the
+  entry, then the move (or `status: done` at `end`), and swaps the station label;
+- open: the work item keeps waiting;
+- closed without merging: it keeps waiting, and the engine logs the work item and PR on every pass. Reopening and
+  merging the PR ends it;
+- GitHub failing: logged; the next pass tries again.
+
+Holds live only in the database, so they survive a restart: the restarted server checks them on its first pass, and
+the restart's recovery, which fails running runs, leaves them alone.
+
 ## Retry and replies
 
 A failed run is retried as the same agent; a waiting one goes on with the person's reply. The person replies on the

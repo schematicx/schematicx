@@ -246,6 +246,11 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		return 1
 	}
 	poller := newPoller(client, opts, cfg, def, s, logger)
+	poller.AfterPass = func(ctx context.Context) {
+		if err := runner.CheckWaits(ctx); err != nil && ctx.Err() == nil {
+			logger.Error("check waits", "err", err)
+		}
+	}
 	workItems := workItemsSettings(cfg, def)
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	server := &http.Server{

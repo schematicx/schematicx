@@ -427,3 +427,38 @@ func TestWorkItemEvents_ReplaysAWaitingRunsEntriesAndStatusAndStaysOpen(t *testi
 		t.Errorf("event after waiting = %+v, open %v, want the message entry", later, open)
 	}
 }
+
+func TestWorkItemEvents_ReplaysAHeldWorkItemAsWaitingAndStaysOpenForTheMergedEvent(t *testing.T) {
+	// Given G-1 whose run finished done and is held at implement until PR #12 merges
+	f := newServer(t)
+	runID := insertRunningRun(t, f)
+	holdRun(t, f, runID)
+
+	// When opening G-1's event stream, reading the stored events, then publishing the merged event entry
+	_, _, stream := openEvents(t, f, "/api/work-items/G-1/events")
+	var events []streamEvent
+	for range 3 {
+		e, ok := stream.next()
+		if !ok {
+			t.Fatalf("the stream ended after %+v", events)
+		}
+		events = append(events, e)
+	}
+	publishEntry(t, f, runID, entry(t, run.KindEvent, run.EventData{
+		Event: run.EventMerged, PR: 12, At: "2026-12-16T09:05:00Z",
+	}, start))
+	later, open := stream.next()
+
+	// Then it sends the issue and done entries, then waiting rather than done, and the event entry after
+	want := []kindAndStatus{
+		{Type: "entry", Kind: run.KindIssue},
+		{Type: "entry", Kind: run.KindDone},
+		{Type: "status", Status: "waiting"},
+	}
+	if diff := cmp.Diff(want, kindsOf(events)); diff != "" {
+		t.Errorf("events (-want +got):\n%s", diff)
+	}
+	if !open || later.Type != "entry" || later.Entry["kind"] != run.KindEvent {
+		t.Errorf("event after waiting = %+v, open %v, want the event entry", later, open)
+	}
+}

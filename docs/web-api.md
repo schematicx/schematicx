@@ -6,8 +6,10 @@ needs a session, and times are UTC RFC 3339.
 ## Statuses
 
 - A work item in `GET /api/work-items` and `GET /api/work-items/{id}` is `running`, `needs-input`, `done` or `failed`.
-  It needs input while its latest run waits for the person's reply; like done and failed, it then has no
-  `elapsedSeconds`.
+  It needs input while its latest run waits for the person's reply, or while it is held at its station after its
+  agent finished there (see [engine.md](engine.md)); like done and failed, it then has no `elapsedSeconds`. A held
+  work item also has `waitingOn`, who it waits on (`github`), `waitingFor`, the station's `waits_for` value
+  (`pr_merged`), and `waitingPr`, its PR's number; the three are left out otherwise.
 - An agent in `agents` is `running`, `waiting`, `done` or `failed`. A waiting agent asked the person a question
   through `ask_person`; it has no `endedAt`, as its run goes on once the person replies.
 
@@ -45,7 +47,9 @@ slot, answers 409 `{ "error": "not waiting for a reply" }`; an unknown work item
 
 Each entry of `run.entries` is a `RunEntryWire` with its `kind`. A question the agent asked the person is
 `{ kind: "question", text, at }`: what it asked, and when. The run waits after it until the reply, which is
-`{ kind: "reply", text, at }`: what the person replied, and when.
+`{ kind: "reply", text, at }`: what the person replied, and when. A held work item's run, done, gets one more entry when what it
+waited for happens: `{ kind: "event", event: "merged" | "approved" | "replied", pr?, at }`: what happened, the PR's
+number for a PR event, and when the engine saw it.
 
 ## The event stream
 
@@ -53,4 +57,7 @@ Each entry of `run.entries` is a `RunEntryWire` with its `kind`. A question the 
 or waits, then each new entry, move and status change, as `{ type: "entry" | "moved" | "status", seq, … }`. A
 `status` of `waiting` follows the `question` entry and leaves the stream open, so the run's later entries arrive on the
 same connection; a stream opened on a waiting run sends `status: waiting` after its entries and stays open too. A reply
-sends its `reply` entry, then `status: running` once the run resumes. Only `done` and `failed` end the stream.
+sends its `reply` entry, then `status: running` once the run resumes. A work item held at its station after its
+agent finished sends the `done` entry, then `status: waiting`, and stays open; a stream opened on it sends `waiting`
+after its entries too. When the wait ends it sends the `event` entry, then the `moved` event, or `status: done` at
+`end`. Only `done` and `failed` end the stream.

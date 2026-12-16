@@ -427,6 +427,84 @@ func TestListWorkItems_ShowsAWorkItemWhoseRunWaitsAsNeedsInputWithoutElapsedSeco
 	}
 }
 
+// holdRun ends the running run runID done to review and holds G-1, with PR #12, for pr_merged, as the runner does at a
+// station that waits for it.
+func holdRun(t *testing.T, f fixture, runID int64) {
+	t.Helper()
+	if err := f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
+		t.Fatalf("set PR: %v", err)
+	}
+	done := entry(t, run.KindDone, run.EndData{At: "2026-12-16T09:00:00Z", Text: "Done.", Next: "review"}, start)
+	if _, _, err := f.store.FinishRunAndHold(t.Context(), runID, done, run.Finish{Short: "done", Next: "review"},
+		run.WaitPRMerged, start); err != nil {
+		t.Fatalf("hold: %v", err)
+	}
+}
+
+func TestListWorkItems_ShowsAWorkItemHeldForItsPRAsNeedsInputWaitingOnGitHub(t *testing.T) {
+	// Given a session and G-1 whose run finished at implement and is held there until PR #12 merges
+	f := newServer(t)
+	holdRun(t, f, insertRunningRun(t, f))
+
+	// When getting the work items
+	code, body := getWorkItems(t, f)
+
+	// Then G-1 needs input, waiting on GitHub for pr_merged of PR #12
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+	}
+	want := []workItemWire{{
+		ID: "G-1", Issue: 7, Title: "Label the button", Repo: "acme/widgets", Station: "implement",
+		Status: "needs-input", StartedAt: "2026-12-16T08:55:00Z",
+		WaitingOn: "github", WaitingFor: "pr_merged", WaitingPR: 12,
+	}}
+	if diff := cmp.Diff(want, decodeWorkItems(t, body).Items); diff != "" {
+		t.Errorf("items (-want +got):\n%s", diff)
+	}
+}
+
+func TestGetWorkItem_ShowsAWorkItemHeldForItsPRAsNeedsInputWaitingOnGitHub(t *testing.T) {
+	// Given a session and G-1 whose run finished at implement and is held there until PR #12 merges
+	f := newServer(t)
+	holdRun(t, f, insertRunningRun(t, f))
+
+	// When getting G-1
+	code, body := getAuthed(t, f, "/api/work-items/G-1")
+
+	// Then G-1 needs input, waiting on GitHub for pr_merged of PR #12
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
+	}
+	got := decodeDetail(t, body)
+	wait := []any{got.Status, got.WaitingOn, got.WaitingFor, got.WaitingPR}
+	if diff := cmp.Diff([]any{"needs-input", "github", "pr_merged", 12}, wait); diff != "" {
+		t.Errorf("status and wait (-want +got):\n%s", diff)
+	}
+}
+
+func TestGetWorkItem_LeavesOutTheWaitFieldsOfAWorkItemThatIsNotHeld(t *testing.T) {
+	// Given a session and G-1 with a running run
+	f := newServer(t)
+	insertRunningRun(t, f)
+
+	// When getting G-1
+	code, body := getAuthed(t, f, "/api/work-items/G-1")
+
+	// Then the answer has no waitingOn, waitingFor or waitingPr field
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &fields); err != nil {
+		t.Fatalf("decode %q: %v", body, err)
+	}
+	for _, name := range []string{"waitingOn", "waitingFor", "waitingPr"} {
+		if v, ok := fields[name]; ok {
+			t.Errorf("%s = %s, want no such field", name, v)
+		}
+	}
+}
+
 func TestGetWorkItem_ShowsAWaitingRunsAgentAsWaitingWithItsQuestionEntry(t *testing.T) {
 	// Given a session and G-1 whose run asked "Which label?" and waits for the person
 	f := newServer(t)

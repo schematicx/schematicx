@@ -1,0 +1,194 @@
+package store
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/run"
+)
+
+// heldG1 is G-1 with PR #12, its run at implement finished through the outcome approve to review and held for
+// pr_merged.
+func heldG1(t *testing.T, s *Store) (runID int64, finish run.Finish) {
+	t.Helper()
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if err := s.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
+		t.Fatalf("set PR: %v", err)
+	}
+	finish = run.Finish{Summary: "Done.\nNext: **Review**", Short: "done", Outcome: "approve", Next: "review"}
+	if _, _, err := s.FinishRunAndHold(t.Context(), runID, newEntry(t, run.KindDone), finish, run.WaitPRMerged,
+		admitted); err != nil {
+		t.Fatalf("FinishRunAndHold: %v", err)
+	}
+	return runID, finish
+}
+
+func eventEntry(t *testing.T) run.Entry {
+	t.Helper()
+	e, err := run.NewEntry(run.KindEvent, run.EventData{Event: run.EventMerged, PR: 12, At: "2026-12-16T10:00:00Z"},
+		admitted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func TestFinishRunAndHold_EndsTheRunDoneAndKeepsTheWorkItemAtItsStationWaiting(t *testing.T) {
+	// Given G-1 at implement with a running run holding its issue entry, so seq 1
+	s := openRunStore(t)
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+
+	// When it finishes to review and is held for pr_merged
+	finish := run.Finish{Summary: "Done.\nNext: **Review**", Short: "done", Next: "review"}
+	entrySeq, endSeq, err := s.FinishRunAndHold(t.Context(), runID, newEntry(t, run.KindDone), finish,
+		run.WaitPRMerged, admitted)
+	if err != nil {
+		t.Fatalf("FinishRunAndHold: %v", err)
+	}
+
+	// Then the done entry is at seq 2, the end at 3, and G-1 stays at implement with its run done, waiting for pr_merged
+	d := readG1(t, s)
+	if entrySeq != 2 || endSeq != 3 || d.Seq != 3 {
+		t.Errorf("seqs %d, %d, item seq %d; want 2, 3, 3", entrySeq, endSeq, d.Seq)
+	}
+	if d.Item.Station != "implement" || d.Run.ID != runID || d.Run.Status != run.Done || d.WaitFor != run.WaitPRMerged {
+		t.Errorf("item at %q waiting for %q, latest run %+v; want implement waiting for pr_merged with run %d done",
+			d.Item.Station, d.WaitFor, d.Run, runID)
+	}
+}
+
+func TestListGitHubWaits_ListsTheHeldWorkItemWithItsPRAndStoredExit(t *testing.T) {
+	// Given G-1 with PR #12 held at implement after finishing through approve to review
+	s := openRunStore(t)
+	runID, _ := heldG1(t, s)
+
+	// When listing the waits
+	waits, err := s.ListGitHubWaits(t.Context())
+	// Then G-1 is listed with its held run, PR, wait and exit
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(waits) != 1 {
+		t.Fatalf("waits = %+v, want one", waits)
+	}
+	w := waits[0]
+	got := []any{w.RunID, w.Item.Ref(), w.Item.Repo, w.Item.Issue, w.Item.Station, w.PR, w.WaitFor, w.Next, w.Outcome}
+	want := []any{runID, "G-1", "acme/widgets", 7, "implement", 12, run.WaitPRMerged, "review", "approve"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("wait (-want +got):\n%s", diff)
+	}
+}
+
+func TestSettleWait_StoresTheEventThenMovesToTheStoredExitWithAQueuedRun(t *testing.T) {
+	// Given G-1 held at implement for pr_merged, its exit review, at seq 3
+	s := openRunStore(t)
+	runID, _ := heldG1(t, s)
+
+	// When settling the wait with a merged event
+	eventSeq, endSeq, moved, err := s.SettleWait(t.Context(), runID, eventEntry(t), admitted)
+	if err != nil {
+		t.Fatalf("SettleWait: %v", err)
+	}
+
+	// Then the event is the held run's entry at seq 4, the move ends at 5, G-1 is at review with a queued run there,
+	// and nothing waits
+	if eventSeq != 4 || endSeq != 5 {
+		t.Errorf("seqs %d, %d; want 4, 5", eventSeq, endSeq)
+	}
+	if diff := cmp.Diff(&run.Move{Station: "review", Number: 1}, moved); diff != "" {
+		t.Errorf("move (-want +got):\n%s", diff)
+	}
+	agent, err := s.AgentRun(t.Context(), "g", 1, "implement", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := agent.Entries[len(agent.Entries)-1]
+	if last.Kind != run.KindEvent || last.Seq != 4 {
+		t.Errorf("held run's last entry %s at %d, want event at 4", last.Kind, last.Seq)
+	}
+	d := readG1(t, s)
+	if d.Item.Station != "review" || d.Run.Status != run.Queued || d.WaitFor != "" {
+		t.Errorf("item at %q waiting for %q, latest run %+v; want review, not waiting, queued run", d.Item.Station,
+			d.WaitFor, d.Run)
+	}
+	waits, err := s.ListGitHubWaits(t.Context())
+	if err != nil || len(waits) != 0 {
+		t.Errorf("waits = %+v, %v; want none", waits, err)
+	}
+}
+
+func TestSettleWait_AtEndMovesNothingAndLeavesTheWorkItemDone(t *testing.T) {
+	// Given G-1 held at implement for pr_merged with its exit end
+	s := openRunStore(t)
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if _, _, err := s.FinishRunAndHold(t.Context(), runID, newEntry(t, run.KindDone), run.Finish{Next: run.End},
+		run.WaitPRMerged, admitted); err != nil {
+		t.Fatalf("FinishRunAndHold: %v", err)
+	}
+
+	// When settling the wait
+	eventSeq, endSeq, moved, err := s.SettleWait(t.Context(), runID, eventEntry(t), admitted)
+	if err != nil {
+		t.Fatalf("SettleWait: %v", err)
+	}
+
+	// Then no move is made, the seqs follow on, and G-1 stays at implement, done and not waiting
+	d := readG1(t, s)
+	if moved != nil || eventSeq != 4 || endSeq != 5 || d.Seq != 5 {
+		t.Errorf("move %+v, seqs %d, %d, item seq %d; want nil, 4, 5, 5", moved, eventSeq, endSeq, d.Seq)
+	}
+	if d.Item.Station != "implement" || d.Run.Status != run.Done || d.WaitFor != "" {
+		t.Errorf("item at %q waiting for %q, latest run %+v; want implement, done, not waiting", d.Item.Station,
+			d.WaitFor, d.Run)
+	}
+}
+
+func TestSettleWait_RefusesAWaitAlreadySettledAndChangesNothing(t *testing.T) {
+	// Given G-1 held for pr_merged and settled once
+	s := openRunStore(t)
+	runID, _ := heldG1(t, s)
+	if _, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), admitted); err != nil {
+		t.Fatalf("first SettleWait: %v", err)
+	}
+	before := readG1(t, s)
+
+	// When settling it again
+	_, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), admitted)
+
+	// Then the answer is ErrNotFound and the seq and runs are as they were
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("err = %v, want ErrNotFound", err)
+	}
+	after := readG1(t, s)
+	if after.Seq != before.Seq || len(after.Agents) != len(before.Agents) {
+		t.Errorf("seq %d with %d agents, want %d with %d", after.Seq, len(after.Agents), before.Seq,
+			len(before.Agents))
+	}
+}
+
+func TestListWorkItemsWithRuns_CarriesTheWaitAndPROfAHeldWorkItem(t *testing.T) {
+	// Given G-1 with PR #12 held for pr_merged
+	s := openRunStore(t)
+	heldG1(t, s)
+
+	// When listing the work items with their runs
+	items, err := s.ListWorkItemsWithRuns(t.Context())
+	// Then G-1 carries the wait and PR #12
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].WaitFor != run.WaitPRMerged || items[0].WaitPR != 12 {
+		t.Errorf("items = %+v, want G-1 waiting for pr_merged on PR 12", items)
+	}
+}
