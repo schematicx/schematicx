@@ -28,6 +28,7 @@ type Run struct {
 	EndedAt       sql.NullString
 	InputTokens   int64
 	OutputTokens  int64
+	McpTokenHash  string
 }
 
 type RunEntry struct {

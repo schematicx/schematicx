@@ -166,14 +166,14 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		}
 	}()
 	events := &agentrun.Events{}
-	runner := &agentrun.Runner{
-		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
-		MaxWorking: cfg.MaxWorking, Events: events,
-	}
 	listener, err := listen(cfg.Listen)
 	if err != nil {
 		fmt.Fprintf(stderr, "listen on %s: %v\n", cfg.Listen, err)
 		return 1
+	}
+	runner := &agentrun.Runner{
+		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
+		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(),
 	}
 	if err := runner.Recover(ctx); err != nil {
 		_ = listener.Close()
@@ -185,7 +185,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	server := &http.Server{
 		Handler: httpapi.New(logger, s, events, listener.Addr().String(), cfg.SessionIdleDays, time.Now,
-			workItems, runner),
+			workItems, runner, runner),
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 		// Requests end with ctx, so open event streams do not hold Shutdown until its timeout.

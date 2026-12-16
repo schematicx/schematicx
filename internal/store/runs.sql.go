@@ -137,7 +137,7 @@ func (q *Queries) InsertRunEntry(ctx context.Context, arg InsertRunEntryParams) 
 }
 
 const latestRunOfWorkItem = `-- name: LatestRunOfWorkItem :one
-SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens FROM runs WHERE work_item_id = ? ORDER BY id DESC LIMIT 1
+SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens, mcp_token_hash FROM runs WHERE work_item_id = ? ORDER BY id DESC LIMIT 1
 `
 
 func (q *Queries) LatestRunOfWorkItem(ctx context.Context, workItemID int64) (Run, error) {
@@ -152,12 +152,13 @@ func (q *Queries) LatestRunOfWorkItem(ctx context.Context, workItemID int64) (Ru
 		&i.EndedAt,
 		&i.InputTokens,
 		&i.OutputTokens,
+		&i.McpTokenHash,
 	)
 	return i, err
 }
 
 const listLatestRuns = `-- name: ListLatestRuns :many
-SELECT runs.id, runs.work_item_id, runs.status, runs.failure_reason, runs.started_at, runs.ended_at, runs.input_tokens, runs.output_tokens FROM runs
+SELECT runs.id, runs.work_item_id, runs.status, runs.failure_reason, runs.started_at, runs.ended_at, runs.input_tokens, runs.output_tokens, runs.mcp_token_hash FROM runs
 WHERE runs.id = (SELECT MAX(r.id) FROM runs r WHERE r.work_item_id = runs.work_item_id)
 `
 
@@ -179,6 +180,7 @@ func (q *Queries) ListLatestRuns(ctx context.Context) ([]Run, error) {
 			&i.EndedAt,
 			&i.InputTokens,
 			&i.OutputTokens,
+			&i.McpTokenHash,
 		); err != nil {
 			return nil, err
 		}
@@ -321,6 +323,53 @@ WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?)
 
 func (q *Queries) MarkWorkItemBranchMadeForRun(ctx context.Context, id int64) (int64, error) {
 	result, err := q.db.ExecContext(ctx, markWorkItemBranchMadeForRun, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const runningRunByMCPTokenHash = `-- name: RunningRunByMCPTokenHash :one
+SELECT runs.id, work_items.letter, work_items.number, work_items.repo, work_items.factory, work_items.station
+FROM runs
+JOIN work_items ON work_items.id = runs.work_item_id
+WHERE runs.mcp_token_hash = ? AND runs.mcp_token_hash != '' AND runs.status = 'running'
+`
+
+type RunningRunByMCPTokenHashRow struct {
+	ID      int64
+	Letter  string
+	Number  int64
+	Repo    string
+	Factory string
+	Station string
+}
+
+func (q *Queries) RunningRunByMCPTokenHash(ctx context.Context, mcpTokenHash string) (RunningRunByMCPTokenHashRow, error) {
+	row := q.db.QueryRowContext(ctx, runningRunByMCPTokenHash, mcpTokenHash)
+	var i RunningRunByMCPTokenHashRow
+	err := row.Scan(
+		&i.ID,
+		&i.Letter,
+		&i.Number,
+		&i.Repo,
+		&i.Factory,
+		&i.Station,
+	)
+	return i, err
+}
+
+const setRunMCPTokenHash = `-- name: SetRunMCPTokenHash :execrows
+UPDATE runs SET mcp_token_hash = ? WHERE id = ?
+`
+
+type SetRunMCPTokenHashParams struct {
+	McpTokenHash string
+	ID           int64
+}
+
+func (q *Queries) SetRunMCPTokenHash(ctx context.Context, arg SetRunMCPTokenHashParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setRunMCPTokenHash, arg.McpTokenHash, arg.ID)
 	if err != nil {
 		return 0, err
 	}

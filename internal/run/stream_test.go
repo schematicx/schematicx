@@ -128,6 +128,15 @@ func TestStreamParser_TurnsRecordedLinesIntoEntriesInOrder(t *testing.T) {
 			}}}},
 		},
 		{
+			name: "the factory's report tool is shown by its own name with the progress sentence",
+			lines: []string{
+				toolUse("t1", "mcp__schematicx__report", `{"progress":"Writing the tests."}`), toolResult("t1", `"ok"`),
+			},
+			want: []parsedEntry{{Kind: "tools", Data: run.ToolsData{Tools: []run.ToolCall{
+				{Name: "report", Arg: "Writing the tests.", Detail: "ok", State: "ok"},
+			}}}},
+		},
+		{
 			name:  "a tool call without its result yet gives no entry",
 			lines: []string{toolUse("t1", "Read", `{"file_path":"a.go"}`)},
 			want:  nil,

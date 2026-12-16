@@ -4,6 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -52,6 +55,10 @@ type Store interface {
 	// BranchMade reports whether an earlier run of run runID's work item made its branch; MarkBranchMade records it.
 	BranchMade(ctx context.Context, runID int64) (bool, error)
 	MarkBranchMade(ctx context.Context, runID int64) error
+	// SetRunMCPTokenHash stores the SHA-256 hex of run runID's MCP token; RunningRunByMCPTokenHash finds the running run
+	// with that hash, answering false when none has it.
+	SetRunMCPTokenHash(ctx context.Context, runID int64, hash string) error
+	RunningRunByMCPTokenHash(ctx context.Context, hash string) (StationRun, bool, error)
 	// EndRunWithEntry appends last and ends the running run with status in one change, returning both seqs.
 	EndRunWithEntry(ctx context.Context, runID int64, last Entry, status Status, reason string, at time.Time) (
 		entrySeq, endSeq int64, err error)
@@ -78,6 +85,8 @@ type Runner struct {
 	Now        func() time.Time
 	// Events gets each stored entry and status change; nil publishes nothing.
 	Events *Events
+	// Listen is the host:port the HTTP server listens on, where each run's claude reaches its MCP endpoint.
+	Listen string
 
 	wakeOnce sync.Once
 	wake     chan struct{}
@@ -378,6 +387,9 @@ func (r *Runner) addEntry(ctx context.Context, runID int64, ref string, e Entry)
 func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem, factory definition.Factory,
 	station definition.Station, log *slog.Logger,
 ) (string, *Entry, error) {
+	if tool, ok := firstDeferredTool(station); ok {
+		return fmt.Sprintf("station %s uses %s, which this engine does not implement yet", station.Name, tool), nil, nil
+	}
 	repo, ok := r.repo(w.Repo)
 	if !ok {
 		return fmt.Sprintf("No clone of %s is in the config.", w.Repo), nil, nil
@@ -412,10 +424,23 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	if limit <= 0 {
 		limit = DefaultTimeLimit
 	}
+	token, err := newMCPToken()
+	if err != nil {
+		return fmt.Sprintf("Could not make the run's MCP token: %v", err), nil, nil
+	}
+	if err := r.Store.SetRunMCPTokenHash(storeCtx, runID, hashToken(token)); err != nil {
+		return "", nil, err
+	}
+	mcpConfig, err := r.mcpConfig(token)
+	if err != nil {
+		return fmt.Sprintf("Could not write the MCP config: %v", err), nil, nil
+	}
 	runCtx, cancel := context.WithTimeoutCause(ctx, limit, errTimeLimit)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, claude, claudeArgs(w, factory, station)...)
+	cmd := exec.CommandContext(runCtx, claude, claudeArgs(w, factory, station, mcpConfig)...)
 	cmd.Dir = worktree
+	// claude's own MCP call timeout would otherwise end a long tool call before the run's time limit does.
+	cmd.Env = append(os.Environ(), fmt.Sprintf("MCP_TOOL_TIMEOUT=%d", limit.Milliseconds()))
 	stderr := &tailBuffer{max: maxStderrBytes}
 	cmd.Stderr = stderr
 	killGroupOnCancel(cmd)
@@ -556,14 +581,38 @@ func readLine(r *bufio.Reader, limit int) (line []byte, tooLong bool, err error)
 	}
 }
 
-func claudeArgs(w workitem.WorkItem, factory definition.Factory, station definition.Station) []string {
+// newMCPToken is a random token of 32 bytes, hex encoded, that names one run's MCP endpoint.
+func newMCPToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// mcpConfig is claude's --mcp-config naming one server, the run's endpoint at Listen.
+func (r *Runner) mcpConfig(token string) (string, error) {
+	type server struct {
+		Type string `json:"type"`
+		URL  string `json:"url"`
+	}
+	raw, err := json.Marshal(map[string]map[string]server{"mcpServers": {
+		MCPServerName: {Type: "http", URL: "http://" + r.Listen + "/mcp/" + token},
+	}})
+	return string(raw), err
+}
+
+func claudeArgs(w workitem.WorkItem, factory definition.Factory, station definition.Station, mcpConfig string,
+) []string {
 	tools := append([]string{}, alwaysAllowed...)
-	for _, t := range station.Tools {
-		tools = append(tools, t.Name)
+	tools = append(tools, builtinTools(station)...)
+	for _, name := range offeredToolNames() {
+		tools = append(tools, mcpToolPrefix+name)
 	}
 	prompt := station.Prompt + "\n\n# " + w.Title + "\n\n" + w.Body
 	args := []string{
 		"-p", prompt, "--output-format", "stream-json", "--verbose", "--allowedTools", strings.Join(tools, ","),
+		"--mcp-config", mcpConfig, "--strict-mcp-config",
 	}
 	model := station.Model
 	if model == "" {

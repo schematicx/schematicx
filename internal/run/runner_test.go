@@ -2,6 +2,9 @@ package run_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -31,6 +34,7 @@ type fixture struct {
 	runner *run.Runner
 	clone  string
 	home   string
+	dbPath string
 }
 
 func gitIn(t *testing.T, dir string, args ...string) string {
@@ -53,7 +57,8 @@ func newFixture(t *testing.T, stationModel string) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
+	dbPath := filepath.Join(t.TempDir(), "schematicx.db")
+	s, err := store.Open(t.Context(), dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -84,7 +89,7 @@ func newFixture(t *testing.T, stationModel string) fixture {
 		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Now:        func() time.Time { return now },
 	}
-	return fixture{store: s, runner: runner, clone: clone, home: home}
+	return fixture{store: s, runner: runner, clone: clone, home: home, dbPath: dbPath}
 }
 
 // fakeClaude puts a claude first on PATH that runs script after printing the recorded successful stream.
@@ -177,13 +182,17 @@ func TestRunOnce_RemovesTheWorktreeAndKeepsTheBranch(t *testing.T) {
 type claudeCall struct {
 	dir  string
 	args []string
+	// mcpToolTimeout is the MCP_TOOL_TIMEOUT claude was started with.
+	mcpToolTimeout string
 }
 
-// recordClaude puts a claude on PATH that writes its working dir and arguments to a file and returns a reader of them.
+// recordClaude puts a claude on PATH that writes its working dir, arguments and MCP_TOOL_TIMEOUT to files and returns
+// a reader of them.
 func recordClaude(t *testing.T) func() claudeCall {
 	t.Helper()
 	out := t.TempDir()
 	fakeClaude(t, `pwd -P > '`+out+`/dir'
+printf '%s' "$MCP_TOOL_TIMEOUT" > '`+out+`/timeout'
 for a in "$@"; do printf '%s\0' "$a"; done > '`+out+`/args'`)
 	return func() claudeCall {
 		t.Helper()
@@ -195,9 +204,14 @@ for a in "$@"; do printf '%s\0' "$a"; done > '`+out+`/args'`)
 		if err != nil {
 			t.Fatalf("claude did not run: %v", err)
 		}
+		timeout, err := os.ReadFile(filepath.Join(out, "timeout"))
+		if err != nil {
+			t.Fatalf("claude did not run: %v", err)
+		}
 		return claudeCall{
-			dir:  strings.TrimSpace(string(dir)),
-			args: strings.Split(strings.TrimSuffix(string(args), "\x00"), "\x00"),
+			dir:            strings.TrimSpace(string(dir)),
+			args:           strings.Split(strings.TrimSuffix(string(args), "\x00"), "\x00"),
+			mcpToolTimeout: string(timeout),
 		}
 	}
 }
@@ -233,7 +247,7 @@ func TestRunOnce_RunsClaudeInTheWorktreeWithTheFlagsToolsModelAndPrompt(t *testi
 		t.Errorf("args %q lack --verbose", call.args)
 	}
 	tools := strings.Split(flagValue(t, call.args, "--allowedTools"), ",")
-	if diff := cmp.Diff([]string{"Read", "Grep", "Glob", "Edit", "Bash"}, tools); diff != "" {
+	if diff := cmp.Diff([]string{"Read", "Grep", "Glob", "Edit", "Bash", "mcp__schematicx__report"}, tools); diff != "" {
 		t.Errorf("--allowedTools (-want +got):\n%s", diff)
 	}
 	if got := flagValue(t, call.args, "--model"); got != "claude-sonnet-5-5" {
@@ -242,6 +256,128 @@ func TestRunOnce_RunsClaudeInTheWorktreeWithTheFlagsToolsModelAndPrompt(t *testi
 	want := "Build what the issue asks for.\n\n# Label the button\n\nThe save button has no label."
 	if got := flagValue(t, call.args, "-p"); got != want {
 		t.Errorf("prompt = %q, want %q", got, want)
+	}
+}
+
+// mcpServerURL is the URL of the one server named schematicx in the --mcp-config of args.
+func mcpServerURL(t *testing.T, args []string) string {
+	t.Helper()
+	var config struct {
+		MCPServers map[string]struct {
+			Type string `json:"type"`
+			URL  string `json:"url"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(flagValue(t, args, "--mcp-config")), &config); err != nil {
+		t.Fatalf("--mcp-config: %v", err)
+	}
+	server, ok := config.MCPServers["schematicx"]
+	if len(config.MCPServers) != 1 || !ok || server.Type != "http" {
+		t.Fatalf("--mcp-config servers = %+v, want one http server schematicx", config.MCPServers)
+	}
+	return server.URL
+}
+
+func TestRunOnce_PointsClaudeAtTheRunsOwnMCPEndpointOnly(t *testing.T) {
+	// Given a runner whose server listens on 127.0.0.1:7777, and a claude that records how it was run
+	f := newFixture(t, "")
+	f.runner.Listen = "127.0.0.1:7777"
+	called := recordClaude(t)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then claude gets one MCP server at the listen address with a long token in its path, and no other servers
+	args := called().args
+	token, ok := strings.CutPrefix(mcpServerURL(t, args), "http://127.0.0.1:7777/mcp/")
+	if !ok || len(token) < 43 || strings.Contains(token, "/") {
+		t.Errorf("MCP URL token = %q, want a long token under http://127.0.0.1:7777/mcp/", token)
+	}
+	if !slices.Contains(args, "--strict-mcp-config") {
+		t.Errorf("args %q lack --strict-mcp-config", args)
+	}
+}
+
+func TestRunOnce_StoresOnlyTheSHA256OfTheRunsMCPToken(t *testing.T) {
+	// Given a claude that records how it was run
+	f := newFixture(t, "")
+	f.runner.Listen = "127.0.0.1:7777"
+	called := recordClaude(t)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the runs table holds the SHA-256 hex of the token claude got, and not the token
+	token := strings.TrimPrefix(mcpServerURL(t, called().args), "http://127.0.0.1:7777/mcp/")
+	db, err := sql.Open("sqlite", f.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	var stored string
+	if err := db.QueryRowContext(t.Context(), "SELECT mcp_token_hash FROM runs").Scan(&stored); err != nil {
+		t.Fatalf("read mcp_token_hash: %v", err)
+	}
+	sum := sha256.Sum256([]byte(token))
+	if want := hex.EncodeToString(sum[:]); stored != want {
+		t.Errorf("mcp_token_hash = %q, want the token's SHA-256 %q", stored, want)
+	}
+}
+
+func TestRunOnce_GivesClaudeTheTimeLimitAsItsMCPToolTimeout(t *testing.T) {
+	tests := []struct {
+		name  string
+		limit time.Duration
+		want  string
+	}{
+		{name: "the default hour", limit: 0, want: "3600000"},
+		{name: "the station's time_limit", limit: 90 * time.Second, want: "90000"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a station with the time limit and a claude that records how it was run
+			f := newFixture(t, "")
+			f.runner.Definition.Factories[0].Stations[0].TimeLimit = tt.limit
+			called := recordClaude(t)
+
+			// When the runner runs once
+			if err := f.runner.RunOnce(t.Context()); err != nil {
+				t.Fatalf("RunOnce: %v", err)
+			}
+
+			// Then claude's MCP_TOOL_TIMEOUT is the time limit in milliseconds
+			if got := called().mcpToolTimeout; got != tt.want {
+				t.Errorf("MCP_TOOL_TIMEOUT = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRunOnce_FailsAStationWithADeferredToolWithoutStartingClaude(t *testing.T) {
+	// Given a station that lists open_pr, and a claude that counts its calls
+	f := newFixture(t, "")
+	station := &f.runner.Definition.Factories[0].Stations[0]
+	station.Tools = append(station.Tools, definition.Tool{Name: "open_pr"})
+	calls := filepath.Join(t.TempDir(), "calls")
+	fakeClaudeScript(t, "echo call >> '"+calls+"'\ncat '"+testdataPath(t, "success.jsonl")+"'")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run failed naming open_pr, and claude never ran
+	d := detail(t, f.store)
+	want := "station implement uses open_pr, which this engine does not implement yet"
+	if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+		t.Errorf("run = %+v, want failed with %q", d.Run, want)
+	}
+	if _, err := os.Stat(calls); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("claude calls file: %v, want claude never run", err)
 	}
 }
 

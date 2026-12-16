@@ -245,6 +245,35 @@ func (s *Store) MarkBranchMade(ctx context.Context, runID int64) error {
 	return nil
 }
 
+// SetRunMCPTokenHash stores hash as the SHA-256 hex of run runID's MCP token; an unknown run answers ErrNotFound.
+func (s *Store) SetRunMCPTokenHash(ctx context.Context, runID int64, hash string) error {
+	n, err := New(s.writer).SetRunMCPTokenHash(ctx, SetRunMCPTokenHashParams{McpTokenHash: hash, ID: runID})
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("set MCP token of run %d: %w", runID, err)
+	}
+	return nil
+}
+
+// RunningRunByMCPTokenHash returns the running run whose MCP token has the SHA-256 hex hash, and false when no
+// running run has it.
+func (s *Store) RunningRunByMCPTokenHash(ctx context.Context, hash string) (run.StationRun, bool, error) {
+	row, err := New(s.reader).RunningRunByMCPTokenHash(ctx, hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return run.StationRun{}, false, nil
+	}
+	if err != nil {
+		return run.StationRun{}, false, fmt.Errorf("find run by MCP token: %w", err)
+	}
+	return run.StationRun{
+		RunningRun: run.RunningRun{ID: row.ID, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo},
+		Factory:    row.Factory,
+		Station:    row.Station,
+	}, true, nil
+}
+
 // SetRunTokens stores the input and output tokens of run runID's result; an unknown run answers ErrNotFound.
 func (s *Store) SetRunTokens(ctx context.Context, runID int64, usage run.Usage) error {
 	n, err := New(s.writer).SetRunTokens(ctx, SetRunTokensParams{

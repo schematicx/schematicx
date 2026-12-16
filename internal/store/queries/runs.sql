@@ -62,3 +62,12 @@ WHERE runs.id = ?;
 -- name: MarkWorkItemBranchMadeForRun :execrows
 UPDATE work_items SET branch_made = 1
 WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?);
+
+-- name: SetRunMCPTokenHash :execrows
+UPDATE runs SET mcp_token_hash = ? WHERE id = ?;
+
+-- name: RunningRunByMCPTokenHash :one
+SELECT runs.id, work_items.letter, work_items.number, work_items.repo, work_items.factory, work_items.station
+FROM runs
+JOIN work_items ON work_items.id = runs.work_item_id
+WHERE runs.mcp_token_hash = ? AND runs.mcp_token_hash != '' AND runs.status = 'running';

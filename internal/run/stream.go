@@ -12,7 +12,7 @@ import (
 const maxToolText = 200
 
 // argFields are the input fields that say best what a tool call is about, in the order they are looked for.
-var argFields = []string{"file_path", "path", "pattern", "command", "url"}
+var argFields = []string{"file_path", "path", "pattern", "command", "url", "progress"}
 
 // Usage is the tokens a run's result reports; input includes the cache read and creation tokens.
 type Usage struct {
@@ -136,7 +136,7 @@ func (p *StreamParser) assistant(l parsedLine, at time.Time) ([]Entry, error) {
 			entries = append(entries, e)
 		case "tool_use":
 			g := p.group(l.Message.ID)
-			g.calls = append(g.calls, pendingCall{id: c.ID, call: ToolCall{Name: c.Name, Arg: toolArg(c.Input)}})
+			g.calls = append(g.calls, pendingCall{id: c.ID, call: ToolCall{Name: strings.TrimPrefix(c.Name, mcpToolPrefix), Arg: toolArg(c.Input)}})
 		}
 	}
 	return entries, nil
