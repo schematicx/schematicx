@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { useStickyScroll } from "./useStickyScroll";
 
@@ -80,4 +80,21 @@ test("Given an initial offset When the content grows Then the scroller keeps the
   // Then
   expect(scroller.scrollTop).toBe(520);
   expect(screen.getByTestId("latest")).toBeTruthy();
+});
+
+test("Given an initial offset moved by a font swap When the fonts finish loading Then the offset is set again", async () => {
+  // Given
+  let fontsLoaded = () => {};
+  const ready = new Promise<void>((resolve) => (fontsLoaded = resolve));
+  Object.defineProperty(document, "fonts", { configurable: true, value: { ready } });
+  const { scroller } = renderScroller(520);
+  scroller.scrollTop = 531;
+
+  // When
+  fontsLoaded();
+  await act(() => ready);
+
+  // Then
+  expect(scroller.scrollTop).toBe(520);
+  Reflect.deleteProperty(document, "fonts");
 });

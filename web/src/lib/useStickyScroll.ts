@@ -20,9 +20,20 @@ export function useStickyScroll<T extends HTMLElement>(content: unknown, initial
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || initialOffset === undefined) return;
-    el.scrollTop = initialOffset;
+    const apply = () => {
+      el.scrollTop = initialOffset;
+      setAtBottom(isAtBottom(el));
+    };
+    apply();
     following.current = false;
-    setAtBottom(isAtBottom(el));
+    // Fonts swapping in after the first layout move the offset through scroll anchoring, so set it again once they're in.
+    let active = true;
+    void document.fonts?.ready.then(() => {
+      if (active) apply();
+    });
+    return () => {
+      active = false;
+    };
   }, [initialOffset]);
 
   const shown = useRef(content);
