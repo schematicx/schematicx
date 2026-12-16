@@ -65,11 +65,11 @@ func TestWrite_ReplacesAnExistingConfig(t *testing.T) {
 	}
 
 	// When writing a new config over it
-	err := Write(path, Config{Definition: "/new"})
+	writeErr := Write(path, Config{Definition: "/new"})
 
 	// Then the file holds the new config
-	if err != nil {
-		t.Fatalf("write: %v", err)
+	if writeErr != nil {
+		t.Fatalf("write: %v", writeErr)
 	}
 	got, err := Load(path)
 	if err != nil {
