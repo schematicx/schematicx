@@ -1,4 +1,5 @@
 import { createApi, type Api } from "../api";
+import type { Stream, StreamFactory } from "../lib/feed";
 import { strictFetch, type Answer } from "../lib/strictFetch";
 import type { Route } from "../router";
 import type { RunEntryWire, WorkItemDetailResponse, WorkItemWire, WorkItemsResponse } from "../types";
@@ -91,10 +92,24 @@ function workItemsAnswer(route: Route): Answer {
   return { status: 200, body };
 }
 
+// Handlers are set after the factory returns, so the stream answers on a later task, as EventSource does.
+function quietStreams(failing: boolean): StreamFactory {
+  return () => {
+    const stream: Stream = { onopen: null, onmessage: null, onerror: null, close: () => clearTimeout(timer) };
+    const timer = setTimeout(() => {
+      const event = new Event(failing ? "error" : "open");
+      if (failing) stream.onerror?.(event);
+      else stream.onopen?.(event);
+    }, 0);
+    return stream;
+  };
+}
+
 /**
  * The server as the fixtures page shows it: signed out on `#token…`, and signing in as `state=` says.
  * The flag `empty` empties the work items list; `github-error` makes GitHub unreadable.
  * `#work-item/<id>` answers from the sample's work item details, 404 for any other id; Retry answers 204.
+ * A work item's event stream opens and stays quiet; with the flag `offline` it fails at once, so the chat polls.
  */
 export function fakeApi(route: Route): Api {
   const state = route.params.state;
@@ -107,6 +122,7 @@ export function fakeApi(route: Route): Api {
       "GET /api/work-items": workItemsAnswer(route),
       ...workItemAnswer(route),
     }),
+    quietStreams(route.flags.has("offline")),
   );
 }
 

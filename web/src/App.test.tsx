@@ -1,14 +1,16 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
 import { createApi } from "./api";
-import { App } from "./App";
+import { App, POLL_INTERVAL_MS } from "./App";
+import type { Stream, StreamFactory } from "./lib/feed";
 import { strictFetch, type RouteTable } from "./lib/strictFetch";
-import type { WorkItemDetailResponse, WorkItemWire, WorkItemsResponse } from "./types";
+import type { WorkItemDetailResponse, WorkItemEventWire, WorkItemWire, WorkItemsResponse } from "./types";
 
 const TOKEN = "sxk_8f3a1c9e7b2d4f60a5e1c3b7";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   window.location.hash = "";
 });
 
@@ -244,4 +246,122 @@ test("Given a failed work item When Retry is clicked Then it asks the server to 
   await waitFor(() => expect(loads).toBe(2));
   expect(retried).toEqual(["/api/work-items/w-1/retry"]);
   expect(screen.getByTestId("status-title").textContent).toBe("Build failed");
+});
+
+// Event streams the test drives by hand: each one stays silent until told to open, fail or send.
+function fakeStreams() {
+  const opened: { url: string; stream: Stream }[] = [];
+  const factory: StreamFactory = (url) => {
+    const stream: Stream = { onopen: null, onmessage: null, onerror: null, close: () => {} };
+    opened.push({ url, stream });
+    return stream;
+  };
+  const latest = () => {
+    const last = opened.at(-1);
+    if (!last) throw new Error("no stream was opened");
+    return last.stream;
+  };
+  return {
+    factory,
+    urls: () => opened.map((o) => o.url),
+    open: () => act(() => latest().onopen?.(new Event("open"))),
+    fail: () => act(() => latest().onerror?.(new Event("error"))),
+    send: (event: WorkItemEventWire) =>
+      act(() => latest().onmessage?.(new MessageEvent("message", { data: JSON.stringify(event) }))),
+  };
+}
+
+const RUNNING_ITEM: WorkItemDetailResponse = {
+  ...ITEMS[0]!,
+  run: {
+    startedAt: "2026-12-03T14:20:00Z",
+    elapsedSeconds: 252,
+    entries: [{ kind: "message", text: "I’ll read the invoice export first." }],
+  },
+};
+
+function renderChat(streams: StreamFactory) {
+  window.location.hash = "#work-item/w-2/agent=build";
+  const loads = { count: 0 };
+  const routes: RouteTable = {
+    "GET /api/session": { status: 204 },
+    "GET /api/work-items/w-2": () => {
+      loads.count += 1;
+      return { status: 200, body: RUNNING_ITEM };
+    },
+  };
+  render(<App api={createApi(strictFetch(routes), streams)} />);
+  return loads;
+}
+
+async function advance(ms: number) {
+  await act(() => vi.advanceTimersByTimeAsync(ms));
+}
+
+test("Given an open chat When a new entry arrives on the stream Then the output shows the message", async () => {
+  // Given
+  const streams = fakeStreams();
+  renderChat(streams.factory);
+  await screen.findByTestId("work-item-entry-1");
+  streams.open();
+
+  // When
+  streams.send({ type: "entry", entry: { kind: "message", text: "Adding the CSV writer now." } });
+
+  // Then
+  const output = screen.getByTestId("work-item-output");
+  expect(within(output).getByTestId("work-item-entry-2").textContent).toContain("Adding the CSV writer now.");
+  expect(streams.urls()).toEqual(["/api/work-items/w-2/events"]);
+});
+
+test("Given an open chat When its status changes to failed Then the header says failed", async () => {
+  // Given
+  const streams = fakeStreams();
+  renderChat(streams.factory);
+  await screen.findByTestId("agent-sub");
+  streams.open();
+
+  // When
+  streams.send({ type: "status", status: "failed" });
+
+  // Then
+  expect(screen.getByTestId("agent-sub").textContent).toContain("failed");
+  expect(screen.queryByTestId("work-item-thinking")).toBeNull();
+});
+
+test("Given an open chat When the stream drops Then the offline banner shows and the item is fetched again after the interval", async () => {
+  // Given
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const streams = fakeStreams();
+  const loads = renderChat(streams.factory);
+  await screen.findByTestId("work-item-output");
+  streams.open();
+  expect(loads.count).toBe(1);
+
+  // When
+  streams.fail();
+  await advance(POLL_INTERVAL_MS);
+
+  // Then
+  expect(screen.getByTestId("offline-banner")).toBeTruthy();
+  await waitFor(() => expect(loads.count).toBe(2));
+});
+
+test("Given a dropped stream that is polling When the stream opens again Then the banner hides and polling stops", async () => {
+  // Given
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const streams = fakeStreams();
+  const loads = renderChat(streams.factory);
+  await screen.findByTestId("work-item-output");
+  streams.fail();
+  await advance(POLL_INTERVAL_MS);
+  await waitFor(() => expect(loads.count).toBe(2));
+
+  // When
+  streams.open();
+  await advance(2 * POLL_INTERVAL_MS);
+
+  // Then
+  expect(screen.queryByTestId("offline-banner")).toBeNull();
+  expect(loads.count).toBe(2);
 });
