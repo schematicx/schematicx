@@ -1,5 +1,5 @@
 // Package config reads and writes the home's config.yaml: the repositories to work on, the definition folder, the
-// address to listen on and how long sessions last.
+// address to listen on, how long sessions last and how many agents run at once.
 package config
 
 import (
@@ -17,6 +17,7 @@ import (
 const (
 	DefaultListen          = "127.0.0.1:4600"
 	DefaultSessionIdleDays = 90
+	DefaultMaxWorking      = 2
 	// RemoteSessionIdleDays is the session default for any other listen address, which more than this machine may reach.
 	RemoteSessionIdleDays = 7
 )
@@ -27,6 +28,7 @@ type Config struct {
 	Definition      string `yaml:"definition"`
 	Listen          string `yaml:"listen"`
 	SessionIdleDays int    `yaml:"session_idle_days"`
+	MaxWorking      int    `yaml:"max_working"`
 }
 
 // Repo is one repository: a local clone and the GitHub repository it belongs to, as owner/repo.
@@ -73,17 +75,19 @@ func writeAndClose(f *os.File, data []byte) error {
 	return f.Close()
 }
 
-// fileConfig is Config as decoded from the file, keeping session_idle_days raw so a missing key differs from 0.
+// fileConfig is Config as decoded from the file, keeping the numbers raw so a missing key differs from 0.
 type fileConfig struct {
 	Repos           []Repo    `yaml:"repos"`
 	Definition      string    `yaml:"definition"`
 	Listen          string    `yaml:"listen"`
 	SessionIdleDays yaml.Node `yaml:"session_idle_days"`
+	MaxWorking      yaml.Node `yaml:"max_working"`
 }
 
 // Load reads the config at path, rejecting unknown keys. It fills DefaultListen where listen is left out, and where
 // session_idle_days is left out fills DefaultSessionIdleDays for DefaultListen and RemoteSessionIdleDays otherwise. A
-// session_idle_days that is not a whole number of at least 1 is an error.
+// session_idle_days that is not a whole number of at least 1 is an error. It fills DefaultMaxWorking where max_working
+// is left out, and a max_working that is not a whole number of at least 1 is an error.
 func Load(path string) (Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -104,6 +108,10 @@ func Load(path string) (Config, error) {
 		return Config{}, fmt.Errorf("read config %s: %w", path, err)
 	}
 	c.SessionIdleDays = days
+	c.MaxWorking, err = positiveInt(f.MaxWorking, "max_working", DefaultMaxWorking)
+	if err != nil {
+		return Config{}, fmt.Errorf("read config %s: %w", path, err)
+	}
 	return c, nil
 }
 
@@ -114,12 +122,20 @@ func sessionIdleDays(node yaml.Node, listen string) (int, error) {
 		}
 		return RemoteSessionIdleDays, nil
 	}
-	var days int
-	if node.ShortTag() != "!!int" || node.Decode(&days) != nil {
-		return 0, fmt.Errorf("session_idle_days %q is not a whole number of days", node.Value)
+	return positiveInt(node, "session_idle_days", 0)
+}
+
+// positiveInt decodes the value of key as a whole number of at least 1, giving fallback when the key is missing.
+func positiveInt(node yaml.Node, key string, fallback int) (int, error) {
+	if node.Kind == 0 {
+		return fallback, nil
 	}
-	if days < 1 {
-		return 0, fmt.Errorf("session_idle_days is %d; it must be at least 1", days)
+	var n int
+	if node.ShortTag() != "!!int" || node.Decode(&n) != nil {
+		return 0, fmt.Errorf("%s %q is not a whole number", key, node.Value)
 	}
-	return days, nil
+	if n < 1 {
+		return 0, fmt.Errorf("%s is %d; it must be at least 1", key, n)
+	}
+	return n, nil
 }

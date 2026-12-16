@@ -4,6 +4,10 @@
 
 package store
 
+import (
+	"database/sql"
+)
+
 type AccessToken struct {
 	ID        int64
 	Sha256    string
@@ -13,6 +17,26 @@ type AccessToken struct {
 type LetterCounter struct {
 	Letter     string
 	LastNumber int64
+}
+
+type Run struct {
+	ID            int64
+	WorkItemID    int64
+	Status        string
+	FailureReason string
+	StartedAt     string
+	EndedAt       sql.NullString
+	InputTokens   int64
+	OutputTokens  int64
+}
+
+type RunEntry struct {
+	ID        int64
+	RunID     int64
+	Seq       int64
+	Kind      string
+	Data      string
+	CreatedAt string
 }
 
 type SchemaMigration struct {
@@ -39,4 +63,6 @@ type WorkItem struct {
 	IssueCreatedAt string
 	Station        string
 	CreatedAt      string
+	Seq            int64
+	BranchMade     int64
 }

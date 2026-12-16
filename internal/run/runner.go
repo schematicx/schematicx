@@ -1,0 +1,640 @@
+package run
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/workitem"
+)
+
+// DefaultInterval is how often the runner looks for work items to start when nothing wakes it.
+const DefaultInterval = 5 * time.Second
+
+// alwaysAllowed are the tools every station's agent gets, as docs/definition.md says.
+var alwaysAllowed = []string{"Read", "Grep", "Glob"}
+
+// DefaultTimeLimit is how long a run may take when its station sets no time_limit.
+const DefaultTimeLimit = time.Hour
+
+// maxStderrBytes is how much of the end of claude's stderr is kept for the failure reason.
+const maxStderrBytes = 16 << 10
+
+var errTimeLimit = errors.New("time limit reached")
+
+// claude's stream-json lines can carry whole files, far beyond bufio's 64 KiB default.
+const maxLineBytes = 10 << 20
+
+// Store keeps runs and their entries.
+type Store interface {
+	// ListWaitingWorkItems returns the work items that have no run or whose latest run is queued, oldest first.
+	ListWaitingWorkItems(ctx context.Context) ([]workitem.WorkItem, error)
+	// QueueRun adds a queued run to the work item letter-number when its latest run has status after, else answers
+	// ErrStatusDiffers. QueueRun, StartRun, AddRunEntry and EndRun return the work item's seq after their change.
+	QueueRun(ctx context.Context, letter string, number int, after Status, at time.Time) (int64, error)
+	// StartRun starts the work item's queued run, or a new one when it has none.
+	StartRun(ctx context.Context, letter string, number int, at time.Time, first Entry) (runID, seq int64, err error)
+	AddRunEntry(ctx context.Context, runID int64, e Entry) (int64, error)
+	SetRunTokens(ctx context.Context, runID int64, usage Usage) error
+	// BranchMade reports whether an earlier run of run runID's work item made its branch; MarkBranchMade records it.
+	BranchMade(ctx context.Context, runID int64) (bool, error)
+	MarkBranchMade(ctx context.Context, runID int64) error
+	// EndRunWithEntry appends last and ends the running run with status in one change, returning both seqs.
+	EndRunWithEntry(ctx context.Context, runID int64, last Entry, status Status, reason string, at time.Time) (
+		entrySeq, endSeq int64, err error)
+	// ListRunningRuns returns every running run, oldest first.
+	ListRunningRuns(ctx context.Context) ([]RunningRun, error)
+}
+
+// RestartReason is the failure reason of a run that a restart found running.
+const RestartReason = "stopped by a restart"
+
+// Runner starts a run for each work item that has none or whose latest run is queued: a worktree of its repo's clone, `claude -p` in it, and the
+// output stream stored as entries. At most MaxWorking runs go at once.
+type Runner struct {
+	Store      Store
+	Definition definition.Definition
+	Repos      []config.Repo
+	// Home is the schematicx home; worktrees go under its worktrees folder.
+	Home string
+	// Interval is the time between looks for work; zero means DefaultInterval.
+	Interval time.Duration
+	// MaxWorking is how many runs may go at once; zero means config.DefaultMaxWorking.
+	MaxWorking int
+	Logger     *slog.Logger
+	Now        func() time.Time
+	// Events gets each stored entry and status change; nil publishes nothing.
+	Events *Events
+
+	wakeOnce sync.Once
+	wake     chan struct{}
+
+	mu      sync.Mutex
+	working int
+}
+
+// Wake makes a running Run look for work at once rather than at its next tick. It never blocks.
+func (r *Runner) Wake() {
+	select {
+	case r.wakeChan() <- struct{}{}:
+	default:
+	}
+}
+
+func (r *Runner) wakeChan() chan struct{} {
+	r.wakeOnce.Do(func() { r.wake = make(chan struct{}, 1) })
+	return r.wake
+}
+
+// Run looks for work at once, then on every tick, Wake or end of a run, until ctx is done, logging each failure. It
+// returns once the runs it started have stopped.
+func (r *Runner) Run(ctx context.Context) {
+	interval := r.Interval
+	if interval <= 0 {
+		interval = DefaultInterval
+	}
+	wake := r.wakeChan()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	var runs sync.WaitGroup
+	defer runs.Wait()
+	logFailure := func(err error) {
+		if ctx.Err() == nil {
+			r.Logger.Error("run work items", "err", err)
+		}
+	}
+	for {
+		if _, err := r.startWaiting(ctx, &runs, logFailure); err != nil {
+			logFailure(err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		case <-wake:
+		}
+	}
+}
+
+// RunOnce runs every work item that has never had a run or has a queued one, oldest first and at most MaxWorking at once, and returns
+// when they have all ended. A run that cannot start or fails is stored as failed; only a failing store ends RunOnce
+// early, after the runs already going have ended.
+func (r *Runner) RunOnce(ctx context.Context) error {
+	var runs sync.WaitGroup
+	var mu sync.Mutex
+	var failure error
+	failed := func(err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		failure = errors.Join(failure, err)
+	}
+	failedErr := func() error {
+		mu.Lock()
+		defer mu.Unlock()
+		return failure
+	}
+	wake := r.wakeChan()
+	for {
+		left, err := r.startWaiting(ctx, &runs, failed)
+		if err != nil || failedErr() != nil || (!left && r.workingCount() == 0) {
+			runs.Wait()
+			return errors.Join(err, failedErr())
+		}
+		select {
+		case <-ctx.Done():
+			runs.Wait()
+			return errors.Join(ctx.Err(), failedErr())
+		case <-wake:
+		}
+	}
+}
+
+// startWaiting starts runs for work items without one or with a queued one, oldest first, while fewer than MaxWorking are going. Each run
+// goes on in runs, reports a failing store to failed and wakes the runner when it ends. left says whether work items
+// may be waiting for a free place; the error is only a failing store or ctx ending.
+func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed func(error)) (left bool, err error) {
+	if r.workingCount() >= r.maxWorking() {
+		return true, nil
+	}
+	items, err := r.Store.ListWaitingWorkItems(ctx)
+	if err != nil {
+		return false, err
+	}
+	for i, w := range items {
+		if r.workingCount() >= r.maxWorking() {
+			return i < len(items), nil
+		}
+		if err := ctx.Err(); err != nil {
+			return true, err
+		}
+		runID, err := r.startRun(ctx, w)
+		if err != nil {
+			return true, err
+		}
+		r.addWorking(1)
+		runs.Go(func() {
+			defer r.Wake()
+			defer r.addWorking(-1)
+			if err := r.runStarted(ctx, runID, w); err != nil {
+				failed(err)
+			}
+		})
+	}
+	return false, nil
+}
+
+// Retry queues a new run of the work item letter-number, which the runner starts as it would a new work item, and
+// publishes its running status. Only a work item whose latest run failed can be retried; any other answers
+// ErrNotRetryable. The old runs and their entries stay stored.
+func (r *Runner) Retry(ctx context.Context, letter string, number int) error {
+	ref := workitem.Ref(letter, number)
+	seq, err := r.Store.QueueRun(ctx, letter, number, Failed, r.now())
+	if errors.Is(err, ErrStatusDiffers) {
+		return fmt.Errorf("retry %s: %w", ref, ErrNotRetryable)
+	}
+	if err != nil {
+		return fmt.Errorf("retry %s: %w", ref, err)
+	}
+	r.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: Running})
+	r.Wake()
+	return nil
+}
+
+// Recover ends every run left running by an earlier process as failed with RestartReason and a failed entry saying
+// it, then removes those runs' worktrees and prunes each clone's worktree list. Call it before Run or RunOnce: a run
+// they started would be failed too. Its error is only a failing store; a worktree that will not go is logged.
+func (r *Runner) Recover(ctx context.Context) error {
+	running, err := r.Store.ListRunningRuns(ctx)
+	if err != nil {
+		return fmt.Errorf("recover running runs: %w", err)
+	}
+	for _, rr := range running {
+		ref := workitem.Ref(rr.Letter, rr.Number)
+		if err := r.end(ctx, rr.ID, ref, RestartReason, nil); err != nil {
+			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
+		}
+		if err := r.claimBranch(ctx, rr.ID, ref); err != nil {
+			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
+		}
+		r.removeWorktree(ctx, rr.Repo, ref)
+	}
+	if len(running) == 0 {
+		return nil
+	}
+	for _, repo := range r.Repos {
+		if out, err := git(ctx, repo.Path, "worktree", "prune"); err != nil {
+			r.Logger.Error("prune worktrees", "clone", repo.Path, "err", err, "output", out)
+		}
+	}
+	return nil
+}
+
+// claimBranch records the work item ref's branch as made when its leftover worktree has schematicx/<ref> checked out:
+// a run stopped between making the branch and recording it would otherwise leave every retry refusing the branch.
+func (r *Runner) claimBranch(ctx context.Context, runID int64, ref string) error {
+	if !onBranch(ctx, filepath.Join(r.Home, "worktrees", ref), "schematicx/"+ref) {
+		return nil
+	}
+	return r.Store.MarkBranchMade(ctx, runID)
+}
+
+// onBranch reports whether worktree is there with branch checked out.
+func onBranch(ctx context.Context, worktree, branch string) bool {
+	if _, err := os.Stat(worktree); err != nil {
+		return false
+	}
+	out, err := git(ctx, worktree, "symbolic-ref", "--short", "HEAD")
+	return err == nil && strings.TrimSpace(out) == branch
+}
+
+// removeWorktree removes the worktree of the work item ref from the clone of repo, when it is still there.
+func (r *Runner) removeWorktree(ctx context.Context, repo, ref string) {
+	worktree := filepath.Join(r.Home, "worktrees", ref)
+	if _, err := os.Stat(worktree); errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	clone, ok := r.repo(repo)
+	if !ok {
+		r.Logger.Error("remove worktree", "work_item", ref, "err", "no clone of "+repo+" is in the config")
+		return
+	}
+	if out, err := git(ctx, clone.Path, "worktree", "remove", "--force", worktree); err != nil {
+		r.Logger.Error("remove worktree", "work_item", ref, "err", err, "output", out)
+	}
+}
+
+func (r *Runner) maxWorking() int {
+	if r.MaxWorking <= 0 {
+		return config.DefaultMaxWorking
+	}
+	return r.MaxWorking
+}
+
+func (r *Runner) workingCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.working
+}
+
+func (r *Runner) addWorking(n int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.working += n
+}
+
+// startRun stores a new running run of w that opens with its issue entry.
+func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, error) {
+	_, station, _ := r.station(w)
+	started := r.now()
+	issue, err := NewEntry(KindIssue, IssueData{
+		Title: w.Title, Body: w.Body, Label: station.StartsOn.Label, At: formatTime(started),
+	}, started)
+	if err != nil {
+		return 0, fmt.Errorf("start run of %s: %w", w.Ref(), err)
+	}
+	runID, seq, err := r.Store.StartRun(ctx, w.Letter, w.Number, started, issue)
+	if err != nil {
+		return 0, err
+	}
+	issue.Seq = seq
+	r.Events.Publish(Event{WorkItem: w.Ref(), Seq: seq, Entry: &issue})
+	return runID, nil
+}
+
+// runStarted runs the agent of the started run runID of w and ends the run. Its error is only a failing store or a
+// shutdown, which leaves the run running for the restart to pick up.
+func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkItem) error {
+	factory, station, found := r.station(w)
+	log := r.Logger.With("work_item", w.Ref(), "run", runID)
+	var reason string
+	var done *Entry
+	if !found {
+		reason = fmt.Sprintf("Station %s of factory %s is not in the definition.", w.Station, w.Factory)
+	} else {
+		var err error
+		reason, done, err = r.runAgent(ctx, runID, w, factory, station, log)
+		if err != nil {
+			return err
+		}
+		if reason != "" && ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+	return r.end(context.WithoutCancel(ctx), runID, w.Ref(), reason, done)
+}
+
+// end stores the run of the work item ref as done with its done entry when reason is empty, else as failed with a
+// failed entry saying reason, and publishes the entry and then the status.
+func (r *Runner) end(ctx context.Context, runID int64, ref, reason string, done *Entry) error {
+	at := r.now()
+	status, last := Done, done
+	if reason != "" || done == nil {
+		if reason == "" {
+			reason = "claude exited without a result"
+		}
+		failed, err := NewEntry(KindFailed, EndData{At: formatTime(at), Text: reason}, at)
+		if err != nil {
+			return fmt.Errorf("end run %d: %w", runID, err)
+		}
+		status, last = Failed, &failed
+	}
+	entrySeq, endSeq, err := r.Store.EndRunWithEntry(ctx, runID, *last, status, reason, at)
+	if err != nil {
+		return err
+	}
+	entry := *last
+	entry.Seq = entrySeq
+	r.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry})
+	r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: status})
+	return nil
+}
+
+// addEntry stores e in run runID of the work item ref and publishes it.
+func (r *Runner) addEntry(ctx context.Context, runID int64, ref string, e Entry) error {
+	seq, err := r.Store.AddRunEntry(ctx, runID, e)
+	if err != nil {
+		return err
+	}
+	e.Seq = seq
+	r.Events.Publish(Event{WorkItem: ref, Seq: seq, Entry: &e})
+	return nil
+}
+
+// runAgent runs claude for w in a fresh worktree and stores its output but the done entry; it returns why the run
+// failed, or "" and the done entry, unstored, when claude exited 0 after a result. Its error is only a failing store.
+func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem, factory definition.Factory,
+	station definition.Station, log *slog.Logger,
+) (string, *Entry, error) {
+	repo, ok := r.repo(w.Repo)
+	if !ok {
+		return fmt.Sprintf("No clone of %s is in the config.", w.Repo), nil, nil
+	}
+	claude, err := exec.LookPath("claude")
+	if err != nil {
+		return "claude is not on PATH.", nil, nil
+	}
+	ref := w.Ref()
+	worktree := filepath.Join(r.Home, "worktrees", ref)
+	storeCtx := context.WithoutCancel(ctx)
+	branchMade, err := r.Store.BranchMade(storeCtx, runID)
+	if err != nil {
+		return "", nil, err
+	}
+	if out, err := addWorktree(ctx, repo.Path, "schematicx/"+ref, worktree, branchMade); err != nil {
+		log.Error("add worktree", "err", err, "output", out)
+		return fmt.Sprintf("Could not add a git worktree for %s: %s", ref, firstLine(out, err)), nil, nil
+	}
+	if !branchMade {
+		if err := r.Store.MarkBranchMade(storeCtx, runID); err != nil {
+			return "", nil, err
+		}
+	}
+	defer func() {
+		if out, err := git(context.WithoutCancel(ctx), repo.Path, "worktree", "remove", "--force", worktree); err != nil {
+			log.Error("remove worktree", "err", err, "output", out)
+		}
+	}()
+
+	limit := station.TimeLimit
+	if limit <= 0 {
+		limit = DefaultTimeLimit
+	}
+	runCtx, cancel := context.WithTimeoutCause(ctx, limit, errTimeLimit)
+	defer cancel()
+	cmd := exec.CommandContext(runCtx, claude, claudeArgs(w, factory, station)...)
+	cmd.Dir = worktree
+	stderr := &tailBuffer{max: maxStderrBytes}
+	cmd.Stderr = stderr
+	killGroupOnCancel(cmd)
+	// A grandchild holding a pipe open must not keep Wait blocked once claude is gone.
+	cmd.WaitDelay = time.Second
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return fmt.Sprintf("Could not start claude: %v", err), nil, nil
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Sprintf("Could not start claude: %v", err), nil, nil
+	}
+	parser, done, readErr := r.readStream(ctx, runID, ref, stdout, log)
+	waitErr := cmd.Wait()
+	if readErr != nil {
+		return "", nil, readErr
+	}
+	_, sawResult := parser.Result()
+	switch {
+	case errors.Is(context.Cause(runCtx), errTimeLimit):
+		return "stopped at the time limit of " + formatLimit(limit), nil, nil
+	case parser.ResultError() != "":
+		return parser.ResultError(), nil, nil
+	case waitErr != nil:
+		return exitReason(stderr.String(), waitErr), nil, nil
+	case !sawResult || done == nil:
+		return "claude exited without a result", nil, nil
+	}
+	return "", done, nil
+}
+
+// exitReason is the first non-empty line claude printed to stderr, else how it exited.
+func exitReason(stderr string, waitErr error) string {
+	if line := firstNonEmptyLine(stderr); line != "" {
+		return line
+	}
+	var exitErr *exec.ExitError
+	if errors.As(waitErr, &exitErr) {
+		if code := exitErr.ExitCode(); code >= 0 {
+			return fmt.Sprintf("claude exited with code %d", code)
+		}
+		return "claude was stopped: " + exitErr.String()
+	}
+	return "claude failed: " + waitErr.Error()
+}
+
+// formatLimit is d without the zero units time.Duration's String adds, such as 1h for 1h0m0s.
+func formatLimit(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}
+
+// tailBuffer keeps the last max bytes written to it.
+type tailBuffer struct {
+	max int
+	buf []byte
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.buf = append(b.buf, p...)
+	if over := len(b.buf) - b.max; over > 0 {
+		b.buf = append(b.buf[:0], b.buf[over:]...)
+	}
+	return len(p), nil
+}
+
+func (b *tailBuffer) String() string {
+	return string(b.buf)
+}
+
+// readStream stores the entries of claude's output as they complete, and the result's tokens, and returns the parser
+// that read them and the done entry, held back unstored until claude's exit says whether the run is done. Its error is
+// only a failing store; a line it cannot read is logged and skipped.
+func (r *Runner) readStream(ctx context.Context, runID int64, ref string, stdout io.Reader, log *slog.Logger) (
+	*StreamParser, *Entry, error,
+) {
+	ctx = context.WithoutCancel(ctx)
+	parser := NewStreamParser(log)
+	var done *Entry
+	reader := bufio.NewReaderSize(stdout, 64<<10)
+	for {
+		line, tooLong, readErr := readLine(reader, maxLineBytes)
+		if tooLong {
+			log.Warn("skip a claude output line over the limit", "limit_bytes", maxLineBytes)
+		} else if len(line) > 0 {
+			entries, err := parser.Feed(line, r.now())
+			if err != nil {
+				return nil, nil, fmt.Errorf("read output of run %d: %w", runID, err)
+			}
+			for _, e := range entries {
+				if e.Kind == KindDone {
+					done = &e
+					continue
+				}
+				if err := r.addEntry(ctx, runID, ref, e); err != nil {
+					return nil, nil, err
+				}
+			}
+		}
+		if readErr != nil {
+			if !errors.Is(readErr, io.EOF) {
+				log.Warn("read claude output", "err", readErr)
+				// Drain the rest so claude is not blocked writing to a full pipe.
+				_, _ = io.Copy(io.Discard, stdout)
+			}
+			break
+		}
+	}
+	usage, sawResult := parser.Result()
+	if !sawResult {
+		return parser, done, nil
+	}
+	return parser, done, r.Store.SetRunTokens(ctx, runID, usage)
+}
+
+// readLine reads up to the next newline and returns the line without it, or tooLong and no line when it is longer than
+// limit, having read past it all the same so the next call starts on the following line.
+func readLine(r *bufio.Reader, limit int) (line []byte, tooLong bool, err error) {
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if !tooLong {
+			if len(line)+len(chunk) > limit+1 {
+				tooLong, line = true, nil
+			} else {
+				line = append(line, chunk...)
+			}
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		return bytes.TrimRight(line, "\r\n"), tooLong, err
+	}
+}
+
+func claudeArgs(w workitem.WorkItem, factory definition.Factory, station definition.Station) []string {
+	tools := append([]string{}, alwaysAllowed...)
+	for _, t := range station.Tools {
+		tools = append(tools, t.Name)
+	}
+	prompt := station.Prompt + "\n\n# " + w.Title + "\n\n" + w.Body
+	args := []string{
+		"-p", prompt, "--output-format", "stream-json", "--verbose", "--allowedTools", strings.Join(tools, ","),
+	}
+	model := station.Model
+	if model == "" {
+		model = factory.Model
+	}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	return args
+}
+
+func (r *Runner) station(w workitem.WorkItem) (definition.Factory, definition.Station, bool) {
+	for _, f := range r.Definition.Factories {
+		if f.Key != w.Factory {
+			continue
+		}
+		for _, st := range f.Stations {
+			if st.Name == w.Station {
+				return f, st, true
+			}
+		}
+	}
+	return definition.Factory{}, definition.Station{}, false
+}
+
+// GitHub treats owner/repo case-insensitively.
+func (r *Runner) repo(github string) (config.Repo, bool) {
+	for _, repo := range r.Repos {
+		if strings.EqualFold(repo.GitHub, github) {
+			return repo, true
+		}
+	}
+	return config.Repo{}, false
+}
+
+// addWorktree checks branch out at worktree. When an earlier run of the work item made the branch, it keeps its
+// commits so a retry goes on from them; else the branch is made new from the clone's HEAD, and git refuses a branch of
+// that name that is already there, as it is not this work item's.
+func addWorktree(ctx context.Context, clone, branch, worktree string, branchMade bool) (string, error) {
+	if !branchMade {
+		return git(ctx, clone, "worktree", "add", "-b", branch, worktree)
+	}
+	if _, err := git(ctx, clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
+		return git(ctx, clone, "worktree", "add", worktree, branch)
+	}
+	return git(ctx, clone, "worktree", "add", "-b", branch, worktree)
+}
+
+func git(ctx context.Context, dir string, args ...string) (string, error) {
+	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+	}
+	return string(out), nil
+}
+
+func firstLine(output string, err error) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(output), "\n")
+	if line = strings.TrimSpace(line); line != "" {
+		return line
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.String()
+	}
+	return err.Error()
+}
+
+func (r *Runner) now() time.Time {
+	if r.Now == nil {
+		return time.Now()
+	}
+	return r.Now()
+}

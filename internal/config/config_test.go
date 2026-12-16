@@ -17,6 +17,7 @@ func TestLoad_ReadsBackWhatWriteWrote(t *testing.T) {
 		Definition:      "/srv/home/definition",
 		Listen:          "127.0.0.1:5000",
 		SessionIdleDays: 30,
+		MaxWorking:      3,
 	}
 	if err := Write(path, want); err != nil {
 		t.Fatalf("write: %v", err)
@@ -60,12 +61,12 @@ func TestWrite_LeavesNoFileBehindWhenItCannotPutTheConfigInPlace(t *testing.T) {
 func TestWrite_ReplacesAnExistingConfig(t *testing.T) {
 	// Given a config file that is already there
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := Write(path, Config{Definition: "/old", SessionIdleDays: 90}); err != nil {
+	if err := Write(path, Config{Definition: "/old", SessionIdleDays: 90, MaxWorking: 2}); err != nil {
 		t.Fatal(err)
 	}
 
 	// When writing a new config over it
-	writeErr := Write(path, Config{Definition: "/new", SessionIdleDays: 90})
+	writeErr := Write(path, Config{Definition: "/new", SessionIdleDays: 90, MaxWorking: 2})
 
 	// Then the file holds the new config
 	if writeErr != nil {
@@ -80,8 +81,8 @@ func TestWrite_ReplacesAnExistingConfig(t *testing.T) {
 	}
 }
 
-func TestLoad_FillsTheDefaultsForMissingListenAndIdleDays(t *testing.T) {
-	// Given a config file without listen or session_idle_days
+func TestLoad_FillsTheDefaultsForMissingListenIdleDaysAndMaxWorking(t *testing.T) {
+	// Given a config file without listen, session_idle_days or max_working
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte("definition: /srv/home/definition\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -89,11 +90,11 @@ func TestLoad_FillsTheDefaultsForMissingListenAndIdleDays(t *testing.T) {
 
 	// When loading it
 	got, err := Load(path)
-	// Then listen and session_idle_days are the defaults
+	// Then listen, session_idle_days and max_working are the defaults
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	want := Config{Definition: "/srv/home/definition", Listen: "127.0.0.1:4600", SessionIdleDays: 90}
+	want := Config{Definition: "/srv/home/definition", Listen: "127.0.0.1:4600", SessionIdleDays: 90, MaxWorking: 2}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("config (-want +got):\n%s", diff)
 	}
@@ -164,5 +165,43 @@ func TestLoad_RejectsASessionIdleDaysThatIsNotAWholeNumberOfAtLeastOne(t *testin
 				t.Errorf("load error = %v, want one naming session_idle_days", err)
 			}
 		})
+	}
+}
+
+func TestLoad_RejectsAMaxWorkingThatIsNotAWholeNumberOfAtLeastOne(t *testing.T) {
+	for _, value := range []string{"0", "-1", "1.5", "two", `"2"`} {
+		t.Run(value, func(t *testing.T) {
+			// Given a config file with that max_working
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte("max_working: "+value+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			// When loading it
+			_, err := Load(path)
+
+			// Then it fails naming max_working
+			if err == nil || !strings.Contains(err.Error(), "max_working") {
+				t.Errorf("load error = %v, want one naming max_working", err)
+			}
+		})
+	}
+}
+
+func TestLoad_ReadsAMaxWorkingOfOne(t *testing.T) {
+	// Given a config file with max_working 1
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("max_working: 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When loading it
+	got, err := Load(path)
+	// Then max_working is 1
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got.MaxWorking != 1 {
+		t.Errorf("max_working = %d, want 1", got.MaxWorking)
 	}
 }

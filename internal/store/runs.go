@@ -1,0 +1,399 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/workitem"
+)
+
+// ErrNotFound is returned when no row matches.
+var ErrNotFound = errors.New("not found")
+
+// ListWaitingWorkItems returns the work items that have never had a run or whose latest run is queued, oldest
+// admission first.
+func (s *Store) ListWaitingWorkItems(ctx context.Context) ([]workitem.WorkItem, error) {
+	rows, err := New(s.reader).ListWaitingWorkItems(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list waiting work items: %w", err)
+	}
+	items := make([]workitem.WorkItem, 0, len(rows))
+	for _, row := range rows {
+		w, err := toWorkItem(row)
+		if err != nil {
+			return nil, fmt.Errorf("list waiting work items: %w", err)
+		}
+		items = append(items, w)
+	}
+	return items, nil
+}
+
+// QueueRun adds a queued run, at at, to the work item letter-number when its latest run has status after, bumps the
+// work item's seq and returns it. It answers run.ErrStatusDiffers when the latest run has another status or there is
+// none, and ErrNotFound for an unknown work item.
+func (s *Store) QueueRun(ctx context.Context, letter string, number int, after run.Status, at time.Time) (int64,
+	error,
+) {
+	ref := workitem.Ref(letter, number)
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("queue run of %s: %w", ref, err)
+	}
+	seq, err := queueRun(ctx, New(tx), letter, number, after, at)
+	if err != nil {
+		return 0, errors.Join(fmt.Errorf("queue run of %s: %w", ref, err), tx.Rollback())
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("queue run of %s: commit: %w", ref, err)
+	}
+	return seq, nil
+}
+
+func queueRun(ctx context.Context, q *Queries, letter string, number int, after run.Status, at time.Time) (int64,
+	error,
+) {
+	workItemID, err := q.WorkItemIDByRef(ctx, WorkItemIDByRefParams{
+		Letter: workitem.NormalLetter(letter), Number: int64(number),
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, err
+	}
+	latest, err := q.LatestRunOfWorkItem(ctx, workItemID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, run.ErrStatusDiffers
+	}
+	if err != nil {
+		return 0, fmt.Errorf("latest run: %w", err)
+	}
+	if run.Status(latest.Status) != after {
+		return 0, run.ErrStatusDiffers
+	}
+	runID, err := q.InsertQueuedRun(ctx, InsertQueuedRunParams{WorkItemID: workItemID, StartedAt: formatTime(at)})
+	if err != nil {
+		return 0, err
+	}
+	seq, err := q.BumpWorkItemSeqForRun(ctx, runID)
+	if err != nil {
+		return 0, fmt.Errorf("bump seq: %w", err)
+	}
+	return seq, nil
+}
+
+// StartRun moves the queued run of the work item letter-number to running, or stores a new running run when it has
+// none, started at at with first as its first entry, and returns the run's id and the work item's seq after the
+// entry. The entry bumps the seq; starting the run itself does not, as the item was already shown running.
+func (s *Store) StartRun(ctx context.Context, letter string, number int, at time.Time, first run.Entry) (runID,
+	seq int64, err error,
+) {
+	ref := workitem.Ref(letter, number)
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, 0, fmt.Errorf("start run of %s: %w", ref, err)
+	}
+	q := New(tx)
+	workItemID, err := q.WorkItemIDByRef(ctx, WorkItemIDByRefParams{
+		Letter: workitem.NormalLetter(letter), Number: int64(number),
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return 0, 0, errors.Join(fmt.Errorf("start run of %s: %w", ref, err), tx.Rollback())
+	}
+	runID, err = q.StartQueuedRun(ctx, StartQueuedRunParams{StartedAt: formatTime(at), WorkItemID: workItemID})
+	if errors.Is(err, sql.ErrNoRows) {
+		runID, err = q.InsertRun(ctx, InsertRunParams{WorkItemID: workItemID, StartedAt: formatTime(at)})
+	}
+	if err != nil {
+		return 0, 0, errors.Join(fmt.Errorf("start run of %s: %w", ref, err), tx.Rollback())
+	}
+	seq, err = addEntry(ctx, q, runID, first)
+	if err != nil {
+		return 0, 0, errors.Join(fmt.Errorf("start run of %s: %w", ref, err), tx.Rollback())
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, 0, fmt.Errorf("start run of %s: commit: %w", ref, err)
+	}
+	return runID, seq, nil
+}
+
+// AddRunEntry appends e to run runID and bumps its work item's seq, in one transaction, and returns the new seq.
+func (s *Store) AddRunEntry(ctx context.Context, runID int64, e run.Entry) (int64, error) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("add %s entry to run %d: %w", e.Kind, runID, err)
+	}
+	seq, err := addEntry(ctx, New(tx), runID, e)
+	if err != nil {
+		return 0, errors.Join(fmt.Errorf("add %s entry to run %d: %w", e.Kind, runID, err), tx.Rollback())
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("add %s entry to run %d: commit: %w", e.Kind, runID, err)
+	}
+	return seq, nil
+}
+
+func addEntry(ctx context.Context, q *Queries, runID int64, e run.Entry) (int64, error) {
+	seq, err := q.BumpWorkItemSeqForRun(ctx, runID)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("bump seq: %w", err)
+	}
+	err = q.InsertRunEntry(ctx, InsertRunEntryParams{
+		RunID: runID, Seq: seq, Kind: e.Kind, Data: string(e.Data), CreatedAt: formatTime(e.At),
+	})
+	if err != nil {
+		return 0, err
+	}
+	return seq, nil
+}
+
+// EndRun moves the running run runID to status (done or failed) at at, with reason when it failed, bumps its work
+// item's seq and returns the new seq. A run already ended is left as it is and answers ErrNotFound.
+func (s *Store) EndRun(ctx context.Context, runID int64, status run.Status, reason string, at time.Time) (int64,
+	error,
+) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("end run %d: %w", runID, err)
+	}
+	seq, err := finishRun(ctx, New(tx), runID, status, reason, at)
+	if err != nil {
+		return 0, errors.Join(fmt.Errorf("end run %d: %w", runID, err), tx.Rollback())
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("end run %d: commit: %w", runID, err)
+	}
+	return seq, nil
+}
+
+// EndRunWithEntry appends the run's last entry and ends it as EndRun does, in one transaction, so a reader never sees
+// the entry without the end or the end without the entry. It returns the seq of the entry and of the end.
+func (s *Store) EndRunWithEntry(ctx context.Context, runID int64, last run.Entry, status run.Status, reason string,
+	at time.Time,
+) (entrySeq, endSeq int64, err error) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, 0, fmt.Errorf("end run %d: %w", runID, err)
+	}
+	q := New(tx)
+	entrySeq, err = addEntry(ctx, q, runID, last)
+	if err != nil {
+		return 0, 0, errors.Join(fmt.Errorf("end run %d: add %s entry: %w", runID, last.Kind, err), tx.Rollback())
+	}
+	endSeq, err = finishRun(ctx, q, runID, status, reason, at)
+	if err != nil {
+		return 0, 0, errors.Join(fmt.Errorf("end run %d: %w", runID, err), tx.Rollback())
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, 0, fmt.Errorf("end run %d: commit: %w", runID, err)
+	}
+	return entrySeq, endSeq, nil
+}
+
+func finishRun(ctx context.Context, q *Queries, runID int64, status run.Status, reason string, at time.Time) (int64,
+	error,
+) {
+	n, err := q.EndRun(ctx, EndRunParams{
+		Status: string(status), FailureReason: reason, EndedAt: sql.NullString{String: formatTime(at), Valid: true},
+		ID: runID,
+	})
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return 0, err
+	}
+	seq, err := q.BumpWorkItemSeqForRun(ctx, runID)
+	if err != nil {
+		return 0, fmt.Errorf("bump seq: %w", err)
+	}
+	return seq, nil
+}
+
+// BranchMade reports whether an earlier run of run runID's work item made its branch; an unknown run answers
+// ErrNotFound.
+func (s *Store) BranchMade(ctx context.Context, runID int64) (bool, error) {
+	made, err := New(s.reader).WorkItemBranchMadeForRun(ctx, runID)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("read branch of run %d: %w", runID, err)
+	}
+	return made != 0, nil
+}
+
+// MarkBranchMade records that run runID made its work item's branch; an unknown run answers ErrNotFound.
+func (s *Store) MarkBranchMade(ctx context.Context, runID int64) error {
+	n, err := New(s.writer).MarkWorkItemBranchMadeForRun(ctx, runID)
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("mark branch of run %d: %w", runID, err)
+	}
+	return nil
+}
+
+// SetRunTokens stores the input and output tokens of run runID's result; an unknown run answers ErrNotFound.
+func (s *Store) SetRunTokens(ctx context.Context, runID int64, usage run.Usage) error {
+	n, err := New(s.writer).SetRunTokens(ctx, SetRunTokensParams{
+		InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, ID: runID,
+	})
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("set tokens of run %d: %w", runID, err)
+	}
+	return nil
+}
+
+// ListRunningRuns returns every running run with its work item's reference and repository, oldest first.
+func (s *Store) ListRunningRuns(ctx context.Context) ([]run.RunningRun, error) {
+	rows, err := New(s.reader).ListRunningRuns(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list running runs: %w", err)
+	}
+	runs := make([]run.RunningRun, 0, len(rows))
+	for _, row := range rows {
+		runs = append(runs, run.RunningRun{ID: row.ID, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo})
+	}
+	return runs, nil
+}
+
+// WorkItemRun is a work item with its latest run, when it has one.
+type WorkItemRun struct {
+	Item workitem.WorkItem
+	Run  *run.Run
+}
+
+// ListWorkItemsWithRuns returns every work item with its latest run, newest admission first.
+func (s *Store) ListWorkItemsWithRuns(ctx context.Context) ([]WorkItemRun, error) {
+	tx, err := s.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("list work items with runs: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := New(tx)
+	rows, err := q.ListWorkItems(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list work items with runs: %w", err)
+	}
+	runRows, err := q.ListLatestRuns(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list work items with runs: %w", err)
+	}
+	latest := make(map[int64]*run.Run, len(runRows))
+	for _, row := range runRows {
+		r, err := toRun(row)
+		if err != nil {
+			return nil, fmt.Errorf("list work items with runs: %w", err)
+		}
+		latest[row.WorkItemID] = &r
+	}
+	items := make([]WorkItemRun, 0, len(rows))
+	for _, row := range rows {
+		w, err := toWorkItem(row)
+		if err != nil {
+			return nil, fmt.Errorf("list work items with runs: %w", err)
+		}
+		items = append(items, WorkItemRun{Item: w, Run: latest[row.ID]})
+	}
+	return items, nil
+}
+
+// WorkItemDetail is a work item with its change count, and its latest run with that run's entries when it has one.
+type WorkItemDetail struct {
+	Item    workitem.WorkItem
+	Seq     int64
+	Run     *run.Run
+	Entries []run.Entry
+}
+
+// WorkItemDetail returns the work item letter-number read in one snapshot, or ErrNotFound when there is none.
+func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (WorkItemDetail, error) {
+	ref := workitem.Ref(letter, number)
+	tx, err := s.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return WorkItemDetail{}, fmt.Errorf("read work item %s: %w", ref, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := New(tx)
+	row, err := q.GetWorkItemByRef(ctx, GetWorkItemByRefParams{
+		Letter: workitem.NormalLetter(letter), Number: int64(number),
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return WorkItemDetail{}, fmt.Errorf("read work item %s: %w", ref, err)
+	}
+	w, err := toWorkItem(row)
+	if err != nil {
+		return WorkItemDetail{}, fmt.Errorf("read work item %s: %w", ref, err)
+	}
+	detail := WorkItemDetail{Item: w, Seq: row.Seq}
+	runRow, err := q.LatestRunOfWorkItem(ctx, row.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return detail, nil
+	}
+	if err != nil {
+		return WorkItemDetail{}, fmt.Errorf("read work item %s: latest run: %w", ref, err)
+	}
+	r, err := toRun(runRow)
+	if err != nil {
+		return WorkItemDetail{}, fmt.Errorf("read work item %s: %w", ref, err)
+	}
+	detail.Run = &r
+	entryRows, err := q.ListRunEntries(ctx, runRow.ID)
+	if err != nil {
+		return WorkItemDetail{}, fmt.Errorf("read work item %s: entries: %w", ref, err)
+	}
+	detail.Entries = make([]run.Entry, 0, len(entryRows))
+	for _, er := range entryRows {
+		at, err := time.Parse(time.RFC3339, er.CreatedAt)
+		if err != nil {
+			return WorkItemDetail{}, fmt.Errorf("read work item %s: entry %d created_at %q: %w", ref, er.ID,
+				er.CreatedAt, err)
+		}
+		detail.Entries = append(detail.Entries, run.Entry{Seq: er.Seq, Kind: er.Kind, Data: []byte(er.Data), At: at})
+	}
+	return detail, nil
+}
+
+func toRun(row Run) (run.Run, error) {
+	started, err := time.Parse(time.RFC3339, row.StartedAt)
+	if err != nil {
+		return run.Run{}, fmt.Errorf("run %d started_at %q: %w", row.ID, row.StartedAt, err)
+	}
+	r := run.Run{
+		ID:            row.ID,
+		Status:        run.Status(row.Status),
+		FailureReason: row.FailureReason,
+		StartedAt:     started,
+		InputTokens:   row.InputTokens,
+		OutputTokens:  row.OutputTokens,
+	}
+	if row.EndedAt.Valid {
+		r.EndedAt, err = time.Parse(time.RFC3339, row.EndedAt.String)
+		if err != nil {
+			return run.Run{}, fmt.Errorf("run %d ended_at %q: %w", row.ID, row.EndedAt.String, err)
+		}
+	}
+	return r, nil
+}
+
+func formatTime(t time.Time) string {
+	return t.UTC().Format(time.RFC3339)
+}

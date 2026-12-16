@@ -1,0 +1,125 @@
+// Package run runs a work item's agent at its station: a git worktree, `claude -p` in it, its output stream stored as
+// entries, and the run's end state.
+package run
+
+import (
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+// Status is where a run stands.
+type Status string
+
+// A run is queued until the runner starts it, running until claude exits, then done or failed.
+const (
+	Queued  Status = "queued"
+	Running Status = "running"
+	Done    Status = "done"
+	Failed  Status = "failed"
+)
+
+// ErrStatusDiffers is a store's answer when a work item's latest run does not have the status a change requires.
+var ErrStatusDiffers = errors.New("the latest run's status differs")
+
+// ErrNotRetryable is Retry's answer for a work item whose latest run has not failed.
+var ErrNotRetryable = errors.New("only a work item whose latest run failed can be retried")
+
+// The kinds of entry a run holds.
+const (
+	KindIssue   = "issue"
+	KindMessage = "message"
+	KindTools   = "tools"
+	KindDone    = "done"
+	KindFailed  = "failed"
+)
+
+// Run is one agent run of a work item at a station.
+type Run struct {
+	ID            int64
+	Status        Status
+	FailureReason string
+	StartedAt     time.Time
+	// EndedAt is zero while the run is running.
+	EndedAt      time.Time
+	InputTokens  int64
+	OutputTokens int64
+}
+
+// Elapsed is how long the run has taken: up to now while running, else up to its end.
+func (r Run) Elapsed(now time.Time) time.Duration {
+	if r.EndedAt.IsZero() {
+		return now.Sub(r.StartedAt)
+	}
+	return r.EndedAt.Sub(r.StartedAt)
+}
+
+// RunningRun is a running run with its work item letter-number and the work item's GitHub repository.
+type RunningRun struct {
+	ID     int64
+	Letter string
+	Number int
+	Repo   string
+}
+
+// Entry is one thing that happened in a run, oldest first: the issue it started from, a message, the outcome.
+type Entry struct {
+	// Seq is the work item's change count once the entry was added.
+	Seq  int64
+	Kind string
+	// Data is the entry's fields as a JSON object, in the shape of RunEntryWire in web/src/types.ts without kind.
+	Data json.RawMessage
+	At   time.Time
+}
+
+// IssueData is an issue entry's data: the issue the run started from and the label that started it.
+type IssueData struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+	Label string `json:"label"`
+	At    string `json:"at"`
+}
+
+// MessageData is a message entry's data: text the agent wrote.
+type MessageData struct {
+	Text string `json:"text"`
+}
+
+// ToolsData is a tools entry's data: the tool calls of one assistant message with their results, in order.
+type ToolsData struct {
+	Tools []ToolCall `json:"tools"`
+}
+
+// The states of a finished tool call.
+const (
+	ToolOK     = "ok"
+	ToolFailed = "failed"
+)
+
+// ToolCall is one tool call in the shape of ToolCallWire in web/src/types.ts: the tool, what it was called on and the
+// first line of its result.
+type ToolCall struct {
+	Name   string `json:"name"`
+	Arg    string `json:"arg"`
+	Detail string `json:"detail"`
+	State  string `json:"state"`
+}
+
+// EndData is a done or failed entry's data: when the run ended and the agent's final text or why it failed.
+type EndData struct {
+	At   string `json:"at"`
+	Text string `json:"text"`
+}
+
+// NewEntry is an entry of kind with data encoded as JSON, made at at.
+func NewEntry(kind string, data any, at time.Time) (Entry, error) {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return Entry{}, err
+	}
+	return Entry{Kind: kind, Data: raw, At: at}, nil
+}
+
+func formatTime(t time.Time) string {
+	return t.UTC().Format(time.RFC3339)
+}

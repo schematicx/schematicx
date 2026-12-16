@@ -1,0 +1,320 @@
+package httpapi_test
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/workitem"
+)
+
+// WorkItem is exported so cmp can compare the embedded fields.
+type WorkItem = workItemWire
+
+// workItemDetailResponse mirrors WorkItemDetailResponse in web/src/types.ts.
+type workItemDetailResponse struct {
+	WorkItem
+	Seq int64   `json:"seq"`
+	Run runWire `json:"run"`
+}
+
+// runWire mirrors RunWire in web/src/types.ts, with entries left as JSON objects.
+type runWire struct {
+	StartedAt      string           `json:"startedAt"`
+	EndedAt        string           `json:"endedAt,omitempty"`
+	ElapsedSeconds int64            `json:"elapsedSeconds"`
+	FailureReason  string           `json:"failureReason,omitempty"`
+	Entries        []map[string]any `json:"entries"`
+}
+
+func getAuthed(t *testing.T, f fixture, path string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.server.URL+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := sessionCookie(t, f.server)
+	req.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
+	resp, err := f.server.Client().Do(req)
+	if err != nil {
+		t.Fatalf("GET %s: %v", path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read GET %s: %v", path, err)
+	}
+	return resp.StatusCode, string(body)
+}
+
+func decodeDetail(t *testing.T, body string) workItemDetailResponse {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(body))
+	dec.DisallowUnknownFields()
+	var got workItemDetailResponse
+	if err := dec.Decode(&got); err != nil {
+		t.Fatalf("decode %q: %v", body, err)
+	}
+	return got
+}
+
+func entry(t *testing.T, kind string, data any, at time.Time) run.Entry {
+	t.Helper()
+	e, err := run.NewEntry(kind, data, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// insertDoneRun stores G-1, admitted 10 minutes before now, with a run started 8 minutes before now that holds an
+// issue, a message and a done entry and ended done 3 minutes before now.
+func insertDoneRun(t *testing.T, f fixture) {
+	t.Helper()
+	admitted := start.Add(-10 * time.Minute)
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Body: "No label.",
+		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "implement", CreatedAt: admitted,
+	})
+	started, ended := start.Add(-8*time.Minute), start.Add(-3*time.Minute)
+	runID, _, err := f.store.StartRun(t.Context(), "G", 1, started, entry(t, run.KindIssue, run.IssueData{
+		Title: "Label the button", Body: "No label.", Label: "ready", At: "2026-12-16T08:52:00Z",
+	}, started))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if _, err := f.store.AddRunEntry(t.Context(), runID,
+		entry(t, run.KindMessage, run.MessageData{Text: "Adding the label."}, started)); err != nil {
+		t.Fatalf("add message: %v", err)
+	}
+	if _, err := f.store.AddRunEntry(t.Context(), runID,
+		entry(t, run.KindDone, run.EndData{At: "2026-12-16T08:57:00Z", Text: "Labelled."}, ended)); err != nil {
+		t.Fatalf("add done: %v", err)
+	}
+	if _, err := f.store.EndRun(t.Context(), runID, run.Done, "", ended); err != nil {
+		t.Fatalf("end run: %v", err)
+	}
+}
+
+func TestGetWorkItem_AnswersTheRunWithItsEntriesAndTheChangeCount(t *testing.T) {
+	// Given a session and G-1 whose run holds three entries and ended done
+	f := newServer(t)
+	insertDoneRun(t, f)
+
+	// When getting g-1, the letter in lower case
+	code, body := getAuthed(t, f, "/api/work-items/g-1")
+
+	// Then it answers 200 with the done run, its entries as RunEntryWire and seq 4 for three entries and one status
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items/g-1 = %d %q, want 200", code, body)
+	}
+	want := workItemDetailResponse{
+		WorkItem: WorkItem{
+			ID: "G-1", Issue: 7, Title: "Label the button", Repo: "acme/widgets", Station: "implement",
+			Status: "done", StartedAt: "2026-12-16T08:52:00Z",
+		},
+		Seq: 4,
+		Run: runWire{
+			StartedAt: "2026-12-16T08:52:00Z", EndedAt: "2026-12-16T08:57:00Z", ElapsedSeconds: 300,
+			Entries: []map[string]any{
+				{
+					"kind": "issue", "title": "Label the button", "body": "No label.", "label": "ready",
+					"at": "2026-12-16T08:52:00Z",
+				},
+				{"kind": "message", "text": "Adding the label."},
+				{"kind": "done", "at": "2026-12-16T08:57:00Z", "text": "Labelled."},
+			},
+		},
+	}
+	if diff := cmp.Diff(want, decodeDetail(t, body)); diff != "" {
+		t.Errorf("work item (-want +got):\n%s", diff)
+	}
+}
+
+func TestGetWorkItem_AnswersAToolsEntryAsRunEntryWire(t *testing.T) {
+	// Given a session and G-1 whose running run holds a tools entry with an ok and a failed tool call
+	f := newServer(t)
+	admitted := start.Add(-5 * time.Minute)
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Body: "No label.",
+		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "implement", CreatedAt: admitted,
+	})
+	runID, _, err := f.store.StartRun(t.Context(), "G", 1, admitted, entry(t, run.KindIssue, run.IssueData{
+		Title: "Label the button", Body: "No label.", Label: "ready", At: "2026-12-16T08:55:00Z",
+	}, admitted))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	tools := run.ToolsData{Tools: []run.ToolCall{
+		{Name: "Read", Arg: "web/src/Button.tsx", Detail: "export function Button() {", State: run.ToolOK},
+		{Name: "Bash", Arg: "npm test", Detail: "npm ERR! missing script: test", State: run.ToolFailed},
+	}}
+	if _, err := f.store.AddRunEntry(t.Context(), runID, entry(t, run.KindTools, tools, admitted)); err != nil {
+		t.Fatalf("add tools: %v", err)
+	}
+
+	// When getting G-1
+	code, body := getAuthed(t, f, "/api/work-items/G-1")
+
+	// Then the second entry is the tools entry with each call's name, arg, detail and state
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
+	}
+	entries := decodeDetail(t, body).Run.Entries
+	if len(entries) != 2 {
+		t.Fatalf("entries = %v, want the issue and the tools entry", entries)
+	}
+	want := map[string]any{"kind": "tools", "tools": []any{
+		map[string]any{
+			"name": "Read", "arg": "web/src/Button.tsx", "detail": "export function Button() {", "state": "ok",
+		},
+		map[string]any{"name": "Bash", "arg": "npm test", "detail": "npm ERR! missing script: test", "state": "failed"},
+	}}
+	if diff := cmp.Diff(want, entries[1]); diff != "" {
+		t.Errorf("tools entry (-want +got):\n%s", diff)
+	}
+}
+
+func TestGetWorkItem_ShowsAWorkItemWithoutARunAsRunningSinceItsAdmission(t *testing.T) {
+	// Given a session and G-1 admitted 5 minutes before now, with no run yet
+	f := newServer(t)
+	admitted := start.Add(-5 * time.Minute)
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Body: "No label.",
+		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "implement", CreatedAt: admitted,
+	})
+
+	// When getting G-1
+	code, body := getAuthed(t, f, "/api/work-items/G-1")
+
+	// Then it answers 200, running since its admission, with a run without entries
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
+	}
+	elapsed := 300
+	want := workItemDetailResponse{
+		WorkItem: WorkItem{
+			ID: "G-1", Issue: 7, Title: "Label the button", Repo: "acme/widgets", Station: "implement",
+			Status: "running", StartedAt: "2026-12-16T08:55:00Z", ElapsedSeconds: &elapsed,
+		},
+		Run: runWire{StartedAt: "2026-12-16T08:55:00Z", ElapsedSeconds: 300, Entries: []map[string]any{}},
+	}
+	if diff := cmp.Diff(want, decodeDetail(t, body)); diff != "" {
+		t.Errorf("work item (-want +got):\n%s", diff)
+	}
+}
+
+func TestGetWorkItem_AnswersAnUnknownReferenceWith404(t *testing.T) {
+	// Given a session and G-1 stored
+	f := newServer(t)
+	insertDoneRun(t, f)
+
+	// When getting G-999
+	code, body := getAuthed(t, f, "/api/work-items/G-999")
+
+	// Then it answers 404
+	if code != http.StatusNotFound {
+		t.Errorf("GET /api/work-items/G-999 = %d %q, want 404", code, body)
+	}
+}
+
+func TestListWorkItems_ShowsAWorkItemWhoseRunIsDoneAsDoneWithoutElapsedSeconds(t *testing.T) {
+	// Given a session and G-1 whose run started 8 minutes before now and ended done
+	f := newServer(t)
+	insertDoneRun(t, f)
+
+	// When getting the work items
+	code, body := getWorkItems(t, f)
+
+	// Then G-1 is done, started when its run started, without elapsedSeconds
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+	}
+	want := []workItemWire{{
+		ID: "G-1", Issue: 7, Title: "Label the button", Repo: "acme/widgets", Station: "implement", Status: "done",
+		StartedAt: "2026-12-16T08:52:00Z",
+	}}
+	if diff := cmp.Diff(want, decodeWorkItems(t, body).Items); diff != "" {
+		t.Errorf("items (-want +got):\n%s", diff)
+	}
+}
+
+// insertFailedRun stores G-1, admitted 10 minutes before now, with a run started 8 minutes before now that ended
+// failed 3 minutes before now, saying boom: bad credentials.
+func insertFailedRun(t *testing.T, f fixture) {
+	t.Helper()
+	admitted := start.Add(-10 * time.Minute)
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Body: "No label.",
+		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "implement", CreatedAt: admitted,
+	})
+	started, ended := start.Add(-8*time.Minute), start.Add(-3*time.Minute)
+	runID, _, err := f.store.StartRun(t.Context(), "G", 1, started, entry(t, run.KindIssue, run.IssueData{
+		Title: "Label the button", Body: "No label.", Label: "ready", At: "2026-12-16T08:52:00Z",
+	}, started))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	reason := "boom: bad credentials"
+	if _, err := f.store.AddRunEntry(t.Context(), runID,
+		entry(t, run.KindFailed, run.EndData{At: "2026-12-16T08:57:00Z", Text: reason}, ended)); err != nil {
+		t.Fatalf("add failed: %v", err)
+	}
+	if _, err := f.store.EndRun(t.Context(), runID, run.Failed, reason, ended); err != nil {
+		t.Fatalf("end run: %v", err)
+	}
+}
+
+func TestGetWorkItem_AnswersAFailedRunWithItsEndAndFailureReason(t *testing.T) {
+	// Given a session and G-1 whose run ended failed with boom: bad credentials
+	f := newServer(t)
+	insertFailedRun(t, f)
+
+	// When getting G-1
+	code, body := getAuthed(t, f, "/api/work-items/G-1")
+
+	// Then it answers the work item as failed, and the run with its end, its reason and the failed entry
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
+	}
+	got := decodeDetail(t, body)
+	if got.Status != "failed" {
+		t.Errorf("status = %q, want failed", got.Status)
+	}
+	if got.Run.EndedAt != "2026-12-16T08:57:00Z" || got.Run.FailureReason != "boom: bad credentials" {
+		t.Errorf("run ended %q with reason %q, want 2026-12-16T08:57:00Z and boom: bad credentials",
+			got.Run.EndedAt, got.Run.FailureReason)
+	}
+	last := got.Run.Entries[len(got.Run.Entries)-1]
+	want := map[string]any{"kind": "failed", "at": "2026-12-16T08:57:00Z", "text": "boom: bad credentials"}
+	if diff := cmp.Diff(want, last); diff != "" {
+		t.Errorf("last entry (-want +got):\n%s", diff)
+	}
+}
+
+func TestListWorkItems_ShowsAWorkItemWhoseRunFailedAsFailed(t *testing.T) {
+	// Given a session and G-1 whose run ended failed
+	f := newServer(t)
+	insertFailedRun(t, f)
+
+	// When getting the work items
+	code, body := getWorkItems(t, f)
+
+	// Then G-1 is failed, without elapsedSeconds
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+	}
+	want := []workItemWire{{
+		ID: "G-1", Issue: 7, Title: "Label the button", Repo: "acme/widgets", Station: "implement", Status: "failed",
+		StartedAt: "2026-12-16T08:52:00Z",
+	}}
+	if diff := cmp.Diff(want, decodeWorkItems(t, body).Items); diff != "" {
+		t.Errorf("items (-want +got):\n%s", diff)
+	}
+}
