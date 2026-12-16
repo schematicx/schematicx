@@ -116,6 +116,8 @@ trusted_logins: [alice, bob]
 
 `push_branch` pushes new commits on the work item's branch onto its open pull request, for a station that comes back to a PR, such as build after review. It takes no arguments. It makes the same checks as `open_pr` (on the work item's branch, a clean tree, commits beyond `origin/<default>`), then refuses when the branch has no open PR, answering that `open_pr` opens one. It never force-pushes: a rejected push, such as when the remote branch has moved, is an error answer carrying git's message. It answers the pushed commit and the PR's number. At a station that lists `push_branch`, `finish` is refused while the worktree has anything unpushed: uncommitted changes, or commits that `origin/<branch>` does not have.
 
+`read_pr` reads the work item's stored pull request, for review and build stations. It takes no arguments. It answers the PR's diff inside a `<pr_diff>` tag, then its review threads inside a `<review_threads>` tag, one block per thread with its path, line and whether it is resolved, and each comment's author and body. Only comments by trusted logins (the token's login and `trusted_logins`) are shown, so a stranger's comment cannot steer the agent; a last line says how many comments were left out. `<`, `>` and `&` in the text are escaped, so the agent reads it as data, not instructions. An argument, a work item with no PR yet, more than 100 review threads, or a GitHub failure is an error answer naming it.
+
 ## pr-summary.md
 
 The prompt that writes the description of each PR the factory opens. Optional: without it, a built-in prompt is used.
