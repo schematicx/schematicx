@@ -252,13 +252,13 @@ func (r *Runner) Recover(ctx context.Context) error {
 	}
 	for _, rr := range running {
 		ref := workitem.Ref(rr.Letter, rr.Number)
-		if err := r.end(ctx, rr.ID, ref, RestartReason, nil); err != nil {
-			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
-		}
 		if err := r.claimBranch(ctx, rr.ID, ref); err != nil {
 			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
 		}
 		r.removeWorktree(ctx, rr.Repo, ref)
+		if err := r.end(ctx, rr.ID, ref, RestartReason, nil); err != nil {
+			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
+		}
 	}
 	if len(running) == 0 {
 		return nil
@@ -285,8 +285,9 @@ func onBranch(ctx context.Context, worktree, branch string) bool {
 	if _, err := os.Stat(worktree); err != nil {
 		return false
 	}
-	out, err := git(ctx, worktree, "symbolic-ref", "--short", "HEAD")
-	return err == nil && strings.TrimSpace(out) == branch
+	// Not --short: git prints heads/<branch> for it when a tag shares the branch's name.
+	out, err := git(ctx, worktree, "symbolic-ref", "HEAD")
+	return err == nil && strings.TrimSpace(out) == "refs/heads/"+branch
 }
 
 // removeWorktree removes the worktree of the work item ref from the clone of repo, when it is still there.
