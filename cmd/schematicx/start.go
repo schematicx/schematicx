@@ -56,9 +56,34 @@ func lockServer(home string) (unlock func(), err error) {
 	return func() { _ = f.Close() }, nil
 }
 
+// isLoopbackListen reports whether addr's host is localhost or a loopback IP, so only this machine may reach it.
+func isLoopbackListen(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// browserURL is the address to open for a listener; a wildcard host is not openable, so it becomes localhost.
+func browserURL(addr net.Addr) string {
+	host, port, err := net.SplitHostPort(addr.String())
+	if err != nil {
+		return fmt.Sprintf("http://%s/", addr)
+	}
+	if host == "" || net.ParseIP(host).IsUnspecified() {
+		return "http://" + net.JoinHostPort("localhost", port) + "/"
+	}
+	return fmt.Sprintf("http://%s/", addr)
+}
+
 // start serves the home's client and API on the config's listen address until SIGINT or SIGTERM, printing only the
-// address to stdout and warning on stderr when the address is not config.DefaultListen. It returns 2 when the config
-// or the definition is invalid, and 1 when the home has no config or anything else fails before serving.
+// address to stdout and warning on stderr when the address's host is not loopback. It returns 2 when the config or the
+// definition is invalid, and 1 when the home has no config or anything else fails before serving.
 func start(opts startOptions, stdout, stderr io.Writer, logger *slog.Logger) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -147,7 +172,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		printDefinitionError(stderr, cfg.Definition, err)
 		return 2
 	}
-	if cfg.Listen != config.DefaultListen {
+	if !isLoopbackListen(cfg.Listen) {
 		fmt.Fprintf(stderr, "warning: listening on %s, which more than this machine may reach; sessions last %d days\n",
 			cfg.Listen, cfg.SessionIdleDays)
 	}
@@ -215,7 +240,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		stopRunning()
 		<-ran
 	}()
-	fmt.Fprintf(stdout, "http://%s/\n", listener.Addr())
+	fmt.Fprintln(stdout, browserURL(listener.Addr()))
 	select {
 	case err := <-served:
 		fmt.Fprintf(stderr, "serve on %s: %v\n", listener.Addr(), err)
