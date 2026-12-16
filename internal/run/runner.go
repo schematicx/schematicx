@@ -128,6 +128,8 @@ type Runner struct {
 	Labels workitem.Labeler
 	// Pulls finds and opens the work item's PR for open_pr and the finish check; nil answers both an error.
 	Pulls Pulls
+	// Trust tells whose review comments read_pr shows; nil trusts nobody.
+	Trust Trust
 	// PRSummaryLimit is how long claude may take to write a PR's summary; zero means DefaultPRSummaryLimit.
 	PRSummaryLimit time.Duration
 

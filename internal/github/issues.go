@@ -211,6 +211,42 @@ func (c *Client) get(ctx context.Context, getURL string, into any) (string, erro
 // stalls past the client's timeout is a *BodyReadError; a whole body that is not the expected JSON stays a JSON syntax
 // or type error.
 func (c *Client) send(ctx context.Context, method, reqURL string, body, into any) (string, error) {
+	var decode func(r io.Reader, path string) error
+	if into != nil {
+		decode = func(r io.Reader, path string) error {
+			if err := json.NewDecoder(r).Decode(into); err != nil {
+				var syntax *json.SyntaxError
+				var typeErr *json.UnmarshalTypeError
+				if errors.As(err, &syntax) || errors.As(err, &typeErr) {
+					return fmt.Errorf("decode %s %s: %w", method, path, err)
+				}
+				return &BodyReadError{Method: method, Path: path, Err: err}
+			}
+			return nil
+		}
+	}
+	return c.request(ctx, method, reqURL, "application/vnd.github+json", body, decode)
+}
+
+// getRaw returns the body GitHub answers at getURL asked for the media type accept, failing as send does.
+func (c *Client) getRaw(ctx context.Context, getURL, accept string) (string, error) {
+	var text string
+	_, err := c.request(ctx, http.MethodGet, getURL, accept, nil, func(r io.Reader, path string) error {
+		raw, err := io.ReadAll(r)
+		if err != nil {
+			return &BodyReadError{Method: http.MethodGet, Path: path, Err: err}
+		}
+		text = string(raw)
+		return nil
+	})
+	return text, err
+}
+
+// request makes the request send describes with accept as its Accept header and hands a successful answer's body to
+// read when it is not nil.
+func (c *Client) request(ctx context.Context, method, reqURL, accept string, body any,
+	read func(r io.Reader, path string) error,
+) (string, error) {
 	token, source, err := c.token(ctx)
 	if err != nil {
 		return "", err
@@ -228,7 +264,7 @@ func (c *Client) send(ctx context.Context, method, reqURL string, body, into any
 		return "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", accept)
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -255,16 +291,11 @@ func (c *Client) send(ctx context.Context, method, reqURL string, body, into any
 			Detail: strings.TrimSpace(string(detail)),
 		}
 	}
-	if into == nil || resp.StatusCode == http.StatusNoContent {
+	if read == nil || resp.StatusCode == http.StatusNoContent {
 		return resp.Header.Get("Link"), nil
 	}
-	if err := json.NewDecoder(resp.Body).Decode(into); err != nil {
-		var syntax *json.SyntaxError
-		var typeErr *json.UnmarshalTypeError
-		if errors.As(err, &syntax) || errors.As(err, &typeErr) {
-			return "", fmt.Errorf("decode %s %s: %w", method, req.URL.Path, err)
-		}
-		return "", &BodyReadError{Method: method, Path: req.URL.Path, Err: err}
+	if err := read(resp.Body, req.URL.Path); err != nil {
+		return "", err
 	}
 	return resp.Header.Get("Link"), nil
 }

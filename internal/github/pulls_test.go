@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -110,5 +111,97 @@ func TestFindPullRequest_AnswersNilWhenTheBranchHasNoPR(t *testing.T) {
 	// Then the answer is nil without an error
 	if err != nil || pr != nil {
 		t.Errorf("FindPullRequest = %+v, %v, want nil, nil", pr, err)
+	}
+}
+
+func TestPullRequestDiff_AsksForTheDiffMediaTypeAndAnswersTheRawText(t *testing.T) {
+	// Given a fake GitHub that answers PR #12's diff only when asked for the diff media type
+	const diff = "diff --git a/x.go b/x.go\n+added\n"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/acme/widgets/pulls/12" || r.Header.Get("Accept") != "application/vnd.github.diff" {
+			http.Error(w, "unexpected request", http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(diff))
+	}))
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When reading PR #12's diff
+	got, err := client.PullRequestDiff(t.Context(), "acme/widgets", 12)
+	// Then the answer is the diff's text as GitHub sent it
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != diff {
+		t.Errorf("diff = %q, want %q", got, diff)
+	}
+}
+
+func TestReviewThreads_PostsTheQueryToGraphQLAndAnswersEachThreadWithItsComments(t *testing.T) {
+	// Given a fake GitHub whose GraphQL answer has one resolved thread with two comments, one by a deleted account
+	fake := &pullGitHub{answer: `{"data":{"repository":{"pullRequest":{"reviewThreads":{` +
+		`"pageInfo":{"hasNextPage":false},"nodes":[{"path":"x.go","line":4,"isResolved":true,"comments":{"nodes":[` +
+		`{"author":{"login":"alice"},"body":"Rename this."},{"author":null,"body":"Gone."}]}}]}}}}}`}
+	client := newPullClient(t, fake)
+
+	// When reading PR #12's review threads
+	threads, err := client.ReviewThreads(t.Context(), "acme/widgets", 12)
+	// Then one POST to /graphql names the repo and PR, and the answer is the thread with both comments
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.requests) != 1 || fake.requests[0].Method != http.MethodPost || fake.requests[0].Path != "/graphql" {
+		t.Fatalf("requests = %+v, want one POST /graphql", fake.requests)
+	}
+	var body struct {
+		Variables map[string]any `json:"variables"`
+	}
+	if err := json.Unmarshal([]byte(fake.requests[0].Body), &body); err != nil {
+		t.Fatalf("body %q: %v", fake.requests[0].Body, err)
+	}
+	wantVars := map[string]any{"owner": "acme", "name": "widgets", "number": float64(12)}
+	if diff := cmp.Diff(wantVars, body.Variables); diff != "" {
+		t.Errorf("variables (-want +got):\n%s", diff)
+	}
+	want := []github.ReviewThread{{Path: "x.go", Line: 4, Resolved: true, Comments: []github.ReviewComment{
+		{Author: "alice", Body: "Rename this."}, {Author: "", Body: "Gone."},
+	}}}
+	if diff := cmp.Diff(want, threads); diff != "" {
+		t.Errorf("threads (-want +got):\n%s", diff)
+	}
+}
+
+func TestReviewThreads_FailsInsteadOfCuttingTheList(t *testing.T) {
+	tests := []struct {
+		name   string
+		answer string
+		want   string
+	}{
+		{
+			name: "more than 100 threads",
+			answer: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":true},` +
+				`"nodes":[]}}}}}`,
+			want: "more than 100 review threads",
+		},
+		{
+			name:   "GraphQL errors",
+			answer: `{"data":null,"errors":[{"message":"Could not resolve to a PullRequest"}]}`,
+			want:   "Could not resolve to a PullRequest",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a fake GitHub whose GraphQL answer is the case's
+			client := newPullClient(t, &pullGitHub{answer: tt.answer})
+
+			// When reading PR #12's review threads
+			threads, err := client.ReviewThreads(t.Context(), "acme/widgets", 12)
+
+			// Then the answer is an error naming the reason and no threads
+			if err == nil || !strings.Contains(err.Error(), tt.want) || threads != nil {
+				t.Errorf("ReviewThreads = %+v, %v, want an error containing %q", threads, err, tt.want)
+			}
+		})
 	}
 }

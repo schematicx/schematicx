@@ -2,9 +2,12 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 )
 
 // PullRequest is a pull request as GitHub's pulls API gives it.
@@ -57,3 +60,118 @@ func (c *Client) OpenPullRequest(ctx context.Context, repo, title, head, base, b
 	}
 	return wire.pullRequest(), nil
 }
+
+// PullRequestDiff returns the diff of pull request number in repo (owner/repo) as GitHub renders it.
+func (c *Client) PullRequestDiff(ctx context.Context, repo string, number int) (string, error) {
+	diff, err := c.getRaw(ctx, c.base()+"/repos/"+repo+"/pulls/"+strconv.Itoa(number), "application/vnd.github.diff")
+	if err != nil {
+		return "", fmt.Errorf("read diff of PR #%d in %s: %w", number, repo, err)
+	}
+	return diff, nil
+}
+
+// ReviewThread is one review thread on a pull request: where it sits, whether it is resolved, and its comments.
+type ReviewThread struct {
+	Path string
+	// Line is the line of the diff's new side the thread is on, 0 when GitHub gives none.
+	Line     int
+	Resolved bool
+	Comments []ReviewComment
+}
+
+// ReviewComment is one comment of a review thread; Author is "" for a deleted account.
+type ReviewComment struct {
+	Author string
+	Body   string
+}
+
+const reviewThreadsQuery = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100) {
+        pageInfo { hasNextPage }
+        nodes { path line isResolved comments(first: 100) { nodes { author { login } body } } }
+      }
+    }
+  }
+}`
+
+type reviewThreadsWire struct {
+	Data struct {
+		Repository *struct {
+			PullRequest *struct {
+				ReviewThreads struct {
+					PageInfo struct {
+						HasNextPage bool `json:"hasNextPage"`
+					} `json:"pageInfo"`
+					Nodes []struct {
+						Path       string `json:"path"`
+						Line       *int   `json:"line"`
+						IsResolved bool   `json:"isResolved"`
+						Comments   struct {
+							Nodes []struct {
+								Author *struct {
+									Login string `json:"login"`
+								} `json:"author"`
+								Body string `json:"body"`
+							} `json:"nodes"`
+						} `json:"comments"`
+					} `json:"nodes"`
+				} `json:"reviewThreads"`
+			} `json:"pullRequest"`
+		} `json:"repository"`
+	} `json:"data"`
+	Errors []struct {
+		Message string `json:"message"`
+	} `json:"errors"`
+}
+
+// ReviewThreads returns the review threads of pull request number in repo (owner/repo) through GitHub's GraphQL API.
+// A PR with more than 100 threads is an error rather than a cut list, as are GraphQL errors.
+func (c *Client) ReviewThreads(ctx context.Context, repo string, number int) ([]ReviewThread, error) {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok {
+		return nil, fmt.Errorf("read review threads of PR #%d: repo %q is not owner/repo", number, repo)
+	}
+	request := map[string]any{
+		"query":     reviewThreadsQuery,
+		"variables": map[string]any{"owner": owner, "name": name, "number": number},
+	}
+	var wire reviewThreadsWire
+	if _, err := c.send(ctx, http.MethodPost, c.base()+"/graphql", request, &wire); err != nil {
+		return nil, fmt.Errorf("read review threads of PR #%d in %s: %w", number, repo, err)
+	}
+	if len(wire.Errors) > 0 {
+		messages := make([]string, 0, len(wire.Errors))
+		for _, e := range wire.Errors {
+			messages = append(messages, e.Message)
+		}
+		return nil, fmt.Errorf("read review threads of PR #%d in %s: GraphQL: %s", number, repo,
+			strings.Join(messages, "; "))
+	}
+	if wire.Data.Repository == nil || wire.Data.Repository.PullRequest == nil {
+		return nil, fmt.Errorf("read review threads of PR #%d in %s: %w", number, repo, errNoPullRequest)
+	}
+	threads := wire.Data.Repository.PullRequest.ReviewThreads
+	if threads.PageInfo.HasNextPage {
+		return nil, fmt.Errorf("read review threads of PR #%d in %s: more than 100 review threads", number, repo)
+	}
+	out := make([]ReviewThread, 0, len(threads.Nodes))
+	for _, n := range threads.Nodes {
+		thread := ReviewThread{Path: n.Path, Resolved: n.IsResolved}
+		if n.Line != nil {
+			thread.Line = *n.Line
+		}
+		for _, cm := range n.Comments.Nodes {
+			comment := ReviewComment{Body: cm.Body}
+			if cm.Author != nil {
+				comment.Author = cm.Author.Login
+			}
+			thread.Comments = append(thread.Comments, comment)
+		}
+		out = append(out, thread)
+	}
+	return out, nil
+}
+
+var errNoPullRequest = errors.New("GitHub answered no such pull request")
