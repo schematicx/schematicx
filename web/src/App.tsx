@@ -1,16 +1,23 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { Api, WorkItemList } from "./api";
 import type { WorkItemDetail } from "./data/types";
 import { Gate } from "./Gate";
 import { Shell } from "./components/Shell";
 import { WorkItemsPage } from "./components/WorkItemsPage";
 import { WorkItemPage } from "./components/WorkItemPage";
+import { AgentChat } from "./components/AgentChat";
+import { applyWorkItemEvent } from "./lib/workItems";
 import { useRoute } from "./router";
 import "./styles/theme.css";
 import "./styles/app.css";
 import "./styles/token.css";
 import "./styles/work-items.css";
 import "./styles/work-item.css";
+
+/** How often the chat asks for the work item while its live stream is down. */
+export const POLL_INTERVAL_MS = 5000;
+/** How far `scroll=mid` scrolls the chat's output, in px. */
+const SCROLL_MID = 520;
 
 function useWorkItems(api: Api): WorkItemList | null {
   const [list, setList] = useState<WorkItemList | null>(null);
@@ -72,11 +79,72 @@ function WorkItem({ api, id }: { api: Api; id: string }) {
   return <WorkItemPage item={item} onRetry={() => void retry()} />;
 }
 
+// The work item, kept up to date by its event stream; while the stream is down it is polled and `offline` is set.
+function useLiveWorkItem(api: Api, id: string) {
+  const [item, setItem] = useState<WorkItemDetail | null | undefined>(undefined);
+  const [offline, setOffline] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let poll: ReturnType<typeof setInterval> | undefined;
+    const refresh = () =>
+      void api.getWorkItem(id).then((result) => {
+        if (!active) return;
+        if (result.kind === "ok") setItem(result.item);
+        else if (result.kind === "not-found") setItem(null);
+      });
+    const stopPolling = () => {
+      if (poll === undefined) return;
+      clearInterval(poll);
+      poll = undefined;
+    };
+    refresh();
+    const unsubscribe = api.subscribeWorkItem(id, {
+      onEvent: (event) => setItem((current) => (current ? applyWorkItemEvent(current, event) : current)),
+      onOpen: () => {
+        stopPolling();
+        setOffline(false);
+      },
+      onError: () => {
+        setOffline(true);
+        poll ??= setInterval(refresh, POLL_INTERVAL_MS);
+      },
+    });
+    return () => {
+      active = false;
+      stopPolling();
+      unsubscribe();
+    };
+  }, [api, id]);
+
+  const reload = useCallback(async () => {
+    const result = await api.getWorkItem(id);
+    if (result.kind === "ok") setItem(result.item);
+  }, [api, id]);
+
+  return { item, offline, reload };
+}
+
+function Chat({ api, id, agent, scrollTo }: { api: Api; id: string; agent: string; scrollTo?: number }) {
+  const { item, offline, reload } = useLiveWorkItem(api, id);
+  if (item === undefined) return null;
+  if (item === null || agent !== item.station.toLowerCase()) return <WorkItemPage item={null} />;
+  async function retry() {
+    await api.retryWorkItem(id);
+    await reload();
+  }
+  return <AgentChat item={item} offline={offline} scrollTo={scrollTo} onRetry={() => void retry()} />;
+}
+
 function Pages({ api }: { api: Api }) {
   const route = useRoute();
   if (route.page === "work-item") {
-    // The agent chat is not built yet, so every agent= address shows the not-found page.
-    if (!route.id || route.params.agent) return <WorkItemPage item={null} />;
+    if (!route.id) return <WorkItemPage item={null} />;
+    const agent = route.params.agent;
+    if (agent) {
+      const scrollTo = route.params.scroll === "mid" ? SCROLL_MID : undefined;
+      return <Chat key={`${route.id}/${agent}`} api={api} id={route.id} agent={agent} scrollTo={scrollTo} />;
+    }
     return <WorkItem key={route.id} api={api} id={route.id} />;
   }
   // #work-items and anything unknown

@@ -65,3 +65,8 @@ export interface RunWire {
 export interface WorkItemDetailResponse extends WorkItemWire {
   run: RunWire;
 }
+
+/** The JSON `data` of one unnamed event on GET /api/work-items/{id}/events. */
+export type WorkItemEventWire =
+  | { type: "entry"; entry: RunEntryWire }
+  | { type: "status"; status: WorkItemWire["status"] };

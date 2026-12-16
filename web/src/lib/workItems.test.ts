@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { WorkItemDetailResponse, WorkItemWire } from "../types";
-import { toWorkItemDetail, toWorkItemSummary } from "./workItems";
+import { applyWorkItemEvent, toWorkItemDetail, toWorkItemSummary } from "./workItems";
 
 const WIRE: WorkItemWire = {
   id: "w-13",
@@ -141,4 +141,27 @@ test("Given a run's issue entry When shown Then its label names the issue, the l
     title: WIRE.title,
     body: "Snap.",
   });
+});
+
+test("Given a running item When a new message arrives Then it goes after the last entry and before Thinking", () => {
+  // Given
+  const item = toWorkItemDetail(DETAIL, "UTC");
+
+  // When
+  const next = applyWorkItemEvent(item, { type: "entry", entry: { kind: "message", text: "Reading drag.ts." } }, "UTC");
+
+  // Then
+  expect(next.chat.slice(1)).toEqual([{ kind: "message", text: "Reading drag.ts." }, { kind: "thinking" }]);
+});
+
+test("Given a running item When its status changes to done Then it reads done and Thinking is gone", () => {
+  // Given
+  const item = toWorkItemDetail(DETAIL, "UTC");
+
+  // When
+  const next = applyWorkItemEvent(item, { type: "status", status: "done" }, "UTC");
+
+  // Then
+  expect(next.status).toBe("done");
+  expect(next.chat.map((entry) => entry.kind)).toEqual(["issue"]);
 });

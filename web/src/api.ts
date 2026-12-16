@@ -1,6 +1,13 @@
 import type { WorkItemDetail, WorkItemSummary } from "./data/types";
+import { browserStreams, openFeed, type StreamFactory } from "./lib/feed";
 import { toWorkItemDetail, toWorkItemSummary } from "./lib/workItems";
-import type { SignInLocked, SignInRequest, WorkItemDetailResponse, WorkItemsResponse } from "./types";
+import type {
+  SignInLocked,
+  SignInRequest,
+  WorkItemDetailResponse,
+  WorkItemEventWire,
+  WorkItemsResponse,
+} from "./types";
 
 /** The one way to reach the server: the browser's fetch, or a fake in tests and on the fixtures page. */
 export type Fetcher = (path: string, init?: RequestInit) => Promise<Response>;
@@ -28,12 +35,22 @@ export type WorkItemResult = { kind: "ok"; item: WorkItemDetail } | { kind: "not
 
 export type RetryResult = { kind: "ok" } | { kind: "offline" };
 
+export interface WorkItemStreamHandlers {
+  onEvent(event: WorkItemEventWire): void;
+  /** The stream is live, at first and after each reconnect. */
+  onOpen(): void;
+  /** The stream dropped; it keeps trying to reconnect. */
+  onError(): void;
+}
+
 export interface Api {
   signIn(token: string): Promise<SignInResult>;
   getSession(): Promise<SessionStatus>;
   getWorkItems(): Promise<WorkItemsResult>;
   getWorkItem(id: string): Promise<WorkItemResult>;
   retryWorkItem(id: string): Promise<RetryResult>;
+  /** Returns the function that stops listening. */
+  subscribeWorkItem(id: string, handlers: WorkItemStreamHandlers): () => void;
 }
 
 export class UnexpectedResponseError extends Error {
@@ -57,7 +74,16 @@ async function send(fetcher: Fetcher, path: string, init?: RequestInit): Promise
   }
 }
 
-export function createApi(fetcher: Fetcher = (path, init) => fetch(path, init)): Api {
+function isWorkItemEvent(data: unknown): data is WorkItemEventWire {
+  if (typeof data !== "object" || data === null) return false;
+  const type = (data as { type?: unknown }).type;
+  return type === "entry" || type === "status";
+}
+
+export function createApi(
+  fetcher: Fetcher = (path, init) => fetch(path, init),
+  streams: StreamFactory = browserStreams,
+): Api {
   return {
     /**
      * POST /api/session `{ token }`.
@@ -130,6 +156,24 @@ export function createApi(fetcher: Fetcher = (path, init) => fetch(path, init)):
       if (res === "offline") return { kind: "offline" };
       if (res.status !== 204) throw new UnexpectedResponseError(`POST ${path}`, res.status);
       return { kind: "ok" };
+    },
+
+    /**
+     * GET /api/work-items/{id}/events: server-sent events, each unnamed with JSON data (see WorkItemEventWire):
+     * `{ type: "entry", entry }` a new run entry to append, `{ type: "status", status }` the work item's new status.
+     */
+    subscribeWorkItem(id, handlers) {
+      return openFeed(
+        `/api/work-items/${encodeURIComponent(id)}/events`,
+        {
+          onMessage: (data) => {
+            if (isWorkItemEvent(data)) handlers.onEvent(data);
+          },
+          onOpen: () => handlers.onOpen(),
+          onError: () => handlers.onError(),
+        },
+        streams,
+      );
     },
   };
 }

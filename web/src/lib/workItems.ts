@@ -1,5 +1,5 @@
 import type { ChatEntry, WorkItemDetail, WorkItemSummary } from "../data/types";
-import type { RunEntryWire, WorkItemDetailResponse, WorkItemWire } from "../types";
+import type { RunEntryWire, WorkItemDetailResponse, WorkItemEventWire, WorkItemWire } from "../types";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -94,4 +94,16 @@ export function toWorkItemDetail(wire: WorkItemDetailResponse, timeZone?: string
     duration: wire.status === "running" ? `${elapsed} · now` : elapsed,
     chat,
   };
+}
+
+/**
+ * A work item after one event of its live stream: a new entry goes before Thinking, and Thinking shows only while
+ * the item is running.
+ */
+export function applyWorkItemEvent(item: WorkItemDetail, event: WorkItemEventWire, timeZone?: string): WorkItemDetail {
+  const said: ChatEntry[] = item.chat.filter((entry) => entry.kind !== "thinking");
+  if (event.type === "entry") said.push(toChatEntry(item.issue, event.entry, timeZone));
+  const status = event.type === "status" ? event.status : item.status;
+  const chat: ChatEntry[] = status === "running" ? [...said, { kind: "thinking" }] : said;
+  return { ...item, status, chat };
 }
