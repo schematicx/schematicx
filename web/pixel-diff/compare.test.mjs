@@ -759,6 +759,32 @@ describe("exit decision", () => {
     assert.deepEqual(decision.failures, ["FAIL dark inbox 1.001%"]);
   });
 
+  test("Given a state with its own limit When deciding the exit Then that state is held to its limit and the others to the run's", () => {
+    // Given
+    const results = [
+      { state: "work-items-empty", theme: "dark", mismatch: 0.4 },
+      { state: "inbox", theme: "dark", mismatch: 0.3 },
+    ];
+
+    // When
+    const decision = exitDecision(results, 0.2, { "work-items-empty": 0.5 });
+
+    // Then
+    assert.equal(decision.code, 1);
+    assert.deepEqual(decision.failures, ["FAIL dark inbox 0.3%"]);
+  });
+
+  test("Given a state above its own limit When deciding the exit Then the run fails on it", () => {
+    // Given
+    const results = [{ state: "work-items-empty", theme: "dark", mismatch: 0.6 }];
+
+    // When
+    const decision = exitDecision(results, 0.2, { "work-items-empty": 0.5 });
+
+    // Then
+    assert.deepEqual(decision.failures, ["FAIL dark work-items-empty 0.6%"]);
+  });
+
   test("Given a canvas error When deciding the exit with a limit Then the run fails with the error", () => {
     // Given
     const results = [{ state: "inbox", theme: "light", error: "canvas 1440x900 vs 1440x901" }];

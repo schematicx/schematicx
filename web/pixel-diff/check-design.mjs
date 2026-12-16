@@ -1,15 +1,21 @@
-// Compares the client against the design and fails when a state is above MAX_MISMATCH; skips loudly without Chromium.
+// Compares the client against the design and fails when a state is above its limit; skips loudly without Chromium.
 // Usage: node check-design.mjs [--reference <design html>]
 import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import { browserUnavailable } from "./lib.mjs";
+import { browserUnavailable, exitDecision } from "./lib.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-// Baseline max is 0.176% (work-items-empty); a 1px red border on .bar raises that state to 0.264%.
-const MAX_MISMATCH = 0.2;
+// The states match the design at 0%, here and on CI. A 1px red outline around .bar measures 0.18%, so 0.05% catches it.
+const MAX_MISMATCH = 0.05;
+
+// States whose design is known to lag the client, each until its issue updates the design. work-items-empty shows the
+// two labels the poller needs (#93) where the design still shows one: 0.18% here, 0.25% on CI. Remove with #151.
+const KNOWN_DRIFT = { "work-items-empty": 0.5 };
 
 const { values } = parseArgs({ options: { reference: { type: "string" } } });
 const comparePath = path.join(here, "compare.mjs");
@@ -21,18 +27,25 @@ async function check() {
     console.error(`\n!!! The pixel-diff design compare did NOT run: ${reason}. !!!\n`);
     return 0;
   }
-  const compare = spawn(process.execPath, [comparePath, "--reference", reference, "--max-mismatch", String(MAX_MISMATCH)], {
-    stdio: "inherit",
-  });
-  const [code, signal] = await new Promise((resolve, reject) => {
-    compare.on("error", reject);
-    compare.on("close", (exitCode, exitSignal) => resolve([exitCode, exitSignal]));
-  });
-  if (signal !== null) {
-    console.error(`Pixel-diff design compare was killed by ${signal}.`);
-    return 1;
+  const out = mkdtempSync(path.join(tmpdir(), "pixel-diff-check-design-"));
+  try {
+    const compare = spawn(process.execPath, [comparePath, "--reference", reference, "--out", out], { stdio: "inherit" });
+    const [code, signal] = await new Promise((resolve, reject) => {
+      compare.on("error", reject);
+      compare.on("close", (exitCode, exitSignal) => resolve([exitCode, exitSignal]));
+    });
+    if (signal !== null) {
+      console.error(`Pixel-diff design compare was killed by ${signal}.`);
+      return 1;
+    }
+    if (code !== 0) return code;
+    const results = JSON.parse(readFileSync(path.join(out, "results.json"), "utf8"));
+    const decision = exitDecision(results, MAX_MISMATCH, KNOWN_DRIFT);
+    for (const line of decision.failures) console.error(line);
+    return decision.code;
+  } finally {
+    rmSync(out, { recursive: true, force: true });
   }
-  return code;
 }
 
 process.exitCode = await check();
