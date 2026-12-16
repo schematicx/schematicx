@@ -99,6 +99,8 @@ type Runner struct {
 	// DesignHosts are the hosts fetch_design may download from; DesignClient downloads, nil meaning a plain client.
 	DesignHosts  []string
 	DesignClient *http.Client
+	// Issues lists the run's repo's issues for list_issues; nil answers list_issues an error.
+	Issues IssueLister
 
 	wakeOnce sync.Once
 	wake     chan struct{}

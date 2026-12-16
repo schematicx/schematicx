@@ -102,16 +102,12 @@ func triggerLabel(def definition.Definition) string {
 func newPoller(opts startOptions, cfg config.Config, def definition.Definition, s *store.Store,
 	logger *slog.Logger,
 ) *workitem.Poller {
-	tokens := opts.githubTokens
-	if tokens == nil {
-		tokens = github.EnvOrGH{LookupEnv: os.LookupEnv, GHToken: github.GHAuthToken("gh")}
-	}
 	repos := make([]string, 0, len(cfg.Repos))
 	for _, r := range cfg.Repos {
 		repos = append(repos, r.GitHub)
 	}
 	return &workitem.Poller{
-		Issues:     &github.Client{BaseURL: opts.githubURL, HTTP: &http.Client{Timeout: 30 * time.Second}, Tokens: tokens},
+		Issues:     newGitHubClient(opts),
 		Store:      s,
 		Definition: def,
 		Repos:      repos,
@@ -119,6 +115,15 @@ func newPoller(opts startOptions, cfg config.Config, def definition.Definition, 
 		Logger:     logger,
 		Now:        time.Now,
 	}
+}
+
+// newGitHubClient reads GitHub with the token from opts, else GITHUB_TOKEN, else `gh auth token`.
+func newGitHubClient(opts startOptions) *github.Client {
+	tokens := opts.githubTokens
+	if tokens == nil {
+		tokens = github.EnvOrGH{LookupEnv: os.LookupEnv, GHToken: github.GHAuthToken("gh")}
+	}
+	return &github.Client{BaseURL: opts.githubURL, HTTP: &http.Client{Timeout: 30 * time.Second}, Tokens: tokens}
 }
 
 // serveHome serves until ctx is done, then shuts the server down and returns 0; listen opens the config's address.
@@ -174,6 +179,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	runner := &agentrun.Runner{
 		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
 		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
+		Issues: newGitHubClient(opts),
 	}
 	if err := runner.Recover(ctx); err != nil {
 		_ = listener.Close()
