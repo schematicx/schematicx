@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -300,5 +301,50 @@ func TestRunOnce_GivesClaudeFetchDesignAsAnMCPToolWhenTheStationListsIt(t *testi
 	}
 	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Done {
 		t.Errorf("run = %+v, want done", d.Run)
+	}
+}
+
+func TestFetchDesign_RefusesARedirectToPlainHTTPOrAnUnlistedHostWithoutRequestingIt(t *testing.T) {
+	var hits atomic.Int32
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write(mockPNG)
+	}))
+	t.Cleanup(elsewhere.Close)
+	unlisted := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write(mockPNG)
+	}))
+	t.Cleanup(unlisted.Close)
+	unlistedURL := "https://localhost:" + strings.TrimPrefix(unlisted.URL, "https://127.0.0.1:")
+	tests := []struct {
+		name   string
+		target string
+		reason string
+	}{
+		{"plain http", elsewhere.URL + "/mock.png", "a redirect was refused: only https URLs are fetched"},
+		{"unlisted host", unlistedURL + "/mock.png", "a redirect was refused: the host localhost is not in design_hosts"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a listed design host that redirects the file elsewhere
+			listed := httptest.NewTLSServer(http.RedirectHandler(tt.target, http.StatusFound))
+			t.Cleanup(listed.Close)
+			hits.Store(0)
+
+			// When the agent calls fetch_design for the listed host's URL
+			got := fetchDesignRun(t, designLine(listed.URL+"/files/mock.png", mockPNG)+"\n", "{}", serving(listed))
+
+			// Then nothing is written, the redirect's target got no request, and the answer names the refusal
+			if len(got.files) != 0 {
+				t.Errorf("design folder holds %v, want nothing", slices.Collect(maps.Keys(got.files)))
+			}
+			if n := hits.Load(); n != 0 {
+				t.Errorf("the redirect's target got %d requests, want 0", n)
+			}
+			if text := got.answer.Content[0].Text; !got.answer.IsError || !strings.Contains(text, tt.reason) {
+				t.Errorf("answer = %q (isError %v), want an error naming %q", text, got.answer.IsError, tt.reason)
+			}
+		})
 	}
 }

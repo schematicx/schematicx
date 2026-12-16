@@ -25,6 +25,9 @@ import (
 // Recreates DesignFetcher and FactoryTools.fetchDesign of the old engine at 723c29a5.
 
 // maxDesignBytes is the size of the largest design file fetch_design writes.
+// maxDesignRedirects is how many redirects one design file may follow, each held to the same rules as its URL.
+const maxDesignRedirects = 10
+
 const maxDesignBytes = 10 << 20
 
 // designDir is the worktree folder design files go to; it is git-ignored through the clone's info/exclude.
@@ -136,11 +139,8 @@ func (f designFetcher) fetch(ctx context.Context, ref designRef) (name, reason s
 	if err != nil {
 		return "", "the URL does not parse"
 	}
-	if u.Scheme != "https" {
-		return "", "only https URLs are fetched"
-	}
-	if !slices.ContainsFunc(f.hosts, func(h string) bool { return strings.EqualFold(h, u.Hostname()) }) {
-		return "", fmt.Sprintf("the host %s is not in design_hosts", u.Hostname())
+	if reason := f.refuse(u); reason != "" {
+		return "", reason
 	}
 	name = path.Base(u.Path)
 	if name == "." || name == "/" || name == ".." {
@@ -150,7 +150,23 @@ func (f designFetcher) fetch(ctx context.Context, ref designRef) (name, reason s
 	if err != nil {
 		return "", "the URL does not parse"
 	}
-	resp, err := f.client.Do(req)
+	// Every redirect is held to the same rules as the first URL, so a listed host can't send the request elsewhere.
+	client := *f.client
+	var refused string
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if len(via) >= maxDesignRedirects {
+			refused = "the host redirected too many times"
+		} else if reason := f.refuse(next.URL); reason != "" {
+			refused = "a redirect was refused: " + reason
+		} else {
+			return nil
+		}
+		return errors.New(refused)
+	}
+	resp, err := client.Do(req)
+	if refused != "" {
+		return "", refused
+	}
 	if err != nil {
 		return "", fmt.Sprintf("the download failed: %v", err)
 	}
@@ -165,6 +181,17 @@ func (f designFetcher) fetch(ctx context.Context, ref designRef) (name, reason s
 		return "", reason
 	}
 	return name, ""
+}
+
+// refuse answers why the design fetch may not request u, or "" when it may: only https, on a host in design_hosts.
+func (f designFetcher) refuse(u *url.URL) string {
+	if u.Scheme != "https" {
+		return "only https URLs are fetched"
+	}
+	if !slices.ContainsFunc(f.hosts, func(h string) bool { return strings.EqualFold(h, u.Hostname()) }) {
+		return fmt.Sprintf("the host %s is not in design_hosts", u.Hostname())
+	}
+	return ""
 }
 
 // save writes body to the design folder as name when it is at most maxDesignBytes and its SHA-256 is want. It writes
