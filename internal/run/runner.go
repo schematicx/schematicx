@@ -306,11 +306,8 @@ func (r *Runner) removeWorktree(ctx context.Context, repo, ref string) {
 // gitRemoveWorktree force-removes worktree from clone within WorktreeRemoveLimit, even after ctx is done, logging a
 // failure.
 func (r *Runner) gitRemoveWorktree(ctx context.Context, clone, worktree string, log *slog.Logger) {
-	limit := r.WorktreeRemoveLimit
-	if limit <= 0 {
-		limit = DefaultWorktreeRemoveLimit
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+	limit := r.worktreeRemoveLimit()
+	ctx, cancel := r.removeLimitContext(ctx)
 	defer cancel()
 	out, err := git(ctx, clone, "worktree", "remove", "--force", worktree)
 	if err == nil {
@@ -459,8 +456,15 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	}
 	runCtx, cancel := context.WithTimeoutCause(ctx, limit, errTimeLimit)
 	defer cancel()
-	if out, err := addWorktree(runCtx, repo.Path, "schematicx/"+ref, worktree, branchMade); err != nil {
+	branch := "schematicx/" + ref
+	branchExisted, err := hasBranch(runCtx, repo.Path, branch)
+	if err != nil {
+		// Unknown counts as existing, so cleanup never deletes a branch that may not be this add's.
+		branchExisted = true
+	}
+	if out, err := addWorktree(runCtx, repo.Path, branch, worktree, branchMade); err != nil {
 		log.Error("add worktree", "err", err, "output", out)
+		r.undoFailedAdd(ctx, repo.Path, branch, worktree, branchExisted, log)
 		if errors.Is(context.Cause(runCtx), errTimeLimit) {
 			return "stopped at the time limit of " + formatLimit(limit), nil, nil
 		}
@@ -833,6 +837,63 @@ func (r *Runner) repo(github string) (config.Repo, bool) {
 		}
 	}
 	return config.Repo{}, false
+}
+
+// hasBranch reports whether branch exists in clone; its error means git could not tell.
+func hasBranch(ctx context.Context, clone, branch string) (bool, error) {
+	out, err := git(ctx, clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	if err == nil {
+		return true, nil
+	}
+	var exitErr *exec.ExitError
+	if ctx.Err() == nil && errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && strings.TrimSpace(out) == "" {
+		return false, nil
+	}
+	return false, err
+}
+
+// undoFailedAdd removes the worktree folder a failed git worktree add left behind, prunes its record, and deletes
+// branch unless it existed before the add. Each step runs within WorktreeRemoveLimit, even after ctx is done.
+func (r *Runner) undoFailedAdd(ctx context.Context, clone, branch, worktree string, branchExisted bool,
+	log *slog.Logger,
+) {
+	if _, err := os.Stat(worktree); err == nil {
+		r.gitRemoveWorktree(ctx, clone, worktree, log)
+	}
+	if out, err := r.boundedGit(ctx, clone, "worktree", "prune"); err != nil {
+		log.Error("prune worktrees", "err", err, "output", out)
+	}
+	if branchExisted {
+		return
+	}
+	checkCtx, cancel := r.removeLimitContext(ctx)
+	exists, err := hasBranch(checkCtx, clone, branch)
+	cancel()
+	if err != nil || !exists {
+		return
+	}
+	if out, err := r.boundedGit(ctx, clone, "branch", "-D", branch); err != nil {
+		log.Error("delete branch", "branch", branch, "err", err, "output", out)
+	}
+}
+
+// boundedGit runs git in dir within WorktreeRemoveLimit, even after ctx is done.
+func (r *Runner) boundedGit(ctx context.Context, dir string, args ...string) (string, error) {
+	ctx, cancel := r.removeLimitContext(ctx)
+	defer cancel()
+	return git(ctx, dir, args...)
+}
+
+// removeLimitContext is ctx without its cancel, ended after WorktreeRemoveLimit.
+func (r *Runner) removeLimitContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), r.worktreeRemoveLimit())
+}
+
+func (r *Runner) worktreeRemoveLimit() time.Duration {
+	if r.WorktreeRemoveLimit <= 0 {
+		return DefaultWorktreeRemoveLimit
+	}
+	return r.WorktreeRemoveLimit
 }
 
 // addWorktree checks branch out at worktree. When an earlier run of the work item made the branch, it keeps its
