@@ -91,6 +91,8 @@ export interface WorkItemDetailResponse extends WorkItemWire {
   run: RunWire;
   /** Oldest first; a work item without a run yet has one running agent at its station, number 1. */
   agents: AgentWire[];
+  /** The work item's pull request, absent until one is opened. */
+  pr?: { number: number; url: string };
 }
 
 /** GET /api/work-items/{id}/agents/{station}/{number}'s body with status 200: that agent's latest run. */

@@ -77,6 +77,10 @@ type Store interface {
 	// with that hash, answering false when none has it.
 	SetRunMCPTokenHash(ctx context.Context, runID int64, hash string) error
 	RunningRunByMCPTokenHash(ctx context.Context, hash string) (StationRun, bool, error)
+	// SetPullRequest records the PR number at url as run runID's work item's pull request; PullRequest returns it,
+	// number 0 when it has none.
+	SetPullRequest(ctx context.Context, runID int64, number int, url string) error
+	PullRequest(ctx context.Context, runID int64) (number int, url string, err error)
 	// EndRunWithEntry appends last and ends the running run with status in one change, returning both seqs.
 	// finish is what the agent handed in, zero for a failed run.
 	EndRunWithEntry(ctx context.Context, runID int64, last Entry, status Status, reason string, finish Finish,
@@ -120,6 +124,14 @@ type Runner struct {
 	DesignClient *http.Client
 	// Issues lists the run's repo's issues for list_issues; nil answers list_issues an error.
 	Issues IssueLister
+	// Labels mirrors each move onto the work item's issue as its station label; nil writes no labels.
+	Labels workitem.Labeler
+	// Pulls finds and opens the work item's PR for open_pr and the finish check; nil answers both an error.
+	Pulls Pulls
+	// Trust tells whose review comments read_pr shows; nil trusts nobody.
+	Trust Trust
+	// PRSummaryLimit is how long claude may take to write a PR's summary; zero means DefaultPRSummaryLimit.
+	PRSummaryLimit time.Duration
 
 	wakeOnce sync.Once
 	wake     chan struct{}
@@ -298,7 +310,8 @@ func (r *Runner) Recover(ctx context.Context) error {
 			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
 		}
 		r.removeWorktree(ctx, rr.Repo, ref)
-		if err := r.end(ctx, rr.ID, ref, RestartReason, nil); err != nil {
+		w := workitem.WorkItem{Letter: rr.Letter, Number: rr.Number, Repo: rr.Repo}
+		if err := r.end(ctx, rr.ID, w, RestartReason, nil); err != nil {
 			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
 		}
 	}
@@ -313,23 +326,23 @@ func (r *Runner) Recover(ctx context.Context) error {
 	return nil
 }
 
-// claimBranch records the work item ref's branch as made when its leftover worktree has schematicx/<ref> checked out:
-// a run stopped between making the branch and recording it would otherwise leave every retry refusing the branch.
+// claimBranch records the work item ref's branch as made when its leftover worktree has a branch with ref's prefix
+// checked out: a run stopped between making the branch and recording it would otherwise leave every retry refusing it.
 func (r *Runner) claimBranch(ctx context.Context, runID int64, ref string) error {
-	if !onBranch(ctx, filepath.Join(r.Home, "worktrees", ref), "schematicx/"+ref) {
+	if !onBranchWithPrefix(ctx, filepath.Join(r.Home, "worktrees", ref), branchPrefix(ref)) {
 		return nil
 	}
 	return r.Store.MarkBranchMade(ctx, runID)
 }
 
-// onBranch reports whether worktree is there with branch checked out.
-func onBranch(ctx context.Context, worktree, branch string) bool {
+// onBranchWithPrefix reports whether worktree is there with a branch whose name starts with prefix checked out.
+func onBranchWithPrefix(ctx context.Context, worktree, prefix string) bool {
 	if _, err := os.Stat(worktree); err != nil {
 		return false
 	}
 	// Not --short: git prints heads/<branch> for it when a tag shares the branch's name.
 	out, err := git(ctx, worktree, "symbolic-ref", "HEAD")
-	return err == nil && strings.TrimSpace(out) == "refs/heads/"+branch
+	return err == nil && strings.HasPrefix(strings.TrimSpace(out), "refs/heads/"+prefix)
 }
 
 // removeWorktree removes the worktree of the work item ref from the clone of repo, when it is still there.
@@ -435,7 +448,7 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, *Han
 func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkItem, handoff *HandoffData) error {
 	factory, station, found := r.station(w)
 	log := r.Logger.With("work_item", w.Ref(), "run", runID)
-	box := r.openFinishBox(runID, w.Body)
+	box := r.openFinishBox(runID, w)
 	// The box stays open until the run has ended, so a finish call in between answers that the run has ended.
 	defer r.closeFinishBox(runID)
 	var reason string
@@ -450,23 +463,29 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 				return err
 			}
 			reason := "Could not store the run's output: " + err.Error()
-			return errors.Join(err, r.end(context.WithoutCancel(ctx), runID, w.Ref(), reason, nil))
+			return errors.Join(err, r.end(context.WithoutCancel(ctx), runID, w, reason, nil))
 		}
 		if reason != "" && ctx.Err() != nil {
 			return ctx.Err()
 		}
 	}
-	return r.end(context.WithoutCancel(ctx), runID, w.Ref(), reason, finish)
+	return r.end(context.WithoutCancel(ctx), runID, w, reason, finish)
 }
 
-// end stores the run of the work item ref as done with a done entry holding finish's summary when reason is empty,
-// moving the work item to finish's exit, else as failed with a failed entry saying reason. It publishes the entry,
-// then the move, or the status when the run failed or its exit is End.
-func (r *Runner) end(ctx context.Context, runID int64, ref, reason string, finish *Finish) error {
+// end stores the run of w as done with a done entry holding finish's summary when reason is empty, moving w to
+// finish's exit and its issue's station label with it, else as failed with a failed entry saying reason. It publishes
+// the entry, then the move, or the status when the run failed or its exit is End.
+func (r *Runner) end(ctx context.Context, runID int64, w workitem.WorkItem, reason string, finish *Finish) error {
 	at := r.now()
 	if reason == "" && finish != nil {
-		return r.endDone(ctx, runID, ref, *finish, at)
+		if err := r.endDone(ctx, runID, w.Ref(), *finish, at); err != nil {
+			return err
+		}
+		// Outside lockRef: GitHub may be slow, and a failed label call must not hold up or fail the move.
+		workitem.MoveLabels(ctx, r.Labels, r.Logger, w, w.Station, finish.Next)
+		return nil
 	}
+	ref := w.Ref()
 	if reason == "" {
 		reason = "claude exited without a result"
 	}
@@ -552,7 +571,14 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	}
 	runCtx, cancel := context.WithTimeoutCause(ctx, limit, errTimeLimit)
 	defer cancel()
-	branch := "schematicx/" + ref
+	branch, err := branchOf(runCtx, repo.Path, w, branchMade)
+	if err != nil {
+		log.Error("find branch", "err", err)
+		if errors.Is(context.Cause(runCtx), errTimeLimit) {
+			return "stopped at the time limit of " + formatLimit(limit), nil, nil
+		}
+		return fmt.Sprintf("Could not add a git worktree for %s: %v", ref, err), nil, nil
+	}
 	branchExisted, err := hasBranch(runCtx, repo.Path, branch)
 	if err != nil {
 		branchExisted = true
@@ -563,7 +589,9 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	}
 	if out, err := addWorktree(runCtx, repo.Path, branch, worktree, branchMade); err != nil {
 		log.Error("add worktree", "err", err, "output", out)
-		r.undoAdd(ctx, added, log)
+		if !errors.Is(err, errCloneBusy) {
+			r.undoAdd(ctx, added, log)
+		}
 		if errors.Is(context.Cause(runCtx), errTimeLimit) {
 			return "stopped at the time limit of " + formatLimit(limit), nil, nil
 		}
@@ -1028,17 +1056,53 @@ func (r *Runner) worktreeRemoveLimit() time.Duration {
 	return r.WorktreeRemoveLimit
 }
 
+// cloneLocks holds a one-slot chan struct{} per clone path, serialising the git calls of addWorktree in that clone.
+var cloneLocks sync.Map
+
+// errCloneBusy is addWorktree's answer when its context ended while another run held the clone: nothing was added.
+var errCloneBusy = errors.New("waited for another run's git calls in the clone")
+
 // addWorktree checks branch out at worktree. When an earlier run of the work item made the branch, it keeps its
-// commits so a retry goes on from them; else the branch is made new from the clone's HEAD, and git refuses a branch of
-// that name that is already there, as it is not this work item's.
+// commits so a retry goes on from them; else the branch is made new from origin's default branch, fetched first, and
+// git refuses a branch of that name that is already there, as it is not this work item's.
 func addWorktree(ctx context.Context, clone, branch, worktree string, branchMade bool) (string, error) {
-	if !branchMade {
-		return git(ctx, clone, "worktree", "add", "-b", branch, worktree)
+	// Two first visits fetching and adding in one clone at once fail on git's ref locks.
+	held, _ := cloneLocks.LoadOrStore(clone, make(chan struct{}, 1))
+	lock := held.(chan struct{})
+	select {
+	case lock <- struct{}{}:
+	case <-ctx.Done():
+		return "", fmt.Errorf("%w: %w", errCloneBusy, context.Cause(ctx))
 	}
-	if _, err := git(ctx, clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
-		return git(ctx, clone, "worktree", "add", worktree, branch)
+	defer func() { <-lock }()
+	if branchMade {
+		if _, err := git(ctx, clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
+			return git(ctx, clone, "worktree", "add", worktree, branch)
+		}
 	}
-	return git(ctx, clone, "worktree", "add", "-b", branch, worktree)
+	if out, err := git(ctx, clone, "fetch", "--quiet", "origin"); err != nil {
+		return out, err
+	}
+	base, err := defaultBranch(ctx, clone)
+	if err != nil {
+		return "", err
+	}
+	return git(ctx, clone, "worktree", "add", "-b", branch, worktree, "origin/"+base)
+}
+
+// branchOf is the branch the work item w's run works on: the one an earlier run made, kept after a title edit, or
+// else a new name from w's title.
+func branchOf(ctx context.Context, clone string, w workitem.WorkItem, branchMade bool) (string, error) {
+	if branchMade {
+		found, err := findBranch(ctx, clone, w.Ref())
+		if err != nil {
+			return "", err
+		}
+		if found != "" {
+			return found, nil
+		}
+	}
+	return branchFor(w.Ref(), w.Title), nil
 }
 
 // git runs git in dir in its own process group, killed whole when ctx ends, so a hanging hook and its children go too.

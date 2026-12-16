@@ -1,0 +1,575 @@
+package run_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/run/fakeclaude"
+)
+
+type prRequest struct {
+	Method string
+	Path   string
+	Query  string
+	Body   string
+}
+
+// pullsGitHub is a fake GitHub whose pulls list answers pulls; a POST adds PR #12 as open and answers it. It records
+// each request.
+type pullsGitHub struct {
+	mu       sync.Mutex
+	pulls    []map[string]any
+	requests []prRequest
+}
+
+func (g *pullsGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.requests = append(g.requests, prRequest{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Body: string(body)})
+	if r.Method == http.MethodPost {
+		pr := map[string]any{"number": 12, "html_url": "https://github.com/acme/widgets/pull/12", "state": "open"}
+		g.pulls = append([]map[string]any{pr}, g.pulls...)
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(pr)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(g.pulls)
+}
+
+func (g *pullsGitHub) posts() []prRequest {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var posts []prRequest
+	for _, r := range g.requests {
+		if r.Method == http.MethodPost {
+			posts = append(posts, r)
+		}
+	}
+	return posts
+}
+
+func ghPull(number int, state string, merged bool) map[string]any {
+	pr := map[string]any{
+		"number": number, "html_url": fmt.Sprint("https://github.com/acme/widgets/pull/", number),
+		"state": state, "merged_at": nil,
+	}
+	if merged {
+		pr["merged_at"] = "2026-12-01T10:00:00Z"
+	}
+	return pr
+}
+
+// commitScript is a claude script line that commits a new file and notes the commit in the file head.
+func commitScript(head string) string {
+	return "echo made > made.txt && git add made.txt && git -c user.name=t -c user.email=t commit -q -m made && " +
+		"git rev-parse HEAD > '" + head + "'"
+}
+
+// prFixture is a fixture whose implement station lists open_pr, reading the fake GitHub gh.
+func prFixture(t *testing.T, gh *pullsGitHub) fixture {
+	t.Helper()
+	f := newFixture(t, "")
+	station := &f.runner.Definition.Factories[0].Stations[0]
+	station.Tools = append(station.Tools, definition.Tool{Name: "open_pr"})
+	server := httptest.NewServer(gh)
+	t.Cleanup(server.Close)
+	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	return f
+}
+
+// openPRRun runs G-1 at a station listing open_pr with a claude that runs script, then calls open_pr with args, and
+// answers what open_pr answered.
+func openPRRun(t *testing.T, f fixture, script, args string) toolAnswer {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "answer")
+	fakeClaudeStream(t, "success.jsonl", script+"\ntool open_pr '"+args+"' '"+out+"'")
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	return readToolAnswer(t, out)
+}
+
+func readFileTrimmed(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(data))
+}
+
+func TestOpenPR_PushesTheBranchOpensAPRThatClosesTheIssueAndLetsFinishThrough(t *testing.T) {
+	// Given a station listing open_pr and a claude that commits a file, calls open_pr, then finish
+	gh := &pullsGitHub{}
+	f := prFixture(t, gh)
+	dir := t.TempDir()
+	head, prOut, finishOut := filepath.Join(dir, "head"), filepath.Join(dir, "pr"), filepath.Join(dir, "finish")
+	fakeClaudeStream(t, "success.jsonl", commitScript(head)+"\ntool open_pr '{}' '"+prOut+"'\n"+
+		"finish '{\"summary\":\"Opened the PR.\",\"short\":\"pr opened\"}' '"+finishOut+"'")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then origin has the branch at the commit, GitHub got one PR from it into main closing #7, and the run is done
+	commit := readFileTrimmed(t, head)
+	if got := strings.TrimSpace(gitIn(t, originOf(t, f.clone), "rev-parse", "refs/heads/"+branch)); got != commit {
+		t.Errorf("origin's %s = %s, want the commit %s", branch, got, commit)
+	}
+	posts := gh.posts()
+	if len(posts) != 1 || posts[0].Path != "/repos/acme/widgets/pulls" {
+		t.Fatalf("POSTs = %+v, want one to /repos/acme/widgets/pulls", posts)
+	}
+	var body map[string]string
+	if err := json.Unmarshal([]byte(posts[0].Body), &body); err != nil {
+		t.Fatalf("POST body %q: %v", posts[0].Body, err)
+	}
+	if body["head"] != branch || body["base"] != "main" || body["title"] != "Label the button" ||
+		!strings.HasSuffix(body["body"], "Closes #7") {
+		t.Errorf("POST body = %v, want head %s, base main, the issue's title and a body ending in Closes #7", body, branch)
+	}
+	if answer := readToolAnswer(t, prOut); answer.IsError ||
+		answer.Content[0].Text != "PR #12 is open: https://github.com/acme/widgets/pull/12" {
+		t.Errorf("open_pr answer = %+v, want PR #12 with its URL", answer)
+	}
+	if answer := readToolAnswer(t, finishOut); answer.IsError {
+		t.Errorf("finish answer = %+v, want it accepted", answer)
+	}
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Done {
+		t.Errorf("run = %+v, want done", d.Run)
+	}
+}
+
+func TestOpenPR_StoresThePRNumberAndURLOnTheWorkItem(t *testing.T) {
+	// Given a station listing open_pr and a claude that commits a file and calls open_pr
+	f := prFixture(t, &pullsGitHub{})
+
+	// When the run ends
+	openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
+
+	// Then the work item holds PR #12 and its URL
+	number, url, err := f.store.PullRequest(t.Context(), detail(t, f.store).Run.ID)
+	if err != nil || number != 12 || url != "https://github.com/acme/widgets/pull/12" {
+		t.Errorf("PullRequest = %d, %q, %v; want 12 and its URL", number, url, err)
+	}
+}
+
+func TestFinish_IsRefusedAtAStationListingOpenPRWithoutAnOpenPR(t *testing.T) {
+	// Given a station listing open_pr and a claude that commits a file and calls finish without open_pr
+	gh := &pullsGitHub{}
+	f := prFixture(t, gh)
+	out := filepath.Join(t.TempDir(), "finish")
+	fakeClaudeStream(t, "success.jsonl", commitScript(filepath.Join(t.TempDir(), "head"))+"\n"+
+		"finish '"+`{"summary":"Done.","short":"done"}`+"' '"+out+"'")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then finish is refused, telling the agent to call open_pr
+	answer := readToolAnswer(t, out)
+	if !answer.IsError || answer.Content[0].Text != "this station needs an open PR before finish: call open_pr" {
+		t.Errorf("finish answer = %+v, want the open PR refusal", answer)
+	}
+}
+
+func TestOpenPR_RefusesWithoutPushingOrOpening(t *testing.T) {
+	tests := []struct {
+		name   string
+		script string
+		args   string
+		want   string
+	}{
+		{name: "an argument", script: commitScript("/dev/null"), args: `{"draft":true}`, want: "takes no arguments"},
+		{name: "a dirty tree", script: "echo made > made.txt", args: "{}", want: "uncommitted changes"},
+		{name: "no commits beyond the base", script: "true", args: "{}", want: "no commits beyond origin/main"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a station listing open_pr and a claude that leaves its worktree so
+			gh := &pullsGitHub{}
+			f := prFixture(t, gh)
+
+			// When the agent calls open_pr
+			answer := openPRRun(t, f, tt.script, tt.args)
+
+			// Then the answer is a refusal naming why, no PR was opened and origin has no branch
+			if !answer.IsError || !strings.Contains(answer.Content[0].Text, tt.want) {
+				t.Errorf("answer = %+v, want a refusal containing %q", answer, tt.want)
+			}
+			if posts := gh.posts(); len(posts) != 0 {
+				t.Errorf("POSTs = %+v, want none", posts)
+			}
+			if refs := gitIn(t, originOf(t, f.clone), "for-each-ref", "refs/heads/schematicx/"); refs != "" {
+				t.Errorf("origin's branches = %q, want none pushed", refs)
+			}
+		})
+	}
+}
+
+func TestOpenPR_AnswersAnOpenPRAsItIsAfterPushingWithoutOpeningAnother(t *testing.T) {
+	// Given a fake GitHub with PR #5 open for the branch and a claude that commits a file
+	gh := &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}}
+	f := prFixture(t, gh)
+	head := filepath.Join(t.TempDir(), "head")
+
+	// When the agent calls open_pr
+	answer := openPRRun(t, f, commitScript(head), "{}")
+
+	// Then the answer is PR #5 with its URL, no PR was posted, and origin has the new commit
+	if answer.IsError || answer.Content[0].Text != "PR #5 is open: https://github.com/acme/widgets/pull/5" {
+		t.Errorf("answer = %+v, want PR #5 with its URL", answer)
+	}
+	if posts := gh.posts(); len(posts) != 0 {
+		t.Errorf("POSTs = %+v, want none", posts)
+	}
+	if got := strings.TrimSpace(gitIn(t, originOf(t, f.clone), "rev-parse", "refs/heads/"+branch)); got !=
+		readFileTrimmed(t, head) {
+		t.Errorf("origin's %s = %s, want the new commit", branch, got)
+	}
+}
+
+func TestOpenPR_RefusesWhenTheBranchsPRIsClosedOrMerged(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		merged bool
+		want   string
+	}{{name: "closed", want: "PR #5 of " + branch + " is closed"}, {name: "merged", merged: true, want: "is merged"}} {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a fake GitHub with PR #5 of the branch closed or merged and a claude that commits a file
+			gh := &pullsGitHub{pulls: []map[string]any{ghPull(5, "closed", tt.merged)}}
+			f := prFixture(t, gh)
+
+			// When the agent calls open_pr
+			answer := openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
+
+			// Then the answer is a refusal naming the PR's state and no PR was posted
+			if !answer.IsError || !strings.Contains(answer.Content[0].Text, tt.want) {
+				t.Errorf("answer = %+v, want a refusal containing %q", answer, tt.want)
+			}
+			if posts := gh.posts(); len(posts) != 0 {
+				t.Errorf("POSTs = %+v, want none", posts)
+			}
+		})
+	}
+}
+
+func TestOpenPR_AnswersARejectedPushWithGitsMessageAndOpensNoPR(t *testing.T) {
+	// Given origin already has a different commit on the branch, and a claude that commits a file
+	gh := &pullsGitHub{}
+	f := prFixture(t, gh)
+	other := strings.TrimSpace(gitIn(t, f.clone, "-c", "user.name=t", "-c", "user.email=t", "commit-tree",
+		"HEAD^{tree}", "-p", "HEAD", "-m", "other"))
+	gitIn(t, f.clone, "push", "--quiet", "origin", other+":refs/heads/"+branch)
+
+	// When the agent calls open_pr
+	answer := openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
+
+	// Then the answer is the rejection with git's message, origin's branch is unchanged, and no PR was posted
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "git push was rejected") ||
+		!strings.Contains(answer.Content[0].Text, "[rejected]") {
+		t.Errorf("answer = %+v, want the rejected push with git's message", answer)
+	}
+	if got := strings.TrimSpace(gitIn(t, originOf(t, f.clone), "rev-parse", "refs/heads/"+branch)); got != other {
+		t.Errorf("origin's %s = %s, want it still at %s", branch, got, other)
+	}
+	if posts := gh.posts(); len(posts) != 0 {
+		t.Errorf("POSTs = %+v, want none", posts)
+	}
+}
+
+func TestOpenPR_IsRefusedWithoutAGitHubClient(t *testing.T) {
+	// Given a station listing open_pr with no GitHub client
+	f := prFixture(t, &pullsGitHub{})
+	f.runner.Pulls = nil
+
+	// When the agent calls open_pr
+	answer := openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
+
+	// Then the answer is an error saying GitHub cannot be reached
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "no GitHub client") {
+		t.Errorf("answer = %+v, want a refusal naming the missing GitHub client", answer)
+	}
+}
+
+// fakePRSummary makes the fake claude run script, with claude's arguments, when it is asked for a PR summary.
+func fakePRSummary(t *testing.T, script string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "summary.sh")
+	if err := os.WriteFile(path, []byte(script+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(fakeclaude.EnvPRSummary, path)
+}
+
+// postedPRBody is the body of the one PR posted to gh.
+func postedPRBody(t *testing.T, gh *pullsGitHub) string {
+	t.Helper()
+	posts := gh.posts()
+	if len(posts) != 1 {
+		t.Fatalf("POSTs = %+v, want one", posts)
+	}
+	var body map[string]string
+	if err := json.Unmarshal([]byte(posts[0].Body), &body); err != nil {
+		t.Fatalf("POST body %q: %v", posts[0].Body, err)
+	}
+	return body["body"]
+}
+
+func TestOpenPR_BodyIsClaudesSummaryFollowedByTheClosingLine(t *testing.T) {
+	// Given a claude that answers a PR summary request with a summary between blank lines
+	gh := &pullsGitHub{}
+	f := prFixture(t, gh)
+	fakePRSummary(t, `printf '\n  The button gets the label Save.\n\n'`)
+
+	// When the agent commits a file and calls open_pr
+	openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
+
+	// Then the PR's body is the trimmed summary, a blank line and Closes #7
+	if got, want := postedPRBody(t, gh), "The button gets the label Save.\n\nCloses #7"; got != want {
+		t.Errorf("PR body = %q, want %q", got, want)
+	}
+}
+
+func TestOpenPR_SummaryPromptIsTheFactorysPRSummaryFollowedByTheIssueAndTheDiff(t *testing.T) {
+	// Given a factory with a pr-summary.md and a claude that saves the summary prompt it gets
+	gh := &pullsGitHub{}
+	f := prFixture(t, gh)
+	f.runner.Definition.Factories[0].PRSummary = "Summarise the PR for the release notes.\n"
+	prompt := filepath.Join(t.TempDir(), "prompt")
+	fakePRSummary(t, `printf '%s' "$2" > '`+prompt+`'; echo Summary.`)
+
+	// When the agent commits made.txt and calls open_pr
+	openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
+
+	// Then the prompt opens with pr-summary.md's text and holds the issue's title and the diff adding made.txt
+	got := readFileTrimmed(t, prompt)
+	if !strings.HasPrefix(got, "Summarise the PR for the release notes.\n\n<issue_title>\nLabel the button\n</issue_title>") ||
+		!strings.Contains(got, "<diff>\ndiff --git a/made.txt b/made.txt") {
+		t.Errorf("summary prompt = %q, want pr-summary.md, then the issue title and the diff of made.txt", got)
+	}
+}
+
+func TestOpenPR_SummaryPromptIsTheBuiltInOneWithoutPRSummary(t *testing.T) {
+	// Given a factory without a pr-summary.md and a claude that saves the summary prompt it gets
+	gh := &pullsGitHub{}
+	f := prFixture(t, gh)
+	prompt := filepath.Join(t.TempDir(), "prompt")
+	fakePRSummary(t, `printf '%s' "$2" > '`+prompt+`'; echo Summary.`)
+
+	// When the agent commits a file and calls open_pr
+	openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
+
+	// Then the prompt opens with the built-in instruction to describe the pull request
+	if got := readFileTrimmed(t, prompt); !strings.HasPrefix(got, "Write the description of a pull request") {
+		t.Errorf("summary prompt = %q, want the built-in prompt", got)
+	}
+}
+
+func TestOpenPR_FallsBackToTheImplementsBodyWhenClaudeFails(t *testing.T) {
+	tests := []struct {
+		name   string
+		script string
+	}{
+		{name: "claude exits 1", script: "echo partial; exit 1"},
+		{name: "claude runs past the limit", script: "echo partial; sleep 30"},
+		{name: "claude writes nothing", script: "printf '\\n'"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a claude that fails at the PR summary, under a short summary limit
+			gh := &pullsGitHub{}
+			f := prFixture(t, gh)
+			f.runner.PRSummaryLimit = 300 * time.Millisecond
+			fakePRSummary(t, tt.script)
+
+			// When the agent commits a file and calls open_pr
+			answer := openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
+
+			// Then the PR is opened with the fallback body closing #7
+			if answer.IsError || answer.Content[0].Text != "PR #12 is open: https://github.com/acme/widgets/pull/12" {
+				t.Errorf("answer = %+v, want PR #12 opened", answer)
+			}
+			if got, want := postedPRBody(t, gh), "This PR implements #7: Label the button\n\nCloses #7"; got != want {
+				t.Errorf("PR body = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// pushFixture is a fixture whose implement station lists push_branch, reading the fake GitHub gh.
+func pushFixture(t *testing.T, gh *pullsGitHub) fixture {
+	t.Helper()
+	f := newFixture(t, "")
+	station := &f.runner.Definition.Factories[0].Stations[0]
+	station.Tools = append(station.Tools, definition.Tool{Name: "push_branch"})
+	server := httptest.NewServer(gh)
+	t.Cleanup(server.Close)
+	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	return f
+}
+
+// pushBranchRun runs G-1 with a claude that runs script, then calls push_branch with args, and answers its answer.
+func pushBranchRun(t *testing.T, f fixture, script, args string) toolAnswer {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "answer")
+	fakeClaudeStream(t, "success.jsonl", script+"\ntool push_branch '"+args+"' '"+out+"'")
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	return readToolAnswer(t, out)
+}
+
+// originBranch is the commit origin's branch points at, or "" when origin has no such branch.
+func originBranch(t *testing.T, f fixture) string {
+	t.Helper()
+	return strings.TrimSpace(gitIn(t, originOf(t, f.clone), "for-each-ref", "--format=%(objectname)",
+		"refs/heads/"+branch))
+}
+
+// moveOriginBranch points origin's branch at a new commit made beside the clone's HEAD, as another clone would.
+func moveOriginBranch(t *testing.T, f fixture) {
+	t.Helper()
+	other := strings.TrimSpace(gitIn(t, f.clone, "-c", "user.name=t", "-c", "user.email=t", "commit-tree",
+		"HEAD^{tree}", "-p", "HEAD", "-m", "other"))
+	gitIn(t, f.clone, "push", "--quiet", "origin", other+":refs/heads/"+branch)
+}
+
+func TestPushBranch_RefusesWithoutMovingTheRemoteBranch(t *testing.T) {
+	openPR := []map[string]any{ghPull(5, "open", false)}
+	tests := []struct {
+		name       string
+		pulls      []map[string]any
+		moveOrigin bool
+		script     string
+		args       string
+		want       string
+	}{
+		{
+			name: "an argument", pulls: openPR, script: commitScript("/dev/null"), args: `{"force":true}`,
+			want: "takes no arguments",
+		},
+		{name: "a dirty tree", pulls: openPR, script: "echo made > made.txt", args: "{}", want: "uncommitted changes"},
+		{
+			name: "no commits beyond the base", pulls: openPR, script: "true", args: "{}",
+			want: "no commits beyond origin/main",
+		},
+		{name: "no open PR", script: commitScript("/dev/null"), args: "{}", want: "call open_pr"},
+		{
+			name: "a rejected push", pulls: openPR, moveOrigin: true, script: commitScript("/dev/null"), args: "{}",
+			want: "[rejected]",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a station listing push_branch, a fake GitHub with the case's PRs, and origin's branch as it is
+			f := pushFixture(t, &pullsGitHub{pulls: tt.pulls})
+			if tt.moveOrigin {
+				moveOriginBranch(t, f)
+			}
+			before := originBranch(t, f)
+
+			// When the agent leaves its worktree so and calls push_branch
+			answer := pushBranchRun(t, f, tt.script, tt.args)
+
+			// Then the answer is a refusal naming why and origin's branch is unchanged
+			if !answer.IsError || !strings.Contains(answer.Content[0].Text, tt.want) {
+				t.Errorf("answer = %+v, want a refusal containing %q", answer, tt.want)
+			}
+			if got := originBranch(t, f); got != before {
+				t.Errorf("origin's %s = %q, want it unchanged at %q", branch, got, before)
+			}
+		})
+	}
+}
+
+func TestPushBranch_PushesANewCommitOntoTheOpenPR(t *testing.T) {
+	// Given a fake GitHub with PR #5 open for the branch and a claude that commits a file
+	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	head := filepath.Join(t.TempDir(), "head")
+
+	// When the agent calls push_branch
+	answer := pushBranchRun(t, f, commitScript(head), "{}")
+
+	// Then origin's branch is at the new commit and the answer names the commit and PR #5
+	commit := readFileTrimmed(t, head)
+	if got := originBranch(t, f); got != commit {
+		t.Errorf("origin's %s = %q, want the new commit %s", branch, got, commit)
+	}
+	if answer.IsError || !strings.Contains(answer.Content[0].Text, commit) ||
+		!strings.Contains(answer.Content[0].Text, "PR #5") {
+		t.Errorf("answer = %+v, want the pushed commit and PR #5", answer)
+	}
+}
+
+func TestFinish_IsRefusedWithAnUnpushedCommitAndAcceptedAfterPushBranch(t *testing.T) {
+	// Given a station listing push_branch, PR #5 open, and a claude that commits, finishes, pushes, finishes again
+	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	dir := t.TempDir()
+	early, pushed, late := filepath.Join(dir, "early"), filepath.Join(dir, "push"), filepath.Join(dir, "late")
+	finish := `{"summary":"Pushed the fix.","short":"pushed"}`
+	fakeClaudeStream(t, "success.jsonl", commitScript(filepath.Join(dir, "head"))+"\n"+
+		"finish '"+finish+"' '"+early+"'\ntool push_branch '{}' '"+pushed+"'\nfinish '"+finish+"' '"+late+"'")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the finish before push_branch is refused for the unpushed commit and the one after it is accepted
+	if answer := readToolAnswer(t, early); !answer.IsError ||
+		answer.Content[0].Text != "commits are not pushed yet: call push_branch" {
+		t.Errorf("first finish answer = %+v, want the unpushed refusal", answer)
+	}
+	if answer := readToolAnswer(t, pushed); answer.IsError {
+		t.Errorf("push_branch answer = %+v, want it pushed", answer)
+	}
+	if answer := readToolAnswer(t, late); answer.IsError {
+		t.Errorf("second finish answer = %+v, want it accepted", answer)
+	}
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Done {
+		t.Errorf("run = %+v, want done", d.Run)
+	}
+}
+
+func TestFinish_IsRefusedWhenAnUnpushedCommitIsHiddenByADetachedHead(t *testing.T) {
+	// Given a claude that commits and pushes, commits again, then detaches HEAD at the pushed commit and finishes
+	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	dir := t.TempDir()
+	pushed, finished := filepath.Join(dir, "push"), filepath.Join(dir, "finish")
+	ran := filepath.Join(dir, "ran")
+	fakeClaudeStream(t, "success.jsonl", "if [ ! -e '"+ran+"' ]; then touch '"+ran+"'\n"+
+		commitScript(filepath.Join(dir, "head"))+"\n"+
+		"tool push_branch '{}' '"+pushed+"'\n"+
+		"echo more > more.txt && git add more.txt && git -c user.name=t -c user.email=t commit -q -m more && "+
+		"git checkout -q --detach HEAD~1\n"+
+		`finish '{"summary":"Pushed the fix.","short":"pushed"}' '`+finished+"'\nfi")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the finish is refused, since the branch holds a commit origin lacks
+	if answer := readToolAnswer(t, pushed); answer.IsError {
+		t.Fatalf("push_branch answer = %+v, want it pushed", answer)
+	}
+	if answer := readToolAnswer(t, finished); !answer.IsError {
+		t.Errorf("finish answer = %+v, want a refusal", answer)
+	}
+}

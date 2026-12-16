@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -135,6 +136,7 @@ func newPoller(client *github.Client, opts startOptions, cfg config.Config, def 
 	}
 	return &workitem.Poller{
 		Issues:     client,
+		Labels:     client,
 		Store:      s,
 		Definition: def,
 		Repos:      repos,
@@ -159,6 +161,17 @@ func trustTokensLogin(ctx context.Context, client *github.Client, listed []strin
 	}
 	return github.NewTokenTrust(ctx, client, listed)
 }
+
+// laterTrust is the poller's trust once trustTokensLogin has made it, trusting nobody until then. It lets the runner
+// start while the token's login is still being read.
+type laterTrust struct {
+	trust atomic.Pointer[github.Trust]
+}
+
+func (l *laterTrust) set(t *github.Trust) { l.trust.Store(t) }
+
+// Trusted reports whether the poller's trust trusts login; nobody is trusted before it is set.
+func (l *laterTrust) Trusted(login string) bool { return l.trust.Load().Trusted(login) }
 
 // newGitHubClient reads GitHub with the token from opts, else GITHUB_TOKEN, else `gh auth token`.
 func newGitHubClient(opts startOptions) *github.Client {
@@ -221,10 +234,11 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	}
 	// One client, so a 401 on any call makes the poller's trust read the token's login again.
 	client := newGitHubClient(opts)
+	trust := &laterTrust{}
 	runner := &agentrun.Runner{
 		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
 		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
-		Issues: client,
+		Issues: client, Labels: client, Pulls: client, Trust: trust,
 	}
 	if err := runner.Recover(ctx); err != nil {
 		_ = listener.Close()
@@ -248,7 +262,9 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	polled := make(chan struct{})
 	go func() {
 		defer close(polled)
-		poller.Trust = trustTokensLogin(pollCtx, client, cfg.TrustedLogins, stderr, logger)
+		tokenTrust := trustTokensLogin(pollCtx, client, cfg.TrustedLogins, stderr, logger)
+		trust.set(tokenTrust)
+		poller.Trust = tokenTrust
 		poller.Run(pollCtx)
 	}()
 	defer func() {

@@ -292,13 +292,13 @@ func TestRunOnce_TheNextStationsWorktreeHoldsWhatTheFirstStationCommitted(t *tes
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then b's agent found the file a's agent committed on schematicx/G-1
+	// Then b's agent found the file a's agent committed on the branch
 	raw, err := os.ReadFile(seen)
 	if err != nil || string(raw) != "from-a\n" {
 		t.Errorf("b saw %q, %v; want from-a", raw, err)
 	}
-	if out := gitIn(t, f.clone, "log", "--format=%s", "schematicx/G-1"); !strings.HasPrefix(out, "handed\n") {
-		t.Errorf("schematicx/G-1 log = %q, want the commit handed on top", out)
+	if out := gitIn(t, f.clone, "log", "--format=%s", branch); !strings.HasPrefix(out, "handed\n") {
+		t.Errorf("the branch log = %q, want the commit handed on top", out)
 	}
 }
 

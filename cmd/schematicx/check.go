@@ -29,12 +29,17 @@ func check(folders []string, stdout, stderr io.Writer, logger *slog.Logger) int 
 	code := 0
 	for _, folder := range folders {
 		logger.Debug("reading definition", "folder", folder)
-		if _, err := definition.Read(folder); err != nil {
+		def, err := definition.Read(folder)
+		if err != nil {
 			printDefinitionError(stderr, folder, err)
 			code = 1
 			continue
 		}
 		fmt.Fprintf(stdout, "ok %s\n", folder)
+		fmt.Fprintf(stdout, "labels %s:\n", folder)
+		for _, label := range definition.LabelNames(def) {
+			fmt.Fprintf(stdout, "  %s\n", label)
+		}
 	}
 	return code
 }

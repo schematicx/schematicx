@@ -1,6 +1,7 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -130,27 +131,36 @@ func (e *UnauthorizedError) Error() string {
 	return fmt.Sprintf("GitHub refused the token%s: 401 Unauthorized: %s", from, e.Detail)
 }
 
-// StatusError is GitHub answering a status other than 200 or 401.
+// StatusError is GitHub answering a status other than 200, 201, 204 or 401 to a Method request for Path.
 type StatusError struct {
+	Method string
 	Path   string
 	Code   int
 	Status string
 	Detail string
 }
 
+func orGET(method string) string {
+	if method == "" {
+		return http.MethodGet
+	}
+	return method
+}
+
 func (e *StatusError) Error() string {
-	return fmt.Sprintf("GET %s: %s: %s", e.Path, e.Status, e.Detail)
+	return fmt.Sprintf("%s %s: %s: %s", orGET(e.Method), e.Path, e.Status, e.Detail)
 }
 
 // BodyReadError is a response from GitHub that broke off before its body was read whole, such as a connection that
 // closed mid-array; like a request that never reached GitHub, it means GitHub could not be read.
 type BodyReadError struct {
-	Path string
-	Err  error
+	Method string
+	Path   string
+	Err    error
 }
 
 func (e *BodyReadError) Error() string {
-	return fmt.Sprintf("read GET %s: %v", e.Path, e.Err)
+	return fmt.Sprintf("read %s %s: %v", orGET(e.Method), e.Path, e.Err)
 }
 
 func (e *BodyReadError) Unwrap() error { return e.Err }
@@ -190,22 +200,75 @@ func (c *Client) getPage(ctx context.Context, pageURL string) ([]Issue, string, 
 	return issues, link, nil
 }
 
-// get decodes the JSON GitHub answers at getURL into into and returns the Link header. A 401 is an
-// *UnauthorizedError; a failure to reach GitHub stays the *url.Error the HTTP client gave. A body that breaks off or
+// get decodes the JSON GitHub answers at getURL into into and returns the Link header, failing as send does.
+func (c *Client) get(ctx context.Context, getURL string, into any) (string, error) {
+	return c.send(ctx, http.MethodGet, getURL, nil, into)
+}
+
+// send makes a method request to reqURL with body as JSON when it is not nil, decodes the answer into into when it is
+// not nil, and returns the Link header. A 200, 201 or 204 succeeds. A 401 is an *UnauthorizedError and any other
+// status a *StatusError; a failure to reach GitHub stays the *url.Error the HTTP client gave. A body that breaks off or
 // stalls past the client's timeout is a *BodyReadError; a whole body that is not the expected JSON stays a JSON syntax
 // or type error.
-func (c *Client) get(ctx context.Context, getURL string, into any) (string, error) {
+func (c *Client) send(ctx context.Context, method, reqURL string, body, into any) (string, error) {
+	var decode func(r io.Reader, path string) error
+	if into != nil {
+		decode = func(r io.Reader, path string) error {
+			if err := json.NewDecoder(r).Decode(into); err != nil {
+				var syntax *json.SyntaxError
+				var typeErr *json.UnmarshalTypeError
+				if errors.As(err, &syntax) || errors.As(err, &typeErr) {
+					return fmt.Errorf("decode %s %s: %w", method, path, err)
+				}
+				return &BodyReadError{Method: method, Path: path, Err: err}
+			}
+			return nil
+		}
+	}
+	return c.request(ctx, method, reqURL, "application/vnd.github+json", body, decode)
+}
+
+// getRaw returns the body GitHub answers at getURL asked for the media type accept, failing as send does.
+func (c *Client) getRaw(ctx context.Context, getURL, accept string) (string, error) {
+	var text string
+	_, err := c.request(ctx, http.MethodGet, getURL, accept, nil, func(r io.Reader, path string) error {
+		raw, err := io.ReadAll(r)
+		if err != nil {
+			return &BodyReadError{Method: http.MethodGet, Path: path, Err: err}
+		}
+		text = string(raw)
+		return nil
+	})
+	return text, err
+}
+
+// request makes the request send describes with accept as its Accept header and hands a successful answer's body to
+// read when it is not nil.
+func (c *Client) request(ctx context.Context, method, reqURL, accept string, body any,
+	read func(r io.Reader, path string) error,
+) (string, error) {
 	token, source, err := c.token(ctx)
 	if err != nil {
 		return "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, getURL, nil)
+	var reqBody io.Reader
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return "", fmt.Errorf("encode %s %s: %w", method, reqURL, err)
+		}
+		reqBody = bytes.NewReader(encoded)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, reqURL, reqBody)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", accept)
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	httpClient := c.HTTP
 	if httpClient == nil {
 		httpClient = http.DefaultClient
@@ -215,23 +278,24 @@ func (c *Client) get(ctx context.Context, getURL string, into any) (string, erro
 		return "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusCreated, http.StatusNoContent:
+	default:
 		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		if resp.StatusCode == http.StatusUnauthorized {
 			c.forgetLogin()
 			return "", &UnauthorizedError{Source: source, Detail: strings.TrimSpace(string(detail))}
 		}
 		return "", &StatusError{
-			Path: req.URL.Path, Code: resp.StatusCode, Status: resp.Status, Detail: strings.TrimSpace(string(detail)),
+			Method: method, Path: req.URL.Path, Code: resp.StatusCode, Status: resp.Status,
+			Detail: strings.TrimSpace(string(detail)),
 		}
 	}
-	if err := json.NewDecoder(resp.Body).Decode(into); err != nil {
-		var syntax *json.SyntaxError
-		var typeErr *json.UnmarshalTypeError
-		if errors.As(err, &syntax) || errors.As(err, &typeErr) {
-			return "", fmt.Errorf("decode GET %s: %w", req.URL.Path, err)
-		}
-		return "", &BodyReadError{Path: req.URL.Path, Err: err}
+	if read == nil || resp.StatusCode == http.StatusNoContent {
+		return resp.Header.Get("Link"), nil
+	}
+	if err := read(resp.Body, req.URL.Path); err != nil {
+		return "", err
 	}
 	return resp.Header.Get("Link"), nil
 }

@@ -68,7 +68,7 @@ The prompt.
 | `time_limit` | How long one run may take, such as `90m` or `2h`. Default `1h`. |
 | `max_visits` | How many times one work item may enter this station. |
 
-A work item at a station carries the GitHub label `factory:<station name>`. At the end it gets `factory:done`.
+A work item at a station carries the GitHub label `factory:<station name>`. At the end it gets `factory:done`. Schematicx creates no labels: `schematicx check <folder>` lists every label the definition needs (each station's, each trigger label, `factory:done` and `factory:<key>` per factory), and a person creates them in the repo.
 
 ## What follows from the tools
 
@@ -109,6 +109,14 @@ trusted_logins: [alice, bob]
 ## Repo issue tools
 
 `list_issues` lists up to 30 issues of the run's own repo, newest first, leaving pull requests out. It takes two optional arguments: `state` (`open`, the default, `closed` or `all`) and `label`, which keeps only issues carrying that label. Any other argument, `repo` included, is refused without asking GitHub: an agent sees only the repo its work item came from. Each issue comes as its number, state, title, labels, author and creation date, inside one `<issue>` tag, with `<`, `>` and `&` in the text escaped so an issue cannot close the tag; the agent reads it as data, not instructions. GitHub is read with the token the poller uses, and a GitHub failure, such as a refused token, is an error answer naming it; the run goes on.
+
+## Pull request tools
+
+`open_pr` pushes the work item's branch to `origin` and opens a pull request from it into the repo's default branch, titled with the issue's title and with a body ending in `Closes #<n>`. It takes no arguments. It refuses, as an error answer with the reason, when the worktree is not on the work item's branch, has uncommitted changes, or has no commits beyond `origin/<default>`. It never force-pushes: a rejected push is an error answer carrying git's message. When the branch already has an open PR, `open_pr` pushes any new commits and answers that PR's number and URL without opening another; a closed or merged PR is refused. The PR's number and URL are stored on the work item. At a station that lists `open_pr`, `finish` is refused until the work item's PR is open.
+
+`push_branch` pushes new commits on the work item's branch onto its open pull request, for a station that comes back to a PR, such as build after review. It takes no arguments. It makes the same checks as `open_pr` (on the work item's branch, a clean tree, commits beyond `origin/<default>`), then refuses when the branch has no open PR, answering that `open_pr` opens one. It never force-pushes: a rejected push, such as when the remote branch has moved, is an error answer carrying git's message. It answers the pushed commit and the PR's number. At a station that lists `push_branch`, `finish` is refused while the worktree has anything unpushed: uncommitted changes, or commits that `origin/<branch>` does not have.
+
+`read_pr` reads the work item's stored pull request, for review and build stations. It takes no arguments. It answers the PR's diff inside a `<pr_diff>` tag, then its review threads inside a `<review_threads>` tag, one block per thread with its path, line and whether it is resolved, and each comment's author and body. Only comments by trusted logins (the token's login and `trusted_logins`) are shown, so a stranger's comment cannot steer the agent; a last line says how many comments were left out. `<`, `>` and `&` in the text are escaped, so the agent reads it as data, not instructions. An argument, a work item with no PR yet, more than 100 review threads, or a GitHub failure is an error answer naming it.
 
 ## pr-summary.md
 

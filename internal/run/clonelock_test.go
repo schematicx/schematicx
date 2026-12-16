@@ -1,0 +1,26 @@
+package run
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+)
+
+func TestAddWorktree_GivesUpAtItsTimeLimitWhileAnotherRunHoldsTheClone(t *testing.T) {
+	// Given a clone whose git calls another run holds, and a run whose time limit has passed
+	clone := t.TempDir()
+	held, _ := cloneLocks.LoadOrStore(clone, make(chan struct{}, 1))
+	held.(chan struct{}) <- struct{}{}
+	t.Cleanup(func() { <-held.(chan struct{}) })
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(errTimeLimit)
+
+	// When the run adds its worktree
+	_, err := addWorktree(ctx, clone, "schematicx/G-2-another", filepath.Join(t.TempDir(), "G-2"), false)
+
+	// Then it gives up waiting, saying the clone was busy and the time limit passed
+	if !errors.Is(err, errCloneBusy) || !errors.Is(err, errTimeLimit) {
+		t.Errorf("addWorktree error = %v, want errCloneBusy and errTimeLimit", err)
+	}
+}

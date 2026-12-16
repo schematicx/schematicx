@@ -107,13 +107,15 @@ func newStreamRunner(t *testing.T, f fixture) (runner *run.Runner, gate string) 
 // newStreamRunnerOf is newStreamRunner with stations as gizmo's stations, the first being implement.
 func newStreamRunnerOf(t *testing.T, f fixture, stations ...definition.Station) (runner *run.Runner, gate string) {
 	t.Helper()
-	clone := t.TempDir()
+	clone, origin := t.TempDir(), t.TempDir()
 	for _, args := range [][]string{
-		{"init", "--quiet"},
-		{"-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "init"},
+		{"-C", origin, "init", "--quiet", "--bare", "--initial-branch=main"},
+		{"-C", clone, "init", "--quiet", "--initial-branch=main"},
+		{"-C", clone, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "init"},
+		{"-C", clone, "remote", "add", "origin", origin},
+		{"-C", clone, "push", "--quiet", "origin", "main"},
 	} {
-		if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", clone}, args...)...).
-			CombinedOutput(); err != nil {
+		if out, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}

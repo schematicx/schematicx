@@ -61,4 +61,6 @@ export interface WorkItemDetail extends WorkItemSummary {
   chat: ChatEntry[];
   /** Oldest first. */
   agents: AgentSummary[];
+  /** The work item's pull request, absent until one is opened. */
+  pr?: { number: number; url: string };
 }

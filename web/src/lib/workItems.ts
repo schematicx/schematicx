@@ -112,7 +112,7 @@ function toAgentSummary(wire: AgentWire, timeZone?: string): AgentSummary {
 
 /** A wire work item with its run as its page and chat show it, times in `timeZone` (default local). */
 export function toWorkItemDetail(wire: WorkItemDetailResponse, timeZone?: string): WorkItemDetail {
-  const { run, agents, ...item } = wire;
+  const { run, agents, pr, ...item } = wire;
   const chat = run.entries.map((entry) => toChatEntry(wire.issue, entry, timeZone));
   if (wire.status === "running") chat.push({ kind: "thinking" });
   const elapsed = elapsedText(run.elapsedSeconds);
@@ -123,7 +123,7 @@ export function toWorkItemDetail(wire: WorkItemDetailResponse, timeZone?: string
   const summaries = agents.map((agent, i) =>
     i === agents.length - 1 ? { ...toAgentSummary(agent, timeZone), startTime, duration } : toAgentSummary(agent, timeZone),
   );
-  return {
+  const detail: WorkItemDetail = {
     ...toWorkItemSummary(item, timeZone),
     startTime,
     banner: bannerOf(wire, timeZone),
@@ -132,6 +132,8 @@ export function toWorkItemDetail(wire: WorkItemDetailResponse, timeZone?: string
     chat,
     agents: summaries,
   };
+  if (pr) detail.pr = { number: pr.number, url: pr.url };
+  return detail;
 }
 
 /**

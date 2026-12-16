@@ -72,4 +72,6 @@ type WorkItem struct {
 	CreatedAt      string
 	Seq            int64
 	BranchMade     int64
+	PrNumber       sql.NullInt64
+	PrUrl          sql.NullString
 }
