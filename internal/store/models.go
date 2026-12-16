@@ -39,6 +39,7 @@ type Run struct {
 	Question      string
 	Reply         string
 	RepliedAt     sql.NullString
+	ResumePrompt  string
 }
 
 type RunEntry struct {

@@ -214,11 +214,15 @@ const WaitPRMerged = "pr_merged"
 // trusted person approves its PR's head commit or merges the PR.
 const WaitPersonApproval = "person_approval"
 
+// WaitPersonReply is the waits_for value of a station that holds a work item, once its agent finished, until a trusted
+// person replies on an unresolved review thread of its PR.
+const WaitPersonReply = "person_reply"
+
 // WaitingOn is who a work item waiting for waitFor waits on, as the web API names it: "github" for a PR wait, "" for a
 // value it does not know.
 func WaitingOn(waitFor string) string {
 	switch waitFor {
-	case WaitPRMerged, WaitPersonApproval:
+	case WaitPRMerged, WaitPersonApproval, WaitPersonReply:
 		return "github"
 	}
 	return ""
@@ -234,6 +238,13 @@ type Wait struct {
 	Next    string
 	Outcome string
 	PR      int
+}
+
+// QueuedResume is how a queued run resumes its agent's claude session instead of starting fresh: the session and the
+// prompt of the resuming turn, both "" for a fresh start.
+type QueuedResume struct {
+	Session string
+	Prompt  string
 }
 
 // EndData is a done or failed entry's data: when the run ended and the agent's final text or why it failed, and for
