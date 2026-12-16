@@ -19,12 +19,20 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
 	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 type startOptions struct {
 	home string
+	// githubURL is GitHub's API root; empty means github.DefaultBaseURL.
+	githubURL string
+	// githubTokens gives the GitHub token; nil means GITHUB_TOKEN, else `gh auth token`.
+	githubTokens github.TokenSource
+	// pollInterval is the time between GitHub polls; zero means workitem.DefaultPollInterval.
+	pollInterval time.Duration
 }
 
 const shutdownTimeout = 5 * time.Second
@@ -70,6 +78,30 @@ func workItemsSettings(cfg config.Config, def definition.Definition) httpapi.Wor
 		TriggerLabel: label,
 		Letter:       func(factory string) string { return letters[factory] },
 		GitHub:       func() httpapi.GitHubStatus { return httpapi.GitHubStatus{OK: true} },
+	}
+}
+
+// newPoller polls the config's repositories for issues labelled for the definition's factories, reading GitHub with
+// the token from opts, else GITHUB_TOKEN, else `gh auth token`.
+func newPoller(opts startOptions, cfg config.Config, def definition.Definition, s *store.Store,
+	logger *slog.Logger,
+) *workitem.Poller {
+	tokens := opts.githubTokens
+	if tokens == nil {
+		tokens = github.EnvOrGH{LookupEnv: os.LookupEnv, GHToken: github.GHAuthToken("gh")}
+	}
+	repos := make([]string, 0, len(cfg.Repos))
+	for _, r := range cfg.Repos {
+		repos = append(repos, r.GitHub)
+	}
+	return &workitem.Poller{
+		Issues:     &github.Client{BaseURL: opts.githubURL, HTTP: &http.Client{Timeout: 30 * time.Second}, Tokens: tokens},
+		Store:      s,
+		Definition: def,
+		Repos:      repos,
+		Interval:   opts.pollInterval,
+		Logger:     logger,
+		Now:        time.Now,
 	}
 }
 
@@ -124,6 +156,16 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	}
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
+	pollCtx, stopPolling := context.WithCancel(ctx)
+	polled := make(chan struct{})
+	go func() {
+		defer close(polled)
+		newPoller(opts, cfg, def, s, logger).Run(pollCtx)
+	}()
+	defer func() {
+		stopPolling()
+		<-polled
+	}()
 	fmt.Fprintf(stdout, "http://%s/\n", listener.Addr())
 	select {
 	case err := <-served:

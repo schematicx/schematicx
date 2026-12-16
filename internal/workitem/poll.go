@@ -1,0 +1,180 @@
+package workitem
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
+)
+
+// FactoryLabelPrefix starts the label that puts an issue in a factory: factory:<key>.
+const FactoryLabelPrefix = "factory:"
+
+// DefaultPollInterval is how often GitHub is polled for labelled issues.
+const DefaultPollInterval = 60 * time.Second
+
+// Issues lists a repository's open issues carrying a label.
+type Issues interface {
+	ListOpenIssues(ctx context.Context, repo, label string) ([]github.Issue, error)
+}
+
+// Store keeps work items.
+type Store interface {
+	HasWorkItem(ctx context.Context, repo string, issue int) (bool, error)
+	InsertWorkItem(ctx context.Context, w WorkItem) (int, error)
+}
+
+// Poller admits labelled GitHub issues as work items.
+type Poller struct {
+	Issues     Issues
+	Store      Store
+	Definition definition.Definition
+	// Repos are the GitHub repositories polled, as owner/repo.
+	Repos []string
+	// Interval is the time between polls; zero means DefaultPollInterval.
+	Interval time.Duration
+	Logger   *slog.Logger
+	Now      func() time.Time
+}
+
+// Run polls at once and then every Interval until ctx is done, logging each failed poll.
+func (p *Poller) Run(ctx context.Context) {
+	interval := p.Interval
+	if interval <= 0 {
+		interval = DefaultPollInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		if err := p.PollOnce(ctx); err != nil && ctx.Err() == nil {
+			p.Logger.Error("poll GitHub", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// PollOnce lists, for each repo and factory, the open issues labelled factory:<key> and admits each new one at the
+// starting station whose label it carries. It carries on past a failing repo or factory and returns every failure.
+// This recreates the Kotlin AgentsScheduler.enter and its "Factory labels" rules, reading GitHub only.
+func (p *Poller) PollOnce(ctx context.Context) error {
+	var errs []error
+	skipped := map[string]bool{}
+	for _, repo := range p.Repos {
+		for _, f := range p.Definition.Factories {
+			if err := p.pollFactory(ctx, repo, f, skipped); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// pollFactory admits repo's new issues into f; skipped holds the ambiguous issues already logged in this poll, as
+// repo#number, since an issue with two factory labels is listed for each factory.
+func (p *Poller) pollFactory(ctx context.Context, repo string, f definition.Factory, skipped map[string]bool) error {
+	starting := startingStations(f, repo)
+	if len(starting) == 0 {
+		return nil
+	}
+	issues, err := p.Issues.ListOpenIssues(ctx, repo, FactoryLabelPrefix+f.Key)
+	if err != nil {
+		return err
+	}
+	for _, issue := range issues {
+		if issue.PullRequest {
+			continue
+		}
+		station, why := admittingStation(issue, starting)
+		if why != "" {
+			if key := fmt.Sprintf("%s#%d", repo, issue.Number); !skipped[key] {
+				skipped[key] = true
+				p.Logger.Info("skipping an issue: "+why, "repo", repo, "issue", issue.Number)
+			}
+			continue
+		}
+		if station == "" {
+			continue
+		}
+		known, err := p.Store.HasWorkItem(ctx, repo, issue.Number)
+		if err != nil {
+			return err
+		}
+		if known {
+			continue
+		}
+		_, err = p.Store.InsertWorkItem(ctx, WorkItem{
+			Factory:        f.Key,
+			Repo:           repo,
+			Issue:          issue.Number,
+			Title:          issue.Title,
+			Body:           issue.Body,
+			Author:         issue.Author,
+			IssueCreatedAt: issue.CreatedAt,
+			Station:        station,
+			CreatedAt:      p.now(),
+		})
+		if err != nil {
+			return fmt.Errorf("admit %s#%d into %s: %w", repo, issue.Number, f.Key, err)
+		}
+	}
+	return nil
+}
+
+// admittingStation returns the one starting station whose label issue carries, or "" when it carries none. An issue
+// in two factories or at two starting stations is ambiguous, so it is left out with why rather than guessed at.
+func admittingStation(issue github.Issue, starting []definition.Station) (station, why string) {
+	factories := 0
+	for _, l := range issue.Labels {
+		if strings.HasPrefix(l, FactoryLabelPrefix) {
+			factories++
+		}
+	}
+	if factories > 1 {
+		return "", "it has more than one factory label"
+	}
+	var matches []string
+	for _, st := range starting {
+		if slices.Contains(issue.Labels, st.StartsOn.Label) {
+			matches = append(matches, st.Name)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return "", ""
+	case 1:
+		return matches[0], ""
+	default:
+		return "", "it has the labels of starting stations " + strings.Join(matches, ", ")
+	}
+}
+
+func startingStations(f definition.Factory, repo string) []definition.Station {
+	var starting []definition.Station
+	for _, st := range f.Stations {
+		if st.StartsOn.Label == "" {
+			continue
+		}
+		if len(st.StartsOn.Repos) > 0 && !slices.Contains(st.StartsOn.Repos, repo) {
+			continue
+		}
+		starting = append(starting, st)
+	}
+	return starting
+}
+
+func (p *Poller) now() time.Time {
+	if p.Now == nil {
+		return time.Now()
+	}
+	return p.Now()
+}
