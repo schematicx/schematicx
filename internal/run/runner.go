@@ -339,7 +339,8 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, erro
 }
 
 // runStarted runs the agent of the started run runID of w and ends the run. Its error is only a failing store or a
-// shutdown, which leaves the run running for the restart to pick up.
+// shutdown. A shutdown leaves the run running for the restart to pick up; a store failure ends it failed when the
+// store still accepts that, else leaves it running too.
 func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkItem) error {
 	factory, station, found := r.station(w)
 	log := r.Logger.With("work_item", w.Ref(), "run", runID)
@@ -354,7 +355,11 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 		var err error
 		reason, finish, err = r.runAgent(ctx, runID, w, factory, station, box, log)
 		if err != nil {
-			return err
+			if ctx.Err() != nil {
+				return err
+			}
+			reason := "Could not store the run's output: " + err.Error()
+			return errors.Join(err, r.end(context.WithoutCancel(ctx), runID, w.Ref(), reason, nil))
 		}
 		if reason != "" && ctx.Err() != nil {
 			return ctx.Err()
@@ -402,7 +407,8 @@ func (r *Runner) addEntry(ctx context.Context, runID int64, ref string, e Entry)
 }
 
 // runAgent runs claude for w in a fresh worktree and stores its output; it returns why the run failed, or "" and what
-// the agent handed in through finish, which box receives. Its error is only a failing store.
+// the agent handed in through finish, which box receives. Its error is only a failing store, which the caller turns
+// into a failed run when the store still accepts it.
 func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem, factory definition.Factory,
 	station definition.Station, box *finishBox, log *slog.Logger,
 ) (string, *Finish, error) {
