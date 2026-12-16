@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +16,8 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/access"
+	"github.com/schematicx/schematicx/internal/httpapi"
+	"github.com/schematicx/schematicx/internal/store"
 )
 
 func TestTokenReset_StoresTheHashOfTheNewlyPrintedToken(t *testing.T) {
@@ -79,11 +83,27 @@ func sessionStatus(t *testing.T, base string, cookie *http.Cookie) int {
 	return resp.StatusCode
 }
 
+// serveRouter serves the real router on the home's database through httptest and returns its base URL.
+func serveRouter(t *testing.T, home string) string {
+	t.Helper()
+	s, err := store.Open(t.Context(), filepath.Join(home, "schematicx.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	server := httptest.NewUnstartedServer(nil)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	server.Config.Handler = httpapi.New(logger, s, server.Listener.Addr().String(), 90, time.Now)
+	server.Start()
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
 func TestTokenReset_SignsOutARunningServersSessionsAndOnlyTheNewTokenSignsIn(t *testing.T) {
-	// Given a started server on an init home, and a browser signed in to it with init's token
+	// Given the real router serving an init home through httptest, and a browser signed in to it with init's token
 	home := t.TempDir()
 	oldToken := tokenLine.FindString(mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes"))
-	base, _ := startOnFreePort(t, home)
+	base := serveRouter(t, home)
 	status, cookies := postSignIn(t, base, oldToken)
 	if status != http.StatusNoContent || len(cookies) == 0 {
 		t.Fatalf("sign in with init's token = %d with cookies %v, want 204 and a cookie", status, cookies)
