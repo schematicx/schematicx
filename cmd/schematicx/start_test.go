@@ -15,7 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/definition"
 )
 
 type startResult struct {
@@ -239,5 +242,66 @@ func TestStart_WarnsOnStderrForANonDefaultListenAddress(t *testing.T) {
 	}
 	if want := base + "/\n"; result.stdout != want {
 		t.Errorf("stdout = %q, want %q", result.stdout, want)
+	}
+}
+
+func TestStart_RefusesADefinitionThatDoesNotReadWithoutListening(t *testing.T) {
+	// Given a home whose definition's factory has lost its letter
+	home := t.TempDir()
+	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+	cfg, err := config.Load(filepath.Join(home, "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	factoryFile := filepath.Join(cfg.Definition, "factories", "minimal", "factory.yaml")
+	if err := os.WriteFile(factoryFile, []byte("name: Minimal\ncolor: blue\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	listened := false
+	listen := func(string) (net.Listener, error) {
+		listened = true
+		return nil, net.ErrClosed
+	}
+
+	// When serving the home
+	var out, errOut bytes.Buffer
+	code := serveHome(t.Context(), startOptions{home: home}, listen, &out, &errOut,
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	// Then it returns 2, names the factory file and the missing letter, and never listens
+	if code != 2 {
+		t.Errorf("serveHome = %d, want 2", code)
+	}
+	if !strings.Contains(errOut.String(), factoryFile) || !strings.Contains(errOut.String(), "letter") {
+		t.Errorf("stderr = %q, want the problem naming %s and letter", errOut.String(), factoryFile)
+	}
+	if listened {
+		t.Error("serveHome listened despite the bad definition")
+	}
+}
+
+func TestWorkItemsSettings_TakesTheReposAndTheFirstLabelOfTheFirstFactoryByKey(t *testing.T) {
+	// Given two repos and two factories out of key order, the first by key labelling only its second station
+	cfg := config.Config{Repos: []config.Repo{{GitHub: "acme/widgets"}, {GitHub: "acme/gadgets"}}}
+	def := definition.Definition{Factories: []definition.Factory{
+		{Key: "zeta", Letter: "Z", Stations: []definition.Station{{StartsOn: definition.StartsOn{Label: "zeta-label"}}}},
+		{Key: "alpha", Letter: "A", Stations: []definition.Station{
+			{StartsOn: definition.StartsOn{Manual: true}},
+			{StartsOn: definition.StartsOn{Label: "ready"}},
+		}},
+	}}
+
+	// When building the work items settings
+	got := workItemsSettings(cfg, def)
+
+	// Then they hold the repos, alpha's label and each factory's letter
+	if diff := cmp.Diff([]string{"acme/widgets", "acme/gadgets"}, got.Repos); diff != "" {
+		t.Errorf("repos (-want +got):\n%s", diff)
+	}
+	if got.TriggerLabel != "ready" {
+		t.Errorf("trigger label = %q, want ready", got.TriggerLabel)
+	}
+	if a, z := got.Letter("alpha"), got.Letter("zeta"); a != "A" || z != "Z" {
+		t.Errorf("letters = %q, %q; want A, Z", a, z)
 	}
 }

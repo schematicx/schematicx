@@ -10,6 +10,11 @@ type AccessToken struct {
 	CreatedAt string
 }
 
+type FactoryCounter struct {
+	Factory    string
+	LastNumber int64
+}
+
 type SchemaMigration struct {
 	Version   int64
 	AppliedAt string
@@ -19,4 +24,18 @@ type Session struct {
 	Sha256     string
 	CreatedAt  string
 	LastUsedAt string
+}
+
+type WorkItem struct {
+	ID             int64
+	Factory        string
+	Number         int64
+	Repo           string
+	IssueNumber    int64
+	Title          string
+	Body           string
+	Author         string
+	IssueCreatedAt string
+	Station        string
+	CreatedAt      string
 }

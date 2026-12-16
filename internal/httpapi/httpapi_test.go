@@ -18,13 +18,23 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/schematicx/schematicx/internal/httpapi"
 	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 const accessToken = "the-access-token"
 
 var start = time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
+
+var testWorkItems = httpapi.WorkItems{
+	Repos:        []string{"acme/widgets", "acme/gadgets"},
+	TriggerLabel: "ready",
+	Letter:       func(factory string) string { return map[string]string{"gizmo": "G", "hammer": "H"}[factory] },
+	GitHub:       func() httpapi.GitHubStatus { return httpapi.GitHubStatus{OK: true} },
+}
 
 type clock struct {
 	mu sync.Mutex
@@ -66,7 +76,8 @@ func newRouter(t *testing.T, listen string) fixture {
 	}
 	c := &clock{t: start}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return fixture{handler: httpapi.New(logger, s, listen, 90, c.now), listen: listen, store: s, clock: c}
+	h := httpapi.New(logger, s, listen, 90, c.now, testWorkItems)
+	return fixture{handler: h, listen: listen, store: s, clock: c}
 }
 
 // newServer serves the real router, built for the server's own address, through newRouter.
@@ -502,5 +513,134 @@ func TestRouter_RefusesAForeignHostOrAMismatchedOriginWith403(t *testing.T) {
 				t.Errorf("refused request set cookies %v", resp.Cookies())
 			}
 		})
+	}
+}
+
+type workItemWire struct {
+	ID             string `json:"id"`
+	Issue          int    `json:"issue"`
+	Title          string `json:"title"`
+	Repo           string `json:"repo"`
+	Station        string `json:"station"`
+	Status         string `json:"status"`
+	StartedAt      string `json:"startedAt"`
+	ElapsedSeconds *int   `json:"elapsedSeconds,omitempty"`
+}
+
+type gitHubError struct {
+	Tool string `json:"tool"`
+	Fix  string `json:"fix"`
+}
+
+type gitHubWire struct {
+	OK    bool         `json:"ok"`
+	Error *gitHubError `json:"error,omitempty"`
+}
+
+// workItemsResponse mirrors WorkItemsResponse in web/src/types.ts.
+type workItemsResponse struct {
+	Items        []workItemWire `json:"items"`
+	Repos        []string       `json:"repos"`
+	TriggerLabel string         `json:"triggerLabel"`
+	GitHub       gitHubWire     `json:"github"`
+}
+
+func getWorkItems(t *testing.T, f fixture) (int, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.server.URL+"/api/work-items", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := sessionCookie(t, f.server)
+	req.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
+	resp, err := f.server.Client().Do(req)
+	if err != nil {
+		t.Fatalf("GET /api/work-items: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read GET /api/work-items: %v", err)
+	}
+	return resp.StatusCode, string(body)
+}
+
+func decodeWorkItems(t *testing.T, body string) workItemsResponse {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(body))
+	dec.DisallowUnknownFields()
+	var got workItemsResponse
+	if err := dec.Decode(&got); err != nil {
+		t.Fatalf("decode %q: %v", body, err)
+	}
+	return got
+}
+
+func insertWorkItem(t *testing.T, s *store.Store, w workitem.WorkItem) {
+	t.Helper()
+	if _, err := s.InsertWorkItem(t.Context(), w); err != nil {
+		t.Fatalf("insert work item: %v", err)
+	}
+}
+
+func TestListWorkItems_AnswersTheStoredItemsNewestFirstWithReposLabelAndGitHub(t *testing.T) {
+	// Given a session and two stored work items of factory gizmo, admitted 10 and 5 minutes before now
+	f := newServer(t)
+	older := start.Add(-10 * time.Minute)
+	newer := start.Add(-5 * time.Minute)
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Repo: "acme/widgets", Issue: 7, Title: "Older", Body: "b", Author: "octocat",
+		IssueCreatedAt: older.Add(-time.Hour), Station: "implement", CreatedAt: older,
+	})
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Repo: "acme/gadgets", Issue: 3, Title: "Newer", Body: "b", Author: "octocat",
+		IssueCreatedAt: newer.Add(-time.Hour), Station: "review", CreatedAt: newer,
+	})
+
+	// When getting the work items
+	code, body := getWorkItems(t, f)
+
+	// Then it answers 200 with both items newest first, the repos, the trigger label and GitHub ok
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+	}
+	elapsedNewer, elapsedOlder := 300, 600
+	want := workItemsResponse{
+		Items: []workItemWire{
+			{
+				ID: "G-2", Issue: 3, Title: "Newer", Repo: "acme/gadgets", Station: "review", Status: "running",
+				StartedAt: "2026-12-16T08:55:00Z", ElapsedSeconds: &elapsedNewer,
+			},
+			{
+				ID: "G-1", Issue: 7, Title: "Older", Repo: "acme/widgets", Station: "implement", Status: "running",
+				StartedAt: "2026-12-16T08:50:00Z", ElapsedSeconds: &elapsedOlder,
+			},
+		},
+		Repos:        []string{"acme/widgets", "acme/gadgets"},
+		TriggerLabel: "ready",
+		GitHub:       gitHubWire{OK: true},
+	}
+	if diff := cmp.Diff(want, decodeWorkItems(t, body)); diff != "" {
+		t.Errorf("work items (-want +got):\n%s", diff)
+	}
+}
+
+func TestListWorkItems_AnswersAnEmptyItemsArrayWhenNoneAreStored(t *testing.T) {
+	// Given a session and no stored work items
+	f := newServer(t)
+
+	// When getting the work items
+	code, body := getWorkItems(t, f)
+
+	// Then it answers 200 with "items": [] rather than null
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &raw); err != nil {
+		t.Fatalf("decode %q: %v", body, err)
+	}
+	if got := string(raw["items"]); got != "[]" {
+		t.Errorf("items = %s, want []", got)
 	}
 }
