@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -568,5 +569,98 @@ func TestQueueRun_QueuesTheSameAgentAsTheFailedRun(t *testing.T) {
 	d := readG1(t, s)
 	if d.Run.Status != run.Queued || d.Run.Station != "implement" || d.Run.Number != 2 {
 		t.Errorf("latest run %+v, want queued at implement number 2", d.Run)
+	}
+}
+
+func TestEarlierAgents_ListsTheOtherAgentsInStartOrderWithTheirLatestRunsFinish(t *testing.T) {
+	// Given G-1 that went implement → review → implement again, whose second implement agent failed once and was
+	// queued again
+	s := openRunStore(t)
+	implementRun, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	built := run.Finish{Summary: "Built it.\nNext: **Review**", Short: "built it", Next: "review"}
+	if _, _, _, err := s.FinishRunAndMove(t.Context(), implementRun, newEntry(t, run.KindDone), built,
+		admitted); err != nil {
+		t.Fatalf("finish implement: %v", err)
+	}
+	reviewRun, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start review: %v", err)
+	}
+	reviewed := run.Finish{
+		Summary: "Needs tests.\nNext: **Implement**", Short: "needs tests", Outcome: "changes", Next: "implement",
+	}
+	if _, _, _, err := s.FinishRunAndMove(t.Context(), reviewRun, newEntry(t, run.KindDone), reviewed,
+		admitted.Add(time.Minute)); err != nil {
+		t.Fatalf("finish review: %v", err)
+	}
+	againRun, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start implement again: %v", err)
+	}
+	if _, err := s.EndRun(t.Context(), againRun, run.Failed, "boom", admitted); err != nil {
+		t.Fatalf("end run: %v", err)
+	}
+	if _, err := s.QueueRun(t.Context(), "g", 1, run.Failed, admitted); err != nil {
+		t.Fatalf("QueueRun: %v", err)
+	}
+
+	// When listing G-1's earlier agents
+	agents, err := s.EarlierAgents(t.Context(), "g", 1)
+	if err != nil {
+		t.Fatalf("EarlierAgents: %v", err)
+	}
+
+	// Then they are implement 1 and review 1, each done with its finish, and not the agent being retried
+	want := []run.Agent{
+		{Station: "implement", Number: 1, Status: run.Done, EndedAt: admitted, Finish: built},
+		{Station: "review", Number: 1, Status: run.Done, EndedAt: admitted.Add(time.Minute), Finish: reviewed},
+	}
+	if diff := cmp.Diff(want, agents); diff != "" {
+		t.Errorf("earlier agents (-want +got):\n%s", diff)
+	}
+}
+
+func TestEarlierAgents_ListsNoneForAWorkItemAtItsFirstAgent(t *testing.T) {
+	// Given G-1 with its first run going
+	s := openRunStore(t)
+	if _, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue)); err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+
+	// When listing G-1's earlier agents
+	agents, err := s.EarlierAgents(t.Context(), "g", 1)
+
+	// Then there are none
+	if err != nil || len(agents) != 0 {
+		t.Errorf("EarlierAgents = %+v, %v; want none", agents, err)
+	}
+}
+
+func TestStartRun_StoresEveryEntryInOrderAndReturnsTheSeqAfterTheLast(t *testing.T) {
+	// Given G-1 without a run
+	s := openRunStore(t)
+
+	// When starting its run with an issue and a handoff entry
+	_, seq, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue), newEntry(t, run.KindHandoff))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+
+	// Then the run holds the issue at seq 1 and the handoff at seq 2, which StartRun returned
+	d := readG1(t, s)
+	type stored struct {
+		Kind string
+		Seq  int64
+	}
+	var got []stored
+	for _, e := range d.Entries {
+		got = append(got, stored{Kind: e.Kind, Seq: e.Seq})
+	}
+	want := []stored{{Kind: run.KindIssue, Seq: 1}, {Kind: run.KindHandoff, Seq: 2}}
+	if diff := cmp.Diff(want, got); seq != 2 || diff != "" {
+		t.Errorf("returned seq %d, want 2; entries (-want +got):\n%s", seq, diff)
 	}
 }

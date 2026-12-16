@@ -28,6 +28,7 @@ var ErrNotRetryable = errors.New("only a work item whose latest run failed can b
 // The kinds of entry a run holds.
 const (
 	KindIssue   = "issue"
+	KindHandoff = "handoff"
 	KindMessage = "message"
 	KindTools   = "tools"
 	KindDone    = "done"
@@ -59,6 +60,15 @@ type Finish struct {
 	Outcome string
 	// Next is the name of the station the run's exit leads to, or "end".
 	Next string
+}
+
+// Agent is one agent of a work item, its station and number, with its latest run's status, end and finish.
+type Agent struct {
+	Station string
+	Number  int
+	Status  Status
+	EndedAt time.Time
+	Finish  Finish
 }
 
 // Move is where a done run sent its work item: the station and the number of the agent queued there.
@@ -109,6 +119,16 @@ type IssueData struct {
 	Body  string `json:"body"`
 	Label string `json:"label"`
 	At    string `json:"at"`
+}
+
+// HandoffData is a handoff entry's data: what the previous agent of the work item handed in, and a line per earlier
+// agent in start order, "<Station> (<number>): <short>".
+type HandoffData struct {
+	From    string   `json:"from"`
+	At      string   `json:"at"`
+	Text    string   `json:"text"`
+	Outcome string   `json:"outcome,omitempty"`
+	Earlier []string `json:"earlier"`
 }
 
 // MessageData is a message entry's data: text the agent wrote.

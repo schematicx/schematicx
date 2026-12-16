@@ -20,6 +20,13 @@ stays.
 A failed run can be retried from the work item's page. The retry is the same agent again: a new run at the same station
 with the same number, on the same branch.
 
+Every agent after the work item's first is handed what the agents before it did. Its run opens with the issue entry,
+then a handoff entry: `from`, the station of the latest agent that finished, `at`, when it finished, `text`, its
+summary, `outcome`, when it chose one, and `earlier`, one line `<Station> (<number>): <short>` per earlier agent of the
+work item in start order. The prompt holds the same as a `<handoff>` block between the issue and How to finish. Earlier
+agents are every visit other than the run's own, so a retry is handed exactly what the failed run was. The first
+station's first agent gets neither.
+
 ## finish
 
 The agent ends its visit by calling `finish` with a summary, a short phrase and, at a station whose `next` is a map,
