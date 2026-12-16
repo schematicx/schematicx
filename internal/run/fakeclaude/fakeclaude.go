@@ -45,16 +45,18 @@ func Main() {
 // Header opens a fake claude's sh script. It defines `tool NAME ARGS [OUT]`, which calls the tool NAME with the JSON
 // ARGS on the run's MCP endpoint as claude would, writing the JSON-RPC answer to OUT when given and exiting 9 when the
 // call fails, `finish ARGS [OUT]`, which calls finish that way, and `finish_ok`, which calls finish with OKFinishArgs.
-// $mcp_config is the --mcp-config claude got. A call with --output-format text runs the script EnvPRSummary names.
+// $mcp_config is the --mcp-config claude got, $prompt its -p and $resume its --resume, empty without one. A call with --output-format text runs the script EnvPRSummary names.
 func Header(t testing.TB) string {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return `mcp_config=; prev=; summary=
+	return `mcp_config=; prompt=; resume=; prev=; summary=
 for a in "$@"; do
   [ "$prev" = --mcp-config ] && mcp_config=$a
+  [ "$prev" = -p ] && prompt=$a
+  [ "$prev" = --resume ] && resume=$a
   [ "$prev" = --output-format ] && [ "$a" = text ] && summary=1
   prev=$a
 done

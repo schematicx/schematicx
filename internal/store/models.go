@@ -37,6 +37,8 @@ type Run struct {
 	AgentNumber   int64
 	SessionID     string
 	Question      string
+	Reply         string
+	RepliedAt     sql.NullString
 }
 
 type RunEntry struct {

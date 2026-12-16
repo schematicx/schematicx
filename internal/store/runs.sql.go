@@ -179,7 +179,7 @@ func (q *Queries) InsertRunEntry(ctx context.Context, arg InsertRunEntryParams) 
 }
 
 const latestRunOfAgent = `-- name: LatestRunOfAgent :one
-SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens, mcp_token_hash, finish_summary, finish_short, finish_outcome, finish_next, station, agent_number, session_id, question FROM runs WHERE work_item_id = ? AND station = ? AND agent_number = ? ORDER BY id DESC LIMIT 1
+SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens, mcp_token_hash, finish_summary, finish_short, finish_outcome, finish_next, station, agent_number, session_id, question, reply, replied_at FROM runs WHERE work_item_id = ? AND station = ? AND agent_number = ? ORDER BY id DESC LIMIT 1
 `
 
 type LatestRunOfAgentParams struct {
@@ -209,12 +209,14 @@ func (q *Queries) LatestRunOfAgent(ctx context.Context, arg LatestRunOfAgentPara
 		&i.AgentNumber,
 		&i.SessionID,
 		&i.Question,
+		&i.Reply,
+		&i.RepliedAt,
 	)
 	return i, err
 }
 
 const latestRunOfWorkItem = `-- name: LatestRunOfWorkItem :one
-SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens, mcp_token_hash, finish_summary, finish_short, finish_outcome, finish_next, station, agent_number, session_id, question FROM runs WHERE work_item_id = ? ORDER BY id DESC LIMIT 1
+SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens, mcp_token_hash, finish_summary, finish_short, finish_outcome, finish_next, station, agent_number, session_id, question, reply, replied_at FROM runs WHERE work_item_id = ? ORDER BY id DESC LIMIT 1
 `
 
 func (q *Queries) LatestRunOfWorkItem(ctx context.Context, workItemID int64) (Run, error) {
@@ -238,12 +240,14 @@ func (q *Queries) LatestRunOfWorkItem(ctx context.Context, workItemID int64) (Ru
 		&i.AgentNumber,
 		&i.SessionID,
 		&i.Question,
+		&i.Reply,
+		&i.RepliedAt,
 	)
 	return i, err
 }
 
 const listAgentRuns = `-- name: ListAgentRuns :many
-SELECT r.id, r.work_item_id, r.status, r.failure_reason, r.started_at, r.ended_at, r.input_tokens, r.output_tokens, r.mcp_token_hash, r.finish_summary, r.finish_short, r.finish_outcome, r.finish_next, r.station, r.agent_number, r.session_id, r.question FROM runs r
+SELECT r.id, r.work_item_id, r.status, r.failure_reason, r.started_at, r.ended_at, r.input_tokens, r.output_tokens, r.mcp_token_hash, r.finish_summary, r.finish_short, r.finish_outcome, r.finish_next, r.station, r.agent_number, r.session_id, r.question, r.reply, r.replied_at FROM runs r
 WHERE r.work_item_id = ?1
     AND r.id = (SELECT MAX(v.id) FROM runs v
         WHERE v.work_item_id = r.work_item_id AND v.station = r.station AND v.agent_number = r.agent_number)
@@ -278,6 +282,8 @@ func (q *Queries) ListAgentRuns(ctx context.Context, workItemID int64) ([]Run, e
 			&i.AgentNumber,
 			&i.SessionID,
 			&i.Question,
+			&i.Reply,
+			&i.RepliedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -349,7 +355,7 @@ func (q *Queries) ListEarlierAgents(ctx context.Context, workItemID int64) ([]Li
 }
 
 const listLatestRuns = `-- name: ListLatestRuns :many
-SELECT runs.id, runs.work_item_id, runs.status, runs.failure_reason, runs.started_at, runs.ended_at, runs.input_tokens, runs.output_tokens, runs.mcp_token_hash, runs.finish_summary, runs.finish_short, runs.finish_outcome, runs.finish_next, runs.station, runs.agent_number, runs.session_id, runs.question FROM runs
+SELECT runs.id, runs.work_item_id, runs.status, runs.failure_reason, runs.started_at, runs.ended_at, runs.input_tokens, runs.output_tokens, runs.mcp_token_hash, runs.finish_summary, runs.finish_short, runs.finish_outcome, runs.finish_next, runs.station, runs.agent_number, runs.session_id, runs.question, runs.reply, runs.replied_at FROM runs
 WHERE runs.id = (SELECT MAX(r.id) FROM runs r WHERE r.work_item_id = runs.work_item_id)
 `
 
@@ -380,6 +386,69 @@ func (q *Queries) ListLatestRuns(ctx context.Context) ([]Run, error) {
 			&i.AgentNumber,
 			&i.SessionID,
 			&i.Question,
+			&i.Reply,
+			&i.RepliedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRepliedRuns = `-- name: ListRepliedRuns :many
+SELECT runs.id AS run_id, runs.session_id, runs.reply, runs.input_tokens, runs.output_tokens, work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.issue_number, work_items.title, work_items.body, work_items.author, work_items.issue_created_at, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url FROM runs
+JOIN work_items ON work_items.id = runs.work_item_id
+WHERE runs.status = 'waiting' AND runs.replied_at IS NOT NULL
+ORDER BY runs.replied_at, runs.id
+`
+
+type ListRepliedRunsRow struct {
+	RunID        int64
+	SessionID    string
+	Reply        string
+	InputTokens  int64
+	OutputTokens int64
+	WorkItem     WorkItem
+}
+
+func (q *Queries) ListRepliedRuns(ctx context.Context) ([]ListRepliedRunsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRepliedRuns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRepliedRunsRow
+	for rows.Next() {
+		var i ListRepliedRunsRow
+		if err := rows.Scan(
+			&i.RunID,
+			&i.SessionID,
+			&i.Reply,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.WorkItem.ID,
+			&i.WorkItem.Factory,
+			&i.WorkItem.Letter,
+			&i.WorkItem.Number,
+			&i.WorkItem.Repo,
+			&i.WorkItem.IssueNumber,
+			&i.WorkItem.Title,
+			&i.WorkItem.Body,
+			&i.WorkItem.Author,
+			&i.WorkItem.IssueCreatedAt,
+			&i.WorkItem.Station,
+			&i.WorkItem.CreatedAt,
+			&i.WorkItem.Seq,
+			&i.WorkItem.BranchMade,
+			&i.WorkItem.PrNumber,
+			&i.WorkItem.PrUrl,
 		); err != nil {
 			return nil, err
 		}
@@ -471,7 +540,7 @@ func (q *Queries) ListRunningRuns(ctx context.Context) ([]ListRunningRunsRow, er
 }
 
 const listRunsOfWorkItem = `-- name: ListRunsOfWorkItem :many
-SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens, mcp_token_hash, finish_summary, finish_short, finish_outcome, finish_next, station, agent_number, session_id, question FROM runs WHERE work_item_id = ? ORDER BY id
+SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens, mcp_token_hash, finish_summary, finish_short, finish_outcome, finish_next, station, agent_number, session_id, question, reply, replied_at FROM runs WHERE work_item_id = ? ORDER BY id
 `
 
 func (q *Queries) ListRunsOfWorkItem(ctx context.Context, workItemID int64) ([]Run, error) {
@@ -501,6 +570,8 @@ func (q *Queries) ListRunsOfWorkItem(ctx context.Context, workItemID int64) ([]R
 			&i.AgentNumber,
 			&i.SessionID,
 			&i.Question,
+			&i.Reply,
+			&i.RepliedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -602,6 +673,37 @@ type ParkRunParams struct {
 
 func (q *Queries) ParkRun(ctx context.Context, arg ParkRunParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, parkRun, arg.Question, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const replyToRun = `-- name: ReplyToRun :execrows
+UPDATE runs SET reply = ?, replied_at = ? WHERE id = ? AND status = 'waiting' AND replied_at IS NULL
+`
+
+type ReplyToRunParams struct {
+	Reply     string
+	RepliedAt sql.NullString
+	ID        int64
+}
+
+func (q *Queries) ReplyToRun(ctx context.Context, arg ReplyToRunParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, replyToRun, arg.Reply, arg.RepliedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const resumeRun = `-- name: ResumeRun :execrows
+UPDATE runs SET status = 'running', replied_at = NULL, mcp_token_hash = ''
+WHERE id = ? AND status = 'waiting' AND replied_at IS NOT NULL
+`
+
+func (q *Queries) ResumeRun(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, resumeRun, id)
 	if err != nil {
 		return 0, err
 	}

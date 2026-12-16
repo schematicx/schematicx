@@ -90,7 +90,7 @@ func newRouterWith(t *testing.T, listen string, workItems httpapi.WorkItems) fix
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	events := &run.Events{}
 	runner := &run.Runner{Store: s, Logger: logger, Now: c.now, Events: events, Listen: listen}
-	h := httpapi.New(logger, s, events, listen, 90, c.now, workItems, runner, runner)
+	h := httpapi.New(logger, s, events, listen, 90, c.now, workItems, runner, runner, runner)
 	return fixture{handler: h, listen: listen, store: s, clock: c, events: events, runner: runner}
 }
 
