@@ -1,12 +1,16 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { createApi } from "./api";
 import { App } from "./App";
 import { strictFetch, type RouteTable } from "./lib/strictFetch";
+import type { WorkItemWire, WorkItemsResponse } from "./types";
 
 const TOKEN = "sxk_8f3a1c9e7b2d4f60a5e1c3b7";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  window.location.hash = "";
+});
 
 function renderApp(routes: RouteTable) {
   render(<App api={createApi(strictFetch(routes))} />);
@@ -101,4 +105,94 @@ test("Given an unreachable server When Continue is pressed Then it says the serv
 
   // Then
   expect((await screen.findByTestId("token-error")).textContent).toBe("The server could not be reached. Try again.");
+});
+
+const ITEMS: WorkItemWire[] = [
+  {
+    id: "w-2",
+    issue: 52,
+    title: "Add a CSV export to the invoice list",
+    repo: "acme/billing",
+    station: "Build",
+    status: "running",
+    startedAt: "2026-12-03T14:20:00Z",
+    elapsedSeconds: 252,
+  },
+  {
+    id: "w-1",
+    issue: 119,
+    title: "Retry flaky uploads",
+    repo: "acme/layout-studio",
+    station: "Build",
+    status: "failed",
+    startedAt: "2026-12-02T09:30:00Z",
+  },
+];
+
+function workItems(overrides: Partial<WorkItemsResponse> = {}): RouteTable {
+  const body: WorkItemsResponse = {
+    items: ITEMS,
+    repos: ["acme/layout-studio", "acme/billing"],
+    triggerLabel: "ready",
+    github: { ok: true },
+    ...overrides,
+  };
+  return { "GET /api/session": { status: 204 }, "GET /api/work-items": { status: 200, body } };
+}
+
+test("Given a server with no work items When the list loads Then the empty state names each repository and the label", async () => {
+  // Given
+  const routes = workItems({ items: [], repos: ["acme/layout-studio", "acme/billing"], triggerLabel: "ready" });
+
+  // When
+  renderApp(routes);
+
+  // Then
+  const how = within(await screen.findByTestId("work-items-empty")).getByTestId("work-items-empty-how");
+  expect(how.textContent).toContain("acme/layout-studio");
+  expect(how.textContent).toContain("acme/billing");
+  expect(how.querySelector(".wi-label")?.textContent).toBe("ready");
+});
+
+test("Given GitHub can't be read When the list loads Then it shows the GitHub error and still lists the work items", async () => {
+  // Given
+  const routes = workItems({ github: { ok: false, error: { tool: "gh", fix: "gh auth login" } } });
+
+  // When
+  renderApp(routes);
+
+  // Then
+  const error = await screen.findByTestId("work-items-github-error");
+  expect(error.textContent).toContain("gh is not signed in");
+  expect(error.textContent).toContain("Run gh auth login");
+  const list = screen.getByTestId("work-items-list");
+  expect(within(list).getByTestId("work-item-row-w-2")).toBeTruthy();
+  expect(within(list).getByTestId("work-item-row-w-1")).toBeTruthy();
+});
+
+test("Given a loaded list When typing in the search Then only titles that match show and the count says so", async () => {
+  // Given
+  renderApp(workItems());
+  const search = await screen.findByTestId("work-items-search");
+  expect(screen.getByTestId("work-items-count").textContent).toBe("2 work items");
+
+  // When
+  fireEvent.change(search, { target: { value: "csv" } });
+
+  // Then
+  await waitFor(() => expect(screen.getByTestId("work-items-count").textContent).toBe("1 match"));
+  expect(screen.getByTestId("work-item-row-w-2")).toBeTruthy();
+  expect(screen.queryByTestId("work-item-row-w-1")).toBeNull();
+});
+
+test("Given a search with no matching title When the list loads Then it says no work items match", async () => {
+  // Given
+  window.location.hash = "#work-items/q=zzz";
+
+  // When
+  renderApp(workItems());
+
+  // Then
+  expect((await screen.findByTestId("work-items-no-match")).textContent).toContain("No work items match “zzz”");
+  expect(screen.getByTestId("work-items-list").children).toHaveLength(0);
 });

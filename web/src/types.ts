@@ -9,3 +9,27 @@ export interface SignInRequest {
 export interface SignInLocked {
   retryAfterMinutes: number;
 }
+
+/** One work item in GET /api/work-items. */
+export interface WorkItemWire {
+  id: string;
+  issue: number;
+  title: string;
+  repo: string;
+  station: string;
+  status: "running" | "done" | "failed";
+  /** When the current station started, UTC RFC 3339. */
+  startedAt: string;
+  /** Seconds the current station has run; only for running items. */
+  elapsedSeconds?: number;
+}
+
+/** GET /api/work-items's body with status 200. */
+export interface WorkItemsResponse {
+  /** Newest first. */
+  items: WorkItemWire[];
+  repos: string[];
+  triggerLabel: string;
+  /** Whether GitHub could be read; when not, the tool that is not signed in and the command that fixes it. */
+  github: { ok: boolean; error?: { tool: string; fix: string } };
+}
