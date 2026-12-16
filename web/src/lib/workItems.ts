@@ -99,6 +99,7 @@ function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): Cha
     case "failed":
       return { kind: "failed", label: `Failed · ${clockText(entry.at, timeZone)}`, text: entry.text };
     case "question":
+    case "reply":
       return { kind: "message", text: entry.text };
     default:
       return entry;

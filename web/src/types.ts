@@ -56,6 +56,8 @@ export type RunEntryWire =
   | { kind: "tools"; tools: ToolCallWire[] }
   /** What the agent asked the person, and when; its run waits for the reply. */
   | { kind: "question"; text: string; at: string }
+  /** The person's reply to the agent's question, and when it came; the run resumes with it. */
+  | { kind: "reply"; text: string; at: string }
   /** `outcome` is the one the agent chose, absent at a station with one exit; `next` is the station it leads to, or "end". */
   | { kind: "done"; at: string; text: string; outcome?: string; next: string }
   | { kind: "failed"; at: string; text: string };

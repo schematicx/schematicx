@@ -250,7 +250,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	server := &http.Server{
 		Handler: httpapi.New(logger, s, events, listener.Addr().String(), cfg.SessionIdleDays, time.Now,
-			workItems, runner, runner),
+			workItems, runner, runner, runner),
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 		// Requests end with ctx, so open event streams do not hold Shutdown until its timeout.

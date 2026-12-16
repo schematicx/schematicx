@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/schematicx/schematicx/internal/access"
 	"github.com/schematicx/schematicx/internal/run"
@@ -36,6 +37,7 @@ type api struct {
 	now       func() time.Time
 	workItems WorkItems
 	retrier   Retrier
+	replier   Replier
 	mcpTools  MCPTools
 }
 
@@ -44,6 +46,13 @@ type Retrier interface {
 	// Retry answers run.ErrNotRetryable when the work item's latest run has not failed, and an error wrapping
 	// store.ErrNotFound for an unknown work item.
 	Retry(ctx context.Context, letter string, number int) error
+}
+
+// Replier hands the person's reply to an agent waiting for one; *run.Runner is one.
+type Replier interface {
+	// Reply answers run.ErrNotWaiting when the agent's latest run is not waiting for a reply, and an error wrapping
+	// store.ErrNotFound for an unknown work item or agent.
+	Reply(ctx context.Context, letter string, number int, station string, agentNumber int, text string) error
 }
 
 // WorkItems is what GET /api/work-items answers besides the stored work items.
@@ -83,10 +92,10 @@ func GitHubStatusOf(problem *workitem.GitHubProblem) GitHubStatus {
 // now is the clock, so tests can move it. Every request must name listen (host:port), or localhost with its port, as
 // its Host; when the listen host is a wildcard or loopback, any loopback IP with its port is accepted too. A
 // non-GET request with an Origin must come from http:// plus one of those; anything else answers 403 before any route
-// runs. Retries go to retrier. Each running run's MCP endpoint is at /mcp/{token}, outside sessions, with its tools
+// runs. Retries go to retrier and replies to replier. Each running run's MCP endpoint is at /mcp/{token}, outside sessions, with its tools
 // from mcpTools.
 func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string, idleDays int, now func() time.Time,
-	workItems WorkItems, retrier Retrier, mcpTools MCPTools,
+	workItems WorkItems, retrier Retrier, replier Replier, mcpTools MCPTools,
 ) http.Handler {
 	client, err := fs.Sub(web.FS, "dist")
 	if err != nil {
@@ -102,6 +111,7 @@ func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string,
 		now:       now,
 		workItems: workItems,
 		retrier:   retrier,
+		replier:   replier,
 		mcpTools:  mcpTools,
 	}
 	guarded := http.NewServeMux()
@@ -111,6 +121,7 @@ func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string,
 	guarded.HandleFunc("GET /api/work-items/{id}/agents/{station}/{number}", a.getAgent)
 	guarded.HandleFunc("GET /api/work-items/{id}/events", a.workItemEvents)
 	guarded.HandleFunc("POST /api/work-items/{id}/retry", a.retryWorkItem)
+	guarded.HandleFunc("POST /api/work-items/{id}/agents/{station}/{number}/reply", a.replyToAgent)
 	guarded.HandleFunc("/api/", a.notFound)
 
 	mux := http.NewServeMux()
@@ -467,6 +478,50 @@ func (a *api) retryWorkItem(w http.ResponseWriter, r *http.Request) {
 		a.internalError(w, r, err)
 	default:
 		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// maxReplyRunes is the longest reply the person may send an agent, in characters.
+const maxReplyRunes = 20_000
+
+// maxReplyBody bounds a reply's request body: 20,000 characters of up to 4 bytes, each escaped at most as \uXXXX.
+const maxReplyBody = maxReplyRunes*12 + 1<<10
+
+// replyToAgent handles POST /api/work-items/{id}/agents/{station}/{number}/reply with the body {"text": "…"}: it
+// stores the person's reply to the agent waiting for one, which the run's reply entry and the event stream then show,
+// and answers 202; the runner resumes the agent with it once a working slot is free. A text that is missing, blank or
+// over 20,000 characters, or a malformed body, answers 400; an agent not waiting for a reply answers 409; an unknown
+// work item or agent answers 404.
+func (a *api) replyToAgent(w http.ResponseWriter, r *http.Request) {
+	letter, number, ok := parseRef(r.PathValue("id"))
+	agentNumber, err := strconv.Atoi(r.PathValue("number"))
+	if !ok || err != nil || agentNumber <= 0 {
+		a.writeError(w, r, http.StatusNotFound, "no such agent")
+		return
+	}
+	var body struct {
+		Text *string `json:"text"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxReplyBody)).Decode(&body); err != nil ||
+		body.Text == nil {
+		a.writeError(w, r, http.StatusBadRequest, "the body must be {\"text\": \"…\"}")
+		return
+	}
+	text := *body.Text
+	if strings.TrimSpace(text) == "" || utf8.RuneCountInString(text) > maxReplyRunes {
+		a.writeError(w, r, http.StatusBadRequest, "the reply must hold 1 to 20,000 characters")
+		return
+	}
+	err = a.replier.Reply(r.Context(), letter, number, r.PathValue("station"), agentNumber, text)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		a.writeError(w, r, http.StatusNotFound, "no such agent")
+	case errors.Is(err, run.ErrNotWaiting):
+		a.writeError(w, r, http.StatusConflict, "not waiting for a reply")
+	case err != nil:
+		a.internalError(w, r, err)
+	default:
+		w.WriteHeader(http.StatusAccepted)
 	}
 }
 

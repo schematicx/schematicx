@@ -34,6 +34,7 @@ const (
 	KindMessage  = "message"
 	KindTools    = "tools"
 	KindQuestion = "question"
+	KindReply    = "reply"
 	KindDone     = "done"
 	KindFailed   = "failed"
 )
@@ -167,6 +168,12 @@ type ToolCall struct {
 
 // QuestionData is a question entry's data: what the agent asked the person and when.
 type QuestionData struct {
+	Text string `json:"text"`
+	At   string `json:"at"`
+}
+
+// ReplyData is a reply entry's data: the person's reply to the agent's question and when it came.
+type ReplyData struct {
 	Text string `json:"text"`
 	At   string `json:"at"`
 }
