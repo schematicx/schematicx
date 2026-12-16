@@ -220,6 +220,54 @@ func TestRunWrites_ReturnTheWorkItemsSeqAfterEachChange(t *testing.T) {
 	}
 }
 
+// insertRunAtSchema stores a run of G-1 with status, ended unless running, holding one issue entry, in SQL every schema
+// since 0005 has, and leaves G-1 at seq 2.
+func insertRunAtSchema(t *testing.T, s *Store, status string) int64 {
+	t.Helper()
+	var runID int64
+	err := s.writer.QueryRowContext(t.Context(),
+		"INSERT INTO runs (work_item_id, status, started_at, ended_at) "+
+			"VALUES ((SELECT id FROM work_items), ?, ?, ?) RETURNING id",
+		status, formatTime(admitted), formatTime(admitted)).Scan(&runID)
+	if err != nil {
+		t.Fatalf("insert run: %v", err)
+	}
+	if _, err := s.writer.ExecContext(t.Context(),
+		"INSERT INTO run_entries (run_id, seq, kind, data, created_at) VALUES (?, 1, 'issue', '{}', ?)",
+		runID, formatTime(admitted)); err != nil {
+		t.Fatalf("insert entry: %v", err)
+	}
+	if _, err := s.writer.ExecContext(t.Context(), "UPDATE work_items SET seq = 2"); err != nil {
+		t.Fatalf("set seq: %v", err)
+	}
+	return runID
+}
+
+func TestRunVisitsMigration_PutsEachEarlierRunAtItsWorkItemsStationAsAgentOne(t *testing.T) {
+	// Given a database at migration 0009 holding G-1 at implement with a done run
+	path := filepath.Join(t.TempDir(), "schematicx.db")
+	s, _, err := open(t.Context(), path, migrationsUpTo(t, 9))
+	if err != nil {
+		t.Fatalf("open at 0009: %v", err)
+	}
+	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 7, admitted)); err != nil {
+		t.Fatalf("insert work item: %v", err)
+	}
+	runID := insertRunAtSchema(t, s, "done")
+	if err := s.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	// When opening it with every migration
+	s, _ = openFS(t, path, migrationFiles)
+
+	// Then the run is at implement with number 1
+	d := detail(t, s)
+	if d.Run == nil || d.Run.ID != runID || d.Run.Station != "implement" || d.Run.Number != 1 {
+		t.Errorf("run = %+v, want run %d at implement number 1", d.Run, runID)
+	}
+}
+
 // migrationsUpTo is the embedded migrations numbered up to last.
 func migrationsUpTo(t *testing.T, last int64) fstest.MapFS {
 	t.Helper()
@@ -246,18 +294,11 @@ func TestQueuedRunsMigration_KeepsTheRunsAndTheirEntries(t *testing.T) {
 	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 7, admitted)); err != nil {
 		t.Fatalf("insert work item: %v", err)
 	}
-	runID, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue))
-	if err != nil {
-		t.Fatalf("start run: %v", err)
-	}
-	// EndRun sets columns later migrations add, so the run is ended in SQL the 0005 schema has.
-	_, err = s.writer.ExecContext(t.Context(),
-		"UPDATE runs SET status = 'failed', failure_reason = 'boom', ended_at = ? WHERE id = ?", formatTime(admitted), runID)
-	if err != nil {
+	// StartRun and EndRun set columns later migrations add, so the run is stored in SQL the 0005 schema has.
+	runID := insertRunAtSchema(t, s, "failed")
+	if _, err := s.writer.ExecContext(t.Context(), "UPDATE runs SET failure_reason = 'boom' WHERE id = ?",
+		runID); err != nil {
 		t.Fatalf("end run: %v", err)
-	}
-	if _, err := s.writer.ExecContext(t.Context(), "UPDATE work_items SET seq = seq + 1"); err != nil {
-		t.Fatalf("bump seq: %v", err)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatalf("close: %v", err)
@@ -354,5 +395,178 @@ func TestEndRunWithEntry_StoresNoEntryWhenTheRunAlreadyEnded(t *testing.T) {
 	}
 	if len(d.Entries) != 1 || d.Seq != 2 {
 		t.Errorf("%d entries at seq %d, want 1 at seq 2", len(d.Entries), d.Seq)
+	}
+}
+
+// finishAndMove ends G-1's running run done through finish to next and starts the run queued by the move, if any.
+func finishAndMove(t *testing.T, s *Store, runID int64, next string) (newRunID int64, moved *run.Move) {
+	t.Helper()
+	_, _, moved, err := s.FinishRunAndMove(t.Context(), runID, newEntry(t, run.KindDone), run.Finish{Next: next},
+		admitted)
+	if err != nil {
+		t.Fatalf("FinishRunAndMove to %s: %v", next, err)
+	}
+	if moved == nil {
+		return 0, nil
+	}
+	newRunID, _, err = s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run at %s: %v", next, err)
+	}
+	return newRunID, moved
+}
+
+func readG1(t *testing.T, s *Store) WorkItemDetail {
+	t.Helper()
+	d, err := s.WorkItemDetail(t.Context(), "G", 1)
+	if err != nil {
+		t.Fatalf("read G-1: %v", err)
+	}
+	return d
+}
+
+func TestStartRun_StoresTheFirstRunAtTheWorkItemsStationAsAgentNumberOne(t *testing.T) {
+	// Given G-1 at station implement without a run
+	s := openRunStore(t)
+
+	// When starting its first run
+	if _, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue)); err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+
+	// Then the run is at implement with number 1
+	d := readG1(t, s)
+	if d.Run.Station != "implement" || d.Run.Number != 1 {
+		t.Errorf("run at %q number %d, want implement number 1", d.Run.Station, d.Run.Number)
+	}
+}
+
+func TestFinishRunAndMove_EndsTheRunDoneAndQueuesAnAgentAtTheNextStation(t *testing.T) {
+	// Given G-1 at implement with a running run holding its issue entry, so seq 1
+	s := openRunStore(t)
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+
+	// When it finishes with the outcome approve leading to review
+	finish := run.Finish{Summary: "Done.\nNext: **Review**", Short: "done", Outcome: "approve", Next: "review"}
+	entrySeq, endSeq, moved, err := s.FinishRunAndMove(t.Context(), runID, newEntry(t, run.KindDone), finish,
+		admitted)
+	if err != nil {
+		t.Fatalf("FinishRunAndMove: %v", err)
+	}
+
+	// Then the run is done holding the finish, the done entry is at seq 2, the move at seq 4, G-1 is at review and
+	// its latest run is queued there as agent 1
+	runs, err := s.Runs(t.Context(), "g", 1)
+	if err != nil {
+		t.Fatalf("Runs: %v", err)
+	}
+	if diff := cmp.Diff(finish, runs[0].Finish); runs[0].Status != run.Done || diff != "" {
+		t.Errorf("first run %+v; finish (-want +got):\n%s", runs[0], diff)
+	}
+	d := readG1(t, s)
+	if entrySeq != 2 || endSeq != 4 || d.Seq != 4 {
+		t.Errorf("seqs %d, %d, item seq %d; want 2, 4, 4", entrySeq, endSeq, d.Seq)
+	}
+	if diff := cmp.Diff(&run.Move{Station: "review", Number: 1}, moved); diff != "" {
+		t.Errorf("move (-want +got):\n%s", diff)
+	}
+	if d.Item.Station != "review" || d.Run.Status != run.Queued || d.Run.Station != "review" || d.Run.Number != 1 {
+		t.Errorf("item at %q, latest run %+v; want review with a queued run at review number 1", d.Item.Station, d.Run)
+	}
+}
+
+func TestFinishRunAndMove_NumbersARevisitOneAboveTheStationsEarlierRuns(t *testing.T) {
+	// Given G-1 that went from implement to review, whose review run is going
+	s := openRunStore(t)
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	reviewRun, _ := finishAndMove(t, s, runID, "review")
+
+	// When the review run finishes with changes leading back to implement
+	_, moved := finishAndMove(t, s, reviewRun, "implement")
+
+	// Then an agent numbered 2 runs at implement
+	d := readG1(t, s)
+	if diff := cmp.Diff(&run.Move{Station: "implement", Number: 2}, moved); diff != "" {
+		t.Errorf("move (-want +got):\n%s", diff)
+	}
+	if d.Item.Station != "implement" || d.Run.Station != "implement" || d.Run.Number != 2 {
+		t.Errorf("item at %q, latest run %+v; want implement number 2", d.Item.Station, d.Run)
+	}
+}
+
+func TestFinishRunAndMove_AtEndQueuesNoRunAndLeavesTheWorkItemDone(t *testing.T) {
+	// Given G-1 at implement with a running run
+	s := openRunStore(t)
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+
+	// When it finishes with the exit end
+	_, moved := finishAndMove(t, s, runID, run.End)
+
+	// Then nothing moved: G-1 stays at implement and its latest run is the done one
+	d := readG1(t, s)
+	if moved != nil || d.Item.Station != "implement" || d.Run.ID != runID || d.Run.Status != run.Done {
+		t.Errorf("move %+v, item at %q, latest run %+v; want no move, implement, run %d done", moved, d.Item.Station,
+			d.Run, runID)
+	}
+}
+
+func TestFinishRunAndMove_MovesNothingWhenTheRunAlreadyEnded(t *testing.T) {
+	// Given G-1 at implement whose run ended failed, at the time limit, before its finish was stored
+	s := openRunStore(t)
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if _, err := s.EndRun(t.Context(), runID, run.Failed, "stopped at the time limit", admitted); err != nil {
+		t.Fatalf("end run: %v", err)
+	}
+	before := readG1(t, s)
+
+	// When storing the finish leading to review
+	_, _, _, err = s.FinishRunAndMove(t.Context(), runID, newEntry(t, run.KindDone), run.Finish{Next: "review"},
+		admitted)
+
+	// Then it answers ErrNotFound, G-1 stays at implement and no run is queued
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("FinishRunAndMove = %v, want ErrNotFound", err)
+	}
+	d := readG1(t, s)
+	if d.Item.Station != "implement" || d.Run.ID != runID || d.Run.Status != run.Failed || d.Seq != before.Seq {
+		t.Errorf("item at %q, latest run %+v, seq %d; want implement, run %d failed, seq %d", d.Item.Station, d.Run,
+			d.Seq, runID, before.Seq)
+	}
+}
+
+func TestQueueRun_QueuesTheSameAgentAsTheFailedRun(t *testing.T) {
+	// Given G-1 whose second visit to implement failed
+	s := openRunStore(t)
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	reviewRun, _ := finishAndMove(t, s, runID, "review")
+	implementRun, _ := finishAndMove(t, s, reviewRun, "implement")
+	if _, err := s.EndRun(t.Context(), implementRun, run.Failed, "boom", admitted); err != nil {
+		t.Fatalf("end run: %v", err)
+	}
+
+	// When queueing a retry
+	if _, err := s.QueueRun(t.Context(), "g", 1, run.Failed, admitted); err != nil {
+		t.Fatalf("QueueRun: %v", err)
+	}
+
+	// Then the queued run is agent 2 at implement again
+	d := readG1(t, s)
+	if d.Run.Status != run.Queued || d.Run.Station != "implement" || d.Run.Number != 2 {
+		t.Errorf("latest run %+v, want queued at implement number 2", d.Run)
 	}
 }

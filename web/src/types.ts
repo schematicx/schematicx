@@ -48,7 +48,8 @@ export type RunEntryWire =
   | { kind: "issue"; title: string; body: string; label: string; at: string }
   | { kind: "message"; text: string }
   | { kind: "tools"; tools: ToolCallWire[] }
-  | { kind: "done"; at: string; text: string }
+  /** `outcome` is the one the agent chose, absent at a station with one exit; `next` is the station it leads to, or "end". */
+  | { kind: "done"; at: string; text: string; outcome?: string; next: string }
   | { kind: "failed"; at: string; text: string };
 
 /** The run of a work item's current station; times are UTC RFC 3339. */
@@ -75,4 +76,6 @@ export interface WorkItemDetailResponse extends WorkItemWire {
  */
 export type WorkItemEventWire =
   | { type: "entry"; seq: number; entry: RunEntryWire }
-  | { type: "status"; seq: number; status: WorkItemWire["status"] };
+  | { type: "status"; seq: number; status: WorkItemWire["status"] }
+  /** The work item moved on to `station`, where its agent `number` is queued; the stream goes on with that run. */
+  | { type: "moved"; seq: number; station: string; number: number };

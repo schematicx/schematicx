@@ -24,10 +24,12 @@ import (
 
 // streamEvent mirrors WorkItemEventWire in web/src/types.ts, with the entry left as a JSON object.
 type streamEvent struct {
-	Type   string         `json:"type"`
-	Seq    int64          `json:"seq"`
-	Entry  map[string]any `json:"entry,omitempty"`
-	Status string         `json:"status,omitempty"`
+	Type    string         `json:"type"`
+	Seq     int64          `json:"seq"`
+	Entry   map[string]any `json:"entry,omitempty"`
+	Status  string         `json:"status,omitempty"`
+	Station string         `json:"station,omitempty"`
+	Number  int            `json:"number,omitempty"`
 }
 
 // eventStream reads the unnamed events of a server-sent event stream.
@@ -91,10 +93,19 @@ func openEvents(t *testing.T, f fixture, path string) (status int, contentType s
 	return resp.StatusCode, resp.Header.Get("Content-Type"), eventStream{t: t, scanner: bufio.NewScanner(resp.Body)}
 }
 
-// newStreamRunner stores G-1 at station implement of factory gizmo and returns f's runner, set up for it on a fresh
-// clone, with a claude that waits for the file gate, calls finish and then prints the recorded successful stream one
-// line every 50ms.
+// newStreamRunner stores G-1 at station implement of factory gizmo, whose implement leads to end, and returns f's
+// runner, set up for it on a fresh clone, with a claude that waits for the file gate, calls finish and then prints the
+// recorded successful stream one line every 50ms.
 func newStreamRunner(t *testing.T, f fixture) (runner *run.Runner, gate string) {
+	t.Helper()
+	return newStreamRunnerOf(t, f, definition.Station{
+		Name: "implement", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: run.End},
+		Prompt: "Build it.",
+	})
+}
+
+// newStreamRunnerOf is newStreamRunner with stations as gizmo's stations, the first being implement.
+func newStreamRunnerOf(t *testing.T, f fixture, stations ...definition.Station) (runner *run.Runner, gate string) {
 	t.Helper()
 	clone := t.TempDir()
 	for _, args := range [][]string{
@@ -125,11 +136,7 @@ func newStreamRunner(t *testing.T, f fixture) (runner *run.Runner, gate string) 
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	runner = f.runner
 	runner.Definition = definition.Definition{Factories: []definition.Factory{{
-		Key: "gizmo", Letter: "G",
-		Stations: []definition.Station{{
-			Name: "implement", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: "review"},
-			Prompt: "Build it.",
-		}},
+		Key: "gizmo", Letter: "G", Stations: stations,
 	}}}
 	runner.Repos = []config.Repo{{Path: clone, GitHub: "acme/widgets"}}
 	runner.Home = t.TempDir()
@@ -145,14 +152,15 @@ func openGate(t *testing.T, gate string) {
 }
 
 type kindAndStatus struct {
-	Type, Kind, Status string
+	Type, Kind, Status, Station string
+	Number                      int
 }
 
 func kindsOf(events []streamEvent) []kindAndStatus {
 	got := make([]kindAndStatus, 0, len(events))
 	for _, e := range events {
 		kind, _ := e.Entry["kind"].(string)
-		got = append(got, kindAndStatus{Type: e.Type, Kind: kind, Status: e.Status})
+		got = append(got, kindAndStatus{Type: e.Type, Kind: kind, Status: e.Status, Station: e.Station, Number: e.Number})
 	}
 	return got
 }
@@ -200,6 +208,54 @@ func TestWorkItemEvents_StreamsTheRunsEntriesThenItsDoneStatusAndEnds(t *testing
 		t.Errorf("GET events = %d %q, want 200 text/event-stream", status, contentType)
 	}
 	if diff := cmp.Diff(doneRunEvents, kindsOf(events)); diff != "" {
+		t.Errorf("events (-want +got):\n%s", diff)
+	}
+	assertIncreasingSeq(t, events)
+	if err := ranErr(); err != nil {
+		t.Errorf("RunOnce: %v", err)
+	}
+}
+
+func TestWorkItemEvents_StreamsAMoveBetweenTheDoneEntryAndTheNextStationsRunAndEndsAtEnd(t *testing.T) {
+	// Given G-1 at implement of a factory implement → review → end, its run held by its claude before printing
+	f := newServer(t)
+	runner, gate := newStreamRunnerOf(t, f,
+		definition.Station{
+			Name: "implement", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: "review"},
+			Prompt: "Build it.",
+		},
+		definition.Station{Name: "review", Next: definition.Next{Station: run.End}, Prompt: "Review it."},
+	)
+	ran := make(chan error, 1)
+	go func() { ran <- runner.RunOnce(t.Context()) }()
+	ranErr := sync.OnceValue(func() error { return <-ran })
+	t.Cleanup(func() {
+		openGate(t, gate)
+		_ = ranErr()
+	})
+
+	// When opening G-1's event stream, reading its first event, then letting both stations' claudes run to the end
+	_, _, stream := openEvents(t, f, "/api/work-items/G-1/events")
+	first, ok := stream.next()
+	if !ok {
+		t.Fatal("the stream ended before its first event")
+	}
+	openGate(t, gate)
+	events := append([]streamEvent{first}, stream.rest()...)
+
+	// Then implement's entries come first, then the move to review's agent 1, the stream staying open for review's
+	// entries, and it ends after the done status at end, all in increasing seq
+	want := []kindAndStatus{
+		{Type: "entry", Kind: run.KindIssue},
+		{Type: "entry", Kind: run.KindMessage},
+		{Type: "entry", Kind: run.KindDone},
+		{Type: "moved", Station: "review", Number: 1},
+		{Type: "entry", Kind: run.KindIssue},
+		{Type: "entry", Kind: run.KindMessage},
+		{Type: "entry", Kind: run.KindDone},
+		{Type: "status", Status: "done"},
+	}
+	if diff := cmp.Diff(want, kindsOf(events)); diff != "" {
 		t.Errorf("events (-want +got):\n%s", diff)
 	}
 	assertIncreasingSeq(t, events)

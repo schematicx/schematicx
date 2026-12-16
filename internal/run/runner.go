@@ -69,6 +69,11 @@ type Store interface {
 	// finish is what the agent handed in, zero for a failed run.
 	EndRunWithEntry(ctx context.Context, runID int64, last Entry, status Status, reason string, finish Finish,
 		at time.Time) (entrySeq, endSeq int64, err error)
+	// FinishRunAndMove appends the done entry last and ends the running run done with finish in one change, and
+	// unless finish.Next is End moves the work item there with a queued run of its next agent, returned as moved. It
+	// returns the entry's seq and the seq after the whole change; a run already ended answers an error and moves nothing.
+	FinishRunAndMove(ctx context.Context, runID int64, last Entry, finish Finish, at time.Time) (entrySeq, endSeq int64,
+		moved *Move, err error)
 	// ListRunningRuns returns every running run, oldest first.
 	ListRunningRuns(ctx context.Context) ([]RunningRun, error)
 }
@@ -364,29 +369,48 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 }
 
 // end stores the run of the work item ref as done with a done entry holding finish's summary when reason is empty,
-// else as failed with a failed entry saying reason, and publishes the entry and then the status.
+// moving the work item to finish's exit, else as failed with a failed entry saying reason. It publishes the entry,
+// then the move, or the status when the run failed or its exit is End.
 func (r *Runner) end(ctx context.Context, runID int64, ref, reason string, finish *Finish) error {
 	at := r.now()
-	status, kind, text, stored := Done, KindDone, "", Finish{}
-	if reason != "" || finish == nil {
-		if reason == "" {
-			reason = "claude exited without a result"
-		}
-		status, kind, text = Failed, KindFailed, reason
-	} else {
-		text, stored = finish.Summary, *finish
+	if reason == "" && finish != nil {
+		return r.endDone(ctx, runID, ref, *finish, at)
 	}
-	entry, err := NewEntry(kind, EndData{At: formatTime(at), Text: text}, at)
+	if reason == "" {
+		reason = "claude exited without a result"
+	}
+	entry, err := NewEntry(KindFailed, EndData{At: formatTime(at), Text: reason}, at)
 	if err != nil {
 		return fmt.Errorf("end run %d: %w", runID, err)
 	}
-	entrySeq, endSeq, err := r.Store.EndRunWithEntry(ctx, runID, entry, status, reason, stored, at)
+	entrySeq, endSeq, err := r.Store.EndRunWithEntry(ctx, runID, entry, Failed, reason, Finish{}, at)
 	if err != nil {
 		return err
 	}
 	entry.Seq = entrySeq
 	r.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry})
-	r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: status})
+	r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: Failed})
+	return nil
+}
+
+func (r *Runner) endDone(ctx context.Context, runID int64, ref string, finish Finish, at time.Time) error {
+	entry, err := NewEntry(KindDone, EndData{
+		At: formatTime(at), Text: finish.Summary, Outcome: finish.Outcome, Next: finish.Next,
+	}, at)
+	if err != nil {
+		return fmt.Errorf("end run %d: %w", runID, err)
+	}
+	entrySeq, endSeq, moved, err := r.Store.FinishRunAndMove(ctx, runID, entry, finish, at)
+	if err != nil {
+		return err
+	}
+	entry.Seq = entrySeq
+	r.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry})
+	if moved != nil {
+		r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Moved: moved})
+		return nil
+	}
+	r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: Done})
 	return nil
 }
 

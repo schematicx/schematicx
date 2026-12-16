@@ -33,7 +33,7 @@ func (s *Store) ListWaitingWorkItems(ctx context.Context) ([]workitem.WorkItem, 
 }
 
 // QueueRun adds a queued run, at at, to the work item letter-number when its latest run has status after, bumps the
-// work item's seq and returns it. It answers run.ErrStatusDiffers when the latest run has another status or there is
+// work item's seq and returns it. The queued run is the same agent as the latest run: its station and number. It answers run.ErrStatusDiffers when the latest run has another status or there is
 // none, and ErrNotFound for an unknown work item.
 func (s *Store) QueueRun(ctx context.Context, letter string, number int, after run.Status, at time.Time) (int64,
 	error,
@@ -75,7 +75,16 @@ func queueRun(ctx context.Context, q *Queries, letter string, number int, after 
 	if run.Status(latest.Status) != after {
 		return 0, run.ErrStatusDiffers
 	}
-	runID, err := q.InsertQueuedRun(ctx, InsertQueuedRunParams{WorkItemID: workItemID, StartedAt: formatTime(at)})
+	return queueAgent(ctx, q, workItemID, latest.Station, latest.AgentNumber, at)
+}
+
+// queueAgent adds a queued run of agent number at station to the work item and bumps its seq, which it returns.
+func queueAgent(ctx context.Context, q *Queries, workItemID int64, station string, number int64, at time.Time) (
+	int64, error,
+) {
+	runID, err := q.InsertQueuedRun(ctx, InsertQueuedRunParams{
+		WorkItemID: workItemID, StartedAt: formatTime(at), Station: station, AgentNumber: number,
+	})
 	if err != nil {
 		return 0, err
 	}
@@ -201,6 +210,64 @@ func (s *Store) EndRunWithEntry(ctx context.Context, runID int64, last run.Entry
 	return entrySeq, endSeq, nil
 }
 
+// FinishRunAndMove appends the run's done entry and ends it done with finish, in one transaction, and unless
+// finish.Next is run.End moves its work item to finish.Next with a queued run there, numbered one above the highest
+// number of the work item's earlier runs at that station. At run.End nothing is queued and the work item stays at its
+// last station. It returns the seq of the entry, the seq after the whole change and the move, nil at run.End. A run
+// already ended answers ErrNotFound and nothing changes.
+func (s *Store) FinishRunAndMove(ctx context.Context, runID int64, last run.Entry, finish run.Finish, at time.Time) (
+	entrySeq, endSeq int64, moved *run.Move, err error,
+) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, 0, nil, fmt.Errorf("finish run %d: %w", runID, err)
+	}
+	q := New(tx)
+	entrySeq, err = addEntry(ctx, q, runID, last)
+	if err != nil {
+		return 0, 0, nil, errors.Join(fmt.Errorf("finish run %d: add %s entry: %w", runID, last.Kind, err),
+			tx.Rollback())
+	}
+	endSeq, err = finishRun(ctx, q, runID, run.Done, "", finish, at)
+	if err != nil {
+		return 0, 0, nil, errors.Join(fmt.Errorf("finish run %d: %w", runID, err), tx.Rollback())
+	}
+	if finish.Next != run.End {
+		moved, endSeq, err = moveWorkItem(ctx, q, runID, finish.Next, at)
+		if err != nil {
+			return 0, 0, nil, errors.Join(fmt.Errorf("finish run %d: move to %s: %w", runID, finish.Next, err),
+				tx.Rollback())
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, 0, nil, fmt.Errorf("finish run %d: commit: %w", runID, err)
+	}
+	return entrySeq, endSeq, moved, nil
+}
+
+// moveWorkItem sets run runID's work item at station with a queued run of its next agent number there, and returns
+// the move and the work item's seq after it.
+func moveWorkItem(ctx context.Context, q *Queries, runID int64, station string, at time.Time) (*run.Move, int64,
+	error,
+) {
+	workItemID, err := q.WorkItemIDOfRun(ctx, runID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("work item: %w", err)
+	}
+	number, err := q.NextAgentNumber(ctx, NextAgentNumberParams{WorkItemID: workItemID, Station: station})
+	if err != nil {
+		return nil, 0, fmt.Errorf("agent number: %w", err)
+	}
+	if _, err := q.SetWorkItemStationForRun(ctx, SetWorkItemStationForRunParams{Station: station, ID: runID}); err != nil {
+		return nil, 0, fmt.Errorf("set station: %w", err)
+	}
+	seq, err := queueAgent(ctx, q, workItemID, station, number, at)
+	if err != nil {
+		return nil, 0, err
+	}
+	return &run.Move{Station: station, Number: int(number)}, seq, nil
+}
+
 func finishRun(ctx context.Context, q *Queries, runID int64, status run.Status, reason string, finish run.Finish,
 	at time.Time,
 ) (int64, error) {
@@ -299,6 +366,39 @@ func (s *Store) ListRunningRuns(ctx context.Context) ([]run.RunningRun, error) {
 	runs := make([]run.RunningRun, 0, len(rows))
 	for _, row := range rows {
 		runs = append(runs, run.RunningRun{ID: row.ID, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo})
+	}
+	return runs, nil
+}
+
+// Runs returns every run of the work item letter-number, oldest first, or ErrNotFound when there is no such item.
+func (s *Store) Runs(ctx context.Context, letter string, number int) ([]run.Run, error) {
+	ref := workitem.Ref(letter, number)
+	tx, err := s.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("list runs of %s: %w", ref, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := New(tx)
+	workItemID, err := q.WorkItemIDByRef(ctx, WorkItemIDByRefParams{
+		Letter: workitem.NormalLetter(letter), Number: int64(number),
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list runs of %s: %w", ref, err)
+	}
+	rows, err := q.ListRunsOfWorkItem(ctx, workItemID)
+	if err != nil {
+		return nil, fmt.Errorf("list runs of %s: %w", ref, err)
+	}
+	runs := make([]run.Run, 0, len(rows))
+	for _, row := range rows {
+		r, err := toRun(row)
+		if err != nil {
+			return nil, fmt.Errorf("list runs of %s: %w", ref, err)
+		}
+		runs = append(runs, r)
 	}
 	return runs, nil
 }
@@ -410,6 +510,8 @@ func toRun(row Run) (run.Run, error) {
 	}
 	r := run.Run{
 		ID:            row.ID,
+		Station:       row.Station,
+		Number:        int(row.AgentNumber),
 		Status:        run.Status(row.Status),
 		FailureReason: row.FailureReason,
 		StartedAt:     started,
