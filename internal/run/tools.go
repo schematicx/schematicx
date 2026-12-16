@@ -102,7 +102,7 @@ var offeredTools = []mcpTool{{
 		}
 	},
 	call: callFetchDesign,
-}, listIssuesTool, openPRTool, pushBranchTool, readPRTool, askPersonTool, spawnTool}
+}, listIssuesTool, openPRTool, pushBranchTool, readPRTool, askPersonTool, spawnTool, waitTool}
 
 // offeredAt are the offeredTools given to the agent at station.
 func offeredAt(station definition.Station) []mcpTool {

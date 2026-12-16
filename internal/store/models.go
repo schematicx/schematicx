@@ -52,6 +52,7 @@ type Run struct {
 	SpawnMessage  string
 	Depth         int64
 	Collected     int64
+	WaitsOnSpawns int64
 }
 
 type RunEntry struct {

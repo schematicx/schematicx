@@ -125,3 +125,50 @@ with queued visits, so a reply never jumps past the limit. Starting it moves the
 The run then ends as any run does: `finish` moves the work item on, another `ask_person` makes it wait again, and any
 other ending fails it, after the one finish reminder. One reply is taken at a time: while a reply waits for a slot,
 another answers 409.
+
+## Spawning
+
+An agent at a station with `spawns` gets the `spawn` and `wait` tools. `spawn` starts a helper agent at one of those
+stations on the same work item, with a title and a message. The spawned agent is the next agent at its station, gets its
+own run, prompt and claude session, and works in its own worktree, checked out detached at the HEAD of its spawner's
+worktree. Its prompt is its station's prompt, the message between `<spawn_message>` tags, and a How to finish whose
+result goes back to the spawner. It waits for a working slot as any run does, and ends with its own `finish`: done
+with its summary and, when its station has outcomes, one of them, or failed. Its finish never moves the work item, which
+stays with its spawner at the spawner's station throughout, and nothing about it is published on the work item's event
+stream.
+
+`wait` takes no arguments. When the agent has no spawned agent whose result is still to come, it answers the error
+`You have no spawned agent whose result is still to come, so there is nothing to wait for.` and the run goes on.
+Otherwise the run moves to `waiting` on its spawns, and the agent's turn ends. As with a question, the waiting run holds
+no working slot, so its queued spawns can start, and it keeps its worktree and claude session; a person cannot reply to
+it.
+
+### Resume with spawns
+
+Each time the engine looks for work, before queued spawns and new work items, it looks for runs waiting on their spawns
+whose uncollected spawns have all ended, done or failed. Every spawn that ends wakes it, so a spawner goes on as soon as
+its last spawn has ended. When a working slot is free, in one change it marks those spawns collected and moves the
+spawner back to `running`. The turn then goes on as a reply's does, in the run's worktree with a new MCP token, and
+resumes the stored claude session with this prompt:
+
+```
+Every agent you spawned and waited for has ended. Their results are what those agents reported, or Outcome: failed with the reason when an agent failed; deciding what to do next is yours. They arrive between the tags:
+<spawn_results>
+Station: review
+Title: Review the label
+Outcome: approved
+Branch: none
+Summary: The label reads well.
+
+Station: review
+Title: Review the docs
+Outcome: failed
+Branch: none
+Reason: stopped at the time limit of 1h
+</spawn_results>
+```
+
+The spawns come oldest first, separated by a blank line. `Outcome` is `none` when the spawn's station has no outcomes,
+and a failed spawn has `Outcome: failed` and `Reason:` in place of `Summary:`. Every value is escaped (`&`, `<` and `>`),
+so a summary cannot close the block. A collected spawn's result is given once; the spawner may spawn again and wait
+again.
