@@ -103,6 +103,13 @@ type Store interface {
 	// changes.
 	SettleWait(ctx context.Context, runID int64, event Entry, wait WaitStation, at time.Time) (eventSeq, endSeq int64,
 		moved *Move, err error)
+	// ResumeHeldRun appends event to the held run runID, clears its work item's wait and queues a run of the same agent
+	// that resumes the held run's claude session with prompt, in one change. A work item no longer held by the run
+	// answers an error and nothing changes.
+	ResumeHeldRun(ctx context.Context, runID int64, event Entry, prompt string, at time.Time) (eventSeq, endSeq int64,
+		err error)
+	// QueuedResume returns how the work item's queued run resumes its agent's session, zero for a fresh start.
+	QueuedResume(ctx context.Context, letter string, number int) (QueuedResume, error)
 	// ListRunningRuns returns every running run, oldest first.
 	ListRunningRuns(ctx context.Context) ([]RunningRun, error)
 	// SetRunSession stores claude's session of run runID unless the run has one already.
@@ -294,7 +301,10 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 		runs.Go(func() {
 			defer r.Wake()
 			defer r.addWorking(-1)
-			if err := r.runStarted(ctx, rr.ID, rr.Item, nil, &rr); err != nil {
+			start := agentStart{resume: &resumeTurn{
+				session: rr.Session, prompt: replyPrompt(rr.Reply), usage: rr.Usage, inPlace: true,
+			}}
+			if err := r.runStarted(ctx, rr.ID, rr.Item, start); err != nil {
 				failed(err)
 			}
 		})
@@ -310,7 +320,7 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 		if err := ctx.Err(); err != nil {
 			return true, err
 		}
-		runID, handoff, err := r.startRun(ctx, w)
+		runID, start, err := r.startRun(ctx, w)
 		if err != nil {
 			return true, err
 		}
@@ -318,7 +328,7 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 		runs.Go(func() {
 			defer r.Wake()
 			defer r.addWorking(-1)
-			if err := r.runStarted(ctx, runID, w, handoff, nil); err != nil {
+			if err := r.runStarted(ctx, runID, w, start); err != nil {
 				failed(err)
 			}
 		})
@@ -467,11 +477,15 @@ func (r *Runner) addWorking(n int) {
 
 // startRun stores a new running run of w that opens with its issue entry and, when w had an earlier agent, the
 // handoff from them, which it returns.
-func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, *HandoffData, error) {
+func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agentStart, error) {
 	started := r.now()
+	resume, err := r.Store.QueuedResume(ctx, w.Letter, w.Number)
+	if err != nil {
+		return 0, agentStart{}, err
+	}
 	earlier, err := r.Store.EarlierAgents(ctx, w.Letter, w.Number)
 	if err != nil {
-		return 0, nil, err
+		return 0, agentStart{}, err
 	}
 	// The work item entered its factory at its first agent's station, so that station's label is the one it carries.
 	entry := w.Station
@@ -483,14 +497,16 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, *Han
 		Title: w.Title, Body: w.Body, Label: entered.StartsOn.Label, At: formatTime(started),
 	}, started)
 	if err != nil {
-		return 0, nil, fmt.Errorf("start run of %s: %w", w.Ref(), err)
+		return 0, agentStart{}, fmt.Errorf("start run of %s: %w", w.Ref(), err)
 	}
 	entries := []Entry{issue}
 	data, hasHandoff := newHandoff(earlier)
+	// A resumed session already holds its earlier agents' handoff.
+	hasHandoff = hasHandoff && resume.Prompt == ""
 	if hasHandoff {
 		handoff, err := NewEntry(KindHandoff, data, started)
 		if err != nil {
-			return 0, nil, fmt.Errorf("start run of %s: %w", w.Ref(), err)
+			return 0, agentStart{}, fmt.Errorf("start run of %s: %w", w.Ref(), err)
 		}
 		entries = append(entries, handoff)
 	}
@@ -498,7 +514,7 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, *Han
 	runID, seq, err := r.Store.StartRun(ctx, w.Letter, w.Number, started, entries[0], entries[1:]...)
 	if err != nil {
 		unlock()
-		return 0, nil, err
+		return 0, agentStart{}, err
 	}
 	first := seq - int64(len(entries)) + 1
 	for i := range entries {
@@ -506,19 +522,19 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, *Han
 		r.Events.Publish(Event{WorkItem: w.Ref(), Seq: entries[i].Seq, Entry: &entries[i]})
 	}
 	unlock()
-	if !hasHandoff {
-		return runID, nil, nil
+	switch {
+	case resume.Prompt != "":
+		return runID, agentStart{resume: &resumeTurn{session: resume.Session, prompt: resume.Prompt}}, nil
+	case hasHandoff:
+		return runID, agentStart{handoff: &data}, nil
 	}
-	return runID, &data, nil
+	return runID, agentStart{}, nil
 }
 
-// runStarted runs the agent of the started run runID of w, or resumes its claude session with the person's reply
-// when resume is not nil, and ends the run. Its error is only a failing store or a shutdown. A shutdown leaves the
-// run running for the restart to pick up; a store failure ends it failed when the store still accepts that, else
-// leaves it running too.
-func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkItem, handoff *HandoffData,
-	resume *RepliedRun,
-) error {
+// runStarted runs the agent of the started run runID of w as start says, and ends the run. Its error is only a failing
+// store or a shutdown. A shutdown leaves the run running for the restart to pick up; a store failure ends it failed
+// when the store still accepts that, else leaves it running too.
+func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkItem, start agentStart) error {
 	factory, station, found := r.station(w)
 	log := r.Logger.With("work_item", w.Ref(), "run", runID)
 	box := r.openFinishBox(runID, w)
@@ -530,8 +546,7 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 		reason = fmt.Sprintf("Station %s of factory %s is not in the definition.", w.Station, w.Factory)
 	} else {
 		var err error
-		reason, finish, err = r.runAgent(ctx, runID, w, agentStart{handoff: handoff, resume: resume}, factory, station,
-			box, log)
+		reason, finish, err = r.runAgent(ctx, runID, w, start, factory, station, box, log)
 		if box.hasAsked() {
 			// The run waits for the person's reply; returning frees its working slot.
 			return err
@@ -673,11 +688,20 @@ func (r *Runner) addEntry(ctx context.Context, runID int64, ref string, e Entry)
 	return nil
 }
 
-// agentStart is how a run's claude starts: fresh, handed handoff when it is not nil, or resuming the session of a
-// waiting run with the person's reply when resume is not nil.
+// agentStart is how a run's claude starts: fresh, handed handoff when it is not nil, or resuming a session when resume
+// is not nil.
 type agentStart struct {
 	handoff *HandoffData
-	resume  *RepliedRun
+	resume  *resumeTurn
+}
+
+// resumeTurn resumes claude's session with prompt, adding to usage, the tokens the run used so far. inPlace goes on
+// in the worktree the run's earlier turn left, as a waiting run does; else the turn gets a fresh worktree.
+type resumeTurn struct {
+	session string
+	prompt  string
+	usage   Usage
+	inPlace bool
 }
 
 // runAgent runs claude for w in a fresh worktree, or in the waiting run's own one when resuming it, and stores its
@@ -709,11 +733,11 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	}
 	runCtx, cancel := context.WithTimeoutCause(ctx, limit, errTimeLimit)
 	defer cancel()
-	if start.resume != nil && start.resume.Session == "" {
-		return "the waiting run has no claude session to resume", nil, nil
+	if start.resume != nil && start.resume.session == "" {
+		return "the run has no claude session to resume", nil, nil
 	}
-	// A resumed turn goes on in the worktree the asking turn left, re-added from the branch when it is gone.
-	if start.resume == nil || !occupied(worktree) {
+	// A waiting run's resumed turn goes on in the worktree the asking turn left, re-added from the branch when it is gone.
+	if start.resume == nil || !start.resume.inPlace || !occupied(worktree) {
 		if reason, err := r.addRunWorktree(ctx, runCtx, runID, w, repo.Path, worktree, limit, log); reason != "" ||
 			err != nil {
 			return reason, nil, err
@@ -748,8 +772,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	var args []string
 	if start.resume != nil {
 		t.session.stored = true
-		args = append(claudeArgs(replyPrompt(start.resume.Reply), factory, station, mcpConfig),
-			"--resume", start.resume.Session)
+		args = append(claudeArgs(start.resume.prompt, factory, station, mcpConfig), "--resume", start.resume.session)
 	} else {
 		prompt := station.Prompt + "\n\n# " + w.Title + "\n\n" + w.Body + "\n\n"
 		if start.handoff != nil {
@@ -759,7 +782,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	}
 	var total Usage
 	if start.resume != nil {
-		total = start.resume.Usage
+		total = start.resume.usage
 	}
 	for reminded := false; ; reminded = true {
 		end, err := r.runTurn(ctx, procCtx, t, args, &total)
@@ -795,7 +818,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		}
 		session := end.parser.SessionID()
 		if session == "" && start.resume != nil {
-			session = start.resume.Session
+			session = start.resume.session
 		}
 		if reminded || session == "" {
 			return "the agent ended its turn without calling finish", nil, nil

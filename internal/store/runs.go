@@ -553,6 +553,68 @@ func settleWait(ctx context.Context, q *Queries, runID int64, event run.Entry, w
 	return eventSeq, endSeq, moved, nil
 }
 
+// ResumeHeldRun ends the wait of the work item held by run runID without moving it, in one transaction: it appends
+// event to the run, clears the wait and queues a run of the same agent that resumes the held run's claude session with
+// prompt. It returns the event's seq and the seq after the whole change. A work item no longer held by the run answers
+// ErrNotFound and nothing changes.
+func (s *Store) ResumeHeldRun(ctx context.Context, runID int64, event run.Entry, prompt string, at time.Time) (
+	eventSeq, endSeq int64, err error,
+) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err == nil {
+		eventSeq, endSeq, err = resumeHeldRun(ctx, New(tx), runID, event, prompt, at)
+		if err != nil {
+			err = errors.Join(err, tx.Rollback())
+		} else if err = tx.Commit(); err == nil {
+			return eventSeq, endSeq, nil
+		}
+	}
+	return 0, 0, fmt.Errorf("resume held run %d: %w", runID, err)
+}
+
+func resumeHeldRun(ctx context.Context, q *Queries, runID int64, event run.Entry, prompt string, at time.Time) (
+	eventSeq, endSeq int64, err error,
+) {
+	held := sql.NullInt64{Int64: runID, Valid: true}
+	n, err := q.ClearWaitOfRun(ctx, held)
+	if err != nil {
+		return 0, 0, fmt.Errorf("clear: %w", err)
+	}
+	if n == 0 {
+		return 0, 0, ErrNotFound
+	}
+	eventSeq, err = addEntry(ctx, q, runID, event)
+	if err != nil {
+		return 0, 0, fmt.Errorf("add %s entry: %w", event.Kind, err)
+	}
+	queued, err := q.QueueResumeOfRun(ctx, QueueResumeOfRunParams{
+		StartedAt: formatTime(at), ResumePrompt: prompt, RunID: runID,
+	})
+	if err != nil {
+		return 0, 0, fmt.Errorf("queue: %w", err)
+	}
+	endSeq, err = q.BumpWorkItemSeqForRun(ctx, queued)
+	if err != nil {
+		return 0, 0, fmt.Errorf("bump seq: %w", err)
+	}
+	return eventSeq, endSeq, nil
+}
+
+// QueuedResume returns how the queued run of the work item letter-number resumes its agent's claude session, zero when
+// it starts fresh or the work item has no queued run.
+func (s *Store) QueuedResume(ctx context.Context, letter string, number int) (run.QueuedResume, error) {
+	row, err := New(s.reader).QueuedRunResume(ctx, QueuedRunResumeParams{
+		Letter: workitem.NormalLetter(letter), Number: int64(number),
+	})
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && row.ResumePrompt == "") {
+		return run.QueuedResume{}, nil
+	}
+	if err != nil {
+		return run.QueuedResume{}, fmt.Errorf("read queued run of %s: %w", workitem.Ref(letter, number), err)
+	}
+	return run.QueuedResume{Session: row.SessionID, Prompt: row.ResumePrompt}, nil
+}
+
 // moveWorkItem sets run runID's work item at station with a queued run of its next agent number there, and returns
 // the move and the work item's seq after it. At a wait station it queues nothing and holds the work item there by run
 // runID until wait.WaitFor happens, with wait.Next as its exit; the move, numbered 0, then takes the seq before the one

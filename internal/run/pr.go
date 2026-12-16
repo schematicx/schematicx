@@ -37,6 +37,8 @@ type Trust interface {
 	Trusted(login string) bool
 	// TokenLogin returns the token's own login, "" while it is unknown.
 	TokenLogin() string
+	// IsOwnComment reports whether the comment by author with body is one schematicx wrote.
+	IsOwnComment(author, body string) bool
 }
 
 const openPRName = "open_pr"
@@ -311,7 +313,16 @@ func prReading(diff string, threads []github.ReviewThread, trusted func(string) 
 	var b strings.Builder
 	b.WriteString("<pr_diff>\n")
 	b.WriteString(tagEscaper.Replace(diff))
-	b.WriteString("\n</pr_diff>\n<review_threads>\n")
+	b.WriteString("\n</pr_diff>\n")
+	left := writeReviewThreads(&b, threads, trusted)
+	fmt.Fprintf(&b, "%d %s by untrusted logins left out.", left, plural(left, "comment", "comments"))
+	return b.String()
+}
+
+// writeReviewThreads writes the trusted comments of threads inside a review_threads tag, escaping their text so it
+// cannot close the tags, and returns how many comments it left out.
+func writeReviewThreads(b *strings.Builder, threads []github.ReviewThread, trusted func(string) bool) int {
+	b.WriteString("<review_threads>\n")
 	left := 0
 	for _, t := range threads {
 		var kept []github.ReviewComment
@@ -325,17 +336,16 @@ func prReading(diff string, threads []github.ReviewThread, trusted func(string) 
 		if len(kept) == 0 {
 			continue
 		}
-		fmt.Fprintf(&b, "<thread path=\"%s\" line=\"%d\" resolved=\"%t\">\n", attrEscaper.Replace(t.Path), t.Line,
+		fmt.Fprintf(b, "<thread path=\"%s\" line=\"%d\" resolved=\"%t\">\n", attrEscaper.Replace(t.Path), t.Line,
 			t.Resolved)
 		for _, c := range kept {
-			fmt.Fprintf(&b, "<comment author=\"%s\">\n%s\n</comment>\n", attrEscaper.Replace(c.Author),
+			fmt.Fprintf(b, "<comment author=\"%s\">\n%s\n</comment>\n", attrEscaper.Replace(c.Author),
 				tagEscaper.Replace(c.Body))
 		}
 		b.WriteString("</thread>\n")
 	}
 	b.WriteString("</review_threads>\n")
-	fmt.Fprintf(&b, "%d %s by untrusted logins left out.", left, plural(left, "comment", "comments"))
-	return b.String()
+	return left
 }
 
 var attrEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;")

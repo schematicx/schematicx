@@ -166,3 +166,15 @@ SELECT wait_next FROM work_items WHERE wait_run_id = sqlc.arg(run_id) AND wait_f
 -- name: ClearWaitOfRun :execrows
 UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_run_id = NULL
 WHERE wait_run_id = sqlc.arg(run_id) AND wait_for != '';
+
+-- name: QueueResumeOfRun :one
+INSERT INTO runs (work_item_id, status, started_at, station, agent_number, session_id, resume_prompt)
+SELECT work_item_id, 'queued', sqlc.arg(started_at), station, agent_number, session_id, sqlc.arg(resume_prompt)
+FROM runs WHERE runs.id = sqlc.arg(run_id)
+RETURNING id;
+
+-- name: QueuedRunResume :one
+SELECT runs.session_id, runs.resume_prompt FROM runs
+JOIN work_items ON work_items.id = runs.work_item_id
+WHERE work_items.letter = ? AND work_items.number = ? AND runs.status = 'queued'
+ORDER BY runs.id DESC LIMIT 1;

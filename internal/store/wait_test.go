@@ -258,3 +258,53 @@ func TestSettleWait_IntoAWaitStationHoldsTheWorkItemThereAgainWithoutARun(t *tes
 		t.Errorf("waits = %+v, %v; want G-1 held by run %d to end", waits, err, runID)
 	}
 }
+
+func TestResumeHeldRun_QueuesTheSameAgentToResumeItsSessionWithThePromptWithoutMoving(t *testing.T) {
+	// Given G-1 held at implement by its run of agent 1 in session S
+	s := openRunStore(t)
+	runID, _ := heldG1(t, s)
+	if err := s.SetRunSession(t.Context(), runID, "S"); err != nil {
+		t.Fatal(err)
+	}
+
+	// When the held run is resumed with a prompt
+	if _, _, err := s.ResumeHeldRun(t.Context(), runID, eventEntry(t), "Answer the reply.", admitted); err != nil {
+		t.Fatalf("ResumeHeldRun: %v", err)
+	}
+
+	// Then G-1 stays at implement, no longer waiting, with a queued run of implement 1 resuming S with the prompt
+	d := readG1(t, s)
+	if d.Item.Station != "implement" || d.WaitFor != "" || d.Run.Status != run.Queued || d.Run.Station != "implement" ||
+		d.Run.Number != 1 {
+		t.Errorf("item at %q waiting for %q, latest run %+v; want implement, not waiting, with implement 1 queued",
+			d.Item.Station, d.WaitFor, d.Run)
+	}
+	resume, err := s.QueuedResume(t.Context(), "G", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(run.QueuedResume{Session: "S", Prompt: "Answer the reply."}, resume); diff != "" {
+		t.Errorf("queued resume (-want +got):\n%s", diff)
+	}
+}
+
+func TestResumeHeldRun_RefusesARunNoLongerHoldingTheWorkItemAndChangesNothing(t *testing.T) {
+	// Given G-1 whose held run's wait was settled already
+	s := openRunStore(t)
+	runID, _ := heldG1(t, s)
+	if _, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), run.WaitStation{}, admitted); err != nil {
+		t.Fatal(err)
+	}
+	before := readG1(t, s)
+
+	// When the held run is resumed
+	_, _, err := s.ResumeHeldRun(t.Context(), runID, eventEntry(t), "Answer the reply.", admitted)
+
+	// Then it answers ErrNotFound and the work item's seq is unchanged
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("err = %v, want ErrNotFound", err)
+	}
+	if after := readG1(t, s); after.Seq != before.Seq {
+		t.Errorf("seq = %d, want %d", after.Seq, before.Seq)
+	}
+}

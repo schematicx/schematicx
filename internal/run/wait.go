@@ -3,6 +3,7 @@ package run
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -11,7 +12,8 @@ import (
 )
 
 // CheckWaits looks once at every work item held at its station and settles each whose wait is over: it stores and
-// publishes the event entry, then moves the work item to the exit its agent chose, with its issue's station label.
+// publishes the event entry, then moves the work item to the exit its agent chose, with its issue's station label. A
+// person's reply at an agent's own station instead queues that agent again, resuming its claude session with the reply.
 // A wait that is not over, a PR closed without merging, or a GitHub call that fails leaves the work item waiting for
 // the next pass, logged. Waits live only in the store, so a restarted server picks them up on its first pass. Its
 // error is only a failing store.
@@ -24,61 +26,117 @@ func (r *Runner) CheckWaits(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		event, over := r.waitOver(ctx, w)
+		event, threads, over := r.waitOver(ctx, w)
 		if !over {
 			continue
 		}
-		if err := r.settle(ctx, w, event); err != nil {
+		if event.Event == EventReplied && !r.atWaitStation(w) {
+			err = r.resumeHeld(ctx, w, event, threads)
+		} else {
+			err = r.settle(ctx, w, event)
+		}
+		if err != nil {
 			return fmt.Errorf("check waits: %w", err)
 		}
 	}
 	return nil
 }
 
-// waitOver reports whether what w waits for has happened, with the event entry's data saying what did. A merged PR
-// ends a person_approval wait too, as merging by hand is the strongest approval.
-func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, bool) {
+func (r *Runner) atWaitStation(w Wait) bool {
+	_, st, found := r.findStation(w.Item.Factory, w.Item.Station)
+	return found && st.IsWaitStation()
+}
+
+// waitOver reports whether what w waits for has happened, with the event entry's data saying what did and, for a
+// reply, the threads needing one. A merged PR ends every wait, as merging by hand is the strongest approval.
+func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.ReviewThread, bool) {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR)
-	if w.WaitFor != WaitPRMerged && w.WaitFor != WaitPersonApproval {
+	if w.WaitFor != WaitPRMerged && w.WaitFor != WaitPersonApproval && w.WaitFor != WaitPersonReply {
 		log.Error("cannot check the wait: unknown waits_for value")
-		return EventData{}, false
+		return EventData{}, nil, false
 	}
 	if w.PR == 0 {
 		log.Warn("the work item has no PR; it keeps waiting")
-		return EventData{}, false
+		return EventData{}, nil, false
 	}
 	if r.Pulls == nil {
 		log.Error("cannot check the wait: no GitHub client is set up")
-		return EventData{}, false
+		return EventData{}, nil, false
 	}
 	pr, err := r.Pulls.PullRequest(ctx, w.Item.Repo, w.PR)
 	if err != nil {
 		log.Error("read PR of a waiting work item", "err", err)
-		return EventData{}, false
+		return EventData{}, nil, false
 	}
 	if pr.Merged {
-		return EventData{Event: EventMerged, PR: w.PR, At: formatTime(r.now())}, true
+		return r.event(EventMerged, w), nil, true
 	}
 	if pr.State == "closed" {
 		log.Warn("PR closed without merging; the work item keeps waiting")
-		return EventData{}, false
+		return EventData{}, nil, false
 	}
-	if w.WaitFor == WaitPRMerged {
-		return EventData{}, false
+	switch w.WaitFor {
+	case WaitPersonApproval:
+		return r.event(EventApproved, w), nil, r.approved(ctx, w, pr.HeadSHA, log)
+	case WaitPersonReply:
+		threads := r.repliedThreads(ctx, w, log)
+		return r.event(EventReplied, w), threads, len(threads) > 0
 	}
+	return EventData{}, nil, false
+}
+
+func (r *Runner) event(kind string, w Wait) EventData {
+	return EventData{Event: kind, PR: w.PR, At: formatTime(r.now())}
+}
+
+func (r *Runner) tokenLogin() string {
+	if r.Trust == nil {
+		return ""
+	}
+	return r.Trust.TokenLogin()
+}
+
+func (r *Runner) approved(ctx context.Context, w Wait, headSHA string, log *slog.Logger) bool {
 	reviews, err := r.Pulls.Reviews(ctx, w.Item.Repo, w.PR)
 	if err != nil {
 		log.Error("read reviews of a waiting work item's PR", "err", err)
-		return EventData{}, false
+		return false
 	}
-	tokenLogin := ""
+	return approvalFrom(reviews, headSHA, r.trusted, r.tokenLogin())
+}
+
+// repliedThreads returns the threads of w's PR that a trusted person replied on, none when reading them fails.
+func (r *Runner) repliedThreads(ctx context.Context, w Wait, log *slog.Logger) []github.ReviewThread {
+	threads, err := r.Pulls.ReviewThreads(ctx, w.Item.Repo, w.PR)
+	if err != nil {
+		log.Error("read review threads of a waiting work item's PR", "err", err)
+		return nil
+	}
+	isOwn := func(string, string) bool { return false }
 	if r.Trust != nil {
-		tokenLogin = r.Trust.TokenLogin()
+		isOwn = r.Trust.IsOwnComment
 	}
-	if !approvalFrom(reviews, pr.HeadSHA, r.trusted, tokenLogin) {
-		return EventData{}, false
+	return threadsNeedingReply(threads, r.trusted, r.tokenLogin(), isOwn)
+}
+
+// threadsNeedingReply returns the unresolved threads whose last comment is by a trusted login other than tokenLogin
+// and is not one of schematicx's own. Recreates threadsNeedingReply of domain/review/ReviewThreads.kt at 723c29a5.
+func threadsNeedingReply(threads []github.ReviewThread, trusted func(string) bool, tokenLogin string,
+	isOwn func(author, body string) bool,
+) []github.ReviewThread {
+	var needing []github.ReviewThread
+	for _, t := range threads {
+		if t.Resolved || len(t.Comments) == 0 {
+			continue
+		}
+		last := t.Comments[len(t.Comments)-1]
+		if !trusted(last.Author) || (tokenLogin != "" && strings.EqualFold(last.Author, tokenLogin)) ||
+			isOwn(last.Author, last.Body) {
+			continue
+		}
+		needing = append(needing, t)
 	}
-	return EventData{Event: EventApproved, PR: w.PR, At: formatTime(r.now())}, true
+	return needing
 }
 
 // approvalFrom reports whether reviews approve the PR at headSHA: among the latest APPROVED or CHANGES_REQUESTED
@@ -141,4 +199,37 @@ func (r *Runner) settleLocked(ctx context.Context, w Wait, entry Entry, at time.
 	r.Events.Publish(Event{WorkItem: ref, Seq: eventSeq, Entry: &entry})
 	r.publishMove(ref, endSeq, moved)
 	return nil
+}
+
+// resumeHeld ends w's wait at its agent's station with an event entry holding data and queues a run of the same agent
+// that resumes its claude session with the threads a trusted person replied on, publishing the entry, then the
+// running status; the work item does not move.
+func (r *Runner) resumeHeld(ctx context.Context, w Wait, data EventData, threads []github.ReviewThread) error {
+	at := r.now()
+	entry, err := NewEntry(KindEvent, data, at)
+	if err != nil {
+		return fmt.Errorf("resume held run of %s: %w", w.Item.Ref(), err)
+	}
+	ref := w.Item.Ref()
+	unlock := r.lockRef(ref)
+	eventSeq, endSeq, err := r.Store.ResumeHeldRun(ctx, w.RunID, entry, r.personReplyPrompt(w.PR, threads), at)
+	if err != nil {
+		unlock()
+		return fmt.Errorf("resume held run of %s: %w", ref, err)
+	}
+	entry.Seq = eventSeq
+	r.Events.Publish(Event{WorkItem: ref, Seq: eventSeq, Entry: &entry})
+	r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: Running})
+	unlock()
+	r.Wake()
+	return nil
+}
+
+// personReplyPrompt is the prompt of the turn that resumes a held agent once a trusted person replied on PR pr: the
+// trusted comments of threads, escaped so they cannot close their tags.
+func (r *Runner) personReplyPrompt(pr int, threads []github.ReviewThread) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "What you were waiting for has happened on GitHub: a person replied on PR #%d.\n", pr)
+	writeReviewThreads(&b, threads, r.trusted)
+	return b.String()
 }
