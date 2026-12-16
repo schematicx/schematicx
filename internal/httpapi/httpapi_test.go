@@ -45,13 +45,15 @@ func (c *clock) advanceDays(days int) {
 
 type fixture struct {
 	handler http.Handler
+	listen  string
 	server  *httptest.Server
 	store   *store.Store
 	clock   *clock
 }
 
-// newServer serves the real router on a migrated database whose access token is accessToken, with 90 idle days.
-func newServer(t *testing.T) fixture {
+// newRouter builds the real router for listen on a migrated database whose access token is accessToken, with 90 idle
+// days.
+func newRouter(t *testing.T, listen string) fixture {
 	t.Helper()
 	s, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
 	if err != nil {
@@ -64,10 +66,19 @@ func newServer(t *testing.T) fixture {
 	}
 	c := &clock{t: start}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	handler := httpapi.New(logger, s, 90, c.now)
-	server := httptest.NewServer(handler)
+	return fixture{handler: httpapi.New(logger, s, listen, 90, c.now), listen: listen, store: s, clock: c}
+}
+
+// newServer serves the real router, built for the server's own address, through newRouter.
+func newServer(t *testing.T) fixture {
+	t.Helper()
+	server := httptest.NewUnstartedServer(nil)
+	f := newRouter(t, server.Listener.Addr().String())
+	server.Config.Handler = f.handler
+	server.Start()
 	t.Cleanup(server.Close)
-	return fixture{handler: handler, server: server, store: s, clock: c}
+	f.server = server
+	return f
 }
 
 type signInResult struct {
@@ -336,6 +347,7 @@ func signInFrom(t *testing.T, f fixture, ip, token string) *http.Response {
 		strings.NewReader(`{"token":"`+token+`"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.RemoteAddr = ip + ":51234"
+	req.Host = f.listen
 	rec := httptest.NewRecorder()
 	f.handler.ServeHTTP(rec, req)
 	return rec.Result()
@@ -429,5 +441,65 @@ func TestSignIn_LockOnOneAddressLeavesAnotherAddressOpen(t *testing.T) {
 	}
 	if right.StatusCode != http.StatusNoContent {
 		t.Errorf("right token from another address = %d, want 204", right.StatusCode)
+	}
+}
+
+func TestRouter_RefusesAForeignHostOrAMismatchedOriginWith403(t *testing.T) {
+	const right = `{"token":"` + accessToken + `"}`
+	for _, tc := range []struct {
+		name   string
+		method string
+		path   string
+		host   string
+		origin string
+		want   int
+	}{
+		{"listen host", http.MethodGet, "/", "127.0.0.1:4600", "", http.StatusOK},
+		{"localhost with the listen port", http.MethodGet, "/", "localhost:4600", "", http.StatusOK},
+		{"foreign host on the client", http.MethodGet, "/", "evil.example:4600", "", http.StatusForbidden},
+		{"localhost on another port on the client", http.MethodGet, "/", "localhost:9999", "", http.StatusForbidden},
+		{"host without a port on the client", http.MethodGet, "/", "127.0.0.1", "", http.StatusForbidden},
+		{"foreign host on the API", http.MethodGet, "/api/session", "evil.example:4600", "", http.StatusForbidden},
+		{"localhost on another port on the API", http.MethodGet, "/api/session", "localhost:9999", "", http.StatusForbidden},
+		{"host without a port on the API", http.MethodGet, "/api/session", "127.0.0.1", "", http.StatusForbidden},
+		{
+			"sign-in from a foreign origin", http.MethodPost, "/api/session", "127.0.0.1:4600", "http://evil.example",
+			http.StatusForbidden,
+		},
+		{
+			"sign-in from the listen origin", http.MethodPost, "/api/session", "127.0.0.1:4600", "http://127.0.0.1:4600",
+			http.StatusNoContent,
+		},
+		{"sign-in without an origin", http.MethodPost, "/api/session", "127.0.0.1:4600", "", http.StatusNoContent},
+		{"get with a foreign origin", http.MethodGet, "/", "127.0.0.1:4600", "http://evil.example", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given the router listening on 127.0.0.1:4600
+			f := newRouter(t, "127.0.0.1:4600")
+
+			// When a request arrives with the case's Host and Origin, carrying the right token when it posts
+			var body io.Reader
+			if tc.method == http.MethodPost {
+				body = strings.NewReader(right)
+			}
+			req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, body)
+			req.Host = tc.host
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			rec := httptest.NewRecorder()
+			f.handler.ServeHTTP(rec, req)
+			resp := rec.Result()
+			_ = resp.Body.Close()
+
+			// Then it answers the case's status, and a refusal sets no cookie
+			if resp.StatusCode != tc.want {
+				t.Errorf("%s %s with Host %q and Origin %q = %d, want %d",
+					tc.method, tc.path, tc.host, tc.origin, resp.StatusCode, tc.want)
+			}
+			if tc.want == http.StatusForbidden && len(resp.Cookies()) > 0 {
+				t.Errorf("refused request set cookies %v", resp.Cookies())
+			}
+		})
 	}
 }
