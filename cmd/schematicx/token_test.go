@@ -45,7 +45,7 @@ func TestTokenReset_StoresTheHashOfTheNewlyPrintedToken(t *testing.T) {
 	}
 }
 
-func postSignIn(t *testing.T, base, token string) *http.Response {
+func postSignIn(t *testing.T, base, token string) (int, []*http.Cookie) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -59,7 +59,7 @@ func postSignIn(t *testing.T, base, token string) *http.Response {
 		t.Fatalf("POST /api/session: %v", err)
 	}
 	_ = resp.Body.Close()
-	return resp
+	return resp.StatusCode, resp.Cookies()
 }
 
 func sessionStatus(t *testing.T, base string, cookie *http.Cookie) int {
@@ -84,12 +84,11 @@ func TestTokenReset_SignsOutARunningServersSessionsAndOnlyTheNewTokenSignsIn(t *
 	home := t.TempDir()
 	oldToken := tokenLine.FindString(mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes"))
 	base, _ := startOnFreePort(t, home)
-	signedIn := postSignIn(t, base, oldToken)
-	if signedIn.StatusCode != http.StatusNoContent || len(signedIn.Cookies()) == 0 {
-		t.Fatalf("sign in with init's token = %d with cookies %v, want 204 and a cookie",
-			signedIn.StatusCode, signedIn.Cookies())
+	status, cookies := postSignIn(t, base, oldToken)
+	if status != http.StatusNoContent || len(cookies) == 0 {
+		t.Fatalf("sign in with init's token = %d with cookies %v, want 204 and a cookie", status, cookies)
 	}
-	cookie := signedIn.Cookies()[0]
+	cookie := cookies[0]
 
 	// When running token reset on that home while the server runs
 	code, stdout, stderr := runCommand("token", "reset", "--home", home)
@@ -102,10 +101,10 @@ func TestTokenReset_SignsOutARunningServersSessionsAndOnlyTheNewTokenSignsIn(t *
 	if got := sessionStatus(t, base, cookie); got != http.StatusUnauthorized {
 		t.Errorf("GET /api/session with the old cookie = %d, want 401", got)
 	}
-	if got := postSignIn(t, base, oldToken).StatusCode; got != http.StatusUnauthorized {
+	if got, _ := postSignIn(t, base, oldToken); got != http.StatusUnauthorized {
 		t.Errorf("sign in with the old token = %d, want 401", got)
 	}
-	if got := postSignIn(t, base, newToken).StatusCode; got != http.StatusNoContent {
+	if got, _ := postSignIn(t, base, newToken); got != http.StatusNoContent {
 		t.Errorf("sign in with the new token = %d, want 204", got)
 	}
 }
