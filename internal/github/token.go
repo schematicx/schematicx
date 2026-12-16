@@ -26,25 +26,43 @@ type EnvOrGH struct {
 	GHToken func(ctx context.Context) ([]byte, error)
 }
 
+// The sources a SourcedTokenSource names.
+const (
+	SourceEnv = "GITHUB_TOKEN"
+	SourceGH  = "gh"
+)
+
+// SourcedTokenSource is a TokenSource that also names where each token came from: SourceEnv or SourceGH.
+type SourcedTokenSource interface {
+	TokenSource
+	SourcedToken(ctx context.Context) (token, source string, err error)
+}
+
 // Token returns GITHUB_TOKEN, else the trimmed output of `gh auth token`, else an error wrapping ErrNoToken.
 func (s EnvOrGH) Token(ctx context.Context) (string, error) {
+	token, _, err := s.SourcedToken(ctx)
+	return token, err
+}
+
+// SourcedToken is Token, also naming the source of the token: SourceEnv or SourceGH.
+func (s EnvOrGH) SourcedToken(ctx context.Context) (token, source string, err error) {
 	if s.LookupEnv != nil {
 		if v, ok := s.LookupEnv("GITHUB_TOKEN"); ok && strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v), nil
+			return strings.TrimSpace(v), SourceEnv, nil
 		}
 	}
 	if s.GHToken == nil {
-		return "", ErrNoToken
+		return "", "", ErrNoToken
 	}
 	out, err := s.GHToken(ctx)
 	if err != nil {
-		return "", fmt.Errorf("%w (gh auth token: %w)", ErrNoToken, err)
+		return "", "", fmt.Errorf("%w (gh auth token: %w)", ErrNoToken, err)
 	}
-	token := strings.TrimSpace(string(out))
+	token = strings.TrimSpace(string(out))
 	if token == "" {
-		return "", ErrNoToken
+		return "", "", ErrNoToken
 	}
-	return token, nil
+	return token, SourceGH, nil
 }
 
 // GHAuthToken returns a func running `<gh> auth token`, where gh is the gh binary's name or path.

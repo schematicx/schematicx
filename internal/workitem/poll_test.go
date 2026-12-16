@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -44,12 +45,25 @@ type fakeGitHub struct {
 	repos   map[string][]fakeIssue
 	perPage int
 	methods []string
+	// status, when not zero, is the status every request is answered with instead of the issues.
+	status int
+}
+
+func (f *fakeGitHub) answerWith(status int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.status = status
 }
 
 func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.methods = append(f.methods, r.Method)
+	status := f.status
 	f.mu.Unlock()
+	if status != 0 {
+		http.Error(w, `{"message":"Bad credentials"}`, status)
+		return
+	}
 	repo := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/"), "/issues")
 	label := r.URL.Query().Get("labels")
 	var matching []map[string]any
@@ -92,6 +106,12 @@ type pollFixture struct {
 	store  *store.Store
 	logs   *bytes.Buffer
 	github *fakeGitHub
+	server *httptest.Server
+}
+
+// useTokens makes the poller read the fake GitHub with tokens.
+func (f pollFixture) useTokens(tokens github.TokenSource) {
+	f.poller.Issues = &github.Client{BaseURL: f.server.URL, HTTP: f.server.Client(), Tokens: tokens}
 }
 
 // newPoller returns a poller over acme/widgets and factory g with stations build (label ready) and fix (label bug).
@@ -121,7 +141,7 @@ func newPoller(t *testing.T, fake *fakeGitHub) pollFixture {
 		Logger:     slog.New(slog.NewTextHandler(&logs, nil)),
 		Now:        func() time.Time { return pollTime },
 	}
-	return pollFixture{poller: p, store: s, logs: &logs, github: fake}
+	return pollFixture{poller: p, store: s, logs: &logs, github: fake, server: server}
 }
 
 func (f pollFixture) issues(t *testing.T) []int {
@@ -340,5 +360,125 @@ func TestRun_PollsUntilTheContextIsDone(t *testing.T) {
 	case <-done:
 	case <-time.After(10 * time.Second):
 		t.Fatal("Run did not return after the context was done")
+	}
+}
+
+func noEnv(string) (string, bool) { return "", false }
+
+func failingGH(context.Context) ([]byte, error) { return nil, errors.New("not logged in") }
+
+func ghPrinting(token string) func(context.Context) ([]byte, error) {
+	return func(context.Context) ([]byte, error) { return []byte(token + "\n"), nil }
+}
+
+func TestPollOnce_A401AfterAnAdmittingPollKeepsTheItemAndStoresTheProblem(t *testing.T) {
+	cases := []struct {
+		name   string
+		tokens github.TokenSource
+		want   workitem.GitHubProblem
+	}{
+		{
+			name:   "token from gh",
+			tokens: github.EnvOrGH{LookupEnv: noEnv, GHToken: ghPrinting("from-gh")},
+			want:   workitem.GitHubProblem{Tool: "gh", Fix: "gh auth login"},
+		},
+		{
+			name: "token from GITHUB_TOKEN",
+			tokens: github.EnvOrGH{
+				LookupEnv: func(string) (string, bool) { return "from-env", true }, GHToken: ghPrinting("from-gh"),
+			},
+			want: workitem.GitHubProblem{Tool: "GITHUB_TOKEN", Fix: "set GITHUB_TOKEN to a valid token"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a poll that admitted acme/widgets#7, then GitHub answering 401
+			fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}}
+			f := newPoller(t, fake)
+			f.useTokens(tc.tokens)
+			if err := f.poller.PollOnce(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			fake.answerWith(http.StatusUnauthorized)
+
+			// When polling again
+			err := f.poller.PollOnce(t.Context())
+
+			// Then the poll fails, the item is still stored and the problem names the tool and fix
+			if err == nil {
+				t.Fatal("PollOnce error = nil, want the 401")
+			}
+			if diff := cmp.Diff([]int{7}, f.issues(t)); diff != "" {
+				t.Errorf("stored issues (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(&tc.want, f.poller.Problem()); diff != "" {
+				t.Errorf("problem (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestPollOnce_NoTokenStoresSignInWithGH(t *testing.T) {
+	// Given no GITHUB_TOKEN and a failing gh
+	f := newPoller(t, &fakeGitHub{})
+	f.useTokens(github.EnvOrGH{LookupEnv: noEnv, GHToken: failingGH})
+
+	// When polling once
+	_ = f.poller.PollOnce(t.Context())
+
+	// Then the problem is gh, fixed by gh auth login
+	want := &workitem.GitHubProblem{Tool: "gh", Fix: "gh auth login"}
+	if diff := cmp.Diff(want, f.poller.Problem()); diff != "" {
+		t.Errorf("problem (-want +got):\n%s", diff)
+	}
+}
+
+func TestPollOnce_AnUnreachableGitHubStoresCheckTheNetwork(t *testing.T) {
+	// Given a fake GitHub that has been closed
+	f := newPoller(t, &fakeGitHub{})
+	f.server.Close()
+
+	// When polling once
+	_ = f.poller.PollOnce(t.Context())
+
+	// Then the problem is github.com, fixed by checking the network
+	want := &workitem.GitHubProblem{Tool: "github.com", Fix: "check this machine's network connection"}
+	if diff := cmp.Diff(want, f.poller.Problem()); diff != "" {
+		t.Errorf("problem (-want +got):\n%s", diff)
+	}
+}
+
+func TestPollOnce_ASuccessfulPollClearsTheProblem(t *testing.T) {
+	// Given a poll answered 401
+	fake := &fakeGitHub{}
+	f := newPoller(t, fake)
+	fake.answerWith(http.StatusUnauthorized)
+	_ = f.poller.PollOnce(t.Context())
+
+	// When GitHub answers again and the poller polls
+	fake.answerWith(0)
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then there is no problem
+	if problem := f.poller.Problem(); problem != nil {
+		t.Errorf("problem = %+v, want nil", problem)
+	}
+}
+
+func TestPollOnce_AFailedPollAdmitsNothingFurtherThatRound(t *testing.T) {
+	// Given two repos where GitHub refuses the token
+	fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/gadgets": {{number: 3, labels: []string{"factory:g", "ready"}}}}}
+	f := newPoller(t, fake)
+	f.poller.Repos = []string{"acme/widgets", "acme/gadgets"}
+	fake.answerWith(http.StatusUnauthorized)
+
+	// When polling once
+	_ = f.poller.PollOnce(t.Context())
+
+	// Then GitHub was asked only once
+	if got := len(fake.methods); got != 1 {
+		t.Errorf("requests = %d, want 1", got)
 	}
 }

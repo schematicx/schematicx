@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -258,5 +259,59 @@ func TestClient_SendsTheTokenSourcesChoiceToGitHub(t *testing.T) {
 				t.Errorf("Authorization = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestListOpenIssues_A401SaysWhichSourceGaveTheRefusedToken(t *testing.T) {
+	cases := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{name: "GITHUB_TOKEN set", env: map[string]string{"GITHUB_TOKEN": "from-env"}, want: github.SourceEnv},
+		{name: "GITHUB_TOKEN unset", env: nil, want: github.SourceGH},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a GitHub answering 401 and the env-or-gh token source
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
+			}))
+			defer server.Close()
+			tokens := github.EnvOrGH{LookupEnv: envOf(tc.env), GHToken: github.GHAuthToken(fakeGH(t, "from-gh"))}
+			client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: tokens}
+
+			// When listing the open issues
+			_, err := client.ListOpenIssues(t.Context(), "acme/widgets", "factory:g")
+
+			// Then the error is an UnauthorizedError naming the token's source
+			var unauthorized *github.UnauthorizedError
+			if !errors.As(err, &unauthorized) {
+				t.Fatalf("error = %v, want an UnauthorizedError", err)
+			}
+			if unauthorized.Source != tc.want {
+				t.Errorf("Source = %q, want %q", unauthorized.Source, tc.want)
+			}
+		})
+	}
+}
+
+func TestListOpenIssues_AnUnreachableGitHubGivesAURLError(t *testing.T) {
+	// Given a GitHub server that has been closed
+	server := httptest.NewServer(http.NotFoundHandler())
+	server.Close()
+	client := &github.Client{BaseURL: server.URL, Tokens: staticToken("t1")}
+
+	// When listing the open issues
+	_, err := client.ListOpenIssues(t.Context(), "acme/widgets", "factory:g")
+
+	// Then the error is a *url.Error and not an UnauthorizedError
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		t.Fatalf("error = %v, want a *url.Error", err)
+	}
+	var unauthorized *github.UnauthorizedError
+	if errors.As(err, &unauthorized) {
+		t.Errorf("error = %v, want no UnauthorizedError", err)
 	}
 }
