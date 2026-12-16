@@ -1,4 +1,6 @@
-import type { SignInLocked, SignInRequest } from "./types";
+import type { WorkItemSummary } from "./data/types";
+import { toWorkItemSummary } from "./lib/workItems";
+import type { SignInLocked, SignInRequest, WorkItemsResponse } from "./types";
 
 /** The one way to reach the server: the browser's fetch, or a fake in tests and on the fixtures page. */
 export type Fetcher = (path: string, init?: RequestInit) => Promise<Response>;
@@ -11,9 +13,21 @@ export type SignInResult =
 
 export type SessionStatus = "signed-in" | "signed-out" | "offline";
 
+export interface WorkItemList {
+  /** Newest first. */
+  items: WorkItemSummary[];
+  repositories: string[];
+  triggerLabel: string;
+  /** Set when GitHub can't be read: the tool that is not signed in and the command that fixes it. */
+  githubError: { tool: string; fix: string } | null;
+}
+
+export type WorkItemsResult = { kind: "ok"; list: WorkItemList } | { kind: "offline" };
+
 export interface Api {
   signIn(token: string): Promise<SignInResult>;
   getSession(): Promise<SessionStatus>;
+  getWorkItems(): Promise<WorkItemsResult>;
 }
 
 export class UnexpectedResponseError extends Error {
@@ -67,6 +81,26 @@ export function createApi(fetcher: Fetcher = (path, init) => fetch(path, init)):
       if (res.status === 204) return "signed-in";
       if (res.status === 401) return "signed-out";
       throw new UnexpectedResponseError("GET /api/session", res.status);
+    },
+
+    /**
+     * GET /api/work-items: 200 `{ items, repos, triggerLabel, github: { ok, error? } }`, items newest first.
+     * Each item is `{ id, issue, title, repo, station, status, startedAt, elapsedSeconds? }`; see WorkItemWire.
+     */
+    async getWorkItems() {
+      const res = await send(fetcher, "/api/work-items");
+      if (res === "offline") return { kind: "offline" };
+      if (res.status !== 200) throw new UnexpectedResponseError("GET /api/work-items", res.status);
+      const body = (await res.json()) as WorkItemsResponse;
+      return {
+        kind: "ok",
+        list: {
+          items: body.items.map((item) => toWorkItemSummary(item)),
+          repositories: body.repos,
+          triggerLabel: body.triggerLabel,
+          githubError: !body.github.ok && body.github.error ? body.github.error : null,
+        },
+      };
     },
   };
 }
