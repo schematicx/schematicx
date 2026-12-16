@@ -304,3 +304,140 @@ func TestInit_WritesTheAccessTokenNowhereButStdout(t *testing.T) {
 		t.Errorf("the log holds the token")
 	}
 }
+
+func storedTokenHash(t *testing.T, home string) string {
+	t.Helper()
+	s, err := store.Open(t.Context(), filepath.Join(home, "schematicx.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	hash, err := s.AccessTokenHash(t.Context())
+	if err != nil {
+		t.Fatalf("read hash: %v", err)
+	}
+	return hash
+}
+
+func mustInit(t *testing.T, args ...string) string {
+	t.Helper()
+	code, stdout, stderr := runCommand(append([]string{"init"}, args...)...)
+	if code != 0 {
+		t.Fatalf("init = %d, stderr %q; want 0", code, stderr)
+	}
+	return stdout
+}
+
+func TestInit_SecondRunChangesNothingAndPrintsNoToken(t *testing.T) {
+	// Given a home that init has set up
+	home := t.TempDir()
+	args := []string{"--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes"}
+	firstToken := tokenLine.FindString(mustInit(t, args...))
+	if firstToken == "" {
+		t.Fatal("the first init printed no token")
+	}
+	configPath := filepath.Join(home, "config.yaml")
+	configBefore, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	infoBefore, err := os.Stat(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hashBefore := storedTokenHash(t, home)
+
+	// When running init again with the same flags
+	stdout := mustInit(t, args...)
+
+	// Then config.yaml and the stored hash are unchanged, and stdout says so without a token
+	configAfter, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(configBefore, configAfter) {
+		t.Errorf("config.yaml changed:\nbefore %q\nafter  %q", configBefore, configAfter)
+	}
+	infoAfter, err := os.Stat(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !infoAfter.ModTime().Equal(infoBefore.ModTime()) {
+		t.Errorf("config.yaml mod time %v, want %v", infoAfter.ModTime(), infoBefore.ModTime())
+	}
+	if got := storedTokenHash(t, home); got != hashBefore {
+		t.Errorf("stored hash %s, want unchanged %s", got, hashBefore)
+	}
+	if !strings.Contains(stdout, "already set up") || !strings.Contains(stdout, home) || !strings.Contains(stdout, "--force") {
+		t.Errorf("stdout %q does not say %s is already set up and name --force", stdout, home)
+	}
+	if strings.Contains(stdout, firstToken) || tokenLine.MatchString(stdout) {
+		t.Errorf("stdout %q holds a token", stdout)
+	}
+}
+
+func TestInit_ForceReplacesTheToken(t *testing.T) {
+	// Given a home that init has set up
+	home := t.TempDir()
+	args := []string{"--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes"}
+	firstToken := tokenLine.FindString(mustInit(t, args...))
+	hashBefore := storedTokenHash(t, home)
+
+	// When running init --force
+	secondToken := tokenLine.FindString(mustInit(t, append(args, "--force")...))
+
+	// Then the stored hash is the new token's, and no longer the first token's
+	if secondToken == "" {
+		t.Fatal("init --force printed no token")
+	}
+	got := storedTokenHash(t, home)
+	if got == hashBefore {
+		t.Errorf("stored hash unchanged")
+	}
+	if got != access.Hash(secondToken) {
+		t.Errorf("stored hash %s, want the new token's %s", got, access.Hash(secondToken))
+	}
+	if got == access.Hash(firstToken) {
+		t.Errorf("the first token still matches the stored hash")
+	}
+}
+
+func TestInit_ForceRewritesTheConfigFromTheFlags(t *testing.T) {
+	// Given a home that init has set up for one repository
+	home := t.TempDir()
+	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+	repo := t.TempDir()
+
+	// When running init --force naming another repository
+	mustInit(t, "--home", home, "--repo", repo, "--github", "acme/gadgets", "--yes", "--force")
+
+	// Then config.yaml names the new repository
+	got, err := config.Load(filepath.Join(home, "config.yaml"))
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	want := []config.Repo{{Path: repo, GitHub: "acme/gadgets"}}
+	if diff := cmp.Diff(want, got.Repos); diff != "" {
+		t.Errorf("repos (-want +got):\n%s", diff)
+	}
+}
+
+func TestInit_ForceLeavesFilesInTheDefinitionFolder(t *testing.T) {
+	// Given a home that init has set up, with a file in its definition folder
+	home := t.TempDir()
+	args := []string{"--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes"}
+	mustInit(t, args...)
+	writeFile(t, filepath.Join(home, "definition"), "factory.yaml", "name: widgets\n")
+
+	// When running init --force
+	mustInit(t, append(args, "--force")...)
+
+	// Then the file is still there with its content
+	data, err := os.ReadFile(filepath.Join(home, "definition", "factory.yaml"))
+	if err != nil {
+		t.Fatalf("definition file: %v", err)
+	}
+	if string(data) != "name: widgets\n" {
+		t.Errorf("definition file %q, want %q", data, "name: widgets\n")
+	}
+}

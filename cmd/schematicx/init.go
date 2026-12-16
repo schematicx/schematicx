@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -21,23 +22,37 @@ type initOptions struct {
 	repo   string
 	github string
 	yes    bool
+	force  bool
 }
 
 var githubSlug = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
 
 // initHome creates the home: config.yaml naming the repository and the definition folder, the definition folder, the
-// migrated database and the access token, which it prints once and stores only as its hash. It returns 2 for a missing or malformed flag and 1 when anything else fails.
+// migrated database and the access token, which it prints once and stores only as its hash. A home that already has
+// config.yaml is left untouched unless force is set, which rewrites the config and replaces the token. It returns 2
+// for a missing or malformed flag and 1 when anything else fails.
 func initHome(opts initOptions, stdout, stderr io.Writer, logger *slog.Logger) int {
 	if !githubSlug.MatchString(opts.github) {
 		fmt.Fprintf(stderr, "--github %q: want the GitHub repository as owner/repo\n", opts.github)
 		return 2
 	}
-	repo, err := repoDir(opts.repo)
+	home, err := resolveHome(opts.home)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	home, err := resolveHome(opts.home)
+	if !opts.force {
+		existing, err := homeExists(home)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if existing {
+			fmt.Fprintf(stdout, "home %s is already set up; `schematicx init --force` redoes it\n", home)
+			return 0
+		}
+	}
+	repo, err := repoDir(opts.repo)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -92,6 +107,18 @@ func resolveHome(flagHome string) (string, error) {
 		return "", fmt.Errorf("home %s: %w", home, err)
 	}
 	return abs, nil
+}
+
+func homeExists(home string) (bool, error) {
+	path := filepath.Join(home, "config.yaml")
+	_, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check config %s: %w", path, err)
+	}
+	return true, nil
 }
 
 type homePaths struct {
