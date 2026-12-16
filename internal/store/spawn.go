@@ -96,6 +96,19 @@ func (s *Store) StartQueuedSpawn(ctx context.Context, runID int64, at time.Time)
 	return nil
 }
 
+// SetSpawnBranch stores branch as the branch the spawned run runID works on. A run that is not spawned answers
+// ErrNotFound and nothing changes.
+func (s *Store) SetSpawnBranch(ctx context.Context, runID int64, branch string) error {
+	n, err := New(s.writer).SetRunSpawnBranch(ctx, SetRunSpawnBranchParams{SpawnBranch: branch, ID: runID})
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("set branch of spawned run %d: %w", runID, err)
+	}
+	return nil
+}
+
 // CountUncollectedSpawns returns how many runs the run runID spawned whose results it has not collected, ended or not.
 func (s *Store) CountUncollectedSpawns(ctx context.Context, runID int64) (int, error) {
 	n, err := New(s.reader).CountUncollectedSpawns(ctx, sql.NullInt64{Int64: runID, Valid: true})
@@ -198,7 +211,7 @@ func collectSpawns(ctx context.Context, q *Queries, runID int64) (run.Collected,
 		}
 		c.Results = append(c.Results, run.SpawnResult{
 			Station: row.Station, Number: int(row.AgentNumber), Title: row.SpawnTitle, Status: run.Status(row.Status),
-			Outcome: row.FinishOutcome, Summary: row.FinishSummary, Reason: row.FailureReason,
+			Outcome: row.FinishOutcome, Summary: row.FinishSummary, Reason: row.FailureReason, Branch: row.SpawnBranch,
 		})
 	}
 	n, err := q.ResumeSpawner(ctx, runID)

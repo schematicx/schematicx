@@ -146,6 +146,8 @@ type Store interface {
 	// its MCP token, in one change, returning their results, oldest first, its session and tokens, and the seq after
 	// the change. A run that is not waiting on spawns that have all ended answers an error and nothing changes.
 	CollectSpawns(ctx context.Context, runID int64) (Collected, error)
+	// SetSpawnBranch stores branch as the branch the spawned run runID works on.
+	SetSpawnBranch(ctx context.Context, runID int64, branch string) error
 }
 
 // RestartReason is the failure reason of a run that a restart found running.
@@ -629,6 +631,9 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 		stationName = start.spawn.Station
 	}
 	factory, station, found := r.findStation(w.Factory, stationName)
+	if start.spawn != nil {
+		station = spawnedStation(station)
+	}
 	end := func(ctx context.Context, reason string, finish *Finish) error {
 		if start.spawn != nil {
 			return r.endSpawned(ctx, runID, w.Ref(), reason, finish)
@@ -846,8 +851,9 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	switch {
 	case start.resume != nil && start.resume.inPlace && occupied(worktree):
 	case start.spawn != nil:
-		if reason := r.addSpawnWorktree(ctx, runCtx, repo.Path, ref, worktree, *start.spawn, limit, log); reason != "" {
-			return reason, nil, nil
+		if reason, err := r.addSpawnWorktree(ctx, runCtx, repo.Path, ref, worktree, *start.spawn, writesCode(station),
+			limit, log); reason != "" || err != nil {
+			return reason, nil, err
 		}
 	default:
 		if reason, err := r.addRunWorktree(ctx, runCtx, runID, w, repo.Path, worktree, limit, log); reason != "" ||

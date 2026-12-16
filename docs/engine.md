@@ -130,8 +130,14 @@ another answers 409.
 
 An agent at a station with `spawns` gets the `spawn` and `wait` tools. `spawn` starts a helper agent at one of those
 stations on the same work item, with a title and a message. The spawned agent is the next agent at its station, gets its
-own run, prompt and claude session, and works in its own worktree, checked out detached at the HEAD of its spawner's
-worktree. Its prompt is its station's prompt, the message between `<spawn_message>` tags, and a How to finish whose
+own run, prompt and claude session, and works in its own worktree, started at the HEAD of its spawner's worktree,
+unpushed commits included; a spawn of a spawn starts at its own spawner's HEAD. At a station that lists `Edit`, `Write`
+or `Bash` the worktree is on a new local branch `schematicx/<ref>-spawn-<station>-<n>`, where `<n>` is the spawn's agent
+number; the station is in the name because agent numbers count per station. The branch is never pushed: a spawned
+agent is not offered `open_pr` or `push_branch`, even when its station lists them. When the spawn's run ends its
+worktree is removed and its branch stays in the clone, for the spawner to merge or cherry-pick. Any other spawn gets
+its checkout detached, with no branch of its own. A work item's own branch is never named like a spawn's: a title
+whose slug would be is given `issue-` in front. Its prompt is its station's prompt, the message between `<spawn_message>` tags, and a How to finish whose
 result goes back to the spawner. It waits for a working slot as any run does, and ends with its own `finish`: done
 with its summary and, when its station has outcomes, one of them, or failed. Its finish never moves the work item, which
 stays with its spawner at the spawner's station throughout, and nothing about it is published on the work item's event
@@ -169,6 +175,7 @@ Reason: stopped at the time limit of 1h
 ```
 
 The spawns come oldest first, separated by a blank line. `Outcome` is `none` when the spawn's station has no outcomes,
-and a failed spawn has `Outcome: failed` and `Reason:` in place of `Summary:`. Every value is escaped (`&`, `<` and `>`),
+and a failed spawn has `Outcome: failed` and `Reason:` in place of `Summary:`. `Branch` is the spawn's own branch, and
+`none` for a read-only spawn. Every value is escaped (`&`, `<` and `>`),
 so a summary cannot close the block. A collected spawn's result is given once; the spawner may spawn again and wait
 again.
