@@ -56,9 +56,6 @@ func lockServer(home string) (unlock func(), err error) {
 	return func() { _ = f.Close() }, nil
 }
 
-// start serves the home's client and API on the config's listen address until SIGINT or SIGTERM, printing only the
-// address to stdout and warning on stderr when the address's host is not loopback. It returns 2 when the config or the
-// definition is invalid, and 1 when the home has no config or anything else fails before serving.
 // isLoopbackListen reports whether addr's host is localhost or a loopback IP, so only this machine may reach it.
 func isLoopbackListen(addr string) bool {
 	host, _, err := net.SplitHostPort(addr)
@@ -84,6 +81,9 @@ func browserURL(addr net.Addr) string {
 	return fmt.Sprintf("http://%s/", addr)
 }
 
+// start serves the home's client and API on the config's listen address until SIGINT or SIGTERM, printing only the
+// address to stdout and warning on stderr when the address's host is not loopback. It returns 2 when the config or the
+// definition is invalid, and 1 when the home has no config or anything else fails before serving.
 func start(opts startOptions, stdout, stderr io.Writer, logger *slog.Logger) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
