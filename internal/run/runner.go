@@ -58,13 +58,21 @@ type Store interface {
 	// QueueRun adds a queued run to the work item letter-number when its latest run has status after, else answers
 	// ErrStatusDiffers. QueueRun, StartRun, AddRunEntry and EndRun return the work item's seq after their change.
 	QueueRun(ctx context.Context, letter string, number int, after Status, at time.Time) (int64, error)
-	// StartRun starts the work item's queued run, or a new one when it has none.
-	StartRun(ctx context.Context, letter string, number int, at time.Time, first Entry) (runID, seq int64, err error)
+	// StartRun starts the work item's queued run, or a new one when it has none, with first and more as its first
+	// entries, each one seq above the one before; seq is the work item's seq after the last.
+	StartRun(ctx context.Context, letter string, number int, at time.Time, first Entry, more ...Entry) (runID,
+		seq int64, err error)
+	// EarlierAgents returns the work item's agents other than the one its latest run belongs to, in the order they
+	// first started, each with its latest run.
+	EarlierAgents(ctx context.Context, letter string, number int) ([]Agent, error)
 	AddRunEntry(ctx context.Context, runID int64, e Entry) (int64, error)
 	SetRunTokens(ctx context.Context, runID int64, usage Usage) error
 	// BranchMade reports whether an earlier run of run runID's work item made its branch; MarkBranchMade records it.
 	BranchMade(ctx context.Context, runID int64) (bool, error)
 	MarkBranchMade(ctx context.Context, runID int64) error
+	// CountedVisits is the number of done runs at station on run runID's work item that count toward its limit:
+	// those after the latest run that failed with limitReason and was retried, which starts a fresh allowance.
+	CountedVisits(ctx context.Context, runID int64, station, limitReason string) (int, error)
 	// SetRunMCPTokenHash stores the SHA-256 hex of run runID's MCP token; RunningRunByMCPTokenHash finds the running run
 	// with that hash, answering false when none has it.
 	SetRunMCPTokenHash(ctx context.Context, runID int64, hash string) error
@@ -73,6 +81,11 @@ type Store interface {
 	// finish is what the agent handed in, zero for a failed run.
 	EndRunWithEntry(ctx context.Context, runID int64, last Entry, status Status, reason string, finish Finish,
 		at time.Time) (entrySeq, endSeq int64, err error)
+	// FinishRunAndMove appends the done entry last and ends the running run done with finish in one change, and
+	// unless finish.Next is End moves the work item there with a queued run of its next agent, returned as moved. It
+	// returns the entry's seq and the seq after the whole change; a run already ended answers an error and moves nothing.
+	FinishRunAndMove(ctx context.Context, runID int64, last Entry, finish Finish, at time.Time) (entrySeq, endSeq int64,
+		moved *Move, err error)
 	// ListRunningRuns returns every running run, oldest first.
 	ListRunningRuns(ctx context.Context) ([]RunningRun, error)
 }
@@ -80,8 +93,8 @@ type Store interface {
 // RestartReason is the failure reason of a run that a restart found running.
 const RestartReason = "stopped by a restart"
 
-// Runner starts a run for each work item that has none or whose latest run is queued: a worktree of its repo's clone, `claude -p` in it, and the
-// output stream stored as entries. At most MaxWorking runs go at once.
+// Runner starts a run for each work item that has none or whose latest run is queued: a worktree of its repo's
+// clone, `claude -p` in it, and the output stream stored as entries. At most MaxWorking runs go at once.
 type Runner struct {
 	Store      Store
 	Definition definition.Definition
@@ -178,9 +191,9 @@ func (r *Runner) Run(ctx context.Context) {
 	}
 }
 
-// RunOnce runs every work item that has never had a run or has a queued one, oldest first and at most MaxWorking at once, and returns
-// when they have all ended. A run that cannot start or fails is stored as failed; only a failing store ends RunOnce
-// early, after the runs already going have ended.
+// RunOnce runs every work item that has never had a run or has a queued one, oldest first and at most MaxWorking at
+// once, and returns when they have all ended. A run that cannot start or fails is stored as failed; only a failing
+// store ends RunOnce early, after the runs already going have ended.
 func (r *Runner) RunOnce(ctx context.Context) error {
 	var runs sync.WaitGroup
 	var mu sync.Mutex
@@ -211,9 +224,9 @@ func (r *Runner) RunOnce(ctx context.Context) error {
 	}
 }
 
-// startWaiting starts runs for work items without one or with a queued one, oldest first, while fewer than MaxWorking are going. Each run
-// goes on in runs, reports a failing store to failed and wakes the runner when it ends. left says whether work items
-// may be waiting for a free place; the error is only a failing store or ctx ending.
+// startWaiting starts runs for work items without one or with a queued one, oldest first, while fewer than MaxWorking
+// are going. Each run goes on in runs, reports a failing store to failed and wakes the runner when it ends. left says
+// whether work items may be waiting for a free place; the error is only a failing store or ctx ending.
 func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed func(error)) (left bool, err error) {
 	if r.workingCount() >= r.maxWorking() {
 		return true, nil
@@ -229,7 +242,7 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 		if err := ctx.Err(); err != nil {
 			return true, err
 		}
-		runID, err := r.startRun(ctx, w)
+		runID, handoff, err := r.startRun(ctx, w)
 		if err != nil {
 			return true, err
 		}
@@ -237,7 +250,7 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 		runs.Go(func() {
 			defer r.Wake()
 			defer r.addWorking(-1)
-			if err := r.runStarted(ctx, runID, w); err != nil {
+			if err := r.runStarted(ctx, runID, w, handoff); err != nil {
 				failed(err)
 			}
 		})
@@ -369,31 +382,57 @@ func (r *Runner) addWorking(n int) {
 	r.working += n
 }
 
-// startRun stores a new running run of w that opens with its issue entry.
-func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, error) {
-	_, station, _ := r.station(w)
+// startRun stores a new running run of w that opens with its issue entry and, when w had an earlier agent, the
+// handoff from them, which it returns.
+func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, *HandoffData, error) {
 	started := r.now()
+	earlier, err := r.Store.EarlierAgents(ctx, w.Letter, w.Number)
+	if err != nil {
+		return 0, nil, err
+	}
+	// The work item entered its factory at its first agent's station, so that station's label is the one it carries.
+	entry := w.Station
+	if len(earlier) > 0 {
+		entry = earlier[0].Station
+	}
+	_, entered, _ := r.findStation(w.Factory, entry)
 	issue, err := NewEntry(KindIssue, IssueData{
-		Title: w.Title, Body: w.Body, Label: station.StartsOn.Label, At: formatTime(started),
+		Title: w.Title, Body: w.Body, Label: entered.StartsOn.Label, At: formatTime(started),
 	}, started)
 	if err != nil {
-		return 0, fmt.Errorf("start run of %s: %w", w.Ref(), err)
+		return 0, nil, fmt.Errorf("start run of %s: %w", w.Ref(), err)
+	}
+	entries := []Entry{issue}
+	data, hasHandoff := newHandoff(earlier)
+	if hasHandoff {
+		handoff, err := NewEntry(KindHandoff, data, started)
+		if err != nil {
+			return 0, nil, fmt.Errorf("start run of %s: %w", w.Ref(), err)
+		}
+		entries = append(entries, handoff)
 	}
 	unlock := r.lockRef(w.Ref())
-	defer unlock()
-	runID, seq, err := r.Store.StartRun(ctx, w.Letter, w.Number, started, issue)
+	runID, seq, err := r.Store.StartRun(ctx, w.Letter, w.Number, started, entries[0], entries[1:]...)
 	if err != nil {
-		return 0, err
+		unlock()
+		return 0, nil, err
 	}
-	issue.Seq = seq
-	r.Events.Publish(Event{WorkItem: w.Ref(), Seq: seq, Entry: &issue})
-	return runID, nil
+	first := seq - int64(len(entries)) + 1
+	for i := range entries {
+		entries[i].Seq = first + int64(i)
+		r.Events.Publish(Event{WorkItem: w.Ref(), Seq: entries[i].Seq, Entry: &entries[i]})
+	}
+	unlock()
+	if !hasHandoff {
+		return runID, nil, nil
+	}
+	return runID, &data, nil
 }
 
 // runStarted runs the agent of the started run runID of w and ends the run. Its error is only a failing store or a
 // shutdown. A shutdown leaves the run running for the restart to pick up; a store failure ends it failed when the
 // store still accepts that, else leaves it running too.
-func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkItem) error {
+func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkItem, handoff *HandoffData) error {
 	factory, station, found := r.station(w)
 	log := r.Logger.With("work_item", w.Ref(), "run", runID)
 	box := r.openFinishBox(runID, w.Body)
@@ -405,7 +444,7 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 		reason = fmt.Sprintf("Station %s of factory %s is not in the definition.", w.Station, w.Factory)
 	} else {
 		var err error
-		reason, finish, err = r.runAgent(ctx, runID, w, factory, station, box, log)
+		reason, finish, err = r.runAgent(ctx, runID, w, handoff, factory, station, box, log)
 		if err != nil {
 			if ctx.Err() != nil {
 				return err
@@ -421,31 +460,52 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 }
 
 // end stores the run of the work item ref as done with a done entry holding finish's summary when reason is empty,
-// else as failed with a failed entry saying reason, and publishes the entry and then the status.
+// moving the work item to finish's exit, else as failed with a failed entry saying reason. It publishes the entry,
+// then the move, or the status when the run failed or its exit is End.
 func (r *Runner) end(ctx context.Context, runID int64, ref, reason string, finish *Finish) error {
 	at := r.now()
-	status, kind, text, stored := Done, KindDone, "", Finish{}
-	if reason != "" || finish == nil {
-		if reason == "" {
-			reason = "claude exited without a result"
-		}
-		status, kind, text = Failed, KindFailed, reason
-	} else {
-		text, stored = finish.Summary, *finish
+	if reason == "" && finish != nil {
+		return r.endDone(ctx, runID, ref, *finish, at)
 	}
-	entry, err := NewEntry(kind, EndData{At: formatTime(at), Text: text}, at)
+	if reason == "" {
+		reason = "claude exited without a result"
+	}
+	entry, err := NewEntry(KindFailed, EndData{At: formatTime(at), Text: reason}, at)
 	if err != nil {
 		return fmt.Errorf("end run %d: %w", runID, err)
 	}
 	unlock := r.lockRef(ref)
 	defer unlock()
-	entrySeq, endSeq, err := r.Store.EndRunWithEntry(ctx, runID, entry, status, reason, stored, at)
+	entrySeq, endSeq, err := r.Store.EndRunWithEntry(ctx, runID, entry, Failed, reason, Finish{}, at)
 	if err != nil {
 		return err
 	}
 	entry.Seq = entrySeq
 	r.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry})
-	r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: status})
+	r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: Failed})
+	return nil
+}
+
+func (r *Runner) endDone(ctx context.Context, runID int64, ref string, finish Finish, at time.Time) error {
+	entry, err := NewEntry(KindDone, EndData{
+		At: formatTime(at), Text: finish.Summary, Outcome: finish.Outcome, Next: finish.Next,
+	}, at)
+	if err != nil {
+		return fmt.Errorf("end run %d: %w", runID, err)
+	}
+	unlock := r.lockRef(ref)
+	defer unlock()
+	entrySeq, endSeq, moved, err := r.Store.FinishRunAndMove(ctx, runID, entry, finish, at)
+	if err != nil {
+		return err
+	}
+	entry.Seq = entrySeq
+	r.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry})
+	if moved != nil {
+		r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Moved: moved})
+		return nil
+	}
+	r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: Done})
 	return nil
 }
 
@@ -462,11 +522,11 @@ func (r *Runner) addEntry(ctx context.Context, runID int64, ref string, e Entry)
 	return nil
 }
 
-// runAgent runs claude for w in a fresh worktree and stores its output; it returns why the run failed, or "" and what
-// the agent handed in through finish, which box receives. Its error is only a failing store, which the caller turns
-// into a failed run when the store still accepts it.
-func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem, factory definition.Factory,
-	station definition.Station, box *finishBox, log *slog.Logger,
+// runAgent runs claude for w in a fresh worktree, handed handoff when it is not nil, and stores its output; it returns
+// why the run failed, or "" and what the agent handed in through finish, which box receives. Its error is only a
+// failing store, which the caller turns into a failed run when the store still accepts it.
+func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem, handoff *HandoffData,
+	factory definition.Factory, station definition.Station, box *finishBox, log *slog.Logger,
 ) (string, *Finish, error) {
 	if tool, ok := firstDeferredTool(station); ok {
 		return fmt.Sprintf("station %s uses %s, which this engine does not implement yet", station.Name, tool), nil, nil
@@ -537,8 +597,11 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		// claude's own MCP call timeout would otherwise end a long tool call before the run's time limit does.
 		env: append(os.Environ(), fmt.Sprintf("MCP_TOOL_TIMEOUT=%d", limit.Milliseconds())),
 	}
-	args := claudeArgs(station.Prompt+"\n\n# "+w.Title+"\n\n"+w.Body+"\n\n"+finishSection(station), factory, station,
-		mcpConfig)
+	prompt := station.Prompt + "\n\n# " + w.Title + "\n\n" + w.Body + "\n\n"
+	if handoff != nil {
+		prompt += handoffBlock(*handoff) + "\n\n"
+	}
+	args := claudeArgs(prompt+finishSection(station), factory, station, mcpConfig)
 	var total Usage
 	for reminded := false; ; reminded = true {
 		end, err := r.runTurn(ctx, procCtx, t, args, &total)

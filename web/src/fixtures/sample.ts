@@ -1,5 +1,5 @@
 // Fixed sample data for every route. No clock, no random values: times and durations are strings.
-import type { ToolCall, WorkItemDetail, WorkItemSummary } from '../data/types';
+import type { ChatEntry, ToolCall, WorkItemDetail, WorkItemSummary } from '../data/types';
 
 export const REPOSITORIES = ['acme/layout-studio', 'acme/billing'];
 export const FACTORY_LABEL = 'factory:minimal';
@@ -27,6 +27,7 @@ const RUNNING: WorkItemDetail = {
   issueLabel: 'ready',
   banner: { title: 'Build is running', body: 'Started at 14:20, running for 4m 12s. Open its chat to follow along.' },
   duration: '4m 12s · now',
+  agents: [{ station: 'Build', number: 1, status: 'running', startTime: '14:20', duration: '4m 12s · now' }],
   chat: [
     { kind: 'issue', label: 'Issue #142 · labelled ready · 14:20', title: 'Snap guides between frames',
       body: 'When I drag a frame near another frame, it should snap to that frame’s edges and centre, like other design tools do.\n\n• Show a thin line while a frame is snapping\n• Holding Alt drags without snapping\n• Snap within about 6 px' },
@@ -44,6 +45,7 @@ const DONE: WorkItemDetail = {
   issueLabel: 'ready',
   banner: { title: 'Docs finished', body: 'Done at 13:09 after 6m 40s. Its summary is the last message in its chat.' },
   duration: '6m 40s',
+  agents: [{ station: 'Docs', number: 1, status: 'done', startTime: '13:02', endTime: '13:09', duration: '6m 40s', short: 'documented the grid' }],
   chat: [
     { kind: 'issue', label: 'Issue #138 · labelled ready · 13:02', title: 'Document the new grid settings',
       body: 'The grid settings shipped last week (column count, gutter, snap to grid) have no docs page yet. Add one and link it from the docs index.' },
@@ -61,6 +63,7 @@ const FAILED: WorkItemDetail = {
   issueLabel: 'ready',
   banner: { title: 'Build failed', body: 'Stopped at the 30-minute time limit at 12:17, while tests were running.' },
   duration: '30m 00s',
+  agents: [{ station: 'Build', number: 1, status: 'failed', startTime: '11:47', endTime: '12:17', duration: '30m 00s' }],
   chat: [
     { kind: 'issue', label: 'Issue #57 · labelled ready · 11:47', title: 'Prorate seat changes mid-cycle',
       body: 'Customers who add or remove seats mid-cycle are charged the full amount at the next renewal. Charge or credit the difference for the days left in the cycle instead.\n\nCover upgrades and downgrades with tests.' },
@@ -92,6 +95,7 @@ const LONG: WorkItemDetail = {
   issueLabel: 'ready',
   banner: { title: 'Build is running', body: 'Started at 09:05, running for 26m 30s. Open its chat to follow along.' },
   duration: '26m 30s · now',
+  agents: [{ station: 'Build', number: 1, status: 'running', startTime: '09:05', duration: '26m 30s · now' }],
   chat: [
     { kind: 'issue', label: 'Issue #61 · labelled ready · 09:05', title: 'Move invoice rendering to the new template engine',
       body: 'Invoices are still rendered by hand-built HTML. Render them with the template engine the emails use, and keep the output identical.' },
@@ -106,7 +110,50 @@ const LONG: WorkItemDetail = {
   ],
 };
 
+const DELETE_ISSUE: ChatEntry = {
+  kind: 'issue', label: 'Issue #48 · labelled ready · 10:00', title: 'Warn before deleting a project',
+  body: 'Deleting a project happens at once. Ask first, and name the project in the question.',
+};
+
+// Not in the list or ROUTES: a work item that went Build, Review and back to Build, for the tests of handoffs.
+const BUILD_AGAIN: WorkItemDetail = {
+  id: 'w-1', issue: 48, title: 'Warn before deleting a project', repo: 'acme/layout-studio', station: 'Build', status: 'running', elapsed: '2m 10s', started: '3 Dec 10:00',
+  startTime: '10:30',
+  issueLabel: 'ready',
+  banner: { title: 'Build (2) is running', body: 'Started at 10:30, running for 2m 10s. Open its chat to follow along.' },
+  duration: '2m 10s · now',
+  agents: [
+    { station: 'Build', number: 1, status: 'done', startTime: '10:00', endTime: '10:20', duration: '20m 00s', short: 'added the dialog' },
+    { station: 'Review', number: 1, status: 'done', startTime: '10:20', endTime: '10:30', duration: '10m 00s', outcome: 'changes', short: 'asked for tests' },
+    { station: 'Build', number: 2, status: 'running', startTime: '10:30', duration: '2m 10s · now' },
+  ],
+  chat: [
+    DELETE_ISSUE,
+    { kind: 'handoff', label: 'Handoff from Review · 10:30', from: 'Review', text: 'The dialog works, but nothing tests it. Add a test for confirm and one for cancel.',
+      outcome: 'changes', earlier: ['Build (1): added the dialog', 'Review (1): asked for tests'] },
+    { kind: 'message', text: 'I’ll add the two tests Review asked for.' },
+    { kind: 'thinking' },
+  ],
+};
+
+/** The entries of agents before a work item's current one, by work item id, then "<station>/<number>". */
+export const EARLIER_AGENT_CHATS: Record<string, Record<string, ChatEntry[]>> = {
+  'w-1': {
+    'Build/1': [
+      DELETE_ISSUE,
+      { kind: 'message', text: 'Added a confirm dialog that names the project.' },
+      { kind: 'done', label: 'Done · 10:20', text: 'Added the dialog.', next: 'review' },
+    ],
+    'Review/1': [
+      DELETE_ISSUE,
+      { kind: 'handoff', label: 'Handoff from Build · 10:20', from: 'Build', text: 'Added the dialog.', earlier: ['Build (1): added the dialog'] },
+      { kind: 'done', label: 'Done · 10:30', text: 'The dialog works, but nothing tests it.', outcome: 'changes', next: 'build' },
+    ],
+  },
+};
+
 export const WORK_ITEM_DETAILS: Record<string, WorkItemDetail> = {
+  'w-1': BUILD_AGAIN,
   'w-13': RUNNING,
   'w-12': DONE,
   'w-11': FAILED,

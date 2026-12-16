@@ -23,11 +23,31 @@ export interface ToolCall {
 
 export type ChatEntry =
   | { kind: 'issue'; label: string; title: string; body: string }
+  /** `label` is "Handoff from Review · 14:30"; `earlier` holds one line per earlier agent, oldest first. */
+  | { kind: 'handoff'; label: string; from: string; text: string; outcome?: string; earlier: string[] }
   | { kind: 'message'; text: string }
   | { kind: 'tools'; tools: ToolCall[] }
   | { kind: 'thinking' }
-  | { kind: 'done'; label: string; text: string }
+  /** `outcome` only at a station with more than one exit; `next` is the station it leads to, or "end". */
+  | { kind: 'done'; label: string; text: string; outcome?: string; next?: string }
   | { kind: 'failed'; label: string; text: string };
+
+/** One agent of a work item, one per visit to a station, at the state of its latest run. */
+export interface AgentSummary {
+  station: string;
+  number: number;
+  status: WorkItemStatus;
+  /** Clock time the agent started, e.g. "14:20". */
+  startTime: string;
+  /** Clock time the agent ended, e.g. "14:24"; only for done and failed agents. */
+  endTime?: string;
+  /** Timeline duration text, e.g. "4m 12s", or "4m 12s · now" while running. */
+  duration: string;
+  /** Only for a done agent at a station with more than one exit. */
+  outcome?: string;
+  /** Only for a done agent. */
+  short?: string;
+}
 
 /** A work item with what its page and its agent's chat page show. */
 export interface WorkItemDetail extends WorkItemSummary {
@@ -39,4 +59,6 @@ export interface WorkItemDetail extends WorkItemSummary {
   /** Timeline duration text, e.g. "4m 12s · now". */
   duration: string;
   chat: ChatEntry[];
+  /** Oldest first. */
+  agents: AgentSummary[];
 }

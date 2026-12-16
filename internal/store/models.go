@@ -33,6 +33,8 @@ type Run struct {
 	FinishShort   string
 	FinishOutcome string
 	FinishNext    string
+	Station       string
+	AgentNumber   int64
 }
 
 type RunEntry struct {

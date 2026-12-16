@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { WORK_ITEM_DETAILS } from "../fixtures/sample";
 import { AgentChat } from "./AgentChat";
@@ -19,4 +19,86 @@ test("Given a chat shown from the top When the same entries come again Then it s
 
   // Then
   expect(scroller.scrollTop).toBe(0);
+});
+
+// Went Build, Review, then back to Build; its second Build agent was handed in by Review.
+const BUILD_AGAIN = WORK_ITEM_DETAILS["w-1"]!;
+
+test("Given a chat that starts from a handoff When shown Then the HandoffBox names its station and time, with the summary, outcome and each earlier agent", () => {
+  // Given
+  const item = BUILD_AGAIN;
+
+  // When
+  render(<AgentChat item={item} />);
+
+  // Then
+  const box = within(screen.getByTestId("work-item-handoff"));
+  expect(box.getByTestId("handoff-label").textContent).toBe("Handoff from Review · 10:30");
+  expect(box.getByTestId("handoff-text").textContent).toBe("The dialog works, but nothing tests it. Add a test for confirm and one for cancel.");
+  expect(box.getByTestId("handoff-outcome").textContent).toBe("Outcome: changes");
+  expect(box.getAllByTestId("handoff-earlier").map((line) => line.textContent)).toEqual([
+    "Build (1): added the dialog",
+    "Review (1): asked for tests",
+  ]);
+});
+
+test("Given a chat that starts from a handoff When shown Then its link opens the previous agent's chat", () => {
+  // Given
+  const item = BUILD_AGAIN;
+
+  // When
+  render(<AgentChat item={item} />);
+
+  // Then
+  const link = screen.getByTestId("handoff-open");
+  expect(link.textContent).toBe("Open Review");
+  expect(link.getAttribute("href")).toBe("#work-item/w-1/agent=review");
+});
+
+test("Given a chat without a handoff entry When shown Then it shows no HandoffBox", () => {
+  // Given
+  const item = WORK_ITEM_DETAILS["w-13"]!;
+
+  // When
+  render(<AgentChat item={item} />);
+
+  // Then
+  expect(screen.queryByTestId("work-item-handoff")).toBeNull();
+});
+
+test("Given a station with two agents When the newest one's chat shows Then its title carries its number", () => {
+  // Given
+  const item = BUILD_AGAIN;
+
+  // When
+  render(<AgentChat item={item} />);
+
+  // Then
+  expect(screen.getByTestId("agent-title").textContent).toBe("Build (2)");
+});
+
+test("Given a station with one agent When its chat shows Then its title is the station alone", () => {
+  // Given
+  const item = WORK_ITEM_DETAILS["w-13"]!;
+
+  // When
+  render(<AgentChat item={item} />);
+
+  // Then
+  expect(screen.getByTestId("agent-title").textContent).toBe("Build");
+});
+
+test("Given an earlier agent with its own chat When it is shown Then the page names it and shows its entries and status", () => {
+  // Given
+  const item = BUILD_AGAIN;
+  const build1 = item.agents[0]!;
+  const chat = [{ kind: "message", text: "Built the first version." } as const];
+
+  // When
+  render(<AgentChat item={item} agent={build1} chat={chat} />);
+
+  // Then
+  expect(screen.getByTestId("agent-title").textContent).toBe("Build (1)");
+  expect(screen.getByTestId("work-item-entry-1").textContent).toContain("Built the first version.");
+  expect(screen.getByTestId("agent-sub").textContent).toContain("finished");
 });

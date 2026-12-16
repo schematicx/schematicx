@@ -8,12 +8,24 @@ ORDER BY created_at, id;
 SELECT id FROM work_items WHERE letter = ? AND number = ?;
 
 -- name: InsertRun :one
-INSERT INTO runs (work_item_id, status, started_at) VALUES (?, 'running', ?)
+INSERT INTO runs (work_item_id, status, started_at, station, agent_number)
+SELECT work_items.id, 'running', sqlc.arg(started_at), work_items.station, 1 FROM work_items
+WHERE work_items.id = sqlc.arg(work_item_id)
 RETURNING id;
 
 -- name: InsertQueuedRun :one
-INSERT INTO runs (work_item_id, status, started_at) VALUES (?, 'queued', ?)
+INSERT INTO runs (work_item_id, status, started_at, station, agent_number) VALUES (?, 'queued', ?, ?, ?)
 RETURNING id;
+
+-- name: NextAgentNumber :one
+SELECT CAST(COALESCE(MAX(agent_number), 0) + 1 AS INTEGER) FROM runs WHERE work_item_id = ? AND station = ?;
+
+-- name: SetWorkItemStationForRun :execrows
+UPDATE work_items SET station = ?
+WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?);
+
+-- name: WorkItemIDOfRun :one
+SELECT work_item_id FROM runs WHERE id = ?;
 
 -- name: StartQueuedRun :one
 UPDATE runs SET status = 'running', started_at = ?
@@ -72,3 +84,37 @@ SELECT runs.id, work_items.letter, work_items.number, work_items.repo, work_item
 FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE runs.mcp_token_hash = ? AND runs.mcp_token_hash != '' AND runs.status = 'running';
+
+-- name: ListRunsOfWorkItem :many
+SELECT * FROM runs WHERE work_item_id = ? ORDER BY id;
+
+-- name: ListEarlierAgents :many
+SELECT r.station, r.agent_number, r.status, r.ended_at, r.finish_summary, r.finish_short, r.finish_outcome,
+    r.finish_next
+FROM runs r
+JOIN runs latest ON latest.id = (SELECT MAX(l.id) FROM runs l WHERE l.work_item_id = r.work_item_id)
+WHERE r.work_item_id = sqlc.arg(work_item_id)
+    AND NOT (r.station = latest.station AND r.agent_number = latest.agent_number)
+    AND r.id = (SELECT MAX(v.id) FROM runs v
+        WHERE v.work_item_id = r.work_item_id AND v.station = r.station AND v.agent_number = r.agent_number)
+ORDER BY (SELECT MIN(v.id) FROM runs v
+    WHERE v.work_item_id = r.work_item_id AND v.station = r.station AND v.agent_number = r.agent_number);
+
+-- name: CountedVisits :one
+SELECT COUNT(*) FROM runs r
+WHERE r.work_item_id = (SELECT o.work_item_id FROM runs o WHERE o.id = sqlc.arg(run_id))
+    AND r.station = sqlc.arg(station) AND r.status = 'done'
+    AND r.id > COALESCE((SELECT MAX(f.id) FROM runs f
+        WHERE f.work_item_id = r.work_item_id AND f.status = 'failed' AND f.failure_reason = sqlc.arg(limit_reason)
+            AND EXISTS (SELECT 1 FROM runs later WHERE later.work_item_id = f.work_item_id AND later.id > f.id)), 0);
+
+-- name: ListAgentRuns :many
+SELECT r.* FROM runs r
+WHERE r.work_item_id = sqlc.arg(work_item_id)
+    AND r.id = (SELECT MAX(v.id) FROM runs v
+        WHERE v.work_item_id = r.work_item_id AND v.station = r.station AND v.agent_number = r.agent_number)
+ORDER BY (SELECT MIN(v.id) FROM runs v
+    WHERE v.work_item_id = r.work_item_id AND v.station = r.station AND v.agent_number = r.agent_number);
+
+-- name: LatestRunOfAgent :one
+SELECT * FROM runs WHERE work_item_id = ? AND station = ? AND agent_number = ? ORDER BY id DESC LIMIT 1;

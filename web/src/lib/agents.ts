@@ -1,0 +1,49 @@
+import type { AgentSummary } from "../data/types";
+
+type AgentKey = Pick<AgentSummary, "station" | "number">;
+
+const atStation = (agents: readonly AgentKey[], station: string) => agents.filter((a) => a.station === station);
+
+/** A station key as people read it, as the engine names it: "code_review" reads "Code review". */
+export function stationTitle(station: string): string {
+  const spaced = station.replaceAll("_", " ");
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+/** How the agent is named everywhere: "Review" when its station has one agent, else "Review (1)", "Review (2)". */
+export function agentName(agents: readonly AgentKey[], agent: AgentKey): string {
+  const title = stationTitle(agent.station);
+  return atStation(agents, agent.station).length > 1 ? `${title} (${agent.number})` : title;
+}
+
+/** The agent's part of a chat address: "review" when its station has one agent, else "review-1", "review-2". */
+export function agentParam(agents: readonly AgentKey[], agent: AgentKey): string {
+  const station = agent.station.toLowerCase();
+  return atStation(agents, agent.station).length > 1 ? `${station}-${agent.number}` : station;
+}
+
+/** The agent an address's `agent=` names (see agentParam), or undefined when it names none. */
+export function findAgent<A extends AgentKey>(agents: readonly A[], param: string): A | undefined {
+  return agents.find((agent) => agentParam(agents, agent) === param);
+}
+
+/**
+ * The agent a chat address's `agent=` opens: "<station>" for the newest agent at that station, "<station>-<k>" for its
+ * agent k, or undefined when there is none.
+ */
+export function chatAgent<A extends AgentKey>(agents: readonly A[], param: string): A | undefined {
+  const found = findAgent(agents, param);
+  if (found) return found;
+  const numbered = /^(.+)-(\d+)$/.exec(param);
+  if (numbered) {
+    const [, station, number] = numbered;
+    const agent = agents.find((a) => a.station.toLowerCase() === station && a.number === Number(number));
+    if (agent) return agent;
+  }
+  return agents.findLast((a) => a.station.toLowerCase() === param);
+}
+
+/** The agent whose handoff `agent` started from: the latest done agent before it, as the engine picks it. */
+export function handedFrom<A extends AgentKey & Pick<AgentSummary, "status">>(agents: readonly A[], agent: A): A | undefined {
+  return agents.slice(0, agents.indexOf(agent)).findLast((a) => a.status === "done");
+}

@@ -2,6 +2,7 @@ import type { WorkItemDetail, WorkItemSummary } from "./data/types";
 import { browserStreams, openFeed, type StreamFactory } from "./lib/feed";
 import { toWorkItemDetail, toWorkItemSummary } from "./lib/workItems";
 import type {
+  AgentResponse,
   SignInLocked,
   SignInRequest,
   WorkItemDetailResponse,
@@ -35,6 +36,8 @@ export type WorkItemsResult = { kind: "ok"; list: WorkItemList } | { kind: "offl
 
 export type WorkItemResult = { kind: "ok"; item: WorkItemDetail; seq: number } | { kind: "not-found" } | { kind: "offline" };
 
+export type AgentResult = { kind: "ok"; run: AgentResponse } | { kind: "not-found" } | { kind: "offline" };
+
 export type RetryResult = { kind: "ok" } | { kind: "offline" };
 
 export interface WorkItemStreamHandlers {
@@ -52,6 +55,7 @@ export interface Api {
   getSession(): Promise<SessionStatus>;
   getWorkItems(): Promise<WorkItemsResult>;
   getWorkItem(id: string): Promise<WorkItemResult>;
+  getAgent(id: string, station: string, number: number): Promise<AgentResult>;
   retryWorkItem(id: string): Promise<RetryResult>;
   /** Returns the function that stops listening, safe to call after the stream ended on its own. */
   subscribeWorkItem(id: string, handlers: WorkItemStreamHandlers): () => void;
@@ -81,7 +85,7 @@ async function send(fetcher: Fetcher, path: string, init?: RequestInit): Promise
 function isWorkItemEvent(data: unknown): data is WorkItemEventWire {
   if (typeof data !== "object" || data === null) return false;
   const { type, seq } = data as { type?: unknown; seq?: unknown };
-  return (type === "entry" || type === "status") && typeof seq === "number";
+  return (type === "entry" || type === "status" || type === "moved") && typeof seq === "number";
 }
 
 export function createApi(
@@ -152,6 +156,19 @@ export function createApi(
       if (res.status !== 200) throw new UnexpectedResponseError(`GET ${path}`, res.status);
       const body = (await res.json()) as WorkItemDetailResponse;
       return { kind: "ok", item: toWorkItemDetail(body), seq: body.seq };
+    },
+
+    /**
+     * GET /api/work-items/{id}/agents/{station}/{number}: 200 that agent's latest run with its entries (see RunWire),
+     * 404 no such work item or agent.
+     */
+    async getAgent(id, station, number) {
+      const path = `/api/work-items/${encodeURIComponent(id)}/agents/${encodeURIComponent(station)}/${number}`;
+      const res = await send(fetcher, path);
+      if (res === "offline") return { kind: "offline" };
+      if (res.status === 404) return { kind: "not-found" };
+      if (res.status !== 200) throw new UnexpectedResponseError(`GET ${path}`, res.status);
+      return { kind: "ok", run: (await res.json()) as AgentResponse };
     },
 
     /** POST /api/work-items/{id}/retry: 204 the work item's failed station runs again. */

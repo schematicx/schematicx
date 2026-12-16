@@ -6,7 +6,9 @@ import { WorkItemsPage } from "./components/WorkItemsPage";
 import { WorkItemPage } from "./components/WorkItemPage";
 import { AgentChat } from "./components/AgentChat";
 import { OfflineBanner } from "./components/OfflineBanner";
-import { NO_LIVE_WORK_ITEM, reduceLiveWorkItem } from "./lib/workItems";
+import { chatAgent } from "./lib/agents";
+import { NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat } from "./lib/workItems";
+import type { AgentSummary, WorkItemDetail } from "./data/types";
 import { useRoute } from "./router";
 import "./styles/theme.css";
 import "./styles/app.css";
@@ -93,7 +95,25 @@ function WorkItems({ api, query }: { api: Api; query: string }) {
 
 function WorkItem({ api, id }: { api: Api; id: string }) {
   const { answer, offline, reload } = useAnswer(useCallback(() => api.getWorkItem(id), [api, id]));
-  const { retry, failed } = useRetry(api, id, reload);
+  // The stream ends with the run's done or failed status; a Retry runs the item again, so it opens a new one.
+  const [streamsOpened, setStreamsOpened] = useState(0);
+  const reopen = useCallback(async () => {
+    await reload();
+    setStreamsOpened((n) => n + 1);
+  }, [reload]);
+  const { retry, failed } = useRetry(api, id, reopen);
+  // The issue entry marks the actual start of a queued visit, which can differ from its move time.
+  useEffect(
+    () =>
+      api.subscribeWorkItem(id, {
+        onEvent: (event) =>
+          (event.type === "moved" || event.type === "status" || (event.type === "entry" && event.entry.kind === "issue")) &&
+          reload(),
+        onOpen: () => void reload(),
+        onError: () => {},
+      }),
+    [api, id, reload, streamsOpened],
+  );
   if (!answer) return offline ? <OfflineBanner /> : null;
   const item = answer.kind === "ok" ? answer.item : null;
   return <WorkItemPage item={item} onRetry={() => void retry()} retryFailed={failed} />;
@@ -168,11 +188,25 @@ function useLiveWorkItem(api: Api, id: string) {
   return { item: live.item, offline, refresh };
 }
 
-function Chat({ api, id, agent, scrollTo }: { api: Api; id: string; agent: string; scrollTo?: number }) {
+// An agent before the current one: its entries come once from the agent endpoint, since its run has ended.
+function EarlierAgentChat({ api, item, agent, offline }: { api: Api; item: WorkItemDetail; agent: AgentSummary; offline: boolean }) {
+  const { id, issue } = item;
+  const { station, number } = agent;
+  const { answer, offline: unreachable } = useAnswer(
+    useCallback(() => api.getAgent(id, station, number), [api, id, station, number]),
+  );
+  if (!answer) return unreachable ? <OfflineBanner /> : null;
+  if (answer.kind === "not-found") return <WorkItemPage item={null} />;
+  return <AgentChat item={item} agent={agent} chat={toAgentChat(issue, answer.run)} offline={offline || unreachable} />;
+}
+
+function Chat({ api, id, agent: param, scrollTo }: { api: Api; id: string; agent: string; scrollTo?: number }) {
   const { item, offline, refresh } = useLiveWorkItem(api, id);
   const { retry, failed } = useRetry(api, id, refresh);
   if (item === undefined) return offline ? <OfflineBanner /> : null;
-  if (item === null || agent !== item.station.toLowerCase()) return <WorkItemPage item={null} />;
+  const agent = item && chatAgent(item.agents, param);
+  if (!item || !agent) return <WorkItemPage item={null} />;
+  if (agent !== item.agents.at(-1)) return <EarlierAgentChat api={api} item={item} agent={agent} offline={offline} />;
   return <AgentChat item={item} offline={offline} scrollTo={scrollTo} onRetry={() => void retry()} retryFailed={failed} />;
 }
 
