@@ -113,6 +113,25 @@ type Runner struct {
 	mu       sync.Mutex
 	working  int
 	finishes map[int64]*finishBox
+	// refLocks holds one lock per work item ref, taken around each store change and its publication so subscribers
+	// see them in seq order. Never hold one while waiting on claude or git.
+	refLocks map[string]*sync.Mutex
+}
+
+// lockRef locks the work item ref's state changes and returns the unlock.
+func (r *Runner) lockRef(ref string) func() {
+	r.mu.Lock()
+	if r.refLocks == nil {
+		r.refLocks = map[string]*sync.Mutex{}
+	}
+	l, ok := r.refLocks[ref]
+	if !ok {
+		l = &sync.Mutex{}
+		r.refLocks[ref] = l
+	}
+	r.mu.Unlock()
+	l.Lock()
+	return l.Unlock
 }
 
 // Wake makes a running Run look for work at once rather than at its next tick. It never blocks.
@@ -230,6 +249,16 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 // ErrNotRetryable. The old runs and their entries stay stored.
 func (r *Runner) Retry(ctx context.Context, letter string, number int) error {
 	ref := workitem.Ref(letter, number)
+	if err := r.queueRun(ctx, letter, number, ref); err != nil {
+		return err
+	}
+	r.Wake()
+	return nil
+}
+
+func (r *Runner) queueRun(ctx context.Context, letter string, number int, ref string) error {
+	unlock := r.lockRef(ref)
+	defer unlock()
 	seq, err := r.Store.QueueRun(ctx, letter, number, Failed, r.now())
 	if errors.Is(err, ErrStatusDiffers) {
 		return fmt.Errorf("retry %s: %w", ref, ErrNotRetryable)
@@ -238,7 +267,6 @@ func (r *Runner) Retry(ctx context.Context, letter string, number int) error {
 		return fmt.Errorf("retry %s: %w", ref, err)
 	}
 	r.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: Running})
-	r.Wake()
 	return nil
 }
 
@@ -350,6 +378,8 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, erro
 	if err != nil {
 		return 0, fmt.Errorf("start run of %s: %w", w.Ref(), err)
 	}
+	unlock := r.lockRef(w.Ref())
+	defer unlock()
 	runID, seq, err := r.Store.StartRun(ctx, w.Letter, w.Number, started, issue)
 	if err != nil {
 		return 0, err
@@ -406,6 +436,8 @@ func (r *Runner) end(ctx context.Context, runID int64, ref, reason string, finis
 	if err != nil {
 		return fmt.Errorf("end run %d: %w", runID, err)
 	}
+	unlock := r.lockRef(ref)
+	defer unlock()
 	entrySeq, endSeq, err := r.Store.EndRunWithEntry(ctx, runID, entry, status, reason, stored, at)
 	if err != nil {
 		return err
@@ -418,6 +450,8 @@ func (r *Runner) end(ctx context.Context, runID int64, ref, reason string, finis
 
 // addEntry stores e in run runID of the work item ref and publishes it.
 func (r *Runner) addEntry(ctx context.Context, runID int64, ref string, e Entry) error {
+	unlock := r.lockRef(ref)
+	defer unlock()
 	seq, err := r.Store.AddRunEntry(ctx, runID, e)
 	if err != nil {
 		return err

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -898,6 +899,71 @@ func TestRunOnce_PublishesEachStoredEntryAndTheEndStatusWithTheirSeq(t *testing.
 		{Seq: 3, Kind: run.KindDone},
 		{Seq: 4, State: run.Done},
 	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("events (-want +got):\n%s", diff)
+	}
+}
+
+func TestRetry_PublishesRunningOnlyAfterTheFailedRunsEntryAndStatus(t *testing.T) {
+	// Given a claude that fails, a subscriber to G-1, and a store whose first end of a run stores it, then waits
+	stored, release := make(chan struct{}), make(chan struct{})
+	var first sync.Once
+	f := newFaultFixture(t, func(fs *faultStore) {
+		fs.endRunWithEntry = func(ctx context.Context, runID int64, last run.Entry, status run.Status, reason string,
+			finish run.Finish, at time.Time,
+		) (int64, int64, error) {
+			entrySeq, endSeq, err := fs.Store.EndRunWithEntry(ctx, runID, last, status, reason, finish, at)
+			first.Do(func() {
+				close(stored)
+				<-release
+			})
+			return entrySeq, endSeq, err
+		}
+	})
+	fakeClaudeScript(t, "echo 'claude broke' >&2; exit 1")
+	f.runner.Events = &run.Events{}
+	events, unsubscribe := f.runner.Events.Subscribe("G-1")
+	defer unsubscribe()
+	ran := make(chan error, 1)
+	go func() { ran <- f.runner.RunOnce(t.Context()) }()
+	<-stored
+
+	// When G-1 is retried while the failed run's end is stored but not yet published
+	retried := make(chan error, 1)
+	go func() { retried <- f.runner.Retry(t.Context(), "G", 1) }()
+	select {
+	case err := <-retried:
+		retried <- err
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	if err := <-retried; err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	if err := <-ran; err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the subscriber gets the failed entry, the failed status and then the running status, with rising seq
+	type published struct {
+		Kind  string
+		State run.Status
+	}
+	var got []published
+	var lastSeq int64
+	for len(got) == 0 || got[len(got)-1].State != run.Running {
+		e := <-events
+		if e.Seq <= lastSeq {
+			t.Errorf("seq %d after seq %d, want strictly rising", e.Seq, lastSeq)
+		}
+		lastSeq = e.Seq
+		p := published{State: e.Status}
+		if e.Entry != nil {
+			p.Kind = e.Entry.Kind
+		}
+		got = append(got, p)
+	}
+	want := []published{{Kind: run.KindIssue}, {Kind: run.KindFailed}, {State: run.Failed}, {State: run.Running}}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("events (-want +got):\n%s", diff)
 	}
