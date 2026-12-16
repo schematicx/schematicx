@@ -574,35 +574,30 @@ func (f *loginGitHub) loginReads() int {
 	return strings.Count(strings.Join(f.paths, " "), "/graphql")
 }
 
-func TestLogin_AnswersAUserTokensLoginFromViewer(t *testing.T) {
-	// Given a fake GitHub whose viewer is octocat
-	fake := &loginGitHub{logins: []string{"octocat"}}
-	server := httptest.NewServer(fake)
-	defer server.Close()
-	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
-
-	// When asking for the login
-	login, err := client.Login(t.Context())
-
-	// Then the login is octocat
-	if err != nil || login != "octocat" {
-		t.Errorf("Login = %q, %v; want octocat", login, err)
+func TestLogin_AnswersTheViewersLogin(t *testing.T) {
+	cases := []struct {
+		name  string
+		login string
+	}{
+		{name: "user token", login: "octocat"},
+		{name: "App installation token", login: "schematicx[bot]"},
 	}
-}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a fake GitHub whose viewer is the case's login
+			fake := &loginGitHub{logins: []string{tc.login}}
+			server := httptest.NewServer(fake)
+			defer server.Close()
+			client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
 
-func TestLogin_AnswersAnInstallationTokensBotLoginFromViewer(t *testing.T) {
-	// Given a fake GitHub whose viewer is schematicx[bot]
-	fake := &loginGitHub{logins: []string{"schematicx[bot]"}}
-	server := httptest.NewServer(fake)
-	defer server.Close()
-	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+			// When asking for the login
+			login, err := client.Login(t.Context())
 
-	// When asking for the login
-	login, err := client.Login(t.Context())
-
-	// Then the login is schematicx[bot]
-	if err != nil || login != "schematicx[bot]" {
-		t.Errorf("Login = %q, %v; want schematicx[bot]", login, err)
+			// Then the login is the viewer's
+			if err != nil || login != tc.login {
+				t.Errorf("Login = %q, %v; want %q", login, err, tc.login)
+			}
+		})
 	}
 }
 
@@ -666,7 +661,7 @@ func TestLogin_ReadsViewerAgainAfterACallAnswers401(t *testing.T) {
 }
 
 func TestLogin_KeepsTheLoginWhileNoCallAnswers401(t *testing.T) {
-	// Given a fake GitHub answering viewer with old-bot then new-bot and listing issues, and a client that has read old-bot
+	// Given a fake GitHub answering viewer with old-bot then new-bot and listing issues, and a client that read old-bot
 	fake := &loginGitHub{logins: []string{"old-bot", "new-bot"}}
 	server := httptest.NewServer(fake)
 	defer server.Close()

@@ -49,8 +49,7 @@ func startOnFreePort(t *testing.T, home string) (string, func() startResult) {
 
 type staticToken string
 
-// serveTokensLoginAndLabelEvents answers GraphQL's viewer with login factory-bot, and an issue's events with factory:minimal and
-// ready added by factory-bot, reporting whether r was one of those.
+// serveTokensLoginAndLabelEvents answers viewer and an issue's label events as factory-bot, reporting if r was either.
 func serveTokensLoginAndLabelEvents(w http.ResponseWriter, r *http.Request) bool {
 	switch {
 	case r.URL.Path == "/graphql":

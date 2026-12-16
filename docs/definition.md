@@ -99,7 +99,7 @@ design_hosts: [figma.example.com, assets.example.org]
 
 ## Trusted logins
 
-An issue starts work only when its factory label and its station's starting label were last added by a trusted GitHub login. The trusted logins are the GitHub token's own login and the logins in `trusted_logins` in the home's `config.yaml`, compared case-insensitively. The list is empty by default, and `init` does not write it. While the token's login cannot be read, only the listed logins are trusted. A GitHub App installation token usually cannot tell its login, so with one, put the bot's login (`<app-slug>[bot]`) in `trusted_logins`.
+An issue starts work only when its factory label and its station's starting label were last added by a trusted GitHub login. The trusted logins are the GitHub token's own login and the logins in `trusted_logins` in the home's `config.yaml`, compared case-insensitively. The list is empty by default, and `init` does not write it. The token's login is read from GraphQL's `viewer`: the user's login for a personal token, `<app-slug>[bot]` for a GitHub App installation token. While the token's login cannot be read, only the listed logins are trusted.
 
 ```yaml
 # config.yaml
