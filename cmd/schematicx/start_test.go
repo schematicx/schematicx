@@ -320,6 +320,32 @@ func TestIsLoopbackListen_HoldsOnlyForLoopbackHosts(t *testing.T) {
 	}
 }
 
+func TestBrowserURL_UsesLocalhostOnlyForAWildcardHost(t *testing.T) {
+	tests := []struct {
+		name string
+		addr *net.TCPAddr
+		want string
+	}{
+		{"ipv4 wildcard", &net.TCPAddr{IP: net.IPv4zero, Port: 4620}, "http://localhost:4620/"},
+		{"ipv6 wildcard", &net.TCPAddr{IP: net.IPv6unspecified, Port: 4620}, "http://localhost:4620/"},
+		{"no host", &net.TCPAddr{Port: 4620}, "http://localhost:4620/"},
+		{"loopback", &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 4620}, "http://127.0.0.1:4620/"},
+		{"lan host", &net.TCPAddr{IP: net.ParseIP("192.168.1.5"), Port: 4620}, "http://192.168.1.5:4620/"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a listener address
+			// When turning it into the URL to print
+			got := browserURL(tt.addr)
+
+			// Then a wildcard host becomes localhost and a specific host is kept
+			if got != tt.want {
+				t.Errorf("browserURL(%v) = %q, want %q", tt.addr, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestStart_RefusesADefinitionThatDoesNotReadWithoutListening(t *testing.T) {
 	// Given a home whose definition's factory has lost its letter
 	home := t.TempDir()
