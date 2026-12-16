@@ -386,28 +386,37 @@ func spawnedFinishSection(station definition.Station, spawner string) string {
 }
 
 // finishSpawned hands in the result of a spawned run: an outcome of its station when the station has outcomes, a
-// summary and a short phrase. Nothing moves the work item, so no exit, visit limit, PR or push is checked.
-func finishSpawned(s ToolSet, box *finishBox, in map[string]json.RawMessage) ToolResult {
+// summary and a short phrase. Nothing moves the work item, so no exit, visit limit, PR or push is checked; a review
+// that passes keeps the PR's head commit it approved.
+func finishSpawned(ctx context.Context, s ToolSet, box *finishBox, in map[string]json.RawMessage) (ToolResult, error) {
 	var outcome string
 	if len(s.station.Next.Outcomes) > 0 {
 		key, ok := matchOutcome(s.station.Next.Outcomes, stringField(in, "outcome"))
 		if !ok {
-			return refuseOutcome(box, s.station, stringField(in, "outcome"))
+			return refuseOutcome(box, s.station, stringField(in, "outcome")), nil
 		}
 		outcome = key
 	}
 	summary := strings.TrimSpace(stringField(in, "summary"))
 	if summary == "" {
-		return refused("summary must say in a sentence what you found or did")
+		return refused("summary must say in a sentence what you found or did"), nil
 	}
 	short := strings.TrimSpace(stringField(in, "short"))
 	if problem := shortProblem(short); problem != "" {
-		return refused(problem)
+		return refused(problem), nil
 	}
-	if !box.set(Finish{Summary: truncateRunes(summary, summaryLimit), Short: short, Outcome: outcome}) {
-		return runEnded
+	f := Finish{Summary: truncateRunes(summary, summaryLimit), Short: short, Outcome: outcome}
+	if s.station.IsReviewStation() && outcome == "pass" {
+		head, refusal, err := s.reviewedHead(ctx)
+		if err != nil || refusal != "" {
+			return refused(refusal), err
+		}
+		f.ReviewedHead = head
 	}
-	return ToolResult{Text: "Done. Your result goes back to " + spawnerName(*s.run.Spawner) + "."}
+	if !box.set(f) {
+		return runEnded, nil
+	}
+	return ToolResult{Text: "Done. Your result goes back to " + spawnerName(*s.run.Spawner) + "."}, nil
 }
 
 // endSpawned stores the spawned run runID of the work item ref as done with a done entry holding finish's summary when

@@ -54,6 +54,7 @@ type Run struct {
 	Collected     int64
 	WaitsOnSpawns int64
 	SpawnBranch   string
+	ReviewedHead  string
 }
 
 type RunEntry struct {

@@ -43,8 +43,11 @@ INSERT INTO run_entries (run_id, seq, kind, data, created_at) VALUES (?, ?, ?, ?
 
 -- name: EndRun :execrows
 UPDATE runs SET status = ?, failure_reason = ?, ended_at = ?,
-    finish_summary = ?, finish_short = ?, finish_outcome = ?, finish_next = ?
+    finish_summary = ?, finish_short = ?, finish_outcome = ?, finish_next = ?, reviewed_head = ?
 WHERE id = ? AND status = 'running';
+
+-- name: RunReviewedHead :one
+SELECT reviewed_head FROM runs WHERE id = ?;
 
 -- name: GetWorkItemByRef :one
 SELECT * FROM work_items WHERE letter = ? AND number = ?;
