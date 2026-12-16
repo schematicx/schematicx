@@ -127,14 +127,18 @@ export type LiveWorkItemChange =
 
 export const NO_LIVE_WORK_ITEM: LiveWorkItem = { item: undefined, seq: 0, pending: [] };
 
-// Applies the pending events that follow on from `seq` without a gap; the rest wait for an answer that fills it.
+// A finished or failed item that runs again starts a new run, which only an answer can show.
+const startsNewRun = (item: WorkItemDetail, event: WorkItemEventWire) =>
+  event.type === "status" && event.status === "running" && item.status !== "running";
+
+// Applies the pending events that follow on from `seq` without a gap or a new run; the rest wait for an answer.
 function settle(live: LiveWorkItem): LiveWorkItem {
   if (!live.item) return live;
   let { item, seq } = live;
   const pending: WorkItemEventWire[] = [];
   for (const event of [...live.pending].sort((a, b) => a.seq - b.seq)) {
     if (event.seq <= seq) continue;
-    if (event.seq === seq + 1) {
+    if (event.seq === seq + 1 && pending.length === 0 && !startsNewRun(item, event)) {
       item = applyWorkItemEvent(item, event);
       seq = event.seq;
     } else pending.push(event);

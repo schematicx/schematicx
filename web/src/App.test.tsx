@@ -517,9 +517,11 @@ test("Given an open chat When the stream drops Then the offline banner shows and
   // Given
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   const streams = fakeStreams();
-  renderChat(streams.factory, (n) => (n === 1 ? runningItem() : { status: 200, body: RUNNING_ITEM_LATER }));
+  const loads = renderChat(streams.factory, (n) => (n <= 2 ? runningItem() : { status: 200, body: RUNNING_ITEM_LATER }));
   await screen.findByTestId("work-item-output");
   streams.open();
+  await waitFor(() => expect(loads.count).toBe(2));
+  expect(screen.queryByTestId("work-item-entry-2")).toBeNull();
 
   // When
   streams.fail();
@@ -553,10 +555,12 @@ test("Given a dropped stream that is polling When the stream opens again Then th
 test("Given a stream that drops and comes back before any poll When it stays quiet Then the change made meanwhile shows", async () => {
   // Given
   const streams = fakeStreams();
-  renderChat(streams.factory, (n) => (n === 1 ? runningItem() : { status: 200, body: RUNNING_ITEM_LATER }));
+  const loads = renderChat(streams.factory, (n) => (n <= 2 ? runningItem() : { status: 200, body: RUNNING_ITEM_LATER }));
   await screen.findByTestId("work-item-output");
   streams.open();
+  await waitFor(() => expect(loads.count).toBe(2));
   streams.fail();
+  expect(screen.queryByTestId("work-item-entry-2")).toBeNull();
 
   // When
   streams.open();
@@ -584,18 +588,48 @@ test("Given a quiet reconnect whose first ask gets 503 When the next poll gets 2
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   const streams = fakeStreams();
   const loads = renderChat(streams.factory, (n) => {
-    if (n === 1) return runningItem();
-    return n === 2 ? { status: 503 } : { status: 200, body: RUNNING_ITEM_LATER };
+    if (n <= 2) return runningItem();
+    return n === 3 ? { status: 503 } : { status: 200, body: RUNNING_ITEM_LATER };
   });
   await screen.findByTestId("work-item-output");
   streams.open();
   await waitFor(() => expect(loads.count).toBe(2));
+  streams.fail();
+  streams.open();
+  await waitFor(() => expect(loads.count).toBe(3));
+  expect(screen.queryByTestId("work-item-entry-2")).toBeNull();
 
   // When
   await advance(POLL_INTERVAL_MS);
 
   // Then
   expect((await screen.findByTestId("work-item-entry-2")).textContent).toContain("Adding the CSV writer now.");
+});
+
+test("Given a failed chat When the stream says it runs again Then the new run replaces the old outcome", async () => {
+  // Given
+  const streams = fakeStreams();
+  window.location.hash = "#work-item/w-1/agent=build";
+  const rerun: WorkItemDetailResponse = { ...FAILED_ITEM, status: "running", seq: 2, run: { ...FAILED_ITEM.run, entries: [] } };
+  let loads = 0;
+  const routes: RouteTable = {
+    "GET /api/session": { status: 204 },
+    "GET /api/work-items/w-1": () => {
+      loads += 1;
+      return { status: 200, body: loads <= 2 ? FAILED_ITEM : rerun };
+    },
+  };
+  render(<App api={createApi(strictFetch(routes), streams.factory)} />);
+  await screen.findByTestId("work-item-failed");
+  streams.open();
+  await waitFor(() => expect(loads).toBe(2));
+
+  // When
+  streams.send({ type: "status", seq: 2, status: "running" });
+
+  // Then
+  await waitFor(() => expect(screen.queryByTestId("work-item-failed")).toBeNull());
+  expect(screen.getByTestId("agent-sub").textContent).toContain("running");
 });
 
 test("Given a reconnect that sends seq 3 before the answer holding seq 2 When that answer comes Then both entries show", async () => {
