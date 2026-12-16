@@ -348,6 +348,18 @@ func (s *Store) BranchMade(ctx context.Context, runID int64) (bool, error) {
 	return made != 0, nil
 }
 
+// CountedVisits is the number of done runs at station on run runID's work item that count toward the station's limit:
+// those after the latest run that failed with limitReason and was retried.
+func (s *Store) CountedVisits(ctx context.Context, runID int64, station, limitReason string) (int, error) {
+	n, err := New(s.reader).CountedVisits(ctx, CountedVisitsParams{
+		RunID: runID, Station: station, LimitReason: limitReason,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("count visits to %s for run %d: %w", station, runID, err)
+	}
+	return int(n), nil
+}
+
 // MarkBranchMade records that run runID made its work item's branch; an unknown run answers ErrNotFound.
 func (s *Store) MarkBranchMade(ctx context.Context, runID int64) error {
 	n, err := New(s.writer).MarkWorkItemBranchMadeForRun(ctx, runID)
