@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -714,5 +715,108 @@ func TestInit_RejectsBothExampleAndDefinition(t *testing.T) {
 	}
 	if _, err := os.Stat(home); !os.IsNotExist(err) {
 		t.Errorf("home exists: %v", err)
+	}
+}
+
+// holdInitLock takes the home's init lock the way a concurrent init would and returns its release.
+func holdInitLock(t *testing.T, home string) func() {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(home, ".init.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	release := func() {
+		if released {
+			return
+		}
+		released = true
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}
+	t.Cleanup(release)
+	return release
+}
+
+func TestInit_RefusesWhileAnotherInitHoldsTheLock(t *testing.T) {
+	// Given an empty home whose init lock another process holds
+	home := t.TempDir()
+	holdInitLock(t, home)
+
+	// When running init
+	code, stdout, stderr := runCommand("init", "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+
+	// Then it exits 1 naming the home, and creates no config, database or token
+	if code != 1 {
+		t.Fatalf("init = %d, stderr %q; want 1", code, stderr)
+	}
+	if !strings.Contains(stderr, home) || !strings.Contains(stderr, "another schematicx init is running") {
+		t.Errorf("stderr %q does not say another init is running for %s", stderr, home)
+	}
+	for _, name := range []string{"config.yaml", "schematicx.db"} {
+		if _, err := os.Stat(filepath.Join(home, name)); !os.IsNotExist(err) {
+			t.Errorf("%s exists: %v", name, err)
+		}
+	}
+	if tokenLine.MatchString(stdout) {
+		t.Errorf("stdout %q holds a token", stdout)
+	}
+}
+
+func TestInit_ForceRefusesWhileAnotherInitHoldsTheLockAndKeepsTheHome(t *testing.T) {
+	// Given a set-up home whose init lock another process holds
+	home := t.TempDir()
+	args := []string{"--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes"}
+	mustInit(t, args...)
+	configPath := filepath.Join(home, "config.yaml")
+	configBefore, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hashBefore := storedTokenHash(t, home)
+	holdInitLock(t, home)
+
+	// When running init --force
+	code, _, stderr := runCommand(append([]string{"init", "--force"}, args...)...)
+
+	// Then it exits 1 and the config and stored hash are unchanged
+	if code != 1 {
+		t.Fatalf("init --force = %d, stderr %q; want 1", code, stderr)
+	}
+	configAfter, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(configBefore, configAfter) {
+		t.Errorf("config.yaml changed:\nbefore %q\nafter  %q", configBefore, configAfter)
+	}
+	if got := storedTokenHash(t, home); got != hashBefore {
+		t.Errorf("stored hash %s, want unchanged %s", got, hashBefore)
+	}
+}
+
+func TestInit_SetsUpTheHomeOnceTheLockIsReleased(t *testing.T) {
+	// Given a home whose init lock was held and then released
+	home := t.TempDir()
+	args := []string{"--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes"}
+	release := holdInitLock(t, home)
+	if code, _, stderr := runCommand(append([]string{"init"}, args...)...); code != 1 {
+		t.Fatalf("locked init = %d, stderr %q; want 1", code, stderr)
+	}
+	release()
+
+	// When running init, then init again
+	first := mustInit(t, args...)
+	second := mustInit(t, args...)
+
+	// Then the first sets up the home with a token and the second says it is already set up
+	if tokenLine.FindString(first) == "" {
+		t.Errorf("stdout %q holds no token line", first)
+	}
+	if !strings.Contains(second, "already set up") {
+		t.Errorf("second stdout %q does not say already set up", second)
 	}
 }
