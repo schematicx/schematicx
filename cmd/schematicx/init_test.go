@@ -496,6 +496,63 @@ func TestInit_ExampleMinimalCopiesTheExampleIntoTheDefinitionFolder(t *testing.T
 	}
 }
 
+type failingFS struct {
+	fs.FS
+	fail string
+}
+
+func (f failingFS) Open(name string) (fs.File, error) {
+	if name == f.fail {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+	}
+	return f.FS.Open(name)
+}
+
+func TestInit_AFailedExampleCopyLeavesTheDefinitionFolderEmptyAndARetryCopiesIt(t *testing.T) {
+	// Given an empty home and an example source that fails on its second file
+	home := t.TempDir()
+	args := []string{"--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes"}
+	realFS := exampleFS
+	t.Cleanup(func() { exampleFS = realFS })
+	exampleFS = failingFS{FS: realFS, fail: "minimal/factories/minimal/stations/answer.md"}
+
+	// When running init --yes
+	code, _, stderr := runCommand(append([]string{"init"}, args...)...)
+
+	// Then it exits 1, the definition folder is empty, the home holds no staging folder and no config.yaml
+	if code != 1 {
+		t.Fatalf("init = %d, stderr %q; want 1", code, stderr)
+	}
+	definitionEntries, err := os.ReadDir(filepath.Join(home, "definition"))
+	if err != nil {
+		t.Fatalf("read definition folder: %v", err)
+	}
+	if len(definitionEntries) != 0 {
+		t.Errorf("definition folder holds %d entries, want none", len(definitionEntries))
+	}
+	homeEntries, err := os.ReadDir(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range homeEntries {
+		if entry.IsDir() && entry.Name() != "definition" {
+			t.Errorf("home holds leftover folder %s", entry.Name())
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, "config.yaml")); !os.IsNotExist(err) {
+		t.Errorf("stat config.yaml = %v, want not exist", err)
+	}
+
+	// When retrying init --yes with a working example source
+	exampleFS = realFS
+	mustInit(t, args...)
+
+	// Then the whole example is copied
+	if _, err := os.Stat(filepath.Join(home, "definition", "factories", "minimal", "factory.yaml")); err != nil {
+		t.Errorf("copied factory.yaml: %v", err)
+	}
+}
+
 func TestInit_YesWithoutExampleOrDefinitionCopiesMinimal(t *testing.T) {
 	// Given an empty home
 	home := t.TempDir()
