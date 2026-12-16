@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net"
@@ -468,5 +469,124 @@ func TestStart_ShutsDownWithinTheTimeoutWhileAnEventStreamIsOpen(t *testing.T) {
 	// Then it exits 0 within the shutdown timeout
 	if result.code != 0 || took >= shutdownTimeout {
 		t.Errorf("stop = %d after %s, stderr %q; want 0 within %s", result.code, took, result.stderr, shutdownTimeout)
+	}
+}
+
+// fakeClaudeOnPath puts a claude first on PATH that runs script.
+func fakeClaudeOnPath(t *testing.T, script string) {
+	t.Helper()
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+type detailWire struct {
+	Status string `json:"status"`
+	Run    struct {
+		FailureReason string `json:"failureReason"`
+		Entries       []struct {
+			Kind string `json:"kind"`
+			Text string `json:"text"`
+		} `json:"entries"`
+	} `json:"run"`
+}
+
+func getDetail(t *testing.T, base string, cookie *http.Cookie) detailWire {
+	t.Helper()
+	body := getWithCookie(t, base+"/api/work-items/M-1", cookie)
+	var d detailWire
+	if err := json.Unmarshal([]byte(body), &d); err != nil {
+		t.Fatalf("GET /api/work-items/M-1 = %s: %v", body, err)
+	}
+	return d
+}
+
+func TestStart_FailsARunLeftRunningByARestartAndLetsItBeRetried(t *testing.T) {
+	// Given a home whose work item M-1 has a run held by a hanging claude when the server stops
+	clone := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "--quiet"},
+		{"-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "init"},
+	} {
+		if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", clone}, args...)...).
+			CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	dir := t.TempDir()
+	started, calls := filepath.Join(dir, "started"), filepath.Join(dir, "calls")
+	fakeClaudeOnPath(t, "[ \"$2\" = ok ] && exit 0\ntouch '"+started+"'; exec sleep 60")
+	home := t.TempDir()
+	token := tokenLine.FindString(mustInit(t, "--home", home, "--repo", clone, "--github", "acme/widgets", "--yes"))
+	fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("labels") != "factory:minimal" {
+			_, _ = io.WriteString(w, "[]")
+			return
+		}
+		_, _ = io.WriteString(w, `[{"number":7,"title":"Add a widget","body":"Please","created_at":"2026-12-01T10:00:00Z",`+
+			`"user":{"login":"octo"},"labels":[{"name":"factory:minimal"},{"name":"ready"}]}]`)
+	}))
+	defer fakeGitHub.Close()
+	opts := startOptions{
+		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
+	}
+	_, stop := startWithOptions(t, opts)
+	deadline := time.Now().Add(10 * time.Second)
+	for _, err := os.Stat(started); err != nil; _, err = os.Stat(started) {
+		if time.Now().After(deadline) {
+			t.Fatal("claude did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if result := stop(); result.code != 0 {
+		t.Fatalf("first stop = %d, stderr %q", result.code, result.stderr)
+	}
+	stream, err := filepath.Abs(filepath.Join("..", "..", "internal", "run", "testdata", "success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeClaudeOnPath(t, "echo call >> '"+calls+"'; cat '"+stream+"'")
+
+	// When starting again, reading M-1, retrying it and reading it until its new run ends
+	base, _ := startWithOptions(t, opts)
+	cookie := signInCookie(t, base, token)
+	recovered := getDetail(t, base, cookie)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/api/work-items/M-1/retry", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(cookie)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	retried := getDetail(t, base, cookie)
+	for deadline := time.Now().Add(10 * time.Second); retried.Status != "done"; retried = getDetail(t, base, cookie) {
+		if time.Now().After(deadline) {
+			t.Fatalf("M-1 did not end done after the retry; it reads %+v", retried)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Then M-1 read failed by the restart with a failed entry, its worktree was gone, the retry was accepted and
+	// claude ran only for the retry
+	last := recovered.Run.Entries[len(recovered.Run.Entries)-1]
+	if recovered.Status != "failed" || recovered.Run.FailureReason != "stopped by a restart" ||
+		last.Kind != "failed" || last.Text != "stopped by a restart" {
+		t.Errorf("M-1 after the restart = %+v, want failed by the restart with a failed entry", recovered)
+	}
+	worktree := filepath.Join(home, "worktrees", "M-1")
+	if out, err := exec.CommandContext(t.Context(), "git", "-C", clone, "worktree", "list").CombinedOutput(); err != nil ||
+		strings.Contains(string(out), worktree) {
+		t.Errorf("worktree list = %q, %v; want no %s", out, err, worktree)
+	}
+	if resp.StatusCode != http.StatusNoContent {
+		t.Errorf("POST retry = %d, want 204", resp.StatusCode)
+	}
+	if data, err := os.ReadFile(calls); err != nil || strings.Count(string(data), "call") != 1 {
+		t.Errorf("claude calls after the restart = %q, %v; want one", data, err)
 	}
 }

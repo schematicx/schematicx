@@ -54,6 +54,14 @@ func (r Run) Elapsed(now time.Time) time.Duration {
 	return r.EndedAt.Sub(r.StartedAt)
 }
 
+// RunningRun is a running run with its work item letter-number and the work item's GitHub repository.
+type RunningRun struct {
+	ID     int64
+	Letter string
+	Number int
+	Repo   string
+}
+
 // Entry is one thing that happened in a run, oldest first: the issue it started from, a message, the outcome.
 type Entry struct {
 	// Seq is the work item's change count once the entry was added.

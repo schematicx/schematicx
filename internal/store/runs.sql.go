@@ -226,6 +226,48 @@ func (q *Queries) ListRunEntries(ctx context.Context, runID int64) ([]RunEntry, 
 	return items, nil
 }
 
+const listRunningRuns = `-- name: ListRunningRuns :many
+SELECT runs.id, work_items.letter, work_items.number, work_items.repo FROM runs
+JOIN work_items ON work_items.id = runs.work_item_id
+WHERE runs.status = 'running'
+ORDER BY runs.id
+`
+
+type ListRunningRunsRow struct {
+	ID     int64
+	Letter string
+	Number int64
+	Repo   string
+}
+
+func (q *Queries) ListRunningRuns(ctx context.Context) ([]ListRunningRunsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRunningRuns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRunningRunsRow
+	for rows.Next() {
+		var i ListRunningRunsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Letter,
+			&i.Number,
+			&i.Repo,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWaitingWorkItems = `-- name: ListWaitingWorkItems :many
 SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq FROM work_items
 WHERE NOT EXISTS (SELECT 1 FROM runs WHERE runs.work_item_id = work_items.id)
