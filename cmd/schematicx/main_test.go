@@ -52,12 +52,32 @@ func TestCheck_PrintsEveryProblemAndFails(t *testing.T) {
 	// When checking it
 	code, stdout, stderr := runCommand("check", dir)
 
-	// Then it prints each problem as file, key and message on stderr, no ok, and exits 1
-	want := "factories/minimal/factory.yaml: color: required key is missing\n" +
-		"factories/minimal/factory.yaml: colour: unknown key\n" +
-		"factories/minimal/stations/answer.md: next: required key is missing\n"
+	// Then it prints each problem as folder and file, key and message on stderr, no ok, and exits 1
+	want := filepath.Join(dir, "factories/minimal/factory.yaml") + ": color: required key is missing\n" +
+		filepath.Join(dir, "factories/minimal/factory.yaml") + ": colour: unknown key\n" +
+		filepath.Join(dir, "factories/minimal/stations/answer.md") + ": next: required key is missing\n"
 	if code != 1 || stdout != "" || stderr != want {
 		t.Errorf("check = %d, stdout %q, stderr %q; want 1, empty, %q", code, stdout, stderr, want)
+	}
+}
+
+func TestCheck_NamesTheDefinitionOfEachProblemAcrossTwoDefinitions(t *testing.T) {
+	// Given two definitions with the same fault in the same relative file
+	first, second := t.TempDir(), t.TempDir()
+	for _, dir := range []string{first, second} {
+		writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\n")
+		writeFile(t, dir, "factories/minimal/stations/a.md", "---\nstarts_on: { label: ready }\nnext: end\n---\nA.\n")
+	}
+
+	// When checking both, as check does for every folder under examples/
+	var stdout, stderr bytes.Buffer
+	code := check([]string{first, second}, &stdout, &stderr, slog.New(slog.DiscardHandler))
+
+	// Then each problem names its own definition folder
+	want := filepath.Join(first, "factories/minimal/factory.yaml") + ": color: required key is missing\n" +
+		filepath.Join(second, "factories/minimal/factory.yaml") + ": color: required key is missing\n"
+	if code != 1 || stderr.String() != want {
+		t.Errorf("check = %d, stderr %q; want 1, %q", code, stderr.String(), want)
 	}
 }
 
@@ -73,7 +93,7 @@ func TestCheck_FailsOnTwoFactoriesWithOneLetter(t *testing.T) {
 	code, stdout, stderr := runCommand("check", dir)
 
 	// Then it prints the letter problem of the second factory on stderr and exits 1
-	if code != 1 || stdout != "" || !strings.HasPrefix(stderr, "factories/fix/factory.yaml: letter: ") {
+	if code != 1 || stdout != "" || !strings.HasPrefix(stderr, filepath.Join(dir, "factories/fix/factory.yaml")+": letter: ") {
 		t.Errorf("check = %d, stdout %q, stderr %q; want 1 and the letter problem", code, stdout, stderr)
 	}
 }

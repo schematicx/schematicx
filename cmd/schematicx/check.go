@@ -33,6 +33,7 @@ func check(folders []string, stdout, stderr io.Writer, logger *slog.Logger) int 
 			var problems definition.Problems
 			if errors.As(err, &problems) {
 				for _, p := range problems {
+					p.File = filepath.Join(folder, filepath.FromSlash(p.File))
 					fmt.Fprintln(stderr, p)
 				}
 			} else {

@@ -276,8 +276,12 @@ func (r *reader) decode(file string, data []byte, allowed keys, required []strin
 	r.checkKeys(file, root, allowed, "")
 	if tools := mapValue(root, "tools"); tools != nil && tools.Kind == yaml.SequenceNode {
 		for _, tool := range tools.Content {
-			if tool.Kind == yaml.MappingNode && len(tool.Content) == 2 && tool.Content[1].Kind == yaml.MappingNode {
-				r.checkKeys(file, tool.Content[1], toolSettingKeys, "tools."+tool.Content[0].Value+".")
+			tool = resolve(tool)
+			if tool.Kind != yaml.MappingNode || len(tool.Content) != 2 {
+				continue
+			}
+			if settings := resolve(tool.Content[1]); settings.Kind == yaml.MappingNode {
+				r.checkKeys(file, settings, toolSettingKeys, "tools."+tool.Content[0].Value+".")
 			}
 		}
 	}
@@ -288,7 +292,7 @@ func (r *reader) decode(file string, data []byte, allowed keys, required []strin
 
 func (r *reader) checkKeys(file string, node *yaml.Node, allowed keys, prefix string) {
 	for i := 0; i+1 < len(node.Content); i += 2 {
-		key, value := node.Content[i].Value, node.Content[i+1]
+		key, value := node.Content[i].Value, resolve(node.Content[i+1])
 		below, ok := allowed[key]
 		if !ok {
 			r.add(file, prefix+key, "unknown key")
@@ -355,6 +359,14 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 	}
 }
 
+// resolve follows a YAML alias to its anchored node, so a rule sees the value an alias stands for.
+func resolve(node *yaml.Node) *yaml.Node {
+	for node.Kind == yaml.AliasNode && node.Alias != nil {
+		node = node.Alias
+	}
+	return node
+}
+
 func isEmpty(node *yaml.Node) bool {
 	switch node.Kind {
 	case yaml.ScalarNode:
@@ -369,7 +381,7 @@ func isEmpty(node *yaml.Node) bool {
 func mapValue(node *yaml.Node, key string) *yaml.Node {
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		if node.Content[i].Value == key {
-			return node.Content[i+1]
+			return resolve(node.Content[i+1])
 		}
 	}
 	return nil

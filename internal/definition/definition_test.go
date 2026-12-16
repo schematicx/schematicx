@@ -223,6 +223,24 @@ func TestRead_RefusesAMalformedFile(t *testing.T) {
 			wantKey:  "letter",
 		},
 		{
+			name: "factory letter aliased to a long value",
+			files: map[string]string{
+				"factories/minimal/factory.yaml":       "name: &n Minimal\nletter: *n\ncolor: red\n",
+				"factories/minimal/stations/answer.md": stationMD,
+			},
+			wantFile: "factories/minimal/factory.yaml",
+			wantKey:  "letter",
+		},
+		{
+			name: "station next aliased to a blank value",
+			files: map[string]string{
+				"factories/minimal/factory.yaml":       factoryYAML,
+				"factories/minimal/stations/answer.md": "---\nstarts_on: { label: ready }\nmodel: &e ''\nnext: *e\n---\nA.\n",
+			},
+			wantFile: "factories/minimal/stations/answer.md",
+			wantKey:  "next",
+		},
+		{
 			name: "station with a null next",
 			files: map[string]string{
 				"factories/minimal/factory.yaml":       factoryYAML,
