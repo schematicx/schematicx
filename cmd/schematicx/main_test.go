@@ -102,6 +102,23 @@ func TestCheck_FailsOnTwoFactoriesWithOneLetter(t *testing.T) {
 	}
 }
 
+func TestCheck_FailsOnTwoFactoriesWhoseLettersDifferOnlyInCase(t *testing.T) {
+	// Given two factories lettered g and G, which would both make refs G-1
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/alpha/factory.yaml", "name: Alpha\nletter: g\ncolor: red\n")
+	writeFile(t, dir, "factories/alpha/stations/a.md", "---\nstarts_on: { label: ready }\nnext: end\n---\nA.\n")
+	writeFile(t, dir, "factories/beta/factory.yaml", "name: Beta\nletter: G\ncolor: blue\n")
+	writeFile(t, dir, "factories/beta/stations/a.md", "---\nstarts_on: { label: fix }\nnext: end\n---\nA.\n")
+
+	// When checking it
+	code, stdout, stderr := runCommand("check", dir)
+
+	// Then it prints that the letter is also used by the other factory and exits 1
+	if code != 1 || stdout != "" || !strings.Contains(stderr, ": letter: ") || !strings.Contains(stderr, "is also used by factory") {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 1 and the letter problem", code, stdout, stderr)
+	}
+}
+
 func writeFile(t *testing.T, dir, name, content string) {
 	t.Helper()
 	path := filepath.Join(dir, filepath.FromSlash(name))
