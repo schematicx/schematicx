@@ -1,5 +1,9 @@
 check:
 	./scripts/no-local-paths.sh
+	golangci-lint fmt --diff
+	golangci-lint run
+	go test -race ./...
+	go run ./cmd/schematicx check
 	$(MAKE) check-web
 
 # The client: types, unit tests, lint and build, then pixel-diff's own tests (they skip loudly without Chromium).
