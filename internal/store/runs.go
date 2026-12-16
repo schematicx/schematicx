@@ -117,6 +117,20 @@ func (s *Store) EndRun(ctx context.Context, runID int64, status run.Status, reas
 	return nil
 }
 
+// SetRunTokens stores the input and output tokens of run runID's result; an unknown run answers ErrNotFound.
+func (s *Store) SetRunTokens(ctx context.Context, runID int64, usage run.Usage) error {
+	n, err := New(s.writer).SetRunTokens(ctx, SetRunTokensParams{
+		InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, ID: runID,
+	})
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("set tokens of run %d: %w", runID, err)
+	}
+	return nil
+}
+
 // WorkItemRun is a work item with its latest run, when it has one.
 type WorkItemRun struct {
 	Item workitem.WorkItem

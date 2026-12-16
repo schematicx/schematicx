@@ -34,3 +34,6 @@ SELECT * FROM run_entries WHERE run_id = ? ORDER BY seq, id;
 -- name: ListLatestRuns :many
 SELECT runs.* FROM runs
 WHERE runs.id = (SELECT MAX(r.id) FROM runs r WHERE r.work_item_id = runs.work_item_id);
+
+-- name: SetRunTokens :execrows
+UPDATE runs SET input_tokens = ?, output_tokens = ? WHERE id = ?;

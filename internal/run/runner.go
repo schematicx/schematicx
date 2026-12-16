@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -34,6 +33,7 @@ type Store interface {
 	ListWorkItemsWithoutRun(ctx context.Context) ([]workitem.WorkItem, error)
 	StartRun(ctx context.Context, letter string, number int, at time.Time, first Entry) (int64, error)
 	AddRunEntry(ctx context.Context, runID int64, e Entry) error
+	SetRunTokens(ctx context.Context, runID int64, usage Usage) error
 	EndRun(ctx context.Context, runID int64, status Status, reason string, at time.Time) error
 }
 
@@ -202,54 +202,21 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	return "", nil
 }
 
-// streamLine is the part of one claude stream-json line the runner reads.
-type streamLine struct {
-	Type    string `json:"type"`
-	Message struct {
-		Content []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		} `json:"content"`
-	} `json:"message"`
-	Result string `json:"result"`
-}
-
-// readStream stores each assistant text and the result as entries as they arrive and reports whether a result came.
-// Its error is only a failing store; a line it cannot read is logged and skipped.
+// readStream stores the entries of claude's output as they complete, and the result's tokens, and reports whether a
+// result came. Its error is only a failing store; a line it cannot read is logged and skipped.
 func (r *Runner) readStream(ctx context.Context, runID int64, stdout io.Reader, log *slog.Logger) (bool, error) {
-	sawResult := false
+	ctx = context.WithoutCancel(ctx)
+	parser := NewStreamParser(log)
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 0, 64<<10), maxLineBytes)
 	for scanner.Scan() {
-		var line streamLine
-		if err := json.Unmarshal(scanner.Bytes(), &line); err != nil {
-			log.Warn("skip a claude output line that is not JSON", "err", err)
-			continue
-		}
-		at := r.now()
-		var entries []Entry
-		switch line.Type {
-		case "assistant":
-			for _, c := range line.Message.Content {
-				if c.Type == "text" && strings.TrimSpace(c.Text) != "" {
-					e, err := NewEntry(KindMessage, MessageData{Text: c.Text}, at)
-					if err != nil {
-						return sawResult, err
-					}
-					entries = append(entries, e)
-				}
-			}
-		case "result":
-			sawResult = true
-			e, err := NewEntry(KindDone, EndData{At: formatTime(at), Text: line.Result}, at)
-			if err != nil {
-				return sawResult, err
-			}
-			entries = append(entries, e)
+		entries, err := parser.Feed(scanner.Bytes(), r.now())
+		if err != nil {
+			return false, fmt.Errorf("read output of run %d: %w", runID, err)
 		}
 		for _, e := range entries {
-			if err := r.Store.AddRunEntry(context.WithoutCancel(ctx), runID, e); err != nil {
-				return sawResult, err
+			if err := r.Store.AddRunEntry(ctx, runID, e); err != nil {
+				return false, err
 			}
 		}
 	}
@@ -258,7 +225,11 @@ func (r *Runner) readStream(ctx context.Context, runID int64, stdout io.Reader, 
 		// Drain the rest so claude is not blocked writing to a full pipe.
 		_, _ = io.Copy(io.Discard, stdout)
 	}
-	return sawResult, nil
+	usage, sawResult := parser.Result()
+	if !sawResult {
+		return false, nil
+	}
+	return true, r.Store.SetRunTokens(ctx, runID, usage)
 }
 
 func claudeArgs(w workitem.WorkItem, factory definition.Factory, station definition.Station) []string {

@@ -21,6 +21,7 @@ const (
 const (
 	KindIssue   = "issue"
 	KindMessage = "message"
+	KindTools   = "tools"
 	KindDone    = "done"
 	KindFailed  = "failed"
 )
@@ -66,6 +67,26 @@ type IssueData struct {
 // MessageData is a message entry's data: text the agent wrote.
 type MessageData struct {
 	Text string `json:"text"`
+}
+
+// ToolsData is a tools entry's data: the tool calls of one assistant message with their results, in order.
+type ToolsData struct {
+	Tools []ToolCall `json:"tools"`
+}
+
+// The states of a finished tool call.
+const (
+	ToolOK     = "ok"
+	ToolFailed = "failed"
+)
+
+// ToolCall is one tool call in the shape of ToolCallWire in web/src/types.ts: the tool, what it was called on and the
+// first line of its result.
+type ToolCall struct {
+	Name   string `json:"name"`
+	Arg    string `json:"arg"`
+	Detail string `json:"detail"`
+	State  string `json:"state"`
 }
 
 // EndData is a done or failed entry's data: when the run ended and the agent's final text or why it failed.

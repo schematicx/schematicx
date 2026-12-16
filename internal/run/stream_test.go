@@ -1,0 +1,170 @@
+package run_test
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
+
+	"github.com/schematicx/schematicx/internal/run"
+)
+
+type parsedEntry struct {
+	Kind string
+	Data any
+}
+
+func recordedLines(t *testing.T, name string) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	scanner := bufio.NewScanner(bytes.NewReader(data))
+	for scanner.Scan() {
+		lines = append(lines, scanner.Text())
+	}
+	return lines
+}
+
+func asJSONValue(t *testing.T, v any) any {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func feedAll(t *testing.T, lines []string) (*run.StreamParser, []parsedEntry) {
+	t.Helper()
+	p := run.NewStreamParser(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	var got []parsedEntry
+	for _, line := range lines {
+		entries, err := p.Feed([]byte(line), now)
+		if err != nil {
+			t.Fatalf("Feed(%q): %v", line, err)
+		}
+		for _, e := range entries {
+			var data any
+			if err := json.Unmarshal(e.Data, &data); err != nil {
+				t.Fatalf("entry %s data %s: %v", e.Kind, e.Data, err)
+			}
+			got = append(got, parsedEntry{Kind: e.Kind, Data: data})
+		}
+	}
+	return p, got
+}
+
+func toolUse(id, name, input string) string {
+	return `{"type":"assistant","message":{"id":"msg_` + id + `","content":[{"type":"tool_use","id":"` + id +
+		`","name":"` + name + `","input":` + input + `}]}}`
+}
+
+func toolResult(id, content string) string {
+	return `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"` + id + `","content":` +
+		content + `}]}}`
+}
+
+func TestStreamParser_TurnsRecordedLinesIntoEntriesInOrder(t *testing.T) {
+	long := strings.Repeat("x", 300)
+	tests := []struct {
+		name  string
+		lines []string
+		want  []parsedEntry
+	}{
+		{
+			name:  "tool calls, a failing tool and two tool calls in one message",
+			lines: recordedLines(t, "tools.jsonl"),
+			want: []parsedEntry{
+				{Kind: "message", Data: run.MessageData{Text: "I will look at the button first."}},
+				{Kind: "tools", Data: run.ToolsData{Tools: []run.ToolCall{
+					{Name: "Read", Arg: "web/src/Button.tsx", Detail: "export function Button() {", State: "ok"},
+				}}},
+				{Kind: "tools", Data: run.ToolsData{Tools: []run.ToolCall{
+					{Name: "Grep", Arg: "web/src", Detail: "No matches found", State: "ok"},
+					{Name: "Bash", Arg: "npm test", Detail: "npm ERR! missing script: test", State: "failed"},
+				}}},
+				{Kind: "message", Data: run.MessageData{Text: "The button needs an aria-label."}},
+				{Kind: "done", Data: run.EndData{At: "2026-12-16T09:00:00Z", Text: "The button gets the label Save."}},
+			},
+		},
+		{
+			name:  "malformed and unknown lines are skipped",
+			lines: recordedLines(t, "malformed.jsonl"),
+			want: []parsedEntry{
+				{Kind: "message", Data: run.MessageData{Text: "Looking around."}},
+				{Kind: "tools", Data: run.ToolsData{Tools: []run.ToolCall{
+					{Name: "Glob", Arg: "**/*.go", Detail: "main.go", State: "ok"},
+				}}},
+				{Kind: "done", Data: run.EndData{At: "2026-12-16T09:00:00Z", Text: "Nothing to change."}},
+			},
+		},
+		{
+			name:  "an input without a known field is shown as compact JSON",
+			lines: []string{toolUse("t1", "TodoWrite", `{ "todos" : [ "a" ] }`), toolResult("t1", `"saved"`)},
+			want: []parsedEntry{{Kind: "tools", Data: run.ToolsData{Tools: []run.ToolCall{
+				{Name: "TodoWrite", Arg: `{"todos":["a"]}`, Detail: "saved", State: "ok"},
+			}}}},
+		},
+		{
+			name:  "a long arg and detail are cut to 200 characters",
+			lines: []string{toolUse("t1", "WebFetch", `{"url":"`+long+`"}`), toolResult("t1", `"`+long+`"`)},
+			want: []parsedEntry{{Kind: "tools", Data: run.ToolsData{Tools: []run.ToolCall{
+				{Name: "WebFetch", Arg: long[:199] + "…", Detail: long[:199] + "…", State: "ok"},
+			}}}},
+		},
+		{
+			name:  "a tool call without its result yet gives no entry",
+			lines: []string{toolUse("t1", "Read", `{"file_path":"a.go"}`)},
+			want:  nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given the recorded lines of a case
+			want := make([]parsedEntry, 0, len(tt.want))
+			for _, e := range tt.want {
+				want = append(want, parsedEntry{Kind: e.Kind, Data: asJSONValue(t, e.Data)})
+			}
+
+			// When feeding them to a parser one at a time
+			_, got := feedAll(t, tt.lines)
+
+			// Then the entries they complete come out in order
+			if diff := cmp.Diff(want, got, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("entries (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestStreamParser_ReportsTheResultsTokensWithCacheTokensAsInput(t *testing.T) {
+	// Given the recorded stream with tool calls
+	lines := recordedLines(t, "tools.jsonl")
+
+	// When feeding every line to a parser
+	p, _ := feedAll(t, lines)
+
+	// Then it reports the result's usage, cache read and creation tokens added to the input tokens
+	usage, ok := p.Result()
+	if !ok {
+		t.Fatal("Result() reports no result")
+	}
+	if diff := cmp.Diff(run.Usage{InputTokens: 1545, OutputTokens: 210}, usage); diff != "" {
+		t.Errorf("usage (-want +got):\n%s", diff)
+	}
+}

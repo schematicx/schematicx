@@ -137,6 +137,50 @@ func TestGetWorkItem_AnswersTheRunWithItsEntriesAndTheChangeCount(t *testing.T) 
 	}
 }
 
+func TestGetWorkItem_AnswersAToolsEntryAsRunEntryWire(t *testing.T) {
+	// Given a session and G-1 whose running run holds a tools entry with an ok and a failed tool call
+	f := newServer(t)
+	admitted := start.Add(-5 * time.Minute)
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Body: "No label.",
+		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "implement", CreatedAt: admitted,
+	})
+	runID, err := f.store.StartRun(t.Context(), "G", 1, admitted, entry(t, run.KindIssue, run.IssueData{
+		Title: "Label the button", Body: "No label.", Label: "ready", At: "2026-12-16T08:55:00Z",
+	}, admitted))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	tools := run.ToolsData{Tools: []run.ToolCall{
+		{Name: "Read", Arg: "web/src/Button.tsx", Detail: "export function Button() {", State: run.ToolOK},
+		{Name: "Bash", Arg: "npm test", Detail: "npm ERR! missing script: test", State: run.ToolFailed},
+	}}
+	if err := f.store.AddRunEntry(t.Context(), runID, entry(t, run.KindTools, tools, admitted)); err != nil {
+		t.Fatalf("add tools: %v", err)
+	}
+
+	// When getting G-1
+	code, body := getAuthed(t, f, "/api/work-items/G-1")
+
+	// Then the second entry is the tools entry with each call's name, arg, detail and state
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
+	}
+	entries := decodeDetail(t, body).Run.Entries
+	if len(entries) != 2 {
+		t.Fatalf("entries = %v, want the issue and the tools entry", entries)
+	}
+	want := map[string]any{"kind": "tools", "tools": []any{
+		map[string]any{
+			"name": "Read", "arg": "web/src/Button.tsx", "detail": "export function Button() {", "state": "ok",
+		},
+		map[string]any{"name": "Bash", "arg": "npm test", "detail": "npm ERR! missing script: test", "state": "failed"},
+	}}
+	if diff := cmp.Diff(want, entries[1]); diff != "" {
+		t.Errorf("tools entry (-want +got):\n%s", diff)
+	}
+}
+
 func TestGetWorkItem_ShowsAWorkItemWithoutARunAsRunningSinceItsAdmission(t *testing.T) {
 	// Given a session and G-1 admitted 5 minutes before now, with no run yet
 	f := newServer(t)
