@@ -181,6 +181,62 @@ func (q *Queries) LatestRunOfWorkItem(ctx context.Context, workItemID int64) (Ru
 	return i, err
 }
 
+const listEarlierAgents = `-- name: ListEarlierAgents :many
+SELECT r.station, r.agent_number, r.status, r.ended_at, r.finish_summary, r.finish_short, r.finish_outcome,
+    r.finish_next
+FROM runs r
+JOIN runs latest ON latest.id = (SELECT MAX(l.id) FROM runs l WHERE l.work_item_id = r.work_item_id)
+WHERE r.work_item_id = ?1
+    AND NOT (r.station = latest.station AND r.agent_number = latest.agent_number)
+    AND r.id = (SELECT MAX(v.id) FROM runs v
+        WHERE v.work_item_id = r.work_item_id AND v.station = r.station AND v.agent_number = r.agent_number)
+ORDER BY (SELECT MIN(v.id) FROM runs v
+    WHERE v.work_item_id = r.work_item_id AND v.station = r.station AND v.agent_number = r.agent_number)
+`
+
+type ListEarlierAgentsRow struct {
+	Station       string
+	AgentNumber   int64
+	Status        string
+	EndedAt       sql.NullString
+	FinishSummary string
+	FinishShort   string
+	FinishOutcome string
+	FinishNext    string
+}
+
+func (q *Queries) ListEarlierAgents(ctx context.Context, workItemID int64) ([]ListEarlierAgentsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listEarlierAgents, workItemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEarlierAgentsRow
+	for rows.Next() {
+		var i ListEarlierAgentsRow
+		if err := rows.Scan(
+			&i.Station,
+			&i.AgentNumber,
+			&i.Status,
+			&i.EndedAt,
+			&i.FinishSummary,
+			&i.FinishShort,
+			&i.FinishOutcome,
+			&i.FinishNext,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLatestRuns = `-- name: ListLatestRuns :many
 SELECT runs.id, runs.work_item_id, runs.status, runs.failure_reason, runs.started_at, runs.ended_at, runs.input_tokens, runs.output_tokens, runs.mcp_token_hash, runs.finish_summary, runs.finish_short, runs.finish_outcome, runs.finish_next, runs.station, runs.agent_number FROM runs
 WHERE runs.id = (SELECT MAX(r.id) FROM runs r WHERE r.work_item_id = runs.work_item_id)

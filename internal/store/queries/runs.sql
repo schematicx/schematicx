@@ -87,3 +87,15 @@ WHERE runs.mcp_token_hash = ? AND runs.mcp_token_hash != '' AND runs.status = 'r
 
 -- name: ListRunsOfWorkItem :many
 SELECT * FROM runs WHERE work_item_id = ? ORDER BY id;
+
+-- name: ListEarlierAgents :many
+SELECT r.station, r.agent_number, r.status, r.ended_at, r.finish_summary, r.finish_short, r.finish_outcome,
+    r.finish_next
+FROM runs r
+JOIN runs latest ON latest.id = (SELECT MAX(l.id) FROM runs l WHERE l.work_item_id = r.work_item_id)
+WHERE r.work_item_id = sqlc.arg(work_item_id)
+    AND NOT (r.station = latest.station AND r.agent_number = latest.agent_number)
+    AND r.id = (SELECT MAX(v.id) FROM runs v
+        WHERE v.work_item_id = r.work_item_id AND v.station = r.station AND v.agent_number = r.agent_number)
+ORDER BY (SELECT MIN(v.id) FROM runs v
+    WHERE v.work_item_id = r.work_item_id AND v.station = r.station AND v.agent_number = r.agent_number);

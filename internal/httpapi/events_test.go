@@ -244,13 +244,14 @@ func TestWorkItemEvents_StreamsAMoveBetweenTheDoneEntryAndTheNextStationsRunAndE
 	events := append([]streamEvent{first}, stream.rest()...)
 
 	// Then implement's entries come first, then the move to review's agent 1, the stream staying open for review's
-	// entries, and it ends after the done status at end, all in increasing seq
+	// entries, its handoff after its issue, and it ends after the done status at end, all in increasing seq
 	want := []kindAndStatus{
 		{Type: "entry", Kind: run.KindIssue},
 		{Type: "entry", Kind: run.KindMessage},
 		{Type: "entry", Kind: run.KindDone},
 		{Type: "moved", Station: "review", Number: 1},
 		{Type: "entry", Kind: run.KindIssue},
+		{Type: "entry", Kind: run.KindHandoff},
 		{Type: "entry", Kind: run.KindMessage},
 		{Type: "entry", Kind: run.KindDone},
 		{Type: "status", Status: "done"},
