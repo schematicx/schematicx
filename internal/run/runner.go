@@ -44,6 +44,9 @@ const DefaultFinishGrace = 10 * time.Second
 
 var errFinished = errors.New("the agent called finish")
 
+// DefaultWorktreeRemoveLimit is how long removing a run's worktree may take before git is stopped.
+const DefaultWorktreeRemoveLimit = time.Minute
+
 // claude's stream-json lines can carry whole files, far beyond bufio's 64 KiB default.
 const maxLineBytes = 10 << 20
 
@@ -96,6 +99,8 @@ type Runner struct {
 	Listen string
 	// FinishGrace is how long claude may take to exit after finish ended the run; zero means DefaultFinishGrace.
 	FinishGrace time.Duration
+	// WorktreeRemoveLimit is how long removing a run's worktree may take; zero means DefaultWorktreeRemoveLimit.
+	WorktreeRemoveLimit time.Duration
 	// DesignHosts are the hosts fetch_design may download from; DesignClient downloads, nil meaning a plain client.
 	DesignHosts  []string
 	DesignClient *http.Client
@@ -295,9 +300,27 @@ func (r *Runner) removeWorktree(ctx context.Context, repo, ref string) {
 		r.Logger.Error("remove worktree", "work_item", ref, "err", "no clone of "+repo+" is in the config")
 		return
 	}
-	if out, err := git(ctx, clone.Path, "worktree", "remove", "--force", worktree); err != nil {
-		r.Logger.Error("remove worktree", "work_item", ref, "err", err, "output", out)
+	r.gitRemoveWorktree(ctx, clone.Path, worktree, r.Logger.With("work_item", ref))
+}
+
+// gitRemoveWorktree force-removes worktree from clone within WorktreeRemoveLimit, even after ctx is done, logging a
+// failure.
+func (r *Runner) gitRemoveWorktree(ctx context.Context, clone, worktree string, log *slog.Logger) {
+	limit := r.WorktreeRemoveLimit
+	if limit <= 0 {
+		limit = DefaultWorktreeRemoveLimit
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+	defer cancel()
+	out, err := git(ctx, clone, "worktree", "remove", "--force", worktree)
+	if err == nil {
+		return
+	}
+	if ctx.Err() != nil {
+		log.Error("remove worktree: stopped at its time limit", "limit", limit, "err", err, "output", out)
+		return
+	}
+	log.Error("remove worktree", "err", err, "output", out)
 }
 
 func (r *Runner) maxWorking() int {
@@ -430,8 +453,17 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	if err != nil {
 		return "", nil, err
 	}
-	if out, err := addWorktree(ctx, repo.Path, "schematicx/"+ref, worktree, branchMade); err != nil {
+	limit := station.TimeLimit
+	if limit <= 0 {
+		limit = DefaultTimeLimit
+	}
+	runCtx, cancel := context.WithTimeoutCause(ctx, limit, errTimeLimit)
+	defer cancel()
+	if out, err := addWorktree(runCtx, repo.Path, "schematicx/"+ref, worktree, branchMade); err != nil {
 		log.Error("add worktree", "err", err, "output", out)
+		if errors.Is(context.Cause(runCtx), errTimeLimit) {
+			return "stopped at the time limit of " + formatLimit(limit), nil, nil
+		}
 		return fmt.Sprintf("Could not add a git worktree for %s: %s", ref, firstLine(out, err)), nil, nil
 	}
 	if !branchMade {
@@ -439,16 +471,8 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			return "", nil, err
 		}
 	}
-	defer func() {
-		if out, err := git(context.WithoutCancel(ctx), repo.Path, "worktree", "remove", "--force", worktree); err != nil {
-			log.Error("remove worktree", "err", err, "output", out)
-		}
-	}()
+	defer r.gitRemoveWorktree(ctx, repo.Path, worktree, log)
 
-	limit := station.TimeLimit
-	if limit <= 0 {
-		limit = DefaultTimeLimit
-	}
 	token, err := newMCPToken()
 	if err != nil {
 		return fmt.Sprintf("Could not make the run's MCP token: %v", err), nil, nil
@@ -460,8 +484,6 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	if err != nil {
 		return fmt.Sprintf("Could not write the MCP config: %v", err), nil, nil
 	}
-	runCtx, cancel := context.WithTimeoutCause(ctx, limit, errTimeLimit)
-	defer cancel()
 	procCtx, stop := context.WithCancelCause(runCtx)
 	defer stop(nil)
 	go r.stopAfterFinish(procCtx, box, stop)
@@ -826,8 +848,12 @@ func addWorktree(ctx context.Context, clone, branch, worktree string, branchMade
 	return git(ctx, clone, "worktree", "add", "-b", branch, worktree)
 }
 
+// git runs git in dir in its own process group, killed whole when ctx ends, so a hanging hook and its children go too.
 func git(ctx context.Context, dir string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	killGroupOnCancel(cmd)
+	cmd.WaitDelay = drainDelay
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return string(out), fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
