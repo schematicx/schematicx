@@ -306,8 +306,8 @@ func exampleNames() ([]string, error) {
 	return names, nil
 }
 
-// setUpDefinition copies example into homeDefinition when that folder is empty, then reads whichever definition the
-// config points at, printing its problems to stderr. Only a failure to copy is returned.
+// setUpDefinition copies example into homeDefinition when that folder is empty and keeps its files otherwise, then
+// reads whichever definition the config points at, printing its problems to stderr. Only a failure to copy is returned.
 func setUpDefinition(example, definitionDir, homeDefinition string, stdout, stderr io.Writer) error {
 	switch {
 	case definitionDir != "":
@@ -317,14 +317,14 @@ func setUpDefinition(example, definitionDir, homeDefinition string, stdout, stde
 		if err != nil {
 			return err
 		}
-		if !empty {
+		if empty {
+			if err := copyExample(example, homeDefinition); err != nil {
+				return err
+			}
+			fmt.Fprintf(stdout, "copied example %s into %s\n", example, homeDefinition)
+		} else {
 			fmt.Fprintf(stdout, "kept the existing definition in %s\n", homeDefinition)
-			return nil
 		}
-		if err := copyExample(example, homeDefinition); err != nil {
-			return err
-		}
-		fmt.Fprintf(stdout, "copied example %s into %s\n", example, homeDefinition)
 		definitionDir = homeDefinition
 	default:
 		return nil
