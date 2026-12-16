@@ -274,6 +274,23 @@
   --card-pop: oklch(0.995 0.002 250);
   --card-pop-ring: var(--hair);
   --card-pop-shadow: rgba(0, 0, 0, 0.16);
+  /* The MVP design's names; each literal takes the light value of the dark token noted beside it */
+  --bg-field: transparent; /* --filter-field */
+  --hair-soft: var(--line-soft);
+  --search-ring: var(--hair2); /* --filter-line */
+  --on-button: var(--on-accent);
+  --col-list: 700px;
+  --run-halo: oklch(0.6 0.12 215 / 0.22); /* --run-dot */
+  --tint-run: var(--tint-c);
+  --tint-done: var(--tint-g);
+  --tint-fail: var(--tint-r);
+  --fail-box-ring: oklch(0.8 0.09 27); /* --comp-fail-border */
+  --retry-bg: oklch(0.9 0.06 25); /* a step darker than --fail-bg, as dark is a step lighter */
+  --retry-ring: oklch(0.65 0.12 25); /* --problem-error-ring */
+  --retry-ink: oklch(0.44 0.06 25); /* --fail-ink */
+  --issue-open: var(--pr-open);
+  --shadow-pop: 0 6px 18px oklch(0 0 0 / 0.16); /* --filter-menu-shadow */
+  --dot-outline: oklch(0 0 0 / 0.16); /* --filter-menu-shadow */
 }
 
 /* Typography, radii and spacing do not change with the theme. */
