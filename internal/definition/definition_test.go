@@ -59,7 +59,7 @@ starts_on:
 tools:
   - Bash
   - create_issue: { max_open: 3, approval: none, into: feature }
-next: { pass: merge, changes: build }
+next: { pass: merge, changes: review }
 waits_for: spec_pr_merged
 spawns: [implement]
 context: resume
@@ -103,7 +103,7 @@ The prompt.
 					{Name: "Bash"},
 					{Name: "create_issue", Settings: definition.ToolSettings{MaxOpen: 3, Approval: "none", Into: "feature"}},
 				},
-				Next:      definition.Next{Outcomes: map[string]string{"pass": "merge", "changes": "build"}},
+				Next:      definition.Next{Outcomes: map[string]string{"pass": "merge", "changes": "review"}},
 				WaitsFor:  "spec_pr_merged",
 				Spawns:    []string{"implement"},
 				Context:   "resume",
@@ -226,7 +226,7 @@ func TestRead_RefusesAMalformedFile(t *testing.T) {
 			name: "unknown nested key under starts_on",
 			files: map[string]string{
 				"factories/minimal/factory.yaml":       factoryYAML,
-				"factories/minimal/stations/answer.md": "---\nstarts_on: { lable: ready }\nnext: end\n---\nA.\n",
+				"factories/minimal/stations/answer.md": "---\nstarts_on: { lable: ready, manual: true }\nnext: end\n---\nA.\n",
 			},
 			wantFile: "factories/minimal/stations/answer.md",
 			wantKey:  "starts_on.lable",
@@ -235,7 +235,7 @@ func TestRead_RefusesAMalformedFile(t *testing.T) {
 			name: "unknown key in create_issue settings",
 			files: map[string]string{
 				"factories/minimal/factory.yaml":       factoryYAML,
-				"factories/minimal/stations/answer.md": "---\ntools:\n  - create_issue: { max_opne: 3 }\nnext: end\n---\nA.\n",
+				"factories/minimal/stations/answer.md": "---\nstarts_on: { label: ready }\ntools:\n  - create_issue: { max_opne: 3 }\nnext: end\n---\nA.\n",
 			},
 			wantFile: "factories/minimal/stations/answer.md",
 			wantKey:  "tools.create_issue.max_opne",
@@ -277,6 +277,183 @@ func TestRead_RefusesAMalformedFile(t *testing.T) {
 			}
 			if problems[0].File != tt.wantFile || problems[0].Key != tt.wantKey {
 				t.Errorf("problem = %s:%s, want %s:%s", problems[0].File, problems[0].Key, tt.wantFile, tt.wantKey)
+			}
+		})
+	}
+}
+
+func TestRead_RefusesAnInconsistentFactory(t *testing.T) {
+	const factoryYAML = "name: Feature\nletter: F\ncolor: red\n"
+	tests := []struct {
+		name     string
+		files    map[string]string
+		wantFile string
+		wantKey  string
+	}{
+		{
+			name: "next names a station that does not exist",
+			files: map[string]string{
+				"factories/feature/factory.yaml":      factoryYAML,
+				"factories/feature/stations/build.md": "---\nstarts_on: { label: ready }\nnext: nowhere\n---\nB.\n",
+			},
+			wantFile: "factories/feature/stations/build.md",
+			wantKey:  "next",
+		},
+		{
+			name: "map next names a station that does not exist",
+			files: map[string]string{
+				"factories/feature/factory.yaml":      factoryYAML,
+				"factories/feature/stations/build.md": "---\nstarts_on: { label: ready }\nnext: { pass: nowhere }\n---\nB.\n",
+			},
+			wantFile: "factories/feature/stations/build.md",
+			wantKey:  "next.pass",
+		},
+		{
+			name: "no station starts the factory",
+			files: map[string]string{
+				"factories/feature/factory.yaml":      factoryYAML,
+				"factories/feature/stations/build.md": "---\nnext: end\n---\nB.\n",
+			},
+			wantFile: "factories/feature/factory.yaml",
+			wantKey:  "starts_on",
+		},
+		{
+			name: "two stations of one factory start on the same label",
+			files: map[string]string{
+				"factories/feature/factory.yaml":      factoryYAML,
+				"factories/feature/stations/a.md":     "---\nstarts_on: { label: ready }\nnext: end\n---\nA.\n",
+				"factories/feature/stations/build.md": "---\nstarts_on: { label: ready }\nnext: end\n---\nB.\n",
+			},
+			wantFile: "factories/feature/stations/build.md",
+			wantKey:  "starts_on.label",
+		},
+		{
+			name: "two factories share a letter",
+			files: map[string]string{
+				"factories/feature/factory.yaml":      factoryYAML,
+				"factories/feature/stations/build.md": "---\nstarts_on: { label: ready }\nnext: end\n---\nB.\n",
+				"factories/fix/factory.yaml":          "name: Fix\nletter: F\ncolor: blue\n",
+				"factories/fix/stations/build.md":     "---\nstarts_on: { label: fix }\nnext: end\n---\nB.\n",
+			},
+			wantFile: "factories/fix/factory.yaml",
+			wantKey:  "letter",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a definition whose files are each well formed but disagree with each other
+			dir := t.TempDir()
+			for name, content := range tt.files {
+				writeFile(t, dir, name, content)
+			}
+
+			// When reading it
+			_, err := definition.Read(dir)
+
+			// Then it reports exactly that one problem, naming the file and the key
+			var problems definition.Problems
+			if !errors.As(err, &problems) || len(problems) != 1 {
+				t.Fatalf("Read error = %v, want exactly one problem", err)
+			}
+			if problems[0].File != tt.wantFile || problems[0].Key != tt.wantKey {
+				t.Errorf("problem = %s:%s, want %s:%s", problems[0].File, problems[0].Key, tt.wantFile, tt.wantKey)
+			}
+		})
+	}
+}
+
+func TestRead_DuplicateLabelNamesTheOtherStation(t *testing.T) {
+	// Given two stations of one factory that start on the same label
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/first.md", "---\nstarts_on: { label: ready }\nnext: end\n---\nA.\n")
+	writeFile(t, dir, "factories/minimal/stations/second.md", "---\nstarts_on: { label: ready }\nnext: end\n---\nB.\n")
+
+	// When reading it
+	_, err := definition.Read(dir)
+
+	// Then the problem on the second station names the first
+	var problems definition.Problems
+	if !errors.As(err, &problems) || len(problems) != 1 || !strings.Contains(problems[0].Message, "first") {
+		t.Errorf("Read error = %v, want one problem naming station first", err)
+	}
+}
+
+func TestRead_DuplicateLetterNamesTheOtherFactory(t *testing.T) {
+	// Given two factories with the letter F
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/feature/factory.yaml", "name: Feature\nletter: F\ncolor: red\n")
+	writeFile(t, dir, "factories/feature/stations/a.md", "---\nstarts_on: { manual: true }\nnext: end\n---\nA.\n")
+	writeFile(t, dir, "factories/fix/factory.yaml", "name: Fix\nletter: F\ncolor: red\n")
+	writeFile(t, dir, "factories/fix/stations/a.md", "---\nstarts_on: { manual: true }\nnext: end\n---\nA.\n")
+
+	// When reading it
+	_, err := definition.Read(dir)
+
+	// Then the problem on the second factory names the first
+	var problems definition.Problems
+	if !errors.As(err, &problems) || len(problems) != 1 || !strings.Contains(problems[0].Message, "feature") {
+		t.Errorf("Read error = %v, want one problem naming factory feature", err)
+	}
+}
+
+func TestRead_AcceptsAConsistentFactory(t *testing.T) {
+	tests := []struct {
+		name  string
+		files map[string]string
+	}{
+		{
+			name: "next is end",
+			files: map[string]string{
+				"factories/feature/factory.yaml":      "name: Feature\nletter: F\ncolor: red\n",
+				"factories/feature/stations/build.md": "---\nstarts_on: { label: ready }\nnext: end\n---\nB.\n",
+			},
+		},
+		{
+			name: "map next names existing stations and end",
+			files: map[string]string{
+				"factories/feature/factory.yaml":       "name: Feature\nletter: F\ncolor: red\n",
+				"factories/feature/stations/build.md":  "---\nstarts_on: { label: ready }\nnext: review\n---\nB.\n",
+				"factories/feature/stations/review.md": "---\nnext: { pass: end, changes: build, again: review }\n---\nR.\n",
+			},
+		},
+		{
+			name: "started only by a schedule",
+			files: map[string]string{
+				"factories/feature/factory.yaml":      "name: Feature\nletter: F\ncolor: red\n",
+				"factories/feature/stations/build.md": "---\nstarts_on: { schedule: \"@hourly\" }\nnext: end\n---\nB.\n",
+			},
+		},
+		{
+			name: "started only by hand",
+			files: map[string]string{
+				"factories/feature/factory.yaml":      "name: Feature\nletter: F\ncolor: red\n",
+				"factories/feature/stations/build.md": "---\nstarts_on: { manual: true }\nnext: end\n---\nB.\n",
+			},
+		},
+		{
+			name: "same label in two factories",
+			files: map[string]string{
+				"factories/feature/factory.yaml":      "name: Feature\nletter: F\ncolor: red\n",
+				"factories/feature/stations/build.md": "---\nstarts_on: { label: ready }\nnext: end\n---\nB.\n",
+				"factories/fix/factory.yaml":          "name: Fix\nletter: X\ncolor: blue\n",
+				"factories/fix/stations/build.md":     "---\nstarts_on: { label: ready }\nnext: end\n---\nB.\n",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a consistent definition
+			dir := t.TempDir()
+			for name, content := range tt.files {
+				writeFile(t, dir, name, content)
+			}
+
+			// When reading it
+			_, err := definition.Read(dir)
+			// Then there are no problems
+			if err != nil {
+				t.Errorf("Read error = %v, want none", err)
 			}
 		})
 	}

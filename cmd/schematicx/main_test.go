@@ -61,6 +61,23 @@ func TestCheck_PrintsEveryProblemAndFails(t *testing.T) {
 	}
 }
 
+func TestCheck_FailsOnTwoFactoriesWithOneLetter(t *testing.T) {
+	// Given two factories that both use the letter F
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/feature/factory.yaml", "name: Feature\nletter: F\ncolor: red\n")
+	writeFile(t, dir, "factories/feature/stations/a.md", "---\nstarts_on: { label: ready }\nnext: end\n---\nA.\n")
+	writeFile(t, dir, "factories/fix/factory.yaml", "name: Fix\nletter: F\ncolor: blue\n")
+	writeFile(t, dir, "factories/fix/stations/a.md", "---\nstarts_on: { label: fix }\nnext: end\n---\nA.\n")
+
+	// When checking it
+	code, stdout, stderr := runCommand("check", dir)
+
+	// Then it prints the letter problem of the second factory on stderr and exits 1
+	if code != 1 || stdout != "" || !strings.HasPrefix(stderr, "factories/fix/factory.yaml: letter: ") {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 1 and the letter problem", code, stdout, stderr)
+	}
+}
+
 func writeFile(t *testing.T, dir, name, content string) {
 	t.Helper()
 	path := filepath.Join(dir, filepath.FromSlash(name))
