@@ -50,3 +50,36 @@ func TestSetAccessTokenHash_SecondSetReplacesTheFirstLeavingOneRow(t *testing.T)
 		t.Errorf("rows = %d, want 1", rows)
 	}
 }
+
+func TestReplaceAccessToken_StoresTheNewHashAndEndsEverySession(t *testing.T) {
+	// Given a database with an access token hash and two sessions
+	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	if err := s.SetAccessTokenHash(t.Context(), "old", now); err != nil {
+		t.Fatalf("set hash: %v", err)
+	}
+	for _, session := range []string{"one", "two"} {
+		if err := s.InsertSession(t.Context(), session, now); err != nil {
+			t.Fatalf("insert session %s: %v", session, err)
+		}
+	}
+
+	// When replacing the access token
+	if err := s.ReplaceAccessToken(t.Context(), "new", now.Add(time.Hour)); err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+
+	// Then the stored hash is the new one and neither session is left
+	got, err := s.AccessTokenHash(t.Context())
+	if err != nil {
+		t.Fatalf("read hash: %v", err)
+	}
+	if got != "new" {
+		t.Errorf("hash = %q, want new", got)
+	}
+	for _, session := range []string{"one", "two"} {
+		if _, err := s.SessionLastUsedAt(t.Context(), session); !errors.Is(err, sql.ErrNoRows) {
+			t.Errorf("session %s: err = %v, want sql.ErrNoRows", session, err)
+		}
+	}
+}

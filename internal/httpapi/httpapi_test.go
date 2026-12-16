@@ -503,3 +503,27 @@ func TestRouter_RefusesAForeignHostOrAMismatchedOriginWith403(t *testing.T) {
 		})
 	}
 }
+
+func TestSession_TokenResetSignsOutTheOldCookieAndOnlyTheNewTokenSignsIn(t *testing.T) {
+	// Given a browser signed in with the access token
+	f := newServer(t)
+	cookie := sessionCookie(t, f.server)
+
+	// When the token is reset on the same database
+	const newToken = "the-new-access-token"
+	sum := sha256.Sum256([]byte(newToken))
+	if err := f.store.ReplaceAccessToken(t.Context(), hex.EncodeToString(sum[:]), start); err != nil {
+		t.Fatalf("replace access token: %v", err)
+	}
+
+	// Then the old cookie and the old token answer 401, and the new token signs in with 204
+	if code := getWithCookie(t, f.server, "/api/session", cookie); code != http.StatusUnauthorized {
+		t.Errorf("GET /api/session with the old cookie = %d, want 401", code)
+	}
+	if resp := signIn(t, f.server, `{"token":"`+accessToken+`"}`); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("sign in with the old token = %d, want 401", resp.StatusCode)
+	}
+	if resp := signIn(t, f.server, `{"token":"`+newToken+`"}`); resp.StatusCode != http.StatusNoContent {
+		t.Errorf("sign in with the new token = %d, want 204", resp.StatusCode)
+	}
+}
