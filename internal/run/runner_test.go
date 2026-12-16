@@ -828,9 +828,13 @@ func TestRun_RunsAtMostMaxWorkingClaudesAtOnceAndStartsTheNextWhenOneEnds(t *tes
 		cancel()
 		<-ran
 	}()
-	waitFor(t, "two claudes running", func() bool {
+	waitFor(t, "two claudes running and counted", func() bool {
 		entries, err := os.ReadDir(running)
-		return err == nil && len(entries) >= 2
+		if err != nil || len(entries) < 2 {
+			return false
+		}
+		data, err := os.ReadFile(counts)
+		return err == nil && len(strings.Fields(string(data))) >= 2
 	})
 	if err := os.WriteFile(release, nil, 0o600); err != nil {
 		t.Fatal(err)
