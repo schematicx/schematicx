@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -39,6 +40,35 @@ func TestCheck_FailsNamingAFolderThatDoesNotExist(t *testing.T) {
 	// Then it names the folder on stderr and exits 1
 	if code != 1 || !strings.Contains(stderr, dir) {
 		t.Errorf("check = %d, stderr %q; want 1 and the folder named", code, stderr)
+	}
+}
+
+func TestCheck_PrintsEveryProblemAndFails(t *testing.T) {
+	// Given a definition with a fault in factory.yaml and another in a station
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolour: red\n")
+	writeFile(t, dir, "factories/minimal/stations/answer.md", "---\nstarts_on: { label: ready }\n---\nA.\n")
+
+	// When checking it
+	code, stdout, stderr := runCommand("check", dir)
+
+	// Then it prints each problem as file, key and message on stderr, no ok, and exits 1
+	want := "factories/minimal/factory.yaml: color: required key is missing\n" +
+		"factories/minimal/factory.yaml: colour: unknown key\n" +
+		"factories/minimal/stations/answer.md: next: required key is missing\n"
+	if code != 1 || stdout != "" || stderr != want {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 1, empty, %q", code, stdout, stderr, want)
+	}
+}
+
+func writeFile(t *testing.T, dir, name, content string) {
+	t.Helper()
+	path := filepath.Join(dir, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 
