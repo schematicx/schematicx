@@ -5,15 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"strings"
 )
 
-var errNoAppSlug = errors.New("the answer names no app_slug")
-
-// Login returns the login of the token's account. It reads GET /user; when GitHub refuses that, as it does for an App
-// installation token, it reads an app_slug from GET /installation/repositories and gives "<slug>[bot]". GitHub's
-// documented answer there carries no app_slug, so for an App token the login is usually unknown and only the listed
-// trusted logins count. When GitHub answers both and neither gives a login, the login is unknown: "" with the error.
-// An answered read is kept until a call answers 401; one that could not reach GitHub is tried again on the next call.
+// Login returns the login of the token's account, read from GraphQL's viewer: the user's login for a personal token,
+// "<app>[bot]" for an App installation token. When GitHub answers with GraphQL errors or no login, the login is
+// unknown: "" with the error. An answered read is kept until a call answers 401; one that could not reach GitHub is
+// tried again on the next call.
 func (c *Client) Login(ctx context.Context) (string, error) {
 	c.loginMu.Lock()
 	defer c.loginMu.Unlock()
@@ -37,29 +36,31 @@ func (c *Client) Login(ctx context.Context) (string, error) {
 
 // readLogin reads the token's login and reports whether GitHub answered, so the outcome may be kept.
 func (c *Client) readLogin(ctx context.Context) (login string, err error, final bool) {
-	var user struct {
-		Login string `json:"login"`
+	request := map[string]any{"query": "{ viewer { login } }"}
+	var wire struct {
+		Data struct {
+			Viewer struct {
+				Login string `json:"login"`
+			} `json:"viewer"`
+		} `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
 	}
-	_, userErr := c.get(ctx, c.base()+"/user", &user)
-	if userErr == nil {
-		return user.Login, nil, true
+	if _, err := c.send(ctx, http.MethodPost, c.base()+"/graphql", request, &wire); err != nil {
+		return "", fmt.Errorf("read the token's login: %w", err), answered(err)
 	}
-	if !answered(userErr) {
-		return "", fmt.Errorf("read the token's login: %w", userErr), false
+	if len(wire.Errors) > 0 {
+		messages := make([]string, 0, len(wire.Errors))
+		for _, e := range wire.Errors {
+			messages = append(messages, e.Message)
+		}
+		return "", fmt.Errorf("read the token's login: GraphQL: %s", strings.Join(messages, "; ")), true
 	}
-	// GitHub's documented /installation/repositories answer has no app_slug; the field is the spec's.
-	var installation struct {
-		AppSlug string `json:"app_slug"`
+	if wire.Data.Viewer.Login == "" {
+		return "", errors.New("read the token's login: the viewer answer names no login"), true
 	}
-	_, installationErr := c.get(ctx, c.base()+"/installation/repositories", &installation)
-	if installationErr == nil && installation.AppSlug != "" {
-		return installation.AppSlug + "[bot]", nil, true
-	}
-	if installationErr == nil {
-		installationErr = errNoAppSlug
-	}
-	return "", fmt.Errorf("read the token's login from /user: %w; from /installation/repositories: %w",
-		userErr, installationErr), answered(installationErr)
+	return wire.Data.Viewer.Login, nil, true
 }
 
 // forgetLogin drops the kept login, so the next Login reads it again.
@@ -78,5 +79,5 @@ func answered(err error) bool {
 	var syntax *json.SyntaxError
 	var typeErr *json.UnmarshalTypeError
 	return errors.As(err, &status) || errors.As(err, &unauthorized) || errors.As(err, &syntax) ||
-		errors.As(err, &typeErr) || errors.Is(err, errNoAppSlug)
+		errors.As(err, &typeErr)
 }

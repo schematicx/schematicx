@@ -472,15 +472,20 @@ func TestListIssues_A401IsAnUnauthorizedError(t *testing.T) {
 	}
 }
 
-func TestLogin_ReadsTheLoginFromUserOnce(t *testing.T) {
-	// Given a fake GitHub answering /user with login factory-bot
+func TestLogin_ReadsTheLoginFromViewerOnce(t *testing.T) {
+	// Given a fake GitHub answering GraphQL's viewer with login factory-bot
 	var mu sync.Mutex
-	var paths []string
+	var requests []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
 		mu.Lock()
-		paths = append(paths, r.URL.Path)
+		requests = append(requests, r.Method+" "+r.URL.Path)
 		mu.Unlock()
-		_ = json.NewEncoder(w).Encode(map[string]any{"login": "factory-bot", "id": 1})
+		if !strings.Contains(string(body), "viewer") || !strings.Contains(string(body), "login") {
+			http.Error(w, `{"message":"unexpected query"}`, http.StatusBadRequest)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":{"viewer":{"login":"factory-bot"}}}`)
 	}))
 	defer server.Close()
 	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
@@ -495,14 +500,14 @@ func TestLogin_ReadsTheLoginFromUserOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Then both answers are factory-bot and GitHub was asked once, at /user
+	// Then both answers are factory-bot and GitHub was asked once, with a POST to /graphql
 	if first != "factory-bot" || second != "factory-bot" {
 		t.Errorf("logins = %q, %q, want factory-bot twice", first, second)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if diff := cmp.Diff([]string{"/user"}, paths); diff != "" {
-		t.Errorf("requested paths (-want +got):\n%s", diff)
+	if diff := cmp.Diff([]string{"POST /graphql"}, requests); diff != "" {
+		t.Errorf("requests (-want +got):\n%s", diff)
 	}
 }
 
@@ -524,13 +529,11 @@ func TestLogin_A401IsAnUnauthorizedError(t *testing.T) {
 	}
 }
 
-// loginGitHub answers /user with users' next entry (a login, or a status code as "403"), /installation/repositories
-// with installation (a status code, or a JSON body), /repos/acme/widgets/issues with status when not zero, and records
-// every path.
+// loginGitHub answers POST /graphql with logins' next entry (a login, a status code as "403", or a raw GraphQL body
+// starting with "{"), /repos/acme/widgets/issues with issuesStatus when not zero, and records every path.
 type loginGitHub struct {
 	mu           sync.Mutex
-	users        []string
-	installation string
+	logins       []string
 	issuesStatus int
 	paths        []string
 }
@@ -546,40 +549,34 @@ func (f *loginGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = io.WriteString(w, body)
 	}
-	switch r.URL.Path {
-	case "/user":
-		user := f.users[0]
-		if len(f.users) > 1 {
-			f.users = f.users[1:]
+	if r.Method == http.MethodPost && r.URL.Path == "/graphql" {
+		login := f.logins[0]
+		if len(f.logins) > 1 {
+			f.logins = f.logins[1:]
 		}
-		if _, err := strconv.Atoi(user); err == nil {
-			answer(user)
+		if _, err := strconv.Atoi(login); err == nil || strings.HasPrefix(login, "{") {
+			answer(login)
 			return
 		}
-		answer(`{"login":"` + user + `"}`)
-	case "/installation/repositories":
-		answer(f.installation)
-	default:
-		if f.issuesStatus != 0 {
-			answer(strconv.Itoa(f.issuesStatus))
-			return
-		}
-		answer("[]")
+		answer(`{"data":{"viewer":{"login":"` + login + `"}}}`)
+		return
 	}
+	if f.issuesStatus != 0 {
+		answer(strconv.Itoa(f.issuesStatus))
+		return
+	}
+	answer("[]")
 }
 
-func (f *loginGitHub) userReads() int {
+func (f *loginGitHub) loginReads() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return strings.Count(strings.Join(f.paths, " "), "/user")
+	return strings.Count(strings.Join(f.paths, " "), "/graphql")
 }
 
-func TestLogin_TakesTheAppSlugAsABotLoginWhenUserIsRefused(t *testing.T) {
-	// Given a fake GitHub refusing /user with 403 and naming app slug schematicx-dev at /installation/repositories
-	fake := &loginGitHub{
-		users:        []string{"403"},
-		installation: `{"total_count":0,"repositories":[],"app_slug":"schematicx-dev"}`,
-	}
+func TestLogin_AnswersAUserTokensLoginFromViewer(t *testing.T) {
+	// Given a fake GitHub whose viewer is octocat
+	fake := &loginGitHub{logins: []string{"octocat"}}
 	server := httptest.NewServer(fake)
 	defer server.Close()
 	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
@@ -587,19 +584,31 @@ func TestLogin_TakesTheAppSlugAsABotLoginWhenUserIsRefused(t *testing.T) {
 	// When asking for the login
 	login, err := client.Login(t.Context())
 
-	// Then the login is schematicx-dev[bot]
-	if err != nil || login != "schematicx-dev[bot]" {
-		t.Errorf("Login = %q, %v; want schematicx-dev[bot]", login, err)
+	// Then the login is octocat
+	if err != nil || login != "octocat" {
+		t.Errorf("Login = %q, %v; want octocat", login, err)
 	}
 }
 
-func TestLogin_IsUnknownForGitHubsDocumentedInstallationRepositoriesAnswer(t *testing.T) {
-	// Given a fake GitHub refusing /user with 403 and answering /installation/repositories as GitHub documents it,
-	// without an app slug
-	fake := &loginGitHub{
-		users:        []string{"403"},
-		installation: `{"total_count":0,"repository_selection":"selected","repositories":[]}`,
+func TestLogin_AnswersAnInstallationTokensBotLoginFromViewer(t *testing.T) {
+	// Given a fake GitHub whose viewer is schematicx[bot]
+	fake := &loginGitHub{logins: []string{"schematicx[bot]"}}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When asking for the login
+	login, err := client.Login(t.Context())
+
+	// Then the login is schematicx[bot]
+	if err != nil || login != "schematicx[bot]" {
+		t.Errorf("Login = %q, %v; want schematicx[bot]", login, err)
 	}
+}
+
+func TestLogin_IsUnknownWhenGraphQLAnswersErrors(t *testing.T) {
+	// Given a fake GitHub answering /graphql with a GraphQL error
+	fake := &loginGitHub{logins: []string{`{"errors":[{"message":"Resource not accessible by integration"}]}`}}
 	server := httptest.NewServer(fake)
 	defer server.Close()
 	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
@@ -613,9 +622,9 @@ func TestLogin_IsUnknownForGitHubsDocumentedInstallationRepositoriesAnswer(t *te
 	}
 }
 
-func TestLogin_IsUnknownWhenBothReadsFailAndTheClientStillServesOtherCalls(t *testing.T) {
-	// Given a fake GitHub refusing /user with 403 and /installation/repositories with 403, but listing issues
-	fake := &loginGitHub{users: []string{"403"}, installation: "403"}
+func TestLogin_IsUnknownWhenViewerIsRefusedAndTheClientStillServesOtherCalls(t *testing.T) {
+	// Given a fake GitHub refusing /graphql with 403, but listing issues
+	fake := &loginGitHub{logins: []string{"403"}}
 	server := httptest.NewServer(fake)
 	defer server.Close()
 	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
@@ -633,9 +642,9 @@ func TestLogin_IsUnknownWhenBothReadsFailAndTheClientStillServesOtherCalls(t *te
 	}
 }
 
-func TestLogin_ReadsUserAgainAfterACallAnswers401(t *testing.T) {
-	// Given a fake GitHub answering /user with old-bot then new-bot, and a client that has read old-bot
-	fake := &loginGitHub{users: []string{"old-bot", "new-bot"}, issuesStatus: http.StatusUnauthorized}
+func TestLogin_ReadsViewerAgainAfterACallAnswers401(t *testing.T) {
+	// Given a fake GitHub answering viewer with old-bot then new-bot, and a client that has read old-bot
+	fake := &loginGitHub{logins: []string{"old-bot", "new-bot"}, issuesStatus: http.StatusUnauthorized}
 	server := httptest.NewServer(fake)
 	defer server.Close()
 	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
@@ -647,18 +656,18 @@ func TestLogin_ReadsUserAgainAfterACallAnswers401(t *testing.T) {
 	_, _ = client.ListIssues(t.Context(), "acme/widgets", "", "", 30)
 	login, err := client.Login(t.Context())
 
-	// Then /user was read a second time and the login is new-bot
+	// Then /graphql was read a second time and the login is new-bot
 	if err != nil || login != "new-bot" {
 		t.Errorf("Login = %q, %v; want new-bot", login, err)
 	}
-	if got := fake.userReads(); got != 2 {
-		t.Errorf("/user reads = %d, want 2", got)
+	if got := fake.loginReads(); got != 2 {
+		t.Errorf("/graphql reads = %d, want 2", got)
 	}
 }
 
 func TestLogin_KeepsTheLoginWhileNoCallAnswers401(t *testing.T) {
-	// Given a fake GitHub answering /user with old-bot then new-bot and listing issues, and a client that has read old-bot
-	fake := &loginGitHub{users: []string{"old-bot", "new-bot"}}
+	// Given a fake GitHub answering viewer with old-bot then new-bot and listing issues, and a client that has read old-bot
+	fake := &loginGitHub{logins: []string{"old-bot", "new-bot"}}
 	server := httptest.NewServer(fake)
 	defer server.Close()
 	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
@@ -672,18 +681,18 @@ func TestLogin_KeepsTheLoginWhileNoCallAnswers401(t *testing.T) {
 	}
 	login, err := client.Login(t.Context())
 
-	// Then /user was read once and the login is still old-bot
+	// Then /graphql was read once and the login is still old-bot
 	if err != nil || login != "old-bot" {
 		t.Errorf("Login = %q, %v; want old-bot", login, err)
 	}
-	if got := fake.userReads(); got != 1 {
-		t.Errorf("/user reads = %d, want 1", got)
+	if got := fake.loginReads(); got != 1 {
+		t.Errorf("/graphql reads = %d, want 1", got)
 	}
 }
 
 func TestTokenTrust_TrustsTheTokensNewLoginAfterA401(t *testing.T) {
-	// Given token trust over a client whose /user answers old-bot then new-bot, and which has read old-bot
-	fake := &loginGitHub{users: []string{"old-bot", "new-bot"}, issuesStatus: http.StatusUnauthorized}
+	// Given token trust over a client whose viewer answers old-bot then new-bot, and which has read old-bot
+	fake := &loginGitHub{logins: []string{"old-bot", "new-bot"}, issuesStatus: http.StatusUnauthorized}
 	server := httptest.NewServer(fake)
 	defer server.Close()
 	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
