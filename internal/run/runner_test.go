@@ -1143,3 +1143,93 @@ func TestRunOnce_SkipsALineOverTheLimitAndKeepsTheResultAfterIt(t *testing.T) {
 		t.Errorf("run = %+v, want done with 120 input and 18 output tokens", d.Run)
 	}
 }
+
+// failingPostCheckoutHook installs a post-checkout hook in f's clone that exits 1 while the returned flag file exists.
+func failingPostCheckoutHook(t *testing.T, f fixture) string {
+	t.Helper()
+	flag := filepath.Join(t.TempDir(), "fail")
+	if err := os.WriteFile(flag, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hook := "#!/bin/sh\nif [ -e '" + flag + "' ]; then echo 'hook refuses' >&2; exit 1; fi\n"
+	hooks := filepath.Join(f.clone, ".git", "hooks")
+	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A core.hooksPath in the user's global git config would otherwise bypass the clone's hooks.
+	gitIn(t, f.clone, "config", "core.hooksPath", hooks)
+	return flag
+}
+
+func branchExists(t *testing.T, clone, branch string) bool {
+	t.Helper()
+	err := exec.CommandContext(t.Context(), "git", "-C", clone, "rev-parse", "--verify", "--quiet",
+		"refs/heads/"+branch).Run()
+	return err == nil
+}
+
+func TestRunOnce_RemovesTheWorktreeAndNewBranchAFailedAddLeftSoARetryEndsDone(t *testing.T) {
+	// Given G-1 whose first run failed on a post-checkout hook that exits 1
+	f := newFixture(t, "")
+	flag := failingPostCheckoutHook(t, f)
+	fakeClaude(t, "true")
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("first RunOnce: %v", err)
+	}
+	failed := detail(t, f.store)
+	_, folderErr := os.Stat(filepath.Join(f.home, "worktrees", "G-1"))
+	branchLeft := branchExists(t, f.clone, "schematicx/G-1")
+
+	// When the hook is fixed and G-1 is retried and run once more
+	if err := os.Remove(flag); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.runner.Retry(t.Context(), "g", 1); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("second RunOnce: %v", err)
+	}
+
+	// Then the first run failed adding the worktree and left neither folder nor branch, and the new run is done
+	if failed.Run.Status != run.Failed ||
+		!strings.HasPrefix(failed.Run.FailureReason, "Could not add a git worktree for G-1") {
+		t.Errorf("first run = %+v, want failed adding the worktree", failed.Run)
+	}
+	if !errors.Is(folderErr, fs.ErrNotExist) {
+		t.Errorf("worktree folder after the failed add: %v, want it gone", folderErr)
+	}
+	if branchLeft {
+		t.Error("branch schematicx/G-1 is still there after the failed add")
+	}
+	d := detail(t, f.store)
+	if d.Run.ID == failed.Run.ID || d.Run.Status != run.Done {
+		t.Errorf("latest run = %+v, want a new done run", d.Run)
+	}
+}
+
+func TestRunOnce_KeepsABranchThatExistedBeforeAFailedAdd(t *testing.T) {
+	// Given a branch schematicx/G-1 someone else made with its own commit, and a post-checkout hook that exits 1
+	f := newFixture(t, "")
+	gitIn(t, f.clone, "checkout", "--quiet", "-b", "schematicx/G-1")
+	gitIn(t, f.clone, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty",
+		"-m", "someone else's work")
+	theirs := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", "HEAD"))
+	gitIn(t, f.clone, "checkout", "--quiet", "-")
+	failingPostCheckoutHook(t, f)
+	fakeClaude(t, "true")
+
+	// When the runner runs G-1's first run
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run failed and the branch still points at its own commit
+	d := detail(t, f.store)
+	if d.Run.Status != run.Failed {
+		t.Errorf("run = %+v, want failed", d.Run)
+	}
+	if tip := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", "schematicx/G-1")); tip != theirs {
+		t.Errorf("schematicx/G-1 = %s, want its own commit %s", tip, theirs)
+	}
+}
