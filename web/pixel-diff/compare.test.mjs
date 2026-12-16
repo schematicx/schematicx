@@ -482,6 +482,23 @@ describe("design reference run", { skip: reason ? `pixel-diff tests did NOT run:
     // Then
     assert.equal(result.code, 0);
   });
+
+  test("Given a state far above the design check's limit When running check-design on that reference Then it exits 1 with the state's FAIL line last", async () => {
+    // Given
+    const args = [path.join(here, "check-design.mjs"), "--reference", designFile];
+
+    // When
+    // check-design.mjs takes no --out, so the temp dir moves into this run's own output to leave the default untouched.
+    const env = { ...process.env, TMPDIR: out, TMP: out, TEMP: out };
+    const result = await run(process.execPath, args, { env, maxBuffer: 64 * 1024 * 1024 }).then(
+      ({ stderr }) => ({ code: 0, lines: stderr.trimEnd().split("\n") }),
+      (error) => ({ code: error.code, lines: error.stderr.trimEnd().split("\n") }),
+    );
+
+    // Then
+    assert.equal(result.code, 1);
+    assert.match(result.lines.at(-1), /^FAIL dark other \d+(?:\.\d+)?%$/);
+  });
 });
 
 const runCompare = async (args, env = {}) => {
@@ -740,6 +757,32 @@ describe("exit decision", () => {
     // Then
     assert.equal(decision.code, 1);
     assert.deepEqual(decision.failures, ["FAIL dark inbox 1.001%"]);
+  });
+
+  test("Given a state with its own limit When deciding the exit Then that state is held to its limit and the others to the run's", () => {
+    // Given
+    const results = [
+      { state: "work-items-empty", theme: "dark", mismatch: 0.4 },
+      { state: "inbox", theme: "dark", mismatch: 0.3 },
+    ];
+
+    // When
+    const decision = exitDecision(results, 0.2, { "work-items-empty": 0.5 });
+
+    // Then
+    assert.equal(decision.code, 1);
+    assert.deepEqual(decision.failures, ["FAIL dark inbox 0.3%"]);
+  });
+
+  test("Given a state above its own limit When deciding the exit Then the run fails on it", () => {
+    // Given
+    const results = [{ state: "work-items-empty", theme: "dark", mismatch: 0.6 }];
+
+    // When
+    const decision = exitDecision(results, 0.2, { "work-items-empty": 0.5 });
+
+    // Then
+    assert.deepEqual(decision.failures, ["FAIL dark work-items-empty 0.6%"]);
   });
 
   test("Given a canvas error When deciding the exit with a limit Then the run fails with the error", () => {

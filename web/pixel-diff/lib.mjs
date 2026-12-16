@@ -139,11 +139,12 @@ export const stateStart = (state, start) => (state.clock === undefined ? start :
 // `expect` is a data-testid value, or a full selector when it starts with "[".
 export const expectSelector = (expected) => (expected.startsWith("[") ? expected : `[data-testid="${expected}"]`);
 
-// Without a limit nothing fails; with one, a state fails above it (strictly) or on a canvas-size error.
-export function exitDecision(results, maxMismatch) {
+// Without a limit nothing fails; with one, a state fails above it (strictly), or above its own limit in perState, or on
+// a canvas-size error.
+export function exitDecision(results, maxMismatch, perState = {}) {
   if (maxMismatch === undefined) return { code: 0, failures: [] };
   const failures = results
-    .filter((r) => r.error !== undefined || r.mismatch > maxMismatch)
+    .filter((r) => r.error !== undefined || r.mismatch > (perState[r.state] ?? maxMismatch))
     .map((r) => `FAIL ${r.theme} ${r.state} ${r.error ?? `${+r.mismatch.toFixed(3)}%`}`);
   return { code: failures.length > 0 ? 1 : 0, failures };
 }
