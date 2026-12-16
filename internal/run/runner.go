@@ -313,23 +313,23 @@ func (r *Runner) Recover(ctx context.Context) error {
 	return nil
 }
 
-// claimBranch records the work item ref's branch as made when its leftover worktree has schematicx/<ref> checked out:
-// a run stopped between making the branch and recording it would otherwise leave every retry refusing the branch.
+// claimBranch records the work item ref's branch as made when its leftover worktree has a branch with ref's prefix
+// checked out: a run stopped between making the branch and recording it would otherwise leave every retry refusing it.
 func (r *Runner) claimBranch(ctx context.Context, runID int64, ref string) error {
-	if !onBranch(ctx, filepath.Join(r.Home, "worktrees", ref), "schematicx/"+ref) {
+	if !onBranchWithPrefix(ctx, filepath.Join(r.Home, "worktrees", ref), branchPrefix(ref)) {
 		return nil
 	}
 	return r.Store.MarkBranchMade(ctx, runID)
 }
 
-// onBranch reports whether worktree is there with branch checked out.
-func onBranch(ctx context.Context, worktree, branch string) bool {
+// onBranchWithPrefix reports whether worktree is there with a branch whose name starts with prefix checked out.
+func onBranchWithPrefix(ctx context.Context, worktree, prefix string) bool {
 	if _, err := os.Stat(worktree); err != nil {
 		return false
 	}
 	// Not --short: git prints heads/<branch> for it when a tag shares the branch's name.
 	out, err := git(ctx, worktree, "symbolic-ref", "HEAD")
-	return err == nil && strings.TrimSpace(out) == "refs/heads/"+branch
+	return err == nil && strings.HasPrefix(strings.TrimSpace(out), "refs/heads/"+prefix)
 }
 
 // removeWorktree removes the worktree of the work item ref from the clone of repo, when it is still there.
@@ -552,7 +552,14 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	}
 	runCtx, cancel := context.WithTimeoutCause(ctx, limit, errTimeLimit)
 	defer cancel()
-	branch := "schematicx/" + ref
+	branch, err := branchOf(runCtx, repo.Path, w, branchMade)
+	if err != nil {
+		log.Error("find branch", "err", err)
+		if errors.Is(context.Cause(runCtx), errTimeLimit) {
+			return "stopped at the time limit of " + formatLimit(limit), nil, nil
+		}
+		return fmt.Sprintf("Could not add a git worktree for %s: %v", ref, err), nil, nil
+	}
 	branchExisted, err := hasBranch(runCtx, repo.Path, branch)
 	if err != nil {
 		branchExisted = true
@@ -1029,16 +1036,37 @@ func (r *Runner) worktreeRemoveLimit() time.Duration {
 }
 
 // addWorktree checks branch out at worktree. When an earlier run of the work item made the branch, it keeps its
-// commits so a retry goes on from them; else the branch is made new from the clone's HEAD, and git refuses a branch of
-// that name that is already there, as it is not this work item's.
+// commits so a retry goes on from them; else the branch is made new from origin's default branch, fetched first, and
+// git refuses a branch of that name that is already there, as it is not this work item's.
 func addWorktree(ctx context.Context, clone, branch, worktree string, branchMade bool) (string, error) {
-	if !branchMade {
-		return git(ctx, clone, "worktree", "add", "-b", branch, worktree)
+	if branchMade {
+		if _, err := git(ctx, clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
+			return git(ctx, clone, "worktree", "add", worktree, branch)
+		}
 	}
-	if _, err := git(ctx, clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
-		return git(ctx, clone, "worktree", "add", worktree, branch)
+	if out, err := git(ctx, clone, "fetch", "--quiet", "origin"); err != nil {
+		return out, err
 	}
-	return git(ctx, clone, "worktree", "add", "-b", branch, worktree)
+	base, err := defaultBranch(ctx, clone)
+	if err != nil {
+		return "", err
+	}
+	return git(ctx, clone, "worktree", "add", "-b", branch, worktree, "origin/"+base)
+}
+
+// branchOf is the branch the work item w's run works on: the one an earlier run made, kept after a title edit, or
+// else a new name from w's title.
+func branchOf(ctx context.Context, clone string, w workitem.WorkItem, branchMade bool) (string, error) {
+	if branchMade {
+		found, err := findBranch(ctx, clone, w.Ref())
+		if err != nil {
+			return "", err
+		}
+		if found != "" {
+			return found, nil
+		}
+	}
+	return branchFor(w.Ref(), w.Title), nil
 }
 
 // git runs git in dir in its own process group, killed whole when ctx ends, so a hanging hook and its children go too.
