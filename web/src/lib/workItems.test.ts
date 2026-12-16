@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import type { WorkItemDetailResponse, WorkItemWire } from "../types";
-import { applyWorkItemEvent, toWorkItemDetail, toWorkItemSummary } from "./workItems";
+import type { RunEntryWire, WorkItemDetailResponse, WorkItemWire } from "../types";
+import { applyWorkItemEvent, toAgentChat, toWorkItemDetail, toWorkItemSummary } from "./workItems";
 
 const WIRE: WorkItemWire = {
   id: "w-13",
@@ -210,4 +210,66 @@ test("Given a running item When its status changes to done Then it reads done an
   // Then
   expect(next.status).toBe("done");
   expect(next.chat.map((entry) => entry.kind)).toEqual(["issue"]);
+});
+
+const HANDOFF: Extract<RunEntryWire, { kind: "handoff" }> = {
+  kind: "handoff",
+  from: "Review",
+  at: "2026-12-03T13:10:00Z",
+  text: "Two tests are missing.",
+  outcome: "changes",
+  earlier: ["Build (1): built it", "Review (1): asked for tests"],
+};
+
+test("Given a run's handoff entry When shown Then it names the station and local time it came from, with its summary, outcome and earlier agents", () => {
+  // Given
+  const wire: WorkItemDetailResponse = { ...DETAIL, run: { ...DETAIL.run, entries: [...DETAIL.run.entries, HANDOFF] } };
+
+  // When
+  const detail = toWorkItemDetail(wire, "Europe/Stockholm");
+
+  // Then
+  expect(detail.chat[1]).toEqual({
+    kind: "handoff",
+    label: "Handoff from Review · 14:10",
+    from: "Review",
+    text: "Two tests are missing.",
+    outcome: "changes",
+    earlier: ["Build (1): built it", "Review (1): asked for tests"],
+  });
+});
+
+test("Given a handoff from a station with one exit When shown Then it has no outcome", () => {
+  // Given
+  const { outcome: _outcome, ...single } = HANDOFF;
+  const wire: WorkItemDetailResponse = { ...DETAIL, run: { ...DETAIL.run, entries: [single] } };
+
+  // When
+  const detail = toWorkItemDetail(wire, "UTC");
+
+  // Then
+  expect(detail.chat[0]).not.toHaveProperty("outcome");
+});
+
+test("Given a run's done entry with an outcome When shown Then it keeps the outcome and the station it leads to", () => {
+  // Given
+  const done = { kind: "done", at: "2026-12-03T13:30:00Z", text: "Built.", outcome: "built", next: "review" } as const;
+  const wire: WorkItemDetailResponse = { ...DETAIL, status: "done", run: { ...DETAIL.run, entries: [done] } };
+
+  // When
+  const detail = toWorkItemDetail(wire, "UTC");
+
+  // Then
+  expect(detail.chat[0]).toEqual({ kind: "done", label: "Done · 13:30", text: "Built.", outcome: "built", next: "review" });
+});
+
+test("Given an earlier agent's run When shown as a chat Then its entries map as the work item's do, without Thinking", () => {
+  // Given
+  const run = { ...DETAIL.run, entries: [...DETAIL.run.entries, HANDOFF] };
+
+  // When
+  const chat = toAgentChat(WIRE.issue, run, "UTC");
+
+  // Then
+  expect(chat.map((entry) => entry.kind)).toEqual(["issue", "handoff"]);
 });

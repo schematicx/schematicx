@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { agentName, agentParam, findAgent } from "./agents";
+import { agentName, agentParam, chatAgent, findAgent, handedFrom } from "./agents";
 
 const BUILD_1 = { station: "Build", number: 1 };
 const REVIEW_1 = { station: "Review", number: 1 };
@@ -59,4 +59,53 @@ test("Given a station with two agents When finding it without a number Then no a
 
   // Then
   expect(found).toBeUndefined();
+});
+
+test("Given a station with two agents When an address names the station alone Then it names the newest agent there", () => {
+  // Given
+  const agents = AGENTS;
+
+  // When
+  const agent = chatAgent(agents, "build");
+
+  // Then
+  expect(agent).toBe(BUILD_2);
+});
+
+test("Given a station with one agent When an address names it with its number Then it names that agent", () => {
+  // Given
+  const agents = AGENTS;
+
+  // When
+  const agent = chatAgent(agents, "review-1");
+
+  // Then
+  expect(agent).toBe(REVIEW_1);
+});
+
+test("Given a station with two agents When an address names a number it never had Then it names no agent", () => {
+  // Given
+  const agents = AGENTS;
+
+  // When
+  const agent = chatAgent(agents, "build-9");
+
+  // Then
+  expect(agent).toBeUndefined();
+});
+
+test("Given agents before the one shown When asking who handed it in Then it is the latest of them that finished done", () => {
+  // Given
+  const agents = [
+    { ...BUILD_1, status: "done" as const },
+    { ...REVIEW_1, status: "done" as const },
+    { station: "Docs", number: 1, status: "failed" as const },
+    { ...BUILD_2, status: "running" as const },
+  ];
+
+  // When
+  const from = handedFrom(agents, agents[3]!);
+
+  // Then
+  expect(from).toBe(agents[1]);
 });

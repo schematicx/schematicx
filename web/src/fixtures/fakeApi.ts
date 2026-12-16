@@ -4,7 +4,7 @@ import { strictFetch, type Answer } from "../lib/strictFetch";
 import type { Route } from "../router";
 import type { AgentWire, RunEntryWire, RunWire, WorkItemDetailResponse, WorkItemWire, WorkItemsResponse } from "../types";
 import type { ChatEntry, WorkItemDetail, WorkItemSummary } from "../data/types";
-import { FACTORY_LABEL, GITHUB_ERROR, REPOSITORIES, TRIGGER_LABEL, WORK_ITEMS, WORK_ITEM_DETAILS } from "./sample";
+import { EARLIER_AGENT_CHATS, FACTORY_LABEL, GITHUB_ERROR, REPOSITORIES, TRIGGER_LABEL, WORK_ITEMS, WORK_ITEM_DETAILS } from "./sample";
 
 const SIGN_IN_ANSWERS: Record<string, Answer> = {
   wrong: { status: 401 },
@@ -45,8 +45,14 @@ function toEntryWire(item: WorkItemDetail, entry: ChatEntry): RunEntryWire | nul
   switch (entry.kind) {
     case "issue":
       return { kind: "issue", title: entry.title, body: entry.body, label: item.issueLabel, at: atClock(item.started, entry.label) };
-    case "done":
-      return { kind: "done", at: atClock(item.started, entry.label), text: entry.text, next: "end" };
+    case "handoff": {
+      const { label, kind, ...handoff } = entry;
+      return { kind, at: atClock(item.started, label), ...handoff };
+    }
+    case "done": {
+      const { label, kind, next = "end", ...done } = entry;
+      return { kind, at: atClock(item.started, label), next, ...done };
+    }
     case "failed":
       return { kind: "failed", at: atClock(item.started, entry.label), text: entry.text };
     case "thinking":
@@ -91,10 +97,12 @@ function workItemAnswer(route: Route): Record<string, Answer> {
   const item = Object.hasOwn(WORK_ITEM_DETAILS, id) ? WORK_ITEM_DETAILS[id] : undefined;
   if (!item) return { [`GET ${path}`]: { status: 404 }, [`POST ${path}/retry`]: { status: 204 } };
   const run = toRunWire(item);
-  const agents = item.agents.map((agent): [string, Answer] => [
-    `GET ${path}/agents/${encodeURIComponent(agent.station)}/${agent.number}`,
-    { status: 200, body: run },
-  ]);
+  const earlier = EARLIER_AGENT_CHATS[id] ?? {};
+  const agents = item.agents.map((agent): [string, Answer] => {
+    const chat = earlier[`${agent.station}/${agent.number}`];
+    const body = chat ? toRunWire({ ...item, chat, startTime: agent.startTime, duration: agent.duration, status: agent.status }) : run;
+    return [`GET ${path}/agents/${encodeURIComponent(agent.station)}/${agent.number}`, { status: 200, body }];
+  });
   return {
     [`GET ${path}`]: { status: 200, body: toDetailWire(item) },
     ...Object.fromEntries(agents),
@@ -130,7 +138,7 @@ function quietStreams(failing: boolean): StreamFactory {
  * The server as the fixtures page shows it: signed out on `#token…`, and signing in as `state=` says.
  * The flag `empty` empties the work items list; `github-error` makes GitHub unreadable.
  * `#work-item/<id>` answers from the sample's work item details, 404 for any other id, and each agent with the
- * work item's run; Retry answers 204.
+ * work item's run, or with its own from EARLIER_AGENT_CHATS; Retry answers 204.
  * A work item's event stream opens and stays quiet; with the flag `offline` it fails at once, so the chat polls.
  */
 export function fakeApi(route: Route): Api {

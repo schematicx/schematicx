@@ -23,10 +23,13 @@ export interface ToolCall {
 
 export type ChatEntry =
   | { kind: 'issue'; label: string; title: string; body: string }
+  /** `label` is "Handoff from Review · 14:30"; `earlier` holds one line per earlier agent, oldest first. */
+  | { kind: 'handoff'; label: string; from: string; text: string; outcome?: string; earlier: string[] }
   | { kind: 'message'; text: string }
   | { kind: 'tools'; tools: ToolCall[] }
   | { kind: 'thinking' }
-  | { kind: 'done'; label: string; text: string }
+  /** `outcome` only at a station with more than one exit; `next` is the station it leads to, or "end". */
+  | { kind: 'done'; label: string; text: string; outcome?: string; next?: string }
   | { kind: 'failed'; label: string; text: string };
 
 /** One agent of a work item, one per visit to a station, at the state of its latest run. */

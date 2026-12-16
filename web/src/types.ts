@@ -46,6 +46,11 @@ export interface ToolCallWire {
 /** One entry of a run, oldest first: the issue it started from, the agent's messages and tool calls, the outcome. */
 export type RunEntryWire =
   | { kind: "issue"; title: string; body: string; label: string; at: string }
+  /**
+   * What the latest done agent before this run handed in: its station, when it finished, its summary, its outcome when
+   * it chose one, and a line "<Station> (<number>): <short>" per earlier agent in start order.
+   */
+  | { kind: "handoff"; from: string; at: string; text: string; outcome?: string; earlier: string[] }
   | { kind: "message"; text: string }
   | { kind: "tools"; tools: ToolCallWire[] }
   /** `outcome` is the one the agent chose, absent at a station with one exit; `next` is the station it leads to, or "end". */

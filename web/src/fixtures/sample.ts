@@ -1,5 +1,5 @@
 // Fixed sample data for every route. No clock, no random values: times and durations are strings.
-import type { ToolCall, WorkItemDetail, WorkItemSummary } from '../data/types';
+import type { ChatEntry, ToolCall, WorkItemDetail, WorkItemSummary } from '../data/types';
 
 export const REPOSITORIES = ['acme/layout-studio', 'acme/billing'];
 export const FACTORY_LABEL = 'factory:minimal';
@@ -110,7 +110,50 @@ const LONG: WorkItemDetail = {
   ],
 };
 
+const DELETE_ISSUE: ChatEntry = {
+  kind: 'issue', label: 'Issue #48 · labelled ready · 10:00', title: 'Warn before deleting a project',
+  body: 'Deleting a project happens at once. Ask first, and name the project in the question.',
+};
+
+// Not in the list or ROUTES: a work item that went Build, Review and back to Build, for the tests of handoffs.
+const BUILD_AGAIN: WorkItemDetail = {
+  id: 'w-1', issue: 48, title: 'Warn before deleting a project', repo: 'acme/layout-studio', station: 'Build', status: 'running', elapsed: '2m 10s', started: '3 Dec 10:00',
+  startTime: '10:30',
+  issueLabel: 'ready',
+  banner: { title: 'Build (2) is running', body: 'Started at 10:30, running for 2m 10s. Open its chat to follow along.' },
+  duration: '2m 10s · now',
+  agents: [
+    { station: 'Build', number: 1, status: 'done', startTime: '10:00', endTime: '10:20', duration: '20m 00s', short: 'added the dialog' },
+    { station: 'Review', number: 1, status: 'done', startTime: '10:20', endTime: '10:30', duration: '10m 00s', outcome: 'changes', short: 'asked for tests' },
+    { station: 'Build', number: 2, status: 'running', startTime: '10:30', duration: '2m 10s · now' },
+  ],
+  chat: [
+    DELETE_ISSUE,
+    { kind: 'handoff', label: 'Handoff from Review · 10:30', from: 'Review', text: 'The dialog works, but nothing tests it. Add a test for confirm and one for cancel.',
+      outcome: 'changes', earlier: ['Build (1): added the dialog', 'Review (1): asked for tests'] },
+    { kind: 'message', text: 'I’ll add the two tests Review asked for.' },
+    { kind: 'thinking' },
+  ],
+};
+
+/** The entries of agents before a work item's current one, by work item id, then "<station>/<number>". */
+export const EARLIER_AGENT_CHATS: Record<string, Record<string, ChatEntry[]>> = {
+  'w-1': {
+    'Build/1': [
+      DELETE_ISSUE,
+      { kind: 'message', text: 'Added a confirm dialog that names the project.' },
+      { kind: 'done', label: 'Done · 10:20', text: 'Added the dialog.', next: 'review' },
+    ],
+    'Review/1': [
+      DELETE_ISSUE,
+      { kind: 'handoff', label: 'Handoff from Build · 10:20', from: 'Build', text: 'Added the dialog.', earlier: ['Build (1): added the dialog'] },
+      { kind: 'done', label: 'Done · 10:30', text: 'The dialog works, but nothing tests it.', outcome: 'changes', next: 'build' },
+    ],
+  },
+};
+
 export const WORK_ITEM_DETAILS: Record<string, WorkItemDetail> = {
+  'w-1': BUILD_AGAIN,
   'w-13': RUNNING,
   'w-12': DONE,
   'w-11': FAILED,

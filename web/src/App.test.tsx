@@ -4,6 +4,8 @@ import { createApi } from "./api";
 import { App, POLL_INTERVAL_MS } from "./App";
 import type { Stream, StreamFactory } from "./lib/feed";
 import { strictFetch, type Answer, type RouteTable } from "./lib/strictFetch";
+import { fakeApi } from "./fixtures/fakeApi";
+import { parseRoute } from "./router";
 import type { WorkItemDetailResponse, WorkItemEventWire, WorkItemWire, WorkItemsResponse } from "./types";
 
 const TOKEN = "sxk_8f3a1c9e7b2d4f60a5e1c3b7";
@@ -911,4 +913,46 @@ test("Given a failed chat whose Retry did not reach the server When Retry is pre
   // Then
   await waitFor(() => expect(screen.getByTestId("agent-sub").textContent).toContain("running"));
   expect(screen.queryByTestId("work-item-retry-failed")).toBeNull();
+});
+
+// Opens `hash` against the fixtures' server, whose w-1 went Build, Review, then back to Build.
+function renderFixtures(hash: string) {
+  window.location.hash = hash;
+  render(<App api={fakeApi(parseRoute(hash))} />);
+}
+
+test("Given a station with two agents When the chat address names the station alone Then the newest agent's chat opens", async () => {
+  // Given
+  const hash = "#work-item/w-1/agent=build";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  expect((await screen.findByTestId("agent-title")).textContent).toBe("Build (2)");
+  expect(screen.getByTestId("work-item-handoff")).toBeTruthy();
+});
+
+test("Given a station with two agents When the chat address names agent 1 Then its chat opens from the agent endpoint", async () => {
+  // Given
+  const hash = "#work-item/w-1/agent=build-1";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  expect((await screen.findByTestId("agent-title")).textContent).toBe("Build (1)");
+  expect(screen.getByTestId("work-item-output").textContent).toContain("Added a confirm dialog that names the project.");
+  expect(screen.queryByTestId("work-item-handoff")).toBeNull();
+});
+
+test("Given a station with two agents When the chat address names an agent it never had Then the not-found page shows", async () => {
+  // Given
+  const hash = "#work-item/w-1/agent=build-9";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  expect(await screen.findByTestId("work-item-not-found")).toBeTruthy();
 });
