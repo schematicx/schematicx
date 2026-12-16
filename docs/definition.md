@@ -79,6 +79,7 @@ The engine works these out, so a station never states them:
 - **Workspace:** a station with `Edit`, `Write` or `Bash` runs in its own worktree. Any other station gets a read-only checkout, of the PR branch when there is one.
 - **Checks before `finish`:** `open_pr` needs an open PR, `open_spec_pr` a spec PR, `push_branch` a pushed branch, `create_subissue` at least one sub-issue, `start_subissue` all sub-issues done.
 - **The merge station** is the one with `merge_pr`. When a person must approve, the wait comes before it.
+- **A review station** is an agent station with `read_pr` and none of `Edit`, `Write` and `Bash`: it reads the PR and cannot change it. An agent may spawn it at most 4 times (see "Spawn limits" in [engine.md](engine.md)).
 
 ## Tool settings
 

@@ -1426,6 +1426,35 @@ func (q *Queries) SetWorkItemStationForRun(ctx context.Context, arg SetWorkItemS
 	return result.RowsAffected()
 }
 
+const spawnTally = `-- name: SpawnTally :one
+SELECT CAST(COALESCE(SUM(s.collected = 0), 0) AS INTEGER) AS uncollected,
+    CAST(COUNT(s.id) AS INTEGER) AS total,
+    CAST(COALESCE(SUM(s.station = CAST(?1 AS TEXT)), 0) AS INTEGER) AS at_station
+FROM runs agent
+JOIN runs spawner ON spawner.work_item_id = agent.work_item_id AND spawner.station = agent.station
+    AND spawner.agent_number = agent.agent_number
+JOIN runs s ON s.parent_run_id = spawner.id
+WHERE agent.id = ?2
+`
+
+type SpawnTallyParams struct {
+	Station string
+	RunID   int64
+}
+
+type SpawnTallyRow struct {
+	Uncollected int64
+	Total       int64
+	AtStation   int64
+}
+
+func (q *Queries) SpawnTally(ctx context.Context, arg SpawnTallyParams) (SpawnTallyRow, error) {
+	row := q.db.QueryRowContext(ctx, spawnTally, arg.Station, arg.RunID)
+	var i SpawnTallyRow
+	err := row.Scan(&i.Uncollected, &i.Total, &i.AtStation)
+	return i, err
+}
+
 const startQueuedRun = `-- name: StartQueuedRun :one
 UPDATE runs SET status = 'running', started_at = ?
 WHERE work_item_id = ? AND status = 'queued' AND parent_run_id IS NULL
