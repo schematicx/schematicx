@@ -236,6 +236,25 @@ func TestPollOnce_ASecondPollAddsNothing(t *testing.T) {
 	}
 }
 
+func TestPollOnce_AdmitsOneIssueOnceUnderTwoSpellingsOfItsRepo(t *testing.T) {
+	// Given issue #7 labelled factory:g and ready, listed under acme/widgets and Acme/Widgets
+	issue := []fakeIssue{{number: 7, labels: []string{"factory:g", "ready"}}}
+	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": issue, "Acme/Widgets": issue}})
+	f.poller.Repos = []string{"acme/widgets", "Acme/Widgets"}
+
+	// When polling once
+	err := f.poller.PollOnce(t.Context())
+	admitted := f.issues(t)
+
+	// Then the poll succeeds and one work item holds the issue
+	if err != nil {
+		t.Errorf("PollOnce = %v, want nil", err)
+	}
+	if diff := cmp.Diff([]int{7}, admitted); diff != "" {
+		t.Errorf("admitted issues (-want +got):\n%s", diff)
+	}
+}
+
 func TestPollOnce_LeavesOutIssuesThatAreNotPlainlyInOneFactoryAndStation(t *testing.T) {
 	cases := []struct {
 		name  string
