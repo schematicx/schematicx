@@ -207,7 +207,7 @@ func (p *Poller) pollFactory(ctx context.Context, repo string, f definition.Fact
 func admittingStation(issue github.Issue, starting []definition.Station, def definition.Definition) (station, why string) {
 	factories := 0
 	for _, l := range issue.Labels {
-		if strings.HasPrefix(l, FactoryLabelPrefix) && !isTriggerLabel(def, l) {
+		if isFactorySelector(def, l) {
 			factories++
 		}
 	}
@@ -228,6 +228,21 @@ func admittingStation(issue github.Issue, starting []definition.Station, def def
 	default:
 		return "", "it has the labels of starting stations " + strings.Join(matches, ", ")
 	}
+}
+
+// isFactorySelector tells whether label puts an issue in a factory: factory:<key> of a defined factory always does,
+// even when a station also starts on it; another factory: label does unless it is only a trigger (factory:ready).
+func isFactorySelector(def definition.Definition, label string) bool {
+	key, ok := strings.CutPrefix(label, FactoryLabelPrefix)
+	if !ok {
+		return false
+	}
+	for _, f := range def.Factories {
+		if f.Key == key {
+			return true
+		}
+	}
+	return !isTriggerLabel(def, label)
 }
 
 func isTriggerLabel(def definition.Definition, label string) bool {

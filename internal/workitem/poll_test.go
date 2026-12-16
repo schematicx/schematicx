@@ -295,6 +295,35 @@ func TestPollOnce_LogsAnIssueInTwoDefinedFactoriesOnce(t *testing.T) {
 	}
 }
 
+func TestPollOnce_SkipsAnIssueInTwoFactoriesWhenOneFactoryLabelIsAlsoATrigger(t *testing.T) {
+	// Given factories g and h starting on ready, factory k starting on factory:h, and an issue labelled
+	// factory:g, factory:h and ready
+	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{
+		"acme/widgets": {{number: 4, labels: []string{"factory:g", "factory:h", "ready"}}},
+	}})
+	f.poller.Definition.Factories = append(f.poller.Definition.Factories,
+		definition.Factory{
+			Key: "h", Letter: "H", Stations: []definition.Station{{Name: "start", StartsOn: definition.StartsOn{Label: "ready"}}},
+		},
+		definition.Factory{
+			Key: "k", Letter: "K", Stations: []definition.Station{{Name: "start", StartsOn: definition.StartsOn{Label: "factory:h"}}},
+		},
+	)
+
+	// When polling once
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then it is not admitted and one line is logged
+	if got := f.issues(t); len(got) != 0 {
+		t.Errorf("admitted issues = %v, want none", got)
+	}
+	if n := strings.Count(f.logs.String(), "\n"); n != 1 {
+		t.Errorf("log = %q, want one line", f.logs.String())
+	}
+}
+
 func TestPollOnce_AdmitsALabelledIssueInARepoOutsideTheStationsScheduleRepos(t *testing.T) {
 	// Given station build whose schedule runs on acme/other only, and an issue in acme/widgets labelled for it
 	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}})
