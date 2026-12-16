@@ -141,6 +141,15 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 			logger.Error("close database", "err", err)
 		}
 	}()
+	events := &agentrun.Events{}
+	runner := &agentrun.Runner{
+		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
+		MaxWorking: cfg.MaxWorking, Events: events,
+	}
+	if err := runner.Recover(ctx); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	listener, err := listen(cfg.Listen)
 	if err != nil {
 		fmt.Fprintf(stderr, "listen on %s: %v\n", cfg.Listen, err)
@@ -149,11 +158,6 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	poller := newPoller(opts, cfg, def, s, logger)
 	workItems := workItemsSettings(cfg, def)
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
-	events := &agentrun.Events{}
-	runner := &agentrun.Runner{
-		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
-		MaxWorking: cfg.MaxWorking, Events: events,
-	}
 	server := &http.Server{
 		Handler: httpapi.New(logger, s, events, listener.Addr().String(), cfg.SessionIdleDays, time.Now,
 			workItems, runner),

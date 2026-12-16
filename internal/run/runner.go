@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -47,7 +49,12 @@ type Store interface {
 	AddRunEntry(ctx context.Context, runID int64, e Entry) (int64, error)
 	SetRunTokens(ctx context.Context, runID int64, usage Usage) error
 	EndRun(ctx context.Context, runID int64, status Status, reason string, at time.Time) (int64, error)
+	// ListRunningRuns returns every running run, oldest first.
+	ListRunningRuns(ctx context.Context) ([]RunningRun, error)
 }
+
+// RestartReason is the failure reason of a run that a restart found running.
+const RestartReason = "stopped by a restart"
 
 // Runner starts a run for each work item that has none or whose latest run is queued: a worktree of its repo's clone, `claude -p` in it, and the
 // output stream stored as entries. At most MaxWorking runs go at once.
@@ -198,6 +205,48 @@ func (r *Runner) Retry(ctx context.Context, letter string, number int) error {
 	r.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: Running})
 	r.Wake()
 	return nil
+}
+
+// Recover ends every run left running by an earlier process as failed with RestartReason and a failed entry saying
+// it, then removes those runs' worktrees and prunes each clone's worktree list. Call it before Run or RunOnce: a run
+// they started would be failed too. Its error is only a failing store; a worktree that will not go is logged.
+func (r *Runner) Recover(ctx context.Context) error {
+	running, err := r.Store.ListRunningRuns(ctx)
+	if err != nil {
+		return fmt.Errorf("recover running runs: %w", err)
+	}
+	for _, rr := range running {
+		ref := workitem.Ref(rr.Letter, rr.Number)
+		if err := r.end(ctx, rr.ID, ref, RestartReason); err != nil {
+			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
+		}
+		r.removeWorktree(ctx, rr.Repo, ref)
+	}
+	if len(running) == 0 {
+		return nil
+	}
+	for _, repo := range r.Repos {
+		if out, err := git(ctx, repo.Path, "worktree", "prune"); err != nil {
+			r.Logger.Error("prune worktrees", "clone", repo.Path, "err", err, "output", out)
+		}
+	}
+	return nil
+}
+
+// removeWorktree removes the worktree of the work item ref from the clone of repo, when it is still there.
+func (r *Runner) removeWorktree(ctx context.Context, repo, ref string) {
+	worktree := filepath.Join(r.Home, "worktrees", ref)
+	if _, err := os.Stat(worktree); errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	clone, ok := r.repo(repo)
+	if !ok {
+		r.Logger.Error("remove worktree", "work_item", ref, "err", "no clone of "+repo+" is in the config")
+		return
+	}
+	if out, err := git(ctx, clone.Path, "worktree", "remove", "--force", worktree); err != nil {
+		r.Logger.Error("remove worktree", "work_item", ref, "err", err, "output", out)
+	}
 }
 
 func (r *Runner) maxWorking() int {

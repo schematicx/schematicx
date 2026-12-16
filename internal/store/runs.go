@@ -201,6 +201,19 @@ func (s *Store) SetRunTokens(ctx context.Context, runID int64, usage run.Usage) 
 	return nil
 }
 
+// ListRunningRuns returns every running run with its work item's reference and repository, oldest first.
+func (s *Store) ListRunningRuns(ctx context.Context) ([]run.RunningRun, error) {
+	rows, err := New(s.reader).ListRunningRuns(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list running runs: %w", err)
+	}
+	runs := make([]run.RunningRun, 0, len(rows))
+	for _, row := range rows {
+		runs = append(runs, run.RunningRun{ID: row.ID, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo})
+	}
+	return runs, nil
+}
+
 // WorkItemRun is a work item with its latest run, when it has one.
 type WorkItemRun struct {
 	Item workitem.WorkItem

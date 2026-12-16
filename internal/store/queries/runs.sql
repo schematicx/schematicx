@@ -47,3 +47,9 @@ WHERE runs.id = (SELECT MAX(r.id) FROM runs r WHERE r.work_item_id = runs.work_i
 
 -- name: SetRunTokens :execrows
 UPDATE runs SET input_tokens = ?, output_tokens = ? WHERE id = ?;
+
+-- name: ListRunningRuns :many
+SELECT runs.id, work_items.letter, work_items.number, work_items.repo FROM runs
+JOIN work_items ON work_items.id = runs.work_item_id
+WHERE runs.status = 'running'
+ORDER BY runs.id;
