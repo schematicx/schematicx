@@ -139,9 +139,10 @@ export function applyWorkItemEvent(item: WorkItemDetail, event: WorkItemEventWir
   const status = event.type === "status" ? shownStatus(event.status) : item.status;
   const chat: ChatEntry[] = status === "running" ? [...said, { kind: "thinking" }] : said;
   const next: WorkItemDetail = { ...item, status, chat };
-  // A hold on GitHub waits after the agent's done entry; a question to the person waits after the question.
+  // Only a question to the person waits right after the question; every other wait, after a done or event entry, is a
+  // hold on GitHub.
   if (event.type === "status") {
-    if (status === "waiting" && said.at(-1)?.kind === "done") next.waitingOnGitHub = true;
+    if (status === "waiting" && said.at(-1)?.kind !== "message") next.waitingOnGitHub = true;
     else delete next.waitingOnGitHub;
   }
   return next;
