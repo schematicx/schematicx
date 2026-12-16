@@ -49,6 +49,9 @@ type Store interface {
 	StartRun(ctx context.Context, letter string, number int, at time.Time, first Entry) (runID, seq int64, err error)
 	AddRunEntry(ctx context.Context, runID int64, e Entry) (int64, error)
 	SetRunTokens(ctx context.Context, runID int64, usage Usage) error
+	// BranchMade reports whether an earlier run of run runID's work item made its branch; MarkBranchMade records it.
+	BranchMade(ctx context.Context, runID int64) (bool, error)
+	MarkBranchMade(ctx context.Context, runID int64) error
 	// EndRunWithEntry appends last and ends the running run with status in one change, returning both seqs.
 	EndRunWithEntry(ctx context.Context, runID int64, last Entry, status Status, reason string, at time.Time) (
 		entrySeq, endSeq int64, err error)
@@ -364,9 +367,19 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	}
 	ref := w.Ref()
 	worktree := filepath.Join(r.Home, "worktrees", ref)
-	if out, err := addWorktree(ctx, repo.Path, "schematicx/"+ref, worktree); err != nil {
+	storeCtx := context.WithoutCancel(ctx)
+	branchMade, err := r.Store.BranchMade(storeCtx, runID)
+	if err != nil {
+		return "", nil, err
+	}
+	if out, err := addWorktree(ctx, repo.Path, "schematicx/"+ref, worktree, branchMade); err != nil {
 		log.Error("add worktree", "err", err, "output", out)
 		return fmt.Sprintf("Could not add a git worktree for %s: %s", ref, firstLine(out, err)), nil, nil
+	}
+	if !branchMade {
+		if err := r.Store.MarkBranchMade(storeCtx, runID); err != nil {
+			return "", nil, err
+		}
 	}
 	defer func() {
 		if out, err := git(context.WithoutCancel(ctx), repo.Path, "worktree", "remove", "--force", worktree); err != nil {
@@ -565,9 +578,13 @@ func (r *Runner) repo(github string) (config.Repo, bool) {
 	return config.Repo{}, false
 }
 
-// addWorktree checks branch out at worktree, creating the branch from the clone's HEAD when it is new. An existing
-// branch, such as an earlier run's, keeps its commits: a retry goes on from them.
-func addWorktree(ctx context.Context, clone, branch, worktree string) (string, error) {
+// addWorktree checks branch out at worktree. When an earlier run of the work item made the branch, it keeps its
+// commits so a retry goes on from them; else the branch is made new from the clone's HEAD, and git refuses a branch of
+// that name that is already there, as it is not this work item's.
+func addWorktree(ctx context.Context, clone, branch, worktree string, branchMade bool) (string, error) {
+	if !branchMade {
+		return git(ctx, clone, "worktree", "add", "-b", branch, worktree)
+	}
 	if _, err := git(ctx, clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
 		return git(ctx, clone, "worktree", "add", worktree, branch)
 	}

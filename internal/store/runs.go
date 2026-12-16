@@ -220,6 +220,31 @@ func finishRun(ctx context.Context, q *Queries, runID int64, status run.Status, 
 	return seq, nil
 }
 
+// BranchMade reports whether an earlier run of run runID's work item made its branch; an unknown run answers
+// ErrNotFound.
+func (s *Store) BranchMade(ctx context.Context, runID int64) (bool, error) {
+	made, err := New(s.reader).WorkItemBranchMadeForRun(ctx, runID)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("read branch of run %d: %w", runID, err)
+	}
+	return made != 0, nil
+}
+
+// MarkBranchMade records that run runID made its work item's branch; an unknown run answers ErrNotFound.
+func (s *Store) MarkBranchMade(ctx context.Context, runID int64) error {
+	n, err := New(s.writer).MarkWorkItemBranchMadeForRun(ctx, runID)
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("mark branch of run %d: %w", runID, err)
+	}
+	return nil
+}
+
 // SetRunTokens stores the input and output tokens of run runID's result; an unknown run answers ErrNotFound.
 func (s *Store) SetRunTokens(ctx context.Context, runID int64, usage run.Usage) error {
 	n, err := New(s.writer).SetRunTokens(ctx, SetRunTokensParams{

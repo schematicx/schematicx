@@ -64,4 +64,5 @@ type WorkItem struct {
 	Station        string
 	CreatedAt      string
 	Seq            int64
+	BranchMade     int64
 }

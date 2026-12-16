@@ -722,33 +722,73 @@ func testdataPath(t *testing.T, name string) string {
 	return path
 }
 
-func TestRunOnce_GoesOnFromTheCommitsOfAnExistingBranch(t *testing.T) {
-	// Given a clone whose branch schematicx/G-1 holds an earlier commit that its HEAD lacks, and a claude that notes
-	// the commit it starts on
+func TestRunOnce_RefusesABranchOfItsNameThatItDidNotMakeWithoutStartingClaude(t *testing.T) {
+	// Given a clone that already has a branch schematicx/G-1 holding a commit its HEAD lacks, and a claude that counts
+	// its calls
 	f := newFixture(t, "")
 	gitIn(t, f.clone, "checkout", "--quiet", "-b", "schematicx/G-1")
 	gitIn(t, f.clone, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty",
-		"-m", "earlier work")
-	earlier := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", "HEAD"))
+		"-m", "someone else's work")
+	theirs := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", "HEAD"))
 	gitIn(t, f.clone, "checkout", "--quiet", "-")
-	seen := filepath.Join(t.TempDir(), "seen")
-	fakeClaudeScript(t, "git rev-parse HEAD > '"+seen+"'\ncat '"+testdataPath(t, "success.jsonl")+"'")
+	calls := filepath.Join(t.TempDir(), "calls")
+	fakeClaudeScript(t, "echo call >> '"+calls+"'\ncat '"+testdataPath(t, "success.jsonl")+"'")
 
-	// When the runner runs once
+	// When the runner runs G-1's first run
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then claude started on the earlier commit and the branch still holds it
-	data, err := os.ReadFile(seen)
+	// Then the run failed on the worktree, claude never ran and the branch still holds its commit
+	d := detail(t, f.store)
+	if d.Run.Status != run.Failed || !strings.HasPrefix(d.Run.FailureReason, "Could not add a git worktree for G-1") {
+		t.Errorf("run = %+v, want failed adding the worktree", d.Run)
+	}
+	if _, err := os.Stat(calls); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("claude calls file: %v, want claude never run", err)
+	}
+	if tip := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", "schematicx/G-1")); tip != theirs {
+		t.Errorf("schematicx/G-1 = %s, want its own commit %s", tip, theirs)
+	}
+}
+
+func TestRetry_GoesOnFromTheCommitOfTheFailedRun(t *testing.T) {
+	// Given G-1 whose first run committed on its branch and then failed, with a claude that notes the commit it starts
+	// on when called again
+	f := newFixture(t, "")
+	dir := t.TempDir()
+	calls, first, second := filepath.Join(dir, "calls"), filepath.Join(dir, "first"), filepath.Join(dir, "second")
+	fakeClaudeScript(t, "echo call >> '"+calls+"'\n"+
+		"if [ \"$(wc -l < '"+calls+"')\" -eq 1 ]; then\n"+
+		"  git -c user.name=test -c user.email=test commit --quiet --allow-empty -m 'first run'\n"+
+		"  git rev-parse HEAD > '"+first+"'; exit 1\nfi\n"+
+		"git rev-parse HEAD > '"+second+"'\ncat '"+testdataPath(t, "success.jsonl")+"'")
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("first RunOnce: %v", err)
+	}
+
+	// When retrying G-1 and running once more
+	if err := f.runner.Retry(t.Context(), "g", 1); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("second RunOnce: %v", err)
+	}
+
+	// Then the retry started on the first run's commit and ended done
+	committed, err := os.ReadFile(first)
 	if err != nil {
-		t.Fatalf("read the commit claude saw: %v", err)
+		t.Fatalf("read the first run's commit: %v", err)
 	}
-	if got := strings.TrimSpace(string(data)); got != earlier {
-		t.Errorf("claude started on %s, want the earlier commit %s", got, earlier)
+	seen, err := os.ReadFile(second)
+	if err != nil {
+		t.Fatalf("read the commit the retry saw: %v", err)
 	}
-	if tip := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", "schematicx/G-1")); tip != earlier {
-		t.Errorf("schematicx/G-1 = %s, want the earlier commit %s", tip, earlier)
+	if strings.TrimSpace(string(seen)) != strings.TrimSpace(string(committed)) {
+		t.Errorf("retry started on %s, want the first run's commit %s", seen, committed)
+	}
+	if d := detail(t, f.store); d.Run.Status != run.Done {
+		t.Errorf("retry run = %+v, want done", d.Run)
 	}
 }
 

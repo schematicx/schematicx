@@ -49,7 +49,7 @@ func (q *Queries) EndRun(ctx context.Context, arg EndRunParams) (int64, error) {
 }
 
 const getWorkItemByRef = `-- name: GetWorkItemByRef :one
-SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq FROM work_items WHERE letter = ? AND number = ?
+SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made FROM work_items WHERE letter = ? AND number = ?
 `
 
 type GetWorkItemByRefParams struct {
@@ -74,6 +74,7 @@ func (q *Queries) GetWorkItemByRef(ctx context.Context, arg GetWorkItemByRefPara
 		&i.Station,
 		&i.CreatedAt,
 		&i.Seq,
+		&i.BranchMade,
 	)
 	return i, err
 }
@@ -269,7 +270,7 @@ func (q *Queries) ListRunningRuns(ctx context.Context) ([]ListRunningRunsRow, er
 }
 
 const listWaitingWorkItems = `-- name: ListWaitingWorkItems :many
-SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq FROM work_items
+SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made FROM work_items
 WHERE NOT EXISTS (SELECT 1 FROM runs WHERE runs.work_item_id = work_items.id)
     OR (SELECT runs.status FROM runs WHERE runs.work_item_id = work_items.id ORDER BY runs.id DESC LIMIT 1) = 'queued'
 ORDER BY created_at, id
@@ -298,6 +299,7 @@ func (q *Queries) ListWaitingWorkItems(ctx context.Context) ([]WorkItem, error) 
 			&i.Station,
 			&i.CreatedAt,
 			&i.Seq,
+			&i.BranchMade,
 		); err != nil {
 			return nil, err
 		}
@@ -310,6 +312,19 @@ func (q *Queries) ListWaitingWorkItems(ctx context.Context) ([]WorkItem, error) 
 		return nil, err
 	}
 	return items, nil
+}
+
+const markWorkItemBranchMadeForRun = `-- name: MarkWorkItemBranchMadeForRun :execrows
+UPDATE work_items SET branch_made = 1
+WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?)
+`
+
+func (q *Queries) MarkWorkItemBranchMadeForRun(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markWorkItemBranchMadeForRun, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setRunTokens = `-- name: SetRunTokens :execrows
@@ -346,6 +361,19 @@ func (q *Queries) StartQueuedRun(ctx context.Context, arg StartQueuedRunParams) 
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const workItemBranchMadeForRun = `-- name: WorkItemBranchMadeForRun :one
+SELECT work_items.branch_made FROM work_items
+JOIN runs ON runs.work_item_id = work_items.id
+WHERE runs.id = ?
+`
+
+func (q *Queries) WorkItemBranchMadeForRun(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, workItemBranchMadeForRun, id)
+	var branch_made int64
+	err := row.Scan(&branch_made)
+	return branch_made, err
 }
 
 const workItemIDByRef = `-- name: WorkItemIDByRef :one

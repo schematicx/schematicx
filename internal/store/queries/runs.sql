@@ -53,3 +53,12 @@ SELECT runs.id, work_items.letter, work_items.number, work_items.repo FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE runs.status = 'running'
 ORDER BY runs.id;
+
+-- name: WorkItemBranchMadeForRun :one
+SELECT work_items.branch_made FROM work_items
+JOIN runs ON runs.work_item_id = work_items.id
+WHERE runs.id = ?;
+
+-- name: MarkWorkItemBranchMadeForRun :execrows
+UPDATE work_items SET branch_made = 1
+WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?);
