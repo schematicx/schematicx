@@ -173,8 +173,7 @@ func initHome(opts initOptions, stdin io.Reader, stdout, stderr io.Writer, logge
 		fmt.Fprintln(stdout, claudeStatus(ctx))
 	}
 	// The token is already stored, so it is printed even when the config fails, or it would be lost.
-	fmt.Fprintf(stdout, "\naccess token:\n%s\n", token)
-	fmt.Fprintln(stdout, "This token isn't shown again; `schematicx token reset` makes a new one.")
+	printToken(stdout, token)
 	if configErr != nil {
 		fmt.Fprintln(stderr, configErr)
 		return 1
@@ -262,8 +261,8 @@ func writeConfig(paths homePaths, repo config.Repo, definitionDir string) error 
 	})
 }
 
-// replaceToken migrates the database and stores the hash of a new access token, returning the token so the caller
-// can print it; the token must never reach the logger or an error.
+// replaceToken migrates the database, stores the hash of a new access token and ends every session, returning the
+// token so the caller can print it; the token must never reach the logger or an error.
 func replaceToken(ctx context.Context, database string, logger *slog.Logger) (string, error) {
 	s, err := store.Open(ctx, database)
 	if err != nil {
@@ -280,12 +279,17 @@ func replaceToken(ctx context.Context, database string, logger *slog.Logger) (st
 	return token, nil
 }
 
+func printToken(stdout io.Writer, token string) {
+	fmt.Fprintf(stdout, "\naccess token:\n%s\n", token)
+	fmt.Fprintln(stdout, "This token isn't shown again; `schematicx token reset` makes a new one.")
+}
+
 func storeNewToken(ctx context.Context, s *store.Store) (string, error) {
 	token, err := access.NewToken()
 	if err != nil {
 		return "", err
 	}
-	if err := s.SetAccessTokenHash(ctx, access.Hash(token), time.Now()); err != nil {
+	if err := s.ReplaceAccessToken(ctx, access.Hash(token), time.Now()); err != nil {
 		return "", err
 	}
 	return token, nil
