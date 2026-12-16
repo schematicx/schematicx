@@ -1,12 +1,14 @@
 package run_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -453,5 +455,172 @@ func TestSpawn_ChecksAReadOnlySpawnOutWithoutABranchAndReportsBranchNone(t *test
 	}
 	if prompt := starts.read(t, "prompt"); !strings.Contains(prompt, labelResult) {
 		t.Errorf("build's resumed prompt = %q, want the result %q", prompt, labelResult)
+	}
+}
+
+// failingSpawnClaude puts a claude first on PATH whose build agent, started fresh, spawns a label review and waits,
+// and resumed, records its prompt in dir and finishes. The review, and its finish reminder, run spawned and then print
+// the recorded successful stream.
+func failingSpawnClaude(t *testing.T, dir, spawned string) {
+	t.Helper()
+	fakeClaudeStream(t, "success.jsonl", `case "$prompt" in
+*'<spawn_message>'*|*'You ended your turn without calling'*)
+`+spawned+` ;;
+*)
+if [ -z "$resume" ]; then
+tool spawn '`+labelSpawnArgs+`'
+tool wait '{}'
+else
+printf '%s' "$prompt" > '`+dir+`/prompt'
+finish_ok
+fi ;;
+esac`)
+}
+
+func TestSpawn_ResumesTheSpawnerWithAFailedSpawnsReasonWhileTheWorkItemStaysAtBuild(t *testing.T) {
+	cases := []struct {
+		name    string
+		spawned func(t *testing.T) string
+		reason  string
+	}{
+		{
+			name:    "claude exits non-zero",
+			spawned: func(*testing.T) string { return "echo 'review broke' >&2\nexit 3" },
+			reason:  "review broke",
+		},
+		{
+			name:    "time limit",
+			spawned: func(*testing.T) string { return "sleep 30" },
+			reason:  "stopped at the time limit of 1s",
+		},
+		{
+			name:    "no finish after the reminder",
+			spawned: func(*testing.T) string { return ":" },
+			reason:  "the agent ended its turn without calling finish",
+		},
+		{
+			name: "I stopped",
+			spawned: func(t *testing.T) string {
+				return "cat '" + testdataPath(t, "stopped.jsonl") + "'\nexit 0"
+			},
+			reason: "I stopped: the issue names a file that is not in the repository.",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given G-1 at build, a build agent that spawns a review with a time limit of 1s and waits, and a review
+			// agent that fails as the case says
+			f := newFixture(t, "")
+			withSpawns(t, f)
+			f.runner.Definition.Factories[0].Stations[1].TimeLimit = time.Second
+			dir := t.TempDir()
+			failingSpawnClaude(t, dir, tc.spawned(t))
+
+			// When the runner runs once
+			if err := f.runner.RunOnce(t.Context()); err != nil {
+				t.Fatalf("RunOnce: %v", err)
+			}
+
+			// Then the review run failed with the reason, Build was resumed with it as Outcome: failed, and G-1 stayed
+			// at build
+			runs := runsOfG1(t, f)
+			if len(runs) != 2 || runs[1].Status != run.Failed || runs[1].FailureReason != tc.reason {
+				t.Errorf("runs = %+v, want build and a review failed with %q", runs, tc.reason)
+			}
+			want := resultsIntro + "Station: review\nTitle: Review the label\nOutcome: failed\nBranch: none\nReason: " +
+				tc.reason + "\n</spawn_results>"
+			if diff := cmp.Diff(want, readNote(t, dir, "prompt")); diff != "" {
+				t.Errorf("resumed prompt (-want +got):\n%s", diff)
+			}
+			if station := detail(t, f.store).Item.Station; station != "build" {
+				t.Errorf("G-1 at %s, want build", station)
+			}
+		})
+	}
+}
+
+// askingSpawnClaude puts a claude first on PATH, writing what it sees into dir. Build, started fresh, spawns a label
+// review and waits; resumed, it notes its prompt in build-prompt and finishes. The review notes its branch and folder in
+// review-start and asks the person; resumed with the reply, it notes its --resume, branch and folder in review-resume
+// and finishes approved, the answer in finish.
+func askingSpawnClaude(t *testing.T, dir string) {
+	t.Helper()
+	note := `echo "$(git symbolic-ref --short HEAD) $(pwd)" > '` + dir + `/`
+	stream := testdataPath(t, "success.jsonl")
+	fakeClaudeScript(t, `sed -n 1p '`+stream+`'
+case "$prompt" in
+*'<person_reply>'*)
+`+note+`review-resume'
+printf '%s' "$resume" > '`+dir+`/review-session'
+finish '`+approvedArgs+`' '`+dir+`/finish' ;;
+*'<spawn_message>'*)
+`+note+`review-start'
+tool ask_person '{"question":"Which colour?"}' ;;
+*)
+if [ -z "$resume" ]; then
+tool spawn '`+labelSpawnArgs+`'
+tool wait '{}'
+else
+printf '%s' "$prompt" > '`+dir+`/build-prompt'
+finish_ok
+fi ;;
+esac
+sed -n 3p '`+stream+`'`)
+}
+
+func TestSpawn_ParksOnlyTheAskingSpawnAndAReplyResumesItBeforeItsSpawner(t *testing.T) {
+	// Given G-1 at build, a build agent that spawns a writing review and waits, and a review agent that asks the person
+	// and finishes approved once replied to
+	f := newFixture(t, "")
+	withStations(t, f,
+		definition.Station{Name: "build", Next: to(run.End), Spawns: []string{"review"}},
+		definition.Station{
+			Name: "review", Tools: append(slices.Clone(writingTools), definition.Tool{Name: "ask_person"}),
+			Next: definition.Next{Outcomes: map[string]string{"approved": run.End, "changes": "build"}},
+		},
+	)
+	dir := t.TempDir()
+	askingSpawnClaude(t, dir)
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	parked := runsOfG1(t, f)
+	refusal := f.runner.Reply(t.Context(), "G", 1, "build", 1, "Go on.")
+
+	// When the person replies to review 1 and the runner runs once more
+	if err := f.runner.Reply(t.Context(), "G", 1, "review", 1, "Blue."); err != nil {
+		t.Fatalf("Reply: %v", err)
+	}
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the ask parked only the review while Build waited on it, a reply to Build was refused, the review resumed
+	// its session on its own branch and folder and finished as a spawn, and only then was Build resumed with its result
+	if len(parked) != 2 || parked[0].Status != run.Waiting || !parked[0].WaitsOnSpawns ||
+		parked[1].Status != run.Waiting || parked[1].Question != "Which colour?" {
+		t.Errorf("runs after the ask = %+v, want build waiting on spawns and review waiting on its question", parked)
+	}
+	if !errors.Is(refusal, run.ErrNotWaiting) {
+		t.Errorf("Reply to build 1 = %v, want ErrNotWaiting", refusal)
+	}
+	if start, resumed := readNote(t, dir, "review-start"), readNote(t, dir, "review-resume"); resumed != start ||
+		!strings.HasPrefix(start, "schematicx/G-1-spawn-review-1 ") {
+		t.Errorf("review resumed in %q, want where it started, %q, on its spawn branch", resumed, start)
+	}
+	if session := readNote(t, dir, "review-session"); session != sessionOfSuccess {
+		t.Errorf("review --resume = %q, want %s", session, sessionOfSuccess)
+	}
+	if answer := readToolAnswer(t, filepath.Join(dir, "finish")); answer.IsError ||
+		answer.Content[0].Text != "Done. Your result goes back to Build (1)." {
+		t.Errorf("review finish answer = %+v, want that the result goes back to Build (1)", answer)
+	}
+	want := resultsIntro + "Station: review\nTitle: Review the label\nOutcome: approved\n" +
+		"Branch: schematicx/G-1-spawn-review-1\nSummary: The label reads well.\n</spawn_results>"
+	if diff := cmp.Diff(want, readNote(t, dir, "build-prompt")); diff != "" {
+		t.Errorf("Build's resumed prompt (-want +got):\n%s", diff)
+	}
+	if runs := runsOfG1(t, f); len(runs) != 2 || runs[0].Status != run.Done || runs[1].Status != run.Done {
+		t.Errorf("runs = %+v, want build and review done", runs)
 	}
 }

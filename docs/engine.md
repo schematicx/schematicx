@@ -197,3 +197,23 @@ and a failed spawn has `Outcome: failed` and `Reason:` in place of `Summary:`. `
 `none` for a read-only spawn. Every value is escaped (`&`, `<` and `>`),
 so a summary cannot close the block. A collected spawn's result is given once; the spawner may spawn again and wait
 again.
+
+A spawn fails as any run does: claude exits non-zero, the time limit runs out, the agent ends without `finish` after
+the one reminder, or its last message starts with `I stopped:`. It ends `failed` with that reason and moves nothing
+and writes no label; its spawner gets it as `Outcome: failed` with the reason. Retry only ever looks at the work
+item's main line, so a failed spawn has no retry of its own: while its spawner waits, retrying the work item answers
+409.
+
+A restart fails a running spawn with `stopped by a restart`, as it does any running run, and removes the spawn's own
+worktree; its branch stays. A queued spawn stays queued, and a spawner waiting on its spawns stays waiting. On the
+next pass the spawner whose spawns have all ended is resumed with their results, and queued spawns start before new
+work items.
+
+### Spawned questions
+
+A spawned agent at a station that lists `ask_person` may ask the person as any agent does. Only the spawn waits: its
+spawner goes on, or keeps waiting on its spawns, and is resumed only after the spawn has ended. Nothing about the
+question is published on the work item's event stream. The person replies to the spawn by its station and agent
+number, through `POST /api/work-items/{id}/agents/{station}/{number}/reply`; the spawn then resumes its claude session
+in its own worktree, on its own branch, and still finishes as a spawn: its `finish` answers `Done. Your result goes
+back to <Spawner>.` and moves nothing. A spawner waiting on its spawns is not asking: a reply to it answers 409.

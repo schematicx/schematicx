@@ -46,7 +46,8 @@ func callAskPerson(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	if question == "" {
 		return refused("question must say what you need to know"), nil
 	}
-	if s.run.RunStation != s.run.Station {
+	// A spawn's station is never its work item's, and its spawner holds the work item there.
+	if s.run.Spawner == nil && s.run.RunStation != s.run.Station {
 		return refused(fmt.Sprintf("the ticket has moved from %s to %s, so you can no longer ask about it; "+
 			"end your turn", stationTitle(s.run.RunStation), stationTitle(s.run.Station))), nil
 	}
@@ -69,8 +70,10 @@ func callAskPerson(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 		return ToolResult{}, err
 	}
 	parked = true
-	entry.Seq = entrySeq
-	s.runner.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry})
-	s.runner.Events.Publish(Event{WorkItem: ref, Seq: waitSeq, Status: Waiting})
+	if s.run.Spawner == nil {
+		entry.Seq = entrySeq
+		s.runner.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry})
+		s.runner.Events.Publish(Event{WorkItem: ref, Seq: waitSeq, Status: Waiting})
+	}
 	return ToolResult{Text: "Your turn ends now: stop without writing anything more."}, nil
 }
