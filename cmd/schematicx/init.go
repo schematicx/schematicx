@@ -2,13 +2,16 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
+	"time"
 
+	"github.com/schematicx/schematicx/internal/access"
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/store"
 )
@@ -22,8 +25,8 @@ type initOptions struct {
 
 var githubSlug = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
 
-// initHome creates the home: config.yaml naming the repository and the definition folder, the definition folder and
-// the migrated database. It returns 2 for a missing or malformed flag and 1 when anything else fails.
+// initHome creates the home: config.yaml naming the repository and the definition folder, the definition folder, the
+// migrated database and the access token, which it prints once and stores only as its hash. It returns 2 for a missing or malformed flag and 1 when anything else fails.
 func initHome(opts initOptions, stdout, stderr io.Writer, logger *slog.Logger) int {
 	if !githubSlug.MatchString(opts.github) {
 		fmt.Fprintf(stderr, "--github %q: want the GitHub repository as owner/repo\n", opts.github)
@@ -39,7 +42,7 @@ func initHome(opts initOptions, stdout, stderr io.Writer, logger *slog.Logger) i
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	paths, err := createHome(context.Background(), home, config.Repo{Path: repo, GitHub: opts.github}, logger)
+	paths, token, err := createHome(context.Background(), home, config.Repo{Path: repo, GitHub: opts.github}, logger)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -48,6 +51,8 @@ func initHome(opts initOptions, stdout, stderr io.Writer, logger *slog.Logger) i
 	fmt.Fprintf(stdout, "wrote config %s\n", paths.config)
 	fmt.Fprintf(stdout, "created definition folder %s\n", paths.definition)
 	fmt.Fprintf(stdout, "created database %s\n", paths.database)
+	fmt.Fprintf(stdout, "\naccess token:\n%s\n", token)
+	fmt.Fprintln(stdout, "This token isn't shown again; `schematicx token reset` makes a new one.")
 	return 0
 }
 
@@ -95,7 +100,8 @@ type homePaths struct {
 	database   string
 }
 
-func createHome(ctx context.Context, home string, repo config.Repo, logger *slog.Logger) (homePaths, error) {
+// createHome returns the access token so the caller can print it; the token must never reach the logger or an error.
+func createHome(ctx context.Context, home string, repo config.Repo, logger *slog.Logger) (homePaths, string, error) {
 	paths := homePaths{
 		config:     filepath.Join(home, "config.yaml"),
 		definition: filepath.Join(home, "definition"),
@@ -103,10 +109,10 @@ func createHome(ctx context.Context, home string, repo config.Repo, logger *slog
 	}
 	logger.Debug("creating home", "home", home)
 	if err := os.MkdirAll(home, 0o700); err != nil {
-		return paths, fmt.Errorf("create home %s: %w", home, err)
+		return paths, "", fmt.Errorf("create home %s: %w", home, err)
 	}
 	if err := os.MkdirAll(paths.definition, 0o755); err != nil {
-		return paths, fmt.Errorf("create definition folder %s: %w", paths.definition, err)
+		return paths, "", fmt.Errorf("create definition folder %s: %w", paths.definition, err)
 	}
 	c := config.Config{
 		Repos:           []config.Repo{repo},
@@ -115,14 +121,30 @@ func createHome(ctx context.Context, home string, repo config.Repo, logger *slog
 		SessionIdleDays: config.DefaultSessionIdleDays,
 	}
 	if err := config.Write(paths.config, c); err != nil {
-		return paths, err
+		return paths, "", err
 	}
 	s, err := store.Open(ctx, paths.database)
 	if err != nil {
-		return paths, err
+		return paths, "", err
 	}
+	token, err := storeNewToken(ctx, s)
+	if err != nil {
+		return paths, "", errors.Join(err, s.Close())
+	}
+	logger.Debug("stored access token hash", "database", paths.database)
 	if err := s.Close(); err != nil {
-		return paths, fmt.Errorf("close database %s: %w", paths.database, err)
+		return paths, "", fmt.Errorf("close database %s: %w", paths.database, err)
 	}
-	return paths, nil
+	return paths, token, nil
+}
+
+func storeNewToken(ctx context.Context, s *store.Store) (string, error) {
+	token, err := access.NewToken()
+	if err != nil {
+		return "", err
+	}
+	if err := s.SetAccessTokenHash(ctx, access.Hash(token), time.Now()); err != nil {
+		return "", err
+	}
+	return token, nil
 }
