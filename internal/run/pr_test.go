@@ -411,3 +411,138 @@ func TestOpenPR_FallsBackToTheImplementsBodyWhenClaudeFails(t *testing.T) {
 		})
 	}
 }
+
+// pushFixture is a fixture whose implement station lists push_branch, reading the fake GitHub gh.
+func pushFixture(t *testing.T, gh *pullsGitHub) fixture {
+	t.Helper()
+	f := newFixture(t, "")
+	station := &f.runner.Definition.Factories[0].Stations[0]
+	station.Tools = append(station.Tools, definition.Tool{Name: "push_branch"})
+	server := httptest.NewServer(gh)
+	t.Cleanup(server.Close)
+	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	return f
+}
+
+// pushBranchRun runs G-1 with a claude that runs script, then calls push_branch with args, and answers its answer.
+func pushBranchRun(t *testing.T, f fixture, script, args string) toolAnswer {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "answer")
+	fakeClaudeStream(t, "success.jsonl", script+"\ntool push_branch '"+args+"' '"+out+"'")
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	return readToolAnswer(t, out)
+}
+
+// originBranch is the commit origin's branch points at, or "" when origin has no such branch.
+func originBranch(t *testing.T, f fixture) string {
+	t.Helper()
+	return strings.TrimSpace(gitIn(t, originOf(t, f.clone), "for-each-ref", "--format=%(objectname)",
+		"refs/heads/"+branch))
+}
+
+// moveOriginBranch points origin's branch at a new commit made beside the clone's HEAD, as another clone would.
+func moveOriginBranch(t *testing.T, f fixture) {
+	t.Helper()
+	other := strings.TrimSpace(gitIn(t, f.clone, "-c", "user.name=t", "-c", "user.email=t", "commit-tree",
+		"HEAD^{tree}", "-p", "HEAD", "-m", "other"))
+	gitIn(t, f.clone, "push", "--quiet", "origin", other+":refs/heads/"+branch)
+}
+
+func TestPushBranch_RefusesWithoutMovingTheRemoteBranch(t *testing.T) {
+	openPR := []map[string]any{ghPull(5, "open", false)}
+	tests := []struct {
+		name       string
+		pulls      []map[string]any
+		moveOrigin bool
+		script     string
+		args       string
+		want       string
+	}{
+		{
+			name: "an argument", pulls: openPR, script: commitScript("/dev/null"), args: `{"force":true}`,
+			want: "takes no arguments",
+		},
+		{name: "a dirty tree", pulls: openPR, script: "echo made > made.txt", args: "{}", want: "uncommitted changes"},
+		{
+			name: "no commits beyond the base", pulls: openPR, script: "true", args: "{}",
+			want: "no commits beyond origin/main",
+		},
+		{name: "no open PR", script: commitScript("/dev/null"), args: "{}", want: "call open_pr"},
+		{
+			name: "a rejected push", pulls: openPR, moveOrigin: true, script: commitScript("/dev/null"), args: "{}",
+			want: "[rejected]",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a station listing push_branch, a fake GitHub with the case's PRs, and origin's branch as it is
+			f := pushFixture(t, &pullsGitHub{pulls: tt.pulls})
+			if tt.moveOrigin {
+				moveOriginBranch(t, f)
+			}
+			before := originBranch(t, f)
+
+			// When the agent leaves its worktree so and calls push_branch
+			answer := pushBranchRun(t, f, tt.script, tt.args)
+
+			// Then the answer is a refusal naming why and origin's branch is unchanged
+			if !answer.IsError || !strings.Contains(answer.Content[0].Text, tt.want) {
+				t.Errorf("answer = %+v, want a refusal containing %q", answer, tt.want)
+			}
+			if got := originBranch(t, f); got != before {
+				t.Errorf("origin's %s = %q, want it unchanged at %q", branch, got, before)
+			}
+		})
+	}
+}
+
+func TestPushBranch_PushesANewCommitOntoTheOpenPR(t *testing.T) {
+	// Given a fake GitHub with PR #5 open for the branch and a claude that commits a file
+	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	head := filepath.Join(t.TempDir(), "head")
+
+	// When the agent calls push_branch
+	answer := pushBranchRun(t, f, commitScript(head), "{}")
+
+	// Then origin's branch is at the new commit and the answer names the commit and PR #5
+	commit := readFileTrimmed(t, head)
+	if got := originBranch(t, f); got != commit {
+		t.Errorf("origin's %s = %q, want the new commit %s", branch, got, commit)
+	}
+	if answer.IsError || !strings.Contains(answer.Content[0].Text, commit) ||
+		!strings.Contains(answer.Content[0].Text, "PR #5") {
+		t.Errorf("answer = %+v, want the pushed commit and PR #5", answer)
+	}
+}
+
+func TestFinish_IsRefusedWithAnUnpushedCommitAndAcceptedAfterPushBranch(t *testing.T) {
+	// Given a station listing push_branch, PR #5 open, and a claude that commits, finishes, pushes, finishes again
+	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	dir := t.TempDir()
+	early, pushed, late := filepath.Join(dir, "early"), filepath.Join(dir, "push"), filepath.Join(dir, "late")
+	finish := `{"summary":"Pushed the fix.","short":"pushed"}`
+	fakeClaudeStream(t, "success.jsonl", commitScript(filepath.Join(dir, "head"))+"\n"+
+		"finish '"+finish+"' '"+early+"'\ntool push_branch '{}' '"+pushed+"'\nfinish '"+finish+"' '"+late+"'")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the finish before push_branch is refused for the unpushed commit and the one after it is accepted
+	if answer := readToolAnswer(t, early); !answer.IsError ||
+		answer.Content[0].Text != "commits are not pushed yet: call push_branch" {
+		t.Errorf("first finish answer = %+v, want the unpushed refusal", answer)
+	}
+	if answer := readToolAnswer(t, pushed); answer.IsError {
+		t.Errorf("push_branch answer = %+v, want it pushed", answer)
+	}
+	if answer := readToolAnswer(t, late); answer.IsError {
+		t.Errorf("second finish answer = %+v, want it accepted", answer)
+	}
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Done {
+		t.Errorf("run = %+v, want done", d.Run)
+	}
+}

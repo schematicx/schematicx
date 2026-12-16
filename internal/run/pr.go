@@ -88,6 +88,84 @@ func callOpenPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	return ToolResult{Text: fmt.Sprintf("PR #%d is open: %s", existing.Number, existing.URL)}, nil
 }
 
+const pushBranchName = "push_branch"
+
+var pushBranchTool = mcpTool{
+	name:   pushBranchName,
+	listed: true,
+	info: func(definition.Station) ToolInfo {
+		return ToolInfo{
+			Name: pushBranchName,
+			Description: "Push your new commits on the work item's branch onto its open pull request. Never forces: " +
+				"a push the remote rejects is answered with git's message. Commit your work first; when the branch " +
+				"has no open PR, open_pr opens one. Takes no arguments.",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
+		}
+	},
+	call: callPushBranch,
+}
+
+func callPushBranch(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
+	if !noArguments(args) {
+		return refused("push_branch takes no arguments."), nil
+	}
+	if _, ok := s.runner.finishBox(s.run.ID); !ok {
+		return runEnded, nil
+	}
+	if s.runner.Pulls == nil {
+		return refused("push_branch cannot reach GitHub: no GitHub client is set up."), nil
+	}
+	target, refusal := s.prTarget(ctx)
+	if refusal != "" {
+		return refused("push_branch: " + refusal), nil
+	}
+	if refusal := pushChecks(ctx, target.worktree, target.branch, target.base); refusal != "" {
+		return refused("push_branch: " + refusal), nil
+	}
+	pr, err := s.runner.Pulls.FindPullRequest(ctx, s.run.Repo, target.owner, target.branch)
+	if err != nil {
+		return refused("push_branch could not read GitHub: " + firstLine(err.Error(), err)), nil
+	}
+	if pr == nil || pr.State != "open" {
+		return refused(fmt.Sprintf("push_branch: %s has no open PR to push onto: call open_pr to open one",
+			target.branch)), nil
+	}
+	if refusal := push(ctx, target.worktree, target.branch, target.base); refusal != "" {
+		return refused("push_branch: " + refusal), nil
+	}
+	head, err := git(ctx, target.worktree, "rev-parse", "HEAD")
+	if err != nil {
+		return refused("push_branch pushed " + target.branch + " but could not read HEAD: " + firstLine(head, err)), nil
+	}
+	return ToolResult{Text: fmt.Sprintf("Pushed %s to %s, PR #%d: %s", strings.TrimSpace(head), target.branch,
+		pr.Number, pr.URL)}, nil
+}
+
+// needsPush is why a finish at a station listing push_branch is refused, or "" when the worktree has nothing
+// unpushed or the station does not list push_branch.
+func (s ToolSet) needsPush(ctx context.Context) string {
+	if !slices.ContainsFunc(s.station.Tools, func(t definition.Tool) bool { return t.Name == pushBranchName }) {
+		return ""
+	}
+	const refusal = "commits are not pushed yet: call push_branch"
+	target, problem := s.prTarget(ctx)
+	if problem != "" {
+		return refusal + "; " + problem
+	}
+	status, err := git(ctx, target.worktree, "status", "--porcelain")
+	if err != nil {
+		return refusal + "; could not read the worktree's status: " + firstLine(status, err)
+	}
+	if strings.TrimSpace(status) != "" {
+		return "the worktree has uncommitted changes: commit them and call push_branch"
+	}
+	count, err := git(ctx, target.worktree, "rev-list", "--count", "origin/"+target.branch+"..HEAD")
+	if err != nil || strings.TrimSpace(count) != "0" {
+		return refusal
+	}
+	return ""
+}
+
 type prTarget struct {
 	worktree, branch, base, owner string
 }
