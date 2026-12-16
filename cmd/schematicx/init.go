@@ -40,8 +40,9 @@ var githubSlug = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`
 // config.yaml is left untouched unless force is set, which rewrites the config and replaces the token. With example
 // set, or with yes and no definition, it copies that embedded example into an empty definition folder; with
 // definition set, config.yaml points at that folder instead. A definition that does not read is reported without
-// failing init. Without github, the GitHub owner/repo comes from the clone's origin. It returns 2 for a malformed or
-// conflicting flag or a GitHub repository it cannot find, and 1 when anything else fails.
+// failing init, as is a claude that is missing or not signed in. Without github, the GitHub owner/repo comes from the
+// clone's origin. It returns 2 for a malformed or conflicting flag or a GitHub repository it cannot find, and 1 when
+// anything else fails.
 func initHome(opts initOptions, stdout, stderr io.Writer, logger *slog.Logger) int {
 	if opts.github != "" && !githubSlug.MatchString(opts.github) {
 		fmt.Fprintf(stderr, "--github %q: want the GitHub repository as owner/repo\n", opts.github)
@@ -118,6 +119,7 @@ func initHome(opts initOptions, stdout, stderr io.Writer, logger *slog.Logger) i
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	fmt.Fprintln(stdout, claudeStatus(ctx))
 	fmt.Fprintf(stdout, "\naccess token:\n%s\n", token)
 	fmt.Fprintln(stdout, "This token isn't shown again; `schematicx token reset` makes a new one.")
 	return 0
