@@ -527,6 +527,55 @@ func TestInit_ExampleKeepsANonEmptyDefinitionFolder(t *testing.T) {
 	}
 }
 
+func TestInit_ReportsTheProblemOfAKeptDefinitionWithoutFactories(t *testing.T) {
+	// Given a home whose definition folder holds only mine.yaml
+	home := t.TempDir()
+	defDir := filepath.Join(home, "definition")
+	writeFile(t, defDir, "mine.yaml", "name: mine\n")
+
+	// When running init --yes
+	code, stdout, stderr := runCommand("init", "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+
+	// Then init exits 0, prints a token, copies nothing and stderr names the definition folder
+	if code != 0 {
+		t.Fatalf("init = %d, stderr %q; want 0", code, stderr)
+	}
+	if tokenLine.FindString(stdout) == "" {
+		t.Errorf("stdout %q holds no token line", stdout)
+	}
+	entries, err := os.ReadDir(defDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "mine.yaml" {
+		t.Errorf("definition folder holds %v, want only mine.yaml", entries)
+	}
+	if !strings.Contains(stderr, defDir) {
+		t.Errorf("stderr %q does not name the definition folder %s", stderr, defDir)
+	}
+}
+
+func TestInit_ForceOverAKeptReadableDefinitionReportsNoProblem(t *testing.T) {
+	// Given a home set up by init --yes with the minimal example
+	home := t.TempDir()
+	args := []string{"--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes"}
+	mustInit(t, args...)
+
+	// When running init --force, which keeps the copied definition
+	code, stdout, stderr := runCommand(append(append([]string{"init"}, args...), "--force")...)
+
+	// Then init exits 0, keeps the definition and stderr holds no definition problem
+	if code != 0 {
+		t.Fatalf("init --force = %d, stderr %q; want 0", code, stderr)
+	}
+	if !strings.Contains(stdout, "kept") {
+		t.Errorf("stdout %q does not say the existing definition was kept", stdout)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want no definition problem", stderr)
+	}
+}
+
 func TestInit_DefinitionRecordsTheAbsolutePathAndCopiesNothing(t *testing.T) {
 	// Given an empty home and a definition folder elsewhere
 	home := t.TempDir()
