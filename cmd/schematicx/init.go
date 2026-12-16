@@ -1,0 +1,365 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/schematicx/schematicx/examples"
+	"github.com/schematicx/schematicx/internal/access"
+	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/store"
+)
+
+type initOptions struct {
+	home       string
+	repo       string
+	github     string
+	yes        bool
+	force      bool
+	example    string
+	definition string
+}
+
+const defaultExample = "minimal"
+
+var githubSlug = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
+
+// initHome creates the home: config.yaml naming the repository and the definition folder, the definition folder, the
+// migrated database and the access token, which it prints once and stores only as its hash. A home that already has
+// config.yaml is left untouched unless force is set, which rewrites the config and replaces the token. Without yes, it
+// asks on stdout and reads from stdin each value no flag gave: the repository, its GitHub owner/repo, whether to copy
+// the minimal example and, if not, the definition folder. With example set, or with yes and no definition, it copies
+// that embedded example into an empty definition folder; with definition set, config.yaml points at that folder
+// instead. A definition that does not read is reported without failing init, as is a claude that is missing or not
+// signed in. Without github, the GitHub owner/repo comes from the clone's origin. It returns 2 for a malformed or
+// conflicting flag or answer or a GitHub repository it cannot find, and 1 when anything else fails, including stdin
+// ending before a question without a default is answered.
+func initHome(opts initOptions, stdin io.Reader, stdout, stderr io.Writer, logger *slog.Logger) int {
+	if opts.github != "" && !githubSlug.MatchString(opts.github) {
+		fmt.Fprintf(stderr, "--github %q: want the GitHub repository as owner/repo\n", opts.github)
+		return 2
+	}
+	if opts.example != "" && opts.definition != "" {
+		fmt.Fprintln(stderr, "--example and --definition: pass one or the other")
+		return 2
+	}
+	if opts.example == "" && opts.definition == "" && opts.yes {
+		opts.example = defaultExample
+	}
+	if opts.example != "" {
+		names, err := exampleNames()
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if !slices.Contains(names, opts.example) {
+			fmt.Fprintf(stderr, "--example %q: no such example; available: %s\n", opts.example, strings.Join(names, ", "))
+			return 2
+		}
+	}
+	home, err := resolveHome(opts.home)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if !opts.force {
+		existing, err := homeExists(home)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if existing {
+			fmt.Fprintf(stdout, "home %s is already set up; `schematicx init --force` redoes it\n", home)
+			return 0
+		}
+	}
+	questions := prompter{in: bufio.NewReader(stdin), out: stdout}
+	if opts.repo == "" && !opts.yes {
+		cwd, err := filepath.Abs(".")
+		if err != nil {
+			fmt.Fprintf(stderr, "find the working directory: %v\n", err)
+			return 1
+		}
+		if opts.repo, err = questions.ask(repoQuestion, cwd); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
+	repo, err := repoDir(opts.repo)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	ctx := context.Background()
+	github := opts.github
+	if github == "" && opts.yes {
+		github, err = originGitHub(ctx, repo)
+		if err != nil {
+			fmt.Fprintf(stderr, "%v\nno GitHub repository found for --repo %s; pass --github owner/repo\n", err, repo)
+			return 2
+		}
+	}
+	if github == "" {
+		origin, _ := originGitHub(ctx, repo)
+		if github, err = questions.ask(githubQuestion, origin); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if !githubSlug.MatchString(github) {
+			fmt.Fprintf(stderr, "%s %q: want the GitHub repository as owner/repo\n", githubQuestion, github)
+			return 2
+		}
+	}
+	if opts.example == "" && opts.definition == "" {
+		copyMinimal, err := questions.askYesNo(exampleQuestion)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if copyMinimal {
+			opts.example = defaultExample
+		} else if opts.definition, err = questions.ask(definitionQuestion, ""); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
+	definitionDir := ""
+	if opts.definition != "" {
+		abs, err := filepath.Abs(opts.definition)
+		if err != nil {
+			fmt.Fprintf(stderr, "--definition %s: %v\n", opts.definition, err)
+			return 1
+		}
+		definitionDir = abs
+	}
+	repoConfig := config.Repo{Path: repo, GitHub: github}
+	paths := homePaths{
+		config:     filepath.Join(home, "config.yaml"),
+		definition: filepath.Join(home, "definition"),
+		database:   filepath.Join(home, "schematicx.db"),
+	}
+	if err := createFolders(home, paths.definition, logger); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "created home %s\n", home)
+	fmt.Fprintf(stdout, "created definition folder %s\n", paths.definition)
+	if err := setUpDefinition(opts.example, definitionDir, paths.definition, stdout, stderr); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	token, err := replaceToken(ctx, paths.database, logger)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "created database %s\n", paths.database)
+	// config.yaml marks the home as set up, so it is written last: a run that fails before it can simply be retried.
+	configErr := writeConfig(paths, repoConfig, definitionDir)
+	if configErr == nil {
+		fmt.Fprintf(stdout, "wrote config %s\n", paths.config)
+		fmt.Fprintln(stdout, claudeStatus(ctx))
+	}
+	// The token is already stored, so it is printed even when the config fails, or it would be lost.
+	fmt.Fprintf(stdout, "\naccess token:\n%s\n", token)
+	fmt.Fprintln(stdout, "This token isn't shown again; `schematicx token reset` makes a new one.")
+	if configErr != nil {
+		fmt.Fprintln(stderr, configErr)
+		return 1
+	}
+	return 0
+}
+
+func repoDir(path string) (string, error) {
+	if path == "" {
+		path = "."
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("--repo %s: %w", path, err)
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return "", fmt.Errorf("--repo %s: %w", abs, err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("--repo %s: not a directory", abs)
+	}
+	return abs, nil
+}
+
+// resolveHome picks the home from the flag, then SCHEMATICX_HOME, then ~/.schematicx, as an absolute path.
+func resolveHome(flagHome string) (string, error) {
+	home := flagHome
+	if home == "" {
+		home = os.Getenv("SCHEMATICX_HOME")
+	}
+	if home == "" {
+		userHome, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("find the home: %w", err)
+		}
+		home = filepath.Join(userHome, ".schematicx")
+	}
+	abs, err := filepath.Abs(home)
+	if err != nil {
+		return "", fmt.Errorf("home %s: %w", home, err)
+	}
+	return abs, nil
+}
+
+func homeExists(home string) (bool, error) {
+	path := filepath.Join(home, "config.yaml")
+	_, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check config %s: %w", path, err)
+	}
+	return true, nil
+}
+
+type homePaths struct {
+	config     string
+	definition string
+	database   string
+}
+
+func createFolders(home, definitionFolder string, logger *slog.Logger) error {
+	logger.Debug("creating home", "home", home)
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return fmt.Errorf("create home %s: %w", home, err)
+	}
+	if err := os.MkdirAll(definitionFolder, 0o755); err != nil {
+		return fmt.Errorf("create definition folder %s: %w", definitionFolder, err)
+	}
+	return nil
+}
+
+// writeConfig points config.yaml at definitionDir, or at the home's own definition folder when it is empty.
+func writeConfig(paths homePaths, repo config.Repo, definitionDir string) error {
+	if definitionDir == "" {
+		definitionDir = paths.definition
+	}
+	return config.Write(paths.config, config.Config{
+		Repos:           []config.Repo{repo},
+		Definition:      definitionDir,
+		Listen:          config.DefaultListen,
+		SessionIdleDays: config.DefaultSessionIdleDays,
+	})
+}
+
+// replaceToken migrates the database and stores the hash of a new access token, returning the token so the caller
+// can print it; the token must never reach the logger or an error.
+func replaceToken(ctx context.Context, database string, logger *slog.Logger) (string, error) {
+	s, err := store.Open(ctx, database)
+	if err != nil {
+		return "", err
+	}
+	token, err := storeNewToken(ctx, s)
+	if err != nil {
+		return "", errors.Join(err, s.Close())
+	}
+	logger.Debug("stored access token hash", "database", database)
+	if err := s.Close(); err != nil {
+		return "", fmt.Errorf("close database %s: %w", database, err)
+	}
+	return token, nil
+}
+
+func storeNewToken(ctx context.Context, s *store.Store) (string, error) {
+	token, err := access.NewToken()
+	if err != nil {
+		return "", err
+	}
+	if err := s.SetAccessTokenHash(ctx, access.Hash(token), time.Now()); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+func exampleNames() ([]string, error) {
+	entries, err := fs.ReadDir(examples.FS, ".")
+	if err != nil {
+		return nil, fmt.Errorf("list examples: %w", err)
+	}
+	var names []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			names = append(names, entry.Name())
+		}
+	}
+	return names, nil
+}
+
+// setUpDefinition copies example into homeDefinition when that folder is empty, then reads whichever definition the
+// config points at, printing its problems to stderr. Only a failure to copy is returned.
+func setUpDefinition(example, definitionDir, homeDefinition string, stdout, stderr io.Writer) error {
+	switch {
+	case definitionDir != "":
+		fmt.Fprintf(stdout, "definition points at %s\n", definitionDir)
+	case example != "":
+		empty, err := dirIsEmpty(homeDefinition)
+		if err != nil {
+			return err
+		}
+		if !empty {
+			fmt.Fprintf(stdout, "kept the existing definition in %s\n", homeDefinition)
+			return nil
+		}
+		if err := copyExample(example, homeDefinition); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "copied example %s into %s\n", example, homeDefinition)
+		definitionDir = homeDefinition
+	default:
+		return nil
+	}
+	if _, err := definition.Read(definitionDir); err != nil {
+		printDefinitionError(stderr, definitionDir, err)
+	}
+	return nil
+}
+
+func dirIsEmpty(dir string) (bool, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false, fmt.Errorf("read definition folder %s: %w", dir, err)
+	}
+	return len(entries) == 0, nil
+}
+
+func copyExample(example, dest string) error {
+	err := fs.WalkDir(examples.FS, example, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel := strings.TrimPrefix(strings.TrimPrefix(path, example), "/")
+		target := filepath.Join(dest, filepath.FromSlash(rel))
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		data, err := fs.ReadFile(examples.FS, path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0o644)
+	})
+	if err != nil {
+		return fmt.Errorf("copy example %s into %s: %w", example, dest, err)
+	}
+	return nil
+}

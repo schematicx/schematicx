@@ -13,14 +13,19 @@ const usage = `usage: schematicx <command> [arguments]
 
 commands:
   check [<folder>]   read a definition folder, or every folder under examples/
+  init [--home <dir>] [--repo <path>] [--github <owner/repo>] [--example <name> | --definition <path>]
+       [--yes] [--force]
+                     create the home with config.yaml, the database and the definition folder,
+                     copying an example definition or pointing at an existing one; without --yes,
+                     ask on stdin for each value no flag gave
 `
 
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, logger))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, logger))
 }
 
-func run(args []string, stdout, stderr io.Writer, logger *slog.Logger) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer, logger *slog.Logger) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -37,6 +42,25 @@ func run(args []string, stdout, stderr io.Writer, logger *slog.Logger) int {
 			return 2
 		}
 		return check(flags.Args(), stdout, stderr, logger)
+	case "init":
+		var opts initOptions
+		flags := flag.NewFlagSet("init", flag.ContinueOnError)
+		flags.SetOutput(stderr)
+		flags.Usage = func() { fmt.Fprint(stderr, usage) }
+		flags.StringVar(&opts.home, "home", "", "the home folder (default $SCHEMATICX_HOME, then ~/.schematicx)")
+		flags.StringVar(&opts.repo, "repo", "", "local path to a clone of the repository (default the working directory)")
+		flags.StringVar(&opts.github, "github", "", "the GitHub repository as owner/repo")
+		flags.BoolVar(&opts.yes, "yes", false, "answer yes to every question")
+		flags.StringVar(&opts.example, "example", "", "copy this built-in example into the home's definition folder")
+		flags.StringVar(&opts.definition, "definition", "", "use the definition in this folder instead of copying one")
+		flags.BoolVar(&opts.force, "force", false, "redo an existing home: rewrite config.yaml and replace the access token")
+		if err := flags.Parse(args[1:]); err != nil || flags.NArg() > 0 {
+			if err == nil {
+				fmt.Fprint(stderr, usage)
+			}
+			return 2
+		}
+		return initHome(opts, stdin, stdout, stderr, logger)
 	default:
 		fmt.Fprint(stderr, usage)
 		return 2
