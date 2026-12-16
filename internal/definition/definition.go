@@ -169,6 +169,7 @@ func Read(dir string) (Definition, error) {
 		}
 		def.Factories = append(def.Factories, r.readFactory(entry.Name()))
 	}
+	r.checkConsistency(def)
 	if len(r.problems) > 0 {
 		return def, r.problems
 	}
@@ -284,6 +285,61 @@ func (r *reader) checkKeys(file string, node *yaml.Node, allowed keys, prefix st
 		if below != nil && value.Kind == yaml.MappingNode {
 			r.checkKeys(file, value, below, prefix+key+".")
 		}
+	}
+}
+
+// checkConsistency runs the rules that span files, as the Kotlin engine's ValidateDefinition did.
+func (r *reader) checkConsistency(def Definition) {
+	letters := map[string]string{}
+	for _, factory := range def.Factories {
+		rel := "factories/" + factory.Key
+		if factory.Letter != "" {
+			if other, ok := letters[factory.Letter]; ok {
+				r.add(rel+"/factory.yaml", "letter", fmt.Sprintf("letter %s is also used by factory %s", factory.Letter, other))
+			} else {
+				letters[factory.Letter] = factory.Key
+			}
+		}
+		r.checkFactory(rel, factory)
+	}
+}
+
+func (r *reader) checkFactory(rel string, factory Factory) {
+	names := map[string]bool{"end": true}
+	for _, station := range factory.Stations {
+		names[station.Name] = true
+	}
+	labels := map[string]string{}
+	started := false
+	for _, station := range factory.Stations {
+		file := rel + "/stations/" + station.Name + ".md"
+		if station.Next.Station != "" && !names[station.Next.Station] {
+			r.add(file, "next", fmt.Sprintf("no station %s in factory %s", station.Next.Station, factory.Key))
+		}
+		outcomes := make([]string, 0, len(station.Next.Outcomes))
+		for outcome := range station.Next.Outcomes {
+			outcomes = append(outcomes, outcome)
+		}
+		sort.Strings(outcomes)
+		for _, outcome := range outcomes {
+			if target := station.Next.Outcomes[outcome]; !names[target] {
+				r.add(file, "next."+outcome, fmt.Sprintf("no station %s in factory %s", target, factory.Key))
+			}
+		}
+		on := station.StartsOn
+		if on.Label != "" || on.Schedule != "" || on.Manual {
+			started = true
+		}
+		if on.Label != "" {
+			if other, ok := labels[on.Label]; ok {
+				r.add(file, "starts_on.label", fmt.Sprintf("label %s also starts station %s", on.Label, other))
+			} else {
+				labels[on.Label] = station.Name
+			}
+		}
+	}
+	if !started {
+		r.add(rel+"/factory.yaml", "starts_on", "no station has starts_on, so nothing can start the factory")
 	}
 }
 
