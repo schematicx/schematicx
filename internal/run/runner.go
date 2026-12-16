@@ -543,26 +543,52 @@ func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, to
 	cmd := exec.CommandContext(procCtx, t.claude, args...)
 	cmd.Dir = t.dir
 	cmd.Env = t.env
-	stderr := &tailBuffer{max: maxStderrBytes}
-	cmd.Stderr = stderr
 	killGroupOnCancel(cmd)
-	// A grandchild holding a pipe open must not keep Wait blocked once claude is gone.
-	cmd.WaitDelay = time.Second
-	stdout, err := cmd.StdoutPipe()
+	cmd.WaitDelay = drainDelay
+	// Pipes of our own, not exec's, so Wait returns when claude exits even while a child of it holds them open.
+	stdout, stdoutW, err := os.Pipe()
 	if err != nil {
 		return turnEnd{startFailure: fmt.Sprintf("Could not start claude: %v", err)}, nil
 	}
-	if err := cmd.Start(); err != nil {
+	defer func() { _ = stdout.Close() }()
+	stderrR, stderrW, err := os.Pipe()
+	if err != nil {
+		_ = stdoutW.Close()
 		return turnEnd{startFailure: fmt.Sprintf("Could not start claude: %v", err)}, nil
 	}
+	defer func() { _ = stderrR.Close() }()
+	cmd.Stdout, cmd.Stderr = stdoutW, stderrW
+	startErr := cmd.Start()
+	_, _ = stdoutW.Close(), stderrW.Close()
+	if startErr != nil {
+		return turnEnd{startFailure: fmt.Sprintf("Could not start claude: %v", startErr)}, nil
+	}
+	stderr := &tailBuffer{max: maxStderrBytes}
+	stderrDone := make(chan struct{})
+	go func() {
+		defer close(stderrDone)
+		_, _ = io.Copy(stderr, stderrR)
+	}()
+	var waitErr error
+	exited := make(chan struct{})
+	go func() {
+		defer close(exited)
+		waitErr = cmd.Wait()
+	}()
+	drained := make(chan struct{})
+	defer close(drained)
+	go closeAfterDrain(exited, drained, stdout, stderrR)
+
 	parser, readErr := r.readStream(ctx, t.runID, t.ref, stdout, t.log)
 	if readErr != nil {
 		// Nobody reads claude's stdout any more, so it would block on a full pipe until the time limit.
 		kill(readErr)
-		_ = cmd.Wait()
+	}
+	<-exited
+	<-stderrDone
+	if readErr != nil {
 		return turnEnd{}, readErr
 	}
-	waitErr := cmd.Wait()
 	if usage, ok := parser.Result(); ok {
 		total.InputTokens += usage.InputTokens
 		total.OutputTokens += usage.OutputTokens
@@ -571,6 +597,27 @@ func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, to
 		}
 	}
 	return turnEnd{parser: parser, waitErr: waitErr, stderr: stderr.String()}, nil
+}
+
+// drainDelay is how long claude's output is still read after claude exits, for a child of it that inherited the pipes.
+const drainDelay = time.Second
+
+// closeAfterDrain closes files drainDelay after exited, so their readers end, unless done comes first.
+func closeAfterDrain(exited, done <-chan struct{}, files ...*os.File) {
+	select {
+	case <-exited:
+	case <-done:
+		return
+	}
+	timer := time.NewTimer(drainDelay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		for _, f := range files {
+			_ = f.Close()
+		}
+	case <-done:
+	}
 }
 
 // stopAfterFinish stops claude, as the time limit does, once FinishGrace has passed after finish ended the run.
@@ -640,7 +687,8 @@ func (b *tailBuffer) String() string {
 
 // readStream stores the entries of claude's output as they complete and returns the parser
 // that read them. The result's own done entry is not stored: a run's done entry holds the summary finish handed in.
-// Its error is only a failing store; a line it cannot read is logged and skipped.
+// Its error is only a failing store; a line it cannot read is logged and skipped. stdout closed under it ends the
+// stream as EOF does.
 func (r *Runner) readStream(ctx context.Context, runID int64, ref string, stdout io.Reader, log *slog.Logger) (
 	*StreamParser, error,
 ) {
@@ -666,7 +714,7 @@ func (r *Runner) readStream(ctx context.Context, runID int64, ref string, stdout
 			}
 		}
 		if readErr != nil {
-			if !errors.Is(readErr, io.EOF) {
+			if !errors.Is(readErr, io.EOF) && !errors.Is(readErr, os.ErrClosed) {
 				log.Warn("read claude output", "err", readErr)
 				// Drain the rest so claude is not blocked writing to a full pipe.
 				_, _ = io.Copy(io.Discard, stdout)
