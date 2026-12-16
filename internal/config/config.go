@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -32,16 +33,42 @@ type Repo struct {
 	GitHub string `yaml:"github"`
 }
 
-// Write writes c to path as YAML, readable only by the owner.
+// Write writes c to path as YAML, readable only by the owner. It writes a temporary file beside path and renames it
+// into place, so path never holds a partial config, and removes the temporary file when it fails.
 func Write(path string, c Config) error {
 	data, err := yaml.Marshal(c)
 	if err != nil {
 		return fmt.Errorf("encode config %s: %w", path, err)
 	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	if err := writeAtomically(path, data); err != nil {
 		return fmt.Errorf("write config %s: %w", path, err)
 	}
 	return nil
+}
+
+func writeAtomically(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	if err := writeAndClose(tmp, data); err != nil {
+		return errors.Join(err, os.Remove(tmp.Name()))
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return errors.Join(err, os.Remove(tmp.Name()))
+	}
+	return nil
+}
+
+// writeAndClose syncs before closing so a crash after the rename cannot leave an empty file at the final path.
+func writeAndClose(f *os.File, data []byte) error {
+	if _, err := f.Write(data); err != nil {
+		return errors.Join(err, f.Close())
+	}
+	if err := f.Sync(); err != nil {
+		return errors.Join(err, f.Close())
+	}
+	return f.Close()
 }
 
 // Load reads the config at path, rejecting unknown keys, and fills DefaultListen and DefaultSessionIdleDays where

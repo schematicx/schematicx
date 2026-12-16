@@ -33,6 +33,53 @@ func TestLoad_ReadsBackWhatWriteWrote(t *testing.T) {
 	}
 }
 
+func TestWrite_LeavesNoFileBehindWhenItCannotPutTheConfigInPlace(t *testing.T) {
+	// Given a folder where a non-empty directory stands at the config's path
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.MkdirAll(filepath.Join(path, "taken"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// When writing the config there
+	err := Write(path, Config{Definition: "/srv/home/definition"})
+
+	// Then it fails and the folder holds only that directory
+	if err == nil {
+		t.Fatal("write succeeded; want an error")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "config.yaml" {
+		t.Errorf("folder holds %v; want only config.yaml", entries)
+	}
+}
+
+func TestWrite_ReplacesAnExistingConfig(t *testing.T) {
+	// Given a config file that is already there
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := Write(path, Config{Definition: "/old"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// When writing a new config over it
+	err := Write(path, Config{Definition: "/new"})
+
+	// Then the file holds the new config
+	if err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got.Definition != "/new" {
+		t.Errorf("definition = %q, want /new", got.Definition)
+	}
+}
+
 func TestLoad_FillsTheDefaultsForMissingListenAndIdleDays(t *testing.T) {
 	// Given a config file without listen or session_idle_days
 	path := filepath.Join(t.TempDir(), "config.yaml")
