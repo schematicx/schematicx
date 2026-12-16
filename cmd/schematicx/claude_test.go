@@ -124,3 +124,43 @@ func TestInit_GivesUpOnAClaudeThatHangsAfterTheTimeout(t *testing.T) {
 		t.Errorf("stdout %q does not report the timeout", stdout)
 	}
 }
+
+func assertTokenBefore(t *testing.T, stdout, claudeLine string) {
+	t.Helper()
+	token := tokenLine.FindStringIndex(stdout)
+	if token == nil {
+		t.Fatalf("stdout %q holds no access token", stdout)
+	}
+	claude := strings.Index(stdout, claudeLine)
+	if claude < 0 {
+		t.Fatalf("stdout %q does not say %q", stdout, claudeLine)
+	}
+	if token[0] > claude {
+		t.Errorf("stdout %q shows the access token after the claude status, want before", stdout)
+	}
+}
+
+func TestInit_PrintsTheAccessTokenBeforeTheClaudeStatusWhenClaudeFails(t *testing.T) {
+	// Given a claude that is not signed in
+	fakeClaude(t, claudeLoggedOut)
+
+	// When running init
+	_, stdout := initForClaude(t)
+
+	// Then the access token is printed before the line telling to sign in
+	assertTokenBefore(t, stdout, "sign in")
+}
+
+func TestInit_PrintsTheAccessTokenBeforeTheClaudeStatusWhenClaudeHangs(t *testing.T) {
+	// Given a claude that sleeps and a short timeout
+	fakeClaude(t, claudeHangs)
+	saved := claudeCheckTimeout
+	claudeCheckTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { claudeCheckTimeout = saved })
+
+	// When running init
+	_, stdout := initForClaude(t)
+
+	// Then the access token is printed before the line reporting the timeout
+	assertTokenBefore(t, stdout, "timed out")
+}

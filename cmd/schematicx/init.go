@@ -166,18 +166,15 @@ func initHome(opts initOptions, stdin io.Reader, stdout, stderr io.Writer, logge
 		return 1
 	}
 	fmt.Fprintf(stdout, "created database %s\n", paths.database)
-	// config.yaml marks the home as set up, so it is written last: a run that fails before it can simply be retried.
-	configErr := writeConfig(paths, repoConfig, definitionDir)
-	if configErr == nil {
-		fmt.Fprintf(stdout, "wrote config %s\n", paths.config)
-		fmt.Fprintln(stdout, claudeStatus(ctx))
-	}
-	// The token is already stored, so it is printed even when the config fails, or it would be lost.
+	// The token is stored now, so it is shown at once; a failed config or interrupted claude check would lose it.
 	printToken(stdout, token)
-	if configErr != nil {
-		fmt.Fprintln(stderr, configErr)
+	// config.yaml marks the home as set up, so it is written last: a run that fails before it can simply be retried.
+	if err := writeConfig(paths, repoConfig, definitionDir); err != nil {
+		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	fmt.Fprintf(stdout, "wrote config %s\n", paths.config)
+	fmt.Fprintln(stdout, claudeStatus(ctx))
 	return 0
 }
 
