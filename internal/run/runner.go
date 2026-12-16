@@ -352,8 +352,10 @@ func (r *Runner) queueRun(ctx context.Context, letter string, number int, ref st
 }
 
 // Recover ends every run left running by an earlier process as failed with RestartReason and a failed entry saying
-// it, then removes those runs' worktrees and prunes each clone's worktree list. Call it before Run or RunOnce: a run
-// they started would be failed too. Its error is only a failing store; a worktree that will not go is logged.
+// it, then removes those runs' worktrees and prunes each clone's worktree list. Waiting runs, and their worktrees, are
+// left as they are: no process of theirs was lost, and a reply resumes them from the stored session. Call it before
+// Run or RunOnce: a run they started would be failed too. Its error is only a failing store; a worktree that will not
+// go is logged.
 func (r *Runner) Recover(ctx context.Context) error {
 	running, err := r.Store.ListRunningRuns(ctx)
 	if err != nil {

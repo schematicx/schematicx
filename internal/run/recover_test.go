@@ -13,7 +13,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // startRunningRun stores a running run of G-1 started an hour before now, as a process stopped mid-run leaves it.
@@ -258,5 +260,120 @@ func TestRecover_DoesNotClaimTheBranchOfADetachedWorktree(t *testing.T) {
 	}
 	if made {
 		t.Error("BranchMade = true, want false")
+	}
+}
+
+// restartedRunner is a fresh Runner over f's store and clone, with f's definition and its own MCP server, as the
+// process after a restart makes it.
+func restartedRunner(t *testing.T, f fixture) *run.Runner {
+	t.Helper()
+	runner := &run.Runner{
+		Store:      f.store,
+		Definition: f.runner.Definition,
+		Repos:      f.runner.Repos,
+		Home:       f.home,
+		Logger:     f.runner.Logger,
+		Now:        f.runner.Now,
+	}
+	serveMCP(t, f.store, runner)
+	return runner
+}
+
+func TestRecover_KeepsAWaitingRunWaitingWithItsWorktreeAndFailsTheRunningOne(t *testing.T) {
+	// Given G-1 whose agent asked the person and waits, and G-2 with a run left running
+	f := newFixture(t, "")
+	withAskPerson(f)
+	resumableClaude(t, "finish_ok")
+	parkG1(t, f)
+	worktree := filepath.Join(f.home, "worktrees", "G-1")
+	if _, err := os.Stat(worktree); err != nil {
+		t.Fatalf("G-1's worktree after parking: %v", err)
+	}
+	_, err := f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 8, Title: "Another", Body: "More.",
+		Author: "octocat", IssueCreatedAt: now.Add(-time.Hour), Station: "implement", CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("insert work item: %v", err)
+	}
+	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Another"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.store.StartRun(t.Context(), "G", 2, now.Add(-time.Hour), issue); err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+
+	// When a restarted runner recovers
+	if err := restartedRunner(t, f).Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+
+	// Then G-1 is still waiting with no failed entry and its worktree in place, and G-2 failed with the restart reason
+	d := detail(t, f.store)
+	if d.Run.Status != run.Waiting {
+		t.Errorf("G-1 run = %+v, want waiting", d.Run)
+	}
+	for _, e := range d.Entries {
+		if e.Kind == run.KindFailed {
+			t.Errorf("G-1 entries hold a failed entry %+v, want none", e)
+		}
+	}
+	if _, err := os.Stat(worktree); err != nil {
+		t.Errorf("stat G-1's worktree = %v, want it there", err)
+	}
+	if list := gitIn(t, f.clone, "worktree", "list"); !strings.Contains(list, worktree) {
+		t.Errorf("worktree list = %q, want it to name %s", list, worktree)
+	}
+	g2, err := f.store.WorkItemDetail(t.Context(), "G", 2)
+	if err != nil {
+		t.Fatalf("read G-2: %v", err)
+	}
+	if g2.Run.Status != run.Failed || g2.Run.FailureReason != "stopped by a restart" {
+		t.Errorf("G-2 run = %+v, want failed with %q", g2.Run, "stopped by a restart")
+	}
+}
+
+func TestRecover_LetsAReplyToARestartedRunnerResumeTheWaitingSession(t *testing.T) {
+	// Given G-1 at implement, which leads to review, whose agent asked the person in session S and waits, a
+	// restarted runner that recovered, and a claude that records its --resume and calls finish when resumed
+	f := newFixture(t, "")
+	withAskPerson(f)
+	stations := &f.runner.Definition.Factories[0].Stations
+	(*stations)[0].Next = definition.Next{Station: "review"}
+	*stations = append(*stations, definition.Station{
+		Name: "review", Tools: []definition.Tool{{Name: "ask_person"}}, Next: definition.Next{Station: run.End},
+		Prompt: "Review it.",
+	})
+	resumeFile := filepath.Join(t.TempDir(), "resume")
+	resumableClaude(t, `printf '%s' "$resume" > '`+resumeFile+`'
+finish_ok`)
+	parkG1(t, f)
+	restarted := restartedRunner(t, f)
+	if err := restarted.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+
+	// When the person replies to agent implement 1 through the restarted runner and it runs once
+	if err := restarted.Reply(t.Context(), "G", 1, "implement", 1, "Blue."); err != nil {
+		t.Fatalf("Reply: %v", err)
+	}
+	if err := restarted.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then claude resumed session S, and its finish ended implement 1 done and moved G-1 to review
+	if got := readFile(t, resumeFile); got != sessionOfSuccess {
+		t.Errorf("--resume = %q, want %s", got, sessionOfSuccess)
+	}
+	implement, err := f.store.AgentRun(t.Context(), "G", 1, "implement", 1)
+	if err != nil {
+		t.Fatalf("read implement 1: %v", err)
+	}
+	if implement.Run.Status != run.Done || implement.Run.Finish.Next != "review" {
+		t.Errorf("implement 1 = %+v, want done for review", implement.Run)
+	}
+	if d := detail(t, f.store); d.Item.Station != "review" {
+		t.Errorf("G-1 at %s, want review", d.Item.Station)
 	}
 }
