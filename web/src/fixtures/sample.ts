@@ -122,6 +122,7 @@ const BUILD_AGAIN: WorkItemDetail = {
   issueLabel: 'ready',
   banner: { title: 'Build (2) is running', body: 'Started at 10:30, running for 2m 10s. Open its chat to follow along.' },
   duration: '2m 10s · now',
+  pr: { number: 52, url: 'https://github.com/acme/layout-studio/pull/52' },
   agents: [
     { station: 'Build', number: 1, status: 'done', startTime: '10:00', endTime: '10:20', duration: '20m 00s', short: 'added the dialog' },
     { station: 'Review', number: 1, status: 'done', startTime: '10:20', endTime: '10:30', duration: '10m 00s', outcome: 'changes', short: 'asked for tests' },

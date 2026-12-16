@@ -304,13 +304,26 @@ type workItemDetailResponse struct {
 	Seq    int64       `json:"seq"`
 	Run    runWire     `json:"run"`
 	Agents []agentWire `json:"agents"`
+	PR     *prWire     `json:"pr,omitempty"`
+}
+
+type prWire struct {
+	Number int    `json:"number"`
+	URL    string `json:"url"`
+}
+
+func toPRWire(pr *store.PullRequest) *prWire {
+	if pr == nil {
+		return nil
+	}
+	return &prWire{Number: pr.Number, URL: pr.URL}
 }
 
 // getWorkItem handles GET /api/work-items/{id}, where id is a reference such as G-12 in either letter case: the work
-// item at the state of its latest run, its change count, that run with its entries, and its agents, one per visit to a
-// station, oldest first, each at the state of its latest run. A work item without a run yet shows a running run
-// without entries, started when it was admitted, and one running agent at its station, number 1. An unknown id
-// answers 404.
+// item at the state of its latest run, its change count, that run with its entries, its agents, one per visit to a
+// station, oldest first, each at the state of its latest run, and its PR when one is stored. A work item without a run
+// yet shows a running run without entries, started when it was admitted, and one running agent at its station, number
+// 1. An unknown id answers 404.
 func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
 	letter, number, ok := parseRef(r.PathValue("id"))
 	if !ok {
@@ -337,6 +350,7 @@ func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
 		Seq:          d.Seq,
 		Run:          runBody,
 		Agents:       toAgentWires(d.Item, d.Agents),
+		PR:           toPRWire(d.PR),
 	})
 }
 

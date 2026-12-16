@@ -2,6 +2,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { App } from "./App";
 import { fakeApi } from "./fixtures/fakeApi";
+import { WORK_ITEM_DETAILS } from "./fixtures/sample";
 import { parseRoute } from "./router";
 
 afterEach(() => {
@@ -62,4 +63,18 @@ test("Given a station with two agents When the chat address names an agent it ne
 
   // Then
   expect(await screen.findByTestId("work-item-not-found")).toBeTruthy();
+});
+
+test("Given the fixtures' w-1 with a PR When its page opens Then the source line links PR #<n> to the PR", async () => {
+  // Given
+  const hash = "#work-item/w-1";
+  const pr = WORK_ITEM_DETAILS["w-1"]!.pr!;
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  const link = await screen.findByTestId("work-item-pr-link");
+  expect(link.textContent).toBe(`PR #${pr.number}`);
+  expect(link.getAttribute("href")).toBe(pr.url);
 });
