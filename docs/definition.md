@@ -114,6 +114,8 @@ trusted_logins: [alice, bob]
 
 `open_pr` pushes the work item's branch to `origin` and opens a pull request from it into the repo's default branch, titled with the issue's title and with a body ending in `Closes #<n>`. It takes no arguments. It refuses, as an error answer with the reason, when the worktree is not on the work item's branch, has uncommitted changes, or has no commits beyond `origin/<default>`. It never force-pushes: a rejected push is an error answer carrying git's message. When the branch already has an open PR, `open_pr` pushes any new commits and answers that PR's number and URL without opening another; a closed or merged PR is refused. The PR's number and URL are stored on the work item. At a station that lists `open_pr`, `finish` is refused until the work item's PR is open.
 
+`push_branch` pushes new commits on the work item's branch onto its open pull request, for a station that comes back to a PR, such as build after review. It takes no arguments. It makes the same checks as `open_pr` (on the work item's branch, a clean tree, commits beyond `origin/<default>`), then refuses when the branch has no open PR, answering that `open_pr` opens one. It never force-pushes: a rejected push, such as when the remote branch has moved, is an error answer carrying git's message. It answers the pushed commit and the PR's number. At a station that lists `push_branch`, `finish` is refused while the worktree has anything unpushed: uncommitted changes, or commits that `origin/<branch>` does not have.
+
 ## pr-summary.md
 
 The prompt that writes the description of each PR the factory opens. Optional: without it, a built-in prompt is used.

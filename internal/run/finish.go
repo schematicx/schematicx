@@ -195,6 +195,9 @@ func callFinish(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	if refusal, err := s.needsOpenPR(ctx); err != nil || refusal != "" {
 		return refused(refusal), err
 	}
+	if refusal := s.needsPush(ctx); refusal != "" {
+		return refused(refusal), nil
+	}
 	f := Finish{
 		Summary: withNextLine(truncateRunes(summary, summaryLimit), next), Short: short, Outcome: outcome, Next: next,
 	}

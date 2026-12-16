@@ -116,7 +116,7 @@ func TestRunOnce_GivesClaudeTheTimeLimitAsItsMCPToolTimeout(t *testing.T) {
 }
 
 func TestRunOnce_FailsAStationWithADeferredToolWithoutStartingClaude(t *testing.T) {
-	for _, tool := range []string{"push_branch", "create_issue"} {
+	for _, tool := range []string{"merge_pr", "create_issue"} {
 		t.Run(tool, func(t *testing.T) {
 			// Given a station that lists the deferred tool, and a claude that counts its calls
 			f := newFixture(t, "")
