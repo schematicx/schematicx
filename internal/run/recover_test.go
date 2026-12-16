@@ -134,3 +134,40 @@ func TestRecover_LetsTheFailedRunBeRetried(t *testing.T) {
 		t.Errorf("run = %+v, want done", d.Run)
 	}
 }
+
+func TestRecover_LetsARetryGoOnFromTheBranchOfARunStoppedBeforeItWasRecorded(t *testing.T) {
+	// Given G-1 with a run left running whose worktree made schematicx/G-1 and committed on it, but was stopped
+	// before the branch was recorded, and a claude that notes the commit it starts on
+	f := newFixture(t, "")
+	startRunningRun(t, f)
+	worktree := filepath.Join(f.home, "worktrees", "G-1")
+	gitIn(t, f.clone, "worktree", "add", "--quiet", "-b", "schematicx/G-1", worktree)
+	gitIn(t, worktree, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty",
+		"-m", "stopped run")
+	stopped := strings.TrimSpace(gitIn(t, worktree, "rev-parse", "HEAD"))
+	seen := filepath.Join(t.TempDir(), "seen")
+	fakeClaudeScript(t, "git rev-parse HEAD > '"+seen+"'\ncat '"+testdataPath(t, "success.jsonl")+"'")
+
+	// When the runner recovers, G-1 is retried and the runner runs once
+	if err := f.runner.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	if err := f.runner.Retry(t.Context(), "G", 1); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the retry started on the stopped run's commit and ended done
+	data, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatalf("read the commit the retry saw: %v", err)
+	}
+	if got := strings.TrimSpace(string(data)); got != stopped {
+		t.Errorf("retry started on %s, want the stopped run's commit %s", got, stopped)
+	}
+	if d := detail(t, f.store); d.Run.Status != run.Done {
+		t.Errorf("retry run = %+v, want done", d.Run)
+	}
+}

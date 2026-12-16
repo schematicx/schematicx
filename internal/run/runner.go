@@ -226,6 +226,9 @@ func (r *Runner) Recover(ctx context.Context) error {
 		if err := r.end(ctx, rr.ID, ref, RestartReason, nil); err != nil {
 			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
 		}
+		if err := r.claimBranch(ctx, rr.ID, ref); err != nil {
+			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
+		}
 		r.removeWorktree(ctx, rr.Repo, ref)
 	}
 	if len(running) == 0 {
@@ -237,6 +240,24 @@ func (r *Runner) Recover(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// claimBranch records the work item ref's branch as made when its leftover worktree has schematicx/<ref> checked out:
+// a run stopped between making the branch and recording it would otherwise leave every retry refusing the branch.
+func (r *Runner) claimBranch(ctx context.Context, runID int64, ref string) error {
+	if !onBranch(ctx, filepath.Join(r.Home, "worktrees", ref), "schematicx/"+ref) {
+		return nil
+	}
+	return r.Store.MarkBranchMade(ctx, runID)
+}
+
+// onBranch reports whether worktree is there with branch checked out.
+func onBranch(ctx context.Context, worktree, branch string) bool {
+	if _, err := os.Stat(worktree); err != nil {
+		return false
+	}
+	out, err := git(ctx, worktree, "symbolic-ref", "--short", "HEAD")
+	return err == nil && strings.TrimSpace(out) == branch
 }
 
 // removeWorktree removes the worktree of the work item ref from the clone of repo, when it is still there.
