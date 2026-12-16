@@ -1210,6 +1210,45 @@ func TestRunOnce_SkipsALineOverTheLimitAndKeepsTheResultAfterIt(t *testing.T) {
 	}
 }
 
+func TestRunOnce_StoresALaterToolCallWhenAnEarlierOnesResultWasOverTheLimit(t *testing.T) {
+	// Given a claude whose first tool result is padded past 10 MiB and whose second tool call ends normally
+	f := newFixture(t, "")
+	fakeClaudeScript(t, "finish_ok\n"+
+		`echo '{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"a","name":"Read","input":{"file_path":"a.go"}}]}}'`+"\n"+
+		`printf '%s' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"'`+"\n"+
+		"head -c 11534336 /dev/zero | tr '\\0' a\n"+
+		`echo '"}]}}'`+"\n"+
+		`echo '{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","id":"b","name":"Read","input":{"file_path":"b.go"}}]}}'`+"\n"+
+		`echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b","content":"package b"}]}}'`+"\n"+
+		"cat '"+testdataPath(t, "success.jsonl")+"'")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run is done and its only tools entry is the second call's
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.Status != run.Done {
+		t.Fatalf("run = %+v, want done", d.Run)
+	}
+	var tools []run.ToolsData
+	for _, e := range d.Entries {
+		if e.Kind != run.KindTools {
+			continue
+		}
+		var data run.ToolsData
+		if err := json.Unmarshal(e.Data, &data); err != nil {
+			t.Fatalf("entry %s data %s: %v", e.Kind, e.Data, err)
+		}
+		tools = append(tools, data)
+	}
+	want := []run.ToolsData{{Tools: []run.ToolCall{{Name: "Read", Arg: "b.go", Detail: "package b", State: run.ToolOK}}}}
+	if diff := cmp.Diff(want, tools); diff != "" {
+		t.Errorf("tools entries (-want +got):\n%s", diff)
+	}
+}
+
 // failingPostCheckoutHook installs a post-checkout hook in f's clone that exits 1 while the returned flag file exists.
 func failingPostCheckoutHook(t *testing.T, f fixture) string {
 	t.Helper()

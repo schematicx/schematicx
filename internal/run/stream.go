@@ -180,10 +180,14 @@ func (p *StreamParser) user(l parsedLine, at time.Time) ([]Entry, error) {
 			p.resolve(c)
 		}
 	}
+	// A group whose result line was skipped never completes; it must not hold back the groups after it.
 	var entries []Entry
-	for len(p.pending) > 0 && p.pending[0].complete() {
-		g := p.pending[0]
-		p.pending = p.pending[1:]
+	var waiting []*toolGroup
+	for _, g := range p.pending {
+		if !g.complete() {
+			waiting = append(waiting, g)
+			continue
+		}
 		tools := make([]ToolCall, 0, len(g.calls))
 		for _, c := range g.calls {
 			tools = append(tools, c.call)
@@ -194,6 +198,7 @@ func (p *StreamParser) user(l parsedLine, at time.Time) ([]Entry, error) {
 		}
 		entries = append(entries, e)
 	}
+	p.pending = waiting
 	return entries, nil
 }
 
