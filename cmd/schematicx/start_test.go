@@ -503,9 +503,10 @@ func getDetail(t *testing.T, base string, cookie *http.Cookie) detailWire {
 	return d
 }
 
-func TestStart_FailsARunLeftRunningByARestartAndLetsItBeRetried(t *testing.T) {
-	// Given a home whose work item M-1 has a run held by a hanging claude when the server stops
-	clone := t.TempDir()
+// runHome is an initialised home serving the git clone of acme/widgets, whose fake GitHub admits issue 7 as M-1.
+func runHome(t *testing.T) (home, clone, token string, opts startOptions) {
+	t.Helper()
+	clone = t.TempDir()
 	for _, args := range [][]string{
 		{"init", "--quiet"},
 		{"-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "init"},
@@ -515,11 +516,8 @@ func TestStart_FailsARunLeftRunningByARestartAndLetsItBeRetried(t *testing.T) {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
-	dir := t.TempDir()
-	started, calls := filepath.Join(dir, "started"), filepath.Join(dir, "calls")
-	fakeClaudeOnPath(t, "[ \"$2\" = ok ] && exit 0\ntouch '"+started+"'; exec sleep 60")
-	home := t.TempDir()
-	token := tokenLine.FindString(mustInit(t, "--home", home, "--repo", clone, "--github", "acme/widgets", "--yes"))
+	home = t.TempDir()
+	token = tokenLine.FindString(mustInit(t, "--home", home, "--repo", clone, "--github", "acme/widgets", "--yes"))
 	fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("labels") != "factory:minimal" {
 			_, _ = io.WriteString(w, "[]")
@@ -528,18 +526,61 @@ func TestStart_FailsARunLeftRunningByARestartAndLetsItBeRetried(t *testing.T) {
 		_, _ = io.WriteString(w, `[{"number":7,"title":"Add a widget","body":"Please","created_at":"2026-12-01T10:00:00Z",`+
 			`"user":{"login":"octo"},"labels":[{"name":"factory:minimal"},{"name":"ready"}]}]`)
 	}))
-	defer fakeGitHub.Close()
-	opts := startOptions{
+	t.Cleanup(fakeGitHub.Close)
+	return home, clone, token, startOptions{
 		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
 	}
-	_, stop := startWithOptions(t, opts)
+}
+
+func waitForFile(t *testing.T, path string) {
+	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
-	for _, err := os.Stat(started); err != nil; _, err = os.Stat(started) {
+	for _, err := os.Stat(path); err != nil; _, err = os.Stat(path) {
 		if time.Now().After(deadline) {
-			t.Fatal("claude did not start")
+			t.Fatalf("%s did not appear", filepath.Base(path))
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+func TestStart_RefusesASecondServerOnTheSameHomeAndLeavesTheLiveRunAlone(t *testing.T) {
+	// Given a server on a home whose work item M-1 has a run held by a hanging claude
+	started := filepath.Join(t.TempDir(), "started")
+	fakeClaudeOnPath(t, "[ \"$2\" = ok ] && exit 0\ntouch '"+started+"'; exec sleep 60")
+	home, _, token, opts := runHome(t)
+	base, _ := startWithOptions(t, opts)
+	waitForFile(t, started)
+
+	// When a second server starts on the same home
+	var out, errOut bytes.Buffer
+	// A second server that wrongly serves returns at this deadline instead of hanging the test.
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	code := serveHome(ctx, opts, func(string) (net.Listener, error) {
+		var lc net.ListenConfig
+		return lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	}, &out, &errOut, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	// Then it returns 1 naming the busy home, and M-1's run is still running in its worktree
+	if code != 1 || !strings.Contains(errOut.String(), "already served") {
+		t.Errorf("second serveHome = %d, stderr %q; want 1 naming the busy home", code, errOut.String())
+	}
+	if d := getDetail(t, base, signInCookie(t, base, token)); d.Status != "running" {
+		t.Errorf("M-1 after the second start = %+v, want running", d)
+	}
+	if _, err := os.Stat(filepath.Join(home, "worktrees", "M-1")); err != nil {
+		t.Errorf("M-1's worktree after the second start: %v", err)
+	}
+}
+
+func TestStart_FailsARunLeftRunningByARestartAndLetsItBeRetried(t *testing.T) {
+	// Given a home whose work item M-1 has a run held by a hanging claude when the server stops
+	dir := t.TempDir()
+	started, calls := filepath.Join(dir, "started"), filepath.Join(dir, "calls")
+	fakeClaudeOnPath(t, "[ \"$2\" = ok ] && exit 0\ntouch '"+started+"'; exec sleep 60")
+	home, clone, token, opts := runHome(t)
+	_, stop := startWithOptions(t, opts)
+	waitForFile(t, started)
 	if result := stop(); result.code != 0 {
 		t.Fatalf("first stop = %d, stderr %q", result.code, result.stderr)
 	}

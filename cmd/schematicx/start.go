@@ -38,6 +38,24 @@ type startOptions struct {
 
 const shutdownTimeout = 5 * time.Second
 
+// lockServer takes the home's exclusive server lock until unlock or the process ends, so a second start on the same
+// home cannot fail the first one's live runs or remove their worktrees.
+func lockServer(home string) (unlock func(), err error) {
+	path := filepath.Join(home, ".server.lock")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open server lock %s: %w", path, err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, fmt.Errorf("home %s is already served by another schematicx", home)
+		}
+		return nil, fmt.Errorf("lock %s: %w", path, err)
+	}
+	return func() { _ = f.Close() }, nil
+}
+
 // start serves the home's client and API on the config's listen address until SIGINT or SIGTERM, printing only the
 // address to stdout and warning on stderr when the address is not config.DefaultListen. It returns 2 when the config
 // or the definition is invalid, and 1 when the home has no config or anything else fails before serving.
@@ -131,6 +149,12 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		fmt.Fprintf(stderr, "warning: listening on %s, which more than this machine may reach; sessions last %d days\n",
 			cfg.Listen, cfg.SessionIdleDays)
 	}
+	unlock, err := lockServer(home)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer unlock()
 	s, err := store.Open(ctx, filepath.Join(home, "schematicx.db"))
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -146,13 +170,14 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
 		MaxWorking: cfg.MaxWorking, Events: events,
 	}
-	if err := runner.Recover(ctx); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
 	listener, err := listen(cfg.Listen)
 	if err != nil {
 		fmt.Fprintf(stderr, "listen on %s: %v\n", cfg.Listen, err)
+		return 1
+	}
+	if err := runner.Recover(ctx); err != nil {
+		_ = listener.Close()
+		fmt.Fprintln(stderr, err)
 		return 1
 	}
 	poller := newPoller(opts, cfg, def, s, logger)
