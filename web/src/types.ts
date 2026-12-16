@@ -17,7 +17,8 @@ export interface WorkItemWire {
   title: string;
   repo: string;
   station: string;
-  status: "running" | "done" | "failed";
+  /** "needs-input" while the current agent waits for the person's reply. */
+  status: "running" | "needs-input" | "done" | "failed";
   /** When the current station started, UTC RFC 3339. */
   startedAt: string;
   /** Seconds the current station has run; only for running items. */
@@ -53,6 +54,8 @@ export type RunEntryWire =
   | { kind: "handoff"; from: string; at: string; text: string; outcome?: string; earlier: string[] }
   | { kind: "message"; text: string }
   | { kind: "tools"; tools: ToolCallWire[] }
+  /** What the agent asked the person, and when; its run waits for the reply. */
+  | { kind: "question"; text: string; at: string }
   /** `outcome` is the one the agent chose, absent at a station with one exit; `next` is the station it leads to, or "end". */
   | { kind: "done"; at: string; text: string; outcome?: string; next: string }
   | { kind: "failed"; at: string; text: string };
@@ -68,12 +71,15 @@ export interface RunWire {
   entries: RunEntryWire[];
 }
 
+/** Where an agent's latest run stands; "waiting" while it waits for the person's reply. */
+export type AgentStatusWire = "running" | "waiting" | "done" | "failed";
+
 /** One agent of a work item, one per visit to a station, at the state of its latest run; times are UTC RFC 3339. */
 export interface AgentWire {
   station: string;
   /** 1 for the first visit to the station, 2 for the next, and so on. */
   number: number;
-  status: WorkItemWire["status"];
+  status: AgentStatusWire;
   startedAt: string;
   /** Only for done and failed agents. */
   endedAt?: string;
@@ -104,6 +110,7 @@ export type AgentResponse = RunWire;
  */
 export type WorkItemEventWire =
   | { type: "entry"; seq: number; entry: RunEntryWire }
-  | { type: "status"; seq: number; status: WorkItemWire["status"] }
+  /** A "waiting" status leaves the stream open; "done" and "failed" end it. */
+  | { type: "status"; seq: number; status: AgentStatusWire }
   /** The work item moved on to `station`, where its agent `number` is queued; the stream goes on with that run. */
   | { type: "moved"; seq: number; station: string; number: number };

@@ -1,6 +1,19 @@
-import type { AgentSummary, ChatEntry, WorkItemDetail, WorkItemSummary } from "../data/types";
+import type { AgentSummary, ChatEntry, WorkItemDetail, WorkItemStatus, WorkItemSummary } from "../data/types";
 import { agentName, stationTitle } from "./agents";
-import type { AgentWire, RunEntryWire, RunWire, WorkItemDetailResponse, WorkItemEventWire, WorkItemWire } from "../types";
+import type {
+  AgentStatusWire,
+  AgentWire,
+  RunEntryWire,
+  RunWire,
+  WorkItemDetailResponse,
+  WorkItemEventWire,
+  WorkItemWire,
+} from "../types";
+
+// The page has no waiting state yet (#143), so a waiting agent shows as running.
+function shownStatus(status: WorkItemWire["status"] | AgentStatusWire): WorkItemStatus {
+  return status === "needs-input" || status === "waiting" ? "running" : status;
+}
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -34,7 +47,7 @@ export function toWorkItemSummary(wire: WorkItemWire, timeZone?: string): WorkIt
     title: wire.title,
     repo: wire.repo,
     station: wire.station,
-    status: wire.status,
+    status: shownStatus(wire.status),
     started: startedText(wire.startedAt, timeZone),
   };
   if (wire.status === "running" && wire.elapsedSeconds !== undefined) {
@@ -85,6 +98,8 @@ function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): Cha
     }
     case "failed":
       return { kind: "failed", label: `Failed · ${clockText(entry.at, timeZone)}`, text: entry.text };
+    case "question":
+      return { kind: "message", text: entry.text };
     default:
       return entry;
   }
@@ -100,7 +115,7 @@ function toAgentSummary(wire: AgentWire, timeZone?: string): AgentSummary {
   const agent: AgentSummary = {
     station,
     number,
-    status,
+    status: shownStatus(status),
     startTime: clockText(startedAt, timeZone),
     duration: endedAt ? elapsedText((Date.parse(endedAt) - Date.parse(startedAt)) / 1000) : "",
   };
@@ -143,7 +158,7 @@ export function toWorkItemDetail(wire: WorkItemDetailResponse, timeZone?: string
 export function applyWorkItemEvent(item: WorkItemDetail, event: WorkItemEventWire, timeZone?: string): WorkItemDetail {
   const said: ChatEntry[] = item.chat.filter((entry) => entry.kind !== "thinking");
   if (event.type === "entry") said.push(toChatEntry(item.issue, event.entry, timeZone));
-  const status = event.type === "status" ? event.status : item.status;
+  const status = event.type === "status" ? shownStatus(event.status) : item.status;
   const chat: ChatEntry[] = status === "running" ? [...said, { kind: "thinking" }] : said;
   return { ...item, status, chat };
 }

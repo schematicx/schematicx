@@ -332,3 +332,89 @@ func TestWorkItemEvents_AnswersUnauthorizedWithoutASession(t *testing.T) {
 		t.Errorf("GET events without a session = %d, want 401", resp.StatusCode)
 	}
 }
+
+// publishEntry stores e on run runID and publishes it to G-1's stream, as the runner does.
+func publishEntry(t *testing.T, f fixture, runID int64, e run.Entry) {
+	t.Helper()
+	seq, err := f.store.AddRunEntry(t.Context(), runID, e)
+	if err != nil {
+		t.Fatalf("add %s entry: %v", e.Kind, err)
+	}
+	e.Seq = seq
+	f.events.Publish(run.Event{WorkItem: "G-1", Seq: seq, Entry: &e})
+}
+
+func TestWorkItemEvents_StreamsTheQuestionThenTheWaitingStatusAndStaysOpen(t *testing.T) {
+	// Given G-1 with a running run and its event stream open past the stored issue entry
+	f := newServer(t)
+	runID := insertRunningRun(t, f)
+	_, _, stream := openEvents(t, f, "/api/work-items/G-1/events")
+	if first, ok := stream.next(); !ok || first.Type != "entry" {
+		t.Fatalf("first event = %+v, %v, want the issue entry", first, ok)
+	}
+
+	// When the run is parked with its question, both published as ask_person does, then a later entry is published
+	question, waitSeq := parkRun(t, f, runID)
+	f.events.Publish(run.Event{WorkItem: "G-1", Seq: question.Seq, Entry: &question})
+	f.events.Publish(run.Event{WorkItem: "G-1", Seq: waitSeq, Status: run.Waiting})
+	publishEntry(t, f, runID, entry(t, run.KindMessage, run.MessageData{Text: "Using Save."}, start))
+	var events []streamEvent
+	for range 3 {
+		e, ok := stream.next()
+		if !ok {
+			t.Fatalf("the stream ended after %+v", events)
+		}
+		events = append(events, e)
+	}
+
+	// Then it sends the question entry, then the waiting status, and stays open for the later message entry
+	want := []kindAndStatus{
+		{Type: "entry", Kind: run.KindQuestion},
+		{Type: "status", Status: "waiting"},
+		{Type: "entry", Kind: run.KindMessage},
+	}
+	if diff := cmp.Diff(want, kindsOf(events)); diff != "" {
+		t.Errorf("events (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(map[string]any{"kind": "question", "text": "Which label?", "at": "2026-12-16T09:00:00Z"},
+		events[0].Entry); diff != "" {
+		t.Errorf("question entry (-want +got):\n%s", diff)
+	}
+	assertIncreasingSeq(t, events)
+}
+
+func TestWorkItemEvents_ReplaysAWaitingRunsEntriesAndStatusAndStaysOpen(t *testing.T) {
+	// Given G-1 whose run asked a question and waits for the person
+	f := newServer(t)
+	runID := insertRunningRun(t, f)
+	_, waitSeq := parkRun(t, f, runID)
+
+	// When opening G-1's event stream, reading the stored events, then publishing a later entry
+	_, _, stream := openEvents(t, f, "/api/work-items/G-1/events")
+	var events []streamEvent
+	for range 3 {
+		e, ok := stream.next()
+		if !ok {
+			t.Fatalf("the stream ended after %+v", events)
+		}
+		events = append(events, e)
+	}
+	publishEntry(t, f, runID, entry(t, run.KindMessage, run.MessageData{Text: "Using Save."}, start))
+	later, open := stream.next()
+
+	// Then it sends the issue and question entries, the waiting status at the item's seq, and the later entry after
+	want := []kindAndStatus{
+		{Type: "entry", Kind: run.KindIssue},
+		{Type: "entry", Kind: run.KindQuestion},
+		{Type: "status", Status: "waiting"},
+	}
+	if diff := cmp.Diff(want, kindsOf(events)); diff != "" {
+		t.Errorf("events (-want +got):\n%s", diff)
+	}
+	if events[2].Seq != waitSeq {
+		t.Errorf("status seq = %d, want %d", events[2].Seq, waitSeq)
+	}
+	if !open || later.Type != "entry" || later.Entry["kind"] != run.KindMessage {
+		t.Errorf("event after waiting = %+v, open %v, want the message entry", later, open)
+	}
+}
