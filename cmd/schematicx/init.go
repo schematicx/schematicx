@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -37,13 +38,15 @@ var githubSlug = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`
 
 // initHome creates the home: config.yaml naming the repository and the definition folder, the definition folder, the
 // migrated database and the access token, which it prints once and stores only as its hash. A home that already has
-// config.yaml is left untouched unless force is set, which rewrites the config and replaces the token. With example
-// set, or with yes and no definition, it copies that embedded example into an empty definition folder; with
-// definition set, config.yaml points at that folder instead. A definition that does not read is reported without
-// failing init, as is a claude that is missing or not signed in. Without github, the GitHub owner/repo comes from the
-// clone's origin. It returns 2 for a malformed or conflicting flag or a GitHub repository it cannot find, and 1 when
-// anything else fails.
-func initHome(opts initOptions, stdout, stderr io.Writer, logger *slog.Logger) int {
+// config.yaml is left untouched unless force is set, which rewrites the config and replaces the token. Without yes, it
+// asks on stdout and reads from stdin each value no flag gave: the repository, its GitHub owner/repo, whether to copy
+// the minimal example and, if not, the definition folder. With example set, or with yes and no definition, it copies
+// that embedded example into an empty definition folder; with definition set, config.yaml points at that folder
+// instead. A definition that does not read is reported without failing init, as is a claude that is missing or not
+// signed in. Without github, the GitHub owner/repo comes from the clone's origin. It returns 2 for a malformed or
+// conflicting flag or answer or a GitHub repository it cannot find, and 1 when anything else fails, including stdin
+// ending before a question without a default is answered.
+func initHome(opts initOptions, stdin io.Reader, stdout, stderr io.Writer, logger *slog.Logger) int {
 	if opts.github != "" && !githubSlug.MatchString(opts.github) {
 		fmt.Fprintf(stderr, "--github %q: want the GitHub repository as owner/repo\n", opts.github)
 		return 2
@@ -66,15 +69,6 @@ func initHome(opts initOptions, stdout, stderr io.Writer, logger *slog.Logger) i
 			return 2
 		}
 	}
-	definitionDir := ""
-	if opts.definition != "" {
-		abs, err := filepath.Abs(opts.definition)
-		if err != nil {
-			fmt.Fprintf(stderr, "--definition %s: %v\n", opts.definition, err)
-			return 1
-		}
-		definitionDir = abs
-	}
 	home, err := resolveHome(opts.home)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -91,6 +85,18 @@ func initHome(opts initOptions, stdout, stderr io.Writer, logger *slog.Logger) i
 			return 0
 		}
 	}
+	questions := prompter{in: bufio.NewReader(stdin), out: stdout}
+	if opts.repo == "" && !opts.yes {
+		cwd, err := filepath.Abs(".")
+		if err != nil {
+			fmt.Fprintf(stderr, "find the working directory: %v\n", err)
+			return 1
+		}
+		if opts.repo, err = questions.ask(repoQuestion, cwd); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
 	repo, err := repoDir(opts.repo)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -98,12 +104,45 @@ func initHome(opts initOptions, stdout, stderr io.Writer, logger *slog.Logger) i
 	}
 	ctx := context.Background()
 	github := opts.github
-	if github == "" {
+	if github == "" && opts.yes {
 		github, err = originGitHub(ctx, repo)
 		if err != nil {
 			fmt.Fprintf(stderr, "%v\nno GitHub repository found for --repo %s; pass --github owner/repo\n", err, repo)
 			return 2
 		}
+	}
+	if github == "" {
+		origin, _ := originGitHub(ctx, repo)
+		if github, err = questions.ask(githubQuestion, origin); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if !githubSlug.MatchString(github) {
+			fmt.Fprintf(stderr, "%s %q: want the GitHub repository as owner/repo\n", githubQuestion, github)
+			return 2
+		}
+	}
+	if opts.example == "" && opts.definition == "" {
+		copyMinimal, err := questions.askYesNo(exampleQuestion)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if copyMinimal {
+			opts.example = defaultExample
+		} else if opts.definition, err = questions.ask(definitionQuestion, ""); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
+	definitionDir := ""
+	if opts.definition != "" {
+		abs, err := filepath.Abs(opts.definition)
+		if err != nil {
+			fmt.Fprintf(stderr, "--definition %s: %v\n", opts.definition, err)
+			return 1
+		}
+		definitionDir = abs
 	}
 	repoConfig := config.Repo{Path: repo, GitHub: github}
 	paths, token, err := createHome(ctx, home, repoConfig, definitionDir, logger)

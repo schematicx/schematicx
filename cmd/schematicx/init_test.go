@@ -231,7 +231,7 @@ func initWithLogBuffer(t *testing.T, home string) (stdout, stderr, logs string) 
 	var out, errOut, logBuf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	code := run([]string{"init", "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes"},
-		&out, &errOut, logger)
+		strings.NewReader(""), &out, &errOut, logger)
 	if code != 0 {
 		t.Fatalf("init = %d, stderr %q; want 0", code, errOut.String())
 	}
