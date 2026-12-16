@@ -173,6 +173,9 @@ func (l *laterTrust) set(t *github.Trust) { l.trust.Store(t) }
 // Trusted reports whether the poller's trust trusts login; nobody is trusted before it is set.
 func (l *laterTrust) Trusted(login string) bool { return l.trust.Load().Trusted(login) }
 
+// TokenLogin returns the token's login once the poller's trust is set, "" until then.
+func (l *laterTrust) TokenLogin() string { return l.trust.Load().TokenLogin() }
+
 // newGitHubClient reads GitHub with the token from opts, else GITHUB_TOKEN, else `gh auth token`.
 func newGitHubClient(opts startOptions) *github.Client {
 	tokens := opts.githubTokens

@@ -236,3 +236,40 @@ func TestReviewThreads_FailsInsteadOfCuttingTheList(t *testing.T) {
 		})
 	}
 }
+
+func TestReviews_AnswersEachReviewsAuthorStateCommitAndTimeAcrossPages(t *testing.T) {
+	// Given a fake GitHub with one review of PR #12 on page 1 and one by a deleted account on page 2
+	mux := http.NewServeMux()
+	var queries []string
+	mux.HandleFunc("GET /repos/acme/widgets/pulls/12/reviews", func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.RawQuery)
+		if r.URL.Query().Get("page") == "" {
+			w.Header().Set("Link", `<http://`+r.Host+r.URL.Path+`?per_page=100&page=2>; rel="next"`)
+			_, _ = w.Write([]byte(`[{"user":{"login":"alice"},"state":"APPROVED","commit_id":"abc123",` +
+				`"submitted_at":"2026-12-01T10:00:00Z"}]`))
+			return
+		}
+		_, _ = w.Write([]byte(`[{"user":null,"state":"COMMENTED","commit_id":"def456",` +
+			`"submitted_at":"2026-12-02T10:00:00Z"}]`))
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When reading the reviews of PR #12
+	reviews, err := client.Reviews(t.Context(), "acme/widgets", 12)
+	// Then both pages were asked for 100 reviews each and both reviews are answered in order
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]string{"per_page=100", "per_page=100&page=2"}, queries); diff != "" {
+		t.Errorf("queries (-want +got):\n%s", diff)
+	}
+	want := []github.Review{
+		{Author: "alice", State: "APPROVED", CommitID: "abc123", SubmittedAt: "2026-12-01T10:00:00Z"},
+		{State: "COMMENTED", CommitID: "def456", SubmittedAt: "2026-12-02T10:00:00Z"},
+	}
+	if diff := cmp.Diff(want, reviews); diff != "" {
+		t.Errorf("reviews (-want +got):\n%s", diff)
+	}
+}

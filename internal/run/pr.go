@@ -27,12 +27,16 @@ type Pulls interface {
 	PullRequestDiff(ctx context.Context, repo string, number int) (string, error)
 	// ReviewThreads returns the review threads of PR number in repo, failing rather than cutting a long list.
 	ReviewThreads(ctx context.Context, repo string, number int) ([]github.ReviewThread, error)
+	// Reviews returns every review of PR number in repo, oldest first.
+	Reviews(ctx context.Context, repo string, number int) ([]github.Review, error)
 }
 
 // Trust tells the logins whose words an agent may read; *github.Trust is one.
 type Trust interface {
 	// Trusted reports whether login is trusted.
 	Trusted(login string) bool
+	// TokenLogin returns the token's own login, "" while it is unknown.
+	TokenLogin() string
 }
 
 const openPRName = "open_pr"

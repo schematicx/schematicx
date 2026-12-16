@@ -1,0 +1,159 @@
+package run_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/run"
+)
+
+// approvalGitHub is a fake GitHub with PR #12 of acme/widgets at head abc123 and the reviews set on it.
+type approvalGitHub struct {
+	mu      sync.Mutex
+	state   string
+	merged  bool
+	reviews []map[string]any
+}
+
+func (g *approvalGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/12":
+		pr := ghPull(12, g.state, g.merged)
+		pr["head"] = map[string]any{"sha": "abc123"}
+		_ = json.NewEncoder(w).Encode(pr)
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/12/reviews":
+		reviews := g.reviews
+		if reviews == nil {
+			reviews = []map[string]any{}
+		}
+		_ = json.NewEncoder(w).Encode(reviews)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (g *approvalGitHub) review(login, state, commit string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.reviews = append(g.reviews, map[string]any{
+		"user": map[string]any{"login": login}, "state": state, "commit_id": commit,
+		"submitted_at": "2026-12-01T10:00:00Z",
+	})
+}
+
+func (g *approvalGitHub) merge() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.state, g.merged = "closed", true
+}
+
+// approvalFixture is G-1 with PR #12, after build of a factory build → approve → deploy → end ran, where approve is a
+// wait station for person_approval; alice and bob are trusted and factory-bot is the token's login.
+func approvalFixture(t *testing.T, gh *approvalGitHub) fixture {
+	t.Helper()
+	f := newFixture(t, "")
+	approve := station("approve", to("deploy"))
+	approve.WaitsFor = run.WaitPersonApproval
+	withStations(t, f, station("build", to("approve")), approve, station("deploy", to(run.End)))
+	f.runner.Definition.Factories[0].Stations[1].Prompt = ""
+	setPR(t, f, 12)
+	gh.state = "open"
+	f.runner.Pulls = githubClient(t, gh)
+	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice", "bob"})
+	scriptedClaude(t, "finish_ok", "finish_ok")
+	runOnce(t, f.runner)
+	return f
+}
+
+func assertAtApprove(t *testing.T, f fixture) {
+	t.Helper()
+	if d := detail(t, f.store); d.Item.Station != "approve" || d.WaitFor != run.WaitPersonApproval {
+		t.Errorf("G-1 at %q waiting for %q, want approve waiting for person_approval", d.Item.Station, d.WaitFor)
+	}
+}
+
+func TestCheckWaits_StaysAtAPersonApprovalStationWithoutATrustedApprovalOfTheHead(t *testing.T) {
+	tests := []struct {
+		name    string
+		reviews [][3]string
+	}{
+		{"an approval of an older commit", [][3]string{{"alice", "APPROVED", "old999"}}},
+		{"a stranger's approval", [][3]string{{"mallory", "APPROVED", "abc123"}}},
+		{"the token login's approval", [][3]string{{"factory-bot", "APPROVED", "abc123"}}},
+		{
+			"an approval while another trusted login requests changes",
+			[][3]string{{"bob", "CHANGES_REQUESTED", "abc123"}, {"alice", "APPROVED", "abc123"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given G-1 waiting at approve for PR #12 at head abc123, which has the case's reviews
+			gh := &approvalGitHub{}
+			f := approvalFixture(t, gh)
+			for _, rv := range tt.reviews {
+				gh.review(rv[0], rv[1], rv[2])
+			}
+
+			// When the waits are checked
+			checkWaits(t, f.runner)
+
+			// Then G-1 still waits at approve
+			assertAtApprove(t, f)
+		})
+	}
+}
+
+func TestCheckWaits_MovesFromAPersonApprovalStationWithTheApprovedEventOnATrustedApprovalOfTheHead(t *testing.T) {
+	// Given G-1 waiting at approve after a pass with no reviews, then alice's approval of head abc123, and a subscriber
+	gh := &approvalGitHub{}
+	f := approvalFixture(t, gh)
+	checkWaits(t, f.runner)
+	assertAtApprove(t, f)
+	gh.review("alice", "APPROVED", "abc123")
+	f.runner.Events = &run.Events{}
+	events, unsubscribe := f.runner.Events.Subscribe("G-1")
+	defer unsubscribe()
+
+	// When the waits are checked
+	checkWaits(t, f.runner)
+
+	// Then the approved event entry of PR #12 is published and G-1 moved to deploy
+	entry := <-events
+	if entry.Entry == nil || entry.Entry.Kind != run.KindEvent {
+		t.Fatalf("first event = %+v, want the event entry", entry)
+	}
+	var data map[string]any
+	if err := json.Unmarshal(entry.Entry.Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"event": "approved", "pr": 12.0, "at": now.UTC().Format(time.RFC3339)}
+	if diff := cmp.Diff(want, data); diff != "" {
+		t.Errorf("event data (-want +got):\n%s", diff)
+	}
+	if d := detail(t, f.store); d.Item.Station != "deploy" || d.WaitFor != "" {
+		t.Errorf("G-1 at %q waiting for %q, want deploy, not waiting", d.Item.Station, d.WaitFor)
+	}
+}
+
+func TestCheckWaits_MovesFromAPersonApprovalStationWhenThePRIsMergedByHand(t *testing.T) {
+	// Given G-1 waiting at approve, with PR #12 merged without any review
+	gh := &approvalGitHub{}
+	f := approvalFixture(t, gh)
+	gh.merge()
+
+	// When the waits are checked
+	checkWaits(t, f.runner)
+
+	// Then G-1 moved to deploy
+	if d := detail(t, f.store); d.Item.Station != "deploy" || d.WaitFor != "" {
+		t.Errorf("G-1 at %q waiting for %q, want deploy, not waiting", d.Item.Station, d.WaitFor)
+	}
+}

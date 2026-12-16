@@ -199,3 +199,44 @@ func (c *Client) ReviewThreads(ctx context.Context, repo string, number int) ([]
 }
 
 var errNoPullRequest = errors.New("GitHub answered no such pull request")
+
+// Review is one review of a pull request; Author is "" for a deleted account.
+type Review struct {
+	Author string
+	// State is APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED or PENDING.
+	State string
+	// CommitID is the commit the review was given on.
+	CommitID    string
+	SubmittedAt string
+}
+
+type reviewWire struct {
+	User *struct {
+		Login string `json:"login"`
+	} `json:"user"`
+	State       string `json:"state"`
+	CommitID    string `json:"commit_id"`
+	SubmittedAt string `json:"submitted_at"`
+}
+
+// Reviews returns every review of pull request number in repo (owner/repo), oldest first, following GitHub's pages.
+func (c *Client) Reviews(ctx context.Context, repo string, number int) ([]Review, error) {
+	next := c.base() + "/repos/" + repo + "/pulls/" + strconv.Itoa(number) + "/reviews?per_page=100"
+	var reviews []Review
+	for next != "" {
+		var page []reviewWire
+		link, err := c.get(ctx, next, &page)
+		if err != nil {
+			return nil, fmt.Errorf("read reviews of PR #%d in %s: %w", number, repo, err)
+		}
+		for _, w := range page {
+			review := Review{State: w.State, CommitID: w.CommitID, SubmittedAt: w.SubmittedAt}
+			if w.User != nil {
+				review.Author = w.User.Login
+			}
+			reviews = append(reviews, review)
+		}
+		next = nextLink(link)
+	}
+	return reviews, nil
+}
