@@ -10,9 +10,10 @@ import (
 var errNoAppSlug = errors.New("the answer names no app_slug")
 
 // Login returns the login of the token's account. It reads GET /user; when GitHub refuses that, as it does for an App
-// installation token, it reads the app slug from GET /installation/repositories and gives "<slug>[bot]". When GitHub
-// answers both and neither gives a login, the login is unknown: "" with the error. An answered read is kept until a
-// call answers 401; one that could not reach GitHub is tried again on the next call.
+// installation token, it reads an app_slug from GET /installation/repositories and gives "<slug>[bot]". GitHub's
+// documented answer there carries no app_slug, so for an App token the login is usually unknown and only the listed
+// trusted logins count. When GitHub answers both and neither gives a login, the login is unknown: "" with the error.
+// An answered read is kept until a call answers 401; one that could not reach GitHub is tried again on the next call.
 func (c *Client) Login(ctx context.Context) (string, error) {
 	c.loginMu.Lock()
 	defer c.loginMu.Unlock()

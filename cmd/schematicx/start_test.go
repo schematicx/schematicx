@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -661,16 +662,7 @@ func getDetail(t *testing.T, base string, cookie *http.Cookie) detailWire {
 // runHome is an initialised home serving the git clone of acme/widgets, whose fake GitHub admits issue 7 as M-1.
 func runHome(t *testing.T) (home, clone, token string, opts startOptions) {
 	t.Helper()
-	clone = t.TempDir()
-	for _, args := range [][]string{
-		{"init", "--quiet"},
-		{"-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "init"},
-	} {
-		if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", clone}, args...)...).
-			CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
+	clone = gitClone(t)
 	home = t.TempDir()
 	token = tokenLine.FindString(mustInit(t, "--home", home, "--repo", clone, "--github", "acme/widgets", "--yes"))
 	fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -688,6 +680,22 @@ func runHome(t *testing.T) (home, clone, token string, opts startOptions) {
 	return home, clone, token, startOptions{
 		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
 	}
+}
+
+// gitClone is a git repository with one empty commit.
+func gitClone(t *testing.T) string {
+	t.Helper()
+	clone := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "--quiet"},
+		{"-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "init"},
+	} {
+		if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", clone}, args...)...).
+			CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	return clone
 }
 
 func waitForFile(t *testing.T, path string) {
@@ -788,4 +796,79 @@ func TestStart_FailsARunLeftRunningByARestartAndLetsItBeRetried(t *testing.T) {
 	if data, err := os.ReadFile(calls); err != nil || strings.Count(string(data), "call") != 1 {
 		t.Errorf("claude calls after the restart = %q, %v; want one", data, err)
 	}
+}
+
+func TestStart_TrustsTheTokensNewLoginAfterARunsListIssuesAnswers401(t *testing.T) {
+	// Given a home on acme/widgets whose fake GitHub lists issues 7 and 8, with 7's labels added by old-bot and 8's by
+	// new-bot, answers /user old-bot first and new-bot after, and refuses list_issues' read with 401; and a claude that
+	// calls list_issues and finishes
+	stream, err := filepath.Abs(filepath.Join("..", "..", "internal", "run", "testdata", "success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeClaudeOnPath(t, fakeclaude.Header(t)+"tool list_issues '{}'; finish_ok; cat '"+stream+"'")
+	home := t.TempDir()
+	token := tokenLine.FindString(mustInit(t, "--home", home, "--repo", gitClone(t), "--github", "acme/widgets", "--yes"))
+	cfg, err := config.Load(filepath.Join(home, "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	station := "---\nstarts_on: { label: ready }\nnext: end\ntools: [list_issues]\n---\nList the issues.\n"
+	if err := os.WriteFile(filepath.Join(cfg.Definition, "factories", "minimal", "stations", "answer.md"),
+		[]byte(station), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var userReads atomic.Int32
+	fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/user":
+			login := "new-bot"
+			if userReads.Add(1) == 1 {
+				login = "old-bot"
+			}
+			_, _ = io.WriteString(w, `{"login":"`+login+`"}`)
+		case "/repos/acme/widgets/issues/7/events":
+			_, _ = io.WriteString(w, labelEventsBy("old-bot"))
+		case "/repos/acme/widgets/issues/8/events":
+			_, _ = io.WriteString(w, labelEventsBy("new-bot"))
+		case "/repos/acme/widgets/issues":
+			if r.URL.Query().Get("labels") != "factory:minimal" {
+				http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
+				return
+			}
+			_, _ = io.WriteString(w, `[`+
+				`{"number":7,"title":"A","created_at":"2026-12-01T10:00:00Z","user":{"login":"octo"},`+
+				`"labels":[{"name":"factory:minimal"},{"name":"ready"}]},`+
+				`{"number":8,"title":"B","created_at":"2026-12-01T10:00:00Z","user":{"login":"octo"},`+
+				`"labels":[{"name":"factory:minimal"},{"name":"ready"}]}]`)
+		default:
+			_, _ = io.WriteString(w, "[]")
+		}
+	}))
+	defer fakeGitHub.Close()
+
+	// When starting, so that issue 7's run calls list_issues and gets the 401
+	base, _ := startWithOptions(t, startOptions{
+		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
+	})
+
+	// Then issue 8, labelled by the token's new login, is admitted as M-2
+	cookie := signInCookie(t, base, token)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if strings.Contains(getWithCookie(t, base+"/api/work-items/M-2", cookie), `"status"`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("M-2 was not admitted; /user was read %d times", userReads.Load())
+		}
+	}
+}
+
+// labelEventsBy is an issue's events with factory:minimal and ready both added by login.
+func labelEventsBy(login string) string {
+	return `[` +
+		`{"event":"labeled","label":{"name":"factory:minimal"},"actor":{"login":"` + login + `"},` +
+		`"created_at":"2026-12-01T10:00:00Z"},` +
+		`{"event":"labeled","label":{"name":"ready"},"actor":{"login":"` + login + `"},` +
+		`"created_at":"2026-12-01T10:00:00Z"}]`
 }

@@ -219,18 +219,19 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		fmt.Fprintf(stderr, "listen on %s: %v\n", cfg.Listen, err)
 		return 1
 	}
+	// One client, so a 401 on any call makes the poller's trust read the token's login again.
+	client := newGitHubClient(opts)
 	runner := &agentrun.Runner{
 		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
 		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
-		Issues: newGitHubClient(opts),
+		Issues: client,
 	}
 	if err := runner.Recover(ctx); err != nil {
 		_ = listener.Close()
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	pollClient := newGitHubClient(opts)
-	poller := newPoller(pollClient, opts, cfg, def, s, logger)
+	poller := newPoller(client, opts, cfg, def, s, logger)
 	workItems := workItemsSettings(cfg, def)
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	server := &http.Server{
@@ -247,7 +248,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	polled := make(chan struct{})
 	go func() {
 		defer close(polled)
-		poller.Trust = trustTokensLogin(pollCtx, pollClient, cfg.TrustedLogins, stderr, logger)
+		poller.Trust = trustTokensLogin(pollCtx, client, cfg.TrustedLogins, stderr, logger)
 		poller.Run(pollCtx)
 	}()
 	defer func() {

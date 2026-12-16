@@ -593,6 +593,26 @@ func TestLogin_TakesTheAppSlugAsABotLoginWhenUserIsRefused(t *testing.T) {
 	}
 }
 
+func TestLogin_IsUnknownForGitHubsDocumentedInstallationRepositoriesAnswer(t *testing.T) {
+	// Given a fake GitHub refusing /user with 403 and answering /installation/repositories as GitHub documents it,
+	// without an app slug
+	fake := &loginGitHub{
+		users:        []string{"403"},
+		installation: `{"total_count":0,"repository_selection":"selected","repositories":[]}`,
+	}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When asking for the login
+	login, err := client.Login(t.Context())
+
+	// Then the login is unknown with an error
+	if login != "" || err == nil {
+		t.Errorf("Login = %q, %v; want an unknown login and an error", login, err)
+	}
+}
+
 func TestLogin_IsUnknownWhenBothReadsFailAndTheClientStillServesOtherCalls(t *testing.T) {
 	// Given a fake GitHub refusing /user with 403 and /installation/repositories with 403, but listing issues
 	fake := &loginGitHub{users: []string{"403"}, installation: "403"}

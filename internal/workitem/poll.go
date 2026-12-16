@@ -255,7 +255,7 @@ func (p *Poller) firstUntrustedLog(key string) bool {
 
 func untrustedKey(repo string, issue github.Issue) string {
 	labels := slices.Sorted(slices.Values(issue.Labels))
-	return fmt.Sprintf("%s#%d %s", strings.ToLower(repo), issue.Number, strings.Join(labels, ","))
+	return fmt.Sprintf("%s#%d %q", strings.ToLower(repo), issue.Number, labels)
 }
 
 func triggerLabel(f definition.Factory, station string) string {
