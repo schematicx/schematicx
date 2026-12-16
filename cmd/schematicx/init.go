@@ -40,9 +40,10 @@ var githubSlug = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`
 // config.yaml is left untouched unless force is set, which rewrites the config and replaces the token. With example
 // set, or with yes and no definition, it copies that embedded example into an empty definition folder; with
 // definition set, config.yaml points at that folder instead. A definition that does not read is reported without
-// failing init. It returns 2 for a missing, malformed or conflicting flag and 1 when anything else fails.
+// failing init. Without github, the GitHub owner/repo comes from the clone's origin. It returns 2 for a malformed or
+// conflicting flag or a GitHub repository it cannot find, and 1 when anything else fails.
 func initHome(opts initOptions, stdout, stderr io.Writer, logger *slog.Logger) int {
-	if !githubSlug.MatchString(opts.github) {
+	if opts.github != "" && !githubSlug.MatchString(opts.github) {
 		fmt.Fprintf(stderr, "--github %q: want the GitHub repository as owner/repo\n", opts.github)
 		return 2
 	}
@@ -94,8 +95,17 @@ func initHome(opts initOptions, stdout, stderr io.Writer, logger *slog.Logger) i
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	repoConfig := config.Repo{Path: repo, GitHub: opts.github}
-	paths, token, err := createHome(context.Background(), home, repoConfig, definitionDir, logger)
+	ctx := context.Background()
+	github := opts.github
+	if github == "" {
+		github, err = originGitHub(ctx, repo)
+		if err != nil {
+			fmt.Fprintf(stderr, "%v\nno GitHub repository found for --repo %s; pass --github owner/repo\n", err, repo)
+			return 2
+		}
+	}
+	repoConfig := config.Repo{Path: repo, GitHub: github}
+	paths, token, err := createHome(ctx, home, repoConfig, definitionDir, logger)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
