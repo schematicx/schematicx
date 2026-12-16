@@ -27,6 +27,7 @@ type StreamParser struct {
 	pending   []*toolGroup
 	usage     Usage
 	sawResult bool
+	errorText string
 }
 
 // toolGroup is the tool calls of one assistant message, waiting for their results.
@@ -63,8 +64,9 @@ type parsedLine struct {
 		ID      string         `json:"id"`
 		Content []contentBlock `json:"content"`
 	} `json:"message"`
-	Result string `json:"result"`
-	Usage  struct {
+	Result  string `json:"result"`
+	IsError bool   `json:"is_error"`
+	Usage   struct {
 		InputTokens              int64 `json:"input_tokens"`
 		OutputTokens             int64 `json:"output_tokens"`
 		CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
@@ -91,6 +93,13 @@ func (p *StreamParser) Feed(line []byte, at time.Time) ([]Entry, error) {
 			InputTokens:  l.Usage.InputTokens + l.Usage.CacheReadInputTokens + l.Usage.CacheCreationInputTokens,
 			OutputTokens: l.Usage.OutputTokens,
 		}
+		if l.IsError {
+			p.errorText = firstNonEmptyLine(l.Result)
+			if p.errorText == "" {
+				p.errorText = "claude ended with an error result"
+			}
+			return nil, nil
+		}
 		e, err := NewEntry(KindDone, EndData{At: formatTime(at), Text: l.Result}, at)
 		if err != nil {
 			return nil, err
@@ -105,6 +114,11 @@ func (p *StreamParser) Feed(line []byte, at time.Time) ([]Entry, error) {
 // Result reports the usage of the result line and whether one came.
 func (p *StreamParser) Result() (Usage, bool) {
 	return p.usage, p.sawResult
+}
+
+// ResultError is the first line of the result's text when the result is an error, else "".
+func (p *StreamParser) ResultError() string {
+	return p.errorText
 }
 
 func (p *StreamParser) assistant(l parsedLine, at time.Time) ([]Entry, error) {

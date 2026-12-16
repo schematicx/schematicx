@@ -2,7 +2,6 @@ package run
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -24,6 +23,14 @@ const DefaultInterval = 5 * time.Second
 
 // alwaysAllowed are the tools every station's agent gets, as docs/definition.md says.
 var alwaysAllowed = []string{"Read", "Grep", "Glob"}
+
+// DefaultTimeLimit is how long a run may take when its station sets no time_limit.
+const DefaultTimeLimit = time.Hour
+
+// maxStderrBytes is how much of the end of claude's stderr is kept for the failure reason.
+const maxStderrBytes = 16 << 10
+
+var errTimeLimit = errors.New("time limit reached")
 
 // claude's stream-json lines can carry whole files, far beyond bufio's 64 KiB default.
 const maxLineBytes = 10 << 20
@@ -130,6 +137,10 @@ func (r *Runner) runItem(ctx context.Context, w workitem.WorkItem) error {
 		if err != nil {
 			return err
 		}
+		// A shutdown is not the run's failure: the run stays running for the restart to pick up.
+		if reason != "" && ctx.Err() != nil {
+			return ctx.Err()
+		}
 	}
 	return r.end(context.WithoutCancel(ctx), runID, reason)
 }
@@ -175,10 +186,17 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		}
 	}()
 
-	cmd := exec.CommandContext(ctx, claude, claudeArgs(w, factory, station)...)
+	limit := station.TimeLimit
+	if limit <= 0 {
+		limit = DefaultTimeLimit
+	}
+	runCtx, cancel := context.WithTimeoutCause(ctx, limit, errTimeLimit)
+	defer cancel()
+	cmd := exec.CommandContext(runCtx, claude, claudeArgs(w, factory, station)...)
 	cmd.Dir = worktree
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	stderr := &tailBuffer{max: maxStderrBytes}
+	cmd.Stderr = stderr
+	killGroupOnCancel(cmd)
 	// A grandchild holding a pipe open must not keep Wait blocked once claude is gone.
 	cmd.WaitDelay = time.Second
 	stdout, err := cmd.StdoutPipe()
@@ -188,23 +206,75 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	if err := cmd.Start(); err != nil {
 		return fmt.Sprintf("Could not start claude: %v", err), nil
 	}
-	sawResult, readErr := r.readStream(ctx, runID, stdout, log)
+	parser, readErr := r.readStream(ctx, runID, stdout, log)
 	waitErr := cmd.Wait()
 	if readErr != nil {
 		return "", readErr
 	}
+	_, sawResult := parser.Result()
 	switch {
+	case errors.Is(context.Cause(runCtx), errTimeLimit):
+		return "stopped at the time limit of " + formatLimit(limit), nil
+	case parser.ResultError() != "":
+		return parser.ResultError(), nil
 	case waitErr != nil:
-		return fmt.Sprintf("claude failed: %s", firstLine(stderr.String(), waitErr)), nil
+		return exitReason(stderr.String(), waitErr), nil
 	case !sawResult:
-		return "claude exited without a result.", nil
+		return "claude exited without a result", nil
 	}
 	return "", nil
 }
 
-// readStream stores the entries of claude's output as they complete, and the result's tokens, and reports whether a
-// result came. Its error is only a failing store; a line it cannot read is logged and skipped.
-func (r *Runner) readStream(ctx context.Context, runID int64, stdout io.Reader, log *slog.Logger) (bool, error) {
+// exitReason is the first non-empty line claude printed to stderr, else how it exited.
+func exitReason(stderr string, waitErr error) string {
+	if line := firstNonEmptyLine(stderr); line != "" {
+		return line
+	}
+	var exitErr *exec.ExitError
+	if errors.As(waitErr, &exitErr) {
+		if code := exitErr.ExitCode(); code >= 0 {
+			return fmt.Sprintf("claude exited with code %d", code)
+		}
+		return "claude was stopped: " + exitErr.String()
+	}
+	return "claude failed: " + waitErr.Error()
+}
+
+// formatLimit is d without the zero units time.Duration's String adds, such as 1h for 1h0m0s.
+func formatLimit(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}
+
+// tailBuffer keeps the last max bytes written to it.
+type tailBuffer struct {
+	max int
+	buf []byte
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.buf = append(b.buf, p...)
+	if over := len(b.buf) - b.max; over > 0 {
+		b.buf = append(b.buf[:0], b.buf[over:]...)
+	}
+	return len(p), nil
+}
+
+func (b *tailBuffer) String() string {
+	return string(b.buf)
+}
+
+// readStream stores the entries of claude's output as they complete, and the result's tokens, and returns the parser
+// that read them. Its error is only a failing store; a line it cannot read is logged and skipped.
+func (r *Runner) readStream(ctx context.Context, runID int64, stdout io.Reader, log *slog.Logger) (*StreamParser,
+	error,
+) {
 	ctx = context.WithoutCancel(ctx)
 	parser := NewStreamParser(log)
 	scanner := bufio.NewScanner(stdout)
@@ -212,11 +282,11 @@ func (r *Runner) readStream(ctx context.Context, runID int64, stdout io.Reader, 
 	for scanner.Scan() {
 		entries, err := parser.Feed(scanner.Bytes(), r.now())
 		if err != nil {
-			return false, fmt.Errorf("read output of run %d: %w", runID, err)
+			return nil, fmt.Errorf("read output of run %d: %w", runID, err)
 		}
 		for _, e := range entries {
 			if err := r.Store.AddRunEntry(ctx, runID, e); err != nil {
-				return false, err
+				return nil, err
 			}
 		}
 	}
@@ -227,9 +297,9 @@ func (r *Runner) readStream(ctx context.Context, runID int64, stdout io.Reader, 
 	}
 	usage, sawResult := parser.Result()
 	if !sawResult {
-		return false, nil
+		return parser, nil
 	}
-	return true, r.Store.SetRunTokens(ctx, runID, usage)
+	return parser, r.Store.SetRunTokens(ctx, runID, usage)
 }
 
 func claudeArgs(w workitem.WorkItem, factory definition.Factory, station definition.Station) []string {
