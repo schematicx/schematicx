@@ -21,6 +21,7 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
+	agentrun "github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -164,6 +165,19 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	defer func() {
 		stopPolling()
 		<-polled
+	}()
+	runner := &agentrun.Runner{
+		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
+	}
+	runCtx, stopRunning := context.WithCancel(ctx)
+	ran := make(chan struct{})
+	go func() {
+		defer close(ran)
+		runner.Run(runCtx)
+	}()
+	defer func() {
+		stopRunning()
+		<-ran
 	}()
 	fmt.Fprintf(stdout, "http://%s/\n", listener.Addr())
 	select {

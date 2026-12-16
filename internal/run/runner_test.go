@@ -1,0 +1,279 @@
+package run_test
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/workitem"
+)
+
+var now = time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
+
+type fixture struct {
+	store  *store.Store
+	runner *run.Runner
+	clone  string
+	home   string
+}
+
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+// newFixture makes a clone of acme/widgets with one commit, a migrated store holding work item G-1 at station
+// implement, and a runner for a factory gizmo whose implement station has its own model when stationModel is set.
+func newFixture(t *testing.T, stationModel string) fixture {
+	t.Helper()
+	clone := t.TempDir()
+	gitIn(t, clone, "init", "--quiet")
+	gitIn(t, clone, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "init")
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	_, err = s.InsertWorkItem(t.Context(), workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button",
+		Body: "The save button has no label.", Author: "octocat", IssueCreatedAt: now.Add(-time.Hour),
+		Station: "implement", CreatedAt: now.Add(-time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("insert work item: %v", err)
+	}
+	def := definition.Definition{Factories: []definition.Factory{{
+		Key: "gizmo", Letter: "G", Model: "claude-opus-5-5",
+		Stations: []definition.Station{{
+			Name:     "implement",
+			StartsOn: definition.StartsOn{Label: "ready"},
+			Tools:    []definition.Tool{{Name: "Edit"}, {Name: "Bash"}},
+			Model:    stationModel,
+			Prompt:   "Build what the issue asks for.",
+		}},
+	}}}
+	runner := &run.Runner{
+		Store:      s,
+		Definition: def,
+		Repos:      []config.Repo{{Path: clone, GitHub: "Acme/Widgets"}},
+		Home:       home,
+		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Now:        func() time.Time { return now },
+	}
+	return fixture{store: s, runner: runner, clone: clone, home: home}
+}
+
+// fakeClaude puts a claude first on PATH that runs script after printing the recorded successful stream.
+func fakeClaude(t *testing.T, script string) {
+	t.Helper()
+	stream, err := filepath.Abs(filepath.Join("testdata", "success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	body := "#!/bin/sh\n" + script + "\ncat '" + stream + "'\n"
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func detail(t *testing.T, s *store.Store) store.WorkItemDetail {
+	t.Helper()
+	d, err := s.WorkItemDetail(t.Context(), "G", 1)
+	if err != nil {
+		t.Fatalf("read G-1: %v", err)
+	}
+	return d
+}
+
+func TestRunOnce_EndsTheRunDoneWithTheIssueMessageAndDoneEntriesInOrder(t *testing.T) {
+	// Given work item G-1 with no run and a claude that prints the recorded successful stream
+	f := newFixture(t, "")
+	fakeClaude(t, "")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run is done and holds the issue, the assistant's text and the result, in that order
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.Status != run.Done || !d.Run.EndedAt.Equal(now) {
+		t.Fatalf("run = %+v, want done, ended at %v", d.Run, now)
+	}
+	type entry struct {
+		Kind string
+		Data map[string]string
+	}
+	got := make([]entry, 0, len(d.Entries))
+	for _, e := range d.Entries {
+		var data map[string]string
+		if err := json.Unmarshal(e.Data, &data); err != nil {
+			t.Fatalf("entry %s data %s: %v", e.Kind, e.Data, err)
+		}
+		got = append(got, entry{Kind: e.Kind, Data: data})
+	}
+	want := []entry{
+		{Kind: "issue", Data: map[string]string{
+			"title": "Label the button", "body": "The save button has no label.", "label": "ready",
+			"at": "2026-12-16T09:00:00Z",
+		}},
+		{Kind: "message", Data: map[string]string{"text": "I read the issue and the code; the button needs a label."}},
+		{Kind: "done", Data: map[string]string{"at": "2026-12-16T09:00:00Z", "text": "The button gets the label Save."}},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("entries (-want +got):\n%s", diff)
+	}
+}
+
+func TestRunOnce_RemovesTheWorktreeAndKeepsTheBranch(t *testing.T) {
+	// Given work item G-1 with no run and a claude that prints the recorded successful stream
+	f := newFixture(t, "")
+	fakeClaude(t, "")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the worktree folder is gone and the clone has the branch schematicx/G-1
+	if _, err := os.Stat(filepath.Join(f.home, "worktrees", "G-1")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stat worktree: %v, want it gone", err)
+	}
+	gitIn(t, f.clone, "rev-parse", "--verify", "--quiet", "refs/heads/schematicx/G-1")
+}
+
+type claudeCall struct {
+	dir  string
+	args []string
+}
+
+// recordClaude puts a claude on PATH that writes its working dir and arguments to a file and returns a reader of them.
+func recordClaude(t *testing.T) func() claudeCall {
+	t.Helper()
+	out := t.TempDir()
+	fakeClaude(t, `pwd -P > '`+out+`/dir'
+for a in "$@"; do printf '%s\0' "$a"; done > '`+out+`/args'`)
+	return func() claudeCall {
+		t.Helper()
+		dir, err := os.ReadFile(filepath.Join(out, "dir"))
+		if err != nil {
+			t.Fatalf("claude did not run: %v", err)
+		}
+		args, err := os.ReadFile(filepath.Join(out, "args"))
+		if err != nil {
+			t.Fatalf("claude did not run: %v", err)
+		}
+		return claudeCall{
+			dir:  strings.TrimSpace(string(dir)),
+			args: strings.Split(strings.TrimSuffix(string(args), "\x00"), "\x00"),
+		}
+	}
+}
+
+func flagValue(t *testing.T, args []string, flag string) string {
+	t.Helper()
+	i := slices.Index(args, flag)
+	if i < 0 || i+1 >= len(args) {
+		t.Fatalf("args %q have no value for %s", args, flag)
+	}
+	return args[i+1]
+}
+
+func TestRunOnce_RunsClaudeInTheWorktreeWithTheFlagsToolsModelAndPrompt(t *testing.T) {
+	// Given a station with the tools Edit and Bash and its own model, and a claude that records how it was run
+	f := newFixture(t, "claude-sonnet-5-5")
+	called := recordClaude(t)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then claude ran in the worktree, streaming verbose JSON, with the station's tools, model and prompt
+	call := called()
+	if want := filepath.Join(f.home, "worktrees", "G-1"); call.dir != want {
+		t.Errorf("claude ran in %q, want %q", call.dir, want)
+	}
+	if got := flagValue(t, call.args, "--output-format"); got != "stream-json" {
+		t.Errorf("--output-format = %q, want stream-json", got)
+	}
+	if !slices.Contains(call.args, "--verbose") {
+		t.Errorf("args %q lack --verbose", call.args)
+	}
+	tools := strings.Split(flagValue(t, call.args, "--allowedTools"), ",")
+	if diff := cmp.Diff([]string{"Read", "Grep", "Glob", "Edit", "Bash"}, tools); diff != "" {
+		t.Errorf("--allowedTools (-want +got):\n%s", diff)
+	}
+	if got := flagValue(t, call.args, "--model"); got != "claude-sonnet-5-5" {
+		t.Errorf("--model = %q, want the station's claude-sonnet-5-5", got)
+	}
+	want := "Build what the issue asks for.\n\n# Label the button\n\nThe save button has no label."
+	if got := flagValue(t, call.args, "-p"); got != want {
+		t.Errorf("prompt = %q, want %q", got, want)
+	}
+}
+
+func TestRunOnce_GivesClaudeTheFactoryModelWhenTheStationHasNone(t *testing.T) {
+	// Given a station without a model in a factory with the model claude-opus-5-5
+	f := newFixture(t, "")
+	called := recordClaude(t)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then claude gets the factory's model
+	if got := flagValue(t, called().args, "--model"); got != "claude-opus-5-5" {
+		t.Errorf("--model = %q, want the factory's claude-opus-5-5", got)
+	}
+}
+
+func TestRunOnce_DoesNotStartAWorkItemThatAlreadyHasARun(t *testing.T) {
+	// Given a claude that counts its runs, and G-1 already run once
+	f := newFixture(t, "")
+	count := filepath.Join(t.TempDir(), "count")
+	fakeClaude(t, "echo run >> '"+count+"'")
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("first RunOnce: %v", err)
+	}
+
+	// When the runner runs again
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("second RunOnce: %v", err)
+	}
+
+	// Then claude ran only once
+	data, err := os.ReadFile(count)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runs := strings.Count(string(data), "run\n"); runs != 1 {
+		t.Errorf("claude ran %d times, want 1", runs)
+	}
+}
