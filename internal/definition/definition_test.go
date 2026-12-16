@@ -601,6 +601,83 @@ func TestRead_AcceptsAConsistentFactory(t *testing.T) {
 	}
 }
 
+func TestRead_RefusesAPushingToolWithoutAWorktree(t *testing.T) {
+	for _, tool := range []string{"open_pr", "push_branch"} {
+		t.Run(tool, func(t *testing.T) {
+			// Given a station that lists the tool but none of Edit, Write or Bash
+			dir := t.TempDir()
+			writeMinimalFactory(t, dir)
+			writeFile(t, dir, "factories/minimal/stations/ship.md",
+				"---\nstarts_on: { label: ready }\ntools: [Read, "+tool+"]\nnext: end\n---\nS.\n")
+
+			// When reading it
+			_, err := definition.Read(dir)
+
+			// Then exactly one problem names the station file and tools
+			var problems definition.Problems
+			if !errors.As(err, &problems) || len(problems) != 1 {
+				t.Fatalf("Read error = %v, want exactly one problem", err)
+			}
+			want := definition.Problem{
+				File:    "factories/minimal/stations/ship.md",
+				Key:     "tools",
+				Message: tool + " needs a worktree: add Edit, Write or Bash",
+			}
+			if diff := cmp.Diff(want, problems[0]); diff != "" {
+				t.Errorf("problem mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestRead_AcceptsAPushingToolWithAWorktree(t *testing.T) {
+	for _, tools := range []string{"[Bash, open_pr]", "[Edit, push_branch]", "[Write, open_pr, push_branch]"} {
+		t.Run(tools, func(t *testing.T) {
+			// Given a station that lists a pushing tool and a tool that needs a worktree
+			dir := t.TempDir()
+			writeMinimalFactory(t, dir)
+			writeFile(t, dir, "factories/minimal/stations/ship.md",
+				"---\nstarts_on: { label: ready }\ntools: "+tools+"\nnext: end\n---\nS.\n")
+
+			// When reading it
+			_, err := definition.Read(dir)
+			// Then there are no problems
+			if err != nil {
+				t.Errorf("Read error = %v, want none", err)
+			}
+		})
+	}
+}
+
+func TestLabelNames_ListsEveryLabelOfEveryFactorySortedOnce(t *testing.T) {
+	// Given two factories, both starting on ready, one also on bug, with a shared station name
+	def := definition.Definition{Factories: []definition.Factory{
+		{Key: "feature", Stations: []definition.Station{
+			{Name: "plan", StartsOn: definition.StartsOn{Label: "ready"}},
+			{Name: "build"},
+		}},
+		{Key: "fix", Stations: []definition.Station{
+			{Name: "build", StartsOn: definition.StartsOn{Label: " bug "}},
+			{Name: "triage", StartsOn: definition.StartsOn{Label: "ready"}},
+			{Name: "sweep", StartsOn: definition.StartsOn{Schedule: "@daily"}},
+		}},
+	}}
+
+	// When listing its labels
+	got := definition.LabelNames(def)
+
+	// Then they are every station, trigger, factory and done label, sorted, each once
+	want := []string{
+		"bug",
+		"factory:build", "factory:done", "factory:feature", "factory:fix",
+		"factory:plan", "factory:sweep", "factory:triage",
+		"ready",
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("labels mismatch (-want +got):\n%s", diff)
+	}
+}
+
 func TestRead_ReportsEveryProblemAcrossFiles(t *testing.T) {
 	// Given a definition with a fault in factory.yaml and another in a station
 	dir := t.TempDir()

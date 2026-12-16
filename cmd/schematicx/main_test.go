@@ -28,9 +28,33 @@ func TestCheck_PrintsOkForAFolderThatReads(t *testing.T) {
 	// When checking it
 	code, stdout, _ := runCommand("check", dir)
 
-	// Then it prints ok with the folder and exits 0
-	if code != 0 || stdout != "ok "+dir+"\n" {
-		t.Errorf("check = %d, %q; want 0, %q", code, stdout, "ok "+dir+"\n")
+	// Then it prints ok with the folder, then the labels the repo needs, and exits 0
+	want := "ok " + dir + "\n" +
+		"labels " + dir + ":\n" +
+		"  factory:answer\n" +
+		"  factory:done\n" +
+		"  factory:minimal\n" +
+		"  ready\n"
+	if code != 0 || stdout != want {
+		t.Errorf("check = %d, %q; want 0, %q", code, stdout, want)
+	}
+}
+
+func TestCheck_FailsOnAStationThatOpensAPRWithoutAWorktree(t *testing.T) {
+	// Given a station whose only tool is open_pr
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolor: red\n")
+	writeFile(t, dir, "factories/minimal/stations/ship.md",
+		"---\nstarts_on: { label: ready }\ntools: [open_pr]\nnext: end\n---\nS.\n")
+
+	// When checking it
+	code, stdout, stderr := runCommand("check", dir)
+
+	// Then it names the station file and tools on stderr, prints no labels, and exits 1
+	want := filepath.Join(dir, "factories/minimal/stations/ship.md") +
+		": tools: open_pr needs a worktree: add Edit, Write or Bash\n"
+	if code != 1 || stdout != "" || stderr != want {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 1, empty, %q", code, stdout, stderr, want)
 	}
 }
 

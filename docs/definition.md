@@ -68,7 +68,7 @@ The prompt.
 | `time_limit` | How long one run may take, such as `90m` or `2h`. Default `1h`. |
 | `max_visits` | How many times one work item may enter this station. |
 
-A work item at a station carries the GitHub label `factory:<station name>`. At the end it gets `factory:done`.
+A work item at a station carries the GitHub label `factory:<station name>`. At the end it gets `factory:done`. Schematicx creates no labels: `schematicx check <folder>` lists every label the definition needs (each station's, each trigger label, `factory:done` and `factory:<key>` per factory), and a person creates them in the repo.
 
 ## What follows from the tools
 
