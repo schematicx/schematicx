@@ -236,18 +236,24 @@ func TestStart_RefusesAZeroSessionIdleDaysWithoutListening(t *testing.T) {
 	}
 }
 
-func TestStart_WarnsOnStderrForANonDefaultListenAddress(t *testing.T) {
-	// Given a home whose config listens on 127.0.0.1:0 without session_idle_days
-	home := t.TempDir()
-	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+// writeListen rewrites home's config to the given listen address and no session_idle_days.
+func writeListen(t *testing.T, home, listen string) {
+	t.Helper()
 	path := filepath.Join(home, "config.yaml")
 	cfg, err := config.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("definition: "+cfg.Definition+"\nlisten: 127.0.0.1:0\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("definition: "+cfg.Definition+"\nlisten: "+listen+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestStart_WarnsOnStderrForANonLoopbackListenAddress(t *testing.T) {
+	// Given a home whose config listens on 0.0.0.0:0 without session_idle_days
+	home := t.TempDir()
+	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+	writeListen(t, home, "0.0.0.0:0")
 
 	// When starting, serving one request and stopping
 	base, stop := startOnFreePort(t, home)
@@ -255,11 +261,62 @@ func TestStart_WarnsOnStderrForANonDefaultListenAddress(t *testing.T) {
 	result := stop()
 
 	// Then stderr warns naming the address and the 7-day session, and stdout is exactly the address line
-	if !strings.Contains(result.stderr, "127.0.0.1:0") || !strings.Contains(result.stderr, "7 days") {
-		t.Errorf("stderr = %q, want a warning naming 127.0.0.1:0 and 7 days", result.stderr)
+	if !strings.Contains(result.stderr, "0.0.0.0:0") || !strings.Contains(result.stderr, "7 days") {
+		t.Errorf("stderr = %q, want a warning naming 0.0.0.0:0 and 7 days", result.stderr)
 	}
 	if want := base + "/\n"; result.stdout != want {
 		t.Errorf("stdout = %q, want %q", result.stdout, want)
+	}
+}
+
+func TestStart_DoesNotWarnForALoopbackListenAddressOnANonDefaultPort(t *testing.T) {
+	// Given a home whose config listens on 127.0.0.1:4620
+	home := t.TempDir()
+	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+	writeListen(t, home, "127.0.0.1:4620")
+
+	// When starting, serving one request and stopping
+	base, stop := startOnFreePort(t, home)
+	httpGet(t, base+"/")
+	result := stop()
+
+	// Then it exits 0 with nothing on stderr
+	if result.code != 0 {
+		t.Errorf("start = %d, want 0", result.code)
+	}
+	if result.stderr != "" {
+		t.Errorf("stderr = %q, want empty", result.stderr)
+	}
+}
+
+func TestIsLoopbackListen_HoldsOnlyForLoopbackHosts(t *testing.T) {
+	tests := []struct {
+		addr string
+		want bool
+	}{
+		{"127.0.0.1:4620", true},
+		{"127.1.2.3:80", true},
+		{"[::1]:4620", true},
+		{"localhost:4620", true},
+		{"LOCALHOST:4620", true},
+		{"0.0.0.0:4620", false},
+		{"[::]:4620", false},
+		{"192.168.1.5:4620", false},
+		{"example.com:4620", false},
+		{":4620", false},
+		{"127.0.0.1", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.addr, func(t *testing.T) {
+			// Given a listen address
+			// When checking whether only this machine may reach it
+			got := isLoopbackListen(tt.addr)
+
+			// Then it holds exactly for loopback hosts
+			if got != tt.want {
+				t.Errorf("isLoopbackListen(%q) = %v, want %v", tt.addr, got, tt.want)
+			}
+		})
 	}
 }
 
