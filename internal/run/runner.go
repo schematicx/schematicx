@@ -37,15 +37,19 @@ const maxLineBytes = 10 << 20
 
 // Store keeps runs and their entries.
 type Store interface {
-	ListWorkItemsWithoutRun(ctx context.Context) ([]workitem.WorkItem, error)
-	// StartRun, AddRunEntry and EndRun return the work item's seq after their change.
+	// ListWaitingWorkItems returns the work items that have no run or whose latest run is queued, oldest first.
+	ListWaitingWorkItems(ctx context.Context) ([]workitem.WorkItem, error)
+	// QueueRun adds a queued run to the work item letter-number when its latest run has status after, else answers
+	// ErrStatusDiffers. QueueRun, StartRun, AddRunEntry and EndRun return the work item's seq after their change.
+	QueueRun(ctx context.Context, letter string, number int, after Status, at time.Time) (int64, error)
+	// StartRun starts the work item's queued run, or a new one when it has none.
 	StartRun(ctx context.Context, letter string, number int, at time.Time, first Entry) (runID, seq int64, err error)
 	AddRunEntry(ctx context.Context, runID int64, e Entry) (int64, error)
 	SetRunTokens(ctx context.Context, runID int64, usage Usage) error
 	EndRun(ctx context.Context, runID int64, status Status, reason string, at time.Time) (int64, error)
 }
 
-// Runner starts a run for each work item that has none: a worktree of its repo's clone, `claude -p` in it, and the
+// Runner starts a run for each work item that has none or whose latest run is queued: a worktree of its repo's clone, `claude -p` in it, and the
 // output stream stored as entries. At most MaxWorking runs go at once.
 type Runner struct {
 	Store      Store
@@ -112,7 +116,7 @@ func (r *Runner) Run(ctx context.Context) {
 	}
 }
 
-// RunOnce runs every work item that has never had a run, oldest first and at most MaxWorking at once, and returns
+// RunOnce runs every work item that has never had a run or has a queued one, oldest first and at most MaxWorking at once, and returns
 // when they have all ended. A run that cannot start or fails is stored as failed; only a failing store ends RunOnce
 // early, after the runs already going have ended.
 func (r *Runner) RunOnce(ctx context.Context) error {
@@ -145,14 +149,14 @@ func (r *Runner) RunOnce(ctx context.Context) error {
 	}
 }
 
-// startWaiting starts runs for work items without one, oldest first, while fewer than MaxWorking are going. Each run
+// startWaiting starts runs for work items without one or with a queued one, oldest first, while fewer than MaxWorking are going. Each run
 // goes on in runs, reports a failing store to failed and wakes the runner when it ends. left says whether work items
 // may be waiting for a free place; the error is only a failing store or ctx ending.
 func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed func(error)) (left bool, err error) {
 	if r.workingCount() >= r.maxWorking() {
 		return true, nil
 	}
-	items, err := r.Store.ListWorkItemsWithoutRun(ctx)
+	items, err := r.Store.ListWaitingWorkItems(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -177,6 +181,23 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 		})
 	}
 	return false, nil
+}
+
+// Retry queues a new run of the work item letter-number, which the runner starts as it would a new work item, and
+// publishes its running status. Only a work item whose latest run failed can be retried; any other answers
+// ErrNotRetryable. The old runs and their entries stay stored.
+func (r *Runner) Retry(ctx context.Context, letter string, number int) error {
+	ref := workitem.Ref(letter, number)
+	seq, err := r.Store.QueueRun(ctx, letter, number, Failed, r.now())
+	if errors.Is(err, ErrStatusDiffers) {
+		return fmt.Errorf("retry %s: %w", ref, ErrNotRetryable)
+	}
+	if err != nil {
+		return fmt.Errorf("retry %s: %w", ref, err)
+	}
+	r.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: Running})
+	r.Wake()
+	return nil
 }
 
 func (r *Runner) maxWorking() int {

@@ -1,6 +1,7 @@
--- name: ListWorkItemsWithoutRun :many
+-- name: ListWaitingWorkItems :many
 SELECT * FROM work_items
 WHERE NOT EXISTS (SELECT 1 FROM runs WHERE runs.work_item_id = work_items.id)
+    OR (SELECT runs.status FROM runs WHERE runs.work_item_id = work_items.id ORDER BY runs.id DESC LIMIT 1) = 'queued'
 ORDER BY created_at, id;
 
 -- name: WorkItemIDByRef :one
@@ -8,6 +9,15 @@ SELECT id FROM work_items WHERE letter = ? AND number = ?;
 
 -- name: InsertRun :one
 INSERT INTO runs (work_item_id, status, started_at) VALUES (?, 'running', ?)
+RETURNING id;
+
+-- name: InsertQueuedRun :one
+INSERT INTO runs (work_item_id, status, started_at) VALUES (?, 'queued', ?)
+RETURNING id;
+
+-- name: StartQueuedRun :one
+UPDATE runs SET status = 'running', started_at = ?
+WHERE work_item_id = ? AND status = 'queued'
 RETURNING id;
 
 -- name: BumpWorkItemSeqForRun :one

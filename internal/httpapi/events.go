@@ -51,7 +51,7 @@ func (a *api) workItemEvents(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if d.Run != nil && d.Run.Status != run.Running {
+	if d.Run != nil && (d.Run.Status == run.Done || d.Run.Status == run.Failed) {
 		if err := stream.send(eventWire{Type: "status", Seq: d.Seq, Status: string(d.Run.Status)}); err != nil {
 			a.streamFailed(r, err)
 		}

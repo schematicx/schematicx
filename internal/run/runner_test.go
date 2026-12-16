@@ -616,3 +616,89 @@ func TestRunOnce_PublishesEachStoredEntryAndTheEndStatusWithTheirSeq(t *testing.
 		t.Errorf("events (-want +got):\n%s", diff)
 	}
 }
+
+// failFirstClaude puts a claude first on PATH that exits 1 on its first call and prints the recorded successful
+// stream on every later one, counting its calls in a file.
+func failFirstClaude(t *testing.T) {
+	t.Helper()
+	calls := filepath.Join(t.TempDir(), "calls")
+	fakeClaude(t, "echo call >> '"+calls+"'\nif [ \"$(wc -l < '"+calls+"')\" -eq 1 ]; then echo 'first call fails' >&2; "+
+		"exit 1; fi")
+}
+
+func TestRetry_RunsAFailedWorkItemAgainAsANewRunThatEndsDone(t *testing.T) {
+	// Given G-1 whose first run failed, with a claude that fails only on its first call
+	f := newFixture(t, "")
+	failFirstClaude(t)
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("first RunOnce: %v", err)
+	}
+	failed := detail(t, f.store)
+
+	// When retrying G-1 and running once more
+	if err := f.runner.Retry(t.Context(), "g", 1); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("second RunOnce: %v", err)
+	}
+
+	// Then G-1's latest run is a new one, done, with only its own issue, message and done entries
+	d := detail(t, f.store)
+	if failed.Run.Status != run.Failed || d.Run.ID == failed.Run.ID || d.Run.Status != run.Done {
+		t.Fatalf("runs = %+v then %+v, want failed then a new done run", failed.Run, d.Run)
+	}
+	kinds := make([]string, 0, len(d.Entries))
+	for _, e := range d.Entries {
+		kinds = append(kinds, e.Kind)
+	}
+	if diff := cmp.Diff([]string{run.KindIssue, run.KindMessage, run.KindDone}, kinds); diff != "" {
+		t.Errorf("entry kinds (-want +got):\n%s", diff)
+	}
+}
+
+func TestRetry_PublishesTheRunningStatusAtAHigherSeq(t *testing.T) {
+	// Given G-1 whose run failed, and a subscriber to G-1
+	f := newFixture(t, "")
+	fakeClaude(t, "exit 1")
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	before := detail(t, f.store).Seq
+	f.runner.Events = &run.Events{}
+	events, unsubscribe := f.runner.Events.Subscribe("G-1")
+	defer unsubscribe()
+
+	// When retrying G-1
+	if err := f.runner.Retry(t.Context(), "G", 1); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+
+	// Then the subscriber gets the running status at the stored seq, above the seq before
+	e := <-events
+	after := detail(t, f.store).Seq
+	if e.Entry != nil || e.Status != run.Running || e.Seq != after || after <= before {
+		t.Errorf("event %+v with stored seq %d, want running status at a seq above %d", e, after, before)
+	}
+}
+
+func TestRetry_RefusesAWorkItemWhoseLatestRunIsDoneAndStartsNothing(t *testing.T) {
+	// Given G-1 whose run ended done
+	f := newFixture(t, "")
+	fakeClaude(t, "")
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	before := detail(t, f.store)
+
+	// When retrying G-1
+	err := f.runner.Retry(t.Context(), "G", 1)
+
+	// Then it answers ErrNotRetryable and G-1 keeps its done run at the same seq
+	if !errors.Is(err, run.ErrNotRetryable) {
+		t.Errorf("Retry = %v, want ErrNotRetryable", err)
+	}
+	if d := detail(t, f.store); d.Run.ID != before.Run.ID || d.Run.Status != run.Done || d.Seq != before.Seq {
+		t.Errorf("G-1 = %+v at seq %d, want run %d done at seq %d", d.Run, d.Seq, before.Run.ID, before.Seq)
+	}
+}

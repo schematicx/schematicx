@@ -4,18 +4,26 @@ package run
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
 )
 
 // Status is where a run stands.
 type Status string
 
-// A run is running until claude exits, then done or failed.
+// A run is queued until the runner starts it, running until claude exits, then done or failed.
 const (
+	Queued  Status = "queued"
 	Running Status = "running"
 	Done    Status = "done"
 	Failed  Status = "failed"
 )
+
+// ErrStatusDiffers is a store's answer when a work item's latest run does not have the status a change requires.
+var ErrStatusDiffers = errors.New("the latest run's status differs")
+
+// ErrNotRetryable is Retry's answer for a work item whose latest run has not failed.
+var ErrNotRetryable = errors.New("only a work item whose latest run failed can be retried")
 
 // The kinds of entry a run holds.
 const (
