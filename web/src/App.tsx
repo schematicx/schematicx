@@ -94,11 +94,13 @@ function WorkItem({ api, id }: { api: Api; id: string }) {
 // The work item, kept up to date by its event stream. Each time the stream opens it is asked for once, since changes
 // made before the stream was listening are not sent; until that answer comes, while the stream is down, or while an
 // event shows a change was missed, it is polled. `offline` is set while the stream is down or no answer can be had.
+// The stream ends once the item is done or failed; it is opened again when the item shows running again.
 function useLiveWorkItem(api: Api, id: string) {
   const [live, dispatch] = useReducer(reduceLiveWorkItem, NO_LIVE_WORK_ITEM);
   const [streamDown, setStreamDown] = useState(false);
   const [unreachable, setUnreachable] = useState(false);
   const [owed, setOwed] = useState(false);
+  const [ended, setEnded] = useState(false);
   const opens = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -117,6 +119,7 @@ function useLiveWorkItem(api: Api, id: string) {
   }, [api, id]);
 
   useEffect(() => {
+    if (ended) return;
     void refresh();
     return api.subscribeWorkItem(id, {
       onEvent: (event) => dispatch({ type: "event", event }),
@@ -127,8 +130,17 @@ function useLiveWorkItem(api: Api, id: string) {
         void refresh();
       },
       onError: () => setStreamDown(true),
+      onEnd: () => {
+        setStreamDown(false);
+        setEnded(true);
+      },
     });
-  }, [api, id, refresh]);
+  }, [api, id, refresh, ended]);
+
+  const running = live.item?.status === "running";
+  useEffect(() => {
+    if (running) setEnded(false);
+  }, [running]);
 
   const behind = live.item !== undefined && live.pending.length > 0;
   useEffect(() => {
