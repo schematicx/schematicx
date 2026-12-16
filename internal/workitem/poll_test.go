@@ -216,7 +216,7 @@ func (f pollFixture) useTokens(tokens github.TokenSource) {
 func (f pollFixture) useClient(client *github.Client) {
 	login, _ := client.Login(context.Background())
 	f.poller.Issues = client
-	f.poller.Trust = github.NewTrust(login)
+	f.poller.Trust = github.NewTrust(login, nil)
 }
 
 // newPoller returns a poller over acme/widgets and factory g with stations build (label ready) and fix (label bug).
@@ -1013,6 +1013,51 @@ func TestPollOnce_SkipsEveryIssueWhenTheTokensLoginIsUnknown(t *testing.T) {
 	// Then it is not admitted
 	if got := f.issues(t); len(got) != 0 {
 		t.Errorf("admitted issues = %v, want none", got)
+	}
+}
+
+func TestPollOnce_AdmitsASkippedIssueOnceATrustedLoginReaddsItsTriggerLabel(t *testing.T) {
+	// Given trusted logins Alice, and acme/widgets#7 skipped by one poll because mallory added ready
+	fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{
+		number: 7, labels: []string{"factory:g", "ready"}, addedBy: map[string]string{"ready": "mallory"},
+	}}}}
+	f := newPoller(t, fake)
+	f.poller.Trust = github.NewTrust(botLogin, []string{"Alice"})
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.issues(t); len(got) != 0 {
+		t.Fatalf("admitted issues after mallory's label = %v, want none", got)
+	}
+
+	// When the events show ready re-added by alice and polling again
+	fake.setAddedBy("acme/widgets", 7, map[string]string{"ready": "alice"})
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then it is admitted
+	if diff := cmp.Diff([]int{7}, f.issues(t)); diff != "" {
+		t.Errorf("admitted issues (-want +got):\n%s", diff)
+	}
+}
+
+func TestPollOnce_TrustsOnlyTheListedLoginsWhileTheTokensLoginIsUnknown(t *testing.T) {
+	// Given an unknown token login, trusted logins alice, #7 labelled by alice and #8 labelled by the token's login
+	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {
+		{number: 7, labels: []string{"factory:g", "ready"}, addedBy: map[string]string{"factory:g": "alice", "ready": "alice"}},
+		{number: 8, labels: []string{"factory:g", "ready"}},
+	}}})
+	f.poller.Trust = github.NewTrust("", []string{"alice"})
+
+	// When polling once
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then only #7 is admitted
+	if diff := cmp.Diff([]int{7}, f.issues(t)); diff != "" {
+		t.Errorf("admitted issues (-want +got):\n%s", diff)
 	}
 }
 
