@@ -60,6 +60,11 @@ type Run struct {
 	SessionID string
 	// Question is what the agent asked the person through ask_person, empty unless it asked.
 	Question string
+	// SpawnedBy is the agent that spawned the run, nil on the work item's main line; SpawnTitle is the part of the
+	// work it was given, and Depth is 0 on the main line and one above its spawner's for a spawned run.
+	SpawnedBy  *SpawnedBy
+	SpawnTitle string
+	Depth      int
 }
 
 // Finish is what the agent handed in through the finish tool.
@@ -113,15 +118,22 @@ type RunningRun struct {
 	Letter string
 	Number int
 	Repo   string
+	// ParentRunID is the run that spawned this one, 0 for a run on the work item's main line.
+	ParentRunID int64
 }
 
 // StationRun is a running run with the factory and station its work item is at, and the station the run is an agent
-// of, which differs from Station once the work item has moved on.
+// of, which differs from Station once the work item has moved on, or for a spawned run.
 type StationRun struct {
 	RunningRun
-	Factory    string
-	Station    string
-	RunStation string
+	Factory     string
+	Station     string
+	RunStation  string
+	AgentNumber int
+	// Depth is 0 on the work item's main line and one above its spawner's for a spawned run.
+	Depth int
+	// Spawner is the agent that spawned the run, nil on the main line.
+	Spawner *SpawnedBy
 	// Waiting is set when the run's agent has asked the person and the run waits for the reply.
 	Waiting bool
 }
@@ -247,6 +259,26 @@ type Wait struct {
 type QueuedResume struct {
 	Session string
 	Prompt  string
+}
+
+// SpawnedBy is the agent that spawned a run: its run, station and number.
+type SpawnedBy struct {
+	RunID   int64
+	Station string
+	Number  int
+}
+
+// QueuedSpawn is a queued spawned run of agent Number at Station on Item, with the title and message its spawner gave
+// it and its depth below the main line.
+type QueuedSpawn struct {
+	ID        int64
+	Item      workitem.WorkItem
+	Station   string
+	Number    int
+	SpawnedBy SpawnedBy
+	Title     string
+	Message   string
+	Depth     int
 }
 
 // EndData is a done or failed entry's data: when the run ended and the agent's final text or why it failed, and for

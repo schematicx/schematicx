@@ -215,6 +215,9 @@ func callFinish(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	var in map[string]json.RawMessage
 	// Arguments that are not an object leave every field missing, which is refused below.
 	_ = json.Unmarshal(args, &in)
+	if s.run.Spawner != nil {
+		return finishSpawned(s, box, in), nil
+	}
 	_, hasOutcome := in["outcome"]
 	outcome, next, refusal := exitFor(s.station, hasOutcome, stringField(in, "outcome"))
 	if refusal != "" {

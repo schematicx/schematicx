@@ -18,8 +18,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // Recreates DesignFetcher and FactoryTools.fetchDesign of the old engine at 723c29a5.
@@ -263,7 +261,7 @@ func callFetchDesign(ctx context.Context, s ToolSet, args json.RawMessage) (Tool
 	}
 	fetcher := designFetcher{
 		client: client, hosts: s.runner.DesignHosts,
-		worktree: filepath.Join(s.runner.Home, "worktrees", workitem.Ref(s.run.Letter, s.run.Number)),
+		worktree: s.worktree(),
 	}
 	return designResult(fetcher.fetchAll(ctx, box.body)), nil
 }

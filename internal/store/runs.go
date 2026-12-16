@@ -578,13 +578,21 @@ func (s *Store) LiveRunByMCPTokenHash(ctx context.Context, hash string) (run.Sta
 	if err != nil {
 		return run.StationRun{}, false, fmt.Errorf("find run by MCP token: %w", err)
 	}
-	return run.StationRun{
-		RunningRun: run.RunningRun{ID: row.ID, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo},
-		Factory:    row.Factory,
-		Station:    row.Station,
-		RunStation: row.RunStation,
-		Waiting:    run.Status(row.Status) == run.Waiting,
-	}, true, nil
+	sr := run.StationRun{
+		RunningRun: run.RunningRun{
+			ID: row.ID, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo, ParentRunID: row.ParentRunID,
+		},
+		Factory:     row.Factory,
+		Station:     row.Station,
+		RunStation:  row.RunStation,
+		AgentNumber: int(row.AgentNumber),
+		Depth:       int(row.Depth),
+		Waiting:     run.Status(row.Status) == run.Waiting,
+	}
+	if row.ParentRunID != 0 {
+		sr.Spawner = &run.SpawnedBy{RunID: row.ParentRunID, Station: row.ParentStation, Number: int(row.ParentNumber)}
+	}
+	return sr, true, nil
 }
 
 // SetRunTokens stores the input and output tokens of run runID's result; an unknown run answers ErrNotFound.
@@ -609,7 +617,9 @@ func (s *Store) ListRunningRuns(ctx context.Context) ([]run.RunningRun, error) {
 	}
 	runs := make([]run.RunningRun, 0, len(rows))
 	for _, row := range rows {
-		runs = append(runs, run.RunningRun{ID: row.ID, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo})
+		runs = append(runs, run.RunningRun{
+			ID: row.ID, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo, ParentRunID: row.ParentRunID,
+		})
 	}
 	return runs, nil
 }
@@ -856,8 +866,15 @@ func toRun(row Run) (run.Run, error) {
 		Finish: run.Finish{
 			Summary: row.FinishSummary, Short: row.FinishShort, Outcome: row.FinishOutcome, Next: row.FinishNext,
 		},
-		SessionID: row.SessionID,
-		Question:  row.Question,
+		SessionID:  row.SessionID,
+		Question:   row.Question,
+		SpawnTitle: row.SpawnTitle,
+		Depth:      int(row.Depth),
+	}
+	if row.ParentRunID.Valid {
+		r.SpawnedBy = &run.SpawnedBy{
+			RunID: row.ParentRunID.Int64, Station: row.ParentStation, Number: int(row.ParentNumber),
+		}
 	}
 	if row.EndedAt.Valid {
 		r.EndedAt, err = time.Parse(time.RFC3339, row.EndedAt.String)
