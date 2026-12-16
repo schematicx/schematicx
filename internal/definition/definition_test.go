@@ -157,6 +157,31 @@ func TestRead_RefusesAFactoryFileWithBadYAML(t *testing.T) {
 	assertProblem(t, err, "factories/f/factory.yaml", "")
 }
 
+func TestRead_ABadToolStillChecksTheStationsOtherKeys(t *testing.T) {
+	// Given a sole manual station whose tool has two keys and whose next names no station
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/answer.md",
+		"---\ntools: [{Bash: {}, Edit: {}}]\nstarts_on: { manual: true }\nnext: nowhere\n---\nA.\n")
+
+	// When reading the definition
+	_, err := definition.Read(dir)
+
+	// Then it reports the tools key and the next key, and nothing else
+	var problems definition.Problems
+	if !errors.As(err, &problems) {
+		t.Fatalf("Read error = %v, want problems", err)
+	}
+	var got []string
+	for _, p := range problems {
+		got = append(got, p.File+":"+p.Key)
+	}
+	want := []string{"factories/minimal/stations/answer.md:tools", "factories/minimal/stations/answer.md:next"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("problems mismatch (-want +got):\n%s", diff)
+	}
+}
+
 func TestRead_RefusesAMalformedFile(t *testing.T) {
 	const (
 		factoryYAML = "name: Minimal\nletter: M\ncolor: oklch(0.68 0.12 230)\n"

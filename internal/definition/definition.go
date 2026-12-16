@@ -285,8 +285,12 @@ func (r *reader) decode(file string, data []byte, allowed keys, required []strin
 			}
 		}
 	}
-	if err := root.Decode(out); err != nil {
-		r.add(file, "", err.Error())
+	// One key at a time, so a bad value is reported under its key and its siblings are still read and checked.
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		pair := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: root.Content[i : i+2]}
+		if err := pair.Decode(out); err != nil {
+			r.add(file, root.Content[i].Value, err.Error())
+		}
 	}
 }
 
