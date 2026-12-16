@@ -589,7 +589,9 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	}
 	if out, err := addWorktree(runCtx, repo.Path, branch, worktree, branchMade); err != nil {
 		log.Error("add worktree", "err", err, "output", out)
-		r.undoAdd(ctx, added, log)
+		if !errors.Is(err, errCloneBusy) {
+			r.undoAdd(ctx, added, log)
+		}
 		if errors.Is(context.Cause(runCtx), errTimeLimit) {
 			return "stopped at the time limit of " + formatLimit(limit), nil, nil
 		}
@@ -1054,17 +1056,25 @@ func (r *Runner) worktreeRemoveLimit() time.Duration {
 	return r.WorktreeRemoveLimit
 }
 
-// cloneLocks holds a *sync.Mutex per clone path, serialising the git calls of addWorktree in that clone.
+// cloneLocks holds a one-slot chan struct{} per clone path, serialising the git calls of addWorktree in that clone.
 var cloneLocks sync.Map
+
+// errCloneBusy is addWorktree's answer when its context ended while another run held the clone: nothing was added.
+var errCloneBusy = errors.New("waited for another run's git calls in the clone")
 
 // addWorktree checks branch out at worktree. When an earlier run of the work item made the branch, it keeps its
 // commits so a retry goes on from them; else the branch is made new from origin's default branch, fetched first, and
 // git refuses a branch of that name that is already there, as it is not this work item's.
 func addWorktree(ctx context.Context, clone, branch, worktree string, branchMade bool) (string, error) {
 	// Two first visits fetching and adding in one clone at once fail on git's ref locks.
-	lock, _ := cloneLocks.LoadOrStore(clone, &sync.Mutex{})
-	lock.(*sync.Mutex).Lock()
-	defer lock.(*sync.Mutex).Unlock()
+	held, _ := cloneLocks.LoadOrStore(clone, make(chan struct{}, 1))
+	lock := held.(chan struct{})
+	select {
+	case lock <- struct{}{}:
+	case <-ctx.Done():
+		return "", fmt.Errorf("%w: %w", errCloneBusy, context.Cause(ctx))
+	}
+	defer func() { <-lock }()
 	if branchMade {
 		if _, err := git(ctx, clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
 			return git(ctx, clone, "worktree", "add", worktree, branch)
