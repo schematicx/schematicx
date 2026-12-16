@@ -15,6 +15,22 @@ type Event struct {
 	// Moved is where a done run sent the work item, with a new agent queued there.
 	Moved  *Move
 	Status Status
+	// Agent is the spawned agent whose run the event is about, nil for the run on the work item's main line.
+	Agent *AgentRef
+}
+
+// AgentRef names one agent of a work item: its station and its number there.
+type AgentRef struct {
+	Station string
+	Number  int
+}
+
+// spawnAgent is the agent of the spawned run spawn, nil when spawn is nil, as a run on the main line has.
+func spawnAgent(spawn *QueuedSpawn) *AgentRef {
+	if spawn == nil {
+		return nil
+	}
+	return &AgentRef{Station: spawn.Station, Number: spawn.Number}
 }
 
 // Events hands each published event to the subscribers of its work item. The zero value is ready to use, and a nil

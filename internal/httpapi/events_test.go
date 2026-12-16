@@ -30,6 +30,7 @@ type streamEvent struct {
 	Status  string         `json:"status,omitempty"`
 	Station string         `json:"station,omitempty"`
 	Number  *int           `json:"number,omitempty"`
+	Agent   *parentWire    `json:"agent,omitempty"`
 }
 
 // eventStream reads the unnamed events of a server-sent event stream.
@@ -489,4 +490,63 @@ func TestWorkItemEvents_StreamsAMoveIntoAWaitStationWithNumberZeroThenWaiting(t 
 	if !open || waiting.Type != "status" || waiting.Status != "waiting" {
 		t.Errorf("event after the move = %+v, open %v, want the waiting status", waiting, open)
 	}
+}
+
+func TestWorkItemEvents_StreamsASpawnedAgentsEntriesAndEndWithItsAgentAndStaysOpen(t *testing.T) {
+	// Given G-1 whose build 1 waits on reviews 1 and 2, and its event stream open past build's entry and waiting status
+	f := newServer(t)
+	build, review1, _ := insertBuildWithTwoReviews(t, f)
+	if _, err := f.store.ParkRunOnSpawns(t.Context(), build); err != nil {
+		t.Fatalf("park on spawns: %v", err)
+	}
+	_, _, stream := openEvents(t, f, "/api/work-items/G-1/events")
+	for range 2 {
+		if _, ok := stream.next(); !ok {
+			t.Fatal("the stream ended before build's entry and status")
+		}
+	}
+
+	// When review 1's message, done entry and done status are published for it, then an entry of build 1
+	review := &run.AgentRef{Station: "review", Number: 1}
+	message := entry(t, run.KindMessage, run.MessageData{Text: "Looks fine."}, start)
+	seq, err := f.store.AddRunEntry(t.Context(), review1, message)
+	if err != nil {
+		t.Fatalf("add entry: %v", err)
+	}
+	message.Seq = seq
+	f.events.Publish(run.Event{WorkItem: "G-1", Seq: seq, Entry: &message, Agent: review})
+	done := entry(t, run.KindDone, run.EndData{At: "2026-12-16T09:00:00Z", Text: "Fine."}, start)
+	entrySeq, endSeq, err := f.store.EndRunWithEntry(t.Context(), review1, done, run.Done, "", run.Finish{}, start)
+	if err != nil {
+		t.Fatalf("end review 1: %v", err)
+	}
+	done.Seq = entrySeq
+	f.events.Publish(run.Event{WorkItem: "G-1", Seq: entrySeq, Entry: &done, Agent: review})
+	f.events.Publish(run.Event{WorkItem: "G-1", Seq: endSeq, Status: run.Done, Agent: review})
+	publishEntry(t, f, build, entry(t, run.KindMessage, run.MessageData{Text: "Collected."}, start))
+	var events []streamEvent
+	for range 4 {
+		e, ok := stream.next()
+		if !ok {
+			t.Fatalf("the stream ended after %+v", events)
+		}
+		events = append(events, e)
+	}
+
+	// Then review 1's events carry review 1 as their agent, and the stream stays open for build's entry, which has none
+	review1Wire := &parentWire{Station: "review", Number: 1}
+	got := make([]any, 0, len(events))
+	for _, e := range events {
+		got = append(got, []any{e.Type, e.Entry["kind"], e.Status, e.Agent})
+	}
+	want := []any{
+		[]any{"entry", run.KindMessage, "", review1Wire},
+		[]any{"entry", run.KindDone, "", review1Wire},
+		[]any{"status", nil, "done", review1Wire},
+		[]any{"entry", run.KindMessage, "", (*parentWire)(nil)},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("events (-want +got):\n%s", diff)
+	}
+	assertIncreasingSeq(t, events)
 }

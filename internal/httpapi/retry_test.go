@@ -143,7 +143,7 @@ func TestRetryWorkItem_AnswersConflictForARunningOrDoneWorkItemAndStartsNothing(
 				t.Fatalf("start run: %v", err)
 			}
 		}, want: "running"},
-		{name: "waiting on a failed spawn", given: insertRunWaitingOnAFailedSpawn, want: "needs-input"},
+		{name: "waiting on a failed spawn", given: insertRunWaitingOnAFailedSpawn, want: "running"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

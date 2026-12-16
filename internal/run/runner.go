@@ -317,7 +317,7 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 			left = true
 			continue
 		}
-		if err := r.resumeRun(ctx, rr.ID, rr.Item.Ref(), rr.Spawn == nil); err != nil {
+		if err := r.resumeRun(ctx, rr.ID, rr.Item.Ref(), spawnAgent(rr.Spawn)); err != nil {
 			return true, err
 		}
 		r.addWorking(1)
@@ -414,18 +414,16 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 	return left, nil
 }
 
-// resumeRun moves the replied waiting run runID of the work item ref back to running, publishing its status when
-// publish is set, as it is for a run on the work item's main line.
-func (r *Runner) resumeRun(ctx context.Context, runID int64, ref string, publish bool) error {
+// resumeRun moves the replied waiting run runID of the work item ref back to running and publishes its status, for
+// agent when the run is spawned.
+func (r *Runner) resumeRun(ctx context.Context, runID int64, ref string, agent *AgentRef) error {
 	unlock := r.lockRef(ref)
 	defer unlock()
 	seq, err := r.Store.ResumeRun(ctx, runID)
 	if err != nil {
 		return err
 	}
-	if publish {
-		r.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: Running})
-	}
+	r.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: Running, Agent: agent})
 	return nil
 }
 
@@ -469,7 +467,8 @@ func (r *Runner) Recover(ctx context.Context) error {
 		ref := workitem.Ref(rr.Letter, rr.Number)
 		if rr.ParentRunID != 0 {
 			r.removeWorktree(ctx, rr.Repo, ref, r.worktreePath(ref, rr.ID))
-			if err := r.endSpawned(ctx, rr.ID, ref, RestartReason, nil); err != nil {
+			// Nothing subscribes before the runner starts, so the ended run's agent need not be named.
+			if err := r.endSpawned(ctx, rr.ID, ref, nil, RestartReason, nil); err != nil {
 				return fmt.Errorf("recover spawned run %d of %s: %w", rr.ID, ref, err)
 			}
 			continue
@@ -641,7 +640,7 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 	}
 	end := func(ctx context.Context, reason string, finish *Finish) error {
 		if start.spawn != nil {
-			return r.endSpawned(ctx, runID, w.Ref(), reason, finish)
+			return r.endSpawned(ctx, runID, w.Ref(), spawnAgent(start.spawn), reason, finish)
 		}
 		return r.end(ctx, runID, w, reason, finish)
 	}
@@ -784,8 +783,8 @@ func (r *Runner) waitStation(factory, station string) WaitStation {
 	return WaitStation{WaitFor: st.WaitsFor, Next: st.Next.Station}
 }
 
-// addRunEntry stores e in run runID of the work item ref and publishes it when publish is set.
-func (r *Runner) addRunEntry(ctx context.Context, runID int64, ref string, e Entry, publish bool) error {
+// addRunEntry stores e in run runID of the work item ref and publishes it, for agent when the run is spawned.
+func (r *Runner) addRunEntry(ctx context.Context, runID int64, ref string, e Entry, agent *AgentRef) error {
 	unlock := r.lockRef(ref)
 	defer unlock()
 	seq, err := r.Store.AddRunEntry(ctx, runID, e)
@@ -793,9 +792,7 @@ func (r *Runner) addRunEntry(ctx context.Context, runID int64, ref string, e Ent
 		return err
 	}
 	e.Seq = seq
-	if publish {
-		r.Events.Publish(Event{WorkItem: ref, Seq: seq, Entry: &e})
-	}
+	r.Events.Publish(Event{WorkItem: ref, Seq: seq, Entry: &e, Agent: agent})
 	return nil
 }
 
@@ -889,7 +886,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	go r.stopAfterFinish(procCtx, box, stop)
 	t := turn{
 		claude: claude, dir: worktree, runID: runID, ref: ref, log: log, session: &sessionStore{},
-		spawned: start.spawn != nil,
+		agent: spawnAgent(start.spawn),
 		// claude's own MCP call timeout would otherwise end a long tool call before the run's time limit does.
 		env: append(os.Environ(), fmt.Sprintf("MCP_TOOL_TIMEOUT=%d", limit.Milliseconds())),
 	}
@@ -1014,8 +1011,8 @@ type turn struct {
 	runID  int64
 	ref    string
 	log    *slog.Logger
-	// spawned runs store their entries without publishing them, as the work item's shown run is on its main line.
-	spawned bool
+	// agent is the spawned agent the run's published entries are about, nil on the work item's main line.
+	agent *AgentRef
 	// session records whether claude's session of the run is stored, which happens once per run.
 	session *sessionStore
 }
@@ -1211,7 +1208,7 @@ func (r *Runner) readStream(ctx context.Context, t turn, stdout io.Reader) (*Str
 				if e.Kind == KindDone {
 					continue
 				}
-				if err := r.addRunEntry(ctx, runID, ref, e, !t.spawned); err != nil {
+				if err := r.addRunEntry(ctx, runID, ref, e, t.agent); err != nil {
 					return nil, err
 				}
 			}

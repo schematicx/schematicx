@@ -142,6 +142,14 @@ type StationRun struct {
 	Waiting bool
 }
 
+// spawnAgent is the run's agent when the run is spawned, nil on the main line.
+func (sr StationRun) spawnAgent() *AgentRef {
+	if sr.Spawner == nil {
+		return nil
+	}
+	return &AgentRef{Station: sr.RunStation, Number: sr.AgentNumber}
+}
+
 // Entry is one thing that happened in a run, oldest first: the issue it started from, a message, the outcome.
 type Entry struct {
 	// Seq is the work item's change count once the entry was added.
