@@ -1,0 +1,218 @@
+package main
+
+import (
+	"database/sql"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/config"
+)
+
+func TestInit_CreatesTheHomeWithConfigDefinitionAndDatabase(t *testing.T) {
+	// Given an empty home and a clone directory
+	home := t.TempDir()
+	repo := t.TempDir()
+
+	// When running init with flags
+	code, stdout, stderr := runCommand("init", "--home", home, "--repo", repo, "--github", "acme/widgets", "--yes")
+
+	// Then it exits 0 and the home holds the config, the definition folder and the database
+	if code != 0 {
+		t.Fatalf("init = %d, stderr %q; want 0", code, stderr)
+	}
+	got, err := config.Load(filepath.Join(home, "config.yaml"))
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	want := config.Config{
+		Repos:           []config.Repo{{Path: repo, GitHub: "acme/widgets"}},
+		Definition:      filepath.Join(home, "definition"),
+		Listen:          "127.0.0.1:4600",
+		SessionIdleDays: 90,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("config (-want +got):\n%s", diff)
+	}
+	if info, err := os.Stat(filepath.Join(home, "definition")); err != nil || !info.IsDir() {
+		t.Errorf("definition folder: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "schematicx.db")); err != nil {
+		t.Errorf("database: %v", err)
+	}
+	for _, path := range []string{home, filepath.Join(home, "config.yaml"), filepath.Join(home, "schematicx.db")} {
+		if !strings.Contains(stdout, path) {
+			t.Errorf("stdout %q does not name %s", stdout, path)
+		}
+	}
+}
+
+func TestInit_MakesARelativeRepoPathAbsolute(t *testing.T) {
+	// Given a clone directory named relative to the working directory
+	home := t.TempDir()
+	parent := t.TempDir()
+	if err := os.Mkdir(filepath.Join(parent, "widgets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(parent)
+
+	// When running init with the relative path
+	code, _, stderr := runCommand("init", "--home", home, "--repo", "widgets", "--github", "acme/widgets", "--yes")
+
+	// Then the config holds the absolute path
+	if code != 0 {
+		t.Fatalf("init = %d, stderr %q; want 0", code, stderr)
+	}
+	got, err := config.Load(filepath.Join(home, "config.yaml"))
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	want := []config.Repo{{Path: filepath.Join(parent, "widgets"), GitHub: "acme/widgets"}}
+	if diff := cmp.Diff(want, got.Repos); diff != "" {
+		t.Errorf("repos (-want +got):\n%s", diff)
+	}
+}
+
+func TestInit_MigratesTheDatabaseWithEveryEmbeddedMigration(t *testing.T) {
+	// Given an empty home and a clone directory
+	home := t.TempDir()
+
+	// When running init
+	code, _, stderr := runCommand("init", "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+
+	// Then schema_migrations holds every migration file's number
+	if code != 0 {
+		t.Fatalf("init = %d, stderr %q; want 0", code, stderr)
+	}
+	if diff := cmp.Diff(migrationFileNumbers(t), appliedMigrations(t, filepath.Join(home, "schematicx.db"))); diff != "" {
+		t.Errorf("applied migrations (-want +got):\n%s", diff)
+	}
+}
+
+func TestInit_CreatesTheHomeAtSchematicxHome(t *testing.T) {
+	// Given SCHEMATICX_HOME set and no --home
+	home := filepath.Join(t.TempDir(), "home")
+	t.Setenv("SCHEMATICX_HOME", home)
+
+	// When running init
+	code, _, stderr := runCommand("init", "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+
+	// Then the home is created there
+	if code != 0 {
+		t.Fatalf("init = %d, stderr %q; want 0", code, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(home, "config.yaml")); err != nil {
+		t.Errorf("config: %v", err)
+	}
+}
+
+func TestInit_RejectsAMalformedOrMissingGitHubFlag(t *testing.T) {
+	cases := map[string][]string{
+		"malformed": {"--github", "notaslug"},
+		"too deep":  {"--github", "acme/widgets/extra"},
+		"missing":   {},
+	}
+	for name, githubArgs := range cases {
+		t.Run(name, func(t *testing.T) {
+			// Given a --github that is not owner/repo
+			home := filepath.Join(t.TempDir(), "home")
+			args := append([]string{"init", "--home", home, "--repo", t.TempDir(), "--yes"}, githubArgs...)
+
+			// When running init
+			code, _, stderr := runCommand(args...)
+
+			// Then it exits 2 naming the flag and creates no home
+			if code != 2 || !strings.Contains(stderr, "--github") {
+				t.Errorf("init = %d, stderr %q; want 2 naming --github", code, stderr)
+			}
+			if _, err := os.Stat(home); !os.IsNotExist(err) {
+				t.Errorf("home exists: %v", err)
+			}
+		})
+	}
+}
+
+func TestInit_FailsWithoutWritingConfigWhenTheRepoDoesNotExist(t *testing.T) {
+	// Given a --repo that does not exist
+	home := t.TempDir()
+	repo := filepath.Join(t.TempDir(), "does-not-exist")
+
+	// When running init
+	code, _, stderr := runCommand("init", "--home", home, "--repo", repo, "--github", "acme/widgets", "--yes")
+
+	// Then it exits 1 naming the path and writes no config.yaml
+	if code != 1 || !strings.Contains(stderr, repo) {
+		t.Errorf("init = %d, stderr %q; want 1 naming %s", code, stderr, repo)
+	}
+	if _, err := os.Stat(filepath.Join(home, "config.yaml")); !os.IsNotExist(err) {
+		t.Errorf("config.yaml exists: %v", err)
+	}
+}
+
+func TestInit_FailsWhenTheRepoIsAFile(t *testing.T) {
+	// Given a --repo that is a file
+	home := filepath.Join(t.TempDir(), "home")
+	dir := t.TempDir()
+	writeFile(t, dir, "widgets", "not a directory")
+
+	// When running init
+	code, _, _ := runCommand("init", "--home", home, "--repo", filepath.Join(dir, "widgets"), "--github", "acme/widgets")
+
+	// Then it exits 1 and creates no home
+	if code != 1 {
+		t.Errorf("init = %d, want 1", code)
+	}
+	if _, err := os.Stat(home); !os.IsNotExist(err) {
+		t.Errorf("home exists: %v", err)
+	}
+}
+
+func migrationFileNumbers(t *testing.T) []int64 {
+	t.Helper()
+	names, err := filepath.Glob(filepath.Join("..", "..", "internal", "store", "migrations", "*.sql"))
+	if err != nil || len(names) == 0 {
+		t.Fatalf("list migrations: %v, %d files", err, len(names))
+	}
+	numbers := make([]int64, 0, len(names))
+	for _, name := range names {
+		prefix, _, _ := strings.Cut(filepath.Base(name), "_")
+		n, err := strconv.ParseInt(prefix, 10, 64)
+		if err != nil {
+			t.Fatalf("migration %s: %v", name, err)
+		}
+		numbers = append(numbers, n)
+	}
+	slices.Sort(numbers)
+	return numbers
+}
+
+func appliedMigrations(t *testing.T, path string) []int64 {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	rows, err := db.QueryContext(t.Context(), "SELECT version FROM schema_migrations ORDER BY version")
+	if err != nil {
+		t.Fatalf("query schema_migrations: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var versions []int64
+	for rows.Next() {
+		var v int64
+		if err := rows.Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		versions = append(versions, v)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return versions
+}

@@ -13,6 +13,8 @@ const usage = `usage: schematicx <command> [arguments]
 
 commands:
   check [<folder>]   read a definition folder, or every folder under examples/
+  init [--home <dir>] [--repo <path>] --github <owner/repo> [--yes]
+                     create the home with config.yaml, the database and the definition folder
 `
 
 func main() {
@@ -37,6 +39,22 @@ func run(args []string, stdout, stderr io.Writer, logger *slog.Logger) int {
 			return 2
 		}
 		return check(flags.Args(), stdout, stderr, logger)
+	case "init":
+		var opts initOptions
+		flags := flag.NewFlagSet("init", flag.ContinueOnError)
+		flags.SetOutput(stderr)
+		flags.Usage = func() { fmt.Fprint(stderr, usage) }
+		flags.StringVar(&opts.home, "home", "", "the home folder (default $SCHEMATICX_HOME, then ~/.schematicx)")
+		flags.StringVar(&opts.repo, "repo", "", "local path to a clone of the repository (default the working directory)")
+		flags.StringVar(&opts.github, "github", "", "the GitHub repository as owner/repo")
+		flags.BoolVar(&opts.yes, "yes", false, "answer yes to every question")
+		if err := flags.Parse(args[1:]); err != nil || flags.NArg() > 0 {
+			if err == nil {
+				fmt.Fprint(stderr, usage)
+			}
+			return 2
+		}
+		return initHome(opts, stdout, stderr, logger)
 	default:
 		fmt.Fprint(stderr, usage)
 		return 2
