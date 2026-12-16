@@ -1,6 +1,7 @@
 package definition_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -131,23 +132,20 @@ func TestRead_FailsNamingTheMissingFolder(t *testing.T) {
 	}
 }
 
-func TestRead_FailsNamingAStationWithoutFrontMatter(t *testing.T) {
+func TestRead_RefusesAStationWithoutFrontMatter(t *testing.T) {
 	// Given a station file with no front matter
 	dir := t.TempDir()
-	writeFile(t, dir, "factories/f/factory.yaml", "name: F\n")
-	writeFile(t, dir, "factories/f/stations/bare.md", "Just a prompt.\n")
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/bare.md", "Just a prompt.\n")
 
 	// When reading the definition
 	_, err := definition.Read(dir)
 
-	// Then the error names the station file
-	want := filepath.Join(dir, "factories", "f", "stations", "bare.md")
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("Read error = %v, want one naming %s", err, want)
-	}
+	// Then the problem names the station file
+	assertProblem(t, err, "factories/minimal/stations/bare.md", "")
 }
 
-func TestRead_FailsNamingAFactoryFileWithBadYAML(t *testing.T) {
+func TestRead_RefusesAFactoryFileWithBadYAML(t *testing.T) {
 	// Given a factory.yaml that is not valid YAML
 	dir := t.TempDir()
 	writeFile(t, dir, "factories/f/factory.yaml", "name: [unclosed\n")
@@ -155,11 +153,175 @@ func TestRead_FailsNamingAFactoryFileWithBadYAML(t *testing.T) {
 	// When reading the definition
 	_, err := definition.Read(dir)
 
-	// Then the error names the factory file
-	want := filepath.Join(dir, "factories", "f", "factory.yaml")
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("Read error = %v, want one naming %s", err, want)
+	// Then the problem names the factory file
+	assertProblem(t, err, "factories/f/factory.yaml", "")
+}
+
+func TestRead_RefusesAMalformedFile(t *testing.T) {
+	const (
+		factoryYAML = "name: Minimal\nletter: M\ncolor: oklch(0.68 0.12 230)\n"
+		stationMD   = "---\nstarts_on: { label: ready }\nnext: end\n---\nAnswer it.\n"
+	)
+	tests := []struct {
+		name     string
+		files    map[string]string
+		wantFile string
+		wantKey  string
+	}{
+		{
+			name: "factory missing name",
+			files: map[string]string{
+				"factories/minimal/factory.yaml":       "letter: M\ncolor: red\n",
+				"factories/minimal/stations/answer.md": stationMD,
+			},
+			wantFile: "factories/minimal/factory.yaml",
+			wantKey:  "name",
+		},
+		{
+			name: "factory missing letter",
+			files: map[string]string{
+				"factories/minimal/factory.yaml":       "name: Minimal\ncolor: red\n",
+				"factories/minimal/stations/answer.md": stationMD,
+			},
+			wantFile: "factories/minimal/factory.yaml",
+			wantKey:  "letter",
+		},
+		{
+			name: "factory missing color",
+			files: map[string]string{
+				"factories/minimal/factory.yaml":       "name: Minimal\nletter: M\n",
+				"factories/minimal/stations/answer.md": stationMD,
+			},
+			wantFile: "factories/minimal/factory.yaml",
+			wantKey:  "color",
+		},
+		{
+			name: "station missing next",
+			files: map[string]string{
+				"factories/minimal/factory.yaml":       factoryYAML,
+				"factories/minimal/stations/answer.md": "---\nstarts_on: { label: ready }\n---\nAnswer it.\n",
+			},
+			wantFile: "factories/minimal/stations/answer.md",
+			wantKey:  "next",
+		},
+		{
+			name: "unknown top-level key in factory.yaml",
+			files: map[string]string{
+				"factories/minimal/factory.yaml":       factoryYAML + "colour: red\n",
+				"factories/minimal/stations/answer.md": stationMD,
+			},
+			wantFile: "factories/minimal/factory.yaml",
+			wantKey:  "colour",
+		},
+		{
+			name: "unknown key in station front matter",
+			files: map[string]string{
+				"factories/minimal/factory.yaml":       factoryYAML,
+				"factories/minimal/stations/answer.md": "---\nstarts_on: { label: ready }\nnext: end\nwait_for: pr_merged\n---\nA.\n",
+			},
+			wantFile: "factories/minimal/stations/answer.md",
+			wantKey:  "wait_for",
+		},
+		{
+			name: "unknown nested key under starts_on",
+			files: map[string]string{
+				"factories/minimal/factory.yaml":       factoryYAML,
+				"factories/minimal/stations/answer.md": "---\nstarts_on: { lable: ready }\nnext: end\n---\nA.\n",
+			},
+			wantFile: "factories/minimal/stations/answer.md",
+			wantKey:  "starts_on.lable",
+		},
+		{
+			name: "unknown key in create_issue settings",
+			files: map[string]string{
+				"factories/minimal/factory.yaml":       factoryYAML,
+				"factories/minimal/stations/answer.md": "---\ntools:\n  - create_issue: { max_opne: 3 }\nnext: end\n---\nA.\n",
+			},
+			wantFile: "factories/minimal/stations/answer.md",
+			wantKey:  "tools.create_issue.max_opne",
+		},
+		{
+			name: "factory folder not in kebab-case",
+			files: map[string]string{
+				"factories/MyFactory/factory.yaml":       factoryYAML,
+				"factories/MyFactory/stations/answer.md": stationMD,
+			},
+			wantFile: "factories/MyFactory",
+			wantKey:  "MyFactory",
+		},
+		{
+			name: "station file not in kebab-case",
+			files: map[string]string{
+				"factories/minimal/factory.yaml":           factoryYAML,
+				"factories/minimal/stations/Build_Step.md": stationMD,
+			},
+			wantFile: "factories/minimal/stations/Build_Step.md",
+			wantKey:  "Build_Step",
+		},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given the minimal definition with one fault
+			dir := t.TempDir()
+			for name, content := range tt.files {
+				writeFile(t, dir, name, content)
+			}
+
+			// When reading it
+			_, err := definition.Read(dir)
+
+			// Then it reports exactly that one problem, naming the file and the key
+			var problems definition.Problems
+			if !errors.As(err, &problems) || len(problems) != 1 {
+				t.Fatalf("Read error = %v, want exactly one problem", err)
+			}
+			if problems[0].File != tt.wantFile || problems[0].Key != tt.wantKey {
+				t.Errorf("problem = %s:%s, want %s:%s", problems[0].File, problems[0].Key, tt.wantFile, tt.wantKey)
+			}
+		})
+	}
+}
+
+func TestRead_ReportsEveryProblemAcrossFiles(t *testing.T) {
+	// Given a definition with a fault in factory.yaml and another in a station
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\n")
+	writeFile(t, dir, "factories/minimal/stations/answer.md", "---\nstarts_on: { label: ready }\n---\nA.\n")
+
+	// When reading it
+	_, err := definition.Read(dir)
+
+	// Then both problems are reported
+	var problems definition.Problems
+	if !errors.As(err, &problems) {
+		t.Fatalf("Read error = %v, want problems", err)
+	}
+	want := definition.Problems{
+		{File: "factories/minimal/factory.yaml", Key: "color", Message: "required key is missing"},
+		{File: "factories/minimal/stations/answer.md", Key: "next", Message: "required key is missing"},
+	}
+	if diff := cmp.Diff(want, problems); diff != "" {
+		t.Errorf("problems mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func assertProblem(t *testing.T, err error, file, key string) {
+	t.Helper()
+	var problems definition.Problems
+	if !errors.As(err, &problems) {
+		t.Fatalf("Read error = %v, want problems", err)
+	}
+	for _, p := range problems {
+		if p.File == file && p.Key == key {
+			return
+		}
+	}
+	t.Errorf("problems = %v, want one for %s key %q", problems, file, key)
+}
+
+func writeMinimalFactory(t *testing.T, dir string) {
+	t.Helper()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolor: red\n")
 }
 
 func writeFile(t *testing.T, dir, name, content string) {

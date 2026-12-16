@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -103,78 +104,196 @@ func (n *Next) UnmarshalYAML(node *yaml.Node) error {
 	}
 }
 
-// Read loads every factory under dir/factories.
+// Problem is one fault in a definition: the file it is in, relative to the definition folder, and the key at fault.
+type Problem struct {
+	File    string
+	Key     string
+	Message string
+}
+
+func (p Problem) String() string {
+	if p.Key == "" {
+		return p.File + ": " + p.Message
+	}
+	return p.File + ": " + p.Key + ": " + p.Message
+}
+
+// Problems is every fault found in a definition, in file order. Read returns it as its error.
+type Problems []Problem
+
+func (ps Problems) Error() string {
+	lines := make([]string, len(ps))
+	for i, p := range ps {
+		lines[i] = p.String()
+	}
+	return strings.Join(lines, "\n")
+}
+
+// keys is the keys a map may hold; a key's value is the keys allowed below it, or nil when it is not a checked map.
+type keys map[string]keys
+
+var (
+	factoryKeys = keys{"name": nil, "letter": nil, "color": nil, "description": nil, "model": nil}
+	stationKeys = keys{
+		"starts_on":  {"label": nil, "schedule": nil, "repos": nil, "manual": nil},
+		"tools":      nil,
+		"next":       nil,
+		"waits_for":  nil,
+		"spawns":     nil,
+		"context":    nil,
+		"model":      nil,
+		"time_limit": nil,
+		"max_visits": nil,
+	}
+	toolSettingKeys = keys{"max_open": nil, "approval": nil, "into": nil}
+
+	requiredFactoryKeys = []string{"name", "letter", "color"}
+	requiredStationKeys = []string{"next"}
+)
+
+var kebabCase = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+// Read loads every factory under dir/factories. A fault in the definition files comes back as a Problems error
+// holding every fault across all files; any other error means the folder itself could not be read.
 func Read(dir string) (Definition, error) {
 	factoriesDir := filepath.Join(dir, "factories")
 	entries, err := os.ReadDir(factoriesDir)
 	if err != nil {
 		return Definition{}, fmt.Errorf("read definition %s: %w", dir, err)
 	}
+	r := reader{dir: dir}
 	var def Definition
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
-		factory, err := readFactory(filepath.Join(factoriesDir, entry.Name()))
-		if err != nil {
-			return Definition{}, err
-		}
-		def.Factories = append(def.Factories, factory)
+		def.Factories = append(def.Factories, r.readFactory(entry.Name()))
+	}
+	if len(r.problems) > 0 {
+		return def, r.problems
 	}
 	return def, nil
 }
 
-func readFactory(dir string) (Factory, error) {
-	var factory Factory
-	path := filepath.Join(dir, "factory.yaml")
-	data, err := os.ReadFile(path)
+type reader struct {
+	dir      string
+	problems Problems
+}
+
+func (r *reader) add(file, key, message string) {
+	r.problems = append(r.problems, Problem{File: file, Key: key, Message: message})
+}
+
+func (r *reader) readFactory(key string) Factory {
+	factory := Factory{Key: key}
+	rel := "factories/" + key
+	if !kebabCase.MatchString(key) {
+		r.add(rel, key, "factory folder name is not lowercase kebab-case")
+	}
+	dir := filepath.Join(r.dir, filepath.FromSlash(rel))
+
+	file := rel + "/factory.yaml"
+	data, err := os.ReadFile(filepath.Join(dir, "factory.yaml"))
 	if err != nil {
-		return Factory{}, fmt.Errorf("read factory: %w", err)
+		r.add(file, "", fmt.Sprintf("read factory: %v", err))
+	} else {
+		r.decode(file, data, factoryKeys, requiredFactoryKeys, &factory)
 	}
-	if err := yaml.Unmarshal(data, &factory); err != nil {
-		return Factory{}, fmt.Errorf("read factory %s: %w", path, err)
-	}
-	factory.Key = filepath.Base(dir)
 
 	summary, err := os.ReadFile(filepath.Join(dir, "pr-summary.md"))
 	switch {
 	case err == nil:
 		factory.PRSummary = string(summary)
 	case !errors.Is(err, os.ErrNotExist):
-		return Factory{}, fmt.Errorf("read pr summary: %w", err)
+		r.add(rel+"/pr-summary.md", "", fmt.Sprintf("read pr summary: %v", err))
 	}
 
 	paths, err := filepath.Glob(filepath.Join(dir, "stations", "*.md"))
 	if err != nil {
-		return Factory{}, fmt.Errorf("list stations in %s: %w", dir, err)
+		r.add(rel+"/stations", "", fmt.Sprintf("list stations: %v", err))
+		return factory
 	}
 	sort.Strings(paths)
 	for _, path := range paths {
-		station, err := readStation(path)
-		if err != nil {
-			return Factory{}, err
-		}
-		factory.Stations = append(factory.Stations, station)
+		factory.Stations = append(factory.Stations, r.readStation(rel+"/stations/"+filepath.Base(path), path))
 	}
-	return factory, nil
+	return factory
 }
 
-func readStation(path string) (Station, error) {
+func (r *reader) readStation(file, path string) Station {
+	station := Station{Name: strings.TrimSuffix(filepath.Base(path), ".md")}
+	if !kebabCase.MatchString(station.Name) {
+		r.add(file, station.Name, "station file name is not lowercase kebab-case")
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return Station{}, fmt.Errorf("read station: %w", err)
+		r.add(file, "", fmt.Sprintf("read station: %v", err))
+		return station
 	}
 	front, body, err := splitFrontMatter(data)
 	if err != nil {
-		return Station{}, fmt.Errorf("read station %s: %w", path, err)
+		r.add(file, "", err.Error())
+		return station
 	}
-	var station Station
-	if err := yaml.Unmarshal(front, &station); err != nil {
-		return Station{}, fmt.Errorf("read station %s: %w", path, err)
-	}
-	station.Name = strings.TrimSuffix(filepath.Base(path), ".md")
 	station.Prompt = string(body)
-	return station, nil
+	r.decode(file, front, stationKeys, requiredStationKeys, &station)
+	return station
+}
+
+// decode checks the keys of a YAML map before decoding it, so a fault names its key rather than only a line.
+func (r *reader) decode(file string, data []byte, allowed keys, required []string, out any) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		r.add(file, "", err.Error())
+		return
+	}
+	root := &yaml.Node{Kind: yaml.MappingNode}
+	if len(doc.Content) > 0 {
+		root = doc.Content[0]
+	}
+	if root.Kind != yaml.MappingNode {
+		r.add(file, "", fmt.Sprintf("line %d: must be a map of keys", root.Line))
+		return
+	}
+	for _, key := range required {
+		if mapValue(root, key) == nil {
+			r.add(file, key, "required key is missing")
+		}
+	}
+	r.checkKeys(file, root, allowed, "")
+	if tools := mapValue(root, "tools"); tools != nil && tools.Kind == yaml.SequenceNode {
+		for _, tool := range tools.Content {
+			if tool.Kind == yaml.MappingNode && len(tool.Content) == 2 && tool.Content[1].Kind == yaml.MappingNode {
+				r.checkKeys(file, tool.Content[1], toolSettingKeys, "tools."+tool.Content[0].Value+".")
+			}
+		}
+	}
+	if err := root.Decode(out); err != nil {
+		r.add(file, "", err.Error())
+	}
+}
+
+func (r *reader) checkKeys(file string, node *yaml.Node, allowed keys, prefix string) {
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key, value := node.Content[i].Value, node.Content[i+1]
+		below, ok := allowed[key]
+		if !ok {
+			r.add(file, prefix+key, "unknown key")
+			continue
+		}
+		if below != nil && value.Kind == yaml.MappingNode {
+			r.checkKeys(file, value, below, prefix+key+".")
+		}
+	}
+}
+
+func mapValue(node *yaml.Node, key string) *yaml.Node {
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return node.Content[i+1]
+		}
+	}
+	return nil
 }
 
 func splitFrontMatter(data []byte) (front, body []byte, err error) {

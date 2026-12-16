@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -29,7 +30,14 @@ func check(folders []string, stdout, stderr io.Writer, logger *slog.Logger) int 
 	for _, folder := range folders {
 		logger.Debug("reading definition", "folder", folder)
 		if _, err := definition.Read(folder); err != nil {
-			fmt.Fprintln(stderr, err)
+			var problems definition.Problems
+			if errors.As(err, &problems) {
+				for _, p := range problems {
+					fmt.Fprintln(stderr, p)
+				}
+			} else {
+				fmt.Fprintln(stderr, err)
+			}
 			code = 1
 			continue
 		}
