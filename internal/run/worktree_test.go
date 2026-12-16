@@ -134,7 +134,7 @@ func TestRunOnce_RemovesTheWorktreeAndNewBranchAFailedAddLeftSoARetryEndsDone(t 
 	}
 	failed := detail(t, f.store)
 	_, folderErr := os.Stat(filepath.Join(f.home, "worktrees", "G-1"))
-	branchLeft := branchExists(t, f.clone, "schematicx/G-1")
+	branchLeft := branchExists(t, f.clone, branch)
 
 	// When the hook is fixed and G-1 is retried and run once more
 	if err := os.Remove(flag); err != nil {
@@ -156,7 +156,7 @@ func TestRunOnce_RemovesTheWorktreeAndNewBranchAFailedAddLeftSoARetryEndsDone(t 
 		t.Errorf("worktree folder after the failed add: %v, want it gone", folderErr)
 	}
 	if branchLeft {
-		t.Error("branch schematicx/G-1 is still there after the failed add")
+		t.Error("the branch is still there after the failed add")
 	}
 	d := detail(t, f.store)
 	if d.Run.ID == failed.Run.ID || d.Run.Status != run.Done {
@@ -165,9 +165,9 @@ func TestRunOnce_RemovesTheWorktreeAndNewBranchAFailedAddLeftSoARetryEndsDone(t 
 }
 
 func TestRunOnce_KeepsABranchThatExistedBeforeAFailedAdd(t *testing.T) {
-	// Given a branch schematicx/G-1 someone else made with its own commit, and a post-checkout hook that exits 1
+	// Given a branch the branch someone else made with its own commit, and a post-checkout hook that exits 1
 	f := newFixture(t, "")
-	gitIn(t, f.clone, "checkout", "--quiet", "-b", "schematicx/G-1")
+	gitIn(t, f.clone, "checkout", "--quiet", "-b", branch)
 	gitIn(t, f.clone, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty",
 		"-m", "someone else's work")
 	theirs := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", "HEAD"))
@@ -185,8 +185,8 @@ func TestRunOnce_KeepsABranchThatExistedBeforeAFailedAdd(t *testing.T) {
 	if d.Run.Status != run.Failed {
 		t.Errorf("run = %+v, want failed", d.Run)
 	}
-	if tip := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", "schematicx/G-1")); tip != theirs {
-		t.Errorf("schematicx/G-1 = %s, want its own commit %s", tip, theirs)
+	if tip := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", branch)); tip != theirs {
+		t.Errorf("the branch = %s, want its own commit %s", tip, theirs)
 	}
 }
 

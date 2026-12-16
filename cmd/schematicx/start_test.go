@@ -561,13 +561,15 @@ func getWithCookie(t *testing.T, url string, cookie *http.Cookie) string {
 
 func TestStart_ShutsDownWithinTheTimeoutWhileAnEventStreamIsOpen(t *testing.T) {
 	// Given a started server whose work item M-1 has a run held by a claude that sleeps, and M-1's event stream open
-	clone := t.TempDir()
+	clone, origin := t.TempDir(), t.TempDir()
 	for _, args := range [][]string{
-		{"init", "--quiet"},
-		{"-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "init"},
+		{"-C", origin, "init", "--quiet", "--bare", "--initial-branch=main"},
+		{"-C", clone, "init", "--quiet", "--initial-branch=main"},
+		{"-C", clone, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "init"},
+		{"-C", clone, "remote", "add", "origin", origin},
+		{"-C", clone, "push", "--quiet", "origin", "main"},
 	} {
-		if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", clone}, args...)...).
-			CombinedOutput(); err != nil {
+		if out, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
@@ -682,16 +684,18 @@ func runHome(t *testing.T) (home, clone, token string, opts startOptions) {
 	}
 }
 
-// gitClone is a git repository with one empty commit.
+// gitClone is a git repository with one empty commit on main, which its bare origin in t.TempDir() also has.
 func gitClone(t *testing.T) string {
 	t.Helper()
-	clone := t.TempDir()
+	clone, origin := t.TempDir(), t.TempDir()
 	for _, args := range [][]string{
-		{"init", "--quiet"},
-		{"-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "init"},
+		{"-C", origin, "init", "--quiet", "--bare", "--initial-branch=main"},
+		{"-C", clone, "init", "--quiet", "--initial-branch=main"},
+		{"-C", clone, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "init"},
+		{"-C", clone, "remote", "add", "origin", origin},
+		{"-C", clone, "push", "--quiet", "origin", "main"},
 	} {
-		if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", clone}, args...)...).
-			CombinedOutput(); err != nil {
+		if out, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}

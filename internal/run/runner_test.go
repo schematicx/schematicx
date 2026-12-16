@@ -44,6 +44,22 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 	return string(out)
 }
 
+// cloneWithOrigin makes a clone with one commit on main, which a bare origin in t.TempDir() also has as its main.
+func cloneWithOrigin(t *testing.T) string {
+	t.Helper()
+	origin := t.TempDir()
+	gitIn(t, origin, "init", "--quiet", "--bare", "--initial-branch=main")
+	clone := t.TempDir()
+	gitIn(t, clone, "init", "--quiet", "--initial-branch=main")
+	gitIn(t, clone, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "init")
+	gitIn(t, clone, "remote", "add", "origin", origin)
+	gitIn(t, clone, "push", "--quiet", "-u", "origin", "main")
+	return clone
+}
+
+// branch is the name of G-1's branch in the fixture, from its title "Label the button".
+const branch = "schematicx/G-1-label-the-button"
+
 // newFixture makes a clone of acme/widgets with one commit, a migrated store holding work item G-1 at station
 // implement, and a runner for a factory gizmo whose implement station leads to end and has its own model when
 // stationModel is set. The runner's MCP endpoints are served by the real router.
@@ -72,9 +88,7 @@ func newFaultFixture(t *testing.T, faults func(*faultStore)) fixture {
 // newFixtureWithStore is newFixtureWithBody with the runner's store made by wrap from the real one; nil uses it as is.
 func newFixtureWithStore(t *testing.T, stationModel, body string, wrap func(*store.Store) run.Store) fixture {
 	t.Helper()
-	clone := t.TempDir()
-	gitIn(t, clone, "init", "--quiet")
-	gitIn(t, clone, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "init")
+	clone := cloneWithOrigin(t)
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -195,11 +209,11 @@ func TestRunOnce_RemovesTheWorktreeAndKeepsTheBranch(t *testing.T) {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then the worktree folder is gone and the clone has the branch schematicx/G-1
+	// Then the worktree folder is gone and the clone has the branch the branch
 	if _, err := os.Stat(filepath.Join(f.home, "worktrees", "G-1")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("stat worktree: %v, want it gone", err)
 	}
-	gitIn(t, f.clone, "rev-parse", "--verify", "--quiet", "refs/heads/schematicx/G-1")
+	gitIn(t, f.clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
 }
 
 type claudeCall struct {
@@ -834,10 +848,10 @@ func testdataPath(t *testing.T, name string) string {
 }
 
 func TestRunOnce_RefusesABranchOfItsNameThatItDidNotMakeWithoutStartingClaude(t *testing.T) {
-	// Given a clone that already has a branch schematicx/G-1 holding a commit its HEAD lacks, and a claude that counts
+	// Given a clone that already has a branch the branch holding a commit its HEAD lacks, and a claude that counts
 	// its calls
 	f := newFixture(t, "")
-	gitIn(t, f.clone, "checkout", "--quiet", "-b", "schematicx/G-1")
+	gitIn(t, f.clone, "checkout", "--quiet", "-b", branch)
 	gitIn(t, f.clone, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty",
 		"-m", "someone else's work")
 	theirs := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", "HEAD"))
@@ -858,8 +872,8 @@ func TestRunOnce_RefusesABranchOfItsNameThatItDidNotMakeWithoutStartingClaude(t 
 	if _, err := os.Stat(calls); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("claude calls file: %v, want claude never run", err)
 	}
-	if tip := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", "schematicx/G-1")); tip != theirs {
-		t.Errorf("schematicx/G-1 = %s, want its own commit %s", tip, theirs)
+	if tip := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", branch)); tip != theirs {
+		t.Errorf("the branch = %s, want its own commit %s", tip, theirs)
 	}
 }
 

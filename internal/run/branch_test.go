@@ -1,0 +1,86 @@
+package run
+
+import (
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+func TestSlugFor(t *testing.T) {
+	tests := []struct {
+		name, title, want string
+	}{
+		{"lowercases and joins words with dashes", "Label the Save button!", "label-the-save-button"},
+		{"keeps digits inside words", "Fix v2 API", "fix-v2-api"},
+		{"cuts at 30 characters without a trailing dash", "Make the widget list sortable by name", "make-the-widget-list-sortable"},
+		{"an all-digit title is not an all-digit slug", "2026", "issue"},
+		{"a digits and symbols title is not an all-digit slug", "1 / 2 - 3", "issue"},
+		{"a symbol-only title still gives a slug", "!!! ???", "issue"},
+		{"drops letters outside ASCII", "Café menü", "caf-men"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given the title tt.title
+
+			// When making its slug
+			got := slugFor(tt.title)
+
+			// Then it is tt.want
+			if got != tt.want {
+				t.Errorf("slugFor(%q) = %q, want %q", tt.title, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSlugFor_IsAtMost30CharactersAndDoesNotEndInADash(t *testing.T) {
+	// Given a title whose 30th character falls right after a word
+	title := strings.Repeat("abcd ", 10)
+
+	// When making its slug
+	got := slugFor(title)
+
+	// Then it is at most 30 characters and does not end in a dash
+	if len(got) > 30 || strings.HasSuffix(got, "-") {
+		t.Errorf("slugFor(%q) = %q, want at most 30 characters and no trailing dash", title, got)
+	}
+}
+
+func TestBranchFor_IsTheSchematicxPrefixTheRefAndTheSlug(t *testing.T) {
+	// Given work item G-1 titled "Label the button"
+
+	// When naming its branch
+	got := branchFor("G-1", "Label the button")
+
+	// Then it is schematicx/G-1-label-the-button
+	if got != "schematicx/G-1-label-the-button" {
+		t.Errorf("branchFor = %q, want schematicx/G-1-label-the-button", got)
+	}
+}
+
+func TestFindBranch_DoesNotTakeTheBranchOfARefThatSharesItsStart(t *testing.T) {
+	// Given a clone whose only work item branch is G-12's
+	clone := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "--quiet"},
+		{"-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "init"},
+		{"branch", "schematicx/G-12-other-work"},
+	} {
+		if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", clone}, args...)...).
+			CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	// When finding G-1's branch and G-12's
+	g1, err1 := findBranch(t.Context(), clone, "G-1")
+	g12, err12 := findBranch(t.Context(), clone, "G-12")
+
+	// Then G-1 has none and G-12 has its own
+	if err1 != nil || g1 != "" {
+		t.Errorf("findBranch(G-1) = %q, %v; want none", g1, err1)
+	}
+	if err12 != nil || g12 != "schematicx/G-12-other-work" {
+		t.Errorf("findBranch(G-12) = %q, %v; want schematicx/G-12-other-work", g12, err12)
+	}
+}

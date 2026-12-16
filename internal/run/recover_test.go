@@ -61,7 +61,7 @@ func TestRecover_RemovesTheRunsWorktreeFromTheClone(t *testing.T) {
 	f := newFixture(t, "")
 	startRunningRun(t, f)
 	worktree := filepath.Join(f.home, "worktrees", "G-1")
-	gitIn(t, f.clone, "worktree", "add", "--quiet", "-B", "schematicx/G-1", worktree)
+	gitIn(t, f.clone, "worktree", "add", "--quiet", "-B", branch, worktree)
 
 	// When the runner recovers
 	if err := f.runner.Recover(t.Context()); err != nil {
@@ -137,12 +137,12 @@ func TestRecover_LetsTheFailedRunBeRetried(t *testing.T) {
 }
 
 func TestRecover_LetsARetryGoOnFromTheBranchOfARunStoppedBeforeItWasRecorded(t *testing.T) {
-	// Given G-1 with a run left running whose worktree made schematicx/G-1 and committed on it, but was stopped
+	// Given G-1 with a run left running whose worktree made the branch and committed on it, but was stopped
 	// before the branch was recorded, and a claude that notes the commit it starts on
 	f := newFixture(t, "")
 	startRunningRun(t, f)
 	worktree := filepath.Join(f.home, "worktrees", "G-1")
-	gitIn(t, f.clone, "worktree", "add", "--quiet", "-b", "schematicx/G-1", worktree)
+	gitIn(t, f.clone, "worktree", "add", "--quiet", "-b", branch, worktree)
 	gitIn(t, worktree, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty",
 		"-m", "stopped run")
 	stopped := strings.TrimSpace(gitIn(t, worktree, "rev-parse", "HEAD"))
@@ -174,13 +174,13 @@ func TestRecover_LetsARetryGoOnFromTheBranchOfARunStoppedBeforeItWasRecorded(t *
 }
 
 func TestRecover_LetsARetryGoOnFromTheBranchWhenATagSharesItsName(t *testing.T) {
-	// Given a clone with a tag schematicx/G-1, and G-1 with a run left running whose worktree committed on branch
-	// schematicx/G-1 before the branch was recorded, and a claude that notes the commit it starts on
+	// Given a clone with a tag named like G-1's branch, and G-1 with a run left running whose worktree committed on branch
+	// the branch before the branch was recorded, and a claude that notes the commit it starts on
 	f := newFixture(t, "")
 	startRunningRun(t, f)
-	gitIn(t, f.clone, "tag", "schematicx/G-1")
+	gitIn(t, f.clone, "tag", branch)
 	worktree := filepath.Join(f.home, "worktrees", "G-1")
-	gitIn(t, f.clone, "worktree", "add", "--quiet", "-b", "schematicx/G-1", worktree)
+	gitIn(t, f.clone, "worktree", "add", "--quiet", "-b", branch, worktree)
 	gitIn(t, worktree, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty",
 		"-m", "stopped run")
 	stopped := strings.TrimSpace(gitIn(t, worktree, "rev-parse", "HEAD"))
@@ -212,13 +212,13 @@ func TestRecover_LetsARetryGoOnFromTheBranchWhenATagSharesItsName(t *testing.T) 
 }
 
 func TestRecover_KeepsTheRunRunningWhenRecordingTheBranchFails(t *testing.T) {
-	// Given G-1 with a run left running whose worktree is on schematicx/G-1, and a store that fails to record branches
+	// Given G-1 with a run left running whose worktree is on its branch, and a store that fails to record branches
 	f := newFaultFixture(t, func(fs *faultStore) {
 		fs.markBranchMade = func(context.Context, int64) error { return errors.New("disk full") }
 	})
 	startRunningRun(t, f)
 	worktree := filepath.Join(f.home, "worktrees", "G-1")
-	gitIn(t, f.clone, "worktree", "add", "--quiet", "-b", "schematicx/G-1", worktree)
+	gitIn(t, f.clone, "worktree", "add", "--quiet", "-b", branch, worktree)
 
 	// When the runner recovers
 	err := f.runner.Recover(t.Context())
