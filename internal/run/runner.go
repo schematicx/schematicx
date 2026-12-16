@@ -496,10 +496,9 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	if err != nil {
 		branchExisted = true
 	}
-	_, statErr := os.Stat(worktree)
 	added := addition{
 		clone: repo.Path, branch: branch, worktree: worktree, branchExisted: branchExisted,
-		worktreeExisted: !errors.Is(statErr, fs.ErrNotExist),
+		worktreeExisted: occupied(worktree),
 	}
 	if out, err := addWorktree(runCtx, repo.Path, branch, worktree, branchMade); err != nil {
 		log.Error("add worktree", "err", err, "output", out)
@@ -898,6 +897,15 @@ type addition struct {
 	clone, branch, worktree string
 	// Unknown counts as existing, so an undo never deletes what may not be the add's own.
 	branchExisted, worktreeExisted bool
+}
+
+// occupied reports whether dir holds anything, or may: git worktree add checks out into an empty or missing dir only.
+func occupied(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	return err != nil || len(entries) > 0
 }
 
 // undoAdd removes the worktree folder and the branch a git worktree add made, unless they existed before it, and

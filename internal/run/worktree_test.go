@@ -249,3 +249,36 @@ func TestRetry_EndsDoneAfterRecordingTheNewBranchFailedOnce(t *testing.T) {
 		t.Errorf("latest run = %+v, want a new done run", d.Run)
 	}
 }
+
+func TestRetry_EndsDoneAfterAFailedAddIntoAnEmptyFolderAtTheWorktreePath(t *testing.T) {
+	// Given an empty folder at G-1's worktree path and G-1 whose first run failed on a post-checkout hook that exits 1
+	f := newFixture(t, "")
+	if err := os.MkdirAll(filepath.Join(f.home, "worktrees", "G-1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	flag := failingPostCheckoutHook(t, f)
+	fakeClaude(t, "")
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("first RunOnce: %v", err)
+	}
+	failed := detail(t, f.store)
+
+	// When the hook is fixed and G-1 is retried and run once more
+	if err := os.Remove(flag); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.runner.Retry(t.Context(), "G", 1); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("second RunOnce: %v", err)
+	}
+
+	// Then the first run failed and the retry ended done
+	if failed.Run.Status != run.Failed {
+		t.Errorf("first run = %+v, want failed", failed.Run)
+	}
+	if d := detail(t, f.store); d.Run.ID == failed.Run.ID || d.Run.Status != run.Done {
+		t.Errorf("latest run = %+v, want a new done run", d.Run)
+	}
+}
