@@ -43,8 +43,10 @@ type Store interface {
 type Poller struct {
 	Issues Issues
 	// Trust decides whose labels admit an issue; nil trusts nobody.
-	Trust      Trust
-	Store      Store
+	Trust Trust
+	Store Store
+	// Labels puts each admitted issue's station label on it; nil writes no labels.
+	Labels     Labeler
 	Definition definition.Definition
 	// Repos are the GitHub repositories polled, as owner/repo.
 	Repos []string
@@ -198,7 +200,7 @@ func (p *Poller) pollFactory(ctx context.Context, repo string, f definition.Fact
 		if !trusted {
 			continue
 		}
-		_, err = p.Store.InsertWorkItem(ctx, WorkItem{
+		w := WorkItem{
 			Factory:        f.Key,
 			Letter:         f.Letter,
 			Repo:           repo,
@@ -209,10 +211,12 @@ func (p *Poller) pollFactory(ctx context.Context, repo string, f definition.Fact
 			IssueCreatedAt: issue.CreatedAt,
 			Station:        station,
 			CreatedAt:      p.now(),
-		})
+		}
+		w.Number, err = p.Store.InsertWorkItem(ctx, w)
 		if err != nil {
 			return fmt.Errorf("admit %s#%d into %s: %w", repo, issue.Number, f.Key, err)
 		}
+		MoveLabels(ctx, p.Labels, p.Logger, w, "", station)
 	}
 	return nil
 }
@@ -296,7 +300,8 @@ func admittingStation(issue github.Issue, starting []definition.Station, def def
 	}
 }
 
-// Defined factory labels still select their factory when used as triggers; trigger-only ones like factory:ready don't.
+// Defined factory labels still select their factory when used as triggers; trigger-only ones like factory:ready don't,
+// nor do the station labels schematicx mirrors onto an admitted issue (factory:<station>, factory:done).
 func isFactorySelector(def definition.Definition, label string) bool {
 	key, ok := strings.CutPrefix(label, FactoryLabelPrefix)
 	if !ok {
@@ -307,7 +312,21 @@ func isFactorySelector(def definition.Definition, label string) bool {
 			return true
 		}
 	}
-	return !isTriggerLabel(def, label)
+	return !isTriggerLabel(def, label) && !isStationLabel(def, label)
+}
+
+func isStationLabel(def definition.Definition, label string) bool {
+	if label == DoneLabel {
+		return true
+	}
+	for _, f := range def.Factories {
+		for _, st := range f.Stations {
+			if StationLabel(st.Name) == label {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func isTriggerLabel(def definition.Definition, label string) bool {
