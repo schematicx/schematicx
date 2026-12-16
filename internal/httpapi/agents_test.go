@@ -55,7 +55,7 @@ func insertBuildReviewBuild(t *testing.T, f fixture) {
 	}
 	finishAt := func(runID int64, at time.Time, finish run.Finish) {
 		done := entry(t, run.KindDone, run.EndData{At: at.UTC().Format(time.RFC3339), Text: finish.Short}, at)
-		if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, at); err != nil {
+		if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, run.WaitStation{}, at); err != nil {
 			t.Fatalf("finish run %d: %v", runID, err)
 		}
 	}

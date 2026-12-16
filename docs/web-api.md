@@ -7,7 +7,8 @@ needs a session, and times are UTC RFC 3339.
 
 - A work item in `GET /api/work-items` and `GET /api/work-items/{id}` is `running`, `needs-input`, `done` or `failed`.
   It needs input while its latest run waits for the person's reply, or while it is held at its station after its
-  agent finished there (see [engine.md](engine.md)); like done and failed, it then has no `elapsedSeconds`. A held
+  agent finished there or at a wait station, where no agent runs and `agents` has none (see
+  [engine.md](engine.md)); like done and failed, it then has no `elapsedSeconds`. A held
   work item also has `waitingOn`, who it waits on (`github`), `waitingFor`, the station's `waits_for` value
   (`pr_merged`), and `waitingPr`, its PR's number; the three are left out otherwise.
 - An agent in `agents` is `running`, `waiting`, `done` or `failed`. A waiting agent asked the person a question
@@ -60,4 +61,5 @@ same connection; a stream opened on a waiting run sends `status: waiting` after 
 sends its `reply` entry, then `status: running` once the run resumes. A work item held at its station after its
 agent finished sends the `done` entry, then `status: waiting`, and stays open; a stream opened on it sends `waiting`
 after its entries too. When the wait ends it sends the `event` entry, then the `moved` event, or `status: done` at
-`end`. Only `done` and `failed` end the stream.
+`end`. A move into a wait station, where no agent runs, sends `moved` with `number: 0`, then `status: waiting`, and
+stays open. Only `done` and `failed` end the stream.

@@ -86,10 +86,12 @@ type Store interface {
 	EndRunWithEntry(ctx context.Context, runID int64, last Entry, status Status, reason string, finish Finish,
 		at time.Time) (entrySeq, endSeq int64, err error)
 	// FinishRunAndMove appends the done entry last and ends the running run done with finish in one change, and
-	// unless finish.Next is End moves the work item there with a queued run of its next agent, returned as moved. It
-	// returns the entry's seq and the seq after the whole change; a run already ended answers an error and moves nothing.
-	FinishRunAndMove(ctx context.Context, runID int64, last Entry, finish Finish, at time.Time) (entrySeq, endSeq int64,
-		moved *Move, err error)
+	// unless finish.Next is End moves the work item there with a queued run of its next agent, returned as moved. When
+	// finish.Next is a wait station, which wait describes, no run is queued: the work item is held there by this run,
+	// the move numbered 0 at seq endSeq-1 and the hold at endSeq. It returns the entry's seq and the seq after the whole
+	// change; a run already ended answers an error and moves nothing.
+	FinishRunAndMove(ctx context.Context, runID int64, last Entry, finish Finish, wait WaitStation, at time.Time) (
+		entrySeq, endSeq int64, moved *Move, err error)
 	// FinishRunAndHold appends the done entry last and ends the running run done with finish in one change, holding
 	// the work item at its station until waitFor happens, with finish's exit kept for SettleWait; nothing moves.
 	FinishRunAndHold(ctx context.Context, runID int64, last Entry, finish Finish, waitFor string, at time.Time) (
@@ -97,9 +99,10 @@ type Store interface {
 	// ListGitHubWaits returns every held work item that is not settled yet.
 	ListGitHubWaits(ctx context.Context) ([]Wait, error)
 	// SettleWait appends event to the held run runID, clears its work item's wait and moves it to the stored exit as
-	// FinishRunAndMove does, in one change. A work item no longer held by the run answers an error and nothing changes.
-	SettleWait(ctx context.Context, runID int64, event Entry, at time.Time) (eventSeq, endSeq int64, moved *Move,
-		err error)
+	// FinishRunAndMove does with wait, in one change. A work item no longer held by the run answers an error and nothing
+	// changes.
+	SettleWait(ctx context.Context, runID int64, event Entry, wait WaitStation, at time.Time) (eventSeq, endSeq int64,
+		moved *Move, err error)
 	// ListRunningRuns returns every running run, oldest first.
 	ListRunningRuns(ctx context.Context) ([]RunningRun, error)
 	// SetRunSession stores claude's session of run runID unless the run has one already.
@@ -557,7 +560,7 @@ func (r *Runner) end(ctx context.Context, runID int64, w workitem.WorkItem, reas
 		if _, st, _ := r.station(w); st.WaitsFor != "" && finish.Next != w.Station {
 			return r.endHeld(ctx, runID, w.Ref(), *finish, st.WaitsFor, at)
 		}
-		if err := r.endDone(ctx, runID, w.Ref(), *finish, at); err != nil {
+		if err := r.endDone(ctx, runID, w.Ref(), *finish, r.waitStation(w.Factory, finish.Next), at); err != nil {
 			return err
 		}
 		// Outside lockRef: GitHub may be slow, and a failed label call must not hold up or fail the move.
@@ -615,25 +618,46 @@ func (r *Runner) endHeld(ctx context.Context, runID int64, ref string, finish Fi
 	return nil
 }
 
-func (r *Runner) endDone(ctx context.Context, runID int64, ref string, finish Finish, at time.Time) error {
+func (r *Runner) endDone(ctx context.Context, runID int64, ref string, finish Finish, wait WaitStation,
+	at time.Time,
+) error {
 	entry, err := doneEntry(runID, finish, at)
 	if err != nil {
 		return err
 	}
 	unlock := r.lockRef(ref)
 	defer unlock()
-	entrySeq, endSeq, moved, err := r.Store.FinishRunAndMove(ctx, runID, entry, finish, at)
+	entrySeq, endSeq, moved, err := r.Store.FinishRunAndMove(ctx, runID, entry, finish, wait, at)
 	if err != nil {
 		return err
 	}
 	entry.Seq = entrySeq
 	r.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry})
-	if moved != nil {
-		r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Moved: moved})
-		return nil
-	}
-	r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: Done})
+	r.publishMove(ref, endSeq, moved)
 	return nil
+}
+
+// publishMove publishes where a change ending at endSeq sent the work item ref: the move, then the waiting status at a
+// wait station, or the done status when moved is nil.
+func (r *Runner) publishMove(ref string, endSeq int64, moved *Move) {
+	switch {
+	case moved == nil:
+		r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: Done})
+	case moved.Number == 0:
+		r.Events.Publish(Event{WorkItem: ref, Seq: endSeq - 1, Moved: moved})
+		r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: Waiting})
+	default:
+		r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Moved: moved})
+	}
+}
+
+// waitStation describes station of factory when it is a wait station, and is zero otherwise or when it is unknown.
+func (r *Runner) waitStation(factory, station string) WaitStation {
+	_, st, found := r.findStation(factory, station)
+	if !found || !st.IsWaitStation() {
+		return WaitStation{}
+	}
+	return WaitStation{WaitFor: st.WaitsFor, Next: st.Next.Station}
 }
 
 // addEntry stores e in run runID of the work item ref and publishes it.
@@ -662,6 +686,9 @@ type agentStart struct {
 func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem, start agentStart,
 	factory definition.Factory, station definition.Station, box *finishBox, log *slog.Logger,
 ) (string, *Finish, error) {
+	if station.IsWaitStation() {
+		return fmt.Sprintf("station %s is a wait station: no agent runs there", station.Name), nil, nil
+	}
 	if tool, ok := firstDeferredTool(station); ok {
 		return fmt.Sprintf("station %s uses %s, which this engine does not implement yet", station.Name, tool), nil, nil
 	}

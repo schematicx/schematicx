@@ -82,10 +82,18 @@ type Agent struct {
 	Finish  Finish
 }
 
-// Move is where a done run sent its work item: the station and the number of the agent queued there.
+// Move is where a done run sent its work item: the station and the number of the agent queued there, 0 at a wait
+// station, where no agent runs.
 type Move struct {
 	Station string
 	Number  int
+}
+
+// WaitStation is what a move's target station waits for and the station it leads to once that happens, when the
+// target is a wait station; the zero value is a station with an agent.
+type WaitStation struct {
+	WaitFor string
+	Next    string
 }
 
 // End is the exit that ends a work item's way through its factory.
