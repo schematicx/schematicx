@@ -1061,6 +1061,34 @@ func TestPollOnce_TrustsOnlyTheListedLoginsWhileTheTokensLoginIsUnknown(t *testi
 	}
 }
 
+func TestPollOnce_SkipsALabelByTheTokensWouldBeLoginWhenTheLoginCannotBeLearned(t *testing.T) {
+	// Given #7 labelled by factory-bot, the token's would-be login, which is not listed, and a GitHub refusing both
+	// /user and /installation/repositories, so the token's login is unknown
+	fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}}
+	f := newPoller(t, fake)
+	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/user" || r.URL.Path == "/installation/repositories" {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		fake.ServeHTTP(w, r)
+	}))
+	t.Cleanup(refusing.Close)
+	client := &github.Client{BaseURL: refusing.URL, HTTP: refusing.Client(), Tokens: staticToken("t")}
+	f.poller.Issues = client
+	f.poller.Trust = github.NewTokenTrust(t.Context(), client, []string{"alice"})
+
+	// When polling once
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then #7 is not admitted
+	if got := f.issues(t); len(got) != 0 {
+		t.Errorf("admitted issues = %v, want none", got)
+	}
+}
+
 func TestPollOnce_AFailedEventsReadStoresTheProblem(t *testing.T) {
 	// Given GitHub listing acme/widgets#7 labelled for g but answering 503 for its events
 	fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}}

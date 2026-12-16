@@ -144,14 +144,20 @@ func newPoller(client *github.Client, opts startOptions, cfg config.Config, def 
 	}
 }
 
-// trustTokensLogin trusts the login of client's token, read once, and the listed logins; when the token's login cannot
-// be read, it trusts only the listed logins.
-func trustTokensLogin(ctx context.Context, client *github.Client, listed []string, logger *slog.Logger) *github.Trust {
+// unknownLoginWarning is printed once at start when the token's login cannot be learned.
+const unknownLoginWarning = "warning: could not learn the GitHub token's login; only trusted_logins are trusted"
+
+// trustTokensLogin trusts the login of client's token, as client keeps it, and the listed logins. It reads the login
+// once now and, when it is unknown, warns on stderr; while it stays unknown, only the listed logins are trusted.
+func trustTokensLogin(ctx context.Context, client *github.Client, listed []string, stderr io.Writer,
+	logger *slog.Logger,
+) *github.Trust {
 	login, err := client.Login(ctx)
-	if err != nil && ctx.Err() == nil {
+	if login == "" && ctx.Err() == nil {
 		logger.Info("read the GitHub token's login", "err", err)
+		fmt.Fprintln(stderr, unknownLoginWarning)
 	}
-	return github.NewTrust(login, listed)
+	return github.NewTokenTrust(ctx, client, listed)
 }
 
 // newGitHubClient reads GitHub with the token from opts, else GITHUB_TOKEN, else `gh auth token`.
@@ -241,7 +247,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	polled := make(chan struct{})
 	go func() {
 		defer close(polled)
-		poller.Trust = trustTokensLogin(pollCtx, pollClient, cfg.TrustedLogins, logger)
+		poller.Trust = trustTokensLogin(pollCtx, pollClient, cfg.TrustedLogins, stderr, logger)
 		poller.Run(pollCtx)
 	}()
 	defer func() {
