@@ -4,6 +4,12 @@
 
 package store
 
+type AccessToken struct {
+	ID        int64
+	Sha256    string
+	CreatedAt string
+}
+
 type SchemaMigration struct {
 	Version   int64
 	AppliedAt string

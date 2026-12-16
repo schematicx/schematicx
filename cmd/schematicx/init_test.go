@@ -1,9 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"database/sql"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,7 +15,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/access"
 	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/store"
 )
 
 func TestInit_CreatesTheHomeWithConfigDefinitionAndDatabase(t *testing.T) {
@@ -215,4 +221,86 @@ func appliedMigrations(t *testing.T, path string) []int64 {
 		t.Fatal(err)
 	}
 	return versions
+}
+
+var tokenLine = regexp.MustCompile(`(?m)^[A-Za-z0-9_-]{43,}$`)
+
+func initWithLogBuffer(t *testing.T, home string) (stdout, stderr, logs string) {
+	t.Helper()
+	var out, errOut, logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	code := run([]string{"init", "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes"},
+		&out, &errOut, logger)
+	if code != 0 {
+		t.Fatalf("init = %d, stderr %q; want 0", code, errOut.String())
+	}
+	return out.String(), errOut.String(), logBuf.String()
+}
+
+func TestInit_PrintsTheAccessTokenWhoseHashIsStored(t *testing.T) {
+	// Given an empty home
+	home := t.TempDir()
+
+	// When running init
+	stdout, _, _ := initWithLogBuffer(t, home)
+
+	// Then stdout holds the token, whose hash is in the database, and the line naming token reset
+	token := tokenLine.FindString(stdout)
+	if token == "" {
+		t.Fatalf("stdout %q holds no token line", stdout)
+	}
+	s, err := store.Open(t.Context(), filepath.Join(home, "schematicx.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	stored, err := s.AccessTokenHash(t.Context())
+	if err != nil {
+		t.Fatalf("read hash: %v", err)
+	}
+	if stored != access.Hash(token) {
+		t.Errorf("stored hash %s, want %s", stored, access.Hash(token))
+	}
+	if !strings.Contains(stdout, "schematicx token reset") {
+		t.Errorf("stdout %q does not name schematicx token reset", stdout)
+	}
+}
+
+func TestInit_WritesTheAccessTokenNowhereButStdout(t *testing.T) {
+	// Given an empty home
+	home := t.TempDir()
+
+	// When running init, which closes the store before returning
+	stdout, stderr, logs := initWithLogBuffer(t, home)
+
+	// Then no file under the home, nor stderr, nor the log holds the token
+	token := tokenLine.FindString(stdout)
+	if token == "" {
+		t.Fatalf("stdout %q holds no token line", stdout)
+	}
+	err := filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if bytes.Contains(data, []byte(token)) {
+			t.Errorf("%s holds the token", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk home: %v", err)
+	}
+	if strings.Contains(stderr, token) {
+		t.Errorf("stderr holds the token")
+	}
+	if logs == "" {
+		t.Fatal("the logger wrote nothing, so it cannot show the token stays out of the log")
+	}
+	if strings.Contains(logs, token) {
+		t.Errorf("the log holds the token")
+	}
 }
