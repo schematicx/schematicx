@@ -702,3 +702,115 @@ func TestRetry_RefusesAWorkItemWhoseLatestRunIsDoneAndStartsNothing(t *testing.T
 		t.Errorf("G-1 = %+v at seq %d, want run %d done at seq %d", d.Run, d.Seq, before.Run.ID, before.Seq)
 	}
 }
+
+// fakeClaudeScript puts a claude first on PATH that runs script.
+func fakeClaudeScript(t *testing.T, script string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func testdataPath(t *testing.T, name string) string {
+	t.Helper()
+	path, err := filepath.Abs(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestRunOnce_GoesOnFromTheCommitsOfAnExistingBranch(t *testing.T) {
+	// Given a clone whose branch schematicx/G-1 holds an earlier commit that its HEAD lacks, and a claude that notes
+	// the commit it starts on
+	f := newFixture(t, "")
+	gitIn(t, f.clone, "checkout", "--quiet", "-b", "schematicx/G-1")
+	gitIn(t, f.clone, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty",
+		"-m", "earlier work")
+	earlier := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", "HEAD"))
+	gitIn(t, f.clone, "checkout", "--quiet", "-")
+	seen := filepath.Join(t.TempDir(), "seen")
+	fakeClaudeScript(t, "git rev-parse HEAD > '"+seen+"'\ncat '"+testdataPath(t, "success.jsonl")+"'")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then claude started on the earlier commit and the branch still holds it
+	data, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatalf("read the commit claude saw: %v", err)
+	}
+	if got := strings.TrimSpace(string(data)); got != earlier {
+		t.Errorf("claude started on %s, want the earlier commit %s", got, earlier)
+	}
+	if tip := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", "schematicx/G-1")); tip != earlier {
+		t.Errorf("schematicx/G-1 = %s, want the earlier commit %s", tip, earlier)
+	}
+}
+
+func TestRunOnce_StoresAndPublishesOnlyTheFailureWhenClaudeExitsNonZeroAfterAResult(t *testing.T) {
+	// Given work item G-1, a subscriber to it and a claude that prints the successful stream, then exits 3
+	f := newFixture(t, "")
+	fakeClaudeScript(t, "cat '"+testdataPath(t, "success.jsonl")+"'\nexit 3")
+	f.runner.Events = &run.Events{}
+	events, unsubscribe := f.runner.Events.Subscribe("G-1")
+	defer unsubscribe()
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the stored entries and the published events end with the failure alone, at distinct seq
+	var kinds []string
+	for _, e := range detail(t, f.store).Entries {
+		kinds = append(kinds, e.Kind)
+	}
+	if diff := cmp.Diff([]string{run.KindIssue, run.KindMessage, run.KindFailed}, kinds); diff != "" {
+		t.Errorf("stored entries (-want +got):\n%s", diff)
+	}
+	type published struct {
+		Seq   int64
+		Kind  string
+		State run.Status
+	}
+	var got []published
+	for len(got) < 4 {
+		e := <-events
+		p := published{Seq: e.Seq, State: e.Status}
+		if e.Entry != nil {
+			p.Kind = e.Entry.Kind
+		}
+		got = append(got, p)
+	}
+	want := []published{
+		{Seq: 1, Kind: run.KindIssue},
+		{Seq: 2, Kind: run.KindMessage},
+		{Seq: 3, Kind: run.KindFailed},
+		{Seq: 4, State: run.Failed},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("events (-want +got):\n%s", diff)
+	}
+}
+
+func TestRunOnce_SkipsALineOverTheLimitAndKeepsTheResultAfterIt(t *testing.T) {
+	// Given a claude that prints a line of 11 MiB, then the recorded successful stream
+	f := newFixture(t, "")
+	fakeClaudeScript(t, "head -c 11534336 /dev/zero | tr '\\0' a\necho\ncat '"+testdataPath(t, "success.jsonl")+"'")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run is done with the result's tokens
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.Status != run.Done || d.Run.InputTokens != 120 || d.Run.OutputTokens != 18 {
+		t.Errorf("run = %+v, want done with 120 input and 18 output tokens", d.Run)
+	}
+}

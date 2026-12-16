@@ -261,3 +261,58 @@ func TestQueuedRunsMigration_KeepsTheRunsAndTheirEntries(t *testing.T) {
 		t.Errorf("queue run: %v", err)
 	}
 }
+
+func TestEndRunWithEntry_StoresTheEntryAndTheEndAtTheNextTwoSeq(t *testing.T) {
+	// Given G-1 with a running run holding its issue entry, so seq 1
+	s := openRunStore(t)
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+
+	// When ending it failed with a failed entry
+	entrySeq, endSeq, err := s.EndRunWithEntry(t.Context(), runID, newEntry(t, run.KindFailed), run.Failed, "boom",
+		admitted)
+	if err != nil {
+		t.Fatalf("EndRunWithEntry: %v", err)
+	}
+
+	// Then the entry is stored at seq 2, the run ended failed at seq 3
+	d, err := s.WorkItemDetail(t.Context(), "G", 1)
+	if err != nil {
+		t.Fatalf("read G-1: %v", err)
+	}
+	last := d.Entries[len(d.Entries)-1]
+	if entrySeq != 2 || endSeq != 3 || last.Kind != run.KindFailed || last.Seq != 2 || d.Seq != 3 ||
+		d.Run.Status != run.Failed || d.Run.FailureReason != "boom" {
+		t.Errorf("seqs %d, %d; last entry %s at %d; seq %d, run %+v; want 2, 3, failed at 2, 3, failed boom",
+			entrySeq, endSeq, last.Kind, last.Seq, d.Seq, d.Run)
+	}
+}
+
+func TestEndRunWithEntry_StoresNoEntryWhenTheRunAlreadyEnded(t *testing.T) {
+	// Given G-1 with a run that ended done, so seq 2
+	s := openRunStore(t)
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if _, err := s.EndRun(t.Context(), runID, run.Done, "", admitted); err != nil {
+		t.Fatalf("end run: %v", err)
+	}
+
+	// When ending it again with a failed entry
+	_, _, err = s.EndRunWithEntry(t.Context(), runID, newEntry(t, run.KindFailed), run.Failed, "late", admitted)
+
+	// Then it answers ErrNotFound and neither the entry nor a seq change is stored
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("EndRunWithEntry = %v, want ErrNotFound", err)
+	}
+	d, err := s.WorkItemDetail(t.Context(), "G", 1)
+	if err != nil {
+		t.Fatalf("read G-1: %v", err)
+	}
+	if len(d.Entries) != 1 || d.Seq != 2 {
+		t.Errorf("%d entries at seq %d, want 1 at seq 2", len(d.Entries), d.Seq)
+	}
+}

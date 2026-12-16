@@ -2,6 +2,7 @@ package run
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -48,7 +49,9 @@ type Store interface {
 	StartRun(ctx context.Context, letter string, number int, at time.Time, first Entry) (runID, seq int64, err error)
 	AddRunEntry(ctx context.Context, runID int64, e Entry) (int64, error)
 	SetRunTokens(ctx context.Context, runID int64, usage Usage) error
-	EndRun(ctx context.Context, runID int64, status Status, reason string, at time.Time) (int64, error)
+	// EndRunWithEntry appends last and ends the running run with status in one change, returning both seqs.
+	EndRunWithEntry(ctx context.Context, runID int64, last Entry, status Status, reason string, at time.Time) (
+		entrySeq, endSeq int64, err error)
 	// ListRunningRuns returns every running run, oldest first.
 	ListRunningRuns(ctx context.Context) ([]RunningRun, error)
 }
@@ -217,7 +220,7 @@ func (r *Runner) Recover(ctx context.Context) error {
 	}
 	for _, rr := range running {
 		ref := workitem.Ref(rr.Letter, rr.Number)
-		if err := r.end(ctx, rr.ID, ref, RestartReason); err != nil {
+		if err := r.end(ctx, rr.ID, ref, RestartReason, nil); err != nil {
 			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
 		}
 		r.removeWorktree(ctx, rr.Repo, ref)
@@ -293,11 +296,12 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 	factory, station, found := r.station(w)
 	log := r.Logger.With("work_item", w.Ref(), "run", runID)
 	var reason string
+	var done *Entry
 	if !found {
 		reason = fmt.Sprintf("Station %s of factory %s is not in the definition.", w.Station, w.Factory)
 	} else {
 		var err error
-		reason, err = r.runAgent(ctx, runID, w, factory, station, log)
+		reason, done, err = r.runAgent(ctx, runID, w, factory, station, log)
 		if err != nil {
 			return err
 		}
@@ -305,24 +309,33 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 			return ctx.Err()
 		}
 	}
-	return r.end(context.WithoutCancel(ctx), runID, w.Ref(), reason)
+	return r.end(context.WithoutCancel(ctx), runID, w.Ref(), reason, done)
 }
 
-// end stores the run of the work item ref as done when reason is empty, else as failed with a failed entry saying
-// reason.
-func (r *Runner) end(ctx context.Context, runID int64, ref, reason string) error {
+// end stores the run of the work item ref as done with its done entry when reason is empty, else as failed with a
+// failed entry saying reason, and publishes the entry and then the status.
+func (r *Runner) end(ctx context.Context, runID int64, ref, reason string, done *Entry) error {
 	at := r.now()
-	if reason == "" {
-		return r.endRun(ctx, runID, ref, Done, "", at)
+	status, last := Done, done
+	if reason != "" || done == nil {
+		if reason == "" {
+			reason = "claude exited without a result"
+		}
+		failed, err := NewEntry(KindFailed, EndData{At: formatTime(at), Text: reason}, at)
+		if err != nil {
+			return fmt.Errorf("end run %d: %w", runID, err)
+		}
+		status, last = Failed, &failed
 	}
-	failed, err := NewEntry(KindFailed, EndData{At: formatTime(at), Text: reason}, at)
+	entrySeq, endSeq, err := r.Store.EndRunWithEntry(ctx, runID, *last, status, reason, at)
 	if err != nil {
-		return fmt.Errorf("end run %d: %w", runID, err)
-	}
-	if err := r.addEntry(ctx, runID, ref, failed); err != nil {
 		return err
 	}
-	return r.endRun(ctx, runID, ref, Failed, reason, at)
+	entry := *last
+	entry.Seq = entrySeq
+	r.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry})
+	r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: status})
+	return nil
 }
 
 // addEntry stores e in run runID of the work item ref and publishes it.
@@ -336,34 +349,24 @@ func (r *Runner) addEntry(ctx context.Context, runID int64, ref string, e Entry)
 	return nil
 }
 
-// endRun stores run runID of the work item ref as ended with status and publishes the status.
-func (r *Runner) endRun(ctx context.Context, runID int64, ref string, status Status, reason string, at time.Time) error {
-	seq, err := r.Store.EndRun(ctx, runID, status, reason, at)
-	if err != nil {
-		return err
-	}
-	r.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: status})
-	return nil
-}
-
-// runAgent runs claude for w in a fresh worktree and stores its output; it returns why the run failed, or "" when
-// claude exited 0 after a result. Its error is only a failing store.
+// runAgent runs claude for w in a fresh worktree and stores its output but the done entry; it returns why the run
+// failed, or "" and the done entry, unstored, when claude exited 0 after a result. Its error is only a failing store.
 func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem, factory definition.Factory,
 	station definition.Station, log *slog.Logger,
-) (string, error) {
+) (string, *Entry, error) {
 	repo, ok := r.repo(w.Repo)
 	if !ok {
-		return fmt.Sprintf("No clone of %s is in the config.", w.Repo), nil
+		return fmt.Sprintf("No clone of %s is in the config.", w.Repo), nil, nil
 	}
 	claude, err := exec.LookPath("claude")
 	if err != nil {
-		return "claude is not on PATH.", nil
+		return "claude is not on PATH.", nil, nil
 	}
 	ref := w.Ref()
 	worktree := filepath.Join(r.Home, "worktrees", ref)
-	if out, err := git(ctx, repo.Path, "worktree", "add", "-B", "schematicx/"+ref, worktree); err != nil {
+	if out, err := addWorktree(ctx, repo.Path, "schematicx/"+ref, worktree); err != nil {
 		log.Error("add worktree", "err", err, "output", out)
-		return fmt.Sprintf("Could not add a git worktree for %s: %s", ref, firstLine(out, err)), nil
+		return fmt.Sprintf("Could not add a git worktree for %s: %s", ref, firstLine(out, err)), nil, nil
 	}
 	defer func() {
 		if out, err := git(context.WithoutCancel(ctx), repo.Path, "worktree", "remove", "--force", worktree); err != nil {
@@ -386,28 +389,28 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	cmd.WaitDelay = time.Second
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return fmt.Sprintf("Could not start claude: %v", err), nil
+		return fmt.Sprintf("Could not start claude: %v", err), nil, nil
 	}
 	if err := cmd.Start(); err != nil {
-		return fmt.Sprintf("Could not start claude: %v", err), nil
+		return fmt.Sprintf("Could not start claude: %v", err), nil, nil
 	}
-	parser, readErr := r.readStream(ctx, runID, ref, stdout, log)
+	parser, done, readErr := r.readStream(ctx, runID, ref, stdout, log)
 	waitErr := cmd.Wait()
 	if readErr != nil {
-		return "", readErr
+		return "", nil, readErr
 	}
 	_, sawResult := parser.Result()
 	switch {
 	case errors.Is(context.Cause(runCtx), errTimeLimit):
-		return "stopped at the time limit of " + formatLimit(limit), nil
+		return "stopped at the time limit of " + formatLimit(limit), nil, nil
 	case parser.ResultError() != "":
-		return parser.ResultError(), nil
+		return parser.ResultError(), nil, nil
 	case waitErr != nil:
-		return exitReason(stderr.String(), waitErr), nil
-	case !sawResult:
-		return "claude exited without a result", nil
+		return exitReason(stderr.String(), waitErr), nil, nil
+	case !sawResult || done == nil:
+		return "claude exited without a result", nil, nil
 	}
-	return "", nil
+	return "", done, nil
 }
 
 // exitReason is the first non-empty line claude printed to stderr, else how it exited.
@@ -456,35 +459,67 @@ func (b *tailBuffer) String() string {
 }
 
 // readStream stores the entries of claude's output as they complete, and the result's tokens, and returns the parser
-// that read them. Its error is only a failing store; a line it cannot read is logged and skipped.
+// that read them and the done entry, held back unstored until claude's exit says whether the run is done. Its error is
+// only a failing store; a line it cannot read is logged and skipped.
 func (r *Runner) readStream(ctx context.Context, runID int64, ref string, stdout io.Reader, log *slog.Logger) (
-	*StreamParser, error,
+	*StreamParser, *Entry, error,
 ) {
 	ctx = context.WithoutCancel(ctx)
 	parser := NewStreamParser(log)
-	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 0, 64<<10), maxLineBytes)
-	for scanner.Scan() {
-		entries, err := parser.Feed(scanner.Bytes(), r.now())
-		if err != nil {
-			return nil, fmt.Errorf("read output of run %d: %w", runID, err)
-		}
-		for _, e := range entries {
-			if err := r.addEntry(ctx, runID, ref, e); err != nil {
-				return nil, err
+	var done *Entry
+	reader := bufio.NewReaderSize(stdout, 64<<10)
+	for {
+		line, tooLong, readErr := readLine(reader, maxLineBytes)
+		if tooLong {
+			log.Warn("skip a claude output line over the limit", "limit_bytes", maxLineBytes)
+		} else if len(line) > 0 {
+			entries, err := parser.Feed(line, r.now())
+			if err != nil {
+				return nil, nil, fmt.Errorf("read output of run %d: %w", runID, err)
+			}
+			for _, e := range entries {
+				if e.Kind == KindDone {
+					done = &e
+					continue
+				}
+				if err := r.addEntry(ctx, runID, ref, e); err != nil {
+					return nil, nil, err
+				}
 			}
 		}
-	}
-	if err := scanner.Err(); err != nil {
-		log.Warn("read claude output", "err", err)
-		// Drain the rest so claude is not blocked writing to a full pipe.
-		_, _ = io.Copy(io.Discard, stdout)
+		if readErr != nil {
+			if !errors.Is(readErr, io.EOF) {
+				log.Warn("read claude output", "err", readErr)
+				// Drain the rest so claude is not blocked writing to a full pipe.
+				_, _ = io.Copy(io.Discard, stdout)
+			}
+			break
+		}
 	}
 	usage, sawResult := parser.Result()
 	if !sawResult {
-		return parser, nil
+		return parser, done, nil
 	}
-	return parser, r.Store.SetRunTokens(ctx, runID, usage)
+	return parser, done, r.Store.SetRunTokens(ctx, runID, usage)
+}
+
+// readLine reads up to the next newline and returns the line without it, or tooLong and no line when it is longer than
+// limit, having read past it all the same so the next call starts on the following line.
+func readLine(r *bufio.Reader, limit int) (line []byte, tooLong bool, err error) {
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if !tooLong {
+			if len(line)+len(chunk) > limit+1 {
+				tooLong, line = true, nil
+			} else {
+				line = append(line, chunk...)
+			}
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		return bytes.TrimRight(line, "\r\n"), tooLong, err
+	}
 }
 
 func claudeArgs(w workitem.WorkItem, factory definition.Factory, station definition.Station) []string {
@@ -528,6 +563,15 @@ func (r *Runner) repo(github string) (config.Repo, bool) {
 		}
 	}
 	return config.Repo{}, false
+}
+
+// addWorktree checks branch out at worktree, creating the branch from the clone's HEAD when it is new. An existing
+// branch, such as an earlier run's, keeps its commits: a retry goes on from them.
+func addWorktree(ctx context.Context, clone, branch, worktree string) (string, error) {
+	if _, err := git(ctx, clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
+		return git(ctx, clone, "worktree", "add", worktree, branch)
+	}
+	return git(ctx, clone, "worktree", "add", "-b", branch, worktree)
 }
 
 func git(ctx context.Context, dir string, args ...string) (string, error) {

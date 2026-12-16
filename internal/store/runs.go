@@ -166,7 +166,43 @@ func (s *Store) EndRun(ctx context.Context, runID int64, status run.Status, reas
 	if err != nil {
 		return 0, fmt.Errorf("end run %d: %w", runID, err)
 	}
+	seq, err := finishRun(ctx, New(tx), runID, status, reason, at)
+	if err != nil {
+		return 0, errors.Join(fmt.Errorf("end run %d: %w", runID, err), tx.Rollback())
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("end run %d: commit: %w", runID, err)
+	}
+	return seq, nil
+}
+
+// EndRunWithEntry appends the run's last entry and ends it as EndRun does, in one transaction, so a reader never sees
+// the entry without the end or the end without the entry. It returns the seq of the entry and of the end.
+func (s *Store) EndRunWithEntry(ctx context.Context, runID int64, last run.Entry, status run.Status, reason string,
+	at time.Time,
+) (entrySeq, endSeq int64, err error) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, 0, fmt.Errorf("end run %d: %w", runID, err)
+	}
 	q := New(tx)
+	entrySeq, err = addEntry(ctx, q, runID, last)
+	if err != nil {
+		return 0, 0, errors.Join(fmt.Errorf("end run %d: add %s entry: %w", runID, last.Kind, err), tx.Rollback())
+	}
+	endSeq, err = finishRun(ctx, q, runID, status, reason, at)
+	if err != nil {
+		return 0, 0, errors.Join(fmt.Errorf("end run %d: %w", runID, err), tx.Rollback())
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, 0, fmt.Errorf("end run %d: commit: %w", runID, err)
+	}
+	return entrySeq, endSeq, nil
+}
+
+func finishRun(ctx context.Context, q *Queries, runID int64, status run.Status, reason string, at time.Time) (int64,
+	error,
+) {
 	n, err := q.EndRun(ctx, EndRunParams{
 		Status: string(status), FailureReason: reason, EndedAt: sql.NullString{String: formatTime(at), Valid: true},
 		ID: runID,
@@ -175,14 +211,11 @@ func (s *Store) EndRun(ctx context.Context, runID int64, status run.Status, reas
 		err = ErrNotFound
 	}
 	if err != nil {
-		return 0, errors.Join(fmt.Errorf("end run %d: %w", runID, err), tx.Rollback())
+		return 0, err
 	}
 	seq, err := q.BumpWorkItemSeqForRun(ctx, runID)
 	if err != nil {
-		return 0, errors.Join(fmt.Errorf("end run %d: bump seq: %w", runID, err), tx.Rollback())
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("end run %d: commit: %w", runID, err)
+		return 0, fmt.Errorf("bump seq: %w", err)
 	}
 	return seq, nil
 }
