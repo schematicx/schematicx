@@ -71,8 +71,11 @@ func callOpenPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		return refused("open_pr: " + refusal), nil
 	}
 	if existing == nil {
-		opened, err := s.runner.Pulls.OpenPullRequest(ctx, s.run.Repo, box.title, target.branch, target.base,
-			prBody(box.issue, box.title))
+		body := s.runner.prBodyWithSummary(ctx, prSummaryInput{
+			worktree: target.worktree, base: target.base, factory: s.run.Factory,
+			issue: box.issue, title: box.title, body: box.body,
+		})
+		opened, err := s.runner.Pulls.OpenPullRequest(ctx, s.run.Repo, box.title, target.branch, target.base, body)
 		if err != nil {
 			return refused(fmt.Sprintf("open_pr pushed %s but could not open the PR: %s", target.branch,
 				firstLine(err.Error(), err))), nil
@@ -83,11 +86,6 @@ func callOpenPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		return ToolResult{}, err
 	}
 	return ToolResult{Text: fmt.Sprintf("PR #%d is open: %s", existing.Number, existing.URL)}, nil
-}
-
-// prBody is the description of the PR that implements issue titled title.
-func prBody(issue int, title string) string {
-	return fmt.Sprintf("This PR implements #%d: %s\n\nCloses #%d", issue, title, issue)
 }
 
 type prTarget struct {

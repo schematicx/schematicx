@@ -21,6 +21,10 @@ const (
 	envMCPConfig = "SCHEMATICX_FAKE_CLAUDE_MCP_CONFIG"
 )
 
+// EnvPRSummary names an sh script that a fake claude runs with its arguments in place of its own script when called
+// with --output-format text, as for a PR summary. Unset, such a call exits 1 with no output.
+const EnvPRSummary = "SCHEMATICX_FAKE_CLAUDE_PR_SUMMARY"
+
 // OKFinishArgs are the finish arguments the header's finish_ok hands in.
 const OKFinishArgs = `{"summary":"The button gets the label Save.","short":"labelled the button"}`
 
@@ -41,15 +45,23 @@ func Main() {
 // Header opens a fake claude's sh script. It defines `tool NAME ARGS [OUT]`, which calls the tool NAME with the JSON
 // ARGS on the run's MCP endpoint as claude would, writing the JSON-RPC answer to OUT when given and exiting 9 when the
 // call fails, `finish ARGS [OUT]`, which calls finish that way, and `finish_ok`, which calls finish with OKFinishArgs.
-// $mcp_config is the --mcp-config claude got.
+// $mcp_config is the --mcp-config claude got. A call with --output-format text runs the script EnvPRSummary names.
 func Header(t testing.TB) string {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return `mcp_config=; prev=
-for a in "$@"; do [ "$prev" = --mcp-config ] && mcp_config=$a; prev=$a; done
+	return `mcp_config=; prev=; summary=
+for a in "$@"; do
+  [ "$prev" = --mcp-config ] && mcp_config=$a
+  [ "$prev" = --output-format ] && [ "$a" = text ] && summary=1
+  prev=$a
+done
+if [ -n "$summary" ]; then
+  [ -n "$` + EnvPRSummary + `" ] && exec sh "$` + EnvPRSummary + `" "$@"
+  exit 1
+fi
 tool() { ` + envTool + `="$1" ` + envArgs + `="$2" ` + envOut + `="$3" ` + envMCPConfig + `="$mcp_config" '` +
 		self + `' || exit 9; }
 finish() { tool finish "$1" "$2"; }

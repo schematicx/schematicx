@@ -11,10 +11,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
 
 type prRequest struct {
@@ -302,5 +304,110 @@ func TestOpenPR_IsRefusedWithoutAGitHubClient(t *testing.T) {
 	// Then the answer is an error saying GitHub cannot be reached
 	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "no GitHub client") {
 		t.Errorf("answer = %+v, want a refusal naming the missing GitHub client", answer)
+	}
+}
+
+// fakePRSummary makes the fake claude run script, with claude's arguments, when it is asked for a PR summary.
+func fakePRSummary(t *testing.T, script string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "summary.sh")
+	if err := os.WriteFile(path, []byte(script+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(fakeclaude.EnvPRSummary, path)
+}
+
+// postedPRBody is the body of the one PR posted to gh.
+func postedPRBody(t *testing.T, gh *pullsGitHub) string {
+	t.Helper()
+	posts := gh.posts()
+	if len(posts) != 1 {
+		t.Fatalf("POSTs = %+v, want one", posts)
+	}
+	var body map[string]string
+	if err := json.Unmarshal([]byte(posts[0].Body), &body); err != nil {
+		t.Fatalf("POST body %q: %v", posts[0].Body, err)
+	}
+	return body["body"]
+}
+
+func TestOpenPR_BodyIsClaudesSummaryFollowedByTheClosingLine(t *testing.T) {
+	// Given a claude that answers a PR summary request with a summary between blank lines
+	gh := &pullsGitHub{}
+	f := prFixture(t, gh)
+	fakePRSummary(t, `printf '\n  The button gets the label Save.\n\n'`)
+
+	// When the agent commits a file and calls open_pr
+	openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
+
+	// Then the PR's body is the trimmed summary, a blank line and Closes #7
+	if got, want := postedPRBody(t, gh), "The button gets the label Save.\n\nCloses #7"; got != want {
+		t.Errorf("PR body = %q, want %q", got, want)
+	}
+}
+
+func TestOpenPR_SummaryPromptIsTheFactorysPRSummaryFollowedByTheIssueAndTheDiff(t *testing.T) {
+	// Given a factory with a pr-summary.md and a claude that saves the summary prompt it gets
+	gh := &pullsGitHub{}
+	f := prFixture(t, gh)
+	f.runner.Definition.Factories[0].PRSummary = "Summarise the PR for the release notes.\n"
+	prompt := filepath.Join(t.TempDir(), "prompt")
+	fakePRSummary(t, `printf '%s' "$2" > '`+prompt+`'; echo Summary.`)
+
+	// When the agent commits made.txt and calls open_pr
+	openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
+
+	// Then the prompt opens with pr-summary.md's text and holds the issue's title and the diff adding made.txt
+	got := readFileTrimmed(t, prompt)
+	if !strings.HasPrefix(got, "Summarise the PR for the release notes.\n\n<issue_title>\nLabel the button\n</issue_title>") ||
+		!strings.Contains(got, "<diff>\ndiff --git a/made.txt b/made.txt") {
+		t.Errorf("summary prompt = %q, want pr-summary.md, then the issue title and the diff of made.txt", got)
+	}
+}
+
+func TestOpenPR_SummaryPromptIsTheBuiltInOneWithoutPRSummary(t *testing.T) {
+	// Given a factory without a pr-summary.md and a claude that saves the summary prompt it gets
+	gh := &pullsGitHub{}
+	f := prFixture(t, gh)
+	prompt := filepath.Join(t.TempDir(), "prompt")
+	fakePRSummary(t, `printf '%s' "$2" > '`+prompt+`'; echo Summary.`)
+
+	// When the agent commits a file and calls open_pr
+	openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
+
+	// Then the prompt opens with the built-in instruction to describe the pull request
+	if got := readFileTrimmed(t, prompt); !strings.HasPrefix(got, "Write the description of a pull request") {
+		t.Errorf("summary prompt = %q, want the built-in prompt", got)
+	}
+}
+
+func TestOpenPR_FallsBackToTheImplementsBodyWhenClaudeFails(t *testing.T) {
+	tests := []struct {
+		name   string
+		script string
+	}{
+		{name: "claude exits 1", script: "echo partial; exit 1"},
+		{name: "claude runs past the limit", script: "echo partial; sleep 30"},
+		{name: "claude writes nothing", script: "printf '\\n'"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a claude that fails at the PR summary, under a short summary limit
+			gh := &pullsGitHub{}
+			f := prFixture(t, gh)
+			f.runner.PRSummaryLimit = 300 * time.Millisecond
+			fakePRSummary(t, tt.script)
+
+			// When the agent commits a file and calls open_pr
+			answer := openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
+
+			// Then the PR is opened with the fallback body closing #7
+			if answer.IsError || answer.Content[0].Text != "PR #12 is open: https://github.com/acme/widgets/pull/12" {
+				t.Errorf("answer = %+v, want PR #12 opened", answer)
+			}
+			if got, want := postedPRBody(t, gh), "This PR implements #7: Label the button\n\nCloses #7"; got != want {
+				t.Errorf("PR body = %q, want %q", got, want)
+			}
+		})
 	}
 }
