@@ -96,6 +96,31 @@
       "name": "offline-banner",
       "hash": "#work-item/w-13/agent=build/offline",
       "state": "The running chat with the strip saying live updates stopped and the page is polling."
+    },
+    {
+      "name": "overview",
+      "hash": "#overview",
+      "state": "The Full factory’s map: START on Triage, pass/changes and merged/conflict labels, the dashed Build to Implement line, End, chips with +1 at Build, “Live · 4 open”."
+    },
+    {
+      "name": "overview-station",
+      "hash": "#overview/factory=full/station=triage",
+      "state": "The map with Triage’s panel open: Starts on label factory:ready and its one work item."
+    },
+    {
+      "name": "overview-zoom",
+      "hash": "#overview/factory=full/zoom=80",
+      "state": "The map at 80%."
+    },
+    {
+      "name": "overview-empty",
+      "hash": "#overview/factory=minimal",
+      "state": "The Minimal factory’s map with no work items: Answer and End cards, “Live · 0 open”."
+    },
+    {
+      "name": "work-item-from-overview",
+      "hash": "#work-item/w-13/back=overview/factory=full",
+      "state": "The running work item opened from a chip, with the breadcrumb Full › #142 Snap guides between frames."
     }
   ]
 }

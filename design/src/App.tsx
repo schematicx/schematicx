@@ -1,10 +1,11 @@
 import { useRoute } from './router';
-import { GITHUB_ERROR, REPOSITORIES, TRIGGER_LABEL, WORK_ITEMS, WORK_ITEM_DETAILS } from './data/sample';
+import { FACTORIES, FACTORY_MAPS, GITHUB_ERROR, REPOSITORIES, TRIGGER_LABEL, WORK_ITEMS, WORK_ITEM_DETAILS } from './data/sample';
 import { TokenCard, TOKEN_STATES, type TokenState } from './components/TokenCard';
 import { Shell } from './components/Shell';
 import { WorkItemsPage } from './components/WorkItemsPage';
 import { WorkItemPage } from './components/WorkItemPage';
 import { AgentChat } from './components/AgentChat';
+import { OverviewPage } from './components/OverviewPage';
 
 /** Fixed value shown in the token field on #token/state=wrong. */
 const SAMPLE_PASTED_TOKEN = 'sxk_8f3a1c9e7b2d4f60a5e1c3b7';
@@ -24,6 +25,17 @@ export default function App() {
     );
   }
 
+  if (route.page === 'overview') {
+    const key = route.params.factory ?? FACTORIES[0].key;
+    const factory = Object.hasOwn(FACTORY_MAPS, key) ? FACTORY_MAPS[key] : FACTORY_MAPS[FACTORIES[0].key];
+    const zoom = /^\d+$/.test(route.params.zoom ?? '') ? Number(route.params.zoom) : 100;
+    return (
+      <Shell>
+        <OverviewPage key={`${factory.key}/${zoom}`} factory={factory} factories={FACTORIES} zoom={zoom} station={route.params.station} />
+      </Shell>
+    );
+  }
+
   if (route.page === 'work-item') {
     const item = (route.id && Object.hasOwn(WORK_ITEM_DETAILS, route.id) && WORK_ITEM_DETAILS[route.id]) || null;
     const agent = route.params.agent;
@@ -38,7 +50,8 @@ export default function App() {
         </Shell>
       );
     }
-    return <Shell><WorkItemPage item={agent ? null : item} /></Shell>;
+    const back = route.params.back === 'overview' ? FACTORIES.find((f) => f.key === route.params.factory) : undefined;
+    return <Shell><WorkItemPage item={agent ? null : item} back={back} /></Shell>;
   }
 
   // #work-items and anything unknown
