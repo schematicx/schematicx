@@ -89,6 +89,10 @@ schedule_zone: Europe/Stockholm   # an IANA zone name, one for the whole server;
 
 `starts_on.repos` needs a schedule. With `--home`, `check` reads the home's `config.yaml`, if it has one, and refuses a repo in `repos` the config does not serve; `start` always does. After `ok <folder>`, `check` prints the next three runs of each scheduled station, as `schedule <station> (<text>, <zone>): <t1>, <t2>, <t3>` in RFC 3339, in the home's `schedule_zone`, or UTC without a home config.
 
+### Scheduled work items
+
+Each poll first checks every station with a `schedule`, on each served repo or only those in `starts_on.repos` (named in any case). A tick that is due starts one work item at that station, with no issue, titled `<Station> · <Mon 09:00>`: the station name with underscores as spaces and its first letter upper case, and the tick's weekday and time in `schedule_zone`. The time of the tick is stored before the item is started, so a tick never starts two items, even across a failure or a restart; a failure to start the item is logged with the poll and that tick is lost. While the item a station's schedule last started on a repo is still open (it has not finished done to end), a tick on that repo starts nothing and logs `skipping the tick of <station> on <repo>: its previous work item is still open`; ticks are skipped, not queued. A station seen for the first time starts nothing until its next tick, and after downtime the missed ticks start one item per repo, not one per tick.
+
 A work item at a station carries the GitHub label `factory:<station name>`. At the end it gets `factory:done`. Schematicx creates no labels: `schematicx check <folder>` lists every label the definition needs (each station's, each trigger label, `factory:done`, and `factory:<key>` and the `subissue_done_label` per factory), and a person creates them in the repo.
 
 ## What follows from the tools

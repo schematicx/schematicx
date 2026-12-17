@@ -143,6 +143,7 @@ func newPoller(client *github.Client, opts startOptions, cfg config.Config, def 
 		Interval:   opts.pollInterval,
 		Logger:     logger,
 		Now:        time.Now,
+		Zone:       cfg.ScheduleLocation(),
 	}
 }
 

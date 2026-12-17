@@ -1,0 +1,110 @@
+package run_test
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/workitem"
+)
+
+// Recreates the slot cases of ScheduledTicksTest of the old engine: a scheduled item takes a working slot like any.
+
+type noIssues struct{}
+
+func (noIssues) ListOpenIssues(context.Context, string, string) ([]github.Issue, error) {
+	return nil, nil
+}
+
+func (noIssues) LabelAdders(context.Context, string, int) (map[string]string, error) { return nil, nil }
+
+// startScheduledByPoll makes implement run on 0 9 * * * and has a poller start its item due at now on acme/widgets.
+func startScheduledByPoll(t *testing.T, f fixture) {
+	t.Helper()
+	station := &f.runner.Definition.Factories[0].Stations[0]
+	station.StartsOn.Schedule = "0 9 * * *"
+	clock := now.Add(-23 * time.Hour)
+	p := &workitem.Poller{
+		Issues:     noIssues{},
+		Store:      f.store,
+		Definition: f.runner.Definition,
+		Repos:      []string{"acme/widgets"},
+		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Now:        func() time.Time { return clock },
+	}
+	for _, at := range []time.Time{clock, now} {
+		clock = at
+		if err := p.PollOnce(t.Context()); err != nil {
+			t.Fatalf("PollOnce at %s: %v", at, err)
+		}
+	}
+}
+
+// orderLoggingClaude puts a claude first on PATH that logs "start <ref>" and "end <ref>" around its turn, and returns
+// the log's lines.
+func orderLoggingClaude(t *testing.T) func() string {
+	t.Helper()
+	log := filepath.Join(t.TempDir(), "order")
+	fakeClaudeStream(t, "success.jsonl", `ref=$(basename "$PWD")
+echo "start $ref" >> '`+log+`'
+finish_ok
+echo "end $ref" >> '`+log+`'`)
+	return func() string {
+		data, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+}
+
+func TestRunOnce_AScheduledItemWaitsWhileTheSlotsAreFull(t *testing.T) {
+	// Given max_working 1, labelled G-1 waiting, and a poller that then starts scheduled G-2
+	f := newFixture(t, "")
+	f.runner.MaxWorking = 1
+	startScheduledByPoll(t, f)
+	order := orderLoggingClaude(t)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then G-2 starts only once G-1's run has ended
+	if diff := cmp.Diff("start G-1\nend G-1\nstart G-2\nend G-2\n", order()); diff != "" {
+		t.Errorf("run order (-want +got):\n%s", diff)
+	}
+}
+
+func TestRunOnce_AScheduledItemTakesTheSlotFromALaterLabelledIssue(t *testing.T) {
+	// Given max_working 1, scheduled G-1 waiting, and labelled G-2 admitted after it
+	f := newScheduledFixture(t)
+	f.runner.MaxWorking = 1
+	f.runner.Definition.Factories[0].Stations[0].StartsOn = definition.StartsOn{Label: "ready", Schedule: "@daily"}
+	_, err := f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 8, Title: "Another", Body: "More.",
+		Author: "octocat", IssueCreatedAt: now.Add(-time.Hour), Station: "implement", CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("insert work item: %v", err)
+	}
+	order := orderLoggingClaude(t)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then labelled G-2 starts only once scheduled G-1's run has ended
+	if diff := cmp.Diff("start G-1\nend G-1\nstart G-2\nend G-2\n", order()); diff != "" {
+		t.Errorf("run order (-want +got):\n%s", diff)
+	}
+}
