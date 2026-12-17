@@ -330,3 +330,34 @@ esac
 		t.Errorf("runs = %+v, want build's cache read %d", runs, 2*24448)
 	}
 }
+
+func TestRunOnce_RunsAFreshCodexExecWithThePromptAndTheReminderWhenTheTurnNamedNoThread(t *testing.T) {
+	// Given a codex station whose codex completes a turn without naming a thread or calling finish on its first
+	// start, and calls finish on the next
+	f := newFixture(t, "")
+	codexStation(f, "")
+	stream := testdataPath(t, "codex/success.jsonl")
+	starts := countingCodex(t, `[ "$n" -gt 1 ] && finish_ok
+sed -n '$p' '`+stream+`'`)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the second start was a fresh exec whose stdin is the first prompt followed by the reminder, and the run is
+	// done
+	calls := starts()
+	if len(calls) != 2 {
+		t.Fatalf("codex was started %d times, want 2", len(calls))
+	}
+	if diff := cmp.Diff(wantCodexArgs(codexMCPURL(t, calls[1].args), ""), calls[1].args); diff != "" {
+		t.Errorf("second codex args (-want +got):\n%s", diff)
+	}
+	if want := calls[0].stdin + "\n\n" + reminderPrompt; calls[1].stdin != want {
+		t.Errorf("second codex stdin = %q, want %q", calls[1].stdin, want)
+	}
+	if r := detail(t, f.store).Run; r == nil || r.Status != run.Done {
+		t.Errorf("run = %+v, want done", r)
+	}
+}

@@ -979,13 +979,18 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		if session == "" && start.resume != nil {
 			session = start.resume.session
 		}
-		if reminded || session == "" {
+		if reminded || (session == "" && provider != definition.ProviderCodex) {
 			return "the agent ended its turn without calling finish", nil, nil
 		}
-		if provider == definition.ProviderCodex {
+		switch {
+		case provider == definition.ProviderCodex && session == "":
+			// A fresh thread holds none of the turn's work, so it gets the turn's prompt before the reminder.
+			t.stdin = prompt + "\n\n" + finishReminder
+			args = codexArgs(r.mcpURL(token), limit, model, "")
+		case provider == definition.ProviderCodex:
 			t.stdin = finishReminder
 			args = codexArgs(r.mcpURL(token), limit, model, session)
-		} else {
+		default:
 			args = append(claudeArgs(finishReminder, factory, station, mcpConfig), "--resume", session)
 		}
 	}

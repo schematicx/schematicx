@@ -76,7 +76,8 @@ A codex run fails with:
 - `codex exited with code N: <stderr>`, the last 2,000 characters of what it printed to stderr, or `no output`;
 - `stopped at the time limit of <limit>`, as for `claude`, which stops codex;
 - `the agent ended its turn without calling finish` when codex ends a turn without finish, after the one finish
-  reminder turn in its thread, as for `claude`.
+  reminder turn, as for `claude`. The reminder resumes the turn's thread; when the stream named none, it is a fresh
+  `exec` whose stdin is the turn's prompt followed by the reminder.
 
 ## finish
 
