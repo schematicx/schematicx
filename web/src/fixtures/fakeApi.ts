@@ -181,6 +181,7 @@ function toListWire(item: WorkItemSummary): WorkItemWire {
   const pr = Object.hasOwn(LIST_PULL_REQUESTS, item.id) ? LIST_PULL_REQUESTS[item.id] : undefined;
   if (!pr) return wire;
   wire.pr = { number: pr.number, url: pr.url };
+  if (pr.merged) wire.pr.merged = true;
   if (pr.waiting) wire.waitingPr = pr.number;
   return wire;
 }

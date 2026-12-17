@@ -38,6 +38,17 @@ test("Given two PR rows When the page renders Then each row shows its repo, numb
   ]);
 });
 
+test("Given a merged PR row When the page renders Then its state reads Merged", () => {
+  // Given
+  const rows = [row("w-3", 60, "merged", "2026-12-03T09:00:00Z")];
+
+  // When
+  render(<PullRequestsPage rows={rows} now={NOW} />);
+
+  // Then
+  expect(screen.getByTestId("pr-state-w-3").textContent).toBe("Merged");
+});
+
 test("Given a PR row When the page renders Then it links to the PR on GitHub in a new tab and to its work item", () => {
   // Given
   const rows = [row("w-2", 58, "open", "2026-12-03T09:00:00Z")];

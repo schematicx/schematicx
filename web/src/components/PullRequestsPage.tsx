@@ -11,6 +11,7 @@ export interface PullRequestsPageProps {
 const STATE_TEXT: Record<PullRequestState, string> = {
   'needs-you': 'Approved · waiting for you to merge',
   open: 'In review',
+  merged: 'Merged',
 };
 
 function PrGlyph() {

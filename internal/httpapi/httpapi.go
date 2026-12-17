@@ -312,9 +312,9 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, now time.
 // listWorkItems handles GET /api/work-items: every work item newest first, at the state of its latest run (status
 // running, also while its agent waits on the agents it spawned, needs-input while its agent waits for the person or it
 // is held at its station after its agent finished, with waitingOn, waitingFor and waitingPr then, done or failed;
-// elapsedSeconds only when running), its factory key and its pull request as pr {number, url} when it has one, with
-// the repositories, the factory and trigger labels and whether GitHub can be
-// read.
+// elapsedSeconds only when running), its factory key and its pull request as pr {number, url, merged} when it has one,
+// merged true only when the PR's merge is recorded, with the repositories, the factory and trigger labels and whether
+// GitHub can be read.
 func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
 	stored, err := a.store.ListWorkItemsWithRuns(r.Context())
 	if err != nil {
@@ -381,13 +381,14 @@ type workItemDetailResponse struct {
 type prWire struct {
 	Number int    `json:"number"`
 	URL    string `json:"url"`
+	Merged bool   `json:"merged,omitempty"`
 }
 
 func toPRWire(pr *store.PullRequest) *prWire {
 	if pr == nil {
 		return nil
 	}
-	return &prWire{Number: pr.Number, URL: pr.URL}
+	return &prWire{Number: pr.Number, URL: pr.URL, Merged: pr.Merged}
 }
 
 // getWorkItem handles GET /api/work-items/{id}, where id is a reference such as G-12 in either letter case: the work

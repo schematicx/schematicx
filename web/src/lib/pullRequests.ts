@@ -1,10 +1,10 @@
 import type { WorkItemWire } from "../types";
 
-/** `needs-you`: the work item waits for the person to merge this PR; `open`: it is in review. */
-export type PullRequestState = "needs-you" | "open";
+/** `merged`: the PR is merged; `needs-you`: the work item waits for the person to merge this PR; `open`: in review. */
+export type PullRequestState = "merged" | "needs-you" | "open";
 
 export interface PullRequestRow {
-  pr: { number: number; url: string };
+  pr: { number: number; url: string; merged?: boolean };
   workItem: WorkItemWire;
   state: PullRequestState;
   /** When the work item's current station started, in epoch ms; the row's age counts from it. */
@@ -17,7 +17,7 @@ export function pullRequestRows(items: WorkItemWire[]): PullRequestRow[] {
     .flatMap((workItem): PullRequestRow[] => {
       const { pr } = workItem;
       if (!pr) return [];
-      const state = workItem.waitingPr === pr.number ? "needs-you" : "open";
+      const state = pr.merged ? "merged" : workItem.waitingPr === pr.number ? "needs-you" : "open";
       return [{ pr, workItem, state, since: Date.parse(workItem.startedAt) }];
     })
     .sort((a, b) => b.since - a.since || b.pr.number - a.pr.number);
