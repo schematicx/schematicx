@@ -405,6 +405,11 @@ export const KEPT_DRAFTS: Record<string, { factory: string; base: StationFileWir
       stationFile('full', 'sign-off', '---\nnext: merge\nwaits_for: person_approval\n---\n'),
     ].sort((a, b) => a.name.localeCompare(b.name)),
   },
+  added: {
+    factory: 'full',
+    base: FULL_FILES,
+    draft: [...FULL_FILES, stationFile('full', 'new-station', '---\nnext: end\n---\n')].sort((a, b) => a.name.localeCompare(b.name)),
+  },
   problems: {
     factory: 'full',
     base: FULL_FILES,

@@ -1,6 +1,6 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { editServer, mountApp, mountEdit, setupMap, station, typePrompt } from "./FactoryMapPage.testkit";
+import { editServer, FULL_FILES, mountApp, mountEdit, setupMap, station, typePrompt } from "./FactoryMapPage.testkit";
 
 setupMap();
 
@@ -117,19 +117,46 @@ describe("Edit mode", () => {
     expect([screen.queryByTestId("edit-floor") !== null, screen.queryByTestId("fe-changes"), window.location.hash]).toEqual([true, null, "#overview/factory=full"]);
   });
 
-  it("Given edit mode When + Add is clicked Then new-station is a changed station, on the map and open", async () => {
+  it("Given edit mode When + Add is clicked twice Then station-1 and station-2 are on the map, the second open, and 2 stations changed", async () => {
     // Given edit mode on Full
     await mountEdit(editServer());
 
-    // When adding a station
+    // When adding two stations
+    fireEvent.click(screen.getByTestId("fe-add"));
     fireEvent.click(screen.getByTestId("fe-add"));
 
     // Then
-    expect([station("new-station").textContent, screen.getByTestId("fe-path").textContent, screen.getByTestId("fe-changes").textContent]).toEqual([
-      "◆New station",
-      "factories/full/stations/new-station.md",
-      "1 station changed",
+    expect([station("station-1").textContent, station("station-2").textContent, screen.getByTestId("fe-path").textContent, screen.getByTestId("fe-changes").textContent]).toEqual([
+      "◆Station 1",
+      "◆Station 2",
+      "factories/full/stations/station-2.md",
+      "2 stations changed",
     ]);
+  });
+
+  it("Given two stations added When Save is clicked Then both are posted as changes under the factory's stations", async () => {
+    // Given two stations added
+    const server = editServer();
+    await mountEdit(server);
+    fireEvent.click(screen.getByTestId("fe-add"));
+    fireEvent.click(screen.getByTestId("fe-add"));
+
+    // When saving
+    fireEvent.click(screen.getByTestId("fe-save"));
+
+    // Then
+    await waitFor(() =>
+      expect(server.sent.filter((e) => !e.dryRun)).toEqual([
+        {
+          changes: [
+            { path: "factories/full/stations/station-1.md", content: "---\nnext: end\n---\n" },
+            { path: "factories/full/stations/station-2.md", content: "---\nnext: end\n---\n" },
+          ],
+          deletes: [],
+          dryRun: false,
+        },
+      ]),
+    );
   });
 
   it("Given Implement's panel in edit mode When Delete station is clicked Then Implement leaves the map and counts as changed", async () => {
@@ -145,5 +172,34 @@ describe("Edit mode", () => {
       null,
       "1 station changed",
     ]);
+  });
+
+  it("Given Review's panel, Build's next When Review is deleted Then Build has the unknown-target problem and Save is disabled", async () => {
+    // Given Review's panel in edit mode; Build's next is Review
+    await mountEdit(editServer(), "#overview/factory=full/edit/station=review");
+
+    // When deleting Review
+    fireEvent.click(screen.getByTestId("fe-delete"));
+    fireEvent.click(screen.getByTestId("fe-problems"));
+
+    // Then
+    expect([screen.getByTestId("fe-problems-menu").textContent, (screen.getByTestId("fe-save") as HTMLButtonElement).disabled]).toEqual([
+      expect.stringContaining("buildnext: no station review in factory full"),
+      true,
+    ]);
+  });
+
+  it("Given a station no other station leads to When it is deleted and saved Then its path is posted under deletes", async () => {
+    // Given Full with a station Spare that nothing leads to, its panel open
+    const spare = { name: "spare", path: "factories/full/stations/spare.md", frontMatter: { next: "end" }, prompt: "", raw: "---\nnext: end\n---\n" };
+    const server = editServer({ files: [...FULL_FILES, spare] });
+    await mountEdit(server, "#overview/factory=full/edit/station=spare");
+
+    // When deleting it and saving
+    fireEvent.click(screen.getByTestId("fe-delete"));
+    fireEvent.click(screen.getByTestId("fe-save"));
+
+    // Then
+    await waitFor(() => expect(server.sent.filter((e) => !e.dryRun)).toEqual([{ changes: [], deletes: ["factories/full/stations/spare.md"], dryRun: false }]));
   });
 });

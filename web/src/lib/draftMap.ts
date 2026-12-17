@@ -96,11 +96,12 @@ export function changedStations(draft: StationFiles, base: StationFiles): string
   return names.filter((name) => before.get(name) !== after.get(name)).sort();
 }
 
-/** The files plus a new agent station, the first free of `new-station`, `new-station-2`, …, leading to end with no prompt. */
+/** The files plus a new agent station, the first free of `station-1`, `station-2`, …, leading to end with no prompt. */
 export function addStation(files: StationFiles, factoryKey: string): { files: StationFiles; name: string } {
   const used = new Set(files.stations.map((f) => f.name));
-  let name = "new-station";
-  for (let n = 2; used.has(name); n += 1) name = `new-station-${n}`;
+  let n = 1;
+  while (used.has(`station-${n}`)) n += 1;
+  const name = `station-${n}`;
   const frontMatter = { next: "end" };
   const file = { name, path: `factories/${factoryKey}/stations/${name}.md`, frontMatter, prompt: "", raw: serializeStation({ frontMatter, prompt: "" }) };
   const stations = [...files.stations, file].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));

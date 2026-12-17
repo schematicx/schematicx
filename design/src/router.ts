@@ -87,6 +87,7 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: 'edit-pending', hash: '#overview/factory=minimal/pending', shows: 'Minimal’s map with Edit factory and “Pull request opened” with its link.' },
   { name: 'edit-minimal', hash: '#overview/factory=minimal/edit/draft-dropped', shows: 'Minimal in edit mode, saved by pull request, with the dropped-draft note.' },
   { name: 'edit-saved', hash: '#overview/factory=full/saved/station=triage', shows: 'Full after Save: “Saved” and Triage’s panel with Edit this station.' },
+  { name: 'edit-added', hash: '#overview/factory=full/edit/draft=added/station=new-station/ask=discard', shows: 'A new station added, “1 station changed”, and “Discard all unsaved changes?”.' },
 ];
 
 /**
@@ -97,5 +98,4 @@ export const EDIT_ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: 'edit-layout-moved', hash: '#overview/factory=full/edit/moved=implement/position-error', shows: 'Implement dragged to a new place, Reset layout on, and “Could not save the position of Implement” with Retry.' },
   { name: 'edit-line-selected', hash: '#overview/factory=full/edit/line=review:build', shows: 'The changes line from Review to Build selected, with its end and segment handles, Reset line disabled and the line tip.' },
   { name: 'edit-line-shaped', hash: '#overview/factory=full/edit/line=review:build/shaped', shows: 'The changes line with its bottom segment dragged lower, and Reset line on.' },
-  { name: 'edit-added', hash: '#overview/factory=full/edit/draft=added/station=new-station/ask=discard', shows: 'A new station added, “1 station changed”, and “Discard all unsaved changes?”.' },
 ];
