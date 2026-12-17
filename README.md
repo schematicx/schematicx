@@ -3,6 +3,11 @@
 Schematicx runs software factories: GitHub issues go through stations (triage, build, review, merge), where AI agents
 do the work and people stay in charge. It is one Go binary with an embedded web client and SQLite: no database server.
 
+## Requirements
+
+Building from source needs Go at the version [go.mod](go.mod) names (1.27 now) and Node with npm for the web client in
+[web/](web/package.json). The built binary needs neither.
+
 ## Quick start
 
 The Makefile has no build target. Build the web client first, since the binary embeds `web/dist`, then the binary:
