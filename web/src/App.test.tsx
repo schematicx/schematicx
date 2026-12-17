@@ -1177,6 +1177,60 @@ test("Given an item that needs the person's input When the list loads Then its r
   expect(screen.getByTestId("work-item-row-w-2").className).toContain("wi-running");
 });
 
+const SCHEDULED_WIRE: WorkItemWire = {
+  id: "w-3", issue: 0, scheduledBy: "sweep", title: "Sweep · Wed 09:00", repo: "acme/billing", station: "sweep",
+  status: "running", startedAt: "2026-12-03T09:00:00Z", elapsedSeconds: 60,
+};
+
+test("Given a scheduled item and an issue item When the list loads Then only the issue item shows its issue number", async () => {
+  // Given
+  const items: WorkItemWire[] = [SCHEDULED_WIRE, ITEMS[0]!];
+
+  // When
+  renderApp(workItems({ items }));
+
+  // Then
+  const scheduled = await screen.findByTestId("work-item-row-w-3");
+  const issue = screen.getByTestId("work-item-row-w-2");
+  expect([scheduled.textContent?.includes("#0"), issue.textContent?.includes("#52")]).toEqual([false, true]);
+  expect(scheduled.querySelector('a[href*="github.com"]')).toBeNull();
+});
+
+test("Given a scheduled item When its page loads Then the header says Scheduled · sweep and nothing links to an issue", async () => {
+  // Given
+  window.location.hash = "#work-item/w-3";
+  const item: WorkItemDetailResponse = {
+    ...RUNNING_ITEM,
+    ...SCHEDULED_WIRE,
+    agents: [{ station: "sweep", number: 1, status: "running", startedAt: "2026-12-03T09:00:00Z" }],
+  };
+
+  // When
+  renderApp({ "GET /api/session": { status: 204 }, "GET /api/work-items/w-3": { status: 200, body: item } });
+
+  // Then
+  const source = await screen.findByTestId("work-item-source");
+  expect(source.textContent).toContain("Scheduled · sweep");
+  expect([screen.getByTestId("work-item-title").textContent, screen.getByTestId("crumb-current").textContent]).toEqual([
+    "Sweep · Wed 09:00",
+    "Sweep · Wed 09:00",
+  ]);
+  expect(screen.queryByTestId("work-item-issue-link")).toBeNull();
+});
+
+test("Given an item made from an issue When its page loads Then it links to that issue", async () => {
+  // Given
+  window.location.hash = "#work-item/w-1";
+
+  // When
+  renderApp({ "GET /api/session": { status: 204 }, "GET /api/work-items/w-1": { status: 200, body: FAILED_ITEM } });
+
+  // Then
+  const link = await screen.findByTestId("work-item-issue-link");
+  expect(link.getAttribute("href")).toBe("https://github.com/acme/layout-studio/issues/119");
+  expect(screen.queryByTestId("work-item-scheduled")).toBeNull();
+});
+
 const SPAWNER_ITEM: WorkItemDetailResponse = {
   ...RUNNING_ITEM,
   waitingOnSpawns: 2,

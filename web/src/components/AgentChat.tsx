@@ -225,7 +225,7 @@ export function AgentChat({ item, agent, chat, offline = false, scrollTo, onRetr
       <div className="bar" data-testid="breadcrumb">
         <a className="bar-crumb" href="#work-items" data-testid="crumb-work-items">Work items</a>
         <span className="bar-sep" aria-hidden="true">›</span>
-        <a className="bar-crumb" href={`#work-item/${item.id}`} data-testid="crumb-work-item">#{item.issue} {item.title}</a>
+        <a className="bar-crumb" href={`#work-item/${item.id}`} data-testid="crumb-work-item">{item.scheduledBy ? item.title : `#${item.issue} ${item.title}`}</a>
         <span className="bar-sep" aria-hidden="true">›</span>
         <span className="bar-cur" data-testid="crumb-current">{name}</span>
       </div>
@@ -235,7 +235,9 @@ export function AgentChat({ item, agent, chat, offline = false, scrollTo, onRetr
           <header className="ch-head">
             <h1 className="ch-title" data-testid="agent-title">{name}</h1>
             <div className="ch-sub" data-testid="agent-sub">
-              <a href={issueUrl(item)} target="_blank" rel="noreferrer" data-testid="work-item-issue-link">{item.repo} #{item.issue}</a>
+              {item.scheduledBy
+                ? <span data-testid="work-item-scheduled">{item.repo} · Scheduled · {item.scheduledBy}</span>
+                : <a href={issueUrl(item)} target="_blank" rel="noreferrer" data-testid="work-item-issue-link">{item.repo} #{item.issue}</a>}
               <span className="ch-dot">·</span>{STATUS_WORD[status]}
             </div>
           </header>
