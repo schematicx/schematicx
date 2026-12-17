@@ -190,9 +190,10 @@ merge. While some still run, it reads them again every 20 seconds, and after 10 
 checks, so the agent calls `merge_pr` again later. No checks at all count as green. The `check` in
 `.factory/repo.yaml` is stored only; the engine does not run it.
 
-**Close-out at end.** At the merge station, `finish` toward `end` is refused while the PR is not merged. When a work
-item moves from the merge station to `end`, whether `merge_pr` or a person merged its PR, the engine closes its issue
-and each of its open sub-issues as completed, and the issue gets `factory:done`. The branch is kept. Like the station
+**Close-out at end.** At the merge station, `finish` toward `end` is refused while the PR is not merged, or when the
+work item has none. When a work item moves from the merge station to `end`, whether `merge_pr` or a person merged its
+PR, the engine closes its issue and each of its open sub-issues, in the repo each lives in, as completed, and the
+issue gets `factory:done`. The branch is kept. Like the station
 labels, GitHub only mirrors the store, so a failing call is logged and the move stands.
 
 ## Retry and replies

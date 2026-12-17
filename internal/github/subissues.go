@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 )
 
 // maxSubIssues is the most sub-issues ListSubIssues reads: one page.
@@ -24,22 +25,25 @@ type CreatedIssue struct {
 type SubIssue struct {
 	Number int
 	ID     int64
-	Title  string
-	Body   string
-	State  string
+	// Repo is the owner/repo the sub-issue lives in, which may differ from its parent's.
+	Repo  string
+	Title string
+	Body  string
+	State string
 	// StateReason is why a closed sub-issue closed (completed, not_planned, …), "" when open.
 	StateReason string
 	Labels      []string
 }
 
 type subIssueWire struct {
-	Number      int    `json:"number"`
-	ID          int64  `json:"id"`
-	Title       string `json:"title"`
-	Body        string `json:"body"`
-	State       string `json:"state"`
-	StateReason string `json:"state_reason"`
-	Labels      []struct {
+	Number        int    `json:"number"`
+	RepositoryURL string `json:"repository_url"`
+	ID            int64  `json:"id"`
+	Title         string `json:"title"`
+	Body          string `json:"body"`
+	State         string `json:"state"`
+	StateReason   string `json:"state_reason"`
+	Labels        []struct {
 		Name string `json:"name"`
 	} `json:"labels"`
 }
@@ -104,11 +108,20 @@ func (c *Client) ListSubIssues(ctx context.Context, repo string, parent int) ([]
 			labels = append(labels, l.Name)
 		}
 		subs = append(subs, SubIssue{
-			Number: w.Number, ID: w.ID, Title: w.Title, Body: w.Body, State: w.State, StateReason: w.StateReason,
+			Number: w.Number, ID: w.ID, Repo: repoOf(w.RepositoryURL, repo), Title: w.Title, Body: w.Body, State: w.State, StateReason: w.StateReason,
 			Labels: labels,
 		})
 	}
 	return subs, nil
+}
+
+// repoOf is the owner/repo at the end of GitHub's repository_url, or fallback when there is none.
+func repoOf(repositoryURL, fallback string) string {
+	_, repo, ok := strings.Cut(repositoryURL, "/repos/")
+	if !ok || repo == "" {
+		return fallback
+	}
+	return repo
 }
 
 // CreateComment posts body as a comment on issue number of repo (owner/repo).

@@ -201,3 +201,48 @@ func TestCheckWaits_ClosesOutAWorkItemHeldForApprovalOnceAPersonMergesItAndTheSt
 	assertDoneAtEnd(t, f)
 	assertClosedOut(t, gh, labels)
 }
+
+func TestFinish_RefusesLeavingTheMergeStationForEndWithoutAPR(t *testing.T) {
+	// Given G-1 at implement, the merge station, which leads to end, with no PR
+	f := mergePRFixture(t, &mergeGitHub{}, "acme/widgets")
+	gh, _ := withCloseOut(t, f)
+	out := filepath.Join(t.TempDir(), "finish.json")
+	scriptedClaude(t, finishInto(out))
+
+	// When the agent calls finish
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then finish is refused, G-1 did not reach end and no issue was closed
+	const want = "cannot leave Implement yet: the work item has no pull request, so nothing is merged"
+	if answer := readToolAnswer(t, out); !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+	if d := detail(t, f.store); d.Item.Station != "implement" {
+		t.Errorf("G-1 at %q, want implement", d.Item.Station)
+	}
+	if got := closed(t, gh); len(got) != 0 {
+		t.Errorf("issues closed = %v, want none", got)
+	}
+}
+
+func TestRunOnce_ClosesAnOpenSubIssueInAnotherRepoInItsOwnRepo(t *testing.T) {
+	// Given G-1 at implement with its reviewed open PR #5 in a repo the factory merges without approval, and issue #7
+	// with an open sub-issue #8 that lives in acme/other
+	f, _ := mergeApprovalFixture(t, mergesWithoutReview, nil, "")
+	gh, _ := withCloseOut(t, f)
+	gh.subs[0]["repository_url"] = "https://api.github.com/repos/acme/other"
+
+	// When the agent calls merge_pr, then finish
+	runMergeStation(t, f, "tool merge_pr '{}'\nfinish_ok")
+
+	// Then #7 was closed in acme/widgets and #8 in acme/other, and acme/widgets#8 was left alone
+	want := map[string]string{
+		"/repos/acme/widgets/issues/7": "completed",
+		"/repos/acme/other/issues/8":   "completed",
+	}
+	if diff := cmp.Diff(want, closed(t, gh)); diff != "" {
+		t.Errorf("issues closed (-want +got):\n%s", diff)
+	}
+}

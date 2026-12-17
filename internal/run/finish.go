@@ -284,16 +284,20 @@ func (s ToolSet) leadsToMerge(next string) bool {
 }
 
 // needsMerged is why a finish toward next is refused at the factory's merge station: next is End and the work item's
-// PR is not merged, or cannot be read. A work item without a PR has nothing to merge. The error is only a failing store.
+// PR is not merged, cannot be read, or does not exist, as reaching End closes the issue as completed. The error is
+// only a failing store.
 func (s ToolSet) needsMerged(ctx context.Context, next string) (string, error) {
 	if next != End || !s.runner.isMergeStation(s.run.Factory, s.station.Name) {
 		return "", nil
 	}
 	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
-	if err != nil || number == 0 {
+	if err != nil {
 		return "", err
 	}
 	title := stationTitle(s.station.Name)
+	if number == 0 {
+		return fmt.Sprintf("cannot leave %s yet: the work item has no pull request, so nothing is merged", title), nil
+	}
 	if s.runner.Pulls == nil {
 		return fmt.Sprintf("cannot leave %s yet: pull request #%d cannot be read, as no GitHub client is set up", title,
 			number), nil

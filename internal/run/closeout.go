@@ -27,8 +27,9 @@ func (r *Runner) closeOutOnEnd(ctx context.Context, w workitem.WorkItem, next st
 		if sub.State == "closed" {
 			continue
 		}
-		if err := r.SubIssues.CloseIssue(ctx, w.Repo, sub.Number, "completed"); err != nil {
-			log.Error("close a sub-issue of a merged work item", "sub_issue", sub.Number, "err", err)
+		if err := r.SubIssues.CloseIssue(ctx, sub.Repo, sub.Number, "completed"); err != nil {
+			log.Error("close a sub-issue of a merged work item", "sub_issue_repo", sub.Repo, "sub_issue", sub.Number,
+				"err", err)
 		}
 	}
 }

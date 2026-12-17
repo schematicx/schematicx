@@ -28,9 +28,9 @@ type combinedStatusWire struct {
 	} `json:"statuses"`
 }
 
-var failedConclusions = map[string]bool{
-	"failure": true, "cancelled": true, "timed_out": true, "action_required": true, "startup_failure": true,
-}
+// passedConclusions are the conclusions of a completed check run that let a merge go on; any other, such as failure,
+// cancelled or stale, fails it, so a conclusion GitHub adds later fails closed.
+var passedConclusions = map[string]bool{"success": true, "neutral": true, "skipped": true}
 
 // Checks returns the check runs and then the commit statuses of commit sha in repo (owner/repo), following GitHub's
 // pages. A check run not yet completed is pending, so queued, in_progress, pending, waiting and requested all are.
@@ -45,7 +45,8 @@ func (c *Client) Checks(ctx context.Context, repo, sha string) ([]Check, error) 
 		}
 		for _, run := range page.CheckRuns {
 			checks = append(checks, Check{
-				Name: run.Name, Pending: run.Status != "completed", Failed: failedConclusions[run.Conclusion],
+				Name: run.Name, Pending: run.Status != "completed",
+				Failed: run.Status == "completed" && !passedConclusions[run.Conclusion],
 			})
 		}
 		next = nextLink(link)

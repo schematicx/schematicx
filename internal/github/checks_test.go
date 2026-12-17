@@ -57,8 +57,8 @@ func TestChecks_AnswersEachCheckRunAcrossPagesAndEachCommitStatus(t *testing.T) 
 	}
 }
 
-func TestChecks_CountsEachFailingConclusionAsFailed(t *testing.T) {
-	for _, conclusion := range []string{"failure", "cancelled", "timed_out", "action_required", "startup_failure"} {
+func TestChecks_CountsEachConclusionButSuccessNeutralAndSkippedAsFailed(t *testing.T) {
+	for _, conclusion := range []string{"failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"} {
 		t.Run(conclusion, func(t *testing.T) {
 			// Given a fake GitHub with one completed check run of abc concluded so, and no statuses
 			mux := http.NewServeMux()

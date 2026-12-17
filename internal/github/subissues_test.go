@@ -113,21 +113,26 @@ func TestAddSubIssue_PostsTheChildsIDToTheParentsSubIssues(t *testing.T) {
 }
 
 func TestListSubIssues_AnswersTheSubIssuesInGitHubsOrder(t *testing.T) {
-	// Given a fake GitHub listing two sub-issues of #7, the second closed as not planned
+	// Given a fake GitHub listing two sub-issues of #7, the first in acme/other, the second, with no repository_url,
+	// closed as not planned
 	fake := &subIssueGitHub{answer: `[` +
-		`{"number":14,"id":9014,"title":"B","body":"b","state":"open","state_reason":null,"labels":[{"name":"x"}]},` +
+		`{"number":14,"id":9014,"title":"B","body":"b","state":"open","state_reason":null,"labels":[{"name":"x"}],` +
+		`"repository_url":"https://api.github.com/repos/acme/other"},` +
 		`{"number":12,"id":9012,"title":"A","body":"a","state":"closed","state_reason":"not_planned","labels":[]}]`}
 	client := newSubIssueClient(t, fake)
 
 	// When listing #7's sub-issues
 	got, err := client.ListSubIssues(t.Context(), "acme/widgets", 7)
-	// Then both come back in GitHub's order with their fields, read with one GET of up to 100
+	// Then both come back in GitHub's order with their fields and repo, read with one GET of up to 100
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []github.SubIssue{
-		{Number: 14, ID: 9014, Title: "B", Body: "b", State: "open", Labels: []string{"x"}},
-		{Number: 12, ID: 9012, Title: "A", Body: "a", State: "closed", StateReason: "not_planned", Labels: []string{}},
+		{Number: 14, ID: 9014, Repo: "acme/other", Title: "B", Body: "b", State: "open", Labels: []string{"x"}},
+		{
+			Number: 12, ID: 9012, Repo: "acme/widgets", Title: "A", Body: "a", State: "closed", StateReason: "not_planned",
+			Labels: []string{},
+		},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("sub-issues (-want +got):\n%s", diff)

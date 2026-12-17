@@ -83,7 +83,13 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 		return mergeRefused("merge_pr could not read the pull request's files: " + firstLine(err.Error(), err)), nil
 	}
 	if changesRepoSettings(files) {
-		return s.holdForAPerson(number), nil
+		return s.holdForAPerson(fmt.Sprintf("pull request #%d changes %s, so a PR cannot widen its own powers; a "+
+			"person merges it on GitHub", number, repoyaml.Path)), nil
+	}
+	if len(files) < pr.ChangedFiles {
+		return s.holdForAPerson(fmt.Sprintf("pull request #%d changes %d files but GitHub lists only %d, so it cannot "+
+			"be known whether it changes %s; a person merges it on GitHub", number, pr.ChangedFiles, len(files),
+			repoyaml.Path)), nil
 	}
 	if blocker := mergeBlocker(pr); blocker != "" {
 		return mergeRefused(fmt.Sprintf("pull request #%d cannot be merged now: %s", number, blocker)), nil
@@ -285,11 +291,9 @@ func changesRepoSettings(files []github.PullRequestFile) bool {
 	return false
 }
 
-// holdForAPerson ends the run at the station's exit toward end, holding the work item until a person merges PR number
-// by hand, as a PR that edits the repo's settings must not merge itself under settings it wrote.
-func (s ToolSet) holdForAPerson(number int) ToolResult {
-	why := fmt.Sprintf("pull request #%d changes %s, so a PR cannot widen its own powers; a person merges it on GitHub",
-		number, repoyaml.Path)
+// holdForAPerson ends the run at the station's exit toward end, holding the work item until a person merges its PR
+// by hand for why, as a PR that may edit the repo's settings must not merge itself under settings it wrote.
+func (s ToolSet) holdForAPerson(why string) ToolResult {
 	box, ok := s.runner.finishBox(s.run.ID)
 	if !ok {
 		return runEnded

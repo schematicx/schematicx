@@ -444,6 +444,35 @@ func TestCheckWaits_MovesAPRHeldForRepoYAMLToEndOnceAPersonMergesIt(t *testing.T
 	}
 }
 
+func TestMergePR_HoldsAPRWhoseFilesGitHubListsOnlyInPart(t *testing.T) {
+	// Given a repo the factory may merge and the work item's open PR #5, which changes 3,001 files of which GitHub
+	// lists one that leaves repo.yaml alone
+	pull := mergePull(branch, "open", false)
+	pull["changed_files"] = 3001
+	gh := &mergeGitHub{
+		pull: pull, files: map[string]string{"main": factoryMerges},
+		changed: []map[string]string{{"filename": "main.go"}},
+	}
+	f := mergePRFixture(t, gh, "acme/widgets")
+
+	// When the agent calls merge_pr and ends its turn
+	answer := mergeRunOnce(t, f)
+
+	// Then the answer says a person merges, G-1 is held for pr_merged and no merge was asked of GitHub
+	const want = "pull request #5 changes 3001 files but GitHub lists only 1, so it cannot be known whether it " +
+		"changes .factory/repo.yaml; a person merges it on GitHub. The run is over and the work item waits for the " +
+		"merge: end your turn without another tool call. Do not work around this."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+	if d := detail(t, f.store); d.WaitFor != run.WaitPRMerged {
+		t.Errorf("G-1 waits for %q, want pr_merged", d.WaitFor)
+	}
+	if puts := gh.mergesAsked(); len(puts) != 0 {
+		t.Errorf("merges asked = %v, want none", puts)
+	}
+}
+
 func TestMergePR_DoesNotHoldAPRWhoseFilesLeaveRepoYAMLAlone(t *testing.T) {
 	// Given a repo the factory may merge and the work item's open PR #5, which changes other files only
 	gh := &mergeGitHub{
