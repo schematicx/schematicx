@@ -1,0 +1,46 @@
+import type { Fetcher } from "../api";
+import type { FactoryLayout, LayoutEnd, LineShape } from "../types";
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isPoint = (v: unknown): v is [number, number] =>
+  Array.isArray(v) && v.length === 2 && v.every((n) => typeof n === "number" && Number.isFinite(n));
+
+function endOf(v: unknown): LayoutEnd | undefined {
+  if (!isRecord(v)) return undefined;
+  const { side, t } = v;
+  if ((side === "l" || side === "r" || side === "t" || side === "b") && typeof t === "number" && t >= 0 && t <= 1) return { side, t };
+  return undefined;
+}
+
+function shapeOf(v: unknown): LineShape | null {
+  if (!isRecord(v) || !Array.isArray(v.c) || !v.c.every(isPoint)) return null;
+  const a0 = endOf(v.a0);
+  const a1 = endOf(v.a1);
+  return { c: v.c.map(([x, y]) => [x, y] as [number, number]), ...(a0 ? { a0 } : {}), ...(a1 ? { a1 } : {}) };
+}
+
+/** Keeps the well-formed entries of a layout answer; anything else is dropped. */
+export function layoutFrom(body: unknown): FactoryLayout {
+  const layout: FactoryLayout = { pos: {}, lines: {} };
+  if (!isRecord(body)) return layout;
+  if (isRecord(body.pos)) for (const [name, p] of Object.entries(body.pos)) if (isPoint(p)) layout.pos[name] = [p[0], p[1]];
+  if (isRecord(body.lines)) {
+    for (const [key, v] of Object.entries(body.lines)) {
+      const shape = shapeOf(v);
+      if (shape) layout.lines[key] = shape;
+    }
+  }
+  return layout;
+}
+
+/** Loads the stored map layout of a factory. A missing, empty or failed layout is no layout (null); it never rejects. */
+export async function fetchFactoryLayout(key: string, fetcher: Fetcher = (path, init) => fetch(path, init)): Promise<FactoryLayout | null> {
+  try {
+    const response = await fetcher(`/api/factories/${encodeURIComponent(key)}/layout`);
+    if (!response.ok) return null;
+    const layout = layoutFrom(await response.json());
+    return Object.keys(layout.pos).length + Object.keys(layout.lines).length > 0 ? layout : null;
+  } catch {
+    return null;
+  }
+}

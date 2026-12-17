@@ -30,6 +30,7 @@ export const EXPECT = {
   "overview-empty": "page-overview",
   "work-item-from-overview": "crumb-factory",
   edit: "fe-changes",
+  "edit-layout-moved": "fe-changes",
   "edit-prompt": "fe-prompt-text",
   "edit-raw": "fe-raw",
   "edit-problems": "fe-problems-menu",
@@ -78,6 +79,7 @@ const click = (id) => ({ click: "testid", arg: id });
 // `draft=<name>` and `draft-dropped` name, and the fake server answers edits as `refusal` and `pending` say.
 const LIVE = {
   edit: { exempt: TIP },
+  "edit-layout-moved": { exempt: TIP },
   "edit-prompt": { exempt: TIP },
   "edit-station": { exempt: TIP },
   "edit-triage": { exempt: TIP },

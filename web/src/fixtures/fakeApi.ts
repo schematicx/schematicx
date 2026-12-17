@@ -5,6 +5,7 @@ import type { Route } from "../router";
 import type {
   AgentWire,
   EditRequest,
+  FactoryLayout,
   FactoryMapResponse,
   RunEntryWire,
   RunWire,
@@ -24,10 +25,12 @@ import {
   FACTORY_WORK_ITEMS,
   GITHUB_ERROR,
   GITHUB_WAITS,
+  MOVED_LAYOUT,
   PENDING_EDIT,
   REPOSITORIES,
   SAVE_PROBLEMS,
   SCHEDULED_ITEM,
+  SHAPED_LAYOUT,
   SPAWN_WAITS,
   TRIGGER_LABEL,
   WORK_ITEMS,
@@ -238,6 +241,19 @@ function factoriesAnswer(route: Route): Answer {
   return { status: 200, body };
 }
 
+// Full's stored layout is the moved sample with `layout=moved` and the shaped one with `layout=shaped`; otherwise, and
+// for every other factory, nothing is stored.
+function layoutAnswers(route: Route): Record<string, Answer> {
+  const samples: Record<string, FactoryLayout> = { moved: MOVED_LAYOUT, shaped: SHAPED_LAYOUT };
+  const chosen = route.params.layout;
+  const full = chosen !== undefined && Object.hasOwn(samples, chosen) ? samples[chosen]! : EMPTY_LAYOUT;
+  return Object.fromEntries(
+    FACTORIES.map((factory): [string, Answer] => [`GET /api/factories/${factory.key}/layout`, { status: 200, body: factory.key === "full" ? full : EMPTY_LAYOUT }]),
+  );
+}
+
+const EMPTY_LAYOUT: FactoryLayout = { pos: {}, lines: {} };
+
 function unknownFactoryAnswer(route: Route): Record<string, Answer> {
   const key = route.page === "overview" ? route.params.factory : undefined;
   if (key === undefined || FACTORIES.some((f) => f.key === key)) return {};
@@ -268,6 +284,7 @@ function quietStreams(failing: boolean): StreamFactory {
  * A work item's event stream opens and stays quiet; with the flag `offline` it fails at once, so the chat polls.
  * GET /api/factories lists FACTORIES, and each one's map answers from FACTORY_GRAPHS and FACTORY_WORK_ITEMS; any other
  * key answers 404. Each factory's station files answer from FACTORY_STATIONS, and its edits as definitionAnswers says.
+ * Each factory's stored layout answers as layoutAnswers says.
  */
 export function fakeApi(route: Route): Api {
   const state = route.params.state;
@@ -282,6 +299,7 @@ export function fakeApi(route: Route): Api {
       "GET /api/factories": factoriesAnswer(route),
       ...factoryMapAnswers(),
       ...definitionAnswers(route),
+      ...layoutAnswers(route),
       ...unknownFactoryAnswer(route),
       ...workItemAnswer(route),
     }),
