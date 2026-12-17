@@ -109,6 +109,29 @@ check that each `starts_on.repos` is served; the copy is removed whatever the ou
   4. 400 `the path '<path>' is a folder, not a file`.
   5. 400 `the edit changes nothing: every file already matches factories/<key>/`.
 
+### The overview-map layout
+
+Dragged station positions and shaped lines are kept per factory, one document in the `factory_layouts` table:
+
+```
+{ "pos":   { "<station>": [x, y] },
+  "lines": { "<from>><to>": { "c": [[x, y]], "a0": { "side": "r", "t": 0.5 }, "a1": { "side": "l", "t": 0.5 } } } }
+```
+
+`c` are the line's corners in order; `a0` and `a1` are where it leaves its first station and enters its last, a side
+(`l`, `r`, `t` or `b`) and how far along it from 0 to 1. Entries for stations the definition lacks are kept as sent.
+An unknown key answers 404 `{ "error": "no such factory" }` on each of these.
+
+- `GET /api/factories/{key}/layout` answers the stored layout, or `{ "pos": {}, "lines": {} }` when none is stored.
+- `PUT /api/factories/{key}/layout` replaces the stored layout with the body, the last write winning, and answers 200
+  with what it stored. It answers 400 `{ "error": "<reason>" }` and keeps what is stored for a body over 262144 bytes,
+  one that is not a single JSON object, an unknown field at any level, a line without `c`, `a0` or `a1`, a point
+  without exactly 2 numbers, a null coordinate or one outside -100000..100000, a `side` other than `l`, `r`, `t` or
+  `b`, or an anchor `t` outside 0..1.
+- `DELETE /api/factories/{key}/layout` forgets the layout and answers 204, also when none is stored.
+- `DELETE /api/factories/{key}/layout/lines/{edge}`, with `{edge}` as `from>to` sent as `from%3Eto`, removes that line,
+  keeps the rest and answers 204, also when the line or the layout is not stored.
+
 ## The page
 
 A work item's page shows one Timeline row per agent: each visit to a station is one agent, numbered 1, 2, … per station
