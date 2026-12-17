@@ -7,6 +7,7 @@ const item = (issue: number, title: string, more: Partial<WorkItemWire> = {}): W
   issue,
   title,
   repo: "acme/layout-studio",
+  factory: "full",
   station: "build",
   status: "running",
   startedAt: "2026-12-03T14:20:00Z",
