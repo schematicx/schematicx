@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Logo } from './Brand';
+import { useRoute } from '../router';
 
 export function CheckIcon() {
   return (
@@ -10,11 +11,16 @@ export function CheckIcon() {
 }
 
 /** The pages the sidebar opens. */
-export type SidebarPage = 'work-items' | 'metrics';
+export type SidebarPage = 'overview' | 'work-items' | 'metrics';
 
-/** The sidebar: the Schematicx name and the Work items and Metrics tabs. Nothing at the bottom. */
-export function Sidebar({ page }: { page: SidebarPage }) {
-  const current = (row: SidebarPage) => (row === page ? 'page' : undefined);
+function routePage(page: string): SidebarPage {
+  return page === 'overview' || page === 'metrics' ? page : 'work-items';
+}
+
+/** The sidebar: the Schematicx name and the Overview, Work items and Metrics tabs. Nothing at the bottom. */
+export function Sidebar({ page }: { page?: SidebarPage }) {
+  const open = page ?? routePage(useRoute().page);
+  const current = (row: SidebarPage) => (row === open ? 'page' : undefined);
   return (
     <aside className="sb" data-testid="sidebar">
       <div className="sb-head" data-testid="sidebar-header">
@@ -23,6 +29,16 @@ export function Sidebar({ page }: { page: SidebarPage }) {
         <span className="sb-name" data-testid="sidebar-name">Schematicx</span>
       </div>
       <nav className="sb-nav" aria-label="Main">
+        <a className="sb-row" data-testid="nav-overview" href="#overview" aria-current={current('overview')}>
+          <span className="sb-icon">
+            <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+              <rect x="2" y="2.5" width="5" height="4" rx="1" />
+              <rect x="9" y="9.5" width="5" height="4" rx="1" />
+              <path d="M4.5 6.5V11.5H9" />
+            </svg>
+          </span>
+          <span>Overview</span>
+        </a>
         <a className="sb-row" data-testid="nav-work-items" href="#work-items" aria-current={current('work-items')}>
           <span className="sb-icon">
             <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
@@ -45,7 +61,7 @@ export function Sidebar({ page }: { page: SidebarPage }) {
   );
 }
 
-export function Shell({ page = 'work-items', children }: { page?: SidebarPage; children: ReactNode }) {
+export function Shell({ page, children }: { page?: SidebarPage; children: ReactNode }) {
   return (
     <div className="app-shell">
       <Sidebar page={page} />

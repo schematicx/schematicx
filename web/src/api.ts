@@ -4,6 +4,10 @@ import { toUsage, type Usage } from "./lib/usage";
 import { toWorkItemDetail, toWorkItemSummary } from "./lib/workItems";
 import type {
   AgentResponse,
+  FactoryMapResponse,
+  FactoryWire,
+  MapEdgeWire,
+  MapStationWire,
   ReplyRequest,
   SignInLocked,
   SignInRequest,
@@ -43,6 +47,20 @@ export type AgentResult = { kind: "ok"; run: AgentResponse } | { kind: "not-foun
 /** `refused`: any status but 200; `unreadable`: a 200 whose body is not the usage. */
 export type UsageResult = { kind: "ok"; usage: Usage } | { kind: "refused" } | { kind: "unreadable" } | { kind: "offline" };
 
+export type FactoriesResult = { kind: "ok"; factories: FactoryWire[] } | { kind: "offline" };
+
+/** A factory's map: its stations, the lines between them and its open work items. */
+export interface FactoryMap {
+  key: string;
+  name: string;
+  stations: MapStationWire[];
+  edges: MapEdgeWire[];
+  /** Not done, newest first. */
+  workItems: WorkItemSummary[];
+}
+
+export type FactoryMapResult = { kind: "ok"; map: FactoryMap } | { kind: "not-found" } | { kind: "offline" };
+
 export type RetryResult = { kind: "ok" } | { kind: "offline" };
 
 /** `not-waiting`: the agent does not wait for a reply, or one is already on its way to it. */
@@ -63,6 +81,8 @@ export interface Api {
   getSession(): Promise<SessionStatus>;
   getWorkItems(): Promise<WorkItemsResult>;
   getWorkItem(id: string): Promise<WorkItemResult>;
+  getFactories(): Promise<FactoriesResult>;
+  getFactoryMap(key: string): Promise<FactoryMapResult>;
   getAgent(id: string, station: string, number: number): Promise<AgentResult>;
   retryWorkItem(id: string): Promise<RetryResult>;
   getUsage(): Promise<UsageResult>;
@@ -154,6 +174,37 @@ export function createApi(
           factoryLabel: body.factoryLabel,
           triggerLabel: body.triggerLabel,
           githubError: !body.github.ok && body.github.error ? body.github.error : null,
+        },
+      };
+    },
+
+    /** GET /api/factories: 200 every factory ordered by key, each `{ key, name, letter, color, description? }`. */
+    async getFactories() {
+      const res = await send(fetcher, "/api/factories");
+      if (res === "offline") return { kind: "offline" };
+      if (res.status !== 200) throw new UnexpectedResponseError("GET /api/factories", res.status);
+      return { kind: "ok", factories: (await res.json()) as FactoryWire[] };
+    },
+
+    /**
+     * GET /api/factories/{key}/map: 200 `{ key, name, letter, color, stations, edges, workItems }` (see
+     * FactoryMapResponse), 404 no factory with that key.
+     */
+    async getFactoryMap(key) {
+      const path = `/api/factories/${encodeURIComponent(key)}/map`;
+      const res = await send(fetcher, path);
+      if (res === "offline") return { kind: "offline" };
+      if (res.status === 404) return { kind: "not-found" };
+      if (res.status !== 200) throw new UnexpectedResponseError(`GET ${path}`, res.status);
+      const body = (await res.json()) as FactoryMapResponse;
+      return {
+        kind: "ok",
+        map: {
+          key: body.key,
+          name: body.name,
+          stations: body.stations,
+          edges: body.edges,
+          workItems: body.workItems.map((item) => toWorkItemSummary(item)),
         },
       };
     },

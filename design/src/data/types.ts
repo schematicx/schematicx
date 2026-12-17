@@ -46,7 +46,7 @@ export interface Station {
 }
 
 /** A factory with its stations in route order. */
-export interface Factory {
+export interface UsageFactory {
   key: string;
   name: string;
   letter: string;
@@ -71,4 +71,43 @@ export interface MergedPullRequest {
   changedLines: number;
   /** Weighted tokens the work item spent, by station name. */
   tokens: Record<string, number>;
+}
+
+/** A factory as GET /api/factories lists it. */
+export interface Factory {
+  key: string;
+  name: string;
+}
+
+/** What starts work at a station; absent on the station when nothing does. */
+export interface StartsOn {
+  label?: string;
+  schedule?: string;
+  manual?: boolean;
+}
+
+/** One station of a factory's map. */
+export interface MapStation {
+  name: string;
+  title: string;
+  kind: 'agent' | 'wait';
+  waitsFor?: string;
+  startsOn?: StartsOn;
+  /** The running and queued agents spawned at the station. */
+  spawned: number;
+}
+
+/** One line of the map: `next` follows a station's next (to a station or "end"), `spawn` goes to a station it spawns. */
+export interface MapEdge {
+  from: string;
+  to: string;
+  outcome?: string;
+  kind: 'next' | 'spawn';
+}
+
+/** One factory's map: its stations, lines and open work items (each at its station's name). */
+export interface FactoryMap extends Factory {
+  stations: MapStation[];
+  edges: MapEdge[];
+  workItems: WorkItemSummary[];
 }

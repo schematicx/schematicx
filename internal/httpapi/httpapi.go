@@ -57,18 +57,18 @@ type Replier interface {
 	Reply(ctx context.Context, letter string, number int, station string, agentNumber int, text string) error
 }
 
-// WorkItems is what GET /api/work-items and GET /api/usage answer besides what is stored.
+// WorkItems is what GET /api/work-items, GET /api/factories and GET /api/usage answer besides what is stored.
 type WorkItems struct {
 	// Repos are the GitHub repositories worked on, as owner/repo.
 	Repos []string
-	// Factories are the factories whose stations GET /api/usage lists.
-	Factories []definition.Factory
 	// FactoryLabel is the label, factory:<key>, that names the factory TriggerLabel starts.
 	FactoryLabel string
 	// TriggerLabel is the label that admits an issue into a factory.
 	TriggerLabel string
 	// GitHub tells whether GitHub can be read.
 	GitHub func() GitHubStatus
+	// Factories are the definition's factories, which GET /api/factories, the overview map and GET /api/usage show.
+	Factories []definition.Factory
 }
 
 // GitHubStatus is whether GitHub can be read, and when not, why.
@@ -120,6 +120,8 @@ func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string,
 	}
 	guarded := http.NewServeMux()
 	guarded.HandleFunc("GET /api/session", a.session)
+	guarded.HandleFunc("GET /api/factories", a.listFactories)
+	guarded.HandleFunc("GET /api/factories/{key}/map", a.factoryMap)
 	guarded.HandleFunc("GET /api/work-items", a.listWorkItems)
 	guarded.HandleFunc("GET /api/work-items/{id}", a.getWorkItem)
 	guarded.HandleFunc("GET /api/work-items/{id}/agents/{station}/{number}", a.getAgent)

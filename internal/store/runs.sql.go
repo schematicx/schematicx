@@ -65,6 +65,46 @@ func (q *Queries) ClearWaitOfRun(ctx context.Context, runID sql.NullInt64) (int6
 	return result.RowsAffected()
 }
 
+const countLiveSpawnsByStation = `-- name: CountLiveSpawnsByStation :many
+SELECT s.station, CAST(COUNT(*) AS INTEGER) AS spawned
+FROM runs s
+JOIN work_items ON work_items.id = s.work_item_id
+WHERE s.parent_run_id IS NOT NULL AND s.status IN ('running', 'queued')
+    AND UPPER(work_items.letter) = UPPER(?1) AND work_items.ended = 0
+    AND COALESCE((SELECT r.status FROM runs r WHERE r.work_item_id = work_items.id AND r.parent_run_id IS NULL
+        ORDER BY r.id DESC LIMIT 1), '') != 'done'
+GROUP BY s.station
+ORDER BY s.station
+`
+
+type CountLiveSpawnsByStationRow struct {
+	Station string
+	Spawned int64
+}
+
+func (q *Queries) CountLiveSpawnsByStation(ctx context.Context, letter string) ([]CountLiveSpawnsByStationRow, error) {
+	rows, err := q.db.QueryContext(ctx, countLiveSpawnsByStation, letter)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountLiveSpawnsByStationRow
+	for rows.Next() {
+		var i CountLiveSpawnsByStationRow
+		if err := rows.Scan(&i.Station, &i.Spawned); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countUncollectedSpawns = `-- name: CountUncollectedSpawns :one
 SELECT COUNT(*) FROM runs agent
 JOIN runs s ON s.parent_run_id IS NOT NULL AND s.work_item_id = agent.work_item_id

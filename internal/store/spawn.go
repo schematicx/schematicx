@@ -277,3 +277,17 @@ func collectSpawns(ctx context.Context, q *Queries, runID int64) (run.Collected,
 	}
 	return c, nil
 }
+
+// CountLiveSpawns counts, by station, the running and queued spawns of the work items of letter that are not done.
+// A station without one is left out.
+func (s *Store) CountLiveSpawns(ctx context.Context, letter string) (map[string]int, error) {
+	rows, err := New(s.reader).CountLiveSpawnsByStation(ctx, letter)
+	if err != nil {
+		return nil, fmt.Errorf("count live spawns of letter %s: %w", letter, err)
+	}
+	counts := make(map[string]int, len(rows))
+	for _, row := range rows {
+		counts[row.Station] = int(row.Spawned)
+	}
+	return counts, nil
+}

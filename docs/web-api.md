@@ -21,6 +21,56 @@ needs a session, and times are UTC RFC 3339.
 A work item a station's schedule made has no issue: in `GET /api/work-items` and `GET /api/work-items/{id}` its
 `issue` is `0` and `scheduledBy` names that station. A work item made from an issue has no `scheduledBy` key.
 
+## The overview map
+
+`GET /api/factories` answers every factory of the definition, ordered by key:
+`[{ key, name, letter, color, description? }]`, with `description` left out when the factory has none.
+
+`GET /api/factories/{key}/map` answers what the overview map draws for one factory:
+`{ key, name, letter, color, stations, edges, workItems }`. An unknown key answers 404
+`{ "error": "no such factory" }`.
+
+- `stations`: `[{ name, title, kind, waitsFor?, startsOn?, spawned }]` in the definition's order. `title` is the name as
+  people read it (`code_review` reads `Code review`). `kind` is `wait` for a wait station, where no agent runs, else
+  `agent`. `waitsFor` is the station's `waits_for`, left out when it has none. `startsOn` is
+  `{ label?, schedule?, repos?, manual? }`, with only the station's own `starts_on` fields, and left out when it has
+  none. `spawned` counts the station's spawned agents that are `running` or
+  `queued`, of the factory's work items that are not done.
+- `edges`: `[{ from, to, outcome?, kind }]`. A station gives one `next` edge per target: one per outcome, in outcome
+  order and with `outcome` set, even when two outcomes share a target, or one without `outcome` for a single `next`;
+  `to` may be `end`. Each station in its `spawns` gives a `spawn` edge. A station only spawns reach, one without
+  `starts_on` that no other station's `next` leads to, has no `next` edges: its finish never moves the work item.
+- `workItems`: the factory's work items that are not `done`, newest first, each as in `GET /api/work-items`.
+
+### The map's view
+
+The sidebar's Overview row (`nav-overview`) opens `#overview`, the map of the first factory by key;
+`#overview/factory=<key>` opens that factory's (`page-overview`), and an unknown key shows "No such factory" with a link
+to the first one. The top bar names the factory; with more than one factory the name opens a menu of the others, and
+picking one opens its map at 100% with no panel. The map is read again every poll interval while it is open.
+
+- **The map.** One card per station (`station-{name}`), laid out along the longest route of `next` edges, plus an End
+  card when an edge leads to `end`; a station only `spawn` edges reach sits under the station that spawns it. Lines
+  join the cards, one per source, target and kind: a `next` line is solid and labelled with its outcomes joined by
+  ` · ` (`edge-label-{outcomes}`), a `spawn` line is dashed. A card names the station, then `waits for <waitsFor>` and
+  `<n> spawned` when there are any, and the station's open work items as chips (`chip-{id}`, each showing the work item's
+  reference, such as `F-2`): two at most, then `+n` (`chip-more-{station}`). Its outline follows the most urgent of them:
+  running (which breathes), failed, then waiting; a card with only spawned agents counts as running. A chip opens the
+  work item at `#work-item/<id>/back=overview/factory=<key>`, whose breadcrumb starts with the factory's name
+  (`crumb-factory`) leading back to its map. The `Live · n open` pill counts `workItems`.
+- **The START marker.** A station with a `startsOn` carries `START` (`start-{name}`) above its card's top-left corner.
+- **The station panel.** Clicking a card opens its panel (`station-panel`) and adds `station=<name>` to the hash: the
+  station's title and how many open work items it has, a read-only "Starts on" list (`station-panel-starts`, one row
+  per field: the label as a chip, the schedule's cron, Manual), and its open work items (`station-panel-row-{id}`),
+  each opening the work item as a chip does. The close button (`station-panel-close`) or Esc closes it.
+- **Zoom and Fit.** The zoom control (`zoom-minus`, `zoom-value`, `zoom-plus`, `zoom-fit`) at the bottom right scales
+  the map in steps of 10% between 50% and 200%; clicking the figure goes back to 100%, and Fit scales the map to the
+  canvas width, never above 100%. `zoom=<percent>` in the hash opens the map at that zoom. Dragging the background or a
+  plain wheel pans the map. Zooming and opening or closing a panel replace the hash, so Back does not walk through them.
+
+Pixel-diff compares the states `overview`, `overview-station`, `overview-zoom`, `overview-empty` and
+`work-item-from-overview` with `design/refs/app.html`.
+
 ## The page
 
 A work item's page shows one Timeline row per agent: each visit to a station is one agent, numbered 1, 2, … per station

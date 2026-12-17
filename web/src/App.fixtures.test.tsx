@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { App } from "./App";
 import { fakeApi } from "./fixtures/fakeApi";
@@ -167,4 +167,67 @@ test("Given the fixtures' scheduled w-16 When its page opens Then the header say
   // Then
   expect((await screen.findByTestId("work-item-scheduled")).textContent).toBe("Scheduled · sweep");
   expect(screen.queryByTestId("work-item-issue-link")).toBeNull();
+});
+
+test("Given the fixtures' full factory When #overview opens Then its map shows w-14 at Triage, +1 at Build and Implement's spawned agents, with Overview selected", async () => {
+  // Given
+  const hash = "#overview";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await screen.findByTestId("fe-map");
+  expect(screen.getByTestId("live-pill").textContent).toBe("Live · 4 open");
+  expect(within(screen.getByTestId("station-triage")).getByTestId("chip-w-14")).toBeTruthy();
+  expect(screen.getByTestId("chip-more-build").textContent).toBe("+1");
+  expect(screen.getByTestId("station-implement").textContent).toContain("2 spawned");
+  expect(screen.getByTestId("nav-overview").getAttribute("aria-current")).toBe("page");
+});
+
+test("Given the fixtures' minimal factory When its map opens Then it reads Live · 0 open with its one station drawn", async () => {
+  // Given
+  const hash = "#overview/factory=minimal";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  expect((await screen.findByTestId("live-pill")).textContent).toBe("Live · 0 open");
+  expect(screen.getByTestId("station-answer")).toBeTruthy();
+});
+
+test("Given an unknown factory key When its map opens on the fixtures Then it says No such factory", async () => {
+  // Given
+  const hash = "#overview/factory=nope";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  expect((await screen.findByTestId("factory-not-found")).textContent).toContain("No such factory");
+});
+
+test("Given a work item address back to the full factory's map When it opens Then its breadcrumb starts with Full, linking to that map", async () => {
+  // Given
+  const hash = "#work-item/w-13/back=overview/factory=full";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await waitFor(() => expect(screen.getByTestId("crumb-factory").textContent).toBe("Full"));
+  expect(screen.getByTestId("crumb-factory").getAttribute("href")).toBe("#overview/factory=full");
+});
+
+test("Given a plain work item address When it opens Then its breadcrumb starts with Work items", async () => {
+  // Given
+  const hash = "#work-item/w-13";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  expect((await screen.findByTestId("crumb-work-items")).getAttribute("href")).toBe("#work-items");
+  expect(screen.queryByTestId("crumb-factory")).toBeNull();
 });

@@ -2,11 +2,23 @@ import { createApi, type Api } from "../api";
 import type { Stream, StreamFactory } from "../lib/feed";
 import { strictFetch, type Answer } from "../lib/strictFetch";
 import type { Route } from "../router";
-import type { AgentWire, RunEntryWire, RunWire, UsageResponse, WorkItemDetailResponse, WorkItemWire, WorkItemsResponse } from "../types";
+import type {
+  AgentWire,
+  FactoryMapResponse,
+  RunEntryWire,
+  RunWire,
+  UsageResponse,
+  WorkItemDetailResponse,
+  WorkItemWire,
+  WorkItemsResponse,
+} from "../types";
 import type { ChatEntry, WorkItemDetail, WorkItemSummary } from "../data/types";
 import {
   EARLIER_AGENT_CHATS,
+  FACTORIES,
+  FACTORY_GRAPHS,
   FACTORY_LABEL,
+  FACTORY_WORK_ITEMS,
   GITHUB_ERROR,
   GITHUB_WAITS,
   REPOSITORIES,
@@ -172,6 +184,33 @@ function usageAnswer(): Answer {
   return { status: 200, body };
 }
 
+// The map's work items name their station as the server does, by its name rather than the title the sample shows.
+function factoryMapAnswers(): Record<string, Answer> {
+  return Object.fromEntries(
+    FACTORIES.map((factory): [string, Answer] => {
+      const graph = FACTORY_GRAPHS[factory.key]!;
+      const { items, spawning } = FACTORY_WORK_ITEMS[factory.key]!;
+      const live = spawning.flatMap((item) => item.agents).filter((a) => a.parent && (a.status === "running" || a.status === "queued"));
+      const body: FactoryMapResponse = {
+        ...factory,
+        stations: graph.stations.map((station) => ({
+          ...station,
+          spawned: live.filter((a) => a.station.toLowerCase() === station.name).length,
+        })),
+        edges: graph.edges,
+        workItems: items.map((item) => ({ ...toWire(item), station: item.station.toLowerCase() })),
+      };
+      return [`GET /api/factories/${factory.key}/map`, { status: 200, body }];
+    }),
+  );
+}
+
+function unknownFactoryAnswer(route: Route): Record<string, Answer> {
+  const key = route.page === "overview" ? route.params.factory : undefined;
+  if (key === undefined || FACTORIES.some((f) => f.key === key)) return {};
+  return { [`GET /api/factories/${encodeURIComponent(key)}/map`]: { status: 404, body: { error: "no such factory" } } };
+}
+
 // Handlers are set after the factory returns, so the stream answers on a later task, as EventSource does.
 function quietStreams(failing: boolean): StreamFactory {
   return () => {
@@ -194,6 +233,8 @@ function quietStreams(failing: boolean): StreamFactory {
  * 409 to any other. A work item in SPAWN_WAITS waits on that many of its spawned agents.
  * `/api/usage` answers the design's sample merged PRs, the last of them today, and the factories bugs, core and minimal.
  * A work item's event stream opens and stays quiet; with the flag `offline` it fails at once, so the chat polls.
+ * GET /api/factories lists FACTORIES, and each one's map answers from FACTORY_GRAPHS and FACTORY_WORK_ITEMS; any other
+ * key answers 404.
  */
 export function fakeApi(route: Route): Api {
   const state = route.params.state;
@@ -205,6 +246,9 @@ export function fakeApi(route: Route): Api {
       },
       "GET /api/work-items": workItemsAnswer(route),
       "GET /api/usage": () => usageAnswer(),
+      "GET /api/factories": { status: 200, body: FACTORIES },
+      ...factoryMapAnswers(),
+      ...unknownFactoryAnswer(route),
       ...workItemAnswer(route),
     }),
     quietStreams(route.flags.has("offline")),

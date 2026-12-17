@@ -1,4 +1,4 @@
-import type { Factory, MergedPullRequest } from './types';
+import type { MergedPullRequest, UsageFactory } from './types';
 
 // The old client's sample merged PRs (its reference 0047: 0039's draws plus B-14, C-31 and nine cheaper core PRs):
 // 5 to 15 a day for 60 days, the last of them today.
@@ -145,7 +145,7 @@ const STATION_TITLES: Record<string, string> = {
 const stations = (names: string[]) => names.map((name) => ({ name, title: STATION_TITLES[name]! }));
 
 /** The factories ordered by key, as the server lists them; bugs runs the minimal chain. */
-export const FACTORIES: Factory[] = [
+export const USAGE_FACTORIES: UsageFactory[] = [
   { key: 'bugs', name: 'bugs', letter: 'B', color: 'oklch(0.66 0.15 30)', stations: stations(MINIMAL_STATIONS) },
   { key: 'core', name: 'core', letter: 'C', color: 'oklch(0.68 0.12 230)', stations: stations(CORE_STATIONS) },
   { key: 'minimal', name: 'minimal', letter: 'M', color: 'oklch(0.66 0.08 160)', stations: stations(MINIMAL_STATIONS) },

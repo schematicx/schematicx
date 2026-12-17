@@ -193,3 +193,54 @@ export interface UsageResponse {
   factories: UsageFactoryWire[];
   pullRequests: MergedPullRequestWire[];
 }
+
+/** One factory in GET /api/factories, which lists them ordered by key. */
+export interface FactoryWire {
+  key: string;
+  name: string;
+  letter: string;
+  color: string;
+  description?: string;
+}
+
+/** What starts work at a station; absent on the station when nothing does. */
+export interface StartsOnWire {
+  label?: string;
+  schedule?: string;
+  repos?: string[];
+  manual?: boolean;
+}
+
+/** One station of GET /api/factories/{key}/map, in definition order. */
+export interface MapStationWire {
+  name: string;
+  title: string;
+  /** An agent runs at an agent station; a wait station only waits. */
+  kind: "agent" | "wait";
+  /** What a wait station waits for. */
+  waitsFor?: string;
+  startsOn?: StartsOnWire;
+  /** The running and queued agents spawned at the station for the factory's open work items. */
+  spawned: number;
+}
+
+/** One line of the map: `next` follows a station's next (to a station or "end"), `spawn` goes to a station it spawns. */
+export interface MapEdgeWire {
+  from: string;
+  to: string;
+  /** The outcome that takes this line, absent at a station with one exit. */
+  outcome?: string;
+  kind: "next" | "spawn";
+}
+
+/** GET /api/factories/{key}/map's body with status 200. */
+export interface FactoryMapResponse {
+  key: string;
+  name: string;
+  letter: string;
+  color: string;
+  stations: MapStationWire[];
+  edges: MapEdgeWire[];
+  /** The factory's work items that are not done, newest first. */
+  workItems: WorkItemWire[];
+}

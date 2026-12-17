@@ -3,7 +3,7 @@ import type { Api } from "./api";
 import { Gate } from "./Gate";
 import { Shell } from "./components/Shell";
 import { WorkItemsPage } from "./components/WorkItemsPage";
-import { WorkItemPage } from "./components/WorkItemPage";
+import { WorkItemPage, type BackToFactory } from "./components/WorkItemPage";
 import { AgentChat } from "./components/AgentChat";
 import { OfflineBanner } from "./components/OfflineBanner";
 import { MetricsPage } from "./components/MetricsPage";
@@ -12,55 +12,22 @@ import { NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat } from "./lib/workIt
 import type { AgentSummary, WorkItemDetail } from "./data/types";
 import { METRICS_START, NO_USAGE, type Usage, metricsHash, metricsRouteFromHash, useUsage } from "./lib/usage";
 import { useRoute, type Route } from "./router";
+import { POLL_INTERVAL_MS, useAnswer } from "./lib/useAnswer";
+import { overviewRouteFromHash } from "./lib/overviewRoute";
+import { FactoryMapPage } from "./components/FactoryMapPage";
 import "./styles/theme.css";
 import "./styles/app.css";
 import "./styles/token.css";
 import "./styles/work-items.css";
 import "./styles/work-item.css";
+import "./styles/map.css";
 import "./styles/metrics.css";
 
-/**
- * How often a page asks the server again while its live stream is down or the server can't be reached, and how often
- * the work items list asks again while it is open.
- */
-export const POLL_INTERVAL_MS = 5000;
+export { POLL_INTERVAL_MS } from "./lib/useAnswer";
+
 /** How far `scroll=mid` scrolls the chat's output, in px. */
 // The design asks for 520, but its ref settles at 509 once its fonts swap in; the ref is what pixel-diff compares.
 const SCROLL_MID = 509;
-
-// Answers `load`, asking again every POLL_INTERVAL_MS while the server can't be reached or gives no usable answer, and
-// with `poll` also after each usable answer; the last usable answer stays meanwhile. `reload` asks once more.
-function useAnswer<R extends { kind: string }>(load: () => Promise<R>, { poll = false } = {}) {
-  const [answer, setAnswer] = useState<Exclude<R, { kind: "offline" }>>();
-  const [offline, setOffline] = useState(false);
-  const [round, setRound] = useState(0);
-  useEffect(() => {
-    let active = true;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    const tryLater = () => {
-      setOffline(true);
-      retry = setTimeout(attempt, POLL_INTERVAL_MS);
-    };
-    const attempt = () =>
-      void load().then(
-        (result) => {
-          if (!active) return;
-          if (result.kind === "offline") return tryLater();
-          setOffline(false);
-          setAnswer(result as Exclude<R, { kind: "offline" }>);
-          if (poll) retry = setTimeout(attempt, POLL_INTERVAL_MS);
-        },
-        () => active && tryLater(),
-      );
-    attempt();
-    return () => {
-      active = false;
-      clearTimeout(retry);
-    };
-  }, [load, round, poll]);
-  const reload = useCallback(() => setRound((r) => r + 1), []);
-  return { answer, offline, reload };
-}
 
 // Retry for a failed work item; `failed` is set while the last Retry did not reach the server.
 function useRetry(api: Api, id: string, after: () => unknown) {
@@ -96,7 +63,25 @@ function WorkItems({ api, query }: { api: Api; query: string }) {
   );
 }
 
-function WorkItem({ api, id }: { api: Api; id: string }) {
+// The factory a work item page leads back to, named by its key until GET /api/factories gives its name.
+function useBackToFactory(api: Api, key: string | null): BackToFactory | undefined {
+  const [name, setName] = useState<string>();
+  useEffect(() => {
+    if (key === null) return;
+    let active = true;
+    api.getFactories().then(
+      (result) => active && result.kind === "ok" && setName(result.factories.find((f) => f.key === key)?.name),
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [api, key]);
+  return key === null ? undefined : { key, name: name ?? key };
+}
+
+function WorkItem({ api, id, backTo }: { api: Api; id: string; backTo: string | null }) {
+  const back = useBackToFactory(api, backTo);
   const { answer, offline, reload } = useAnswer(useCallback(() => api.getWorkItem(id), [api, id]));
   // The stream ends with the run's done or failed status; a Retry runs the item again, so it opens a new one.
   const [streamsOpened, setStreamsOpened] = useState(0);
@@ -119,7 +104,7 @@ function WorkItem({ api, id }: { api: Api; id: string }) {
   );
   if (!answer) return offline ? <OfflineBanner /> : null;
   const item = answer.kind === "ok" ? answer.item : null;
-  return <WorkItemPage item={item} onRetry={() => void retry()} retryFailed={failed} />;
+  return <WorkItemPage item={item} onRetry={() => void retry()} retryFailed={failed} back={back} />;
 }
 
 // The work item, kept up to date by its event stream. Each time the stream opens it is asked for once, since changes
@@ -279,6 +264,11 @@ function Metrics({ usage }: { usage: Usage }) {
 
 function Page({ api, route, usage }: { api: Api; route: Route; usage: Usage }) {
   if (route.page === "metrics") return <Metrics usage={usage} />;
+  if (route.page === "overview") {
+    const overview = overviewRouteFromHash(window.location.hash);
+    const factory = overview?.factory ?? null;
+    return <FactoryMapPage key={factory ?? ""} api={api} factoryKey={factory} zoom={overview?.zoom ?? null} station={overview?.station ?? null} />;
+  }
   if (route.page === "work-item") {
     if (!route.id) return <WorkItemPage item={null} />;
     const agent = route.params.agent;
@@ -286,7 +276,8 @@ function Page({ api, route, usage }: { api: Api; route: Route; usage: Usage }) {
       const scrollTo = route.params.scroll === "mid" ? SCROLL_MID : undefined;
       return <Chat key={`${route.id}/${agent}`} api={api} id={route.id} agent={agent} scrollTo={scrollTo} />;
     }
-    return <WorkItem key={route.id} api={api} id={route.id} />;
+    const backTo = route.params.back === "overview" && route.params.factory ? route.params.factory : null;
+    return <WorkItem key={route.id} api={api} id={route.id} backTo={backTo} />;
   }
   // #work-items and anything unknown
   return <WorkItems api={api} query={route.params.q ?? ""} />;
@@ -297,7 +288,7 @@ function Pages({ api }: { api: Api }) {
   // Held above the page so a reopened Metrics page keeps the last usage when its reload is refused.
   const usage = useUsage(route.page === "metrics", api);
   return (
-    <Shell page={route.page === "metrics" ? "metrics" : "work-items"}>
+    <Shell>
       <Page api={api} route={route} usage={usage} />
     </Shell>
   );

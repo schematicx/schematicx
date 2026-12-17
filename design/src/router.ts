@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
  *   #work-items                          #work-items/empty  #work-items/github-error  #work-items/q=csv
  *   #work-item/w-13                      #work-item/w-13/agent=build  #work-item/w-13/agent=build/offline
  *   #work-item/w-6/agent=build/scroll=mid
+ *   #overview  #overview/factory=full/station=triage  #overview/factory=full/zoom=80  #work-item/w-13/back=overview/factory=full
  *   #metrics[/factory=core][/station=spec][/period=30d][/factory-menu]...   (read in full by metricsRouteFromHash)
  */
 export interface Route {
@@ -68,6 +69,11 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: 'work-item-failed-chat', hash: '#work-item/w-11/agent=build', shows: 'The Build chat ending in the Failed outcome with the reason and Retry.' },
   { name: 'work-item-long-output', hash: '#work-item/w-6/agent=build/scroll=mid', shows: 'A long run (40+ entries) scrolled to the middle, with Latest ↓.' },
   { name: 'offline-banner', hash: '#work-item/w-13/agent=build/offline', shows: 'The running chat with the strip saying live updates stopped and the page is polling.' },
+  { name: 'overview', hash: '#overview', shows: 'The Full factory’s map: START on Triage, pass/changes and merged/conflict labels, the dashed Build to Implement line, End, chips with +1 at Build, “Live · 4 open”.' },
+  { name: 'overview-station', hash: '#overview/factory=full/station=triage', shows: 'The map with Triage’s panel open: Starts on label factory:ready and its one work item.' },
+  { name: 'overview-zoom', hash: '#overview/factory=full/zoom=80', shows: 'The map at 80%.' },
+  { name: 'overview-empty', hash: '#overview/factory=minimal', shows: 'The Minimal factory’s map with no work items: Answer and End cards, “Live · 0 open”.' },
+  { name: 'work-item-from-overview', hash: '#work-item/w-13/back=overview/factory=full', shows: 'The running work item opened from a chip, with the breadcrumb Full › #142 Snap guides between frames.' },
   { name: 'metrics', hash: '#metrics', shows: 'The Metrics page: Factory All, Station All, Last 2 weeks; median tokens per 100 changed lines, the change against the 2 weeks before, merged PRs, and the chart with the 3-day ratio line.' },
   { name: 'metrics-7d', hash: '#metrics/period=7d', shows: 'The last 7 days: one x-axis label a day.' },
   { name: 'metrics-30d', hash: '#metrics/period=30d', shows: 'The last 30 days: a label every fifth day.' },

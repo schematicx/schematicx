@@ -30,7 +30,7 @@ import {
   type UsageRange,
   type UsageSummary,
 } from '../lib/usage';
-import type { Factory, MergedPullRequest } from '../data/types';
+import type { MergedPullRequest, UsageFactory } from '../data/types';
 import { useState, type ReactNode } from 'react';
 import { cleanText, clockTime } from '../lib/text';
 import { FilterRow, PickerMenu, type FilterPicker, type FilterSort } from './FilterRow';
@@ -39,7 +39,7 @@ interface Props {
   /** Every merged PR, in any order. */
   prs: MergedPullRequest[];
   /** Every factory in order, with its stations in route order. */
-  factories: Factory[];
+  factories: UsageFactory[];
   /** The factory, station, period and open menu the page shows. */
   route: MetricsRoute;
   onRoute: (route: MetricsRoute) => void;

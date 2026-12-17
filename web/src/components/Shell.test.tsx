@@ -4,7 +4,7 @@ import { Shell } from "./Shell";
 
 afterEach(cleanup);
 
-test("Given the shell When it renders Then the sidebar has a Metrics row under Work items that links to #metrics", () => {
+test("Given the shell When it renders Then the sidebar has Overview, Work items and Metrics rows, Metrics last and linking to #metrics", () => {
   // Given
   const shell = <Shell>page</Shell>;
 
@@ -14,6 +14,7 @@ test("Given the shell When it renders Then the sidebar has a Metrics row under W
   // Then
   const rows = [...screen.getByTestId("sidebar").querySelectorAll("a")].map((row) => [row.dataset.testid, row.textContent, row.getAttribute("href")]);
   expect(rows).toEqual([
+    ["nav-overview", "Overview", "#overview"],
     ["nav-work-items", "Work items", "#work-items"],
     ["nav-metrics", "Metrics", "#metrics"],
   ]);

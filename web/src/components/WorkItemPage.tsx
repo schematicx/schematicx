@@ -1,5 +1,6 @@
 import type { WorkItemDetail } from '../data/types';
 import { agentName } from '../lib/agents';
+import { overviewHash } from '../lib/overviewRoute';
 import { providerBadge } from '../lib/provider';
 import { agentHref, currentAgent } from '../lib/timeline';
 import { RetryFailed } from './RetryFailed';
@@ -15,16 +16,29 @@ export function issueUrl(item: { repo: string; issue: number }) {
   return `https://github.com/${item.repo}/issues/${item.issue}`;
 }
 
+/** The factory whose map the work item was opened from. */
+export interface BackToFactory {
+  key: string;
+  name: string;
+}
+
 export interface WorkItemPageProps {
   /** The work item, or null for an unknown address. */
   item: WorkItemDetail | null;
   onRetry?: () => void;
   /** The last Retry did not reach the server. */
   retryFailed?: boolean;
+  /** The breadcrumb starts with this factory, leading back to its map, instead of Work items. */
+  back?: BackToFactory;
+}
+
+function FirstCrumb({ back }: { back?: BackToFactory }) {
+  if (!back) return <a className="bar-crumb" href="#work-items" data-testid="crumb-work-items">Work items</a>;
+  return <a className="bar-crumb" href={overviewHash(back.key)} data-testid="crumb-factory">{back.name}</a>;
 }
 
 /** A work item's page: header, status banner, Timeline (a row per station visit) and Issue. */
-export function WorkItemPage({ item, onRetry, retryFailed = false }: WorkItemPageProps) {
+export function WorkItemPage({ item, onRetry, retryFailed = false, back }: WorkItemPageProps) {
   if (!item) return <WorkItemNotFound />;
   const href = chatHref(item);
   const current = currentAgent(item);
@@ -32,7 +46,7 @@ export function WorkItemPage({ item, onRetry, retryFailed = false }: WorkItemPag
   return (
     <div className="wk-page" data-testid="page-work-item">
       <div className="bar" data-testid="breadcrumb">
-        <a className="bar-crumb" href="#work-items" data-testid="crumb-work-items">Work items</a>
+        <FirstCrumb back={back} />
         <span className="bar-sep" aria-hidden="true">›</span>
         <span className="bar-cur" data-testid="crumb-current">{item.scheduledBy ? item.title : `#${item.issue} ${item.title}`}</span>
       </div>
