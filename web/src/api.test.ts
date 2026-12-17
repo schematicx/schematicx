@@ -147,6 +147,20 @@ test("Given a factory map with a needs-input work item When getting it Then the 
   expect(result.map.workItems.map((item) => [item.id, item.station, item.status])).toEqual([["w-1", "build", "waiting"]]);
 });
 
+test("Given a factory map with a work item held for a PR merge When getting it Then its wire keeps what it waits for", async () => {
+  // Given
+  const held = { id: "w-2", issue: 5, title: "Ship it", repo: "acme/billing", station: "merge_wait", status: "needs-input" as const, startedAt: "2026-12-03T14:20:00Z", waitingOn: "github" as const, waitingFor: "pr_merged" as const, waitingPr: 9 };
+  const body: FactoryMapResponse = { key: "full", name: "Full", letter: "F", color: "oklch(0.66 0.08 160)", stations: [], edges: [], workItems: [held] };
+  const api = createApi(strictFetch({ "GET /api/factories/full/map": { status: 200, body } }));
+
+  // When
+  const result = await api.getFactoryMap("full");
+
+  // Then
+  if (result.kind !== "ok") throw new Error(`answer was ${result.kind}`);
+  expect(result.map.workItemWires).toEqual([held]);
+});
+
 test("Given the server does not know the factory When getting its map Then the answer is not found", async () => {
   // Given
   const api = createApi(strictFetch({ "GET /api/factories/nope/map": { status: 404 } }));

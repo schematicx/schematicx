@@ -16,6 +16,7 @@ import { useRoute, type Route } from "./router";
 import { POLL_INTERVAL_MS, useAnswer } from "./lib/useAnswer";
 import { overviewRouteFromHash } from "./lib/overviewRoute";
 import { PULL_REQUESTS_START, pullRequestsHash, pullRequestsRouteFromHash } from "./lib/pullRequestsRoute";
+import { findFromHash } from "./lib/search";
 import { FactoryMapPage } from "./components/FactoryMapPage";
 import "./styles/theme.css";
 import "./styles/app.css";
@@ -23,6 +24,7 @@ import "./styles/token.css";
 import "./styles/work-items.css";
 import "./styles/work-item.css";
 import "./styles/map.css";
+import "./styles/building.css";
 import "./styles/edit.css";
 import "./styles/metrics.css";
 import "./styles/pull-requests.css";
@@ -297,7 +299,17 @@ function Page({ api, route, usage }: { api: Api; route: Route; usage: Usage }) {
     const overview = overviewRouteFromHash(window.location.hash);
     const factory = overview?.factory ?? null;
     const edit = overview?.edit ? { raw: overview.raw, promptEdit: overview.promptEdit, allTools: overview.allTools, connect: overview.connect, line: overview.line } : null;
-    return <FactoryMapPage key={factory ?? ""} api={api} factoryKey={factory} zoom={overview?.zoom ?? null} station={overview?.station ?? null} edit={edit} />;
+    return (
+      <FactoryMapPage
+        key={factory ?? ""}
+        api={api}
+        factoryKey={factory}
+        zoom={overview?.zoom ?? null}
+        station={overview?.station ?? null}
+        edit={edit}
+        find={findFromHash(window.location.hash)}
+      />
+    );
   }
   if (route.page === "work-item") {
     if (!route.id) return <WorkItemPage item={null} />;

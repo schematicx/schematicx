@@ -169,9 +169,9 @@ test("Given the fixtures' scheduled w-16 When its page opens Then the header say
   expect(screen.queryByTestId("work-item-issue-link")).toBeNull();
 });
 
-test("Given the fixtures' full factory When #overview opens Then its map shows w-14 at Triage, +1 at Build and Implement's spawned agents, with Overview selected", async () => {
+test("Given the fixtures' full factory When #overview/factory=full opens Then its map shows w-14 at Triage, +1 at Build and Implement's spawned agents, with Overview selected", async () => {
   // Given
-  const hash = "#overview";
+  const hash = "#overview/factory=full";
 
   // When
   renderFixtures(hash);

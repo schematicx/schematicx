@@ -217,9 +217,9 @@ describe("Overview route", () => {
     "GET /api/factories/nope/map": { status: 404, body: { error: "no such factory" } },
   };
 
-  it("Given factories full and minimal When #overview opens Then the map of the first by key, full, shows", async () => {
+  it("Given factories full and minimal When #overview/factory=full opens Then full's map shows", async () => {
     // Given
-    const hash = "#overview";
+    const hash = "#overview/factory=full";
 
     // When
     mountApp(hash, routes);
@@ -263,7 +263,7 @@ describe("Overview route", () => {
     mountApp(hash, routes);
 
     // Then
-    await screen.findByTestId("fe-map");
+    await screen.findByTestId("building");
     expect(screen.getByTestId("nav-overview").getAttribute("aria-current")).toBe("page");
     expect(screen.getByTestId("nav-work-items").getAttribute("aria-current")).toBeNull();
   });

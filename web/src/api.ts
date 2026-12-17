@@ -20,6 +20,7 @@ import type {
   SignInRequest,
   WorkItemDetailResponse,
   WorkItemEventWire,
+  WorkItemWire,
   WorkItemsResponse,
 } from "./types";
 
@@ -66,6 +67,8 @@ export interface FactoryMap {
   edges: MapEdgeWire[];
   /** Not done, newest first. */
   workItems: WorkItemSummary[];
+  /** The same work items as the server sends them, with what a held one waits for. */
+  workItemWires: WorkItemWire[];
 }
 
 export type FactoryMapResult = { kind: "ok"; map: FactoryMap } | { kind: "not-found" } | { kind: "offline" };
@@ -259,6 +262,7 @@ export function createApi(
           stations: body.stations,
           edges: body.edges,
           workItems: body.workItems.map((item) => toWorkItemSummary(item)),
+          workItemWires: body.workItems,
         },
       };
     },
