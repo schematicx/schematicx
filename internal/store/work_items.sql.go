@@ -83,10 +83,7 @@ func (q *Queries) LastTick(ctx context.Context, arg LastTickParams) (string, err
 }
 
 const latestScheduledAtEnd = `-- name: LatestScheduledAtEnd :one
-SELECT CAST(w.wait_for = '' AND COALESCE((
-    SELECT r.status = 'done' AND r.finish_next = 'end' FROM runs r
-    WHERE r.work_item_id = w.id AND r.parent_run_id IS NULL ORDER BY r.id DESC LIMIT 1
-), 0) AS INTEGER) AS at_end
+SELECT w.ended AS at_end
 FROM work_items w
 WHERE w.factory = ? AND w.scheduled_by = ? AND w.repo = ?
 ORDER BY w.id DESC LIMIT 1
@@ -106,7 +103,7 @@ func (q *Queries) LatestScheduledAtEnd(ctx context.Context, arg LatestScheduledA
 }
 
 const listWorkItems = `-- name: ListWorkItems :many
-SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made, pr_number, pr_url, wait_for, wait_next, wait_outcome, wait_run_id, scheduled_by FROM work_items ORDER BY created_at DESC, id DESC
+SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made, pr_number, pr_url, wait_for, wait_next, wait_outcome, wait_run_id, scheduled_by, ended FROM work_items ORDER BY created_at DESC, id DESC
 `
 
 func (q *Queries) ListWorkItems(ctx context.Context) ([]WorkItem, error) {
@@ -140,6 +137,7 @@ func (q *Queries) ListWorkItems(ctx context.Context) ([]WorkItem, error) {
 			&i.WaitOutcome,
 			&i.WaitRunID,
 			&i.ScheduledBy,
+			&i.Ended,
 		); err != nil {
 			return nil, err
 		}

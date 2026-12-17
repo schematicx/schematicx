@@ -32,6 +32,8 @@ CREATE TABLE work_items (
     wait_outcome TEXT NOT NULL DEFAULT '',
     wait_run_id INTEGER REFERENCES runs (id),
     scheduled_by TEXT,
+    -- Set once the work item reaches end, whether from a run's finish or from a wait station whose exit is end.
+    ended INTEGER NOT NULL DEFAULT 0,
     UNIQUE (letter, number)
 );
 
@@ -45,6 +47,12 @@ SELECT
 FROM work_items_copy;
 
 DROP TABLE work_items_copy;
+
+UPDATE work_items SET ended = 1
+WHERE wait_for = '' AND COALESCE((
+    SELECT r.status = 'done' AND r.finish_next = 'end' FROM runs r
+    WHERE r.work_item_id = work_items.id AND r.parent_run_id IS NULL ORDER BY r.id DESC LIMIT 1
+), 0);
 
 CREATE UNIQUE INDEX work_items_issue ON work_items (repo, issue_number) WHERE issue_number <> 0;
 

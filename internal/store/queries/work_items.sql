@@ -15,10 +15,7 @@ SELECT EXISTS (SELECT 1 FROM work_items WHERE repo = ? AND issue_number = ?);
 SELECT * FROM work_items ORDER BY created_at DESC, id DESC;
 
 -- name: LatestScheduledAtEnd :one
-SELECT CAST(w.wait_for = '' AND COALESCE((
-    SELECT r.status = 'done' AND r.finish_next = 'end' FROM runs r
-    WHERE r.work_item_id = w.id AND r.parent_run_id IS NULL ORDER BY r.id DESC LIMIT 1
-), 0) AS INTEGER) AS at_end
+SELECT w.ended AS at_end
 FROM work_items w
 WHERE w.factory = ? AND w.scheduled_by = ? AND w.repo = ?
 ORDER BY w.id DESC LIMIT 1;

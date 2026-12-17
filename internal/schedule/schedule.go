@@ -131,8 +131,11 @@ func (f field) parseItem(item string) (uint64, error) {
 		step = n
 	}
 	var bits uint64
-	for v := lo; v <= hi; v += step {
+	for v := lo; ; v += step {
 		bits |= 1 << v
+		if step > hi-v {
+			break
+		}
 	}
 	return bits, nil
 }
@@ -160,8 +163,8 @@ func (c Cron) matchesDate(day time.Time) bool {
 }
 
 // Next is the first run strictly after after, reading the schedule's wall-clock times in zone, or the zero time when
-// there is none within fifty years. A time skipped by a daylight saving change runs at the instant time.Date gives it,
-// shifted forward by the change; a time repeated by one runs once.
+// there is none within fifty years. A time skipped by a daylight saving change runs shifted forward by the change, so
+// 02:30 on a day the clock jumps from 02:00 to 03:00 runs at 03:30; a time repeated by one runs once.
 func (c Cron) Next(after time.Time, zone *time.Location) time.Time {
 	local := after.In(zone)
 	first := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
@@ -189,7 +192,7 @@ func (c Cron) firstRunOn(day, after time.Time, zone *time.Location) time.Time {
 			if !has(c.minute, m) {
 				continue
 			}
-			t := time.Date(day.Year(), day.Month(), day.Day(), h, m, 0, 0, zone)
+			t := atWallClock(day, h, m, zone)
 			if t.After(after) && (best.IsZero() || t.Before(best)) {
 				best = t
 			}
@@ -210,4 +213,16 @@ func (c Cron) NextRuns(after time.Time, zone *time.Location, n int) []time.Time 
 		after = next
 	}
 	return runs
+}
+
+// atWallClock is h:m on day in zone. time.Date may resolve a wall-clock time skipped by daylight saving backwards
+// (02:30 to 01:30) or forwards depending on the zone, so a backwards result is moved forward by what it fell short.
+func atWallClock(day time.Time, h, m int, zone *time.Location) time.Time {
+	t := time.Date(day.Year(), day.Month(), day.Day(), h, m, 0, 0, zone)
+	want := time.Date(day.Year(), day.Month(), day.Day(), h, m, 0, 0, time.UTC)
+	got := time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, time.UTC)
+	if short := want.Sub(got); short > 0 {
+		return t.Add(short)
+	}
+	return t
 }

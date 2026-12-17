@@ -914,10 +914,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	case start.spawn != nil:
 		args = claudeArgs(spawnedPrompt(station, *start.spawn), factory, station, mcpConfig)
 	default:
-		prompt := station.Prompt + "\n\n# " + w.Title + "\n\n"
-		if w.Body != "" {
-			prompt += w.Body + "\n\n"
-		}
+		prompt := station.Prompt + "\n\n" + issueBlock(w)
 		if start.handoff != nil {
 			prompt += handoffBlock(*start.handoff) + "\n\n"
 		}
@@ -1507,4 +1504,17 @@ func (r *Runner) now() time.Time {
 		return time.Now()
 	}
 	return r.Now()
+}
+
+// issueBlock is the part of the first prompt about w's issue; a scheduled item has none, so an <issue> block holds
+// only its title.
+func issueBlock(w workitem.WorkItem) string {
+	if w.Issue == 0 {
+		return "<issue>\n" + w.Title + "\n</issue>\n\n"
+	}
+	block := "# " + w.Title + "\n\n"
+	if w.Body != "" {
+		block += w.Body + "\n\n"
+	}
+	return block
 }

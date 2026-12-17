@@ -348,6 +348,17 @@ func TestHasOpenScheduled_IsOpenUntilTheLatestItemReachesEnd(t *testing.T) {
 				t.Fatalf("finish and hold: %v", err)
 			}
 		}, true},
+		{"past a wait station whose exit is end", func(t *testing.T, s *Store) {
+			runID := startRun(t, s, insertScheduled(t, s, "sweep", "acme/widgets"))
+			if _, _, err := s.FinishRunAndHold(t.Context(), runID, newEntry(t, run.KindDone),
+				run.Finish{Next: run.End}, "pr_merged", admitted); err != nil {
+				t.Fatalf("finish and hold: %v", err)
+			}
+			if _, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), run.WaitStation{},
+				admitted); err != nil {
+				t.Fatalf("settle wait: %v", err)
+			}
+		}, false},
 		{"at end", func(t *testing.T, s *Store) {
 			finishToEnd(t, s, startRun(t, s, insertScheduled(t, s, "sweep", "acme/widgets")))
 		}, false},

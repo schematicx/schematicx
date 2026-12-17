@@ -434,7 +434,11 @@ func (s *Store) FinishRunAndMove(ctx context.Context, runID int64, last run.Entr
 	if err != nil {
 		return 0, 0, nil, errors.Join(fmt.Errorf("finish run %d: %w", runID, err), tx.Rollback())
 	}
-	if finish.Next != run.End {
+	if finish.Next == run.End {
+		if err := q.EndWorkItemForRun(ctx, runID); err != nil {
+			return 0, 0, nil, errors.Join(fmt.Errorf("finish run %d: end work item: %w", runID, err), tx.Rollback())
+		}
+	} else {
 		moved, endSeq, err = moveWorkItem(ctx, q, runID, finish.Next, wait, at)
 		if err != nil {
 			return 0, 0, nil, errors.Join(fmt.Errorf("finish run %d: move to %s: %w", runID, finish.Next, err),

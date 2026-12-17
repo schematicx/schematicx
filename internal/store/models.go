@@ -106,4 +106,5 @@ type WorkItem struct {
 	WaitOutcome    string
 	WaitRunID      sql.NullInt64
 	ScheduledBy    sql.NullString
+	Ended          int64
 }

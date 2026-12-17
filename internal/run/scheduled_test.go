@@ -98,10 +98,10 @@ func TestRunOnce_GivesAScheduledItemsAgentTheStationPromptAndTitleWithoutAModelO
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then the prompt is the station prompt and the title, straight followed by how to finish, with the station's tools
+	// Then the prompt is the station prompt and an <issue> block with only the title, then how to finish, with the station's tools
 	// and no --model
 	call := called()
-	prompt := "Build what the issue asks for.\n\n# Sweep stale branches\n\n## How to finish"
+	prompt := "Build what the issue asks for.\n\n<issue>\nSweep stale branches\n</issue>\n\n## How to finish"
 	if got := flagValue(t, call.args, "-p"); !strings.HasPrefix(got, prompt) {
 		t.Errorf("prompt = %q, want it to start with %q", got, prompt)
 	}

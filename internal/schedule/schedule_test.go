@@ -99,42 +99,67 @@ func TestNext_IsZeroForAScheduleThatNeverRuns(t *testing.T) {
 	}
 }
 
-func TestNextRuns_ReadsTheWallClockInTheZoneAcrossDaylightSaving(t *testing.T) {
-	stockholm, err := time.LoadLocation("Europe/Stockholm")
+func TestNext_TakesAStepLargerThanTheFieldAsItsStartOnly(t *testing.T) {
+	// Given a minute step far larger than an hour
+	cron, err := schedule.Parse("1/9223372036854775807 * * * *")
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	// When asking for its next run after midnight
+	got := cron.Next(utc("2026-01-01T00:00:00Z"), time.UTC)
+
+	// Then it runs at minute 1 only
+	if want := utc("2026-01-01T00:01:00Z"); !got.Equal(want) {
+		t.Errorf("Next = %s, want %s", got, want)
+	}
+}
+
+func TestNextRuns_ReadsTheWallClockInTheZoneAcrossDaylightSaving(t *testing.T) {
 	tests := []struct {
 		name  string
 		text  string
 		after string
 		want  []string
+		zone  string
 	}{
 		{
 			"nine o'clock keeps to the wall clock over spring forward", "0 9 * * *", "2026-03-28T00:00:00Z",
 			[]string{"2026-03-28T09:00:00+01:00", "2026-03-29T09:00:00+02:00"},
+			"Europe/Stockholm",
 		},
 		{
 			"a time skipped by spring forward runs shifted forward", "30 2 * * *", "2026-03-28T12:00:00Z",
 			[]string{"2026-03-29T03:30:00+02:00", "2026-03-30T02:30:00+02:00"},
+			"Europe/Stockholm",
 		},
 		{
 			"a time repeated by fall back runs once", "30 2 * * *", "2026-10-24T12:00:00Z",
 			[]string{"2026-10-25T02:30:00+01:00", "2026-10-26T02:30:00+01:00"},
+			"Europe/Stockholm",
+		},
+		{
+			"a time skipped by spring forward in New York runs shifted forward", "30 2 * * *", "2026-03-07T12:00:00Z",
+			[]string{"2026-03-08T03:30:00-04:00", "2026-03-09T02:30:00-04:00"},
+			"America/New_York",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Given the parsed schedule
+			// Given the parsed schedule and the case's zone
 			cron, err := schedule.Parse(tt.text)
 			if err != nil {
 				t.Fatal(err)
 			}
+			zone, err := time.LoadLocation(tt.zone)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-			// When asking for its next runs in Stockholm
-			runs := cron.NextRuns(utc(tt.after), stockholm, len(tt.want))
+			// When asking for its next runs in the case's zone
+			runs := cron.NextRuns(utc(tt.after), zone, len(tt.want))
 
-			// Then they are the expected Stockholm times
+			// Then they are the expected times in that zone
 			got := make([]string, len(runs))
 			for i, run := range runs {
 				got[i] = run.Format(time.RFC3339)
