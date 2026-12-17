@@ -52,6 +52,7 @@ describe("useUsage", () => {
     ["a factory is null", { status: 200, body: { factories: [null], pullRequests: [] } }],
     ["a factory's station is not a name", { status: 200, body: { factories: [{ ...feature, stations: [1] }], pullRequests: [] } }],
     ["a PR's ref is a number", { status: 200, body: usageBody([{ ...wirePr, ref: 7 }]) }],
+    ["a PR's tokens are a list", { status: 200, body: usageBody([{ ...wirePr, tokens: [] }]) }],
     ["a PR's tokens hold a text", { status: 200, body: usageBody([{ ...wirePr, tokens: { build: "many" } }]) }],
   ] satisfies [string, Answer][])("Given two PRs loaded When the page opens again and %s Then the two PRs are kept", async (_case, refusal) => {
     // Given

@@ -520,6 +520,7 @@ function isPullRequestWire(value: unknown): boolean {
     isString(value.mergedAt) &&
     isNumber(value.changedLines) &&
     isObject(value.tokens) &&
+    !Array.isArray(value.tokens) &&
     Object.values(value.tokens).every(isNumber)
   );
 }
