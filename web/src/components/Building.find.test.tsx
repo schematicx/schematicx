@@ -99,6 +99,7 @@ describe("Building find", () => {
 
     // Then
     expect(matchedFloors()).toEqual(["floor-full", "floor-minimal"]);
+    expect(highlightedDots()).toEqual(["bld-dot-full-build", "bld-dot-minimal-approval"]);
     expect(screen.getByTestId("bld-matches-full").textContent).toBe("1 found");
     expect(screen.getByTestId("bld-matches-minimal").textContent).toBe("1 found");
   });

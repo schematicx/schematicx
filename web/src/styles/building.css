@@ -50,6 +50,11 @@
 .bld-block {
   fill: var(--bld-block);
 }
+.bld-block.wait {
+  fill: none;
+  stroke: var(--bld-block);
+  stroke-dasharray: 4 3;
+}
 .bld-tick {
   stroke: var(--t4);
 }

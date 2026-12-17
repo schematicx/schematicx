@@ -55,7 +55,7 @@ export interface FloorStats {
   failed: boolean;
 }
 
-/** The counts a floor's label shows, over every open work item of the factory, at an agent station or not. */
+/** The counts a floor's label shows, over every open work item of the factory. */
 export function floorStats(workItems: WorkItemWire[]): FloorStats {
   const open = workItems.filter(isOpen);
   return {
@@ -68,6 +68,8 @@ export function floorStats(workItems: WorkItemWire[]): FloorStats {
 export interface BlockView {
   station: string;
   title: string;
+  /** True for a wait station, which gets a block only while a work item waits there. */
+  wait: boolean;
   points: string;
   /** Every open work item at the station, in `openWorkItemsAt` order. */
   workItems: WorkItemWire[];
@@ -86,7 +88,7 @@ export interface FloorView {
   left: string;
   right: string;
   top: string;
-  /** One block per agent station, in definition order. */
+  /** One block per agent station and per wait station holding an open work item, in definition order. */
   blocks: BlockView[];
   tick: { x1: number; x2: number; y: number };
   stats: FloorStats;
@@ -119,9 +121,9 @@ export function buildingView(floors: FloorStations[]): BuildingView {
   const floorView = ({ key, stations, workItems = [] }: FloorStations, index: number): FloorView => {
     const z = index * GAP;
     const top = z + TH;
-    const agents = stations.filter((s) => s.kind === "agent");
-    const step = (W - 40) / Math.max(agents.length, 1);
-    const blocks = agents.map((station, j): BlockView => {
+    const shown = stations.filter((s) => s.kind === "agent" || openWorkItemsAt(workItems, s.name).length > 0);
+    const step = (W - 40) / Math.max(shown.length, 1);
+    const blocks = shown.map((station, j): BlockView => {
       const x0 = 20 + j * step;
       const x1 = x0 + step - 10;
       const [dotX, dotY] = project((x0 + x1) / 2, D / 2, top);
@@ -130,6 +132,7 @@ export function buildingView(floors: FloorStations[]): BuildingView {
       return {
         station: station.name,
         title: station.title,
+        wait: station.kind === "wait",
         points: pointsOf([project(x0, 42, top), project(x1, 42, top), project(x1, D - 42, top), project(x0, D - 42, top)]),
         workItems: here,
         dot: first ? workItemDot(first) : null,

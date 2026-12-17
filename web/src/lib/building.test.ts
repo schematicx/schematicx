@@ -187,7 +187,23 @@ describe("floorStats", () => {
     expect(stats).toEqual({ open: 2, needsYou: 1, failed: true });
   });
 
-  it("Given a work item waiting at a wait station When the building is laid out Then it is drawn at no block but counted open", () => {
+  it("Given a work item waiting at one of two wait stations When the building is laid out Then that wait station gets a wait block in definition order", () => {
+    // Given
+    const held = item("w-1", "approval", "needs-input", { waitingOn: "github", waitingFor: "person_approval" });
+    const floors = [{ key: "full", stations: [agent("build"), wait("approval"), wait("release"), agent("merge")], workItems: [held] }];
+
+    // When
+    const blocks = buildingView(floors).floors[0]!.blocks;
+
+    // Then
+    expect(blocks.map((b) => ({ station: b.station, wait: b.wait, workItems: b.workItems }))).toEqual([
+      { station: "build", wait: false, workItems: [] },
+      { station: "approval", wait: true, workItems: [held] },
+      { station: "merge", wait: false, workItems: [] },
+    ]);
+  });
+
+  it("Given a work item waiting at a wait station When the building is laid out Then it is counted open on its floor", () => {
     // Given
     const floors = [{ key: "full", stations: [agent("build"), wait("approval")], workItems: [item("w-1", "approval", "needs-input", { waitingOn: "github", waitingFor: "person_approval" })] }];
 
@@ -195,7 +211,6 @@ describe("floorStats", () => {
     const view = buildingView(floors);
 
     // Then
-    expect(view.floors[0]!.blocks.map((b) => b.workItems)).toEqual([[]]);
     expect(view.floors[0]!.stats).toEqual({ open: 1, needsYou: 1, failed: false });
   });
 });

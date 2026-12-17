@@ -313,7 +313,7 @@ export function Building({ floors, zoom = null, find = "" }: { floors: BuildingF
                 <polygon className="bld-side r" points={floor.right} />
                 <polygon className="bld-top" points={floor.top} />
                 {floor.blocks.map((block) => (
-                  <polygon key={block.station} className={`bld-block${blockFind(block)}`} data-testid={`floor-block-${floor.key}-${block.station}`} points={block.points}>
+                  <polygon key={block.station} className={`bld-block${block.wait ? " wait" : ""}${blockFind(block)}`} data-testid={`floor-block-${floor.key}-${block.station}`} points={block.points}>
                     <title>{block.title}</title>
                   </polygon>
                 ))}
