@@ -20,13 +20,16 @@ import (
 
 const notMergedRefusal = "cannot leave Implement yet: pull request #5 is not merged; call merge_pr first"
 
-// runMergeStation runs G-1's next agent, at a station that may list merge_pr, with script, with PR #5 as G-1's.
-func runMergeStation(t *testing.T, f fixture, script string) {
+// runMergeStation runs G-1's next agents, from a station that may list merge_pr, each with its script in turn, with
+// PR #5 as G-1's.
+func runMergeStation(t *testing.T, f fixture, scripts ...string) {
 	t.Helper()
 	setPR(t, f, 5)
-	scriptedClaude(t, script)
-	if err := f.runner.RunOnce(t.Context()); err != nil {
-		t.Fatalf("RunOnce: %v", err)
+	scriptedClaude(t, scripts...)
+	for range scripts {
+		if err := f.runner.RunOnce(t.Context()); err != nil {
+			t.Fatalf("RunOnce: %v", err)
+		}
 	}
 }
 
@@ -244,5 +247,42 @@ func TestRunOnce_ClosesAnOpenSubIssueInAnotherRepoInItsOwnRepo(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, closed(t, gh)); diff != "" {
 		t.Errorf("issues closed (-want +got):\n%s", diff)
+	}
+}
+
+func TestRunOnce_ClosesOutAWorkItemThatReachesEndThroughAStationAfterTheMerge(t *testing.T) {
+	// Given G-1 at implement, the merge station, which leads to verify and verify to end, with its reviewed open PR #5
+	// in a repo the factory merges without approval, and issue #7 with an open sub-issue #8 and a closed one #9
+	f, _ := mergeApprovalFixture(t, mergesWithoutReview, nil, "")
+	stations := f.runner.Definition.Factories[0].Stations
+	stations[0].Next = to("verify")
+	f.runner.Definition.Factories[0].Stations = append(stations,
+		definition.Station{Name: "verify", Prompt: "Verify the merge.", Next: to(run.End)})
+	gh, labels := withCloseOut(t, f)
+
+	// When the agent at implement calls merge_pr, then finish, and the agent at verify finishes
+	runMergeStation(t, f, "tool merge_pr '{}'\nfinish_ok", "finish_ok")
+
+	// Then G-1 reached end and #7 and #8 were closed as completed, #9 left alone, with factory:done on #7
+	assertDoneAtEnd(t, f)
+	assertClosedOut(t, gh, labels)
+}
+
+func TestRunOnce_DoesNotCloseOutAWorkItemThatReachesEndWithItsPROpen(t *testing.T) {
+	// Given G-1 at implement, the merge station, which leads to verify and verify to end, with its PR #5 open, and
+	// issue #7 with an open sub-issue #8
+	f := mergePRFixture(t, &mergeGitHub{pull: mergePull(branch, "open", false)}, "acme/widgets")
+	withStations(t, f, definition.Station{
+		Name: "implement", Tools: []definition.Tool{{Name: "merge_pr"}}, Next: to("verify"),
+	}, definition.Station{Name: "verify", Next: to(run.End)})
+	gh, _ := withCloseOut(t, f)
+
+	// When the agent at implement finishes without merging, and the agent at verify finishes
+	runMergeStation(t, f, "finish_ok", "finish_ok")
+
+	// Then G-1 reached end and no issue was closed
+	assertDoneAtEnd(t, f)
+	if got := closed(t, gh); len(got) != 0 {
+		t.Errorf("issues closed = %v, want none", got)
 	}
 }
