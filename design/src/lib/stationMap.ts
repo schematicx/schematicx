@@ -35,6 +35,9 @@ export interface MapArrow {
   kind: MapEdge["kind"];
   outcomes: string[];
   label: string | null;
+  /** The corners of the arrow's path, from its source's edge to its target's. */
+  points: Point[];
+  /** The SVG path data of `points`. */
   d: string;
   labelX: number;
   labelY: number;
@@ -139,8 +142,14 @@ function placeAll(nodes: string[], edges: MapEdge[], path: string[]): Map<string
 
 const at = (card: MapCard) => ({ cx: card.x + CARD_W / 2, cy: card.y + CARD_H / 2 });
 
+/** A point of an arrow's path, in map pixels. */
+export interface Point {
+  x: number;
+  y: number;
+}
+
 interface Route {
-  d: string;
+  points: Point[];
   labelX: number;
   labelY: number;
 }
@@ -160,7 +169,7 @@ function route(a: MapCard, b: MapCard, order: (name: string) => number, hasRever
     const x = ax + (hasReverse ? (down ? -15 : 15) : 0);
     const y1 = down ? a.y + CARD_H : a.y;
     const y2 = down ? b.y : b.y + CARD_H;
-    return { d: `M${x},${y1} L${x},${y2}`, labelX: x, labelY: mid(y1, y2) };
+    return { points: [{ x, y: y1 }, { x, y: y2 }], labelX: x, labelY: mid(y1, y2) };
   }
   if (a.row === b.row) {
     const forward = order(b.name) > order(a.name);
@@ -170,18 +179,18 @@ function route(a: MapCard, b: MapCard, order: (name: string) => number, hasRever
       const right = b.col > a.col;
       const x1 = right ? a.x + CARD_W : a.x;
       const x2 = right ? b.x : b.x + CARD_W;
-      return { d: `M${x1},${y} L${x2},${y}`, labelX: mid(x1, x2), labelY: y };
+      return { points: [{ x: x1, y }, { x: x2, y }], labelX: mid(x1, x2), labelY: y };
     }
     if (forward) {
       const top = a.y - 40;
-      return { d: `M${ax},${a.y} L${ax},${top} L${bx},${top} L${bx},${b.y}`, labelX: mid(ax, bx), labelY: top };
+      return { points: [{ x: ax, y: a.y }, { x: ax, y: top }, { x: bx, y: top }, { x: bx, y: b.y }], labelX: mid(ax, bx), labelY: top };
     }
     const bottom = bounds.bottom + 28;
     const right = b.col > a.col;
     const side = right ? bounds.right + 40 : bounds.left - 40;
     const entry = right ? b.x + CARD_W : b.x;
     return {
-      d: `M${ax},${a.y + CARD_H} L${ax},${bottom} L${side},${bottom} L${side},${y} L${entry},${y}`,
+      points: [{ x: ax, y: a.y + CARD_H }, { x: ax, y: bottom }, { x: side, y: bottom }, { x: side, y }, { x: entry, y }],
       labelX: mid(ax, side),
       labelY: bottom,
     };
@@ -189,29 +198,30 @@ function route(a: MapCard, b: MapCard, order: (name: string) => number, hasRever
   if (b.row > a.row) {
     const turn = a.y + CARD_H + 44;
     const enter = b.x + 40;
-    return { d: `M${ax},${a.y + CARD_H} L${ax},${turn} L${enter},${turn} L${enter},${b.y}`, labelX: mid(ax, bx), labelY: turn };
+    return { points: [{ x: ax, y: a.y + CARD_H }, { x: ax, y: turn }, { x: enter, y: turn }, { x: enter, y: b.y }], labelX: mid(ax, bx), labelY: turn };
   }
   const turn = Math.round(b.y + CARD_H + (a.y - b.y - CARD_H) / 2);
   const enter = b.x + 110;
-  return { d: `M${ax},${a.y} L${ax},${turn} L${enter},${turn} L${enter},${b.y + CARD_H}`, labelX: mid(ax, bx), labelY: turn };
+  return { points: [{ x: ax, y: a.y }, { x: ax, y: turn }, { x: enter, y: turn }, { x: enter, y: b.y + CARD_H }], labelX: mid(ax, bx), labelY: turn };
 }
 
 // Shifts a route sideways so it runs beside another between the same cards: its ends slide along the card edges they
 // touch, and its corners move both ways.
-function besideRoute({ d, labelX, labelY }: Route, by: number): Route {
-  const pts = [...d.matchAll(/[ML](-?\d+),(-?\d+)/g)].map((m) => ({ x: Number(m[1]), y: Number(m[2]) }));
-  const last = pts.length - 1;
-  const moved = pts.map((p, i) => {
+function besideRoute({ points, labelX, labelY }: Route, by: number): Route {
+  const last = points.length - 1;
+  const moved = points.map((p, i) => {
     if (i !== 0 && i !== last) return { x: p.x + by, y: p.y + by };
-    const other = pts[i === 0 ? 1 : last - 1]!;
+    const other = points[i === 0 ? 1 : last - 1]!;
     return p.x === other.x ? { x: p.x + by, y: p.y } : { x: p.x, y: p.y + by };
   });
-  return { d: moved.map((p, i) => `${i === 0 ? "M" : "L"}${p.x},${p.y}`).join(" "), labelX: labelX + by, labelY: labelY + by };
+  return { points: moved, labelX: labelX + by, labelY: labelY + by };
 }
+
+const pathOf = (points: Point[]) => points.map((p, i) => `${i === 0 ? "M" : "L"}${p.x},${p.y}`).join(" ");
 
 function openEndRoute(source: MapCard, index: number): Route {
   const x = source.x + 25 + (index % 4) * 33;
-  return { d: `M${x},${source.y + CARD_H} L${x},${source.y + CARD_H + 40}`, labelX: x, labelY: source.y + CARD_H + 50 };
+  return { points: [{ x, y: source.y + CARD_H }, { x, y: source.y + CARD_H + 40 }], labelX: x, labelY: source.y + CARD_H + 50 };
 }
 
 function toCard(name: string, station: MapStation | undefined, { col, row }: Place): MapCard {
@@ -272,13 +282,17 @@ export function stationMap(stations: MapStation[], edges: MapEdge[]): StationMap
   const arrows: MapArrow[] = [...grouped.values()].map(({ from, to, kind, outcomes }) => {
     const plain = arrowRoute(from, to);
     const shared = kind === "spawn" && nextPairs.has(`${from}\u0000${to}`);
+    const { points, labelX, labelY } = shared ? besideRoute(plain, SPAWN_BESIDE) : plain;
     return {
       from,
       to,
       kind,
       outcomes,
       label: outcomes.length > 0 ? outcomes.join(" · ") : null,
-      ...(shared ? besideRoute(plain, SPAWN_BESIDE) : plain),
+      points,
+      d: pathOf(points),
+      labelX,
+      labelY,
     };
   });
 

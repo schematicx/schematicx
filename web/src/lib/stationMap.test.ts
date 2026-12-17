@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MapEdgeWire, MapStationWire } from "../types";
-import { CARD_H, CARD_W, stationMap } from "./stationMap";
+import { CARD_H, CARD_W, stationMap, type MapCard, type Point } from "./stationMap";
 
 type Map = ReturnType<typeof stationMap>;
 
@@ -11,7 +11,11 @@ const namesInRow = (map: Map, row: number) =>
   map.cards.filter((c) => c.row === row).sort((a, b) => a.col - b.col).map((c) => c.name);
 const card = (map: Map, name: string) => map.cards.find((c) => c.name === name)!;
 const arrow = (map: Map, from: string, to: string) => map.arrows.find((a) => a.from === from && a.to === to)!;
-const points = (d: string) => [...d.matchAll(/[ML](-?\d+),(-?\d+)/g)].map((m) => ({ x: Number(m[1]), y: Number(m[2]) }));
+// A point on the outline of a card, where an arrow leaves or enters it.
+const onEdge = (c: MapCard, p: Point) => {
+  const inside = p.x >= c.x && p.x <= c.x + CARD_W && p.y >= c.y && p.y <= c.y + CARD_H;
+  return inside && (p.x === c.x || p.x === c.x + CARD_W || p.y === c.y || p.y === c.y + CARD_H);
+};
 
 // The shape of a factory with a spec step: triage sends work by size, review loops through fix, a wait station holds.
 const STATIONS: MapStationWire[] = [
@@ -200,7 +204,7 @@ describe("stationMap", () => {
     it.each([
       ["side by side", [next("build", "fix"), spawn("build", "fix")]],
       ["with fix below build", [next("build", "review"), next("review", "end"), next("build", "fix"), spawn("build", "fix")]],
-    ])("Given a next and a spawn edge from build to fix %s When laid out Then their lines share no point", (_, pair) => {
+    ])("Given a next and a spawn edge from build to fix %s When laid out Then their lines share no point and both end on the cards", (_, pair) => {
       // Given
       const both = [station("build"), station("review"), station("fix")];
 
@@ -208,9 +212,13 @@ describe("stationMap", () => {
       const map = stationMap(both, pair);
 
       // Then
-      const [solid, dashed] = ["next", "spawn"].map((kind) => map.arrows.find((a) => a.from === "build" && a.to === "fix" && a.kind === kind)!);
-      const solidPoints = new Set(points(solid!.d).map((p) => `${p.x},${p.y}`));
-      expect(points(dashed!.d).filter((p) => solidPoints.has(`${p.x},${p.y}`))).toEqual([]);
+      const [solid, dashed] = ["next", "spawn"].map((kind) => map.arrows.find((a) => a.from === "build" && a.to === "fix" && a.kind === kind)!.points);
+      const [start, end] = [dashed!.at(0)!, dashed!.at(-1)!];
+      expect([onEdge(card(map, "build"), start), onEdge(card(map, "fix"), end)]).toEqual([true, true]);
+      expect([start, end]).not.toContainEqual(solid!.at(0));
+      expect([start, end]).not.toContainEqual(solid!.at(-1));
+      const solidPoints = new Set(solid!.map((p) => `${p.x},${p.y}`));
+      expect(dashed!.filter((p) => solidPoints.has(`${p.x},${p.y}`))).toEqual([]);
     });
 
     it("Given a spawn edge that would make a longer chain When laid out Then the longest path still follows next edges only", () => {
@@ -239,7 +247,7 @@ describe("stationMap", () => {
       const map = stationMap(chain, edges);
 
       // Then
-      const pts = points(arrow(map, "end", "e").d);
+      const pts = arrow(map, "end", "e").points;
       const lowest = Math.max(...map.cards.map((c) => c.y + CARD_H));
       expect(Math.max(...pts.map((p) => p.y))).toBeGreaterThan(lowest);
       expect(pts.at(-1)!.x).toBe(card(map, "e").x + CARD_W);
@@ -254,7 +262,7 @@ describe("stationMap", () => {
       const map = stationMap(stations, edges);
 
       // Then
-      const pts = points(arrow(map, "side", "end").d);
+      const pts = arrow(map, "side", "end").points;
       expect(card(map, "side").row).toBe(card(map, "end").row);
       expect(Math.max(...pts.map((p) => p.y))).toBeGreaterThan(Math.max(...map.cards.map((c) => c.y + CARD_H)));
     });
@@ -267,7 +275,7 @@ describe("stationMap", () => {
       const map = stationMap(chain, edges);
 
       // Then
-      const pts = points(arrow(map, "a", "e").d);
+      const pts = arrow(map, "a", "e").points;
       expect(pts[0]!.y).toBe(card(map, "a").y + CARD_H);
       expect(pts.at(-1)!.y).toBe(card(map, "e").y);
     });
@@ -280,7 +288,7 @@ describe("stationMap", () => {
       const map = stationMap(chain, edges);
 
       // Then
-      const pts = points(arrow(map, "c", "a").d);
+      const pts = arrow(map, "c", "a").points;
       const lowest = Math.max(...map.cards.map((c) => c.y + CARD_H));
       const leftmost = Math.min(...map.cards.map((c) => c.x));
       expect(card(map, "c").row).toBe(card(map, "a").row);
@@ -297,7 +305,7 @@ describe("stationMap", () => {
       const map = stationMap(chain, edges);
 
       // Then
-      const pts = points(arrow(map, "end", "a").d);
+      const pts = arrow(map, "end", "a").points;
       expect(pts[0]!.y).toBe(card(map, "end").y);
       expect(pts.at(-1)!.y).toBe(card(map, "a").y + CARD_H);
     });
