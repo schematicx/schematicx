@@ -7,11 +7,13 @@ import { WorkItemPage, type BackToFactory } from "./components/WorkItemPage";
 import { AgentChat } from "./components/AgentChat";
 import { OfflineBanner } from "./components/OfflineBanner";
 import { MetricsPage } from "./components/MetricsPage";
+import { IssuesPage } from "./components/IssuesPage";
 import { chatAgent } from "./lib/agents";
 import { NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat } from "./lib/workItems";
 import type { AgentSummary, WorkItemDetail } from "./data/types";
 import { METRICS_START, NO_USAGE, type Usage, metricsHash, metricsRouteFromHash, useUsage } from "./lib/usage";
 import { useRoute, type Route } from "./router";
+import { ISSUES_START, issuesHash, issuesRouteFromHash } from "./lib/issues";
 import { POLL_INTERVAL_MS, useAnswer } from "./lib/useAnswer";
 import { overviewRouteFromHash } from "./lib/overviewRoute";
 import { findFromHash } from "./lib/search";
@@ -25,6 +27,7 @@ import "./styles/map.css";
 import "./styles/building.css";
 import "./styles/edit.css";
 import "./styles/metrics.css";
+import "./styles/issues.css";
 
 export { POLL_INTERVAL_MS } from "./lib/useAnswer";
 
@@ -62,6 +65,24 @@ function WorkItems({ api, query }: { api: Api; query: string }) {
       repositories={list.repositories}
       factoryLabel={list.factoryLabel}
       triggerLabel={list.triggerLabel}
+    />
+  );
+}
+
+function Issues({ api }: { api: Api }) {
+  const { answer, offline } = useAnswer(
+    useCallback(() => api.getWorkItems(), [api]),
+    { poll: true },
+  );
+  if (!answer) return offline ? <OfflineBanner /> : null;
+  const route = issuesRouteFromHash(window.location.hash) ?? ISSUES_START;
+  return (
+    <IssuesPage
+      items={answer.list.items}
+      route={route}
+      onRoute={(next) => {
+        window.location.hash = issuesHash(next);
+      }}
     />
   );
 }
@@ -267,6 +288,7 @@ function Metrics({ usage }: { usage: Usage }) {
 
 function Page({ api, route, usage }: { api: Api; route: Route; usage: Usage }) {
   if (route.page === "metrics") return <Metrics usage={usage} />;
+  if (route.page === "issues") return <Issues api={api} />;
   if (route.page === "overview") {
     const overview = overviewRouteFromHash(window.location.hash);
     const factory = overview?.factory ?? null;

@@ -33,6 +33,7 @@ import {
   SHAPED_LAYOUT,
   SPAWN_WAITS,
   TRIGGER_LABEL,
+  WAITING_ITEM,
   WORK_ITEMS,
   WORK_ITEM_DETAILS,
 } from "./sample";
@@ -176,7 +177,9 @@ function workItemAnswer(route: Route): Record<string, Answer> {
 
 function workItemsAnswer(route: Route): Answer {
   const body: WorkItemsResponse = {
-    items: route.flags.has("empty") ? [] : [...(route.flags.has("scheduled") ? [SCHEDULED_ITEM] : []), ...WORK_ITEMS].map(toWire),
+    items: route.flags.has("empty")
+      ? []
+      : [...(route.flags.has("scheduled") ? [SCHEDULED_ITEM] : []), ...(route.page === "issues" ? [WAITING_ITEM] : []), ...WORK_ITEMS].map(toWire),
     repos: REPOSITORIES,
     factoryLabel: FACTORY_LABEL,
     triggerLabel: TRIGGER_LABEL,
@@ -307,7 +310,7 @@ function quietStreams(failing: boolean): StreamFactory {
 /**
  * The server as the fixtures page shows it: signed out on `#token…`, and signing in as `state=` says.
  * The flag `empty` empties the work items list; `github-error` makes GitHub unreadable; `scheduled` adds a scheduled
- * work item at the top of the list.
+ * work item at the top of the list. On `#issues` the list also holds WAITING_ITEM, so every status has a row.
  * `#work-item/<id>` answers from the sample's work item details, 404 for any other id, and each agent with the
  * work item's run, or with its own from EARLIER_AGENT_CHATS; Retry answers 204, and a reply 202 to a waiting agent,
  * 409 to any other. A work item in SPAWN_WAITS waits on that many of its spawned agents.
