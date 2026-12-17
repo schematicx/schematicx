@@ -70,10 +70,8 @@ func callAskPerson(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 		return ToolResult{}, err
 	}
 	parked = true
-	if s.run.Spawner == nil {
-		entry.Seq = entrySeq
-		s.runner.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry})
-		s.runner.Events.Publish(Event{WorkItem: ref, Seq: waitSeq, Status: Waiting})
-	}
+	entry.Seq = entrySeq
+	s.runner.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry, Agent: s.run.spawnAgent()})
+	s.runner.Events.Publish(Event{WorkItem: ref, Seq: waitSeq, Status: Waiting, Agent: s.run.spawnAgent()})
 	return ToolResult{Text: "Your turn ends now: stop without writing anything more."}, nil
 }

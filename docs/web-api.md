@@ -10,9 +10,11 @@ needs a session, and times are UTC RFC 3339.
   agent finished there or at a wait station, where no agent runs and `agents` has none (see
   [engine.md](engine.md)); like done and failed, it then has no `elapsedSeconds`. A held
   work item also has `waitingOn`, who it waits on (`github`), `waitingFor`, the station's `waits_for` value
-  (`pr_merged`), and `waitingPr`, its PR's number; the three are left out otherwise.
-- An agent in `agents` is `running`, `waiting`, `done` or `failed`. A waiting agent asked the person a question
-  through `ask_person`; it has no `endedAt`, as its run goes on once the person replies.
+  (`pr_merged`), and `waitingPr`, its PR's number; the three are left out otherwise. A work item whose latest run
+  waits on the agents it spawned is `running`, not `needs-input`: the work goes on in its spawns.
+- An agent in `agents` is `running`, `waiting`, `done` or `failed`, and a spawned agent not started yet is `queued`.
+  A waiting agent asked the person a question through `ask_person`, or waits on the agents it spawned; it has no
+  `endedAt`, as its run goes on once the person replies or its spawns have ended.
 
 ## The page
 
@@ -22,17 +24,24 @@ A work item's page shows one Timeline row per agent: each visit to a station is 
 `GET /api/work-items/{id}` answers the work item with:
 
 - `run`: the current agent's run, the latest run of the work item, with its entries.
-- `agents`: `[{ station, number, status, startedAt, endedAt?, outcome?, short? }]`, one per agent, in the order the
-  agents first started. Each is at the state of its latest run, so a retried agent appears once, with its retry's
-  status. A queued run shows `running`. `endedAt` is there once the run ended; `outcome` and `short`, what the agent
-  handed in through `finish`, only on a done agent, and `outcome` only at a station with more than one exit.
+- `agents`: `[{ station, number, status, startedAt, endedAt?, outcome?, short?, parent?, title? }]`, one per agent, in
+  the order the agents first started, spawned agents among them. Each is at the state of its latest run, so a retried
+  agent appears once, with its retry's status. A queued run on the main line shows `running`; a queued spawned agent
+  shows `queued`, with `startedAt` when it was spawned. `endedAt` is there once the run ended; `outcome` and `short`,
+  what the agent handed in through `finish`, only on a done agent, and `outcome` only at a station with more than one
+  exit. A spawned agent has `parent`, `{ station, number }` of the agent that spawned it, and `title`, the part of the
+  work it was given; an agent on the main line has neither.
+- `waitingOnSpawns`: how many of its spawns the latest run has not collected the results of while it waits on them
+  through `wait`, else 0.
 
 A work item without a run yet answers one running agent at its station, number 1, started when it was admitted.
 
+Each spawned agent has its own chat page, `#work-item/<id>/agent=<station>-<number>`, as any agent has.
+
 ## The agent thread
 
-`GET /api/work-items/{id}/agents/{station}/{number}` answers that agent's latest run in the shape of `run` above:
-`{ startedAt, endedAt?, elapsedSeconds, failureReason?, entries }`. An unknown work item, station or number, or a
+`GET /api/work-items/{id}/agents/{station}/{number}` answers that agent's latest run, a spawned agent's too, in the
+shape of `run` above: `{ startedAt, endedAt?, elapsedSeconds, failureReason?, entries }`. An unknown work item, station or number, or a
 number that is not a positive integer, answers 404 `{ "error": "no such agent" }`.
 
 The current agent's thread grows live through `GET /api/work-items/{id}/events`; an earlier agent's thread has ended
@@ -64,3 +73,7 @@ agent finished sends the `done` entry, then `status: waiting`, and stays open; a
 after its entries too. When the wait ends it sends the `event` entry, then the `moved` event, or `status: done` at
 `end`. A move into a wait station, where no agent runs, sends `moved` with `number: 0`, then `status: waiting`, and
 stays open. Only `done` and `failed` end the stream.
+
+A spawned agent's entries and statuses arrive on the same stream, each with `agent: { station, number }` naming it;
+events of the main line have no `agent`. A spawned agent's `done` or `failed` status ends only that agent's run, so the
+stream stays open.

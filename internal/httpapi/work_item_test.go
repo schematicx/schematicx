@@ -24,6 +24,8 @@ type workItemDetailResponse struct {
 	Run    runWire     `json:"run"`
 	Agents []agentWire `json:"agents"`
 	PR     *prWire     `json:"pr"`
+	// WaitingOnSpawns has no omitempty, so a missing field fails the decode instead of reading as 0.
+	WaitingOnSpawns *int `json:"waitingOnSpawns"`
 }
 
 // prWire mirrors the pr field of WorkItemDetailResponse in web/src/types.ts.
@@ -143,6 +145,7 @@ func TestGetWorkItem_AnswersTheRunWithItsEntriesAndTheChangeCount(t *testing.T) 
 			Station: "implement", Number: 1, Status: "done", StartedAt: "2026-12-16T08:52:00Z",
 			EndedAt: "2026-12-16T08:57:00Z",
 		}},
+		WaitingOnSpawns: new(0),
 	}
 	if diff := cmp.Diff(want, decodeDetail(t, body)); diff != "" {
 		t.Errorf("work item (-want +got):\n%s", diff)
@@ -219,6 +222,7 @@ func TestGetWorkItem_ShowsAWorkItemWithoutARunAsRunningSinceItsAdmission(t *test
 		Agents: []agentWire{{
 			Station: "implement", Number: 1, Status: "running", StartedAt: "2026-12-16T08:55:00Z",
 		}},
+		WaitingOnSpawns: new(0),
 	}
 	if diff := cmp.Diff(want, decodeDetail(t, body)); diff != "" {
 		t.Errorf("work item (-want +got):\n%s", diff)
@@ -570,5 +574,64 @@ func TestGetWorkItem_ShowsAWaitingRunsAgentAsWaitingWithItsQuestionEntry(t *test
 	}
 	if diff := cmp.Diff(wantEntries, got.Run.Entries); diff != "" {
 		t.Errorf("entries (-want +got):\n%s", diff)
+	}
+}
+
+func TestGetWorkItem_CountsTheSpawnsBuildWaitsOnAndDoesNotNeedInput(t *testing.T) {
+	// Given a session and G-1 whose build 1 spawned two reviews and waits on them
+	f := newServer(t)
+	build, _, _ := insertBuildWithTwoReviews(t, f)
+	if _, err := f.store.ParkRunOnSpawns(t.Context(), build); err != nil {
+		t.Fatalf("park on spawns: %v", err)
+	}
+
+	// When getting G-1 and listing the work items
+	code, body := getAuthed(t, f, "/api/work-items/G-1")
+	listCode, listBody := getAuthed(t, f, "/api/work-items")
+
+	// Then G-1 waits on 2 spawns and is running, not needs-input, in both answers, and build 1 is waiting
+	if code != http.StatusOK || listCode != http.StatusOK {
+		t.Fatalf("GET G-1 = %d %q, GET list = %d %q, want 200", code, body, listCode, listBody)
+	}
+	got := decodeDetail(t, body)
+	items := decodeWorkItems(t, listBody).Items
+	if len(items) != 1 {
+		t.Fatalf("items = %+v, want G-1 alone", items)
+	}
+	shown := []any{*got.WaitingOnSpawns, got.Status, items[0].Status, got.Agents[0].Status}
+	if diff := cmp.Diff([]any{2, "running", "running", "waiting"}, shown); diff != "" {
+		t.Errorf("waitingOnSpawns, status, listed status, build's status (-want +got):\n%s", diff)
+	}
+}
+
+func TestGetWorkItem_CountsNoSpawnsOnceBuildCollectedThem(t *testing.T) {
+	// Given a session and G-1 whose build 1 waited on two reviews, both done, and collected them
+	f := newServer(t)
+	build, review1, review2 := insertBuildWithTwoReviews(t, f)
+	if _, err := f.store.ParkRunOnSpawns(t.Context(), build); err != nil {
+		t.Fatalf("park on spawns: %v", err)
+	}
+	startSpawn(t, f, review2, start.Add(-6*time.Minute), "Reviewing the UI.")
+	for _, id := range []int64{review1, review2} {
+		done := entry(t, run.KindDone, run.EndData{At: "2026-12-16T08:59:00Z", Text: "Fine."}, start.Add(-time.Minute))
+		finish := run.Finish{Summary: "Fine.", Short: "fine"}
+		if _, _, err := f.store.EndRunWithEntry(t.Context(), id, done, run.Done, "", finish, start.Add(-time.Minute)); err != nil {
+			t.Fatalf("end spawn %d: %v", id, err)
+		}
+	}
+	if _, err := f.store.CollectSpawns(t.Context(), build); err != nil {
+		t.Fatalf("collect spawns: %v", err)
+	}
+
+	// When getting G-1
+	code, body := getAuthed(t, f, "/api/work-items/G-1")
+
+	// Then G-1 waits on no spawns and is running
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
+	}
+	got := decodeDetail(t, body)
+	if diff := cmp.Diff([]any{0, "running"}, []any{*got.WaitingOnSpawns, got.Status}); diff != "" {
+		t.Errorf("waitingOnSpawns and status (-want +got):\n%s", diff)
 	}
 }

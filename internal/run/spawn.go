@@ -185,9 +185,7 @@ func callWait(ctx context.Context, s ToolSet, _ json.RawMessage) (ToolResult, er
 		return ToolResult{}, err
 	}
 	parked = true
-	if s.run.Spawner == nil {
-		s.runner.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: Waiting})
-	}
+	s.runner.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: Waiting, Agent: s.run.spawnAgent()})
 	return ToolResult{Text: waitingOnSpawns}, nil
 }
 
@@ -202,9 +200,7 @@ func (r *Runner) collect(ctx context.Context, ws WaitingSpawner) (Collected, err
 	if err != nil {
 		return Collected{}, err
 	}
-	if ws.Spawn == nil {
-		r.Events.Publish(Event{WorkItem: ref, Seq: c.Seq, Status: Running})
-	}
+	r.Events.Publish(Event{WorkItem: ref, Seq: c.Seq, Status: Running, Agent: spawnAgent(ws.Spawn)})
 	return c, nil
 }
 
@@ -421,8 +417,10 @@ func finishSpawned(ctx context.Context, s ToolSet, box *finishBox, in map[string
 
 // endSpawned stores the spawned run runID of the work item ref as done with a done entry holding finish's summary when
 // reason is empty, else as failed with a failed entry saying reason. The work item stays where it is, so nothing moves,
-// no label changes and no wait is held; nothing is published, as the work item's shown run is on its main line.
-func (r *Runner) endSpawned(ctx context.Context, runID int64, ref, reason string, finish *Finish) error {
+// no label changes and no wait is held. It publishes the entry and the status for agent, and nothing when agent is nil.
+func (r *Runner) endSpawned(ctx context.Context, runID int64, ref string, agent *AgentRef, reason string,
+	finish *Finish,
+) error {
 	at := r.now()
 	var entry Entry
 	var err error
@@ -442,8 +440,14 @@ func (r *Runner) endSpawned(ctx context.Context, runID int64, ref, reason string
 	}
 	unlock := r.lockRef(ref)
 	defer unlock()
-	if _, _, err = r.Store.EndRunWithEntry(ctx, runID, entry, status, reason, result, at); err != nil {
+	entrySeq, endSeq, err := r.Store.EndRunWithEntry(ctx, runID, entry, status, reason, result, at)
+	if err != nil {
 		return err
+	}
+	if agent != nil {
+		entry.Seq = entrySeq
+		r.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry, Agent: agent})
+		r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: status, Agent: agent})
 	}
 	// Its spawner may be waiting on it alone.
 	r.Wake()

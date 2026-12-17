@@ -735,6 +735,8 @@ type WorkItemDetail struct {
 	PR *PullRequest
 	// WaitFor is what the work item is held at its station for, "" when it is not held.
 	WaitFor string
+	// WaitingOnSpawns is how many spawns of Run it has not collected while it waits on them, else 0.
+	WaitingOnSpawns int
 }
 
 // PullRequest is the number and URL of a work item's pull request.
@@ -796,6 +798,13 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 	detail.Entries, err = runEntries(ctx, q, runRow.ID)
 	if err != nil {
 		return WorkItemDetail{}, fmt.Errorf("read work item %s: %w", ref, err)
+	}
+	if r.Status == run.Waiting && r.WaitsOnSpawns {
+		n, err := q.CountUncollectedSpawns(ctx, sql.NullInt64{Int64: runRow.ID, Valid: true})
+		if err != nil {
+			return WorkItemDetail{}, fmt.Errorf("read work item %s: spawns: %w", ref, err)
+		}
+		detail.WaitingOnSpawns = int(n)
 	}
 	return detail, nil
 }

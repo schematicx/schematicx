@@ -75,11 +75,15 @@ fi`, review)
 	return spawnerStarts{dir: dir}
 }
 
-// statusesOf drains the events published so far on events and returns their statuses and whether any was a move.
+// statusesOf drains the events published so far on events and returns the statuses of the work item's main line and
+// whether any event was a move.
 func statusesOf(events <-chan run.Event) (statuses []run.Status, moved bool) {
 	for {
 		select {
 		case e := <-events:
+			if e.Agent != nil {
+				continue
+			}
 			if e.Moved != nil {
 				moved = true
 			}
@@ -133,6 +137,50 @@ func TestWait_ResumesTheSpawnerOnceWithEverySpawnsResultWhileTheWorkItemStaysAtI
 	wantPrompt := resultsIntro + labelResult + "\n\n" + docsResult + "\n</spawn_results>"
 	if diff := cmp.Diff(wantPrompt, starts.read(t, "prompt")); diff != "" {
 		t.Errorf("resumed prompt (-want +got):\n%s", diff)
+	}
+}
+
+func TestWait_PublishesEachSpawnsEntriesAndEndForItsAgent(t *testing.T) {
+	// Given G-1 at build, a build agent that spawns two reviews and waits, and review agents that finish approved
+	f := newFixture(t, "")
+	withSpawns(t, f)
+	f.runner.Events = &run.Events{}
+	events, unsubscribe := f.runner.Events.Subscribe("G-1")
+	defer unsubscribe()
+	waitingSpawner(t, reviewByMessage, labelSpawnArgs, docsSpawnArgs)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then each review's events name it as their agent and end with its done entry and done status
+	last := map[run.AgentRef][]string{}
+	for drained := false; !drained; {
+		select {
+		case e := <-events:
+			if e.Agent == nil {
+				continue
+			}
+			what := string(e.Status)
+			if e.Entry != nil {
+				what = e.Entry.Kind
+			}
+			last[*e.Agent] = append(last[*e.Agent], what)
+		default:
+			drained = true
+		}
+	}
+	got := map[run.AgentRef][]string{}
+	for agent, whats := range last {
+		got[agent] = whats[max(0, len(whats)-2):]
+	}
+	want := map[run.AgentRef][]string{
+		{Station: "review", Number: 1}: {run.KindDone, string(run.Done)},
+		{Station: "review", Number: 2}: {run.KindDone, string(run.Done)},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("last events per spawned agent (-want +got):\n%s", diff)
 	}
 }
 
