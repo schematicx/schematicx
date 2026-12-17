@@ -224,3 +224,47 @@ func insertFinishedWorkItem(t *testing.T, f fixture, letter, title string, statu
 		t.Fatalf("end run: %v", err)
 	}
 }
+
+func TestFactoryMap_CountsTheRunningAndQueuedSpawnedAgentsAtEachStation(t *testing.T) {
+	// Given a session and F-1 whose build run spawned implement agents: one running, one queued and one done
+	f := newFactoriesServer(t)
+	admitted := start.Add(-5 * time.Minute)
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "full", Letter: "F", Repo: "acme/widgets", Issue: 8, Title: "Still building", Body: "b",
+		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "build", CreatedAt: admitted,
+	})
+	build, _, err := f.store.StartRun(t.Context(), "F", 1, admitted,
+		entry(t, run.KindMessage, run.MessageData{Text: "Building."}, admitted))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	spawns := make([]int64, 3)
+	for i := range spawns {
+		if spawns[i], _, err = f.store.SpawnRun(t.Context(), build, "implement", "Implement a part", "Do it.", admitted); err != nil {
+			t.Fatalf("spawn implement %d: %v", i+1, err)
+		}
+	}
+	startSpawn(t, f, spawns[0], admitted, "Implementing.")
+	startSpawn(t, f, spawns[2], admitted, "Implementing.")
+	if _, err := f.store.EndRun(t.Context(), spawns[2], run.Done, "", admitted); err != nil {
+		t.Fatalf("end implement 3: %v", err)
+	}
+
+	// When getting full's map
+	code, body := getAuthed(t, f, "/api/factories/full/map")
+
+	// Then implement has 2 spawned and every other station 0
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/factories/full/map = %d %q, want 200", code, body)
+	}
+	var got factoryMapResponse
+	decodeStrict(t, body, &got)
+	spawned := map[string]int{}
+	for _, st := range got.Stations {
+		spawned[st.Name] = st.Spawned
+	}
+	want := map[string]int{"build": 0, "implement": 2, "merge": 0, "review": 0, "triage": 0}
+	if diff := cmp.Diff(want, spawned); diff != "" {
+		t.Errorf("spawned by station (-want +got):\n%s", diff)
+	}
+}
