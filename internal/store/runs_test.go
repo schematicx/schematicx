@@ -977,11 +977,12 @@ func TestRunWaitingMigration_KeepsEveryColumnOfTheRunsAndTheirEntries(t *testing
 	// When opening it with every migration
 	s, _ = openFS(t, path, migrationFiles)
 
-	// Then the run keeps every column, with no session or question, and its entry
+	// Then the run keeps every column, with no session or question, runs on claude as every run before codex did, and
+	// keeps its entry
 	d := detail(t, s)
 	want := run.Run{
 		ID: runID, Station: "review", Number: 2, Status: run.Done, FailureReason: "none", StartedAt: admitted,
-		EndedAt: admitted, InputTokens: 5, OutputTokens: 6,
+		EndedAt: admitted, InputTokens: 5, OutputTokens: 6, Provider: "claude",
 		Finish: run.Finish{Summary: "Did it.", Short: "did it", Outcome: "ok", Next: "end"},
 	}
 	if d.Run == nil {

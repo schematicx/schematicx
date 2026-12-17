@@ -55,6 +55,12 @@ type Run struct {
 	EndedAt      time.Time
 	InputTokens  int64
 	OutputTokens int64
+	// CacheReadTokens is the input read from the provider's cache, apart from InputTokens; claude's runs fold it in.
+	CacheReadTokens int64
+	// Provider is the CLI the run's agent ran on, definition.ProviderClaude or ProviderCodex; Model is the model it
+	// was given, empty for the CLI's default.
+	Provider string
+	Model    string
 	// Finish is zero unless the run ended done.
 	Finish Finish
 	// SessionID is claude's session of the run, empty until its stream names it.

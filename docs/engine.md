@@ -28,6 +28,54 @@ work item in start order. The prompt holds the same as a `<handoff>` block betwe
 agents are every visit other than the run's own, so a retry is handed exactly what the failed run was. The first
 station's first agent gets neither.
 
+## Running a codex station
+
+A station with `provider: codex` runs OpenAI's Codex CLI instead of `claude`, read-only. There is no fallback: when
+codex cannot run, the run fails and `claude` is not started. The run stores its provider, `codex`, and its model, the
+station's `model` or else the factory's.
+
+The engine runs `codex` from `PATH`, or the program the config's `codex_command` names, in the run's worktree:
+
+```
+codex exec --json --sandbox read-only --skip-git-repo-check
+  -c approval_policy="never"
+  -c mcp_servers.schematicx.url="http://<listen>/mcp/<token>"
+  -c mcp_servers.schematicx.tool_timeout_sec=<time limit in seconds>
+  -c mcp_servers.schematicx.default_tools_approval_mode="approve"
+  [--model <model>] -
+```
+
+Each `-c` value is one argument. The URL is the run's own MCP endpoint, as `claude` gets it in `--mcp-config`, with a
+wildcard listen host replaced by `127.0.0.1`; nothing is written to a file. The station's `tools` are not passed: codex
+gets its read-only sandbox and the factory's MCP tools. The prompt, the same as `claude`'s `-p`, goes to codex's stdin,
+which the closing `-` names.
+
+codex runs on the login `codex login` made on the machine. The engine removes `OPENAI_API_KEY` from codex's
+environment, so a key meant for something else is never billed, and it neither reads nor sets codex's own settings
+(`~/.codex`, `CODEX_HOME`).
+
+codex's JSONL stream becomes the run's entries:
+
+| Line | Becomes |
+|---|---|
+| `thread.started` | The run's session: its `thread_id`. |
+| `item.started`, an `mcp_tool_call` | A tools entry named after the tool, with its arguments as for `claude`; `report` gives the entry `claude`'s `report` gives. |
+| `item.started`, a `command_execution` | A tools entry `Bash` with the command. |
+| `item.completed`, an `agent_message` | A message entry; the last one is checked for `I stopped:` as for `claude`. |
+| `turn.completed` | The turn's usage: input is `input_tokens` less `cached_input_tokens`, cache read is `cached_input_tokens`, and output is `output_tokens`. |
+| `turn.failed`, `error` | The run's failure reason: the message, cut to 300 characters, or `codex reported an error`. |
+
+Any other line is skipped. Usage is summed over the run's turns and stored with each `turn.completed`; a run whose
+stream never completed a turn stores no usage.
+
+A codex run fails with:
+
+- `cannot start codex: <error>` when the program is missing or does not start;
+- `codex exited with code N: <stderr>`, the last 2,000 characters of what it printed to stderr, or `no output`;
+- `stopped at the time limit of <limit>`, as for `claude`, which stops codex;
+- `the agent ended its turn without calling finish` when codex exits without finish. A codex run gets no finish
+  reminder turn.
+
 ## finish
 
 The agent ends its visit by calling `finish` with a summary, a short phrase and, at a station whose `next` is a map,
