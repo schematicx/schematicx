@@ -169,6 +169,15 @@ func TestCreateSubissue_RefusesMalformedInputWithItsOwnMessage(t *testing.T) {
 		},
 		{"empty do", `{"title":"T","why":"y","do":[],"done_when":["w"]}`, doRefusal},
 		{"do with an item that is not a string", `{"title":"T","why":"y","do":["step",42],"done_when":["w"]}`, doRefusal},
+		{"do with a null item", `{"title":"T","why":"y","do":["step",null],"done_when":["w"]}`, doRefusal},
+		{
+			"done_when with a null item", `{"title":"T","why":"y","do":["d"],"done_when":["w",null]}`,
+			"done_when must list at least one check that tells the task is done, each a string.",
+		},
+		{
+			"not_included with a null item", `{"title":"T","why":"y","do":["d"],"done_when":["w"],"not_included":[null]}`,
+			"not_included lists strings, one per thing left out.",
+		},
 		{
 			"empty done_when", `{"title":"T","why":"y","do":["d"],"done_when":[""]}`,
 			"done_when must list at least one check that tells the task is done, each a string.",

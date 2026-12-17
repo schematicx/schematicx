@@ -160,7 +160,7 @@ func readSubissueInput(args json.RawMessage) (subissueInput, string) {
 		{"not_included", "not_included lists strings, one per thing left out.", &in.NotIncluded},
 	}
 	for _, d := range decode {
-		if raw, ok := fields[d.name]; ok && json.Unmarshal(raw, d.into) != nil {
+		if raw, ok := fields[d.name]; ok && decodeField(raw, d.into) != nil {
 			return in, d.refusal
 		}
 	}
@@ -184,6 +184,26 @@ func readSubissueInput(args json.RawMessage) (subissueInput, string) {
 		}
 	}
 	return in, ""
+}
+
+// decodeField decodes raw into into, refusing a null item of a list, which json would decode as an empty string.
+func decodeField(raw json.RawMessage, into any) error {
+	list, ok := into.(*[]string)
+	if !ok {
+		return json.Unmarshal(raw, into)
+	}
+	var items []*string
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return err
+	}
+	*list = (*list)[:0]
+	for _, item := range items {
+		if item == nil {
+			return errors.New("a list item is null")
+		}
+		*list = append(*list, *item)
+	}
+	return nil
 }
 
 func nonEmpty(items []string) []string {
