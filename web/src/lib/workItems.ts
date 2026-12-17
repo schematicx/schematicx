@@ -1,5 +1,6 @@
 import type { AgentSummary, ChatEntry, WorkItemDetail, WorkItemStatus, WorkItemSummary } from "../data/types";
 import { bannerOf } from "./banner";
+import { providerLine } from "./provider";
 import { clockText, elapsedText } from "./time";
 import type {
   AgentRefWire,
@@ -96,19 +97,27 @@ function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): Cha
   }
 }
 
+/** A run's entries as its chat shows them, after a line naming the provider for a codex run. */
+function runChat(issue: number, run: RunWire, timeZone?: string): ChatEntry[] {
+  const chat = run.entries.map((entry) => toChatEntry(issue, entry, timeZone));
+  const line = providerLine(run);
+  return line === undefined ? chat : [{ kind: "provider", text: line }, ...chat];
+}
+
 /** The chat of an agent's run that is not running, as given by the agent endpoint, times in `timeZone`. */
 export function toAgentChat(issue: number, run: RunWire, timeZone?: string): ChatEntry[] {
-  return run.entries.map((entry) => toChatEntry(issue, entry, timeZone));
+  return runChat(issue, run, timeZone);
 }
 
 function toAgentSummary(wire: AgentWire, timeZone?: string): AgentSummary {
-  const { station, number, status, startedAt, endedAt, outcome, short, parent, title } = wire;
+  const { station, number, status, startedAt, endedAt, outcome, short, parent, title, provider } = wire;
   const agent: AgentSummary = {
     station,
     number,
     status: status === "queued" ? status : shownStatus(status),
     startTime: clockText(startedAt, timeZone),
     duration: endedAt ? elapsedText((Date.parse(endedAt) - Date.parse(startedAt)) / 1000) : "",
+    provider,
   };
   if (endedAt !== undefined) agent.endTime = clockText(endedAt, timeZone);
   if (outcome !== undefined) agent.outcome = outcome;
@@ -121,7 +130,7 @@ function toAgentSummary(wire: AgentWire, timeZone?: string): AgentSummary {
 /** A wire work item with its run as its page and chat show it, times in `timeZone` (default local). */
 export function toWorkItemDetail(wire: WorkItemDetailResponse, timeZone?: string): WorkItemDetail {
   const { run, agents, pr, ...item } = wire;
-  const chat = run.entries.map((entry) => toChatEntry(wire.issue, entry, timeZone));
+  const chat = runChat(wire.issue, run, timeZone);
   if (wire.status === "running") chat.push({ kind: "thinking" });
   const elapsed = elapsedText(run.elapsedSeconds);
   const issue = run.entries.find((entry) => entry.kind === "issue");

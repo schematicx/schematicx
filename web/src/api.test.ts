@@ -4,6 +4,7 @@ import { strictFetch } from "./lib/strictFetch";
 import type { AgentResponse } from "./types";
 
 const BUILD_1: AgentResponse = {
+  provider: "claude",
   startedAt: "2026-12-16T08:40:00Z",
   endedAt: "2026-12-16T08:45:00Z",
   elapsedSeconds: 300,
