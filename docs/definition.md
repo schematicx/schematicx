@@ -71,6 +71,24 @@ The prompt.
 
 **Station kinds.** An agent station has a prompt: an agent runs there, and it may have any of the keys above, `waits_for` included, in which case the wait comes after the agent finishes. A wait station has `waits_for` and no prompt (front matter only): no agent runs there, the work item only waits. So a wait station has exactly one `next`, a station name or `end`, never an outcome map, and no `tools`, `starts_on`, `model` or `spawns`; `check` refuses each of these naming its key.
 
+## Schedules
+
+`starts_on.schedule` is a five-field cron string (minute, hour, day of month, month, day of week) or one of the macros `@yearly`, `@annually`, `@monthly`, `@weekly`, `@daily`, `@midnight` and `@hourly`. A field takes `*`, lists (`0,30`), ranges (`1-5`), steps (`*/15`, `5/20`, `10-30/10`), month names `JAN`..`DEC` and weekday names `SUN`..`SAT`; `?` is allowed in the two day fields only, and both `0` and `7` are Sunday. A date matches when both its day of month and its day of week match, so `0 9 13 * FRI` runs only on Friday the 13th. Times are read in the server's `schedule_zone`.
+
+```yaml
+# config.yaml
+schedule_zone: Europe/Stockholm   # an IANA zone name, one for the whole server; default UTC
+```
+
+`check` refuses, under `starts_on.schedule`:
+
+- text that is not five fields or a known macro: `starts_on schedule must be a five-field cron string such as "0 6 * * *" or a macro such as @daily, got "<text>"`;
+- a malformed field: `starts_on schedule is not a valid cron string "<text>": <why>`;
+- a schedule with no run, such as `0 0 30 2 *`: `starts_on schedule "<text>" never runs`;
+- a schedule that runs more often than every 5 minutes over its next 500 runs from 2026-01-01T00:00Z in UTC: `starts_on schedule "<text>" can run twice within N minutes; the minimum gap between runs is 5 minutes`.
+
+`starts_on.repos` needs a schedule. With `--home`, `check` reads the home's `config.yaml`, if it has one, and refuses a repo in `repos` the config does not serve; `start` always does. After `ok <folder>`, `check` prints the next three runs of each scheduled station, as `schedule <station> (<text>, <zone>): <t1>, <t2>, <t3>` in RFC 3339, in the home's `schedule_zone`, or UTC without a home config.
+
 A work item at a station carries the GitHub label `factory:<station name>`. At the end it gets `factory:done`. Schematicx creates no labels: `schematicx check <folder>` lists every label the definition needs (each station's, each trigger label, `factory:done`, and `factory:<key>` and the `subissue_done_label` per factory), and a person creates them in the repo.
 
 ## What follows from the tools

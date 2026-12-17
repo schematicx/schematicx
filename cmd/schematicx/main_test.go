@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/schematicx/schematicx/internal/config"
 )
 
 func runCommand(args ...string) (code int, stdout, stderr string) {
@@ -100,7 +103,7 @@ func TestCheck_NamesTheDefinitionOfEachProblemAcrossTwoDefinitions(t *testing.T)
 
 	// When checking both, as check does for every folder under examples/
 	var stdout, stderr bytes.Buffer
-	code := check([]string{first, second}, &stdout, &stderr, slog.New(slog.DiscardHandler))
+	code := check(checkOptions{now: time.Now}, []string{first, second}, &stdout, &stderr, slog.New(slog.DiscardHandler))
 
 	// Then each problem names its own definition folder
 	want := filepath.Join(first, "factories/minimal/factory.yaml") + ": color: required key is missing\n" +
@@ -172,6 +175,142 @@ func TestCheck_FailsOnAWaitStationWithTools(t *testing.T) {
 	if code != 1 || stdout != "" || !strings.HasPrefix(stderr, wantPrefix) {
 		t.Errorf("check = %d, stdout %q, stderr %q; want 1, empty, prefix %q", code, stdout, stderr, wantPrefix)
 	}
+}
+
+func TestCheck_RefusesABadScheduleWithItsMessage(t *testing.T) {
+	tests := []struct {
+		schedule string
+		want     string
+	}{
+		{"0 9 * *", `must be a five-field cron string such as "0 6 * * *" or a macro such as @daily, got "0 9 * *"`},
+		{"0 25 * * *", `is not a valid cron string "0 25 * * *": hour 25 is out of range 0-23`},
+		{"0 0 30 2 *", `"0 0 30 2 *" never runs`},
+		{"* * * * *", "can run twice within 1 minutes"},
+		{"0,3 * * * *", "can run twice within 3 minutes"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.schedule, func(t *testing.T) {
+			// Given a station that starts on the schedule
+			dir := writeScheduledDefinition(t, "schedule: \""+tt.schedule+"\"")
+
+			// When checking it
+			code, stdout, stderr := runCommand("check", dir)
+
+			// Then it prints the problem under starts_on.schedule with the message and exits 1
+			prefix := filepath.Join(dir, "factories/minimal/stations/nightly.md") + ": starts_on.schedule: starts_on schedule "
+			if code != 1 || stdout != "" || !strings.HasPrefix(stderr, prefix) || !strings.Contains(stderr, tt.want) {
+				t.Errorf("check = %d, stdout %q, stderr %q; want 1 and %q", code, stdout, stderr, tt.want)
+			}
+		})
+	}
+}
+
+func TestCheck_LoadsASchedule(t *testing.T) {
+	for _, text := range []string{"*/5 * * * *", "@daily"} {
+		t.Run(text, func(t *testing.T) {
+			// Given a station that starts on the schedule
+			dir := writeScheduledDefinition(t, "schedule: \""+text+"\"")
+
+			// When checking it
+			code, stdout, stderr := runCommand("check", dir)
+
+			// Then it prints ok and exits 0
+			if code != 0 || !strings.HasPrefix(stdout, "ok "+dir+"\n") {
+				t.Errorf("check = %d, stdout %q, stderr %q; want 0 and ok", code, stdout, stderr)
+			}
+		})
+	}
+}
+
+func TestCheck_RefusesReposWithoutASchedule(t *testing.T) {
+	// Given a station that names repos and starts on a label
+	dir := writeScheduledDefinition(t, "label: ready, repos: [acme/widgets]")
+
+	// When checking it
+	code, stdout, stderr := runCommand("check", dir)
+
+	// Then it prints the problem under starts_on.repos and exits 1
+	prefix := filepath.Join(dir, "factories/minimal/stations/nightly.md") + ": starts_on.repos: "
+	if code != 1 || stdout != "" || !strings.HasPrefix(stderr, prefix) {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 1 and prefix %q", code, stdout, stderr, prefix)
+	}
+}
+
+func TestCheck_WithAHomeRefusesARepoTheConfigDoesNotServe(t *testing.T) {
+	// Given a home serving only acme/widgets and a schedule on acme/other
+	home := writeCheckHome(t, "")
+	dir := writeScheduledDefinition(t, "schedule: \"@daily\", repos: [acme/other]")
+
+	// When checking it with the home
+	code, stdout, stderr := runCommand("check", "--home", home, dir)
+
+	// Then it prints the problem naming the repo and exits 1
+	prefix := filepath.Join(dir, "factories/minimal/stations/nightly.md") + ": starts_on.repos: "
+	if code != 1 || stdout != "" || !strings.HasPrefix(stderr, prefix) || !strings.Contains(stderr, "acme/other") {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 1 naming acme/other", code, stdout, stderr)
+	}
+}
+
+func TestCheck_PrintsTheNextThreeRunsInTheHomesScheduleZone(t *testing.T) {
+	// Given a home with schedule_zone Europe/Stockholm and a station that runs at nine
+	home := writeCheckHome(t, "Europe/Stockholm")
+	dir := writeScheduledDefinition(t, "schedule: \"0 9 * * *\", repos: [acme/widgets]")
+	now := func() time.Time { return time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC) }
+
+	// When checking it with the home at noon UTC on 28 March 2026
+	var stdout, stderr bytes.Buffer
+	code := check(checkOptions{home: home, now: now}, []string{dir}, &stdout, &stderr, slog.New(slog.DiscardHandler))
+
+	// Then after ok it prints the next three nine o'clocks in Stockholm, across the change to summer time
+	want := "ok " + dir + "\nschedule nightly (0 9 * * *, Europe/Stockholm): " +
+		"2026-03-29T09:00:00+02:00, 2026-03-30T09:00:00+02:00, 2026-03-31T09:00:00+02:00\n"
+	if code != 0 || !strings.HasPrefix(stdout.String(), want) {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 0 and prefix %q", code, stdout.String(), stderr.String(), want)
+	}
+}
+
+func TestCheck_PrintsTheNextThreeRunsInUTCWithoutAHomeConfig(t *testing.T) {
+	// Given a home without config.yaml and a station that runs at nine
+	home := t.TempDir()
+	dir := writeScheduledDefinition(t, "schedule: \"0 9 * * *\"")
+	now := func() time.Time { return time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC) }
+
+	// When checking it with the home
+	var stdout, stderr bytes.Buffer
+	code := check(checkOptions{home: home, now: now}, []string{dir}, &stdout, &stderr, slog.New(slog.DiscardHandler))
+
+	// Then after ok it prints the next three nine o'clocks in UTC
+	want := "ok " + dir + "\nschedule nightly (0 9 * * *, UTC): " +
+		"2026-03-29T09:00:00Z, 2026-03-30T09:00:00Z, 2026-03-31T09:00:00Z\n"
+	if code != 0 || !strings.HasPrefix(stdout.String(), want) {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 0 and prefix %q", code, stdout.String(), stderr.String(), want)
+	}
+}
+
+// writeScheduledDefinition writes a one-station definition whose station nightly has the given starts_on entries.
+func writeScheduledDefinition(t *testing.T, startsOn string) string {
+	t.Helper()
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolor: red\n")
+	writeFile(t, dir, "factories/minimal/stations/nightly.md", "---\nstarts_on: { "+startsOn+" }\nnext: end\n---\nN.\n")
+	return dir
+}
+
+// writeCheckHome writes a home whose config serves only acme/widgets, in zone when it is not empty.
+func writeCheckHome(t *testing.T, zone string) string {
+	t.Helper()
+	home := t.TempDir()
+	cfg := config.Config{
+		Repos:           []config.Repo{{Path: t.TempDir(), GitHub: "acme/widgets"}},
+		Definition:      filepath.Join(home, "definition"),
+		SessionIdleDays: 90,
+		MaxWorking:      2,
+		ScheduleZone:    zone,
+	}
+	if err := config.Write(filepath.Join(home, "config.yaml"), cfg); err != nil {
+		t.Fatal(err)
+	}
+	return home
 }
 
 func writeFile(t *testing.T, dir, name, content string) {
