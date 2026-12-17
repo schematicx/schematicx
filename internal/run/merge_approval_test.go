@@ -1,0 +1,208 @@
+package run_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/workitem"
+)
+
+// Recreates the approval cases of MergeStationTest, MergeOriginTest and RepoPolicyOriginTest of the old engine at
+// 723c29a5.
+
+// mergesAfterApproval is a repo.yaml that lets the factory merge once a person approved.
+const mergesAfterApproval = "merge: factory\nreview: person_approval\n"
+
+// approvalHold is merge_pr's answer when PR #5 still needs a person's approval.
+const approvalHold = "Not merged yet: Pull request #5 needs a person's approval at its head commit. It merges once a " +
+	"person approves it on GitHub. The run is over and the work item waits for the approval: end your turn without " +
+	"another tool call."
+
+func ghReview(login, state, commit string) map[string]any {
+	return map[string]any{"user": map[string]any{"login": login}, "state": state, "commit_id": commit}
+}
+
+// mergeApprovalFixture is G-1, filed by origin (none when nil), at implement, which lists merge_pr, with a run queued
+// there after a review approved its open PR #5 at its head abc, in a repo the factory may merge whose default branch
+// has repoYAML. The gizmo factory has a station triage whose create_issue has originApproval as its approval setting.
+// alice is trusted and factory-bot is the factory's own login.
+func mergeApprovalFixture(t *testing.T, repoYAML string, origin *workitem.Origin, originApproval string) (fixture,
+	*mergeGitHub,
+) {
+	t.Helper()
+	gh := &mergeGitHub{pull: mergePull(branch, "open", false), files: map[string]string{"main": repoYAML}}
+	f := withMergePR(t, newFixtureForItem(t, "", workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button",
+		Body: "The save button has no label.", Author: "octocat", IssueCreatedAt: now.Add(-time.Hour),
+		Station: "implement", CreatedAt: now.Add(-time.Minute), Origin: origin,
+	}, nil), gh, "acme/widgets")
+	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
+	stations := &f.runner.Definition.Factories[0].Stations
+	*stations = append(*stations, definition.Station{
+		Name: "triage", Prompt: "Triage.", Next: to("implement"),
+		Tools: []definition.Tool{{Name: "create_issue", Settings: definition.ToolSettings{Approval: originApproval}}},
+	})
+	reviewedThenQueued(t, f, "abc")
+	return f, gh
+}
+
+// reviewedThenQueued stores a finished review of G-1 that approved head and sent it on to implement, with the run
+// of implement's first agent queued there.
+func reviewedThenQueued(t *testing.T, f fixture, head string) {
+	t.Helper()
+	stations := &f.runner.Definition.Factories[0].Stations
+	*stations = append(*stations, definition.Station{
+		Name: "review", Prompt: "Review the PR.", Tools: []definition.Tool{{Name: "read_pr"}}, Next: to("implement"),
+	})
+	setStation(t, f, "review")
+	at := now.Add(-time.Hour)
+	start, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID, _, err := f.store.StartRun(t.Context(), "G", 1, at, start)
+	if err != nil {
+		t.Fatalf("start review: %v", err)
+	}
+	done, err := run.NewEntry(run.KindDone, map[string]string{}, at.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish := run.Finish{Summary: "Reviewed.", Short: "reviewed", Next: "implement", ReviewedHead: head}
+	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, run.WaitStation{},
+		at.Add(time.Minute)); err != nil {
+		t.Fatalf("finish review: %v", err)
+	}
+}
+
+func TestMergePR_MergesOnlyWithATrustedApprovalOfTheCurrentHead(t *testing.T) {
+	tests := []struct {
+		name    string
+		reviews []map[string]any
+		merged  bool
+	}{
+		{name: "no review"},
+		{name: "trusted approval of the head", reviews: []map[string]any{ghReview("alice", "APPROVED", "abc")}, merged: true},
+		{name: "trusted approval of an older head", reviews: []map[string]any{ghReview("alice", "APPROVED", "old1")}},
+		{name: "untrusted approval of the head", reviews: []map[string]any{ghReview("mallory", "APPROVED", "abc")}},
+		{name: "the factory's own approval", reviews: []map[string]any{ghReview("factory-bot", "APPROVED", "abc")}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a repo whose repo.yaml says review: person_approval, G-1 with no origin, and the case's reviews
+			f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+			gh.setReviews(tt.reviews...)
+
+			// When the agent calls merge_pr
+			answer := mergeRunOnce(t, f)
+
+			// Then an approved PR merges pinned to its head; any other is held for a person's approval, unmerged
+			if tt.merged {
+				want := []map[string]string{{"merge_method": "squash", "sha": "abc"}}
+				if diff := cmp.Diff(want, gh.mergesAsked()); diff != "" {
+					t.Errorf("merges asked (-want +got):\n%s", diff)
+				}
+				return
+			}
+			if answer.IsError || answer.Content[0].Text != approvalHold {
+				t.Errorf("answer = %+v, want %q", answer, approvalHold)
+			}
+			if d := detail(t, f.store); d.WaitFor != run.WaitPersonApproval || d.Item.Station != "implement" {
+				t.Errorf("G-1 at %s waits for %q, want held at implement for person_approval", d.Item.Station, d.WaitFor)
+			}
+			if asked := gh.mergesAsked(); len(asked) != 0 {
+				t.Errorf("merges asked = %v, want none", asked)
+			}
+		})
+	}
+}
+
+func TestMergePR_RefusesAPRATrustedPersonRequestedChangesOn(t *testing.T) {
+	// Given a repo that needs a person's approval, and alice's change request after her approval of abc
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	gh.setReviews(ghReview("alice", "APPROVED", "abc"), ghReview("alice", "CHANGES_REQUESTED", "abc"))
+
+	// When the agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then it is refused because a person requested changes, and nothing merged
+	want := "a person requested changes on pull request #5, so it is not approved. Do not work around this."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+	if asked := gh.mergesAsked(); len(asked) != 0 {
+		t.Errorf("merges asked = %v, want none", asked)
+	}
+}
+
+func TestMergePR_LetsTheOriginStationsApprovalSettingDecideOverTheRepos(t *testing.T) {
+	triage := &workitem.Origin{Factory: "gizmo", Station: "triage"}
+	tests := []struct {
+		name     string
+		repoYAML string
+		origin   *workitem.Origin
+		approval string
+		held     bool
+	}{
+		{name: "origin says none, repo person_approval", repoYAML: mergesAfterApproval, origin: triage, approval: "none"},
+		{
+			name: "origin says person_approval, repo none", repoYAML: mergesWithoutReview, origin: triage,
+			approval: "person_approval", held: true,
+		},
+		{name: "origin without a setting, repo person_approval", repoYAML: mergesAfterApproval, origin: triage, held: true},
+		{name: "no origin, repo none", repoYAML: mergesWithoutReview},
+		{name: "no origin, repo person_approval", repoYAML: mergesAfterApproval, held: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given G-1 with the case's origin and repo.yaml, reviewed at its head, and no person's approval
+			f, gh := mergeApprovalFixture(t, tt.repoYAML, tt.origin, tt.approval)
+
+			// When the agent calls merge_pr
+			mergeRunOnce(t, f)
+
+			// Then G-1 is held for person_approval with nothing merged when approval is required, else it merged
+			d := detail(t, f.store)
+			if held := d.WaitFor == run.WaitPersonApproval; held != tt.held {
+				t.Errorf("G-1 waits for %q, want held %t", d.WaitFor, tt.held)
+			}
+			if merged := len(gh.mergesAsked()) == 1; merged == tt.held {
+				t.Errorf("merges asked = %v, want merged %t", gh.mergesAsked(), !tt.held)
+			}
+		})
+	}
+}
+
+func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhichThenMergesIt(t *testing.T) {
+	// Given G-1 held at implement for a person's approval, and alice then approving its head abc
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	mergeRunOnce(t, f)
+	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
+
+	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.runner)
+	answer := mergeRunOnce(t, f)
+
+	// Then G-1 went back to implement under a new agent, and PR #5 merged pinned to abc
+	var implement []visit
+	for _, v := range visitsOf(t, f, "G", 1) {
+		if v.Station == "implement" {
+			implement = append(implement, v)
+		}
+	}
+	if len(implement) != 2 || implement[0].Next != "implement" || implement[1].Number != 2 {
+		t.Errorf("implement visits = %+v, want the held one leading back to implement and a second agent", implement)
+	}
+	if diff := cmp.Diff([]map[string]string{{"merge_method": "squash", "sha": "abc"}}, gh.mergesAsked()); diff != "" {
+		t.Errorf("merges asked (-want +got):\n%s", diff)
+	}
+	if !strings.HasPrefix(answer.Content[0].Text, "Merged pull request #5") {
+		t.Errorf("answer = %+v, want the merge", answer)
+	}
+}

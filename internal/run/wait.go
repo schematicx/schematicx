@@ -161,6 +161,15 @@ func threadsNeedingReply(threads []github.ReviewThread, trusted func(string) boo
 // review of each trusted login other than tokenLogin, none requests changes and one approves headSHA. A COMMENTED
 // review does not replace an earlier verdict. Recreates approvalFrom of the old engine at 723c29a5.
 func approvalFrom(reviews []github.Review, headSHA string, trusted func(login string) bool, tokenLogin string) bool {
+	approved, _ := verdictOf(reviews, headSHA, trusted, tokenLogin)
+	return approved
+}
+
+// verdictOf is approvalFrom's verdict on reviews, with changesRequested set when a trusted login's latest verdict
+// requests changes.
+func verdictOf(reviews []github.Review, headSHA string, trusted func(login string) bool, tokenLogin string) (
+	approved, changesRequested bool,
+) {
 	latest := map[string]github.Review{}
 	for _, rv := range reviews {
 		if rv.State != reviewApproved && rv.State != reviewChangesRequested {
@@ -171,16 +180,15 @@ func approvalFrom(reviews []github.Review, headSHA string, trusted func(login st
 		}
 		latest[strings.ToLower(rv.Author)] = rv
 	}
-	approved := false
 	for _, rv := range latest {
 		if rv.State == reviewChangesRequested {
-			return false
+			return false, true
 		}
 		if rv.CommitID == headSHA {
 			approved = true
 		}
 	}
-	return approved
+	return approved, false
 }
 
 const (
