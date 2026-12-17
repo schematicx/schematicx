@@ -252,6 +252,9 @@ func callFinish(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	if refusal := s.needsPush(ctx); refusal != "" {
 		return refused(refusal), nil
 	}
+	if refusal, err := s.needsMerged(ctx, next); err != nil || refusal != "" {
+		return refused(refusal), err
+	}
 	f := Finish{
 		Summary: withNextLine(truncateRunes(summary, summaryLimit), next), Short: short, Outcome: outcome, Next: next,
 	}
@@ -278,6 +281,42 @@ func (s ToolSet) leadsToMerge(next string) bool {
 	factory, _, _ := s.runner.findStation(s.run.Factory, s.station.Name)
 	merge, ok := definition.MergeStation(factory)
 	return ok && merge.Name == next
+}
+
+// needsMerged is why a finish toward next is refused at the factory's merge station: next is End and the work item's
+// PR is not merged, or cannot be read. A work item without a PR has nothing to merge. The error is only a failing store.
+func (s ToolSet) needsMerged(ctx context.Context, next string) (string, error) {
+	if next != End || !s.runner.isMergeStation(s.run.Factory, s.station.Name) {
+		return "", nil
+	}
+	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
+	if err != nil || number == 0 {
+		return "", err
+	}
+	title := stationTitle(s.station.Name)
+	if s.runner.Pulls == nil {
+		return fmt.Sprintf("cannot leave %s yet: pull request #%d cannot be read, as no GitHub client is set up", title,
+			number), nil
+	}
+	pr, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
+	if err != nil {
+		return fmt.Sprintf("cannot leave %s yet: pull request #%d could not be read (%s); call finish again", title,
+			number, firstLine(err.Error(), err)), nil
+	}
+	if !pr.Merged {
+		return fmt.Sprintf("cannot leave %s yet: pull request #%d is not merged; call merge_pr first", title, number), nil
+	}
+	return "", nil
+}
+
+// isMergeStation reports whether station is the merge station of factory.
+func (r *Runner) isMergeStation(factory, station string) bool {
+	f, _, ok := r.findStation(factory, station)
+	if !ok {
+		return false
+	}
+	merge, ok := definition.MergeStation(f)
+	return ok && merge.Name == station
 }
 
 // reviewedHead is the head commit of the work item's PR, which a passing review approves, or why finish is refused
