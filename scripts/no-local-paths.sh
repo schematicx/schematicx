@@ -10,11 +10,11 @@ if git grep -nE '/Users/[^/<]+/|/home/[^/<]+/|[A-Za-z]:\\Users\\[^\\<]+\\' -- . 
 fi
 
 # Before looking for addresses, each line loses what is allowed: URL credentials (scheme://user:pass@), the SSH user
-# of an scp-like remote (git@host:), which is not a person, and addresses at the RFC 2606 example domains.
+# of an scp-like remote (git@host:path), which is not a person, and addresses at the RFC 2606 example domains.
 addresses=$(git grep -nIE '@[A-Za-z0-9-]+\.' -- . ':!scripts/no-local-paths.sh' |
   sed -E \
-    -e 's#[A-Za-z][A-Za-z0-9+.-]*://[^/@[:space:]]*@#://#g' \
-    -e 's#git@[A-Za-z0-9.-]+:#:#g' \
+    -e 's,[A-Za-z][A-Za-z0-9+.-]*://[^/?#@[:space:]]*@,://,g' \
+    -e 's,(^|[^A-Za-z0-9._%+-])git@[A-Za-z0-9.-]+:([^[:space:]]),\1:\2,g' \
     -e 's#[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)*example\.(com|org|net)(\.?([^A-Za-z0-9.-]|$))#\3#g' |
   grep -E '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}')
 if [ -n "$addresses" ]; then

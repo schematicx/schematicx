@@ -57,6 +57,15 @@ expect_fails_naming_line "mailto address" "$(printf '<a href="mailto:%s@%s">' ja
 # Given an address whose local part is git, outside an SSH remote
 expect_fails_naming_line "git address" "$(printf 'write to %s@%s' git company.io)"
 
+# Given an address in a URL's query string
+expect_fails_naming_line "query address" "$(printf 'https://%s?email=%s@%s' company.io jane.doe company.io)"
+
+# Given an address whose local part ends in git, followed by a colon
+expect_fails_naming_line "address ending in git" "$(printf 'Contact %s@%s: urgent' digit company.io)"
+
+# Given an address whose local part is git, followed by a colon and a space
+expect_fails_naming_line "git address before colon" "$(printf 'Ask %s@%s: now' git company.io)"
+
 # Given an absolute home path
 expect_fails_naming_line "home path" "$(printf 'see /%s/%s/x' home alice)"
 
