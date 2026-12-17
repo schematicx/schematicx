@@ -50,7 +50,9 @@ wildcard listen host replaced by `127.0.0.1`; nothing is written to a file. The 
 gets its read-only sandbox and the factory's MCP tools. The prompt, the same as `claude`'s `-p`, goes to codex's stdin,
 which the closing `-` names. A turn that goes on in the run's thread (the finish reminder, a
 reply to `ask_person`, a spawner woken by its spawns) adds `resume <thread id>` after the flags, with its own prompt on
-stdin; a run with no stored thread starts a fresh `exec` with that prompt instead.
+stdin; a run with no stored thread starts a fresh `exec` with that prompt instead. A Retry of a failed codex run is a
+new run that carries the failed run's thread and resumes it with the prompt a fresh start gets; claude's retry starts a
+new session.
 
 codex runs on the login `codex login` made on the machine. The engine removes `OPENAI_API_KEY` from codex's
 environment, so a key meant for something else is never billed, and it neither reads nor sets codex's own settings

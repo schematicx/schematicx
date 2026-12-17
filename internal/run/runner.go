@@ -632,9 +632,9 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agen
 	case resume.Prompt != "":
 		return runID, agentStart{resume: &resumeTurn{session: resume.Session, prompt: resume.Prompt}}, nil
 	case hasHandoff:
-		return runID, agentStart{handoff: &data}, nil
+		return runID, agentStart{handoff: &data, thread: resume.Session}, nil
 	}
-	return runID, agentStart{}, nil
+	return runID, agentStart{thread: resume.Session}, nil
 }
 
 // runStarted runs the agent of the started run runID of w as start says, and ends the run. Its error is only a failing
@@ -813,6 +813,8 @@ type agentStart struct {
 	handoff *HandoffData
 	resume  *resumeTurn
 	spawn   *QueuedSpawn
+	// thread is the codex thread a fresh start resumes with its prompt: a codex retry's, the failed run's thread.
+	thread string
 }
 
 // resumeTurn resumes claude's session with prompt, adding to usage, the tokens the run used so far. inPlace goes on
@@ -925,6 +927,10 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			prompt += handoffBlock(*start.handoff) + "\n\n"
 		}
 		prompt += finishSection(station)
+		if provider == definition.ProviderCodex {
+			session = start.thread
+			t.session.stored = session != ""
+		}
 	}
 	var args []string
 	if provider == definition.ProviderCodex {

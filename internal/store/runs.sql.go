@@ -38,6 +38,20 @@ func (q *Queries) BumpWorkItemSeqForRun(ctx context.Context, id int64) (int64, e
 	return seq, err
 }
 
+const carryRunSession = `-- name: CarryRunSession :exec
+UPDATE runs SET session_id = ? WHERE id = ?
+`
+
+type CarryRunSessionParams struct {
+	SessionID string
+	ID        int64
+}
+
+func (q *Queries) CarryRunSession(ctx context.Context, arg CarryRunSessionParams) error {
+	_, err := q.db.ExecContext(ctx, carryRunSession, arg.SessionID, arg.ID)
+	return err
+}
+
 const clearWaitOfRun = `-- name: ClearWaitOfRun :execrows
 UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_run_id = NULL
 WHERE wait_run_id = ?1 AND wait_for != ''

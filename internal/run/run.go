@@ -299,8 +299,9 @@ type Wait struct {
 	Answered []string
 }
 
-// QueuedResume is how a queued run resumes its agent's claude session instead of starting fresh: the session and the
-// prompt of the resuming turn, both "" for a fresh start.
+// QueuedResume is how a queued run resumes its agent's session instead of starting fresh: the session and the prompt
+// of the resuming turn, both "" for a fresh start. A codex retry has the failed run's thread and no prompt: it resumes
+// the thread with the prompt a fresh start gets.
 type QueuedResume struct {
 	Session string
 	Prompt  string

@@ -183,13 +183,13 @@ func resumeHeldRun(ctx context.Context, q *Queries, runID int64, event run.Entry
 	return eventSeq, endSeq, nil
 }
 
-// QueuedResume returns how the queued run of the work item letter-number resumes its agent's claude session, zero when
-// it starts fresh or the work item has no queued run.
+// QueuedResume returns how the queued run of the work item letter-number resumes its agent's session: its session and
+// resume prompt, a session without a prompt for a codex retry, zero when it starts fresh or there is no queued run.
 func (s *Store) QueuedResume(ctx context.Context, letter string, number int) (run.QueuedResume, error) {
 	row, err := New(s.reader).QueuedRunResume(ctx, QueuedRunResumeParams{
 		Letter: workitem.NormalLetter(letter), Number: int64(number),
 	})
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && row.ResumePrompt == "") {
+	if errors.Is(err, sql.ErrNoRows) {
 		return run.QueuedResume{}, nil
 	}
 	if err != nil {

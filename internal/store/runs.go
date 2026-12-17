@@ -76,24 +76,35 @@ func queueRun(ctx context.Context, q *Queries, letter string, number int, after 
 	if run.Status(latest.Status) != after {
 		return 0, run.ErrStatusDiffers
 	}
-	return queueAgent(ctx, q, workItemID, latest.Station, latest.AgentNumber, at)
-}
-
-// queueAgent adds a queued run of agent number at station to the work item and bumps its seq, which it returns.
-func queueAgent(ctx context.Context, q *Queries, workItemID int64, station string, number int64, at time.Time) (
-	int64, error,
-) {
-	runID, err := q.InsertQueuedRun(ctx, InsertQueuedRunParams{
-		WorkItemID: workItemID, StartedAt: formatTime(at), Station: station, AgentNumber: number,
-	})
+	runID, seq, err := queueAgent(ctx, q, workItemID, latest.Station, latest.AgentNumber, at)
 	if err != nil {
 		return 0, err
 	}
-	seq, err := q.BumpWorkItemSeqForRun(ctx, runID)
-	if err != nil {
-		return 0, fmt.Errorf("bump seq: %w", err)
+	// A codex retry resumes the failed run's thread; claude's retry starts a new session, so it carries none.
+	if latest.Provider == "codex" && latest.SessionID != "" {
+		if err := q.CarryRunSession(ctx, CarryRunSessionParams{SessionID: latest.SessionID, ID: runID}); err != nil {
+			return 0, fmt.Errorf("carry session: %w", err)
+		}
 	}
 	return seq, nil
+}
+
+// queueAgent adds a queued run of agent number at station to the work item and bumps its seq, and returns the run's
+// id and the seq.
+func queueAgent(ctx context.Context, q *Queries, workItemID int64, station string, number int64, at time.Time) (
+	runID, seq int64, err error,
+) {
+	runID, err = q.InsertQueuedRun(ctx, InsertQueuedRunParams{
+		WorkItemID: workItemID, StartedAt: formatTime(at), Station: station, AgentNumber: number,
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	seq, err = q.BumpWorkItemSeqForRun(ctx, runID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("bump seq: %w", err)
+	}
+	return runID, seq, nil
 }
 
 // StartRun moves the queued run of the work item letter-number to running, or stores a new running run when it has
@@ -470,7 +481,7 @@ func moveWorkItem(ctx context.Context, q *Queries, runID int64, station string, 
 	if _, err := q.SetWorkItemStationForRun(ctx, SetWorkItemStationForRunParams{Station: station, ID: runID}); err != nil {
 		return nil, 0, fmt.Errorf("set station: %w", err)
 	}
-	seq, err := queueAgent(ctx, q, workItemID, station, number, at)
+	_, seq, err := queueAgent(ctx, q, workItemID, station, number, at)
 	if err != nil {
 		return nil, 0, err
 	}

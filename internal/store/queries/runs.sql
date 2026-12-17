@@ -55,6 +55,9 @@ SELECT * FROM work_items WHERE letter = ? AND number = ?;
 -- name: LatestRunOfWorkItem :one
 SELECT * FROM runs WHERE work_item_id = ? AND parent_run_id IS NULL ORDER BY id DESC LIMIT 1;
 
+-- name: CarryRunSession :exec
+UPDATE runs SET session_id = ? WHERE id = ?;
+
 -- name: ListRunEntries :many
 SELECT * FROM run_entries WHERE run_id = ? ORDER BY seq, id;
 

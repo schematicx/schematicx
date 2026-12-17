@@ -361,3 +361,41 @@ sed -n '$p' '`+stream+`'`)
 		t.Errorf("run = %+v, want done", r)
 	}
 }
+
+func TestRetry_ResumesTheFailedCodexRunsThreadWithTheNormalPrompt(t *testing.T) {
+	// Given a codex station whose codex names its thread and skips finish on its first two starts, failing the run,
+	// and calls finish on the next
+	f := newFixture(t, "")
+	codexStation(f, "")
+	starts := countingCodex(t, `[ "$n" -gt 2 ] && finish_ok
+`+codexStream(t))
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if r := detail(t, f.store).Run; r == nil || r.Status != run.Failed {
+		t.Fatalf("run = %+v, want failed", r)
+	}
+
+	// When the person retries the work item and the runner runs once
+	if err := f.runner.Retry(t.Context(), "G", 1); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the retry's codex resumed the failed run's thread with the prompt the first start got, and the run is done
+	calls := starts()
+	if len(calls) != 3 {
+		t.Fatalf("codex was started %d times, want 3", len(calls))
+	}
+	if !resumesThread(calls[2].args, codexThread) {
+		t.Errorf("retry's codex args = %q, want them to end resume %s -", calls[2].args, codexThread)
+	}
+	if calls[2].stdin != calls[0].stdin {
+		t.Errorf("retry's codex stdin = %q, want the first prompt %q", calls[2].stdin, calls[0].stdin)
+	}
+	if r := detail(t, f.store).Run; r == nil || r.Status != run.Done {
+		t.Errorf("run = %+v, want done", r)
+	}
+}
