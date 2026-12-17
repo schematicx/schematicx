@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Logo } from './Brand';
+import { useRoute } from '../router';
 
 export function Chevron() {
   return (
@@ -17,8 +18,9 @@ export function CheckIcon() {
   );
 }
 
-/** The sidebar: the Schematicx name and one tab. Nothing at the bottom. */
+/** The sidebar: the Schematicx name and the Overview and Work items tabs. Nothing at the bottom. */
 export function Sidebar() {
+  const overview = useRoute().page === 'overview';
   return (
     <aside className="sb" data-testid="sidebar">
       <div className="sb-head" data-testid="sidebar-header">
@@ -27,7 +29,17 @@ export function Sidebar() {
         <span className="sb-name" data-testid="sidebar-name">Schematicx</span>
       </div>
       <nav className="sb-nav" aria-label="Main">
-        <a className="sb-row" data-testid="nav-work-items" href="#work-items" aria-current="page">
+        <a className="sb-row" data-testid="nav-overview" href="#overview" aria-current={overview ? 'page' : undefined}>
+          <span className="sb-icon">
+            <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+              <rect x="2" y="2.5" width="5" height="4" rx="1" />
+              <rect x="9" y="9.5" width="5" height="4" rx="1" />
+              <path d="M4.5 6.5V11.5H9" />
+            </svg>
+          </span>
+          <span>Overview</span>
+        </a>
+        <a className="sb-row" data-testid="nav-work-items" href="#work-items" aria-current={overview ? undefined : 'page'}>
           <span className="sb-icon">
             <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
               <circle cx="8" cy="8" r="5.5" />
