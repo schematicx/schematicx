@@ -146,12 +146,12 @@ func TestRunOnce_AFailingLabelerStillMovesTheWorkItemAndRunsItsNextAgent(t *test
 	}
 }
 
-// startedAt records station as G-1's start station in SQL, with factory:ready as that station's trigger label.
-func startedAt(t *testing.T, f fixture, station string) {
+// startedAt records station as G-1's start station in SQL, with trigger as that station's trigger label.
+func startedAt(t *testing.T, f fixture, station, trigger string) {
 	t.Helper()
 	for i, st := range f.runner.Definition.Factories[0].Stations {
 		if st.Name == station {
-			f.runner.Definition.Factories[0].Stations[i].StartsOn.Label = "factory:ready"
+			f.runner.Definition.Factories[0].Stations[i].StartsOn.Label = trigger
 		}
 	}
 	db, err := sql.Open("sqlite", f.dbPath)
@@ -170,7 +170,7 @@ func TestRunOnce_AFinishToEndRemovesTheTriggerLabelOfTheStartStation(t *testing.
 	// issue labelled factory:gizmo, factory:ready and factory:a
 	f := newFixture(t, "")
 	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
-	startedAt(t, f, "a")
+	startedAt(t, f, "a", "factory:ready")
 	scriptedClaude(t, "finish_ok", "finish_ok")
 	labels := newIssueLabels("acme/widgets#7", "factory:gizmo", "factory:ready", "factory:a")
 	f.runner.Labels = labels
@@ -215,7 +215,7 @@ func TestCheckWaits_SettlingAWaitToEndRemovesTheTriggerLabelOfTheStartStation(t 
 	review := station("review", to(run.End))
 	review.WaitsFor = run.WaitPRMerged
 	withStations(t, f, review)
-	startedAt(t, f, "review")
+	startedAt(t, f, "review", "factory:ready")
 	setPR(t, f, 12)
 	gh.set("open", false, 0)
 	f.runner.Pulls = githubClient(t, gh)
@@ -230,5 +230,30 @@ func TestCheckWaits_SettlingAWaitToEndRemovesTheTriggerLabelOfTheStartStation(t 
 	// Then the issue carries factory:done and factory:gizmo, and no longer factory:ready or factory:review
 	if diff := cmp.Diff([]string{"factory:done", "factory:gizmo"}, labels.on("acme/widgets#7")); diff != "" {
 		t.Errorf("labels on acme/widgets#7 (-want +got):\n%s", diff)
+	}
+}
+
+func TestRunOnce_AFinishToEndKeepsATriggerLabelThatIsAlsoTheDoneOrFactoryLabel(t *testing.T) {
+	for _, trigger := range []string{"factory:done", "factory:gizmo"} {
+		t.Run(trigger, func(t *testing.T) {
+			// Given G-1 of factory gizmo started at station a by the trigger, a factory a → end, a claude that finishes,
+			// and an issue labelled factory:gizmo, factory:a and the trigger
+			f := newFixture(t, "")
+			withStations(t, f, station("a", to(run.End)))
+			startedAt(t, f, "a", trigger)
+			scriptedClaude(t, "finish_ok")
+			labels := newIssueLabels("acme/widgets#7", "factory:gizmo", "factory:a", trigger)
+			f.runner.Labels = labels
+
+			// When the runner runs once
+			if err := f.runner.RunOnce(t.Context()); err != nil {
+				t.Fatalf("RunOnce: %v", err)
+			}
+
+			// Then the issue still carries factory:done and factory:gizmo
+			if diff := cmp.Diff([]string{"factory:done", "factory:gizmo"}, labels.on("acme/widgets#7")); diff != "" {
+				t.Errorf("labels on acme/widgets#7 (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
