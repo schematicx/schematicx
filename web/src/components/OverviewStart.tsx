@@ -17,7 +17,7 @@ async function loadStart(api: Api): Promise<StartAnswer> {
   // A factory whose map is gone was removed after the list was read; it gets no floor.
   const floors = list.factories.flatMap((factory, i) => {
     const map = maps[i];
-    return map?.kind === "ok" ? [{ factory, stations: map.map.stations }] : [];
+    return map?.kind === "ok" ? [{ factory, stations: map.map.stations, workItems: map.map.workItemWires }] : [];
   });
   return { kind: "building", floors };
 }
