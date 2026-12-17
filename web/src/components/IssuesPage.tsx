@@ -1,12 +1,13 @@
 import type { WorkItemSummary } from "../data/types";
-import { ISSUE_EMPTY, ISSUE_STATUSES, type IssueStatus, type IssuesRoute, issueReason, issueRows, pillOf, statusCounts } from "../lib/issues";
-import { FilterRow, type FilterPicker } from "./FilterRow";
+import { defaultSort, ISSUE_SORTS, ISSUE_STATUSES, type IssueStatus, type IssuesRoute, issueEmpty, issueReason, issueRows, pillOf, statusCounts } from "../lib/issues";
+import { FilterRow, type FilterPicker, type FilterSort } from "./FilterRow";
 
 interface Props {
   /** Newest first, as GET /api/work-items lists them. */
   items: WorkItemSummary[];
   route: IssuesRoute;
-  onRoute: (route: IssuesRoute) => void;
+  /** `replace` asks for the current history entry to be replaced, so typing a search adds no entry per keystroke. */
+  onRoute: (route: IssuesRoute, how?: { replace: boolean }) => void;
 }
 
 // The old page's All dot is this fixed grey in both themes.
@@ -44,12 +45,13 @@ function IssueRow({ item }: { item: WorkItemSummary }) {
   );
 }
 
-/** Every work item as an issue, narrowed by a Status picker whose choice lives in the route. */
+/** Every work item as an issue, searched, narrowed by a Status picker and sorted, all kept in the route. */
 export function IssuesPage({ items, route, onRoute }: Props) {
-  const { status } = route;
+  const { status, q } = route;
+  const sort = route.sort ?? defaultSort(status);
   const counts = statusCounts(items);
-  const rows = issueRows(items, status);
-  const empty = ISSUE_EMPTY[status];
+  const rows = issueRows(items, status, { sort, q });
+  const empty = issueEmpty(status, q);
 
   const statusPicker: FilterPicker = {
     id: "issues-status",
@@ -69,6 +71,19 @@ export function IssuesPage({ items, route, onRoute }: Props) {
     })),
   };
 
+  const sortMenu: FilterSort = {
+    id: "issues-sort",
+    label: ISSUE_SORTS.find((s) => s.key === sort)?.label ?? "",
+    open: route.sortMenu,
+    onOpen: (open) => onRoute({ ...route, sortMenu: open }),
+    options: ISSUE_SORTS.map(({ key, label }) => ({
+      key,
+      label,
+      checked: sort === key,
+      onChoose: () => onRoute({ ...route, sort: key, sortMenu: false }),
+    })),
+  };
+
   return (
     <div className="is-root" data-testid="page-issues">
       <div className="bar" data-testid="page-bar">
@@ -76,7 +91,16 @@ export function IssuesPage({ items, route, onRoute }: Props) {
       </div>
       <div className="is-scroll">
         <div className="is-page">
-          <FilterRow pickers={[statusPicker]} />
+          <FilterRow
+            pickers={[statusPicker]}
+            search={{
+              id: "issues-search",
+              query: q,
+              placeholder: "Search issues",
+              onQuery: (query) => onRoute({ ...route, q: query }, { replace: true }),
+            }}
+            sort={sortMenu}
+          />
           <div className="is-list" data-testid="issues-list">
             {rows.length === 0 ? (
               <div className="is-empty" data-testid="issues-empty">

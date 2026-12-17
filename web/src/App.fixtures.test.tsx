@@ -250,7 +250,7 @@ test("Given the fixtures When #issues opens Then every work item is listed and t
   renderFixtures(hash);
 
   // Then
-  await waitFor(() => expect(issueRowIds()).toEqual(["w-15", "w-14", "w-13", "w-12", "w-11", "w-10", "w-9", "w-8", "w-7"]));
+  await waitFor(() => expect(issueRowIds()).toEqual(["w-7", "w-11", "w-13", "w-14", "w-15", "w-8", "w-9", "w-10", "w-12"]));
   fireEvent.click(screen.getByTestId("issues-status"));
   await screen.findByTestId("issues-status-menu");
   const counts = ["all", "need", "fail", "run", "done"].map((key) => screen.getByTestId(`issues-status-count-${key}`).textContent);
@@ -265,7 +265,7 @@ test("Given the fixtures When #issues/state=fail opens Then only the failed work
   renderFixtures(hash);
 
   // Then
-  await waitFor(() => expect(issueRowIds()).toEqual(["w-11", "w-7"]));
+  await waitFor(() => expect(issueRowIds()).toEqual(["w-7", "w-11"]));
 });
 
 test("Given Failed chosen on #issues When the address goes Back Then #issues lists every work item again", async () => {
@@ -275,7 +275,7 @@ test("Given Failed chosen on #issues When the address goes Back Then #issues lis
   fireEvent.click(screen.getByTestId("issues-status"));
   fireEvent.click(await screen.findByTestId("issues-status-fail"));
   expect(window.location.hash).toBe("#issues/state=fail");
-  await waitFor(() => expect(issueRowIds()).toEqual(["w-11", "w-7"]));
+  await waitFor(() => expect(issueRowIds()).toEqual(["w-7", "w-11"]));
 
   // When
   goTo("#issues");
@@ -306,6 +306,62 @@ test("Given the fixtures with no work items When #issues/empty opens Then it say
 
   // Then
   expect((await screen.findByTestId("issues-empty")).textContent).toContain("No work items yet");
+});
+
+const issueCounts = async () => {
+  fireEvent.click(screen.getByTestId("issues-status"));
+  await screen.findByTestId("issues-status-menu");
+  return ["all", "need", "fail", "run", "done"].map((key) => screen.getByTestId(`issues-status-count-${key}`).textContent);
+};
+
+test("Given the fixtures When #issues/q=%23142 opens Then only issue 142 is listed and the counts are those of #issues", async () => {
+  // Given
+  const hash = "#issues/q=%23142";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await waitFor(() => expect(issueRowIds()).toEqual(["w-13"]));
+  expect(await issueCounts()).toEqual(["9", "1", "2", "2", "4"]);
+});
+
+test.each([
+  ["#issues/state=done", ["w-12", "w-10", "w-9", "w-8"]],
+  ["#issues/state=done/sort=number", ["w-12", "w-10", "w-8", "w-9"]],
+  ["#issues/state=done/sort=nonsense", ["w-12", "w-10", "w-9", "w-8"]],
+])("Given the fixtures When %s opens Then the done items are listed in that order", async (hash, ids) => {
+  // Given the hash
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await waitFor(() => expect(issueRowIds()).toEqual(ids));
+});
+
+test("Given #issues When three characters are typed in the search Then the page still has one history entry", async () => {
+  // Given
+  renderFixtures("#issues");
+  const field = await screen.findByTestId("issues-search");
+  const entries = window.history.length;
+
+  // When
+  for (const text of ["s", "sn", "sna"]) fireEvent.change(field, { target: { value: text } });
+
+  // Then
+  expect([window.location.hash, window.history.length]).toEqual(["#issues/q=sna", entries]);
+});
+
+test("Given the fixtures When a search matches nothing Then it says no work items match the search", async () => {
+  // Given
+  const hash = "#issues/q=zebra";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  expect((await screen.findByTestId("issues-empty")).textContent).toBe("No work items match “zebra”in any status");
 });
 
 test("Given the Issues list When a row is clicked Then the address lands on that work item", async () => {

@@ -28,9 +28,59 @@ export function statusCounts(items: WorkItemSummary[]): Record<IssueStatus, numb
   return counts;
 }
 
-/** The work items under a status, in the order given. */
-export function issueRows(items: WorkItemSummary[], status: IssueStatus): WorkItemSummary[] {
-  return status === "all" ? items : items.filter((item) => pillOf(item.status) === status);
+export type IssueSort = "waiting" | "recent" | "number";
+
+/** The Sort menu in order. */
+export const ISSUE_SORTS: { key: IssueSort; label: string }[] = [
+  { key: "waiting", label: "Longest waiting" },
+  { key: "recent", label: "Newest" },
+  { key: "number", label: "Number" },
+];
+
+/** The sort a status uses until one is chosen: newest for done, longest waiting otherwise. */
+export function defaultSort(status: IssueStatus): IssueSort {
+  return status === "done" ? "recent" : "waiting";
+}
+
+// Issue 0 marks a scheduled work item, so highest first puts those last.
+function sortWorkItems(rows: WorkItemSummary[], sort: IssueSort): WorkItemSummary[] {
+  const started = (item: WorkItemSummary) => Date.parse(item.startedAt);
+  const copy = [...rows];
+  switch (sort) {
+    case "waiting":
+      return copy.sort((a, b) => started(a) - started(b) || a.issue - b.issue);
+    case "recent":
+      return copy.sort((a, b) => started(b) - started(a) || b.issue - a.issue);
+    case "number":
+      return copy.sort((a, b) => b.issue - a.issue);
+  }
+}
+
+/** The rows whose id, issue number or title contains the search text, ignoring case and a leading `#`. */
+function searchWorkItems(rows: WorkItemSummary[], q: string): WorkItemSummary[] {
+  const needle = q.trim().replace(/^#/, "").toLowerCase();
+  if (needle === "") return rows;
+  return rows.filter(
+    (item) =>
+      item.id.toLowerCase().includes(needle) ||
+      (!item.scheduledBy && String(item.issue).includes(needle)) ||
+      item.title.toLowerCase().includes(needle),
+  );
+}
+
+export interface IssueRowOptions {
+  /** The status's own sort when left out. */
+  sort?: IssueSort;
+  q?: string;
+}
+
+/** The work items under a status matching the search, in the chosen order; under All a time sort lists open ones first. */
+export function issueRows(items: WorkItemSummary[], status: IssueStatus, { sort = defaultSort(status), q = "" }: IssueRowOptions = {}): WorkItemSummary[] {
+  const under = status === "all" ? items : items.filter((item) => pillOf(item.status) === status);
+  const sorted = sortWorkItems(under, sort);
+  const isDone = (item: WorkItemSummary) => item.status === "done";
+  const ordered = status === "all" && sort !== "number" ? [...sorted.filter((item) => !isDone(item)), ...sorted.filter(isDone)] : sorted;
+  return searchWorkItems(ordered, q);
 }
 
 /** The reason after the repository and station on a row's second line. */
@@ -55,30 +105,61 @@ export const ISSUE_EMPTY: Record<IssueStatus, { title: string; sub: string }> = 
   done: { title: "Nothing done yet", sub: "Merged work items and issues closed on GitHub show up here." },
 };
 
-/** The state of `#issues[/state=need|fail|run|done][/status-menu]`. */
+/** The empty list's title and subline: the status's own text, unless the search narrows the list. */
+export function issueEmpty(status: IssueStatus, q: string): { title: string; sub: string } {
+  const query = q.trim();
+  if (query === "") return ISSUE_EMPTY[status];
+  const label = status === "all" ? "any status" : ISSUE_STATUSES.find((s) => s.key === status)?.label;
+  return { title: `No work items match “${query}”`, sub: `in ${label}` };
+}
+
+/** The state of `#issues[/state=…][/q=<encoded>][/sort=waiting|recent|number][/sort-menu][/status-menu]`. */
 export interface IssuesRoute {
   status: IssueStatus;
+  q: string;
+  /** Null until a sort is chosen, so the status's own sort applies. */
+  sort: IssueSort | null;
+  sortMenu: boolean;
   statusMenu: boolean;
 }
 
-/** The plain `#issues` page: All, the menu closed. */
-export const ISSUES_START: IssuesRoute = { status: "all", statusMenu: false };
+/** The plain `#issues` page: All, no search, All's own sort, every menu closed. */
+export const ISSUES_START: IssuesRoute = { status: "all", q: "", sort: null, sortMenu: false, statusMenu: false };
 
-/** The route of an `#issues` hash; null for a hash of another page. An unknown `state=` reads as All. */
+function queryOf(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+/**
+ * The route of an `#issues` hash; null for a hash of another page. An unknown `state=` reads as All and an unknown
+ * `sort=` as no sort chosen.
+ */
 export function issuesRouteFromHash(hash: string): IssuesRoute | null {
   const segments = hash.split(/[/?]/);
   if (segments[0] !== "#issues") return null;
-  const state = segments.find((part) => part.startsWith("state="))?.slice("state=".length);
+  const value = (key: string) => segments.find((part) => part.startsWith(`${key}=`))?.slice(key.length + 1);
+  const state = value("state");
+  const sort = value("sort");
   return {
     status: ISSUE_STATUSES.find((s) => s.key === state)?.key ?? "all",
+    q: queryOf(value("q") ?? ""),
+    sort: ISSUE_SORTS.find((s) => s.key === sort)?.key ?? null,
+    sortMenu: segments.includes("sort-menu"),
     statusMenu: segments.includes("status-menu"),
   };
 }
 
-/** The hash of a route with its defaults left out: `#issues`, `#issues/state=need`, `#issues/status-menu`. */
+/** The hash of a route with its defaults left out: `#issues`, `#issues/state=need/q=snap`, `#issues/sort=number`. */
 export function issuesHash(route: IssuesRoute): string {
   const segments = ["#issues"];
   if (route.status !== "all") segments.push(`state=${route.status}`);
+  if (route.q !== "") segments.push(`q=${encodeURIComponent(route.q)}`);
+  if (route.sort !== null) segments.push(`sort=${route.sort}`);
+  if (route.sortMenu) segments.push("sort-menu");
   if (route.statusMenu) segments.push("status-menu");
   return segments.join("/");
 }
