@@ -379,6 +379,7 @@ func (s *Store) ListRepliedRuns(ctx context.Context) ([]run.RepliedRun, error) {
 			ID: row.RunID, Item: w, Session: row.SessionID, Reply: row.Reply,
 			Usage: run.Usage{
 				InputTokens: row.InputTokens, OutputTokens: row.OutputTokens, CacheReadTokens: row.CacheReadTokens,
+				CacheCreationTokens: row.CacheCreationTokens,
 			},
 			Spawn: spawnColumns{
 				runID: row.RunID, station: row.RunStation, number: row.AgentNumber, parentRunID: row.ParentRunID,
@@ -632,12 +633,12 @@ func (s *Store) LiveRunByMCPTokenHash(ctx context.Context, hash string) (run.Sta
 	return sr, true, nil
 }
 
-// SetRunTokens stores the input, output and cache read tokens of run runID's result; an unknown run answers
-// ErrNotFound.
+// SetRunTokens stores the input, output, cache read and cache creation tokens of run runID's result; an unknown run
+// answers ErrNotFound.
 func (s *Store) SetRunTokens(ctx context.Context, runID int64, usage run.Usage) error {
 	n, err := New(s.writer).SetRunTokens(ctx, SetRunTokensParams{
 		InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CacheReadTokens: usage.CacheReadTokens,
-		ID: runID,
+		CacheCreationTokens: usage.CacheCreationTokens, ID: runID,
 	})
 	if err == nil && n == 0 {
 		err = ErrNotFound
@@ -915,17 +916,18 @@ func toRun(row Run) (run.Run, error) {
 		return run.Run{}, fmt.Errorf("run %d started_at %q: %w", row.ID, row.StartedAt, err)
 	}
 	r := run.Run{
-		ID:              row.ID,
-		Station:         row.Station,
-		Number:          int(row.AgentNumber),
-		Status:          run.Status(row.Status),
-		FailureReason:   row.FailureReason,
-		StartedAt:       started,
-		InputTokens:     row.InputTokens,
-		OutputTokens:    row.OutputTokens,
-		CacheReadTokens: row.CacheReadTokens,
-		Provider:        row.Provider,
-		Model:           row.Model,
+		ID:                  row.ID,
+		Station:             row.Station,
+		Number:              int(row.AgentNumber),
+		Status:              run.Status(row.Status),
+		FailureReason:       row.FailureReason,
+		StartedAt:           started,
+		InputTokens:         row.InputTokens,
+		OutputTokens:        row.OutputTokens,
+		CacheReadTokens:     row.CacheReadTokens,
+		CacheCreationTokens: row.CacheCreationTokens,
+		Provider:            row.Provider,
+		Model:               row.Model,
 		Finish: run.Finish{
 			Summary: row.FinishSummary, Short: row.FinishShort, Outcome: row.FinishOutcome, Next: row.FinishNext,
 			ReviewedHead: row.ReviewedHead,

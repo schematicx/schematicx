@@ -1207,6 +1207,7 @@ func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, to
 		total.InputTokens += usage.InputTokens
 		total.OutputTokens += usage.OutputTokens
 		total.CacheReadTokens += usage.CacheReadTokens
+		total.CacheCreationTokens += usage.CacheCreationTokens
 		if err := r.Store.SetRunTokens(context.WithoutCancel(ctx), t.runID, *total); err != nil {
 			return turnEnd{}, err
 		}
