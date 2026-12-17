@@ -29,8 +29,8 @@ func (q *Queries) HasWorkItem(ctx context.Context, arg HasWorkItemParams) (bool,
 const insertWorkItem = `-- name: InsertWorkItem :exec
 INSERT INTO work_items (
     factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, scheduled_by,
-    origin_factory, origin_station
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    origin_factory, origin_station, start_station
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertWorkItemParams struct {
@@ -48,6 +48,7 @@ type InsertWorkItemParams struct {
 	ScheduledBy    sql.NullString
 	OriginFactory  sql.NullString
 	OriginStation  sql.NullString
+	StartStation   sql.NullString
 }
 
 func (q *Queries) InsertWorkItem(ctx context.Context, arg InsertWorkItemParams) error {
@@ -66,6 +67,7 @@ func (q *Queries) InsertWorkItem(ctx context.Context, arg InsertWorkItemParams) 
 		arg.ScheduledBy,
 		arg.OriginFactory,
 		arg.OriginStation,
+		arg.StartStation,
 	)
 	return err
 }
@@ -108,7 +110,7 @@ func (q *Queries) LatestScheduledAtEnd(ctx context.Context, arg LatestScheduledA
 }
 
 const listWorkItems = `-- name: ListWorkItems :many
-SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made, pr_number, pr_url, wait_for, wait_next, wait_outcome, wait_run_id, scheduled_by, ended, origin_factory, origin_station FROM work_items ORDER BY created_at DESC, id DESC
+SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made, pr_number, pr_url, wait_for, wait_next, wait_outcome, wait_run_id, scheduled_by, ended, origin_factory, origin_station, start_station FROM work_items ORDER BY created_at DESC, id DESC
 `
 
 func (q *Queries) ListWorkItems(ctx context.Context) ([]WorkItem, error) {
@@ -145,6 +147,7 @@ func (q *Queries) ListWorkItems(ctx context.Context) ([]WorkItem, error) {
 			&i.Ended,
 			&i.OriginFactory,
 			&i.OriginStation,
+			&i.StartStation,
 		); err != nil {
 			return nil, err
 		}

@@ -177,7 +177,7 @@ UPDATE work_items SET wait_for = sqlc.arg(wait_for), wait_next = sqlc.arg(wait_n
 WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id));
 
 -- name: ListWaits :many
-SELECT letter, number, repo, issue_number, factory, station, pr_number, wait_for, wait_next, wait_outcome,
+SELECT letter, number, repo, issue_number, factory, station, start_station, pr_number, wait_for, wait_next, wait_outcome,
     CAST(wait_run_id AS INTEGER) AS wait_run_id
 FROM work_items
 WHERE wait_for != '' AND wait_run_id IS NOT NULL
