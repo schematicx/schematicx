@@ -26,8 +26,12 @@ function githubWaitBanner(wire: WorkItemDetailResponse): WorkItemDetail["banner"
 /** What a work item's status card says, about its current agent, times in `timeZone` (default local). */
 export function bannerOf(wire: WorkItemDetailResponse, timeZone?: string): WorkItemDetail["banner"] {
   const { run } = wire;
-  const current = wire.agents.findLast((agent) => agent.station === wire.station);
+  const current = wire.agents.findLast((agent) => !agent.parent && agent.station === wire.station);
   const station = current ? agentName(wire.agents, current) : stationTitle(wire.station);
+  if (wire.waitingOnSpawns > 0) {
+    const agents = wire.waitingOnSpawns === 1 ? "1 agent" : `${wire.waitingOnSpawns} agents`;
+    return { title: `${station} is waiting on ${agents}`, body: "It goes on once they have finished. Open their chats to follow along." };
+  }
   const elapsed = elapsedText(run.elapsedSeconds);
   switch (wire.status) {
     case "running": {

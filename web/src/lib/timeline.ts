@@ -1,11 +1,23 @@
-import type { AgentSummary, WorkItemDetail, WorkItemStatus } from "../data/types";
-import { agentName, agentParam } from "./agents";
+import type { AgentStatus, AgentSummary, WorkItemDetail } from "../data/types";
+import { agentLabel, agentParam, parentLabel } from "./agents";
 
 /** How many visits the Timeline shows before it folds the older ones into "N more visits". */
 export const TIMELINE_FOLD_LIMIT = 6;
 
 export type TimelineRow =
-  | { kind: "visit"; key: string; href: string; when: string; name: string; status: WorkItemStatus; duration: string }
+  | {
+      kind: "visit";
+      key: string;
+      href: string;
+      when: string;
+      name: string;
+      status: AgentStatus;
+      duration: string;
+      /** True for a spawned agent's row, shown indented under its spawner. */
+      spawn: boolean;
+      /** "← <spawner>" on a spawned agent's row. */
+      parent?: string;
+    }
   | { kind: "done"; key: "done"; when: string };
 
 export interface Timeline {
@@ -17,10 +29,13 @@ export interface Timeline {
   folded: number;
 }
 
-/** The work item's current agent: its last, or one standing in for it at its station before the server lists any. */
+/**
+ * The work item's current agent: its last on the main line, spawned agents aside, or one standing in for it at its
+ * station before the server lists any.
+ */
 export function currentAgent(item: WorkItemDetail): AgentSummary {
   return (
-    item.agents.at(-1) ?? {
+    item.agents.findLast((agent) => !agent.parent) ?? {
       station: item.station,
       number: 1,
       status: item.status,
@@ -39,19 +54,42 @@ export function agentHref(item: WorkItemDetail, agent: AgentSummary): string {
   return `#work-item/${item.id}/agent=${agentParam(agentsOf(item), agent)}`;
 }
 
+const isAgent = (agent: AgentSummary, key: { station: string; number: number }) =>
+  agent.station === key.station && agent.number === key.number;
+
+// Each agent followed by the agents it spawned, so a spawn sits under its spawner whenever it started.
+function spawnerOrder(agents: AgentSummary[]): AgentSummary[] {
+  const ordered: AgentSummary[] = [];
+  const place = (agent: AgentSummary) => {
+    if (ordered.includes(agent)) return;
+    ordered.push(agent);
+    agents.filter((a) => a.parent && isAgent(agent, a.parent)).forEach(place);
+  };
+  agents.filter((a) => !a.parent || !agents.some((b) => isAgent(b, a.parent!))).forEach(place);
+  return ordered;
+}
+
 /** The work item's Timeline: one row per station visit, oldest first, then a Done row once the work item is done. */
 export function timelineOf(item: WorkItemDetail, { unfolded = false } = {}): Timeline {
   const agents = agentsOf(item);
   const folded = unfolded || agents.length <= TIMELINE_FOLD_LIMIT ? 0 : agents.length - TIMELINE_FOLD_LIMIT;
-  const rows: TimelineRow[] = agents.slice(folded).map((agent) => ({
-    kind: "visit",
-    key: `${agent.station}-${agent.number}`,
-    href: agentHref(item, agent),
-    when: agent.startTime,
-    name: agentName(agents, agent),
-    status: agent.status,
-    duration: agent.duration,
-  }));
+  const rows: TimelineRow[] = spawnerOrder(agents)
+    .slice(folded)
+    .map((agent) => {
+      const row: TimelineRow = {
+        kind: "visit",
+        key: `${agent.station}-${agent.number}`,
+        href: agentHref(item, agent),
+        when: agent.startTime,
+        name: agentLabel(agents, agent),
+        status: agent.status,
+        duration: agent.duration,
+        spawn: agent.parent !== undefined,
+      };
+      const parent = parentLabel(agents, agent);
+      if (parent !== undefined) row.parent = parent;
+      return row;
+    });
   // A lone visit's own done row already ends the Timeline, as the design's single-agent states show.
   if (item.status === "done" && agents.length > 1) {
     rows.push({ kind: "done", key: "done", when: currentAgent(item).endTime ?? "" });

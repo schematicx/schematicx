@@ -10,6 +10,7 @@ import {
   GITHUB_ERROR,
   GITHUB_WAITS,
   REPOSITORIES,
+  SPAWN_WAITS,
   TRIGGER_LABEL,
   WORK_ITEMS,
   WORK_ITEM_DETAILS,
@@ -102,6 +103,7 @@ function toDetailWire(item: WorkItemDetail): WorkItemDetailResponse {
     seq: 0,
     ...toWire(summary),
     run,
+    waitingOnSpawns: 0,
     agents: agents.map(({ startTime, endTime, duration: _dur, ...agent }): AgentWire => {
       const wire: AgentWire = { ...agent, startedAt: atClock(item.started, startTime) };
       if (endTime !== undefined) wire.endedAt = atClock(item.started, endTime);
@@ -109,6 +111,7 @@ function toDetailWire(item: WorkItemDetail): WorkItemDetailResponse {
     }),
   };
   if (pr) detail.pr = pr;
+  if (Object.hasOwn(SPAWN_WAITS, item.id)) detail.waitingOnSpawns = SPAWN_WAITS[item.id]!;
   const wait = Object.hasOwn(GITHUB_WAITS, item.id) ? GITHUB_WAITS[item.id] : undefined;
   if (wait) {
     detail.waitingOn = "github";
@@ -128,7 +131,7 @@ function workItemAnswer(route: Route): Record<string, Answer> {
   const earlier = EARLIER_AGENT_CHATS[id] ?? {};
   const agents = item.agents.map((agent): [string, Answer] => {
     const chat = earlier[`${agent.station}/${agent.number}`];
-    const body = chat ? toRunWire({ ...item, chat, startTime: agent.startTime, duration: agent.duration, status: agent.status }) : run;
+    const body = chat ? toRunWire({ ...item, chat, startTime: agent.startTime, duration: agent.duration, status: agent.status === "queued" ? "running" : agent.status }) : run;
     return [`GET ${path}/agents/${encodeURIComponent(agent.station)}/${agent.number}`, { status: 200, body }];
   });
   const replies = item.agents.map((agent): [string, Answer] => [
@@ -172,7 +175,7 @@ function quietStreams(failing: boolean): StreamFactory {
  * The flag `empty` empties the work items list; `github-error` makes GitHub unreadable.
  * `#work-item/<id>` answers from the sample's work item details, 404 for any other id, and each agent with the
  * work item's run, or with its own from EARLIER_AGENT_CHATS; Retry answers 204, and a reply 202 to a waiting agent,
- * 409 to any other.
+ * 409 to any other. A work item in SPAWN_WAITS waits on that many of its spawned agents.
  * A work item's event stream opens and stays quiet; with the flag `offline` it fails at once, so the chat polls.
  */
 export function fakeApi(route: Route): Api {

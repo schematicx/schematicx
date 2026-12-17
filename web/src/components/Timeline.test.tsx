@@ -80,3 +80,36 @@ test("Given a folded Timeline When N more visits is clicked Then every visit sho
   expect(screen.getAllByTestId("tl-agent")).toHaveLength(TIMELINE_FOLD_LIMIT + 3);
   expect(screen.queryByTestId("tl-more")).toBeNull();
 });
+
+test("Given a spawner with a running and a queued spawn When the Timeline renders Then each spawn row points back and the queued one says so", () => {
+  // Given
+  const spawn = (number: number, status: AgentSummary["status"]): AgentSummary => ({
+    ...agent("Implement", number, status),
+    parent: { station: "Build", number: 1 },
+    title: `Part ${number}`,
+  });
+  const item = workItem([agent("Build", 1, "waiting"), spawn(1, "running"), spawn(2, "queued")]);
+
+  // When
+  render(<Timeline item={item} />);
+
+  // Then
+  const spawns = screen.getByTestId("work-item-timeline").querySelectorAll(".tl-row.spawn");
+  expect([...spawns].map((row) => row.querySelector(".wk-tl-name")?.textContent)).toEqual([
+    "Implement · Part 1",
+    "Implement · Part 2",
+  ]);
+  expect([...spawns].map((row) => row.querySelector(".wk-tl-parent")?.textContent)).toEqual(["← Build", "← Build"]);
+  expect([...spawns].map((row) => row.querySelector(".wk-tl-tag")?.textContent ?? null)).toEqual([null, "queued"]);
+});
+
+test("Given agents on the main line only When the Timeline renders Then no row is a spawn", () => {
+  // Given
+  const item = workItem(VISITS);
+
+  // When
+  render(<Timeline item={item} />);
+
+  // Then
+  expect(screen.getByTestId("work-item-timeline").querySelectorAll(".tl-row.spawn")).toHaveLength(0);
+});

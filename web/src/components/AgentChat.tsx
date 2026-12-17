@@ -132,7 +132,7 @@ function Entry({ entry, station, n, onRetry, handoff }: EntryProps) {
   }
 }
 
-const STATUS_WORD = { running: 'running', waiting: 'waiting for you', done: 'finished', failed: 'failed' } as const;
+const STATUS_WORD = { running: 'running', waiting: 'waiting for you', done: 'finished', failed: 'failed', queued: 'queued' } as const;
 
 interface ComposerProps {
   name: string;
@@ -189,7 +189,7 @@ function Composer({ name, onSend }: ComposerProps) {
 
 /** A work item's agent chat page: the issue, then the agent's output, and a reply box while the agent waits for the person. */
 export function AgentChat({ item, agent, chat, offline = false, scrollTo, onRetry, retryFailed = false, onReply }: AgentChatProps) {
-  const current = item.agents.at(-1);
+  const current = item.agents.findLast((a) => !a.parent);
   const shown = agent ?? current;
   const isCurrent = shown === current;
   const entries = isCurrent ? item.chat : (chat ?? []);

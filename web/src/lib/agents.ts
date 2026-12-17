@@ -16,6 +16,18 @@ export function agentName(agents: readonly AgentKey[], agent: AgentKey): string 
   return atStation(agents, agent.station).length > 1 ? `${title} (${agent.number})` : title;
 }
 
+type SpawnKey = AgentKey & Pick<AgentSummary, "parent" | "title">;
+
+/** How a Timeline row names the agent: "<Station> · <title>" for a spawned agent, its agentName otherwise. */
+export function agentLabel(agents: readonly AgentKey[], agent: SpawnKey): string {
+  return agent.parent && agent.title ? `${stationTitle(agent.station)} · ${agent.title}` : agentName(agents, agent);
+}
+
+/** "← <spawner's name>" for a spawned agent, undefined for an agent on the main line. */
+export function parentLabel(agents: readonly AgentKey[], agent: SpawnKey): string | undefined {
+  return agent.parent && `← ${agentName(agents, agent.parent)}`;
+}
+
 /** The agent's part of a chat address: "review" when its station has one agent, else "review-1", "review-2". */
 export function agentParam(agents: readonly AgentKey[], agent: AgentKey): string {
   const station = agent.station.toLowerCase();

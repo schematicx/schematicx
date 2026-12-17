@@ -77,6 +77,7 @@ const DETAIL: WorkItemDetailResponse = {
     entries: [{ kind: "issue", title: WIRE.title, body: "Snap.", label: "ready", at: "2026-12-03T13:20:00Z" }],
   },
   agents: [{ station: "Build", number: 1, status: "running", startedAt: "2026-12-03T13:20:00Z" }],
+  waitingOnSpawns: 0,
 };
 
 test("Given a work item with agents When shown Then it lists each agent oldest first with its status, times, outcome and short", () => {
@@ -390,4 +391,23 @@ test("Given a held item When the stream settles an approval into a wait station 
 
   // Then
   expect([after.item?.status, after.item?.waitingOnGitHub]).toEqual(["waiting", true]);
+});
+
+test("Given a spawner with a queued spawn When shown Then the spawn keeps its parent, title and queued status, and the run's times go to the spawner", () => {
+  // Given
+  const wire: WorkItemDetailResponse = {
+    ...DETAIL,
+    agents: [
+      { station: "Build", number: 1, status: "waiting", startedAt: "2026-12-03T13:00:00Z" },
+      { station: "Implement", number: 1, status: "queued", startedAt: "2026-12-03T13:22:00Z", parent: { station: "Build", number: 1 }, title: "Part 1" },
+    ],
+    waitingOnSpawns: 1,
+  };
+
+  // When
+  const detail = toWorkItemDetail(wire, "UTC");
+
+  // Then
+  expect(detail.agents[1]).toMatchObject({ status: "queued", parent: { station: "Build", number: 1 }, title: "Part 1", startTime: "13:22" });
+  expect(detail.agents[0]?.startTime).toBe("13:20");
 });

@@ -88,17 +88,19 @@ export function toAgentChat(issue: number, run: RunWire, timeZone?: string): Cha
 }
 
 function toAgentSummary(wire: AgentWire, timeZone?: string): AgentSummary {
-  const { station, number, status, startedAt, endedAt, outcome, short } = wire;
+  const { station, number, status, startedAt, endedAt, outcome, short, parent, title } = wire;
   const agent: AgentSummary = {
     station,
     number,
-    status: shownStatus(status),
+    status: status === "queued" ? status : shownStatus(status),
     startTime: clockText(startedAt, timeZone),
     duration: endedAt ? elapsedText((Date.parse(endedAt) - Date.parse(startedAt)) / 1000) : "",
   };
   if (endedAt !== undefined) agent.endTime = clockText(endedAt, timeZone);
   if (outcome !== undefined) agent.outcome = outcome;
   if (short !== undefined) agent.short = short;
+  if (parent !== undefined) agent.parent = { station: parent.station, number: parent.number };
+  if (title !== undefined) agent.title = title;
   return agent;
 }
 
@@ -112,8 +114,9 @@ export function toWorkItemDetail(wire: WorkItemDetailResponse, timeZone?: string
   const startTime = clockText(run.startedAt, timeZone);
   const duration = wire.status === "running" || wire.status === "needs-input" ? `${elapsed} · now` : elapsed;
   // The current agent's times come from its run, which the server keeps more exactly than the agents list.
+  const current = agents.findLastIndex((agent) => !agent.parent);
   const summaries = agents.map((agent, i) =>
-    i === agents.length - 1 ? { ...toAgentSummary(agent, timeZone), startTime, duration } : toAgentSummary(agent, timeZone),
+    i === current ? { ...toAgentSummary(agent, timeZone), startTime, duration } : toAgentSummary(agent, timeZone),
   );
   const detail: WorkItemDetail = {
     ...toWorkItemSummary(item, timeZone),
