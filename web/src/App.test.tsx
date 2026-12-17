@@ -1253,6 +1253,9 @@ test("Given a failed spawned review When its chat opens Then it offers no Retry"
   expect(screen.queryByTestId("work-item-retry")).toBeNull();
 });
 
+// The ask_person call's result, stored after the question it parked the run on.
+const ASK_TOOL = { kind: "tools", tools: [{ name: "ask_person", arg: "", detail: "", state: "ok" }] } as const;
+
 test("Given a spawned review that asked the person When the person replies in its chat Then the reply goes to that review", async () => {
   // Given
   const streams = fakeStreams();
@@ -1261,7 +1264,7 @@ test("Given a spawned review that asked the person When the person replies in it
     ...SPAWNER_ITEM,
     agents: SPAWNER_ITEM.agents.map((a) => (a.number === 1 && a.parent ? { ...a, status: "waiting" as const } : a)),
   };
-  const askedRun = { startedAt: "2026-12-03T14:22:00Z", elapsedSeconds: 60, entries: [REVIEW_MESSAGE, QUESTION] };
+  const askedRun = { startedAt: "2026-12-03T14:22:00Z", elapsedSeconds: 60, entries: [REVIEW_MESSAGE, QUESTION, ASK_TOOL] };
   renderSpawnChat("review-1", streams.factory, {
     "GET /api/work-items/w-2": { status: 200, body: asking },
     "GET /api/work-items/w-2/agents/Review/1": { status: 200, body: askedRun },
@@ -1316,4 +1319,25 @@ test("Given the chat of the only review When a second review appears under the s
   // Then
   await waitFor(() => expect(screen.queryByTestId("agent-title")).toBeNull());
   expect(screen.queryByText("The export reads well.")).toBeNull();
+});
+
+test("Given a spawned agent whose question was answered and that now waits on its own spawns When its chat opens Then it offers no reply box", async () => {
+  // Given
+  const streams = fakeStreams();
+  const nested: WorkItemDetailResponse = {
+    ...SPAWNER_ITEM,
+    agents: SPAWNER_ITEM.agents.map((a) => (a.number === 1 && a.parent ? { ...a, status: "waiting" as const } : a)),
+  };
+  const reply = { kind: "reply", text: "Yes.", at: "2026-12-03T14:25:00Z" } as const;
+  const answeredRun = { startedAt: "2026-12-03T14:22:00Z", elapsedSeconds: 60, entries: [QUESTION, ASK_TOOL, reply] };
+
+  // When
+  renderSpawnChat("review-1", streams.factory, {
+    "GET /api/work-items/w-2": { status: 200, body: nested },
+    "GET /api/work-items/w-2/agents/Review/1": { status: 200, body: answeredRun },
+  });
+
+  // Then
+  await waitFor(() => expect(screen.getByTestId("agent-sub").textContent).toContain("waiting"));
+  expect(screen.queryByTestId("agent-composer")).toBeNull();
 });

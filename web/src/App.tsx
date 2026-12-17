@@ -211,8 +211,10 @@ function OtherAgentChat({ api, item, agent, offline, onReply }: OtherAgentChatPr
   if (!answer) return unreachable ? <OfflineBanner /> : null;
   if (answer.kind === "not-found") return <WorkItemPage item={null} />;
   const chat = toAgentChat(issue, answer.run);
-  // A waiting spawned agent asked the person only when its last entry is its question; else it waits on its spawns.
-  const asked = agent.status === "waiting" && answer.run.entries.at(-1)?.kind === "question";
+  // A waiting spawned agent asked the person when its latest question has no reply yet; else it waits on its spawns.
+  // Entries such as the ask_person tool call may follow the question.
+  const lastExchange = answer.run.entries.findLast((e) => e.kind === "question" || e.kind === "reply");
+  const asked = agent.status === "waiting" && lastExchange?.kind === "question";
   const replyTo = asked ? onReply : undefined;
   return <AgentChat item={item} agent={agent} chat={chat} offline={offline || unreachable} onReply={replyTo} />;
 }
