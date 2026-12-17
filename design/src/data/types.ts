@@ -38,3 +38,37 @@ export interface WorkItemDetail extends WorkItemSummary {
   duration: string;
   chat: ChatEntry[];
 }
+
+/** A station of a factory, as the Metrics page's Station menu names it. */
+export interface Station {
+  name: string;
+  title: string;
+}
+
+/** A factory with its stations in route order. */
+export interface Factory {
+  key: string;
+  name: string;
+  letter: string;
+  /** A CSS colour, drawn as the factory's dot. */
+  color: string;
+  stations: Station[];
+}
+
+/** One merged pull request of `GET /api/usage`. */
+export interface MergedPullRequest {
+  repo: string;
+  number: number;
+  /** The work item's number in its factory, as `C-37`; null when the work item is gone. */
+  ref: string | null;
+  /** The squash commit's subject: untrusted text. */
+  title: string;
+  /** The key of the work item's factory; null when the work item is gone. */
+  factory: string | null;
+  /** Epoch milliseconds. */
+  mergedAt: number;
+  /** Lines added or deleted, moved code, whitespace and generated files left out. */
+  changedLines: number;
+  /** Weighted tokens the work item spent, by station name. */
+  tokens: Record<string, number>;
+}
