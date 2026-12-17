@@ -78,9 +78,46 @@ func (g *subIssuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		_, _ = w.Write([]byte(`{}`))
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/labels"):
+		n, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/acme/widgets/issues/"), "/labels"))
+		labels, _ := in["labels"].([]any)
+		for _, l := range labels {
+			g.addLabel(n, fmt.Sprint(l))
+		}
+		_, _ = w.Write([]byte(`[]`))
+	case r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "/labels/"):
+		w.WriteHeader(http.StatusNoContent)
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// addLabel puts label on sub-issue n, which the sub-issues list then shows; a label on any other issue is not kept.
+func (g *subIssuesGitHub) addLabel(n int, label string) {
+	for _, sub := range g.subs {
+		if sub["number"] != n {
+			continue
+		}
+		labels, _ := sub["labels"].([]map[string]any)
+		sub["labels"] = append(labels, map[string]any{"name": label})
+	}
+}
+
+// labelsOf is the names of the labels sub-issue n carries, as the sub-issues list shows them.
+func (g *subIssuesGitHub) labelsOf(n int) []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var names []string
+	for _, sub := range g.subs {
+		if sub["number"] != n {
+			continue
+		}
+		labels, _ := sub["labels"].([]map[string]any)
+		for _, l := range labels {
+			names = append(names, fmt.Sprint(l["name"]))
+		}
+	}
+	return names
 }
 
 // writes are the requests that change GitHub: every one but a GET.

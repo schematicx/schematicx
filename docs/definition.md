@@ -116,7 +116,38 @@ trusted_logins: [alice, bob]
 
 ## Sub-issue tools
 
-`list_subissues` lists the sub-issues of the work item's issue in GitHub's order, one line each: `#<n> [<progress>] <title>`, with `<`, `>` and `&` in titles escaped. It takes no arguments. A sub-issue is `merged` when it carries the factory's `subissue_done_label` or the work item's branch has a commit with the trailer `Subtask: #<n>`, `skipped` when it is closed without that, and `todo` otherwise. An issue with no sub-issues answers that the agent builds the work itself; one with more than 100 is an error answer.
+A plan station splits a work item into tasks filed as GitHub sub-issues of its issue; a build station builds them one by one through spawned implement agents and merges each into the work item's branch. Every sub-issue tool answers the error `This work item has no GitHub issue.` for a work item without an issue, and an error naming the failure when GitHub cannot be read; the run goes on.
+
+**Progress.** A sub-issue is `merged` when it carries the factory's `subissue_done_label` (default `factory:subissue-done`) or the work item's branch has a commit with the trailer `Subtask: #<n>`; `skipped` when it is closed without either; and `todo` otherwise.
+
+`create_subissue` files one task of the plan as a new issue and adds it as a sub-issue of the work item's issue. It takes `title` (one line, 1 to 256 characters), `why`, `do` and `done_when` (each a list with at least one item), and optionally `not_included` and `blocked_by`, the numbers of existing sub-issues this one waits for, each once. The body holds `## Why`, `## Do`, `## Done when` and, when given, `## Not included`. It refuses, as an error answer with the reason, a missing or malformed field, text over 20,000 characters in all, a `blocked_by` number that is not a sub-issue of the issue, and a 13th task: a plan has at most 12. A sub-issue with the same title is answered as it is, without filing another. Each `blocked_by` is posted as a GitHub issue dependency; one that fails is named in an error answer, though the sub-issue is filed.
+
+`list_subissues` lists the sub-issues in GitHub's order, one line each: `#<n> [<progress>] <title>`, with `<`, `>` and `&` in titles escaped. It takes no arguments. An issue with no sub-issues answers that the agent builds the work itself; one with more than 100 is an error answer.
+
+`start_subissue` takes a sub-issue's `number` and answers its title and body inside one `<subissue>` tag, escaped, to hand to a spawned implement agent as its message, and tells the agent to spawn, wait, then call `merge_subissue`. A merged sub-issue is answered as already merged; a skipped one, or a number that is not a sub-issue of the issue, is refused.
+
+`merge_subissue` takes a sub-issue's `number` and the `branch` a spawn's result names. The branch must belong to an ended spawn of the calling agent; a branch it did not spawn, or of a spawn still running or queued, is refused. It commits what the spawn left uncommitted on that branch with the trailer `Subtask: #<n>`, removes the spawn's worktree, merges the branch into the work item's worktree without fast-forward, the merge commit carrying `Subtask: #<n>`, and adds `subissue_done_label` to the sub-issue. On a conflict the merge is aborted, the worktree stays as it was and git's message is the error answer. A sub-issue already merged is answered so, without a second commit.
+
+`skip_subissue` takes a sub-issue's `number` and a `reason`, comments `Skipped: <reason>` on it with a marker naming the work item, and closes it as not planned, so it counts as skipped. A merged sub-issue is refused; a skipped one is answered as already skipped.
+
+**Finish checks.** At a station listing `create_subissue`, `finish` is refused until the issue has at least one sub-issue. At a station listing `start_subissue`, `finish` is refused while a sub-issue is todo, naming each: `Sub-issues still to build: #<n>, …`. A work item without an issue is not held back by either, nor is an issue without sub-issues at a build station.
+
+A plan and build pair looks like this:
+
+```yaml
+# plan.md
+tools: [create_subissue]
+next: build
+
+# build.md
+tools: [Edit, Write, Bash, list_subissues, start_subissue, merge_subissue, skip_subissue]
+spawns: [implement]
+next: review
+
+# implement.md
+tools: [Edit, Write, Bash]
+next: end
+```
 
 ## Pull request tools
 
