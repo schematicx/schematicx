@@ -2,7 +2,7 @@ import { createApi, type Api } from "../api";
 import type { Stream, StreamFactory } from "../lib/feed";
 import { strictFetch, type Answer } from "../lib/strictFetch";
 import type { Route } from "../router";
-import type { AgentWire, RunEntryWire, RunWire, WorkItemDetailResponse, WorkItemWire, WorkItemsResponse } from "../types";
+import type { AgentWire, RunEntryWire, RunWire, UsageResponse, WorkItemDetailResponse, WorkItemWire, WorkItemsResponse } from "../types";
 import type { ChatEntry, WorkItemDetail, WorkItemSummary } from "../data/types";
 import {
   EARLIER_AGENT_CHATS,
@@ -16,6 +16,7 @@ import {
   WORK_ITEMS,
   WORK_ITEM_DETAILS,
 } from "./sample";
+import { sampleUsage, USAGE_FACTORIES } from "./usage";
 
 const SIGN_IN_ANSWERS: Record<string, Answer> = {
   wrong: { status: 401 },
@@ -164,6 +165,13 @@ function workItemsAnswer(route: Route): Answer {
   return { status: 200, body };
 }
 
+// The design's sample merged PRs, ending on the page's own day.
+function usageAnswer(): Answer {
+  const pullRequests = sampleUsage(Date.now(), REPOSITORIES[0]!).map((pr) => ({ ...pr, mergedAt: new Date(pr.mergedAt).toISOString() }));
+  const body: UsageResponse = { factories: USAGE_FACTORIES, pullRequests };
+  return { status: 200, body };
+}
+
 // Handlers are set after the factory returns, so the stream answers on a later task, as EventSource does.
 function quietStreams(failing: boolean): StreamFactory {
   return () => {
@@ -184,6 +192,7 @@ function quietStreams(failing: boolean): StreamFactory {
  * `#work-item/<id>` answers from the sample's work item details, 404 for any other id, and each agent with the
  * work item's run, or with its own from EARLIER_AGENT_CHATS; Retry answers 204, and a reply 202 to a waiting agent,
  * 409 to any other. A work item in SPAWN_WAITS waits on that many of its spawned agents.
+ * `/api/usage` answers the design's sample merged PRs, the last of them today, and the factories bugs, core and minimal.
  * A work item's event stream opens and stays quiet; with the flag `offline` it fails at once, so the chat polls.
  */
 export function fakeApi(route: Route): Api {
@@ -195,6 +204,7 @@ export function fakeApi(route: Route): Api {
         status: 204,
       },
       "GET /api/work-items": workItemsAnswer(route),
+      "GET /api/usage": () => usageAnswer(),
       ...workItemAnswer(route),
     }),
     quietStreams(route.flags.has("offline")),
