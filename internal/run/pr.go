@@ -37,6 +37,8 @@ type Pulls interface {
 	PullRequestFiles(ctx context.Context, repo string, number int) ([]github.PullRequestFile, error)
 	// MergePullRequest squash-merges PR number in repo pinned to its head sha; GitHub's refusal is an answer.
 	MergePullRequest(ctx context.Context, repo string, number int, sha string) (github.MergeAnswer, error)
+	// Checks returns the check runs and commit statuses of commit sha in repo.
+	Checks(ctx context.Context, repo, sha string) ([]github.Check, error)
 }
 
 // SubIssues files and lists the sub-issues of an issue on GitHub; *github.Client is one.
