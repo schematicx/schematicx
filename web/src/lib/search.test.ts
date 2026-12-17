@@ -4,6 +4,7 @@ import { findFromHash, hashWithFind, matchesFind } from "./search";
 
 const item = (issue: number, title: string, more: Partial<WorkItemWire> = {}): WorkItemWire => ({
   id: `w-${issue}`,
+  factory: "full",
   issue,
   title,
   repo: "acme/layout-studio",

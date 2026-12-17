@@ -297,6 +297,64 @@ test("Given an unknown state When #issues/state=bogus opens Then All is shown wi
   expect(screen.getByTestId("issues-status").textContent).toBe("StatusAll 9▾");
 });
 
+test("Given the fixtures When #issues/factory=minimal opens Then only minimal's work items are listed and counted", async () => {
+  // Given
+  const hash = "#issues/factory=minimal";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await waitFor(() => expect(issueRowIds()).toEqual(["w-15", "w-9", "w-12"]));
+  fireEvent.click(screen.getByTestId("issues-status"));
+  await screen.findByTestId("issues-status-menu");
+  const counts = ["all", "need", "fail", "run", "done"].map((key) => screen.getByTestId(`issues-status-count-${key}`).textContent);
+  expect(counts).toEqual(["3", "1", "0", "0", "2"]);
+});
+
+test("Given the fixtures When the Factory menu opens on #issues/state=done Then each factory's done count adds up to All's", async () => {
+  // Given
+  renderFixtures("#issues/state=done");
+  await waitFor(() => expect(issueRowIds()).toHaveLength(4));
+
+  // When
+  fireEvent.click(screen.getByTestId("issues-factory"));
+
+  // Then
+  await screen.findByTestId("issues-factory-menu");
+  const counts = ["all", "full", "minimal"].map((key) => screen.getByTestId(`issues-factory-count-${key}`).textContent);
+  expect(counts).toEqual(["4", "2", "2"]);
+});
+
+test("Given an unknown factory When #issues/factory=nope opens Then every factory's work items are listed with Factory All", async () => {
+  // Given
+  const hash = "#issues/factory=nope";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await waitFor(() => expect(issueRowIds()).toHaveLength(9));
+  expect(screen.getByTestId("issues-factory").textContent).toBe("FactoryAll▾");
+});
+
+test("Given Minimal chosen on #issues When the address goes Back Then #issues lists every work item again", async () => {
+  // Given
+  renderFixtures("#issues");
+  await waitFor(() => expect(issueRowIds()).toHaveLength(9));
+  fireEvent.click(screen.getByTestId("issues-factory"));
+  fireEvent.click(await screen.findByTestId("issues-factory-minimal"));
+  expect(window.location.hash).toBe("#issues/factory=minimal");
+  await waitFor(() => expect(issueRowIds()).toHaveLength(3));
+
+  // When
+  goTo("#issues");
+
+  // Then
+  await waitFor(() => expect(issueRowIds()).toHaveLength(9));
+  expect(screen.getByTestId("issues-factory").textContent).toBe("FactoryAll▾");
+});
+
 test("Given the fixtures with no work items When #issues/empty opens Then it says there are no work items yet", async () => {
   // Given
   const hash = "#issues/empty";

@@ -597,6 +597,7 @@ type workItemWire struct {
 	ID             string `json:"id"`
 	Issue          int    `json:"issue"`
 	ScheduledBy    string `json:"scheduledBy,omitempty"`
+	Factory        string `json:"factory"`
 	Title          string `json:"title"`
 	Repo           string `json:"repo"`
 	Station        string `json:"station"`
@@ -690,11 +691,11 @@ func TestListWorkItems_AnswersTheStoredItemsNewestFirstWithReposLabelAndGitHub(t
 	want := workItemsResponse{
 		Items: []workItemWire{
 			{
-				ID: "G-2", Issue: 3, Title: "Newer", Repo: "acme/gadgets", Station: "review", Status: "running",
+				ID: "G-2", Factory: "gizmo", Issue: 3, Title: "Newer", Repo: "acme/gadgets", Station: "review", Status: "running",
 				StartedAt: "2026-12-16T08:55:00Z", ElapsedSeconds: &elapsedNewer,
 			},
 			{
-				ID: "G-1", Issue: 7, Title: "Older", Repo: "acme/widgets", Station: "implement", Status: "running",
+				ID: "G-1", Factory: "gizmo", Issue: 7, Title: "Older", Repo: "acme/widgets", Station: "implement", Status: "running",
 				StartedAt: "2026-12-16T08:50:00Z", ElapsedSeconds: &elapsedOlder,
 			},
 		},
@@ -705,6 +706,37 @@ func TestListWorkItems_AnswersTheStoredItemsNewestFirstWithReposLabelAndGitHub(t
 	}
 	if diff := cmp.Diff(want, decodeWorkItems(t, body)); diff != "" {
 		t.Errorf("work items (-want +got):\n%s", diff)
+	}
+}
+
+func TestListWorkItems_NamesEachItemsFactory(t *testing.T) {
+	// Given a session, a work item of factory gizmo and a newer one of factory sprocket
+	f := newServer(t)
+	older := start.Add(-10 * time.Minute)
+	newer := start.Add(-5 * time.Minute)
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Older", Body: "b", Author: "octocat",
+		IssueCreatedAt: older.Add(-time.Hour), Station: "implement", CreatedAt: older,
+	})
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "sprocket", Letter: "S", Repo: "acme/widgets", Issue: 8, Title: "Newer", Body: "b", Author: "octocat",
+		IssueCreatedAt: newer.Add(-time.Hour), Station: "review", CreatedAt: newer,
+	})
+
+	// When getting the work items
+	code, body := getWorkItems(t, f)
+
+	// Then each item names its own factory's key
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+	}
+	got := map[string]string{}
+	for _, item := range decodeWorkItems(t, body).Items {
+		got[item.ID] = item.Factory
+	}
+	want := map[string]string{"S-1": "sprocket", "G-1": "gizmo"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("factory by id (-want +got):\n%s", diff)
 	}
 }
 

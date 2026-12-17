@@ -47,6 +47,7 @@ export function toWorkItemSummary(wire: WorkItemWire, timeZone?: string): WorkIt
   const summary: WorkItemSummary = {
     id: wire.id,
     issue: wire.issue,
+    factory: wire.factory,
     title: wire.title,
     repo: wire.repo,
     station: wire.station,

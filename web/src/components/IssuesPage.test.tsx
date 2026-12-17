@@ -2,7 +2,8 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { WorkItemStatus, WorkItemSummary } from "../data/types";
-import { ISSUES_START, type IssuesRoute } from "../lib/issues";
+import { ISSUES_START, type IssuesRoute, issuesHash } from "../lib/issues";
+import type { FactoryWire } from "../types";
 import { IssuesPage } from "./IssuesPage";
 
 afterEach(() => {
@@ -12,6 +13,7 @@ afterEach(() => {
 
 const item = (id: string, status: WorkItemStatus, more: Partial<WorkItemSummary> = {}): WorkItemSummary => ({
   id,
+  factory: "full",
   issue: Number(id.slice(2)) + 100,
   title: `Item ${id}`,
   repo: "acme/billing",
@@ -32,6 +34,11 @@ const ITEMS = [
   item("w-7", "done"),
 ];
 
+const FACTORIES: FactoryWire[] = [
+  { key: "full", name: "Full", letter: "F", color: "oklch(0.66 0.08 160)", pendingEdits: [] },
+  { key: "minimal", name: "Minimal", letter: "M", color: "oklch(0.68 0.12 230)", pendingEdits: [] },
+];
+
 interface Navigation {
   route: IssuesRoute;
   replace: boolean;
@@ -42,6 +49,7 @@ function Routed({ items, start, navigations }: { items: WorkItemSummary[]; start
   return (
     <IssuesPage
       items={items}
+      factories={FACTORIES}
       route={route}
       onRoute={(next, how) => {
         navigations.push({ route: next, replace: how?.replace ?? false });
@@ -105,6 +113,68 @@ describe("the Status filter", () => {
 
     // Then
     expect(screen.getByTestId("issues-status").textContent).toBe("StatusDone▾");
+  });
+});
+
+describe("the Factory filter", () => {
+  const TWO_FACTORIES = [
+    item("w-1", "waiting", { factory: "full" }),
+    item("w-2", "failed", { factory: "full" }),
+    item("w-3", "done", { factory: "full" }),
+    item("w-4", "failed", { factory: "minimal" }),
+    item("w-5", "done", { factory: "minimal" }),
+    item("w-6", "done", { factory: "minimal" }),
+  ];
+
+  it("Given work items of two factories When Minimal is chosen in the Factory menu Then only its rows are listed and the hash names it", () => {
+    // Given
+    const navigations: Navigation[] = [];
+    mount({}, TWO_FACTORIES, navigations);
+    fireEvent.click(screen.getByTestId("issues-factory"));
+
+    // When
+    fireEvent.click(screen.getByTestId("issues-factory-minimal"));
+
+    // Then
+    expect(rowIds()).toEqual(["w-4", "w-5", "w-6"]);
+    expect(issuesHash(navigations.at(-1)!.route)).toBe("#issues/factory=minimal");
+  });
+
+  it("Given Done is chosen When the Factory menu opens Then it lists All factories and each factory with its count under Done", () => {
+    // Given
+    mount({ status: "done" }, TWO_FACTORIES);
+
+    // When
+    fireEvent.click(screen.getByTestId("issues-factory"));
+
+    // Then
+    const keys = ["all", "full", "minimal"];
+    expect(keys.map((key) => screen.getByTestId(`issues-factory-label-${key}`).textContent)).toEqual(["All factories", "Full", "Minimal"]);
+    expect(keys.map((key) => screen.getByTestId(`issues-factory-count-${key}`).textContent)).toEqual(["3", "1", "2"]);
+  });
+
+  it("Given Minimal is chosen When the Status menu opens Then its counts are Minimal's alone", () => {
+    // Given
+    mount({ factory: "minimal" }, TWO_FACTORIES);
+
+    // When
+    fireEvent.click(screen.getByTestId("issues-status"));
+
+    // Then
+    const counts = ["all", "need", "fail", "run", "done"].map((key) => screen.getByTestId(`issues-status-count-${key}`).textContent);
+    expect(counts).toEqual(["3", "0", "1", "0", "2"]);
+  });
+
+  it("Given a factory key no factory has When the page shows Then every factory's rows are listed under Factory All", () => {
+    // Given
+    const start = { factory: "nope" };
+
+    // When
+    mount(start, TWO_FACTORIES);
+
+    // Then
+    expect(rowIds()).toHaveLength(6);
+    expect(screen.getByTestId("issues-factory").textContent).toBe("FactoryAll▾");
   });
 });
 

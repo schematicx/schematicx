@@ -9,14 +9,14 @@ export const TRIGGER_LABEL = 'ready';
 
 /** Newest first. */
 export const WORK_ITEMS: WorkItemSummary[] = [
-  { id: 'w-14', issue: 63, title: 'Export fails for invoices over 1,000 lines', repo: 'acme/billing', station: 'Triage', status: 'running', elapsed: '1m 05s', started: '3 Dec 14:31', startedAt: '2026-12-03T14:31:00Z' },
-  { id: 'w-13', issue: 142, title: 'Snap guides between frames', repo: 'acme/layout-studio', station: 'Build', status: 'running', elapsed: '4m 12s', started: '3 Dec 14:20', startedAt: '2026-12-03T14:20:00Z' },
-  { id: 'w-12', issue: 138, title: 'Document the new grid settings', repo: 'acme/layout-studio', station: 'Docs', status: 'done', started: '3 Dec 13:02', startedAt: '2026-12-03T13:02:00Z' },
-  { id: 'w-11', issue: 57, title: 'Prorate seat changes mid-cycle', repo: 'acme/billing', station: 'Build', status: 'failed', started: '3 Dec 11:47', startedAt: '2026-12-03T11:47:00Z' },
-  { id: 'w-10', issue: 131, title: 'Sort archived projects by date', repo: 'acme/layout-studio', station: 'Triage', status: 'done', started: '3 Dec 10:15', startedAt: '2026-12-03T10:15:00Z' },
-  { id: 'w-9', issue: 52, title: 'Add a CSV export to the invoice list', repo: 'acme/billing', station: 'Build', status: 'done', started: '2 Dec 17:40', startedAt: '2026-12-02T17:40:00Z' },
-  { id: 'w-8', issue: 127, title: 'Fix the typo in the onboarding guide', repo: 'acme/layout-studio', station: 'Docs', status: 'done', started: '2 Dec 16:05', startedAt: '2026-12-02T16:05:00Z' },
-  { id: 'w-7', issue: 119, title: 'Retry flaky uploads', repo: 'acme/layout-studio', station: 'Build', status: 'failed', started: '2 Dec 09:30', startedAt: '2026-12-02T09:30:00Z' },
+  { id: 'w-14', factory: 'full', issue: 63, title: 'Export fails for invoices over 1,000 lines', repo: 'acme/billing', station: 'Triage', status: 'running', elapsed: '1m 05s', started: '3 Dec 14:31', startedAt: '2026-12-03T14:31:00Z' },
+  { id: 'w-13', factory: 'full', issue: 142, title: 'Snap guides between frames', repo: 'acme/layout-studio', station: 'Build', status: 'running', elapsed: '4m 12s', started: '3 Dec 14:20', startedAt: '2026-12-03T14:20:00Z' },
+  { id: 'w-12', factory: 'minimal', issue: 138, title: 'Document the new grid settings', repo: 'acme/layout-studio', station: 'Docs', status: 'done', started: '3 Dec 13:02', startedAt: '2026-12-03T13:02:00Z' },
+  { id: 'w-11', factory: 'full', issue: 57, title: 'Prorate seat changes mid-cycle', repo: 'acme/billing', station: 'Build', status: 'failed', started: '3 Dec 11:47', startedAt: '2026-12-03T11:47:00Z' },
+  { id: 'w-10', factory: 'full', issue: 131, title: 'Sort archived projects by date', repo: 'acme/layout-studio', station: 'Triage', status: 'done', started: '3 Dec 10:15', startedAt: '2026-12-03T10:15:00Z' },
+  { id: 'w-9', factory: 'minimal', issue: 52, title: 'Add a CSV export to the invoice list', repo: 'acme/billing', station: 'Build', status: 'done', started: '2 Dec 17:40', startedAt: '2026-12-02T17:40:00Z' },
+  { id: 'w-8', factory: 'full', issue: 127, title: 'Fix the typo in the onboarding guide', repo: 'acme/layout-studio', station: 'Docs', status: 'done', started: '2 Dec 16:05', startedAt: '2026-12-02T16:05:00Z' },
+  { id: 'w-7', factory: 'full', issue: 119, title: 'Retry flaky uploads', repo: 'acme/layout-studio', station: 'Build', status: 'failed', started: '2 Dec 09:30', startedAt: '2026-12-02T09:30:00Z' },
 ];
 
 export const GITHUB_ERROR = { tool: 'gh', fix: 'gh auth login' };
@@ -95,7 +95,7 @@ const LONG_NOTES = [
 const LONG_FILES = ['templates/invoice.html', 'render/engine.go', 'render/invoice.go', 'render/lines.go', 'render/totals.go', 'render/tax.go', 'render/currency.go', 'render/pdf.go', 'render/invoice_test.go', 'render/golden/basic.html'];
 
 const LONG: WorkItemDetail = {
-  id: 'w-6', issue: 61, title: 'Move invoice rendering to the new template engine', repo: 'acme/billing', station: 'Build', status: 'running', elapsed: '26m 30s', started: '3 Dec 09:05', startedAt: '2026-12-03T09:05:00Z',
+  id: 'w-6', factory: 'full', issue: 61, title: 'Move invoice rendering to the new template engine', repo: 'acme/billing', station: 'Build', status: 'running', elapsed: '26m 30s', started: '3 Dec 09:05', startedAt: '2026-12-03T09:05:00Z',
   startTime: '09:05',
   issueLabel: 'ready',
   banner: { title: 'Build is running', body: 'Started at 09:05, running for 26m 30s. Open its chat to follow along.' },
@@ -122,7 +122,7 @@ const DELETE_ISSUE: ChatEntry = {
 
 // Not in the list or ROUTES: a work item that went Build, Review and back to Build, for the tests of handoffs.
 const BUILD_AGAIN: WorkItemDetail = {
-  id: 'w-1', issue: 48, title: 'Warn before deleting a project', repo: 'acme/layout-studio', station: 'Build', status: 'running', elapsed: '2m 10s', started: '3 Dec 10:00', startedAt: '2026-12-03T10:00:00Z',
+  id: 'w-1', factory: 'full', issue: 48, title: 'Warn before deleting a project', repo: 'acme/layout-studio', station: 'Build', status: 'running', elapsed: '2m 10s', started: '3 Dec 10:00', startedAt: '2026-12-03T10:00:00Z',
   startTime: '10:30',
   issueLabel: 'ready',
   banner: { title: 'Build (2) is running', body: 'Started at 10:30, running for 2m 10s. Open its chat to follow along.' },
@@ -144,7 +144,7 @@ const BUILD_AGAIN: WorkItemDetail = {
 
 /** Not in WORK_ITEMS, so the Work items list's screenshots stay as the design has them; the Issues list shows it. */
 export const WAITING_ITEM: WorkItemSummary = {
-  id: 'w-15', issue: 66, title: 'Send invoices to a billing contact', repo: 'acme/billing', station: 'Build', status: 'waiting', started: '3 Dec 14:40', startedAt: '2026-12-03T14:40:00Z',
+  id: 'w-15', factory: 'minimal', issue: 66, title: 'Send invoices to a billing contact', repo: 'acme/billing', station: 'Build', status: 'waiting', started: '3 Dec 14:40', startedAt: '2026-12-03T14:40:00Z',
 };
 
 const WAITING: WorkItemDetail = {
@@ -171,7 +171,7 @@ const BUILD_SPAWNER = { station: 'Build', number: 1 };
 function spawnsScene(id: string, build: AgentSummary['status'], spawns: AgentSummary[]): WorkItemDetail {
   const back = build === 'running';
   return {
-    id, issue: 144, title: 'Snap guides and the guide line', repo: 'acme/layout-studio', station: 'Build', status: 'running', elapsed: '9m 00s', started: '3 Dec 15:00', startedAt: '2026-12-03T15:00:00Z',
+    id, factory: 'full', issue: 144, title: 'Snap guides and the guide line', repo: 'acme/layout-studio', station: 'Build', status: 'running', elapsed: '9m 00s', started: '3 Dec 15:00', startedAt: '2026-12-03T15:00:00Z',
     startTime: '15:00',
     issueLabel: 'ready',
     banner: back
@@ -234,7 +234,7 @@ export const EARLIER_AGENT_CHATS: Record<string, Record<string, ChatEntry[]>> = 
 
 /** Not in WORK_ITEMS, so the list's screenshots stay as the design has them: a work item Sweep's schedule made. */
 export const SCHEDULED_ITEM: WorkItemSummary = {
-  id: 'w-16', issue: 0, scheduledBy: 'sweep', title: 'Sweep · Wed 09:00', repo: 'acme/billing', station: 'sweep', status: 'running', elapsed: '1m 00s', started: '3 Dec 09:00', startedAt: '2026-12-03T09:00:00Z',
+  id: 'w-16', factory: 'full', issue: 0, scheduledBy: 'sweep', title: 'Sweep · Wed 09:00', repo: 'acme/billing', station: 'sweep', status: 'running', elapsed: '1m 00s', started: '3 Dec 09:00', startedAt: '2026-12-03T09:00:00Z',
 };
 
 const SCHEDULED: WorkItemDetail = {

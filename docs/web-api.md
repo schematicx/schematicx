@@ -16,6 +16,11 @@ needs a session, and times are UTC RFC 3339.
   A waiting agent asked the person a question through `ask_person`, or waits on the agents it spawned; it has no
   `endedAt`, as its run goes on once the person replies or its spawns have ended.
 
+## Factories of work items
+
+Every work item in `GET /api/work-items`, `GET /api/work-items/{id}` and a factory map's `workItems` has `factory`,
+the key of the factory it belongs to, as `GET /api/factories` lists it. The Issues page filters and counts by it.
+
 ## Scheduled work items
 
 A work item a station's schedule made has no issue: in `GET /api/work-items` and `GET /api/work-items/{id}` its
