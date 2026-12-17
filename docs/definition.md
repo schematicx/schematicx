@@ -51,6 +51,7 @@ waits_for: pr_merged
 spawns: [implement]
 context: resume
 model: claude-sonnet-5-5
+provider: claude
 time_limit: 2h
 max_visits: 3
 ---
@@ -65,11 +66,12 @@ The prompt.
 | `waits_for` | After the agent finishes, wait for this before following `next`: `pr_merged`, `person_approval` or `person_reply`. `spec_pr_merged` and `spec_pr_approved` are not implemented yet, and `check` refuses them. |
 | `spawns` | Stations this station's agent may start helper agents at, and wait for: the agent gets the `spawn` and `wait` tools. They come only from `spawns`, so `check` refuses `spawn` or `wait` listed under `tools`. `check` also refuses a station that spawns itself, a target that is not a station of the factory, a target that is a wait station (it has no agent), a target listed twice, and `spawns` on a wait station. |
 | `context` | `fresh` (default): every visit starts a new agent session. `resume`: when the work item comes back to this station, its last session continues. |
-| `model` | Overrides the factory's model. |
+| `model` | Overrides the factory's model. It goes to whichever CLI the station runs on as `--model`. |
+| `provider` | The CLI the agent runs on: `claude` (default) or `codex`. A codex station's `tools` list is not passed to codex, which runs read-only, so `check` refuses a codex station that lists `Edit`, `Write` or `Bash`, and any value other than `claude` or `codex`. |
 | `time_limit` | How long one run may take, such as `90m` or `2h`. Default `1h`. |
 | `max_visits` | How many times one work item may enter this station. |
 
-**Station kinds.** An agent station has a prompt: an agent runs there, and it may have any of the keys above, `waits_for` included, in which case the wait comes after the agent finishes. A wait station has `waits_for` and no prompt (front matter only): no agent runs there, the work item only waits. So a wait station has exactly one `next`, a station name or `end`, never an outcome map, and no `tools`, `starts_on`, `model` or `spawns`; `check` refuses each of these naming its key.
+**Station kinds.** An agent station has a prompt: an agent runs there, and it may have any of the keys above, `waits_for` included, in which case the wait comes after the agent finishes. A wait station has `waits_for` and no prompt (front matter only): no agent runs there, the work item only waits. So a wait station has exactly one `next`, a station name or `end`, never an outcome map, and no `tools`, `starts_on`, `model`, `provider` or `spawns`; `check` refuses each of these naming its key.
 
 A work item at a station carries the GitHub label `factory:<station name>`. At the end it gets `factory:done`. Schematicx creates no labels: `schematicx check <folder>` lists every label the definition needs (each station's, each trigger label, `factory:done`, and `factory:<key>` and the `subissue_done_label` per factory), and a person creates them in the repo.
 
@@ -204,6 +206,7 @@ next: end
 
 # review.md
 tools: [read_pr]
+provider: codex
 next: { pass: merge, changes: build }
 
 # merge.md
