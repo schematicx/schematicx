@@ -594,18 +594,20 @@ func TestRouter_AcceptsLoopbackHostsOnlyWhenTheListenHostIsAWildcardOrLoopback(t
 }
 
 type workItemWire struct {
-	ID             string `json:"id"`
-	Issue          int    `json:"issue"`
-	ScheduledBy    string `json:"scheduledBy,omitempty"`
-	Title          string `json:"title"`
-	Repo           string `json:"repo"`
-	Station        string `json:"station"`
-	Status         string `json:"status"`
-	StartedAt      string `json:"startedAt"`
-	ElapsedSeconds *int   `json:"elapsedSeconds,omitempty"`
-	WaitingOn      string `json:"waitingOn,omitempty"`
-	WaitingFor     string `json:"waitingFor,omitempty"`
-	WaitingPR      int    `json:"waitingPr,omitempty"`
+	ID             string  `json:"id"`
+	Issue          int     `json:"issue"`
+	ScheduledBy    string  `json:"scheduledBy,omitempty"`
+	Title          string  `json:"title"`
+	Repo           string  `json:"repo"`
+	Factory        string  `json:"factory"`
+	Station        string  `json:"station"`
+	Status         string  `json:"status"`
+	StartedAt      string  `json:"startedAt"`
+	ElapsedSeconds *int    `json:"elapsedSeconds,omitempty"`
+	WaitingOn      string  `json:"waitingOn,omitempty"`
+	WaitingFor     string  `json:"waitingFor,omitempty"`
+	WaitingPR      int     `json:"waitingPr,omitempty"`
+	PR             *prWire `json:"pr,omitempty"`
 }
 
 type gitHubError struct {
@@ -690,11 +692,11 @@ func TestListWorkItems_AnswersTheStoredItemsNewestFirstWithReposLabelAndGitHub(t
 	want := workItemsResponse{
 		Items: []workItemWire{
 			{
-				ID: "G-2", Issue: 3, Title: "Newer", Repo: "acme/gadgets", Station: "review", Status: "running",
+				ID: "G-2", Issue: 3, Title: "Newer", Repo: "acme/gadgets", Factory: "gizmo", Station: "review", Status: "running",
 				StartedAt: "2026-12-16T08:55:00Z", ElapsedSeconds: &elapsedNewer,
 			},
 			{
-				ID: "G-1", Issue: 7, Title: "Older", Repo: "acme/widgets", Station: "implement", Status: "running",
+				ID: "G-1", Issue: 7, Title: "Older", Repo: "acme/widgets", Factory: "gizmo", Station: "implement", Status: "running",
 				StartedAt: "2026-12-16T08:50:00Z", ElapsedSeconds: &elapsedOlder,
 			},
 		},
@@ -705,6 +707,47 @@ func TestListWorkItems_AnswersTheStoredItemsNewestFirstWithReposLabelAndGitHub(t
 	}
 	if diff := cmp.Diff(want, decodeWorkItems(t, body)); diff != "" {
 		t.Errorf("work items (-want +got):\n%s", diff)
+	}
+}
+
+func TestListWorkItems_AnswersEachItemsFactoryAndItsPROnlyWhenItHasOne(t *testing.T) {
+	// Given G-1 of factory gizmo with PR #12 stored, and G-2 without a PR
+	f := newServer(t)
+	runID := insertRunningRun(t, f)
+	if err := f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
+		t.Fatalf("set PR: %v", err)
+	}
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/gadgets", Issue: 3, Title: "No PR", Body: "b", Author: "octocat",
+		IssueCreatedAt: start.Add(-time.Hour), Station: "implement", CreatedAt: start.Add(-time.Minute),
+	})
+
+	// When getting the work items
+	code, body := getWorkItems(t, f)
+
+	// Then G-1 answers factory gizmo and its PR, and G-2 answers factory gizmo and no pr key
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+	}
+	var got struct {
+		Items []map[string]json.RawMessage `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("decode %q: %v", body, err)
+	}
+	type shown struct{ ID, Factory, PR string }
+	var shownItems []shown
+	for _, item := range got.Items {
+		shownItems = append(shownItems, shown{
+			ID: string(item["id"]), Factory: string(item["factory"]), PR: string(item["pr"]),
+		})
+	}
+	want := []shown{
+		{ID: `"G-2"`, Factory: `"gizmo"`},
+		{ID: `"G-1"`, Factory: `"gizmo"`, PR: `{"number":12,"url":"https://github.com/acme/widgets/pull/12"}`},
+	}
+	if diff := cmp.Diff(want, shownItems); diff != "" {
+		t.Errorf("items (-want +got):\n%s", diff)
 	}
 }
 

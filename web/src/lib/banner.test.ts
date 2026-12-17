@@ -7,6 +7,7 @@ const RUNNING: WorkItemDetailResponse = {
   issue: 142,
   title: "Snap guides between frames",
   repo: "acme/layout-studio",
+  factory: "full",
   station: "Build",
   status: "running",
   startedAt: "2026-12-03T13:20:00Z",

@@ -1,6 +1,7 @@
 import type { WorkItemDetail, WorkItemSummary } from "./data/types";
 import { deleteLine, fetchFactoryLayout, resetFactoryLayout, saveLayout } from "./lib/factoryLayout";
 import { browserStreams, openFeed, type StreamFactory } from "./lib/feed";
+import { pullRequestRows, type PullRequestRow } from "./lib/pullRequests";
 import { toUsage, type Usage } from "./lib/usage";
 import { toWorkItemDetail, toWorkItemSummary } from "./lib/workItems";
 import type {
@@ -42,6 +43,8 @@ export interface WorkItemList {
   triggerLabel: string;
   /** Set when GitHub can't be read: the tool that is not signed in and the command that fixes it. */
   githubError: { tool: string; fix: string } | null;
+  /** One row per work item with a pull request, newest first. */
+  pullRequests: PullRequestRow[];
 }
 
 export type WorkItemsResult = { kind: "ok"; list: WorkItemList } | { kind: "offline" };
@@ -206,7 +209,8 @@ export function createApi(
 
     /**
      * GET /api/work-items: 200 `{ items, repos, factoryLabel, triggerLabel, github: { ok, error? } }`, items newest first.
-     * Each item is `{ id, issue, title, repo, station, status, startedAt, elapsedSeconds? }`; see WorkItemWire.
+     * Each item is `{ id, issue, title, repo, factory, station, status, startedAt, elapsedSeconds?, pr? }`; see
+     * WorkItemWire.
      */
     async getWorkItems() {
       const res = await send(fetcher, "/api/work-items");
@@ -221,6 +225,7 @@ export function createApi(
           factoryLabel: body.factoryLabel,
           triggerLabel: body.triggerLabel,
           githubError: !body.github.ok && body.github.error ? body.github.error : null,
+          pullRequests: pullRequestRows(body.items),
         },
       };
     },

@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "vitest";
 import { App } from "./App";
 import { fakeApi } from "./fixtures/fakeApi";
 import { WORK_ITEM_DETAILS } from "./fixtures/sample";
-import { parseRoute } from "./router";
+import { parseRoute, ROUTES } from "./router";
 
 afterEach(() => {
   cleanup();
@@ -230,4 +230,18 @@ test("Given a plain work item address When it opens Then its breadcrumb starts w
   // Then
   expect((await screen.findByTestId("crumb-work-items")).getAttribute("href")).toBe("#work-items");
   expect(screen.queryByTestId("crumb-factory")).toBeNull();
+});
+
+test("Given the fixtures' prs route When it opens Then the page lists the work items with a PR, the one waiting on its merge first", async () => {
+  // Given
+  const hash = ROUTES.find((route) => route.name === "prs")!.hash;
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await screen.findByTestId("page-prs");
+  const rows = within(screen.getByTestId("pr-list")).getAllByTestId(/^pr-row-/).map((row) => row.dataset.testid);
+  expect(rows).toEqual(["pr-row-w-12", "pr-row-w-10", "pr-row-w-9"]);
+  expect(screen.getByTestId("pr-state-w-9").textContent).toBe("Approved · waiting for you to merge");
 });
