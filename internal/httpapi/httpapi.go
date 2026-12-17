@@ -57,10 +57,12 @@ type Replier interface {
 	Reply(ctx context.Context, letter string, number int, station string, agentNumber int, text string) error
 }
 
-// WorkItems is what GET /api/work-items answers besides the stored work items.
+// WorkItems is what GET /api/work-items and GET /api/usage answer besides what is stored.
 type WorkItems struct {
 	// Repos are the GitHub repositories worked on, as owner/repo.
 	Repos []string
+	// Factories are the factories whose stations GET /api/usage lists.
+	Factories []definition.Factory
 	// FactoryLabel is the label, factory:<key>, that names the factory TriggerLabel starts.
 	FactoryLabel string
 	// TriggerLabel is the label that admits an issue into a factory.
@@ -124,6 +126,7 @@ func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string,
 	guarded.HandleFunc("GET /api/work-items/{id}/events", a.workItemEvents)
 	guarded.HandleFunc("POST /api/work-items/{id}/retry", a.retryWorkItem)
 	guarded.HandleFunc("POST /api/work-items/{id}/agents/{station}/{number}/reply", a.replyToAgent)
+	guarded.HandleFunc("GET /api/usage", a.getUsage)
 	guarded.HandleFunc("/api/", a.notFound)
 
 	mux := http.NewServeMux()

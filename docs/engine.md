@@ -304,3 +304,27 @@ the person's reply, are published on the work item's event stream with `agent` n
 number, through `POST /api/work-items/{id}/agents/{station}/{number}/reply`; the spawn then resumes its claude session
 in its own worktree, on its own branch, and still finishes as a spawn: its `finish` answers `Done. Your result goes
 back to <Spawner>.` and moves nothing. A spawner waiting on its spawns is not asking: a reply to it answers 409.
+
+## Usage
+
+What each agent spent and how big each merged PR is, for the Metrics page. Every run stores its tokens in four
+kinds: `input_tokens`, `cache_creation_tokens`, `cache_read_tokens` and `output_tokens`, from claude's final result or
+codex's usage. From migration 0025 on, claude's input leaves out both cache kinds; claude runs stored before keep
+them folded into the input. A retry, a resumed agent and a spawned agent are runs of their own, so each counts once.
+
+`pull_request_sizes` holds `repo`, `number`, `merge_commit`, `title` (the squash subject without ` (#n)`),
+`merged_at` (the commit's committer date, UTC) and `changed_lines` per merged PR of a work item. When a work item
+moves to `end`, its PR is measured in the background (`Runner.MeasurePullRequest`), and at start, after the restart
+sweep, every work item PR of a configured repo without a size is (`Runner.MeasureUnmeasured`), so a failed or early
+measure is tried again at the next start. Measuring fetches the default branch (`refs/remotes/origin/HEAD`, else the
+one GitHub names) into the factory's clone under the clone's lock (a failed fetch measures with what the clone has),
+finds the squash commit by a subject ending ` (#<n>)` on `git log --first-parent`, and runs `git diff -w -U0 -M
+<sha>^ <sha>` through `usage.ChangedLines`: blank lines are dropped; an added line whose trimmed text equals a deleted
+line's anywhere in the PR is moved code and drops out with its pair; each hunk then counts max(added, deleted), so a
+modified line counts once; lockfiles (`package-lock.json`, `*.lock`), snapshots (`__snapshots__/`, `*.snap`),
+`design/` and binary files count nothing. A PR with no squash commit stores nothing, and a stored row never changes.
+
+`usage.Weighted` is the one place tokens are weighed: input + 1.25 × cache creation + 0.1 × cache read + 5 × output
+(the list prices relative to input, so it tracks the plan limit), rounded to the nearest whole token, a half up.
+`GET /api/usage` (see [web-api.md](web-api.md)) sums each kind per station over all the runs of a PR's work item
+first, then weighs the sums once.

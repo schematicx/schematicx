@@ -505,7 +505,7 @@ func (r *reader) checkWaits(file string, station Station) {
 	if len(station.Tools) > 0 {
 		r.add(file, "tools", "a wait station has no agent to use tools")
 	}
-	if on := station.StartsOn; on.Label != "" || on.Schedule != "" || len(on.Repos) > 0 || on.Manual {
+	if station.StartsOn.isSet() {
 		r.add(file, "starts_on", "a wait station has no agent to start: a work item only waits there")
 	}
 	if station.Model != "" {
