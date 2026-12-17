@@ -31,6 +31,8 @@ export const EXPECT = {
   "work-item-from-overview": "crumb-factory",
   edit: "fe-changes",
   "edit-layout-moved": "fe-changes",
+  "edit-line-selected": "fe-line-handle-a1",
+  "edit-line-shaped": "fe-line-handle-a1",
   "edit-prompt": "fe-prompt-text",
   "edit-raw": "fe-raw",
   "edit-problems": "fe-problems-menu",
@@ -80,6 +82,9 @@ const click = (id) => ({ click: "testid", arg: id });
 const LIVE = {
   edit: { exempt: TIP },
   "edit-layout-moved": { exempt: TIP },
+  // The design reads `line=<from>:<to>`; the client's own hash is `line=<from>,<to>`, so the live page clicks the line.
+  "edit-line-selected": { exempt: TIP, steps: [click("edge-label-conflict")] },
+  "edit-line-shaped": { exempt: TIP, steps: [click("edge-label-conflict")] },
   "edit-prompt": { exempt: TIP },
   "edit-station": { exempt: TIP },
   "edit-triage": { exempt: TIP },

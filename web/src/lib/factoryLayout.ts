@@ -71,3 +71,16 @@ export async function resetFactoryLayout(key: string, fetcher: Fetcher = (path, 
     return false;
   }
 }
+
+/**
+ * Forgets the stored shape of the line `edge` (`<from>><to>`), so it is drawn on its computed path; true when the server
+ * took it. It never rejects.
+ */
+export async function deleteLine(key: string, edge: string, fetcher: Fetcher = (path, init) => fetch(path, init)): Promise<boolean> {
+  try {
+    const response = await fetcher(`${layoutPath(key)}/lines/${encodeURIComponent(edge)}`, { method: "DELETE" });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}

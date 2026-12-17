@@ -133,6 +133,16 @@
       "state": "Full in edit mode with its stored layout: Review moved under Triage, its lines drawn to where it is."
     },
     {
+      "name": "edit-line-selected",
+      "hash": "#overview/factory=full/edit/line=merge:build",
+      "state": "Full in edit mode with the Merge to Build line selected: drawn in blue with its end and segment handles, Reset line disabled."
+    },
+    {
+      "name": "edit-line-shaped",
+      "hash": "#overview/factory=full/edit/layout=shaped/line=merge:build/shaped",
+      "state": "The Merge to Build line selected with its stored shape: its bottom segment moved down under the cards, Reset line enabled."
+    },
+    {
       "name": "edit-prompt",
       "hash": "#overview/factory=full/edit/station=build/prompt=edit",
       "state": "Build’s prompt open as text to edit."
