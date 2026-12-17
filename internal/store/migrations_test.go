@@ -142,7 +142,7 @@ func TestRunWaitingMigration_KeepsEveryColumnOfTheRunsAndTheirEntries(t *testing
 	d := detail(t, s)
 	want := run.Run{
 		ID: runID, Station: "review", Number: 2, Status: run.Done, FailureReason: "none", StartedAt: admitted,
-		EndedAt: admitted, InputTokens: 5, OutputTokens: 6,
+		EndedAt: admitted, InputTokens: 5, OutputTokens: 6, Provider: "claude",
 		Finish: run.Finish{Summary: "Did it.", Short: "did it", Outcome: "ok", Next: "end"},
 	}
 	if d.Run == nil {

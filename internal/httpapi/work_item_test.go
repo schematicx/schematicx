@@ -40,6 +40,8 @@ type runWire struct {
 	EndedAt        string           `json:"endedAt,omitempty"`
 	ElapsedSeconds int64            `json:"elapsedSeconds"`
 	FailureReason  string           `json:"failureReason,omitempty"`
+	Provider       string           `json:"provider"`
+	Model          string           `json:"model,omitempty"`
 	Entries        []map[string]any `json:"entries"`
 }
 
@@ -132,6 +134,7 @@ func TestGetWorkItem_AnswersTheRunWithItsEntriesAndTheChangeCount(t *testing.T) 
 		Seq: 4,
 		Run: runWire{
 			StartedAt: "2026-12-16T08:52:00Z", EndedAt: "2026-12-16T08:57:00Z", ElapsedSeconds: 300,
+			Provider: "claude",
 			Entries: []map[string]any{
 				{
 					"kind": "issue", "title": "Label the button", "body": "No label.", "label": "ready",
@@ -143,7 +146,7 @@ func TestGetWorkItem_AnswersTheRunWithItsEntriesAndTheChangeCount(t *testing.T) 
 		},
 		Agents: []agentWire{{
 			Station: "implement", Number: 1, Status: "done", StartedAt: "2026-12-16T08:52:00Z",
-			EndedAt: "2026-12-16T08:57:00Z",
+			EndedAt: "2026-12-16T08:57:00Z", Provider: "claude",
 		}},
 		WaitingOnSpawns: new(0),
 	}
@@ -218,9 +221,11 @@ func TestGetWorkItem_ShowsAWorkItemWithoutARunAsRunningSinceItsAdmission(t *test
 			ID: "G-1", Issue: 7, Title: "Label the button", Repo: "acme/widgets", Station: "implement",
 			Status: "running", StartedAt: "2026-12-16T08:55:00Z", ElapsedSeconds: &elapsed,
 		},
-		Run: runWire{StartedAt: "2026-12-16T08:55:00Z", ElapsedSeconds: 300, Entries: []map[string]any{}},
+		Run: runWire{
+			StartedAt: "2026-12-16T08:55:00Z", ElapsedSeconds: 300, Provider: "claude", Entries: []map[string]any{},
+		},
 		Agents: []agentWire{{
-			Station: "implement", Number: 1, Status: "running", StartedAt: "2026-12-16T08:55:00Z",
+			Station: "implement", Number: 1, Status: "running", StartedAt: "2026-12-16T08:55:00Z", Provider: "claude",
 		}},
 		WaitingOnSpawns: new(0),
 	}
@@ -560,7 +565,7 @@ func TestGetWorkItem_ShowsAWaitingRunsAgentAsWaitingWithItsQuestionEntry(t *test
 		t.Errorf("status = %q, want needs-input", got.Status)
 	}
 	wantAgents := []agentWire{{
-		Station: "implement", Number: 1, Status: "waiting", StartedAt: "2026-12-16T08:55:00Z",
+		Station: "implement", Number: 1, Status: "waiting", StartedAt: "2026-12-16T08:55:00Z", Provider: "claude",
 	}}
 	if diff := cmp.Diff(wantAgents, got.Agents); diff != "" {
 		t.Errorf("agents (-want +got):\n%s", diff)
@@ -633,6 +638,51 @@ func TestGetWorkItem_CountsNoSpawnsOnceBuildCollectedThem(t *testing.T) {
 	got := decodeDetail(t, body)
 	if diff := cmp.Diff([]any{0, "running"}, []any{*got.WaitingOnSpawns, got.Status}); diff != "" {
 		t.Errorf("waitingOnSpawns and status (-want +got):\n%s", diff)
+	}
+}
+
+func TestGetWorkItem_AnswersTheProviderAndModelOfACodexRunAndItsAgent(t *testing.T) {
+	// Given a session and G-1 whose running run is a codex run given the model gpt-5
+	f := newServer(t)
+	runID := insertRunningRun(t, f)
+	if err := f.store.SetRunProvider(t.Context(), runID, "codex", "gpt-5"); err != nil {
+		t.Fatalf("set run provider: %v", err)
+	}
+
+	// When getting G-1
+	code, body := getAuthed(t, f, "/api/work-items/G-1")
+
+	// Then the run carries codex and gpt-5, and its agent carries codex
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
+	}
+	got := decodeDetail(t, body)
+	if got.Run.Provider != "codex" || got.Run.Model != "gpt-5" {
+		t.Errorf("run provider, model = %q, %q, want codex, gpt-5", got.Run.Provider, got.Run.Model)
+	}
+	if len(got.Agents) != 1 || got.Agents[0].Provider != "codex" {
+		t.Errorf("agents = %+v, want one agent on codex", got.Agents)
+	}
+}
+
+func TestGetWorkItem_AnswersClaudeWithoutAModelForARunStoredWithoutAProvider(t *testing.T) {
+	// Given a session and G-1 whose running run was stored without a provider, as runs before providers were
+	f := newServer(t)
+	insertRunningRun(t, f)
+
+	// When getting G-1
+	code, body := getAuthed(t, f, "/api/work-items/G-1")
+
+	// Then the run and its agent carry claude, and the run no model
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
+	}
+	got := decodeDetail(t, body)
+	if got.Run.Provider != "claude" || got.Run.Model != "" {
+		t.Errorf("run provider, model = %q, %q, want claude and none", got.Run.Provider, got.Run.Model)
+	}
+	if len(got.Agents) != 1 || got.Agents[0].Provider != "claude" {
+		t.Errorf("agents = %+v, want one agent on claude", got.Agents)
 	}
 }
 

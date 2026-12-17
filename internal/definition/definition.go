@@ -41,17 +41,20 @@ type Factory struct {
 
 // Station is one stations/<name>.md file: its front matter and the prompt after it.
 type Station struct {
-	Name      string        `yaml:"-"`
-	StartsOn  StartsOn      `yaml:"starts_on"`
-	Tools     []Tool        `yaml:"tools"`
-	Next      Next          `yaml:"next"`
-	WaitsFor  string        `yaml:"waits_for"`
-	Spawns    []string      `yaml:"spawns"`
-	Context   string        `yaml:"context"`
-	Model     string        `yaml:"model"`
-	TimeLimit time.Duration `yaml:"time_limit"`
-	MaxVisits int           `yaml:"max_visits"`
-	Prompt    string        `yaml:"-"`
+	Name     string   `yaml:"-"`
+	StartsOn StartsOn `yaml:"starts_on"`
+	Tools    []Tool   `yaml:"tools"`
+	Next     Next     `yaml:"next"`
+	WaitsFor string   `yaml:"waits_for"`
+	Spawns   []string `yaml:"spawns"`
+	Context  string   `yaml:"context"`
+	Model    string   `yaml:"model"`
+	Provider string   `yaml:"provider"`
+	// ProviderSet is whether the station's front matter has the provider key, even with no value.
+	ProviderSet bool          `yaml:"-"`
+	TimeLimit   time.Duration `yaml:"time_limit"`
+	MaxVisits   int           `yaml:"max_visits"`
+	Prompt      string        `yaml:"-"`
 }
 
 // StartsOn says what starts a work item at a station.
@@ -152,6 +155,7 @@ var (
 		"spawns":     nil,
 		"context":    nil,
 		"model":      nil,
+		"provider":   nil,
 		"time_limit": nil,
 		"max_visits": nil,
 	}
@@ -262,7 +266,9 @@ func (r *reader) readStation(file, path string) Station {
 		return station
 	}
 	station.Prompt = string(body)
-	r.decode(file, front, stationKeys, requiredStationKeys, &station)
+	if root := r.decode(file, front, stationKeys, requiredStationKeys, &station); root != nil {
+		station.ProviderSet = mapValue(root, "provider") != nil
+	}
 	return station
 }
 
@@ -279,18 +285,19 @@ func (r *reader) checkDuplicates(file string, root *yaml.Node) {
 	}
 }
 
-func (r *reader) decode(file string, data []byte, allowed keys, required []string, out any) {
+// It returns the decoded map, nil when the data is not one YAML map.
+func (r *reader) decode(file string, data []byte, allowed keys, required []string, out any) *yaml.Node {
 	var doc yaml.Node
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
 		r.add(file, "", err.Error())
-		return
+		return nil
 	}
 	// yaml.Unmarshal would read only the first document and ignore a broken second one.
 	var next yaml.Node
 	if err := decoder.Decode(&next); !errors.Is(err, io.EOF) {
 		r.add(file, "", "holds more than one YAML document")
-		return
+		return nil
 	}
 	root := &yaml.Node{Kind: yaml.MappingNode}
 	if len(doc.Content) > 0 {
@@ -298,7 +305,7 @@ func (r *reader) decode(file string, data []byte, allowed keys, required []strin
 	}
 	if root.Kind != yaml.MappingNode {
 		r.add(file, "", fmt.Sprintf("line %d: must be a map of keys", root.Line))
-		return
+		return nil
 	}
 	for _, key := range required {
 		switch value := mapValue(root, key); {
@@ -333,6 +340,7 @@ func (r *reader) decode(file string, data []byte, allowed keys, required []strin
 			r.add(file, root.Content[i].Value, err.Error())
 		}
 	}
+	return root
 }
 
 func (r *reader) checkKeys(file string, node *yaml.Node, allowed keys, prefix string) {
@@ -392,6 +400,7 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 		r.checkWorktree(file, station.Tools)
 		r.checkWaits(file, station)
 		r.checkSpawns(file, station, factory)
+		r.checkProvider(file, station)
 		on := station.StartsOn
 		on.Label, on.Schedule = strings.TrimSpace(on.Label), strings.TrimSpace(on.Schedule)
 		if on.Label != "" || on.Schedule != "" || on.Manual {
@@ -537,6 +546,42 @@ func (r *reader) checkSpawns(file string, station Station, factory Factory) {
 			r.add(file, "spawns", name+" is a wait station: it has no agent to spawn")
 		}
 		seen[name] = true
+	}
+}
+
+// The CLIs a station's agent can run on.
+const (
+	ProviderClaude = "claude"
+	ProviderCodex  = "codex"
+)
+
+// RunsOn is the CLI the station's agent runs on: its provider, ProviderClaude when it sets none.
+func (s Station) RunsOn() string {
+	if s.Provider == "" {
+		return ProviderClaude
+	}
+	return s.Provider
+}
+
+// checkProvider refuses an unknown provider, a writing tool on a codex station, and a provider on a wait station.
+func (r *reader) checkProvider(file string, station Station) {
+	if !station.ProviderSet && station.Provider == "" {
+		return
+	}
+	if station.IsWaitStation() {
+		r.add(file, "provider", "a wait station runs no agent, so provider does nothing")
+		return
+	}
+	switch station.Provider {
+	case ProviderClaude:
+	case ProviderCodex:
+		for _, tool := range []string{"Edit", "Write", "Bash"} {
+			if station.lists(tool) {
+				r.add(file, "provider", "provider codex runs read-only, so tools cannot list "+tool)
+			}
+		}
+	default:
+		r.add(file, "provider", "provider must be claude or codex, not "+station.Provider)
 	}
 }
 

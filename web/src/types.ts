@@ -63,6 +63,8 @@ export type RunEntryWire =
   | { kind: "handoff"; from: string; at: string; text: string; outcome?: string; earlier: string[] }
   | { kind: "message"; text: string }
   | { kind: "tools"; tools: ToolCallWire[] }
+  /** A codex agent's progress sentence from its report call. */
+  | { kind: "report"; text: string }
   /** What the agent asked the person, and when; its run waits for the reply. */
   | { kind: "question"; text: string; at: string }
   /** The person's reply to the agent's question, and when it came; the run resumes with it. */
@@ -85,8 +87,14 @@ export interface RunWire {
   elapsedSeconds: number;
   /** Why a failed run stopped, one sentence. */
   failureReason?: string;
+  provider: Provider;
+  /** The model the run uses, absent when the provider's default is used. */
+  model?: string;
   entries: RunEntryWire[];
 }
+
+/** The agent CLI a run is on. */
+export type Provider = "claude" | "codex";
 
 /** Where an agent's latest run stands; "waiting" while it waits for the person's reply. */
 export type AgentStatusWire = "running" | "waiting" | "done" | "failed";
@@ -109,6 +117,8 @@ export interface AgentWire {
   parent?: { station: string; number: number };
   /** Only for a spawned agent: the part of the work it was given. */
   title?: string;
+  /** The agent CLI the agent runs on. */
+  provider: Provider;
 }
 
 /** GET /api/work-items/{id}'s body with status 200. */

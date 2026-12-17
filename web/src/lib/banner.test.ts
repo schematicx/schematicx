@@ -12,8 +12,8 @@ const RUNNING: WorkItemDetailResponse = {
   startedAt: "2026-12-03T13:20:00Z",
   elapsedSeconds: 252,
   seq: 1,
-  run: { startedAt: "2026-12-03T13:20:00Z", elapsedSeconds: 252, entries: [] },
-  agents: [{ station: "Build", number: 1, status: "running", startedAt: "2026-12-03T13:20:00Z" }],
+  run: { provider: "claude", startedAt: "2026-12-03T13:20:00Z", elapsedSeconds: 252, entries: [] },
+  agents: [{ station: "Build", number: 1, status: "running", startedAt: "2026-12-03T13:20:00Z", provider: "claude" }],
   waitingOnSpawns: 0,
 };
 
@@ -36,9 +36,9 @@ test("Given a station visited twice When choosing the banner Then it names the c
   const wire: WorkItemDetailResponse = {
     ...RUNNING,
     agents: [
-      { station: "Build", number: 1, status: "done", startedAt: "2026-12-03T12:00:00Z", endedAt: "2026-12-03T12:10:00Z" },
-      { station: "Review", number: 1, status: "done", startedAt: "2026-12-03T12:10:00Z", endedAt: "2026-12-03T12:20:00Z" },
-      { station: "Build", number: 2, status: "running", startedAt: "2026-12-03T13:20:00Z" },
+      { station: "Build", number: 1, status: "done", startedAt: "2026-12-03T12:00:00Z", provider: "claude", endedAt: "2026-12-03T12:10:00Z" },
+      { station: "Review", number: 1, status: "done", startedAt: "2026-12-03T12:10:00Z", provider: "claude", endedAt: "2026-12-03T12:20:00Z" },
+      { station: "Build", number: 2, status: "running", startedAt: "2026-12-03T13:20:00Z", provider: "claude" },
     ],
   };
 
@@ -56,7 +56,7 @@ test("Given a finished run When choosing the banner Then it says when it was don
     station: "Docs",
     status: "done",
     run: { ...RUNNING.run, endedAt: "2026-12-03T12:09:00Z", elapsedSeconds: 400 },
-    agents: [{ station: "Docs", number: 1, status: "done", startedAt: "2026-12-03T12:02:00Z", endedAt: "2026-12-03T12:09:00Z" }],
+    agents: [{ station: "Docs", number: 1, status: "done", startedAt: "2026-12-03T12:02:00Z", provider: "claude", endedAt: "2026-12-03T12:09:00Z" }],
   };
 
   // When
@@ -89,7 +89,7 @@ test("Given a work item waiting for the person When choosing the banner Then it 
   const wire: WorkItemDetailResponse = {
     ...RUNNING,
     status: "needs-input",
-    agents: [{ station: "Build", number: 1, status: "waiting", startedAt: "2026-12-03T13:20:00Z" }],
+    agents: [{ station: "Build", number: 1, status: "waiting", startedAt: "2026-12-03T13:20:00Z", provider: "claude" }],
   };
 
   // When
@@ -105,8 +105,8 @@ test("Given a waiting second visit to a station When choosing the banner Then it
     ...RUNNING,
     status: "needs-input",
     agents: [
-      { station: "Build", number: 1, status: "done", startedAt: "2026-12-03T12:00:00Z", endedAt: "2026-12-03T12:10:00Z" },
-      { station: "Build", number: 2, status: "waiting", startedAt: "2026-12-03T13:20:00Z" },
+      { station: "Build", number: 1, status: "done", startedAt: "2026-12-03T12:00:00Z", provider: "claude", endedAt: "2026-12-03T12:10:00Z" },
+      { station: "Build", number: 2, status: "waiting", startedAt: "2026-12-03T13:20:00Z", provider: "claude" },
     ],
   };
 
@@ -165,7 +165,7 @@ test("Given an agent's question with a PR open When choosing the banner Then it 
     ...RUNNING,
     status: "needs-input",
     pr: { number: 12, url: "https://github.com/acme/layout-studio/pull/12" },
-    agents: [{ station: "Build", number: 1, status: "waiting", startedAt: "2026-12-03T13:20:00Z" }],
+    agents: [{ station: "Build", number: 1, status: "waiting", startedAt: "2026-12-03T13:20:00Z", provider: "claude" }],
   };
 
   // When
@@ -192,9 +192,9 @@ test("Given a work item at a GitHub wait without any PR When choosing the banner
 const SPAWNER_WAITING: WorkItemDetailResponse = {
   ...RUNNING,
   agents: [
-    { station: "build", number: 1, status: "waiting", startedAt: "2026-12-03T13:20:00Z" },
-    { station: "implement", number: 1, status: "running", startedAt: "2026-12-03T13:22:00Z", parent: { station: "build", number: 1 }, title: "Part 1" },
-    { station: "implement", number: 2, status: "queued", startedAt: "2026-12-03T13:22:00Z", parent: { station: "build", number: 1 }, title: "Part 2" },
+    { station: "build", number: 1, status: "waiting", startedAt: "2026-12-03T13:20:00Z", provider: "claude" },
+    { station: "implement", number: 1, status: "running", startedAt: "2026-12-03T13:22:00Z", provider: "claude", parent: { station: "build", number: 1 }, title: "Part 1" },
+    { station: "implement", number: 2, status: "queued", startedAt: "2026-12-03T13:22:00Z", provider: "claude", parent: { station: "build", number: 1 }, title: "Part 2" },
   ],
   station: "build",
   waitingOnSpawns: 2,

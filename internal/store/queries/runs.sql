@@ -59,6 +59,9 @@ SELECT * FROM work_items WHERE letter = ? AND number = ?;
 -- name: LatestRunOfWorkItem :one
 SELECT * FROM runs WHERE work_item_id = ? AND parent_run_id IS NULL ORDER BY id DESC LIMIT 1;
 
+-- name: CarryRunSession :exec
+UPDATE runs SET session_id = ? WHERE id = ?;
+
 -- name: ListRunEntries :many
 SELECT * FROM run_entries WHERE run_id = ? ORDER BY seq, id;
 
@@ -67,7 +70,10 @@ SELECT runs.* FROM runs
 WHERE runs.id = (SELECT MAX(r.id) FROM runs r WHERE r.work_item_id = runs.work_item_id AND r.parent_run_id IS NULL);
 
 -- name: SetRunTokens :execrows
-UPDATE runs SET input_tokens = ?, output_tokens = ? WHERE id = ?;
+UPDATE runs SET input_tokens = ?, output_tokens = ?, cache_read_tokens = ? WHERE id = ?;
+
+-- name: SetRunProvider :execrows
+UPDATE runs SET provider = ?, model = ? WHERE id = ?;
 
 -- name: ListRunningRuns :many
 SELECT runs.id, work_items.letter, work_items.number, work_items.repo,
@@ -101,7 +107,7 @@ SELECT * FROM runs WHERE work_item_id = ? ORDER BY id;
 
 -- name: ListEarlierAgents :many
 SELECT r.station, r.agent_number, r.status, r.ended_at, r.finish_summary, r.finish_short, r.finish_outcome,
-    r.finish_next
+    r.finish_next, r.provider
 FROM runs r
 JOIN runs latest ON latest.id = (SELECT MAX(l.id) FROM runs l
     WHERE l.work_item_id = r.work_item_id AND l.parent_run_id IS NULL)
@@ -153,7 +159,8 @@ UPDATE runs SET reply = ?, replied_at = ?
 WHERE id = ? AND status = 'waiting' AND replied_at IS NULL AND waits_on_spawns = 0;
 
 -- name: ListRepliedRuns :many
-SELECT runs.id AS run_id, runs.session_id, runs.reply, runs.input_tokens, runs.output_tokens, runs.station AS run_station,
+SELECT runs.id AS run_id, runs.session_id, runs.reply, runs.input_tokens, runs.output_tokens, runs.cache_read_tokens,
+    runs.station AS run_station,
     runs.agent_number, CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id, runs.parent_station,
     runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, sqlc.embed(work_items) FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
@@ -280,7 +287,7 @@ UPDATE runs SET status = 'running', waits_on_spawns = 0, mcp_token_hash = ''
 WHERE id = ? AND status = 'waiting' AND waits_on_spawns = 1;
 
 -- name: SessionAndTokensOfRun :one
-SELECT session_id, input_tokens, output_tokens FROM runs WHERE id = ?;
+SELECT session_id, input_tokens, output_tokens, cache_read_tokens FROM runs WHERE id = ?;
 
 -- name: SpawnTally :one
 SELECT CAST(COALESCE(SUM(s.collected = 0), 0) AS INTEGER) AS uncollected,

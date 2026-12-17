@@ -106,6 +106,10 @@ function Entry({ entry, station, n, onRetry, retryable, handoff }: EntryProps) {
           {entry.tools.map((t, i) => <ToolRow key={i} tool={t} testid={`work-item-tool-${n}-${i + 1}`} />)}
         </div>
       );
+    case 'report':
+      return <div className="ch-report" data-testid={`work-item-entry-${n}`}>{entry.text}</div>;
+    case 'provider':
+      return <div className="ch-provider" data-testid="agent-provider">{entry.text}</div>;
     case 'thinking':
       return <div className="ch-thinking" data-testid="work-item-thinking"><span className="mark-run" aria-hidden="true" />Thinking</div>;
     case 'done':

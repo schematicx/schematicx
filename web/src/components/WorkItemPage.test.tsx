@@ -18,3 +18,30 @@ test("Given a work item whose banner has a link When its page is shown Then the 
   const link = screen.getByTestId("status-link");
   expect([link.textContent, link.getAttribute("href"), link.getAttribute("target")]).toEqual(["Open PR #12", url, "_blank"]);
 });
+
+function withCurrentProvider(provider: "claude" | "codex") {
+  const base = WORK_ITEM_DETAILS["w-13"]!;
+  return { ...base, agents: base.agents.map((agent) => ({ ...agent, provider })) };
+}
+
+test("Given a work item whose current agent runs on codex When its page is shown Then the header says Codex", () => {
+  // Given
+  const item = withCurrentProvider("codex");
+
+  // When
+  render(<WorkItemPage item={item} />);
+
+  // Then
+  expect(screen.getByTestId("work-item-provider").textContent).toBe("Codex");
+});
+
+test("Given a work item whose current agent runs on claude When its page is shown Then the header names no provider", () => {
+  // Given
+  const item = withCurrentProvider("claude");
+
+  // When
+  render(<WorkItemPage item={item} />);
+
+  // Then
+  expect(screen.getByTestId("work-item-source").textContent).not.toContain("Codex");
+});

@@ -1,5 +1,6 @@
 import type { WorkItemDetail } from '../data/types';
 import { agentName } from '../lib/agents';
+import { providerBadge } from '../lib/provider';
 import { agentHref, currentAgent } from '../lib/timeline';
 import { RetryFailed } from './RetryFailed';
 import { CheckIcon, Chevron } from './Shell';
@@ -27,6 +28,7 @@ export function WorkItemPage({ item, onRetry, retryFailed = false }: WorkItemPag
   if (!item) return <WorkItemNotFound />;
   const href = chatHref(item);
   const current = currentAgent(item);
+  const badge = providerBadge(current.provider);
   return (
     <div className="wk-page" data-testid="page-work-item">
       <div className="bar" data-testid="breadcrumb">
@@ -48,6 +50,12 @@ export function WorkItemPage({ item, onRetry, retryFailed = false }: WorkItemPag
                 </>
               )}
               {item.repo}<span className="wk-dot">·</span>{item.station}<span className="wk-dot">·</span>{item.started}
+              {badge && (
+                <>
+                  <span className="wk-dot">·</span>
+                  <span className="wk-provider" data-testid="work-item-provider">{badge}</span>
+                </>
+              )}
               {item.pr && (
                 <>
                   <span className="wk-dot">·</span>

@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/schematicx/schematicx/internal/access"
+	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
 	"github.com/schematicx/schematicx/internal/workitem"
@@ -327,6 +328,8 @@ type runWire struct {
 	EndedAt        string            `json:"endedAt,omitempty"`
 	ElapsedSeconds int64             `json:"elapsedSeconds"`
 	FailureReason  string            `json:"failureReason,omitempty"`
+	Provider       string            `json:"provider"`
+	Model          string            `json:"model,omitempty"`
 	Entries        []json.RawMessage `json:"entries"`
 }
 
@@ -340,6 +343,7 @@ type agentWire struct {
 	Short     string      `json:"short,omitempty"`
 	Parent    *parentWire `json:"parent,omitempty"`
 	Title     string      `json:"title,omitempty"`
+	Provider  string      `json:"provider"`
 }
 
 type parentWire struct {
@@ -417,6 +421,7 @@ func toAgentWires(item workitem.WorkItem, agents []run.Run) []agentWire {
 	if len(agents) == 0 {
 		return []agentWire{{
 			Station: item.Station, Number: 1, Status: string(run.Running), StartedAt: formatTime(item.CreatedAt),
+			Provider: definition.ProviderClaude,
 		}}
 	}
 	wires := make([]agentWire, 0, len(agents))
@@ -431,6 +436,7 @@ func toAgentWires(item workitem.WorkItem, agents []run.Run) []agentWire {
 			Status:    string(shown.Status),
 			StartedAt: formatTime(shown.StartedAt),
 			Title:     shown.SpawnTitle,
+			Provider:  providerOf(shown),
 		}
 		if p := shown.SpawnedBy; p != nil {
 			wire.Parent = &parentWire{Station: p.Station, Number: p.Number}
@@ -459,6 +465,8 @@ func toRunWire(shown *run.Run, entries []run.Entry, now time.Time) (runWire, err
 	body := runWire{
 		StartedAt:      formatTime(shown.StartedAt),
 		ElapsedSeconds: seconds(shown.Elapsed(now)),
+		Provider:       providerOf(shown),
+		Model:          shown.Model,
 		Entries:        wires,
 	}
 	if !shown.EndedAt.IsZero() {
@@ -468,6 +476,14 @@ func toRunWire(shown *run.Run, entries []run.Entry, now time.Time) (runWire, err
 		body.FailureReason = shown.FailureReason
 	}
 	return body, nil
+}
+
+// providerOf is the CLI r's agent ran on; a run stored without one, or not stored yet, ran on claude.
+func providerOf(r *run.Run) string {
+	if r.Provider == "" {
+		return definition.ProviderClaude
+	}
+	return r.Provider
 }
 
 // getAgent handles GET /api/work-items/{id}/agents/{station}/{number}: the latest run of agent number at station of

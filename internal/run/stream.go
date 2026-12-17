@@ -14,10 +14,12 @@ const maxToolText = 200
 // argFields are the input fields that say best what a tool call is about, in the order they are looked for.
 var argFields = []string{"file_path", "path", "pattern", "command", "url", "progress"}
 
-// Usage is the tokens a run's result reports; input includes the cache read and creation tokens.
+// Usage is the tokens a run's result reports. claude's input includes its cache read and creation tokens; codex's
+// cached input is CacheReadTokens alone.
 type Usage struct {
-	InputTokens  int64
-	OutputTokens int64
+	InputTokens     int64
+	OutputTokens    int64
+	CacheReadTokens int64
 }
 
 // StreamParser turns claude's stream-json output, fed one line at a time, into run entries: assistant text, tool calls

@@ -228,6 +228,24 @@ func TestLoad_ReadsTheDesignHosts(t *testing.T) {
 	}
 }
 
+func TestLoad_ReadsTheCodexCommand(t *testing.T) {
+	// Given a config file naming a codex command
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("codex_command: /opt/codex/bin/codex\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When loading it
+	got, err := Load(path)
+	// Then it holds the command
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got.CodexCommand != "/opt/codex/bin/codex" {
+		t.Errorf("codex command = %q, want /opt/codex/bin/codex", got.CodexCommand)
+	}
+}
+
 func TestLoad_ReadsTheTrustedLogins(t *testing.T) {
 	// Given a config file listing two trusted logins
 	path := filepath.Join(t.TempDir(), "config.yaml")

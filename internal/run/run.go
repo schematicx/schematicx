@@ -35,6 +35,7 @@ const (
 	KindHandoff  = "handoff"
 	KindMessage  = "message"
 	KindTools    = "tools"
+	KindReport   = "report"
 	KindQuestion = "question"
 	KindReply    = "reply"
 	KindEvent    = "event"
@@ -55,6 +56,12 @@ type Run struct {
 	EndedAt      time.Time
 	InputTokens  int64
 	OutputTokens int64
+	// CacheReadTokens is the input read from the provider's cache, apart from InputTokens; claude's runs fold it in.
+	CacheReadTokens int64
+	// Provider is the CLI the run's agent ran on, definition.ProviderClaude or ProviderCodex; Model is the model it
+	// was given, empty for the CLI's default.
+	Provider string
+	Model    string
 	// Finish is zero unless the run ended done.
 	Finish Finish
 	// SessionID is claude's session of the run, empty until its stream names it.
@@ -83,13 +90,14 @@ type Finish struct {
 	ReviewedHead string
 }
 
-// Agent is one agent of a work item, its station and number, with its latest run's status, end and finish.
+// Agent is one agent of a work item, its station and number, with its latest run's status, end, finish and provider.
 type Agent struct {
-	Station string
-	Number  int
-	Status  Status
-	EndedAt time.Time
-	Finish  Finish
+	Station  string
+	Number   int
+	Status   Status
+	EndedAt  time.Time
+	Finish   Finish
+	Provider string
 }
 
 // Move is where a done run sent its work item: the station and the number of the agent queued there, 0 at a wait
@@ -183,6 +191,11 @@ type HandoffData struct {
 
 // MessageData is a message entry's data: text the agent wrote.
 type MessageData struct {
+	Text string `json:"text"`
+}
+
+// ReportData is a report entry's data: the progress sentence the agent gave the report tool.
+type ReportData struct {
 	Text string `json:"text"`
 }
 
@@ -286,8 +299,9 @@ type Wait struct {
 	Answered []string
 }
 
-// QueuedResume is how a queued run resumes its agent's claude session instead of starting fresh: the session and the
-// prompt of the resuming turn, both "" for a fresh start.
+// QueuedResume is how a queued run resumes its agent's session instead of starting fresh: the session and the prompt
+// of the resuming turn, both "" for a fresh start. A codex retry has the failed run's thread and no prompt: it resumes
+// the thread with the prompt a fresh start gets.
 type QueuedResume struct {
 	Session string
 	Prompt  string

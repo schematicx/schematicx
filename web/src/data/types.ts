@@ -1,3 +1,5 @@
+import type { Provider } from '../types';
+
 /** "waiting" while the current agent waits for the person's reply. */
 export type WorkItemStatus = 'running' | 'waiting' | 'done' | 'failed';
 
@@ -34,7 +36,11 @@ export type ChatEntry =
   /** What the person replied to the agent. */
   | { kind: 'reply'; text: string }
   | { kind: 'tools'; tools: ToolCall[] }
+  /** A codex agent's progress sentence from its report call. */
+  | { kind: 'report'; text: string }
   | { kind: 'thinking' }
+  /** The run's provider and model, "Codex · gpt-5"; only a codex run's chat opens with one. */
+  | { kind: 'provider'; text: string }
   /** `outcome` only at a station with more than one exit; `next` is the station it leads to, or "end". */
   | { kind: 'done'; label: string; text: string; outcome?: string; next?: string }
   | { kind: 'failed'; label: string; text: string }
@@ -72,6 +78,8 @@ export interface AgentSummary {
   parent?: { station: string; number: number };
   /** Only for a spawned agent: the part of the work it was given. */
   title?: string;
+  /** The agent CLI it runs on; claude when absent. */
+  provider?: Provider;
 }
 
 /** A work item with what its page and its agent's chat page show. */

@@ -77,6 +77,7 @@ function toEntryWire(item: WorkItemDetail, entry: ChatEntry): RunEntryWire | nul
       return { ...subissue, at: atClock(item.started, label) };
     }
     case "thinking":
+    case "provider":
       return null;
     default:
       return entry;
@@ -94,6 +95,7 @@ function toRunWire(item: WorkItemDetail): RunWire {
   const run: RunWire = {
     startedAt: atClock(item.started, item.startTime),
     elapsedSeconds: elapsedSeconds(item.duration),
+    provider: item.agents.findLast((agent) => !agent.parent)?.provider ?? "claude",
     entries,
   };
   if (outcome && "label" in outcome) run.endedAt = atClock(item.started, outcome.label);
@@ -109,8 +111,8 @@ function toDetailWire(item: WorkItemDetail): WorkItemDetailResponse {
     ...toWire(summary),
     run,
     waitingOnSpawns: 0,
-    agents: agents.map(({ startTime, endTime, duration: _dur, ...agent }): AgentWire => {
-      const wire: AgentWire = { ...agent, startedAt: atClock(item.started, startTime) };
+    agents: agents.map(({ startTime, endTime, duration: _dur, provider = "claude", ...agent }): AgentWire => {
+      const wire: AgentWire = { ...agent, provider, startedAt: atClock(item.started, startTime) };
       if (endTime !== undefined) wire.endedAt = atClock(item.started, endTime);
       return wire;
     }),

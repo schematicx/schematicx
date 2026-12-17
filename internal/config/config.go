@@ -37,6 +37,8 @@ type Config struct {
 	DesignHosts []string `yaml:"design_hosts,omitempty"`
 	// TrustedLogins are the GitHub logins, besides the token's own, whose labels start work, matched case-insensitively.
 	TrustedLogins []string `yaml:"trusted_logins,omitempty"`
+	// CodexCommand is the codex program a codex station runs, empty for codex on PATH.
+	CodexCommand string `yaml:"codex_command,omitempty"`
 	// ScheduleZone is the IANA zone every starts_on schedule of the server runs in; DefaultScheduleZone when left out.
 	ScheduleZone string `yaml:"schedule_zone,omitempty"`
 }
@@ -106,6 +108,7 @@ type fileConfig struct {
 	MaxWorking      yaml.Node `yaml:"max_working"`
 	DesignHosts     []string  `yaml:"design_hosts"`
 	TrustedLogins   yaml.Node `yaml:"trusted_logins"`
+	CodexCommand    string    `yaml:"codex_command"`
 	ScheduleZone    string    `yaml:"schedule_zone"`
 }
 
@@ -125,7 +128,10 @@ func Load(path string) (Config, error) {
 	if err := decoder.Decode(&f); err != nil && !errors.Is(err, io.EOF) {
 		return Config{}, fmt.Errorf("read config %s: %w", path, err)
 	}
-	c := Config{Repos: f.Repos, Definition: f.Definition, Listen: f.Listen, DesignHosts: f.DesignHosts}
+	c := Config{
+		Repos: f.Repos, Definition: f.Definition, Listen: f.Listen, DesignHosts: f.DesignHosts,
+		CodexCommand: f.CodexCommand,
+	}
 	if c.Listen == "" {
 		c.Listen = DefaultListen
 	}

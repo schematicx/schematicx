@@ -76,24 +76,35 @@ func queueRun(ctx context.Context, q *Queries, letter string, number int, after 
 	if run.Status(latest.Status) != after {
 		return 0, run.ErrStatusDiffers
 	}
-	return queueAgent(ctx, q, workItemID, latest.Station, latest.AgentNumber, at)
-}
-
-// queueAgent adds a queued run of agent number at station to the work item and bumps its seq, which it returns.
-func queueAgent(ctx context.Context, q *Queries, workItemID int64, station string, number int64, at time.Time) (
-	int64, error,
-) {
-	runID, err := q.InsertQueuedRun(ctx, InsertQueuedRunParams{
-		WorkItemID: workItemID, StartedAt: formatTime(at), Station: station, AgentNumber: number,
-	})
+	runID, seq, err := queueAgent(ctx, q, workItemID, latest.Station, latest.AgentNumber, at)
 	if err != nil {
 		return 0, err
 	}
-	seq, err := q.BumpWorkItemSeqForRun(ctx, runID)
-	if err != nil {
-		return 0, fmt.Errorf("bump seq: %w", err)
+	// A codex retry resumes the failed run's thread; claude's retry starts a new session, so it carries none.
+	if latest.Provider == "codex" && latest.SessionID != "" {
+		if err := q.CarryRunSession(ctx, CarryRunSessionParams{SessionID: latest.SessionID, ID: runID}); err != nil {
+			return 0, fmt.Errorf("carry session: %w", err)
+		}
 	}
 	return seq, nil
+}
+
+// queueAgent adds a queued run of agent number at station to the work item and bumps its seq, and returns the run's
+// id and the seq.
+func queueAgent(ctx context.Context, q *Queries, workItemID int64, station string, number int64, at time.Time) (
+	runID, seq int64, err error,
+) {
+	runID, err = q.InsertQueuedRun(ctx, InsertQueuedRunParams{
+		WorkItemID: workItemID, StartedAt: formatTime(at), Station: station, AgentNumber: number,
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	seq, err = q.BumpWorkItemSeqForRun(ctx, runID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("bump seq: %w", err)
+	}
+	return runID, seq, nil
 }
 
 // StartRun moves the queued run of the work item letter-number to running, or stores a new running run when it has
@@ -164,7 +175,7 @@ func (s *Store) EarlierAgents(ctx context.Context, letter string, number int) ([
 	agents := make([]run.Agent, 0, len(rows))
 	for _, row := range rows {
 		a := run.Agent{
-			Station: row.Station, Number: int(row.AgentNumber), Status: run.Status(row.Status),
+			Station: row.Station, Number: int(row.AgentNumber), Status: run.Status(row.Status), Provider: row.Provider,
 			Finish: run.Finish{
 				Summary: row.FinishSummary, Short: row.FinishShort, Outcome: row.FinishOutcome, Next: row.FinishNext,
 			},
@@ -366,7 +377,9 @@ func (s *Store) ListRepliedRuns(ctx context.Context) ([]run.RepliedRun, error) {
 		}
 		runs = append(runs, run.RepliedRun{
 			ID: row.RunID, Item: w, Session: row.SessionID, Reply: row.Reply,
-			Usage: run.Usage{InputTokens: row.InputTokens, OutputTokens: row.OutputTokens},
+			Usage: run.Usage{
+				InputTokens: row.InputTokens, OutputTokens: row.OutputTokens, CacheReadTokens: row.CacheReadTokens,
+			},
 			Spawn: spawnColumns{
 				runID: row.RunID, station: row.RunStation, number: row.AgentNumber, parentRunID: row.ParentRunID,
 				parentStation: row.ParentStation, parentNumber: row.ParentNumber, title: row.SpawnTitle,
@@ -472,7 +485,7 @@ func moveWorkItem(ctx context.Context, q *Queries, runID int64, station string, 
 	if _, err := q.SetWorkItemStationForRun(ctx, SetWorkItemStationForRunParams{Station: station, ID: runID}); err != nil {
 		return nil, 0, fmt.Errorf("set station: %w", err)
 	}
-	seq, err := queueAgent(ctx, q, workItemID, station, number, at)
+	_, seq, err := queueAgent(ctx, q, workItemID, station, number, at)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -619,16 +632,30 @@ func (s *Store) LiveRunByMCPTokenHash(ctx context.Context, hash string) (run.Sta
 	return sr, true, nil
 }
 
-// SetRunTokens stores the input and output tokens of run runID's result; an unknown run answers ErrNotFound.
+// SetRunTokens stores the input, output and cache read tokens of run runID's result; an unknown run answers
+// ErrNotFound.
 func (s *Store) SetRunTokens(ctx context.Context, runID int64, usage run.Usage) error {
 	n, err := New(s.writer).SetRunTokens(ctx, SetRunTokensParams{
-		InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, ID: runID,
+		InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CacheReadTokens: usage.CacheReadTokens,
+		ID: runID,
 	})
 	if err == nil && n == 0 {
 		err = ErrNotFound
 	}
 	if err != nil {
 		return fmt.Errorf("set tokens of run %d: %w", runID, err)
+	}
+	return nil
+}
+
+// SetRunProvider stores the CLI run runID's agent runs on and its model; an unknown run answers ErrNotFound.
+func (s *Store) SetRunProvider(ctx context.Context, runID int64, provider, model string) error {
+	n, err := New(s.writer).SetRunProvider(ctx, SetRunProviderParams{Provider: provider, Model: model, ID: runID})
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("set provider of run %d: %w", runID, err)
 	}
 	return nil
 }
@@ -888,14 +915,17 @@ func toRun(row Run) (run.Run, error) {
 		return run.Run{}, fmt.Errorf("run %d started_at %q: %w", row.ID, row.StartedAt, err)
 	}
 	r := run.Run{
-		ID:            row.ID,
-		Station:       row.Station,
-		Number:        int(row.AgentNumber),
-		Status:        run.Status(row.Status),
-		FailureReason: row.FailureReason,
-		StartedAt:     started,
-		InputTokens:   row.InputTokens,
-		OutputTokens:  row.OutputTokens,
+		ID:              row.ID,
+		Station:         row.Station,
+		Number:          int(row.AgentNumber),
+		Status:          run.Status(row.Status),
+		FailureReason:   row.FailureReason,
+		StartedAt:       started,
+		InputTokens:     row.InputTokens,
+		OutputTokens:    row.OutputTokens,
+		CacheReadTokens: row.CacheReadTokens,
+		Provider:        row.Provider,
+		Model:           row.Model,
 		Finish: run.Finish{
 			Summary: row.FinishSummary, Short: row.FinishShort, Outcome: row.FinishOutcome, Next: row.FinishNext,
 		},

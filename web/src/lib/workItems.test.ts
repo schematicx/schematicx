@@ -72,11 +72,12 @@ const DETAIL: WorkItemDetailResponse = {
   ...WIRE,
   seq: 1,
   run: {
+    provider: "claude",
     startedAt: "2026-12-03T13:20:00Z",
     elapsedSeconds: 252,
     entries: [{ kind: "issue", title: WIRE.title, body: "Snap.", label: "ready", at: "2026-12-03T13:20:00Z" }],
   },
-  agents: [{ station: "Build", number: 1, status: "running", startedAt: "2026-12-03T13:20:00Z" }],
+  agents: [{ station: "Build", number: 1, status: "running", startedAt: "2026-12-03T13:20:00Z", provider: "claude" }],
   waitingOnSpawns: 0,
 };
 
@@ -86,10 +87,10 @@ test("Given a work item with agents When shown Then it lists each agent oldest f
     ...DETAIL,
     agents: [
       {
-        station: "Build", number: 1, status: "done", startedAt: "2026-12-03T12:00:00Z", endedAt: "2026-12-03T12:10:00Z",
+        station: "Build", number: 1, status: "done", startedAt: "2026-12-03T12:00:00Z", provider: "claude", endedAt: "2026-12-03T12:10:00Z",
         outcome: "built", short: "built it",
       },
-      { station: "Build", number: 2, status: "running", startedAt: "2026-12-03T13:20:00Z" },
+      { station: "Build", number: 2, status: "running", startedAt: "2026-12-03T13:20:00Z", provider: "claude" },
     ],
   };
 
@@ -100,10 +101,54 @@ test("Given a work item with agents When shown Then it lists each agent oldest f
   expect(detail.agents).toEqual([
     {
       station: "Build", number: 1, status: "done", startTime: "12:00", endTime: "12:10", duration: "10m 00s",
-      outcome: "built", short: "built it",
+      outcome: "built", short: "built it", provider: "claude",
     },
-    { station: "Build", number: 2, status: "running", startTime: "13:20", duration: "4m 12s · now" },
+    { station: "Build", number: 2, status: "running", startTime: "13:20", duration: "4m 12s · now", provider: "claude" },
   ]);
+});
+
+test("Given a codex run with model gpt-5 When shown Then its chat opens with the line Codex · gpt-5", () => {
+  // Given
+  const wire: WorkItemDetailResponse = { ...DETAIL, run: { ...DETAIL.run, provider: "codex", model: "gpt-5" } };
+
+  // When
+  const detail = toWorkItemDetail(wire, "UTC");
+
+  // Then
+  expect(detail.chat[0]).toEqual({ kind: "provider", text: "Codex · gpt-5" });
+});
+
+test("Given a claude run When shown Then its chat opens with the issue, without a provider line", () => {
+  // Given
+  const wire = DETAIL;
+
+  // When
+  const detail = toWorkItemDetail(wire, "UTC");
+
+  // Then
+  expect(detail.chat.map((entry) => entry.kind)).toEqual(["issue", "thinking"]);
+});
+
+test("Given an earlier agent's codex run without a model When shown as a chat Then it opens with the line Codex", () => {
+  // Given
+  const run = { ...DETAIL.run, provider: "codex" as const };
+
+  // When
+  const chat = toAgentChat(WIRE.issue, run, "UTC");
+
+  // Then
+  expect(chat[0]).toEqual({ kind: "provider", text: "Codex" });
+});
+
+test("Given a codex agent When shown Then its summary names codex as its provider", () => {
+  // Given
+  const wire: WorkItemDetailResponse = { ...DETAIL, agents: [{ ...DETAIL.agents[0]!, provider: "codex" }] };
+
+  // When
+  const detail = toWorkItemDetail(wire, "UTC");
+
+  // Then
+  expect(detail.agents[0]!.provider).toBe("codex");
 });
 
 test("Given a running run When shown Then its duration runs on to now", () => {
@@ -412,8 +457,8 @@ test("Given a spawner with a queued spawn When shown Then the spawn keeps its pa
   const wire: WorkItemDetailResponse = {
     ...DETAIL,
     agents: [
-      { station: "Build", number: 1, status: "waiting", startedAt: "2026-12-03T13:00:00Z" },
-      { station: "Implement", number: 1, status: "queued", startedAt: "2026-12-03T13:22:00Z", parent: { station: "Build", number: 1 }, title: "Part 1" },
+      { station: "Build", number: 1, status: "waiting", startedAt: "2026-12-03T13:00:00Z", provider: "claude" },
+      { station: "Implement", number: 1, status: "queued", startedAt: "2026-12-03T13:22:00Z", provider: "claude", parent: { station: "Build", number: 1 }, title: "Part 1" },
     ],
     waitingOnSpawns: 1,
   };
@@ -429,8 +474,8 @@ test("Given a spawner with a queued spawn When shown Then the spawn keeps its pa
 const SPAWNING: WorkItemDetailResponse = {
   ...DETAIL,
   agents: [
-    { station: "build", number: 1, status: "running", startedAt: "2026-12-03T13:00:00Z" },
-    { station: "review", number: 1, status: "running", startedAt: "2026-12-03T13:22:00Z", parent: { station: "build", number: 1 }, title: "Review it" },
+    { station: "build", number: 1, status: "running", startedAt: "2026-12-03T13:00:00Z", provider: "claude" },
+    { station: "review", number: 1, status: "running", startedAt: "2026-12-03T13:22:00Z", provider: "claude", parent: { station: "build", number: 1 }, title: "Review it" },
   ],
   waitingOnSpawns: 1,
 };

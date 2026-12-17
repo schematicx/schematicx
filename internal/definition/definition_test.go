@@ -67,6 +67,7 @@ waits_for: pr_merged
 spawns: [merge]
 context: resume
 model: claude-sonnet-5-5
+provider: claude
 time_limit: 2h
 max_visits: 3
 ---
@@ -107,14 +108,16 @@ The prompt.
 					{Name: "Bash"},
 					{Name: "create_issue", Settings: definition.ToolSettings{MaxOpen: 3, Approval: "none", Into: "feature"}},
 				},
-				Next:      definition.Next{Outcomes: map[string]string{"pass": "merge", "changes": "review"}},
-				WaitsFor:  "pr_merged",
-				Spawns:    []string{"merge"},
-				Context:   "resume",
-				Model:     "claude-sonnet-5-5",
-				TimeLimit: 2 * time.Hour,
-				MaxVisits: 3,
-				Prompt:    "The prompt.\n",
+				Next:        definition.Next{Outcomes: map[string]string{"pass": "merge", "changes": "review"}},
+				WaitsFor:    "pr_merged",
+				Spawns:      []string{"merge"},
+				Context:     "resume",
+				Model:       "claude-sonnet-5-5",
+				Provider:    "claude",
+				ProviderSet: true,
+				TimeLimit:   2 * time.Hour,
+				MaxVisits:   3,
+				Prompt:      "The prompt.\n",
 			},
 		},
 	}}}

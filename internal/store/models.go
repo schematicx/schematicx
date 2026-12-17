@@ -25,36 +25,39 @@ type LetterCounter struct {
 }
 
 type Run struct {
-	ID            int64
-	WorkItemID    int64
-	Status        string
-	FailureReason string
-	StartedAt     string
-	EndedAt       sql.NullString
-	InputTokens   int64
-	OutputTokens  int64
-	McpTokenHash  string
-	FinishSummary string
-	FinishShort   string
-	FinishOutcome string
-	FinishNext    string
-	Station       string
-	AgentNumber   int64
-	SessionID     string
-	Question      string
-	Reply         string
-	RepliedAt     sql.NullString
-	ResumePrompt  string
-	ParentRunID   sql.NullInt64
-	ParentStation string
-	ParentNumber  int64
-	SpawnTitle    string
-	SpawnMessage  string
-	Depth         int64
-	Collected     int64
-	WaitsOnSpawns int64
-	SpawnBranch   string
-	ReviewedHead  string
+	ID              int64
+	WorkItemID      int64
+	Status          string
+	FailureReason   string
+	StartedAt       string
+	EndedAt         sql.NullString
+	InputTokens     int64
+	OutputTokens    int64
+	McpTokenHash    string
+	FinishSummary   string
+	FinishShort     string
+	FinishOutcome   string
+	FinishNext      string
+	Station         string
+	AgentNumber     int64
+	SessionID       string
+	Question        string
+	Reply           string
+	RepliedAt       sql.NullString
+	ResumePrompt    string
+	ParentRunID     sql.NullInt64
+	ParentStation   string
+	ParentNumber    int64
+	SpawnTitle      string
+	SpawnMessage    string
+	Depth           int64
+	Collected       int64
+	WaitsOnSpawns   int64
+	SpawnBranch     string
+	ReviewedHead    string
+	Provider        string
+	Model           string
+	CacheReadTokens int64
 }
 
 type RunEntry struct {
