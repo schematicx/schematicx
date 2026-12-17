@@ -188,16 +188,30 @@ function useLiveWorkItem(api: Api, id: string) {
   return { item: live.item, offline, refresh };
 }
 
-// An agent before the current one: its entries come once from the agent endpoint, since its run has ended.
-function EarlierAgentChat({ api, item, agent, offline }: { api: Api; item: WorkItemDetail; agent: AgentSummary; offline: boolean }) {
+interface OtherAgentChatProps {
+  api: Api;
+  item: WorkItemDetail;
+  agent: AgentSummary;
+  offline: boolean;
+  onReply?: (text: string) => Promise<string | null>;
+}
+
+// An agent other than the current one: an earlier agent, or a spawned agent. Its entries come from the agent endpoint,
+// read again whenever an event of the spawned agent gives it a new summary in `item`.
+function OtherAgentChat({ api, item, agent, offline, onReply }: OtherAgentChatProps) {
   const { id, issue } = item;
   const { station, number } = agent;
-  const { answer, offline: unreachable } = useAnswer(
+  const { answer, offline: unreachable, reload } = useAnswer(
     useCallback(() => api.getAgent(id, station, number), [api, id, station, number]),
   );
+  const first = useRef(agent);
+  useEffect(() => {
+    if (agent !== first.current) reload();
+  }, [agent, reload]);
   if (!answer) return unreachable ? <OfflineBanner /> : null;
   if (answer.kind === "not-found") return <WorkItemPage item={null} />;
-  return <AgentChat item={item} agent={agent} chat={toAgentChat(issue, answer.run)} offline={offline || unreachable} />;
+  const chat = toAgentChat(issue, answer.run);
+  return <AgentChat item={item} agent={agent} chat={chat} offline={offline || unreachable} onReply={onReply} />;
 }
 
 // The current agent's reply: resolves to why it was not sent, or null once the server took it.
@@ -224,11 +238,13 @@ function useReply(api: Api, id: string, agent: AgentSummary | undefined) {
 function Chat({ api, id, agent: param, scrollTo }: { api: Api; id: string; agent: string; scrollTo?: number }) {
   const { item, offline, refresh } = useLiveWorkItem(api, id);
   const { retry, failed } = useRetry(api, id, refresh);
-  const reply = useReply(api, id, item?.agents.at(-1));
+  const agent = item ? chatAgent(item.agents, param) : undefined;
+  const reply = useReply(api, id, agent);
   if (item === undefined) return offline ? <OfflineBanner /> : null;
-  const agent = item && chatAgent(item.agents, param);
   if (!item || !agent) return <WorkItemPage item={null} />;
-  if (agent !== item.agents.at(-1)) return <EarlierAgentChat api={api} item={item} agent={agent} offline={offline} />;
+  if (agent !== item.agents.findLast((a) => !a.parent)) {
+    return <OtherAgentChat api={api} item={item} agent={agent} offline={offline} onReply={agent.parent ? reply : undefined} />;
+  }
   return (
     <AgentChat item={item} offline={offline} scrollTo={scrollTo} onRetry={() => void retry()} retryFailed={failed} onReply={reply} />
   );

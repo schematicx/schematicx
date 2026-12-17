@@ -19,7 +19,7 @@ export interface AgentChatProps {
   onRetry?: () => void;
   /** The last Retry did not reach the server. */
   retryFailed?: boolean;
-  /** Sends the person's reply to the waiting current agent; resolves to why it was not sent, or null once it was. */
+  /** Sends the person's reply to the shown agent, the current one or a spawned one, while it waits; resolves to why it was not sent, or null once it was. */
   onReply?: (text: string) => Promise<string | null>;
 }
 
@@ -66,10 +66,12 @@ interface EntryProps {
   station: string;
   n: number;
   onRetry?: () => void;
+  /** A failed entry offers Retry; a spawned agent's failure has none, since only the main line runs again. */
+  retryable: boolean;
   handoff: { from?: string; href?: string };
 }
 
-function Entry({ entry, station, n, onRetry, handoff }: EntryProps) {
+function Entry({ entry, station, n, onRetry, retryable, handoff }: EntryProps) {
   switch (entry.kind) {
     case 'issue':
       return (
@@ -125,7 +127,7 @@ function Entry({ entry, station, n, onRetry, handoff }: EntryProps) {
               <div className="ch-box-label">{entry.label}</div>
               <div className="ch-box-text">{entry.text}</div>
             </div>
-            <button type="button" className="ch-retry" data-testid="work-item-retry" onClick={onRetry}>Retry</button>
+            {retryable && <button type="button" className="ch-retry" data-testid="work-item-retry" onClick={onRetry}>Retry</button>}
           </div>
         </div>
       );
@@ -202,7 +204,9 @@ export function AgentChat({ item, agent, chat, offline = false, scrollTo, onRetr
   // The sent reply shows until the chat gains an entry, which is the server's copy of it.
   const [sent, setSent] = useState<{ text: string; after: number } | null>(null);
   const shownSent = sent !== null && entries.length <= sent.after ? sent.text : null;
-  const replyTo = isCurrent && status === 'waiting' && !item.waitingOnGitHub ? onReply : undefined;
+  const spawned = shown?.parent !== undefined;
+  const waitsForPerson = isCurrent ? status === 'waiting' && !item.waitingOnGitHub : spawned && status === 'waiting';
+  const replyTo = waitsForPerson ? onReply : undefined;
   const reply = async (send: (text: string) => Promise<string | null>, text: string) => {
     const after = entries.length;
     const problem = await send(text);
@@ -233,10 +237,10 @@ export function AgentChat({ item, agent, chat, offline = false, scrollTo, onRetr
           </header>
           <div className="ch-output" data-testid="work-item-output">
             {entries.map((e, i) => (
-              <Entry key={i} entry={e} station={name} n={i + 1} onRetry={onRetry} handoff={handoff} />
+              <Entry key={i} entry={e} station={name} n={i + 1} onRetry={onRetry} retryable={!spawned} handoff={handoff} />
             ))}
             {shownSent !== null && (
-              <Entry entry={{ kind: 'reply', text: shownSent }} station={name} n={entries.length + 1} handoff={handoff} />
+              <Entry entry={{ kind: 'reply', text: shownSent }} station={name} n={entries.length + 1} retryable={!spawned} handoff={handoff} />
             )}
             {retryFailed && <RetryFailed />}
           </div>

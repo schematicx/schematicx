@@ -411,3 +411,34 @@ test("Given a spawner with a queued spawn When shown Then the spawn keeps its pa
   expect(detail.agents[1]).toMatchObject({ status: "queued", parent: { station: "Build", number: 1 }, title: "Part 1", startTime: "13:22" });
   expect(detail.agents[0]?.startTime).toBe("13:20");
 });
+
+const SPAWNING: WorkItemDetailResponse = {
+  ...DETAIL,
+  agents: [
+    { station: "build", number: 1, status: "running", startedAt: "2026-12-03T13:00:00Z" },
+    { station: "review", number: 1, status: "running", startedAt: "2026-12-03T13:22:00Z", parent: { station: "build", number: 1 }, title: "Review it" },
+  ],
+  waitingOnSpawns: 1,
+};
+
+test("Given a spawner When the stream sends its spawn's message and done Then the spawner's chat and status stay and the seq goes on", () => {
+  // Given
+  const live = reduceLiveWorkItem(NO_LIVE_WORK_ITEM, { type: "answer", item: toWorkItemDetail(SPAWNING, "UTC"), seq: 2 });
+  const agent = { station: "review", number: 1 };
+  const message = { kind: "message", text: "Looks fine.", at: "2026-12-03T13:25:00Z" } as const;
+
+  // When
+  const events: WorkItemEventWire[] = [
+    { type: "entry", seq: 3, entry: message, agent },
+    { type: "status", seq: 4, status: "done", agent },
+  ];
+  const after = events.reduce((state, event) => reduceLiveWorkItem(state, { type: "event", event }), live);
+
+  // Then
+  expect([after.seq, after.item?.status, after.item?.chat, after.item?.agents[1]?.status]).toEqual([
+    4,
+    live.item?.status,
+    live.item?.chat,
+    "done",
+  ]);
+});

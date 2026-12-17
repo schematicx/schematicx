@@ -1176,3 +1176,102 @@ test("Given an item that needs the person's input When the list loads Then its r
   expect((await screen.findByTestId("work-item-status-w-2")).textContent).toBe("Your turn");
   expect(screen.getByTestId("work-item-row-w-2").className).toContain("wi-running");
 });
+
+const SPAWNER_ITEM: WorkItemDetailResponse = {
+  ...RUNNING_ITEM,
+  waitingOnSpawns: 2,
+  agents: [
+    RUNNING_ITEM.agents[0]!,
+    { station: "Review", number: 1, status: "running", startedAt: "2026-12-03T14:22:00Z", parent: { station: "Build", number: 1 }, title: "Review the export" },
+    { station: "Review", number: 2, status: "running", startedAt: "2026-12-03T14:23:00Z", parent: { station: "Build", number: 1 }, title: "Review the docs" },
+  ],
+};
+
+const REVIEW_MESSAGE = { kind: "message", text: "The export reads well." } as const;
+
+// Opens w-2's chat of agent `param` while Build waits on two reviews; `review` answers each GET of a review agent.
+function renderSpawnChat(param: string, streams: StreamFactory, routes: RouteTable = {}) {
+  window.location.hash = `#work-item/w-2/agent=${param}`;
+  const reviewRun = { startedAt: "2026-12-03T14:22:00Z", elapsedSeconds: 60, entries: [REVIEW_MESSAGE] };
+  renderApp(
+    {
+      "GET /api/session": { status: 204 },
+      "GET /api/work-items/w-2": { status: 200, body: SPAWNER_ITEM },
+      "GET /api/work-items/w-2/agents/Review/1": { status: 200, body: reviewRun },
+      "GET /api/work-items/w-2/agents/Review/2": { status: 200, body: reviewRun },
+      ...routes,
+    },
+    streams,
+  );
+}
+
+test("Given a spawner with two reviews When the last review's chat opens Then it shows that review, not the spawner", async () => {
+  // Given
+  const streams = fakeStreams();
+
+  // When
+  renderSpawnChat("review-2", streams.factory);
+
+  // Then
+  await waitFor(() => expect(screen.getByTestId("agent-title").textContent).toBe("Review (2)"));
+  expect(screen.getByTestId("work-item-output").textContent).toContain("The export reads well.");
+});
+
+test("Given a spawned review's chat When the stream says the review is done Then the stream stays open and the chat reads finished", async () => {
+  // Given
+  const streams = fakeStreams();
+  renderSpawnChat("review-1", streams.factory);
+  await screen.findByTestId("agent-title");
+  streams.open();
+
+  // When
+  streams.send({ type: "status", seq: 2, status: "done", agent: { station: "Review", number: 1 } });
+
+  // Then
+  await waitFor(() => expect(screen.getByTestId("agent-sub").textContent).toContain("finished"));
+  expect(streams.latestClosed()).toBe(false);
+});
+
+test("Given a failed spawned review When its chat opens Then it offers no Retry", async () => {
+  // Given
+  const streams = fakeStreams();
+  const failedRun = {
+    startedAt: "2026-12-03T14:22:00Z",
+    endedAt: "2026-12-03T14:25:00Z",
+    elapsedSeconds: 180,
+    failureReason: "stopped at the time limit",
+    entries: [{ kind: "failed", at: "2026-12-03T14:25:00Z", text: "stopped at the time limit" } as const],
+  };
+
+  // When
+  renderSpawnChat("review-1", streams.factory, {
+    "GET /api/work-items/w-2/agents/Review/1": { status: 200, body: failedRun },
+  });
+
+  // Then
+  await screen.findByTestId("work-item-failed");
+  expect(screen.queryByTestId("work-item-retry")).toBeNull();
+});
+
+test("Given a spawned review that asked the person When the person replies in its chat Then the reply goes to that review", async () => {
+  // Given
+  const streams = fakeStreams();
+  let replied = false;
+  const asking: WorkItemDetailResponse = {
+    ...SPAWNER_ITEM,
+    agents: SPAWNER_ITEM.agents.map((a) => (a.number === 1 && a.parent ? { ...a, status: "waiting" as const } : a)),
+  };
+  renderSpawnChat("review-1", streams.factory, {
+    "GET /api/work-items/w-2": { status: 200, body: asking },
+    "POST /api/work-items/w-2/agents/Review/1/reply": () => {
+      replied = true;
+      return { status: 202 };
+    },
+  });
+
+  // When
+  await typeReply("Yes, include them.");
+
+  // Then
+  await waitFor(() => expect(replied).toBe(true));
+});

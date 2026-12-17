@@ -126,14 +126,21 @@ export interface ReplyRequest {
 /** GET /api/work-items/{id}/agents/{station}/{number}'s body with status 200: that agent's latest run. */
 export type AgentResponse = RunWire;
 
+/** Names one agent of a work item: its station and its number there. */
+export interface AgentRefWire {
+  station: string;
+  number: number;
+}
+
 /**
  * The JSON `data` of one unnamed event on GET /api/work-items/{id}/events. `seq` is the work item's change count after
- * the event, so the client can tell which events a GET's answer already holds.
+ * the event, so the client can tell which events a GET's answer already holds. An entry or status of a spawned agent
+ * has `agent`, naming it; one of the main line has none.
  */
 export type WorkItemEventWire =
-  | { type: "entry"; seq: number; entry: RunEntryWire }
-  /** A "waiting" status leaves the stream open; "done" and "failed" end it. */
-  | { type: "status"; seq: number; status: AgentStatusWire }
+  | { type: "entry"; seq: number; entry: RunEntryWire; agent?: AgentRefWire }
+  /** A main-line "waiting" status leaves the stream open; its "done" and "failed" end it. A spawned agent's end none. */
+  | { type: "status"; seq: number; status: AgentStatusWire; agent?: AgentRefWire }
   /**
    * The work item moved on to `station`, where its agent `number` is queued; the stream goes on with that run. `number`
    * is 0 at a wait station, where no agent runs.

@@ -2,6 +2,7 @@ import type { AgentSummary, ChatEntry, WorkItemDetail, WorkItemStatus, WorkItemS
 import { bannerOf } from "./banner";
 import { clockText, elapsedText } from "./time";
 import type {
+  AgentRefWire,
   AgentStatusWire,
   AgentWire,
   RunEntryWire,
@@ -137,6 +138,7 @@ export function toWorkItemDetail(wire: WorkItemDetailResponse, timeZone?: string
  * the item is running, not while it waits for the person's reply.
  */
 export function applyWorkItemEvent(item: WorkItemDetail, event: WorkItemEventWire, timeZone?: string): WorkItemDetail {
+  if (event.type !== "moved" && event.agent) return applySpawnEvent(item, event, event.agent);
   const said: ChatEntry[] = item.chat.filter((entry) => entry.kind !== "thinking");
   if (event.type === "entry") said.push(toChatEntry(item.issue, event.entry, timeZone));
   const status = event.type === "status" ? shownStatus(event.status) : item.status;
@@ -149,6 +151,18 @@ export function applyWorkItemEvent(item: WorkItemDetail, event: WorkItemEventWir
     else delete next.waitingOnGitHub;
   }
   return next;
+}
+
+/**
+ * A spawned agent's event leaves the main line's chat and status as they are. It gives that agent a new summary, with
+ * the new status for a status event, so a chat showing the agent knows to read its entries again.
+ */
+function applySpawnEvent(item: WorkItemDetail, event: WorkItemEventWire, agent: AgentRefWire): WorkItemDetail {
+  const agents = item.agents.map((a) => {
+    if (a.parent === undefined || a.station !== agent.station || a.number !== agent.number) return a;
+    return event.type === "status" ? { ...a, status: shownStatus(event.status) } : { ...a };
+  });
+  return { ...item, agents };
 }
 
 /** A chat's work item built from GET answers and stream events, which can arrive in any order. */
@@ -171,7 +185,7 @@ export const NO_LIVE_WORK_ITEM: LiveWorkItem = { item: undefined, seq: 0, pendin
 // A finished or failed item that runs again starts a new run, which only an answer can show; a waiting run that
 // resumes goes on as the same run.
 const startsNewRun = (item: WorkItemDetail, event: WorkItemEventWire) =>
-  event.type === "status" && event.status === "running" && (item.status === "done" || item.status === "failed");
+  event.type === "status" && !event.agent && event.status === "running" && (item.status === "done" || item.status === "failed");
 
 // Applies the pending events that follow on from `seq` without a gap or a new run; the rest wait for an answer.
 function settle(live: LiveWorkItem): LiveWorkItem {

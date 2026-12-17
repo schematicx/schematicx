@@ -219,7 +219,7 @@ export function createApi(
           onMessage: (data) => {
             if (!isWorkItemEvent(data)) return;
             handlers.onEvent(data);
-            if (data.type === "status" && (data.status === "done" || data.status === "failed")) {
+            if (data.type === "status" && !data.agent && (data.status === "done" || data.status === "failed")) {
               stop();
               handlers.onEnd?.();
             }

@@ -140,8 +140,8 @@ its checkout detached, with no branch of its own. A work item's own branch is ne
 whose slug would be is given `issue-` in front. Its prompt is its station's prompt, the message between `<spawn_message>` tags, and a How to finish whose
 result goes back to the spawner. It waits for a working slot as any run does, and ends with its own `finish`: done
 with its summary and, when its station has outcomes, one of them, or failed. Its finish never moves the work item, which
-stays with its spawner at the spawner's station throughout, and nothing about it is published on the work item's event
-stream.
+stays with its spawner at the spawner's station throughout. Its entries and statuses are published on the work item's
+event stream with `agent` naming it, and its done or failed status ends neither the stream nor the work item's run.
 
 `wait` takes no arguments. When the agent has no spawned agent whose result is still to come, it answers the error
 `You have no spawned agent whose result is still to come, so there is nothing to wait for.` and the run goes on.
@@ -212,8 +212,8 @@ work items.
 ### Spawned questions
 
 A spawned agent at a station that lists `ask_person` may ask the person as any agent does. Only the spawn waits: its
-spawner goes on, or keeps waiting on its spawns, and is resumed only after the spawn has ended. Nothing about the
-question is published on the work item's event stream. The person replies to the spawn by its station and agent
+spawner goes on, or keeps waiting on its spawns, and is resumed only after the spawn has ended. The question, and
+the person's reply, are published on the work item's event stream with `agent` naming the spawn. The person replies to the spawn by its station and agent
 number, through `POST /api/work-items/{id}/agents/{station}/{number}/reply`; the spawn then resumes its claude session
 in its own worktree, on its own branch, and still finishes as a spawn: its `finish` answers `Done. Your result goes
 back to <Spawner>.` and moves nothing. A spawner waiting on its spawns is not asking: a reply to it answers 409.
