@@ -44,6 +44,18 @@ A run already going keeps the station it started with. Every later start, move a
 definition, so a work item at a station the new definition lacks fails at its next step with `Station <name> of
 factory <key> is not in the definition.`
 
+## Providers
+
+A provider is the agent a station runs. These rules hold for every provider, so the provider pages can say that
+Schematicx never handles provider credentials:
+
+- A provider runs only through the provider's official CLI, today `claude` and `codex`.
+- Schematicx never reads, stores, refreshes or forwards that CLI's credentials. The CLI signs in and keeps its own
+  credentials; Schematicx has no sign-in of its own for a provider.
+- Schematicx never presents itself as another client to a provider.
+- A new provider adds one page under [docs/providers/](providers/README.md), the way [claude.md](providers/claude.md)
+  does, and a link to that page in [docs/providers/README.md](providers/README.md).
+
 ## Running a codex station
 
 A station with `provider: codex` runs OpenAI's Codex CLI instead of `claude`, read-only. There is no fallback: when
