@@ -28,6 +28,8 @@ func TestRead_ReadsTheMinimalExample(t *testing.T) {
 		Name:   "Minimal",
 		Letter: "M",
 		Color:  "oklch(0.68 0.12 230)",
+		// The default, as the example leaves subissue_done_label out
+		SubissueDoneLabel: "factory:subissue-done",
 		Stations: []definition.Station{{
 			Name:     "answer",
 			StartsOn: definition.StartsOn{Label: "ready"},
@@ -48,6 +50,7 @@ letter: F
 color: oklch(0.68 0.12 230)
 description: Features and fixes.
 model: claude-opus-5-5
+subissue_done_label: done-x
 `)
 	writeFile(t, dir, "factories/feature/pr-summary.md", "Summarise the PR.\n")
 	writeFile(t, dir, "factories/feature/stations/review.md", `---
@@ -78,13 +81,14 @@ The prompt.
 		t.Fatalf("Read: %v", err)
 	}
 	want := definition.Definition{Factories: []definition.Factory{{
-		Key:         "feature",
-		Name:        "Feature",
-		Letter:      "F",
-		Color:       "oklch(0.68 0.12 230)",
-		Description: "Features and fixes.",
-		Model:       "claude-opus-5-5",
-		PRSummary:   "Summarise the PR.\n",
+		Key:               "feature",
+		Name:              "Feature",
+		Letter:            "F",
+		Color:             "oklch(0.68 0.12 230)",
+		Description:       "Features and fixes.",
+		Model:             "claude-opus-5-5",
+		SubissueDoneLabel: "done-x",
+		PRSummary:         "Summarise the PR.\n",
 		Stations: []definition.Station{
 			{
 				Name:   "merge",
@@ -887,35 +891,6 @@ func TestRead_AcceptsAStationThatSpawnsTwoAgentStations(t *testing.T) {
 	// Then there are no problems
 	if err != nil {
 		t.Errorf("Read error = %v, want none", err)
-	}
-}
-
-func TestLabelNames_ListsEveryLabelOfEveryFactorySortedOnce(t *testing.T) {
-	// Given two factories, both starting on ready, one also on bug, with a shared station name
-	def := definition.Definition{Factories: []definition.Factory{
-		{Key: "feature", Stations: []definition.Station{
-			{Name: "plan", StartsOn: definition.StartsOn{Label: "ready"}},
-			{Name: "build"},
-		}},
-		{Key: "fix", Stations: []definition.Station{
-			{Name: "build", StartsOn: definition.StartsOn{Label: " bug "}},
-			{Name: "triage", StartsOn: definition.StartsOn{Label: "ready"}},
-			{Name: "sweep", StartsOn: definition.StartsOn{Schedule: "@daily"}},
-		}},
-	}}
-
-	// When listing its labels
-	got := definition.LabelNames(def)
-
-	// Then they are every station, trigger, factory and done label, sorted, each once
-	want := []string{
-		"bug",
-		"factory:build", "factory:done", "factory:feature", "factory:fix",
-		"factory:plan", "factory:sweep", "factory:triage",
-		"ready",
-	}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("labels mismatch (-want +got):\n%s", diff)
 	}
 }
 

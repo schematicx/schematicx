@@ -71,6 +71,10 @@ function toEntryWire(item: WorkItemDetail, entry: ChatEntry): RunEntryWire | nul
       const { label, text: _text, ...event } = entry;
       return { ...event, at: atClock(item.started, label) };
     }
+    case "subissue": {
+      const { label, text: _text, ...subissue } = entry;
+      return { ...subissue, at: atClock(item.started, label) };
+    }
     case "thinking":
       return null;
     default:

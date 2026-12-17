@@ -135,7 +135,8 @@ unpushed commits included; a spawn of a spawn starts at its own spawner's HEAD. 
 or `Bash` the worktree is on a new local branch `schematicx/<ref>-spawn-<station>-<n>`, where `<n>` is the spawn's agent
 number; the station is in the name because agent numbers count per station. The branch is never pushed: a spawned
 agent is not offered `open_pr` or `push_branch`, even when its station lists them. When the spawn's run ends its
-worktree is removed and its branch stays in the clone, for the spawner to merge or cherry-pick. Any other spawn gets
+worktree is removed and its branch stays in the clone, for the spawner to merge or cherry-pick; a worktree on a branch
+that holds uncommitted changes, or whose status git cannot read, is kept instead, for `merge_subissue` to commit. Any other spawn gets
 its checkout detached, with no branch of its own. A work item's own branch is never named like a spawn's: a title
 whose slug would be is given `issue-` in front. Its prompt is its station's prompt, the message between `<spawn_message>` tags, and a How to finish whose
 result goes back to the spawner. It waits for a working slot as any run does, and ends with its own `finish`: done

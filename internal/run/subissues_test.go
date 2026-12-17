@@ -1,0 +1,137 @@
+package run_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// subIssuesGitHub is a fake GitHub holding the sub-issues of acme/widgets#7. A POST to the issues creates the next
+// number from 20 with id 1000 above it; a POST to #7's sub_issues adds the issue with that id. It records each request.
+type subIssuesGitHub struct {
+	mu       sync.Mutex
+	subs     []map[string]any
+	created  map[int64]map[string]any
+	next     int
+	requests []prRequest
+	// link is the Link header of the sub-issues list, naming a next page when the issue has more than one page.
+	link string
+}
+
+func newSubIssuesGitHub(existing ...string) *subIssuesGitHub {
+	g := &subIssuesGitHub{created: map[int64]map[string]any{}, next: 20}
+	for i, title := range existing {
+		g.subs = append(g.subs, map[string]any{"number": 8 + i, "id": 1008 + i, "title": title, "state": "open"})
+	}
+	return g
+}
+
+func (g *subIssuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.requests = append(g.requests, prRequest{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Body: string(body)})
+	var in map[string]any
+	_ = json.Unmarshal(body, &in)
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/issues/7/sub_issues":
+		if g.link != "" {
+			w.Header().Set("Link", g.link)
+		}
+		_ = json.NewEncoder(w).Encode(append([]map[string]any{}, g.subs...))
+	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/issues":
+		issue := map[string]any{"number": g.next, "id": 1000 + g.next, "title": in["title"], "state": "open"}
+		g.created[int64(1000+g.next)] = issue
+		g.next++
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(issue)
+	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/issues/7/sub_issues":
+		g.subs = append(g.subs, g.created[int64(in["sub_issue_id"].(float64))])
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{}`))
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/dependencies/blocked_by"):
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{}`))
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments"):
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":1}`))
+	case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/repos/acme/widgets/issues/"):
+		n, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/repos/acme/widgets/issues/"))
+		for _, sub := range g.subs {
+			if sub["number"] == n {
+				sub["state"], sub["state_reason"] = in["state"], in["state_reason"]
+			}
+		}
+		_, _ = w.Write([]byte(`{}`))
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/labels"):
+		n, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/acme/widgets/issues/"), "/labels"))
+		labels, _ := in["labels"].([]any)
+		for _, l := range labels {
+			g.addLabel(n, fmt.Sprint(l))
+		}
+		_, _ = w.Write([]byte(`[]`))
+	case r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "/labels/"):
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// addLabel puts label on sub-issue n, which the sub-issues list then shows; a label on any other issue is not kept.
+func (g *subIssuesGitHub) addLabel(n int, label string) {
+	for _, sub := range g.subs {
+		if sub["number"] != n {
+			continue
+		}
+		labels, _ := sub["labels"].([]map[string]any)
+		sub["labels"] = append(labels, map[string]any{"name": label})
+	}
+}
+
+// labelsOf is the names of the labels sub-issue n carries, as the sub-issues list shows them.
+func (g *subIssuesGitHub) labelsOf(n int) []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var names []string
+	for _, sub := range g.subs {
+		if sub["number"] != n {
+			continue
+		}
+		labels, _ := sub["labels"].([]map[string]any)
+		for _, l := range labels {
+			names = append(names, fmt.Sprint(l["name"]))
+		}
+	}
+	return names
+}
+
+// writes are the requests that change GitHub: every one but a GET.
+func (g *subIssuesGitHub) writes() []prRequest {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var writes []prRequest
+	for _, r := range g.requests {
+		if r.Method != http.MethodGet {
+			writes = append(writes, r)
+		}
+	}
+	return writes
+}
+
+func (g *subIssuesGitHub) posts() []prRequest {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var posts []prRequest
+	for _, r := range g.requests {
+		if r.Method == http.MethodPost {
+			posts = append(posts, r)
+		}
+	}
+	return posts
+}
+
+// planFixture is a fixture whose station plans: it lists create_subissue and no tool that writes code, reading gh.

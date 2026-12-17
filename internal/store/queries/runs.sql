@@ -87,7 +87,7 @@ UPDATE runs SET mcp_token_hash = ? WHERE id = ?;
 -- name: LiveRunByMCPTokenHash :one
 SELECT runs.id, work_items.letter, work_items.number, work_items.repo, work_items.factory, work_items.station,
     runs.station AS run_station, runs.status, runs.agent_number, CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id,
-    runs.parent_station, runs.parent_number, runs.depth
+    runs.parent_station, runs.parent_number, runs.depth, work_items.issue_number
 FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE runs.mcp_token_hash = ? AND runs.mcp_token_hash != '' AND runs.status IN ('running', 'waiting');
@@ -259,6 +259,14 @@ ORDER BY s.id;
 
 -- name: SetRunSpawnBranch :execrows
 UPDATE runs SET spawn_branch = ? WHERE id = ? AND parent_run_id IS NOT NULL;
+
+-- name: ListSpawns :many
+SELECT s.id, s.station, s.agent_number, s.spawn_branch, CAST(s.status IN ('done', 'failed') AS INTEGER) AS ended
+FROM runs agent
+JOIN runs s ON s.parent_run_id IS NOT NULL AND s.work_item_id = agent.work_item_id
+    AND s.parent_station = agent.station AND s.parent_number = agent.agent_number
+WHERE agent.id = sqlc.arg(parent_run_id)
+ORDER BY s.id;
 
 -- name: MarkSpawnCollected :execrows
 UPDATE runs SET collected = 1 WHERE id = ? AND collected = 0;

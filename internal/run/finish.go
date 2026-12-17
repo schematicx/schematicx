@@ -240,6 +240,12 @@ func callFinish(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	if refusal, err := s.needsOpenPR(ctx); err != nil || refusal != "" {
 		return refused(refusal), err
 	}
+	if refusal := s.needsSubIssue(ctx); refusal != "" {
+		return refused(refusal), nil
+	}
+	if refusal := s.needsSubIssuesDone(ctx); refusal != "" {
+		return refused(refusal), nil
+	}
 	if refusal, err := s.needsPRForWait(ctx, next); err != nil || refusal != "" {
 		return refused(refusal), err
 	}

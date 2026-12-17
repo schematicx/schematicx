@@ -138,6 +138,8 @@ type Store interface {
 	SpawnTally(ctx context.Context, runID int64, station string) (SpawnTally, error)
 	// CountUncollectedSpawns returns how many spawns of run runID's agent, made in any of its runs, are not collected.
 	CountUncollectedSpawns(ctx context.Context, runID int64) (int, error)
+	// ListSpawns returns the spawns of run runID's agent, made in any of its runs, oldest first.
+	ListSpawns(ctx context.Context, runID int64) ([]Spawn, error)
 	// ParkRunOnSpawns moves the running run to waiting on its spawns and returns the seq after the change; a run not
 	// running answers an error.
 	ParkRunOnSpawns(ctx context.Context, runID int64) (int64, error)
@@ -186,6 +188,8 @@ type Runner struct {
 	Labels workitem.Labeler
 	// Pulls finds and opens the work item's PR for open_pr and the finish check; nil answers both an error.
 	Pulls Pulls
+	// SubIssues files and lists the sub-issues of the work item's issue; nil answers the sub-issue tools an error.
+	SubIssues SubIssues
 	// Trust tells whose review comments read_pr shows; nil trusts nobody.
 	Trust Trust
 	// PRSummaryLimit is how long claude may take to write a PR's summary; zero means DefaultPRSummaryLimit.
@@ -280,8 +284,10 @@ func (r *Runner) RunOnce(ctx context.Context) error {
 	}
 	wake := r.wakeChan()
 	for {
+		// A run that ends while startWaiting reads the store is missed by those reads; its Wake brings another pass.
+		idle := r.workingCount() == 0
 		left, err := r.startWaiting(ctx, &runs, failed)
-		if err != nil || failedErr() != nil || (!left && r.workingCount() == 0) {
+		if err != nil || failedErr() != nil || (!left && idle && r.workingCount() == 0) {
 			runs.Wait()
 			return errors.Join(err, failedErr())
 		}
@@ -865,8 +871,14 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		}
 	}
 	defer func() {
-		// A waiting run's resumed turn goes on with the agent's uncommitted work in the same worktree.
-		if !box.hasAsked() {
+		// A waiting run's resumed turn goes on with the agent's uncommitted work in the same worktree, and a writing
+		// spawn's uncommitted work stays for merge_subissue to commit onto its branch, as does a checkout git cannot read.
+		keepsWork := false
+		if start.spawn != nil && writesCode(station) {
+			changed, err := hasChanges(storeCtx, worktree)
+			keepsWork = changed || err != nil
+		}
+		if !box.hasAsked() && !keepsWork {
 			r.gitRemoveWorktree(ctx, repo.Path, worktree, log)
 		}
 	}()
@@ -1404,6 +1416,18 @@ var cloneLocks sync.Map
 
 // errCloneBusy is addWorktree's answer when its context ended while another run held the clone: nothing was added.
 var errCloneBusy = errors.New("waited for another run's git calls in the clone")
+
+// lockClone waits for clone's slot in cloneLocks and returns its release, or errCloneBusy when ctx ends first.
+func lockClone(ctx context.Context, clone string) (func(), error) {
+	held, _ := cloneLocks.LoadOrStore(clone, make(chan struct{}, 1))
+	lock := held.(chan struct{})
+	select {
+	case lock <- struct{}{}:
+		return func() { <-lock }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("%w: %w", errCloneBusy, context.Cause(ctx))
+	}
+}
 
 // addWorktree checks branch out at worktree. When an earlier run of the work item made the branch, it keeps its
 // commits so a retry goes on from them; else the branch is made new from origin's default branch, fetched first, and

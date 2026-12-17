@@ -27,6 +27,7 @@ letter: F                     # required, 1–2 characters, unique across factor
 color: oklch(0.68 0.12 230)   # required
 description: Features and fixes from a spec through plan, build, review and merge.
 model: claude-opus-5-5        # default model for every station
+subissue_done_label: factory:subissue-done  # marks a merged sub-issue; this is the default
 ```
 
 The letter and a number make a work item's reference, such as `F-12`.
@@ -70,7 +71,7 @@ The prompt.
 
 **Station kinds.** An agent station has a prompt: an agent runs there, and it may have any of the keys above, `waits_for` included, in which case the wait comes after the agent finishes. A wait station has `waits_for` and no prompt (front matter only): no agent runs there, the work item only waits. So a wait station has exactly one `next`, a station name or `end`, never an outcome map, and no `tools`, `starts_on`, `model` or `spawns`; `check` refuses each of these naming its key.
 
-A work item at a station carries the GitHub label `factory:<station name>`. At the end it gets `factory:done`. Schematicx creates no labels: `schematicx check <folder>` lists every label the definition needs (each station's, each trigger label, `factory:done` and `factory:<key>` per factory), and a person creates them in the repo.
+A work item at a station carries the GitHub label `factory:<station name>`. At the end it gets `factory:done`. Schematicx creates no labels: `schematicx check <folder>` lists every label the definition needs (each station's, each trigger label, `factory:done`, and `factory:<key>` and the `subissue_done_label` per factory), and a person creates them in the repo.
 
 ## What follows from the tools
 
@@ -112,6 +113,41 @@ trusted_logins: [alice, bob]
 ## Repo issue tools
 
 `list_issues` lists up to 30 issues of the run's own repo, newest first, leaving pull requests out. It takes two optional arguments: `state` (`open`, the default, `closed` or `all`) and `label`, which keeps only issues carrying that label. Any other argument, `repo` included, is refused without asking GitHub: an agent sees only the repo its work item came from. Each issue comes as its number, state, title, labels, author and creation date, inside one `<issue>` tag, with `<`, `>` and `&` in the text escaped so an issue cannot close the tag; the agent reads it as data, not instructions. GitHub is read with the token the poller uses, and a GitHub failure, such as a refused token, is an error answer naming it; the run goes on.
+
+## Sub-issue tools
+
+A plan station splits a work item into tasks filed as GitHub sub-issues of its issue; a build station builds them one by one through spawned implement agents and merges each into the work item's branch. Every sub-issue tool answers the error `This work item has no GitHub issue.` for a work item without an issue, and an error naming the failure when GitHub cannot be read; the run goes on.
+
+**Progress.** A sub-issue is `merged` when it carries the factory's `subissue_done_label` (default `factory:subissue-done`) or the work item's branch has a commit with the trailer `Subtask: #<n>`; `skipped` when it is closed without either; and `todo` otherwise.
+
+`create_subissue` files one task of the plan as a new issue and adds it as a sub-issue of the work item's issue. It takes `title` (one line, 1 to 256 characters), `why`, `do` and `done_when` (each a list with at least one item), and optionally `not_included` and `blocked_by`, the numbers of existing sub-issues this one waits for, each once. The body holds `## Why`, `## Do`, `## Done when` and, when given, `## Not included`. It refuses, as an error answer with the reason, a missing or malformed field, text over 20,000 characters in all, a `blocked_by` number that is not a sub-issue of the issue, and a 13th task: a plan has at most 12. A sub-issue with the same title is answered as it is, without filing another. Each `blocked_by` is posted as a GitHub issue dependency; one that fails is named in an error answer, though the sub-issue is filed.
+
+`list_subissues` lists the sub-issues in GitHub's order, one line each: `#<n> [<progress>] <title>`, with `<`, `>` and `&` in titles escaped. It takes no arguments. An issue with no sub-issues answers that the agent builds the work itself; one with more than 100 is an error answer.
+
+`start_subissue` takes a sub-issue's `number` and answers its title and body inside one `<subissue>` tag, escaped, to hand to a spawned implement agent as its message, and tells the agent to spawn, wait, then call `merge_subissue`. A merged sub-issue is answered as already merged; a skipped one, or a number that is not a sub-issue of the issue, is refused.
+
+`merge_subissue` takes a sub-issue's `number` and the `branch` a spawn's result names. The branch must belong to an ended spawn of the calling agent; a branch it did not spawn, or of a spawn still running or queued, is refused. It commits what the spawn left uncommitted on that branch with the trailer `Subtask: #<n>`, removes the spawn's worktree, merges the branch into the work item's worktree without fast-forward, the merge commit carrying `Subtask: #<n>`, and adds `subissue_done_label` to the sub-issue. On a conflict the merge is aborted, the worktree stays as it was and git's message is the error answer. A sub-issue already merged is answered so, without a second commit. A skipped sub-issue is refused, as is a branch that holds nothing the work item's branch lacks, such as one already merged for another sub-issue. When git cannot read the spawn's worktree, the call is an error answer and the worktree is kept.
+
+`skip_subissue` takes a sub-issue's `number` and a `reason`, comments `Skipped: <reason>` on it with a marker naming the work item, and closes it as not planned, so it counts as skipped. A merged sub-issue is refused; a skipped one is answered as already skipped.
+
+**Finish checks.** At a station listing `create_subissue`, `finish` is refused until the issue has at least one sub-issue. At a station listing `start_subissue`, `finish` is refused while a sub-issue is todo, naming each: `Sub-issues still to build: #<n>, …`. A work item without an issue is not held back by either, nor is an issue without sub-issues at a build station.
+
+A plan and build pair looks like this:
+
+```yaml
+# plan.md
+tools: [create_subissue]
+next: build
+
+# build.md
+tools: [Edit, Write, Bash, list_subissues, start_subissue, merge_subissue, skip_subissue]
+spawns: [implement]
+next: review
+
+# implement.md
+tools: [Edit, Write, Bash]
+next: end
+```
 
 ## Pull request tools
 

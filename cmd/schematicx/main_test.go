@@ -34,6 +34,7 @@ func TestCheck_PrintsOkForAFolderThatReads(t *testing.T) {
 		"  factory:answer\n" +
 		"  factory:done\n" +
 		"  factory:minimal\n" +
+		"  factory:subissue-done\n" +
 		"  ready\n"
 	if code != 0 || stdout != want {
 		t.Errorf("check = %d, %q; want 0, %q", code, stdout, want)

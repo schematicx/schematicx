@@ -38,6 +38,7 @@ const (
 	KindQuestion = "question"
 	KindReply    = "reply"
 	KindEvent    = "event"
+	KindSubissue = "subissue"
 	KindDone     = "done"
 	KindFailed   = "failed"
 )
@@ -140,6 +141,8 @@ type StationRun struct {
 	Spawner *SpawnedBy
 	// Waiting is set when the run's agent has asked the person and the run waits for the reply.
 	Waiting bool
+	// Issue is the work item's GitHub issue number, 0 when it has none.
+	Issue int
 }
 
 // spawnAgent is the run's agent when the run is spawned, nil on the main line.
@@ -230,6 +233,23 @@ type EventData struct {
 	At    string `json:"at"`
 }
 
+// The actions a subissue entry records.
+const (
+	SubissuePlanned = "planned"
+	SubissueStarted = "started"
+	SubissueMerged  = "merged"
+	SubissueFailed  = "failed"
+	SubissueSkipped = "skipped"
+)
+
+// SubissueData is a subissue entry's data: what happened to sub-issue Number of the work item's issue, and when.
+type SubissueData struct {
+	Action string `json:"action"`
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	At     string `json:"at"`
+}
+
 // WaitPRMerged is the waits_for value of a station that holds a work item, once its agent finished, until its PR
 // merges.
 const WaitPRMerged = "pr_merged"
@@ -299,6 +319,16 @@ type SpawnTally struct {
 	Uncollected int
 	Total       int
 	AtStation   int
+}
+
+// Spawn is a spawned run of an agent: its station and number, the local branch it works on, "" for a read-only spawn
+// or one not started yet, and whether it has ended, done or failed.
+type Spawn struct {
+	RunID   int64
+	Station string
+	Number  int
+	Branch  string
+	Ended   bool
 }
 
 // WaitingSpawner is a run that waits on its spawns, every one of which it has not collected having ended: its work

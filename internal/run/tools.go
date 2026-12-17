@@ -22,7 +22,7 @@ const mcpToolPrefix = "mcp__" + MCPServerName + "__"
 // listing one cannot run.
 var deferredTools = []string{
 	"merge_pr", "open_spec_pr", "create_issue",
-	"create_gh_issue", "create_subissue", "start_subissue", "merge_subissue", "skip_subissue", "list_subissues",
+	"create_gh_issue",
 	"attach_evidence", "code_health",
 }
 
@@ -74,35 +74,41 @@ type mcpTool struct {
 
 // offeredTools are the engine's tools that are wired, in the order tools/list answers them. Recreates the old engine's
 // IMPLEMENTED_TOOLS (FactoryTools at 723c29a5).
-var offeredTools = []mcpTool{{
-	name: "report",
-	info: func(definition.Station) ToolInfo {
-		return ToolInfo{
-			Name:        "report",
-			Description: "Tell the person watching what you are doing now. Changes nothing.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{"progress":{"type":"string",` +
-				`"description":"One short sentence."}},"required":["progress"],"additionalProperties":false}`),
-		}
+var offeredTools = []mcpTool{
+	{
+		name: "report",
+		info: func(definition.Station) ToolInfo {
+			return ToolInfo{
+				Name:        "report",
+				Description: "Tell the person watching what you are doing now. Changes nothing.",
+				InputSchema: json.RawMessage(`{"type":"object","properties":{"progress":{"type":"string",` +
+					`"description":"One short sentence."}},"required":["progress"],"additionalProperties":false}`),
+			}
+		},
+		call: callReport,
 	},
-	call: callReport,
-}, {
-	name: "finish",
-	info: finishInfo,
-	call: callFinish,
-}, {
-	name:   "fetch_design",
-	listed: true,
-	info: func(definition.Station) ToolInfo {
-		return ToolInfo{
-			Name: "fetch_design",
-			Description: "Download the design files the issue names on `Design: <url> sha256:<hex>` lines into the " +
-				"worktree's git-ignored design/ folder. Only https URLs on the allowed hosts, up to 10 MB, with a " +
-				"matching sha256 are written. Takes no arguments.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
-		}
+	{
+		name: "finish",
+		info: finishInfo,
+		call: callFinish,
 	},
-	call: callFetchDesign,
-}, listIssuesTool, openPRTool, pushBranchTool, readPRTool, askPersonTool, spawnTool, waitTool}
+	{
+		name:   "fetch_design",
+		listed: true,
+		info: func(definition.Station) ToolInfo {
+			return ToolInfo{
+				Name: "fetch_design",
+				Description: "Download the design files the issue names on `Design: <url> sha256:<hex>` lines into the " +
+					"worktree's git-ignored design/ folder. Only https URLs on the allowed hosts, up to 10 MB, with a " +
+					"matching sha256 are written. Takes no arguments.",
+				InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
+			}
+		},
+		call: callFetchDesign,
+	},
+	listIssuesTool, openPRTool, pushBranchTool, readPRTool, askPersonTool, spawnTool, waitTool, createSubissueTool, listSubissuesTool,
+	startSubissueTool, mergeSubissueTool, skipSubissueTool,
+}
 
 // offeredAt are the offeredTools given to the agent at station.
 func offeredAt(station definition.Station) []mcpTool {
