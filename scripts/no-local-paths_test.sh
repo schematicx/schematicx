@@ -51,6 +51,12 @@ expect_passes() {
 # Given a real-looking e-mail address
 expect_fails_naming_line "e-mail address" "$(printf 'mail %s@%s today' jane.doe company.io)"
 
+# Given an address in a mailto link
+expect_fails_naming_line "mailto address" "$(printf '<a href="mailto:%s@%s">' jane.doe company.io)"
+
+# Given an address whose local part is git, outside an SSH remote
+expect_fails_naming_line "git address" "$(printf 'write to %s@%s' git company.io)"
+
 # Given an absolute home path
 expect_fails_naming_line "home path" "$(printf 'see /%s/%s/x' home alice)"
 
