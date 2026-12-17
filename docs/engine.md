@@ -164,6 +164,37 @@ queued run at a wait station ever be found, it fails, saying the station is a wa
 Holds live only in the database, so they survive a restart: the restarted server checks them on its first pass, and
 the restart's recovery, which fails running runs, leaves them alone.
 
+## Merging
+
+The merge station is the station that lists `merge_pr`; its agent merges the work item's PR with that tool, whose gates
+[definition.md](definition.md) lists in order under "Pull request tools". Who may merge at all is set by `may_merge` in
+the home's `config.yaml` and by `.factory/repo.yaml` on the repository's default branch.
+
+**Review gate.** When a review station (an agent station with `read_pr` and none of `Edit`, `Write` and `Bash`)
+finishes toward the merge station, or a spawned review finishes with a pass, `finish` reads the PR's head commit and
+stores it on the run as its reviewed head; while the head cannot be read, `finish` is refused, to be called again.
+`merge_pr` takes the reviewed head of the work item's latest finished review run, spawned or on the main line, and
+merges only when it is the PR's head now. A review that stored no head, such as one that asked for changes, means no
+merge; so does a commit pushed after the review, which needs a new review. The merge itself is pinned to that head, so
+GitHub refuses it should the head move between the gates and the merge.
+
+**Approval gate.** A work item filed by a station's `create_issue` needs a person's approval as that tool's `approval`
+setting says: by origin. Any other work item, or one whose origin sets nothing, follows `review` in the repository's
+`.factory/repo.yaml`. When approval is needed, a trusted login other than the token's own must approve the PR's head
+commit, and no trusted login's latest verdict may request changes. Without the approval, `merge_pr` ends the run held
+for `person_approval` with the merge station itself as its exit (see "Holding for a merge"): once a person approves,
+the work item moves to the merge station again, and its next agent there calls `merge_pr` again.
+
+**Check gate.** `merge_pr` reads the check runs and commit statuses on the reviewed head. A failed one refuses the
+merge. While some still run, it reads them again every 20 seconds, and after 10 minutes it refuses, naming the running
+checks, so the agent calls `merge_pr` again later. No checks at all count as green. The `check` in
+`.factory/repo.yaml` is stored only; the engine does not run it.
+
+**Close-out at end.** At the merge station, `finish` toward `end` is refused while the PR is not merged. When a work
+item moves from the merge station to `end`, whether `merge_pr` or a person merged its PR, the engine closes its issue
+and each of its open sub-issues as completed, and the issue gets `factory:done`. The branch is kept. Like the station
+labels, GitHub only mirrors the store, so a failing call is logged and the move stands.
+
 ## Retry and replies
 
 A failed run is retried as the same agent; a waiting one goes on with the person's reply. The person replies on the

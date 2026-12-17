@@ -23,7 +23,6 @@ const notMergedRefusal = "cannot leave Implement yet: pull request #5 is not mer
 // runMergeStation runs G-1's next agent, at a station that may list merge_pr, with script, with PR #5 as G-1's.
 func runMergeStation(t *testing.T, f fixture, script string) {
 	t.Helper()
-	run.RunMergePRStations(t)
 	setPR(t, f, 5)
 	scriptedClaude(t, script)
 	if err := f.runner.RunOnce(t.Context()); err != nil {

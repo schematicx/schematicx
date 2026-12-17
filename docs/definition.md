@@ -136,21 +136,35 @@ trusted_logins: [alice, bob]
 
 ## Who merges
 
-`merge_pr` merges only the work item's own pull request, and only when both the server and the repository let the factory merge: the repository is listed, as `owner/repo`, in `may_merge` in the home's `config.yaml` (empty by default), and the repository's `.factory/repo.yaml` on its default branch says `merge: factory`. Otherwise it answers that a person merges the pull request on GitHub. The file is read from the default branch on every call, never from the pull request's branch, so a pull request cannot change it. `merge_pr` is not runnable yet: a station listing it cannot run.
+`merge_pr` merges only the work item's own pull request, and only when both the server and the repository let the factory merge: the repository is listed, as `owner/repo`, in `may_merge` in the home's `config.yaml`, and the repository's `.factory/repo.yaml` on its default branch says `merge: factory`. Otherwise it answers that a person merges the pull request on GitHub.
+
+`may_merge` is the server's half: a list of repositories, as `owner/repo` and compared case-insensitively, whose pull requests the factory may merge. It is empty by default, and `init` does not write it, so a new server merges nothing until its owner lists a repository.
 
 ```yaml
 # config.yaml
 may_merge: [acme/widgets]
 ```
 
+## .factory/repo.yaml
+
+The repository's half, kept in the repository itself by its owners:
+
 ```yaml
 # .factory/repo.yaml, on the default branch
-check: [make, check]   # a list of words; stored, not run yet
+check: [make, check]    # a list of words; stored, not run
 review: person_approval # or none
 merge: factory          # or person, the default
 ```
 
+| Setting | Meaning |
+|---|---|
+| `check` | The repository's check command, as a list of words. Stored only: the engine does not run it; the PR's GitHub checks are what `merge_pr` waits for. |
+| `review` | `person_approval` (default): a trusted person approves the PR's head commit before `merge_pr` merges it. `none`: no approval is needed. A work item filed by a station's `create_issue` follows that tool's `approval` setting instead (see "Tool settings"). |
+| `merge` | `factory`: `merge_pr` may merge, when `may_merge` lists the repository too. `person` (default): a person merges every PR on GitHub. |
+
 Without the file, or with an empty one, `review` is `person_approval` and `merge` is `person`. An unknown setting or a value other than those above makes `merge_pr` refuse, naming the problem.
+
+The file is read from the repository's default branch on every `merge_pr` call, never from the pull request's branch, so a pull request cannot change the rules it merges under. A pull request that changes `.factory/repo.yaml` (edits it, or renames a file into or out of that path) is never merged by the factory: `merge_pr` ends the run and the work item waits until a person merges the PR on GitHub (see "Holding for a merge" in [engine.md](engine.md)).
 
 ## Repo issue tools
 
@@ -198,6 +212,18 @@ next: end
 `push_branch` pushes new commits on the work item's branch onto its open pull request, for a station that comes back to a PR, such as build after review. It takes no arguments. It makes the same checks as `open_pr` (on the work item's branch, a clean tree, commits beyond `origin/<default>`), then refuses when the branch has no open PR, answering that `open_pr` opens one. It never force-pushes: a rejected push, such as when the remote branch has moved, is an error answer carrying git's message. It answers the pushed commit and the PR's number. At a station that lists `push_branch`, `finish` is refused while the worktree has anything unpushed: uncommitted changes, or commits that `origin/<branch>` does not have.
 
 `read_pr` reads the work item's stored pull request, for review and build stations. It takes no arguments. It answers the PR's diff inside a `<pr_diff>` tag, then its review threads inside a `<review_threads>` tag, one block per thread with its path, line and whether it is resolved, and each comment's author and body. Only comments by trusted logins (the token's login and `trusted_logins`) are shown, so a stranger's comment cannot steer the agent; a last line says how many comments were left out. `<`, `>` and `&` in the text are escaped, so the agent reads it as data, not instructions. An argument, a work item with no PR yet, more than 100 review threads, or a GitHub failure is an error answer naming it.
+
+`merge_pr` squash-merges the work item's own pull request, at the merge station (see [engine.md](engine.md), "Merging"). It takes no arguments. Its gates run in this order, and the first that stops it decides the answer:
+
+1. The work item has a PR, GitHub can be read, the PR is on the work item's branch, and it is open. A PR already merged is answered as merged, so the agent calls `finish`; one closed without merging is refused, as a person decides what happens to the work item.
+2. Who merges: `may_merge` lists the repository and `.factory/repo.yaml` on the default branch says `merge: factory`. If not, the answer `Not merged: <why>, so a person merges pull request #<n> on GitHub.` tells the agent not to call `merge_pr` again and to `finish` asking the person to merge. A file that cannot be read or parsed is refused.
+3. The PR does not change `.factory/repo.yaml`; one that does ends the run toward `end` held for `pr_merged`, and a person merges it.
+4. GitHub can merge it now: not a draft, no conflicts with its base, its mergeability known, and a head commit to pin the merge to.
+5. Review: the work item's latest finished review run approved a head commit, and that commit is the PR's head now. A PR pushed to after the review is refused as needing a new review.
+6. Approval, when required (by the `create_issue` that filed the work item, else by `review` in `.factory/repo.yaml`): a trusted login other than the token's own approved the head commit, and no trusted login's latest verdict requests changes. Requested changes are refused; a missing approval ends the run held for `person_approval`, and once a person approves, a new run at the merge station calls `merge_pr` again.
+7. Checks: no check run or commit status on the head failed, and none still runs. Running checks are read again every 20 seconds for up to 10 minutes, then refused, to call `merge_pr` again later.
+
+It then squash-merges, pinned to the reviewed head, and keeps the branch: `Merged pull request #<n> by squash; its branch is kept. Now call finish.` GitHub's `Base branch was modified` is retried up to 3 times, 3 seconds apart; any other refusal, such as a head pushed after the gates, is refused with GitHub's status and message. Every refusal is an error answer ending `Do not work around this.`; the run goes on, and the agent finishes explaining what stopped the merge. At the merge station, `finish` toward `end` is refused until the PR is merged: `cannot leave <Station> yet: pull request #<n> is not merged; call merge_pr first`.
 
 ## pr-summary.md
 

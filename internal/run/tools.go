@@ -21,8 +21,7 @@ const mcpToolPrefix = "mcp__" + MCPServerName + "__"
 // deferredTools are the factory tools docs/definition.md names that this engine does not implement yet; a station
 // listing one cannot run.
 var deferredTools = []string{
-	"merge_pr", "open_spec_pr", "create_issue",
-	"create_gh_issue",
+	"open_spec_pr", "create_issue", "create_gh_issue",
 	"attach_evidence", "code_health",
 }
 
