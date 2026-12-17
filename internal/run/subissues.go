@@ -342,7 +342,7 @@ func progressOf(sub github.SubIssue, doneLabel string, merged map[int]bool) stri
 }
 
 func (s ToolSet) subissueDoneLabel() string {
-	for _, f := range s.runner.Definition.Factories {
+	for _, f := range s.runner.Definition.Current().Factories {
 		if f.Key == s.run.Factory {
 			return f.SubissueDone()
 		}

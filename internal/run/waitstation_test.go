@@ -20,7 +20,7 @@ func waitStationFixture(t *testing.T, gh *prGitHub, withPR bool) (fixture, *byte
 	merge := station("merge", to("deploy"))
 	merge.WaitsFor = run.WaitPRMerged
 	withStations(t, f, station("build", to("merge")), merge, station("deploy", to(run.End)))
-	f.runner.Definition.Factories[0].Stations[1].Prompt = ""
+	f.runner.Definition.Current().Factories[0].Stations[1].Prompt = ""
 	if withPR {
 		setPR(t, f, 12)
 	}

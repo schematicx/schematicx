@@ -99,7 +99,7 @@ func TestRunOnce_GivesClaudeTheTimeLimitAsItsMCPToolTimeout(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// Given a station with the time limit and a claude that records how it was run
 			f := newFixture(t, "")
-			f.runner.Definition.Factories[0].Stations[0].TimeLimit = tt.limit
+			f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = tt.limit
 			called := recordClaude(t)
 
 			// When the runner runs once
@@ -120,7 +120,7 @@ func TestRunOnce_FailsAStationWithADeferredToolWithoutStartingClaude(t *testing.
 		t.Run(tool, func(t *testing.T) {
 			// Given a station that lists the deferred tool, and a claude that counts its calls
 			f := newFixture(t, "")
-			station := &f.runner.Definition.Factories[0].Stations[0]
+			station := &f.runner.Definition.Current().Factories[0].Stations[0]
 			station.Tools = append(station.Tools, definition.Tool{Name: tool})
 			calls := filepath.Join(t.TempDir(), "calls")
 			fakeClaudeScript(t, "echo call >> '"+calls+"'\ncat '"+testdataPath(t, "success.jsonl")+"'")

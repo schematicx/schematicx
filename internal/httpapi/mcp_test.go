@@ -23,10 +23,10 @@ const mcpToken = "a-long-random-token-of-the-run-0123456789abcdef"
 func newMCPServer(t *testing.T) fixture {
 	t.Helper()
 	f := newServer(t)
-	f.runner.Definition = definition.Definition{Factories: []definition.Factory{{
+	f.runner.Definition = definition.Fixed(definition.Definition{Factories: []definition.Factory{{
 		Key: "gizmo", Letter: "G",
 		Stations: []definition.Station{{Name: "implement", Tools: []definition.Tool{{Name: "Edit"}}}},
-	}}}
+	}}})
 	insertWorkItem(t, f.store, workitem.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button",
 		Author: "octocat", IssueCreatedAt: start, Station: "implement", CreatedAt: start,
@@ -222,7 +222,7 @@ func TestMCP_ToolsListAnswersReportAndFinishWithTheirSchemas(t *testing.T) {
 func TestMCP_ToolsListOffersFetchDesignAtAStationThatListsIt(t *testing.T) {
 	// Given a running run with an MCP token at a station that lists Edit and fetch_design
 	f := newMCPServer(t)
-	f.runner.Definition.Factories[0].Stations[0].Tools = []definition.Tool{{Name: "Edit"}, {Name: "fetch_design"}}
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{{Name: "Edit"}, {Name: "fetch_design"}}
 
 	// When listing the tools
 	reply := call(t, f, "tools/list", "")

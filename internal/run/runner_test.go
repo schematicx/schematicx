@@ -130,7 +130,7 @@ func newFixtureForItem(t *testing.T, stationModel string, item workitem.WorkItem
 	}
 	runner := &run.Runner{
 		Store:      runStore,
-		Definition: def,
+		Definition: definition.Fixed(def),
 		Repos:      []config.Repo{{Path: clone, GitHub: "Acme/Widgets"}},
 		Home:       home,
 		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -484,7 +484,7 @@ func alive(t *testing.T, pid string) bool {
 func TestRunOnce_StopsAHangingClaudeAndItsChildrenAtTheTimeLimit(t *testing.T) {
 	// Given a station with a time limit of 200ms and a claude that starts a child sleep and then sleeps itself
 	f := newFixture(t, "")
-	f.runner.Definition.Factories[0].Stations[0].TimeLimit = 200 * time.Millisecond
+	f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = 200 * time.Millisecond
 	pidFile := filepath.Join(t.TempDir(), "child")
 	fakeClaude(t, "sleep 30 & echo $! > '"+pidFile+"'; exec sleep 30")
 

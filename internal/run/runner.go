@@ -167,7 +167,7 @@ const RestartReason = "stopped by a restart"
 // clone, `claude -p` in it, and the output stream stored as entries. At most MaxWorking runs go at once.
 type Runner struct {
 	Store      Store
-	Definition definition.Definition
+	Definition *definition.Holder
 	Repos      []config.Repo
 	// Home is the schematicx home; worktrees go under its worktrees folder.
 	Home string
@@ -1448,7 +1448,7 @@ func (r *Runner) moveLabels(ctx context.Context, w workitem.WorkItem, to string)
 }
 
 func (r *Runner) findStation(factory, station string) (definition.Factory, definition.Station, bool) {
-	for _, f := range r.Definition.Factories {
+	for _, f := range r.Definition.Current().Factories {
 		if f.Key != factory {
 			continue
 		}

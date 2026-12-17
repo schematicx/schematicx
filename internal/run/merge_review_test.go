@@ -20,7 +20,7 @@ const mergesWithoutReview = "merge: factory\nreview: none\n"
 // "" being a review that approved no head, and leaves G-1 at implement.
 func reviewedAt(t *testing.T, f fixture, heads ...string) {
 	t.Helper()
-	stations := &f.runner.Definition.Factories[0].Stations
+	stations := &f.runner.Definition.Current().Factories[0].Stations
 	*stations = append(*stations, definition.Station{
 		Name: "review", Prompt: "Review the PR.", Tools: []definition.Tool{{Name: "read_pr"}}, Next: to("implement"),
 	})

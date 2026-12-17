@@ -58,7 +58,7 @@ type factoryMapResponse struct {
 // listFactories handles GET /api/factories: every factory ordered by key, with key, name, letter, color and, when it
 // has one, description.
 func (a *api) listFactories(w http.ResponseWriter, r *http.Request) {
-	factories := slices.SortedFunc(slices.Values(a.workItems.Factories), func(x, y definition.Factory) int {
+	factories := slices.SortedFunc(slices.Values(a.workItems.Definition.Current().Factories), func(x, y definition.Factory) int {
 		return cmp.Compare(x.Key, y.Key)
 	})
 	wires := make([]factoryWire, 0, len(factories))
@@ -74,12 +74,13 @@ func (a *api) listFactories(w http.ResponseWriter, r *http.Request) {
 // and its work items that are not done, newest first, as GET /api/work-items shows them. Each station's spawned counts
 // the running and queued agents spawned at it for those work items. An unknown key answers 404.
 func (a *api) factoryMap(w http.ResponseWriter, r *http.Request) {
-	i := slices.IndexFunc(a.workItems.Factories, func(f definition.Factory) bool { return f.Key == r.PathValue("key") })
+	factories := a.workItems.Definition.Current().Factories
+	i := slices.IndexFunc(factories, func(f definition.Factory) bool { return f.Key == r.PathValue("key") })
 	if i < 0 {
 		a.writeError(w, r, http.StatusNotFound, "no such factory")
 		return
 	}
-	factory := a.workItems.Factories[i]
+	factory := factories[i]
 	stored, err := a.store.ListWorkItemsWithRuns(r.Context())
 	if err != nil {
 		a.internalError(w, r, err)

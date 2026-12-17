@@ -16,9 +16,9 @@ import (
 // startDueStations starts one work item for each due tick of each station's schedule on each repo it serves. Recreates
 // AgentsScheduler.startDueStations and ScheduledWorkItems.startScheduled of the Kotlin engine. A failure on one
 // station and repo is in the returned error and the others carry on.
-func (p *Poller) startDueStations(ctx context.Context) error {
+func (p *Poller) startDueStations(ctx context.Context, def *definition.Definition) error {
 	var errs []error
-	for _, f := range p.Definition.Factories {
+	for _, f := range def.Factories {
 		for _, st := range f.Stations {
 			if strings.TrimSpace(st.StartsOn.Schedule) == "" {
 				continue

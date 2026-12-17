@@ -20,7 +20,7 @@ import (
 func planFixture(t *testing.T, gh *subIssuesGitHub) fixture {
 	t.Helper()
 	f := newFixture(t, "")
-	f.runner.Definition.Factories[0].Stations[0].Tools = []definition.Tool{{Name: "create_subissue"}}
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{{Name: "create_subissue"}}
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
 	f.runner.SubIssues = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}

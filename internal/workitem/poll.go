@@ -51,8 +51,9 @@ type Poller struct {
 	Trust Trust
 	Store Store
 	// Labels puts each admitted issue's station label on it; nil writes no labels.
-	Labels     Labeler
-	Definition definition.Definition
+	Labels Labeler
+	// Definition is read again at the start of every pass when its folder changed.
+	Definition *definition.Holder
 	// Repos are the GitHub repositories polled, as owner/repo.
 	Repos []string
 	// Interval is the time between polls; zero means DefaultPollInterval.
@@ -142,21 +143,24 @@ func (p *Poller) Run(ctx context.Context) {
 	}
 }
 
-// PollOnce first starts the work items of the station schedules that are due, then lists, for each repo and factory,
-// the open issues labelled factory:<key> and admits each new one at the starting station whose label it carries. It
-// carries on past a failing repo or factory and returns every failure, except that GitHub being unreachable or
-// refusing the token ends the poll at once and is kept as Problem; a poll without GitHub failures clears Problem. This
-// recreates the Kotlin AgentsScheduler.enter and its "Factory labels" rules.
+// PollOnce first reads the definition again when its folder changed and starts the work items of the station schedules
+// that are due, then lists, for each repo and factory, the open issues labelled factory:<key> and admits each new one at
+// the starting station whose label it carries. It carries on past a failing repo or factory and returns every failure,
+// except that GitHub being unreachable or refusing the token ends the poll at once and is kept as Problem; a poll
+// without GitHub failures clears Problem. This recreates the Kotlin AgentsScheduler.enter and its "Factory labels"
+// rules.
 func (p *Poller) PollOnce(ctx context.Context) error {
 	if p.AfterPass != nil {
 		defer p.AfterPass(ctx)
 	}
-	scheduleErr := p.startDueStations(ctx)
+	p.Definition.ReloadIfChanged()
+	def := p.Definition.Current()
+	scheduleErr := p.startDueStations(ctx, def)
 	var errs []error
 	skipped := map[string]bool{}
 	for _, repo := range p.Repos {
-		for _, f := range p.Definition.Factories {
-			err := p.pollFactory(ctx, repo, f, skipped)
+		for _, f := range def.Factories {
+			err := p.pollFactory(ctx, def, repo, f, skipped)
 			if err == nil {
 				continue
 			}
@@ -175,7 +179,9 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 
 // pollFactory admits repo's new issues into f; skipped holds the ambiguous issues already logged in this poll, as
 // repo#number, since an issue with two factory labels is listed for each factory.
-func (p *Poller) pollFactory(ctx context.Context, repo string, f definition.Factory, skipped map[string]bool) error {
+func (p *Poller) pollFactory(ctx context.Context, def *definition.Definition, repo string, f definition.Factory,
+	skipped map[string]bool,
+) error {
 	starting := startingStations(f)
 	if len(starting) == 0 {
 		return nil
@@ -188,7 +194,7 @@ func (p *Poller) pollFactory(ctx context.Context, repo string, f definition.Fact
 		if issue.PullRequest {
 			continue
 		}
-		station, why := admittingStation(issue, starting, p.Definition)
+		station, why := admittingStation(issue, starting, *def)
 		if why != "" {
 			if key := fmt.Sprintf("%s#%d", repo, issue.Number); !skipped[key] {
 				skipped[key] = true

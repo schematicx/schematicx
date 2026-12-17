@@ -340,7 +340,7 @@ func TestRecover_LetsAReplyToARestartedRunnerResumeTheWaitingSession(t *testing.
 	// restarted runner that recovered, and a claude that records its --resume and calls finish when resumed
 	f := newFixture(t, "")
 	withAskPerson(f)
-	stations := &f.runner.Definition.Factories[0].Stations
+	stations := &f.runner.Definition.Current().Factories[0].Stations
 	(*stations)[0].Next = definition.Next{Station: "review"}
 	*stations = append(*stations, definition.Station{
 		Name: "review", Tools: []definition.Tool{{Name: "ask_person"}}, Next: definition.Next{Station: run.End},
