@@ -261,12 +261,15 @@ func shownRun(item workitem.WorkItem, r *run.Run) *run.Run {
 // needsInput is the status of a work item whose latest run waits for the person's reply.
 const needsInput = "needs-input"
 
-// toWorkItemWire shows item at the state of r, its latest run: running, needs-input while r waits or item is held by
-// wait, done or failed.
+// toWorkItemWire shows item at the state of r, its latest run: running, also while r waits on its spawns, needs-input
+// while r waits for the person or item is held by wait, done or failed.
 func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, now time.Time) workItemWire {
 	r = shownRun(item, r)
 	status := string(r.Status)
-	if r.Status == run.Waiting || wait.For != "" {
+	switch {
+	case r.Status == run.Waiting && r.WaitsOnSpawns && wait.For == "":
+		status = string(run.Running)
+	case r.Status == run.Waiting || wait.For != "":
 		status = needsInput
 	}
 	wire := workItemWire{
@@ -278,7 +281,7 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, now time.
 		Status:    status,
 		StartedAt: formatTime(r.StartedAt),
 	}
-	if r.Status == run.Running {
+	if status == string(run.Running) {
 		elapsed := seconds(r.Elapsed(now))
 		wire.ElapsedSeconds = &elapsed
 	}
@@ -289,8 +292,10 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, now time.
 }
 
 // listWorkItems handles GET /api/work-items: every work item newest first, at the state of its latest run (status
-// running, needs-input while its agent waits for the person or it is held at its station after its agent finished, with
-// waitingOn, waitingFor and waitingPr then, done or failed; elapsedSeconds only when running), with the repositories, the factory and trigger labels and whether GitHub can be read.
+// running, also while its agent waits on the agents it spawned, needs-input while its agent waits for the person or it
+// is held at its station after its agent finished, with waitingOn, waitingFor and waitingPr then, done or failed;
+// elapsedSeconds only when running), with the repositories, the factory and trigger labels and whether GitHub can be
+// read.
 func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
 	stored, err := a.store.ListWorkItemsWithRuns(r.Context())
 	if err != nil {
@@ -324,21 +329,29 @@ type runWire struct {
 }
 
 type agentWire struct {
-	Station   string `json:"station"`
-	Number    int    `json:"number"`
-	Status    string `json:"status"`
-	StartedAt string `json:"startedAt"`
-	EndedAt   string `json:"endedAt,omitempty"`
-	Outcome   string `json:"outcome,omitempty"`
-	Short     string `json:"short,omitempty"`
+	Station   string      `json:"station"`
+	Number    int         `json:"number"`
+	Status    string      `json:"status"`
+	StartedAt string      `json:"startedAt"`
+	EndedAt   string      `json:"endedAt,omitempty"`
+	Outcome   string      `json:"outcome,omitempty"`
+	Short     string      `json:"short,omitempty"`
+	Parent    *parentWire `json:"parent,omitempty"`
+	Title     string      `json:"title,omitempty"`
+}
+
+type parentWire struct {
+	Station string `json:"station"`
+	Number  int    `json:"number"`
 }
 
 type workItemDetailResponse struct {
 	workItemWire
-	Seq    int64       `json:"seq"`
-	Run    runWire     `json:"run"`
-	Agents []agentWire `json:"agents"`
-	PR     *prWire     `json:"pr,omitempty"`
+	Seq             int64       `json:"seq"`
+	Run             runWire     `json:"run"`
+	Agents          []agentWire `json:"agents"`
+	PR              *prWire     `json:"pr,omitempty"`
+	WaitingOnSpawns int         `json:"waitingOnSpawns"`
 }
 
 type prWire struct {
@@ -355,11 +368,12 @@ func toPRWire(pr *store.PullRequest) *prWire {
 
 // getWorkItem handles GET /api/work-items/{id}, where id is a reference such as G-12 in either letter case: the work
 // item at the state of its latest run, its change count, that run with its entries, its agents, one per visit to a
-// station, oldest first, each at the state of its latest run (running, waiting for the person, done or failed), and
-// its PR when one is stored. The run's entries include a question entry {kind: "question", text, at} for each question
-// its agent asked the person. A work item without a run
-// yet shows a running run without entries, started when it was admitted, and one running agent at its station, number
-// 1. An unknown id answers 404.
+// station, oldest first, each at the state of its latest run (running, waiting for the person, done or failed), and its
+// PR when one is stored. A spawned agent carries its parent, the agent that spawned it, and its title, and shows queued
+// until it starts. waitingOnSpawns counts the spawns the latest run has not collected while it waits on them. The run's
+// entries include a question entry {kind: "question", text, at} for each question its agent asked the person. A work
+// item without a run yet shows a running run without entries, started when it was admitted, and one running agent at
+// its station, number 1. An unknown id answers 404.
 func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
 	letter, number, ok := parseRef(r.PathValue("id"))
 	if !ok {
@@ -386,16 +400,17 @@ func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
 		wait.PR = d.PR.Number
 	}
 	a.writeJSON(w, r, http.StatusOK, workItemDetailResponse{
-		workItemWire: toWorkItemWire(d.Item, d.Run, wait, now),
-		Seq:          d.Seq,
-		Run:          runBody,
-		Agents:       toAgentWires(d.Item, d.Agents),
-		PR:           toPRWire(d.PR),
+		workItemWire:    toWorkItemWire(d.Item, d.Run, wait, now),
+		Seq:             d.Seq,
+		Run:             runBody,
+		Agents:          toAgentWires(d.Item, d.Agents),
+		PR:              toPRWire(d.PR),
+		WaitingOnSpawns: d.WaitingOnSpawns,
 	})
 }
 
-// toAgentWires shows each agent at the state of its latest run, a waiting run as waiting; a work item without a run
-// has one running agent.
+// toAgentWires shows each agent at the state of its latest run, a waiting run as waiting and a queued spawned run as
+// queued, a spawned one with its parent and title; a work item without a run has one running agent.
 func toAgentWires(item workitem.WorkItem, agents []run.Run) []agentWire {
 	if len(agents) == 0 {
 		return []agentWire{{
@@ -404,12 +419,19 @@ func toAgentWires(item workitem.WorkItem, agents []run.Run) []agentWire {
 	}
 	wires := make([]agentWire, 0, len(agents))
 	for _, agent := range agents {
-		shown := shownRun(item, &agent)
+		shown := &agent
+		if agent.SpawnedBy == nil {
+			shown = shownRun(item, &agent)
+		}
 		wire := agentWire{
 			Station:   shown.Station,
 			Number:    shown.Number,
 			Status:    string(shown.Status),
 			StartedAt: formatTime(shown.StartedAt),
+			Title:     shown.SpawnTitle,
+		}
+		if p := shown.SpawnedBy; p != nil {
+			wire.Parent = &parentWire{Station: p.Station, Number: p.Number}
 		}
 		if !shown.EndedAt.IsZero() {
 			wire.EndedAt = formatTime(shown.EndedAt)

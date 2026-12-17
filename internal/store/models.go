@@ -45,6 +45,16 @@ type Run struct {
 	Reply         string
 	RepliedAt     sql.NullString
 	ResumePrompt  string
+	ParentRunID   sql.NullInt64
+	ParentStation string
+	ParentNumber  int64
+	SpawnTitle    string
+	SpawnMessage  string
+	Depth         int64
+	Collected     int64
+	WaitsOnSpawns int64
+	SpawnBranch   string
+	ReviewedHead  string
 }
 
 type RunEntry struct {

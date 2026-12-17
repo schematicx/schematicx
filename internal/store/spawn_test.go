@@ -1,0 +1,347 @@
+package store
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
+
+	"github.com/schematicx/schematicx/internal/run"
+)
+
+func TestSpawnRun_LeavesTheWorkItemsShownRunAndRetryOnItsMainLine(t *testing.T) {
+	// Given G-1 whose run failed and spawned a run that is queued
+	s := openRunStore(t)
+	failed := failedRun(t, s)
+	if _, _, err := s.SpawnRun(t.Context(), failed, "review", "Review it", "Check it.", admitted); err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+
+	// When reading G-1, the waiting work items and the work items with runs, then retrying G-1 and starting it
+	d := detail(t, s)
+	waiting, err := s.ListWaitingWorkItems(t.Context())
+	if err != nil {
+		t.Fatalf("list waiting: %v", err)
+	}
+	withRuns, err := s.ListWorkItemsWithRuns(t.Context())
+	if err != nil {
+		t.Fatalf("list with runs: %v", err)
+	}
+	if _, err := s.QueueRun(t.Context(), "G", 1, run.Failed, admitted); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	started, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+
+	// Then the failed run is G-1's shown run, G-1 is not waiting, the retry queues and starts a main-line run and the
+	// spawn stays queued
+	if d.Run == nil || d.Run.ID != failed {
+		t.Errorf("shown run = %+v, want the failed run %d", d.Run, failed)
+	}
+	if len(waiting) != 0 {
+		t.Errorf("waiting = %+v, want none", waiting)
+	}
+	if len(withRuns) != 1 || withRuns[0].Run == nil || withRuns[0].Run.ID != failed {
+		t.Errorf("work items with runs = %+v, want G-1 with the failed run", withRuns)
+	}
+	spawns, err := s.ListQueuedSpawns(t.Context())
+	if err != nil {
+		t.Fatalf("list spawns: %v", err)
+	}
+	if len(spawns) != 1 || spawns[0].ID == started {
+		t.Errorf("queued spawns = %+v, want the spawn still queued apart from run %d", spawns, started)
+	}
+}
+
+func TestSpawnRun_QueuesTheNextAgentAtTheStationOneLevelDeeperUntilStarted(t *testing.T) {
+	// Given G-1 with a running run at its station, agent 1
+	s := openRunStore(t)
+	parent, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+
+	// When it spawns a run at review and the spawn is started
+	runID, number, err := s.SpawnRun(t.Context(), parent, "review", "Review it", "Check it.", admitted)
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	queued, err := s.ListQueuedSpawns(t.Context())
+	if err != nil {
+		t.Fatalf("list spawns: %v", err)
+	}
+	startErr := s.StartQueuedSpawn(t.Context(), runID, admitted)
+	again := s.StartQueuedSpawn(t.Context(), runID, admitted)
+	left, err := s.ListQueuedSpawns(t.Context())
+	if err != nil {
+		t.Fatalf("list spawns: %v", err)
+	}
+
+	// Then the spawn is agent 1 at review, listed queued with its spawner, title, message and depth 1 until it starts,
+	// once
+	want := []run.QueuedSpawn{{
+		ID: runID, Station: "review", Number: 1,
+		SpawnedBy: run.SpawnedBy{RunID: parent, Station: detail(t, s).Item.Station, Number: 1},
+		Title:     "Review it", Message: "Check it.", Depth: 1,
+	}}
+	if number != 1 {
+		t.Errorf("number = %d, want 1", number)
+	}
+	if diff := cmp.Diff(want, queued, cmpopts.IgnoreFields(run.QueuedSpawn{}, "Item")); diff != "" {
+		t.Errorf("queued spawns (-want +got):\n%s", diff)
+	}
+	if startErr != nil || !errors.Is(again, ErrNotFound) || len(left) != 0 {
+		t.Errorf("start = %v, again = %v, left = %+v; want started once and none left", startErr, again, left)
+	}
+}
+
+// spawnerWithTwoSpawns is G-1 with a running main-line run that spawned two running review runs, returned in order.
+func spawnerWithTwoSpawns(t *testing.T, s *Store) (spawner, first, second int64) {
+	t.Helper()
+	spawner, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	spawned := make([]int64, 2)
+	for i, title := range []string{"Review the label", "Review the docs"} {
+		id, _, err := s.SpawnRun(t.Context(), spawner, "review", title, "Check it.", admitted)
+		if err != nil {
+			t.Fatalf("spawn: %v", err)
+		}
+		if err := s.StartQueuedSpawn(t.Context(), id, admitted); err != nil {
+			t.Fatalf("start spawn: %v", err)
+		}
+		spawned[i] = id
+	}
+	return spawner, spawned[0], spawned[1]
+}
+
+func endSpawn(t *testing.T, s *Store, runID int64, status run.Status, reason string, finish run.Finish) {
+	t.Helper()
+	if _, _, err := s.EndRunWithEntry(t.Context(), runID, newEntry(t, string(status)), status, reason, finish,
+		admitted); err != nil {
+		t.Fatalf("end spawn %d: %v", runID, err)
+	}
+}
+
+func collectable(t *testing.T, s *Store) []int64 {
+	t.Helper()
+	spawners, err := s.ListCollectableSpawners(t.Context())
+	if err != nil {
+		t.Fatalf("list collectable spawners: %v", err)
+	}
+	ids := make([]int64, 0, len(spawners))
+	for _, sp := range spawners {
+		ids = append(ids, sp.ID)
+	}
+	return ids
+}
+
+func TestCollectSpawns_ResumesTheSpawnerWithEachEndedSpawnsResultOnce(t *testing.T) {
+	// Given a spawner parked on its spawns, one of which ended done approved and the other failed
+	s := openRunStore(t)
+	spawner, first, second := spawnerWithTwoSpawns(t, s)
+	if _, err := s.ParkRunOnSpawns(t.Context(), spawner); err != nil {
+		t.Fatalf("park: %v", err)
+	}
+	endSpawn(t, s, first, run.Done, "", run.Finish{Summary: "Reads well.", Short: "approved", Outcome: "approved"})
+	endSpawn(t, s, second, run.Failed, "stopped at the time limit of 1h", run.Finish{})
+
+	// When listing the collectable spawners, collecting the spawner's spawns, then collecting again
+	listed := collectable(t, s)
+	collected, err := s.CollectSpawns(t.Context(), spawner)
+	if err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	_, again := s.CollectSpawns(t.Context(), spawner)
+
+	// Then the spawner is listed, both results come back in order, the spawner runs again no longer waiting on
+	// spawns, it is no longer listed, it has no spawn left to collect and a second collect finds nothing
+	if diff := cmp.Diff([]int64{spawner}, listed); diff != "" {
+		t.Errorf("collectable (-want +got):\n%s", diff)
+	}
+	want := []run.SpawnResult{
+		{
+			Station: "review", Number: 1, Title: "Review the label", Status: run.Done, Outcome: "approved",
+			Summary: "Reads well.",
+		},
+		{
+			Station: "review", Number: 2, Title: "Review the docs", Status: run.Failed,
+			Reason: "stopped at the time limit of 1h",
+		},
+	}
+	if diff := cmp.Diff(want, collected.Results); diff != "" {
+		t.Errorf("results (-want +got):\n%s", diff)
+	}
+	if d := detail(t, s); d.Run.Status != run.Running || d.Run.WaitsOnSpawns {
+		t.Errorf("spawner = %+v, want running and not waiting on spawns", d.Run)
+	}
+	if ids := collectable(t, s); len(ids) != 0 {
+		t.Errorf("collectable after = %v, want none", ids)
+	}
+	if n, err := s.CountUncollectedSpawns(t.Context(), spawner); err != nil || n != 0 {
+		t.Errorf("uncollected = %d, %v; want 0", n, err)
+	}
+	if !errors.Is(again, ErrNotFound) {
+		t.Errorf("second collect = %v, want ErrNotFound", again)
+	}
+}
+
+func TestCollectSpawns_WaitsUntilEveryUncollectedSpawnHasEnded(t *testing.T) {
+	// Given a spawner parked on two spawns, only the first of which has ended
+	s := openRunStore(t)
+	spawner, first, _ := spawnerWithTwoSpawns(t, s)
+	if _, err := s.ParkRunOnSpawns(t.Context(), spawner); err != nil {
+		t.Fatalf("park: %v", err)
+	}
+	endSpawn(t, s, first, run.Done, "", run.Finish{Summary: "Reads well.", Short: "approved"})
+
+	// When listing the collectable spawners and collecting the spawner
+	listed := collectable(t, s)
+	_, err := s.CollectSpawns(t.Context(), spawner)
+
+	// Then it is not listed, the collect finds nothing and the spawner still waits on its spawns
+	if len(listed) != 0 {
+		t.Errorf("collectable = %v, want none", listed)
+	}
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("collect = %v, want ErrNotFound", err)
+	}
+	if d := detail(t, s); d.Run.Status != run.Waiting || !d.Run.WaitsOnSpawns {
+		t.Errorf("spawner = %+v, want waiting on spawns", d.Run)
+	}
+}
+
+func TestCollectSpawns_CollectsTheSpawnsAnEarlierRunOfTheSameAgentMade(t *testing.T) {
+	// Given G-1 whose first run spawned two reviews and failed before wait, and whose retry waits on spawns while
+	// both reviews have ended
+	s := openRunStore(t)
+	first, review1, review2 := spawnerWithTwoSpawns(t, s)
+	if _, err := s.EndRun(t.Context(), first, run.Failed, "stopped by a restart", admitted); err != nil {
+		t.Fatalf("end run: %v", err)
+	}
+	if _, err := s.QueueRun(t.Context(), "G", 1, run.Failed, admitted); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	retry, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start retry: %v", err)
+	}
+	uncollected, err := s.CountUncollectedSpawns(t.Context(), retry)
+	if err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if _, err := s.ParkRunOnSpawns(t.Context(), retry); err != nil {
+		t.Fatalf("park: %v", err)
+	}
+	endSpawn(t, s, review1, run.Done, "", run.Finish{Summary: "Fine.", Short: "fine"})
+	endSpawn(t, s, review2, run.Done, "", run.Finish{Summary: "Fine too.", Short: "fine"})
+
+	// When listing the collectable spawners and collecting the retry
+	listed := collectable(t, s)
+	collected, err := s.CollectSpawns(t.Context(), retry)
+	if err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+
+	// Then the retry had both reviews to wait on, is listed, and collects both results
+	if uncollected != 2 {
+		t.Errorf("uncollected before wait = %d, want 2", uncollected)
+	}
+	if diff := cmp.Diff([]int64{retry}, listed); diff != "" {
+		t.Errorf("collectable (-want +got):\n%s", diff)
+	}
+	if len(collected.Results) != 2 {
+		t.Errorf("results = %+v, want both reviews", collected.Results)
+	}
+}
+
+func TestReplyToRun_RefusesARunWaitingOnItsSpawns(t *testing.T) {
+	// Given a spawner parked on its spawns
+	s := openRunStore(t)
+	spawner, _, _ := spawnerWithTwoSpawns(t, s)
+	if _, err := s.ParkRunOnSpawns(t.Context(), spawner); err != nil {
+		t.Fatalf("park: %v", err)
+	}
+	station := detail(t, s).Item.Station
+
+	// When a person replies to it
+	_, _, err := s.ReplyToRun(t.Context(), "G", 1, station, 1, newEntry(t, run.KindReply), "Blue.")
+
+	// Then the reply is refused as for a run not waiting on the person
+	if !errors.Is(err, run.ErrStatusDiffers) {
+		t.Errorf("reply = %v, want ErrStatusDiffers", err)
+	}
+}
+
+func TestSpawnTally_CountsTheSpawnsOfEveryRunOfTheAgentButNotThoseOfItsSpawns(t *testing.T) {
+	// Given G-1 whose first run of agent 1 spawned two reviews and a docs run and failed, whose retry of the same agent
+	// spawned one review, and whose first review spawned a docs run of its own
+	s := openRunStore(t)
+	first, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	spawn := func(parent int64, station string) int64 {
+		t.Helper()
+		id, _, err := s.SpawnRun(t.Context(), parent, station, "Look", "Look at it.", admitted)
+		if err != nil {
+			t.Fatalf("spawn: %v", err)
+		}
+		return id
+	}
+	review := spawn(first, "review")
+	spawn(first, "review")
+	spawn(first, "docs")
+	spawn(review, "docs")
+	if _, err := s.EndRun(t.Context(), first, run.Failed, "boom", admitted); err != nil {
+		t.Fatalf("end run: %v", err)
+	}
+	if _, err := s.QueueRun(t.Context(), "G", 1, run.Failed, admitted); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	second, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start retry: %v", err)
+	}
+	spawn(second, "review")
+
+	// When tallying the spawns at review of the retry's agent
+	got, err := s.SpawnTally(t.Context(), second, "review")
+	if err != nil {
+		t.Fatalf("tally: %v", err)
+	}
+
+	// Then the agent has four uncollected spawns, four in all and three at review
+	if diff := cmp.Diff(run.SpawnTally{Uncollected: 4, Total: 4, AtStation: 3}, got); diff != "" {
+		t.Errorf("tally (-want +got):\n%s", diff)
+	}
+}
+
+func TestSpawnTally_CountsCollectedSpawnsInTheTotalOnly(t *testing.T) {
+	// Given a spawner whose two review spawns ended and were collected
+	s := openRunStore(t)
+	spawner, first, second := spawnerWithTwoSpawns(t, s)
+	if _, err := s.ParkRunOnSpawns(t.Context(), spawner); err != nil {
+		t.Fatalf("park: %v", err)
+	}
+	endSpawn(t, s, first, run.Done, "", run.Finish{Summary: "Fine.", Short: "fine"})
+	endSpawn(t, s, second, run.Done, "", run.Finish{Summary: "Fine.", Short: "fine"})
+	if _, err := s.CollectSpawns(t.Context(), spawner); err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+
+	// When tallying its spawns at review
+	got, err := s.SpawnTally(t.Context(), spawner, "review")
+	if err != nil {
+		t.Fatalf("tally: %v", err)
+	}
+
+	// Then none is uncollected, and both count in all and at review
+	if diff := cmp.Diff(run.SpawnTally{Total: 2, AtStation: 2}, got); diff != "" {
+		t.Errorf("tally (-want +got):\n%s", diff)
+	}
+}

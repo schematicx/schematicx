@@ -143,6 +143,7 @@ func TestRetryWorkItem_AnswersConflictForARunningOrDoneWorkItemAndStartsNothing(
 				t.Fatalf("start run: %v", err)
 			}
 		}, want: "running"},
+		{name: "waiting on a failed spawn", given: insertRunWaitingOnAFailedSpawn, want: "running"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -162,6 +163,36 @@ func TestRetryWorkItem_AnswersConflictForARunningOrDoneWorkItemAndStartsNothing(
 				t.Errorf("G-1 status %s, changed (-before +after):\n%s", before.Status, diff)
 			}
 		})
+	}
+}
+
+// insertRunWaitingOnAFailedSpawn stores G-1 with a main-line run waiting on its spawns, whose only spawn failed.
+func insertRunWaitingOnAFailedSpawn(t *testing.T, f fixture) {
+	t.Helper()
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button",
+		Author: "octocat", IssueCreatedAt: start, Station: "implement", CreatedAt: start,
+	})
+	ctx := t.Context()
+	runID, _, err := f.store.StartRun(ctx, "G", 1, start,
+		entry(t, run.KindIssue, run.IssueData{Title: "Label the button"}, start))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	spawnID, _, err := f.store.SpawnRun(ctx, runID, "review", "Review it", "Check it.", start)
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if err := f.store.StartQueuedSpawn(ctx, spawnID, start); err != nil {
+		t.Fatalf("start spawn: %v", err)
+	}
+	if _, err := f.store.ParkRunOnSpawns(ctx, runID); err != nil {
+		t.Fatalf("park on spawns: %v", err)
+	}
+	failed := entry(t, run.KindFailed, run.EndData{Text: "review broke"}, start)
+	if _, _, err := f.store.EndRunWithEntry(ctx, spawnID, failed, run.Failed, "review broke", run.Finish{},
+		start); err != nil {
+		t.Fatalf("fail spawn: %v", err)
 	}
 }
 

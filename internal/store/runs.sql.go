@@ -51,13 +51,43 @@ func (q *Queries) ClearWaitOfRun(ctx context.Context, runID sql.NullInt64) (int6
 	return result.RowsAffected()
 }
 
+const countUncollectedSpawns = `-- name: CountUncollectedSpawns :one
+SELECT COUNT(*) FROM runs agent
+JOIN runs s ON s.parent_run_id IS NOT NULL AND s.work_item_id = agent.work_item_id
+    AND s.parent_station = agent.station AND s.parent_number = agent.agent_number
+WHERE agent.id = ?1 AND s.collected = 0
+`
+
+func (q *Queries) CountUncollectedSpawns(ctx context.Context, parentRunID int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countUncollectedSpawns, parentRunID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countUnendedSpawns = `-- name: CountUnendedSpawns :one
+SELECT COUNT(*) FROM runs agent
+JOIN runs s ON s.parent_run_id IS NOT NULL AND s.work_item_id = agent.work_item_id
+    AND s.parent_station = agent.station AND s.parent_number = agent.agent_number
+WHERE agent.id = ?1 AND s.collected = 0 AND s.status NOT IN ('done', 'failed')
+`
+
+func (q *Queries) CountUnendedSpawns(ctx context.Context, parentRunID int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countUnendedSpawns, parentRunID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countedVisits = `-- name: CountedVisits :one
 SELECT COUNT(*) FROM runs r
 WHERE r.work_item_id = (SELECT o.work_item_id FROM runs o WHERE o.id = ?1)
-    AND r.station = ?2 AND r.status = 'done'
+    AND r.station = ?2 AND r.status = 'done' AND r.parent_run_id IS NULL
     AND r.id > COALESCE((SELECT MAX(f.id) FROM runs f
         WHERE f.work_item_id = r.work_item_id AND f.status = 'failed' AND f.failure_reason = ?3
-            AND EXISTS (SELECT 1 FROM runs later WHERE later.work_item_id = f.work_item_id AND later.id > f.id)), 0)
+            AND f.parent_run_id IS NULL
+            AND EXISTS (SELECT 1 FROM runs later WHERE later.work_item_id = f.work_item_id AND later.id > f.id
+                AND later.parent_run_id IS NULL)), 0)
 `
 
 type CountedVisitsParams struct {
@@ -75,7 +105,7 @@ func (q *Queries) CountedVisits(ctx context.Context, arg CountedVisitsParams) (i
 
 const endRun = `-- name: EndRun :execrows
 UPDATE runs SET status = ?, failure_reason = ?, ended_at = ?,
-    finish_summary = ?, finish_short = ?, finish_outcome = ?, finish_next = ?
+    finish_summary = ?, finish_short = ?, finish_outcome = ?, finish_next = ?, reviewed_head = ?
 WHERE id = ? AND status = 'running'
 `
 
@@ -87,6 +117,7 @@ type EndRunParams struct {
 	FinishShort   string
 	FinishOutcome string
 	FinishNext    string
+	ReviewedHead  string
 	ID            int64
 }
 
@@ -99,6 +130,7 @@ func (q *Queries) EndRun(ctx context.Context, arg EndRunParams) (int64, error) {
 		arg.FinishShort,
 		arg.FinishOutcome,
 		arg.FinishNext,
+		arg.ReviewedHead,
 		arg.ID,
 	)
 	if err != nil {
@@ -236,8 +268,40 @@ func (q *Queries) InsertRunEntry(ctx context.Context, arg InsertRunEntryParams) 
 	return err
 }
 
+const insertSpawnedRun = `-- name: InsertSpawnedRun :one
+INSERT INTO runs (work_item_id, status, started_at, station, agent_number, parent_run_id, parent_station, parent_number,
+    spawn_title, spawn_message, depth)
+SELECT parent.work_item_id, 'queued', ?1, ?2, ?3, parent.id,
+    parent.station, parent.agent_number, ?4, ?5, parent.depth + 1
+FROM runs parent WHERE parent.id = ?6
+RETURNING id
+`
+
+type InsertSpawnedRunParams struct {
+	StartedAt    string
+	Station      string
+	AgentNumber  int64
+	SpawnTitle   string
+	SpawnMessage string
+	ParentRunID  int64
+}
+
+func (q *Queries) InsertSpawnedRun(ctx context.Context, arg InsertSpawnedRunParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, insertSpawnedRun,
+		arg.StartedAt,
+		arg.Station,
+		arg.AgentNumber,
+		arg.SpawnTitle,
+		arg.SpawnMessage,
+		arg.ParentRunID,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const latestRunOfAgent = `-- name: LatestRunOfAgent :one
-SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens, mcp_token_hash, finish_summary, finish_short, finish_outcome, finish_next, station, agent_number, session_id, question, reply, replied_at, resume_prompt FROM runs WHERE work_item_id = ? AND station = ? AND agent_number = ? ORDER BY id DESC LIMIT 1
+SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens, mcp_token_hash, finish_summary, finish_short, finish_outcome, finish_next, station, agent_number, session_id, question, reply, replied_at, resume_prompt, parent_run_id, parent_station, parent_number, spawn_title, spawn_message, depth, collected, waits_on_spawns, spawn_branch, reviewed_head FROM runs WHERE work_item_id = ? AND station = ? AND agent_number = ? ORDER BY id DESC LIMIT 1
 `
 
 type LatestRunOfAgentParams struct {
@@ -270,12 +334,22 @@ func (q *Queries) LatestRunOfAgent(ctx context.Context, arg LatestRunOfAgentPara
 		&i.Reply,
 		&i.RepliedAt,
 		&i.ResumePrompt,
+		&i.ParentRunID,
+		&i.ParentStation,
+		&i.ParentNumber,
+		&i.SpawnTitle,
+		&i.SpawnMessage,
+		&i.Depth,
+		&i.Collected,
+		&i.WaitsOnSpawns,
+		&i.SpawnBranch,
+		&i.ReviewedHead,
 	)
 	return i, err
 }
 
 const latestRunOfWorkItem = `-- name: LatestRunOfWorkItem :one
-SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens, mcp_token_hash, finish_summary, finish_short, finish_outcome, finish_next, station, agent_number, session_id, question, reply, replied_at, resume_prompt FROM runs WHERE work_item_id = ? ORDER BY id DESC LIMIT 1
+SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens, mcp_token_hash, finish_summary, finish_short, finish_outcome, finish_next, station, agent_number, session_id, question, reply, replied_at, resume_prompt, parent_run_id, parent_station, parent_number, spawn_title, spawn_message, depth, collected, waits_on_spawns, spawn_branch, reviewed_head FROM runs WHERE work_item_id = ? AND parent_run_id IS NULL ORDER BY id DESC LIMIT 1
 `
 
 func (q *Queries) LatestRunOfWorkItem(ctx context.Context, workItemID int64) (Run, error) {
@@ -302,12 +376,22 @@ func (q *Queries) LatestRunOfWorkItem(ctx context.Context, workItemID int64) (Ru
 		&i.Reply,
 		&i.RepliedAt,
 		&i.ResumePrompt,
+		&i.ParentRunID,
+		&i.ParentStation,
+		&i.ParentNumber,
+		&i.SpawnTitle,
+		&i.SpawnMessage,
+		&i.Depth,
+		&i.Collected,
+		&i.WaitsOnSpawns,
+		&i.SpawnBranch,
+		&i.ReviewedHead,
 	)
 	return i, err
 }
 
 const listAgentRuns = `-- name: ListAgentRuns :many
-SELECT r.id, r.work_item_id, r.status, r.failure_reason, r.started_at, r.ended_at, r.input_tokens, r.output_tokens, r.mcp_token_hash, r.finish_summary, r.finish_short, r.finish_outcome, r.finish_next, r.station, r.agent_number, r.session_id, r.question, r.reply, r.replied_at, r.resume_prompt FROM runs r
+SELECT r.id, r.work_item_id, r.status, r.failure_reason, r.started_at, r.ended_at, r.input_tokens, r.output_tokens, r.mcp_token_hash, r.finish_summary, r.finish_short, r.finish_outcome, r.finish_next, r.station, r.agent_number, r.session_id, r.question, r.reply, r.replied_at, r.resume_prompt, r.parent_run_id, r.parent_station, r.parent_number, r.spawn_title, r.spawn_message, r.depth, r.collected, r.waits_on_spawns, r.spawn_branch, r.reviewed_head FROM runs r
 WHERE r.work_item_id = ?1
     AND r.id = (SELECT MAX(v.id) FROM runs v
         WHERE v.work_item_id = r.work_item_id AND v.station = r.station AND v.agent_number = r.agent_number)
@@ -345,6 +429,16 @@ func (q *Queries) ListAgentRuns(ctx context.Context, workItemID int64) ([]Run, e
 			&i.Reply,
 			&i.RepliedAt,
 			&i.ResumePrompt,
+			&i.ParentRunID,
+			&i.ParentStation,
+			&i.ParentNumber,
+			&i.SpawnTitle,
+			&i.SpawnMessage,
+			&i.Depth,
+			&i.Collected,
+			&i.WaitsOnSpawns,
+			&i.SpawnBranch,
+			&i.ReviewedHead,
 		); err != nil {
 			return nil, err
 		}
@@ -388,12 +482,93 @@ func (q *Queries) ListAnsweredComments(ctx context.Context, runID int64) ([]stri
 	return items, nil
 }
 
+const listCollectableSpawners = `-- name: ListCollectableSpawners :many
+SELECT runs.id AS run_id, runs.station AS run_station, runs.agent_number, CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id, runs.parent_station,
+    runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.issue_number, work_items.title, work_items.body, work_items.author, work_items.issue_created_at, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id
+FROM runs
+JOIN work_items ON work_items.id = runs.work_item_id
+WHERE runs.status = 'waiting' AND runs.waits_on_spawns = 1
+    AND EXISTS (SELECT 1 FROM runs s WHERE s.parent_run_id IS NOT NULL AND s.work_item_id = runs.work_item_id
+        AND s.parent_station = runs.station AND s.parent_number = runs.agent_number AND s.collected = 0)
+    AND NOT EXISTS (SELECT 1 FROM runs s WHERE s.parent_run_id IS NOT NULL AND s.work_item_id = runs.work_item_id
+        AND s.parent_station = runs.station AND s.parent_number = runs.agent_number AND s.collected = 0
+        AND s.status NOT IN ('done', 'failed'))
+ORDER BY runs.id
+`
+
+type ListCollectableSpawnersRow struct {
+	RunID         int64
+	RunStation    string
+	AgentNumber   int64
+	ParentRunID   int64
+	ParentStation string
+	ParentNumber  int64
+	SpawnTitle    string
+	SpawnMessage  string
+	Depth         int64
+	WorkItem      WorkItem
+}
+
+func (q *Queries) ListCollectableSpawners(ctx context.Context) ([]ListCollectableSpawnersRow, error) {
+	rows, err := q.db.QueryContext(ctx, listCollectableSpawners)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCollectableSpawnersRow
+	for rows.Next() {
+		var i ListCollectableSpawnersRow
+		if err := rows.Scan(
+			&i.RunID,
+			&i.RunStation,
+			&i.AgentNumber,
+			&i.ParentRunID,
+			&i.ParentStation,
+			&i.ParentNumber,
+			&i.SpawnTitle,
+			&i.SpawnMessage,
+			&i.Depth,
+			&i.WorkItem.ID,
+			&i.WorkItem.Factory,
+			&i.WorkItem.Letter,
+			&i.WorkItem.Number,
+			&i.WorkItem.Repo,
+			&i.WorkItem.IssueNumber,
+			&i.WorkItem.Title,
+			&i.WorkItem.Body,
+			&i.WorkItem.Author,
+			&i.WorkItem.IssueCreatedAt,
+			&i.WorkItem.Station,
+			&i.WorkItem.CreatedAt,
+			&i.WorkItem.Seq,
+			&i.WorkItem.BranchMade,
+			&i.WorkItem.PrNumber,
+			&i.WorkItem.PrUrl,
+			&i.WorkItem.WaitFor,
+			&i.WorkItem.WaitNext,
+			&i.WorkItem.WaitOutcome,
+			&i.WorkItem.WaitRunID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEarlierAgents = `-- name: ListEarlierAgents :many
 SELECT r.station, r.agent_number, r.status, r.ended_at, r.finish_summary, r.finish_short, r.finish_outcome,
     r.finish_next
 FROM runs r
-JOIN runs latest ON latest.id = (SELECT MAX(l.id) FROM runs l WHERE l.work_item_id = r.work_item_id)
-WHERE r.work_item_id = ?1
+JOIN runs latest ON latest.id = (SELECT MAX(l.id) FROM runs l
+    WHERE l.work_item_id = r.work_item_id AND l.parent_run_id IS NULL)
+WHERE r.work_item_id = ?1 AND r.parent_run_id IS NULL
     AND NOT (r.station = latest.station AND r.agent_number = latest.agent_number)
     AND r.id = (SELECT MAX(v.id) FROM runs v
         WHERE v.work_item_id = r.work_item_id AND v.station = r.station AND v.agent_number = r.agent_number)
@@ -444,9 +619,64 @@ func (q *Queries) ListEarlierAgents(ctx context.Context, workItemID int64) ([]Li
 	return items, nil
 }
 
+const listEndedUncollectedSpawns = `-- name: ListEndedUncollectedSpawns :many
+SELECT s.id, s.station, s.agent_number, s.spawn_title, s.status, s.failure_reason, s.finish_summary, s.finish_outcome,
+    s.spawn_branch
+FROM runs agent
+JOIN runs s ON s.parent_run_id IS NOT NULL AND s.work_item_id = agent.work_item_id
+    AND s.parent_station = agent.station AND s.parent_number = agent.agent_number
+WHERE agent.id = ?1 AND s.collected = 0 AND s.status IN ('done', 'failed')
+ORDER BY s.id
+`
+
+type ListEndedUncollectedSpawnsRow struct {
+	ID            int64
+	Station       string
+	AgentNumber   int64
+	SpawnTitle    string
+	Status        string
+	FailureReason string
+	FinishSummary string
+	FinishOutcome string
+	SpawnBranch   string
+}
+
+func (q *Queries) ListEndedUncollectedSpawns(ctx context.Context, parentRunID int64) ([]ListEndedUncollectedSpawnsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listEndedUncollectedSpawns, parentRunID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEndedUncollectedSpawnsRow
+	for rows.Next() {
+		var i ListEndedUncollectedSpawnsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Station,
+			&i.AgentNumber,
+			&i.SpawnTitle,
+			&i.Status,
+			&i.FailureReason,
+			&i.FinishSummary,
+			&i.FinishOutcome,
+			&i.SpawnBranch,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLatestRuns = `-- name: ListLatestRuns :many
-SELECT runs.id, runs.work_item_id, runs.status, runs.failure_reason, runs.started_at, runs.ended_at, runs.input_tokens, runs.output_tokens, runs.mcp_token_hash, runs.finish_summary, runs.finish_short, runs.finish_outcome, runs.finish_next, runs.station, runs.agent_number, runs.session_id, runs.question, runs.reply, runs.replied_at, runs.resume_prompt FROM runs
-WHERE runs.id = (SELECT MAX(r.id) FROM runs r WHERE r.work_item_id = runs.work_item_id)
+SELECT runs.id, runs.work_item_id, runs.status, runs.failure_reason, runs.started_at, runs.ended_at, runs.input_tokens, runs.output_tokens, runs.mcp_token_hash, runs.finish_summary, runs.finish_short, runs.finish_outcome, runs.finish_next, runs.station, runs.agent_number, runs.session_id, runs.question, runs.reply, runs.replied_at, runs.resume_prompt, runs.parent_run_id, runs.parent_station, runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, runs.collected, runs.waits_on_spawns, runs.spawn_branch, runs.reviewed_head FROM runs
+WHERE runs.id = (SELECT MAX(r.id) FROM runs r WHERE r.work_item_id = runs.work_item_id AND r.parent_run_id IS NULL)
 `
 
 func (q *Queries) ListLatestRuns(ctx context.Context) ([]Run, error) {
@@ -479,6 +709,91 @@ func (q *Queries) ListLatestRuns(ctx context.Context) ([]Run, error) {
 			&i.Reply,
 			&i.RepliedAt,
 			&i.ResumePrompt,
+			&i.ParentRunID,
+			&i.ParentStation,
+			&i.ParentNumber,
+			&i.SpawnTitle,
+			&i.SpawnMessage,
+			&i.Depth,
+			&i.Collected,
+			&i.WaitsOnSpawns,
+			&i.SpawnBranch,
+			&i.ReviewedHead,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listQueuedSpawns = `-- name: ListQueuedSpawns :many
+SELECT runs.id AS run_id, runs.station AS run_station, runs.agent_number, CAST(runs.parent_run_id AS INTEGER) AS parent_run_id,
+    runs.parent_station, runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.issue_number, work_items.title, work_items.body, work_items.author, work_items.issue_created_at, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id
+FROM runs
+JOIN work_items ON work_items.id = runs.work_item_id
+WHERE runs.status = 'queued' AND runs.parent_run_id IS NOT NULL
+ORDER BY runs.id
+`
+
+type ListQueuedSpawnsRow struct {
+	RunID         int64
+	RunStation    string
+	AgentNumber   int64
+	ParentRunID   int64
+	ParentStation string
+	ParentNumber  int64
+	SpawnTitle    string
+	SpawnMessage  string
+	Depth         int64
+	WorkItem      WorkItem
+}
+
+func (q *Queries) ListQueuedSpawns(ctx context.Context) ([]ListQueuedSpawnsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listQueuedSpawns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListQueuedSpawnsRow
+	for rows.Next() {
+		var i ListQueuedSpawnsRow
+		if err := rows.Scan(
+			&i.RunID,
+			&i.RunStation,
+			&i.AgentNumber,
+			&i.ParentRunID,
+			&i.ParentStation,
+			&i.ParentNumber,
+			&i.SpawnTitle,
+			&i.SpawnMessage,
+			&i.Depth,
+			&i.WorkItem.ID,
+			&i.WorkItem.Factory,
+			&i.WorkItem.Letter,
+			&i.WorkItem.Number,
+			&i.WorkItem.Repo,
+			&i.WorkItem.IssueNumber,
+			&i.WorkItem.Title,
+			&i.WorkItem.Body,
+			&i.WorkItem.Author,
+			&i.WorkItem.IssueCreatedAt,
+			&i.WorkItem.Station,
+			&i.WorkItem.CreatedAt,
+			&i.WorkItem.Seq,
+			&i.WorkItem.BranchMade,
+			&i.WorkItem.PrNumber,
+			&i.WorkItem.PrUrl,
+			&i.WorkItem.WaitFor,
+			&i.WorkItem.WaitNext,
+			&i.WorkItem.WaitOutcome,
+			&i.WorkItem.WaitRunID,
 		); err != nil {
 			return nil, err
 		}
@@ -494,19 +809,29 @@ func (q *Queries) ListLatestRuns(ctx context.Context) ([]Run, error) {
 }
 
 const listRepliedRuns = `-- name: ListRepliedRuns :many
-SELECT runs.id AS run_id, runs.session_id, runs.reply, runs.input_tokens, runs.output_tokens, work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.issue_number, work_items.title, work_items.body, work_items.author, work_items.issue_created_at, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id FROM runs
+SELECT runs.id AS run_id, runs.session_id, runs.reply, runs.input_tokens, runs.output_tokens, runs.station AS run_station,
+    runs.agent_number, CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id, runs.parent_station,
+    runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.issue_number, work_items.title, work_items.body, work_items.author, work_items.issue_created_at, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE runs.status = 'waiting' AND runs.replied_at IS NOT NULL
 ORDER BY runs.replied_at, runs.id
 `
 
 type ListRepliedRunsRow struct {
-	RunID        int64
-	SessionID    string
-	Reply        string
-	InputTokens  int64
-	OutputTokens int64
-	WorkItem     WorkItem
+	RunID         int64
+	SessionID     string
+	Reply         string
+	InputTokens   int64
+	OutputTokens  int64
+	RunStation    string
+	AgentNumber   int64
+	ParentRunID   int64
+	ParentStation string
+	ParentNumber  int64
+	SpawnTitle    string
+	SpawnMessage  string
+	Depth         int64
+	WorkItem      WorkItem
 }
 
 func (q *Queries) ListRepliedRuns(ctx context.Context) ([]ListRepliedRunsRow, error) {
@@ -524,6 +849,14 @@ func (q *Queries) ListRepliedRuns(ctx context.Context) ([]ListRepliedRunsRow, er
 			&i.Reply,
 			&i.InputTokens,
 			&i.OutputTokens,
+			&i.RunStation,
+			&i.AgentNumber,
+			&i.ParentRunID,
+			&i.ParentStation,
+			&i.ParentNumber,
+			&i.SpawnTitle,
+			&i.SpawnMessage,
+			&i.Depth,
 			&i.WorkItem.ID,
 			&i.WorkItem.Factory,
 			&i.WorkItem.Letter,
@@ -593,17 +926,19 @@ func (q *Queries) ListRunEntries(ctx context.Context, runID int64) ([]RunEntry, 
 }
 
 const listRunningRuns = `-- name: ListRunningRuns :many
-SELECT runs.id, work_items.letter, work_items.number, work_items.repo FROM runs
+SELECT runs.id, work_items.letter, work_items.number, work_items.repo,
+    CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE runs.status = 'running'
 ORDER BY runs.id
 `
 
 type ListRunningRunsRow struct {
-	ID     int64
-	Letter string
-	Number int64
-	Repo   string
+	ID          int64
+	Letter      string
+	Number      int64
+	Repo        string
+	ParentRunID int64
 }
 
 func (q *Queries) ListRunningRuns(ctx context.Context) ([]ListRunningRunsRow, error) {
@@ -620,6 +955,7 @@ func (q *Queries) ListRunningRuns(ctx context.Context) ([]ListRunningRunsRow, er
 			&i.Letter,
 			&i.Number,
 			&i.Repo,
+			&i.ParentRunID,
 		); err != nil {
 			return nil, err
 		}
@@ -635,7 +971,7 @@ func (q *Queries) ListRunningRuns(ctx context.Context) ([]ListRunningRunsRow, er
 }
 
 const listRunsOfWorkItem = `-- name: ListRunsOfWorkItem :many
-SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens, mcp_token_hash, finish_summary, finish_short, finish_outcome, finish_next, station, agent_number, session_id, question, reply, replied_at, resume_prompt FROM runs WHERE work_item_id = ? ORDER BY id
+SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens, mcp_token_hash, finish_summary, finish_short, finish_outcome, finish_next, station, agent_number, session_id, question, reply, replied_at, resume_prompt, parent_run_id, parent_station, parent_number, spawn_title, spawn_message, depth, collected, waits_on_spawns, spawn_branch, reviewed_head FROM runs WHERE work_item_id = ? ORDER BY id
 `
 
 func (q *Queries) ListRunsOfWorkItem(ctx context.Context, workItemID int64) ([]Run, error) {
@@ -668,6 +1004,16 @@ func (q *Queries) ListRunsOfWorkItem(ctx context.Context, workItemID int64) ([]R
 			&i.Reply,
 			&i.RepliedAt,
 			&i.ResumePrompt,
+			&i.ParentRunID,
+			&i.ParentStation,
+			&i.ParentNumber,
+			&i.SpawnTitle,
+			&i.SpawnMessage,
+			&i.Depth,
+			&i.Collected,
+			&i.WaitsOnSpawns,
+			&i.SpawnBranch,
+			&i.ReviewedHead,
 		); err != nil {
 			return nil, err
 		}
@@ -684,8 +1030,9 @@ func (q *Queries) ListRunsOfWorkItem(ctx context.Context, workItemID int64) ([]R
 
 const listWaitingWorkItems = `-- name: ListWaitingWorkItems :many
 SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made, pr_number, pr_url, wait_for, wait_next, wait_outcome, wait_run_id FROM work_items
-WHERE NOT EXISTS (SELECT 1 FROM runs WHERE runs.work_item_id = work_items.id)
-    OR (SELECT runs.status FROM runs WHERE runs.work_item_id = work_items.id ORDER BY runs.id DESC LIMIT 1) = 'queued'
+WHERE NOT EXISTS (SELECT 1 FROM runs WHERE runs.work_item_id = work_items.id AND runs.parent_run_id IS NULL)
+    OR (SELECT runs.status FROM runs WHERE runs.work_item_id = work_items.id AND runs.parent_run_id IS NULL
+        ORDER BY runs.id DESC LIMIT 1) = 'queued'
 ORDER BY created_at, id
 `
 
@@ -792,21 +1139,27 @@ func (q *Queries) ListWaits(ctx context.Context) ([]ListWaitsRow, error) {
 
 const liveRunByMCPTokenHash = `-- name: LiveRunByMCPTokenHash :one
 SELECT runs.id, work_items.letter, work_items.number, work_items.repo, work_items.factory, work_items.station,
-    runs.station AS run_station, runs.status
+    runs.station AS run_station, runs.status, runs.agent_number, CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id,
+    runs.parent_station, runs.parent_number, runs.depth
 FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE runs.mcp_token_hash = ? AND runs.mcp_token_hash != '' AND runs.status IN ('running', 'waiting')
 `
 
 type LiveRunByMCPTokenHashRow struct {
-	ID         int64
-	Letter     string
-	Number     int64
-	Repo       string
-	Factory    string
-	Station    string
-	RunStation string
-	Status     string
+	ID            int64
+	Letter        string
+	Number        int64
+	Repo          string
+	Factory       string
+	Station       string
+	RunStation    string
+	Status        string
+	AgentNumber   int64
+	ParentRunID   int64
+	ParentStation string
+	ParentNumber  int64
+	Depth         int64
 }
 
 func (q *Queries) LiveRunByMCPTokenHash(ctx context.Context, mcpTokenHash string) (LiveRunByMCPTokenHashRow, error) {
@@ -821,8 +1174,25 @@ func (q *Queries) LiveRunByMCPTokenHash(ctx context.Context, mcpTokenHash string
 		&i.Station,
 		&i.RunStation,
 		&i.Status,
+		&i.AgentNumber,
+		&i.ParentRunID,
+		&i.ParentStation,
+		&i.ParentNumber,
+		&i.Depth,
 	)
 	return i, err
+}
+
+const markSpawnCollected = `-- name: MarkSpawnCollected :execrows
+UPDATE runs SET collected = 1 WHERE id = ? AND collected = 0
+`
+
+func (q *Queries) MarkSpawnCollected(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markSpawnCollected, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const markWorkItemBranchMadeForRun = `-- name: MarkWorkItemBranchMadeForRun :execrows
@@ -871,6 +1241,18 @@ func (q *Queries) ParkRun(ctx context.Context, arg ParkRunParams) (int64, error)
 	return result.RowsAffected()
 }
 
+const parkRunOnSpawns = `-- name: ParkRunOnSpawns :execrows
+UPDATE runs SET status = 'waiting', waits_on_spawns = 1 WHERE id = ? AND status = 'running'
+`
+
+func (q *Queries) ParkRunOnSpawns(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, parkRunOnSpawns, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const queueResumeOfRun = `-- name: QueueResumeOfRun :one
 INSERT INTO runs (work_item_id, status, started_at, station, agent_number, session_id, resume_prompt)
 SELECT work_item_id, 'queued', ?1, station, agent_number, session_id, ?2
@@ -894,7 +1276,7 @@ func (q *Queries) QueueResumeOfRun(ctx context.Context, arg QueueResumeOfRunPara
 const queuedRunResume = `-- name: QueuedRunResume :one
 SELECT runs.session_id, runs.resume_prompt FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
-WHERE work_items.letter = ? AND work_items.number = ? AND runs.status = 'queued'
+WHERE work_items.letter = ? AND work_items.number = ? AND runs.status = 'queued' AND runs.parent_run_id IS NULL
 ORDER BY runs.id DESC LIMIT 1
 `
 
@@ -916,7 +1298,8 @@ func (q *Queries) QueuedRunResume(ctx context.Context, arg QueuedRunResumeParams
 }
 
 const replyToRun = `-- name: ReplyToRun :execrows
-UPDATE runs SET reply = ?, replied_at = ? WHERE id = ? AND status = 'waiting' AND replied_at IS NULL
+UPDATE runs SET reply = ?, replied_at = ?
+WHERE id = ? AND status = 'waiting' AND replied_at IS NULL AND waits_on_spawns = 0
 `
 
 type ReplyToRunParams struct {
@@ -944,6 +1327,47 @@ func (q *Queries) ResumeRun(ctx context.Context, id int64) (int64, error) {
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const resumeSpawner = `-- name: ResumeSpawner :execrows
+UPDATE runs SET status = 'running', waits_on_spawns = 0, mcp_token_hash = ''
+WHERE id = ? AND status = 'waiting' AND waits_on_spawns = 1
+`
+
+func (q *Queries) ResumeSpawner(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, resumeSpawner, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const runReviewedHead = `-- name: RunReviewedHead :one
+SELECT reviewed_head FROM runs WHERE id = ?
+`
+
+func (q *Queries) RunReviewedHead(ctx context.Context, id int64) (string, error) {
+	row := q.db.QueryRowContext(ctx, runReviewedHead, id)
+	var reviewed_head string
+	err := row.Scan(&reviewed_head)
+	return reviewed_head, err
+}
+
+const sessionAndTokensOfRun = `-- name: SessionAndTokensOfRun :one
+SELECT session_id, input_tokens, output_tokens FROM runs WHERE id = ?
+`
+
+type SessionAndTokensOfRunRow struct {
+	SessionID    string
+	InputTokens  int64
+	OutputTokens int64
+}
+
+func (q *Queries) SessionAndTokensOfRun(ctx context.Context, id int64) (SessionAndTokensOfRunRow, error) {
+	row := q.db.QueryRowContext(ctx, sessionAndTokensOfRun, id)
+	var i SessionAndTokensOfRunRow
+	err := row.Scan(&i.SessionID, &i.InputTokens, &i.OutputTokens)
+	return i, err
 }
 
 const setRunMCPTokenHash = `-- name: SetRunMCPTokenHash :execrows
@@ -975,6 +1399,23 @@ type SetRunSessionParams struct {
 func (q *Queries) SetRunSession(ctx context.Context, arg SetRunSessionParams) error {
 	_, err := q.db.ExecContext(ctx, setRunSession, arg.SessionID, arg.ID)
 	return err
+}
+
+const setRunSpawnBranch = `-- name: SetRunSpawnBranch :execrows
+UPDATE runs SET spawn_branch = ? WHERE id = ? AND parent_run_id IS NOT NULL
+`
+
+type SetRunSpawnBranchParams struct {
+	SpawnBranch string
+	ID          int64
+}
+
+func (q *Queries) SetRunSpawnBranch(ctx context.Context, arg SetRunSpawnBranchParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setRunSpawnBranch, arg.SpawnBranch, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setRunTokens = `-- name: SetRunTokens :execrows
@@ -1032,9 +1473,38 @@ func (q *Queries) SetWorkItemStationForRun(ctx context.Context, arg SetWorkItemS
 	return result.RowsAffected()
 }
 
+const spawnTally = `-- name: SpawnTally :one
+SELECT CAST(COALESCE(SUM(s.collected = 0), 0) AS INTEGER) AS uncollected,
+    CAST(COUNT(s.id) AS INTEGER) AS total,
+    CAST(COALESCE(SUM(s.station = CAST(?1 AS TEXT)), 0) AS INTEGER) AS at_station
+FROM runs agent
+JOIN runs spawner ON spawner.work_item_id = agent.work_item_id AND spawner.station = agent.station
+    AND spawner.agent_number = agent.agent_number
+JOIN runs s ON s.parent_run_id = spawner.id
+WHERE agent.id = ?2
+`
+
+type SpawnTallyParams struct {
+	Station string
+	RunID   int64
+}
+
+type SpawnTallyRow struct {
+	Uncollected int64
+	Total       int64
+	AtStation   int64
+}
+
+func (q *Queries) SpawnTally(ctx context.Context, arg SpawnTallyParams) (SpawnTallyRow, error) {
+	row := q.db.QueryRowContext(ctx, spawnTally, arg.Station, arg.RunID)
+	var i SpawnTallyRow
+	err := row.Scan(&i.Uncollected, &i.Total, &i.AtStation)
+	return i, err
+}
+
 const startQueuedRun = `-- name: StartQueuedRun :one
 UPDATE runs SET status = 'running', started_at = ?
-WHERE work_item_id = ? AND status = 'queued'
+WHERE work_item_id = ? AND status = 'queued' AND parent_run_id IS NULL
 RETURNING id
 `
 
@@ -1048,6 +1518,24 @@ func (q *Queries) StartQueuedRun(ctx context.Context, arg StartQueuedRunParams) 
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const startQueuedSpawn = `-- name: StartQueuedSpawn :execrows
+UPDATE runs SET status = 'running', started_at = ?
+WHERE id = ? AND status = 'queued' AND parent_run_id IS NOT NULL
+`
+
+type StartQueuedSpawnParams struct {
+	StartedAt string
+	ID        int64
+}
+
+func (q *Queries) StartQueuedSpawn(ctx context.Context, arg StartQueuedSpawnParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, startQueuedSpawn, arg.StartedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const waitNextOfRun = `-- name: WaitNextOfRun :one

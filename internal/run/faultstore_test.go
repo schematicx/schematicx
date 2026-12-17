@@ -15,9 +15,10 @@ type faultStore struct {
 	addRunEntry     func(ctx context.Context, runID int64, e run.Entry) (int64, error)
 	endRunWithEntry func(ctx context.Context, runID int64, last run.Entry, status run.Status, reason string,
 		finish run.Finish, at time.Time) (int64, int64, error)
-	markBranchMade     func(ctx context.Context, runID int64) error
-	setRunMCPTokenHash func(ctx context.Context, runID int64, hash string) error
-	parkRun            func(ctx context.Context, runID int64, question run.Entry, text string) (int64, int64, error)
+	markBranchMade          func(ctx context.Context, runID int64) error
+	setRunMCPTokenHash      func(ctx context.Context, runID int64, hash string) error
+	parkRun                 func(ctx context.Context, runID int64, question run.Entry, text string) (int64, int64, error)
+	listCollectableSpawners func(ctx context.Context) ([]run.WaitingSpawner, error)
 }
 
 func (f *faultStore) SetRunMCPTokenHash(ctx context.Context, runID int64, hash string) error {
@@ -55,4 +56,11 @@ func (f *faultStore) MarkBranchMade(ctx context.Context, runID int64) error {
 		return f.markBranchMade(ctx, runID)
 	}
 	return f.Store.MarkBranchMade(ctx, runID)
+}
+
+func (f *faultStore) ListCollectableSpawners(ctx context.Context) ([]run.WaitingSpawner, error) {
+	if f.listCollectableSpawners != nil {
+		return f.listCollectableSpawners(ctx)
+	}
+	return f.Store.ListCollectableSpawners(ctx)
 }

@@ -20,6 +20,8 @@ type eventWire struct {
 	// Station and Number name the agent a moved event queued; Number is 0 at a wait station, where no agent runs.
 	Station string `json:"station,omitempty"`
 	Number  *int   `json:"number,omitempty"`
+	// Agent names the spawned agent an entry or status is about; it is left out for the work item's main line.
+	Agent *parentWire `json:"agent,omitempty"`
 }
 
 // workItemEvents handles GET /api/work-items/{id}/events: server-sent events, each unnamed with the data
@@ -29,7 +31,8 @@ type eventWire struct {
 // status, waiting too for a work item held at its station after its agent finished; then each new entry, move to the
 // next station and status change. A move or a waiting status leaves the stream open, for the next station's run, the
 // run going on after the reply, or the event that ends a hold. The stream ends after a done or failed status, or when
-// the request ends. An unknown id answers 404.
+// the request ends. An entry or status of a spawned agent carries {"agent":{"station":"review","number":2}}; its done
+// or failed status ends only that agent's run, so the stream goes on. An unknown id answers 404.
 func (a *api) workItemEvents(w http.ResponseWriter, r *http.Request) {
 	letter, number, ok := parseRef(r.PathValue("id"))
 	if !ok {
@@ -88,19 +91,23 @@ func (a *api) workItemEvents(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			sent = e.Seq
+			var agent *parentWire
+			if e.Agent != nil {
+				agent = &parentWire{Station: e.Agent.Station, Number: e.Agent.Number}
+			}
 			switch {
 			case e.Entry != nil:
-				err = stream.sendEntry(*e.Entry)
+				err = stream.sendAgentEntry(*e.Entry, agent)
 			case e.Moved != nil:
 				err = stream.send(eventWire{Type: "moved", Seq: e.Seq, Station: e.Moved.Station, Number: &e.Moved.Number})
 			default:
-				err = stream.send(eventWire{Type: "status", Seq: e.Seq, Status: string(e.Status)})
+				err = stream.send(eventWire{Type: "status", Seq: e.Seq, Status: string(e.Status), Agent: agent})
 			}
 			if err != nil {
 				a.streamFailed(r, err)
 				return
 			}
-			if e.Entry == nil && e.Moved == nil && (e.Status == run.Done || e.Status == run.Failed) {
+			if agent == nil && e.Entry == nil && e.Moved == nil && (e.Status == run.Done || e.Status == run.Failed) {
 				return
 			}
 		}
@@ -117,11 +124,16 @@ type eventStream struct {
 }
 
 func (s *eventStream) sendEntry(e run.Entry) error {
+	return s.sendAgentEntry(e, nil)
+}
+
+// sendAgentEntry sends e as an entry of the spawned agent, or of the main line when agent is nil.
+func (s *eventStream) sendAgentEntry(e run.Entry, agent *parentWire) error {
 	entry, err := entryWire(e)
 	if err != nil {
 		return err
 	}
-	return s.send(eventWire{Type: "entry", Seq: e.Seq, Entry: entry})
+	return s.send(eventWire{Type: "entry", Seq: e.Seq, Entry: entry, Agent: agent})
 }
 
 func (s *eventStream) send(e eventWire) error {

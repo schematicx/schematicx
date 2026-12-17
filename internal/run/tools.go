@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // MCPServerName is the name claude knows the factory's MCP server by; its tools reach claude as mcp__<name>__<tool>.
@@ -20,7 +21,7 @@ const mcpToolPrefix = "mcp__" + MCPServerName + "__"
 // deferredTools are the factory tools docs/definition.md names that this engine does not implement yet; a station
 // listing one cannot run.
 var deferredTools = []string{
-	"spawn", "wait", "merge_pr", "open_spec_pr", "create_issue",
+	"merge_pr", "open_spec_pr", "create_issue",
 	"create_gh_issue", "create_subissue", "start_subissue", "merge_subissue", "skip_subissue", "list_subissues",
 	"attach_evidence", "code_health",
 }
@@ -63,10 +64,12 @@ type ToolResult struct {
 
 type mcpTool struct {
 	name string
-	// listed tools are offered only at a station that lists them; the others are given to every agent.
-	listed bool
-	info   func(station definition.Station) ToolInfo
-	call   func(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error)
+	// listed tools are offered only at a station that lists them, spawning ones only at a station with spawns; the
+	// others are given to every agent.
+	listed   bool
+	spawning bool
+	info     func(station definition.Station) ToolInfo
+	call     func(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error)
 }
 
 // offeredTools are the engine's tools that are wired, in the order tools/list answers them. Recreates the old engine's
@@ -99,17 +102,41 @@ var offeredTools = []mcpTool{{
 		}
 	},
 	call: callFetchDesign,
-}, listIssuesTool, openPRTool, pushBranchTool, readPRTool, askPersonTool}
+}, listIssuesTool, openPRTool, pushBranchTool, readPRTool, askPersonTool, spawnTool, waitTool}
 
 // offeredAt are the offeredTools given to the agent at station.
 func offeredAt(station definition.Station) []mcpTool {
 	var tools []mcpTool
 	for _, t := range offeredTools {
-		if !t.listed || slices.ContainsFunc(station.Tools, func(st definition.Tool) bool { return st.Name == t.name }) {
+		switch {
+		case t.spawning:
+			if len(station.Spawns) > 0 {
+				tools = append(tools, t)
+			}
+		case !t.listed || slices.ContainsFunc(station.Tools, func(st definition.Tool) bool { return st.Name == t.name }):
 			tools = append(tools, t)
 		}
 	}
 	return tools
+}
+
+// pushingTools are the tools that push a branch to origin; a spawned run is never offered them, so its branch stays
+// local for its spawner to take.
+var pushingTools = []string{openPRName, pushBranchName}
+
+// spawnedStation is station as a spawned agent works at it: without pushingTools.
+func spawnedStation(station definition.Station) definition.Station {
+	station.Tools = slices.DeleteFunc(slices.Clone(station.Tools), func(t definition.Tool) bool {
+		return slices.Contains(pushingTools, t.Name)
+	})
+	return station
+}
+
+// writesCode reports whether station lets its agent change files: it lists Edit, Write or Bash.
+func writesCode(station definition.Station) bool {
+	return slices.ContainsFunc(station.Tools, func(t definition.Tool) bool {
+		return t.Name == "Edit" || t.Name == "Write" || t.Name == "Bash"
+	})
 }
 
 // ToolSet is the MCP tools offered to one running run.
@@ -117,6 +144,15 @@ type ToolSet struct {
 	run     StationRun
 	station definition.Station
 	runner  *Runner
+}
+
+// worktree is where the run works: its work item's worktree on the main line, its own checkout when spawned.
+func (s ToolSet) worktree() string {
+	var spawnRunID int64
+	if s.run.Spawner != nil {
+		spawnRunID = s.run.ID
+	}
+	return s.runner.worktreePath(workitem.Ref(s.run.Letter, s.run.Number), spawnRunID)
 }
 
 // MCPTools returns the tools of the run whose MCP token is token, and false when no run has it that is running or
@@ -134,7 +170,14 @@ func (r *Runner) MCPTools(ctx context.Context, token string) (ToolSet, bool, err
 			return ToolSet{}, false, nil
 		}
 	}
-	_, station, _ := r.findStation(rr.Factory, rr.Station)
+	stationName := rr.Station
+	if rr.Spawner != nil {
+		stationName = rr.RunStation
+	}
+	_, station, _ := r.findStation(rr.Factory, stationName)
+	if rr.Spawner != nil {
+		station = spawnedStation(station)
+	}
 	return ToolSet{run: rr, station: station, runner: r}, true, nil
 }
 

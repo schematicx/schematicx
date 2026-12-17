@@ -26,11 +26,12 @@ export function Timeline({ item }: { item: WorkItemDetail }) {
             <span className="wk-tl-dur" />
           </div>
         ) : (
-          <a key={row.key} className={`wk-tl wk-tl-${row.status}`} href={row.href} data-testid="tl-agent">
+          <a key={row.key} className={`wk-tl wk-tl-${row.status}${row.spawn ? ' tl-row spawn' : ''}`} href={row.href} data-testid="tl-agent">
             <span className="wk-tl-when">{row.when}</span>
             <span className="wk-tl-icon" aria-hidden="true">{row.status === 'done' ? <CheckIcon /> : <span className="wk-tl-mark" />}</span>
             <span className="wk-tl-name">{row.name}</span>
-            <span className="wk-tl-dur">{row.duration}</span>
+            {row.parent && <span className="wk-tl-parent">{row.parent}</span>}
+            {row.status === 'queued' ? <span className="wk-tl-dur wk-tl-tag">queued</span> : <span className="wk-tl-dur">{row.duration}</span>}
           </a>
         ),
       )}

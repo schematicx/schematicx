@@ -39,10 +39,13 @@ export type ChatEntry =
   | { kind: 'event'; event: 'merged' | 'approved' | 'replied'; pr?: number; text: string; label: string };
 
 /** One agent of a work item, one per visit to a station, at the state of its latest run. */
+/** "queued" only for a spawned agent that has not started yet. */
+export type AgentStatus = WorkItemStatus | 'queued';
+
 export interface AgentSummary {
   station: string;
   number: number;
-  status: WorkItemStatus;
+  status: AgentStatus;
   /** Clock time the agent started, e.g. "14:20". */
   startTime: string;
   /** Clock time the agent ended, e.g. "14:24"; only for done and failed agents. */
@@ -53,6 +56,10 @@ export interface AgentSummary {
   outcome?: string;
   /** Only for a done agent. */
   short?: string;
+  /** Only for a spawned agent: the agent that spawned it. */
+  parent?: { station: string; number: number };
+  /** Only for a spawned agent: the part of the work it was given. */
+  title?: string;
 }
 
 /** A work item with what its page and its agent's chat page show. */

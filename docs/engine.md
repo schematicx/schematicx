@@ -125,3 +125,95 @@ with queued visits, so a reply never jumps past the limit. Starting it moves the
 The run then ends as any run does: `finish` moves the work item on, another `ask_person` makes it wait again, and any
 other ending fails it, after the one finish reminder. One reply is taken at a time: while a reply waits for a slot,
 another answers 409.
+
+## Spawning
+
+An agent at a station with `spawns` gets the `spawn` and `wait` tools. `spawn` starts a helper agent at one of those
+stations on the same work item, with a title and a message. The spawned agent is the next agent at its station, gets its
+own run, prompt and claude session, and works in its own worktree, started at the HEAD of its spawner's worktree,
+unpushed commits included; a spawn of a spawn starts at its own spawner's HEAD. At a station that lists `Edit`, `Write`
+or `Bash` the worktree is on a new local branch `schematicx/<ref>-spawn-<station>-<n>`, where `<n>` is the spawn's agent
+number; the station is in the name because agent numbers count per station. The branch is never pushed: a spawned
+agent is not offered `open_pr` or `push_branch`, even when its station lists them. When the spawn's run ends its
+worktree is removed and its branch stays in the clone, for the spawner to merge or cherry-pick. Any other spawn gets
+its checkout detached, with no branch of its own. A work item's own branch is never named like a spawn's: a title
+whose slug would be is given `issue-` in front. Its prompt is its station's prompt, the message between `<spawn_message>` tags, and a How to finish whose
+result goes back to the spawner. It waits for a working slot as any run does, and ends with its own `finish`: done
+with its summary and, when its station has outcomes, one of them, or failed. Its finish never moves the work item, which
+stays with its spawner at the spawner's station throughout. Its entries and statuses are published on the work item's
+event stream with `agent` naming it, and its done or failed status ends neither the stream nor the work item's run.
+
+`wait` takes no arguments. When the agent has no spawned agent whose result is still to come, it answers the error
+`You have no spawned agent whose result is still to come, so there is nothing to wait for.` and the run goes on.
+Otherwise the run moves to `waiting` on its spawns, and the agent's turn ends. As with a question, the waiting run holds
+no working slot, so its queued spawns can start, and it keeps its worktree and claude session; a person cannot reply to
+it.
+
+### Spawn limits
+
+Spawning stays bounded. An agent is its work item, station and agent number, so its limits count over every run of
+it, resumed or retried. After the checks of its arguments, `spawn` refuses with the first limit that applies, in this
+order, and stores no run:
+
+1. A spawn of a spawn of a spawn: spawns go at most 2 levels deep. A spawn at depth 2 gets
+   `Not spawned: spawns go at most 2 levels deep, and you are a spawn at depth 2.`
+2. At most 4 spawns whose results the agent has not collected yet:
+   `Not spawned: at most 4 spawns may wait at once per agent.` Once `wait` collects them, the agent may spawn again.
+3. At most 12 spawns in all, collected ones too: `Not spawned: an agent may make at most 12 spawns in all.`
+4. At most 4 spawns at a review station, so a build and its review cannot loop forever:
+   `Not spawned: an agent may spawn <station> at most 4 times. Call finish with outcome failed and say in the summary
+   why the review still fails.` A review station is an agent station that lists `read_pr` and none of `Edit`, `Write`
+   and `Bash` (see "What follows from the tools" in [definition.md](definition.md)).
+
+The count and the new run are stored under the work item's lock, so two spawn calls cannot both pass a limit.
+
+### Resume with spawns
+
+Each time the engine looks for work, before queued spawns and new work items, it looks for runs waiting on their spawns
+whose uncollected spawns have all ended, done or failed. Every spawn that ends wakes it, so a spawner goes on as soon as
+its last spawn has ended. When a working slot is free, in one change it marks those spawns collected and moves the
+spawner back to `running`. The turn then goes on as a reply's does, in the run's worktree with a new MCP token, and
+resumes the stored claude session with this prompt:
+
+```
+Every agent you spawned and waited for has ended. Their results are what those agents reported, or Outcome: failed with the reason when an agent failed; deciding what to do next is yours. They arrive between the tags:
+<spawn_results>
+Station: review
+Title: Review the label
+Outcome: approved
+Branch: none
+Summary: The label reads well.
+
+Station: review
+Title: Review the docs
+Outcome: failed
+Branch: none
+Reason: stopped at the time limit of 1h
+</spawn_results>
+```
+
+The spawns come oldest first, separated by a blank line. `Outcome` is `none` when the spawn's station has no outcomes,
+and a failed spawn has `Outcome: failed` and `Reason:` in place of `Summary:`. `Branch` is the spawn's own branch, and
+`none` for a read-only spawn. Every value is escaped (`&`, `<` and `>`),
+so a summary cannot close the block. A collected spawn's result is given once; the spawner may spawn again and wait
+again.
+
+A spawn fails as any run does: claude exits non-zero, the time limit runs out, the agent ends without `finish` after
+the one reminder, or its last message starts with `I stopped:`. It ends `failed` with that reason and moves nothing
+and writes no label; its spawner gets it as `Outcome: failed` with the reason. Retry only ever looks at the work
+item's main line, so a failed spawn has no retry of its own: while its spawner waits, retrying the work item answers
+409.
+
+A restart fails a running spawn with `stopped by a restart`, as it does any running run, and removes the spawn's own
+worktree; its branch stays. A queued spawn stays queued, and a spawner waiting on its spawns stays waiting. On the
+next pass the spawner whose spawns have all ended is resumed with their results, and queued spawns start before new
+work items.
+
+### Spawned questions
+
+A spawned agent at a station that lists `ask_person` may ask the person as any agent does. Only the spawn waits: its
+spawner goes on, or keeps waiting on its spawns, and is resumed only after the spawn has ended. The question, and
+the person's reply, are published on the work item's event stream with `agent` naming the spawn. The person replies to the spawn by its station and agent
+number, through `POST /api/work-items/{id}/agents/{station}/{number}/reply`; the spawn then resumes its claude session
+in its own worktree, on its own branch, and still finishes as a spawn: its `finish` answers `Done. Your result goes
+back to <Spawner>.` and moves nothing. A spawner waiting on its spawns is not asking: a reply to it answers 409.

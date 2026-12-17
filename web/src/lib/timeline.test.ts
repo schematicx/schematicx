@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { AgentSummary, WorkItemDetail } from "../data/types";
-import { TIMELINE_FOLD_LIMIT, timelineOf } from "./timeline";
+import { TIMELINE_FOLD_LIMIT, currentAgent, timelineOf } from "./timeline";
 
 function agent(station: string, number: number, status: AgentSummary["status"] = "done"): AgentSummary {
   return { station, number, status, startTime: `1${number}:00`, endTime: `1${number}:30`, duration: "30m 00s" };
@@ -84,7 +84,7 @@ test("Given a done work item with one visit When building the Timeline Then its 
 
   // Then
   expect(rows).toEqual([
-    { kind: "visit", key: "Docs-1", href: "#work-item/w-7/agent=docs", when: "11:00", name: "Docs", status: "done", duration: "30m 00s" },
+    { kind: "visit", key: "Docs-1", href: "#work-item/w-7/agent=docs", when: "11:00", name: "Docs", status: "done", duration: "30m 00s", spawn: false },
   ]);
 });
 
@@ -113,4 +113,58 @@ test("Given more visits than the fold limit When building the unfolded Timeline 
   // Then
   expect(timeline.folded).toBe(0);
   expect(timeline.rows).toHaveLength(TIMELINE_FOLD_LIMIT + 2);
+});
+
+function spawned(number: number, status: AgentSummary["status"], parent = { station: "Build", number: 1 }): AgentSummary {
+  return { ...agent("Implement", number, status), parent, title: `Part ${number}` };
+}
+
+test("Given a spawner whose spawns started after another agent When building the Timeline Then the spawns follow their spawner", () => {
+  // Given
+  const item = workItem([agent("Build", 1, "waiting"), agent("Docs", 1), spawned(1, "running"), spawned(2, "queued")]);
+
+  // When
+  const { rows } = timelineOf(item);
+
+  // Then
+  expect(rows.map((row) => row.kind === "visit" && row.name)).toEqual([
+    "Build",
+    "Implement · Part 1",
+    "Implement · Part 2",
+    "Docs",
+  ]);
+});
+
+test("Given a spawned agent When building the Timeline Then its row is a spawn pointing back at its spawner", () => {
+  // Given
+  const item = workItem([agent("Build", 1, "waiting"), spawned(1, "running")]);
+
+  // When
+  const { rows } = timelineOf(item);
+
+  // Then
+  expect(rows[1]).toMatchObject({ kind: "visit", spawn: true, parent: "← Build", href: "#work-item/w-7/agent=implement" });
+  expect(rows[0]).toMatchObject({ kind: "visit", spawn: false });
+});
+
+test("Given a queued spawned agent When building the Timeline Then its row is queued", () => {
+  // Given
+  const item = workItem([agent("Build", 1, "waiting"), spawned(1, "running"), spawned(2, "queued")]);
+
+  // When
+  const { rows } = timelineOf(item);
+
+  // Then
+  expect(rows[2]).toMatchObject({ kind: "visit", status: "queued" });
+});
+
+test("Given a spawner that went on after its spawns When asking for the current agent Then it is the spawner, not a spawn", () => {
+  // Given
+  const item = workItem([agent("Build", 1, "running"), spawned(1, "done"), spawned(2, "done")]);
+
+  // When
+  const current = currentAgent(item);
+
+  // Then
+  expect(current).toBe(item.agents[0]);
 });

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -375,5 +376,113 @@ finish_ok`)
 	}
 	if d := detail(t, f.store); d.Item.Station != "review" {
 		t.Errorf("G-1 at %s, want review", d.Item.Station)
+	}
+}
+
+// spawnerWaitingOn stores G-1's build run in session sessionOfSuccess, with its worktree on G-1's branch, waiting on a
+// review it spawned, started when running is set and queued otherwise, as a process stopped mid-spawn leaves it, and
+// returns the review's run id.
+func spawnerWaitingOn(t *testing.T, f fixture, running bool) int64 {
+	t.Helper()
+	ctx := t.Context()
+	startRunningRun(t, f)
+	gitIn(t, f.clone, "worktree", "add", "--quiet", "-b", branch, filepath.Join(f.home, "worktrees", "G-1"))
+	build := detail(t, f.store).Run.ID
+	if err := f.store.SetRunSession(ctx, build, sessionOfSuccess); err != nil {
+		t.Fatalf("set session: %v", err)
+	}
+	review, _, err := f.store.SpawnRun(ctx, build, "review", "Review the label", "Check the label.", now)
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if running {
+		if err := f.store.StartQueuedSpawn(ctx, review, now); err != nil {
+			t.Fatalf("start spawn: %v", err)
+		}
+	}
+	if _, err := f.store.ParkRunOnSpawns(ctx, build); err != nil {
+		t.Fatalf("park on spawns: %v", err)
+	}
+	return review
+}
+
+func TestRecover_FailsARunningSpawnSoTheNextPassResumesItsSpawnerOnceWithTheReason(t *testing.T) {
+	// Given G-1 at build waiting on a review left running in its own worktree, and a claude that records each resume
+	// of Build with its prompt and finishes
+	f := newFixture(t, "")
+	withSpawns(t, f)
+	review := spawnerWaitingOn(t, f, true)
+	worktree := filepath.Join(f.home, "worktrees", fmt.Sprintf("G-1-spawn-%d", review))
+	gitIn(t, f.clone, "worktree", "add", "--quiet", "--detach", worktree)
+	starts := waitingSpawner(t, "finish_ok")
+
+	// When a restarted runner recovers and runs once
+	restarted := restartedRunner(t, f)
+	if err := restarted.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	if err := restarted.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the review failed with the restart reason, its worktree is gone, and Build was resumed once in its session
+	// with the review as Outcome: failed
+	runs := runsOfG1(t, f)
+	if len(runs) != 2 || runs[1].Status != run.Failed || runs[1].FailureReason != "stopped by a restart" {
+		t.Errorf("runs = %+v, want build and a review failed with %q", runs, "stopped by a restart")
+	}
+	if _, err := os.Stat(worktree); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stat the review's worktree = %v, want it gone", err)
+	}
+	if diff := cmp.Diff([]string{"resume"}, starts.starts(t)); diff != "" {
+		t.Errorf("build starts (-want +got):\n%s", diff)
+	}
+	if resume := starts.read(t, "resume"); resume != sessionOfSuccess {
+		t.Errorf("--resume = %q, want %s", resume, sessionOfSuccess)
+	}
+	want := resultsIntro + "Station: review\nTitle: Review the label\nOutcome: failed\nBranch: none\n" +
+		"Reason: stopped by a restart\n</spawn_results>"
+	if diff := cmp.Diff(want, starts.read(t, "prompt")); diff != "" {
+		t.Errorf("resumed prompt (-want +got):\n%s", diff)
+	}
+}
+
+func TestRecover_KeepsAQueuedSpawnQueuedAndStartsItBeforeAWorkItemAdmittedEarlier(t *testing.T) {
+	// Given max_working 1, G-1 at build waiting on a queued review, G-2 at build admitted before G-1 with no run, and a
+	// claude that records the order of its starts
+	f := newFixture(t, "")
+	withSpawns(t, f)
+	f.runner.MaxWorking = 1
+	spawnerWaitingOn(t, f, false)
+	_, err := f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 8, Title: "Another", Body: "More.",
+		Author: "octocat", IssueCreatedAt: now.Add(-time.Hour), Station: "build", CreatedAt: now.Add(-2 * time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("insert work item: %v", err)
+	}
+	order := filepath.Join(t.TempDir(), "order")
+	fakeClaudeStream(t, "success.jsonl", `case "$prompt" in
+*'<spawn_message>'*) echo spawn >> '`+order+`'; finish '`+approvedArgs+`' ;;
+*'# Another'*) echo item >> '`+order+`'; finish_ok ;;
+*) echo spawner >> '`+order+`'; finish_ok ;;
+esac`)
+	restarted := restartedRunner(t, f)
+	restarted.MaxWorking = 1
+
+	// When a restarted runner recovers and runs once
+	if err := restarted.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	if err := restarted.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the review ran first, then Build resumed with its result, and only then G-2 started
+	if diff := cmp.Diff([]string{"spawn", "spawner", "item"}, strings.Fields(readFile(t, order))); diff != "" {
+		t.Errorf("start order (-want +got):\n%s", diff)
+	}
+	if runs := runsOfG1(t, f); len(runs) != 2 || runs[1].Status != run.Done {
+		t.Errorf("runs = %+v, want build and a done review", runs)
 	}
 }

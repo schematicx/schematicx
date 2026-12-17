@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { agentName, agentParam, chatAgent, findAgent, handedFrom } from "./agents";
+import { agentLabel, agentName, agentParam, chatAgent, findAgent, handedFrom, parentLabel } from "./agents";
 
 const BUILD_1 = { station: "Build", number: 1 };
 const REVIEW_1 = { station: "Review", number: 1 };
@@ -123,4 +123,51 @@ test("Given agents before the one shown When asking who handed it in Then it is 
 
   // Then
   expect(from).toBe(agents[1]);
+});
+
+const SPAWNED = { station: "implement", number: 1, parent: { station: "build", number: 1 }, title: "Add the snap maths" };
+
+test("Given a spawned agent When labelling it Then the label is its station and its title", () => {
+  // Given
+  const agents = [{ station: "build", number: 1 }, SPAWNED];
+
+  // When
+  const label = agentLabel(agents, SPAWNED);
+
+  // Then
+  expect(label).toBe("Implement · Add the snap maths");
+});
+
+test("Given an agent on the main line When labelling it Then the label is its name", () => {
+  // Given
+  const agents = [{ station: "build", number: 1 }, SPAWNED];
+
+  // When
+  const label = agentLabel(agents, agents[0]!);
+
+  // Then
+  expect(label).toBe("Build");
+});
+
+test("Given a spawned agent When naming its parent Then it points back at the spawner's name", () => {
+  // Given
+  const agents = [{ station: "build", number: 1 }, { station: "review", number: 1 }, { station: "build", number: 2 }];
+  const spawned = { ...SPAWNED, parent: { station: "build", number: 2 } };
+
+  // When
+  const label = parentLabel([...agents, spawned], spawned);
+
+  // Then
+  expect(label).toBe("← Build (2)");
+});
+
+test("Given an agent on the main line When naming its parent Then it has none", () => {
+  // Given
+  const agents = [{ station: "build", number: 1 }];
+
+  // When
+  const label = parentLabel(agents, agents[0]!);
+
+  // Then
+  expect(label).toBeUndefined();
 });

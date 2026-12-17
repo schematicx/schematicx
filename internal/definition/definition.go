@@ -372,6 +372,7 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 		}
 		r.checkWorktree(file, station.Tools)
 		r.checkWaits(file, station)
+		r.checkSpawns(file, station, factory)
 		on := station.StartsOn
 		on.Label, on.Schedule = strings.TrimSpace(on.Label), strings.TrimSpace(on.Schedule)
 		if on.Label != "" || on.Schedule != "" || on.Manual {
@@ -423,9 +424,68 @@ func (r *reader) checkWaits(file string, station Station) {
 	}
 }
 
+// checkSpawns refuses spawns no helper agent could run at, and spawn or wait listed as tools, as spawns gives them.
+// Recreates GraphValidation.spawnProblem of the Kotlin engine.
+func (r *reader) checkSpawns(file string, station Station, factory Factory) {
+	for _, tool := range station.Tools {
+		if tool.Name == "spawn" || tool.Name == "wait" {
+			r.add(file, "tools", tool.Name+" comes with spawns: list the stations under spawns instead")
+		}
+	}
+	if len(station.Spawns) == 0 {
+		return
+	}
+	if station.IsWaitStation() {
+		r.add(file, "spawns", "a wait station has no agent to spawn helpers")
+		return
+	}
+	stations := map[string]Station{}
+	for _, s := range factory.Stations {
+		stations[s.Name] = s
+	}
+	seen := map[string]bool{}
+	for _, name := range station.Spawns {
+		target, ok := stations[name]
+		switch {
+		case seen[name]:
+			r.add(file, "spawns", name+" is listed more than once")
+		case name == station.Name:
+			r.add(file, "spawns", name+" spawns itself: list other stations")
+		case !ok:
+			r.add(file, "spawns", fmt.Sprintf("no station %s in factory %s", name, factory.Key))
+		case target.IsWaitStation():
+			r.add(file, "spawns", name+" is a wait station: it has no agent to spawn")
+		}
+		seen[name] = true
+	}
+}
+
 // IsWaitStation reports whether the station only waits: it has waits_for and no prompt, so no agent runs there.
 func (s Station) IsWaitStation() bool {
 	return s.WaitsFor != "" && strings.TrimSpace(s.Prompt) == ""
+}
+
+// IsReviewStation reports whether the station reviews: an agent station that lists read_pr and none of Edit, Write
+// and Bash, so it reads the PR and cannot change it.
+func (s Station) IsReviewStation() bool {
+	if s.IsWaitStation() || !s.lists("read_pr") {
+		return false
+	}
+	return !s.lists("Edit") && !s.lists("Write") && !s.lists("Bash")
+}
+
+func (s Station) lists(tool string) bool {
+	return slices.ContainsFunc(s.Tools, func(t Tool) bool { return t.Name == tool })
+}
+
+// MergeStation returns the factory's station that lists merge_pr, false when none does.
+func MergeStation(factory Factory) (Station, bool) {
+	for _, station := range factory.Stations {
+		if station.lists("merge_pr") {
+			return station, true
+		}
+	}
+	return Station{}, false
 }
 
 // checkWorktree refuses a pushing tool on a station without a worktree tool, as it would have no branch to push.

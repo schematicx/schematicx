@@ -60,6 +60,13 @@ type Run struct {
 	SessionID string
 	// Question is what the agent asked the person through ask_person, empty unless it asked.
 	Question string
+	// WaitsOnSpawns is set while the run waits, through wait, for the runs it spawned rather than for the person.
+	WaitsOnSpawns bool
+	// SpawnedBy is the agent that spawned the run, nil on the work item's main line; SpawnTitle is the part of the
+	// work it was given, and Depth is 0 on the main line and one above its spawner's for a spawned run.
+	SpawnedBy  *SpawnedBy
+	SpawnTitle string
+	Depth      int
 }
 
 // Finish is what the agent handed in through the finish tool.
@@ -71,6 +78,8 @@ type Finish struct {
 	Outcome string
 	// Next is the name of the station the run's exit leads to, or "end".
 	Next string
+	// ReviewedHead is the PR's head commit a passing review approved, "" for any other finish.
+	ReviewedHead string
 }
 
 // Agent is one agent of a work item, its station and number, with its latest run's status, end and finish.
@@ -113,17 +122,32 @@ type RunningRun struct {
 	Letter string
 	Number int
 	Repo   string
+	// ParentRunID is the run that spawned this one, 0 for a run on the work item's main line.
+	ParentRunID int64
 }
 
 // StationRun is a running run with the factory and station its work item is at, and the station the run is an agent
-// of, which differs from Station once the work item has moved on.
+// of, which differs from Station once the work item has moved on, or for a spawned run.
 type StationRun struct {
 	RunningRun
-	Factory    string
-	Station    string
-	RunStation string
+	Factory     string
+	Station     string
+	RunStation  string
+	AgentNumber int
+	// Depth is 0 on the work item's main line and one above its spawner's for a spawned run.
+	Depth int
+	// Spawner is the agent that spawned the run, nil on the main line.
+	Spawner *SpawnedBy
 	// Waiting is set when the run's agent has asked the person and the run waits for the reply.
 	Waiting bool
+}
+
+// spawnAgent is the run's agent when the run is spawned, nil on the main line.
+func (sr StationRun) spawnAgent() *AgentRef {
+	if sr.Spawner == nil {
+		return nil
+	}
+	return &AgentRef{Station: sr.RunStation, Number: sr.AgentNumber}
 }
 
 // Entry is one thing that happened in a run, oldest first: the issue it started from, a message, the outcome.
@@ -247,6 +271,65 @@ type Wait struct {
 type QueuedResume struct {
 	Session string
 	Prompt  string
+}
+
+// SpawnedBy is the agent that spawned a run: its run, station and number.
+type SpawnedBy struct {
+	RunID   int64
+	Station string
+	Number  int
+}
+
+// QueuedSpawn is a queued spawned run of agent Number at Station on Item, with the title and message its spawner gave
+// it and its depth below the main line.
+type QueuedSpawn struct {
+	ID        int64
+	Item      workitem.WorkItem
+	Station   string
+	Number    int
+	SpawnedBy SpawnedBy
+	Title     string
+	Message   string
+	Depth     int
+}
+
+// SpawnTally counts the spawns of every run of one agent: those whose results are not collected yet, all of them, and
+// those at one station.
+type SpawnTally struct {
+	Uncollected int
+	Total       int
+	AtStation   int
+}
+
+// WaitingSpawner is a run that waits on its spawns, every one of which it has not collected having ended: its work
+// item and, when it is a spawned run itself, its own spawn.
+type WaitingSpawner struct {
+	ID    int64
+	Item  workitem.WorkItem
+	Spawn *QueuedSpawn
+}
+
+// Collected is what collecting a spawner's spawns gives: their results, oldest first, the spawner's claude session and
+// the tokens its turns so far used, and the work item's seq after the change.
+type Collected struct {
+	Results []SpawnResult
+	Session string
+	Usage   Usage
+	Seq     int64
+}
+
+// SpawnResult is what a spawned run of agent Number at Station, given Title, hands its spawner: a done run's Outcome,
+// "" when its station has none, and Summary, or a failed run's Reason, and the Branch it worked on, "" for a read-only
+// spawn.
+type SpawnResult struct {
+	Station string
+	Number  int
+	Title   string
+	Status  Status
+	Outcome string
+	Summary string
+	Reason  string
+	Branch  string
 }
 
 // EndData is a done or failed entry's data: when the run ended and the agent's final text or why it failed, and for

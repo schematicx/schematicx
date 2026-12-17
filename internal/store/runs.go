@@ -298,60 +298,61 @@ func parkRunWithEntry(ctx context.Context, q *Queries, runID int64, question run
 	return entrySeq, waitSeq, nil
 }
 
-// ReplyToRun stores text as the reply to the latest run of agent agentNumber at station of the work item
-// letter-number, pending for the runner, and appends the reply entry, in one transaction, returning the entry's seq.
-// A run that is not waiting, or whose reply is already pending, answers run.ErrStatusDiffers; an unknown work item or
-// agent answers ErrNotFound.
+// ReplyToRun stores text as the reply to the latest run of agent agentNumber at station of the work item letter-number,
+// pending for the runner, and appends the reply entry, in one transaction, returning the entry's seq and whether the
+// agent is a spawned one. A run that is not waiting, or whose reply is already pending, answers run.ErrStatusDiffers;
+// an unknown work item or agent answers ErrNotFound.
 func (s *Store) ReplyToRun(ctx context.Context, letter string, number int, station string, agentNumber int,
 	reply run.Entry, text string,
-) (int64, error) {
+) (seq int64, spawned bool, err error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err == nil {
-		var seq int64
-		seq, err = replyToAgent(ctx, New(tx), letter, number, station, agentNumber, reply, text)
+		seq, spawned, err = replyToAgent(ctx, New(tx), letter, number, station, agentNumber, reply, text)
 		if err != nil {
 			err = errors.Join(err, tx.Rollback())
 		} else if err = tx.Commit(); err == nil {
-			return seq, nil
+			return seq, spawned, nil
 		}
 	}
-	return 0, fmt.Errorf("reply to agent %s %d of %s: %w", station, agentNumber, workitem.Ref(letter, number), err)
+	return 0, false, fmt.Errorf("reply to agent %s %d of %s: %w", station, agentNumber, workitem.Ref(letter, number), err)
 }
 
 func replyToAgent(ctx context.Context, q *Queries, letter string, number int, station string, agentNumber int,
 	reply run.Entry, text string,
-) (int64, error) {
+) (int64, bool, error) {
 	workItemID, err := q.WorkItemIDByRef(ctx, WorkItemIDByRefParams{
 		Letter: workitem.NormalLetter(letter), Number: int64(number),
 	})
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, ErrNotFound
+		return 0, false, ErrNotFound
 	}
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	latest, err := q.LatestRunOfAgent(ctx, LatestRunOfAgentParams{
 		WorkItemID: workItemID, Station: station, AgentNumber: int64(agentNumber),
 	})
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, ErrNotFound
+		return 0, false, ErrNotFound
 	}
 	if err != nil {
-		return 0, fmt.Errorf("latest run: %w", err)
+		return 0, false, fmt.Errorf("latest run: %w", err)
 	}
 	n, err := q.ReplyToRun(ctx, ReplyToRunParams{
 		Reply: text, RepliedAt: sql.NullString{String: formatTime(reply.At), Valid: true}, ID: latest.ID,
 	})
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if n == 0 {
-		return 0, run.ErrStatusDiffers
+		return 0, false, run.ErrStatusDiffers
 	}
-	return addEntry(ctx, q, latest.ID, reply)
+	seq, err := addEntry(ctx, q, latest.ID, reply)
+	return seq, latest.ParentRunID.Valid, err
 }
 
-// ListRepliedRuns returns the waiting runs whose reply is pending, with their work items, oldest reply first.
+// ListRepliedRuns returns the waiting runs whose reply is pending, with their work items and, for a spawned run, its
+// spawn, oldest reply first.
 func (s *Store) ListRepliedRuns(ctx context.Context) ([]run.RepliedRun, error) {
 	rows, err := New(s.reader).ListRepliedRuns(ctx)
 	if err != nil {
@@ -366,6 +367,11 @@ func (s *Store) ListRepliedRuns(ctx context.Context) ([]run.RepliedRun, error) {
 		runs = append(runs, run.RepliedRun{
 			ID: row.RunID, Item: w, Session: row.SessionID, Reply: row.Reply,
 			Usage: run.Usage{InputTokens: row.InputTokens, OutputTokens: row.OutputTokens},
+			Spawn: spawnColumns{
+				runID: row.RunID, station: row.RunStation, number: row.AgentNumber, parentRunID: row.ParentRunID,
+				parentStation: row.ParentStation, parentNumber: row.ParentNumber, title: row.SpawnTitle,
+				message: row.SpawnMessage, depth: row.Depth,
+			}.spawn(w),
 		})
 	}
 	return runs, nil
@@ -475,7 +481,7 @@ func finishRun(ctx context.Context, q *Queries, runID int64, status run.Status, 
 	n, err := q.EndRun(ctx, EndRunParams{
 		Status: string(status), FailureReason: reason, EndedAt: sql.NullString{String: formatTime(at), Valid: true},
 		FinishSummary: finish.Summary, FinishShort: finish.Short, FinishOutcome: finish.Outcome,
-		FinishNext: finish.Next, ID: runID,
+		FinishNext: finish.Next, ReviewedHead: finish.ReviewedHead, ID: runID,
 	})
 	if err == nil && n == 0 {
 		err = ErrNotFound
@@ -488,6 +494,19 @@ func finishRun(ctx context.Context, q *Queries, runID int64, status run.Status, 
 		return 0, fmt.Errorf("bump seq: %w", err)
 	}
 	return seq, nil
+}
+
+// ReviewedHead returns the PR head commit run runID's passing review approved, "" for any other run; an unknown run
+// answers ErrNotFound.
+func (s *Store) ReviewedHead(ctx context.Context, runID int64) (string, error) {
+	head, err := New(s.reader).RunReviewedHead(ctx, runID)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("read reviewed head of run %d: %w", runID, err)
+	}
+	return head, nil
 }
 
 // BranchMade reports whether an earlier run of run runID's work item made its branch; an unknown run answers
@@ -578,13 +597,21 @@ func (s *Store) LiveRunByMCPTokenHash(ctx context.Context, hash string) (run.Sta
 	if err != nil {
 		return run.StationRun{}, false, fmt.Errorf("find run by MCP token: %w", err)
 	}
-	return run.StationRun{
-		RunningRun: run.RunningRun{ID: row.ID, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo},
-		Factory:    row.Factory,
-		Station:    row.Station,
-		RunStation: row.RunStation,
-		Waiting:    run.Status(row.Status) == run.Waiting,
-	}, true, nil
+	sr := run.StationRun{
+		RunningRun: run.RunningRun{
+			ID: row.ID, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo, ParentRunID: row.ParentRunID,
+		},
+		Factory:     row.Factory,
+		Station:     row.Station,
+		RunStation:  row.RunStation,
+		AgentNumber: int(row.AgentNumber),
+		Depth:       int(row.Depth),
+		Waiting:     run.Status(row.Status) == run.Waiting,
+	}
+	if row.ParentRunID != 0 {
+		sr.Spawner = &run.SpawnedBy{RunID: row.ParentRunID, Station: row.ParentStation, Number: int(row.ParentNumber)}
+	}
+	return sr, true, nil
 }
 
 // SetRunTokens stores the input and output tokens of run runID's result; an unknown run answers ErrNotFound.
@@ -609,7 +636,9 @@ func (s *Store) ListRunningRuns(ctx context.Context) ([]run.RunningRun, error) {
 	}
 	runs := make([]run.RunningRun, 0, len(rows))
 	for _, row := range rows {
-		runs = append(runs, run.RunningRun{ID: row.ID, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo})
+		runs = append(runs, run.RunningRun{
+			ID: row.ID, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo, ParentRunID: row.ParentRunID,
+		})
 	}
 	return runs, nil
 }
@@ -706,6 +735,8 @@ type WorkItemDetail struct {
 	PR *PullRequest
 	// WaitFor is what the work item is held at its station for, "" when it is not held.
 	WaitFor string
+	// WaitingOnSpawns is how many spawns of Run it has not collected while it waits on them, else 0.
+	WaitingOnSpawns int
 }
 
 // PullRequest is the number and URL of a work item's pull request.
@@ -767,6 +798,13 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 	detail.Entries, err = runEntries(ctx, q, runRow.ID)
 	if err != nil {
 		return WorkItemDetail{}, fmt.Errorf("read work item %s: %w", ref, err)
+	}
+	if r.Status == run.Waiting && r.WaitsOnSpawns {
+		n, err := q.CountUncollectedSpawns(ctx, runRow.ID)
+		if err != nil {
+			return WorkItemDetail{}, fmt.Errorf("read work item %s: spawns: %w", ref, err)
+		}
+		detail.WaitingOnSpawns = int(n)
 	}
 	return detail, nil
 }
@@ -856,8 +894,16 @@ func toRun(row Run) (run.Run, error) {
 		Finish: run.Finish{
 			Summary: row.FinishSummary, Short: row.FinishShort, Outcome: row.FinishOutcome, Next: row.FinishNext,
 		},
-		SessionID: row.SessionID,
-		Question:  row.Question,
+		SessionID:     row.SessionID,
+		Question:      row.Question,
+		WaitsOnSpawns: row.WaitsOnSpawns != 0,
+		SpawnTitle:    row.SpawnTitle,
+		Depth:         int(row.Depth),
+	}
+	if row.ParentRunID.Valid {
+		r.SpawnedBy = &run.SpawnedBy{
+			RunID: row.ParentRunID.Int64, Station: row.ParentStation, Number: int(row.ParentNumber),
+		}
 	}
 	if row.EndedAt.Valid {
 		r.EndedAt, err = time.Parse(time.RFC3339, row.EndedAt.String)

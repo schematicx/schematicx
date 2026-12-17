@@ -215,6 +215,9 @@ func callFinish(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	var in map[string]json.RawMessage
 	// Arguments that are not an object leave every field missing, which is refused below.
 	_ = json.Unmarshal(args, &in)
+	if s.run.Spawner != nil {
+		return finishSpawned(ctx, s, box, in)
+	}
 	_, hasOutcome := in["outcome"]
 	outcome, next, refusal := exitFor(s.station, hasOutcome, stringField(in, "outcome"))
 	if refusal != "" {
@@ -246,11 +249,55 @@ func callFinish(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	f := Finish{
 		Summary: withNextLine(truncateRunes(summary, summaryLimit), next), Short: short, Outcome: outcome, Next: next,
 	}
+	if s.leadsToMerge(next) {
+		head, refusal, err := s.reviewedHead(ctx)
+		if err != nil || refusal != "" {
+			return refused(refusal), err
+		}
+		f.ReviewedHead = head
+	}
 	if !box.set(f) {
 		return runEnded, nil
 	}
 	return ToolResult{Text: fmt.Sprintf("Done. Your work at %s is finished and goes on to %s. "+
 		"Stop now: end your turn without another tool call.", stationTitle(s.station.Name), stationTitle(next))}, nil
+}
+
+// leadsToMerge reports whether the run is a review on the main line whose exit to next leads to the factory's merge
+// station, so it approves the PR's head.
+func (s ToolSet) leadsToMerge(next string) bool {
+	if !s.station.IsReviewStation() {
+		return false
+	}
+	factory, _, _ := s.runner.findStation(s.run.Factory, s.station.Name)
+	merge, ok := definition.MergeStation(factory)
+	return ok && merge.Name == next
+}
+
+// reviewedHead is the head commit of the work item's PR, which a passing review approves, or why finish is refused
+// while it cannot be read. The error is only a failing store.
+// Recreates readReviewedHead of the old engine's FactoryTools at 723c29a5.
+func (s ToolSet) reviewedHead(ctx context.Context) (head, refusal string, err error) {
+	const refusalText = "cannot finish the review yet: the pull request's head commit could not be read (%s); " +
+		"call finish again"
+	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
+	if err != nil {
+		return "", "", err
+	}
+	if number == 0 {
+		return "", fmt.Sprintf(refusalText, "the work item has no PR"), nil
+	}
+	if s.runner.Pulls == nil {
+		return "", fmt.Sprintf(refusalText, "no GitHub client is set up"), nil
+	}
+	pr, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
+	if err != nil {
+		return "", fmt.Sprintf(refusalText, err.Error()), nil
+	}
+	if pr.HeadSHA == "" {
+		return "", fmt.Sprintf(refusalText, fmt.Sprintf("GitHub named no head commit for PR #%d", number)), nil
+	}
+	return pr.HeadSHA, "", nil
 }
 
 // exitFor is the outcome, as the definition writes it, and the station the run's exit leads to, or why finish is

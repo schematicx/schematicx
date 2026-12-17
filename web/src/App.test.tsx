@@ -233,6 +233,7 @@ test("Given a search with no matching title When the list loads Then it says no 
 const FAILED_ITEM: WorkItemDetailResponse = {
   ...ITEMS[1]!,
   seq: 1,
+  waitingOnSpawns: 0,
   run: {
     startedAt: "2026-12-02T09:30:00Z",
     endedAt: "2026-12-02T10:00:00Z",
@@ -491,6 +492,7 @@ function fakeStreams() {
 const RUNNING_ITEM: WorkItemDetailResponse = {
   ...ITEMS[0]!,
   seq: 1,
+  waitingOnSpawns: 0,
   run: {
     startedAt: "2026-12-03T14:20:00Z",
     elapsedSeconds: 252,
@@ -1173,4 +1175,169 @@ test("Given an item that needs the person's input When the list loads Then its r
   // Then
   expect((await screen.findByTestId("work-item-status-w-2")).textContent).toBe("Your turn");
   expect(screen.getByTestId("work-item-row-w-2").className).toContain("wi-running");
+});
+
+const SPAWNER_ITEM: WorkItemDetailResponse = {
+  ...RUNNING_ITEM,
+  waitingOnSpawns: 2,
+  agents: [
+    RUNNING_ITEM.agents[0]!,
+    { station: "Review", number: 1, status: "running", startedAt: "2026-12-03T14:22:00Z", parent: { station: "Build", number: 1 }, title: "Review the export" },
+    { station: "Review", number: 2, status: "running", startedAt: "2026-12-03T14:23:00Z", parent: { station: "Build", number: 1 }, title: "Review the docs" },
+  ],
+};
+
+const REVIEW_MESSAGE = { kind: "message", text: "The export reads well." } as const;
+
+// Opens w-2's chat of agent `param` while Build waits on two reviews; `review` answers each GET of a review agent.
+function renderSpawnChat(param: string, streams: StreamFactory, routes: RouteTable = {}) {
+  window.location.hash = `#work-item/w-2/agent=${param}`;
+  const reviewRun = { startedAt: "2026-12-03T14:22:00Z", elapsedSeconds: 60, entries: [REVIEW_MESSAGE] };
+  renderApp(
+    {
+      "GET /api/session": { status: 204 },
+      "GET /api/work-items/w-2": { status: 200, body: SPAWNER_ITEM },
+      "GET /api/work-items/w-2/agents/Review/1": { status: 200, body: reviewRun },
+      "GET /api/work-items/w-2/agents/Review/2": { status: 200, body: reviewRun },
+      ...routes,
+    },
+    streams,
+  );
+}
+
+test("Given a spawner with two reviews When the last review's chat opens Then it shows that review, not the spawner", async () => {
+  // Given
+  const streams = fakeStreams();
+
+  // When
+  renderSpawnChat("review-2", streams.factory);
+
+  // Then
+  await waitFor(() => expect(screen.getByTestId("agent-title").textContent).toBe("Review (2)"));
+  expect(screen.getByTestId("work-item-output").textContent).toContain("The export reads well.");
+});
+
+test("Given a spawned review's chat When the stream says the review is done Then the stream stays open and the chat reads finished", async () => {
+  // Given
+  const streams = fakeStreams();
+  renderSpawnChat("review-1", streams.factory);
+  await screen.findByTestId("agent-title");
+  streams.open();
+
+  // When
+  streams.send({ type: "status", seq: 2, status: "done", agent: { station: "Review", number: 1 } });
+
+  // Then
+  await waitFor(() => expect(screen.getByTestId("agent-sub").textContent).toContain("finished"));
+  expect(streams.latestClosed()).toBe(false);
+});
+
+test("Given a failed spawned review When its chat opens Then it offers no Retry", async () => {
+  // Given
+  const streams = fakeStreams();
+  const failedRun = {
+    startedAt: "2026-12-03T14:22:00Z",
+    endedAt: "2026-12-03T14:25:00Z",
+    elapsedSeconds: 180,
+    failureReason: "stopped at the time limit",
+    entries: [{ kind: "failed", at: "2026-12-03T14:25:00Z", text: "stopped at the time limit" } as const],
+  };
+
+  // When
+  renderSpawnChat("review-1", streams.factory, {
+    "GET /api/work-items/w-2/agents/Review/1": { status: 200, body: failedRun },
+  });
+
+  // Then
+  await screen.findByTestId("work-item-failed");
+  expect(screen.queryByTestId("work-item-retry")).toBeNull();
+});
+
+// The ask_person call's result, stored after the question it parked the run on.
+const ASK_TOOL = { kind: "tools", tools: [{ name: "ask_person", arg: "", detail: "", state: "ok" }] } as const;
+
+test("Given a spawned review that asked the person When the person replies in its chat Then the reply goes to that review", async () => {
+  // Given
+  const streams = fakeStreams();
+  let replied = false;
+  const asking: WorkItemDetailResponse = {
+    ...SPAWNER_ITEM,
+    agents: SPAWNER_ITEM.agents.map((a) => (a.number === 1 && a.parent ? { ...a, status: "waiting" as const } : a)),
+  };
+  const askedRun = { startedAt: "2026-12-03T14:22:00Z", elapsedSeconds: 60, entries: [REVIEW_MESSAGE, QUESTION, ASK_TOOL] };
+  renderSpawnChat("review-1", streams.factory, {
+    "GET /api/work-items/w-2": { status: 200, body: asking },
+    "GET /api/work-items/w-2/agents/Review/1": { status: 200, body: askedRun },
+    "POST /api/work-items/w-2/agents/Review/1/reply": () => {
+      replied = true;
+      return { status: 202 };
+    },
+  });
+
+  // When
+  await typeReply("Yes, include them.");
+
+  // Then
+  await waitFor(() => expect(replied).toBe(true));
+});
+
+test("Given a spawned agent waiting on its own spawns When its chat opens Then it offers no reply box", async () => {
+  // Given
+  const streams = fakeStreams();
+  const nested: WorkItemDetailResponse = {
+    ...SPAWNER_ITEM,
+    agents: SPAWNER_ITEM.agents.map((a) => (a.number === 1 && a.parent ? { ...a, status: "waiting" as const } : a)),
+  };
+
+  // When
+  renderSpawnChat("review-1", streams.factory, { "GET /api/work-items/w-2": { status: 200, body: nested } });
+
+  // Then
+  await waitFor(() => expect(screen.getByTestId("agent-sub").textContent).toContain("waiting"));
+  expect(screen.queryByTestId("agent-composer")).toBeNull();
+});
+
+test("Given the chat of the only review When a second review appears under the same address Then the first review's chat is gone until the second's loads", async () => {
+  // Given
+  const streams = fakeStreams();
+  const review1 = SPAWNER_ITEM.agents[1]!;
+  const one: WorkItemDetailResponse = { ...SPAWNER_ITEM, agents: [SPAWNER_ITEM.agents[0]!, review1] };
+  const two: WorkItemDetailResponse = { ...SPAWNER_ITEM, seq: 3 };
+  let answer = one;
+  const second = deferred();
+  renderSpawnChat("review", streams.factory, {
+    "GET /api/work-items/w-2": () => ({ status: 200, body: answer }),
+    "GET /api/work-items/w-2/agents/Review/2": () => second.answer,
+  });
+  await waitFor(() => expect(screen.getByTestId("agent-title").textContent).toBe("Review"));
+  streams.open();
+
+  // When
+  answer = two;
+  streams.send({ type: "status", seq: 3, status: "running", agent: { station: "Review", number: 2 } });
+
+  // Then
+  await waitFor(() => expect(screen.queryByTestId("agent-title")).toBeNull());
+  expect(screen.queryByText("The export reads well.")).toBeNull();
+});
+
+test("Given a spawned agent whose question was answered and that now waits on its own spawns When its chat opens Then it offers no reply box", async () => {
+  // Given
+  const streams = fakeStreams();
+  const nested: WorkItemDetailResponse = {
+    ...SPAWNER_ITEM,
+    agents: SPAWNER_ITEM.agents.map((a) => (a.number === 1 && a.parent ? { ...a, status: "waiting" as const } : a)),
+  };
+  const reply = { kind: "reply", text: "Yes.", at: "2026-12-03T14:25:00Z" } as const;
+  const answeredRun = { startedAt: "2026-12-03T14:22:00Z", elapsedSeconds: 60, entries: [QUESTION, ASK_TOOL, reply] };
+
+  // When
+  renderSpawnChat("review-1", streams.factory, {
+    "GET /api/work-items/w-2": { status: 200, body: nested },
+    "GET /api/work-items/w-2/agents/Review/1": { status: 200, body: answeredRun },
+  });
+
+  // Then
+  await waitFor(() => expect(screen.getByTestId("agent-sub").textContent).toContain("waiting"));
+  expect(screen.queryByTestId("agent-composer")).toBeNull();
 });

@@ -89,7 +89,8 @@ export interface AgentWire {
   station: string;
   /** 1 for the first visit to the station, 2 for the next, and so on. */
   number: number;
-  status: AgentStatusWire;
+  /** "queued" only for a spawned agent not started yet; `startedAt` is then when it was spawned. */
+  status: AgentStatusWire | "queued";
   startedAt: string;
   /** Only for done and failed agents. */
   endedAt?: string;
@@ -97,6 +98,10 @@ export interface AgentWire {
   outcome?: string;
   /** Only for a done agent: its result in a few words. */
   short?: string;
+  /** Only for a spawned agent: the agent that spawned it. */
+  parent?: { station: string; number: number };
+  /** Only for a spawned agent: the part of the work it was given. */
+  title?: string;
 }
 
 /** GET /api/work-items/{id}'s body with status 200. */
@@ -109,6 +114,8 @@ export interface WorkItemDetailResponse extends WorkItemWire {
   agents: AgentWire[];
   /** The work item's pull request, absent until one is opened. */
   pr?: { number: number; url: string };
+  /** How many of its spawns the latest run waits on and has not collected the results of, else 0. */
+  waitingOnSpawns: number;
 }
 
 /** POST /api/work-items/{id}/agents/{station}/{number}/reply's request body. */
@@ -119,14 +126,21 @@ export interface ReplyRequest {
 /** GET /api/work-items/{id}/agents/{station}/{number}'s body with status 200: that agent's latest run. */
 export type AgentResponse = RunWire;
 
+/** Names one agent of a work item: its station and its number there. */
+export interface AgentRefWire {
+  station: string;
+  number: number;
+}
+
 /**
  * The JSON `data` of one unnamed event on GET /api/work-items/{id}/events. `seq` is the work item's change count after
- * the event, so the client can tell which events a GET's answer already holds.
+ * the event, so the client can tell which events a GET's answer already holds. An entry or status of a spawned agent
+ * has `agent`, naming it; one of the main line has none.
  */
 export type WorkItemEventWire =
-  | { type: "entry"; seq: number; entry: RunEntryWire }
-  /** A "waiting" status leaves the stream open; "done" and "failed" end it. */
-  | { type: "status"; seq: number; status: AgentStatusWire }
+  | { type: "entry"; seq: number; entry: RunEntryWire; agent?: AgentRefWire }
+  /** A main-line "waiting" leaves the stream open; its "done" and "failed" end it. A spawned agent's end none. */
+  | { type: "status"; seq: number; status: AgentStatusWire; agent?: AgentRefWire }
   /**
    * The work item moved on to `station`, where its agent `number` is queued; the stream goes on with that run. `number`
    * is 0 at a wait station, where no agent runs.
