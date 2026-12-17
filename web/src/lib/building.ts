@@ -1,4 +1,5 @@
 import type { MapStationWire, WorkItemWire } from "../types";
+import { clampZoom } from "./zoom";
 
 /**
  * The building's geometry in drawing units: slab width, depth and thickness, the spacing between floors, the margin
@@ -112,9 +113,8 @@ export interface FloorStations {
  * grows upward with each floor and fits its own width and height.
  */
 export function buildingView(floors: FloorStations[]): BuildingView {
-  const { W, D, TH, GAP, MARGIN, LABELS } = BUILDING;
-  const ox = MARGIN + 0.866 * D;
-  const oy = MARGIN + (Math.max(floors.length, 1) - 1) * GAP + TH;
+  const { W, D, TH, GAP } = BUILDING;
+  const { ox, oy, width, height } = frameOf(floors.length);
   const project = (x: number, y: number, z: number): Point => [ox + 0.866 * (x - y), oy + 0.5 * (x + y) - z];
   const floorView = ({ key, stations, workItems = [] }: FloorStations, index: number): FloorView => {
     const z = index * GAP;
@@ -151,11 +151,36 @@ export function buildingView(floors: FloorStations[]): BuildingView {
       label: { x: Math.round(lx + 26), y: Math.round(ly) },
     };
   };
-  return {
-    width: Math.round(ox + 0.866 * W + LABELS),
-    height: Math.round(oy + 0.5 * (W + D) + MARGIN),
-    floors: floors.map(floorView),
-  };
+  return { width, height, floors: floors.map(floorView) };
+}
+
+// The projection's origin and the drawing's size for `floorCount` floors.
+function frameOf(floorCount: number) {
+  const { W, D, TH, GAP, MARGIN, LABELS } = BUILDING;
+  const ox = MARGIN + 0.866 * D;
+  const oy = MARGIN + (Math.max(floorCount, 1) - 1) * GAP + TH;
+  return { ox, oy, width: Math.round(ox + 0.866 * W + LABELS), height: Math.round(oy + 0.5 * (W + D) + MARGIN) };
+}
+
+const FIT_MARGIN = 48;
+
+/**
+ * The zoom (a whole percent, at most 100 and at least the zoom minimum) and offset that show the drawing of
+ * `floorCount` floors, its labels ending at `labelsEnd` in drawing units, centred in `canvas` with a 48px margin on
+ * every side. The offset moves the building from its centred box; a canvas with no size yet gets 100% with no offset.
+ */
+export function fitBuilding(canvas: { width: number; height: number }, floorCount: number, labelsEnd: number): { zoom: number; x: number; y: number } {
+  if (canvas.width <= 0 || canvas.height <= 0) return { zoom: 100, x: 0, y: 0 };
+  const { W, D, MARGIN } = BUILDING;
+  const { ox, oy, width, height } = frameOf(floorCount);
+  const left = MARGIN;
+  const right = Math.max(ox + 0.866 * W, labelsEnd);
+  const top = MARGIN;
+  const bottom = oy + 0.5 * (W + D);
+  const scale = Math.min(1, (canvas.width - 2 * FIT_MARGIN) / (right - left), (canvas.height - 2 * FIT_MARGIN) / (bottom - top));
+  const zoom = clampZoom(Math.floor(scale * 100));
+  const s = zoom / 100;
+  return { zoom, x: Math.round(-s * ((left + right) / 2 - width / 2)) || 0, y: Math.round(-s * ((top + bottom) / 2 - height / 2)) || 0 };
 }
 
 const GLOW_STAGGER = 0.5;

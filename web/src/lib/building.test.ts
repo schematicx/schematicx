@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { MapStationWire, WorkItemWire } from "../types";
-import { buildingView, floorStats, glowDelays, openWorkItemsAt, workItemDot, type DotState } from "./building";
+import { buildingView, fitBuilding, floorStats, glowDelays, openWorkItemsAt, workItemDot, type DotState } from "./building";
+import { ZOOM_MIN } from "./zoom";
 
 const agent = (name: string): MapStationWire => ({ name, title: name.toUpperCase(), kind: "agent", spawned: 0 });
 const wait = (name: string): MapStationWire => ({ name, title: name, kind: "wait", waitsFor: "pr_approved", spawned: 0 });
@@ -223,5 +224,51 @@ describe("the blocks' dots", () => {
 
     // Then
     expect(delays).toEqual([[0, null, -0.5], [-1]]);
+  });
+});
+
+describe("fitBuilding", () => {
+  it("Given a canvas with no size yet When the building is fitted Then it gets 100% with no offset", () => {
+    // Given
+    const canvas = { width: 0, height: 0 };
+
+    // When
+    const fit = fitBuilding(canvas, 3, 500);
+
+    // Then
+    expect(fit).toEqual({ zoom: 100, x: 0, y: 0 });
+  });
+
+  it("Given a canvas far larger than one floor When the building is fitted Then it stays at 100% and its drawing is centred", () => {
+    // Given
+    const canvas = { width: 3000, height: 3000 };
+
+    // When
+    const fit = fitBuilding(canvas, 1, 612);
+
+    // Then
+    expect(fit).toEqual({ zoom: 100, x: 0, y: 0 });
+  });
+
+  it("Given a canvas too small for four floors When the building is fitted Then it shrinks to fit inside a 48px margin and centres its drawing", () => {
+    // Given a canvas 400 high for a drawing 521 high from its top edge at 24 to its bottom at 545, labels ending at 500
+    const canvas = { width: 800, height: 400 };
+
+    // When
+    const fit = fitBuilding(canvas, 4, 500);
+
+    // Then the zoom is floor((400 - 96) / 521) and the drawing's middle x of 262 moves to the svg's middle of 318
+    expect(fit).toEqual({ zoom: 58, x: 32, y: 0 });
+  });
+
+  it("Given a canvas too small for ten floors at the zoom minimum When the building is fitted Then it stops at the minimum", () => {
+    // Given
+    const canvas = { width: 800, height: 400 };
+
+    // When
+    const fit = fitBuilding(canvas, 10, 500);
+
+    // Then
+    expect(fit.zoom).toBe(ZOOM_MIN);
   });
 });

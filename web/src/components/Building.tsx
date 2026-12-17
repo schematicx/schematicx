@@ -1,7 +1,9 @@
-import { useState, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
 import type { FactoryWire, MapStationWire, WorkItemWire } from "../types";
-import { buildingView, glowDelays, workItemDot, type BlockView } from "../lib/building";
+import { buildingView, fitBuilding, glowDelays, workItemDot, type BlockView } from "../lib/building";
 import { overviewHash, workItemFromMapHash } from "../lib/overviewRoute";
+import { clampZoom, DRAG_THRESHOLD, ZOOM_STEP } from "../lib/zoom";
+import { ZoomControl } from "./ZoomControl";
 
 export interface BuildingFloor {
   factory: FactoryWire;
@@ -47,14 +49,162 @@ function StationCard({ floorKey, block }: { floorKey: string; block: BlockView }
   );
 }
 
+interface Viewport {
+  zoom: number;
+  x: number;
+  y: number;
+  /** Set while the building follows the canvas, fitted and centred, until the user pans or zooms. */
+  fitted: boolean;
+}
+
+// Replaced, not pushed: zooming adds no history entry. Null writes the fitted building's plain #overview.
+function writeZoom(zoom: number | null) {
+  window.history.replaceState(window.history.state, "", overviewHash(null, zoom));
+}
+
+// The labels are measured, in drawing units: their width depends on the floor names, the counts and the loaded font.
+function labelsEnd(svg: SVGSVGElement, drawingWidth: number): number {
+  const box = svg.getBoundingClientRect();
+  if (box.width <= 0) return 0;
+  const ends = [...svg.querySelectorAll(".bld-label")].map((label) => (label.getBoundingClientRect().right - box.left) * (drawingWidth / box.width));
+  return Math.max(0, ...ends);
+}
+
+const sameView = (a: Viewport, b: Viewport) => a.zoom === b.zoom && a.x === b.x && a.y === b.y && a.fitted === b.fitted;
+
+// Pans by a drag or a plain wheel and zooms by the control; the zoom it chooses is kept in the hash.
+function useBuildingView(initialZoom: number | null, floorCount: number, drawingWidth: number) {
+  const [viewport, setViewport] = useState<Viewport>(() =>
+    initialZoom === null ? { zoom: 100, x: 0, y: 0, fitted: true } : { zoom: initialZoom, x: 0, y: 0, fitted: false },
+  );
+  // Wheel events can come faster than renders; each step builds on the one before it, not on the last render.
+  const latest = useRef(viewport);
+  const show = useCallback((next: Viewport) => {
+    latest.current = next;
+    setViewport(next);
+  }, []);
+  // A changed hash zoom is a navigation, an edited hash or Back; the building follows it.
+  useEffect(() => {
+    const v = latest.current;
+    if (initialZoom === null) {
+      if (!v.fitted) show({ ...v, fitted: true });
+    } else if (v.zoom !== initialZoom || v.fitted) show({ zoom: initialZoom, x: v.x, y: v.y, fitted: false });
+  }, [initialZoom, show]);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  // Before the first paint and on every return to fitted, then whenever the canvas resizes while fitted.
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    const svg = svgRef.current;
+    if (!canvas || !svg) return;
+    const refit = () => {
+      if (!latest.current.fitted) return;
+      const fit = fitBuilding({ width: canvas.clientWidth, height: canvas.clientHeight }, floorCount, labelsEnd(svg, drawingWidth));
+      const next = { ...fit, fitted: true };
+      if (!sameView(next, latest.current)) show(next);
+    };
+    refit();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(refit);
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, [floorCount, drawingWidth, viewport.fitted, show]);
+  // Panning a fitted building keeps its zoom, so the hash names that zoom from then on.
+  const pan = useCallback(
+    (x: number, y: number) => {
+      const v = latest.current;
+      if (v.fitted) writeZoom(v.zoom);
+      show({ zoom: v.zoom, x, y, fitted: false });
+    },
+    [show],
+  );
+  // A ref callback, not an effect: it binds in the commit that adds the canvas, so no wheel lands before the listener.
+  const bindCanvas = useCallback(
+    (canvas: HTMLDivElement) => {
+      canvasRef.current = canvas;
+      const onWheel = (e: WheelEvent) => {
+        if (e.ctrlKey || e.metaKey) return;
+        e.preventDefault();
+        pan(latest.current.x - e.deltaX, latest.current.y - e.deltaY);
+      };
+      canvas.addEventListener("wheel", onWheel, { passive: false });
+      return () => {
+        canvas.removeEventListener("wheel", onWheel);
+        canvasRef.current = null;
+      };
+    },
+    [pan],
+  );
+  // Set once a press travels past the threshold; the click that ends that press is then not a click.
+  const dragged = useRef(false);
+  const stopDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopDrag.current?.(), []);
+  const startDrag = (e: MouseEvent<HTMLDivElement>) => {
+    dragged.current = false;
+    const target = e.target;
+    if (e.button !== 0 || !(target instanceof Element) || target.closest('[data-testid="zoom"]') !== null) return;
+    // A press on a station card is followed only to tell a click on its row from a drag; it never moves the building.
+    const moves = target.closest(".bld-card") === null;
+    stopDrag.current?.();
+    const start = { x: e.clientX, y: e.clientY };
+    const origin = { x: latest.current.x, y: latest.current.y };
+    const move = (ev: globalThis.MouseEvent) => {
+      const dx = ev.clientX - start.x;
+      const dy = ev.clientY - start.y;
+      if (!dragged.current && Math.hypot(dx, dy) <= DRAG_THRESHOLD) return;
+      dragged.current = true;
+      if (moves) pan(origin.x + dx, origin.y + dy);
+    };
+    const end = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", end);
+      stopDrag.current = null;
+      // The release's own click comes before this timer; a later click without a press is a click again.
+      if (dragged.current) {
+        window.setTimeout(() => {
+          dragged.current = false;
+        }, 0);
+      }
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", end);
+    stopDrag.current = end;
+  };
+  const swallowDragClick = (e: MouseEvent<HTMLDivElement>) => {
+    if (!dragged.current) return;
+    dragged.current = false;
+    e.stopPropagation();
+  };
+  const zoomTo = (zoom: number, at?: { x: number; y: number }) => {
+    const v = latest.current;
+    show({ zoom, ...(at ?? { x: v.x, y: v.y }), fitted: false });
+    writeZoom(zoom);
+  };
+  const zoom = {
+    minus: () => zoomTo(clampZoom(viewport.zoom - ZOOM_STEP)),
+    plus: () => zoomTo(clampZoom(viewport.zoom + ZOOM_STEP)),
+    reset: () => zoomTo(100, { x: 0, y: 0 }),
+    fit: () => {
+      show({ ...latest.current, fitted: true });
+      writeZoom(null);
+    },
+  };
+  return { viewport, svgRef, bindCanvas, startDrag, swallowDragClick, zoom };
+}
+
+// The stylesheet centres the building with translate(-50%, -50%); the pan moves it from there.
+const transformOf = ({ zoom, x, y }: Viewport) => `translate(calc(-50% + ${x}px), calc(-50% + ${y}px)) scale(${zoom / 100})`;
+
 /**
  * The Overview of several factories: each factory a floor of one isometric building, floor 1 at the bottom, with a
  * block per agent station and a dot on each block that holds open work items. Clicking a floor or its label opens that
- * factory's map; hovering or focusing a block lists its work items, each linking to its page.
+ * factory's map; hovering or focusing a block lists its work items, each linking to its page. It opens at `zoom`, or
+ * fitted to the canvas when that is null, and pans by a drag or a wheel.
  */
-export function Building({ floors }: { floors: BuildingFloor[] }) {
+export function Building({ floors, zoom = null }: { floors: BuildingFloor[]; zoom?: number | null }) {
   const [pointed, setPointed] = useState<{ key: string; station: string } | null>(null);
   const view = buildingView(floors.map((f) => ({ key: f.factory.key, stations: f.stations, workItems: f.workItems })));
+  const { viewport, svgRef, bindCanvas, startDrag, swallowDragClick, zoom: zoomBy } = useBuildingView(zoom, floors.length, view.width);
   const delays = glowDelays(view.floors);
   const leave = (key: string, station: string) => setPointed((p) => (p?.key === key && p.station === station ? null : p));
   const blur = (key: string, station: string) => (e: FocusEvent) => {
@@ -65,8 +215,23 @@ export function Building({ floors }: { floors: BuildingFloor[] }) {
       <div className="bar" data-testid="page-bar">
         <h1 className="bar-title">Overview</h1>
       </div>
-      <div className="canvas building-canvas" data-testid="canvas">
-        <svg className="building" data-testid="building" width={view.width} height={view.height} viewBox={`0 0 ${view.width} ${view.height}`}>
+      <div
+        ref={bindCanvas}
+        className="canvas building-canvas"
+        data-testid="canvas"
+        role="presentation"
+        onMouseDown={startDrag}
+        onClickCapture={swallowDragClick}
+      >
+        <svg
+          ref={svgRef}
+          className="building"
+          data-testid="building"
+          width={view.width}
+          height={view.height}
+          viewBox={`0 0 ${view.width} ${view.height}`}
+          style={{ transform: transformOf(viewport) }}
+        >
           {view.floors.map((floor, floorIndex) => {
             const { factory } = floors[floorIndex]!;
             return (
@@ -149,6 +314,7 @@ export function Building({ floors }: { floors: BuildingFloor[] }) {
             );
           })}
         </svg>
+        <ZoomControl zoom={viewport.zoom} onMinus={zoomBy.minus} onPlus={zoomBy.plus} onReset={zoomBy.reset} onFit={zoomBy.fit} />
       </div>
     </div>
   );
