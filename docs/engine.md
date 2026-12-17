@@ -42,13 +42,15 @@ codex exec --json --sandbox read-only --skip-git-repo-check
   -c mcp_servers.schematicx.url="http://<listen>/mcp/<token>"
   -c mcp_servers.schematicx.tool_timeout_sec=<time limit in seconds>
   -c mcp_servers.schematicx.default_tools_approval_mode="approve"
-  [--model <model>] -
+  [--model <model>] [resume <thread id>] -
 ```
 
 Each `-c` value is one argument. The URL is the run's own MCP endpoint, as `claude` gets it in `--mcp-config`, with a
 wildcard listen host replaced by `127.0.0.1`; nothing is written to a file. The station's `tools` are not passed: codex
 gets its read-only sandbox and the factory's MCP tools. The prompt, the same as `claude`'s `-p`, goes to codex's stdin,
-which the closing `-` names.
+which the closing `-` names. A turn that goes on in the run's thread (the finish reminder, a
+reply to `ask_person`, a spawner woken by its spawns) adds `resume <thread id>` after the flags, with its own prompt on
+stdin; a run with no stored thread starts a fresh `exec` with that prompt instead.
 
 codex runs on the login `codex login` made on the machine. The engine removes `OPENAI_API_KEY` from codex's
 environment, so a key meant for something else is never billed, and it neither reads nor sets codex's own settings
@@ -73,8 +75,8 @@ A codex run fails with:
 - `cannot start codex: <error>` when the program is missing or does not start;
 - `codex exited with code N: <stderr>`, the last 2,000 characters of what it printed to stderr, or `no output`;
 - `stopped at the time limit of <limit>`, as for `claude`, which stops codex;
-- `the agent ended its turn without calling finish` when codex exits without finish. A codex run gets no finish
-  reminder turn.
+- `the agent ended its turn without calling finish` when codex ends a turn without finish, after the one finish
+  reminder turn in its thread, as for `claude`.
 
 ## finish
 
