@@ -18,6 +18,16 @@ const dragFrom = (el: HTMLElement, dx: number, dy: number, button = 0) => {
 const ctrlWheel = (deltaY: number) => fireEvent.wheel(background(), { ctrlKey: true, deltaY, clientX: 300, clientY: 300 });
 const setCanvasWidth = (width: number) => Object.defineProperty(background(), "clientWidth", { value: width, configurable: true });
 const mapWidth = () => Number.parseFloat(screen.getByTestId("fe-map").style.width);
+// Resolves in the microtask after the commit that adds the map, before React runs that render's passive effects.
+const mapCommitted = () =>
+  new Promise<void>((resolve) => {
+    const observer = new MutationObserver(() => {
+      if (!document.querySelector('[data-testid="fe-map"]')) return;
+      observer.disconnect();
+      resolve();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  });
 const openMap = () =>
   mountApp("#overview/factory=full", { "GET /api/factories/full/map": { status: 200, body: FULL } });
 
@@ -43,6 +53,19 @@ describe("Factory map pan", () => {
     // Then
     expect(view()).toEqual({ x: -30, y: -50, scale: 1 });
     expect(zoomText()).toBe("100%");
+  });
+
+  it("Given the map just committed to the page When a wheel scrolls over it at once Then the map pans", async () => {
+    // Given
+    const committed = mapCommitted();
+    void mount(FULL);
+    await committed;
+
+    // When
+    fireEvent.wheel(background(), { deltaX: 30, deltaY: 50, clientX: 300, clientY: 300 });
+
+    // Then
+    expect(view()).toEqual({ x: -30, y: -50, scale: 1 });
   });
 
   it("Given the map When a wheel scrolls over the toolbar Then the map does not pan", async () => {
