@@ -18,6 +18,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/access"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
 	"github.com/schematicx/schematicx/internal/workitem"
@@ -69,6 +70,8 @@ type WorkItems struct {
 	GitHub func() GitHubStatus
 	// Factories are the definition's factories, which GET /api/factories and the overview map show.
 	Factories []definition.Factory
+	// Editor reads the definition folder's station files for the definition editor.
+	Editor *factoryedit.Editor
 }
 
 // GitHubStatus is whether GitHub can be read, and when not, why.
@@ -122,6 +125,7 @@ func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string,
 	guarded.HandleFunc("GET /api/session", a.session)
 	guarded.HandleFunc("GET /api/factories", a.listFactories)
 	guarded.HandleFunc("GET /api/factories/{key}/map", a.factoryMap)
+	guarded.HandleFunc("GET /api/factories/{key}/stations", a.factoryStations)
 	guarded.HandleFunc("GET /api/work-items", a.listWorkItems)
 	guarded.HandleFunc("GET /api/work-items/{id}", a.getWorkItem)
 	guarded.HandleFunc("GET /api/work-items/{id}/agents/{station}/{number}", a.getAgent)

@@ -2,10 +2,12 @@ package httpapi
 
 import (
 	"cmp"
+	"errors"
 	"net/http"
 	"slices"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -111,6 +113,44 @@ func (a *api) factoryMap(w http.ResponseWriter, r *http.Request) {
 	a.writeJSON(w, r, http.StatusOK, factoryMapResponse{
 		Key: factory.Key, Name: factory.Name, Letter: factory.Letter, Color: factory.Color,
 		Stations: stations, Edges: edges, WorkItems: items,
+	})
+}
+
+type stationFileWire struct {
+	Name        string          `json:"name"`
+	Path        string          `json:"path"`
+	FrontMatter factoryedit.Map `json:"frontMatter"`
+	Prompt      string          `json:"prompt"`
+	Raw         string          `json:"raw"`
+}
+
+type factoryStationsResponse struct {
+	Stations []stationFileWire `json:"stations"`
+	SaveBy   string            `json:"saveBy"`
+}
+
+// factoryStations handles GET /api/factories/{key}/stations: the factory's station files as they are on disk, in
+// file-name order, and saveBy, pull_request when the definition folder is a clone of a GitHub repository, else folder.
+// An unknown key answers 404.
+func (a *api) factoryStations(w http.ResponseWriter, r *http.Request) {
+	key := r.PathValue("key")
+	files, err := a.workItems.Editor.Stations(key)
+	if errors.Is(err, factoryedit.ErrNoFactory) {
+		a.writeError(w, r, http.StatusNotFound, "no factory "+key+" in the definition")
+		return
+	}
+	if err != nil {
+		a.internalError(w, r, err)
+		return
+	}
+	stations := make([]stationFileWire, 0, len(files))
+	for _, f := range files {
+		stations = append(stations, stationFileWire{
+			Name: f.Name, Path: f.Path, FrontMatter: f.FrontMatter, Prompt: f.Prompt, Raw: f.Raw,
+		})
+	}
+	a.writeJSON(w, r, http.StatusOK, factoryStationsResponse{
+		Stations: stations, SaveBy: string(a.workItems.Editor.SaveBy(r.Context())),
 	})
 }
 

@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -20,6 +19,7 @@ import (
 	"github.com/schematicx/schematicx/internal/access"
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/store"
 )
 
@@ -35,8 +35,6 @@ type initOptions struct {
 
 const defaultExample = "minimal"
 
-var githubSlug = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
-
 // initHome creates the home: config.yaml naming the repository and the definition folder, the definition folder, the
 // migrated database and the access token, which it prints once and stores only as its hash. A home that already has
 // config.yaml is left untouched unless force is set, which rewrites the config and replaces the token. Without yes, it
@@ -49,7 +47,7 @@ var githubSlug = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`
 // conflicting flag or answer or a GitHub repository it cannot find, and 1 when anything else fails, including stdin
 // ending before a question without a default is answered.
 func initHome(opts initOptions, stdin io.Reader, stdout, stderr io.Writer, logger *slog.Logger) int {
-	if opts.github != "" && !githubSlug.MatchString(opts.github) {
+	if opts.github != "" && !github.IsSlug(opts.github) {
 		fmt.Fprintf(stderr, "--github %q: want the GitHub repository as owner/repo\n", opts.github)
 		return 2
 	}
@@ -118,22 +116,22 @@ func initHome(opts initOptions, stdin io.Reader, stdout, stderr io.Writer, logge
 		return 1
 	}
 	ctx := context.Background()
-	github := opts.github
-	if github == "" && opts.yes {
-		github, err = originGitHub(ctx, repo)
+	slug := opts.github
+	if slug == "" && opts.yes {
+		slug, err = originGitHub(ctx, repo)
 		if err != nil {
 			fmt.Fprintf(stderr, "%v\nno GitHub repository found for --repo %s; pass --github owner/repo\n", err, repo)
 			return 2
 		}
 	}
-	if github == "" {
+	if slug == "" {
 		origin, _ := originGitHub(ctx, repo)
-		if github, err = questions.ask(githubQuestion, origin); err != nil {
+		if slug, err = questions.ask(githubQuestion, origin); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
-		if !githubSlug.MatchString(github) {
-			fmt.Fprintf(stderr, "%s %q: want the GitHub repository as owner/repo\n", githubQuestion, github)
+		if !github.IsSlug(slug) {
+			fmt.Fprintf(stderr, "%s %q: want the GitHub repository as owner/repo\n", githubQuestion, slug)
 			return 2
 		}
 	}
@@ -159,7 +157,7 @@ func initHome(opts initOptions, stdin io.Reader, stdout, stderr io.Writer, logge
 		}
 		definitionDir = abs
 	}
-	repoConfig := config.Repo{Path: repo, GitHub: github}
+	repoConfig := config.Repo{Path: repo, GitHub: slug}
 	paths := homePaths{
 		config:     filepath.Join(home, "config.yaml"),
 		definition: filepath.Join(home, "definition"),
