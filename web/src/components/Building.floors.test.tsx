@@ -132,6 +132,25 @@ describe("Building", () => {
     expect(screen.queryByTestId("building")).toBeNull();
   });
 
+  it("Given a server answering one factory When #overview's map shows Then the factory list was asked for once", async () => {
+    // Given
+    let listed = 0;
+    const routes = {
+      "GET /api/factories": () => {
+        listed += 1;
+        return { status: 200, body: [FACTORIES[0]] };
+      },
+      "GET /api/factories/full/map": { status: 200, body: FULL },
+    };
+
+    // When
+    mountApp("#overview", routes);
+    await screen.findByTestId("fe-map");
+
+    // Then
+    expect(listed).toBe(1);
+  });
+
   it("Given a server that can't be reached When #overview opens Then the offline banner shows and no building", async () => {
     // Given
     const routes = { "GET /api/factories": "network down" as const };

@@ -37,14 +37,15 @@ const keepToRow = (e: MouseEvent | KeyboardEvent) => e.stopPropagation();
 
 const CARD = { x: 10, y: 6, width: 260, row: 26 };
 
-function StationCard({ floorKey, block }: { floorKey: string; block: BlockView }) {
+// While finding, `rowFind` marks each row as a match or not; the block's one dot cannot tell its items apart.
+function StationCard({ floorKey, block, rowFind }: { floorKey: string; block: BlockView; rowFind: (workItem: WorkItemWire) => string }) {
   return (
     <foreignObject x={block.dotX + CARD.x} y={block.dotY + CARD.y} width={CARD.width} height={CARD.row * block.workItems.length + 12}>
       <div className="bld-card" data-testid={`station-card-${floorKey}-${block.station}`}>
         {block.workItems.map((workItem) => (
           <a
             key={workItem.id}
-            className="bld-row"
+            className={`bld-row${rowFind(workItem)}`}
             data-testid={`station-row-${workItem.id}`}
             href={workItemFromMapHash(workItem.id, floorKey)}
             onClick={keepToRow}
@@ -246,6 +247,7 @@ export function Building({ floors, zoom = null, find = "" }: { floors: BuildingF
   const matchCounts = floors.map((f) => f.workItems.filter((w) => isOpenItem(w) && matches(w)).length);
   const nothing = finding && matchCounts.every((n) => n === 0);
   const blockFind = (block: BlockView) => (!finding ? "" : block.workItems.some(matches) ? " hit" : " dim");
+  const rowFind = (workItem: WorkItemWire) => (!finding ? "" : matches(workItem) ? " hit" : " dim");
   const leave = (key: string, station: string) => setPointed((p) => (p?.key === key && p.station === station ? null : p));
   const blur = (key: string, station: string) => (e: FocusEvent) => {
     if (!e.currentTarget.contains(e.relatedTarget as Node | null)) leave(key, station);
@@ -345,7 +347,7 @@ export function Building({ floors, zoom = null, find = "" }: { floors: BuildingF
                         />
                       )}
                       <circle className={`bld-dot ${block.dot}${blockFind(block)}`} data-testid={`bld-dot-${floor.key}-${block.station}`} cx={cx} cy={cy} r={4.5} />
-                      {shown && <StationCard floorKey={floor.key} block={block} />}
+                      {shown && <StationCard floorKey={floor.key} block={block} rowFind={rowFind} />}
                     </g>
                   );
                 })}

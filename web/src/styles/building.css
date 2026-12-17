@@ -267,3 +267,10 @@
   font: 600 11px var(--mono);
   fill: var(--t1);
 }
+.bld-row.hit .br-title {
+  color: var(--t1);
+  font-weight: 600;
+}
+.bld-row.dim {
+  opacity: 0.45;
+}

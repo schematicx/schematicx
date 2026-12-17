@@ -71,6 +71,20 @@ describe("Building find", () => {
     expect(screen.getByTestId("floor-block-minimal-answer").classList.contains("dim")).toBe(true);
   });
 
+  it("Given the fixtures' building with #142 and #57 at Build When #142 is typed and Build's card opens Then only #142's row is marked", async () => {
+    // Given
+    renderFixtures("#overview");
+    await screen.findByTestId("building");
+
+    // When
+    type("#142");
+    fireEvent.mouseEnter(screen.getByTestId("floor-station-full-build"));
+
+    // Then
+    const marked = (id: string) => screen.getByTestId(`station-row-${id}`).classList.contains("hit");
+    expect({ "w-13": marked("w-13"), "w-11": marked("w-11") }).toEqual({ "w-13": true, "w-11": false });
+  });
+
   it("Given a title part matching a work item on each floor, one at a wait station When typed Then both floors are marked with a count each", async () => {
     // Given
     mountApp("#overview", {
