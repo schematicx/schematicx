@@ -217,7 +217,7 @@ function besideRoute({ points, labelX, labelY }: Route, by: number): Route {
   return { points: moved, labelX: labelX + by, labelY: labelY + by };
 }
 
-const pathOf = (points: Point[]) => points.map((p, i) => `${i === 0 ? "M" : "L"}${p.x},${p.y}`).join(" ");
+export const pathOf = (points: Point[]) => points.map((p, i) => `${i === 0 ? "M" : "L"}${p.x},${p.y}`).join(" ");
 
 function openEndRoute(source: MapCard, index: number): Route {
   const x = source.x + 25 + (index % 4) * 33;
@@ -243,14 +243,19 @@ function toCard(name: string, station: MapStation | undefined, { col, row }: Pla
  * The map of a factory: one card per station, plus the End card when an edge leads to `end`, laid out along the longest
  * route of `next` edges, and one arrow per source, target and kind. A station only `spawn` edges reach sits under the
  * station that spawns it. An edge to a station the factory does not have is drawn as a short unconnected line.
+ * A card in `moved` sits at the given map position instead, as a layout saved in the editor places it.
  */
-export function stationMap(stations: MapStation[], edges: MapEdge[]): StationMap {
+export function stationMap(stations: MapStation[], edges: MapEdge[], moved: Record<string, Point> = {}): StationMap {
   const info = new Map(stations.map((s) => [s.name, s]));
   const reachesEnd = !info.has(END) && edges.some((e) => e.to === END);
   const nodes = [...stations.map((s) => s.name), ...(reachesEnd ? [END] : [])];
   const path = longestPath(nodes, forwardGraph(nodes, edges));
   const places = placeAll(nodes, edges, path);
-  const cards = nodes.map((name) => toCard(name, info.get(name), places.get(name)!));
+  const cards = nodes.map((name) => {
+    const card = toCard(name, info.get(name), places.get(name)!);
+    const to = Object.hasOwn(moved, name) ? moved[name] : undefined;
+    return to ? { ...card, x: to.x, y: to.y, col: Math.round((to.x - ORIGIN_X) / PITCH_X), row: Math.round((to.y - ORIGIN_Y) / PITCH_Y) } : card;
+  });
   const byName = new Map(cards.map((c) => [c.name, c]));
   const bounds: Bounds = {
     bottom: Math.max(...cards.map((c) => c.y + CARD_H)),
@@ -298,3 +303,11 @@ export function stationMap(stations: MapStation[], edges: MapEdge[]): StationMap
 
   return { cards, arrows, width: bounds.right + 170, height: bounds.bottom + 150 };
 }
+
+/** A map station of a definition's station: a wait station has no prompt. */
+export const mapStation = (name: string, title: string, wait: boolean, more: Pick<MapStation, "waitsFor" | "startsOn">): MapStation =>
+  ({ name, title, kind: wait ? "wait" : "agent", ...more, spawned: 0 });
+export const nextLine = (from: string, to: string, outcome?: string): MapEdge => ({ from, to, kind: "next", ...(outcome ? { outcome } : {}) });
+export const spawnLine = (from: string, to: string): MapEdge => ({ from, to, kind: "spawn" });
+export const isSpawnLine = (a: MapArrow) => a.kind === "spawn";
+export const isEndCard = (c: MapCard) => c.kind === "end";

@@ -6,6 +6,8 @@ import { WorkItemsPage } from './components/WorkItemsPage';
 import { WorkItemPage } from './components/WorkItemPage';
 import { AgentChat } from './components/AgentChat';
 import { OverviewPage } from './components/OverviewPage';
+import { EditPage, editHash } from './components/EditPage';
+import { PENDING_EDIT, draftOf } from './data/definition';
 
 /** Fixed value shown in the token field on #token/state=wrong. */
 const SAMPLE_PASTED_TOKEN = 'sxk_8f3a1c9e7b2d4f60a5e1c3b7';
@@ -29,9 +31,59 @@ export default function App() {
     const key = route.params.factory ?? FACTORIES[0].key;
     const factory = Object.hasOwn(FACTORY_MAPS, key) ? FACTORY_MAPS[key] : FACTORY_MAPS[FACTORIES[0].key];
     const zoom = /^\d+$/.test(route.params.zoom ?? '') ? Number(route.params.zoom) : 100;
+    if (route.flags.has('edit')) {
+      const p = route.params;
+      return (
+        <Shell>
+          <EditPage
+            key={window.location.hash}
+            factory={factory}
+            draft={draftOf(factory.key, p.draft)}
+            open={factory.workItems.length}
+            view={{
+              station: p.station,
+              line: p.line,
+              shaped: route.flags.has('shaped'),
+              moved: p.moved,
+              positionError: route.flags.has('position-error'),
+              raw: p.tab === 'raw',
+              promptEdit: p.prompt === 'edit',
+              allTools: p.tools === 'all',
+              connect: route.flags.has('connect'),
+              problemsOpen: p.menu === 'problems',
+              askDiscard: p.ask === 'discard',
+              refusal: route.flags.has('refusal'),
+              draftDropped: route.flags.has('draft-dropped'),
+            }}
+          />
+        </Shell>
+      );
+    }
+    const note = route.flags.has('pending') ? (
+      <div className="fe-pending" data-testid="fe-pending">
+        <span className="nf-dot" />
+        <span className="fe-pending-text"><b>Pull request opened</b>{` with edits to ${factory.name}. The changes go live once it is merged.`}</span>
+        <a className="nf-link" data-testid="fe-pr-link" href={PENDING_EDIT.url} target="_blank" rel="noopener noreferrer">{`#${PENDING_EDIT.number}`}</a>
+      </div>
+    ) : route.flags.has('saved') ? (
+      <div className={route.params.station ? 'fe-pending saved with-panel' : 'fe-pending saved'} data-testid="fe-saved">
+        <span className="nf-dot" />
+        <span className="fe-pending-text"><b>Saved</b>{' to the definition folder. New work items follow it.'}</span>
+      </div>
+    ) : undefined;
+    // Only the edit states show Edit, so the overview states the client is compared against stay as they are.
+    const editable = note !== undefined;
     return (
       <Shell>
-        <OverviewPage key={`${factory.key}/${zoom}`} factory={factory} factories={FACTORIES} zoom={zoom} station={route.params.station} />
+        <OverviewPage
+          key={`${factory.key}/${zoom}`}
+          factory={factory}
+          factories={FACTORIES}
+          zoom={zoom}
+          station={route.params.station}
+          editHref={editable ? (station) => editHash(factory.key, station) : undefined}
+          note={note}
+        />
       </Shell>
     );
   }

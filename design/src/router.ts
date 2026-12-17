@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react';
  *   #work-item/w-13                      #work-item/w-13/agent=build  #work-item/w-13/agent=build/offline
  *   #work-item/w-6/agent=build/scroll=mid
  *   #overview  #overview/factory=full/station=triage  #overview/factory=full/zoom=80  #work-item/w-13/back=overview/factory=full
+ *   #overview/factory=full/edit[/station=build][/draft=problems]...   see EDIT_ROUTES
  */
 export interface Route {
   page: string;
@@ -73,4 +74,28 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: 'overview-zoom', hash: '#overview/factory=full/zoom=80', shows: 'The map at 80%.' },
   { name: 'overview-empty', hash: '#overview/factory=minimal', shows: 'The Minimal factory’s map with no work items: Answer and End cards, “Live · 0 open”.' },
   { name: 'work-item-from-overview', hash: '#work-item/w-13/back=overview/factory=full', shows: 'The running work item opened from a chip, with the breadcrumb Full › #142 Snap guides between frames.' },
+];
+
+/**
+ * The editor's states. Not in routes.json yet: each client task adds the states it builds there, so the pixel diff
+ * compares only what the client has.
+ */
+export const EDIT_ROUTES: { name: string; hash: string; shows: string }[] = [
+  { name: 'edit', hash: '#overview/factory=full/edit', shows: 'Full in edit mode: + Add, Reset layout, the tip, “0 stations changed”, Discard, Save and Done editing disabled or plain.' },
+  { name: 'edit-layout-moved', hash: '#overview/factory=full/edit/moved=implement/position-error', shows: 'Implement dragged to a new place, Reset layout on, and “Could not save the position of Implement” with Retry.' },
+  { name: 'edit-wait', hash: '#overview/factory=full/edit/draft=wait/station=sign-off', shows: 'A wait station Sign off between Review and Merge, its panel showing waits_for and next only.' },
+  { name: 'edit-line-selected', hash: '#overview/factory=full/edit/line=review:build', shows: 'The changes line from Review to Build selected, with its end and segment handles, Reset line disabled and the line tip.' },
+  { name: 'edit-line-shaped', hash: '#overview/factory=full/edit/line=review:build/shaped', shows: 'The changes line with its bottom segment dragged lower, and Reset line on.' },
+  { name: 'edit-station', hash: '#overview/factory=full/edit/station=build', shows: 'Build’s edit panel: starts_on, six tools and “more tools”, next, waits_for, spawns, context, provider, model, time_limit, max_visits, prompt.' },
+  { name: 'edit-triage', hash: '#overview/factory=full/edit/station=triage', shows: 'Triage’s edit panel: starts_on with the label factory:ready, no schedule, manual off.' },
+  { name: 'edit-prompt', hash: '#overview/factory=full/edit/station=build/prompt=edit', shows: 'Build’s prompt open as text to edit.' },
+  { name: 'edit-raw', hash: '#overview/factory=full/edit/station=build/tab=raw', shows: 'Build’s Raw tab: the station file as written.' },
+  { name: 'edit-all-tools', hash: '#overview/factory=full/edit/station=build/tools=all', shows: 'Build’s panel with every tool a station may list.' },
+  { name: 'edit-connect', hash: '#overview/factory=full/edit/station=review/connect', shows: 'Review’s outcomes pass and changes, and the “connect to…” menu open.' },
+  { name: 'edit-added', hash: '#overview/factory=full/edit/draft=added/station=new-station/ask=discard', shows: 'A new station added, “1 station changed”, and “Discard all unsaved changes?”.' },
+  { name: 'edit-problems', hash: '#overview/factory=full/edit/draft=problems/menu=problems/station=triage', shows: '“3 problems” open, badges on Triage, Review and Merge, and the label problem under Triage’s label.' },
+  { name: 'edit-change', hash: '#overview/factory=full/edit/draft=changed/refusal', shows: '“2 stations changed” and the server’s refusal of Save with its problem.' },
+  { name: 'edit-pending', hash: '#overview/factory=minimal/pending', shows: 'Minimal’s map with Edit factory and “Pull request opened” with its link.' },
+  { name: 'edit-minimal', hash: '#overview/factory=minimal/edit/draft-dropped', shows: 'Minimal in edit mode, saved by pull request, with the dropped-draft note.' },
+  { name: 'edit-saved', hash: '#overview/factory=full/saved/station=triage', shows: 'Full after Save: “Saved” and Triage’s panel with Edit this station.' },
 ];
