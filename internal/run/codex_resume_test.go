@@ -399,3 +399,42 @@ func TestRetry_ResumesTheFailedCodexRunsThreadWithTheNormalPrompt(t *testing.T) 
 		t.Errorf("run = %+v, want done", r)
 	}
 }
+
+func TestRetry_ResumesTheCarriedThreadWithTheReminderWhenTheRetrysTurnNamesNone(t *testing.T) {
+	// Given a codex run in a named thread that failed for want of finish, and a codex whose third start completes a
+	// turn without naming a thread or calling finish, and whose fourth calls finish
+	f := newFixture(t, "")
+	codexStation(f, "")
+	stream := testdataPath(t, "codex/success.jsonl")
+	starts := countingCodex(t, `case "$n" in
+1|2) cat '`+stream+`' ;;
+3) sed -n '$p' '`+stream+`' ;;
+*) finish_ok; cat '`+stream+`' ;;
+esac`)
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// When the person retries the work item and the runner runs once
+	if err := f.runner.Retry(t.Context(), "G", 1); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the retry's reminder resumed the carried thread with only the reminder on stdin, and the run is done
+	calls := starts()
+	if len(calls) != 4 {
+		t.Fatalf("codex was started %d times, want 4", len(calls))
+	}
+	if !resumesThread(calls[3].args, codexThread) {
+		t.Errorf("reminder's codex args = %q, want them to end resume %s -", calls[3].args, codexThread)
+	}
+	if calls[3].stdin != reminderPrompt {
+		t.Errorf("reminder's codex stdin = %q, want the reminder %q", calls[3].stdin, reminderPrompt)
+	}
+	if r := detail(t, f.store).Run; r == nil || r.Status != run.Done {
+		t.Errorf("run = %+v, want done", r)
+	}
+}

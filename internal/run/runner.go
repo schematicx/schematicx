@@ -981,9 +981,8 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		if strings.HasPrefix(last, "I stopped:") {
 			return last, nil, nil
 		}
-		session := end.parser.SessionID()
-		if session == "" && start.resume != nil {
-			session = start.resume.session
+		if named := end.parser.SessionID(); named != "" {
+			session = named
 		}
 		if reminded || (session == "" && provider != definition.ProviderCodex) {
 			return "the agent ended its turn without calling finish", nil, nil
