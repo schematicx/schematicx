@@ -4,7 +4,7 @@ Conventions for this repo. Agents and people follow them in every change.
 
 **Check command:** `make check`. It runs, in order: `scripts/no-local-paths.sh`, the client's `npm ci` and build into `web/dist` (which `web/embed.go` embeds, so it comes before every Go step), `golangci-lint fmt --diff`, `golangci-lint run`, `sqlc diff`, `go test -race ./...`, `schematicx check` on the examples, then `make check-web`: `web/`'s types, vitest and oxlint, then `web/pixel-diff`'s tests, and it ends with the compare of the client against `design/refs/app.html` (`web/pixel-diff/check-design.mjs`, which fails when a state is above its mismatch limit and skips loudly without Chromium), so issues no longer need a separate "Done when" line for the compare. A change is done when `make check` passes; CI runs the same command.
 
-**No local details:** never write absolute paths from a machine (`/Users/<name>/…`, `/home/<name>/…`, `C:\Users\<name>\…`), user names or e-mail addresses into the repo. Use paths relative to the repo, or placeholders like `<repo>`. `scripts/no-local-paths.sh` fails the check on such paths.
+**No local details:** never write absolute paths from a machine (`/Users/<name>/…`, `/home/<name>/…`, `C:\Users\<name>\…`), user names or e-mail addresses into the repo. Use paths relative to the repo, or placeholders like `<repo>`. `scripts/no-local-paths.sh` fails the check on such paths and on e-mail addresses, other than placeholders at `example.com`/`.org`/`.net` or `<name>@<domain>`.
 
 **Go version:** `go 1.27` in `go.mod`, with `toolchain go1.27.5`. Move to each new Go release within a month of it.
 
