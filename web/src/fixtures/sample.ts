@@ -20,9 +20,9 @@ export const WORK_ITEMS: WorkItemSummary[] = [
 ];
 
 /** The pull requests GET /api/work-items answers for list items, by id; `waiting` marks one held for its merge. */
-export const LIST_PULL_REQUESTS: Record<string, { number: number; url: string; waiting?: boolean }> = {
+export const LIST_PULL_REQUESTS: Record<string, { number: number; url: string; waiting?: boolean; merged?: boolean }> = {
   'w-12': { number: 139, url: 'https://github.com/acme/layout-studio/pull/139' },
-  'w-10': { number: 133, url: 'https://github.com/acme/layout-studio/pull/133' },
+  'w-10': { number: 133, url: 'https://github.com/acme/layout-studio/pull/133', merged: true },
   'w-9': { number: 58, url: 'https://github.com/acme/billing/pull/58', waiting: true },
 };
 

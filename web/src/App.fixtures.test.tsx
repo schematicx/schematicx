@@ -244,4 +244,5 @@ test("Given the fixtures' prs route When it opens Then the page lists the work i
   const rows = within(screen.getByTestId("pr-list")).getAllByTestId(/^pr-row-/).map((row) => row.dataset.testid);
   expect(rows).toEqual(["pr-row-w-12", "pr-row-w-10", "pr-row-w-9"]);
   expect(screen.getByTestId("pr-state-w-9").textContent).toBe("Approved · waiting for you to merge");
+  expect(screen.getByTestId("pr-state-w-10").textContent).toBe("Merged");
 });

@@ -36,6 +36,17 @@ test("Given a work item waiting on its PR and one that is not When listing pull 
   ]);
 });
 
+test("Given a merged PR whose number the work item waits on When listing pull requests Then its PR is merged", () => {
+  // Given
+  const items = [item("w-1", "2026-12-03T09:00:00Z", { pr: { ...pr(11), merged: true }, waitingPr: 11 })];
+
+  // When
+  const rows = pullRequestRows(items);
+
+  // Then
+  expect(rows[0]?.state).toBe("merged");
+});
+
 test("Given a work item waiting on another PR than its own When listing pull requests Then its PR is open", () => {
   // Given
   const items = [item("w-1", "2026-12-03T09:00:00Z", { pr: pr(11), waitingPr: 9 })];

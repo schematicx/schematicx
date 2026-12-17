@@ -26,6 +26,7 @@ import (
 	"github.com/schematicx/schematicx/internal/httpapi"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/usage"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -748,6 +749,57 @@ func TestListWorkItems_AnswersEachItemsFactoryAndItsPROnlyWhenItHasOne(t *testin
 	}
 	if diff := cmp.Diff(want, shownItems); diff != "" {
 		t.Errorf("items (-want +got):\n%s", diff)
+	}
+}
+
+func TestListWorkItems_AnswersMergedOnlyForAPRRecordedAsMerged(t *testing.T) {
+	// Given G-1 with PR #12 recorded as merged, and G-2 with PR #4 that is not recorded
+	f := newServer(t)
+	runID := insertRunningRun(t, f)
+	if err := f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
+		t.Fatalf("set PR: %v", err)
+	}
+	if err := f.store.RecordPullRequestSize(t.Context(), usage.PullRequestSize{
+		Repo: "acme/widgets", Number: 12, MergeCommit: "abc", Title: "Widgets", MergedAt: start, ChangedLines: 3,
+	}); err != nil {
+		t.Fatalf("record size: %v", err)
+	}
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 3, Title: "Open", Body: "b", Author: "octocat",
+		IssueCreatedAt: start.Add(-time.Hour), Station: "implement", CreatedAt: start.Add(-time.Minute),
+	})
+	otherRun, _, err := f.store.StartRun(t.Context(), "G", 2, start.Add(-time.Minute),
+		entry(t, run.KindIssue, run.IssueData{Title: "Open"}, start.Add(-time.Minute)))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if err := f.store.SetPullRequest(t.Context(), otherRun, 4, "https://github.com/acme/widgets/pull/4"); err != nil {
+		t.Fatalf("set PR: %v", err)
+	}
+
+	// When getting the work items
+	code, body := getWorkItems(t, f)
+
+	// Then G-1's pr answers merged true and G-2's pr has no merged
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+	}
+	var got struct {
+		Items []struct {
+			ID string                     `json:"id"`
+			PR map[string]json.RawMessage `json:"pr"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("decode %q: %v", body, err)
+	}
+	merged := map[string]string{}
+	for _, item := range got.Items {
+		merged[item.ID] = string(item.PR["merged"])
+	}
+	want := map[string]string{"G-1": "true", "G-2": ""}
+	if diff := cmp.Diff(want, merged); diff != "" {
+		t.Errorf("merged by item (-want +got):\n%s", diff)
 	}
 }
 
