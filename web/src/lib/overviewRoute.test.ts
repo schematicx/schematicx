@@ -60,3 +60,62 @@ describe("overviewHash", () => {
     expect(route?.factory).toBe("a/b");
   });
 });
+
+describe("overviewRouteFromHash zoom", () => {
+  it("Given a hash without a zoom segment When parsed Then the zoom is null", () => {
+    // Given / When
+    const route = overviewRouteFromHash("#overview/factory=full");
+
+    // Then
+    expect(route?.zoom).toBeNull();
+  });
+
+  it("Given factory=full and zoom=80 When parsed Then the factory is full and the zoom is 80", () => {
+    // Given / When
+    const route = overviewRouteFromHash("#overview/factory=full/zoom=80");
+
+    // Then
+    expect(route).toEqual({ factory: "full", zoom: 80 });
+  });
+
+  it.each([
+    ["500", 200],
+    ["30", 50],
+  ])("Given zoom=%s outside 50 to 200 When parsed Then the zoom is clamped to %i", (value, clamped) => {
+    // Given / When
+    const route = overviewRouteFromHash(`#overview/factory=full/zoom=${value}`);
+
+    // Then
+    expect(route?.zoom).toBe(clamped);
+  });
+
+  it.each(["abc", "", "1.5", "-20", "12px"])("Given zoom=%s, not an integer When parsed Then the zoom is null", (value) => {
+    // Given / When
+    const route = overviewRouteFromHash(`#overview/zoom=${value}`);
+
+    // Then
+    expect(route?.zoom).toBeNull();
+  });
+});
+
+describe("overviewHash zoom", () => {
+  it("Given a factory and a zoom of 130 When the hash is built and parsed Then it reads back the factory and 130", () => {
+    // Given
+    const hash = overviewHash("core", 130);
+
+    // When
+    const route = overviewRouteFromHash(hash);
+
+    // Then
+    expect(hash).toBe("#overview/factory=core/zoom=130");
+    expect(route).toEqual({ factory: "core", zoom: 130 });
+  });
+
+  it("Given no factory and a zoom of 80 When the hash is built Then it is #overview/zoom=80", () => {
+    // Given / When
+    const hash = overviewHash(null, 80);
+
+    // Then
+    expect(hash).toBe("#overview/zoom=80");
+  });
+});
