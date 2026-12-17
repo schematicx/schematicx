@@ -42,6 +42,7 @@ export const EXPECT = {
   "edit-pending": "fe-pending",
   "edit-minimal": "fe-draft-dropped",
   "edit-saved": "fe-saved",
+  "edit-added": "fe-discard-ask",
 };
 
 export const targets = {
@@ -67,6 +68,7 @@ const LIVE = {
   "edit-problems": { exempt: TIP, steps: [click("fe-problems")] },
   "edit-change": { exempt: TIP, steps: [click("fe-save")] },
   "edit-minimal": { exempt: TIP },
+  "edit-added": { exempt: TIP, steps: [click("fe-discard")] },
   "edit-saved": {
     steps: [click("station-panel-edit"), click("fe-prompt-edit"), { type: "Sort the issue.", into: "testid", arg: "fe-prompt-text" }, click("fe-save")],
   },

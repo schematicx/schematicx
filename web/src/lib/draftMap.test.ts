@@ -127,19 +127,31 @@ test("Given a station file name with dashes and underscores When titling it Then
   expect(titles).toEqual(["Sign off", "Spec review"]);
 });
 
-test("Given a factory with a new-station already When adding a station Then the next free name is used, in file-name order", () => {
-  // Given Full with a station named new-station
+test("Given a factory with station-1 already When adding a station Then station-2 is added, in file-name order", () => {
+  // Given Full with one added station
   const withOne = addStation(FULL, "full").files;
 
   // When adding another
   const { files, name } = addStation(withOne, "full");
 
-  // Then it is new-station-2, leading to end with no prompt, placed by name
-  expect([name, files.stations.map((f) => f.name), files.stations[3]]).toEqual([
-    "new-station-2",
-    ["build", "implement", "new-station", "new-station-2", "review", "sign-off", "triage"],
-    { name: "new-station-2", path: "factories/full/stations/new-station-2.md", frontMatter: { next: "end" }, prompt: "", raw: "---\nnext: end\n---\n" },
+  // Then it is station-2, leading to end with no prompt, placed by name
+  expect([name, files.stations.map((f) => f.name), files.stations[5]]).toEqual([
+    "station-2",
+    ["build", "implement", "review", "sign-off", "station-1", "station-2", "triage"],
+    { name: "station-2", path: "factories/full/stations/station-2.md", frontMatter: { next: "end" }, prompt: "", raw: "---\nnext: end\n---\n" },
   ]);
+});
+
+test("Given station-1 deleted and station-2 kept When adding a station Then the free station-1 is used again", () => {
+  // Given a draft with only station-2 added
+  const twice = addStation(addStation(FULL, "full").files, "full").files;
+  const gap = deleteStation(twice, "station-1");
+
+  // When adding a station
+  const { name } = addStation(gap, "full");
+
+  // Then
+  expect(name).toBe("station-1");
 });
 
 test("Given a factory When deleting a station Then its file is gone and the change counts it", () => {

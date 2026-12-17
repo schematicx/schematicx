@@ -186,6 +186,11 @@
       "name": "edit-saved",
       "hash": "#overview/factory=full/saved/station=triage",
       "state": "Full after Save: “Saved” and Triage’s panel with Edit this station."
+    },
+    {
+      "name": "edit-added",
+      "hash": "#overview/factory=full/edit/draft=added/station=new-station/ask=discard",
+      "state": "A new station added, “1 station changed”, and “Discard all unsaved changes?”."
     }
   ]
 }

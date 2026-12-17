@@ -91,4 +91,5 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: 'edit-pending', hash: '#overview/factory=minimal/pending', shows: 'Minimal’s map with Edit factory and “Pull request opened” with its link.' },
   { name: 'edit-minimal', hash: '#overview/factory=minimal/edit/draft-dropped', shows: 'Minimal in edit mode, saved by pull request, with the dropped-draft note.' },
   { name: 'edit-saved', hash: '#overview/factory=full/saved/station=triage', shows: 'Full after Save: “Saved” and Triage’s panel with Edit this station.' },
+  { name: 'edit-added', hash: '#overview/factory=full/edit/draft=added/station=new-station/ask=discard', shows: 'A new station added, “1 station changed”, and “Discard all unsaved changes?”.' },
 ];
