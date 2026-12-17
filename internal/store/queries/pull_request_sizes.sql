@@ -19,3 +19,6 @@ ORDER BY w.repo, w.pr_number;
 SELECT w.id
 FROM work_items w
 JOIN pull_request_sizes s ON s.repo = w.repo AND s.number = w.pr_number;
+
+-- name: IsPullRequestMerged :one
+SELECT EXISTS (SELECT 1 FROM pull_request_sizes WHERE repo = ? AND number = ?);

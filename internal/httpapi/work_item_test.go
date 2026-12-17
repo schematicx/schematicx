@@ -11,6 +11,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/usage"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -27,10 +28,11 @@ type workItemDetailResponse struct {
 	WaitingOnSpawns *int `json:"waitingOnSpawns"`
 }
 
-// prWire mirrors the pr field of WorkItemDetailResponse in web/src/types.ts.
+// prWire mirrors the pr field of WorkItemWire in web/src/types.ts.
 type prWire struct {
 	Number int    `json:"number"`
 	URL    string `json:"url"`
+	Merged bool   `json:"merged,omitempty"`
 }
 
 // runWire mirrors RunWire in web/src/types.ts, with entries left as JSON objects.
@@ -377,6 +379,32 @@ func TestGetWorkItem_AnswersTheStoredPRWithItsNumberAndURL(t *testing.T) {
 		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
 	}
 	want := &prWire{Number: 12, URL: "https://github.com/acme/widgets/pull/12"}
+	if diff := cmp.Diff(want, decodeDetail(t, body).PR); diff != "" {
+		t.Errorf("pr (-want +got):\n%s", diff)
+	}
+}
+
+func TestGetWorkItem_AnswersMergedForAPRRecordedAsMerged(t *testing.T) {
+	// Given a session and G-1 whose PR #12 is recorded as merged
+	f := newServer(t)
+	runID := insertRunningRun(t, f)
+	if err := f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
+		t.Fatalf("set PR: %v", err)
+	}
+	if err := f.store.RecordPullRequestSize(t.Context(), usage.PullRequestSize{
+		Repo: "acme/widgets", Number: 12, MergeCommit: "abc", Title: "Widgets", MergedAt: start, ChangedLines: 3,
+	}); err != nil {
+		t.Fatalf("record size: %v", err)
+	}
+
+	// When getting G-1
+	code, body := getAuthed(t, f, "/api/work-items/G-1")
+
+	// Then its pr answers merged true
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
+	}
+	want := &prWire{Number: 12, URL: "https://github.com/acme/widgets/pull/12", Merged: true}
 	if diff := cmp.Diff(want, decodeDetail(t, body).PR); diff != "" {
 		t.Errorf("pr (-want +got):\n%s", diff)
 	}

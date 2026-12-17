@@ -182,7 +182,12 @@ function toListWire(item: WorkItemSummary): WorkItemWire {
   if (!pr) return wire;
   wire.pr = { number: pr.number, url: pr.url };
   if (pr.merged) wire.pr.merged = true;
-  if (pr.waiting) wire.waitingPr = pr.number;
+  // The status stays as the design's work items list draws it, which has no needs-input row.
+  if (pr.waiting) {
+    wire.waitingOn = 'github';
+    wire.waitingFor = 'pr_merged';
+    wire.waitingPr = pr.number;
+  }
   return wire;
 }
 

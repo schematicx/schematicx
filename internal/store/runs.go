@@ -815,7 +815,11 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 	}
 	detail := WorkItemDetail{Item: w, Seq: row.Seq, WaitFor: row.WaitFor}
 	if row.PrNumber.Valid {
-		detail.PR = &PullRequest{Number: int(row.PrNumber.Int64), URL: row.PrUrl.String}
+		merged, err := q.IsPullRequestMerged(ctx, IsPullRequestMergedParams{Repo: row.Repo, Number: row.PrNumber.Int64})
+		if err != nil {
+			return WorkItemDetail{}, fmt.Errorf("read work item %s: merged: %w", ref, err)
+		}
+		detail.PR = &PullRequest{Number: int(row.PrNumber.Int64), URL: row.PrUrl.String, Merged: merged}
 	}
 	agentRows, err := q.ListAgentRuns(ctx, row.ID)
 	if err != nil {

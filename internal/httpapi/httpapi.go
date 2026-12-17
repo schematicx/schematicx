@@ -278,8 +278,8 @@ func shownRun(item workitem.WorkItem, r *run.Run) *run.Run {
 const needsInput = "needs-input"
 
 // toWorkItemWire shows item at the state of r, its latest run: running, also while r waits on its spawns, needs-input
-// while r waits for the person or item is held by wait, done or failed.
-func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, now time.Time) workItemWire {
+// while r waits for the person or item is held by wait, done or failed, with its pull request pr, nil for none.
+func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, pr *store.PullRequest, now time.Time) workItemWire {
 	r = shownRun(item, r)
 	status := string(r.Status)
 	switch {
@@ -298,6 +298,7 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, now time.
 		Station:     item.Station,
 		Status:      status,
 		StartedAt:   formatTime(r.StartedAt),
+		PR:          toPRWire(pr),
 	}
 	if status == string(run.Running) {
 		elapsed := seconds(r.Elapsed(now))
@@ -324,8 +325,7 @@ func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
 	now := a.now()
 	items := make([]workItemWire, 0, len(stored))
 	for _, item := range stored {
-		wire := toWorkItemWire(item.Item, item.Run, heldWait{For: item.WaitFor, PR: item.WaitPR}, now)
-		wire.PR = toPRWire(item.PR)
+		wire := toWorkItemWire(item.Item, item.Run, heldWait{For: item.WaitFor, PR: item.WaitPR}, item.PR, now)
 		items = append(items, wire)
 	}
 	repos := a.workItems.Repos
@@ -424,8 +424,7 @@ func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
 	if d.PR != nil {
 		wait.PR = d.PR.Number
 	}
-	item := toWorkItemWire(d.Item, d.Run, wait, now)
-	item.PR = toPRWire(d.PR)
+	item := toWorkItemWire(d.Item, d.Run, wait, d.PR, now)
 	a.writeJSON(w, r, http.StatusOK, workItemDetailResponse{
 		workItemWire:    item,
 		Seq:             d.Seq,

@@ -38,6 +38,22 @@ func (q *Queries) InsertPullRequestSize(ctx context.Context, arg InsertPullReque
 	return err
 }
 
+const isPullRequestMerged = `-- name: IsPullRequestMerged :one
+SELECT EXISTS (SELECT 1 FROM pull_request_sizes WHERE repo = ? AND number = ?)
+`
+
+type IsPullRequestMergedParams struct {
+	Repo   string
+	Number int64
+}
+
+func (q *Queries) IsPullRequestMerged(ctx context.Context, arg IsPullRequestMergedParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, isPullRequestMerged, arg.Repo, arg.Number)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const listMergedWorkItemIDs = `-- name: ListMergedWorkItemIDs :many
 SELECT w.id
 FROM work_items w

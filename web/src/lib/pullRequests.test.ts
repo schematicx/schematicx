@@ -24,7 +24,7 @@ test("Given one work item with a PR and one without When listing pull requests T
 
 test("Given a work item waiting on its PR and one that is not When listing pull requests Then the first needs you and the second is open", () => {
   // Given
-  const waiting = item("w-2", "2026-12-03T10:00:00Z", { pr: pr(12), waitingPr: 12 });
+  const waiting = item("w-2", "2026-12-03T10:00:00Z", { pr: pr(12), waitingFor: "pr_merged", waitingPr: 12 });
   const open = item("w-1", "2026-12-03T09:00:00Z", { pr: pr(11) });
 
   // When
@@ -39,7 +39,7 @@ test("Given a work item waiting on its PR and one that is not When listing pull 
 
 test("Given a merged PR whose number the work item waits on When listing pull requests Then its PR is merged", () => {
   // Given
-  const items = [item("w-1", "2026-12-03T09:00:00Z", { pr: { ...pr(11), merged: true }, waitingPr: 11 })];
+  const items = [item("w-1", "2026-12-03T09:00:00Z", { pr: { ...pr(11), merged: true }, waitingFor: "pr_merged", waitingPr: 11 })];
 
   // When
   const rows = pullRequestRows(items);
@@ -48,9 +48,20 @@ test("Given a merged PR whose number the work item waits on When listing pull re
   expect(rows[0]?.state).toBe("merged");
 });
 
+test("Given a work item with waitingPr set but not held When listing pull requests Then its PR is open", () => {
+  // Given
+  const items = [item("w-1", "2026-12-03T09:00:00Z", { pr: pr(11), waitingPr: 11 })];
+
+  // When
+  const rows = pullRequestRows(items);
+
+  // Then
+  expect(rows[0]?.state).toBe("open");
+});
+
 test("Given a work item waiting on another PR than its own When listing pull requests Then its PR is open", () => {
   // Given
-  const items = [item("w-1", "2026-12-03T09:00:00Z", { pr: pr(11), waitingPr: 9 })];
+  const items = [item("w-1", "2026-12-03T09:00:00Z", { pr: pr(11), waitingFor: "pr_merged", waitingPr: 9 })];
 
   // When
   const rows = pullRequestRows(items);
@@ -89,8 +100,8 @@ test("Given a work item with a PR When listing pull requests Then its row starts
 const mixed = pullRequestRows([
   item("w-1", "2026-12-01T09:00:00Z", { pr: pr(11), title: "Snap guides between frames" }),
   item("w-2", "2026-12-02T09:00:00Z", { pr: { ...pr(12), merged: true }, title: "Add a CSV export" }),
-  item("w-3", "2026-12-03T09:00:00Z", { pr: pr(13), factory: "bugs", title: "Fix the typo" }),
-  item("w-4", "2026-12-04T09:00:00Z", { pr: pr(14), waitingPr: 14, title: "Retry flaky uploads" }),
+  item("w-3", "2026-12-03T09:00:00Z", { pr: pr(13), factory: "bugs", issue: 7, title: "Fix the typo" }),
+  item("w-4", "2026-12-04T09:00:00Z", { pr: pr(14), waitingFor: "person_approval", waitingPr: 14, title: "Retry flaky uploads" }),
 ]);
 
 const listedIds = (filters: Partial<typeof PULL_REQUESTS_START>) =>
@@ -124,6 +135,7 @@ test("Given PRs in two factories When listing one factory under All Then only th
 test.each([
   ["a PR number", "#12", ["w-2"]],
   ["a work item id", "W-3", ["w-3"]],
+  ["an issue number", "#7", ["w-3"]],
   ["a title in other case", "csv", ["w-2"]],
   ["text no row has", "zzz", []],
 ] as const)("Given PRs When searching all of them for %s Then the matching rows are listed", (_, q, ids) => {

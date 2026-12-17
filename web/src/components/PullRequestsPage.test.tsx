@@ -17,6 +17,7 @@ const FACTORIES: PullRequestFactory[] = [
 function row(id: string, number: number, state: PullRequestRow["state"], startedAt: string, factory = "full"): PullRequestRow {
   const workItem: WorkItemWire = {
     id, issue: 1, title: `Work item ${id}`, repo: "acme/billing", factory, station: "merge", status: "done", startedAt,
+    ...(state === "needs-you" ? { status: "needs-input", waitingOn: "github", waitingFor: "pr_merged", waitingPr: number } : {}),
   };
   const pr = { number, url: `https://github.com/acme/billing/pull/${number}` };
   return { pr, workItem, state, since: Date.parse(startedAt) };
@@ -48,6 +49,22 @@ test("Given two PR rows When the page renders Then each row shows its repo, numb
     ["acme/billing", "#58", "Approved · waiting for you to merge", "3h ago"],
     ["acme/billing", "#41", "In review", "2d ago"],
   ]);
+});
+
+test.each([
+  ["pr_merged", "Approved · waiting for you to merge"],
+  ["person_approval", "Waiting for your approval"],
+  ["person_reply", "Waiting for your reply"],
+] as const)("Given a PR row held for %s When the page renders Then its state reads %s", (waitingFor, text) => {
+  // Given
+  const held = row("w-2", 58, "needs-you", "2026-12-03T09:00:00Z");
+  const rows = [{ ...held, workItem: { ...held.workItem, waitingFor } }];
+
+  // When
+  renderPage(rows);
+
+  // Then
+  expect(screen.getByTestId("pr-state-w-2").textContent).toBe(text);
 });
 
 test("Given a merged PR row When the page renders Then its state reads Merged", () => {

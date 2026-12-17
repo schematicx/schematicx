@@ -3,7 +3,6 @@ import {
   pullRequestFactoryCounts,
   pullRequestStatusCounts,
   type PullRequestRow,
-  type PullRequestState,
 } from '../lib/pullRequests';
 import {
   PULL_REQUEST_SORTS,
@@ -12,6 +11,7 @@ import {
   type PullRequestsRoute,
 } from '../lib/pullRequestsRoute';
 import { agoText } from '../lib/time';
+import type { WorkItemWire } from '../types';
 import { FilterRow, type FilterPicker } from './FilterRow';
 
 /** A factory as the Factory picker lists it. */
@@ -45,11 +45,17 @@ const STATUS_DOTS: Record<PullRequestStatus, string | undefined> = {
 
 type MenuFlag = 'statusMenu' | 'factoryMenu' | 'sortMenu';
 
-const STATE_TEXT: Record<PullRequestState, string> = {
-  'needs-you': 'Approved · waiting for you to merge',
-  open: 'In review',
-  merged: 'Merged',
+const HELD_TEXT: Record<NonNullable<WorkItemWire['waitingFor']>, string> = {
+  pr_merged: 'Approved · waiting for you to merge',
+  person_approval: 'Waiting for your approval',
+  person_reply: 'Waiting for your reply',
 };
+
+function stateText({ state, workItem }: PullRequestRow): string {
+  if (state === 'merged') return 'Merged';
+  if (state === 'open' || workItem.waitingFor === undefined) return 'In review';
+  return HELD_TEXT[workItem.waitingFor];
+}
 
 function PrGlyph() {
   return (
@@ -75,7 +81,7 @@ function PullRequestRowView({ row, now }: { row: PullRequestRow; now: number }) 
           </a>
         </span>
         <span className="pr-sub">
-          <span className="pr-state" data-testid={`pr-state-${workItem.id}`}>{STATE_TEXT[state]}</span>
+          <span className="pr-state" data-testid={`pr-state-${workItem.id}`}>{stateText(row)}</span>
           <span className="pr-dot"> · </span>
           <a className="pr-work-item" data-testid={`pr-work-item-${workItem.id}`} href={`#work-item/${workItem.id}`}>
             {workItem.title}

@@ -1,7 +1,8 @@
 import type { WorkItemWire } from "../types";
 import type { PullRequestSort, PullRequestStatus } from "./pullRequestsRoute";
 
-/** `merged`: the PR is merged; `needs-you`: the work item waits for the person to merge this PR; `open`: in review. */
+/** `merged`: the PR is merged; `needs-you`: the work item is held for the person on this PR (its `waitingFor` says what
+ * for); `open`: in review. */
 export type PullRequestState = "merged" | "needs-you" | "open";
 
 export interface PullRequestRow {
@@ -18,7 +19,8 @@ export function pullRequestRows(items: WorkItemWire[]): PullRequestRow[] {
     .flatMap((workItem): PullRequestRow[] => {
       const { pr } = workItem;
       if (!pr) return [];
-      const state = pr.merged ? "merged" : workItem.waitingPr === pr.number ? "needs-you" : "open";
+      const held = workItem.waitingFor !== undefined && workItem.waitingPr === pr.number;
+      const state = pr.merged ? "merged" : held ? "needs-you" : "open";
       return [{ pr, workItem, state, since: Date.parse(workItem.startedAt) }];
     })
     .sort(byNewest);
@@ -55,11 +57,11 @@ export function pullRequestFactoryCounts(rows: PullRequestRow[], status: PullReq
 
 const byNewest = (a: PullRequestRow, b: PullRequestRow) => b.since - a.since || b.pr.number - a.pr.number;
 
-/** The rows whose `#<PR number>`, work item id or work item title contains the query, ignoring case. */
+/** The rows whose `#<PR number>`, work item id, `#<issue number>` or work item title contains the query, ignoring case. */
 function searched(rows: PullRequestRow[], q: string): PullRequestRow[] {
   const needle = q.trim().toLowerCase();
   if (needle === "") return rows;
-  return rows.filter(({ pr, workItem }) => [`#${pr.number}`, workItem.id, workItem.title].some((field) => field.toLowerCase().includes(needle)));
+  return rows.filter(({ pr, workItem }) => [`#${pr.number}`, workItem.id, ...(workItem.issue === 0 ? [] : [`#${workItem.issue}`]), workItem.title].some((field) => field.toLowerCase().includes(needle)));
 }
 
 /** What the list shows: the rows under the status in the factory (null for all) that match the search, in the sort. */
