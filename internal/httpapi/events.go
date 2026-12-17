@@ -31,8 +31,8 @@ type eventWire struct {
 // status, waiting too for a work item held at its station after its agent finished; then each new entry, move to the
 // next station and status change. A move or a waiting status leaves the stream open, for the next station's run, the
 // run going on after the reply, or the event that ends a hold. The stream ends after a done or failed status, or when
-// the request ends. An entry or status of a spawned agent carries {"agent":{"station":"review","number":2}}; its done or
-// failed status ends only that agent's run, so the stream goes on. An unknown id answers 404.
+// the request ends. An entry or status of a spawned agent carries {"agent":{"station":"review","number":2}}; its done
+// or failed status ends only that agent's run, so the stream goes on. An unknown id answers 404.
 func (a *api) workItemEvents(w http.ResponseWriter, r *http.Request) {
 	letter, number, ok := parseRef(r.PathValue("id"))
 	if !ok {

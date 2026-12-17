@@ -1261,8 +1261,10 @@ test("Given a spawned review that asked the person When the person replies in it
     ...SPAWNER_ITEM,
     agents: SPAWNER_ITEM.agents.map((a) => (a.number === 1 && a.parent ? { ...a, status: "waiting" as const } : a)),
   };
+  const askedRun = { startedAt: "2026-12-03T14:22:00Z", elapsedSeconds: 60, entries: [REVIEW_MESSAGE, QUESTION] };
   renderSpawnChat("review-1", streams.factory, {
     "GET /api/work-items/w-2": { status: 200, body: asking },
+    "GET /api/work-items/w-2/agents/Review/1": { status: 200, body: askedRun },
     "POST /api/work-items/w-2/agents/Review/1/reply": () => {
       replied = true;
       return { status: 202 };
@@ -1274,4 +1276,44 @@ test("Given a spawned review that asked the person When the person replies in it
 
   // Then
   await waitFor(() => expect(replied).toBe(true));
+});
+
+test("Given a spawned agent waiting on its own spawns When its chat opens Then it offers no reply box", async () => {
+  // Given
+  const streams = fakeStreams();
+  const nested: WorkItemDetailResponse = {
+    ...SPAWNER_ITEM,
+    agents: SPAWNER_ITEM.agents.map((a) => (a.number === 1 && a.parent ? { ...a, status: "waiting" as const } : a)),
+  };
+
+  // When
+  renderSpawnChat("review-1", streams.factory, { "GET /api/work-items/w-2": { status: 200, body: nested } });
+
+  // Then
+  await waitFor(() => expect(screen.getByTestId("agent-sub").textContent).toContain("waiting"));
+  expect(screen.queryByTestId("agent-composer")).toBeNull();
+});
+
+test("Given the chat of the only review When a second review appears under the same address Then the first review's chat is gone until the second's loads", async () => {
+  // Given
+  const streams = fakeStreams();
+  const review1 = SPAWNER_ITEM.agents[1]!;
+  const one: WorkItemDetailResponse = { ...SPAWNER_ITEM, agents: [SPAWNER_ITEM.agents[0]!, review1] };
+  const two: WorkItemDetailResponse = { ...SPAWNER_ITEM, seq: 3 };
+  let answer = one;
+  const second = deferred();
+  renderSpawnChat("review", streams.factory, {
+    "GET /api/work-items/w-2": () => ({ status: 200, body: answer }),
+    "GET /api/work-items/w-2/agents/Review/2": () => second.answer,
+  });
+  await waitFor(() => expect(screen.getByTestId("agent-title").textContent).toBe("Review"));
+  streams.open();
+
+  // When
+  answer = two;
+  streams.send({ type: "status", seq: 3, status: "running", agent: { station: "Review", number: 2 } });
+
+  // Then
+  await waitFor(() => expect(screen.queryByTestId("agent-title")).toBeNull());
+  expect(screen.queryByText("The export reads well.")).toBeNull();
 });

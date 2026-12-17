@@ -139,7 +139,7 @@ export interface AgentRefWire {
  */
 export type WorkItemEventWire =
   | { type: "entry"; seq: number; entry: RunEntryWire; agent?: AgentRefWire }
-  /** A main-line "waiting" status leaves the stream open; its "done" and "failed" end it. A spawned agent's end none. */
+  /** A main-line "waiting" leaves the stream open; its "done" and "failed" end it. A spawned agent's end none. */
   | { type: "status"; seq: number; status: AgentStatusWire; agent?: AgentRefWire }
   /**
    * The work item moved on to `station`, where its agent `number` is queued; the stream goes on with that run. `number`

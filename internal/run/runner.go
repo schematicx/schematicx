@@ -521,7 +521,8 @@ func (r *Runner) worktreePath(ref string, spawnRunID int64) string {
 	return filepath.Join(r.Home, "worktrees", fmt.Sprintf("%s-spawn-%d", ref, spawnRunID))
 }
 
-// removeWorktree removes worktree, a run's worktree of the work item ref, from the clone of repo, when it is still there.
+// removeWorktree removes worktree, a run's worktree of the work item ref, from the clone of repo, when it is still
+// there.
 func (r *Runner) removeWorktree(ctx context.Context, repo, ref, worktree string) {
 	if _, err := os.Stat(worktree); errors.Is(err, fs.ErrNotExist) {
 		return

@@ -280,7 +280,8 @@ const (
 var writingTools = []definition.Tool{{Name: "Edit"}, {Name: "Write"}, {Name: "Bash"}}
 
 // withWritingSpawns makes f's factory a build station that may spawn at implement, an implement station with
-// writingTools and open_pr and push_branch that may spawn at fix, and a fix station with writingTools, with G-1 at build.
+// writingTools and open_pr and push_branch that may spawn at fix, and a fix station with writingTools, with G-1 at
+// build.
 func withWritingSpawns(t *testing.T, f fixture) {
 	t.Helper()
 	implementTools := append(slices.Clone(writingTools), definition.Tool{Name: "open_pr"}, definition.Tool{Name: "push_branch"})
@@ -540,9 +541,9 @@ func TestSpawn_ResumesTheSpawnerWithAFailedSpawnsReasonWhileTheWorkItemStaysAtBu
 }
 
 // askingSpawnClaude puts a claude first on PATH, writing what it sees into dir. Build, started fresh, spawns a label
-// review and waits; resumed, it notes its prompt in build-prompt and finishes. The review notes its branch and folder in
-// review-start and asks the person; resumed with the reply, it notes its --resume, branch and folder in review-resume
-// and finishes approved, the answer in finish.
+// review and waits; resumed, it notes its prompt in build-prompt and finishes. The review notes its branch and folder
+// in review-start and asks the person; resumed with the reply, it notes its --resume, branch and folder in
+// review-resume and finishes approved, the answer in finish.
 func askingSpawnClaude(t *testing.T, dir string) {
 	t.Helper()
 	note := `echo "$(git symbolic-ref --short HEAD) $(pwd)" > '` + dir + `/`

@@ -211,7 +211,10 @@ function OtherAgentChat({ api, item, agent, offline, onReply }: OtherAgentChatPr
   if (!answer) return unreachable ? <OfflineBanner /> : null;
   if (answer.kind === "not-found") return <WorkItemPage item={null} />;
   const chat = toAgentChat(issue, answer.run);
-  return <AgentChat item={item} agent={agent} chat={chat} offline={offline || unreachable} onReply={onReply} />;
+  // A waiting spawned agent asked the person only when its last entry is its question; else it waits on its spawns.
+  const asked = agent.status === "waiting" && answer.run.entries.at(-1)?.kind === "question";
+  const replyTo = asked ? onReply : undefined;
+  return <AgentChat item={item} agent={agent} chat={chat} offline={offline || unreachable} onReply={replyTo} />;
 }
 
 // The current agent's reply: resolves to why it was not sent, or null once the server took it.
@@ -243,7 +246,9 @@ function Chat({ api, id, agent: param, scrollTo }: { api: Api; id: string; agent
   if (item === undefined) return offline ? <OfflineBanner /> : null;
   if (!item || !agent) return <WorkItemPage item={null} />;
   if (agent !== item.agents.findLast((a) => !a.parent)) {
-    return <OtherAgentChat api={api} item={item} agent={agent} offline={offline} onReply={agent.parent ? reply : undefined} />;
+    const key = `${agent.station}-${agent.number}`;
+    const onReply = agent.parent ? reply : undefined;
+    return <OtherAgentChat key={key} api={api} item={item} agent={agent} offline={offline} onReply={onReply} />;
   }
   return (
     <AgentChat item={item} offline={offline} scrollTo={scrollTo} onRetry={() => void retry()} retryFailed={failed} onReply={reply} />

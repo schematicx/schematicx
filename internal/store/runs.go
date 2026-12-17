@@ -298,10 +298,10 @@ func parkRunWithEntry(ctx context.Context, q *Queries, runID int64, question run
 	return entrySeq, waitSeq, nil
 }
 
-// ReplyToRun stores text as the reply to the latest run of agent agentNumber at station of the work item
-// letter-number, pending for the runner, and appends the reply entry, in one transaction, returning the entry's seq
-// and whether the agent is a spawned one. A run that is not waiting, or whose reply is already pending, answers run.ErrStatusDiffers; an unknown work item or
-// agent answers ErrNotFound.
+// ReplyToRun stores text as the reply to the latest run of agent agentNumber at station of the work item letter-number,
+// pending for the runner, and appends the reply entry, in one transaction, returning the entry's seq and whether the
+// agent is a spawned one. A run that is not waiting, or whose reply is already pending, answers run.ErrStatusDiffers;
+// an unknown work item or agent answers ErrNotFound.
 func (s *Store) ReplyToRun(ctx context.Context, letter string, number int, station string, agentNumber int,
 	reply run.Entry, text string,
 ) (seq int64, spawned bool, err error) {

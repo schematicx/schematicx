@@ -40,8 +40,8 @@ func spawnCalls(station string, n int) string {
 	return strings.Join(lines, "\n")
 }
 
-// turnsClaude puts a claude first on PATH whose spawner runs turns[k] on its (k+1)-th start, fresh or resumed, and whose
-// spawned agents finish at once.
+// turnsClaude puts a claude first on PATH whose spawner runs turns[k] on its (k+1)-th start, fresh or resumed, and
+// whose spawned agents finish at once.
 func turnsClaude(t *testing.T, turns ...string) {
 	t.Helper()
 	count := filepath.Join(t.TempDir(), "turns")
@@ -164,8 +164,8 @@ func TestSpawn_RefusesTheThirteenthSpawnOfAnAgentCountingCollectedOnes(t *testin
 	}
 }
 
-// withReviewSpawns makes f's factory a build station that may spawn at review, which lists read_pr and cannot write, and
-// at implement, which is not a review station, with G-1 at build.
+// withReviewSpawns makes f's factory a build station that may spawn at review, which lists read_pr and cannot write,
+// and at implement, which is not a review station, with G-1 at build.
 func withReviewSpawns(t *testing.T, f fixture) {
 	t.Helper()
 	withStations(t, f,

@@ -292,8 +292,10 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, now time.
 }
 
 // listWorkItems handles GET /api/work-items: every work item newest first, at the state of its latest run (status
-// running, also while its agent waits on the agents it spawned, needs-input while its agent waits for the person or it is held at its station after its agent finished, with
-// waitingOn, waitingFor and waitingPr then, done or failed; elapsedSeconds only when running), with the repositories, the factory and trigger labels and whether GitHub can be read.
+// running, also while its agent waits on the agents it spawned, needs-input while its agent waits for the person or it
+// is held at its station after its agent finished, with waitingOn, waitingFor and waitingPr then, done or failed;
+// elapsedSeconds only when running), with the repositories, the factory and trigger labels and whether GitHub can be
+// read.
 func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
 	stored, err := a.store.ListWorkItemsWithRuns(r.Context())
 	if err != nil {
@@ -366,12 +368,12 @@ func toPRWire(pr *store.PullRequest) *prWire {
 
 // getWorkItem handles GET /api/work-items/{id}, where id is a reference such as G-12 in either letter case: the work
 // item at the state of its latest run, its change count, that run with its entries, its agents, one per visit to a
-// station, oldest first, each at the state of its latest run (running, waiting for the person, done or failed), and
-// its PR when one is stored. A spawned agent carries its parent, the agent that spawned it, and its title, and shows
-// queued until it starts. waitingOnSpawns counts the spawns the latest run has not collected while it waits on them. The run's entries include a question entry {kind: "question", text, at} for each question
-// its agent asked the person. A work item without a run
-// yet shows a running run without entries, started when it was admitted, and one running agent at its station, number
-// 1. An unknown id answers 404.
+// station, oldest first, each at the state of its latest run (running, waiting for the person, done or failed), and its
+// PR when one is stored. A spawned agent carries its parent, the agent that spawned it, and its title, and shows queued
+// until it starts. waitingOnSpawns counts the spawns the latest run has not collected while it waits on them. The run's
+// entries include a question entry {kind: "question", text, at} for each question its agent asked the person. A work
+// item without a run yet shows a running run without entries, started when it was admitted, and one running agent at
+// its station, number 1. An unknown id answers 404.
 func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
 	letter, number, ok := parseRef(r.PathValue("id"))
 	if !ok {

@@ -19,7 +19,10 @@ export interface AgentChatProps {
   onRetry?: () => void;
   /** The last Retry did not reach the server. */
   retryFailed?: boolean;
-  /** Sends the person's reply to the shown agent, the current one or a spawned one, while it waits; resolves to why it was not sent, or null once it was. */
+  /**
+   * Sends the person's reply to the shown agent, the current one or a spawned one that asked them; resolves to why it
+   * was not sent, or null once it was. A spawned agent that did not ask is given none.
+   */
   onReply?: (text: string) => Promise<string | null>;
 }
 
@@ -205,7 +208,7 @@ export function AgentChat({ item, agent, chat, offline = false, scrollTo, onRetr
   const [sent, setSent] = useState<{ text: string; after: number } | null>(null);
   const shownSent = sent !== null && entries.length <= sent.after ? sent.text : null;
   const spawned = shown?.parent !== undefined;
-  const waitsForPerson = isCurrent ? status === 'waiting' && !item.waitingOnGitHub : spawned && status === 'waiting';
+  const waitsForPerson = isCurrent ? status === 'waiting' && !item.waitingOnGitHub : spawned;
   const replyTo = waitsForPerson ? onReply : undefined;
   const reply = async (send: (text: string) => Promise<string | null>, text: string) => {
     const after = entries.length;
