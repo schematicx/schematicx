@@ -58,6 +58,20 @@ func TestMoveLabels_AddsTheNewStationsLabelThenRemovesTheOldOne(t *testing.T) {
 	}
 }
 
+func TestMoveLabels_LabelsNothingForAWorkItemWithNoIssue(t *testing.T) {
+	// Given a labeler and G-4, scheduled by sweep with no issue
+	labels := &fakeLabeler{}
+	scheduled := workitem.WorkItem{Letter: "G", Number: 4, Repo: "acme/widgets", ScheduledBy: "sweep"}
+
+	// When moving G-4 from build to end
+	workitem.MoveLabels(t.Context(), labels, slog.New(slog.DiscardHandler), scheduled, "build", "end")
+
+	// Then no label call is made
+	if len(labels.calls) != 0 {
+		t.Errorf("label calls = %q, want none", labels.calls)
+	}
+}
+
 func TestMoveLabels_AMoveToEndAddsFactoryDone(t *testing.T) {
 	// Given a labeler
 	labels := &fakeLabeler{}

@@ -251,9 +251,7 @@ func TestRunVisitsMigration_PutsEachEarlierRunAtItsWorkItemsStationAsAgentOne(t 
 	if err != nil {
 		t.Fatalf("open at 0009: %v", err)
 	}
-	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 7, admitted)); err != nil {
-		t.Fatalf("insert work item: %v", err)
-	}
+	insertWorkItemAtSchema(t, s)
 	runID := insertRunAtSchema(t, s, "done")
 	if err := s.Close(); err != nil {
 		t.Fatalf("close: %v", err)
@@ -266,6 +264,19 @@ func TestRunVisitsMigration_PutsEachEarlierRunAtItsWorkItemsStationAsAgentOne(t 
 	d := detail(t, s)
 	if d.Run == nil || d.Run.ID != runID || d.Run.Station != "implement" || d.Run.Number != 1 {
 		t.Errorf("run = %+v, want run %d at implement number 1", d.Run, runID)
+	}
+}
+
+// insertWorkItemAtSchema stores G-1 for acme/widgets#7 in SQL the 0004 schema has, since InsertWorkItem sets columns
+// later migrations add.
+func insertWorkItemAtSchema(t *testing.T, s *Store) {
+	t.Helper()
+	w := newWorkItem("g", "acme/widgets", 7, admitted)
+	if _, err := s.writer.ExecContext(t.Context(), "INSERT INTO work_items (factory, letter, number, repo, "+
+		"issue_number, title, body, author, issue_created_at, station, created_at) "+
+		"VALUES (?, 'G', 1, ?, ?, ?, ?, ?, ?, ?, ?)", w.Factory, w.Repo, w.Issue, w.Title, w.Body, w.Author,
+		formatTime(w.IssueCreatedAt), w.Station, formatTime(w.CreatedAt)); err != nil {
+		t.Fatalf("insert work item: %v", err)
 	}
 }
 
@@ -292,9 +303,7 @@ func TestQueuedRunsMigration_KeepsTheRunsAndTheirEntries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open at 0005: %v", err)
 	}
-	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 7, admitted)); err != nil {
-		t.Fatalf("insert work item: %v", err)
-	}
+	insertWorkItemAtSchema(t, s)
 	// StartRun and EndRun set columns later migrations add, so the run is stored in SQL the 0005 schema has.
 	runID := insertRunAtSchema(t, s, "failed")
 	if _, err := s.writer.ExecContext(t.Context(), "UPDATE runs SET failure_reason = 'boom' WHERE id = ?",
@@ -960,9 +969,7 @@ func TestRunWaitingMigration_KeepsEveryColumnOfTheRunsAndTheirEntries(t *testing
 	if err != nil {
 		t.Fatalf("open at 0011: %v", err)
 	}
-	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 7, admitted)); err != nil {
-		t.Fatalf("insert work item: %v", err)
-	}
+	insertWorkItemAtSchema(t, s)
 	runID := insertRunAtSchema(t, s, "done")
 	if _, err := s.writer.ExecContext(t.Context(), "UPDATE runs SET failure_reason = 'none', input_tokens = 5, "+
 		"output_tokens = 6, mcp_token_hash = 'hash', finish_summary = 'Did it.', finish_short = 'did it', "+

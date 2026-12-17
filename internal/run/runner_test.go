@@ -88,6 +88,17 @@ func newFaultFixture(t *testing.T, faults func(*faultStore)) fixture {
 // newFixtureWithStore is newFixtureWithBody with the runner's store made by wrap from the real one; nil uses it as is.
 func newFixtureWithStore(t *testing.T, stationModel, body string, wrap func(*store.Store) run.Store) fixture {
 	t.Helper()
+	return newFixtureForItem(t, stationModel, workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button",
+		Body: body, Author: "octocat", IssueCreatedAt: now.Add(-time.Hour),
+		Station: "implement", CreatedAt: now.Add(-time.Minute),
+	}, wrap)
+}
+
+// newFixtureForItem is newFixtureWithStore with item stored as G-1.
+func newFixtureForItem(t *testing.T, stationModel string, item workitem.WorkItem, wrap func(*store.Store) run.Store,
+) fixture {
+	t.Helper()
 	clone := cloneWithOrigin(t)
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -99,12 +110,7 @@ func newFixtureWithStore(t *testing.T, stationModel, body string, wrap func(*sto
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	_, err = s.InsertWorkItem(t.Context(), workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button",
-		Body: body, Author: "octocat", IssueCreatedAt: now.Add(-time.Hour),
-		Station: "implement", CreatedAt: now.Add(-time.Minute),
-	})
-	if err != nil {
+	if _, err := s.InsertWorkItem(t.Context(), item); err != nil {
 		t.Fatalf("insert work item: %v", err)
 	}
 	def := definition.Definition{Factories: []definition.Factory{{
