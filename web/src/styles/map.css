@@ -194,3 +194,33 @@
 .ov-missing {
   padding-top: 248px;
 }
+
+.zoom {
+  position: absolute;
+  right: 22px;
+  bottom: 20px;
+  z-index: 3;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--bg-panel);
+  box-shadow: 0 0 0 1px var(--hair), 0 2px 8px var(--pop-shadow);
+}
+.zoom button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  min-width: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--t2);
+  font-size: 15px;
+  cursor: pointer;
+}
+.zoom button.txt {
+  font-size: 12px;
+}

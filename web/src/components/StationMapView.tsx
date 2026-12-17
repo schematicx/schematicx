@@ -8,9 +8,18 @@ export interface StationMapViewProps {
   /** The name of the selected station, drawn with a ring. */
   selected?: string | null;
   onSelectStation?: (name: string) => void;
+  /** The map's pan in pixels and its zoom in percent; none draws it unmoved at 100%. */
+  view?: MapView;
 }
 
-const MAP_LEFT = 38;
+export interface MapView {
+  zoom: number;
+  x: number;
+  y: number;
+}
+
+/** The map's left inset in the canvas, kept on both sides when the map is fitted to it. */
+export const MAP_LEFT = 38;
 const MAP_TOP = 40;
 const CHIPS_SHOWN = 2;
 
@@ -50,11 +59,14 @@ function Chips({ station, here }: { station: string; here: WorkItemSummary[] }) 
   );
 }
 
+const transformOf = (view: MapView | undefined) =>
+  view === undefined || (view.zoom === 100 && view.x === 0 && view.y === 0) ? undefined : `translate(${view.x}px, ${view.y}px) scale(${view.zoom / 100})`;
+
 /** One factory's map: its station cards with their work items as chips, the lines between them and START markers. */
-export function StationMapView({ map, workItems, selected = null, onSelectStation }: StationMapViewProps) {
+export function StationMapView({ map, workItems, selected = null, onSelectStation, view }: StationMapViewProps) {
   const at = (name: string) => workItems.filter((item) => item.station === name);
   return (
-    <div className="map" data-testid="fe-map" style={{ left: MAP_LEFT, top: MAP_TOP, width: map.width, height: map.height }}>
+    <div className="map" data-testid="fe-map" style={{ left: MAP_LEFT, top: MAP_TOP, width: map.width, height: map.height, transform: transformOf(view) }}>
       <svg className="edges" width={map.width} height={map.height} aria-hidden="true">
         <defs>
           <marker id="map-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">

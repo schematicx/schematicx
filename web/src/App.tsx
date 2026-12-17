@@ -227,8 +227,9 @@ function Chat({ api, id, agent: param, scrollTo }: { api: Api; id: string; agent
 function Pages({ api }: { api: Api }) {
   const route = useRoute();
   if (route.page === "overview") {
-    const factory = overviewRouteFromHash(window.location.hash)?.factory ?? null;
-    return <FactoryMapPage key={factory ?? ""} api={api} factoryKey={factory} />;
+    const overview = overviewRouteFromHash(window.location.hash);
+    const factory = overview?.factory ?? null;
+    return <FactoryMapPage key={factory ?? ""} api={api} factoryKey={factory} zoom={overview?.zoom ?? null} />;
   }
   if (route.page === "work-item") {
     if (!route.id) return <WorkItemPage item={null} />;
