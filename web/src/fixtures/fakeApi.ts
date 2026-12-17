@@ -5,6 +5,7 @@ import type { Route } from "../router";
 import type {
   AgentWire,
   EditRequest,
+  FactoryLayout,
   FactoryMapResponse,
   RunEntryWire,
   RunWire,
@@ -24,10 +25,12 @@ import {
   FACTORY_WORK_ITEMS,
   GITHUB_ERROR,
   GITHUB_WAITS,
+  MOVED_LAYOUT,
   PENDING_EDIT,
   REPOSITORIES,
   SAVE_PROBLEMS,
   SCHEDULED_ITEM,
+  SHAPED_LAYOUT,
   SPAWN_WAITS,
   TRIGGER_LABEL,
   WORK_ITEMS,
@@ -238,6 +241,50 @@ function factoriesAnswer(route: Route): Answer {
   return { status: 200, body };
 }
 
+// Full's stored layout starts as the moved sample with `layout=moved` and the shaped one with `layout=shaped`; otherwise,
+// and for every other factory, nothing is stored. A PUT stores its body and a DELETE forgets it, for later GETs; a
+// DELETE of one of the factory's lines forgets that line's shape.
+function layoutAnswers(route: Route): RouteTable {
+  const samples: Record<string, FactoryLayout> = { moved: MOVED_LAYOUT, shaped: SHAPED_LAYOUT };
+  const chosen = route.params.layout;
+  const full = chosen !== undefined && Object.hasOwn(samples, chosen) ? samples[chosen]! : EMPTY_LAYOUT;
+  const stored = new Map(FACTORIES.map((factory) => [factory.key, factory.key === "full" ? full : EMPTY_LAYOUT]));
+  return Object.fromEntries(
+    FACTORIES.flatMap((factory): [string, RouteTable[string]][] => {
+      const path = `/api/factories/${factory.key}/layout`;
+      return [
+        [`GET ${path}`, () => ({ status: 200, body: stored.get(factory.key) })],
+        [
+          `PUT ${path}`,
+          ({ body }) => {
+            stored.set(factory.key, body as FactoryLayout);
+            return { status: 200, body };
+          },
+        ],
+        [
+          `DELETE ${path}`,
+          () => {
+            stored.set(factory.key, EMPTY_LAYOUT);
+            return { status: 204 };
+          },
+        ],
+        ...FACTORY_GRAPHS[factory.key]!.edges.map(({ from, to }): [string, RouteTable[string]] => [
+          `DELETE ${path}/lines/${encodeURIComponent(`${from}>${to}`)}`,
+          () => {
+            const { pos, lines } = stored.get(factory.key)!;
+            const rest = { ...lines };
+            delete rest[`${from}>${to}`];
+            stored.set(factory.key, { pos, lines: rest });
+            return { status: 204 };
+          },
+        ]),
+      ];
+    }),
+  );
+}
+
+const EMPTY_LAYOUT: FactoryLayout = { pos: {}, lines: {} };
+
 function unknownFactoryAnswer(route: Route): Record<string, Answer> {
   const key = route.page === "overview" ? route.params.factory : undefined;
   if (key === undefined || FACTORIES.some((f) => f.key === key)) return {};
@@ -268,6 +315,7 @@ function quietStreams(failing: boolean): StreamFactory {
  * A work item's event stream opens and stays quiet; with the flag `offline` it fails at once, so the chat polls.
  * GET /api/factories lists FACTORIES, and each one's map answers from FACTORY_GRAPHS and FACTORY_WORK_ITEMS; any other
  * key answers 404. Each factory's station files answer from FACTORY_STATIONS, and its edits as definitionAnswers says.
+ * Each factory's stored layout answers as layoutAnswers says.
  */
 export function fakeApi(route: Route): Api {
   const state = route.params.state;
@@ -282,6 +330,7 @@ export function fakeApi(route: Route): Api {
       "GET /api/factories": factoriesAnswer(route),
       ...factoryMapAnswers(),
       ...definitionAnswers(route),
+      ...layoutAnswers(route),
       ...unknownFactoryAnswer(route),
       ...workItemAnswer(route),
     }),

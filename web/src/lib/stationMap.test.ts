@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { MapEdgeWire, MapStationWire } from "../types";
+import type { FactoryLayout, LineShape, MapEdgeWire, MapStationWire } from "../types";
 import { CARD_H, CARD_W, stationMap, type MapCard, type Point } from "./stationMap";
 
 type Map = ReturnType<typeof stationMap>;
@@ -319,6 +319,94 @@ describe("stationMap", () => {
 
       // Then
       expect(map.arrows.map((a) => `${a.from}>${a.to}`).sort()).toEqual([...forwardEdges.map((e) => `${e.from}>${e.to}`), "c>ghost"].sort());
+    });
+  });
+
+  describe("a stored layout", () => {
+    const build0 = () => card(stationMap(STATIONS, EDGES), "build");
+    const lines = (key: string, shape: LineShape): FactoryLayout => ({ pos: {}, lines: { [key]: shape } });
+
+    it.each<[string, FactoryLayout, string, { x: number; y: number }]>([
+      ["fix at a stored position", { pos: { fix: [700, 410] }, lines: {} }, "fix", { x: 700, y: 410 }],
+      ["a position for a station the factory lacks", { pos: { ghost: [700, 410] }, lines: {} }, "fix", { x: 520, y: 380 }],
+      ["only a line shape", lines("merge>build", { c: [[355, 500]] }), "fix", { x: 520, y: 380 }],
+    ])("Given %s When laid out Then the card is drawn where the layout says, or where it is computed", (_name, layout, name, want) => {
+      // Given
+      const stored = layout;
+
+      // When
+      const map = stationMap(STATIONS, EDGES, stored);
+
+      // Then
+      expect({ x: card(map, name).x, y: card(map, name).y }).toEqual(want);
+    });
+
+    it.each<[string, LineShape, Point[]]>([
+      [
+        "corners under the map and both ends chosen",
+        { c: [[355, 500], [835, 500]], a0: { side: "b", t: 0.5 }, a1: { side: "r", t: 0.25 } },
+        [{ x: 355, y: 298 }, { x: 355, y: 500 }, { x: 835, y: 500 }, { x: 910, y: 239.5 }],
+      ],
+      [
+        "corners under the map and no ends chosen",
+        { c: [[355, 500], [835, 500]] },
+        [{ x: 355, y: 298 }, { x: 355, y: 500 }, { x: 835, y: 500 }, { x: 835, y: 298 }],
+      ],
+      ["no corners and no ends chosen", { c: [] }, [{ x: 430, y: 259 }, { x: 760, y: 259 }]],
+    ])("Given the merge to build line stored with %s When laid out Then its path runs from end to end through the corners", (_name, shape, want) => {
+      // Given
+      const layout = lines("merge>build", shape);
+
+      // When
+      const map = stationMap(STATIONS, EDGES, layout);
+
+      // Then
+      expect(arrow(map, "merge", "build").points).toEqual(want);
+    });
+
+    it.each<[string, [number, number]]>([
+      ["a little lower", [build0().x, build0().y + 60]],
+      ["a little to the right", [build0().x + 37, build0().y]],
+      ["between rows and columns", [build0().x - 101, build0().y + 83]],
+    ])("Given build moved %s off its grid place When laid out Then each of its lines meets it on its edge at a right angle", (_name, at) => {
+      // Given
+      const layout: FactoryLayout = { pos: { build: at }, lines: {} };
+
+      // When
+      const map = stationMap(STATIONS, EDGES, layout);
+
+      // Then
+      const build = card(map, "build");
+      for (const a of map.arrows.filter((x) => x.from === "build" || x.to === "build")) {
+        const end = a.from === "build" ? a.points[0]! : a.points.at(-1)!;
+        expect(onEdge(build, end), `${a.from}>${a.to} ends at ${end.x},${end.y}`).toBe(true);
+        const square = a.points.slice(1).every((p, i) => p.x === a.points[i]!.x || p.y === a.points[i]!.y);
+        expect(square, `${a.from}>${a.to} is ${a.d}`).toBe(true);
+      }
+    });
+
+    it("Given a stored line for one edge When laid out Then the other edges keep their computed paths", () => {
+      // Given
+      const layout = lines("merge>build", { c: [[355, 500], [835, 500]] });
+
+      // When
+      const map = stationMap(STATIONS, EDGES, layout);
+
+      // Then
+      const computed = stationMap(STATIONS, EDGES);
+      const others = (m: Map) => m.arrows.filter((a) => !(a.from === "merge" && a.to === "build")).map((a) => a.d);
+      expect(others(map)).toEqual(others(computed));
+    });
+
+    it("Given a stored line whose corner lies below every card When laid out Then the map grows to hold it", () => {
+      // Given
+      const layout = lines("merge>build", { c: [[355, 900], [835, 900]] });
+
+      // When
+      const map = stationMap(STATIONS, EDGES, layout);
+
+      // Then
+      expect(map.height).toBe(900 + 150);
     });
   });
 });

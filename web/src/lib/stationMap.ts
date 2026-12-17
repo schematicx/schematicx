@@ -1,4 +1,4 @@
-import type { MapEdgeWire, MapStationWire } from "../types";
+import type { FactoryLayout, LayoutEnd, LineShape, MapEdgeWire, MapStationWire } from "../types";
 
 export const CARD_W = 150;
 export const CARD_H = 78;
@@ -204,6 +204,37 @@ function route(a: MapCard, b: MapCard, order: (name: string) => number, hasRever
   return { points: [{ x: ax, y: a.y }, { x: ax, y: turn }, { x: enter, y: turn }, { x: enter, y: b.y + CARD_H }], labelX: mid(ax, bx), labelY: turn };
 }
 
+const onGrid = (card: MapCard) => card.x === ORIGIN_X + card.col * PITCH_X && card.y === ORIGIN_Y + card.row * PITCH_Y;
+
+// A square route between the facing edges of two cards wherever they are: down or up when one is clear below the
+// other, else sideways, bending halfway between them when their centres do not line up.
+function freeRoute(a: MapCard, b: MapCard, hasReverse: boolean): Route {
+  const mid = (p: number, q: number) => Math.round((p + q) / 2);
+  const ca = at(a);
+  const cb = at(b);
+  const gapY = Math.max(b.y - (a.y + CARD_H), a.y - (b.y + CARD_H));
+  const gapX = Math.max(b.x - (a.x + CARD_W), a.x - (b.x + CARD_W));
+  const shift = hasReverse ? 15 : 0;
+  if (gapY >= 0 && gapY >= gapX) {
+    const down = cb.cy > ca.cy;
+    const x1 = ca.cx + (down ? -shift : shift);
+    const x2 = cb.cx + (down ? -shift : shift);
+    const y1 = down ? a.y + CARD_H : a.y;
+    const y2 = down ? b.y : b.y + CARD_H;
+    if (x1 === x2) return { points: [{ x: x1, y: y1 }, { x: x2, y: y2 }], labelX: x1, labelY: mid(y1, y2) };
+    const turn = mid(y1, y2);
+    return { points: [{ x: x1, y: y1 }, { x: x1, y: turn }, { x: x2, y: turn }, { x: x2, y: y2 }], labelX: mid(x1, x2), labelY: turn };
+  }
+  const right = cb.cx > ca.cx;
+  const y1 = ca.cy + (right ? -shift : shift);
+  const y2 = cb.cy + (right ? -shift : shift);
+  const x1 = right ? a.x + CARD_W : a.x;
+  const x2 = right ? b.x : b.x + CARD_W;
+  if (y1 === y2) return { points: [{ x: x1, y: y1 }, { x: x2, y: y2 }], labelX: mid(x1, x2), labelY: y1 };
+  const turn = mid(x1, x2);
+  return { points: [{ x: x1, y: y1 }, { x: turn, y: y1 }, { x: turn, y: y2 }, { x: x2, y: y2 }], labelX: turn, labelY: mid(y1, y2) };
+}
+
 // Shifts a route sideways so it runs beside another between the same cards: its ends slide along the card edges they
 // touch, and its corners move both ways.
 function besideRoute({ points, labelX, labelY }: Route, by: number): Route {
@@ -223,6 +254,44 @@ function openEndRoute(source: MapCard, index: number): Route {
   return { points: [{ x, y: source.y + CARD_H }, { x, y: source.y + CARD_H + 40 }], labelX: x, labelY: source.y + CARD_H + 50 };
 }
 
+// Where a stored line meets a card: its chosen end, or else the side facing the line's nearest corner.
+function endPoint(card: MapCard, end: LayoutEnd | undefined, toward: Point): Point {
+  const { side, t } = end ?? autoEnd(card, toward);
+  switch (side) {
+    case "l":
+      return { x: card.x, y: card.y + t * CARD_H };
+    case "r":
+      return { x: card.x + CARD_W, y: card.y + t * CARD_H };
+    case "t":
+      return { x: card.x + t * CARD_W, y: card.y };
+    case "b":
+      return { x: card.x + t * CARD_W, y: card.y + CARD_H };
+  }
+}
+
+function autoEnd(card: MapCard, toward: Point): LayoutEnd {
+  const along = (v: number, from: number, size: number) => Math.min(1, Math.max(0, (v - from) / size));
+  if (toward.x >= card.x && toward.x <= card.x + CARD_W) return { side: toward.y < card.y ? "t" : "b", t: along(toward.x, card.x, CARD_W) };
+  if (toward.y >= card.y && toward.y <= card.y + CARD_H) return { side: toward.x < card.x ? "l" : "r", t: along(toward.y, card.y, CARD_H) };
+  const { cx, cy } = at(card);
+  const dx = toward.x - cx;
+  const dy = toward.y - cy;
+  if (Math.abs(dx) >= Math.abs(dy)) return { side: dx < 0 ? "l" : "r", t: 0.5 };
+  return { side: dy < 0 ? "t" : "b", t: 0.5 };
+}
+
+function storedRoute(a: MapCard, b: MapCard, shape: LineShape): Route {
+  const corners = shape.c.map(([x, y]) => ({ x, y }));
+  const { cx, cy } = at(b);
+  const start = endPoint(a, shape.a0, corners[0] ?? { x: cx, y: cy });
+  const end = endPoint(b, shape.a1, corners.at(-1) ?? start);
+  const points = [start, ...corners, end];
+  const middle = Math.floor((points.length - 2) / 2);
+  const p = points[middle]!;
+  const q = points[middle + 1]!;
+  return { points, labelX: Math.round((p.x + q.x) / 2), labelY: Math.round((p.y + q.y) / 2) };
+}
+
 function toCard(name: string, station: MapStationWire | undefined, { col, row }: Place): MapCard {
   return {
     name,
@@ -238,18 +307,29 @@ function toCard(name: string, station: MapStationWire | undefined, { col, row }:
   };
 }
 
+// A card at a stored position takes the grid place nearest it; its lines route by that place only while it sits on it.
+function movedTo(card: MapCard, [x, y]: [number, number]): MapCard {
+  return { ...card, x, y, col: Math.round((x - ORIGIN_X) / PITCH_X), row: Math.round((y - ORIGIN_Y) / PITCH_Y) };
+}
+
 /**
  * The map of a factory: one card per station, plus the End card when an edge leads to `end`, laid out along the longest
  * route of `next` edges, and one arrow per source, target and kind. A station only `spawn` edges reach sits under the
  * station that spawns it. An edge to a station the factory does not have is drawn as a short unconnected line.
+ * A stored `layout` puts a card at its stored position and draws a line between two cards through its stored corners;
+ * cards and lines it has nothing for keep the computed layout.
  */
-export function stationMap(stations: MapStationWire[], edges: MapEdgeWire[]): StationMap {
+export function stationMap(stations: MapStationWire[], edges: MapEdgeWire[], layout: FactoryLayout | null = null): StationMap {
   const info = new Map(stations.map((s) => [s.name, s]));
   const reachesEnd = !info.has(END) && edges.some((e) => e.to === END);
   const nodes = [...stations.map((s) => s.name), ...(reachesEnd ? [END] : [])];
   const path = longestPath(nodes, forwardGraph(nodes, edges));
   const places = placeAll(nodes, edges, path);
-  const cards = nodes.map((name) => toCard(name, info.get(name), places.get(name)!));
+  const cards = nodes.map((name) => {
+    const card = toCard(name, info.get(name), places.get(name)!);
+    const stored = layout !== null && Object.hasOwn(layout.pos, name) ? layout.pos[name] : undefined;
+    return stored ? movedTo(card, stored) : card;
+  });
   const byName = new Map(cards.map((c) => [c.name, c]));
   const bounds: Bounds = {
     bottom: Math.max(...cards.map((c) => c.y + CARD_H)),
@@ -269,10 +349,19 @@ export function stationMap(stations: MapStationWire[], edges: MapEdgeWire[]): St
   }
   const reversed = new Set([...grouped.values()].map((g) => pairKey(g.to, g.from)));
   const openCount = new Map<string, number>();
+  const storedCorners: Point[] = [];
   const arrowRoute = (from: string, to: string): Route => {
     const source = byName.get(from)!;
     const target = byName.get(to);
-    if (target) return route(source, target, order, reversed.has(pairKey(from, to)), bounds);
+    const key = `${from}>${to}`;
+    const shape = layout !== null && Object.hasOwn(layout.lines, key) ? layout.lines[key] : undefined;
+    if (target && shape) {
+      const stored = storedRoute(source, target, shape);
+      storedCorners.push(...stored.points);
+      return stored;
+    }
+    if (target && onGrid(source) && onGrid(target)) return route(source, target, order, reversed.has(pairKey(from, to)), bounds);
+    if (target) return freeRoute(source, target, reversed.has(pairKey(from, to)));
     const index = openCount.get(from) ?? 0;
     openCount.set(from, index + 1);
     return openEndRoute(source, index);
@@ -295,5 +384,7 @@ export function stationMap(stations: MapStationWire[], edges: MapEdgeWire[]): St
     };
   });
 
-  return { cards, arrows, width: bounds.right + 170, height: bounds.bottom + 150 };
+  const right = Math.max(bounds.right, ...storedCorners.map((p) => p.x));
+  const bottom = Math.max(bounds.bottom, ...storedCorners.map((p) => p.y));
+  return { cards, arrows, width: right + 170, height: bottom + 150 };
 }

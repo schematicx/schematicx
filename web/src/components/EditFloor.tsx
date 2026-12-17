@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefCallback } from "react";
 import type { Api, Edit, FactoryMap, SaveResult } from "../api";
-import { addStation, changedStations, deleteStation, draftGraph, draftMeta, replaceStation, updatePrompt, updateStation, type StationFiles } from "../lib/draftMap";
+import { addStation, changedStations, deleteStation, draftGraph, draftMeta, draftTitle, replaceStation, updatePrompt, updateStation, type StationFiles } from "../lib/draftMap";
 import { isWaitStation } from "../lib/draftProblems";
 import { clearKeptDraft, readKeptDraft, sameFiles, writeKeptDraft } from "../lib/draftStore";
 import { editOf, useDryRun, type ShownProblem } from "../lib/dryRun";
 import { overviewHash } from "../lib/overviewRoute";
-import { END, stationMap } from "../lib/stationMap";
+import { dragHandle, lineHandles } from "../lib/lineShape";
+import { END, stationMap, type MapArrow } from "../lib/stationMap";
+import type { FactoryLayoutState } from "../lib/useFactoryLayout";
 import type { EditProblemWire, SaveBy } from "../types";
 import { MAP_LEFT, type MapView } from "./StationMapView";
 import { StationEditPanel, type PanelView } from "./StationEditPanel";
@@ -13,6 +15,7 @@ import { StationEditPanel, type PanelView } from "./StationEditPanel";
 const MAP_TOP = 40;
 const TIP_MAP = "Click a station to edit it.";
 const TIP_STATION = "Add lines with “+ connect to…” in the panel. Delete removes the station.";
+const TIP_LINE = "Drag the line’s parts to move them · drag the blue ends along the station’s edge (snaps to the middle of each side)";
 const DISCARD_LABEL = "Discard changes";
 const DISCARD_QUESTION = "Discard all unsaved changes?";
 const DROPPED_NOTE = "Your unsaved draft was dropped because the definition changed.";
@@ -20,17 +23,23 @@ const OFFLINE_REFUSAL = "Not saved: the server could not be reached. Try again."
 
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
-/** Which station's panel is open in edit mode, and what it shows. */
+/** Which station's panel is open in edit mode, and what it shows, or which line is selected. */
 export interface EditSelection extends PanelView {
   station: string | null;
+  /** The selected line as its layout key `<from>><to>`; null when none. */
+  line: string | null;
 }
 
 const CLOSED: PanelView = { raw: false, promptEdit: false, allTools: false, connect: false };
+const lineKey = (a: MapArrow) => `${a.from}>${a.to}`;
+const lineName = (line: string) => line.split(">").map(draftTitle).join(" to ");
 
 export interface EditFloorProps {
   api: Api;
   /** The factory's live map, for its name and its open work items. */
   factory: FactoryMap;
+  /** The factory's stored card positions and line shapes, and the card moves that change them. */
+  layout: FactoryLayoutState;
   selection: EditSelection;
   onSelect: (selection: EditSelection) => void;
   /** Leaves edit mode; the draft stays kept. */
@@ -77,12 +86,33 @@ function refusalOf(result: Exclude<SaveResult, { kind: "saved" | "opened" }>): R
 
 const transformOf = (view: MapView) => (view.zoom === 100 && view.x === 0 && view.y === 0 ? undefined : `translate(${view.x}px, ${view.y}px) scale(${view.zoom / 100})`);
 
-function DraftMap({ draft, selected, problems, view, onSelect }: { draft: StationFiles; selected: string | null; problems: ShownProblem[]; view: MapView; onSelect: (name: string) => void }) {
+function DraftMap({
+  draft,
+  layout,
+  selected,
+  line,
+  problems,
+  view,
+  onSelect,
+  onSelectLine,
+}: {
+  draft: StationFiles;
+  layout: FactoryLayoutState;
+  selected: string | null;
+  line: string | null;
+  problems: ShownProblem[];
+  view: MapView;
+  onSelect: (name: string) => void;
+  onSelectLine: (line: string) => void;
+}) {
   const map = useMemo(() => {
     const graph = draftGraph(draft);
-    return stationMap(graph.stations, graph.edges);
-  }, [draft]);
+    return stationMap(graph.stations, graph.edges, layout.layout);
+  }, [draft, layout.layout]);
   const metaOf = (name: string) => draftMeta(draft.stations.find((f) => f.name === name)?.frontMatter ?? {});
+  const on = line === null ? undefined : map.arrows.find((a) => lineKey(a) === line);
+  const from = on && map.cards.find((c) => c.name === on.from);
+  const to = on && map.cards.find((c) => c.name === on.to);
   return (
     <div className="map" data-testid="fe-map" style={{ left: MAP_LEFT, top: MAP_TOP, width: map.width, height: map.height, transform: transformOf(view) }}>
       <svg className="edges" width={map.width} height={map.height} aria-hidden="true">
@@ -90,10 +120,14 @@ function DraftMap({ draft, selected, problems, view, onSelect }: { draft: Statio
           <marker id="edit-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
             <path d="M0,0 L10,5 L0,10 z" fill="var(--done-fill)" />
           </marker>
+          <marker id="edit-arrow-on" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" fill="var(--select-line)" />
+          </marker>
         </defs>
         {map.arrows.map((a) => (
           <path
             key={`${a.from}>${a.to}>${a.kind}`}
+            className={a === on ? "fe-line-on" : undefined}
             data-edge={`${a.from}>${a.to}`}
             data-kind={a.kind}
             d={a.d}
@@ -101,7 +135,19 @@ function DraftMap({ draft, selected, problems, view, onSelect }: { draft: Statio
             stroke="var(--done-fill)"
             strokeWidth="1.5"
             strokeDasharray={a.kind === "spawn" ? "5 4" : undefined}
-            markerEnd="url(#edit-arrow)"
+            markerEnd={a === on ? "url(#edit-arrow-on)" : "url(#edit-arrow)"}
+          />
+        ))}
+        {map.arrows.map((a) => (
+          <path
+            key={`hit-${a.from}>${a.to}>${a.kind}`}
+            className="fe-line-hit"
+            data-testid={`fe-line-${a.from}-${a.to}`}
+            d={a.d}
+            fill="none"
+            stroke="transparent"
+            strokeWidth="14"
+            onClick={() => onSelectLine(lineKey(a))}
           />
         ))}
       </svg>
@@ -109,7 +155,14 @@ function DraftMap({ draft, selected, problems, view, onSelect }: { draft: Statio
         (a) =>
           a.kind === "next" &&
           a.label && (
-            <span key={`${a.from}>${a.to}`} className="edge-label fe-label" data-testid={`edge-label-${a.outcomes.join("-")}`} style={{ left: a.labelX, top: a.labelY }}>
+            <span
+              key={`${a.from}>${a.to}`}
+              className="edge-label fe-label"
+              data-testid={`edge-label-${a.outcomes.join("-")}`}
+              tabIndex={0}
+              style={{ left: a.labelX, top: a.labelY }}
+              onClick={() => onSelectLine(lineKey(a))}
+            >
               {a.label}
             </span>
           ),
@@ -131,8 +184,15 @@ function DraftMap({ draft, selected, problems, view, onSelect }: { draft: Statio
             key={card.name}
             className={className}
             data-testid={`station-${card.name}`}
-            style={{ left: card.x, top: card.y }}
-            onClick={end ? undefined : () => onSelect(card.name)}
+            style={{ left: card.x, top: card.y, cursor: end ? undefined : "grab" }}
+            onPointerDown={end ? undefined : (e) => layout.pressCard(card.name, [card.x, card.y], e, view.zoom)}
+            onClick={
+              end
+                ? undefined
+                : () => {
+                    if (!layout.clickEndsDrag()) onSelect(card.name);
+                  }
+            }
           >
             <span className="station-name">
               <span className="station-glyph" aria-hidden="true">
@@ -149,6 +209,18 @@ function DraftMap({ draft, selected, problems, view, onSelect }: { draft: Statio
           </div>
         );
       })}
+      {on &&
+        from &&
+        to &&
+        lineHandles(on.points).map((h) => (
+          <span
+            key={h.id}
+            className={h.className}
+            data-testid={`fe-line-handle-${h.id}`}
+            style={{ left: h.x, top: h.y }}
+            onPointerDown={(e) => layout.pressLine(lineKey(on), (dx, dy) => dragHandle(on.points, h.id, dx, dy, from, to), e, view.zoom)}
+          />
+        ))}
     </div>
   );
 }
@@ -167,7 +239,7 @@ function startingDraft(key: string, base: StationFiles): { draft: StationFiles; 
  * engine's dry run finds them, and Save or Open pull request. The draft is kept in local storage until it is saved or
  * discarded, and dropped when the files it was copied from changed on disk.
  */
-export function EditFloor({ api, factory, selection, onSelect, onDone, onSaved, view, bindCanvas, onCanvasMouseDown, zoomControl }: EditFloorProps) {
+export function EditFloor({ api, factory, layout, selection, onSelect, onDone, onSaved, view, bindCanvas, onCanvasMouseDown, zoomControl }: EditFloorProps) {
   const key = factory.key;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [draft, setDraft] = useState<StationFiles | null>(null);
@@ -204,12 +276,13 @@ export function EditFloor({ api, factory, selection, onSelect, onDone, onSaved, 
     if (changedStations(next, loaded.base).length === 0) clearKeptDraft(key);
     else writeKeptDraft(key, { version: 1, base: loaded.base, draft: next, positions: {} });
   };
-  const select = (station: string | null) => onSelect({ ...selection, station, connect: false });
+  const select = (station: string | null) => onSelect({ ...selection, station, connect: false, line: null });
+  const selectLine = (line: string) => onSelect({ ...CLOSED, station: null, line });
   const add = () => {
     if (!draft) return;
     const added = addStation(draft, key);
     change(added.files);
-    onSelect({ station: added.name, ...CLOSED });
+    onSelect({ station: added.name, line: null, ...CLOSED });
   };
   const discard = () => {
     if (!loaded) return;
@@ -232,6 +305,9 @@ export function EditFloor({ api, factory, selection, onSelect, onDone, onSaved, 
   };
 
   const file = draft?.stations.find((f) => f.name === selection.station);
+  const line = selection.line;
+  const moved = layout.layout !== null && Object.keys(layout.layout.pos).length > 0;
+  const shaped = line !== null && layout.layout !== null && Object.hasOwn(layout.layout.lines, line);
   const withPanel = file !== undefined;
   const blocked = changed.length === 0 || problems.length > 0 || saving;
   const panelClass = withPanel ? "with-panel" : undefined;
@@ -255,9 +331,14 @@ export function EditFloor({ api, factory, selection, onSelect, onDone, onSaved, 
           <button type="button" className="ov-btn" data-testid="fe-add" disabled={!draft} onClick={add}>
             + Add
           </button>
-          <button type="button" className="ov-btn" data-testid="fe-reset-layout" disabled>
+          <button type="button" className="ov-btn" data-testid="fe-reset-layout" disabled={!moved} onClick={() => void layout.resetLayout()}>
             Reset layout
           </button>
+          {line !== null && (
+            <button type="button" className="ov-btn" data-testid="fe-reset-line" disabled={!shaped} onClick={() => void layout.resetLine(line)}>
+              Reset line
+            </button>
+          )}
           {problems.length > 0 && (
             <span className="fe-problems-wrap">
               <button type="button" className="fe-problems error" data-testid="fe-problems" aria-expanded={problemsOpen} onClick={() => setProblemsOpen((o) => !o)}>
@@ -280,8 +361,26 @@ export function EditFloor({ api, factory, selection, onSelect, onDone, onSaved, 
               </button>
             </span>
           )}
+          {layout.failedNames.length > 0 && (
+            <span className="fe-engine-note" data-testid="fe-position-error">
+              {`Could not save the position of ${layout.failedNames.map(draftTitle).join(", ")}`}
+              <button type="button" className="ov-btn" data-testid="fe-position-retry" onClick={layout.retry}>
+                Retry
+              </button>
+            </span>
+          )}
+          {layout.lineError !== null && (
+            <span className="fe-engine-note" data-testid="fe-line-error">
+              {`Could not save the line ${lineName(layout.lineError)}`}
+            </span>
+          )}
+          {layout.lineResetFailed && (
+            <span className="fe-engine-note" data-testid="fe-line-reset-error">
+              Could not reset the line
+            </span>
+          )}
           <span className="fe-tip" data-testid="fe-tip">
-            {withPanel ? TIP_STATION : TIP_MAP}
+            {line !== null ? TIP_LINE : withPanel ? TIP_STATION : TIP_MAP}
           </span>
         </div>
         <div className={["ov-tools-right", panelClass].filter(Boolean).join(" ")}>
@@ -332,7 +431,18 @@ export function EditFloor({ api, factory, selection, onSelect, onDone, onSaved, 
             </div>
           )}
         </div>
-        {draft && <DraftMap draft={draft} selected={selection.station} problems={problems} view={view} onSelect={select} />}
+        {draft && (
+          <DraftMap
+            draft={draft}
+            layout={layout}
+            selected={selection.station}
+            line={line}
+            problems={problems}
+            view={view}
+            onSelect={select}
+            onSelectLine={selectLine}
+          />
+        )}
         {file && draft && (
           <StationEditPanel
             key={file.name}

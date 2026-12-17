@@ -17,6 +17,8 @@ export interface OverviewRoute {
   allTools: boolean;
   /** In edit mode, the `connect` segment: the open station's “connect to…” menu is open. */
   connect: boolean;
+  /** In edit mode, the `line=<from>,<to>` segment: the selected line, as its layout key `<from>><to>`; null when none. */
+  line: string | null;
 }
 
 /** What edit mode shows; null for the map itself. */
@@ -25,6 +27,8 @@ export interface EditView {
   raw?: boolean;
   allTools?: boolean;
   connect?: boolean;
+  /** The selected line as its layout key `<from>><to>`; null or absent selects none. */
+  line?: string | null;
 }
 
 const decode = (value: string): string => {
@@ -36,8 +40,8 @@ const decode = (value: string): string => {
 };
 
 /**
- * Reads `#overview[/factory=<key>][/edit][/zoom=<percent>][/station=<name>][/prompt=edit][/tab=raw][/tools=all][/connect]`;
- * null for any other hash.
+ * Reads `#overview[/factory=<key>][/edit][/zoom=<percent>][/station=<name>][/prompt=edit][/tab=raw][/tools=all][/connect]`
+ * `[/line=<from>,<to>]` (or `<from>:<to>`); null for any other hash.
  */
 export function overviewRouteFromHash(hash: string): OverviewRoute | null {
   const parts = hash.split(/[/?]/);
@@ -47,6 +51,8 @@ export function overviewRouteFromHash(hash: string): OverviewRoute | null {
   const zoom = value("zoom");
   const station = value("station");
   const edit = parts.includes("edit");
+  // The design's hashes join the ends with a colon, ours with a comma; both select the line.
+  const ends = value("line").split(/[,:]/);
   return {
     factory: factory === "" ? null : decode(factory),
     zoom: /^\d+$/.test(zoom) ? clampZoom(Number(zoom)) : null,
@@ -56,6 +62,7 @@ export function overviewRouteFromHash(hash: string): OverviewRoute | null {
     raw: edit && value("tab") === "raw",
     allTools: edit && value("tools") === "all",
     connect: edit && parts.includes("connect"),
+    line: edit && ends.length === 2 && ends.every((e) => e !== "") ? ends.map(decode).join(">") : null,
   };
 }
 
@@ -73,6 +80,7 @@ export function overviewHash(factory: string | null, zoom: number | null = null,
   if (station !== null && edit?.raw) segments.push("tab=raw");
   if (station !== null && edit?.allTools) segments.push("tools=all");
   if (station !== null && edit?.connect) segments.push("connect");
+  if (edit?.line) segments.push(`line=${edit.line.split(">").map(encodeURIComponent).join(",")}`);
   return segments.join("/");
 }
 
