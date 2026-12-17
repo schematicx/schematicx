@@ -10,6 +10,29 @@ import (
 	"github.com/schematicx/schematicx/internal/run"
 )
 
+// insertRunAtSchema stores a run of G-1 with status, ended unless running, holding one issue entry, in SQL every schema
+// since 0005 has, and leaves G-1 at seq 2.
+func insertRunAtSchema(t *testing.T, s *Store, status string) int64 {
+	t.Helper()
+	var runID int64
+	err := s.writer.QueryRowContext(t.Context(),
+		"INSERT INTO runs (work_item_id, status, started_at, ended_at) "+
+			"VALUES ((SELECT id FROM work_items), ?, ?, ?) RETURNING id",
+		status, formatTime(admitted), formatTime(admitted)).Scan(&runID)
+	if err != nil {
+		t.Fatalf("insert run: %v", err)
+	}
+	if _, err := s.writer.ExecContext(t.Context(),
+		"INSERT INTO run_entries (run_id, seq, kind, data, created_at) VALUES (?, 1, 'issue', '{}', ?)",
+		runID, formatTime(admitted)); err != nil {
+		t.Fatalf("insert entry: %v", err)
+	}
+	if _, err := s.writer.ExecContext(t.Context(), "UPDATE work_items SET seq = 2"); err != nil {
+		t.Fatalf("set seq: %v", err)
+	}
+	return runID
+}
+
 func TestRunVisitsMigration_PutsEachEarlierRunAtItsWorkItemsStationAsAgentOne(t *testing.T) {
 	// Given a database at migration 0009 holding G-1 at implement with a done run
 	path := filepath.Join(t.TempDir(), "schematicx.db")
@@ -17,9 +40,7 @@ func TestRunVisitsMigration_PutsEachEarlierRunAtItsWorkItemsStationAsAgentOne(t 
 	if err != nil {
 		t.Fatalf("open at 0009: %v", err)
 	}
-	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 7, admitted)); err != nil {
-		t.Fatalf("insert work item: %v", err)
-	}
+	insertWorkItemAtSchema(t, s)
 	runID := insertRunAtSchema(t, s, "done")
 	if err := s.Close(); err != nil {
 		t.Fatalf("close: %v", err)
@@ -32,6 +53,19 @@ func TestRunVisitsMigration_PutsEachEarlierRunAtItsWorkItemsStationAsAgentOne(t 
 	d := detail(t, s)
 	if d.Run == nil || d.Run.ID != runID || d.Run.Station != "implement" || d.Run.Number != 1 {
 		t.Errorf("run = %+v, want run %d at implement number 1", d.Run, runID)
+	}
+}
+
+// insertWorkItemAtSchema stores G-1 for acme/widgets#7 in SQL the 0004 schema has, since InsertWorkItem sets columns
+// later migrations add.
+func insertWorkItemAtSchema(t *testing.T, s *Store) {
+	t.Helper()
+	w := newWorkItem("g", "acme/widgets", 7, admitted)
+	if _, err := s.writer.ExecContext(t.Context(), "INSERT INTO work_items (factory, letter, number, repo, "+
+		"issue_number, title, body, author, issue_created_at, station, created_at) "+
+		"VALUES (?, 'G', 1, ?, ?, ?, ?, ?, ?, ?, ?)", w.Factory, w.Repo, w.Issue, w.Title, w.Body, w.Author,
+		formatTime(w.IssueCreatedAt), w.Station, formatTime(w.CreatedAt)); err != nil {
+		t.Fatalf("insert work item: %v", err)
 	}
 }
 
@@ -58,9 +92,7 @@ func TestQueuedRunsMigration_KeepsTheRunsAndTheirEntries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open at 0005: %v", err)
 	}
-	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 7, admitted)); err != nil {
-		t.Fatalf("insert work item: %v", err)
-	}
+	insertWorkItemAtSchema(t, s)
 	// StartRun and EndRun set columns later migrations add, so the run is stored in SQL the 0005 schema has.
 	runID := insertRunAtSchema(t, s, "failed")
 	if _, err := s.writer.ExecContext(t.Context(), "UPDATE runs SET failure_reason = 'boom' WHERE id = ?",
@@ -91,9 +123,7 @@ func TestRunWaitingMigration_KeepsEveryColumnOfTheRunsAndTheirEntries(t *testing
 	if err != nil {
 		t.Fatalf("open at 0011: %v", err)
 	}
-	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 7, admitted)); err != nil {
-		t.Fatalf("insert work item: %v", err)
-	}
+	insertWorkItemAtSchema(t, s)
 	runID := insertRunAtSchema(t, s, "done")
 	if _, err := s.writer.ExecContext(t.Context(), "UPDATE runs SET failure_reason = 'none', input_tokens = 5, "+
 		"output_tokens = 6, mcp_token_hash = 'hash', finish_summary = 'Did it.', finish_short = 'did it', "+
@@ -108,8 +138,7 @@ func TestRunWaitingMigration_KeepsEveryColumnOfTheRunsAndTheirEntries(t *testing
 	// When opening it with every migration
 	s, _ = openFS(t, path, migrationFiles)
 
-	// Then the run keeps every column, with no session or question, runs on claude as every run before codex did, and
-	// keeps its entry
+	// Then the run keeps every column, with no session or question, and its entry
 	d := detail(t, s)
 	want := run.Run{
 		ID: runID, Station: "review", Number: 2, Status: run.Done, FailureReason: "none", StartedAt: admitted,

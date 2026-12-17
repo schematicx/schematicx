@@ -117,6 +117,9 @@ func settleWait(ctx context.Context, q *Queries, runID int64, event run.Entry, w
 		return 0, 0, nil, fmt.Errorf("add %s entry: %w", event.Kind, err)
 	}
 	if next == run.End {
+		if err := q.EndWorkItemForRun(ctx, runID); err != nil {
+			return 0, 0, nil, fmt.Errorf("end work item: %w", err)
+		}
 		endSeq, err = q.BumpWorkItemSeqForRun(ctx, runID)
 		if err != nil {
 			return 0, 0, nil, fmt.Errorf("bump seq: %w", err)

@@ -226,6 +226,21 @@ export const EARLIER_AGENT_CHATS: Record<string, Record<string, ChatEntry[]>> = 
   },
 };
 
+/** Not in WORK_ITEMS, so the list's screenshots stay as the design has them: a work item Sweep's schedule made. */
+export const SCHEDULED_ITEM: WorkItemSummary = {
+  id: 'w-16', issue: 0, scheduledBy: 'sweep', title: 'Sweep · Wed 09:00', repo: 'acme/billing', station: 'sweep', status: 'running', elapsed: '1m 00s', started: '3 Dec 09:00',
+};
+
+const SCHEDULED: WorkItemDetail = {
+  ...SCHEDULED_ITEM,
+  startTime: '09:00',
+  issueLabel: '',
+  banner: { title: 'Sweep is running', body: 'Started at 09:00, running for 1m 00s. Open its chat to follow along.' },
+  duration: '1m 00s · now',
+  agents: [{ station: 'sweep', number: 1, status: 'running', startTime: '09:00', duration: '1m 00s · now' }],
+  chat: [{ kind: 'message', text: 'I’ll look for stale branches.' }, { kind: 'thinking' }],
+};
+
 export const WORK_ITEM_DETAILS: Record<string, WorkItemDetail> = {
   'w-1': BUILD_AGAIN,
   'w-13': RUNNING,
@@ -236,4 +251,5 @@ export const WORK_ITEM_DETAILS: Record<string, WorkItemDetail> = {
   'spawns-running': SPAWNS_RUNNING,
   'spawns-queued': SPAWNS_QUEUED,
   'spawns-back': SPAWNS_BACK,
+  'w-16': SCHEDULED,
 };

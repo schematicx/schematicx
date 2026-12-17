@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -38,6 +39,7 @@ func (s *Store) InsertWorkItem(ctx context.Context, w workitem.WorkItem) (int, e
 		IssueCreatedAt: w.IssueCreatedAt.UTC().Format(time.RFC3339),
 		Station:        w.Station,
 		CreatedAt:      w.CreatedAt.UTC().Format(time.RFC3339),
+		ScheduledBy:    sql.NullString{String: w.ScheduledBy, Valid: w.ScheduledBy != ""},
 	})
 	if err != nil {
 		return 0, errors.Join(fmt.Errorf("insert work item %s#%d: %w", w.Repo, w.Issue, err), tx.Rollback())
@@ -55,6 +57,54 @@ func (s *Store) HasWorkItem(ctx context.Context, repo string, issue int) (bool, 
 		return false, fmt.Errorf("find work item %s#%d: %w", repo, issue, err)
 	}
 	return exists, nil
+}
+
+// HasOpenScheduled reports whether the latest work item station scheduled on repo in factory has not reached end:
+// it is open while its run is running, queued, waiting or failed, and ends once its latest main-line run finished
+// done to end and nothing holds it.
+func (s *Store) HasOpenScheduled(ctx context.Context, factory, station, repo string) (bool, error) {
+	atEnd, err := New(s.reader).LatestScheduledAtEnd(ctx, LatestScheduledAtEndParams{
+		Factory:     factory,
+		ScheduledBy: sql.NullString{String: station, Valid: true},
+		Repo:        repo,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("find open item %s scheduled on %s in %s: %w", station, repo, factory, err)
+	}
+	return atEnd == 0, nil
+}
+
+// LastTick returns when station's schedule last ticked for repo in factory, and false when it never has.
+func (s *Store) LastTick(ctx context.Context, factory, station, repo string) (time.Time, bool, error) {
+	text, err := New(s.reader).LastTick(ctx, LastTickParams{Factory: factory, Station: station, Repo: repo})
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("read last tick of %s on %s in %s: %w", station, repo, factory, err)
+	}
+	at, err := time.Parse(time.RFC3339, text)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("last tick of %s on %s in %s %q: %w", station, repo, factory, text, err)
+	}
+	return at, true, nil
+}
+
+// SetLastTick records at as when station's schedule last ticked for repo in factory.
+func (s *Store) SetLastTick(ctx context.Context, factory, station, repo string, at time.Time) error {
+	err := New(s.writer).SetLastTick(ctx, SetLastTickParams{
+		Factory:  factory,
+		Station:  station,
+		Repo:     repo,
+		LastTick: at.UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		return fmt.Errorf("set last tick of %s on %s in %s: %w", station, repo, factory, err)
+	}
+	return nil
 }
 
 // ListWorkItems returns every work item, newest admission first.
@@ -95,5 +145,6 @@ func toWorkItem(row WorkItem) (workitem.WorkItem, error) {
 		IssueCreatedAt: issueCreated,
 		Station:        row.Station,
 		CreatedAt:      created,
+		ScheduledBy:    row.ScheduledBy.String,
 	}, nil
 }

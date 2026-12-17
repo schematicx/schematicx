@@ -597,6 +597,7 @@ func TestRouter_AcceptsLoopbackHostsOnlyWhenTheListenHostIsAWildcardOrLoopback(t
 type workItemWire struct {
 	ID             string `json:"id"`
 	Issue          int    `json:"issue"`
+	ScheduledBy    string `json:"scheduledBy,omitempty"`
 	Title          string `json:"title"`
 	Repo           string `json:"repo"`
 	Station        string `json:"station"`

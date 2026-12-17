@@ -7,12 +7,16 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"time"
 )
 
 const usage = `usage: schematicx <command> [arguments]
 
 commands:
-  check [<folder>]   read a definition folder, or every folder under examples/
+  check [--home <dir>] [<folder>]
+                     read a definition folder, or every folder under examples/, and print the next three runs
+                     of each schedule; with --home, in the config's schedule_zone (else UTC), refusing
+                     starts_on repos the config does not serve
   init [--home <dir>] [--repo <path>] [--github <owner/repo>] [--example <name> | --definition <path>]
        [--yes] [--force]
                      create the home with config.yaml, the database and the definition folder,
@@ -37,16 +41,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, logger *slog.
 	}
 	switch args[0] {
 	case "check":
+		opts := checkOptions{now: time.Now}
 		flags := flag.NewFlagSet("check", flag.ContinueOnError)
 		flags.SetOutput(stderr)
 		flags.Usage = func() { fmt.Fprint(stderr, usage) }
+		flags.StringVar(&opts.home, "home", "", "a home whose config.yaml gives schedule_zone and the served repos")
 		if err := flags.Parse(args[1:]); err != nil || flags.NArg() > 1 {
 			if err == nil {
 				fmt.Fprint(stderr, usage)
 			}
 			return 2
 		}
-		return check(flags.Args(), stdout, stderr, logger)
+		return check(opts, flags.Args(), stdout, stderr, logger)
 	case "init":
 		var opts initOptions
 		flags := flag.NewFlagSet("init", flag.ContinueOnError)

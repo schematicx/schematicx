@@ -220,29 +220,6 @@ func TestRunWrites_ReturnTheWorkItemsSeqAfterEachChange(t *testing.T) {
 	}
 }
 
-// insertRunAtSchema stores a run of G-1 with status, ended unless running, holding one issue entry, in SQL every schema
-// since 0005 has, and leaves G-1 at seq 2.
-func insertRunAtSchema(t *testing.T, s *Store, status string) int64 {
-	t.Helper()
-	var runID int64
-	err := s.writer.QueryRowContext(t.Context(),
-		"INSERT INTO runs (work_item_id, status, started_at, ended_at) "+
-			"VALUES ((SELECT id FROM work_items), ?, ?, ?) RETURNING id",
-		status, formatTime(admitted), formatTime(admitted)).Scan(&runID)
-	if err != nil {
-		t.Fatalf("insert run: %v", err)
-	}
-	if _, err := s.writer.ExecContext(t.Context(),
-		"INSERT INTO run_entries (run_id, seq, kind, data, created_at) VALUES (?, 1, 'issue', '{}', ?)",
-		runID, formatTime(admitted)); err != nil {
-		t.Fatalf("insert entry: %v", err)
-	}
-	if _, err := s.writer.ExecContext(t.Context(), "UPDATE work_items SET seq = 2"); err != nil {
-		t.Fatalf("set seq: %v", err)
-	}
-	return runID
-}
-
 func TestEndRunWithEntry_StoresTheEntryAndTheEndAtTheNextTwoSeq(t *testing.T) {
 	// Given G-1 with a running run holding its issue entry, so seq 1
 	s := openRunStore(t)

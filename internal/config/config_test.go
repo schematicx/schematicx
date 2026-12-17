@@ -18,6 +18,7 @@ func TestLoad_ReadsBackWhatWriteWrote(t *testing.T) {
 		Listen:          "127.0.0.1:5000",
 		SessionIdleDays: 30,
 		MaxWorking:      3,
+		ScheduleZone:    "Europe/Stockholm",
 	}
 	if err := Write(path, want); err != nil {
 		t.Fatalf("write: %v", err)
@@ -82,7 +83,7 @@ func TestWrite_ReplacesAnExistingConfig(t *testing.T) {
 }
 
 func TestLoad_FillsTheDefaultsForMissingListenIdleDaysAndMaxWorking(t *testing.T) {
-	// Given a config file without listen, session_idle_days or max_working
+	// Given a config file without listen, session_idle_days, max_working or schedule_zone
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte("definition: /srv/home/definition\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -90,11 +91,13 @@ func TestLoad_FillsTheDefaultsForMissingListenIdleDaysAndMaxWorking(t *testing.T
 
 	// When loading it
 	got, err := Load(path)
-	// Then listen, session_idle_days and max_working are the defaults
+	// Then listen, session_idle_days, max_working and schedule_zone are the defaults
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	want := Config{Definition: "/srv/home/definition", Listen: "127.0.0.1:4600", SessionIdleDays: 90, MaxWorking: 2}
+	want := Config{
+		Definition: "/srv/home/definition", Listen: "127.0.0.1:4600", SessionIdleDays: 90, MaxWorking: 2, ScheduleZone: "UTC",
+	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("config (-want +got):\n%s", diff)
 	}
@@ -337,5 +340,39 @@ func TestLoad_RejectsAMisspelledDesignHostsKey(t *testing.T) {
 	// Then it fails naming the key
 	if err == nil || !strings.Contains(err.Error(), "design_host") {
 		t.Errorf("load error = %v, want one naming design_host", err)
+	}
+}
+
+func TestLoad_ReadsTheScheduleZone(t *testing.T) {
+	// Given a config file with schedule_zone Europe/Stockholm
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("definition: /d\nschedule_zone: Europe/Stockholm\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When loading it
+	got, err := Load(path)
+	// Then its schedule location is Stockholm
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got.ScheduleZone != "Europe/Stockholm" || got.ScheduleLocation().String() != "Europe/Stockholm" {
+		t.Errorf("schedule zone = %q (%v), want Europe/Stockholm", got.ScheduleZone, got.ScheduleLocation())
+	}
+}
+
+func TestLoad_RejectsAnUnknownScheduleZoneNamingTheKey(t *testing.T) {
+	// Given a config file with schedule_zone Mars/Base
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("definition: /d\nschedule_zone: Mars/Base\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When loading it
+	_, err := Load(path)
+
+	// Then it fails naming schedule_zone
+	if err == nil || !strings.Contains(err.Error(), "schedule_zone") {
+		t.Errorf("load error = %v, want one naming schedule_zone", err)
 	}
 }

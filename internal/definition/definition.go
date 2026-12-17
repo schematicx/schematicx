@@ -16,6 +16,8 @@ import (
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/schematicx/schematicx/internal/schedule"
 )
 
 // Definition is every factory in a definition folder, sorted by key.
@@ -411,10 +413,71 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 				labels[on.Label] = station.Name
 			}
 		}
+		if on.Schedule != "" {
+			if message := scheduleProblem(on.Schedule); message != "" {
+				r.add(file, "starts_on.schedule", message)
+			}
+		} else if len(on.Repos) > 0 && !station.IsWaitStation() {
+			r.add(file, "starts_on.repos", "starts_on repos needs a schedule: repos names where a scheduled start runs")
+		}
 	}
 	if !started {
 		r.add(rel+"/factory.yaml", "starts_on", "no station has starts_on, so nothing can start the factory")
 	}
+}
+
+const (
+	minScheduleGap  = 5 * time.Minute
+	scheduleGapRuns = 500
+)
+
+var scheduleGapStart = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// scheduleProblem says what is wrong with a schedule, or "" when it is fine. Recreates Schedule.parse of the Kotlin
+// engine: the gap is checked over a fixed window in UTC, so the verdict does not depend on the day check runs.
+func scheduleProblem(text string) string {
+	cron, err := schedule.Parse(text)
+	switch {
+	case errors.Is(err, schedule.ErrShape):
+		return fmt.Sprintf(`starts_on schedule must be a five-field cron string such as "0 6 * * *" or a macro such as @daily, got "%s"`, text)
+	case err != nil:
+		return fmt.Sprintf(`starts_on schedule is not a valid cron string "%s": %v`, text, err)
+	}
+	runs := cron.NextRuns(scheduleGapStart, time.UTC, scheduleGapRuns)
+	if len(runs) == 0 {
+		return fmt.Sprintf(`starts_on schedule "%s" never runs`, text)
+	}
+	var smallest time.Duration
+	for i := 1; i < len(runs); i++ {
+		if gap := runs[i].Sub(runs[i-1]); smallest == 0 || gap < smallest {
+			smallest = gap
+		}
+	}
+	if smallest > 0 && smallest < minScheduleGap {
+		return fmt.Sprintf(`starts_on schedule "%s" can run twice within %d minutes; the minimum gap between runs is %d minutes`,
+			text, int(smallest.Minutes()), int(minScheduleGap.Minutes()))
+	}
+	return ""
+}
+
+// CheckRepos refuses a starts_on repo that the server does not serve; served is the GitHub owner/repo of each served
+// repository, matched case-insensitively.
+func CheckRepos(def Definition, served []string) Problems {
+	var problems Problems
+	for _, factory := range def.Factories {
+		for _, station := range factory.Stations {
+			for _, repo := range station.StartsOn.Repos {
+				if !slices.ContainsFunc(served, func(s string) bool { return strings.EqualFold(s, strings.TrimSpace(repo)) }) {
+					problems = append(problems, Problem{
+						File:    "factories/" + factory.Key + "/stations/" + station.Name + ".md",
+						Key:     "starts_on.repos",
+						Message: fmt.Sprintf("repo %s is not served: add it to repos in config.yaml", repo),
+					})
+				}
+			}
+		}
+	}
+	return problems
 }
 
 var (

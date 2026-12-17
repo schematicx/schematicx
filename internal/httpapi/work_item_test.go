@@ -685,3 +685,93 @@ func TestGetWorkItem_AnswersClaudeWithoutAModelForARunStoredWithoutAProvider(t *
 		t.Errorf("agents = %+v, want one agent on claude", got.Agents)
 	}
 }
+
+func insertScheduledAndIssueItems(t *testing.T, f fixture) {
+	t.Helper()
+	admitted := start.Add(-5 * time.Minute)
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Body: "No label.",
+		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "implement", CreatedAt: admitted,
+	})
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Station: "sweep", ScheduledBy: "sweep",
+		Title: "Sweep · Wed 09:00", CreatedAt: admitted,
+	})
+}
+
+func rawItemKeys(t *testing.T, body string) map[string]json.RawMessage {
+	t.Helper()
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("decode %q: %v", body, err)
+	}
+	return got
+}
+
+func TestListWorkItems_ShowsTheStationThatScheduledAnItemAndNoneForAnIssueItem(t *testing.T) {
+	// Given a session, G-1 made from issue 7 and G-2 scheduled by station sweep
+	f := newServer(t)
+	insertScheduledAndIssueItems(t, f)
+
+	// When getting the work items
+	code, body := getWorkItems(t, f)
+
+	// Then G-2 has issue 0 and scheduledBy sweep, and G-1 has no scheduledBy key
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+	}
+	var raw struct {
+		Items []map[string]json.RawMessage `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(body), &raw); err != nil {
+		t.Fatalf("decode %q: %v", body, err)
+	}
+	got := map[string]map[string]string{}
+	for _, item := range raw.Items {
+		got[string(item["id"])] = map[string]string{
+			"issue": string(item["issue"]), "scheduledBy": string(item["scheduledBy"]),
+		}
+	}
+	want := map[string]map[string]string{
+		`"G-1"`: {"issue": "7", "scheduledBy": ""},
+		`"G-2"`: {"issue": "0", "scheduledBy": `"sweep"`},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("issue and scheduledBy per item (-want +got):\n%s", diff)
+	}
+}
+
+func TestGetWorkItem_ShowsTheStationThatScheduledTheItem(t *testing.T) {
+	// Given a session and G-2 scheduled by station sweep
+	f := newServer(t)
+	insertScheduledAndIssueItems(t, f)
+
+	// When getting G-2
+	code, body := getAuthed(t, f, "/api/work-items/G-2")
+
+	// Then it answers issue 0 and scheduledBy sweep
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items/G-2 = %d %q, want 200", code, body)
+	}
+	got := decodeDetail(t, body)
+	if got.Issue != 0 || got.ScheduledBy != "sweep" {
+		t.Errorf("issue, scheduledBy = %d, %q, want 0, %q", got.Issue, got.ScheduledBy, "sweep")
+	}
+}
+
+func TestGetWorkItem_LeavesOutScheduledByForAnIssueItem(t *testing.T) {
+	// Given a session and G-1 made from issue 7
+	f := newServer(t)
+	insertScheduledAndIssueItems(t, f)
+
+	// When getting G-1
+	code, body := getAuthed(t, f, "/api/work-items/G-1")
+
+	// Then its JSON has no scheduledBy key
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
+	}
+	if v, ok := rawItemKeys(t, body)["scheduledBy"]; ok {
+		t.Errorf("scheduledBy = %s, want no key", v)
+	}
+}

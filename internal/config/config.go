@@ -1,7 +1,7 @@
 // Package config reads and writes the home's config.yaml: the repositories to work on, the definition folder, the
 // address to listen on, how long sessions last, how many agents run at once, the hosts fetch_design may download
 // design files from (design_hosts) and the GitHub logins, besides the token's own, whose labels start work
-// (trusted_logins).
+// (trusted_logins) and the zone schedules run in (schedule_zone).
 package config
 
 import (
@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -22,6 +23,7 @@ const (
 	DefaultMaxWorking      = 2
 	// RemoteSessionIdleDays is the session default for any other listen address, which more than this machine may reach.
 	RemoteSessionIdleDays = 7
+	DefaultScheduleZone   = "UTC"
 )
 
 // Config is the content of config.yaml.
@@ -37,6 +39,20 @@ type Config struct {
 	TrustedLogins []string `yaml:"trusted_logins,omitempty"`
 	// CodexCommand is the codex program a codex station runs, empty for codex on PATH.
 	CodexCommand string `yaml:"codex_command,omitempty"`
+	// ScheduleZone is the IANA zone every starts_on schedule of the server runs in; DefaultScheduleZone when left out.
+	ScheduleZone string `yaml:"schedule_zone,omitempty"`
+}
+
+// ScheduleLocation is the zone named by ScheduleZone, UTC when it is empty or names no zone.
+func (c Config) ScheduleLocation() *time.Location {
+	if c.ScheduleZone == "" {
+		return time.UTC
+	}
+	zone, err := time.LoadLocation(c.ScheduleZone)
+	if err != nil {
+		return time.UTC
+	}
+	return zone
 }
 
 // Repo is one repository: a local clone and the GitHub repository it belongs to, as owner/repo.
@@ -93,12 +109,14 @@ type fileConfig struct {
 	DesignHosts     []string  `yaml:"design_hosts"`
 	TrustedLogins   yaml.Node `yaml:"trusted_logins"`
 	CodexCommand    string    `yaml:"codex_command"`
+	ScheduleZone    string    `yaml:"schedule_zone"`
 }
 
 // Load reads the config at path, rejecting unknown keys. It fills DefaultListen where listen is left out, and where
 // session_idle_days is left out fills DefaultSessionIdleDays for DefaultListen and RemoteSessionIdleDays otherwise. A
 // session_idle_days that is not a whole number of at least 1 is an error. It fills DefaultMaxWorking where max_working
-// is left out, and a max_working that is not a whole number of at least 1 is an error.
+// is left out, and a max_working that is not a whole number of at least 1 is an error. It fills DefaultScheduleZone
+// where schedule_zone is left out, and a schedule_zone that time.LoadLocation cannot load is an error.
 func Load(path string) (Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -129,6 +147,13 @@ func Load(path string) (Config, error) {
 	c.TrustedLogins, err = stringList(f.TrustedLogins, "trusted_logins")
 	if err != nil {
 		return Config{}, fmt.Errorf("read config %s: %w", path, err)
+	}
+	c.ScheduleZone = f.ScheduleZone
+	if c.ScheduleZone == "" {
+		c.ScheduleZone = DefaultScheduleZone
+	}
+	if _, err := time.LoadLocation(c.ScheduleZone); err != nil {
+		return Config{}, fmt.Errorf("read config %s: schedule_zone %q is not an IANA time zone: %w", path, c.ScheduleZone, err)
 	}
 	return c, nil
 }

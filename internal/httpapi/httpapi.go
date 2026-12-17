@@ -219,6 +219,7 @@ func (a *api) session(w http.ResponseWriter, _ *http.Request) {
 type workItemWire struct {
 	ID             string `json:"id"`
 	Issue          int    `json:"issue"`
+	ScheduledBy    string `json:"scheduledBy,omitempty"`
 	Title          string `json:"title"`
 	Repo           string `json:"repo"`
 	Station        string `json:"station"`
@@ -274,13 +275,14 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, now time.
 		status = needsInput
 	}
 	wire := workItemWire{
-		ID:        item.Ref(),
-		Issue:     item.Issue,
-		Title:     item.Title,
-		Repo:      item.Repo,
-		Station:   item.Station,
-		Status:    status,
-		StartedAt: formatTime(r.StartedAt),
+		ID:          item.Ref(),
+		Issue:       item.Issue,
+		ScheduledBy: item.ScheduledBy,
+		Title:       item.Title,
+		Repo:        item.Repo,
+		Station:     item.Station,
+		Status:      status,
+		StartedAt:   formatTime(r.StartedAt),
 	}
 	if status == string(run.Running) {
 		elapsed := seconds(r.Elapsed(now))

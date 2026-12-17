@@ -69,6 +69,13 @@ type RunEntry struct {
 	CreatedAt string
 }
 
+type ScheduledTick struct {
+	Factory  string
+	Station  string
+	Repo     string
+	LastTick string
+}
+
 type SchemaMigration struct {
 	Version   int64
 	AppliedAt string
@@ -101,4 +108,6 @@ type WorkItem struct {
 	WaitNext       string
 	WaitOutcome    string
 	WaitRunID      sql.NullInt64
+	ScheduledBy    sql.NullString
+	Ended          int64
 }
