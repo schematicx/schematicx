@@ -473,6 +473,53 @@ func TestMergePR_HoldsAPRWhoseFilesGitHubListsOnlyInPart(t *testing.T) {
 	}
 }
 
+func TestMergePR_HoldsAPRThatChangesRepoYAMLAtAStationWhoseOneOutcomeLeadsElsewhereAndReleasesIt(t *testing.T) {
+	tests := map[string]struct {
+		outcomes  map[string]string
+		wantNext  string
+		wantAfter string
+	}{
+		"its sole outcome":            {map[string]string{"merged": "verify"}, "verify", "verify"},
+		"itself, with no exit to end": {map[string]string{"merged": "verify", "fixed": "docs"}, "implement", "implement"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			// Given a repo the factory may merge, the work item's open PR #5 changing repo.yaml, and implement leading
+			// by outcome to stations other than end
+			gh := &mergeGitHub{
+				pull: mergePull(branch, "open", false), files: map[string]string{"main": factoryMerges},
+				changed: []map[string]string{{"filename": ".factory/repo.yaml"}},
+			}
+			f := mergePRFixture(t, gh, "acme/widgets")
+			stations := f.runner.Definition.Factories[0].Stations
+			stations[0].Next = definition.Next{Outcomes: tt.outcomes}
+			f.runner.Definition.Factories[0].Stations = append(stations,
+				definition.Station{Name: "verify", Prompt: "Verify.", Next: to(run.End)},
+				definition.Station{Name: "docs", Prompt: "Docs.", Next: to(run.End)})
+
+			// When the agent calls merge_pr and ends its turn, and a person then merges the PR before the waits are
+			// checked
+			answer := mergeRunOnce(t, f)
+			d := detail(t, f.store)
+			gh.setPull(mergePull(branch, "closed", true))
+			checkWaits(t, f.runner)
+
+			// Then the run was held for pr_merged toward the expected station, and the merge moved G-1 there
+			if !answer.IsError || answer.Content[0].Text != repoYAMLHold {
+				t.Errorf("answer = %+v, want the error %q", answer, repoYAMLHold)
+			}
+			visits := visitsOf(t, f, "G", 1)
+			if d.WaitFor != run.WaitPRMerged || visits[0].Next != tt.wantNext {
+				t.Errorf("G-1 waited for %q with first run %+v, want pr_merged toward %s", d.WaitFor, visits[0], tt.wantNext)
+			}
+			if after := detail(t, f.store); after.WaitFor != "" || after.Item.Station != tt.wantAfter {
+				t.Errorf("after the merge G-1 at %q waiting for %q, want at %s with no wait", after.Item.Station,
+					after.WaitFor, tt.wantAfter)
+			}
+		})
+	}
+}
+
 func TestMergePR_DoesNotHoldAPRWhoseFilesLeaveRepoYAMLAlone(t *testing.T) {
 	// Given a repo the factory may merge and the work item's open PR #5, which changes other files only
 	gh := &mergeGitHub{

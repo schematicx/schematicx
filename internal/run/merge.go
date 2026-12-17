@@ -291,17 +291,14 @@ func changesRepoSettings(files []github.PullRequestFile) bool {
 	return false
 }
 
-// holdForAPerson ends the run at the station's exit toward end, holding the work item until a person merges its PR
-// by hand for why, as a PR that may edit the repo's settings must not merge itself under settings it wrote.
+// holdForAPerson ends the run toward holdExit, holding the work item until a person merges its PR by hand for why, as
+// a PR that may edit the repo's settings must not merge itself under settings it wrote.
 func (s ToolSet) holdForAPerson(why string) ToolResult {
 	box, ok := s.runner.finishBox(s.run.ID)
 	if !ok {
 		return runEnded
 	}
-	outcome, next, ok := exitToEnd(s.station)
-	if !ok {
-		return mergeRefused(why + fmt.Sprintf(", but %s has no exit to end to wait at", s.station.Name))
-	}
+	outcome, next := holdExit(s.station)
 	f := Finish{
 		Summary: withNextLine(why+".", next), Short: "waits for a person to merge", Outcome: outcome, Next: next,
 		HoldFor: WaitPRMerged,
@@ -332,18 +329,22 @@ func (s ToolSet) holdForApproval(number int) ToolResult {
 		"over and the work item waits for the approval: end your turn without another tool call.", why)}
 }
 
-// exitToEnd is the outcome and station of station's exit toward End: its one exit, or the first outcome, by name, that
-// leads to End.
-func exitToEnd(station definition.Station) (outcome, next string, ok bool) {
+// holdExit is the outcome and station a work item held for a hand merge at station moves to once merged: its one
+// exit, its exit to End, its sole outcome, or else the station itself, where a new run finds the PR merged and picks.
+func holdExit(station definition.Station) (outcome, next string) {
 	if station.Next.Station != "" {
-		return "", station.Next.Station, true
+		return "", station.Next.Station
 	}
-	for _, key := range slices.Sorted(maps.Keys(station.Next.Outcomes)) {
+	keys := slices.Sorted(maps.Keys(station.Next.Outcomes))
+	for _, key := range keys {
 		if station.Next.Outcomes[key] == End {
-			return key, End, true
+			return key, End
 		}
 	}
-	return "", "", false
+	if len(keys) == 1 {
+		return keys[0], station.Next.Outcomes[keys[0]]
+	}
+	return "", station.Name
 }
 
 // mergeBlocker is why GitHub would not merge pr now, or "" when nothing stands in the way.
