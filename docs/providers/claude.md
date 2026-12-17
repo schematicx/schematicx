@@ -16,10 +16,10 @@ Claude Code owns its login; Schematicx never reads, stores, refreshes or forward
 
 You run the agents on your own account, under Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms), [Commercial Terms](https://www.anthropic.com/legal/commercial-terms) and [Usage Policy](https://www.anthropic.com/legal/aup). Anthropic's current support articles can change this without a Schematicx release:
 
-- [Claude Code CLI reference](https://code.claude.com/docs/en/cli-usage)
+- [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference)
 - [Use the Claude Agent SDK with your Claude plan](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan)
-- [Use Claude Code with your Pro, Max, or Ultra plan](https://support.claude.com/en/articles/11145838-use-claude-code-with-your-pro-or-max-plan)
-- [Use Claude Code with your Team or Enterprise plan](https://support.claude.com/en/articles/11845131-using-claude-code-with-your-team-or-enterprise-plan)
+- [Use Claude Code with your Pro, Max, or Ultra plan](https://support.claude.com/en/articles/11145838-use-claude-code-with-your-pro-max-or-ultra-plan)
+- [Use Claude Code with your Team or Enterprise plan](https://support.claude.com/en/articles/11845131-use-claude-code-with-your-team-or-enterprise-plan)
 - [Manage Claude Code costs](https://code.claude.com/docs/en/costs)
 
 Claude and Claude Code are trademarks of Anthropic. Schematicx is not affiliated with Anthropic.
