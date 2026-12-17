@@ -282,6 +282,67 @@ func TestLoad_ReadsNoTrustedLoginsWhenTheKeyIsMissing(t *testing.T) {
 	}
 }
 
+func TestLoad_ReadsTheReposTheFactoryMayMerge(t *testing.T) {
+	// Given a config file listing two repositories under may_merge
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("may_merge: [acme/widgets, Acme/Gadgets]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When loading it
+	got, err := Load(path)
+	// Then it holds both repositories in order, as written
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if diff := cmp.Diff([]string{"acme/widgets", "Acme/Gadgets"}, got.MayMerge); diff != "" {
+		t.Errorf("may_merge (-want +got):\n%s", diff)
+	}
+}
+
+func TestLoad_LetsTheFactoryMergeNoRepoWhenMayMergeIsMissing(t *testing.T) {
+	// Given a config file without may_merge
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("listen: 127.0.0.1:4600\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When loading it
+	got, err := Load(path)
+	// Then no repository may be merged
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(got.MayMerge) != 0 {
+		t.Errorf("may_merge = %q, want none", got.MayMerge)
+	}
+}
+
+func TestLoad_RejectsAMayMergeThatIsNotAListOfStrings(t *testing.T) {
+	cases := map[string]string{
+		"scalar":      "may_merge: acme/widgets\n",
+		"map":         "may_merge: {acme/widgets: true}\n",
+		"nested list": "may_merge: [[acme/widgets]]\n",
+	}
+	for name, data := range cases {
+		t.Run(name, func(t *testing.T) {
+			// Given a config file whose may_merge is not a list of strings
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			// When loading it
+			_, err := Load(path)
+
+			// Then it fails naming the key
+			if err == nil || !strings.Contains(err.Error(), "may_merge") {
+				t.Errorf("load error = %v, want one naming may_merge", err)
+			}
+		})
+	}
+}
+
 func TestLoad_RejectsTrustedLoginsThatAreNotAListOfStrings(t *testing.T) {
 	cases := map[string]string{
 		"scalar":      "trusted_logins: alice\n",

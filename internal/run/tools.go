@@ -107,7 +107,7 @@ var offeredTools = []mcpTool{
 		call: callFetchDesign,
 	},
 	listIssuesTool, openPRTool, pushBranchTool, readPRTool, askPersonTool, spawnTool, waitTool, createSubissueTool, listSubissuesTool,
-	startSubissueTool, mergeSubissueTool, skipSubissueTool,
+	startSubissueTool, mergeSubissueTool, skipSubissueTool, mergePRTool,
 }
 
 // offeredAt are the offeredTools given to the agent at station.
