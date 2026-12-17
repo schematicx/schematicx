@@ -124,7 +124,9 @@ func (p *CodexParser) report(arguments json.RawMessage, at time.Time) ([]Entry, 
 	var args struct {
 		Progress string `json:"progress"`
 	}
-	if err := json.Unmarshal(arguments, &args); err != nil || strings.TrimSpace(args.Progress) == "" {
+	// Arguments that are not a report's leave Progress empty and give no entry: the tool call refuses them anyway.
+	_ = json.Unmarshal(arguments, &args)
+	if strings.TrimSpace(args.Progress) == "" {
 		return nil, nil
 	}
 	e, err := NewEntry(KindReport, ReportData{Text: cut(args.Progress)}, at)
