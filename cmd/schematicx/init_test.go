@@ -44,6 +44,7 @@ func TestInit_CreatesTheHomeWithConfigDefinitionAndDatabase(t *testing.T) {
 		Listen:          "127.0.0.1:4600",
 		SessionIdleDays: 90,
 		MaxWorking:      2,
+		ScheduleZone:    "UTC",
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("config (-want +got):\n%s", diff)
