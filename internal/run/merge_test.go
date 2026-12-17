@@ -372,7 +372,6 @@ const repoYAMLHold = "pull request #5 changes .factory/repo.yaml, so a PR cannot
 // may merge, and answers what merge_pr answered it.
 func mergeRunOnce(t *testing.T, f fixture) toolAnswer {
 	t.Helper()
-	run.RunMergePRStations(t)
 	setPR(t, f, 5)
 	out := filepath.Join(t.TempDir(), "answer.json")
 	scriptedClaude(t, "tool merge_pr '{}' '"+out+"'")
