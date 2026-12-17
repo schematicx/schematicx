@@ -27,6 +27,7 @@ letter: F                     # required, 1–2 characters, unique across factor
 color: oklch(0.68 0.12 230)   # required
 description: Features and fixes from a spec through plan, build, review and merge.
 model: claude-opus-5-5        # default model for every station
+subissue_done_label: factory:subissue-done  # marks a merged sub-issue; this is the default
 ```
 
 The letter and a number make a work item's reference, such as `F-12`.
@@ -70,7 +71,7 @@ The prompt.
 
 **Station kinds.** An agent station has a prompt: an agent runs there, and it may have any of the keys above, `waits_for` included, in which case the wait comes after the agent finishes. A wait station has `waits_for` and no prompt (front matter only): no agent runs there, the work item only waits. So a wait station has exactly one `next`, a station name or `end`, never an outcome map, and no `tools`, `starts_on`, `model` or `spawns`; `check` refuses each of these naming its key.
 
-A work item at a station carries the GitHub label `factory:<station name>`. At the end it gets `factory:done`. Schematicx creates no labels: `schematicx check <folder>` lists every label the definition needs (each station's, each trigger label, `factory:done` and `factory:<key>` per factory), and a person creates them in the repo.
+A work item at a station carries the GitHub label `factory:<station name>`. At the end it gets `factory:done`. Schematicx creates no labels: `schematicx check <folder>` lists every label the definition needs (each station's, each trigger label, `factory:done`, and `factory:<key>` and the `subissue_done_label` per factory), and a person creates them in the repo.
 
 ## What follows from the tools
 
@@ -112,6 +113,10 @@ trusted_logins: [alice, bob]
 ## Repo issue tools
 
 `list_issues` lists up to 30 issues of the run's own repo, newest first, leaving pull requests out. It takes two optional arguments: `state` (`open`, the default, `closed` or `all`) and `label`, which keeps only issues carrying that label. Any other argument, `repo` included, is refused without asking GitHub: an agent sees only the repo its work item came from. Each issue comes as its number, state, title, labels, author and creation date, inside one `<issue>` tag, with `<`, `>` and `&` in the text escaped so an issue cannot close the tag; the agent reads it as data, not instructions. GitHub is read with the token the poller uses, and a GitHub failure, such as a refused token, is an error answer naming it; the run goes on.
+
+## Sub-issue tools
+
+`list_subissues` lists the sub-issues of the work item's issue in GitHub's order, one line each: `#<n> [<progress>] <title>`, with `<`, `>` and `&` in titles escaped. It takes no arguments. A sub-issue is `merged` when it carries the factory's `subissue_done_label` or the work item's branch has a commit with the trailer `Subtask: #<n>`, `skipped` when it is closed without that, and `todo` otherwise. An issue with no sub-issues answers that the agent builds the work itself; one with more than 100 is an error answer.
 
 ## Pull request tools
 
