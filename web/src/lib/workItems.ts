@@ -52,6 +52,7 @@ export function toWorkItemSummary(wire: WorkItemWire, timeZone?: string): WorkIt
     station: wire.station,
     status: shownStatus(wire.status),
     started: startedText(wire.startedAt, timeZone),
+    startedAt: wire.startedAt,
   };
   if (wire.scheduledBy !== undefined) summary.scheduledBy = wire.scheduledBy;
   if (wire.waitingPr !== undefined) summary.waitingPr = wire.waitingPr;

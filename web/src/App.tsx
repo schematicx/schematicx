@@ -80,8 +80,9 @@ function Issues({ api }: { api: Api }) {
     <IssuesPage
       items={answer.list.items}
       route={route}
-      onRoute={(next) => {
-        window.location.hash = issuesHash(next);
+      onRoute={(next, how) => {
+        if (how?.replace) window.location.replace(issuesHash(next));
+        else window.location.hash = issuesHash(next);
       }}
     />
   );

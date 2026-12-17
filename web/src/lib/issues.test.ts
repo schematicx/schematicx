@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WorkItemStatus, WorkItemSummary } from "../data/types";
-import { ISSUE_STATUSES, ISSUES_START, issueReason, issueRows, issuesHash, issuesRouteFromHash, pillOf, statusCounts } from "./issues";
+import { defaultSort, issueEmpty, ISSUE_SORTS, ISSUE_STATUSES, ISSUES_START, issueReason, issueRows, issuesHash, issuesRouteFromHash, pillOf, statusCounts } from "./issues";
 
 const item = (id: string, status: WorkItemStatus, more: Partial<WorkItemSummary> = {}): WorkItemSummary => ({
   id,
@@ -10,6 +10,7 @@ const item = (id: string, status: WorkItemStatus, more: Partial<WorkItemSummary>
   station: "Build",
   status,
   started: "3 Dec 14:20",
+  startedAt: "2026-12-03T14:20:00Z",
   ...more,
 });
 
@@ -90,6 +91,152 @@ describe("the rows", () => {
   });
 });
 
+const at = (id: string, status: WorkItemStatus, startedAt: string, issue = 1) => item(id, status, { startedAt, issue });
+const ids = (rows: WorkItemSummary[]) => rows.map((r) => r.id);
+
+describe("the sorts", () => {
+  const items = [
+    at("mid", "running", "2026-12-03T10:00:00Z", 7),
+    at("old", "running", "2026-12-02T09:00:00Z", 142),
+    at("new", "running", "2026-12-03T15:00:00Z", 30),
+  ];
+
+  it("Given the Sort menu When listed Then it reads Longest waiting, Newest, Number", () => {
+    // Given
+    const menu = ISSUE_SORTS;
+
+    // When
+    const labels = menu.map((s) => s.label);
+
+    // Then
+    expect(labels).toEqual(["Longest waiting", "Newest", "Number"]);
+  });
+
+  it("Given work items started at different times When sorted by Longest waiting Then the earliest start comes first", () => {
+    // Given the items
+
+    // When
+    const rows = issueRows(items, "run", { sort: "waiting" });
+
+    // Then
+    expect(ids(rows)).toEqual(["old", "mid", "new"]);
+  });
+
+  it("Given work items started at different times When sorted by Newest Then the latest start comes first", () => {
+    // Given the items
+
+    // When
+    const rows = issueRows(items, "run", { sort: "recent" });
+
+    // Then
+    expect(ids(rows)).toEqual(["new", "mid", "old"]);
+  });
+
+  it("Given a scheduled work item among issues When sorted by Number Then the highest issue comes first and the scheduled one last", () => {
+    // Given
+    const withScheduled = [item("sched", "running", { issue: 0, scheduledBy: "sweep" }), ...items];
+
+    // When
+    const rows = issueRows(withScheduled, "run", { sort: "number" });
+
+    // Then
+    expect(ids(rows)).toEqual(["old", "new", "mid", "sched"]);
+  });
+
+  it.each([
+    ["all", "waiting"],
+    ["need", "waiting"],
+    ["fail", "waiting"],
+    ["run", "waiting"],
+    ["done", "recent"],
+  ] as const)("Given %s When no sort is chosen Then it sorts by %s", (status, sort) => {
+    // Given the status
+
+    // When
+    const chosen = defaultSort(status);
+
+    // Then
+    expect(chosen).toBe(sort);
+  });
+
+  it("Given done work items When listed with no sort chosen Then the newest comes first", () => {
+    // Given
+    const done = [at("a", "done", "2026-12-01T10:00:00Z"), at("b", "done", "2026-12-03T10:00:00Z"), at("c", "done", "2026-12-02T10:00:00Z")];
+
+    // When
+    const rows = issueRows(done, "done");
+
+    // Then
+    expect(ids(rows)).toEqual(["b", "c", "a"]);
+  });
+
+  it.each(["waiting", "recent"] as const)("Given open and done work items under All When sorted by %s Then the open ones come before the done ones", (sort) => {
+    // Given
+    const mixed = [at("done-old", "done", "2026-12-01T10:00:00Z"), at("open", "failed", "2026-12-02T10:00:00Z"), at("done-new", "done", "2026-12-03T10:00:00Z")];
+
+    // When
+    const rows = issueRows(mixed, "all", { sort });
+
+    // Then
+    expect(ids(rows)[0]).toBe("open");
+  });
+});
+
+describe("the search", () => {
+  const items = [
+    item("w-13", "running", { issue: 142, title: "Snap guides between frames" }),
+    item("w-12", "done", { issue: 138, title: "Document the new grid settings" }),
+    item("w-16", "running", { issue: 0, scheduledBy: "sweep", title: "Sweep · Wed 09:00" }),
+  ];
+
+  it.each([
+    ["the issue number with a leading #", "#142", ["w-13"]],
+    ["the issue number", "138", ["w-12"]],
+    ["a word of the title in another case", "GRID", ["w-12"]],
+    ["the id", "w-16", ["w-16"]],
+  ])("Given work items When searched by %s Then only the matching ones are listed", (_, q, expected) => {
+    // Given the items
+
+    // When
+    const rows = issueRows(items, "all", { q });
+
+    // Then
+    expect(ids(rows)).toEqual(expected);
+  });
+
+  it("Given work items When searched with blank text Then every one is listed", () => {
+    // Given the items
+
+    // When
+    const rows = issueRows(items, "all", { q: "  " });
+
+    // Then
+    expect(rows).toHaveLength(3);
+  });
+
+  it("Given a search with no match When the empty text is asked Then it names the search and the status", () => {
+    // Given
+    const q = "zebra";
+
+    // When
+    const empty = issueEmpty("fail", q);
+
+    // Then
+    expect(empty).toEqual({ title: "No work items match “zebra”", sub: "in Failed" });
+  });
+
+  it("Given no search When the empty text is asked Then it is the status's own", () => {
+    // Given
+    const q = "";
+
+    // When
+    const empty = issueEmpty("done", q);
+
+    // Then
+    expect(empty.title).toBe("Nothing done yet");
+  });
+});
+
 describe("the reason", () => {
   it.each([
     ["a waiting item with a PR", item("a", "waiting", { waitingPr: 12 }), "Review approved PR #12"],
@@ -131,7 +278,7 @@ describe("the route", () => {
     expect(route).toEqual(ISSUES_START);
   });
 
-  it.each(["#issues", "#issues/state=need", "#issues/status-menu", "#issues/state=done/status-menu"])(
+  it.each(["#issues", "#issues/state=need", "#issues/status-menu", "#issues/state=done/status-menu", "#issues/q=snap%20guides", "#issues/state=fail/sort=number/sort-menu"])(
     "Given %s When read and written again Then the hash is the same",
     (hash) => {
       // Given the hash
@@ -163,6 +310,28 @@ describe("the route", () => {
     const route = issuesRouteFromHash(hash);
 
     // Then
-    expect(route).toEqual({ status: "fail", statusMenu: true });
+    expect(route).toEqual({ ...ISSUES_START, status: "fail", statusMenu: true });
+  });
+
+  it("Given a hash with an encoded search, a sort and the Sort menu open When read Then all three are taken", () => {
+    // Given
+    const hash = "#issues/q=%23142/sort=recent/sort-menu";
+
+    // When
+    const route = issuesRouteFromHash(hash);
+
+    // Then
+    expect(route).toEqual({ ...ISSUES_START, q: "#142", sort: "recent", sortMenu: true });
+  });
+
+  it("Given an unknown sort When read Then no sort is chosen", () => {
+    // Given
+    const hash = "#issues/sort=nonsense";
+
+    // When
+    const route = issuesRouteFromHash(hash);
+
+    // Then
+    expect(route?.sort).toBeNull();
   });
 });

@@ -15,6 +15,7 @@ function workItem(agents: AgentSummary[], status: WorkItemDetail["status"] = "ru
     station: agents.at(-1)?.station ?? "Build",
     status,
     started: "3 Dec 14:20",
+    startedAt: "2026-12-03T14:20:00Z",
     startTime: "14:20",
     banner: { title: "", body: "" },
     issueLabel: "ready",

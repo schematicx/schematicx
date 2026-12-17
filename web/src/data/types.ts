@@ -18,6 +18,8 @@ export interface WorkItemSummary {
   elapsed?: string;
   /** Fixed string, e.g. "3 Dec 14:20". */
   started: string;
+  /** When the work item started, as the wire's UTC RFC 3339 text; what the Issues page sorts by. */
+  startedAt: string;
   /** The number of the PR a waiting work item asks the person to review. */
   waitingPr?: number;
 }

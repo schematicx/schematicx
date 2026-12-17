@@ -9,7 +9,8 @@ import { useEffect, useState } from 'react';
  *   #work-item/w-13                      #work-item/w-13/agent=build  #work-item/w-13/agent=build/offline
  *   #work-item/w-6/agent=build/scroll=mid
  *   #overview                            #overview/factory=full  #overview/factory=full/station=triage
- *   #issues[/state=need|fail|run|done][/status-menu]                       (read in full by issuesRouteFromHash)
+ *   #issues[/state=need|fail|run|done][/q=<text>][/sort=waiting|recent|number][/sort-menu][/status-menu]
+ *                                                                           (read in full by issuesRouteFromHash)
  *   #metrics[/factory=core][/station=spec][/period=30d][/factory-menu]...   (read in full by metricsRouteFromHash)
  *
  * `#overview` shows the building of every factory, one floor each (with a single factory, that factory's map),
@@ -103,6 +104,8 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: "issues", hash: "#issues", shows: "The Issues page: every work item with its status dot, number, title, repository, station and reason; Status All with its count." },
   { name: "issues-need", hash: "#issues/state=need", shows: "Status Needs you: the one work item waiting for a reply." },
   { name: "issues-status-menu", hash: "#issues/status-menu", shows: "The Status menu open: All, Needs you, Failed, Running and Done, each with its dot and count." },
+  { name: "issues-search", hash: "#issues/q=snap", shows: "The search “snap”: only “Snap guides between frames” is listed; the Status counts stay those of every work item." },
+  { name: "issues-sort-menu", hash: "#issues/sort-menu", shows: "The Sort menu open: Longest waiting (checked, All's own sort), Newest and Number." },
   { name: "issues-empty", hash: "#issues/empty", shows: "No work items: “No work items yet”." },
   { name: "metrics", hash: "#metrics", shows: "The Metrics page: Factory All, Station All, Last 2 weeks; median tokens per 100 changed lines, the change against the 2 weeks before, merged PRs, and the chart with the 3-day ratio line." },
   { name: "metrics-7d", hash: "#metrics/period=7d", shows: "The last 7 days: one x-axis label a day." },

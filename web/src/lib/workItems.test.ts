@@ -24,6 +24,17 @@ test("Given a UTC start When shown in Stockholm Then it reads as day, month and 
   expect(summary.started).toBe("3 Dec 14:20");
 });
 
+test("Given a UTC start When shown Then the summary keeps the raw start time for sorting", () => {
+  // Given
+  const wire = WIRE;
+
+  // When
+  const summary = toWorkItemSummary(wire, "Europe/Stockholm");
+
+  // Then
+  expect(summary.startedAt).toBe("2026-12-03T13:20:00Z");
+});
+
 test("Given a start before ten in the morning When shown Then the hour has two digits", () => {
   // Given
   const wire = { ...WIRE, startedAt: "2026-09-02T09:05:00Z" };
