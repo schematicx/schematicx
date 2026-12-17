@@ -253,6 +253,27 @@ export interface FactoryMapResponse {
   workItems: WorkItemWire[];
 }
 
+export type LayoutSide = "l" | "r" | "t" | "b";
+
+/** Where a line meets a station: a side and a position 0..1 along it. */
+export interface LayoutEnd {
+  side: LayoutSide;
+  t: number;
+}
+
+/** A stored line: the corners between its two ends, and the ends when they were chosen. */
+export interface LineShape {
+  c: [number, number][];
+  a0?: LayoutEnd;
+  a1?: LayoutEnd;
+}
+
+/** The body of GET and PUT /api/factories/{key}/layout: card positions by station, line shapes by `<from>><to>`. */
+export interface FactoryLayout {
+  pos: Record<string, [number, number]>;
+  lines: Record<string, LineShape>;
+}
+
 /** One station file of GET /api/factories/{key}/stations, as it is on disk. */
 export interface StationFileWire {
   /** The file name without `.md`. */

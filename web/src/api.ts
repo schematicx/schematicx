@@ -1,4 +1,5 @@
 import type { WorkItemDetail, WorkItemSummary } from "./data/types";
+import { fetchFactoryLayout } from "./lib/factoryLayout";
 import { browserStreams, openFeed, type StreamFactory } from "./lib/feed";
 import { toUsage, type Usage } from "./lib/usage";
 import { toWorkItemDetail, toWorkItemSummary } from "./lib/workItems";
@@ -7,6 +8,7 @@ import type {
   EditProblemWire,
   EditRequest,
   EditResponse,
+  FactoryLayout,
   FactoryStationsResponse,
   FactoryMapResponse,
   FactoryWire,
@@ -105,6 +107,7 @@ export interface Api {
   getWorkItem(id: string): Promise<WorkItemResult>;
   getFactories(): Promise<FactoriesResult>;
   getFactoryMap(key: string): Promise<FactoryMapResult>;
+  getFactoryLayout(key: string): Promise<FactoryLayout | null>;
   getAgent(id: string, station: string, number: number): Promise<AgentResult>;
   getStations(key: string): Promise<StationsResult>;
   checkEdit(key: string, edit: Edit): Promise<DryRunResult>;
@@ -250,6 +253,14 @@ export function createApi(
           workItems: body.workItems.map((item) => toWorkItemSummary(item)),
         },
       };
+    },
+
+    /**
+     * GET /api/factories/{key}/layout: 200 `{ pos, lines }`, the stored card positions and line shapes (see
+     * FactoryLayout). Nothing stored, any other answer or no answer at all is null: the map draws its computed layout.
+     */
+    getFactoryLayout(key) {
+      return fetchFactoryLayout(key, fetcher);
     },
 
     /**

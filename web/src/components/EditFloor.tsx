@@ -6,7 +6,7 @@ import { clearKeptDraft, readKeptDraft, sameFiles, writeKeptDraft } from "../lib
 import { editOf, useDryRun, type ShownProblem } from "../lib/dryRun";
 import { overviewHash } from "../lib/overviewRoute";
 import { END, stationMap } from "../lib/stationMap";
-import type { EditProblemWire, SaveBy } from "../types";
+import type { EditProblemWire, FactoryLayout, SaveBy } from "../types";
 import { MAP_LEFT, type MapView } from "./StationMapView";
 import { StationEditPanel, type PanelView } from "./StationEditPanel";
 
@@ -31,6 +31,8 @@ export interface EditFloorProps {
   api: Api;
   /** The factory's live map, for its name and its open work items. */
   factory: FactoryMap;
+  /** The factory's stored card positions and line shapes; null draws the computed layout. */
+  layout: FactoryLayout | null;
   selection: EditSelection;
   onSelect: (selection: EditSelection) => void;
   /** Leaves edit mode; the draft stays kept. */
@@ -77,11 +79,25 @@ function refusalOf(result: Exclude<SaveResult, { kind: "saved" | "opened" }>): R
 
 const transformOf = (view: MapView) => (view.zoom === 100 && view.x === 0 && view.y === 0 ? undefined : `translate(${view.x}px, ${view.y}px) scale(${view.zoom / 100})`);
 
-function DraftMap({ draft, selected, problems, view, onSelect }: { draft: StationFiles; selected: string | null; problems: ShownProblem[]; view: MapView; onSelect: (name: string) => void }) {
+function DraftMap({
+  draft,
+  layout,
+  selected,
+  problems,
+  view,
+  onSelect,
+}: {
+  draft: StationFiles;
+  layout: FactoryLayout | null;
+  selected: string | null;
+  problems: ShownProblem[];
+  view: MapView;
+  onSelect: (name: string) => void;
+}) {
   const map = useMemo(() => {
     const graph = draftGraph(draft);
-    return stationMap(graph.stations, graph.edges);
-  }, [draft]);
+    return stationMap(graph.stations, graph.edges, layout);
+  }, [draft, layout]);
   const metaOf = (name: string) => draftMeta(draft.stations.find((f) => f.name === name)?.frontMatter ?? {});
   return (
     <div className="map" data-testid="fe-map" style={{ left: MAP_LEFT, top: MAP_TOP, width: map.width, height: map.height, transform: transformOf(view) }}>
@@ -167,7 +183,7 @@ function startingDraft(key: string, base: StationFiles): { draft: StationFiles; 
  * engine's dry run finds them, and Save or Open pull request. The draft is kept in local storage until it is saved or
  * discarded, and dropped when the files it was copied from changed on disk.
  */
-export function EditFloor({ api, factory, selection, onSelect, onDone, onSaved, view, bindCanvas, onCanvasMouseDown, zoomControl }: EditFloorProps) {
+export function EditFloor({ api, factory, layout, selection, onSelect, onDone, onSaved, view, bindCanvas, onCanvasMouseDown, zoomControl }: EditFloorProps) {
   const key = factory.key;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [draft, setDraft] = useState<StationFiles | null>(null);
@@ -332,7 +348,7 @@ export function EditFloor({ api, factory, selection, onSelect, onDone, onSaved, 
             </div>
           )}
         </div>
-        {draft && <DraftMap draft={draft} selected={selection.station} problems={problems} view={view} onSelect={select} />}
+        {draft && <DraftMap draft={draft} layout={layout} selected={selection.station} problems={problems} view={view} onSelect={select} />}
         {file && draft && (
           <StationEditPanel
             key={file.name}

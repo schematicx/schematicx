@@ -128,6 +128,11 @@
       "state": "Full in edit mode: + Add, Reset layout, the tip, “0 stations changed”, Discard, Save and Done editing disabled or plain."
     },
     {
+      "name": "edit-layout-moved",
+      "hash": "#overview/factory=full/edit/layout=moved/moved=review",
+      "state": "Full in edit mode with its stored layout: Review moved under Triage, its lines drawn to where it is."
+    },
+    {
       "name": "edit-prompt",
       "hash": "#overview/factory=full/edit/station=build/prompt=edit",
       "state": "Build’s prompt open as text to edit."
