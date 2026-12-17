@@ -1,0 +1,176 @@
+package run_test
+
+import (
+	"bytes"
+	"errors"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/usage"
+)
+
+// Recreates the measuring cases of PullRequestSizes and MergedPullRequestSizing of the old engine at 723c29a5.
+
+// squashMergedAt is the committer date of the squash commits the tests push, two hours east of UTC.
+const squashMergedAt = "2026-12-15T10:30:00+02:00"
+
+// squashOrigin is the path of clone's origin, with origin/HEAD set in clone to its main.
+func squashOrigin(t *testing.T, clone string) string {
+	t.Helper()
+	gitIn(t, clone, "remote", "set-head", "origin", "main")
+	return strings.TrimSpace(gitIn(t, clone, "remote", "get-url", "origin"))
+}
+
+// pushSquash commits files to origin's main in a clone of its own, with subject and the committer date
+// squashMergedAt, and returns the commit.
+func pushSquash(t *testing.T, origin, subject string, files map[string]string) string {
+	t.Helper()
+	work := t.TempDir()
+	gitIn(t, work, "clone", "--quiet", origin, ".")
+	for name, content := range files {
+		path := filepath.Join(work, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitIn(t, work, "add", "-A")
+	commit := exec.CommandContext(t.Context(), "git", "-C", work, "-c", "user.name=test", "-c", "user.email=test",
+		"commit", "--quiet", "-m", subject)
+	commit.Env = append(os.Environ(), "GIT_COMMITTER_DATE="+squashMergedAt)
+	if out, err := commit.CombinedOutput(); err != nil {
+		t.Fatalf("commit: %v\n%s", err, out)
+	}
+	gitIn(t, work, "push", "--quiet", "--force", "origin", "HEAD:main")
+	return strings.TrimSpace(gitIn(t, work, "rev-parse", "HEAD"))
+}
+
+// addXFiles is the change of PR #7: three lines of code and a lockfile.
+var addXFiles = map[string]string{
+	"src/x.go":          "package x\n\nfunc X() {}\n\nvar y = 1\n",
+	"package-lock.json": "{\n  \"name\": \"widgets\",\n  \"lockfileVersion\": 3\n}\n",
+}
+
+// sizeOf reads the stored size of acme/widgets#7, failing the test on anything but a missing row, which is false.
+func sizeOf(t *testing.T, f fixture) (usage.PullRequestSize, bool) {
+	t.Helper()
+	size, err := f.store.PullRequestSize(t.Context(), "acme/widgets", 7)
+	if errors.Is(err, store.ErrNotFound) {
+		return usage.PullRequestSize{}, false
+	}
+	if err != nil {
+		t.Fatalf("read size: %v", err)
+	}
+	return size, true
+}
+
+func assertEndedDone(t *testing.T, f fixture) {
+	t.Helper()
+	want := []visit{{Station: "implement", Number: 1, Status: run.Done, Next: run.End}}
+	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+		t.Errorf("visits (-want +got):\n%s", diff)
+	}
+}
+
+func TestEnd_StoresTheSizeOfTheSquashMergedPullRequest(t *testing.T) {
+	// Given G-1 with PR #7, squash-merged on origin's main as "Add x (#7)" with a lockfile among its changes
+	f := newFixture(t, "")
+	sha := pushSquash(t, squashOrigin(t, f.clone), "Add x (#7)", addXFiles)
+	setPR(t, f, 7)
+	fakeClaude(t, "")
+
+	// When G-1's agent finishes and G-1 moves to end
+	runOnce(t, f.runner)
+
+	// Then #7's size holds its title without the number, the committer date in UTC, the squash commit and its three
+	// lines of code, the lockfile left out
+	got, ok := sizeOf(t, f)
+	if !ok {
+		t.Fatal("no size stored for #7")
+	}
+	want := usage.PullRequestSize{
+		Repo: "acme/widgets", Number: 7, MergeCommit: sha, Title: "Add x",
+		MergedAt: time.Date(2026, 12, 15, 8, 30, 0, 0, time.UTC), ChangedLines: 3,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("size (-want +got):\n%s", diff)
+	}
+}
+
+func TestEnd_StoresNoSizeForAPullRequestWithoutASquashCommit(t *testing.T) {
+	// Given G-1 with PR #7, whose number no commit on origin's main names
+	f := newFixture(t, "")
+	pushSquash(t, squashOrigin(t, f.clone), "Add y (#8)", addXFiles)
+	setPR(t, f, 7)
+	fakeClaude(t, "")
+
+	// When G-1's agent finishes
+	runOnce(t, f.runner)
+
+	// Then G-1 moved to end and #7 has no size
+	assertEndedDone(t, f)
+	if size, ok := sizeOf(t, f); ok {
+		t.Errorf("size = %+v, want none", size)
+	}
+}
+
+func TestMeasurePullRequest_KeepsTheStoredSizeWhenTheSquashCommitChanged(t *testing.T) {
+	// Given G-1 ended with the size of PR #7 stored, after which origin's main got another "Add x (#7)" commit
+	f := newFixture(t, "")
+	origin := squashOrigin(t, f.clone)
+	pushSquash(t, origin, "Add x (#7)", addXFiles)
+	setPR(t, f, 7)
+	fakeClaude(t, "")
+	runOnce(t, f.runner)
+	before, ok := sizeOf(t, f)
+	if !ok {
+		t.Fatal("no size stored for #7")
+	}
+	pushSquash(t, origin, "Add x again (#7)", map[string]string{"src/z.go": "package z\n\nvar z = 1\n"})
+
+	// When measuring #7 again
+	if err := f.runner.MeasurePullRequest(t.Context(), "acme/widgets", 7); err != nil {
+		t.Fatalf("measure: %v", err)
+	}
+
+	// Then the stored size is the first one
+	after, _ := sizeOf(t, f)
+	if diff := cmp.Diff(before, after); diff != "" {
+		t.Errorf("size (-before +after):\n%s", diff)
+	}
+}
+
+func TestEnd_MeasuresWithWhatTheCloneHasWhenTheFetchFails(t *testing.T) {
+	// Given G-1 with PR #7, squash-merged on main and fetched into the clone, and an agent that removes origin
+	f := newFixture(t, "")
+	origin := squashOrigin(t, f.clone)
+	sha := pushSquash(t, origin, "Add x (#7)", addXFiles)
+	gitIn(t, f.clone, "fetch", "--quiet", "origin")
+	setPR(t, f, 7)
+	var logs bytes.Buffer
+	f.runner.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	fakeClaude(t, "rm -rf '"+origin+"'")
+
+	// When G-1's agent finishes
+	runOnce(t, f.runner)
+
+	// Then G-1 moved to end, the failed fetch is logged and #7 is measured at the commit the clone has
+	assertEndedDone(t, f)
+	if !strings.Contains(logs.String(), "fetch the default branch") {
+		t.Errorf("logs lack the failed fetch:\n%s", logs.String())
+	}
+	if size, ok := sizeOf(t, f); !ok || size.MergeCommit != sha {
+		t.Errorf("size = %+v (stored %v), want one at %s", size, ok, sha)
+	}
+}

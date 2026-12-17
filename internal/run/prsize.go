@@ -1,0 +1,189 @@
+package run
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/schematicx/schematicx/internal/usage"
+	"github.com/schematicx/schematicx/internal/workitem"
+)
+
+// gitMeasureLimit bounds each git call of measuring: a stuck remote must not hold the clone's lock, which runs also
+// wait on, for long.
+const gitMeasureLimit = 60 * time.Second
+
+// squashSubject is the subject GitHub writes for a squash merge: the PR's title, then its number.
+var squashSubject = regexp.MustCompile(`^(.*) \(#(\d+)\)$`)
+
+// background tracks goroutines that outlive the call that started them, so Wait can join them; unlike a WaitGroup,
+// Go may be called while another goroutine waits.
+type background struct {
+	mu      sync.Mutex
+	pending int
+	idle    *sync.Cond
+}
+
+// Go runs f in a new goroutine that Wait waits for.
+func (b *background) Go(f func()) {
+	b.mu.Lock()
+	b.pending++
+	b.mu.Unlock()
+	go func() {
+		defer func() {
+			b.mu.Lock()
+			b.pending--
+			if b.idle != nil {
+				b.idle.Broadcast()
+			}
+			b.mu.Unlock()
+		}()
+		f()
+	}()
+}
+
+// Wait returns once no goroutine started by Go is running.
+func (b *background) Wait() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.idle == nil {
+		b.idle = sync.NewCond(&b.mu)
+	}
+	for b.pending > 0 {
+		b.idle.Wait()
+	}
+}
+
+// measureOnEnd stores the size of w's PR, stored with run runID, when w moves to End, in any factory. It measures in
+// the background so the move never waits on a fetch; a failure is logged and swallowed, as the size is only a
+// statistic. Recreates MergedPullRequestSizing.workItemEnded of the old engine at 723c29a5.
+func (r *Runner) measureOnEnd(ctx context.Context, w workitem.WorkItem, runID int64, next string) {
+	if next != End {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	log := r.Logger.With("work_item", w.Ref(), "repo", w.Repo)
+	r.measures.Go(func() {
+		number, _, err := r.Store.PullRequest(ctx, runID)
+		if err != nil {
+			log.Error("read the pull request of a work item at end", "err", err)
+			return
+		}
+		if number == 0 {
+			return
+		}
+		if err := r.MeasurePullRequest(ctx, w.Repo, number); err != nil {
+			log.Warn("measure the pull request of a work item at end", "pr", number, "err", err)
+		}
+	})
+}
+
+// MeasurePullRequest stores the size of repo's PR number, measured by usage.ChangedLines on its squash commit on the
+// default branch of the factory's clone. A PR with no squash commit there (not merged yet, or merged another way)
+// gets no row; a stored row is never changed. Recreates PullRequestSizes.record and recordRepo of the old engine at
+// 723c29a5.
+func (r *Runner) MeasurePullRequest(ctx context.Context, repo string, number int) error {
+	clone, ok := r.repo(repo)
+	if !ok {
+		return fmt.Errorf("no clone of %s is in the config", repo)
+	}
+	unlock, err := lockClone(ctx, clone.Path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	squashes, err := r.squashCommits(ctx, repo, clone.Path)
+	if err != nil {
+		return err
+	}
+	squash, ok := squashes[number]
+	if !ok {
+		return nil
+	}
+	diff, err := gitLimited(ctx, clone.Path, "-c", "core.quotePath=false", "diff", "-w", "-U0", "-M", "--no-color",
+		"--no-ext-diff", "--no-textconv", squash.MergeCommit+"^", squash.MergeCommit)
+	if err != nil {
+		return fmt.Errorf("diff %s: %w", squash.MergeCommit, err)
+	}
+	squash.Repo, squash.Number, squash.ChangedLines = repo, number, usage.ChangedLines(diff)
+	return r.Store.RecordPullRequestSize(ctx, squash)
+}
+
+// squashCommits returns the squash commits on clone's default branch, brought up to date first (a failed fetch
+// measures with what the clone has), by PR number; the newest commit wins for a number two subjects name. Each holds
+// the commit, the PR's title and the committer date. Recreates PullRequestSizes.squashCommits at 723c29a5.
+func (r *Runner) squashCommits(ctx context.Context, repo, clone string) (map[int]usage.PullRequestSize, error) {
+	branch, err := r.measureBranch(ctx, repo, clone)
+	if err != nil {
+		return nil, err
+	}
+	refspec := "+refs/heads/" + branch + ":refs/remotes/origin/" + branch
+	if _, err := gitLimited(ctx, clone, "fetch", "--quiet", "origin", refspec); err != nil {
+		r.Logger.Warn("fetch the default branch to measure pull requests; measuring with what the clone has",
+			"repo", repo, "branch", branch, "err", err)
+	}
+	history, err := gitLimited(ctx, clone, "log", "--first-parent", "--format=%H%x1f%cI%x1f%s",
+		"refs/remotes/origin/"+branch)
+	if err != nil {
+		return nil, err
+	}
+	squashes := map[int]usage.PullRequestSize{}
+	for line := range strings.SplitSeq(history, "\n") {
+		fields := strings.Split(line, "\x1f")
+		if len(fields) != 3 {
+			continue
+		}
+		match := squashSubject.FindStringSubmatch(fields[2])
+		if match == nil {
+			continue
+		}
+		number, err := strconv.Atoi(match[2])
+		if err != nil {
+			continue
+		}
+		if _, newer := squashes[number]; newer {
+			continue
+		}
+		mergedAt, err := time.Parse(time.RFC3339, fields[1])
+		if err != nil {
+			return nil, fmt.Errorf("committer date of %s: %w", fields[0], err)
+		}
+		squashes[number] = usage.PullRequestSize{MergeCommit: fields[0], Title: match[1], MergedAt: mergedAt.UTC()}
+	}
+	return squashes, nil
+}
+
+// measureBranch is the default branch origin/HEAD points at in clone, else the one GitHub names for repo.
+func (r *Runner) measureBranch(ctx context.Context, repo, clone string) (string, error) {
+	if out, err := gitLimited(ctx, clone, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
+		return strings.TrimPrefix(strings.TrimSpace(out), "origin/"), nil
+	}
+	if r.Pulls == nil {
+		return "", errors.New("origin/HEAD is not set and no GitHub client names the default branch")
+	}
+	return r.Pulls.DefaultBranch(ctx, repo)
+}
+
+// gitLimited runs git in dir within gitMeasureLimit and returns its standard output alone, so a warning on standard
+// error never reads as part of a diff or log.
+func gitLimited(ctx context.Context, dir string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, gitMeasureLimit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	killGroupOnCancel(cmd)
+	cmd.WaitDelay = drainDelay
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return string(out), nil
+}
