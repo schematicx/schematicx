@@ -70,7 +70,7 @@ type WorkItems struct {
 	GitHub func() GitHubStatus
 	// Factories are the definition's factories, which GET /api/factories and the overview map show.
 	Factories []definition.Factory
-	// Editor reads the definition folder's station files for the definition editor.
+	// Editor reads the definition folder's station files for the definition editor and checks its edits.
 	Editor *factoryedit.Editor
 }
 
@@ -126,6 +126,7 @@ func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string,
 	guarded.HandleFunc("GET /api/factories", a.listFactories)
 	guarded.HandleFunc("GET /api/factories/{key}/map", a.factoryMap)
 	guarded.HandleFunc("GET /api/factories/{key}/stations", a.factoryStations)
+	guarded.HandleFunc("POST /api/factories/{key}/edits", a.editFactory)
 	guarded.HandleFunc("GET /api/work-items", a.listWorkItems)
 	guarded.HandleFunc("GET /api/work-items/{id}", a.getWorkItem)
 	guarded.HandleFunc("GET /api/work-items/{id}/agents/{station}/{number}", a.getAgent)
