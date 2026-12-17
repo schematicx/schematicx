@@ -133,6 +133,7 @@
   color: inherit;
   font-size: 10px;
   font-family: var(--mono);
+  text-decoration: none;
   cursor: pointer;
 }
 .chip i {

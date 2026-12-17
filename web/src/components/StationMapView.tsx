@@ -1,8 +1,11 @@
 import type { WorkItemSummary } from "../data/types";
+import { workItemFromMapHash } from "../lib/overviewRoute";
 import type { MapCard, StationMap } from "../lib/stationMap";
 
 export interface StationMapViewProps {
   map: StationMap;
+  /** The key of the factory drawn, which each chip's work item link leads back to. */
+  factoryKey: string;
   /** The factory's open work items; each shows as a chip on the card of its station. */
   workItems: WorkItemSummary[];
   /** The name of the selected station, drawn with a ring. */
@@ -41,14 +44,20 @@ function stateOf(card: MapCard, here: WorkItemSummary[]): Urgent | undefined {
 
 const reference = (item: WorkItemSummary) => (item.scheduledBy ? item.id : `#${item.issue}`);
 
-function Chips({ station, here }: { station: string; here: WorkItemSummary[] }) {
+function Chips({ station, here, factoryKey }: { station: string; here: WorkItemSummary[]; factoryKey: string }) {
   return (
     <span className="station-chips">
       {here.slice(0, CHIPS_SHOWN).map((item) => (
-        <span key={item.id} className="chip" data-testid={`chip-${item.id}`}>
+        <a
+          key={item.id}
+          className="chip"
+          href={workItemFromMapHash(item.id, factoryKey)}
+          data-testid={`chip-${item.id}`}
+          onClick={(e) => e.stopPropagation()}
+        >
           <i className={DOT_CLASS[item.status]} />
           {reference(item)}
-        </span>
+        </a>
       ))}
       {here.length > CHIPS_SHOWN && (
         <span className="chip" data-testid={`chip-more-${station}`}>
@@ -63,7 +72,7 @@ const transformOf = (view: MapView | undefined) =>
   view === undefined || (view.zoom === 100 && view.x === 0 && view.y === 0) ? undefined : `translate(${view.x}px, ${view.y}px) scale(${view.zoom / 100})`;
 
 /** One factory's map: its station cards with their work items as chips, the lines between them and START markers. */
-export function StationMapView({ map, workItems, selected = null, onSelectStation, view }: StationMapViewProps) {
+export function StationMapView({ map, factoryKey, workItems, selected = null, onSelectStation, view }: StationMapViewProps) {
   const at = (name: string) => workItems.filter((item) => item.station === name);
   return (
     <div className="map" data-testid="fe-map" style={{ left: MAP_LEFT, top: MAP_TOP, width: map.width, height: map.height, transform: transformOf(view) }}>
@@ -134,7 +143,7 @@ export function StationMapView({ map, workItems, selected = null, onSelectStatio
               <span className="station-label">{card.title}</span>
             </span>
             {meta && <span className="station-meta">{meta}</span>}
-            {here.length > 0 && <Chips station={card.name} here={here} />}
+            {here.length > 0 && <Chips station={card.name} here={here} factoryKey={factoryKey} />}
           </div>
         );
       })}

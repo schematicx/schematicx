@@ -3,7 +3,7 @@ import type { Api } from "./api";
 import { Gate } from "./Gate";
 import { Shell } from "./components/Shell";
 import { WorkItemsPage } from "./components/WorkItemsPage";
-import { WorkItemPage } from "./components/WorkItemPage";
+import { WorkItemPage, type BackToFactory } from "./components/WorkItemPage";
 import { AgentChat } from "./components/AgentChat";
 import { OfflineBanner } from "./components/OfflineBanner";
 import { chatAgent } from "./lib/agents";
@@ -60,7 +60,25 @@ function WorkItems({ api, query }: { api: Api; query: string }) {
   );
 }
 
-function WorkItem({ api, id }: { api: Api; id: string }) {
+// The factory a work item page leads back to, named by its key until GET /api/factories gives its name.
+function useBackToFactory(api: Api, key: string | null): BackToFactory | undefined {
+  const [name, setName] = useState<string>();
+  useEffect(() => {
+    if (key === null) return;
+    let active = true;
+    api.getFactories().then(
+      (result) => active && result.kind === "ok" && setName(result.factories.find((f) => f.key === key)?.name),
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [api, key]);
+  return key === null ? undefined : { key, name: name ?? key };
+}
+
+function WorkItem({ api, id, backTo }: { api: Api; id: string; backTo: string | null }) {
+  const back = useBackToFactory(api, backTo);
   const { answer, offline, reload } = useAnswer(useCallback(() => api.getWorkItem(id), [api, id]));
   // The stream ends with the run's done or failed status; a Retry runs the item again, so it opens a new one.
   const [streamsOpened, setStreamsOpened] = useState(0);
@@ -83,7 +101,7 @@ function WorkItem({ api, id }: { api: Api; id: string }) {
   );
   if (!answer) return offline ? <OfflineBanner /> : null;
   const item = answer.kind === "ok" ? answer.item : null;
-  return <WorkItemPage item={item} onRetry={() => void retry()} retryFailed={failed} />;
+  return <WorkItemPage item={item} onRetry={() => void retry()} retryFailed={failed} back={back} />;
 }
 
 // The work item, kept up to date by its event stream. Each time the stream opens it is asked for once, since changes
@@ -238,7 +256,8 @@ function Pages({ api }: { api: Api }) {
       const scrollTo = route.params.scroll === "mid" ? SCROLL_MID : undefined;
       return <Chat key={`${route.id}/${agent}`} api={api} id={route.id} agent={agent} scrollTo={scrollTo} />;
     }
-    return <WorkItem key={route.id} api={api} id={route.id} />;
+    const backTo = route.params.back === "overview" && route.params.factory ? route.params.factory : null;
+    return <WorkItem key={route.id} api={api} id={route.id} backTo={backTo} />;
   }
   // #work-items and anything unknown
   return <WorkItems api={api} query={route.params.q ?? ""} />;

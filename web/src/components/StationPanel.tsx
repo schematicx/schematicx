@@ -1,8 +1,11 @@
 import type { WorkItemSummary } from "../data/types";
+import { workItemFromMapHash } from "../lib/overviewRoute";
 import type { StartsOnWire } from "../types";
 
 export interface StationPanelProps {
   title: string;
+  /** The key of the station's factory, which each work item link leads back to. */
+  factoryKey: string;
   startsOn?: StartsOnWire;
   /** The open work items at the station. */
   workItems: WorkItemSummary[];
@@ -43,7 +46,7 @@ function StartsOn({ startsOn }: { startsOn: StartsOnWire }) {
 }
 
 /** The read-only panel of one station: how work starts there and its open work items. */
-export function StationPanel({ title, startsOn, workItems, onClose }: StationPanelProps) {
+export function StationPanel({ title, factoryKey, startsOn, workItems, onClose }: StationPanelProps) {
   return (
     <div className="panel" data-testid="station-panel">
       <div className="panel-head">
@@ -61,7 +64,7 @@ export function StationPanel({ title, startsOn, workItems, onClose }: StationPan
           </div>
         )}
         {workItems.map((item) => (
-          <a key={item.id} className="panel-row" href={`#work-item/${encodeURIComponent(item.id)}`} data-testid={`station-panel-row-${item.id}`}>
+          <a key={item.id} className="panel-row" href={workItemFromMapHash(item.id, factoryKey)} data-testid={`station-panel-row-${item.id}`}>
             <span className={`panel-dot ${DOT_CLASS[item.status]}`} />
             <span className="pid">{reference(item)}</span>
             <span className="ptitle">{item.title}</span>

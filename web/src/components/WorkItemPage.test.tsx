@@ -45,3 +45,28 @@ test("Given a work item whose current agent runs on claude When its page is show
   // Then
   expect(screen.getByTestId("work-item-source").textContent).not.toContain("Codex");
 });
+
+test("Given a work item opened from the Full factory's map When its page is shown Then the breadcrumb starts with Full, leading to its map", () => {
+  // Given
+  const item = WORK_ITEM_DETAILS["w-13"]!;
+
+  // When
+  render(<WorkItemPage item={item} back={{ key: "full", name: "Full" }} />);
+
+  // Then
+  const crumb = screen.getByTestId("crumb-factory");
+  expect([crumb.textContent, crumb.getAttribute("href")]).toEqual(["Full", "#overview/factory=full"]);
+  expect(screen.queryByTestId("crumb-work-items")).toBeNull();
+});
+
+test("Given a work item opened without a way back When its page is shown Then the breadcrumb starts with Work items", () => {
+  // Given
+  const item = WORK_ITEM_DETAILS["w-13"]!;
+
+  // When
+  render(<WorkItemPage item={item} />);
+
+  // Then
+  expect(screen.getByTestId("crumb-work-items").getAttribute("href")).toBe("#work-items");
+  expect(screen.queryByTestId("crumb-factory")).toBeNull();
+});

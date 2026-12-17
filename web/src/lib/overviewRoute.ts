@@ -43,3 +43,8 @@ export function overviewHash(factory: string | null, zoom: number | null = null,
   if (station !== null) segments.push(`station=${encodeURIComponent(station)}`);
   return segments.join("/");
 }
+
+/** The hash of a work item opened from a factory's map, whose breadcrumb leads back to that map. */
+export function workItemFromMapHash(id: string, factory: string): string {
+  return `#work-item/${encodeURIComponent(id)}/back=overview/factory=${encodeURIComponent(factory)}`;
+}
