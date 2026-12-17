@@ -118,10 +118,10 @@ type Store interface {
 	// change, returning the entry's seq and the seq after the status change; a run not running answers an error.
 	ParkRun(ctx context.Context, runID int64, question Entry, text string) (entrySeq, waitSeq int64, err error)
 	// ReplyToRun stores text as the pending reply to the waiting latest run of agent agentNumber at station of the work
-	// item letter-number and appends reply in one change, returning the entry's seq. A run not waiting, or with a reply
-	// pending already, answers ErrStatusDiffers.
+	// item letter-number and appends reply in one change, returning the entry's seq and whether the agent is a spawned
+	// one. A run not waiting, or with a reply pending already, answers ErrStatusDiffers.
 	ReplyToRun(ctx context.Context, letter string, number int, station string, agentNumber int, reply Entry,
-		text string) (int64, error)
+		text string) (seq int64, spawned bool, err error)
 	// ListRepliedRuns returns the waiting runs with a pending reply, oldest reply first.
 	ListRepliedRuns(ctx context.Context) ([]RepliedRun, error)
 	// ResumeRun moves the waiting run with a pending reply back to running, clearing the reply's pending mark and the

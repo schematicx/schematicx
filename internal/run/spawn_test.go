@@ -624,3 +624,34 @@ func TestSpawn_ParksOnlyTheAskingSpawnAndAReplyResumesItBeforeItsSpawner(t *test
 		t.Errorf("runs = %+v, want build and review done", runs)
 	}
 }
+
+func TestReply_PublishesTheReplyToASpawnedAgentForThatAgent(t *testing.T) {
+	// Given G-1 at build, whose build agent spawned a review that asked the person and waits on the reply
+	f := newFixture(t, "")
+	withStations(t, f,
+		definition.Station{Name: "build", Next: to(run.End), Spawns: []string{"review"}},
+		definition.Station{
+			Name: "review", Tools: append(slices.Clone(writingTools), definition.Tool{Name: "ask_person"}),
+			Next: definition.Next{Outcomes: map[string]string{"approved": run.End, "changes": "build"}},
+		},
+	)
+	askingSpawnClaude(t, t.TempDir())
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	f.runner.Events = &run.Events{}
+	events, unsubscribe := f.runner.Events.Subscribe("G-1")
+	defer unsubscribe()
+
+	// When the person replies to review 1
+	if err := f.runner.Reply(t.Context(), "G", 1, "review", 1, "Blue."); err != nil {
+		t.Fatalf("Reply: %v", err)
+	}
+
+	// Then the reply entry is published for review 1
+	e := <-events
+	if e.Entry == nil || e.Entry.Kind != run.KindReply || e.Agent == nil ||
+		*e.Agent != (run.AgentRef{Station: "review", Number: 1}) {
+		t.Errorf("event = %+v, want the reply entry for review 1", e)
+	}
+}

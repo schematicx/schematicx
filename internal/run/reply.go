@@ -49,7 +49,7 @@ func (r *Runner) storeReply(ctx context.Context, letter string, number int, stat
 	ref := workitem.Ref(letter, number)
 	unlock := r.lockRef(ref)
 	defer unlock()
-	seq, err := r.Store.ReplyToRun(ctx, letter, number, station, agentNumber, entry, text)
+	seq, spawned, err := r.Store.ReplyToRun(ctx, letter, number, station, agentNumber, entry, text)
 	if errors.Is(err, ErrStatusDiffers) {
 		return fmt.Errorf("reply to %s: %w", ref, ErrNotWaiting)
 	}
@@ -57,7 +57,11 @@ func (r *Runner) storeReply(ctx context.Context, letter string, number int, stat
 		return fmt.Errorf("reply to %s: %w", ref, err)
 	}
 	entry.Seq = seq
-	r.Events.Publish(Event{WorkItem: ref, Seq: seq, Entry: &entry})
+	var agent *AgentRef
+	if spawned {
+		agent = &AgentRef{Station: station, Number: agentNumber}
+	}
+	r.Events.Publish(Event{WorkItem: ref, Seq: seq, Entry: &entry, Agent: agent})
 	return nil
 }
 

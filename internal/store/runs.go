@@ -299,56 +299,56 @@ func parkRunWithEntry(ctx context.Context, q *Queries, runID int64, question run
 }
 
 // ReplyToRun stores text as the reply to the latest run of agent agentNumber at station of the work item
-// letter-number, pending for the runner, and appends the reply entry, in one transaction, returning the entry's seq.
-// A run that is not waiting, or whose reply is already pending, answers run.ErrStatusDiffers; an unknown work item or
+// letter-number, pending for the runner, and appends the reply entry, in one transaction, returning the entry's seq
+// and whether the agent is a spawned one. A run that is not waiting, or whose reply is already pending, answers run.ErrStatusDiffers; an unknown work item or
 // agent answers ErrNotFound.
 func (s *Store) ReplyToRun(ctx context.Context, letter string, number int, station string, agentNumber int,
 	reply run.Entry, text string,
-) (int64, error) {
+) (seq int64, spawned bool, err error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err == nil {
-		var seq int64
-		seq, err = replyToAgent(ctx, New(tx), letter, number, station, agentNumber, reply, text)
+		seq, spawned, err = replyToAgent(ctx, New(tx), letter, number, station, agentNumber, reply, text)
 		if err != nil {
 			err = errors.Join(err, tx.Rollback())
 		} else if err = tx.Commit(); err == nil {
-			return seq, nil
+			return seq, spawned, nil
 		}
 	}
-	return 0, fmt.Errorf("reply to agent %s %d of %s: %w", station, agentNumber, workitem.Ref(letter, number), err)
+	return 0, false, fmt.Errorf("reply to agent %s %d of %s: %w", station, agentNumber, workitem.Ref(letter, number), err)
 }
 
 func replyToAgent(ctx context.Context, q *Queries, letter string, number int, station string, agentNumber int,
 	reply run.Entry, text string,
-) (int64, error) {
+) (int64, bool, error) {
 	workItemID, err := q.WorkItemIDByRef(ctx, WorkItemIDByRefParams{
 		Letter: workitem.NormalLetter(letter), Number: int64(number),
 	})
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, ErrNotFound
+		return 0, false, ErrNotFound
 	}
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	latest, err := q.LatestRunOfAgent(ctx, LatestRunOfAgentParams{
 		WorkItemID: workItemID, Station: station, AgentNumber: int64(agentNumber),
 	})
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, ErrNotFound
+		return 0, false, ErrNotFound
 	}
 	if err != nil {
-		return 0, fmt.Errorf("latest run: %w", err)
+		return 0, false, fmt.Errorf("latest run: %w", err)
 	}
 	n, err := q.ReplyToRun(ctx, ReplyToRunParams{
 		Reply: text, RepliedAt: sql.NullString{String: formatTime(reply.At), Valid: true}, ID: latest.ID,
 	})
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if n == 0 {
-		return 0, run.ErrStatusDiffers
+		return 0, false, run.ErrStatusDiffers
 	}
-	return addEntry(ctx, q, latest.ID, reply)
+	seq, err := addEntry(ctx, q, latest.ID, reply)
+	return seq, latest.ParentRunID.Valid, err
 }
 
 // ListRepliedRuns returns the waiting runs whose reply is pending, with their work items and, for a spawned run, its
