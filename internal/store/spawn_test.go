@@ -215,6 +215,50 @@ func TestCollectSpawns_WaitsUntilEveryUncollectedSpawnHasEnded(t *testing.T) {
 	}
 }
 
+func TestCollectSpawns_CollectsTheSpawnsAnEarlierRunOfTheSameAgentMade(t *testing.T) {
+	// Given G-1 whose first run spawned two reviews and failed before wait, and whose retry waits on spawns while
+	// both reviews have ended
+	s := openRunStore(t)
+	first, review1, review2 := spawnerWithTwoSpawns(t, s)
+	if _, err := s.EndRun(t.Context(), first, run.Failed, "stopped by a restart", admitted); err != nil {
+		t.Fatalf("end run: %v", err)
+	}
+	if _, err := s.QueueRun(t.Context(), "G", 1, run.Failed, admitted); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	retry, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start retry: %v", err)
+	}
+	uncollected, err := s.CountUncollectedSpawns(t.Context(), retry)
+	if err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if _, err := s.ParkRunOnSpawns(t.Context(), retry); err != nil {
+		t.Fatalf("park: %v", err)
+	}
+	endSpawn(t, s, review1, run.Done, "", run.Finish{Summary: "Fine.", Short: "fine"})
+	endSpawn(t, s, review2, run.Done, "", run.Finish{Summary: "Fine too.", Short: "fine"})
+
+	// When listing the collectable spawners and collecting the retry
+	listed := collectable(t, s)
+	collected, err := s.CollectSpawns(t.Context(), retry)
+	if err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+
+	// Then the retry had both reviews to wait on, is listed, and collects both results
+	if uncollected != 2 {
+		t.Errorf("uncollected before wait = %d, want 2", uncollected)
+	}
+	if diff := cmp.Diff([]int64{retry}, listed); diff != "" {
+		t.Errorf("collectable (-want +got):\n%s", diff)
+	}
+	if len(collected.Results) != 2 {
+		t.Errorf("results = %+v, want both reviews", collected.Results)
+	}
+}
+
 func TestReplyToRun_RefusesARunWaitingOnItsSpawns(t *testing.T) {
 	// Given a spawner parked on its spawns
 	s := openRunStore(t)

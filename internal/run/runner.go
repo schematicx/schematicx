@@ -136,7 +136,7 @@ type Store interface {
 	StartQueuedSpawn(ctx context.Context, runID int64, at time.Time) error
 	// SpawnTally counts the spawns of every run of run runID's agent, collected or not, and those at station.
 	SpawnTally(ctx context.Context, runID int64, station string) (SpawnTally, error)
-	// CountUncollectedSpawns returns how many runs run runID spawned whose results it has not collected, ended or not.
+	// CountUncollectedSpawns returns how many spawns of run runID's agent, made in any of its runs, are not collected.
 	CountUncollectedSpawns(ctx context.Context, runID int64) (int, error)
 	// ParkRunOnSpawns moves the running run to waiting on its spawns and returns the seq after the change; a run not
 	// running answers an error.
@@ -144,9 +144,9 @@ type Store interface {
 	// ListCollectableSpawners returns the runs waiting on their spawns whose uncollected spawns, at least one, have all
 	// ended, oldest first.
 	ListCollectableSpawners(ctx context.Context) ([]WaitingSpawner, error)
-	// CollectSpawns marks the ended spawns of the waiting run runID collected and moves it back to running, clearing
-	// its MCP token, in one change, returning their results, oldest first, its session and tokens, and the seq after
-	// the change. A run that is not waiting on spawns that have all ended answers an error and nothing changes.
+	// CollectSpawns marks the ended spawns of the waiting run runID's agent collected and moves the run back to
+	// running, clearing its MCP token, in one change, returning their results, oldest first, its session and tokens,
+	// and the seq after the change. A run not waiting on spawns that have all ended answers an error; nothing changes.
 	CollectSpawns(ctx context.Context, runID int64) (Collected, error)
 	// SetSpawnBranch stores branch as the branch the spawned run runID works on.
 	SetSpawnBranch(ctx context.Context, runID int64, branch string) error

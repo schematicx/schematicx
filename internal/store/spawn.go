@@ -122,9 +122,9 @@ func (s *Store) SpawnTally(ctx context.Context, runID int64, station string) (ru
 	}, nil
 }
 
-// CountUncollectedSpawns returns how many runs the run runID spawned whose results it has not collected, ended or not.
+// CountUncollectedSpawns returns how many spawns of the agent of run runID, made in any of its runs, are not collected.
 func (s *Store) CountUncollectedSpawns(ctx context.Context, runID int64) (int, error) {
-	n, err := New(s.reader).CountUncollectedSpawns(ctx, sql.NullInt64{Int64: runID, Valid: true})
+	n, err := New(s.reader).CountUncollectedSpawns(ctx, runID)
 	if err != nil {
 		return 0, fmt.Errorf("count uncollected spawns of run %d: %w", runID, err)
 	}
@@ -194,7 +194,8 @@ func (c spawnColumns) spawn(w workitem.WorkItem) *run.QueuedSpawn {
 	}
 }
 
-// CollectSpawns marks the ended uncollected spawns of the run runID, which waits on them, as collected, moves the run
+// CollectSpawns marks the ended uncollected spawns of the agent of run runID, made in any of its runs, as collected,
+// moves the run, which waits on them,
 // back to running, clearing its MCP token so the token of its earlier turn is refused, and bumps its work item's seq,
 // in one transaction. It returns the collected spawns' results, oldest first, with the run's session and tokens and
 // the seq. A run that is not waiting on its spawns, has none uncollected, or has one that has not ended answers
@@ -214,15 +215,14 @@ func (s *Store) CollectSpawns(ctx context.Context, runID int64) (run.Collected, 
 }
 
 func collectSpawns(ctx context.Context, q *Queries, runID int64) (run.Collected, error) {
-	parent := sql.NullInt64{Int64: runID, Valid: true}
-	unended, err := q.CountUnendedSpawns(ctx, parent)
+	unended, err := q.CountUnendedSpawns(ctx, runID)
 	if err != nil {
 		return run.Collected{}, err
 	}
 	if unended > 0 {
 		return run.Collected{}, ErrNotFound
 	}
-	rows, err := q.ListEndedUncollectedSpawns(ctx, parent)
+	rows, err := q.ListEndedUncollectedSpawns(ctx, runID)
 	if err != nil {
 		return run.Collected{}, err
 	}

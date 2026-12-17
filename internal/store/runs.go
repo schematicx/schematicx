@@ -800,7 +800,7 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 		return WorkItemDetail{}, fmt.Errorf("read work item %s: %w", ref, err)
 	}
 	if r.Status == run.Waiting && r.WaitsOnSpawns {
-		n, err := q.CountUncollectedSpawns(ctx, sql.NullInt64{Int64: runRow.ID, Valid: true})
+		n, err := q.CountUncollectedSpawns(ctx, runRow.ID)
 		if err != nil {
 			return WorkItemDetail{}, fmt.Errorf("read work item %s: spawns: %w", ref, err)
 		}

@@ -52,10 +52,13 @@ func (q *Queries) ClearWaitOfRun(ctx context.Context, runID sql.NullInt64) (int6
 }
 
 const countUncollectedSpawns = `-- name: CountUncollectedSpawns :one
-SELECT COUNT(*) FROM runs WHERE parent_run_id = ? AND collected = 0
+SELECT COUNT(*) FROM runs agent
+JOIN runs s ON s.parent_run_id IS NOT NULL AND s.work_item_id = agent.work_item_id
+    AND s.parent_station = agent.station AND s.parent_number = agent.agent_number
+WHERE agent.id = ?1 AND s.collected = 0
 `
 
-func (q *Queries) CountUncollectedSpawns(ctx context.Context, parentRunID sql.NullInt64) (int64, error) {
+func (q *Queries) CountUncollectedSpawns(ctx context.Context, parentRunID int64) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countUncollectedSpawns, parentRunID)
 	var count int64
 	err := row.Scan(&count)
@@ -63,10 +66,13 @@ func (q *Queries) CountUncollectedSpawns(ctx context.Context, parentRunID sql.Nu
 }
 
 const countUnendedSpawns = `-- name: CountUnendedSpawns :one
-SELECT COUNT(*) FROM runs WHERE parent_run_id = ? AND collected = 0 AND status NOT IN ('done', 'failed')
+SELECT COUNT(*) FROM runs agent
+JOIN runs s ON s.parent_run_id IS NOT NULL AND s.work_item_id = agent.work_item_id
+    AND s.parent_station = agent.station AND s.parent_number = agent.agent_number
+WHERE agent.id = ?1 AND s.collected = 0 AND s.status NOT IN ('done', 'failed')
 `
 
-func (q *Queries) CountUnendedSpawns(ctx context.Context, parentRunID sql.NullInt64) (int64, error) {
+func (q *Queries) CountUnendedSpawns(ctx context.Context, parentRunID int64) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countUnendedSpawns, parentRunID)
 	var count int64
 	err := row.Scan(&count)
@@ -482,9 +488,11 @@ SELECT runs.id AS run_id, runs.station AS run_station, runs.agent_number, CAST(C
 FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE runs.status = 'waiting' AND runs.waits_on_spawns = 1
-    AND EXISTS (SELECT 1 FROM runs s WHERE s.parent_run_id = runs.id AND s.collected = 0)
-    AND NOT EXISTS (SELECT 1 FROM runs s
-        WHERE s.parent_run_id = runs.id AND s.collected = 0 AND s.status NOT IN ('done', 'failed'))
+    AND EXISTS (SELECT 1 FROM runs s WHERE s.parent_run_id IS NOT NULL AND s.work_item_id = runs.work_item_id
+        AND s.parent_station = runs.station AND s.parent_number = runs.agent_number AND s.collected = 0)
+    AND NOT EXISTS (SELECT 1 FROM runs s WHERE s.parent_run_id IS NOT NULL AND s.work_item_id = runs.work_item_id
+        AND s.parent_station = runs.station AND s.parent_number = runs.agent_number AND s.collected = 0
+        AND s.status NOT IN ('done', 'failed'))
 ORDER BY runs.id
 `
 
@@ -612,10 +620,13 @@ func (q *Queries) ListEarlierAgents(ctx context.Context, workItemID int64) ([]Li
 }
 
 const listEndedUncollectedSpawns = `-- name: ListEndedUncollectedSpawns :many
-SELECT id, station, agent_number, spawn_title, status, failure_reason, finish_summary, finish_outcome, spawn_branch
-FROM runs
-WHERE parent_run_id = ? AND collected = 0 AND status IN ('done', 'failed')
-ORDER BY id
+SELECT s.id, s.station, s.agent_number, s.spawn_title, s.status, s.failure_reason, s.finish_summary, s.finish_outcome,
+    s.spawn_branch
+FROM runs agent
+JOIN runs s ON s.parent_run_id IS NOT NULL AND s.work_item_id = agent.work_item_id
+    AND s.parent_station = agent.station AND s.parent_number = agent.agent_number
+WHERE agent.id = ?1 AND s.collected = 0 AND s.status IN ('done', 'failed')
+ORDER BY s.id
 `
 
 type ListEndedUncollectedSpawnsRow struct {
@@ -630,7 +641,7 @@ type ListEndedUncollectedSpawnsRow struct {
 	SpawnBranch   string
 }
 
-func (q *Queries) ListEndedUncollectedSpawns(ctx context.Context, parentRunID sql.NullInt64) ([]ListEndedUncollectedSpawnsRow, error) {
+func (q *Queries) ListEndedUncollectedSpawns(ctx context.Context, parentRunID int64) ([]ListEndedUncollectedSpawnsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listEndedUncollectedSpawns, parentRunID)
 	if err != nil {
 		return nil, err
