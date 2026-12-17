@@ -1,6 +1,23 @@
 import { expect, test } from "vitest";
 import type { StationFileWire } from "../types";
-import { addStation, changedStations, deleteStation, draftGraph, draftMeta, draftTitle, replaceStation, updatePrompt, type StationFiles } from "./draftMap";
+import {
+  addStation,
+  changedStations,
+  connectNext,
+  deleteStation,
+  draftGraph,
+  draftMeta,
+  draftTitle,
+  outcomesOf,
+  removeOutcome,
+  renameOutcome,
+  replaceStation,
+  retargetOutcome,
+  updatePrompt,
+  updateStation,
+  type StationFiles,
+} from "./draftMap";
+import { parseStation } from "./stationText";
 
 const file = (name: string, frontMatter: Record<string, unknown>, head: string, prompt = `${name}.\n`): StationFileWire => ({
   name,
@@ -132,4 +149,107 @@ test("Given a factory When deleting a station Then its file is gone and the chan
 
   // Then Implement is no longer a file, and it counts as changed
   expect([draft.stations.map((f) => f.name), changedStations(draft, FULL)]).toEqual([["build", "review", "sign-off", "triage"], ["implement"]]);
+});
+
+test("Given Build's file When updating its provider to codex Then its front matter and text carry provider codex", () => {
+  // Given Full's files
+  // When setting Build's provider
+  const build = updateStation(FULL, "build", { provider: "codex" }).stations[0]!;
+
+  // Then the front matter and the text that is written agree
+  expect([build.frontMatter.provider, parseStation(build.raw)]).toEqual(["codex", { frontMatter: { spawns: ["implement"], next: "review", provider: "codex" }, prompt: "build.\n" }]);
+});
+
+test("Given Triage's starts_on When updating it to undefined Then its text has no starts_on key", () => {
+  // Given Full's files
+  // When removing Triage's starts_on
+  const triage = updateStation(FULL, "triage", { starts_on: undefined }).stations[4]!;
+
+  // Then the text names next only
+  expect(triage.raw).toBe("---\nnext: build\n---\ntriage.\n");
+});
+
+test("Given a station with no next When reading its exits Then it has none", () => {
+  // Given no next
+  // When reading the exits
+  // Then there are none
+  expect(outcomesOf(undefined)).toEqual([]);
+});
+
+test("Given next as one station When reading its exits Then it is one unnamed exit", () => {
+  // Given next: review
+  // When reading the exits
+  // Then one exit without a name
+  expect(outcomesOf("review")).toEqual([{ outcome: "", target: "review" }]);
+});
+
+test("Given no next When connecting to Review Then next is Review", () => {
+  // Given no next
+  // When connecting to Review
+  // Then next is the station
+  expect(connectNext(undefined, "review")).toBe("review");
+});
+
+test("Given next as one station When connecting a second Then both become named outcomes", () => {
+  // Given next: review
+  // When connecting to Merge
+  // Then the old exit is outcome next and the new one outcome
+  expect(connectNext("review", "merge")).toEqual({ next: "review", outcome: "merge" });
+});
+
+test("Given outcomes with one named outcome When connecting another Then it is named outcome-2", () => {
+  // Given an outcome named outcome
+  // When connecting to End
+  // Then the new one takes the next free name
+  expect(connectNext({ pass: "merge", outcome: "build" }, "end")).toEqual({ pass: "merge", outcome: "build", "outcome-2": "end" });
+});
+
+test("Given outcomes pass and changes When renaming pass to ok Then ok leads where pass did, first still", () => {
+  // Given pass and changes
+  // When renaming pass to ok
+  const next = renameOutcome({ pass: "merge", changes: "build" }, "pass", "ok");
+
+  // Then the order and targets stay
+  expect(Object.entries(next as object)).toEqual([["ok", "merge"], ["changes", "build"]]);
+});
+
+test.each([
+  ["already an outcome", "changes"],
+  ["not a name", "a b"],
+  ["empty", " "],
+])("Given outcomes pass and changes When renaming pass to a name that is %s Then next stays", (_, to) => {
+  // Given pass and changes
+  const next = { pass: "merge", changes: "build" };
+
+  // When renaming pass
+  // Then nothing changes
+  expect(renameOutcome(next, "pass", to)).toBe(next);
+});
+
+test("Given outcome pass to Merge When retargeting it to End Then pass leads to End", () => {
+  // Given pass to merge
+  // When retargeting pass
+  // Then
+  expect(retargetOutcome({ pass: "merge", changes: "build" }, "pass", "end")).toEqual({ pass: "end", changes: "build" });
+});
+
+test("Given next as one station When retargeting the unnamed exit Then next is the new station", () => {
+  // Given next: review
+  // When retargeting it to End
+  // Then
+  expect(retargetOutcome("review", "", "end")).toBe("end");
+});
+
+test("Given outcomes pass and changes When removing pass Then changes is left", () => {
+  // Given pass and changes
+  // When removing pass
+  // Then
+  expect(removeOutcome({ pass: "merge", changes: "build" }, "pass")).toEqual({ changes: "build" });
+});
+
+test("Given next as one station When removing its exit Then there is no next", () => {
+  // Given next: review
+  // When removing the exit
+  // Then next is gone
+  expect(removeOutcome("review", "")).toBeUndefined();
 });

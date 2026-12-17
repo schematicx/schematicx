@@ -345,6 +345,7 @@ const station = (factory: string, name: string, head: string[], prompt: string) 
 export const FACTORY_STATIONS: Record<string, FactoryStationsResponse> = {
   full: {
     saveBy: 'folder',
+    model: 'claude-sonnet-5-5',
     stations: [
       station('full', 'build', [BUILD_TOOLS, 'next: review', 'spawns: [implement]', 'model: claude-opus-5-5', 'time_limit: 2h'], BUILD_PROMPT),
       station('full', 'implement', ['tools: [Edit, Write]', 'next: end', 'model: claude-opus-5-5'], IMPLEMENT_PROMPT),
@@ -355,6 +356,7 @@ export const FACTORY_STATIONS: Record<string, FactoryStationsResponse> = {
   },
   minimal: {
     saveBy: 'pull_request',
+    model: 'claude-sonnet-5-5',
     stations: [station('minimal', 'answer', ['starts_on:', '  label: ready', 'next: end'], 'Read the issue and answer it in a short summary.')],
   },
 };
@@ -394,6 +396,14 @@ export const KEPT_DRAFTS: Record<string, { factory: string; base: StationFileWir
       build: (raw) => raw.replace('time_limit: 2h', 'time_limit: 3h'),
       triage: (raw) => raw.replace('  label: factory:ready', '  label: factory:ready\n  schedule: "0 6 * * 1"\n  repos: [acme/elsewhere]'),
     }),
+  },
+  wait: {
+    factory: 'full',
+    base: FULL_FILES,
+    draft: [
+      ...withRaw(FULL_FILES, { review: (raw) => raw.replace('pass: merge', 'pass: sign-off') }),
+      stationFile('full', 'sign-off', '---\nnext: merge\nwaits_for: person_approval\n---\n'),
+    ].sort((a, b) => a.name.localeCompare(b.name)),
   },
   problems: {
     factory: 'full',

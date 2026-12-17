@@ -54,3 +54,19 @@ test("Given a local problem on Triage When merging the engine's Then the engine'
   // Then the local one comes first and the engine's other ones follow
   expect(problems).toEqual([local[0], engine[1], engine[2]]);
 });
+
+test("Given a problem found in the draft that the engine names too When merging Then it shows once, in the engine's place, with its label", () => {
+  // Given the engine's problems on Triage and Merge, and the draft's label problem on Triage and its own on Build
+  const engine = [
+    { file: "t.md", station: "triage", key: "starts_on.label", message: "label factory:ready also starts station build" },
+    { file: "m.md", station: "merge", key: "next", message: "no station buld in factory full" },
+  ];
+  const label = { file: "t.md", station: "triage", key: "starts_on", label: "factory:ready", message: "label factory:ready also starts station build" };
+  const build = { file: "b.md", station: "build", key: "tools", message: "provider codex runs read-only, so tools cannot list Bash" };
+
+  // When merging them
+  const problems = mergeProblems([], engine, [build, label]);
+
+  // Then the engine's order holds, Triage's carries its label, and Build's follows
+  expect(problems).toEqual([label, engine[1], build]);
+});

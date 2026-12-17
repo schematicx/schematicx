@@ -191,10 +191,15 @@ export function StationEditPanel({ factory, station, targets, factoryModel, prob
   const spawnTargets = targets.filter((t) => t !== 'end');
   const scroll = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    const box = scroll.current;
-    const exits = box?.querySelector<HTMLElement>('[data-testid^="fe-next-"]');
-    if (!connect || !box || !exits) return;
-    box.scrollTop = exits.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - CONNECT_SCROLL_TOP;
+    const place = () => {
+      const box = scroll.current;
+      const exits = box?.querySelector<HTMLElement>('[data-testid^="fe-next-"]');
+      if (!connect || !box || !exits) return;
+      box.scrollTop = exits.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - CONNECT_SCROLL_TOP;
+    };
+    place();
+    // Rows are shorter until the fonts load, which would leave the panel scrolled short of where it belongs.
+    void document.fonts.ready.then(place);
   }, [connect]);
   return (
     <div className="panel fe-panel" data-testid="station-panel">

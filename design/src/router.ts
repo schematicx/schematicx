@@ -78,6 +78,11 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: 'edit-prompt', hash: '#overview/factory=full/edit/station=build/prompt=edit', shows: 'Build’s prompt open as text to edit.' },
   { name: 'edit-raw', hash: '#overview/factory=full/edit/station=build/tab=raw', shows: 'Build’s Raw tab: the station file as written.' },
   { name: 'edit-problems', hash: '#overview/factory=full/edit/draft=problems/menu=problems/station=triage', shows: '“3 problems” open, badges on Triage, Review and Merge, and the label problem under Triage’s label.' },
+  { name: 'edit-station', hash: '#overview/factory=full/edit/station=build', shows: 'Build’s edit panel: starts_on, six tools and “more tools”, next, waits_for, spawns, context, provider, model, time_limit, max_visits, prompt.' },
+  { name: 'edit-triage', hash: '#overview/factory=full/edit/station=triage', shows: 'Triage’s edit panel: starts_on with the label factory:ready, no schedule, manual off.' },
+  { name: 'edit-wait', hash: '#overview/factory=full/edit/draft=wait/station=sign-off', shows: 'A wait station Sign off between Review and Merge, its panel showing waits_for and next only.' },
+  { name: 'edit-all-tools', hash: '#overview/factory=full/edit/station=build/tools=all', shows: 'Build’s panel with every tool a station may list.' },
+  { name: 'edit-connect', hash: '#overview/factory=full/edit/station=review/connect', shows: 'Review’s outcomes pass and changes, and the “connect to…” menu open.' },
   { name: 'edit-change', hash: '#overview/factory=full/edit/draft=changed/refusal', shows: '“2 stations changed” and the server’s refusal of Save with its problem.' },
   { name: 'edit-pending', hash: '#overview/factory=minimal/pending', shows: 'Minimal’s map with Edit factory and “Pull request opened” with its link.' },
   { name: 'edit-minimal', hash: '#overview/factory=minimal/edit/draft-dropped', shows: 'Minimal in edit mode, saved by pull request, with the dropped-draft note.' },
@@ -90,12 +95,7 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
  */
 export const EDIT_ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: 'edit-layout-moved', hash: '#overview/factory=full/edit/moved=implement/position-error', shows: 'Implement dragged to a new place, Reset layout on, and “Could not save the position of Implement” with Retry.' },
-  { name: 'edit-wait', hash: '#overview/factory=full/edit/draft=wait/station=sign-off', shows: 'A wait station Sign off between Review and Merge, its panel showing waits_for and next only.' },
   { name: 'edit-line-selected', hash: '#overview/factory=full/edit/line=review:build', shows: 'The changes line from Review to Build selected, with its end and segment handles, Reset line disabled and the line tip.' },
   { name: 'edit-line-shaped', hash: '#overview/factory=full/edit/line=review:build/shaped', shows: 'The changes line with its bottom segment dragged lower, and Reset line on.' },
-  { name: 'edit-station', hash: '#overview/factory=full/edit/station=build', shows: 'Build’s edit panel: starts_on, six tools and “more tools”, next, waits_for, spawns, context, provider, model, time_limit, max_visits, prompt.' },
-  { name: 'edit-triage', hash: '#overview/factory=full/edit/station=triage', shows: 'Triage’s edit panel: starts_on with the label factory:ready, no schedule, manual off.' },
-  { name: 'edit-all-tools', hash: '#overview/factory=full/edit/station=build/tools=all', shows: 'Build’s panel with every tool a station may list.' },
-  { name: 'edit-connect', hash: '#overview/factory=full/edit/station=review/connect', shows: 'Review’s outcomes pass and changes, and the “connect to…” menu open.' },
   { name: 'edit-added', hash: '#overview/factory=full/edit/draft=added/station=new-station/ask=discard', shows: 'A new station added, “1 station changed”, and “Discard all unsaved changes?”.' },
 ];

@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factoryedit"
 )
 
@@ -25,6 +26,7 @@ type stationFileWire struct {
 type factoryStationsResponse struct {
 	Stations []stationFileWire `json:"stations"`
 	SaveBy   string            `json:"saveBy"`
+	Model    string            `json:"model"`
 }
 
 // copyFullExample copies examples/full into a new folder and returns it, outside any git work tree above it.
@@ -43,6 +45,12 @@ func newStationsServer(t *testing.T, dir string) fixture {
 	t.Helper()
 	workItems := testWorkItems
 	workItems.Editor = factoryedit.New(dir, nil, "", nil)
+	// The full example as loaded; dir may hold files the loader refuses, which the editor still lists.
+	def, err := definition.Read(filepath.Join("..", "..", "examples", "full"))
+	if err != nil {
+		t.Fatalf("read examples/full: %v", err)
+	}
+	workItems.Definition = definition.Fixed(def)
 	return newServerWith(t, workItems)
 }
 
@@ -216,5 +224,18 @@ func TestFactoryStations_SavesByPullRequestOnlyInACloneOfAGitHubRepository(t *te
 				t.Errorf("saveBy = %q, want %q", got.SaveBy, c.want)
 			}
 		})
+	}
+}
+
+func TestFactoryStations_AnswersTheFactorysModel(t *testing.T) {
+	// Given a session and a copy of the full example, whose factory.yaml sets model claude-sonnet-5-5
+	f := newStationsServer(t, copyFullExample(t))
+
+	// When getting full's stations
+	got := getStations(t, f, "full")
+
+	// Then the answer carries the factory's model, the one a station without its own runs on
+	if got.Model != "claude-sonnet-5-5" {
+		t.Errorf("model = %q, want claude-sonnet-5-5", got.Model)
 	}
 }
