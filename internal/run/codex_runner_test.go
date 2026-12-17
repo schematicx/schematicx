@@ -268,6 +268,28 @@ func TestRunOnce_GivesCodexNoOpenAIAPIKey(t *testing.T) {
 	}
 }
 
+func TestRunOnce_PassesAnthropicAPIKeyToClaude(t *testing.T) {
+	// Given an ANTHROPIC_API_KEY in the engine's environment and a claude that records the key it gets
+	f := newFixture(t, "")
+	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+	keyFile := filepath.Join(t.TempDir(), "key")
+	fakeClaude(t, "printf '%s' \"${ANTHROPIC_API_KEY-<unset>}\" > '"+keyFile+"'")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then claude got the engine's ANTHROPIC_API_KEY
+	key, err := os.ReadFile(keyFile)
+	if err != nil {
+		t.Fatalf("read claude's key: %v", err)
+	}
+	if string(key) != "sk-ant-test" {
+		t.Errorf("claude's ANTHROPIC_API_KEY = %q, want %q", key, "sk-ant-test")
+	}
+}
+
 func TestRunOnce_RunsTheConfiguredCodexCommand(t *testing.T) {
 	// Given a codex station, no codex on PATH and the runner's CodexCommand naming a codex elsewhere
 	f := newFixture(t, "")
