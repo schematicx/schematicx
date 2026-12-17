@@ -87,18 +87,21 @@ function NoFactory({ title, text, back = false }: { title: string; text: string;
 // Pans by a background drag or a plain wheel; neither starts on the toolbar, the zoom control or a card.
 function usePanZoom(map: StationMap, initialZoom: number, onZoom: (zoom: number) => void) {
   const [view, setView] = useState<MapView>({ zoom: initialZoom, x: 0, y: 0 });
-  const canvasRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
   const onMap = (target: HTMLElement, canvas: HTMLElement) => target === canvas || target.closest(".map") !== null;
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+  // A ref callback, not an effect: it binds in the commit that adds the canvas, so no wheel lands before the listener.
+  const bindCanvas = useCallback((canvas: HTMLDivElement) => {
+    canvasRef.current = canvas;
     const onWheel = (e: WheelEvent) => {
       if (e.ctrlKey || e.metaKey || !onMap(e.target as HTMLElement, canvas)) return;
       e.preventDefault();
       setView((v) => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }));
     };
     canvas.addEventListener("wheel", onWheel, { passive: false });
-    return () => canvas.removeEventListener("wheel", onWheel);
+    return () => {
+      canvas.removeEventListener("wheel", onWheel);
+      canvasRef.current = null;
+    };
   }, []);
   const stopPan = useRef<(() => void) | null>(null);
   useEffect(() => () => stopPan.current?.(), []);
@@ -135,7 +138,7 @@ function usePanZoom(map: StationMap, initialZoom: number, onZoom: (zoom: number)
     fit,
   };
   const reset = useCallback((zoom: number) => setView({ zoom, x: 0, y: 0 }), []);
-  return { view, canvasRef, startPan, zoom, reset };
+  return { view, bindCanvas, startPan, zoom, reset };
 }
 
 interface MapPageProps {
@@ -160,7 +163,7 @@ function MapPage({ factory, factories, factoryKey, initialZoom, initialStation }
     setSelected(station);
     writeHash(hashZoom, station);
   };
-  const { view, canvasRef, startPan, zoom, reset } = usePanZoom(map, initialZoom ?? 100, writeZoom);
+  const { view, bindCanvas, startPan, zoom, reset } = usePanZoom(map, initialZoom ?? 100, writeZoom);
   // Zooming and selecting write the hash without a hashchange, so a hashchange is a navigation the map follows.
   useEffect(() => {
     const follow = () => {
@@ -189,7 +192,7 @@ function MapPage({ factory, factories, factoryKey, initialZoom, initialStation }
       <div className="bar" data-testid="page-bar">
         {factories.length > 1 ? <FactoryMenu name={factory.name} factories={factories} /> : <h1 className="bar-title">{factory.name}</h1>}
       </div>
-      <div className="canvas" data-testid="canvas" role="presentation" ref={canvasRef} onMouseDown={startPan}>
+      <div className="canvas" data-testid="canvas" role="presentation" ref={bindCanvas} onMouseDown={startPan}>
         <div className="ov-tools">
           <span className="live" data-testid="live-pill">
             <span className="live-dot" />
