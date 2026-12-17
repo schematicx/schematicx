@@ -74,11 +74,14 @@ function Issues({ api }: { api: Api }) {
     useCallback(() => api.getWorkItems(), [api]),
     { poll: true },
   );
-  if (!answer) return offline ? <OfflineBanner /> : null;
+  const factories = useAnswer(useCallback(() => api.getFactories(), [api]));
+  // The page waits for the factories too, so a chosen factory does not first show as All.
+  if (!answer || !factories.answer) return offline || factories.offline ? <OfflineBanner /> : null;
   const route = issuesRouteFromHash(window.location.hash) ?? ISSUES_START;
   return (
     <IssuesPage
       items={answer.list.items}
+      factories={factories.answer.factories}
       route={route}
       onRoute={(next, how) => {
         if (how?.replace) window.location.replace(issuesHash(next));

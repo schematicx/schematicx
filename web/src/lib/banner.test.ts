@@ -4,6 +4,7 @@ import { bannerOf } from "./banner";
 
 const RUNNING: WorkItemDetailResponse = {
   id: "w-13",
+  factory: "full",
   issue: 142,
   title: "Snap guides between frames",
   repo: "acme/layout-studio",

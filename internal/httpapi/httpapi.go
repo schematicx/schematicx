@@ -232,6 +232,7 @@ type workItemWire struct {
 	ID             string `json:"id"`
 	Issue          int    `json:"issue"`
 	ScheduledBy    string `json:"scheduledBy,omitempty"`
+	Factory        string `json:"factory"`
 	Title          string `json:"title"`
 	Repo           string `json:"repo"`
 	Station        string `json:"station"`
@@ -290,6 +291,7 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, now time.
 		ID:          item.Ref(),
 		Issue:       item.Issue,
 		ScheduledBy: item.ScheduledBy,
+		Factory:     item.Factory,
 		Title:       item.Title,
 		Repo:        item.Repo,
 		Station:     item.Station,

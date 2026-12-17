@@ -54,6 +54,7 @@ export const WAITING: FactoryMapResponse = {
 
 export const workItem = (id: string, station: string, status: WorkItemWire["status"], issue = 1): WorkItemWire => ({
   id,
+  factory: "full",
   issue,
   title: `Work item ${id}`,
   repo: "acme/billing",

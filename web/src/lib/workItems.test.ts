@@ -4,6 +4,7 @@ import { applyWorkItemEvent, NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat,
 
 const WIRE: WorkItemWire = {
   id: "w-13",
+  factory: "full",
   issue: 142,
   title: "Snap guides between frames",
   repo: "acme/layout-studio",

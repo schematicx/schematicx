@@ -17,6 +17,8 @@ export interface WorkItemWire {
   issue: number;
   /** The station whose schedule made the work item; absent for one made from an issue. */
   scheduledBy?: string;
+  /** The key of the factory the work item belongs to, as GET /api/factories lists it. */
+  factory: string;
   title: string;
   repo: string;
   station: string;

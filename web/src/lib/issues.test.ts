@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { WorkItemStatus, WorkItemSummary } from "../data/types";
-import { defaultSort, issueEmpty, ISSUE_SORTS, ISSUE_STATUSES, ISSUES_START, issueReason, issueRows, issuesHash, issuesRouteFromHash, pillOf, statusCounts } from "./issues";
+import { defaultSort, factoryCounts, issueEmpty, ISSUE_SORTS, ISSUE_STATUSES, ISSUES_START, issueReason, issueRows, issuesHash, issuesRouteFromHash, knownFactory, pillOf, statusCounts } from "./issues";
 
 const item = (id: string, status: WorkItemStatus, more: Partial<WorkItemSummary> = {}): WorkItemSummary => ({
   id,
+  factory: "full",
   issue: 1,
   title: id,
   repo: "acme/billing",
@@ -64,6 +65,83 @@ describe("the counts", () => {
 
     // Then
     expect(counts).toEqual({ all: 0, need: 0, fail: 0, run: 0, done: 0 });
+  });
+});
+
+describe("the factories", () => {
+  const items = [
+    item("w-1", "waiting", { factory: "full" }),
+    item("w-2", "failed", { factory: "full" }),
+    item("w-3", "done", { factory: "full" }),
+    item("w-4", "failed", { factory: "minimal" }),
+    item("w-5", "done", { factory: "minimal" }),
+    item("w-6", "done", { factory: "minimal" }),
+  ];
+
+  it("Given work items of two factories When counted per factory under Done Then each factory counts its own done ones", () => {
+    // Given the items above
+
+    // When
+    const counts = factoryCounts(items, "done", ["full", "minimal"]);
+
+    // Then
+    expect(counts).toEqual({ full: 1, minimal: 2 });
+  });
+
+  it("Given work items of two factories When counted per factory under All Then the counts add up to All's", () => {
+    // Given the items above
+
+    // When
+    const counts = factoryCounts(items, "all", ["full", "minimal"]);
+
+    // Then
+    expect(counts).toEqual({ full: 3, minimal: 3 });
+    expect(counts.full! + counts.minimal!).toBe(statusCounts(items).all);
+  });
+
+  it("Given a factory with no work items When counted per factory Then its count is 0", () => {
+    // Given the items above and a factory none of them belong to
+
+    // When
+    const counts = factoryCounts(items, "all", ["empty", "full", "minimal"]);
+
+    // Then
+    expect(counts.empty).toBe(0);
+  });
+
+  it("Given minimal chosen When the status counts are asked Then they count minimal's work items alone", () => {
+    // Given the items above
+
+    // When
+    const counts = statusCounts(items, "minimal");
+
+    // Then
+    expect(counts).toEqual({ all: 3, need: 0, fail: 1, run: 0, done: 2 });
+  });
+
+  it("Given minimal chosen When the rows are asked Then only minimal's work items are listed", () => {
+    // Given the items above
+
+    // When
+    const rows = issueRows(items, "all", { factory: "minimal", sort: "number" });
+
+    // Then
+    expect(rows.map((row) => row.id)).toEqual(["w-4", "w-5", "w-6"]);
+  });
+
+  it.each([
+    ["full", "full"],
+    ["nope", null],
+    [null, null],
+  ])("Given the factories full and minimal When the key %s is looked up Then the chosen factory is %s", (key, chosen) => {
+    // Given
+    const keys = ["full", "minimal"];
+
+    // When
+    const known = knownFactory(key, keys);
+
+    // Then
+    expect(known).toBe(chosen);
   });
 });
 
@@ -278,7 +356,7 @@ describe("the route", () => {
     expect(route).toEqual(ISSUES_START);
   });
 
-  it.each(["#issues", "#issues/state=need", "#issues/status-menu", "#issues/state=done/status-menu", "#issues/q=snap%20guides", "#issues/state=fail/sort=number/sort-menu"])(
+  it.each(["#issues", "#issues/state=need", "#issues/status-menu", "#issues/state=done/status-menu", "#issues/q=snap%20guides", "#issues/state=fail/sort=number/sort-menu", "#issues/factory=minimal", "#issues/factory-menu", "#issues/state=done/factory=full/q=snap"])(
     "Given %s When read and written again Then the hash is the same",
     (hash) => {
       // Given the hash
@@ -322,6 +400,17 @@ describe("the route", () => {
 
     // Then
     expect(route).toEqual({ ...ISSUES_START, q: "#142", sort: "recent", sortMenu: true });
+  });
+
+  it("Given a hash with a factory and the Factory menu open When read Then both are taken", () => {
+    // Given
+    const hash = "#issues/factory=minimal/factory-menu";
+
+    // When
+    const route = issuesRouteFromHash(hash);
+
+    // Then
+    expect(route).toEqual({ ...ISSUES_START, factory: "minimal", factoryMenu: true });
   });
 
   it("Given an unknown sort When read Then no sort is chosen", () => {

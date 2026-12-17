@@ -9,6 +9,7 @@ function agent(station: string, number: number, status: AgentSummary["status"] =
 function workItem(agents: AgentSummary[], status: WorkItemDetail["status"] = "running"): WorkItemDetail {
   return {
     id: "w-7",
+    factory: "full",
     issue: 63,
     title: "Export invoices",
     repo: "acme/billing",

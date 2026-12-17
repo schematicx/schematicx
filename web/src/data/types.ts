@@ -10,6 +10,8 @@ export interface WorkItemSummary {
   issue: number;
   /** The station whose schedule made the work item, which then has no issue. */
   scheduledBy?: string;
+  /** The key of the factory the work item belongs to. */
+  factory: string;
   title: string;
   repo: string;
   station: string;

@@ -1,10 +1,26 @@
 import type { WorkItemSummary } from "../data/types";
-import { defaultSort, ISSUE_SORTS, ISSUE_STATUSES, type IssueStatus, type IssuesRoute, issueEmpty, issueReason, issueRows, pillOf, statusCounts } from "../lib/issues";
+import {
+  defaultSort,
+  factoryCounts,
+  ISSUE_SORTS,
+  ISSUE_STATUSES,
+  type IssueStatus,
+  type IssuesRoute,
+  issueEmpty,
+  issueReason,
+  issueRows,
+  knownFactory,
+  pillOf,
+  statusCounts,
+} from "../lib/issues";
+import type { FactoryWire } from "../types";
 import { FilterRow, type FilterPicker, type FilterSort } from "./FilterRow";
 
 interface Props {
   /** Newest first, as GET /api/work-items lists them. */
   items: WorkItemSummary[];
+  /** In GET /api/factories order. */
+  factories: FactoryWire[];
   route: IssuesRoute;
   /** `replace` asks for the current history entry to be replaced, so typing a search adds no entry per keystroke. */
   onRoute: (route: IssuesRoute, how?: { replace: boolean }) => void;
@@ -45,12 +61,15 @@ function IssueRow({ item }: { item: WorkItemSummary }) {
   );
 }
 
-/** Every work item as an issue, searched, narrowed by a Status picker and sorted, all kept in the route. */
-export function IssuesPage({ items, route, onRoute }: Props) {
+/** Every work item as an issue, searched, narrowed by Status and Factory pickers and sorted, all kept in the route. */
+export function IssuesPage({ items, factories, route, onRoute }: Props) {
   const { status, q } = route;
   const sort = route.sort ?? defaultSort(status);
-  const counts = statusCounts(items);
-  const rows = issueRows(items, status, { sort, q });
+  const keys = factories.map((f) => f.key);
+  const factory = knownFactory(route.factory, keys);
+  const counts = statusCounts(items, factory);
+  const perFactory = factoryCounts(items, status, keys);
+  const rows = issueRows(items, status, { sort, q, factory });
   const empty = issueEmpty(status, q);
 
   const statusPicker: FilterPicker = {
@@ -69,6 +88,31 @@ export function IssuesPage({ items, route, onRoute }: Props) {
       dot: STATUS_DOTS[key],
       onChoose: () => onRoute({ ...route, status: key, statusMenu: false }),
     })),
+  };
+
+  const factoryPicker: FilterPicker = {
+    id: "issues-factory",
+    label: "Factory",
+    value: factories.find((f) => f.key === factory)?.name ?? "All",
+    open: route.factoryMenu,
+    onOpen: (open) => onRoute({ ...route, factoryMenu: open }),
+    options: [
+      {
+        key: "all",
+        label: "All factories",
+        checked: factory === null,
+        count: statusCounts(items)[status],
+        onChoose: () => onRoute({ ...route, factory: null, factoryMenu: false }),
+      },
+      ...factories.map((f) => ({
+        key: f.key,
+        label: f.name,
+        checked: factory === f.key,
+        count: perFactory[f.key] ?? 0,
+        dot: f.color,
+        onChoose: () => onRoute({ ...route, factory: f.key, factoryMenu: false }),
+      })),
+    ],
   };
 
   const sortMenu: FilterSort = {
@@ -92,7 +136,7 @@ export function IssuesPage({ items, route, onRoute }: Props) {
       <div className="is-scroll">
         <div className="is-page">
           <FilterRow
-            pickers={[statusPicker]}
+            pickers={[statusPicker, factoryPicker]}
             search={{
               id: "issues-search",
               query: q,

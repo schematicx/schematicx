@@ -21,11 +21,32 @@ export function pillOf(status: WorkItemStatus): IssuePill {
   return PILLS[status];
 }
 
-/** How many work items each status lists; All counts every one. */
-export function statusCounts(items: WorkItemSummary[]): Record<IssueStatus, number> {
-  const counts: Record<IssueStatus, number> = { all: items.length, need: 0, fail: 0, run: 0, done: 0 };
-  for (const item of items) counts[pillOf(item.status)] += 1;
+function inFactory(items: WorkItemSummary[], factory: string | null): WorkItemSummary[] {
+  return factory === null ? items : items.filter((item) => item.factory === factory);
+}
+
+function underStatus(items: WorkItemSummary[], status: IssueStatus): WorkItemSummary[] {
+  return status === "all" ? items : items.filter((item) => pillOf(item.status) === status);
+}
+
+/** How many of a factory's work items each status lists, of every factory's when null; All counts every one. */
+export function statusCounts(items: WorkItemSummary[], factory: string | null = null): Record<IssueStatus, number> {
+  const mine = inFactory(items, factory);
+  const counts: Record<IssueStatus, number> = { all: mine.length, need: 0, fail: 0, run: 0, done: 0 };
+  for (const item of mine) counts[pillOf(item.status)] += 1;
   return counts;
+}
+
+/** How many work items each factory of `keys` lists under a status, 0 for one with none. */
+export function factoryCounts(items: WorkItemSummary[], status: IssueStatus, keys: string[]): Record<string, number> {
+  const counts: Record<string, number> = Object.fromEntries(keys.map((key) => [key, 0]));
+  for (const item of underStatus(items, status)) if (item.factory in counts) counts[item.factory]! += 1;
+  return counts;
+}
+
+/** The chosen factory: `key` when a factory has it, else null for All. */
+export function knownFactory(key: string | null, keys: string[]): string | null {
+  return key !== null && keys.includes(key) ? key : null;
 }
 
 export type IssueSort = "waiting" | "recent" | "number";
@@ -72,11 +93,16 @@ export interface IssueRowOptions {
   /** The status's own sort when left out. */
   sort?: IssueSort;
   q?: string;
+  /** Every factory's work items when null or left out. */
+  factory?: string | null;
 }
 
-/** The work items under a status matching the search, in the chosen order; under All a time sort lists open ones first. */
-export function issueRows(items: WorkItemSummary[], status: IssueStatus, { sort = defaultSort(status), q = "" }: IssueRowOptions = {}): WorkItemSummary[] {
-  const under = status === "all" ? items : items.filter((item) => pillOf(item.status) === status);
+/**
+ * The work items of a factory under a status matching the search, in the chosen order; under All a time sort lists
+ * open ones first.
+ */
+export function issueRows(items: WorkItemSummary[], status: IssueStatus, { sort = defaultSort(status), q = "", factory = null }: IssueRowOptions = {}): WorkItemSummary[] {
+  const under = underStatus(inFactory(items, factory), status);
   const sorted = sortWorkItems(under, sort);
   const isDone = (item: WorkItemSummary) => item.status === "done";
   const ordered = status === "all" && sort !== "number" ? [...sorted.filter((item) => !isDone(item)), ...sorted.filter(isDone)] : sorted;
@@ -113,18 +139,24 @@ export function issueEmpty(status: IssueStatus, q: string): { title: string; sub
   return { title: `No work items match “${query}”`, sub: `in ${label}` };
 }
 
-/** The state of `#issues[/state=…][/q=<encoded>][/sort=waiting|recent|number][/sort-menu][/status-menu]`. */
+/**
+ * The state of
+ * `#issues[/state=…][/factory=<key>][/q=<encoded>][/sort=waiting|recent|number][/sort-menu][/status-menu][/factory-menu]`.
+ */
 export interface IssuesRoute {
   status: IssueStatus;
+  /** The factory key as the hash gives it, null for All; a key no factory has also reads as All (see knownFactory). */
+  factory: string | null;
   q: string;
   /** Null until a sort is chosen, so the status's own sort applies. */
   sort: IssueSort | null;
   sortMenu: boolean;
   statusMenu: boolean;
+  factoryMenu: boolean;
 }
 
 /** The plain `#issues` page: All, no search, All's own sort, every menu closed. */
-export const ISSUES_START: IssuesRoute = { status: "all", q: "", sort: null, sortMenu: false, statusMenu: false };
+export const ISSUES_START: IssuesRoute = { status: "all", factory: null, q: "", sort: null, sortMenu: false, statusMenu: false, factoryMenu: false };
 
 function queryOf(value: string): string {
   try {
@@ -144,12 +176,15 @@ export function issuesRouteFromHash(hash: string): IssuesRoute | null {
   const value = (key: string) => segments.find((part) => part.startsWith(`${key}=`))?.slice(key.length + 1);
   const state = value("state");
   const sort = value("sort");
+  const factory = value("factory");
   return {
     status: ISSUE_STATUSES.find((s) => s.key === state)?.key ?? "all",
+    factory: factory ? queryOf(factory) : null,
     q: queryOf(value("q") ?? ""),
     sort: ISSUE_SORTS.find((s) => s.key === sort)?.key ?? null,
     sortMenu: segments.includes("sort-menu"),
     statusMenu: segments.includes("status-menu"),
+    factoryMenu: segments.includes("factory-menu"),
   };
 }
 
@@ -157,9 +192,11 @@ export function issuesRouteFromHash(hash: string): IssuesRoute | null {
 export function issuesHash(route: IssuesRoute): string {
   const segments = ["#issues"];
   if (route.status !== "all") segments.push(`state=${route.status}`);
+  if (route.factory !== null) segments.push(`factory=${encodeURIComponent(route.factory)}`);
   if (route.q !== "") segments.push(`q=${encodeURIComponent(route.q)}`);
   if (route.sort !== null) segments.push(`sort=${route.sort}`);
   if (route.sortMenu) segments.push("sort-menu");
   if (route.statusMenu) segments.push("status-menu");
+  if (route.factoryMenu) segments.push("factory-menu");
   return segments.join("/");
 }
