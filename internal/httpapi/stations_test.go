@@ -42,7 +42,7 @@ func copyFullExample(t *testing.T) string {
 func newStationsServer(t *testing.T, dir string) fixture {
 	t.Helper()
 	workItems := testWorkItems
-	workItems.Editor = factoryedit.New(dir, nil, "")
+	workItems.Editor = factoryedit.New(dir, nil, "", nil)
 	return newServerWith(t, workItems)
 }
 

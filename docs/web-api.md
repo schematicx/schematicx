@@ -95,7 +95,19 @@ check that each `starts_on.repos` is served; the copy is removed whatever the ou
   renamed into place, then each delete is removed. The engine then reloads the definition at once, so the next work
   item moves on the new route without a restart, and it answers 200 `{ key, problems: [] }`. A file that cannot be
   written or deleted answers 500 `{ "error": "cannot write <path>: <reason>" }`, and the engine keeps its definition.
-  Saves run one at a time. A clean edit when `saveBy` is `pull_request` answers 501 until that is built.
+  Saves run one at a time.
+- A clean edit when `saveBy` is `pull_request` opens a pull request instead of writing the live checkout. While an open
+  pull request of the repository has the head `factory-edit/<key>-<n>` for exactly this key, it answers 409
+  `{ "error": "the factory '<key>' has an open edit pull request: #<n> <url>; merge or close it first" }`. Otherwise
+  it fetches `origin/<default branch>`, adds a temporary `git worktree` of it on a new branch `factory-edit/<key>-<n>`,
+  `n` the first from 1 that neither the remote nor the clone has, applies the changes and deletes under the
+  definition's path in the repository, commits them as `Edit the <key> factory` and pushes the branch, never forcing.
+  It then opens the pull request `Edit factory: <key>` into the default branch, with the body
+  ``Edits `<path in repo>/factories/<key>/`. Merge it to change the factory.``, and answers 201
+  `{ key, problems: [], pullRequest, url }`. A refused push answers 502 `{ "error": "git push was rejected: <git's
+  message>" }`; a pull request GitHub does not open after the push answers 502
+  `{ "error": "branch <branch> was pushed but the pull request was not opened: <why>" }`. The worktree is removed
+  whatever the outcome, and the live checkout's files and HEAD never change. A dry run makes no GitHub call.
 - `problems`: `[{ file, station?, key?, message }]`, every fault the loader finds, in other factories' files too (a
   letter clash). `file` is relative to the definition folder; `station` is set when the file is
   `factories/<k>/stations/<name>.md`; `key` is the front-matter key at fault, such as `next.pass` or `starts_on.label`.

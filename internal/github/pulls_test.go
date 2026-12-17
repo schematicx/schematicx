@@ -389,3 +389,47 @@ func TestMergePullRequest_AnswersARefusalWithGitHubsStatusAndMessage(t *testing.
 		})
 	}
 }
+
+func TestListOpenPullRequests_AsksForOpenPRsAndAnswersEveryPRAcrossPages(t *testing.T) {
+	// Given a fake GitHub with open PR #4 on page 1 and open PR #9 on page 2
+	mux := http.NewServeMux()
+	var queries []string
+	mux.HandleFunc("GET /repos/acme/widgets/pulls", func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.RawQuery)
+		if r.URL.Query().Get("page") == "" {
+			w.Header().Set("Link", `<http://`+r.Host+r.URL.Path+`?per_page=100&state=open&page=2>; rel="next"`)
+			_, _ = w.Write([]byte(`[{"number":4,"html_url":"https://github.com/acme/widgets/pull/4","state":"open",` +
+				`"head":{"ref":"factory-edit/core-1","sha":"abc"}}]`))
+			return
+		}
+		_, _ = w.Write([]byte(`[{"number":9,"html_url":"https://github.com/acme/widgets/pull/9","state":"open",` +
+			`"head":{"ref":"schematicx/G-2-x","sha":"def"}}]`))
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When listing the open PRs of acme/widgets
+	pulls, err := client.ListOpenPullRequests(t.Context(), "acme/widgets")
+	// Then both pages were asked for 100 open PRs and both PRs are answered in order with their head branch
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantQueries := []string{"per_page=100&state=open", "per_page=100&state=open&page=2"}
+	if diff := cmp.Diff(wantQueries, queries); diff != "" {
+		t.Errorf("queries (-want +got):\n%s", diff)
+	}
+	want := []github.PullRequest{
+		{
+			Number: 4, URL: "https://github.com/acme/widgets/pull/4", State: "open", HeadRef: "factory-edit/core-1",
+			HeadSHA: "abc",
+		},
+		{
+			Number: 9, URL: "https://github.com/acme/widgets/pull/9", State: "open", HeadRef: "schematicx/G-2-x",
+			HeadSHA: "def",
+		},
+	}
+	if diff := cmp.Diff(want, pulls); diff != "" {
+		t.Errorf("PRs (-want +got):\n%s", diff)
+	}
+}

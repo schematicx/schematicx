@@ -1,0 +1,317 @@
+package factoryedit_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/factoryedit"
+	"github.com/schematicx/schematicx/internal/github"
+)
+
+const (
+	buildPath  = "factories/full/stations/build.md"
+	reviewPath = "factories/full/stations/review.md"
+)
+
+type token string
+
+func (t token) Token(context.Context) (string, error) { return string(t), nil }
+
+// fakeGitHub answers acme/factory's default branch main, its open pull requests and a new pull request #7, or
+// openStatus when it is set.
+type fakeGitHub struct {
+	mu         sync.Mutex
+	open       string
+	openStatus int
+	calls      []string
+	opened     []map[string]string
+}
+
+func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, r.Method+" "+r.URL.Path)
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/factory":
+		_, _ = w.Write([]byte(`{"default_branch":"main"}`))
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/factory/pulls":
+		open := f.open
+		if open == "" {
+			open = "[]"
+		}
+		_, _ = w.Write([]byte(open))
+	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/factory/pulls":
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.opened = append(f.opened, body)
+		if f.openStatus != 0 {
+			w.WriteHeader(f.openStatus)
+			_, _ = w.Write([]byte(`{"message":"Validation Failed"}`))
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"number":7,"html_url":"https://github.com/acme/factory/pull/7","state":"open"}`))
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// definitionClone is a clone whose origin names github.com/acme/factory, rewritten to a bare repository, with
+// examples/full committed under definition/ on main in both.
+type definitionClone struct {
+	clone  string
+	dir    string
+	bare   string
+	github *fakeGitHub
+	editor *factoryedit.Editor
+}
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func newDefinitionClone(t *testing.T) definitionClone {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not on PATH")
+	}
+	parent := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(parent))
+	bare := filepath.Join(parent, "origin.git")
+	clone := filepath.Join(parent, "clone")
+	git(t, parent, "init", "--quiet", "--bare", "--initial-branch=main", bare)
+	git(t, parent, "init", "--quiet", "--initial-branch=main", clone)
+	for _, kv := range [][2]string{
+		{"user.name", "Factory"},
+		{"user.email", "factory@example.com"},
+		{"commit.gpgsign", "false"},
+		{"url." + bare + ".insteadOf", "https://github.com/acme/factory.git"},
+	} {
+		git(t, clone, "config", kv[0], kv[1])
+	}
+	git(t, clone, "remote", "add", "origin", "https://github.com/acme/factory.git")
+	dir := filepath.Join(clone, "definition")
+	if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "..", "examples", "full"))); err != nil {
+		t.Fatalf("copy examples/full: %v", err)
+	}
+	git(t, clone, "add", "--all")
+	git(t, clone, "commit", "--quiet", "-m", "Add the definition")
+	git(t, clone, "push", "--quiet", "origin", "main")
+	fake := &fakeGitHub{}
+	server := httptest.NewServer(fake)
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: token("t1")}
+	editor := factoryedit.New(dir, []string{"acme/widgets", "acme/gadgets"}, t.TempDir(), client)
+	return definitionClone{clone: clone, dir: dir, bare: bare, github: fake, editor: editor}
+}
+
+func (d definitionClone) live(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(d.dir, filepath.FromSlash(path)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func (d definitionClone) reviewPassingTo(t *testing.T, station string) string {
+	t.Helper()
+	return strings.Replace(d.live(t, reviewPath), "pass: merge", "pass: "+station, 1)
+}
+
+func TestSavePullRequest_CommitsTheEditOnANewBranchPushesItAndOpensAPullRequest(t *testing.T) {
+	// Given a definition clone of acme/factory and a clean edit of review.md
+	d := newDefinitionClone(t)
+	review := strings.Replace(d.live(t, reviewPath), "# Review", "# Review the change", 1)
+	liveReview := d.live(t, reviewPath)
+	headBefore := git(t, d.clone, "rev-parse", "HEAD")
+	main := git(t, d.bare, "rev-parse", "main")
+
+	// When saving it by pull request
+	problems, pr, err := d.editor.SavePullRequest(t.Context(), "full",
+		factoryedit.Edit{Changes: []factoryedit.FileChange{{Path: reviewPath, Content: review}}})
+	// Then one commit on factory-edit/full-1 of the remote changes exactly review.md, PR #7 is opened for it into main,
+	// and the live checkout's file, HEAD and worktrees are unchanged
+	if err != nil || len(problems) > 0 {
+		t.Fatalf("SavePullRequest = %v, %v", problems, err)
+	}
+	if pr.Number != 7 || pr.URL != "https://github.com/acme/factory/pull/7" {
+		t.Errorf("PR = %+v, want #7", pr)
+	}
+	if got := git(t, d.bare, "log", "--format=%s", "main..factory-edit/full-1"); got != "Edit the full factory" {
+		t.Errorf("commits on factory-edit/full-1 = %q, want one: Edit the full factory", got)
+	}
+	if got := git(t, d.bare, "rev-parse", "factory-edit/full-1^"); got != main {
+		t.Errorf("parent of factory-edit/full-1 = %s, want main %s", got, main)
+	}
+	changed := git(t, d.bare, "diff", "--name-only", "main", "factory-edit/full-1")
+	if changed != "definition/"+reviewPath {
+		t.Errorf("changed files = %q, want definition/%s", changed, reviewPath)
+	}
+	if got := git(t, d.bare, "show", "factory-edit/full-1:definition/"+reviewPath); got != strings.TrimSpace(review) {
+		t.Errorf("review.md on the branch = %q, want the edit", got)
+	}
+	wantOpened := []map[string]string{{
+		"title": "Edit factory: full", "head": "factory-edit/full-1", "base": "main",
+		"body": "Edits `definition/factories/full/`. Merge it to change the factory.",
+	}}
+	if diff := cmp.Diff(wantOpened, d.github.opened); diff != "" {
+		t.Errorf("opened PRs (-want +got):\n%s", diff)
+	}
+	if got := d.live(t, reviewPath); got != liveReview {
+		t.Errorf("live review.md = %q, want it unchanged", got)
+	}
+	if got := git(t, d.clone, "rev-parse", "HEAD"); got != headBefore {
+		t.Errorf("live HEAD = %s, want %s", got, headBefore)
+	}
+	if got := git(t, d.clone, "status", "--porcelain"); got != "" {
+		t.Errorf("live status = %q, want clean", got)
+	}
+	if got := git(t, d.clone, "worktree", "list"); strings.Count(got, "\n") != 0 {
+		t.Errorf("worktrees = %q, want only the live checkout", got)
+	}
+}
+
+func TestSavePullRequest_TakesTheNextNumberWhenTheRemoteHasTheFirstBranch(t *testing.T) {
+	// Given a definition clone whose remote has factory-edit/full-1, whose pull request is closed
+	d := newDefinitionClone(t)
+	git(t, d.clone, "push", "--quiet", "origin", "main:refs/heads/factory-edit/full-1")
+
+	// When saving a clean edit by pull request
+	_, _, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
+		Changes: []factoryedit.FileChange{{Path: reviewPath, Content: d.reviewPassingTo(t, "merge") + "\nMore.\n"}},
+	})
+	// Then the edit is pushed to factory-edit/full-2 and the PR is opened from it
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := git(t, d.bare, "log", "--format=%s", "main..factory-edit/full-2"); got != "Edit the full factory" {
+		t.Errorf("commits on factory-edit/full-2 = %q, want the edit", got)
+	}
+	if len(d.github.opened) != 1 || d.github.opened[0]["head"] != "factory-edit/full-2" {
+		t.Errorf("opened PRs = %v, want one from factory-edit/full-2", d.github.opened)
+	}
+}
+
+func TestSavePullRequest_CommitsTheDeletes(t *testing.T) {
+	// Given a definition clone and an edit that deletes implement and drops it from build's spawns
+	d := newDefinitionClone(t)
+	build := strings.Replace(d.live(t, buildPath), "spawns: [implement]\n", "", 1)
+
+	// When saving it by pull request
+	_, _, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
+		Changes: []factoryedit.FileChange{{Path: buildPath, Content: build}},
+		Deletes: []string{"factories/full/stations/implement.md"},
+	})
+	// Then the branch's commit changes build.md and deletes implement.md, which the live checkout still has
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := git(t, d.bare, "diff", "--name-status", "main", "factory-edit/full-1")
+	want := "M\tdefinition/" + buildPath + "\nD\tdefinition/factories/full/stations/implement.md"
+	if got != want {
+		t.Errorf("changes = %q, want %q", got, want)
+	}
+	if _, err := os.Stat(filepath.Join(d.dir, "factories", "full", "stations", "implement.md")); err != nil {
+		t.Errorf("live implement.md: %v, want it kept", err)
+	}
+}
+
+func TestSavePullRequest_NamesThePushedBranchWhenThePullRequestIsNotOpened(t *testing.T) {
+	// Given a definition clone and a GitHub that refuses to open the pull request
+	d := newDefinitionClone(t)
+	d.github.openStatus = http.StatusUnprocessableEntity
+
+	// When saving a clean edit by pull request
+	_, _, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
+		Changes: []factoryedit.FileChange{{Path: reviewPath, Content: d.live(t, reviewPath) + "\nMore.\n"}},
+	})
+	// Then it fails naming the branch, which the remote has, and no worktree is left
+	var notOpened *factoryedit.NotOpenedError
+	if !errors.As(err, &notOpened) ||
+		!strings.HasPrefix(err.Error(), "branch factory-edit/full-1 was pushed but the pull request was not opened: ") {
+		t.Fatalf("err = %v, want a NotOpenedError naming factory-edit/full-1", err)
+	}
+	git(t, d.bare, "rev-parse", "--verify", "factory-edit/full-1")
+	if got := git(t, d.clone, "worktree", "list"); strings.Count(got, "\n") != 0 {
+		t.Errorf("worktrees = %q, want only the live checkout", got)
+	}
+}
+
+func TestSavePullRequest_AnswersGitsMessageWhenThePushIsRefused(t *testing.T) {
+	// Given a definition clone whose remote refuses every push with a message
+	d := newDefinitionClone(t)
+	git(t, d.bare, "config", "core.hooksPath", filepath.Join(d.bare, "hooks"))
+	hook := filepath.Join(d.bare, "hooks", "pre-receive")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'pushes are frozen' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// When saving a clean edit by pull request
+	_, _, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
+		Changes: []factoryedit.FileChange{{Path: reviewPath, Content: d.live(t, reviewPath) + "\nMore.\n"}},
+	})
+	// Then it fails with git's message and opens no pull request
+	var pushErr *factoryedit.PushError
+	if !errors.As(err, &pushErr) || !strings.Contains(err.Error(), "pushes are frozen") {
+		t.Fatalf("err = %v, want a PushError with git's message", err)
+	}
+	if len(d.github.opened) != 0 {
+		t.Errorf("opened PRs = %v, want none", d.github.opened)
+	}
+}
+
+func TestSavePullRequest_RefusesWhileTheFactoryHasAnOpenEditPullRequest(t *testing.T) {
+	// Given a definition clone whose repo has an open edit PR #4 for full, besides one for full-extra
+	d := newDefinitionClone(t)
+	d.github.open = `[{"number":5,"html_url":"https://github.com/acme/factory/pull/5","head":{"ref":"factory-edit/full-extra-1"}},` +
+		`{"number":4,"html_url":"https://github.com/acme/factory/pull/4","head":{"ref":"factory-edit/full-1"}}]`
+
+	// When saving a clean edit of full by pull request
+	_, _, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
+		Changes: []factoryedit.FileChange{{Path: reviewPath, Content: d.live(t, reviewPath) + "\nMore.\n"}},
+	})
+	// Then it is refused naming PR #4, and nothing is pushed
+	want := "the factory 'full' has an open edit pull request: #4 https://github.com/acme/factory/pull/4; " +
+		"merge or close it first"
+	var open *factoryedit.OpenEditError
+	if !errors.As(err, &open) || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+	if got := git(t, d.bare, "for-each-ref", "refs/heads/factory-edit/"); got != "" {
+		t.Errorf("remote edit branches = %q, want none", got)
+	}
+}
+
+func TestSavePullRequest_OpensNothingForAnEditWithProblems(t *testing.T) {
+	// Given a definition clone and an edit that sends review's pass to a station that does not exist
+	d := newDefinitionClone(t)
+
+	// When saving it by pull request
+	problems, _, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
+		Changes: []factoryedit.FileChange{{Path: reviewPath, Content: d.reviewPassingTo(t, "nowhere")}},
+	})
+	// Then it answers the problem and makes no GitHub call
+	if err != nil || len(problems) == 0 {
+		t.Fatalf("SavePullRequest = %v, %v, want problems", problems, err)
+	}
+	if len(d.github.calls) != 0 {
+		t.Errorf("GitHub calls = %v, want none", d.github.calls)
+	}
+}

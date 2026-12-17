@@ -79,7 +79,7 @@ func savingServer(t *testing.T) (*httptest.Server, string, *workitem.Poller, *ht
 	events := &agentrun.Events{}
 	runner := &agentrun.Runner{Store: s, Definition: def, Logger: logger, Now: time.Now, Events: events, Listen: listen}
 	workItems := workItemsSettings(config.Config{Definition: dir, Repos: []config.Repo{{GitHub: repos[0]}}}, def)
-	workItems.Editor = factoryedit.New(dir, repos, t.TempDir())
+	workItems.Editor = factoryedit.New(dir, repos, t.TempDir(), nil)
 	server.Config.Handler = httpapi.New(logger, s, events, listen, 90, time.Now, workItems, runner, runner, runner)
 	server.Start()
 	t.Cleanup(server.Close)
