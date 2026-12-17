@@ -872,8 +872,12 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	}
 	defer func() {
 		// A waiting run's resumed turn goes on with the agent's uncommitted work in the same worktree, and a writing
-		// spawn's uncommitted work stays for merge_subissue to commit onto its branch.
-		keepsWork := start.spawn != nil && writesCode(station) && hasChanges(storeCtx, worktree)
+		// spawn's uncommitted work stays for merge_subissue to commit onto its branch, as does a checkout git cannot read.
+		keepsWork := false
+		if start.spawn != nil && writesCode(station) {
+			changed, err := hasChanges(storeCtx, worktree)
+			keepsWork = changed || err != nil
+		}
 		if !box.hasAsked() && !keepsWork {
 			r.gitRemoveWorktree(ctx, repo.Path, worktree, log)
 		}

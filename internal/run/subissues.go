@@ -133,38 +133,48 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 	return ToolResult{Text: fmt.Sprintf("Created sub-issue #%d: %s", created.Number, in.Title)}, nil
 }
 
+const (
+	refusalTitle    = "title is one line of 1 to 256 characters."
+	refusalWhy      = "why must say in a sentence or two why the task is needed."
+	refusalDo       = "do must list at least one step of the task, each a string."
+	refusalDoneWhen = "done_when must list at least one check that tells the task is done, each a string."
+)
+
 // readSubissueInput reads create_subissue's arguments, trimmed and without empty items, answering why they are
 // refused, if they are.
 func readSubissueInput(args json.RawMessage) (subissueInput, string) {
 	var in subissueInput
-	// Arguments of the wrong shape leave fields empty, which is refused below; blocked_by is read on its own.
 	var fields map[string]json.RawMessage
-	_ = json.Unmarshal(args, &fields)
-	for name, raw := range fields {
-		switch name {
-		case "title":
-			_ = json.Unmarshal(raw, &in.Title)
-		case "why":
-			_ = json.Unmarshal(raw, &in.Why)
-		case "do":
-			_ = json.Unmarshal(raw, &in.Do)
-		case "done_when":
-			_ = json.Unmarshal(raw, &in.DoneWhen)
-		case "not_included":
-			_ = json.Unmarshal(raw, &in.NotIncluded)
+	if json.Unmarshal(args, &fields) != nil {
+		return in, "The arguments must be an object with title, why, do and done_when."
+	}
+	// In the order the fields are checked below, so a malformed field is refused with the message an empty one gets.
+	decode := []struct {
+		name, refusal string
+		into          any
+	}{
+		{"title", refusalTitle, &in.Title},
+		{"why", refusalWhy, &in.Why},
+		{"do", refusalDo, &in.Do},
+		{"done_when", refusalDoneWhen, &in.DoneWhen},
+		{"not_included", "not_included lists strings, one per thing left out.", &in.NotIncluded},
+	}
+	for _, d := range decode {
+		if raw, ok := fields[d.name]; ok && json.Unmarshal(raw, d.into) != nil {
+			return in, d.refusal
 		}
 	}
 	in.Title, in.Why = strings.TrimSpace(in.Title), strings.TrimSpace(in.Why)
 	in.Do, in.DoneWhen, in.NotIncluded = nonEmpty(in.Do), nonEmpty(in.DoneWhen), nonEmpty(in.NotIncluded)
 	switch {
 	case in.Title == "" || strings.ContainsAny(in.Title, "\r\n") || utf8.RuneCountInString(in.Title) > maxSubissueTitle:
-		return in, "title is one line of 1 to 256 characters."
+		return in, refusalTitle
 	case in.Why == "":
-		return in, "why must say in a sentence or two why the task is needed."
+		return in, refusalWhy
 	case len(in.Do) == 0:
-		return in, "do must list at least one step of the task."
+		return in, refusalDo
 	case len(in.DoneWhen) == 0:
-		return in, "done_when must list at least one check that tells the task is done."
+		return in, refusalDoneWhen
 	case textLength(in) > maxSubissueText:
 		return in, "The sub-issue's text is over 20,000 characters; shorten it."
 	}
@@ -509,7 +519,10 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		return refused(mergeSubissueName + " could not read the work item's branch: " + firstLine(err.Error(), err)), nil
 	}
 	doneLabel := s.subissueDoneLabel()
-	if progressOf(sub, doneLabel, merged) == progressMerged {
+	switch progressOf(sub, doneLabel, merged) {
+	case progressSkipped:
+		return refused(fmt.Sprintf("#%d was skipped, which is final; it cannot be merged.", sub.Number)), nil
+	case progressMerged:
 		text := fmt.Sprintf("#%d is already merged; nothing more to merge.", sub.Number)
 		if !slices.Contains(sub.Labels, doneLabel) {
 			text += s.addDoneLabel(ctx, sub.Number, doneLabel)
@@ -533,6 +546,10 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		sub)
 	if err != nil {
 		return refused(fmt.Sprintf("Could not merge %s for #%d: %s", spawn.Branch, sub.Number, err)), nil
+	}
+	if res.nothingNew {
+		return refused(fmt.Sprintf("%s holds nothing that is not already on the work item's branch, so #%d is not "+
+			"merged. Spawn implement for it again, or skip it.", spawn.Branch, sub.Number)), nil
 	}
 	if res.conflict != "" {
 		if err := s.recordSubissue(ctx, SubissueFailed, sub); err != nil {
@@ -600,9 +617,11 @@ func (s ToolSet) recordSubissue(ctx context.Context, action string, sub github.S
 	return nil
 }
 
-// subtaskMerge is a merge of a spawn's branch: the merge commit, or git's message when it conflicted and was aborted.
+// subtaskMerge is a merge of a spawn's branch: the merge commit, git's message when it conflicted and was aborted, or
+// nothingNew when the branch holds no commit the worktree's HEAD lacks.
 type subtaskMerge struct {
 	commit, conflict string
+	nothingNew       bool
 }
 
 // mergeSubtask commits what the spawn left uncommitted in spawnWorktree, when it is still there, onto branch and
@@ -619,7 +638,11 @@ func (r *Runner) mergeSubtask(ctx context.Context, clone, spawnWorktree, worktre
 	defer unlock()
 	trailer := fmt.Sprintf("Subtask: #%d", sub.Number)
 	if _, err := os.Stat(spawnWorktree); err == nil {
-		if hasChanges(ctx, spawnWorktree) {
+		changed, err := hasChanges(ctx, spawnWorktree)
+		if err != nil {
+			return subtaskMerge{}, err
+		}
+		if changed {
 			if out, err := git(ctx, spawnWorktree, "add", "-A"); err != nil {
 				return subtaskMerge{}, errors.New(firstLine(out, err))
 			}
@@ -629,6 +652,10 @@ func (r *Runner) mergeSubtask(ctx context.Context, clone, spawnWorktree, worktre
 			}
 		}
 		r.gitRemoveWorktree(ctx, clone, spawnWorktree, r.Logger.With("worktree", spawnWorktree))
+	}
+	// git merge --no-ff makes no commit for a branch HEAD already holds, which would leave #<n> without its trailer.
+	if _, err := git(ctx, worktree, "merge-base", "--is-ancestor", "refs/heads/"+branch, "HEAD"); err == nil {
+		return subtaskMerge{nothingNew: true}, nil
 	}
 	before, err := git(ctx, worktree, "status", "--porcelain")
 	if err != nil {
@@ -665,10 +692,13 @@ func (r *Runner) abortMerge(ctx context.Context, worktree, before, out string) s
 	return message
 }
 
-// hasChanges reports whether worktree holds changes git status shows; false when git cannot tell.
-func hasChanges(ctx context.Context, worktree string) bool {
+// hasChanges reports whether worktree holds changes git status shows, or why git could not tell.
+func hasChanges(ctx context.Context, worktree string) (bool, error) {
 	out, err := git(ctx, worktree, "status", "--porcelain")
-	return err == nil && strings.TrimSpace(out) != ""
+	if err != nil {
+		return false, errors.New(firstLine(out, err))
+	}
+	return strings.TrimSpace(out) != "", nil
 }
 
 // Recreates skip_subissue of BuildSubIssues of the old engine at 723c29a5.
