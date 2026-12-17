@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -289,4 +290,45 @@ func (c *Client) PullRequestFiles(ctx context.Context, repo string, number int) 
 		next = nextLink(link)
 	}
 	return files, nil
+}
+
+// MergeAnswer is how GitHub answered a merge: Merged, or the HTTP status and GitHub's message of its refusal.
+type MergeAnswer struct {
+	Merged  bool
+	Status  int
+	Message string
+}
+
+// MergePullRequest squash-merges pull request number of repo (owner/repo) only if its head is still sha. GitHub's
+// refusal, such as 405 not mergeable or base branch modified and 409 head moved, is an answer, not an error; the
+// error is a request that got no answer.
+func (c *Client) MergePullRequest(ctx context.Context, repo string, number int, sha string) (MergeAnswer, error) {
+	request := struct {
+		MergeMethod string `json:"merge_method"`
+		SHA         string `json:"sha"`
+	}{MergeMethod: "squash", SHA: sha}
+	var wire struct {
+		Merged  bool   `json:"merged"`
+		Message string `json:"message"`
+	}
+	_, err := c.send(ctx, http.MethodPut, c.base()+"/repos/"+repo+"/pulls/"+strconv.Itoa(number)+"/merge", request,
+		&wire)
+	if status := (*StatusError)(nil); errors.As(err, &status) {
+		return MergeAnswer{Status: status.Code, Message: statusMessage(status.Detail)}, nil
+	}
+	if err != nil {
+		return MergeAnswer{}, fmt.Errorf("merge PR #%d in %s: %w", number, repo, err)
+	}
+	return MergeAnswer{Merged: wire.Merged, Status: http.StatusOK, Message: wire.Message}, nil
+}
+
+// statusMessage is the message of GitHub's JSON error body detail, or detail itself when it has none.
+func statusMessage(detail string) string {
+	var body struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal([]byte(detail), &body) == nil && body.Message != "" {
+		return body.Message
+	}
+	return detail
 }

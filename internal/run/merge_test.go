@@ -20,14 +20,23 @@ import (
 )
 
 // mergeGitHub is a fake GitHub for merge_pr: acme/widgets with default branch main, PR #5 as pull (404 when nil) and
-// .factory/repo.yaml at each ref of files (404 at any other), with changed as the PR's changed files. It records each
-// request's method, path and query.
+// .factory/repo.yaml at each ref of files (404 at any other), with changed as the PR's changed files. It answers the
+// nth merge of PR #5 with the nth of merges, the last one again once they run out, and a merge when there are none.
+// It records each request's method, path and query, and each merge's body.
 type mergeGitHub struct {
 	mu       sync.Mutex
 	pull     map[string]any
 	files    map[string]string
 	changed  []map[string]string
+	merges   []mergeReply
 	requests []string
+	puts     []map[string]string
+}
+
+// mergeReply is GitHub's answer to a merge: its status and message.
+type mergeReply struct {
+	status  int
+	message string
 }
 
 func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -35,6 +44,19 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer g.mu.Unlock()
 	g.requests = append(g.requests, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
 	switch r.URL.Path {
+	case "/repos/acme/widgets/pulls/5/merge":
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		g.puts = append(g.puts, body)
+		reply := mergeReply{http.StatusOK, "Pull Request successfully merged"}
+		if len(g.merges) > 0 {
+			reply = g.merges[min(len(g.puts), len(g.merges))-1]
+		}
+		w.WriteHeader(reply.status)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"merged": reply.status == http.StatusOK, "message": reply.message, "sha": "merged1",
+		})
+		return
 	case "/repos/acme/widgets/pulls/5/files":
 		_ = json.NewEncoder(w).Encode(append([]map[string]string{}, g.changed...))
 		return
@@ -59,6 +81,12 @@ func (g *mergeGitHub) setPull(pull map[string]any) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.pull = pull
+}
+
+func (g *mergeGitHub) mergesAsked() []map[string]string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]map[string]string(nil), g.puts...)
 }
 
 func (g *mergeGitHub) recorded() []string {
@@ -264,17 +292,17 @@ func TestMergePR_ReadsTheRepoSettingsFromTheDefaultBranchNotThePRsBranch(t *test
 }
 
 func TestMergePR_GetsPastThePolicyCheckWhenTheServerAndTheRepoLetTheFactoryMerge(t *testing.T) {
-	// Given a repo in may_merge whose default branch says merge: factory, and the work item's open PR #5
+	// Given a repo in may_merge whose default branch says merge: factory, and the work item's open PR #5, never
+	// reviewed
 	gh := &mergeGitHub{pull: mergePull(branch, "open", false), files: map[string]string{"main": factoryMerges}}
 	f := mergePRFixture(t, gh, "acme/widgets")
 
 	// When the agent calls merge_pr
 	answer := callMergePR(t, f, 5, "{}")
 
-	// Then it is refused only because the remaining gates are not built
-	if !answer.IsError || strings.HasPrefix(answer.Text, "Not merged: ") ||
-		!strings.Contains(answer.Text, "remaining gates") {
-		t.Errorf("answer = %+v, want the refusal naming the remaining gates", answer)
+	// Then it is refused by the review gate, past the policy check
+	if !answer.IsError || !strings.HasPrefix(answer.Text, "no review approved") {
+		t.Errorf("answer = %+v, want the review gate's refusal", answer)
 	}
 }
 

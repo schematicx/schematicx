@@ -928,6 +928,7 @@ func toRun(row Run) (run.Run, error) {
 		Model:           row.Model,
 		Finish: run.Finish{
 			Summary: row.FinishSummary, Short: row.FinishShort, Outcome: row.FinishOutcome, Next: row.FinishNext,
+			ReviewedHead: row.ReviewedHead,
 		},
 		SessionID:     row.SessionID,
 		Question:      row.Question,
