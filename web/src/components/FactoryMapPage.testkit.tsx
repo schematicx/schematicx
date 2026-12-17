@@ -57,6 +57,7 @@ export const workItem = (id: string, station: string, status: WorkItemWire["stat
   issue,
   title: `Work item ${id}`,
   repo: "acme/billing",
+  factory: "full",
   station,
   status,
   startedAt: "2026-12-03T14:20:00Z",

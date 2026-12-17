@@ -234,14 +234,16 @@ type workItemWire struct {
 	ScheduledBy    string `json:"scheduledBy,omitempty"`
 	Title          string `json:"title"`
 	Repo           string `json:"repo"`
+	Factory        string `json:"factory"`
 	Station        string `json:"station"`
 	Status         string `json:"status"`
 	StartedAt      string `json:"startedAt"`
 	ElapsedSeconds *int64 `json:"elapsedSeconds,omitempty"`
 	// WaitingOn, WaitingFor and WaitingPR say what a work item held at its station after its agent finished waits for.
-	WaitingOn  string `json:"waitingOn,omitempty"`
-	WaitingFor string `json:"waitingFor,omitempty"`
-	WaitingPR  int    `json:"waitingPr,omitempty"`
+	WaitingOn  string  `json:"waitingOn,omitempty"`
+	WaitingFor string  `json:"waitingFor,omitempty"`
+	WaitingPR  int     `json:"waitingPr,omitempty"`
+	PR         *prWire `json:"pr,omitempty"`
 }
 
 // heldWait is what a work item held at its station waits for, For empty when it is not held, and its PR, 0 for none.
@@ -292,6 +294,7 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, now time.
 		ScheduledBy: item.ScheduledBy,
 		Title:       item.Title,
 		Repo:        item.Repo,
+		Factory:     item.Factory,
 		Station:     item.Station,
 		Status:      status,
 		StartedAt:   formatTime(r.StartedAt),
@@ -309,7 +312,8 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, now time.
 // listWorkItems handles GET /api/work-items: every work item newest first, at the state of its latest run (status
 // running, also while its agent waits on the agents it spawned, needs-input while its agent waits for the person or it
 // is held at its station after its agent finished, with waitingOn, waitingFor and waitingPr then, done or failed;
-// elapsedSeconds only when running), with the repositories, the factory and trigger labels and whether GitHub can be
+// elapsedSeconds only when running), its factory key and its pull request as pr {number, url} when it has one, with
+// the repositories, the factory and trigger labels and whether GitHub can be
 // read.
 func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
 	stored, err := a.store.ListWorkItemsWithRuns(r.Context())
@@ -320,7 +324,9 @@ func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
 	now := a.now()
 	items := make([]workItemWire, 0, len(stored))
 	for _, item := range stored {
-		items = append(items, toWorkItemWire(item.Item, item.Run, heldWait{For: item.WaitFor, PR: item.WaitPR}, now))
+		wire := toWorkItemWire(item.Item, item.Run, heldWait{For: item.WaitFor, PR: item.WaitPR}, now)
+		wire.PR = toPRWire(item.PR)
+		items = append(items, wire)
 	}
 	repos := a.workItems.Repos
 	if repos == nil {
@@ -369,7 +375,6 @@ type workItemDetailResponse struct {
 	Seq             int64       `json:"seq"`
 	Run             runWire     `json:"run"`
 	Agents          []agentWire `json:"agents"`
-	PR              *prWire     `json:"pr,omitempty"`
 	WaitingOnSpawns int         `json:"waitingOnSpawns"`
 }
 
@@ -418,12 +423,13 @@ func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
 	if d.PR != nil {
 		wait.PR = d.PR.Number
 	}
+	item := toWorkItemWire(d.Item, d.Run, wait, now)
+	item.PR = toPRWire(d.PR)
 	a.writeJSON(w, r, http.StatusOK, workItemDetailResponse{
-		workItemWire:    toWorkItemWire(d.Item, d.Run, wait, now),
+		workItemWire:    item,
 		Seq:             d.Seq,
 		Run:             runBody,
 		Agents:          toAgentWires(d.Item, d.Agents),
-		PR:              toPRWire(d.PR),
 		WaitingOnSpawns: d.WaitingOnSpawns,
 	})
 }

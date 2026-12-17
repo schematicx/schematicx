@@ -1,0 +1,23 @@
+/* Pull requests page (pr-). Uses only the names from theme.css. */
+
+.pr-page { position: absolute; inset: 0; background: var(--bg-page); }
+.pr-scroll { position: absolute; left: 0; right: 0; top: 48px; bottom: 0; overflow: auto; }
+.pr-col { width: var(--col-list); margin: 0 auto; padding: 18px 0 30px; }
+
+.pr-row { display: flex; align-items: center; gap: 12px; padding: 12px 4px; box-shadow: 0 1px 0 var(--hair); }
+.pr-row:hover { background: var(--row-hov); }
+.pr-glyph { width: 16px; flex: none; display: flex; justify-content: center; color: var(--pr-open); }
+.pr-needs-you .pr-glyph { color: var(--need-dot); }
+.pr-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.pr-title { font-size: 13.5px; color: var(--t1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pr-repo { color: var(--t2); }
+.pr-link { color: var(--t1); text-decoration: none; }
+.pr-link:hover { text-decoration: underline; }
+.pr-sub { font-size: 12px; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pr-needs-you .pr-state { color: var(--t2); }
+.pr-dot { color: var(--t4); }
+.pr-work-item { color: inherit; text-decoration: none; }
+.pr-work-item:hover { color: var(--t1); text-decoration: underline; }
+.pr-age { flex: none; font-size: 12px; color: var(--t3); white-space: nowrap; }
+
+.pr-empty { padding-top: 160px; }

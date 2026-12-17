@@ -165,7 +165,8 @@ func TestFactoryMap_AnswersTheFullExamplesStationsEdgesAndOpenWorkItems(t *testi
 			{From: "triage", To: "build", Kind: "next"},
 		},
 		WorkItems: []workItemWire{{
-			ID: "F-2", Issue: 8, Title: "Still building", Repo: "acme/widgets", Station: "build", Status: "running",
+			ID: "F-2", Issue: 8, Title: "Still building", Repo: "acme/widgets", Factory: "full", Station: "build",
+			Status:    "running",
 			StartedAt: "2026-12-16T08:55:00Z", ElapsedSeconds: &elapsed,
 		}},
 	}

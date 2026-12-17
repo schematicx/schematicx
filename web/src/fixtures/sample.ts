@@ -19,6 +19,13 @@ export const WORK_ITEMS: WorkItemSummary[] = [
   { id: 'w-7', issue: 119, title: 'Retry flaky uploads', repo: 'acme/layout-studio', station: 'Build', status: 'failed', started: '2 Dec 09:30' },
 ];
 
+/** The pull requests GET /api/work-items answers for list items, by id; `waiting` marks one held for its merge. */
+export const LIST_PULL_REQUESTS: Record<string, { number: number; url: string; waiting?: boolean }> = {
+  'w-12': { number: 139, url: 'https://github.com/acme/layout-studio/pull/139' },
+  'w-10': { number: 133, url: 'https://github.com/acme/layout-studio/pull/133' },
+  'w-9': { number: 58, url: 'https://github.com/acme/billing/pull/58', waiting: true },
+};
+
 export const GITHUB_ERROR = { tool: 'gh', fix: 'gh auth login' };
 
 /** What each work item held at a wait station waits for on GitHub, by id; the design shows none. */

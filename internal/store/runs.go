@@ -716,6 +716,8 @@ type WorkItemRun struct {
 	// WaitFor is what the work item is held at its station for, "" when it is not held; WaitPR is its PR, 0 for none.
 	WaitFor string
 	WaitPR  int
+	// PR is the work item's pull request, nil when it has none.
+	PR *PullRequest
 }
 
 // ListWorkItemsWithRuns returns every work item with its latest run, newest admission first.
@@ -748,9 +750,11 @@ func (s *Store) ListWorkItemsWithRuns(ctx context.Context) ([]WorkItemRun, error
 		if err != nil {
 			return nil, fmt.Errorf("list work items with runs: %w", err)
 		}
-		items = append(items, WorkItemRun{
-			Item: w, Run: latest[row.ID], WaitFor: row.WaitFor, WaitPR: int(row.PrNumber.Int64),
-		})
+		item := WorkItemRun{Item: w, Run: latest[row.ID], WaitFor: row.WaitFor, WaitPR: int(row.PrNumber.Int64)}
+		if row.PrNumber.Valid {
+			item.PR = &PullRequest{Number: int(row.PrNumber.Int64), URL: row.PrUrl.String}
+		}
+		items = append(items, item)
 	}
 	return items, nil
 }
