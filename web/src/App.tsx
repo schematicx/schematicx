@@ -15,6 +15,7 @@ import { METRICS_START, NO_USAGE, type Usage, metricsHash, metricsRouteFromHash,
 import { useRoute, type Route } from "./router";
 import { POLL_INTERVAL_MS, useAnswer } from "./lib/useAnswer";
 import { overviewRouteFromHash } from "./lib/overviewRoute";
+import { PULL_REQUESTS_START, pullRequestsHash, pullRequestsRouteFromHash } from "./lib/pullRequestsRoute";
 import { FactoryMapPage } from "./components/FactoryMapPage";
 import "./styles/theme.css";
 import "./styles/app.css";
@@ -71,8 +72,23 @@ function PullRequests({ api }: { api: Api }) {
     useCallback(() => api.getWorkItems(), [api]),
     { poll: true },
   );
-  if (!answer) return offline ? <OfflineBanner /> : null;
-  return <PullRequestsPage rows={answer.list.pullRequests} now={Date.now()} />;
+  const factories = useAnswer(useCallback(() => api.getFactories(), [api]));
+  // Waits for the factories too, so a `factory=` route does not first list every factory.
+  if (!answer || (!factories.answer && !factories.offline)) return offline ? <OfflineBanner /> : null;
+  const route = pullRequestsRouteFromHash(window.location.hash) ?? PULL_REQUESTS_START;
+  return (
+    <PullRequestsPage
+      rows={answer.list.pullRequests}
+      factories={factories.answer?.factories ?? []}
+      route={route}
+      onRoute={(next, write) => {
+        const hash = pullRequestsHash(next);
+        if (write === "replace") window.location.replace(hash);
+        else window.location.hash = hash;
+      }}
+      now={Date.now()}
+    />
+  );
 }
 
 // The factory a work item page leads back to, named by its key until GET /api/factories gives its name.
