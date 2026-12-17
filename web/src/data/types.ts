@@ -18,6 +18,8 @@ export interface WorkItemSummary {
   elapsed?: string;
   /** Fixed string, e.g. "3 Dec 14:20". */
   started: string;
+  /** The number of the PR a waiting work item asks the person to review. */
+  waitingPr?: number;
 }
 
 export interface ToolCall {

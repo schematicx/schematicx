@@ -142,9 +142,13 @@ const BUILD_AGAIN: WorkItemDetail = {
   ],
 };
 
-// Not in WORK_ITEMS, so the list's screenshots stay as the design has them; only tests open it.
-const WAITING: WorkItemDetail = {
+/** Not in WORK_ITEMS, so the Work items list's screenshots stay as the design has them; the Issues list shows it. */
+export const WAITING_ITEM: WorkItemSummary = {
   id: 'w-15', issue: 66, title: 'Send invoices to a billing contact', repo: 'acme/billing', station: 'Build', status: 'waiting', started: '3 Dec 14:40',
+};
+
+const WAITING: WorkItemDetail = {
+  ...WAITING_ITEM,
   startTime: '14:40',
   issueLabel: 'ready',
   banner: { title: 'Build is waiting for you', body: 'Open its chat to answer.' },

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { App } from "./App";
 import { fakeApi } from "./fixtures/fakeApi";
@@ -230,4 +230,92 @@ test("Given a plain work item address When it opens Then its breadcrumb starts w
   // Then
   expect((await screen.findByTestId("crumb-work-items")).getAttribute("href")).toBe("#work-items");
   expect(screen.queryByTestId("crumb-factory")).toBeNull();
+});
+
+// Moves the address as the browser does on Back or a link: the hash changes, then hashchange fires.
+function goTo(hash: string) {
+  act(() => {
+    window.location.hash = hash;
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+}
+
+const issueRowIds = () => screen.queryAllByTestId(/^issue-row-/).map((row) => row.dataset.testid!.slice("issue-row-".length));
+
+test("Given the fixtures When #issues opens Then every work item is listed and the Status counts sum as the fixtures dictate", async () => {
+  // Given
+  const hash = "#issues";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await waitFor(() => expect(issueRowIds()).toEqual(["w-15", "w-14", "w-13", "w-12", "w-11", "w-10", "w-9", "w-8", "w-7"]));
+  fireEvent.click(screen.getByTestId("issues-status"));
+  await screen.findByTestId("issues-status-menu");
+  const counts = ["all", "need", "fail", "run", "done"].map((key) => screen.getByTestId(`issues-status-count-${key}`).textContent);
+  expect(counts).toEqual(["9", "1", "2", "2", "4"]);
+});
+
+test("Given the fixtures When #issues/state=fail opens Then only the failed work items are listed", async () => {
+  // Given
+  const hash = "#issues/state=fail";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await waitFor(() => expect(issueRowIds()).toEqual(["w-11", "w-7"]));
+});
+
+test("Given Failed chosen on #issues When the address goes Back Then #issues lists every work item again", async () => {
+  // Given
+  renderFixtures("#issues");
+  await waitFor(() => expect(issueRowIds()).toHaveLength(9));
+  fireEvent.click(screen.getByTestId("issues-status"));
+  fireEvent.click(await screen.findByTestId("issues-status-fail"));
+  expect(window.location.hash).toBe("#issues/state=fail");
+  await waitFor(() => expect(issueRowIds()).toEqual(["w-11", "w-7"]));
+
+  // When
+  goTo("#issues");
+
+  // Then
+  await waitFor(() => expect(issueRowIds()).toHaveLength(9));
+  expect(screen.getByTestId("issues-status").textContent).toBe("StatusAll 9▾");
+});
+
+test("Given an unknown state When #issues/state=bogus opens Then All is shown with every work item", async () => {
+  // Given
+  const hash = "#issues/state=bogus";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await waitFor(() => expect(issueRowIds()).toHaveLength(9));
+  expect(screen.getByTestId("issues-status").textContent).toBe("StatusAll 9▾");
+});
+
+test("Given the fixtures with no work items When #issues/empty opens Then it says there are no work items yet", async () => {
+  // Given
+  const hash = "#issues/empty";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  expect((await screen.findByTestId("issues-empty")).textContent).toContain("No work items yet");
+});
+
+test("Given the Issues list When a row is clicked Then the address lands on that work item", async () => {
+  // Given
+  renderFixtures("#issues");
+  const row = await screen.findByTestId("issue-row-w-11");
+
+  // When
+  fireEvent.click(row);
+
+  // Then
+  expect(window.location.hash).toBe("#work-item/w-11");
 });

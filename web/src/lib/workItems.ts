@@ -54,6 +54,7 @@ export function toWorkItemSummary(wire: WorkItemWire, timeZone?: string): WorkIt
     started: startedText(wire.startedAt, timeZone),
   };
   if (wire.scheduledBy !== undefined) summary.scheduledBy = wire.scheduledBy;
+  if (wire.waitingPr !== undefined) summary.waitingPr = wire.waitingPr;
   if (wire.status === "running" && wire.elapsedSeconds !== undefined) {
     summary.elapsed = elapsedText(wire.elapsedSeconds);
   }

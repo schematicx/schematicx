@@ -35,6 +35,17 @@ test("Given a start before ten in the morning When shown Then the hour has two d
   expect(summary.started).toBe("2 Sep 09:05");
 });
 
+test("Given an item waiting on an approved PR When shown Then the summary keeps the PR's number", () => {
+  // Given
+  const wire = { ...WIRE, status: "needs-input" as const, waitingPr: 12 };
+
+  // When
+  const summary = toWorkItemSummary(wire, "UTC");
+
+  // Then
+  expect(summary.waitingPr).toBe(12);
+});
+
 test("Given a running item When shown Then elapsed reads as minutes and two-digit seconds", () => {
   // Given
   const wire = { ...WIRE, elapsedSeconds: 65 };
