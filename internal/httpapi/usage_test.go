@@ -256,6 +256,20 @@ func TestUsage_ListsNoneWhenFromEqualsTo(t *testing.T) {
 	}
 }
 
+func TestUsage_ListsNoneWhenFromEqualsToAtTheZeroTime(t *testing.T) {
+	// Given PR #1 merged at 22:00 UTC
+	f := newServerWith(t, usageSettings)
+	recordSize(t, f, "acme/widgets", 1, time.Date(2026, 12, 6, 22, 0, 0, 0, time.UTC))
+
+	// When getting the usage from and to 0001-01-01T00:00:00Z
+	got := getUsage(t, f, url.Values{"from": {"0001-01-01T00:00:00Z"}, "to": {"0001-01-01T00:00:00Z"}})
+
+	// Then none is listed
+	if len(got.PullRequests) != 0 {
+		t.Errorf("pull requests = %+v, want none", got.PullRequests)
+	}
+}
+
 func TestUsage_ListsOnlyThePRsOfTheConfiguredReposInAnyLetterCase(t *testing.T) {
 	// Given PRs of ACME/Widgets, acme/gadgets and acme/other, merged in that order, the last not in the config
 	f := newServerWith(t, usageSettings)
@@ -297,6 +311,7 @@ func TestUsage_AnswersABadRangeWith400(t *testing.T) {
 	}{
 		{name: "from not a time", query: "from=yesterday", want: "from is not an RFC 3339 time"},
 		{name: "to not a time", query: "to=x", want: "to is not an RFC 3339 time"},
+		{name: "from empty", query: "from=", want: "from is not an RFC 3339 time"},
 		{
 			name:  "from after to",
 			query: "from=2026-12-06T22:00:01Z&to=2026-12-06T22:00:00Z",

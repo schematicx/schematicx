@@ -52,8 +52,8 @@ type PullRequestUsage struct {
 	Tokens   map[string]Tokens
 }
 
-// Range is the half-open span of merge times [From, To); a zero end leaves that side open.
+// Range is the half-open span of merge times [From, To); a nil end leaves that side open.
 type Range struct {
-	From time.Time
-	To   time.Time
+	From *time.Time
+	To   *time.Time
 }

@@ -42,20 +42,19 @@ func (a *api) getUsage(w http.ResponseWriter, r *http.Request) {
 	var span usage.Range
 	for _, bound := range []struct {
 		name string
-		into *time.Time
+		into **time.Time
 	}{{"from", &span.From}, {"to", &span.To}} {
-		text := r.URL.Query().Get(bound.name)
-		if text == "" {
+		if !r.URL.Query().Has(bound.name) {
 			continue
 		}
-		t, err := time.Parse(time.RFC3339, text)
+		t, err := time.Parse(time.RFC3339, r.URL.Query().Get(bound.name))
 		if err != nil {
 			a.writeError(w, r, http.StatusBadRequest, bound.name+" is not an RFC 3339 time")
 			return
 		}
-		*bound.into = t
+		*bound.into = &t
 	}
-	if !span.From.IsZero() && !span.To.IsZero() && span.From.After(span.To) {
+	if span.From != nil && span.To != nil && span.From.After(*span.To) {
 		a.writeError(w, r, http.StatusBadRequest, "from is after to")
 		return
 	}

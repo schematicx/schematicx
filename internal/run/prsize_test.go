@@ -272,3 +272,63 @@ func TestMeasureUnmeasured_LogsAFailedFetchAndMeasuresWithWhatTheCloneHas(t *tes
 		t.Errorf("size = %+v (stored %v), want one at %s", size, ok, sha)
 	}
 }
+
+func TestCheckWaits_ReturnsWhileThePRItEndedIsStillBeingMeasured(t *testing.T) {
+	// Given G-1 held at review until PR #12 merges, PR #12 merged and squash-merged on origin's main, and an origin
+	// whose upload-pack blocks until released
+	gh := &prGitHub{}
+	f := newFixture(t, "")
+	review := station("review", to(run.End))
+	review.WaitsFor = run.WaitPRMerged
+	withStations(t, f, review)
+	startedAt(t, f, "review", "factory:ready")
+	pushSquash(t, squashOrigin(t, f.clone), "Add x (#12)", addXFiles)
+	setPR(t, f, 12)
+	gh.set("open", false, 0)
+	f.runner.Pulls = githubClient(t, gh)
+	finishHeld(t, f)
+	gh.set("closed", true, 0)
+	release := blockUploadPack(t, f.clone)
+
+	// When the waits are checked
+	checkWaits(t, f.runner)
+
+	// Then CheckWaits has returned with #12 not measured yet, and once the fetch is released #12 is measured
+	if _, err := f.store.PullRequestSize(t.Context(), "acme/widgets", 12); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("size of #12 before the fetch ended: err = %v, want not found", err)
+	}
+	release()
+	f.runner.WaitMeasures()
+	if _, err := f.store.PullRequestSize(t.Context(), "acme/widgets", 12); err != nil {
+		t.Errorf("size of #12 after the fetch ended: %v", err)
+	}
+}
+
+// blockUploadPack makes clone's fetches from origin wait until the returned release is called.
+func blockUploadPack(t *testing.T, clone string) func() {
+	t.Helper()
+	dir := t.TempDir()
+	fifo := filepath.Join(dir, "release")
+	if out, err := exec.CommandContext(t.Context(), "mkfifo", fifo).CombinedOutput(); err != nil {
+		t.Fatalf("mkfifo: %v\n%s", err, out)
+	}
+	script := filepath.Join(dir, "upload-pack")
+	body := "#!/bin/sh\ncat '" + fifo + "' >/dev/null\nexec git-upload-pack \"$@\"\n"
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, clone, "config", "remote.origin.uploadpack", script)
+	var once bool
+	release := func() {
+		if once {
+			return
+		}
+		once = true
+		// Opening blocks until the fetch's upload-pack reads the fifo, so the release never comes before the fetch.
+		if err := os.WriteFile(fifo, nil, 0o600); err != nil {
+			t.Errorf("release the fetch: %v", err)
+		}
+	}
+	t.Cleanup(release)
+	return release
+}

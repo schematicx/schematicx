@@ -61,6 +61,11 @@ func (b *background) Wait() {
 	}
 }
 
+// WaitMeasures returns once the measuring of every PR whose work item moved to End has ended.
+func (r *Runner) WaitMeasures() {
+	r.measures.Wait()
+}
+
 // measureOnEnd stores the size of w's PR, stored with run runID, when w moves to End, in any factory. It measures in
 // the background so the move never waits on a fetch; a failure is logged and swallowed, as the size is only a
 // statistic. Recreates MergedPullRequestSizing.workItemEnded of the old engine at 723c29a5.

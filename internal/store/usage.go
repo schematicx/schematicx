@@ -73,12 +73,13 @@ func (s *Store) PullRequestUsage(ctx context.Context, repos []string, span usage
 	return prs, nil
 }
 
-// rangeBound is t as merged_at is stored, nil for an open end. merged_at holds whole seconds, so t is rounded up to
-// one: a merge at whole second m is at or after t, and before t, exactly as it is against that second.
-func rangeBound(t time.Time) any {
-	if t.IsZero() {
+// rangeBound is end as merged_at is stored, nil for an open end. merged_at holds whole seconds, so end is rounded up to
+// one: a merge at whole second m is at or after end, and before end, exactly as it is against that second.
+func rangeBound(end *time.Time) any {
+	if end == nil {
 		return nil
 	}
+	t := *end
 	if rounded := t.Truncate(time.Second); !rounded.Equal(t) {
 		t = rounded.Add(time.Second)
 	}

@@ -76,6 +76,12 @@ func TestChangedLines_CountsOnlyTheLinesAChangeReallyTouched(t *testing.T) {
 			want: 2,
 		},
 		{
+			name: "ADeletedFileUnderATopLevelBDirectoryKeepsItsPath",
+			diff: "diff --git a/b/design/x.go b/b/design/x.go\ndeleted file mode 100644\n" +
+				"--- a/b/design/x.go\n+++ /dev/null\n" + hunk("-gone()"),
+			want: 1,
+		},
+		{
 			name: "EachHunkCountsItsOwnLargerSide",
 			diff: file("src/A.kt", hunk("-a()", "+b()", "+c()"), hunk("-d()", "-e()", "-f()", "+g()")),
 			want: 5,

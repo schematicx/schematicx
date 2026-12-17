@@ -137,6 +137,7 @@ func newFixtureForItem(t *testing.T, stationModel string, item workitem.WorkItem
 		Now:        func() time.Time { return now },
 	}
 	serveMCP(t, s, runner)
+	t.Cleanup(runner.WaitMeasures)
 	return fixture{store: s, runner: runner, clone: clone, home: home, dbPath: dbPath}
 }
 

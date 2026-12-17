@@ -126,6 +126,8 @@ func pathOf(side string) (string, bool) {
 	if side == "/dev/null" {
 		return "", false
 	}
-	side = strings.TrimPrefix(side, "a/")
+	if p, ok := strings.CutPrefix(side, "a/"); ok {
+		return p, true
+	}
 	return strings.TrimPrefix(side, "b/"), true
 }
