@@ -14,12 +14,13 @@ const maxToolText = 200
 // argFields are the input fields that say best what a tool call is about, in the order they are looked for.
 var argFields = []string{"file_path", "path", "pattern", "command", "url", "progress"}
 
-// Usage is the tokens a run's result reports. claude's input includes its cache read and creation tokens; codex's
-// cached input is CacheReadTokens alone.
+// Usage is the tokens a run's result reports, each kind apart: InputTokens holds neither the cache read nor the cache
+// creation. codex reports no cache creation.
 type Usage struct {
-	InputTokens     int64
-	OutputTokens    int64
-	CacheReadTokens int64
+	InputTokens         int64
+	OutputTokens        int64
+	CacheReadTokens     int64
+	CacheCreationTokens int64
 }
 
 // StreamParser turns claude's stream-json output, fed one line at a time, into run entries: assistant text, tool calls
@@ -98,8 +99,10 @@ func (p *StreamParser) Feed(line []byte, at time.Time) ([]Entry, error) {
 	case "result":
 		p.sawResult = true
 		p.usage = Usage{
-			InputTokens:  l.Usage.InputTokens + l.Usage.CacheReadInputTokens + l.Usage.CacheCreationInputTokens,
-			OutputTokens: l.Usage.OutputTokens,
+			InputTokens:         l.Usage.InputTokens,
+			OutputTokens:        l.Usage.OutputTokens,
+			CacheReadTokens:     l.Usage.CacheReadInputTokens,
+			CacheCreationTokens: l.Usage.CacheCreationInputTokens,
 		}
 		if l.IsError {
 			p.errorText = firstNonEmptyLine(l.Result)

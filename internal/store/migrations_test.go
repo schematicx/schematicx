@@ -2,6 +2,7 @@ package store
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -155,5 +156,63 @@ func TestRunWaitingMigration_KeepsEveryColumnOfTheRunsAndTheirEntries(t *testing
 	if err := s.reader.QueryRowContext(t.Context(), "SELECT mcp_token_hash FROM runs").Scan(&hash); err != nil ||
 		hash != "hash" {
 		t.Errorf("mcp_token_hash = %q, %v; want hash", hash, err)
+	}
+}
+
+func TestUsageMigration_GivesEarlierRunsNoCacheCreationAndKeepsTheirTokens(t *testing.T) {
+	// Given a database at migration 0024 holding a done run of G-1 with 5 input, 6 output and 7 cache read tokens
+	path := filepath.Join(t.TempDir(), "schematicx.db")
+	s, _, err := open(t.Context(), path, migrationsUpTo(t, 24))
+	if err != nil {
+		t.Fatalf("open at 0024: %v", err)
+	}
+	insertWorkItemAtSchema(t, s)
+	runID := insertRunAtSchema(t, s, "done")
+	if _, err := s.writer.ExecContext(t.Context(),
+		"UPDATE runs SET input_tokens = 5, output_tokens = 6, cache_read_tokens = 7 WHERE id = ?", runID); err != nil {
+		t.Fatalf("fill run: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	// When opening it with every migration
+	s, _ = openFS(t, path, migrationFiles)
+
+	// Then the run has no cache creation tokens and keeps its other tokens
+	r := detail(t, s).Run
+	if r == nil {
+		t.Fatal("no run after the migration")
+	}
+	got := [4]int64{r.InputTokens, r.OutputTokens, r.CacheReadTokens, r.CacheCreationTokens}
+	if diff := cmp.Diff([4]int64{5, 6, 7, 0}, got); diff != "" {
+		t.Errorf("input, output, cache read, cache creation (-want +got):\n%s", diff)
+	}
+}
+
+func TestUsageMigration_RefusesAPullRequestSizeOutOfRange(t *testing.T) {
+	tests := []struct {
+		name         string
+		number       int64
+		changedLines int64
+	}{
+		{name: "number 0", number: 0, changedLines: 10},
+		{name: "changed lines -1", number: 7, changedLines: -1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a database with every migration
+			s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+
+			// When inserting a pull request size with the number and changed lines
+			_, err := s.writer.ExecContext(t.Context(), "INSERT INTO pull_request_sizes "+
+				"(repo, number, merge_commit, title, merged_at, changed_lines) VALUES ('acme/widgets', ?, 'abc', 'T', ?, ?)",
+				tt.number, formatTime(admitted), tt.changedLines)
+
+			// Then the database refuses it by its check
+			if err == nil || !strings.Contains(err.Error(), "CHECK constraint failed") {
+				t.Errorf("insert of number %d with %d changed lines: %v, want a failed CHECK", tt.number, tt.changedLines, err)
+			}
+		})
 	}
 }

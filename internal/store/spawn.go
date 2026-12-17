@@ -270,6 +270,7 @@ func collectSpawns(ctx context.Context, q *Queries, runID int64) (run.Collected,
 	c.Session = spawner.SessionID
 	c.Usage = run.Usage{
 		InputTokens: spawner.InputTokens, OutputTokens: spawner.OutputTokens, CacheReadTokens: spawner.CacheReadTokens,
+		CacheCreationTokens: spawner.CacheCreationTokens,
 	}
 	if c.Seq, err = q.BumpWorkItemSeqForRun(ctx, runID); err != nil {
 		return run.Collected{}, fmt.Errorf("bump seq: %w", err)

@@ -70,7 +70,7 @@ SELECT runs.* FROM runs
 WHERE runs.id = (SELECT MAX(r.id) FROM runs r WHERE r.work_item_id = runs.work_item_id AND r.parent_run_id IS NULL);
 
 -- name: SetRunTokens :execrows
-UPDATE runs SET input_tokens = ?, output_tokens = ?, cache_read_tokens = ? WHERE id = ?;
+UPDATE runs SET input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, cache_creation_tokens = ? WHERE id = ?;
 
 -- name: SetRunProvider :execrows
 UPDATE runs SET provider = ?, model = ? WHERE id = ?;
@@ -160,6 +160,7 @@ WHERE id = ? AND status = 'waiting' AND replied_at IS NULL AND waits_on_spawns =
 
 -- name: ListRepliedRuns :many
 SELECT runs.id AS run_id, runs.session_id, runs.reply, runs.input_tokens, runs.output_tokens, runs.cache_read_tokens,
+    runs.cache_creation_tokens,
     runs.station AS run_station,
     runs.agent_number, CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id, runs.parent_station,
     runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, sqlc.embed(work_items) FROM runs
@@ -287,7 +288,7 @@ UPDATE runs SET status = 'running', waits_on_spawns = 0, mcp_token_hash = ''
 WHERE id = ? AND status = 'waiting' AND waits_on_spawns = 1;
 
 -- name: SessionAndTokensOfRun :one
-SELECT session_id, input_tokens, output_tokens, cache_read_tokens FROM runs WHERE id = ?;
+SELECT session_id, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens FROM runs WHERE id = ?;
 
 -- name: SpawnTally :one
 SELECT CAST(COALESCE(SUM(s.collected = 0), 0) AS INTEGER) AS uncollected,
