@@ -454,3 +454,219 @@ func (s ToolSet) needsSubIssuesDone(ctx context.Context) string {
 	}
 	return "Sub-issues still to build: " + strings.Join(todo, ", ") + ". Build, merge or skip each before finish."
 }
+
+// Recreates merge_subissue, BuildService.subtaskWorkspace and git.mergeSubtask of the old engine at 723c29a5.
+
+const mergeSubissueName = "merge_subissue"
+
+var mergeSubissueTool = mcpTool{
+	name:   mergeSubissueName,
+	listed: true,
+	info: func(definition.Station) ToolInfo {
+		return ToolInfo{
+			Name: mergeSubissueName,
+			Description: "Take the work of an ended spawn that built a sub-issue: commit what it left uncommitted, merge " +
+				"its branch into your worktree without fast-forward, the merge commit carrying Subtask: #<number>, and " +
+				"mark the sub-issue done. On a conflict nothing changes and git's message is answered.",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{` +
+				`"number":{"type":"integer","description":"The sub-issue's number, as list_subissues shows it."},` +
+				`"branch":{"type":"string","description":"The branch the spawn's result names."}},` +
+				`"required":["number","branch"],"additionalProperties":false}`),
+		}
+	},
+	call: callMergeSubissue,
+}
+
+func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
+	var in struct {
+		Number int    `json:"number"`
+		Branch string `json:"branch"`
+	}
+	// Arguments of the wrong shape leave number 0 or branch empty, which is refused.
+	_ = json.Unmarshal(args, &in)
+	in.Branch = strings.TrimSpace(in.Branch)
+	if in.Number <= 0 {
+		return refused("number must be the number of a sub-issue, as list_subissues shows it."), nil
+	}
+	if in.Branch == "" {
+		return refused("branch must be the branch the spawn's result names."), nil
+	}
+	gh, refusal, ok := s.subIssueClient(mergeSubissueName)
+	if !ok {
+		return refusal, nil
+	}
+	subs, err := gh.ListSubIssues(ctx, s.run.Repo, s.run.Issue)
+	if err != nil {
+		return refused(mergeSubissueName + " could not read GitHub: " + firstLine(err.Error(), err)), nil
+	}
+	i := slices.IndexFunc(subs, func(sub github.SubIssue) bool { return sub.Number == in.Number })
+	if i < 0 {
+		return refused(fmt.Sprintf("#%d is not a sub-issue of #%d.", in.Number, s.run.Issue)), nil
+	}
+	sub := subs[i]
+	merged, err := s.mergedSubtasks(ctx)
+	if err != nil {
+		return refused(mergeSubissueName + " could not read the work item's branch: " + firstLine(err.Error(), err)), nil
+	}
+	doneLabel := s.subissueDoneLabel()
+	if progressOf(sub, doneLabel, merged) == progressMerged {
+		text := fmt.Sprintf("#%d is already merged; nothing more to merge.", sub.Number)
+		if !slices.Contains(sub.Labels, doneLabel) {
+			text += s.addDoneLabel(ctx, sub.Number, doneLabel)
+		}
+		return ToolResult{Text: text}, nil
+	}
+	spawn, problem, err := s.ownEndedSpawn(ctx, in.Branch)
+	if err != nil || problem != "" {
+		return refused(problem), err
+	}
+	worktree := s.worktree()
+	if !occupied(worktree) {
+		return refused(mergeSubissueName + " needs the work item's worktree, which is not there."), nil
+	}
+	clone, ok := s.runner.repo(s.run.Repo)
+	if !ok {
+		return refused(fmt.Sprintf("No clone of %s is in the config.", s.run.Repo)), nil
+	}
+	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	res, err := s.runner.mergeSubtask(ctx, clone.Path, s.runner.worktreePath(ref, spawn.RunID), worktree, spawn.Branch,
+		sub)
+	if err != nil {
+		return refused(fmt.Sprintf("Could not merge %s for #%d: %s", spawn.Branch, sub.Number, err)), nil
+	}
+	if res.conflict != "" {
+		if err := s.recordSubissue(ctx, SubissueFailed, sub); err != nil {
+			return ToolResult{}, err
+		}
+		return refused(fmt.Sprintf("Could not merge %s for #%d, so the merge was aborted and your worktree "+
+			"is as it was. Git said:\n%s", spawn.Branch, sub.Number, res.conflict)), nil
+	}
+	labelProblem := s.addDoneLabel(ctx, sub.Number, doneLabel)
+	if err := s.recordSubissue(ctx, SubissueMerged, sub); err != nil {
+		return ToolResult{}, err
+	}
+	return ToolResult{Text: fmt.Sprintf("Merged %s as %s: sub-issue #%d %s is done.%s", spawn.Branch, res.commit,
+		sub.Number, tagEscaper.Replace(sub.Title), labelProblem)}, nil
+}
+
+// ownEndedSpawn is the latest spawn of the run's agent on branch, or why it is refused: no spawn of the agent works on
+// branch, or that spawn has not ended. A spawn not started yet counts as on the branch it will get.
+func (s ToolSet) ownEndedSpawn(ctx context.Context, branch string) (Spawn, string, error) {
+	spawns, err := s.runner.Store.ListSpawns(ctx, s.run.ID)
+	if err != nil {
+		return Spawn{}, "", err
+	}
+	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	spawns = slices.DeleteFunc(spawns, func(sp Spawn) bool {
+		if sp.Branch == "" && !sp.Ended {
+			return spawnBranchFor(ref, sp.Station, sp.Number) != branch
+		}
+		return sp.Branch != branch
+	})
+	if len(spawns) == 0 {
+		return Spawn{}, fmt.Sprintf("%s is a branch you did not spawn; merge only the branch a spawn of yours "+
+			"names in its result.", tagEscaper.Replace(branch)), nil
+	}
+	spawn := spawns[len(spawns)-1]
+	if !spawn.Ended {
+		return Spawn{}, fmt.Sprintf("The spawn on %s is still running or queued; call wait for its result "+
+			"before merging it.", branch), nil
+	}
+	return spawn, "", nil
+}
+
+// addDoneLabel adds label to sub-issue number, answering a sentence on why it could not, else "".
+func (s ToolSet) addDoneLabel(ctx context.Context, number int, label string) string {
+	if s.runner.Labels == nil {
+		return ""
+	}
+	if err := s.runner.Labels.AddLabels(ctx, s.run.Repo, number, label); err != nil {
+		return fmt.Sprintf(" The label %s could not be added to #%d: %s", label, number, firstLine(err.Error(), err))
+	}
+	return ""
+}
+
+func (s ToolSet) recordSubissue(ctx context.Context, action string, sub github.SubIssue) error {
+	at := s.runner.now()
+	entry, err := NewEntry(KindSubissue, SubissueData{
+		Action: action, Number: sub.Number, Title: sub.Title, At: formatTime(at),
+	}, at)
+	if err == nil {
+		err = s.runner.addRunEntry(ctx, s.run.ID, workitem.Ref(s.run.Letter, s.run.Number), entry, s.run.spawnAgent())
+	}
+	if err != nil {
+		return fmt.Errorf("record %s sub-issue #%d of run %d: %w", action, sub.Number, s.run.ID, err)
+	}
+	return nil
+}
+
+// subtaskMerge is a merge of a spawn's branch: the merge commit, or git's message when it conflicted and was aborted.
+type subtaskMerge struct {
+	commit, conflict string
+}
+
+// mergeSubtask commits what the spawn left uncommitted in spawnWorktree, when it is still there, onto branch and
+// removes that worktree, then merges branch into worktree without fast-forward, the merge commit carrying the
+// trailer Subtask: #<n> of sub. A merge that fails is aborted, leaving worktree's HEAD and status as they were. The
+// git calls hold the clone's lock, as they move refs of the clone.
+func (r *Runner) mergeSubtask(ctx context.Context, clone, spawnWorktree, worktree, branch string, sub github.SubIssue) (
+	subtaskMerge, error,
+) {
+	unlock, err := lockClone(ctx, clone)
+	if err != nil {
+		return subtaskMerge{}, err
+	}
+	defer unlock()
+	trailer := fmt.Sprintf("Subtask: #%d", sub.Number)
+	if _, err := os.Stat(spawnWorktree); err == nil {
+		if hasChanges(ctx, spawnWorktree) {
+			if out, err := git(ctx, spawnWorktree, "add", "-A"); err != nil {
+				return subtaskMerge{}, errors.New(firstLine(out, err))
+			}
+			msg := fmt.Sprintf("Commit the work left uncommitted for #%d", sub.Number)
+			if out, err := git(ctx, spawnWorktree, "commit", "--quiet", "-m", msg, "-m", trailer); err != nil {
+				return subtaskMerge{}, errors.New(firstLine(out, err))
+			}
+		}
+		r.gitRemoveWorktree(ctx, clone, spawnWorktree, r.Logger.With("worktree", spawnWorktree))
+	}
+	before, err := git(ctx, worktree, "status", "--porcelain")
+	if err != nil {
+		return subtaskMerge{}, errors.New(firstLine(before, err))
+	}
+	msg := fmt.Sprintf("Merge #%d: %s", sub.Number, strings.TrimSpace(sub.Title))
+	out, err := git(ctx, worktree, "merge", "--no-ff", "--no-edit", "-m", msg, "-m", trailer, "refs/heads/"+branch)
+	if err != nil {
+		return subtaskMerge{conflict: r.abortMerge(ctx, worktree, before, out)}, nil
+	}
+	head, err := git(ctx, worktree, "rev-parse", "--short", "HEAD")
+	if err != nil {
+		return subtaskMerge{}, errors.New(firstLine(head, err))
+	}
+	return subtaskMerge{commit: strings.TrimSpace(head)}, nil
+}
+
+// abortMerge aborts the failed merge in worktree, whose output was out, and answers git's message, saying so when the
+// status is not before's afterwards.
+func (r *Runner) abortMerge(ctx context.Context, worktree, before, out string) string {
+	message := strings.TrimSpace(out)
+	if message == "" {
+		message = "git merge failed"
+	}
+	// A merge git refused before starting, as over uncommitted changes, leaves no MERGE_HEAD and nothing to abort.
+	if _, err := git(ctx, worktree, "rev-parse", "--quiet", "--verify", "MERGE_HEAD"); err == nil {
+		if abortOut, err := git(ctx, worktree, "merge", "--abort"); err != nil {
+			return message + "\nThe merge could not be aborted: " + firstLine(abortOut, err)
+		}
+	}
+	if after, err := git(ctx, worktree, "status", "--porcelain"); err != nil || after != before {
+		return message + "\nThe worktree's status differs from before the merge; check it with git status."
+	}
+	return message
+}
+
+// hasChanges reports whether worktree holds changes git status shows; false when git cannot tell.
+func hasChanges(ctx context.Context, worktree string) bool {
+	out, err := git(ctx, worktree, "status", "--porcelain")
+	return err == nil && strings.TrimSpace(out) != ""
+}

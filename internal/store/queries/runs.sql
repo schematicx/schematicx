@@ -260,6 +260,14 @@ ORDER BY s.id;
 -- name: SetRunSpawnBranch :execrows
 UPDATE runs SET spawn_branch = ? WHERE id = ? AND parent_run_id IS NOT NULL;
 
+-- name: ListSpawns :many
+SELECT s.id, s.station, s.agent_number, s.spawn_branch, CAST(s.status IN ('done', 'failed') AS INTEGER) AS ended
+FROM runs agent
+JOIN runs s ON s.parent_run_id IS NOT NULL AND s.work_item_id = agent.work_item_id
+    AND s.parent_station = agent.station AND s.parent_number = agent.agent_number
+WHERE agent.id = sqlc.arg(parent_run_id)
+ORDER BY s.id;
+
 -- name: MarkSpawnCollected :execrows
 UPDATE runs SET collected = 1 WHERE id = ? AND collected = 0;
 
