@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,6 +42,47 @@ func (f *fakeLabeler) RemoveLabel(_ context.Context, repo string, number int, la
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "remove "+label+" from "+repo+"#"+strconv.Itoa(number))
 	return f.err
+}
+
+// issueLabels holds the labels on each issue, keyed "<repo>#<n>", as GitHub would after each call.
+type issueLabels struct {
+	mu     sync.Mutex
+	labels map[string]map[string]bool
+}
+
+func newIssueLabels(issue string, labels ...string) *issueLabels {
+	set := map[string]bool{}
+	for _, l := range labels {
+		set[l] = true
+	}
+	return &issueLabels{labels: map[string]map[string]bool{issue: set}}
+}
+
+func (l *issueLabels) AddLabels(_ context.Context, repo string, number int, labels ...string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	issue := repo + "#" + strconv.Itoa(number)
+	if l.labels[issue] == nil {
+		l.labels[issue] = map[string]bool{}
+	}
+	for _, label := range labels {
+		l.labels[issue][label] = true
+	}
+	return nil
+}
+
+func (l *issueLabels) RemoveLabel(_ context.Context, repo string, number int, label string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.labels[repo+"#"+strconv.Itoa(number)], label)
+	return nil
+}
+
+// on answers the labels on issue, sorted.
+func (l *issueLabels) on(issue string) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Sorted(maps.Keys(l.labels[issue]))
 }
 
 func (f *fakeLabeler) recorded() []string {
@@ -123,13 +166,13 @@ func startedAt(t *testing.T, f fixture, station string) {
 }
 
 func TestRunOnce_AFinishToEndRemovesTheTriggerLabelOfTheStartStation(t *testing.T) {
-	// Given G-1 started at station a by factory:ready, a factory a → b → end, a claude that finishes at both, and a
-	// labeler
+	// Given G-1 started at station a by factory:ready, a factory a → b → end, a claude that finishes at both, and an
+	// issue labelled factory:gizmo, factory:ready and factory:a
 	f := newFixture(t, "")
 	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
 	startedAt(t, f, "a")
 	scriptedClaude(t, "finish_ok", "finish_ok")
-	labels := &fakeLabeler{}
+	labels := newIssueLabels("acme/widgets#7", "factory:gizmo", "factory:ready", "factory:a")
 	f.runner.Labels = labels
 
 	// When the runner runs once
@@ -137,17 +180,9 @@ func TestRunOnce_AFinishToEndRemovesTheTriggerLabelOfTheStartStation(t *testing.
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then the finish to end added factory:done, removed factory:b and then factory:ready, and nothing removed the
-	// factory label or factory:done
-	want := []string{
-		"add factory:b to acme/widgets#7",
-		"remove factory:a from acme/widgets#7",
-		"add factory:done to acme/widgets#7",
-		"remove factory:b from acme/widgets#7",
-		"remove factory:ready from acme/widgets#7",
-	}
-	if diff := cmp.Diff(want, labels.recorded()); diff != "" {
-		t.Errorf("label calls (-want +got):\n%s", diff)
+	// Then the issue carries factory:done and factory:gizmo, and no longer factory:ready or a station label
+	if diff := cmp.Diff([]string{"factory:done", "factory:gizmo"}, labels.on("acme/widgets#7")); diff != "" {
+		t.Errorf("labels on acme/widgets#7 (-want +got):\n%s", diff)
 	}
 }
 
@@ -174,7 +209,7 @@ func TestRunOnce_AScheduledItemReachingEndMakesNoLabelCall(t *testing.T) {
 
 func TestCheckWaits_SettlingAWaitToEndRemovesTheTriggerLabelOfTheStartStation(t *testing.T) {
 	// Given G-1 started at review by factory:ready, held there waiting for PR #12 to merge before end, PR #12 merged,
-	// and a labeler
+	// and an issue labelled factory:gizmo, factory:ready and factory:review
 	gh := &prGitHub{}
 	f := newFixture(t, "")
 	review := station("review", to(run.End))
@@ -186,19 +221,14 @@ func TestCheckWaits_SettlingAWaitToEndRemovesTheTriggerLabelOfTheStartStation(t 
 	f.runner.Pulls = githubClient(t, gh)
 	finishHeld(t, f)
 	gh.set("closed", true, 0)
-	labels := &fakeLabeler{}
+	labels := newIssueLabels("acme/widgets#7", "factory:gizmo", "factory:ready", "factory:review")
 	f.runner.Labels = labels
 
 	// When the waits are checked
 	checkWaits(t, f.runner)
 
-	// Then G-1's issue got factory:done and lost factory:review and factory:ready
-	want := []string{
-		"add factory:done to acme/widgets#7",
-		"remove factory:review from acme/widgets#7",
-		"remove factory:ready from acme/widgets#7",
-	}
-	if diff := cmp.Diff(want, labels.recorded()); diff != "" {
-		t.Errorf("label calls (-want +got):\n%s", diff)
+	// Then the issue carries factory:done and factory:gizmo, and no longer factory:ready or factory:review
+	if diff := cmp.Diff([]string{"factory:done", "factory:gizmo"}, labels.on("acme/widgets#7")); diff != "" {
+		t.Errorf("labels on acme/widgets#7 (-want +got):\n%s", diff)
 	}
 }

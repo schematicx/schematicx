@@ -212,3 +212,22 @@ func TestRemoveTriggerLabel_DoesNotLogATriggerLabelTheIssueNoLongerCarries(t *te
 		t.Errorf("log = %q, want nothing", logs.String())
 	}
 }
+
+func TestRemoveTriggerLabel_KeepsATriggerThatIsAlsoTheDoneOrFactoryLabel(t *testing.T) {
+	for _, trigger := range []string{"factory:done", "factory:gizmo"} {
+		t.Run(trigger, func(t *testing.T) {
+			// Given G-3 of factory gizmo, started by the trigger label, and a labeler
+			labels := &fakeLabeler{}
+			w := movedItem
+			w.Factory = "gizmo"
+
+			// When removing G-3's trigger label
+			workitem.RemoveTriggerLabel(t.Context(), labels, slog.New(slog.DiscardHandler), w, trigger)
+
+			// Then nothing is removed, since the issue keeps factory:done and factory:gizmo at end
+			if len(labels.calls) != 0 {
+				t.Errorf("label calls = %q, want none", labels.calls)
+			}
+		})
+	}
+}
