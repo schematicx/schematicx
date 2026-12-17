@@ -10,7 +10,7 @@ import { MetricsPage } from "./components/MetricsPage";
 import { chatAgent } from "./lib/agents";
 import { NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat } from "./lib/workItems";
 import type { AgentSummary, WorkItemDetail } from "./data/types";
-import { METRICS_START, NO_USAGE, metricsHash, metricsRouteFromHash, useUsage } from "./lib/usage";
+import { METRICS_START, NO_USAGE, type Usage, metricsHash, metricsRouteFromHash, useUsage } from "./lib/usage";
 import { useRoute, type Route } from "./router";
 import "./styles/theme.css";
 import "./styles/app.css";
@@ -261,8 +261,7 @@ function Chat({ api, id, agent: param, scrollTo }: { api: Api; id: string; agent
 }
 
 // The page waits for the usage instead of showing "No merged PRs" until it comes.
-function Metrics({ api }: { api: Api }) {
-  const usage = useUsage(true, api);
+function Metrics({ usage }: { usage: Usage }) {
   if (usage === NO_USAGE) return null;
   const route = metricsRouteFromHash(window.location.hash) ?? METRICS_START;
   return (
@@ -278,8 +277,8 @@ function Metrics({ api }: { api: Api }) {
   );
 }
 
-function Page({ api, route }: { api: Api; route: Route }) {
-  if (route.page === "metrics") return <Metrics api={api} />;
+function Page({ api, route, usage }: { api: Api; route: Route; usage: Usage }) {
+  if (route.page === "metrics") return <Metrics usage={usage} />;
   if (route.page === "work-item") {
     if (!route.id) return <WorkItemPage item={null} />;
     const agent = route.params.agent;
@@ -295,9 +294,11 @@ function Page({ api, route }: { api: Api; route: Route }) {
 
 function Pages({ api }: { api: Api }) {
   const route = useRoute();
+  // Held above the page so a reopened Metrics page keeps the last usage when its reload is refused.
+  const usage = useUsage(route.page === "metrics", api);
   return (
     <Shell page={route.page === "metrics" ? "metrics" : "work-items"}>
-      <Page api={api} route={route} />
+      <Page api={api} route={route} usage={usage} />
     </Shell>
   );
 }

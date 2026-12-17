@@ -494,10 +494,40 @@ export const NO_USAGE: Usage = { factories: [], pullRequests: [] };
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 
-/** The answer of `GET /api/usage` with `mergedAt` as epoch milliseconds; null when it is not of that shape. */
+const isString = (value: unknown): value is string => typeof value === "string";
+const isNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+const isNullOr = (value: unknown, is: (v: unknown) => boolean) => value === null || is(value);
+
+function isFactoryWire(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    isString(value.key) &&
+    isString(value.name) &&
+    isString(value.letter) &&
+    Array.isArray(value.stations) &&
+    value.stations.every(isString)
+  );
+}
+
+function isPullRequestWire(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    isString(value.repo) &&
+    isNumber(value.number) &&
+    isNullOr(value.ref, isString) &&
+    isString(value.title) &&
+    isNullOr(value.factory, isString) &&
+    isString(value.mergedAt) &&
+    isNumber(value.changedLines) &&
+    isObject(value.tokens) &&
+    Object.values(value.tokens).every(isNumber)
+  );
+}
+
+/** The answer of `GET /api/usage` with `mergedAt` as epoch milliseconds; null when any part is not of that shape. */
 export function toUsage(body: unknown): Usage | null {
   if (!isObject(body) || !Array.isArray(body.factories) || !Array.isArray(body.pullRequests)) return null;
-  if (!body.pullRequests.every((pr) => isObject(pr) && typeof pr.mergedAt === "string" && isObject(pr.tokens))) return null;
+  if (!body.factories.every(isFactoryWire) || !body.pullRequests.every(isPullRequestWire)) return null;
   const wire = body as unknown as UsageResponse;
   const pullRequests = wire.pullRequests.map((pr) => ({ ...pr, mergedAt: Date.parse(pr.mergedAt) }));
   if (pullRequests.some((pr) => Number.isNaN(pr.mergedAt))) return null;
