@@ -11,6 +11,7 @@ back to `build` a second time gets `build`'s agent 2.
 
 A new work item's first visit starts when a working slot is free (`max_working` in the config). A visit queued by a move
 waits for a slot the same way, oldest work item first, so moving on never jumps ahead of other work items' runs.
+A work item a station's schedule started takes a working slot like any other, in the same oldest-first order.
 
 The agent works in a git worktree under `<home>/worktrees/<ref>` on the work item's branch `schematicx/<ref>-<slug>`, the
 slug being the issue title in lowercase words joined by `-`, at most 30 characters. The first visit fetches origin and

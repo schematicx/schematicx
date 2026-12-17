@@ -487,14 +487,8 @@ func withNextLine(summary, next string) string {
 	return kept + "\n" + line
 }
 
-// stationTitle is how a station's name reads to people: underscores as spaces, the first letter upper case.
 func stationTitle(name string) string {
-	name = strings.ReplaceAll(name, "_", " ")
-	first, size := utf8.DecodeRuneInString(name)
-	if size == 0 {
-		return name
-	}
-	return string(unicode.ToUpper(first)) + name[size:]
+	return workitem.StationTitle(name)
 }
 
 // finishSection is the "How to finish" section appended to the prompt, written from the station's exits.
