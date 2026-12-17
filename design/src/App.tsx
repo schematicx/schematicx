@@ -32,7 +32,7 @@ export default function App() {
   if (route.page === 'metrics') {
     const metrics = metricsRouteFromHash(window.location.hash) ?? metricsRouteFromHash('#metrics')!;
     return (
-      <Shell page="metrics">
+      <Shell>
         <MetricsPage
           prs={METRICS_PRS}
           factories={USAGE_FACTORIES}

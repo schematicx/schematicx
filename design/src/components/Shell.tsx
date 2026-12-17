@@ -10,16 +10,15 @@ export function CheckIcon() {
   );
 }
 
-/** The pages the sidebar opens. */
-export type SidebarPage = 'overview' | 'work-items' | 'metrics';
+type SidebarPage = 'overview' | 'work-items' | 'metrics';
 
 function routePage(page: string): SidebarPage {
   return page === 'overview' || page === 'metrics' ? page : 'work-items';
 }
 
 /** The sidebar: the Schematicx name and the Overview, Work items and Metrics tabs. Nothing at the bottom. */
-export function Sidebar({ page }: { page?: SidebarPage }) {
-  const open = page ?? routePage(useRoute().page);
+export function Sidebar() {
+  const open = routePage(useRoute().page);
   const current = (row: SidebarPage) => (row === open ? 'page' : undefined);
   return (
     <aside className="sb" data-testid="sidebar">
@@ -61,10 +60,10 @@ export function Sidebar({ page }: { page?: SidebarPage }) {
   );
 }
 
-export function Shell({ page, children }: { page?: SidebarPage; children: ReactNode }) {
+export function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="app-shell">
-      <Sidebar page={page} />
+      <Sidebar />
       <main className="app-main" data-testid="main">{children}</main>
     </div>
   );

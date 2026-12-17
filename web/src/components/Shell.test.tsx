@@ -1,8 +1,22 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { Shell } from "./Shell";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  window.location.hash = "";
+});
+
+function currentRows(): string[] {
+  return [...screen.getByTestId("sidebar").querySelectorAll("a[aria-current=page]")].map((row) => row.getAttribute("data-testid") ?? "");
+}
+
+function goTo(hash: string) {
+  act(() => {
+    window.location.hash = hash;
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+}
 
 test("Given the shell When it renders Then the sidebar has Overview, Work items and Metrics rows, Metrics last and linking to #metrics", () => {
   // Given
@@ -20,26 +34,37 @@ test("Given the shell When it renders Then the sidebar has Overview, Work items 
   ]);
 });
 
-test("Given the shell without a page When it renders Then only the Work items row is current", () => {
+test("Given a work item hash When the shell renders Then only the Work items row is current", () => {
   // Given
-  const shell = <Shell>page</Shell>;
+  window.location.hash = "#work-item/w-13";
 
   // When
-  render(shell);
+  render(<Shell>page</Shell>);
 
   // Then
-  expect(screen.getByTestId("nav-work-items").getAttribute("aria-current")).toBe("page");
-  expect(screen.getByTestId("nav-metrics").getAttribute("aria-current")).toBeNull();
+  expect(currentRows()).toEqual(["nav-work-items"]);
 });
 
-test("Given the shell on the Metrics page When it renders Then only the Metrics row is current", () => {
+test("Given the Metrics hash When the shell renders Then only the Metrics row is current", () => {
   // Given
-  const shell = <Shell page="metrics">page</Shell>;
+  window.location.hash = "#metrics/period=7d";
 
   // When
-  render(shell);
+  render(<Shell>page</Shell>);
 
   // Then
-  expect(screen.getByTestId("nav-metrics").getAttribute("aria-current")).toBe("page");
-  expect(screen.getByTestId("nav-work-items").getAttribute("aria-current")).toBeNull();
+  expect(currentRows()).toEqual(["nav-metrics"]);
+});
+
+test("Given the shell on Metrics after Overview When the hash moves back to Overview Then only the Overview row is current", () => {
+  // Given
+  window.location.hash = "#overview";
+  render(<Shell>page</Shell>);
+  goTo("#metrics");
+
+  // When
+  goTo("#overview");
+
+  // Then
+  expect(currentRows()).toEqual(["nav-overview"]);
 });
