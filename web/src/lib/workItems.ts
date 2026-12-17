@@ -18,6 +18,14 @@ function shownStatus(status: WorkItemWire["status"] | AgentStatusWire): WorkItem
 
 const EVENT_VERBS = { merged: "Merged", approved: "Approved", replied: "Replied on" } as const;
 
+const SUBISSUE_VERBS = {
+  planned: "Planned",
+  started: "Started",
+  merged: "Merged",
+  failed: "Failed",
+  skipped: "Skipped",
+} as const;
+
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 function startedText(startedAt: string, timeZone?: string): string {
@@ -77,6 +85,11 @@ function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): Cha
       const { at, kind, ...event } = entry;
       const text = `${EVENT_VERBS[entry.event]} ${entry.pr === undefined ? "the PR" : `PR #${entry.pr}`}`;
       return { kind, ...event, text, label: clockText(at, timeZone) };
+    }
+    case "subissue": {
+      const { at, kind, ...subissue } = entry;
+      const text = `${SUBISSUE_VERBS[entry.action]} #${entry.number} ${entry.title}`;
+      return { kind, ...subissue, text, label: clockText(at, timeZone) };
     }
     default:
       return entry;

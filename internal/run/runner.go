@@ -186,6 +186,8 @@ type Runner struct {
 	Labels workitem.Labeler
 	// Pulls finds and opens the work item's PR for open_pr and the finish check; nil answers both an error.
 	Pulls Pulls
+	// SubIssues files and lists the sub-issues of the work item's issue; nil answers the sub-issue tools an error.
+	SubIssues SubIssues
 	// Trust tells whose review comments read_pr shows; nil trusts nobody.
 	Trust Trust
 	// PRSummaryLimit is how long claude may take to write a PR's summary; zero means DefaultPRSummaryLimit.
