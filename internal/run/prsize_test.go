@@ -16,6 +16,7 @@ import (
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
 	"github.com/schematicx/schematicx/internal/usage"
+	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // Recreates the measuring cases of PullRequestSizes and MergedPullRequestSizing of the old engine at 723c29a5.
@@ -167,6 +168,103 @@ func TestEnd_MeasuresWithWhatTheCloneHasWhenTheFetchFails(t *testing.T) {
 
 	// Then G-1 moved to end, the failed fetch is logged and #7 is measured at the commit the clone has
 	assertEndedDone(t, f)
+	if !strings.Contains(logs.String(), "fetch the default branch") {
+		t.Errorf("logs lack the failed fetch:\n%s", logs.String())
+	}
+	if size, ok := sizeOf(t, f); !ok || size.MergeCommit != sha {
+		t.Errorf("size = %+v (stored %v), want one at %s", size, ok, sha)
+	}
+}
+
+func TestMeasureUnmeasured_StoresThePullRequestOnceItsSquashCommitIsOnMain(t *testing.T) {
+	// Given G-1 ended with PR #7 before any commit on origin's main named it, so #7 has no size
+	f := newFixture(t, "")
+	origin := squashOrigin(t, f.clone)
+	setPR(t, f, 7)
+	fakeClaude(t, "")
+	runOnce(t, f.runner)
+	if size, ok := sizeOf(t, f); ok {
+		t.Fatalf("size at end = %+v, want none", size)
+	}
+	sha := pushSquash(t, origin, "Add x (#7)", addXFiles)
+
+	// When sweeping the unmeasured pull requests
+	f.runner.MeasureUnmeasured(t.Context())
+
+	// Then #7's size is stored from its squash commit
+	got, ok := sizeOf(t, f)
+	if !ok {
+		t.Fatal("no size stored for #7")
+	}
+	want := usage.PullRequestSize{
+		Repo: "Acme/Widgets", Number: 7, MergeCommit: sha, Title: "Add x",
+		MergedAt: time.Date(2026, 12, 15, 8, 30, 0, 0, time.UTC), ChangedLines: 3,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("size (-want +got):\n%s", diff)
+	}
+}
+
+func TestMeasureUnmeasured_LeavesAMeasuredPullRequestAsItIs(t *testing.T) {
+	// Given G-1 with PR #7 measured by a sweep, after which origin's main got another "Add x (#7)" commit
+	f := newFixture(t, "")
+	origin := squashOrigin(t, f.clone)
+	setPR(t, f, 7)
+	pushSquash(t, origin, "Add x (#7)", addXFiles)
+	f.runner.MeasureUnmeasured(t.Context())
+	before, ok := sizeOf(t, f)
+	if !ok {
+		t.Fatal("no size stored for #7 by the first sweep")
+	}
+	pushSquash(t, origin, "Add x again (#7)", map[string]string{"src/z.go": "package z\n\nvar z = 1\n"})
+
+	// When sweeping again
+	f.runner.MeasureUnmeasured(t.Context())
+
+	// Then #7's size is the first one
+	after, _ := sizeOf(t, f)
+	if diff := cmp.Diff(before, after); diff != "" {
+		t.Errorf("size (-before +after):\n%s", diff)
+	}
+}
+
+func TestMeasureUnmeasured_SkipsThePullRequestOfARepoNotInTheConfig(t *testing.T) {
+	// Given G-1 on other/repo with PR #7, and a configured clone of acme/widgets whose main has "Add x (#7)"
+	f := newFixtureForItem(t, "", workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "other/repo", Issue: 7, Title: "Label the button", Author: "octocat",
+		Station: "implement",
+	}, nil)
+	pushSquash(t, squashOrigin(t, f.clone), "Add x (#7)", addXFiles)
+	setPR(t, f, 7)
+
+	// When sweeping the unmeasured pull requests
+	f.runner.MeasureUnmeasured(t.Context())
+
+	// Then neither repo has a size for #7
+	for _, repo := range []string{"other/repo", "acme/widgets"} {
+		if size, err := f.store.PullRequestSize(t.Context(), repo, 7); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("size of %s#7 = %+v, %v; want none", repo, size, err)
+		}
+	}
+}
+
+func TestMeasureUnmeasured_LogsAFailedFetchAndMeasuresWithWhatTheCloneHas(t *testing.T) {
+	// Given G-1 with PR #7, squash-merged on main and fetched into the clone, after which origin is gone
+	f := newFixture(t, "")
+	origin := squashOrigin(t, f.clone)
+	sha := pushSquash(t, origin, "Add x (#7)", addXFiles)
+	gitIn(t, f.clone, "fetch", "--quiet", "origin")
+	setPR(t, f, 7)
+	if err := os.RemoveAll(origin); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	f.runner.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+
+	// When sweeping the unmeasured pull requests
+	f.runner.MeasureUnmeasured(t.Context())
+
+	// Then the failed fetch is logged and #7 is measured at the commit the clone has
 	if !strings.Contains(logs.String(), "fetch the default branch") {
 		t.Errorf("logs lack the failed fetch:\n%s", logs.String())
 	}

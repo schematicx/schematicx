@@ -51,3 +51,38 @@ func TestPullRequestSize_AnswersNotFoundForAPullRequestWithoutSize(t *testing.T)
 		t.Errorf("err = %v, want ErrNotFound", err)
 	}
 }
+
+func TestUnmeasuredPullRequests_ListsThePullRequestsOfTheGivenReposThatHaveNoSize(t *testing.T) {
+	// Given work items with PR acme/widgets#7, measured, Acme/Widgets#8 and other/repo#9, both unmeasured, and one
+	// acme/widgets work item without a PR
+	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	for i, item := range []struct {
+		repo string
+		pr   any
+	}{{"acme/widgets", 7}, {"Acme/Widgets", 8}, {"other/repo", 9}, {"acme/widgets", nil}} {
+		number, err := s.InsertWorkItem(t.Context(), newWorkItem("g", item.repo, i+1, admitted))
+		if err != nil {
+			t.Fatalf("insert: %v", err)
+		}
+		if _, err := s.writer.ExecContext(t.Context(), "UPDATE work_items SET pr_number = ? WHERE number = ?",
+			item.pr, number); err != nil {
+			t.Fatalf("set PR: %v", err)
+		}
+	}
+	if err := s.RecordPullRequestSize(t.Context(), usage.PullRequestSize{
+		Repo: "acme/widgets", Number: 7, MergeCommit: "aaa", Title: "Add x", MergedAt: admitted,
+	}); err != nil {
+		t.Fatalf("record: %v", err)
+	}
+
+	// When listing the unmeasured pull requests of acme/widgets
+	got, err := s.UnmeasuredPullRequests(t.Context(), []string{"acme/widgets"})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+
+	// Then only Acme/Widgets#8 is listed
+	if diff := cmp.Diff(map[string][]int{"Acme/Widgets": {8}}, got); diff != "" {
+		t.Errorf("unmeasured (-want +got):\n%s", diff)
+	}
+}

@@ -309,6 +309,15 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		stopRunning()
 		<-ran
 	}()
+	measured := make(chan struct{})
+	go func() {
+		defer close(measured)
+		runner.MeasureUnmeasured(runCtx)
+	}()
+	defer func() {
+		stopRunning()
+		<-measured
+	}()
 	fmt.Fprintln(stdout, browserURL(listener.Addr()))
 	select {
 	case err := <-served:

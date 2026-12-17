@@ -88,6 +88,8 @@ type Store interface {
 	PullRequest(ctx context.Context, runID int64) (number int, url string, err error)
 	// RecordPullRequestSize stores a merged pull request's size unless that pull request already has one.
 	RecordPullRequestSize(ctx context.Context, size usage.PullRequestSize) error
+	// UnmeasuredPullRequests lists the numbers of the work items' pull requests in repos that have no stored size.
+	UnmeasuredPullRequests(ctx context.Context, repos []string) (map[string][]int, error)
 	// Runs returns every run of the work item letter-number, oldest first.
 	Runs(ctx context.Context, letter string, number int) ([]Run, error)
 	// EndRunWithEntry appends last and ends the running run with status in one change, returning both seqs.
