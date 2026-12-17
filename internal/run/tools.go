@@ -22,7 +22,7 @@ const mcpToolPrefix = "mcp__" + MCPServerName + "__"
 // listing one cannot run.
 var deferredTools = []string{
 	"merge_pr", "open_spec_pr", "create_issue",
-	"create_gh_issue", "start_subissue", "merge_subissue", "skip_subissue", "list_subissues",
+	"create_gh_issue", "start_subissue", "merge_subissue", "skip_subissue",
 	"attach_evidence", "code_health",
 }
 
@@ -102,7 +102,7 @@ var offeredTools = []mcpTool{{
 		}
 	},
 	call: callFetchDesign,
-}, listIssuesTool, openPRTool, pushBranchTool, readPRTool, askPersonTool, spawnTool, waitTool, createSubissueTool}
+}, listIssuesTool, openPRTool, pushBranchTool, readPRTool, askPersonTool, spawnTool, waitTool, createSubissueTool, listSubissuesTool}
 
 // offeredAt are the offeredTools given to the agent at station.
 func offeredAt(station definition.Station) []mcpTool {

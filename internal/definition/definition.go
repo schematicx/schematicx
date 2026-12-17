@@ -25,14 +25,16 @@ type Definition struct {
 
 // Factory is one folder under factories/: its factory.yaml, its optional pr-summary.md and its stations.
 type Factory struct {
-	Key         string    `yaml:"-"`
-	Name        string    `yaml:"name"`
-	Letter      string    `yaml:"letter"`
-	Color       string    `yaml:"color"`
-	Description string    `yaml:"description"`
-	Model       string    `yaml:"model"`
-	PRSummary   string    `yaml:"-"`
-	Stations    []Station `yaml:"-"`
+	Key         string `yaml:"-"`
+	Name        string `yaml:"name"`
+	Letter      string `yaml:"letter"`
+	Color       string `yaml:"color"`
+	Description string `yaml:"description"`
+	Model       string `yaml:"model"`
+	// SubissueDoneLabel marks a sub-issue whose work is merged; DefaultSubissueDoneLabel when factory.yaml leaves it out.
+	SubissueDoneLabel string    `yaml:"subissue_done_label"`
+	PRSummary         string    `yaml:"-"`
+	Stations          []Station `yaml:"-"`
 }
 
 // Station is one stations/<name>.md file: its front matter and the prompt after it.
@@ -136,7 +138,10 @@ func (ps Problems) Error() string {
 type keys map[string]keys
 
 var (
-	factoryKeys = keys{"name": nil, "letter": nil, "color": nil, "description": nil, "model": nil}
+	factoryKeys = keys{
+		"name": nil, "letter": nil, "color": nil, "description": nil, "model": nil,
+		"subissue_done_label": nil,
+	}
 	stationKeys = keys{
 		"starts_on":  {"label": nil, "schedule": nil, "repos": nil, "manual": nil},
 		"tools":      nil,
@@ -153,6 +158,17 @@ var (
 	requiredFactoryKeys = []string{"name", "letter", "color"}
 	requiredStationKeys = []string{"next"}
 )
+
+// DefaultSubissueDoneLabel is the label of a merged sub-issue for a factory that sets no subissue_done_label.
+const DefaultSubissueDoneLabel = "factory:subissue-done"
+
+// SubissueDone is the label that marks a sub-issue of this factory's work items as merged.
+func (f Factory) SubissueDone() string {
+	if label := strings.TrimSpace(f.SubissueDoneLabel); label != "" {
+		return label
+	}
+	return DefaultSubissueDoneLabel
+}
 
 var kebabCase = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
@@ -203,6 +219,7 @@ func (r *reader) readFactory(key string) Factory {
 	} else {
 		r.decode(file, data, factoryKeys, requiredFactoryKeys, &factory)
 	}
+	factory.SubissueDoneLabel = factory.SubissueDone()
 
 	summary, err := os.ReadFile(filepath.Join(dir, "pr-summary.md"))
 	switch {
@@ -505,12 +522,13 @@ func (r *reader) checkWorktree(file string, tools []Tool) {
 }
 
 // LabelNames is every GitHub label the definition's work items use, sorted, each once: a factory:<station> label
-// per station, each trigger label, factory:done and a factory:<key> label per factory.
+// per station, each trigger label, factory:done, and a factory:<key> label and the sub-issue done label per factory.
 // Recreates labelNames of the Kotlin engine's LabelSuffixes.
 func LabelNames(def Definition) []string {
 	set := map[string]bool{"factory:done": true}
 	for _, factory := range def.Factories {
 		set["factory:"+factory.Key] = true
+		set[factory.SubissueDone()] = true
 		for _, station := range factory.Stations {
 			set["factory:"+station.Name] = true
 			if label := strings.TrimSpace(station.StartsOn.Label); label != "" {
