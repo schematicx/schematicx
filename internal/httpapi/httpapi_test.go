@@ -346,7 +346,7 @@ func TestRouter_AnswersAPIPathsWith401WithoutASession(t *testing.T) {
 		{name: "no cookie"},
 		{name: "unknown cookie", cookie: &http.Cookie{Name: httpapi.SessionCookie, Value: "unknown"}},
 	} {
-		for _, path := range []string{"/api/session", "/api/work-items", "/api/"} {
+		for _, path := range []string{"/api/session", "/api/work-items", "/api/usage", "/api/"} {
 			t.Run(cookie.name+" "+path, func(t *testing.T) {
 				// Given the router, with a session signed in by someone else
 				f := newServer(t)

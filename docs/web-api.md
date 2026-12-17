@@ -85,3 +85,25 @@ stays open. Only `done` and `failed` end the stream.
 A spawned agent's entries and statuses arrive on the same stream, each with `agent: { station, number }` naming it;
 events of the main line have no `agent`. A spawned agent's `done` or `failed` status ends only that agent's run, so the
 stream stays open.
+
+## Usage
+
+`GET /api/usage` answers what the Metrics page charts:
+
+```
+{ "factories": [{ key, name, letter, stations }],
+  "pullRequests": [{ repo, number, ref, title, factory, mergedAt, changedLines, tokens }] }
+```
+
+`factories` lists the definition's factories by key, each with its station names in route order: the stations with
+`starts_on` by name, then breadth-first along `next` (a map's targets by outcome name) and `spawns`, and the stations
+no route reaches last, by name. `pullRequests` lists one entry per measured merged PR (see Usage in
+[engine.md](engine.md)) of the config's repos, matched case-insensitively, by `mergedAt`, then repo and number. `ref`
+(`G-12`) and `factory` (its key) are those of the work item with that repo and PR, the newest when several have it;
+both are null when none has. `title` is the PR's title, `changedLines` its measured size, and `tokens` maps each
+station to the weighted tokens every run of the work item spent there, failed runs, retries and spawned agents
+included; a station at 0 is left out, and a PR without a work item has `{}`.
+
+The optional `from` and `to` are RFC 3339 times and bound `mergedAt` half-open: from `from`, included, up to `to`,
+left out, so `from` equal to `to` lists none. A `from` or `to` that is not an RFC 3339 time answers 400 `from is not an
+RFC 3339 time` or `to is not an RFC 3339 time`, and a `from` after `to` answers 400 `from is after to`.

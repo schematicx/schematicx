@@ -463,6 +463,19 @@ func TestWorkItemsSettings_TakesTheReposAndTheFirstLabelOfTheFirstFactoryByKey(t
 	}
 }
 
+func TestWorkItemsSettings_TakesTheDefinitionsFactories(t *testing.T) {
+	// Given a definition of gizmo and zeta
+	def := definition.Definition{Factories: []definition.Factory{{Key: "gizmo", Letter: "G"}, {Key: "zeta", Letter: "Z"}}}
+
+	// When building the work items settings
+	got := workItemsSettings(config.Config{}, def)
+
+	// Then they hold both factories
+	if diff := cmp.Diff(def.Factories, got.Factories); diff != "" {
+		t.Errorf("factories (-want +got):\n%s", diff)
+	}
+}
+
 func TestWorkItemsSettings_TakesTheLabelOfALaterFactoryWhenTheFirstHasNone(t *testing.T) {
 	// Given alpha starting only by hand and beta starting on the label ready
 	def := definition.Definition{Factories: []definition.Factory{
