@@ -27,6 +27,9 @@ type WorkItem struct {
 	ScheduledBy string
 	// Origin is the factory station whose agent filed the work item's issue, nil when no agent did.
 	Origin *Origin
+	// StartStation is the station the work item was admitted at from a labelled issue. It is empty for a scheduled work
+	// item and for one admitted before the store recorded it.
+	StartStation string
 }
 
 // Origin is a station of a factory, by their names.

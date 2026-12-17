@@ -274,14 +274,14 @@ func TestPollOnce_AdmitsALabelledIssueAtItsStartingStation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Then one work item holds the issue, factory g and station build, created at the poll time
+	// Then one work item holds the issue, factory g and station build, started at build, created at the poll time
 	items, err := f.store.ListWorkItems(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []workitem.WorkItem{{
 		Factory: "g", Letter: "G", Number: 1, Repo: "acme/widgets", Issue: 7, Title: "Issue 7", Body: "Body", Author: "octo",
-		IssueCreatedAt: issueCreated, Station: "build", CreatedAt: pollTime,
+		IssueCreatedAt: issueCreated, Station: "build", StartStation: "build", CreatedAt: pollTime,
 	}}
 	if diff := cmp.Diff(want, items); diff != "" {
 		t.Errorf("work items (-want +got):\n%s", diff)

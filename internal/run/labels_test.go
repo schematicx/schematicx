@@ -3,8 +3,11 @@ package run_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,6 +42,47 @@ func (f *fakeLabeler) RemoveLabel(_ context.Context, repo string, number int, la
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "remove "+label+" from "+repo+"#"+strconv.Itoa(number))
 	return f.err
+}
+
+// issueLabels holds the labels on each issue, keyed "<repo>#<n>", as GitHub would after each call.
+type issueLabels struct {
+	mu     sync.Mutex
+	labels map[string]map[string]bool
+}
+
+func newIssueLabels(issue string, labels ...string) *issueLabels {
+	set := map[string]bool{}
+	for _, l := range labels {
+		set[l] = true
+	}
+	return &issueLabels{labels: map[string]map[string]bool{issue: set}}
+}
+
+func (l *issueLabels) AddLabels(_ context.Context, repo string, number int, labels ...string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	issue := repo + "#" + strconv.Itoa(number)
+	if l.labels[issue] == nil {
+		l.labels[issue] = map[string]bool{}
+	}
+	for _, label := range labels {
+		l.labels[issue][label] = true
+	}
+	return nil
+}
+
+func (l *issueLabels) RemoveLabel(_ context.Context, repo string, number int, label string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.labels[repo+"#"+strconv.Itoa(number)], label)
+	return nil
+}
+
+// on answers the labels on issue, sorted.
+func (l *issueLabels) on(issue string) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Sorted(maps.Keys(l.labels[issue]))
 }
 
 func (f *fakeLabeler) recorded() []string {
@@ -99,5 +143,117 @@ func TestRunOnce_AFailingLabelerStillMovesTheWorkItemAndRunsItsNextAgent(t *test
 	}
 	if !strings.Contains(logs.String(), "label=factory:b") || !strings.Contains(logs.String(), "work_item=G-1") {
 		t.Errorf("log %q does not name label factory:b and work item G-1", logs.String())
+	}
+}
+
+// startedAt records station as G-1's start station in SQL, with trigger as that station's trigger label.
+func startedAt(t *testing.T, f fixture, station, trigger string) {
+	t.Helper()
+	for i, st := range f.runner.Definition.Factories[0].Stations {
+		if st.Name == station {
+			f.runner.Definition.Factories[0].Stations[i].StartsOn.Label = trigger
+		}
+	}
+	db, err := sql.Open("sqlite", f.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.ExecContext(t.Context(), "UPDATE work_items SET start_station = ? WHERE number = 1",
+		station); err != nil {
+		t.Fatalf("set start station of G-1: %v", err)
+	}
+}
+
+func TestRunOnce_AFinishToEndRemovesTheTriggerLabelOfTheStartStation(t *testing.T) {
+	// Given G-1 started at station a by factory:ready, a factory a → b → end, a claude that finishes at both, and an
+	// issue labelled factory:gizmo, factory:ready and factory:a
+	f := newFixture(t, "")
+	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
+	startedAt(t, f, "a", "factory:ready")
+	scriptedClaude(t, "finish_ok", "finish_ok")
+	labels := newIssueLabels("acme/widgets#7", "factory:gizmo", "factory:ready", "factory:a")
+	f.runner.Labels = labels
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the issue carries factory:done and factory:gizmo, and no longer factory:ready or a station label
+	if diff := cmp.Diff([]string{"factory:done", "factory:gizmo"}, labels.on("acme/widgets#7")); diff != "" {
+		t.Errorf("labels on acme/widgets#7 (-want +got):\n%s", diff)
+	}
+}
+
+func TestRunOnce_AScheduledItemReachingEndMakesNoLabelCall(t *testing.T) {
+	// Given a scheduled G-1, which has no issue, a claude that finishes to end, and a labeler
+	f := newScheduledFixture(t)
+	fakeClaude(t, "")
+	labels := &fakeLabeler{}
+	f.runner.Labels = labels
+
+	// When the runner runs it
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then its run ended done to end and no label call was made
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Done || d.Run.Finish.Next != run.End {
+		t.Errorf("run = %+v, want done to end", d.Run)
+	}
+	if calls := labels.recorded(); len(calls) != 0 {
+		t.Errorf("label calls = %q, want none", calls)
+	}
+}
+
+func TestCheckWaits_SettlingAWaitToEndRemovesTheTriggerLabelOfTheStartStation(t *testing.T) {
+	// Given G-1 started at review by factory:ready, held there waiting for PR #12 to merge before end, PR #12 merged,
+	// and an issue labelled factory:gizmo, factory:ready and factory:review
+	gh := &prGitHub{}
+	f := newFixture(t, "")
+	review := station("review", to(run.End))
+	review.WaitsFor = run.WaitPRMerged
+	withStations(t, f, review)
+	startedAt(t, f, "review", "factory:ready")
+	setPR(t, f, 12)
+	gh.set("open", false, 0)
+	f.runner.Pulls = githubClient(t, gh)
+	finishHeld(t, f)
+	gh.set("closed", true, 0)
+	labels := newIssueLabels("acme/widgets#7", "factory:gizmo", "factory:ready", "factory:review")
+	f.runner.Labels = labels
+
+	// When the waits are checked
+	checkWaits(t, f.runner)
+
+	// Then the issue carries factory:done and factory:gizmo, and no longer factory:ready or factory:review
+	if diff := cmp.Diff([]string{"factory:done", "factory:gizmo"}, labels.on("acme/widgets#7")); diff != "" {
+		t.Errorf("labels on acme/widgets#7 (-want +got):\n%s", diff)
+	}
+}
+
+func TestRunOnce_AFinishToEndKeepsATriggerLabelThatIsAlsoTheDoneOrFactoryLabel(t *testing.T) {
+	for _, trigger := range []string{"factory:done", "factory:gizmo"} {
+		t.Run(trigger, func(t *testing.T) {
+			// Given G-1 of factory gizmo started at station a by the trigger, a factory a → end, a claude that finishes,
+			// and an issue labelled factory:gizmo, factory:a and the trigger
+			f := newFixture(t, "")
+			withStations(t, f, station("a", to(run.End)))
+			startedAt(t, f, "a", trigger)
+			scriptedClaude(t, "finish_ok")
+			labels := newIssueLabels("acme/widgets#7", "factory:gizmo", "factory:a", trigger)
+			f.runner.Labels = labels
+
+			// When the runner runs once
+			if err := f.runner.RunOnce(t.Context()); err != nil {
+				t.Fatalf("RunOnce: %v", err)
+			}
+
+			// Then the issue still carries factory:done and factory:gizmo
+			if diff := cmp.Diff([]string{"factory:done", "factory:gizmo"}, labels.on("acme/widgets#7")); diff != "" {
+				t.Errorf("labels on acme/widgets#7 (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
