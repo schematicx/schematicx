@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import type { Api, FactoryMap, FactoryMapResult } from "../api";
-import type { FactoryLayout, FactoryWire, PendingEditWire } from "../types";
+import type { FactoryWire, PendingEditWire } from "../types";
 import { overviewHash, overviewRouteFromHash } from "../lib/overviewRoute";
 import { stationMap, type StationMap } from "../lib/stationMap";
 import { useAnswer } from "../lib/useAnswer";
+import { useFactoryLayout } from "../lib/useFactoryLayout";
 import { clampZoom, ZOOM_STEP } from "../lib/zoom";
 import { EditFloor, type EditSelection } from "./EditFloor";
 import { OfflineBanner } from "./OfflineBanner";
@@ -172,22 +173,6 @@ function usePanZoom(map: StationMap, initialZoom: number, onZoom: (zoom: number)
   return { view, bindCanvas, startPan, zoom, reset };
 }
 
-// The layout stored for `key`, or null while it loads, when nothing is stored or when it can't be read; an answer for
-// a factory no longer shown is dropped.
-function useStoredLayout(api: Api, key: string): FactoryLayout | null {
-  const [stored, setStored] = useState<{ key: string; layout: FactoryLayout | null } | null>(null);
-  useEffect(() => {
-    let current = true;
-    void api.getFactoryLayout(key).then((layout) => {
-      if (current) setStored({ key, layout });
-    });
-    return () => {
-      current = false;
-    };
-  }, [api, key]);
-  return stored?.key === key ? stored.layout : null;
-}
-
 interface MapPageProps {
   api: Api;
   factory: FactoryMap;
@@ -209,11 +194,12 @@ interface EditView {
 }
 
 function MapPage({ api, factory, factories, factoryKey, initialZoom, initialStation, initialEdit, onReload }: MapPageProps) {
-  const layout = useStoredLayout(api, factory.key);
-  const map = useMemo(() => stationMap(factory.stations, factory.edges, layout), [factory.stations, factory.edges, layout]);
   const [hashZoom, setHashZoom] = useState(initialZoom);
   const [selected, setSelected] = useState(initialStation);
   const [edit, setEdit] = useState(initialEdit);
+  const floor = useFactoryLayout(api, factory.key, edit !== null);
+  const layout = floor.layout;
+  const map = useMemo(() => stationMap(factory.stations, factory.edges, layout), [factory.stations, factory.edges, layout]);
   const [note, setNote] = useState<EditNote | null>(null);
   // replaceState, so zooming and selecting leave no trail of history entries for Back to walk through.
   const writeHash = (zoom: number | null, station: string | null, editView: EditView | null = edit) =>
@@ -269,7 +255,7 @@ function MapPage({ api, factory, factories, factoryKey, initialZoom, initialStat
       <EditFloor
         api={api}
         factory={factory}
-        layout={layout}
+        layout={floor}
         selection={{ station: selected, ...edit }}
         onSelect={selectInEdit}
         onDone={() => leaveEdit(null)}

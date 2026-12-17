@@ -1,5 +1,5 @@
 import type { WorkItemDetail, WorkItemSummary } from "./data/types";
-import { fetchFactoryLayout } from "./lib/factoryLayout";
+import { fetchFactoryLayout, resetFactoryLayout, saveLayout } from "./lib/factoryLayout";
 import { browserStreams, openFeed, type StreamFactory } from "./lib/feed";
 import { toUsage, type Usage } from "./lib/usage";
 import { toWorkItemDetail, toWorkItemSummary } from "./lib/workItems";
@@ -108,6 +108,8 @@ export interface Api {
   getFactories(): Promise<FactoriesResult>;
   getFactoryMap(key: string): Promise<FactoryMapResult>;
   getFactoryLayout(key: string): Promise<FactoryLayout | null>;
+  saveFactoryLayout(key: string, layout: FactoryLayout): Promise<boolean>;
+  resetFactoryLayout(key: string): Promise<boolean>;
   getAgent(id: string, station: string, number: number): Promise<AgentResult>;
   getStations(key: string): Promise<StationsResult>;
   checkEdit(key: string, edit: Edit): Promise<DryRunResult>;
@@ -261,6 +263,19 @@ export function createApi(
      */
     getFactoryLayout(key) {
       return fetchFactoryLayout(key, fetcher);
+    },
+
+    /**
+     * PUT /api/factories/{key}/layout with the whole `{ pos, lines }` document, which replaces what is stored. True on
+     * a 2xx; any other answer or no answer at all is false, and the server keeps what it had.
+     */
+    saveFactoryLayout(key, layout) {
+      return saveLayout(key, layout, fetcher);
+    },
+
+    /** DELETE /api/factories/{key}/layout: true on a 2xx (204), after which the map draws its computed layout. */
+    resetFactoryLayout(key) {
+      return resetFactoryLayout(key, fetcher);
     },
 
     /**

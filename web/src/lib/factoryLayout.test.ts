@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Fetcher } from "../api";
 import type { FactoryLayout } from "../types";
-import { fetchFactoryLayout, layoutFrom } from "./factoryLayout";
+import { fetchFactoryLayout, layoutFrom, resetFactoryLayout, saveLayout } from "./factoryLayout";
 
 const answer = (body: unknown, status = 200) => vi.fn<Fetcher>(() => Promise.resolve(new Response(JSON.stringify(body), { status })));
 
@@ -196,5 +196,78 @@ describe("fetchFactoryLayout failures", () => {
 
     // Then
     expect(layout).toBeNull();
+  });
+});
+
+describe("saveLayout", () => {
+  it("Given a layout When saved Then the whole document is PUT to the factory's layout path", async () => {
+    // Given
+    const fetcher = answer(CORE_LAYOUT);
+
+    // When
+    const ok = await saveLayout("a b", CORE_LAYOUT, fetcher);
+
+    // Then
+    expect(ok).toBe(true);
+    const [path, init] = fetcher.mock.calls[0]!;
+    expect([path, init?.method, JSON.parse(String(init?.body))]).toEqual(["/api/factories/a%20b/layout", "PUT", CORE_LAYOUT]);
+  });
+
+  it("Given a server refusal When saved Then it reports failure", async () => {
+    // Given
+    const fetcher = answer({ error: "bad point" }, 400);
+
+    // When
+    const ok = await saveLayout("core", CORE_LAYOUT, fetcher);
+
+    // Then
+    expect(ok).toBe(false);
+  });
+
+  it("Given a request that throws When saved Then it reports failure without throwing", async () => {
+    // Given
+    const fetcher = vi.fn<Fetcher>(() => Promise.reject(new Error("offline")));
+
+    // When
+    const ok = await saveLayout("core", CORE_LAYOUT, fetcher);
+
+    // Then
+    expect(ok).toBe(false);
+  });
+});
+
+describe("resetFactoryLayout", () => {
+  it("Given a factory key When reset Then a DELETE goes to the layout path", async () => {
+    // Given
+    const fetcher = vi.fn<Fetcher>(() => Promise.resolve(new Response(null, { status: 204 })));
+
+    // When
+    const ok = await resetFactoryLayout("core", fetcher);
+
+    // Then
+    expect(ok).toBe(true);
+    expect(fetcher).toHaveBeenCalledWith("/api/factories/core/layout", { method: "DELETE" });
+  });
+
+  it("Given a server refusal When reset Then it reports failure", async () => {
+    // Given
+    const fetcher = answer({ error: "disk full" }, 500);
+
+    // When
+    const ok = await resetFactoryLayout("core", fetcher);
+
+    // Then
+    expect(ok).toBe(false);
+  });
+
+  it("Given a request that throws When reset Then it reports failure without throwing", async () => {
+    // Given
+    const fetcher = vi.fn<Fetcher>(() => Promise.reject(new Error("offline")));
+
+    // When
+    const ok = await resetFactoryLayout("core", fetcher);
+
+    // Then
+    expect(ok).toBe(false);
   });
 });
