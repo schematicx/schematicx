@@ -21,16 +21,20 @@ export interface WorkItemPageProps {
   /** The work item, or null for an unknown address. */
   item: WorkItemDetail | null;
   onRetry?: () => void;
+  /** The factory whose map the work item was opened from: the breadcrumb starts with it instead of Work items. */
+  back?: { key: string; name: string };
 }
 
 /** A work item's page: header, status banner, Timeline (its one agent) and Issue. */
-export function WorkItemPage({ item, onRetry }: WorkItemPageProps) {
+export function WorkItemPage({ item, onRetry, back }: WorkItemPageProps) {
   if (!item) return <WorkItemNotFound />;
   const href = chatHref(item);
   return (
     <div className="wk-page" data-testid="page-work-item">
       <div className="bar" data-testid="breadcrumb">
-        <a className="bar-crumb" href="#work-items" data-testid="crumb-work-items">Work items</a>
+        {back
+          ? <a className="bar-crumb" href={`#overview/factory=${back.key}`} data-testid="crumb-factory">{back.name}</a>
+          : <a className="bar-crumb" href="#work-items" data-testid="crumb-work-items">Work items</a>}
         <span className="bar-sep" aria-hidden="true">›</span>
         <span className="bar-cur" data-testid="crumb-current">#{item.issue} {item.title}</span>
       </div>

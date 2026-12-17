@@ -1,5 +1,5 @@
 // Fixed sample data for every route. No clock, no random values: times and durations are strings.
-import type { ToolCall, WorkItemDetail, WorkItemSummary } from './types';
+import type { Factory, FactoryMap, ToolCall, WorkItemDetail, WorkItemSummary } from './types';
 
 export const REPOSITORIES = ['acme/layout-studio', 'acme/billing'];
 export const TRIGGER_LABEL = 'ready';
@@ -106,4 +106,42 @@ export const WORK_ITEM_DETAILS: Record<string, WorkItemDetail> = {
   'w-12': DONE,
   'w-11': FAILED,
   'w-6': LONG,
+};
+
+/** The factories, ordered by key, shaped as examples/full and examples/minimal. */
+export const FACTORIES: Factory[] = [
+  { key: 'full', name: 'Full' },
+  { key: 'minimal', name: 'Minimal' },
+];
+
+const openAt = (item: WorkItemSummary): WorkItemSummary => ({ ...item, station: item.station.toLowerCase() });
+
+/** Each factory's map by key: Full holds the list's open work items, and Implement runs two agents Build spawned. */
+export const FACTORY_MAPS: Record<string, FactoryMap> = {
+  full: {
+    ...FACTORIES[0],
+    stations: [
+      { name: 'build', title: 'Build', kind: 'agent', spawned: 0 },
+      { name: 'implement', title: 'Implement', kind: 'agent', spawned: 2 },
+      { name: 'merge', title: 'Merge', kind: 'agent', spawned: 0 },
+      { name: 'review', title: 'Review', kind: 'agent', spawned: 0 },
+      { name: 'triage', title: 'Triage', kind: 'agent', startsOn: { label: 'factory:ready' }, spawned: 0 },
+    ],
+    edges: [
+      { from: 'build', to: 'review', kind: 'next' },
+      { from: 'build', to: 'implement', kind: 'spawn' },
+      { from: 'merge', to: 'build', outcome: 'conflict', kind: 'next' },
+      { from: 'merge', to: 'end', outcome: 'merged', kind: 'next' },
+      { from: 'review', to: 'build', outcome: 'changes', kind: 'next' },
+      { from: 'review', to: 'merge', outcome: 'pass', kind: 'next' },
+      { from: 'triage', to: 'build', kind: 'next' },
+    ],
+    workItems: WORK_ITEMS.filter((item) => item.status !== 'done').map(openAt),
+  },
+  minimal: {
+    ...FACTORIES[1],
+    stations: [{ name: 'answer', title: 'Answer', kind: 'agent', startsOn: { label: 'ready' }, spawned: 0 }],
+    edges: [{ from: 'answer', to: 'end', kind: 'next' }],
+    workItems: [],
+  },
 };
