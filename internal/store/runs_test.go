@@ -572,9 +572,9 @@ func TestQueueRun_QueuesTheSameAgentAsTheFailedRun(t *testing.T) {
 	}
 }
 
-func TestEarlierAgents_ListsTheOtherAgentsInStartOrderWithTheirLatestRunsFinish(t *testing.T) {
-	// Given G-1 that went implement → review → implement again, whose second implement agent failed once and was
-	// queued again
+func TestEarlierAgents_ListsTheOtherAgentsInStartOrderWithTheirLatestRunsFinishAndProvider(t *testing.T) {
+	// Given G-1 that went implement on claude → review on codex → implement again, whose second implement agent
+	// failed once and was queued again
 	s := openRunStore(t)
 	implementRun, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
 	if err != nil {
@@ -588,6 +588,9 @@ func TestEarlierAgents_ListsTheOtherAgentsInStartOrderWithTheirLatestRunsFinish(
 	reviewRun, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
 	if err != nil {
 		t.Fatalf("start review: %v", err)
+	}
+	if err := s.SetRunProvider(t.Context(), reviewRun, "codex", "gpt-5"); err != nil {
+		t.Fatalf("set review provider: %v", err)
 	}
 	reviewed := run.Finish{
 		Summary: "Needs tests.\nNext: **Implement**", Short: "needs tests", Outcome: "changes", Next: "implement",
@@ -613,10 +616,14 @@ func TestEarlierAgents_ListsTheOtherAgentsInStartOrderWithTheirLatestRunsFinish(
 		t.Fatalf("EarlierAgents: %v", err)
 	}
 
-	// Then they are implement 1 and review 1, each done with its finish, and not the agent being retried
+	// Then they are implement 1 on claude and review 1 on codex, each done with its finish, and not the agent being
+	// retried
 	want := []run.Agent{
-		{Station: "implement", Number: 1, Status: run.Done, EndedAt: admitted, Finish: built},
-		{Station: "review", Number: 1, Status: run.Done, EndedAt: admitted.Add(time.Minute), Finish: reviewed},
+		{Station: "implement", Number: 1, Status: run.Done, EndedAt: admitted, Finish: built, Provider: "claude"},
+		{
+			Station: "review", Number: 1, Status: run.Done, EndedAt: admitted.Add(time.Minute), Finish: reviewed,
+			Provider: "codex",
+		},
 	}
 	if diff := cmp.Diff(want, agents); diff != "" {
 		t.Errorf("earlier agents (-want +got):\n%s", diff)

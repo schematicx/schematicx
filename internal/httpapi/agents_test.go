@@ -24,6 +24,7 @@ type agentWire struct {
 	Short     string      `json:"short,omitempty"`
 	Parent    *parentWire `json:"parent,omitempty"`
 	Title     string      `json:"title,omitempty"`
+	Provider  string      `json:"provider"`
 }
 
 // parentWire mirrors the parent field of AgentWire in web/src/types.ts.
@@ -90,13 +91,13 @@ func TestGetWorkItem_ListsEachAgentInOrderAndAnswersTheCurrentAgentsRun(t *testi
 	want := []agentWire{
 		{
 			Station: "build", Number: 1, Status: "done", StartedAt: "2026-12-16T08:40:00Z",
-			EndedAt: "2026-12-16T08:45:00Z", Outcome: "built", Short: "built it",
+			EndedAt: "2026-12-16T08:45:00Z", Outcome: "built", Short: "built it", Provider: "claude",
 		},
 		{
 			Station: "review", Number: 1, Status: "done", StartedAt: "2026-12-16T08:46:00Z",
-			EndedAt: "2026-12-16T08:50:00Z", Outcome: "changes", Short: "needs tests",
+			EndedAt: "2026-12-16T08:50:00Z", Outcome: "changes", Short: "needs tests", Provider: "claude",
 		},
-		{Station: "build", Number: 2, Status: "running", StartedAt: "2026-12-16T08:51:00Z"},
+		{Station: "build", Number: 2, Status: "running", StartedAt: "2026-12-16T08:51:00Z", Provider: "claude"},
 	}
 	if diff := cmp.Diff(want, got.Agents); diff != "" {
 		t.Errorf("agents (-want +got):\n%s", diff)
@@ -123,7 +124,7 @@ func TestGetWorkItem_ShowsOneRunningAgentForAWorkItemWithoutARun(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
 	}
-	want := []agentWire{{Station: "build", Number: 1, Status: "running", StartedAt: "2026-12-16T08:55:00Z"}}
+	want := []agentWire{{Station: "build", Number: 1, Status: "running", StartedAt: "2026-12-16T08:55:00Z", Provider: "claude"}}
 	if diff := cmp.Diff(want, decodeDetail(t, body).Agents); diff != "" {
 		t.Errorf("agents (-want +got):\n%s", diff)
 	}
@@ -144,7 +145,7 @@ func TestGetWorkItem_ListsARetriedAgentOnceWithItsLatestRunsStatus(t *testing.T)
 	if code != http.StatusOK {
 		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
 	}
-	want := []agentWire{{Station: "implement", Number: 1, Status: "running", StartedAt: "2026-12-16T08:59:00Z"}}
+	want := []agentWire{{Station: "implement", Number: 1, Status: "running", StartedAt: "2026-12-16T08:59:00Z", Provider: "claude"}}
 	if diff := cmp.Diff(want, decodeDetail(t, body).Agents); diff != "" {
 		t.Errorf("agents (-want +got):\n%s", diff)
 	}
@@ -163,7 +164,7 @@ func TestGetAgent_AnswersTheAgentsRunWithItsEntriesAndEnd(t *testing.T) {
 		t.Fatalf("GET agent build 1 = %d %q, want 200", code, body)
 	}
 	want := runWire{
-		StartedAt: "2026-12-16T08:40:00Z", EndedAt: "2026-12-16T08:45:00Z", ElapsedSeconds: 300,
+		StartedAt: "2026-12-16T08:40:00Z", EndedAt: "2026-12-16T08:45:00Z", ElapsedSeconds: 300, Provider: "claude",
 		Entries: []map[string]any{
 			{"kind": "message", "text": "Building."},
 			{"kind": "done", "at": "2026-12-16T08:45:00Z", "text": "built it"},
@@ -211,7 +212,7 @@ func TestGetAgent_AnswersAWaitingRunWithItsQuestionEntryAndNoEnd(t *testing.T) {
 		t.Fatalf("GET agent implement 1 = %d %q, want 200", code, body)
 	}
 	want := runWire{
-		StartedAt: "2026-12-16T08:55:00Z", ElapsedSeconds: 300,
+		StartedAt: "2026-12-16T08:55:00Z", ElapsedSeconds: 300, Provider: "claude",
 		Entries: []map[string]any{
 			{
 				"kind": "issue", "title": "Label the button", "body": "No label.", "label": "ready",
@@ -277,14 +278,14 @@ func TestGetWorkItem_ListsSpawnedAgentsWithTheirParentTitleAndQueuedStatus(t *te
 	}
 	build1 := &parentWire{Station: "build", Number: 1}
 	want := []agentWire{
-		{Station: "build", Number: 1, Status: "running", StartedAt: "2026-12-16T08:50:00Z"},
+		{Station: "build", Number: 1, Status: "running", StartedAt: "2026-12-16T08:50:00Z", Provider: "claude"},
 		{
 			Station: "review", Number: 1, Status: "running", StartedAt: "2026-12-16T08:53:00Z",
-			Parent: build1, Title: "Review the API",
+			Parent: build1, Title: "Review the API", Provider: "claude",
 		},
 		{
 			Station: "review", Number: 2, Status: "queued", StartedAt: "2026-12-16T08:52:00Z",
-			Parent: build1, Title: "Review the UI",
+			Parent: build1, Title: "Review the UI", Provider: "claude",
 		},
 	}
 	if diff := cmp.Diff(want, decodeDetail(t, body).Agents); diff != "" {
@@ -306,7 +307,7 @@ func TestGetAgent_AnswersASpawnedAgentsRunWithItsEntries(t *testing.T) {
 		t.Fatalf("GET agent review 2 = %d %q, want 200", code, body)
 	}
 	want := runWire{
-		StartedAt: "2026-12-16T08:54:00Z", ElapsedSeconds: 360,
+		StartedAt: "2026-12-16T08:54:00Z", ElapsedSeconds: 360, Provider: "claude",
 		Entries: []map[string]any{{"kind": "message", "text": "Reviewing the UI."}},
 	}
 	if diff := cmp.Diff(want, decodeRun(t, body)); diff != "" {
@@ -325,5 +326,26 @@ func TestGetAgent_AnswersAnUnknownSpawnNumberWith404(t *testing.T) {
 	// Then it answers 404 no such agent
 	if code != http.StatusNotFound || !strings.Contains(body, "no such agent") {
 		t.Errorf("GET agent review 3 = %d %q, want 404 no such agent", code, body)
+	}
+}
+
+func TestGetAgent_AnswersTheProviderAndModelOfACodexRun(t *testing.T) {
+	// Given a session and G-1 whose implement 1 runs on codex with the model gpt-5
+	f := newServer(t)
+	runID := insertRunningRun(t, f)
+	if err := f.store.SetRunProvider(t.Context(), runID, "codex", "gpt-5"); err != nil {
+		t.Fatalf("set run provider: %v", err)
+	}
+
+	// When getting agent implement 1 of G-1
+	code, body := getAuthed(t, f, "/api/work-items/G-1/agents/implement/1")
+
+	// Then the run carries codex and gpt-5
+	if code != http.StatusOK {
+		t.Fatalf("GET agent implement 1 = %d %q, want 200", code, body)
+	}
+	got := decodeRun(t, body)
+	if got.Provider != "codex" || got.Model != "gpt-5" {
+		t.Errorf("provider, model = %q, %q, want codex, gpt-5", got.Provider, got.Model)
 	}
 }

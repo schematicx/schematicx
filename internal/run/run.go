@@ -89,13 +89,14 @@ type Finish struct {
 	ReviewedHead string
 }
 
-// Agent is one agent of a work item, its station and number, with its latest run's status, end and finish.
+// Agent is one agent of a work item, its station and number, with its latest run's status, end, finish and provider.
 type Agent struct {
-	Station string
-	Number  int
-	Status  Status
-	EndedAt time.Time
-	Finish  Finish
+	Station  string
+	Number   int
+	Status   Status
+	EndedAt  time.Time
+	Finish   Finish
+	Provider string
 }
 
 // Move is where a done run sent its work item: the station and the number of the agent queued there, 0 at a wait
