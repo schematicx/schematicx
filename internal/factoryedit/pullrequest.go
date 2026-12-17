@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -126,9 +125,8 @@ func (e *Editor) refuseOpenEdit(ctx context.Context, repo, key string) error {
 	if err != nil {
 		return fmt.Errorf("save factory %s by pull request: %w", key, err)
 	}
-	own := regexp.MustCompile(`^` + regexp.QuoteMeta(editBranchPrefix+key+"-") + `[0-9]+$`)
 	for _, pr := range open {
-		if own.MatchString(pr.HeadRef) {
+		if head, ok := editKey(pr.HeadRef); ok && head == key {
 			return &OpenEditError{Key: key, Number: pr.Number, URL: pr.URL}
 		}
 	}
