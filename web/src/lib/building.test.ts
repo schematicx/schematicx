@@ -1,9 +1,19 @@
 import { describe, expect, it } from "vitest";
-import type { MapStationWire } from "../types";
-import { buildingView } from "./building";
+import type { MapStationWire, WorkItemWire } from "../types";
+import { buildingView, floorStats, glowDelays, openWorkItemsAt, workItemDot, type DotState } from "./building";
 
 const agent = (name: string): MapStationWire => ({ name, title: name.toUpperCase(), kind: "agent", spawned: 0 });
 const wait = (name: string): MapStationWire => ({ name, title: name, kind: "wait", waitsFor: "pr_approved", spawned: 0 });
+const item = (id: string, station: string, status: WorkItemWire["status"], hold: Partial<WorkItemWire> = {}): WorkItemWire => ({
+  id,
+  issue: 1,
+  title: id,
+  repo: "acme/billing",
+  station,
+  status,
+  startedAt: "2026-12-03T14:20:00Z",
+  ...hold,
+});
 const firstX = (points: string) => Number(points.split(",")[0]);
 
 describe("buildingView", () => {
@@ -107,5 +117,111 @@ describe("buildingView", () => {
     expect(Math.max(...coords.map(([x]) => x!))).toBeLessThanOrEqual(view.width);
     expect(Math.max(...coords.map(([, y]) => y!))).toBeLessThanOrEqual(view.height);
     expect(Math.max(...view.floors.map((f) => f.label.x))).toBeLessThan(view.width);
+  });
+});
+
+describe("workItemDot", () => {
+  const cases: { name: string; status: WorkItemWire["status"]; hold?: Partial<WorkItemWire>; want: DotState }[] = [
+    { name: "needs-input", status: "needs-input", want: "need" },
+    { name: "held for a person_approval", status: "needs-input", hold: { waitingOn: "github", waitingFor: "person_approval", waitingPr: 4 }, want: "need" },
+    { name: "held for a person_reply", status: "needs-input", hold: { waitingOn: "github", waitingFor: "person_reply", waitingPr: 4 }, want: "need" },
+    { name: "failed", status: "failed", want: "fail" },
+    { name: "running", status: "running", want: "run" },
+    { name: "held for a pr_merged", status: "needs-input", hold: { waitingOn: "github", waitingFor: "pr_merged", waitingPr: 4 }, want: "held" },
+  ];
+  it.each(cases)("Given a work item $name When its dot is chosen Then it is $want", ({ status, hold, want }) => {
+    // Given
+    const workItem = item("w-1", "build", status, hold);
+
+    // When
+    const dot = workItemDot(workItem);
+
+    // Then
+    expect(dot).toBe(want);
+  });
+
+  it("Given a done work item at build When the building is laid out Then build has no dot and the floor counts nothing open", () => {
+    // Given
+    const floors = [{ key: "full", stations: [agent("build")], workItems: [item("w-1", "build", "done")] }];
+
+    // When
+    const view = buildingView(floors);
+
+    // Then
+    expect(view.floors[0]!.blocks[0]!.dot).toBeNull();
+    expect(view.floors[0]!.stats.open).toBe(0);
+  });
+});
+
+describe("openWorkItemsAt", () => {
+  it("Given held, running, failed and needing work items at build and others elsewhere or done When build's are listed Then they come need, fail, run, held, each in list order", () => {
+    // Given
+    const workItems = [
+      item("held", "build", "needs-input", { waitingOn: "github", waitingFor: "pr_merged" }),
+      item("run-1", "build", "running"),
+      item("fail", "build", "failed"),
+      item("run-2", "build", "running"),
+      item("need", "build", "needs-input"),
+      item("other", "review", "needs-input"),
+      item("done", "build", "done"),
+    ];
+
+    // When
+    const listed = openWorkItemsAt(workItems, "build");
+
+    // Then
+    expect(listed.map((w) => w.id)).toEqual(["need", "fail", "run-1", "run-2", "held"]);
+  });
+});
+
+describe("floorStats", () => {
+  it("Given a failed and a needs-input work item When the floor is counted Then it has 2 open, needs-you 1 and the failed mark", () => {
+    // Given
+    const workItems = [item("w-1", "build", "failed"), item("w-2", "build", "needs-input")];
+
+    // When
+    const stats = floorStats(workItems);
+
+    // Then
+    expect(stats).toEqual({ open: 2, needsYou: 1, failed: true });
+  });
+
+  it("Given a work item waiting at a wait station When the building is laid out Then it is drawn at no block but counted open", () => {
+    // Given
+    const floors = [{ key: "full", stations: [agent("build"), wait("approval")], workItems: [item("w-1", "approval", "needs-input", { waitingOn: "github", waitingFor: "person_approval" })] }];
+
+    // When
+    const view = buildingView(floors);
+
+    // Then
+    expect(view.floors[0]!.blocks.map((b) => b.workItems)).toEqual([[]]);
+    expect(view.floors[0]!.stats).toEqual({ open: 1, needsYou: 1, failed: false });
+  });
+});
+
+describe("the blocks' dots", () => {
+  it("Given a failed and a needs-input work item at build When the building is laid out Then build's dot is need and it does not run", () => {
+    // Given
+    const floors = [{ key: "full", stations: [agent("build")], workItems: [item("w-1", "build", "failed"), item("w-2", "build", "needs-input")] }];
+
+    // When
+    const block = buildingView(floors).floors[0]!.blocks[0]!;
+
+    // Then
+    expect([block.dot, block.running]).toEqual(["need", false]);
+  });
+
+  it("Given running blocks on two floors with a not running one between When the glows are timed Then they start 0s, -0.5s and -1s in drawing order", () => {
+    // Given
+    const floors = [
+      { key: "bugs", stations: [agent("triage"), agent("build"), agent("review")], workItems: [item("a", "triage", "running"), item("b", "build", "needs-input"), item("c", "review", "running")] },
+      { key: "core", stations: [agent("build")], workItems: [item("d", "build", "running")] },
+    ];
+
+    // When
+    const delays = glowDelays(buildingView(floors).floors);
+
+    // Then
+    expect(delays).toEqual([[0, null, -0.5], [-1]]);
   });
 });

@@ -84,3 +84,127 @@
 .bld-floor:is(:hover, :focus-visible) .bld-name {
   fill: var(--t1);
 }
+
+/* Work items: a dot per block holding open ones, coloured by the first; a glow where one runs. */
+.bld-station {
+  outline: none;
+}
+.bld-station-hit {
+  fill: transparent;
+}
+.bld-station:is(:hover, :focus-visible) .bld-station-hit {
+  fill: var(--bld-station-hit-fill);
+  stroke: var(--t2);
+}
+.bld-dot {
+  stroke: var(--dot-outline);
+  stroke-width: 1;
+}
+.bld-dot.need {
+  fill: var(--need-dot);
+}
+.bld-dot.fail {
+  fill: var(--fail-dot);
+}
+.bld-dot.run {
+  fill: var(--run-dot);
+}
+.bld-dot.held {
+  fill: var(--t4);
+}
+.bld-dot.idle {
+  fill: none;
+  stroke: var(--idle-ring);
+  stroke-width: 1.5;
+}
+.bld-glow {
+  fill: var(--run-halo);
+  pointer-events: none;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: bld-glow 1.5s ease-in-out infinite;
+}
+@keyframes bld-glow {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bld-glow {
+    animation: none;
+  }
+}
+.bld-open {
+  font: 500 11px var(--mono);
+  fill: var(--t3);
+}
+.bld-need {
+  font: 600 11px var(--mono);
+  fill: var(--need-dot);
+}
+.bld-fail {
+  font-size: 10px;
+  fill: var(--fail-dot);
+}
+
+/* The list of a pointed block's work items, drawn just off its dot. */
+.bld-card {
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  background: var(--bld-card);
+  box-shadow: 0 8px 24px var(--bld-card-shadow);
+}
+.bld-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 5px;
+  color: var(--t2);
+  font-size: 12px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.bld-row:is(:hover, :focus-visible) {
+  background: var(--bg-raised);
+  color: var(--t1);
+}
+.bld-row .br-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+}
+.bld-row .br-dot.need {
+  background: var(--need-dot);
+}
+.bld-row .br-dot.fail {
+  background: var(--fail-dot);
+}
+.bld-row .br-dot.run {
+  background: var(--run-dot);
+}
+.bld-row .br-dot.held {
+  background: var(--t4);
+}
+.bld-row .br-dot.idle {
+  box-shadow: inset 0 0 0 1.5px var(--idle-ring);
+}
+.bld-row .br-id {
+  font-family: var(--mono);
+  color: var(--t3);
+}
+.bld-row .br-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

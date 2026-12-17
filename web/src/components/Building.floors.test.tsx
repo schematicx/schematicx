@@ -53,8 +53,10 @@ describe("Building", () => {
 
     // Then
     const label = await screen.findByTestId("floor-label-minimal");
-    expect(label.textContent).toBe("MMinimal");
-    expect(screen.getByTestId("floor-label-full").textContent).toBe("FFull");
+    expect(label.querySelector(".bld-letter")?.textContent).toBe("M");
+    expect(screen.getByTestId("bld-name-minimal").textContent).toBe("Minimal");
+    expect(screen.getByTestId("floor-label-full").querySelector(".bld-letter")?.textContent).toBe("F");
+    expect(screen.getByTestId("bld-name-full").textContent).toBe("Full");
   });
 
   it("Given the building When floor-minimal is clicked Then minimal's map shows at #overview/factory=minimal", async () => {
