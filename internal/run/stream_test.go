@@ -172,19 +172,21 @@ func TestStreamParser_TurnsRecordedLinesIntoEntriesInOrder(t *testing.T) {
 	}
 }
 
-func TestStreamParser_ReportsTheResultsTokensWithCacheTokensAsInput(t *testing.T) {
-	// Given the recorded stream with tool calls
-	lines := recordedLines(t, "tools.jsonl")
+func TestStreamParser_ReportsTheResultsFourKindsOfTokensApart(t *testing.T) {
+	// Given a result line of 10 input, 20 cache creation, 30 cache read and 40 output tokens
+	lines := []string{`{"type":"result","subtype":"success","is_error":false,"result":"Done.","session_id":"s1",` +
+		`"usage":{"input_tokens":10,"cache_creation_input_tokens":20,"cache_read_input_tokens":30,"output_tokens":40}}`}
 
-	// When feeding every line to a parser
+	// When feeding it to a parser
 	p, _ := feedAll(t, lines)
 
-	// Then it reports the result's usage, cache read and creation tokens added to the input tokens
+	// Then it reports each kind in its own field
 	usage, ok := p.Result()
 	if !ok {
 		t.Fatal("Result() reports no result")
 	}
-	if diff := cmp.Diff(run.Usage{InputTokens: 1545, OutputTokens: 210}, usage); diff != "" {
+	want := run.Usage{InputTokens: 10, CacheCreationTokens: 20, CacheReadTokens: 30, OutputTokens: 40}
+	if diff := cmp.Diff(want, usage); diff != "" {
 		t.Errorf("usage (-want +got):\n%s", diff)
 	}
 }

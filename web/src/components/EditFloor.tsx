@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefCallback } from "react";
 import type { Api, Edit, FactoryMap, SaveResult } from "../api";
 import { addStation, changedStations, deleteStation, draftGraph, draftMeta, replaceStation, updatePrompt, updateStation, type StationFiles } from "../lib/draftMap";
 import { isWaitStation } from "../lib/draftProblems";
@@ -38,7 +38,7 @@ export interface EditFloorProps {
   /** The edit was written into the definition folder, or opened as a pull request. */
   onSaved: (result: Extract<SaveResult, { kind: "saved" | "opened" }>) => void;
   view: MapView;
-  canvasRef: RefObject<HTMLDivElement | null>;
+  bindCanvas: RefCallback<HTMLDivElement>;
   onCanvasMouseDown: (e: ReactMouseEvent<HTMLDivElement>) => void;
   zoomControl: (className: string | undefined) => ReactNode;
 }
@@ -167,7 +167,7 @@ function startingDraft(key: string, base: StationFiles): { draft: StationFiles; 
  * engine's dry run finds them, and Save or Open pull request. The draft is kept in local storage until it is saved or
  * discarded, and dropped when the files it was copied from changed on disk.
  */
-export function EditFloor({ api, factory, selection, onSelect, onDone, onSaved, view, canvasRef, onCanvasMouseDown, zoomControl }: EditFloorProps) {
+export function EditFloor({ api, factory, selection, onSelect, onDone, onSaved, view, bindCanvas, onCanvasMouseDown, zoomControl }: EditFloorProps) {
   const key = factory.key;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [draft, setDraft] = useState<StationFiles | null>(null);
@@ -246,7 +246,7 @@ export function EditFloor({ api, factory, selection, onSelect, onDone, onSaved, 
           Editing
         </span>
       </div>
-      <div className="canvas" data-testid="canvas" role="presentation" ref={canvasRef} onMouseDown={onCanvasMouseDown}>
+      <div className="canvas" data-testid="canvas" role="presentation" ref={bindCanvas} onMouseDown={onCanvasMouseDown}>
         <div className={["ov-tools", "fe-tools", panelClass].filter(Boolean).join(" ")}>
           <span className="live" data-testid="live-pill">
             <span className="live-dot" />

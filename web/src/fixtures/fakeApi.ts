@@ -8,6 +8,7 @@ import type {
   FactoryMapResponse,
   RunEntryWire,
   RunWire,
+  UsageResponse,
   WorkItemDetailResponse,
   WorkItemWire,
   WorkItemsResponse,
@@ -32,6 +33,7 @@ import {
   WORK_ITEMS,
   WORK_ITEM_DETAILS,
 } from "./sample";
+import { sampleUsage, USAGE_FACTORIES } from "./usage";
 
 const SIGN_IN_ANSWERS: Record<string, Answer> = {
   wrong: { status: 401 },
@@ -180,6 +182,13 @@ function workItemsAnswer(route: Route): Answer {
   return { status: 200, body };
 }
 
+// The design's sample merged PRs, ending on the page's own day.
+function usageAnswer(): Answer {
+  const pullRequests = sampleUsage(Date.now(), REPOSITORIES[0]!).map((pr) => ({ ...pr, mergedAt: new Date(pr.mergedAt).toISOString() }));
+  const body: UsageResponse = { factories: USAGE_FACTORIES, pullRequests };
+  return { status: 200, body };
+}
+
 // The map's work items name their station as the server does, by its name rather than the title the sample shows.
 function factoryMapAnswers(): Record<string, Answer> {
   return Object.fromEntries(
@@ -255,6 +264,7 @@ function quietStreams(failing: boolean): StreamFactory {
  * `#work-item/<id>` answers from the sample's work item details, 404 for any other id, and each agent with the
  * work item's run, or with its own from EARLIER_AGENT_CHATS; Retry answers 204, and a reply 202 to a waiting agent,
  * 409 to any other. A work item in SPAWN_WAITS waits on that many of its spawned agents.
+ * `/api/usage` answers the design's sample merged PRs, the last of them today, and the factories bugs, core and minimal.
  * A work item's event stream opens and stays quiet; with the flag `offline` it fails at once, so the chat polls.
  * GET /api/factories lists FACTORIES, and each one's map answers from FACTORY_GRAPHS and FACTORY_WORK_ITEMS; any other
  * key answers 404. Each factory's station files answer from FACTORY_STATIONS, and its edits as definitionAnswers says.
@@ -268,6 +278,7 @@ export function fakeApi(route: Route): Api {
         status: 204,
       },
       "GET /api/work-items": workItemsAnswer(route),
+      "GET /api/usage": () => usageAnswer(),
       "GET /api/factories": factoriesAnswer(route),
       ...factoryMapAnswers(),
       ...definitionAnswers(route),

@@ -191,6 +191,126 @@
       "name": "edit-added",
       "hash": "#overview/factory=full/edit/draft=added/station=new-station/ask=discard",
       "state": "A new station added, “1 station changed”, and “Discard all unsaved changes?”."
+    },
+    {
+      "name": "metrics",
+      "hash": "#metrics",
+      "state": "The Metrics page: Factory All, Station All, Last 2 weeks; median tokens per 100 changed lines, the change against the 2 weeks before, merged PRs, and the chart with the 3-day ratio line.",
+      "clock": "2026-11-23T14:40:00Z"
+    },
+    {
+      "name": "metrics-7d",
+      "hash": "#metrics/period=7d",
+      "state": "The last 7 days: one x-axis label a day.",
+      "clock": "2026-11-23T14:40:00Z"
+    },
+    {
+      "name": "metrics-30d",
+      "hash": "#metrics/period=30d",
+      "state": "The last 30 days: a label every fifth day.",
+      "clock": "2026-11-23T14:40:00Z"
+    },
+    {
+      "name": "metrics-period-menu",
+      "hash": "#metrics/period-menu",
+      "state": "The period menu open: the presets with Last 2 weeks checked, and October and November with the period filled and today ringed.",
+      "clock": "2026-11-23T14:40:00Z"
+    },
+    {
+      "name": "metrics-range-menu",
+      "hash": "#metrics/period=2026-11-12..2026-11-16/period-menu",
+      "state": "A custom period, 12–16 Nov, with Custom checked and the five days filled in the calendar.",
+      "clock": "2026-11-23T14:40:00Z"
+    },
+    {
+      "name": "metrics-calendar-month",
+      "hash": "#metrics/period-menu/month=2026-10",
+      "state": "The calendar moved back a month: September and October.",
+      "clock": "2026-11-23T14:40:00Z"
+    },
+    {
+      "name": "metrics-calendar-start",
+      "hash": "#metrics/period-menu/start=2026-11-03",
+      "state": "A first day clicked: 3 Nov marked, the foot reads “3 Nov – pick the last day”.",
+      "clock": "2026-11-23T14:40:00Z"
+    },
+    {
+      "name": "metrics-factory-menu",
+      "hash": "#metrics/factory=core/factory-menu",
+      "state": "The Factory menu open on core: All factories, bugs, core (checked) and minimal, each with its dot and the period’s PR count.",
+      "clock": "2026-11-23T14:40:00Z"
+    },
+    {
+      "name": "metrics-station-menu",
+      "hash": "#metrics/station-menu",
+      "state": "The Station menu open: All stations, then the stations that spent tokens in route order.",
+      "clock": "2026-11-23T14:40:00Z"
+    },
+    {
+      "name": "metrics-station",
+      "hash": "#metrics/station=spec",
+      "state": "Only the Spec station’s tokens: core’s PRs, at Spec’s share.",
+      "clock": "2026-11-23T14:40:00Z"
+    },
+    {
+      "name": "metrics-log",
+      "hash": "#metrics/scale=log",
+      "state": "The log scale, Log pressed.",
+      "clock": "2026-11-23T14:40:00Z"
+    },
+    {
+      "name": "metrics-small-hidden",
+      "hash": "#metrics/small=hide",
+      "state": "PRs under 20 lines left off the chart and the legend, Hide pressed.",
+      "clock": "2026-11-23T14:40:00Z"
+    },
+    {
+      "name": "metrics-hover",
+      "hash": "#metrics/hover=2002",
+      "state": "The card of C-31, a 7,000-line PR: title, tokens per 100 lines, lines and merge time.",
+      "clock": "2026-11-23T14:40:00Z"
+    },
+    {
+      "name": "metrics-hover-small",
+      "hash": "#metrics/hover=2001",
+      "state": "The card of B-14, a 1-line PR above the scale: drawn at the top with an arrow, the note that it is not in the median.",
+      "clock": "2026-11-23T14:40:00Z"
+    },
+    {
+      "name": "metrics-line-weighted-median",
+      "hash": "#metrics/line=weighted-median",
+      "state": "The trend line as the 3-day median weighted by lines.",
+      "clock": "2026-11-23T14:40:00Z"
+    },
+    {
+      "name": "metrics-line-off",
+      "hash": "#metrics/line=off",
+      "state": "No trend line, and none in the legend.",
+      "clock": "2026-11-23T14:40:00Z"
+    },
+    {
+      "name": "metrics-window-7",
+      "hash": "#metrics/window=7",
+      "state": "The ratio line over a 7-day window.",
+      "clock": "2026-11-23T14:40:00Z"
+    },
+    {
+      "name": "metrics-line-menu",
+      "hash": "#metrics/line-menu",
+      "state": "The Line menu open: Ratio (checked), Weighted median, Median, Off.",
+      "clock": "2026-11-23T14:40:00Z"
+    },
+    {
+      "name": "metrics-filtered",
+      "hash": "#metrics/factory=bugs/station=build/period=30d",
+      "state": "bugs, Build, last 30 days together.",
+      "clock": "2026-11-23T14:40:00Z"
+    },
+    {
+      "name": "metrics-empty",
+      "hash": "#metrics/factory=minimal/station=spec",
+      "state": "minimal with Spec, which it has no station for: “No merged PRs in this period.”",
+      "clock": "2026-11-23T14:40:00Z"
     }
   ]
 }

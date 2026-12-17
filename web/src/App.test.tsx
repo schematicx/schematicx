@@ -1397,3 +1397,40 @@ test("Given a spawned agent whose question was answered and that now waits on it
   await waitFor(() => expect(screen.getByTestId("agent-sub").textContent).toContain("waiting"));
   expect(screen.queryByTestId("agent-composer")).toBeNull();
 });
+
+test("Given Metrics loaded once When it is reopened from Work items and the reload fails Then it still shows the PR", async () => {
+  // Given
+  const usage = {
+    factories: [{ key: "core", name: "Core", letter: "C", stations: ["build"] }],
+    pullRequests: [
+      {
+        repo: "acme/billing",
+        number: 7,
+        ref: "C-1",
+        title: "Add x",
+        factory: "core",
+        mergedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+        changedLines: 120,
+        tokens: { build: 90_000 },
+      },
+    ],
+  };
+  const answers: Answer[] = [{ status: 200, body: usage }, { status: 500, body: { error: "boom" } }];
+  let usageLoads = 0;
+  window.location.hash = "#metrics";
+  renderApp({ ...workItems(), "GET /api/usage": () => answers[usageLoads++]! });
+  await screen.findByTestId("metrics-pr-7");
+  act(() => {
+    window.location.hash = "#work-items";
+  });
+  await screen.findByTestId("work-item-row-w-1");
+
+  // When
+  act(() => {
+    window.location.hash = "#metrics";
+  });
+  await waitFor(() => expect(usageLoads).toBe(2));
+
+  // Then
+  expect(await screen.findByTestId("metrics-pr-7")).toBeTruthy();
+});

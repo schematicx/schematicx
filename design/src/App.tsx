@@ -5,14 +5,18 @@ import { Shell } from './components/Shell';
 import { WorkItemsPage } from './components/WorkItemsPage';
 import { WorkItemPage } from './components/WorkItemPage';
 import { AgentChat } from './components/AgentChat';
+import { MetricsPage } from './components/MetricsPage';
 import { OverviewPage } from './components/OverviewPage';
 import { EditPage, editHash } from './components/EditPage';
 import { PENDING_EDIT, draftOf } from './data/definition';
+import { METRICS_NOW, USAGE_FACTORIES, sampleUsage } from './data/usage';
+import { metricsHash, metricsRouteFromHash } from './lib/usage';
 
 /** Fixed value shown in the token field on #token/state=wrong. */
 const SAMPLE_PASTED_TOKEN = 'sxk_8f3a1c9e7b2d4f60a5e1c3b7';
 /** How far #.../scroll=mid scrolls the long output, in px. */
 const SCROLL_MID = 520;
+const METRICS_PRS = sampleUsage(METRICS_NOW, REPOSITORIES[0]!);
 
 export default function App() {
   const route = useRoute();
@@ -24,6 +28,21 @@ export default function App() {
       <main className="token-page">
         <TokenCard key={state} state={state} value={state === 'wrong' ? SAMPLE_PASTED_TOKEN : undefined} />
       </main>
+    );
+  }
+
+  if (route.page === 'metrics') {
+    const metrics = metricsRouteFromHash(window.location.hash) ?? metricsRouteFromHash('#metrics')!;
+    return (
+      <Shell>
+        <MetricsPage
+          prs={METRICS_PRS}
+          factories={USAGE_FACTORIES}
+          route={metrics}
+          onRoute={(next) => { window.location.hash = metricsHash(next); }}
+          now={METRICS_NOW}
+        />
+      </Shell>
     );
   }
 

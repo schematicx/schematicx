@@ -1,0 +1,16 @@
+-- name: InsertPullRequestSize :exec
+INSERT INTO pull_request_sizes (repo, number, merge_commit, title, merged_at, changed_lines)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT (repo, number) DO NOTHING;
+
+-- name: PullRequestSize :one
+SELECT repo, number, merge_commit, title, merged_at, changed_lines
+FROM pull_request_sizes
+WHERE repo = ? AND number = ?;
+
+-- name: UnmeasuredPullRequests :many
+SELECT DISTINCT w.repo, w.pr_number
+FROM work_items w
+WHERE w.pr_number IS NOT NULL AND w.pr_number > 0 AND w.repo IN (sqlc.slice('repos'))
+    AND NOT EXISTS (SELECT 1 FROM pull_request_sizes s WHERE s.repo = w.repo AND s.number = w.pr_number)
+ORDER BY w.repo, w.pr_number;

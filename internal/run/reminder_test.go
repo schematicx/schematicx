@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -149,7 +151,7 @@ func TestRunOnce_GivesNoReminderToAFirstTurnThatHangsPastTheTimeLimit(t *testing
 }
 
 func TestRunOnce_StoresTheTokensOfBothTurnsWhenTheAgentGetsAReminder(t *testing.T) {
-	// Given a claude that prints the stream with tool calls, of 1545 input and 210 output tokens, and never calls finish
+	// Given a claude that prints the stream with tool calls, of 1200 input and 210 output tokens, and never calls finish
 	f := newFixture(t, "")
 	stream := "cat '" + testdataPath(t, "tools.jsonl") + "'"
 	countingClaude(t, stream, stream)
@@ -161,7 +163,31 @@ func TestRunOnce_StoresTheTokensOfBothTurnsWhenTheAgentGetsAReminder(t *testing.
 
 	// Then the run holds the tokens of both turns
 	d := detail(t, f.store)
-	if d.Run == nil || d.Run.InputTokens != 3090 || d.Run.OutputTokens != 420 {
-		t.Errorf("run = %+v, want 3090 input and 420 output tokens", d.Run)
+	if d.Run == nil || d.Run.InputTokens != 2400 || d.Run.OutputTokens != 420 {
+		t.Errorf("run = %+v, want 2400 input and 420 output tokens", d.Run)
+	}
+}
+
+func TestRunOnce_StoresEachKindOfTokensOfBothTurnsApartWhenTheAgentGetsAReminder(t *testing.T) {
+	// Given a claude that skips finish on its first start and calls it on the next, each turn's result reporting
+	// 10 input, 20 cache creation, 30 cache read and 40 output tokens
+	f := newFixture(t, "")
+	result := `echo '{"type":"result","subtype":"success","is_error":false,"result":"Done.","session_id":"s1",` +
+		`"usage":{"input_tokens":10,"cache_creation_input_tokens":20,"cache_read_input_tokens":30,"output_tokens":40}}'`
+	countingClaude(t, result, "finish_ok\n"+result)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run's row holds each kind summed over both turns, none folded into another
+	r := detail(t, f.store).Run
+	if r == nil {
+		t.Fatal("no run")
+	}
+	got := [4]int64{r.InputTokens, r.CacheCreationTokens, r.CacheReadTokens, r.OutputTokens}
+	if diff := cmp.Diff([4]int64{20, 40, 60, 80}, got); diff != "" {
+		t.Errorf("input, cache creation, cache read, output (-want +got):\n%s", diff)
 	}
 }

@@ -10,6 +10,7 @@ import { useEffect, useState } from 'react';
  *   #work-item/w-6/agent=build/scroll=mid
  *   #overview  #overview/factory=full/station=triage  #overview/factory=full/zoom=80  #work-item/w-13/back=overview/factory=full
  *   #overview/factory=full/edit[/station=build][/draft=problems]...   see EDIT_ROUTES
+ *   #metrics[/factory=core][/station=spec][/period=30d][/factory-menu]...   (read in full by metricsRouteFromHash)
  */
 export interface Route {
   page: string;
@@ -88,6 +89,26 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: 'edit-minimal', hash: '#overview/factory=minimal/edit/draft-dropped', shows: 'Minimal in edit mode, saved by pull request, with the dropped-draft note.' },
   { name: 'edit-saved', hash: '#overview/factory=full/saved/station=triage', shows: 'Full after Save: “Saved” and Triage’s panel with Edit this station.' },
   { name: 'edit-added', hash: '#overview/factory=full/edit/draft=added/station=new-station/ask=discard', shows: 'A new station added, “1 station changed”, and “Discard all unsaved changes?”.' },
+  { name: 'metrics', hash: '#metrics', shows: 'The Metrics page: Factory All, Station All, Last 2 weeks; median tokens per 100 changed lines, the change against the 2 weeks before, merged PRs, and the chart with the 3-day ratio line.' },
+  { name: 'metrics-7d', hash: '#metrics/period=7d', shows: 'The last 7 days: one x-axis label a day.' },
+  { name: 'metrics-30d', hash: '#metrics/period=30d', shows: 'The last 30 days: a label every fifth day.' },
+  { name: 'metrics-period-menu', hash: '#metrics/period-menu', shows: 'The period menu open: the presets with Last 2 weeks checked, and October and November with the period filled and today ringed.' },
+  { name: 'metrics-range-menu', hash: '#metrics/period=2026-11-12..2026-11-16/period-menu', shows: 'A custom period, 12–16 Nov, with Custom checked and the five days filled in the calendar.' },
+  { name: 'metrics-calendar-month', hash: '#metrics/period-menu/month=2026-10', shows: 'The calendar moved back a month: September and October.' },
+  { name: 'metrics-calendar-start', hash: '#metrics/period-menu/start=2026-11-03', shows: 'A first day clicked: 3 Nov marked, the foot reads “3 Nov – pick the last day”.' },
+  { name: 'metrics-factory-menu', hash: '#metrics/factory=core/factory-menu', shows: 'The Factory menu open on core: All factories, bugs, core (checked) and minimal, each with its dot and the period’s PR count.' },
+  { name: 'metrics-station-menu', hash: '#metrics/station-menu', shows: 'The Station menu open: All stations, then the stations that spent tokens in route order.' },
+  { name: 'metrics-station', hash: '#metrics/station=spec', shows: 'Only the Spec station’s tokens: core’s PRs, at Spec’s share.' },
+  { name: 'metrics-log', hash: '#metrics/scale=log', shows: 'The log scale, Log pressed.' },
+  { name: 'metrics-small-hidden', hash: '#metrics/small=hide', shows: 'PRs under 20 lines left off the chart and the legend, Hide pressed.' },
+  { name: 'metrics-hover', hash: '#metrics/hover=2002', shows: 'The card of C-31, a 7,000-line PR: title, tokens per 100 lines, lines and merge time.' },
+  { name: 'metrics-hover-small', hash: '#metrics/hover=2001', shows: 'The card of B-14, a 1-line PR above the scale: drawn at the top with an arrow, the note that it is not in the median.' },
+  { name: 'metrics-line-weighted-median', hash: '#metrics/line=weighted-median', shows: 'The trend line as the 3-day median weighted by lines.' },
+  { name: 'metrics-line-off', hash: '#metrics/line=off', shows: 'No trend line, and none in the legend.' },
+  { name: 'metrics-window-7', hash: '#metrics/window=7', shows: 'The ratio line over a 7-day window.' },
+  { name: 'metrics-line-menu', hash: '#metrics/line-menu', shows: 'The Line menu open: Ratio (checked), Weighted median, Median, Off.' },
+  { name: 'metrics-filtered', hash: '#metrics/factory=bugs/station=build/period=30d', shows: 'bugs, Build, last 30 days together.' },
+  { name: 'metrics-empty', hash: '#metrics/factory=minimal/station=spec', shows: 'minimal with Spec, which it has no station for: “No merged PRs in this period.”' },
 ];
 
 /**

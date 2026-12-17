@@ -56,8 +56,10 @@ type Run struct {
 	EndedAt      time.Time
 	InputTokens  int64
 	OutputTokens int64
-	// CacheReadTokens is the input read from the provider's cache, apart from InputTokens; claude's runs fold it in.
-	CacheReadTokens int64
+	// CacheReadTokens and CacheCreationTokens are the input read from and written to the provider's cache, apart from
+	// InputTokens; claude's runs stored before migration 0025 have both folded into InputTokens.
+	CacheReadTokens     int64
+	CacheCreationTokens int64
 	// Provider is the CLI the run's agent ran on, definition.ProviderClaude or ProviderCodex; Model is the model it
 	// was given, empty for the CLI's default.
 	Provider string
