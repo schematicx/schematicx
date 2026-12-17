@@ -87,11 +87,15 @@ editor starts from: `{ stations, saveBy }`. An unknown key answers 404 `{ "error
 `{ changes: [{ path, content }], deletes: [path], dryRun }`. Each `path` is relative to the definition folder, such as
 `factories/<key>/stations/review.md`; a change writes the whole file. The check copies the whole definition folder to a
 temporary folder, applies the edit there and runs the same loader as `schematicx check` and `start`, including the
-check that each `starts_on.repos` is served; the copy is removed whatever the outcome, and nothing is written to the
-definition folder.
+check that each `starts_on.repos` is served; the copy is removed whatever the outcome.
 
-- `dryRun: true` answers 200 `{ key, problems }`. Otherwise any problem answers 422 `{ key, problems }`, and an edit
-  without problems answers 501 until saving is built.
+- `dryRun: true` answers 200 `{ key, problems }` and writes nothing. Otherwise any problem answers 422
+  `{ key, problems }`, and the definition folder and the running engine's definition stay as they were.
+- A clean edit when `saveBy` is `folder` is saved: each change is written to a temporary file beside its target and
+  renamed into place, then each delete is removed. The engine then reloads the definition at once, so the next work
+  item moves on the new route without a restart, and it answers 200 `{ key, problems: [] }`. A file that cannot be
+  written or deleted answers 500 `{ "error": "cannot write <path>: <reason>" }`, and the engine keeps its definition.
+  Saves run one at a time. A clean edit when `saveBy` is `pull_request` answers 501 until that is built.
 - `problems`: `[{ file, station?, key?, message }]`, every fault the loader finds, in other factories' files too (a
   letter clash). `file` is relative to the definition folder; `station` is set when the file is
   `factories/<k>/stations/<name>.md`; `key` is the front-matter key at fault, such as `next.pass` or `starts_on.label`.

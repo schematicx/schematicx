@@ -192,9 +192,12 @@ type editResponse struct {
 
 // editFactory handles POST /api/factories/{key}/edits with the body {changes: [{path, content}], deletes: [path],
 // dryRun}: it checks the definition with the edit applied, on a temporary copy, as schematicx check and start would.
-// A dry run answers 200 {key, problems}; otherwise any problem answers 422 {key, problems}, and a clean edit answers
-// 501 until saving is built. Nothing is written. An unknown key answers 404; a path outside factories/<key>/, a delete
-// of no live file, a change of a folder or an edit that changes nothing answers 400, as does a malformed body.
+// A dry run answers 200 {key, problems} and writes nothing. Otherwise any problem answers 422 {key, problems} and
+// writes nothing; a clean edit of a folder-saved definition is written into the folder, the engine's definition is
+// reloaded and it answers 200 {key, problems: []}, while a clean edit of a pull-request-saved one answers 501 until
+// that is built. A file that cannot be written answers 500 naming it. An unknown key answers 404; a path outside
+// factories/<key>/, a delete of no live file, a change of a folder or an edit that changes nothing answers 400, as does
+// a malformed body.
 func (a *api) editFactory(w http.ResponseWriter, r *http.Request) {
 	var body editRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxEditBody))
@@ -209,14 +212,26 @@ func (a *api) editFactory(w http.ResponseWriter, r *http.Request) {
 	for _, c := range body.Changes {
 		edit.Changes = append(edit.Changes, factoryedit.FileChange{Path: c.Path, Content: c.Content})
 	}
-	problems, err := a.workItems.Editor.Check(key, edit)
+	var problems []factoryedit.EditProblem
+	var err error
+	saveByFolder := !body.DryRun && a.workItems.Editor.SaveBy(r.Context()) == factoryedit.SaveByFolder
+	if saveByFolder {
+		problems, err = a.workItems.Editor.Save(key, edit, a.workItems.Definition)
+	} else {
+		problems, err = a.workItems.Editor.Check(key, edit)
+	}
 	var refusal *factoryedit.Refusal
+	var writeErr *factoryedit.WriteError
 	switch {
 	case errors.As(err, &refusal) && refusal.Kind == factoryedit.RefusedUnknownFactory:
 		a.writeError(w, r, http.StatusNotFound, refusal.Message)
 		return
 	case errors.As(err, &refusal):
 		a.writeError(w, r, http.StatusBadRequest, refusal.Message)
+		return
+	case errors.As(err, &writeErr):
+		a.logger.Error("api request", "method", r.Method, "path", r.URL.Path, "err", err)
+		a.writeError(w, r, http.StatusInternalServerError, writeErr.Error())
 		return
 	case err != nil:
 		a.internalError(w, r, err)
@@ -231,7 +246,9 @@ func (a *api) editFactory(w http.ResponseWriter, r *http.Request) {
 		a.writeJSON(w, r, http.StatusOK, editResponse{Key: key, Problems: wires})
 	case len(wires) > 0:
 		a.writeJSON(w, r, http.StatusUnprocessableEntity, editResponse{Key: key, Problems: wires})
+	case saveByFolder:
+		a.writeJSON(w, r, http.StatusOK, editResponse{Key: key, Problems: wires})
 	default:
-		a.writeError(w, r, http.StatusNotImplemented, "saving an edit is not built yet")
+		a.writeError(w, r, http.StatusNotImplemented, "saving an edit by pull request is not built yet")
 	}
 }

@@ -232,3 +232,79 @@ func stationOf(file string) string {
 	}
 	return name
 }
+
+// WriteError is a file of a clean edit that could not be written or deleted: Path is relative to the definition folder.
+type WriteError struct {
+	Path string
+	Err  error
+}
+
+func (e *WriteError) Error() string { return "cannot write " + e.Path + ": " + e.Err.Error() }
+
+func (e *WriteError) Unwrap() error { return e.Err }
+
+// Save checks edit as Check does and, only when it is clean, writes it into the definition folder and reloads def,
+// when def is not nil, so the engine takes it at once. It answers the problems of an edit that is not clean and writes
+// nothing then. Each change is written to a temporary file beside its target and renamed into place, then the deletes
+// are removed; a file that cannot be written or deleted answers a *WriteError naming it, and def is not reloaded.
+// Saves of one editor run one at a time, so no save writes between another's check and its writes.
+func (e *Editor) Save(key string, edit Edit, def *definition.Holder) ([]EditProblem, error) {
+	e.saving.Lock()
+	defer e.saving.Unlock()
+	problems, err := e.Check(key, edit)
+	if err != nil || len(problems) > 0 {
+		return problems, err
+	}
+	for _, c := range edit.Changes {
+		if err := writeAtomically(e.live(c.Path), c.Content); err != nil {
+			return nil, &WriteError{Path: c.Path, Err: withoutPath(err)}
+		}
+	}
+	for _, p := range edit.Deletes {
+		if err := os.Remove(e.live(p)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, &WriteError{Path: p, Err: withoutPath(err)}
+		}
+	}
+	if def != nil {
+		def.Reload()
+	}
+	return []EditProblem{}, nil
+}
+
+// writeAtomically renames a finished temporary file over target, so a reader never sees a half-written station.
+func writeAtomically(target, content string) error {
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	_, err = temp.WriteString(content)
+	if closeErr := temp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Chmod(temp.Name(), 0o644)
+	}
+	if err == nil {
+		err = os.Rename(temp.Name(), target)
+	}
+	if err != nil {
+		_ = os.Remove(temp.Name())
+	}
+	return err
+}
+
+// withoutPath drops the absolute path an os error carries, which a WriteError replaces with the definition's path.
+func withoutPath(err error) error {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		return pathErr.Err
+	}
+	var linkErr *os.LinkError
+	if errors.As(err, &linkErr) {
+		return linkErr.Err
+	}
+	return err
+}

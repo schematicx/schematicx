@@ -2,6 +2,8 @@
 
 A definition describes the factories Schematicx runs: which stations a work item passes through, what each station's agent may do, and where it goes next. It is a folder of plain files, kept in `~/.schematicx/definition/` by default.
 
+The definition editor on the web page writes this format too, and saves only an edit that `schematicx check` accepts.
+
 ## Layout
 
 ```
