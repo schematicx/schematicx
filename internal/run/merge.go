@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
@@ -15,8 +17,8 @@ import (
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
-// Recreates FactoryTools.mergePr and RepoPolicies.policyFor of the old engine at 723c29a5, up to the mergeability
-// check.
+// Recreates FactoryTools.mergePr and RepoPolicies.policyFor of the old engine at 723c29a5, without its approval and
+// check gates.
 
 const mergePRName = "merge_pr"
 
@@ -86,8 +88,84 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 	if blocker := mergeBlocker(pr); blocker != "" {
 		return mergeRefused(fmt.Sprintf("pull request #%d cannot be merged now: %s", number, blocker)), nil
 	}
-	return mergeRefused(fmt.Sprintf("pull request #%d may be merged by the factory, but merge_pr's remaining gates "+
-		"(review, approval and checks) are not built yet, so nothing is merged", number)), nil
+	reviewed, err := s.latestReviewedHead(ctx)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if reviewed == "" {
+		return mergeRefused(fmt.Sprintf("no review approved a recorded head commit of pull request #%d, so it cannot "+
+			"be known that what merges was approved", number)), nil
+	}
+	if reviewed != pr.HeadSHA {
+		return mergeRefused(fmt.Sprintf("pull request #%d changed after the review (reviewed %s, now %s); it needs "+
+			"a new review", number, reviewed, pr.HeadSHA)), nil
+	}
+	return s.squashMerge(ctx, number, reviewed)
+}
+
+// DefaultMergeRetryDelay is the wait before merge_pr retries a merge refused because the base branch moved.
+const DefaultMergeRetryDelay = 3 * time.Second
+
+// baseModifiedRetries is how often merge_pr retries after GitHub's "Base branch was modified".
+const baseModifiedRetries = 3
+
+// squashMerge squash-merges PR number pinned to head and keeps its branch. Only GitHub's 405 "Base branch was
+// modified" is retried: any other refusal, such as 409 for a head pushed after the gates, means what merges would not
+// be what was checked. Recreates GuardedMerge and MergeService.mergeReady of the old engine at 723c29a5.
+func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (ToolResult, error) {
+	delay := s.runner.MergeRetryDelay
+	if delay == 0 {
+		delay = DefaultMergeRetryDelay
+	}
+	for attempt := 0; ; attempt++ {
+		answer, err := s.runner.Pulls.MergePullRequest(ctx, s.run.Repo, number, head)
+		if err != nil {
+			return mergeRefused(fmt.Sprintf("pull request #%d was not merged: merge_pr could not reach GitHub: %s",
+				number, firstLine(err.Error(), err))), nil
+		}
+		if answer.Merged {
+			return ToolResult{Text: fmt.Sprintf("Merged pull request #%d by squash; its branch is kept. Now call "+
+				"finish.", number)}, nil
+		}
+		if !baseModified(answer) || attempt == baseModifiedRetries {
+			return mergeRefused(fmt.Sprintf("pull request #%d was not merged: GitHub refused the merge: %d %s", number,
+				answer.Status, strings.TrimSuffix(answer.Message, "."))), nil
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ToolResult{}, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func baseModified(answer github.MergeAnswer) bool {
+	return answer.Status == http.StatusMethodNotAllowed && strings.Contains(answer.Message, "Base branch was modified")
+}
+
+// latestReviewedHead is the head commit the work item's latest finished review, spawned or on the main line,
+// approved; "" when there is none or it approved none. An older review that saw a later head does not count.
+// Recreates RunQueries.reviewedHead of the old engine at 723c29a5.
+func (s ToolSet) latestReviewedHead(ctx context.Context) (string, error) {
+	runs, err := s.runner.Store.Runs(ctx, s.run.Letter, s.run.Number)
+	if err != nil {
+		return "", err
+	}
+	var latest *Run
+	for i, r := range runs {
+		if r.Status != Done || (latest != nil && r.EndedAt.Before(latest.EndedAt)) {
+			continue
+		}
+		if _, station, ok := s.runner.findStation(s.run.Factory, r.Station); ok && station.IsReviewStation() {
+			latest = &runs[i]
+		}
+	}
+	if latest == nil {
+		return "", nil
+	}
+	return latest.Finish.ReviewedHead, nil
 }
 
 func changesRepoSettings(files []github.PullRequestFile) bool {

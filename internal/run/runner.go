@@ -83,6 +83,8 @@ type Store interface {
 	// number 0 when it has none.
 	SetPullRequest(ctx context.Context, runID int64, number int, url string) error
 	PullRequest(ctx context.Context, runID int64) (number int, url string, err error)
+	// Runs returns every run of the work item letter-number, oldest first.
+	Runs(ctx context.Context, letter string, number int) ([]Run, error)
 	// EndRunWithEntry appends last and ends the running run with status in one change, returning both seqs.
 	// finish is what the agent handed in, zero for a failed run.
 	EndRunWithEntry(ctx context.Context, runID int64, last Entry, status Status, reason string, finish Finish,
@@ -196,6 +198,9 @@ type Runner struct {
 	Trust Trust
 	// MayMerge are the repositories, as owner/repo, whose pull requests merge_pr may merge; nil lets it merge none.
 	MayMerge []string
+	// MergeRetryDelay is the wait before merge_pr retries a merge GitHub refused because the base branch moved; zero
+	// means DefaultMergeRetryDelay.
+	MergeRetryDelay time.Duration
 	// PRSummaryLimit is how long claude may take to write a PR's summary; zero means DefaultPRSummaryLimit.
 	PRSummaryLimit time.Duration
 	// CodexCommand is the codex program a codex station runs; empty means codex on PATH.

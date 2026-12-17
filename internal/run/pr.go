@@ -35,6 +35,8 @@ type Pulls interface {
 	Reviews(ctx context.Context, repo string, number int) ([]github.Review, error)
 	// PullRequestFiles returns every file PR number in repo changes, with a rename's old name.
 	PullRequestFiles(ctx context.Context, repo string, number int) ([]github.PullRequestFile, error)
+	// MergePullRequest squash-merges PR number in repo pinned to its head sha; GitHub's refusal is an answer.
+	MergePullRequest(ctx context.Context, repo string, number int, sha string) (github.MergeAnswer, error)
 }
 
 // SubIssues files and lists the sub-issues of an issue on GitHub; *github.Client is one.
