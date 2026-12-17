@@ -1,6 +1,7 @@
 package run
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,7 +18,7 @@ import (
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
-// Recreates FactoryTools.mergePr and RepoPolicies.policyFor of the old engine at 723c29a5, without its check gate.
+// Recreates FactoryTools.mergePr and RepoPolicies.policyFor of the old engine at 723c29a5, plus a new check gate.
 
 const mergePRName = "merge_pr"
 
@@ -117,7 +118,59 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 			return s.holdForApproval(number), nil
 		}
 	}
+	refusal, err := s.awaitChecks(ctx, number, reviewed)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if refusal != "" {
+		return mergeRefused(refusal), nil
+	}
 	return s.squashMerge(ctx, number, reviewed)
+}
+
+// DefaultCheckPollInterval is how often merge_pr reads the checks on a PR's head while some still run.
+const DefaultCheckPollInterval = 20 * time.Second
+
+// DefaultCheckWaitLimit is how long merge_pr waits for running checks on a PR's head before it refuses.
+const DefaultCheckWaitLimit = 10 * time.Minute
+
+// awaitChecks waits while a check on head of PR number runs, and answers why it must not merge: a failed check, checks
+// still running at the wait limit, or checks that cannot be read; "" when every check passed or there are none.
+func (s ToolSet) awaitChecks(ctx context.Context, number int, head string) (string, error) {
+	interval := cmp.Or(s.runner.CheckPollInterval, DefaultCheckPollInterval)
+	limit := time.NewTimer(cmp.Or(s.runner.CheckWaitLimit, DefaultCheckWaitLimit))
+	defer limit.Stop()
+	for {
+		checks, err := s.runner.Pulls.Checks(ctx, s.run.Repo, head)
+		if err != nil {
+			return fmt.Sprintf("merge_pr could not read the checks on pull request #%d: %s", number,
+				firstLine(err.Error(), err)), nil
+		}
+		var running []string
+		for _, c := range checks {
+			if c.Failed {
+				return fmt.Sprintf("the check %s failed on pull request #%d's head %s; it cannot merge", c.Name, number,
+					head), nil
+			}
+			if c.Pending {
+				running = append(running, c.Name)
+			}
+		}
+		if len(running) == 0 {
+			return "", nil
+		}
+		poll := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			poll.Stop()
+			return "", ctx.Err()
+		case <-limit.C:
+			poll.Stop()
+			return fmt.Sprintf("the checks on pull request #%d are still running (%s); call merge_pr again once they "+
+				"finish", number, strings.Join(running, ", ")), nil
+		case <-poll.C:
+		}
+	}
 }
 
 // requiresApproval reports whether a person must approve the work item's PR before it merges. The create_issue

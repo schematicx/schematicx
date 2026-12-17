@@ -21,18 +21,23 @@ import (
 
 // mergeGitHub is a fake GitHub for merge_pr: acme/widgets with default branch main, PR #5 as pull (404 when nil) and
 // .factory/repo.yaml at each ref of files (404 at any other), with changed as the PR's changed files and reviews as its
-// reviews. It answers the
+// reviews. It answers the nth read of the head's check runs with the nth of checkRuns, the last one again once they
+// run out, none when there are none, and the head's commit statuses with statuses. It answers the
 // nth merge of PR #5 with the nth of merges, the last one again once they run out, and a merge when there are none.
 // It records each request's method, path and query, and each merge's body.
 type mergeGitHub struct {
-	mu       sync.Mutex
-	pull     map[string]any
-	files    map[string]string
-	changed  []map[string]string
-	reviews  []map[string]any
-	merges   []mergeReply
-	requests []string
-	puts     []map[string]string
+	mu      sync.Mutex
+	pull    map[string]any
+	files   map[string]string
+	changed []map[string]string
+	reviews []map[string]any
+	merges  []mergeReply
+	// checkRuns and statuses are GitHub's check runs and commit statuses as its JSON has them.
+	checkRuns  [][]map[string]any
+	statuses   []map[string]any
+	checkReads int
+	requests   []string
+	puts       []map[string]string
 }
 
 // mergeReply is GitHub's answer to a merge: its status and message.
@@ -58,6 +63,17 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"merged": reply.status == http.StatusOK, "message": reply.message, "sha": "merged1",
 		})
+		return
+	case "/repos/acme/widgets/commits/abc/check-runs":
+		g.checkReads++
+		runs := []map[string]any{}
+		if len(g.checkRuns) > 0 {
+			runs = g.checkRuns[min(g.checkReads, len(g.checkRuns))-1]
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(runs), "check_runs": runs})
+		return
+	case "/repos/acme/widgets/commits/abc/status":
+		_ = json.NewEncoder(w).Encode(map[string]any{"state": "success", "statuses": append([]map[string]any{}, g.statuses...)})
 		return
 	case "/repos/acme/widgets/pulls/5/reviews":
 		_ = json.NewEncoder(w).Encode(append([]map[string]any{}, g.reviews...))
@@ -98,6 +114,12 @@ func (g *mergeGitHub) mergesAsked() []map[string]string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return append([]map[string]string(nil), g.puts...)
+}
+
+func (g *mergeGitHub) checkRunReads() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.checkReads
 }
 
 func (g *mergeGitHub) recorded() []string {
