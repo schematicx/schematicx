@@ -20,6 +20,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
 	agentrun "github.com/schematicx/schematicx/internal/run"
@@ -276,6 +277,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		}
 	}
 	workItems := workItemsSettings(cfg, def)
+	workItems.Editor = factoryedit.New(cfg.Definition)
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	server := &http.Server{
 		Handler: httpapi.New(logger, s, events, listener.Addr().String(), cfg.SessionIdleDays, time.Now,

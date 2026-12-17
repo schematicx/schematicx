@@ -71,6 +71,18 @@ picking one opens its map at 100% with no panel. The map is read again every pol
 Pixel-diff compares the states `overview`, `overview-station`, `overview-zoom`, `overview-empty` and
 `work-item-from-overview` with `design/refs/app.html`.
 
+## Definition editor
+
+`GET /api/factories/{key}/stations` answers the factory's station files as they are on disk, which the definition
+editor starts from: `{ stations, saveBy }`. An unknown key answers 404 `{ "error": "no factory <key> in the definition" }`.
+
+- `stations`: `[{ name, path, frontMatter, prompt, raw }]`, one per `factories/<key>/stations/<name>.md`, in file-name
+  order. `path` is relative to the definition folder. `frontMatter` is the YAML front matter as a JSON object with the
+  file's key order, lists as arrays and maps as objects. `prompt` is the text after the closing `---` line, and `raw`
+  the whole file.
+- `saveBy`: how a save reaches the definition. `pull_request` when the definition folder is inside a git work tree whose
+  `origin` is a GitHub repository, so a save opens a pull request there; else `folder`, and a save writes the files.
+
 ## The page
 
 A work item's page shows one Timeline row per agent: each visit to a station is one agent, numbered 1, 2, … per station
