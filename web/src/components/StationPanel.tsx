@@ -9,6 +9,8 @@ export interface StationPanelProps {
   startsOn?: StartsOnWire;
   /** The open work items at the station. */
   workItems: WorkItemSummary[];
+  /** Where "Edit this station" leads; without it the panel has none. */
+  editHref?: string;
   onClose: () => void;
 }
 
@@ -44,7 +46,7 @@ function StartsOn({ startsOn }: { startsOn: StartsOnWire }) {
 }
 
 /** The read-only panel of one station: how work starts there and its open work items. */
-export function StationPanel({ title, factoryKey, startsOn, workItems, onClose }: StationPanelProps) {
+export function StationPanel({ title, factoryKey, startsOn, workItems, editHref, onClose }: StationPanelProps) {
   return (
     <div className="panel" data-testid="station-panel">
       <div className="panel-head">
@@ -69,6 +71,13 @@ export function StationPanel({ title, factoryKey, startsOn, workItems, onClose }
           </a>
         ))}
       </div>
+      {editHref && (
+        <div className="panel-foot">
+          <a className="panel-edit" data-testid="station-panel-edit" href={editHref}>
+            ✎ Edit this station
+          </a>
+        </div>
+      )}
     </div>
   );
 }

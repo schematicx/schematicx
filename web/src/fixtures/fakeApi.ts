@@ -1,9 +1,10 @@
 import { createApi, type Api } from "../api";
 import type { Stream, StreamFactory } from "../lib/feed";
-import { strictFetch, type Answer } from "../lib/strictFetch";
+import { strictFetch, type Answer, type RouteTable, type SentRequest } from "../lib/strictFetch";
 import type { Route } from "../router";
 import type {
   AgentWire,
+  EditRequest,
   FactoryMapResponse,
   RunEntryWire,
   RunWire,
@@ -13,14 +14,18 @@ import type {
 } from "../types";
 import type { ChatEntry, WorkItemDetail, WorkItemSummary } from "../data/types";
 import {
+  DRAFT_PROBLEMS,
   EARLIER_AGENT_CHATS,
   FACTORIES,
+  FACTORY_STATIONS,
   FACTORY_GRAPHS,
   FACTORY_LABEL,
   FACTORY_WORK_ITEMS,
   GITHUB_ERROR,
   GITHUB_WAITS,
+  PENDING_EDIT,
   REPOSITORIES,
+  SAVE_PROBLEMS,
   SCHEDULED_ITEM,
   SPAWN_WAITS,
   TRIGGER_LABEL,
@@ -196,6 +201,34 @@ function factoryMapAnswers(): Record<string, Answer> {
   );
 }
 
+// A dry run finds DRAFT_PROBLEMS with `draft=problems` and nothing otherwise. A save is refused with SAVE_PROBLEMS with
+// the flag `refusal`; otherwise it is written into the folder, or opened as PENDING_EDIT where saveBy is pull_request.
+function definitionAnswers(route: Route): RouteTable {
+  return Object.fromEntries(
+    FACTORIES.flatMap((factory): [string, RouteTable[string]][] => {
+      const files = FACTORY_STATIONS[factory.key]!;
+      const edits = ({ body }: SentRequest): Answer => {
+        const { dryRun } = body as EditRequest;
+        if (dryRun) return { status: 200, body: { key: factory.key, problems: route.params.draft === "problems" ? DRAFT_PROBLEMS : [] } };
+        if (route.flags.has("refusal")) return { status: 422, body: { key: factory.key, problems: SAVE_PROBLEMS } };
+        if (files.saveBy === "folder") return { status: 200, body: { key: factory.key, problems: [] } };
+        return { status: 201, body: { key: factory.key, problems: [], ...PENDING_EDIT } };
+      };
+      return [
+        [`GET /api/factories/${factory.key}/stations`, { status: 200, body: files }],
+        [`POST /api/factories/${factory.key}/edits`, edits],
+      ];
+    }),
+  );
+}
+
+// With the flag `pending`, each factory saved by pull request has PENDING_EDIT open.
+function factoriesAnswer(route: Route): Answer {
+  const pending = route.flags.has("pending");
+  const body = FACTORIES.map((f) => (pending && FACTORY_STATIONS[f.key]?.saveBy === "pull_request" ? { ...f, pendingEdits: [PENDING_EDIT] } : f));
+  return { status: 200, body };
+}
+
 function unknownFactoryAnswer(route: Route): Record<string, Answer> {
   const key = route.page === "overview" ? route.params.factory : undefined;
   if (key === undefined || FACTORIES.some((f) => f.key === key)) return {};
@@ -224,7 +257,7 @@ function quietStreams(failing: boolean): StreamFactory {
  * 409 to any other. A work item in SPAWN_WAITS waits on that many of its spawned agents.
  * A work item's event stream opens and stays quiet; with the flag `offline` it fails at once, so the chat polls.
  * GET /api/factories lists FACTORIES, and each one's map answers from FACTORY_GRAPHS and FACTORY_WORK_ITEMS; any other
- * key answers 404.
+ * key answers 404. Each factory's station files answer from FACTORY_STATIONS, and its edits as definitionAnswers says.
  */
 export function fakeApi(route: Route): Api {
   const state = route.params.state;
@@ -235,8 +268,9 @@ export function fakeApi(route: Route): Api {
         status: 204,
       },
       "GET /api/work-items": workItemsAnswer(route),
-      "GET /api/factories": { status: 200, body: FACTORIES },
+      "GET /api/factories": factoriesAnswer(route),
       ...factoryMapAnswers(),
+      ...definitionAnswers(route),
       ...unknownFactoryAnswer(route),
       ...workItemAnswer(route),
     }),

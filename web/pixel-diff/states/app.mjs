@@ -29,6 +29,40 @@ export const EXPECT = {
   "overview-zoom": "page-overview",
   "overview-empty": "page-overview",
   "work-item-from-overview": "crumb-factory",
+  edit: "fe-changes",
+  "edit-prompt": "fe-prompt-text",
+  "edit-raw": "fe-raw",
+  "edit-problems": "fe-problems-menu",
+  "edit-change": "fe-refusal",
+  "edit-pending": "fe-pending",
+  "edit-minimal": "fe-draft-dropped",
+  "edit-saved": "fe-saved",
 };
 
-export default routes.map((route) => ({ name: route.name, route: route.hash, expect: EXPECT[route.name], steps: [] }));
+export const targets = {
+  testid: (page, _side, id) => page.getByTestId(id),
+  tip: (page) => page.getByTestId("fe-tip"),
+  "panel-scroll": (page) => page.locator(".fe-panel .fe-scroll"),
+};
+
+// The edit tip is the client's own wording until the map's lines and drag are built, so it is not compared.
+const TIP = ["tip"];
+// The station panel's Properties fields come with their own task; until then the panel's scroll area is not compared.
+const PROPERTIES = ["tip", "panel-scroll"];
+const click = (id) => ({ click: "testid", arg: id });
+
+// What the live page does to reach a state the design opens by its hash alone. The fixtures keep the drafts that
+// `draft=<name>` and `draft-dropped` name, and the fake server answers edits as `refusal` and `pending` say.
+const LIVE = {
+  edit: { exempt: TIP },
+  "edit-prompt": { exempt: PROPERTIES },
+  "edit-raw": { exempt: TIP },
+  "edit-problems": { exempt: PROPERTIES, steps: [click("fe-problems")] },
+  "edit-change": { exempt: TIP, steps: [click("fe-save")] },
+  "edit-minimal": { exempt: TIP },
+  "edit-saved": {
+    steps: [click("station-panel-edit"), click("fe-prompt-edit"), { type: "Sort the issue.", into: "testid", arg: "fe-prompt-text" }, click("fe-save")],
+  },
+};
+
+export default routes.map((route) => ({ name: route.name, route: route.hash, expect: EXPECT[route.name], steps: [], ...LIVE[route.name] }));

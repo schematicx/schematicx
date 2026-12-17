@@ -19,6 +19,7 @@ import "./styles/token.css";
 import "./styles/work-items.css";
 import "./styles/work-item.css";
 import "./styles/map.css";
+import "./styles/edit.css";
 
 export { POLL_INTERVAL_MS } from "./lib/useAnswer";
 
@@ -247,7 +248,8 @@ function Pages({ api }: { api: Api }) {
   if (route.page === "overview") {
     const overview = overviewRouteFromHash(window.location.hash);
     const factory = overview?.factory ?? null;
-    return <FactoryMapPage key={factory ?? ""} api={api} factoryKey={factory} zoom={overview?.zoom ?? null} station={overview?.station ?? null} />;
+    const edit = overview?.edit ? { raw: overview.raw, promptEdit: overview.promptEdit } : null;
+    return <FactoryMapPage key={factory ?? ""} api={api} factoryKey={factory} zoom={overview?.zoom ?? null} station={overview?.station ?? null} edit={edit} />;
   }
   if (route.page === "work-item") {
     if (!route.id) return <WorkItemPage item={null} />;
