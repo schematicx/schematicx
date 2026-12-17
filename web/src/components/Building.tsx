@@ -1,7 +1,18 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FocusEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 import type { FactoryWire, MapStationWire, WorkItemWire } from "../types";
 import { buildingView, fitBuilding, glowDelays, workItemDot, type BlockView } from "../lib/building";
 import { overviewHash, workItemFromMapHash } from "../lib/overviewRoute";
+import { findFromHash, hashWithFind, matchesFind } from "../lib/search";
 import { clampZoom, DRAG_THRESHOLD, ZOOM_STEP } from "../lib/zoom";
 import { ZoomControl } from "./ZoomControl";
 
@@ -57,10 +68,32 @@ interface Viewport {
   fitted: boolean;
 }
 
-// Replaced, not pushed: zooming adds no history entry. Null writes the fitted building's plain #overview.
+// Replaced, not pushed: zooming adds no history entry. Null writes the fitted building's #overview, keeping its find.
 function writeZoom(zoom: number | null) {
-  window.history.replaceState(window.history.state, "", overviewHash(null, zoom));
+  window.history.replaceState(window.history.state, "", hashWithFind(overviewHash(null, zoom), findFromHash(window.location.hash)));
 }
+
+// Replaced, not pushed: each keystroke adds no history entry, and Back from a floor's map returns to the same find.
+function writeFind(text: string) {
+  window.history.replaceState(window.history.state, "", hashWithFind(window.location.hash, text));
+}
+
+// The find text, starting from the hash's; a changed hash find is a navigation, an edited hash or Back.
+function useFind(initial: string) {
+  const [text, setText] = useState(initial);
+  useEffect(() => setText(initial), [initial]);
+  const change = (next: string) => {
+    setText(next);
+    writeFind(next);
+  };
+  const onChange = (e: ChangeEvent<HTMLInputElement>) => change(e.target.value);
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape") change("");
+  };
+  return { text, onChange, onKeyDown };
+}
+
+const isOpenItem = (workItem: WorkItemWire) => workItem.status !== "done";
 
 // The labels are measured, in drawing units: their width depends on the floor names, the counts and the loaded font.
 function labelsEnd(svg: SVGSVGElement, drawingWidth: number): number {
@@ -199,13 +232,20 @@ const transformOf = ({ zoom, x, y }: Viewport) => `translate(calc(-50% + ${x}px)
  * The Overview of several factories: each factory a floor of one isometric building, floor 1 at the bottom, with a
  * block per agent station and a dot on each block that holds open work items. Clicking a floor or its label opens that
  * factory's map; hovering or focusing a block lists its work items, each linking to its page. It opens at `zoom`, or
- * fitted to the canvas when that is null, and pans by a drag or a wheel.
+ * fitted to the canvas when that is null, and pans by a drag or a wheel. The find field highlights the blocks holding
+ * a work item whose number or title matches, starting from `find`, and counts the matches on each floor.
  */
-export function Building({ floors, zoom = null }: { floors: BuildingFloor[]; zoom?: number | null }) {
+export function Building({ floors, zoom = null, find = "" }: { floors: BuildingFloor[]; zoom?: number | null; find?: string }) {
   const [pointed, setPointed] = useState<{ key: string; station: string } | null>(null);
   const view = buildingView(floors.map((f) => ({ key: f.factory.key, stations: f.stations, workItems: f.workItems })));
   const { viewport, svgRef, bindCanvas, startDrag, swallowDragClick, zoom: zoomBy } = useBuildingView(zoom, floors.length, view.width);
   const delays = glowDelays(view.floors);
+  const finder = useFind(find);
+  const finding = finder.text.trim() !== "";
+  const matches = (workItem: WorkItemWire) => matchesFind(workItem, finder.text);
+  const matchCounts = floors.map((f) => f.workItems.filter((w) => isOpenItem(w) && matches(w)).length);
+  const nothing = finding && matchCounts.every((n) => n === 0);
+  const blockFind = (block: BlockView) => (!finding ? "" : block.workItems.some(matches) ? " hit" : " dim");
   const leave = (key: string, station: string) => setPointed((p) => (p?.key === key && p.station === station ? null : p));
   const blur = (key: string, station: string) => (e: FocusEvent) => {
     if (!e.currentTarget.contains(e.relatedTarget as Node | null)) leave(key, station);
@@ -214,6 +254,27 @@ export function Building({ floors, zoom = null }: { floors: BuildingFloor[]; zoo
     <div className="ov-page" data-testid="page-overview">
       <div className="bar" data-testid="page-bar">
         <h1 className="bar-title">Overview</h1>
+        {nothing && (
+          <span className="bld-find-none" data-testid="building-find-none">
+            Nothing matches
+          </span>
+        )}
+        <label className={`bld-find${finding ? " has-query" : ""}`}>
+          <span className="bld-find-mag" aria-hidden="true">
+            ⌕
+          </span>
+          <input
+            data-testid="building-find"
+            type="search"
+            aria-label="Find work items by number or title"
+            placeholder="Find #number or title"
+            spellCheck={false}
+            autoComplete="off"
+            value={finder.text}
+            onChange={finder.onChange}
+            onKeyDown={finder.onKeyDown}
+          />
+        </label>
       </div>
       <div
         ref={bindCanvas}
@@ -234,10 +295,11 @@ export function Building({ floors, zoom = null }: { floors: BuildingFloor[]; zoo
         >
           {view.floors.map((floor, floorIndex) => {
             const { factory } = floors[floorIndex]!;
+            const matchCount = matchCounts[floorIndex] ?? 0;
             return (
               <g
                 key={floor.key}
-                className="bld-floor"
+                className={`bld-floor${matchCount > 0 ? " match" : ""}`}
                 data-testid={`floor-${floor.key}`}
                 role="link"
                 tabIndex={0}
@@ -249,7 +311,7 @@ export function Building({ floors, zoom = null }: { floors: BuildingFloor[]; zoo
                 <polygon className="bld-side r" points={floor.right} />
                 <polygon className="bld-top" points={floor.top} />
                 {floor.blocks.map((block) => (
-                  <polygon key={block.station} className="bld-block" data-testid={`floor-block-${floor.key}-${block.station}`} points={block.points}>
+                  <polygon key={block.station} className={`bld-block${blockFind(block)}`} data-testid={`floor-block-${floor.key}-${block.station}`} points={block.points}>
                     <title>{block.title}</title>
                   </polygon>
                 ))}
@@ -282,7 +344,7 @@ export function Building({ floors, zoom = null }: { floors: BuildingFloor[]; zoo
                           style={{ animationDelay: `${delays[floorIndex]?.[blockIndex] ?? 0}s` }}
                         />
                       )}
-                      <circle className={`bld-dot ${block.dot}`} data-testid={`bld-dot-${floor.key}-${block.station}`} cx={cx} cy={cy} r={4.5} />
+                      <circle className={`bld-dot ${block.dot}${blockFind(block)}`} data-testid={`bld-dot-${floor.key}-${block.station}`} cx={cx} cy={cy} r={4.5} />
                       {shown && <StationCard floorKey={floor.key} block={block} />}
                     </g>
                   );
@@ -301,6 +363,11 @@ export function Building({ floors, zoom = null }: { floors: BuildingFloor[]; zoo
                     {floor.stats.needsYou > 0 && (
                       <tspan className="bld-need" data-testid={`bld-need-${floor.key}`} dx={8}>
                         {floor.stats.needsYou}
+                      </tspan>
+                    )}
+                    {matchCount > 0 && (
+                      <tspan className="bld-matches" data-testid={`bld-matches-${floor.key}`} dx={8}>
+                        {matchCount} found
                       </tspan>
                     )}
                     {floor.stats.failed && (

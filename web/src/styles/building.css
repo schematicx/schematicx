@@ -206,3 +206,64 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* The find field in the bar, and what it marks: matching blocks and dots stand out, the others dim. */
+.bld-find {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 220px;
+  height: 30px;
+  box-sizing: border-box;
+  margin-left: auto;
+  padding: 0 11px;
+  border-radius: var(--r-item);
+  background: var(--bg-field);
+  box-shadow: inset 0 0 0 1px var(--search-ring);
+  cursor: text;
+}
+.bld-find.has-query,
+.bld-find:focus-within {
+  box-shadow: inset 0 0 0 1px var(--t3);
+}
+.bld-find-mag {
+  color: var(--t3);
+  font-size: 13px;
+  line-height: 1;
+}
+.bld-find input {
+  all: unset;
+  flex: 1;
+  min-width: 0;
+  font: 12.5px var(--font-ui);
+  color: var(--t1);
+}
+.bld-find input::placeholder {
+  color: var(--t3);
+}
+.bld-find input::-webkit-search-cancel-button {
+  display: none;
+}
+.bld-find-none {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--t3);
+}
+.bld-find-none + .bld-find {
+  margin-left: 0;
+}
+.bld-block.hit {
+  fill: var(--t3);
+}
+.bld-block.dim,
+.bld-dot.dim {
+  opacity: 0.35;
+}
+.bld-dot.hit {
+  stroke: var(--t1);
+  stroke-width: 2;
+}
+.bld-matches {
+  font: 600 11px var(--mono);
+  fill: var(--t1);
+}
