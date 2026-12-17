@@ -174,8 +174,11 @@ describe("stationMap", () => {
     ];
 
     it("Given a station only a spawn edge reaches When laid out Then it sits under its spawner and not on the longest path", () => {
-      // Given / When
-      const map = stationMap(stations, edges);
+      // Given the full factory, where build spawns implement
+      const factory = { stations, edges };
+
+      // When laid out
+      const map = stationMap(factory.stations, factory.edges);
 
       // Then
       expect(namesInRow(map, 0)).toEqual(["triage", "build", "review", "merge"]);
@@ -183,12 +186,31 @@ describe("stationMap", () => {
     });
 
     it("Given a spawn edge When laid out Then its arrow is a spawn arrow without a label", () => {
-      // Given / When
-      const map = stationMap(stations, edges);
+      // Given the full factory, where build spawns implement
+      const factory = { stations, edges };
+
+      // When laid out
+      const map = stationMap(factory.stations, factory.edges);
 
       // Then
       expect(arrow(map, "build", "implement")).toMatchObject({ kind: "spawn", label: null, outcomes: [] });
       expect(arrow(map, "build", "review").kind).toBe("next");
+    });
+
+    it.each([
+      ["side by side", [next("build", "fix"), spawn("build", "fix")]],
+      ["with fix below build", [next("build", "review"), next("review", "end"), next("build", "fix"), spawn("build", "fix")]],
+    ])("Given a next and a spawn edge from build to fix %s When laid out Then their lines share no point", (_, pair) => {
+      // Given
+      const both = [station("build"), station("review"), station("fix")];
+
+      // When
+      const map = stationMap(both, pair);
+
+      // Then
+      const [solid, dashed] = ["next", "spawn"].map((kind) => map.arrows.find((a) => a.from === "build" && a.to === "fix" && a.kind === kind)!);
+      const solidPoints = new Set(points(solid!.d).map((p) => `${p.x},${p.y}`));
+      expect(points(dashed!.d).filter((p) => solidPoints.has(`${p.x},${p.y}`))).toEqual([]);
     });
 
     it("Given a spawn edge that would make a longer chain When laid out Then the longest path still follows next edges only", () => {

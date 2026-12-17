@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { FactoryMapResponse } from "../types";
 import { FULL, mountApp, setupMap, station, withWorkItems, workItem } from "./FactoryMapPage.testkit";
@@ -76,6 +76,19 @@ describe("Station panel", () => {
     // Then
     expect(screen.queryByTestId("station-panel")).toBeNull();
     expect(window.location.hash).toBe("#overview/factory=full");
+  });
+
+  it("Given Review's panel opened by a click When the hash navigates to the same factory's map Then the panel closes", async () => {
+    // Given
+    mountApp("#overview/factory=full", serve(FULL));
+    await screen.findByTestId("fe-map");
+    fireEvent.click(station("review"));
+
+    // When
+    window.location.hash = "#overview/factory=full";
+
+    // Then
+    await waitFor(() => expect(screen.queryByTestId("station-panel")).toBeNull());
   });
 
   it("Given Triage's open panel When Escape is pressed Then the panel closes and the hash drops station=", async () => {

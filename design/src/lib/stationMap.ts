@@ -2,10 +2,12 @@
 import type { MapEdge, MapStation } from "../data/types";
 
 export const CARD_W = 150;
-export const CARD_H = 62;
+export const CARD_H = 78;
 const PITCH_X = 240;
 const PITCH_Y = 160;
 const ORIGIN_X = 40;
+// How far a spawn line runs beside a next line between the same two cards, so its dashes stay visible.
+const SPAWN_BESIDE = 14;
 const ORIGIN_Y = 60;
 const PER_ROW = 4;
 /** The name a `next` edge gives the end of every route; the End card is drawn only when an edge leads there. */
@@ -194,6 +196,19 @@ function route(a: MapCard, b: MapCard, order: (name: string) => number, hasRever
   return { d: `M${ax},${a.y} L${ax},${turn} L${enter},${turn} L${enter},${b.y + CARD_H}`, labelX: mid(ax, bx), labelY: turn };
 }
 
+// Shifts a route sideways so it runs beside another between the same cards: its ends slide along the card edges they
+// touch, and its corners move both ways.
+function besideRoute({ d, labelX, labelY }: Route, by: number): Route {
+  const pts = [...d.matchAll(/[ML](-?\d+),(-?\d+)/g)].map((m) => ({ x: Number(m[1]), y: Number(m[2]) }));
+  const last = pts.length - 1;
+  const moved = pts.map((p, i) => {
+    if (i !== 0 && i !== last) return { x: p.x + by, y: p.y + by };
+    const other = pts[i === 0 ? 1 : last - 1]!;
+    return p.x === other.x ? { x: p.x + by, y: p.y } : { x: p.x, y: p.y + by };
+  });
+  return { d: moved.map((p, i) => `${i === 0 ? "M" : "L"}${p.x},${p.y}`).join(" "), labelX: labelX + by, labelY: labelY + by };
+}
+
 function openEndRoute(source: MapCard, index: number): Route {
   const x = source.x + 25 + (index % 4) * 33;
   return { d: `M${x},${source.y + CARD_H} L${x},${source.y + CARD_H + 40}`, labelX: x, labelY: source.y + CARD_H + 50 };
@@ -253,14 +268,19 @@ export function stationMap(stations: MapStation[], edges: MapEdge[]): StationMap
     openCount.set(from, index + 1);
     return openEndRoute(source, index);
   };
-  const arrows: MapArrow[] = [...grouped.values()].map(({ from, to, kind, outcomes }) => ({
-    from,
-    to,
-    kind,
-    outcomes,
-    label: outcomes.length > 0 ? outcomes.join(" · ") : null,
-    ...arrowRoute(from, to),
-  }));
+  const nextPairs = new Set([...grouped.values()].filter((g) => g.kind === "next").map((g) => `${g.from}\u0000${g.to}`));
+  const arrows: MapArrow[] = [...grouped.values()].map(({ from, to, kind, outcomes }) => {
+    const plain = arrowRoute(from, to);
+    const shared = kind === "spawn" && nextPairs.has(`${from}\u0000${to}`);
+    return {
+      from,
+      to,
+      kind,
+      outcomes,
+      label: outcomes.length > 0 ? outcomes.join(" · ") : null,
+      ...(shared ? besideRoute(plain, SPAWN_BESIDE) : plain),
+    };
+  });
 
   return { cards, arrows, width: bounds.right + 170, height: bounds.bottom + 150 };
 }

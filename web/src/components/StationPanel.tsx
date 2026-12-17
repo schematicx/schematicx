@@ -14,8 +14,6 @@ export interface StationPanelProps {
 
 const DOT_CLASS: Record<WorkItemSummary["status"], string> = { running: "run", waiting: "need", failed: "fail", done: "idle" };
 
-const reference = (item: WorkItemSummary) => (item.scheduledBy ? item.id : `#${item.issue}`);
-
 function StartsOn({ startsOn }: { startsOn: StartsOnWire }) {
   const rows = [
     startsOn.label !== undefined && (
@@ -66,7 +64,7 @@ export function StationPanel({ title, factoryKey, startsOn, workItems, onClose }
         {workItems.map((item) => (
           <a key={item.id} className="panel-row" href={workItemFromMapHash(item.id, factoryKey)} data-testid={`station-panel-row-${item.id}`}>
             <span className={`panel-dot ${DOT_CLASS[item.status]}`} />
-            <span className="pid">{reference(item)}</span>
+            <span className="pid">{item.id}</span>
             <span className="ptitle">{item.title}</span>
           </a>
         ))}

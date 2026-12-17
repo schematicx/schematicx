@@ -101,8 +101,20 @@ describe("Factory map page", () => {
 
     // Then
     expect(station("build").querySelectorAll("[data-testid^='chip-w-']").length).toBe(2);
-    expect(screen.getByTestId("chip-w-1").textContent).toBe("#11");
+    expect(screen.getByTestId("chip-w-1").textContent).toBe("w-1");
     expect(screen.getByTestId("chip-more-build").textContent).toBe("+1");
+  });
+
+  it("Given a work item at a wait station When the map renders Then its card shows both the meta line and the chip", async () => {
+    // Given
+    const body = { ...WAITING, workItems: [workItem("w-1", "spec_review", "needs-input")] };
+
+    // When
+    await mount(body);
+
+    // Then
+    expect(station("spec_review").querySelector(".station-meta")!.textContent).toBe("waits for spec_pr_approved");
+    expect(station("spec_review").querySelector("[data-testid='chip-w-1']")).not.toBeNull();
   });
 
   it("Given two open work items at a station When the map renders Then there is no +n chip", async () => {

@@ -42,8 +42,6 @@ function stateOf(card: MapCard, here: WorkItemSummary[]): Urgent | undefined {
   return URGENCY.find((s) => here.some((item) => item.status === s)) ?? (card.spawned > 0 ? "running" : undefined);
 }
 
-const reference = (item: WorkItemSummary) => (item.scheduledBy ? item.id : `#${item.issue}`);
-
 function Chips({ station, here, factoryKey }: { station: string; here: WorkItemSummary[]; factoryKey: string }) {
   return (
     <span className="station-chips">
@@ -56,7 +54,7 @@ function Chips({ station, here, factoryKey }: { station: string; here: WorkItemS
           onClick={(e) => e.stopPropagation()}
         >
           <i className={DOT_CLASS[item.status]} />
-          {reference(item)}
+          {item.id}
         </a>
       ))}
       {here.length > CHIPS_SHOWN && (
@@ -125,7 +123,6 @@ export function StationMapView({ map, factoryKey, workItems, selected = null, on
           "station",
           card.kind === "end" && "terminal",
           state && STATE_CLASS[state],
-          here.length > 0 && "has-chips",
           selected === card.name && "on",
         ]
           .filter(Boolean)

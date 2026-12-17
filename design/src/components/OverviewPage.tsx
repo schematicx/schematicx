@@ -69,7 +69,7 @@ function Chips({ station, here, factory }: { station: string; here: WorkItemSumm
     <span className="station-chips">
       {here.slice(0, CHIPS_SHOWN).map((item) => (
         <a key={item.id} className="chip" href={workItemHash(item.id, factory)} data-testid={`chip-${item.id}`} onClick={(e) => e.stopPropagation()}>
-          <i className={CHIP_DOT[item.status]} />#{item.issue}
+          <i className={CHIP_DOT[item.status]} />{item.id}
         </a>
       ))}
       {here.length > CHIPS_SHOWN && <span className="chip" data-testid={`chip-more-${station}`}>{`+${here.length - CHIPS_SHOWN}`}</span>}
@@ -107,7 +107,7 @@ function StationPanel({ title, factory, startsOn, workItems, closeHref }: { titl
         {workItems.map((item) => (
           <a key={item.id} className="panel-row" href={workItemHash(item.id, factory)} data-testid={`station-panel-row-${item.id}`}>
             <span className={`panel-dot ${PANEL_DOT[item.status]}`} />
-            <span className="pid">#{item.issue}</span>
+            <span className="pid">{item.id}</span>
             <span className="ptitle">{item.title}</span>
           </a>
         ))}
@@ -184,7 +184,7 @@ export function OverviewPage({ factory, factories, zoom: initialZoom, station }:
             const here = at(card.name);
             const state = stateOf(card, here);
             const meta = metaOf(card);
-            const className = ['station', card.kind === 'end' && 'terminal', state && STATE_CLASS[state], here.length > 0 && 'has-chips', station === card.name && 'on']
+            const className = ['station', card.kind === 'end' && 'terminal', state && STATE_CLASS[state], station === card.name && 'on']
               .filter(Boolean)
               .join(' ');
             return (

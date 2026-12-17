@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import type { Api, FactoryMap, FactoryMapResult } from "../api";
 import type { FactoryWire } from "../types";
-import { overviewHash } from "../lib/overviewRoute";
+import { overviewHash, overviewRouteFromHash } from "../lib/overviewRoute";
 import { stationMap, type StationMap } from "../lib/stationMap";
 import { useAnswer } from "../lib/useAnswer";
 import { clampZoom, ZOOM_STEP } from "../lib/zoom";
@@ -84,7 +84,7 @@ function NoFactory({ title, text, back = false }: { title: string; text: string;
   );
 }
 
-// Pans by dragging the background or by a plain wheel; neither starts on the toolbar or the zoom control.
+// Pans by a background drag or a plain wheel; neither starts on the toolbar, the zoom control or a card.
 function usePanZoom(map: StationMap, initialZoom: number, onZoom: (zoom: number) => void) {
   const [view, setView] = useState<MapView>({ zoom: initialZoom, x: 0, y: 0 });
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -103,7 +103,8 @@ function usePanZoom(map: StationMap, initialZoom: number, onZoom: (zoom: number)
   const stopPan = useRef<(() => void) | null>(null);
   useEffect(() => () => stopPan.current?.(), []);
   const startPan = (e: ReactMouseEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || !onMap(e.target as HTMLElement, e.currentTarget)) return;
+    const target = e.target as HTMLElement;
+    if (e.button !== 0 || target.closest(".station") || !onMap(target, e.currentTarget)) return;
     stopPan.current?.();
     const start = { x: e.clientX, y: e.clientY };
     const origin = { x: view.x, y: view.y };
@@ -133,7 +134,8 @@ function usePanZoom(map: StationMap, initialZoom: number, onZoom: (zoom: number)
     reset: () => zoomTo(100),
     fit,
   };
-  return { view, canvasRef, startPan, zoom };
+  const reset = useCallback((zoom: number) => setView({ zoom, x: 0, y: 0 }), []);
+  return { view, canvasRef, startPan, zoom, reset };
 }
 
 interface MapPageProps {
@@ -158,7 +160,19 @@ function MapPage({ factory, factories, factoryKey, initialZoom, initialStation }
     setSelected(station);
     writeHash(hashZoom, station);
   };
-  const { view, canvasRef, startPan, zoom } = usePanZoom(map, initialZoom ?? 100, writeZoom);
+  const { view, canvasRef, startPan, zoom, reset } = usePanZoom(map, initialZoom ?? 100, writeZoom);
+  // Zooming and selecting write the hash without a hashchange, so a hashchange is a navigation the map follows.
+  useEffect(() => {
+    const follow = () => {
+      const route = overviewRouteFromHash(window.location.hash);
+      if (route === null) return;
+      setSelected(route.station);
+      setHashZoom(route.zoom);
+      reset(route.zoom ?? 100);
+    };
+    window.addEventListener("hashchange", follow);
+    return () => window.removeEventListener("hashchange", follow);
+  }, [reset]);
   useEffect(() => {
     if (selected === null) return;
     const closeOnEscape = (e: KeyboardEvent) => {

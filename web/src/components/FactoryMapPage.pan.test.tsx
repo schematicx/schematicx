@@ -1,6 +1,6 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { FULL, mount, mountApp, setupMap } from "./FactoryMapPage.testkit";
+import { FULL, mount, mountApp, setupMap, station } from "./FactoryMapPage.testkit";
 
 setupMap();
 
@@ -62,6 +62,17 @@ describe("Factory map pan", () => {
 
     // When
     dragFrom(background(), 40, 20, 2);
+
+    // Then
+    expect(view()).toEqual({ x: 0, y: 0, scale: 1 });
+  });
+
+  it("Given the map When a drag starts on a station card Then the map does not pan", async () => {
+    // Given
+    await mount(FULL);
+
+    // When
+    dragFrom(station("build"), 40, 20);
 
     // Then
     expect(view()).toEqual({ x: 0, y: 0, scale: 1 });
@@ -139,8 +150,11 @@ describe("Factory map Fit", () => {
 
 describe("Factory map zoom route", () => {
   it("Given #overview/factory=full/zoom=80 When it opens Then the map shows at 80%", async () => {
-    // Given / When
-    mountApp("#overview/factory=full/zoom=80", { "GET /api/factories/full/map": { status: 200, body: FULL } });
+    // Given a server with the full factory's map
+    const routes = { "GET /api/factories/full/map": { status: 200, body: FULL } };
+
+    // When #overview/factory=full/zoom=80 opens
+    mountApp("#overview/factory=full/zoom=80", routes);
     await screen.findByTestId("fe-map");
 
     // Then
@@ -149,12 +163,27 @@ describe("Factory map zoom route", () => {
   });
 
   it("Given #overview/factory=full/zoom=500 When it opens Then the map shows at 200%", async () => {
-    // Given / When
-    mountApp("#overview/factory=full/zoom=500", { "GET /api/factories/full/map": { status: 200, body: FULL } });
+    // Given a server with the full factory's map
+    const routes = { "GET /api/factories/full/map": { status: 200, body: FULL } };
+
+    // When #overview/factory=full/zoom=500 opens
+    mountApp("#overview/factory=full/zoom=500", routes);
     await screen.findByTestId("fe-map");
 
     // Then
     expect(zoomText()).toBe("200%");
+  });
+
+  it("Given the map opened at zoom=80 When the hash navigates to the same factory without a zoom Then the map shows at 100%", async () => {
+    // Given
+    mountApp("#overview/factory=full/zoom=80", { "GET /api/factories/full/map": { status: 200, body: FULL } });
+    await screen.findByTestId("fe-map");
+
+    // When
+    window.location.hash = "#overview/factory=full";
+
+    // Then
+    await waitFor(() => expect(zoomText()).toBe("100%"));
   });
 
   it("Given the open map at 100% When zoom-plus is clicked Then the hash names the new zoom", async () => {

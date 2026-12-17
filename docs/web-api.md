@@ -34,7 +34,8 @@ A work item a station's schedule made has no issue: in `GET /api/work-items` and
   people read it (`code_review` reads `Code review`). `kind` is `wait` for a wait station, where no agent runs, else
   `agent`. `waitsFor` is the station's `waits_for`, left out when it has none. `startsOn` is
   `{ label?, schedule?, repos?, manual? }`, with only the station's own `starts_on` fields, and left out when it has
-  none. `spawned` is 0 for now.
+  none. `spawned` counts the station's spawned agents that are `running` or
+  `queued`, of the factory's work items that are not done.
 - `edges`: `[{ from, to, outcome?, kind }]`. A station gives one `next` edge per target: one per outcome, in outcome
   order and with `outcome` set, even when two outcomes share a target, or one without `outcome` for a single `next`;
   `to` may be `end`. Each station in its `spawns` gives a `spawn` edge. A station only spawns reach, one without
@@ -52,8 +53,8 @@ picking one opens its map at 100% with no panel. The map is read again every pol
   card when an edge leads to `end`; a station only `spawn` edges reach sits under the station that spawns it. Lines
   join the cards, one per source, target and kind: a `next` line is solid and labelled with its outcomes joined by
   ` · ` (`edge-label-{outcomes}`), a `spawn` line is dashed. A card names the station, then `waits for <waitsFor>` and
-  `<n> spawned` when there are any, and the station's open work items as chips (`chip-{id}`, `#<issue>`, or the id of a
-  scheduled work item): two at most, then `+n` (`chip-more-{station}`). Its outline follows the most urgent of them:
+  `<n> spawned` when there are any, and the station's open work items as chips (`chip-{id}`, each showing the work item's
+  reference, such as `F-2`): two at most, then `+n` (`chip-more-{station}`). Its outline follows the most urgent of them:
   running (which breathes), failed, then waiting; a card with only spawned agents counts as running. A chip opens the
   work item at `#work-item/<id>/back=overview/factory=<key>`, whose breadcrumb starts with the factory's name
   (`crumb-factory`) leading back to its map. The `Live · n open` pill counts `workItems`.
