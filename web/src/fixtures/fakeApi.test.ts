@@ -29,4 +29,16 @@ describe("fakeApi factory layout", () => {
     // Then
     expect(layout).toBeNull();
   });
+
+  it("Given Full's shaped sample When its Merge to Build line is deleted Then later reads hold no shape for that line", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview/factory=full/edit/layout=shaped"));
+
+    // When
+    const ok = await api.deleteLayoutLine("full", "merge>build");
+
+    // Then
+    expect(ok).toBe(true);
+    expect(await api.getFactoryLayout("full")).toBeNull();
+  });
 });

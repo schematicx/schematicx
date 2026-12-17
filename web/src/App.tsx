@@ -268,7 +268,7 @@ function Page({ api, route, usage }: { api: Api; route: Route; usage: Usage }) {
   if (route.page === "overview") {
     const overview = overviewRouteFromHash(window.location.hash);
     const factory = overview?.factory ?? null;
-    const edit = overview?.edit ? { raw: overview.raw, promptEdit: overview.promptEdit, allTools: overview.allTools, connect: overview.connect } : null;
+    const edit = overview?.edit ? { raw: overview.raw, promptEdit: overview.promptEdit, allTools: overview.allTools, connect: overview.connect, line: overview.line } : null;
     return <FactoryMapPage key={factory ?? ""} api={api} factoryKey={factory} zoom={overview?.zoom ?? null} station={overview?.station ?? null} edit={edit} />;
   }
   if (route.page === "work-item") {

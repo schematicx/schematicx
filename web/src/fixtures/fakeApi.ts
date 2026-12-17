@@ -242,7 +242,8 @@ function factoriesAnswer(route: Route): Answer {
 }
 
 // Full's stored layout starts as the moved sample with `layout=moved` and the shaped one with `layout=shaped`; otherwise,
-// and for every other factory, nothing is stored. A PUT stores its body and a DELETE forgets it, for later GETs.
+// and for every other factory, nothing is stored. A PUT stores its body and a DELETE forgets it, for later GETs; a
+// DELETE of one of the factory's lines forgets that line's shape.
 function layoutAnswers(route: Route): RouteTable {
   const samples: Record<string, FactoryLayout> = { moved: MOVED_LAYOUT, shaped: SHAPED_LAYOUT };
   const chosen = route.params.layout;
@@ -267,6 +268,16 @@ function layoutAnswers(route: Route): RouteTable {
             return { status: 204 };
           },
         ],
+        ...FACTORY_GRAPHS[factory.key]!.edges.map(({ from, to }): [string, RouteTable[string]] => [
+          `DELETE ${path}/lines/${encodeURIComponent(`${from}>${to}`)}`,
+          () => {
+            const { pos, lines } = stored.get(factory.key)!;
+            const rest = { ...lines };
+            delete rest[`${from}>${to}`];
+            stored.set(factory.key, { pos, lines: rest });
+            return { status: 204 };
+          },
+        ]),
       ];
     }),
   );

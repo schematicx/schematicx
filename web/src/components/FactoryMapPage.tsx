@@ -139,7 +139,7 @@ function usePanZoom(map: StationMap, initialZoom: number, onZoom: (zoom: number)
   useEffect(() => () => stopPan.current?.(), []);
   const startPan = (e: ReactMouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
-    if (e.button !== 0 || target.closest(".station") || !onMap(target, e.currentTarget)) return;
+    if (e.button !== 0 || target.closest(".station, .lo-h") || !onMap(target, e.currentTarget)) return;
     stopPan.current?.();
     const start = { x: e.clientX, y: e.clientY };
     const origin = { x: view.x, y: view.y };
@@ -191,6 +191,8 @@ interface EditView {
   promptEdit: boolean;
   allTools: boolean;
   connect: boolean;
+  /** The selected line as its layout key `<from>><to>`; null when none. */
+  line: string | null;
 }
 
 function MapPage({ api, factory, factories, factoryKey, initialZoom, initialStation, initialEdit, onReload }: MapPageProps) {
@@ -213,7 +215,7 @@ function MapPage({ api, factory, factories, factoryKey, initialZoom, initialStat
     writeHash(hashZoom, station);
   };
   const selectInEdit = (selection: EditSelection) => {
-    const view = { raw: selection.raw, promptEdit: selection.promptEdit, allTools: selection.allTools, connect: selection.connect };
+    const view = { raw: selection.raw, promptEdit: selection.promptEdit, allTools: selection.allTools, connect: selection.connect, line: selection.line };
     setSelected(selection.station);
     setEdit(view);
     writeHash(hashZoom, selection.station, view);
@@ -230,7 +232,7 @@ function MapPage({ api, factory, factories, factoryKey, initialZoom, initialStat
       const route = overviewRouteFromHash(window.location.hash);
       if (route === null) return;
       setSelected(route.station);
-      setEdit(route.edit ? { raw: route.raw, promptEdit: route.promptEdit, allTools: route.allTools, connect: route.connect } : null);
+      setEdit(route.edit ? { raw: route.raw, promptEdit: route.promptEdit, allTools: route.allTools, connect: route.connect, line: route.line } : null);
       setHashZoom(route.zoom);
       reset(route.zoom ?? 100);
     };

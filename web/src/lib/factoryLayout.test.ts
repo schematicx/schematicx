@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Fetcher } from "../api";
 import type { FactoryLayout } from "../types";
-import { fetchFactoryLayout, layoutFrom, resetFactoryLayout, saveLayout } from "./factoryLayout";
+import { deleteLine, fetchFactoryLayout, layoutFrom, resetFactoryLayout, saveLayout } from "./factoryLayout";
 
 const answer = (body: unknown, status = 200) => vi.fn<Fetcher>(() => Promise.resolve(new Response(JSON.stringify(body), { status })));
 
@@ -266,6 +266,31 @@ describe("resetFactoryLayout", () => {
 
     // When
     const ok = await resetFactoryLayout("core", fetcher);
+
+    // Then
+    expect(ok).toBe(false);
+  });
+});
+
+describe("deleteLine", () => {
+  it("Given a line from merge to build When it is deleted Then a DELETE goes to the line's encoded edge", async () => {
+    // Given
+    const fetcher = vi.fn<Fetcher>(() => Promise.resolve(new Response(null, { status: 204 })));
+
+    // When
+    const ok = await deleteLine("core", "merge>build", fetcher);
+
+    // Then
+    expect(ok).toBe(true);
+    expect(fetcher).toHaveBeenCalledWith("/api/factories/core/layout/lines/merge%3Ebuild", { method: "DELETE" });
+  });
+
+  it("Given a server refusal When a line is deleted Then it reports failure", async () => {
+    // Given
+    const fetcher = answer({ error: "disk full" }, 500);
+
+    // When
+    const ok = await deleteLine("core", "merge>build", fetcher);
 
     // Then
     expect(ok).toBe(false);

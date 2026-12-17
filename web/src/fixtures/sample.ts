@@ -291,10 +291,10 @@ export const FACTORY_GRAPHS: Record<string, { stations: Omit<MapStationWire, 'sp
 /** Full's stored layout with `layout=moved`: the design's moved sample, Review dragged under Triage. */
 export const MOVED_LAYOUT: FactoryLayout = { pos: { review: [40, 220] }, lines: {} };
 
-/** Full's stored layout with `layout=shaped`: the Merge to Build line drawn under the cards, entering Build's right. */
+/** Full's stored layout with `layout=shaped`: the design's shaped sample, Merge to Build's bottom segment 60px lower. */
 export const SHAPED_LAYOUT: FactoryLayout = {
   pos: {},
-  lines: { 'merge>build': { c: [[835, 340], [470, 340], [470, 99]], a0: { side: 'b', t: 0.5 }, a1: { side: 'r', t: 0.5 } } },
+  lines: { 'merge>build': { c: [[835, 386], [0, 386], [0, 99]], a0: { side: 'b', t: 0.5 }, a1: { side: 'l', t: 0.5 } } },
 };
 
 /** The work items each factory's map shows: the list's open ones, and the spawns work item whose Implement agents run. */

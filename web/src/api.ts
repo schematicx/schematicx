@@ -1,5 +1,5 @@
 import type { WorkItemDetail, WorkItemSummary } from "./data/types";
-import { fetchFactoryLayout, resetFactoryLayout, saveLayout } from "./lib/factoryLayout";
+import { deleteLine, fetchFactoryLayout, resetFactoryLayout, saveLayout } from "./lib/factoryLayout";
 import { browserStreams, openFeed, type StreamFactory } from "./lib/feed";
 import { toUsage, type Usage } from "./lib/usage";
 import { toWorkItemDetail, toWorkItemSummary } from "./lib/workItems";
@@ -110,6 +110,7 @@ export interface Api {
   getFactoryLayout(key: string): Promise<FactoryLayout | null>;
   saveFactoryLayout(key: string, layout: FactoryLayout): Promise<boolean>;
   resetFactoryLayout(key: string): Promise<boolean>;
+  deleteLayoutLine(key: string, edge: string): Promise<boolean>;
   getAgent(id: string, station: string, number: number): Promise<AgentResult>;
   getStations(key: string): Promise<StationsResult>;
   checkEdit(key: string, edit: Edit): Promise<DryRunResult>;
@@ -276,6 +277,14 @@ export function createApi(
     /** DELETE /api/factories/{key}/layout: true on a 2xx (204), after which the map draws its computed layout. */
     resetFactoryLayout(key) {
       return resetFactoryLayout(key, fetcher);
+    },
+
+    /**
+     * DELETE /api/factories/{key}/layout/lines/{edge}, with `edge` as `<from>><to>` encoded: true on a 2xx (204), after
+     * which that line is drawn on its computed path.
+     */
+    deleteLayoutLine(key, edge) {
+      return deleteLine(key, edge, fetcher);
     },
 
     /**
