@@ -35,6 +35,7 @@ const (
 	KindHandoff  = "handoff"
 	KindMessage  = "message"
 	KindTools    = "tools"
+	KindReport   = "report"
 	KindQuestion = "question"
 	KindReply    = "reply"
 	KindEvent    = "event"
@@ -190,6 +191,11 @@ type HandoffData struct {
 
 // MessageData is a message entry's data: text the agent wrote.
 type MessageData struct {
+	Text string `json:"text"`
+}
+
+// ReportData is a report entry's data: the progress sentence the agent gave the report tool.
+type ReportData struct {
 	Text string `json:"text"`
 }
 

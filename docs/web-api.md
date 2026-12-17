@@ -58,7 +58,7 @@ slot, answers 409 `{ "error": "not waiting for a reply" }`; an unknown work item
 
 ## Entries
 
-Each entry of `run.entries` is a `RunEntryWire` with its `kind`. A question the agent asked the person is
+Each entry of `run.entries` is a `RunEntryWire` with its `kind`. A codex agent's `report` call is `{ kind: "report", text }`: its progress sentence. A question the agent asked the person is
 `{ kind: "question", text, at }`: what it asked, and when. The run waits after it until the reply, which is
 `{ kind: "reply", text, at }`: what the person replied, and when. A held work item's run, done, gets one more entry when what it
 waited for happens: `{ kind: "event", event: "merged" | "approved" | "replied", pr?, at }`: what happened, the PR's

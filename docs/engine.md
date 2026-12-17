@@ -61,7 +61,7 @@ codex's JSONL stream becomes the run's entries:
 | Line | Becomes |
 |---|---|
 | `thread.started` | The run's session: its `thread_id`. |
-| `item.started`, an `mcp_tool_call` | A tools entry named after the tool, with its arguments as for `claude`; `report` gives the entry `claude`'s `report` gives. |
+| `item.started`, an `mcp_tool_call` | A tools entry named after the tool, with its arguments as for `claude`; a `report` call is instead a report entry, `{ kind: "report", text }`, holding its progress sentence, which the chat shows as a progress line rather than a tool step. |
 | `item.started`, a `command_execution` | A tools entry `Bash` with the command. |
 | `item.completed`, an `agent_message` | A message entry; the last one is checked for `I stopped:` as for `claude`. |
 | `turn.completed` | The turn's usage: input is `input_tokens` less `cached_input_tokens`, cache read is `cached_input_tokens`, and output is `output_tokens`. |

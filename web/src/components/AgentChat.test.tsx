@@ -160,3 +160,19 @@ test("Given a claude run When its chat shows Then it has no Codex line", () => {
   // Then
   expect(screen.queryByTestId("agent-provider")).toBeNull();
 });
+
+test("Given a codex run's report When its chat shows Then the progress sentence appears without a tool row", () => {
+  // Given
+  const base = WORK_ITEM_DETAILS["w-13"]!;
+  const item = { ...base, chat: [{ kind: "report", text: "Reading the code." } as const] };
+
+  // When
+  render(<AgentChat item={item} />);
+
+  // Then
+  const output = screen.getByTestId("work-item-output");
+  expect([within(output).getByText("Reading the code.").className, output.querySelector(".ch-tools")]).toEqual([
+    "ch-report",
+    null,
+  ]);
+});

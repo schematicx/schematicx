@@ -57,11 +57,9 @@ func TestCodexParser_GivesTheEntriesOfEachLine(t *testing.T) {
 			}}}},
 		},
 		{
-			name:  "a report call is the report entry claude's report gives, with its progress sentence",
+			name:  "a report call is a report entry with its progress sentence, not a tool step",
 			lines: []string{mcpToolCallStarted("report", `{"progress":"Writing the tests."}`)},
-			want: []parsedEntry{{Kind: "tools", Data: run.ToolsData{Tools: []run.ToolCall{
-				{Name: "report", Arg: "Writing the tests.", State: "ok"},
-			}}}},
+			want:  []parsedEntry{{Kind: "report", Data: run.ReportData{Text: "Writing the tests."}}},
 		},
 		{
 			name: "a shell command is a Bash step on the command",

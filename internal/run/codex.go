@@ -98,12 +98,14 @@ func (p *CodexParser) Feed(line []byte, at time.Time) ([]Entry, error) {
 	return nil, nil
 }
 
-// started is the tools entry of an MCP tool call or shell command as it starts; codex's stream gives no other step.
-// A report call is the same entry claude's report call gives.
+// started is the entry of an MCP tool call or shell command as it starts; codex's stream gives no other step.
 func (p *CodexParser) started(item codexItem, at time.Time) ([]Entry, error) {
 	var call ToolCall
 	switch item.Type {
 	case "mcp_tool_call":
+		if item.Tool == "report" {
+			return p.report(item.Arguments, at)
+		}
 		call = ToolCall{Name: item.Tool, Arg: toolArg(item.Arguments), State: ToolOK}
 	case "command_execution":
 		call = ToolCall{Name: "Bash", Arg: cut(item.Command), State: ToolOK}
@@ -111,6 +113,21 @@ func (p *CodexParser) started(item codexItem, at time.Time) ([]Entry, error) {
 		return nil, nil
 	}
 	e, err := NewEntry(KindTools, ToolsData{Tools: []ToolCall{call}}, at)
+	if err != nil {
+		return nil, err
+	}
+	return []Entry{e}, nil
+}
+
+// report is the report entry of a report call: its progress sentence, shown as progress rather than a tool step.
+func (p *CodexParser) report(arguments json.RawMessage, at time.Time) ([]Entry, error) {
+	var args struct {
+		Progress string `json:"progress"`
+	}
+	if err := json.Unmarshal(arguments, &args); err != nil || strings.TrimSpace(args.Progress) == "" {
+		return nil, nil
+	}
+	e, err := NewEntry(KindReport, ReportData{Text: cut(args.Progress)}, at)
 	if err != nil {
 		return nil, err
 	}

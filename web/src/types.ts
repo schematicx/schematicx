@@ -60,6 +60,8 @@ export type RunEntryWire =
   | { kind: "handoff"; from: string; at: string; text: string; outcome?: string; earlier: string[] }
   | { kind: "message"; text: string }
   | { kind: "tools"; tools: ToolCallWire[] }
+  /** A codex agent's progress sentence from its report call. */
+  | { kind: "report"; text: string }
   /** What the agent asked the person, and when; its run waits for the reply. */
   | { kind: "question"; text: string; at: string }
   /** The person's reply to the agent's question, and when it came; the run resumes with it. */

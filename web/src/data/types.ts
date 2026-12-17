@@ -33,6 +33,8 @@ export type ChatEntry =
   /** What the person replied to the agent. */
   | { kind: 'reply'; text: string }
   | { kind: 'tools'; tools: ToolCall[] }
+  /** A codex agent's progress sentence from its report call. */
+  | { kind: 'report'; text: string }
   | { kind: 'thinking' }
   /** The run's provider and model, "Codex · gpt-5"; only a codex run's chat opens with one. */
   | { kind: 'provider'; text: string }
