@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { createApi } from "./api";
 import { strictFetch } from "./lib/strictFetch";
-import type { AgentResponse } from "./types";
+import type { AgentResponse, FactoryMapResponse } from "./types";
 
 const BUILD_1: AgentResponse = {
   provider: "claude",
@@ -98,6 +98,66 @@ test("Given the server cannot be reached When replying Then the answer is offlin
 
   // When
   const result = await api.replyToAgent("G-1", "build", 1, "Hello");
+
+  // Then
+  expect(result).toEqual({ kind: "offline" });
+});
+
+test("Given the server lists two factories When getting the factories Then the answer is that list", async () => {
+  // Given
+  const factories = [
+    { key: "full", name: "Full", letter: "F", color: "oklch(0.66 0.08 160)" },
+    { key: "minimal", name: "Minimal", letter: "M", color: "oklch(0.68 0.12 230)" },
+  ];
+  const api = createApi(strictFetch({ "GET /api/factories": { status: 200, body: factories } }));
+
+  // When
+  const result = await api.getFactories();
+
+  // Then
+  expect(result).toEqual({ kind: "ok", factories });
+});
+
+test("Given a factory map with a needs-input work item When getting it Then the work item shows as waiting at its station", async () => {
+  // Given
+  const body: FactoryMapResponse = {
+    key: "full",
+    name: "Full",
+    letter: "F",
+    color: "oklch(0.66 0.08 160)",
+    stations: [{ name: "build", title: "Build", kind: "agent", spawned: 1 }],
+    edges: [{ from: "build", to: "end", kind: "next" }],
+    workItems: [{ id: "w-1", issue: 4, title: "Fix it", repo: "acme/billing", station: "build", status: "needs-input", startedAt: "2026-12-03T14:20:00Z" }],
+  };
+  const api = createApi(strictFetch({ "GET /api/factories/full/map": { status: 200, body } }));
+
+  // When
+  const result = await api.getFactoryMap("full");
+
+  // Then
+  if (result.kind !== "ok") throw new Error(`answer was ${result.kind}`);
+  expect(result.map.stations).toEqual(body.stations);
+  expect(result.map.edges).toEqual(body.edges);
+  expect(result.map.workItems.map((item) => [item.id, item.station, item.status])).toEqual([["w-1", "build", "waiting"]]);
+});
+
+test("Given the server does not know the factory When getting its map Then the answer is not found", async () => {
+  // Given
+  const api = createApi(strictFetch({ "GET /api/factories/nope/map": { status: 404 } }));
+
+  // When
+  const result = await api.getFactoryMap("nope");
+
+  // Then
+  expect(result).toEqual({ kind: "not-found" });
+});
+
+test("Given the server cannot be reached When getting the factories Then the answer is offline", async () => {
+  // Given
+  const api = createApi(strictFetch({ "GET /api/factories": "network down" }));
+
+  // When
+  const result = await api.getFactories();
 
   // Then
   expect(result).toEqual({ kind: "offline" });
