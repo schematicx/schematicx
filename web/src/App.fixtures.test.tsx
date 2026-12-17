@@ -91,3 +91,56 @@ test("Given the fixtures' waiting w-15 When the person replies in its chat Then 
   await waitFor(() => expect(screen.getByTestId("work-item-entry-3").textContent).toBe("YouYes, send a copy."));
   expect(screen.queryByTestId("agent-reply-error")).toBeNull();
 });
+
+const timeline = () => screen.getByTestId("work-item-timeline");
+const bannerTitle = () => screen.getByTestId("status-title").textContent;
+
+test("Given the fixtures' spawns-queued scene When its page opens Then a spawn row points back at Build and says queued", async () => {
+  // Given
+  const hash = "#work-item/spawns-queued";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await waitFor(() => expect(timeline().querySelectorAll(".tl-row.spawn")).toHaveLength(2));
+  const queued = timeline().querySelectorAll(".tl-row.spawn")[1]!;
+  expect(queued.textContent).toContain("← Build");
+  expect(queued.textContent).toContain("queued");
+});
+
+test("Given the fixtures' spawns-queued scene When its page opens Then the banner says Build is waiting on 2 agents", async () => {
+  // Given
+  const hash = "#work-item/spawns-queued";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await waitFor(() => expect(bannerTitle()).toBe("Build is waiting on 2 agents"));
+});
+
+test("Given the fixtures' spawns-running scene When its page opens Then both spawns run under Build and none is queued", async () => {
+  // Given
+  const hash = "#work-item/spawns-running";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await waitFor(() => expect(timeline().querySelectorAll(".tl-row.spawn")).toHaveLength(2));
+  expect(timeline().querySelectorAll(".tl-row.spawn.wk-tl-running")).toHaveLength(2);
+  expect(bannerTitle()).toBe("Build is waiting on 2 agents");
+});
+
+test("Given the fixtures' spawns-back scene with nothing left to wait on When its page opens Then Build runs and no spawn banner shows", async () => {
+  // Given
+  const hash = "#work-item/spawns-back";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await waitFor(() => expect(bannerTitle()).toBe("Build is running"));
+  expect(timeline().querySelectorAll(".tl-row.spawn.wk-tl-done")).toHaveLength(2);
+});

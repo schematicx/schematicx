@@ -14,6 +14,7 @@ const RUNNING: WorkItemDetailResponse = {
   seq: 1,
   run: { startedAt: "2026-12-03T13:20:00Z", elapsedSeconds: 252, entries: [] },
   agents: [{ station: "Build", number: 1, status: "running", startedAt: "2026-12-03T13:20:00Z" }],
+  waitingOnSpawns: 0,
 };
 
 test("Given a running run When choosing the banner Then it says the station is running since its start, for how long", () => {
@@ -186,4 +187,66 @@ test("Given a work item at a GitHub wait without any PR When choosing the banner
     title: "Waiting for a PR",
     body: "This work item has no PR yet, so what it waits for cannot happen.",
   });
+});
+
+const SPAWNER_WAITING: WorkItemDetailResponse = {
+  ...RUNNING,
+  agents: [
+    { station: "build", number: 1, status: "waiting", startedAt: "2026-12-03T13:20:00Z" },
+    { station: "implement", number: 1, status: "running", startedAt: "2026-12-03T13:22:00Z", parent: { station: "build", number: 1 }, title: "Part 1" },
+    { station: "implement", number: 2, status: "queued", startedAt: "2026-12-03T13:22:00Z", parent: { station: "build", number: 1 }, title: "Part 2" },
+  ],
+  station: "build",
+  waitingOnSpawns: 2,
+};
+
+test("Given a run waiting on two spawns When choosing the banner Then it says the spawner waits on 2 agents", () => {
+  // Given
+  const wire = SPAWNER_WAITING;
+
+  // When
+  const banner = bannerOf(wire, "UTC");
+
+  // Then
+  expect(banner.title).toBe("Build is waiting on 2 agents");
+});
+
+test("Given a run waiting on one spawn When choosing the banner Then it says the spawner waits on 1 agent", () => {
+  // Given
+  const wire: WorkItemDetailResponse = { ...SPAWNER_WAITING, waitingOnSpawns: 1 };
+
+  // When
+  const banner = bannerOf(wire, "UTC");
+
+  // Then
+  expect(banner.title).toBe("Build is waiting on 1 agent");
+});
+
+test("Given a run waiting on spawns while held for GitHub When choosing the banner Then the spawn wait comes first", () => {
+  // Given
+  const wire: WorkItemDetailResponse = { ...HELD_FOR_GITHUB, agents: SPAWNER_WAITING.agents, station: "build", waitingOnSpawns: 2 };
+
+  // When
+  const banner = bannerOf(wire, "UTC");
+
+  // Then
+  expect(banner.title).toBe("Build is waiting on 2 agents");
+});
+
+test("Given a spawner whose spawns all came back When choosing the banner Then it says the spawner is running", () => {
+  // Given
+  const wire: WorkItemDetailResponse = {
+    ...SPAWNER_WAITING,
+    agents: [
+      { ...SPAWNER_WAITING.agents[0]!, status: "running" },
+      ...SPAWNER_WAITING.agents.slice(1).map((agent) => ({ ...agent, status: "done" as const, endedAt: "2026-12-03T13:30:00Z" })),
+    ],
+    waitingOnSpawns: 0,
+  };
+
+  // When
+  const banner = bannerOf(wire, "UTC");
+
+  // Then
+  expect(banner.title).toBe("Build is running");
 });

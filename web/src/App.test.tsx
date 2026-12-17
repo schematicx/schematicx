@@ -233,6 +233,7 @@ test("Given a search with no matching title When the list loads Then it says no 
 const FAILED_ITEM: WorkItemDetailResponse = {
   ...ITEMS[1]!,
   seq: 1,
+  waitingOnSpawns: 0,
   run: {
     startedAt: "2026-12-02T09:30:00Z",
     endedAt: "2026-12-02T10:00:00Z",
@@ -491,6 +492,7 @@ function fakeStreams() {
 const RUNNING_ITEM: WorkItemDetailResponse = {
   ...ITEMS[0]!,
   seq: 1,
+  waitingOnSpawns: 0,
   run: {
     startedAt: "2026-12-03T14:20:00Z",
     elapsedSeconds: 252,

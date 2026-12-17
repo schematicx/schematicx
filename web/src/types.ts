@@ -89,7 +89,8 @@ export interface AgentWire {
   station: string;
   /** 1 for the first visit to the station, 2 for the next, and so on. */
   number: number;
-  status: AgentStatusWire;
+  /** "queued" only for a spawned agent not started yet; `startedAt` is then when it was spawned. */
+  status: AgentStatusWire | "queued";
   startedAt: string;
   /** Only for done and failed agents. */
   endedAt?: string;
@@ -97,6 +98,10 @@ export interface AgentWire {
   outcome?: string;
   /** Only for a done agent: its result in a few words. */
   short?: string;
+  /** Only for a spawned agent: the agent that spawned it. */
+  parent?: { station: string; number: number };
+  /** Only for a spawned agent: the part of the work it was given. */
+  title?: string;
 }
 
 /** GET /api/work-items/{id}'s body with status 200. */
@@ -109,6 +114,8 @@ export interface WorkItemDetailResponse extends WorkItemWire {
   agents: AgentWire[];
   /** The work item's pull request, absent until one is opened. */
   pr?: { number: number; url: string };
+  /** How many of its spawns the latest run waits on and has not collected the results of, else 0. */
+  waitingOnSpawns: number;
 }
 
 /** POST /api/work-items/{id}/agents/{station}/{number}/reply's request body. */

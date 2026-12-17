@@ -1,5 +1,5 @@
 // Fixed sample data for every route. No clock, no random values: times and durations are strings.
-import type { ChatEntry, ToolCall, WorkItemDetail, WorkItemSummary } from '../data/types';
+import type { AgentSummary, ChatEntry, ToolCall, WorkItemDetail, WorkItemSummary } from '../data/types';
 
 export const REPOSITORIES = ['acme/layout-studio', 'acme/billing'];
 export const FACTORY_LABEL = 'factory:minimal';
@@ -155,6 +155,55 @@ const WAITING: WorkItemDetail = {
   ],
 };
 
+const GUIDES_ISSUE: ChatEntry = {
+  kind: 'issue', label: 'Issue #144 · labelled ready · 15:00', title: 'Snap guides and the guide line',
+  body: 'Snap frames to nearby frames, and draw a thin line while one snaps.',
+};
+
+const BUILD_SPAWNER = { station: 'Build', number: 1 };
+
+function spawnsScene(id: string, build: AgentSummary['status'], spawns: AgentSummary[]): WorkItemDetail {
+  const back = build === 'running';
+  return {
+    id, issue: 144, title: 'Snap guides and the guide line', repo: 'acme/layout-studio', station: 'Build', status: 'running', elapsed: '9m 00s', started: '3 Dec 15:00',
+    startTime: '15:00',
+    issueLabel: 'ready',
+    banner: back
+      ? { title: 'Build is running', body: 'Started at 15:00, running for 9m 00s. Open its chat to follow along.' }
+      : { title: 'Build is waiting on 2 agents', body: 'It goes on once they have finished. Open their chats to follow along.' },
+    duration: '9m 00s · now',
+    agents: [{ ...BUILD_SPAWNER, status: build, startTime: '15:00', duration: '9m 00s · now' }, ...spawns],
+    chat: [
+      GUIDES_ISSUE,
+      { kind: 'message', text: 'Two parts that do not touch each other: the snap maths and the guide line. I’ll hand each to an agent.' },
+      ...(back ? [{ kind: 'message' as const, text: 'Both parts are back. I’ll check they work together.' }] : []),
+    ],
+  };
+}
+
+const spawn = (number: number, title: string, status: AgentSummary['status'], startTime: string, more: Partial<AgentSummary> = {}): AgentSummary => ({
+  station: 'Implement', number, status, startTime, duration: status === 'running' ? '3m 00s · now' : '', parent: BUILD_SPAWNER, title, ...more,
+});
+
+const SNAP_MATHS = 'Add the snap maths';
+const GUIDE_LINE = 'Draw the guide line';
+
+// Not in the list or ROUTES: a Build agent waiting on the agents it spawned, and back from them.
+const SPAWNS_RUNNING = spawnsScene('spawns-running', 'waiting', [spawn(1, SNAP_MATHS, 'running', '15:02'), spawn(2, GUIDE_LINE, 'running', '15:02')]);
+const SPAWNS_QUEUED = spawnsScene('spawns-queued', 'waiting', [spawn(1, SNAP_MATHS, 'running', '15:02'), spawn(2, GUIDE_LINE, 'queued', '15:02')]);
+const SPAWNS_BACK = spawnsScene('spawns-back', 'running', [
+  spawn(1, SNAP_MATHS, 'done', '15:02', { endTime: '15:06', duration: '4m 00s', short: 'added the snap maths' }),
+  spawn(2, GUIDE_LINE, 'done', '15:02', { endTime: '15:07', duration: '5m 00s', short: 'drew the guide line' }),
+]);
+
+/** How many spawned agents each work item's current agent waits on, by id; 0 when absent. */
+export const SPAWN_WAITS: Record<string, number> = { 'spawns-running': 2, 'spawns-queued': 2 };
+
+const SPAWN_CHATS: Record<string, ChatEntry[]> = {
+  'Implement/1': [GUIDES_ISSUE, { kind: 'message', text: 'I’ll add the snap step to drag.ts.' }],
+  'Implement/2': [GUIDES_ISSUE, { kind: 'message', text: 'I’ll draw the line while a frame snaps.' }],
+};
+
 /** The entries of agents before a work item's current one, by work item id, then "<station>/<number>". */
 export const EARLIER_AGENT_CHATS: Record<string, Record<string, ChatEntry[]>> = {
   'w-1': {
@@ -169,6 +218,12 @@ export const EARLIER_AGENT_CHATS: Record<string, Record<string, ChatEntry[]>> = 
       { kind: 'done', label: 'Done · 10:30', text: 'The dialog works, but nothing tests it.', outcome: 'changes', next: 'build' },
     ],
   },
+  'spawns-running': SPAWN_CHATS,
+  'spawns-queued': { 'Implement/1': SPAWN_CHATS['Implement/1']!, 'Implement/2': [] },
+  'spawns-back': {
+    'Implement/1': [...SPAWN_CHATS['Implement/1']!, { kind: 'done', label: 'Done · 15:06', text: 'Added the snap maths.' }],
+    'Implement/2': [...SPAWN_CHATS['Implement/2']!, { kind: 'done', label: 'Done · 15:07', text: 'Drew the guide line.' }],
+  },
 };
 
 export const WORK_ITEM_DETAILS: Record<string, WorkItemDetail> = {
@@ -178,4 +233,7 @@ export const WORK_ITEM_DETAILS: Record<string, WorkItemDetail> = {
   'w-11': FAILED,
   'w-6': LONG,
   'w-15': WAITING,
+  'spawns-running': SPAWNS_RUNNING,
+  'spawns-queued': SPAWNS_QUEUED,
+  'spawns-back': SPAWNS_BACK,
 };
