@@ -207,3 +207,27 @@ test("Given an unknown factory key When its map opens on the fixtures Then it sa
   // Then
   expect((await screen.findByTestId("factory-not-found")).textContent).toContain("No such factory");
 });
+
+test("Given a work item address back to the full factory's map When it opens Then its breadcrumb starts with Full, linking to that map", async () => {
+  // Given
+  const hash = "#work-item/w-13/back=overview/factory=full";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await waitFor(() => expect(screen.getByTestId("crumb-factory").textContent).toBe("Full"));
+  expect(screen.getByTestId("crumb-factory").getAttribute("href")).toBe("#overview/factory=full");
+});
+
+test("Given a plain work item address When it opens Then its breadcrumb starts with Work items", async () => {
+  // Given
+  const hash = "#work-item/w-13";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  expect((await screen.findByTestId("crumb-work-items")).getAttribute("href")).toBe("#work-items");
+  expect(screen.queryByTestId("crumb-factory")).toBeNull();
+});

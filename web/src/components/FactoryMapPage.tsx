@@ -133,10 +133,11 @@ function MapPage({ factory, factoryKey, initialZoom, initialStation }: MapPagePr
             {`Live · ${factory.workItems.length} open`}
           </span>
         </div>
-        <StationMapView map={map} workItems={factory.workItems} view={view} selected={selected} onSelectStation={select} />
+        <StationMapView map={map} factoryKey={factory.key} workItems={factory.workItems} view={view} selected={selected} onSelectStation={select} />
         {selectedStation && (
           <StationPanel
             title={selectedStation.title}
+            factoryKey={factory.key}
             startsOn={selectedStation.startsOn}
             workItems={factory.workItems.filter((item) => item.station === selectedStation.name)}
             onClose={() => select(null)}

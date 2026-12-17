@@ -146,3 +146,29 @@ describe("Station panel starts on", () => {
     expect(screen.queryByRole("button", { name: /run/i })).toBeNull();
   });
 });
+
+describe("Links to work items", () => {
+  it("Given w-14 at Triage on the full factory's map When the map shows Then w-14's chip links to it with a way back to that map", async () => {
+    // Given
+    const served = withWorkItems(workItem("w-14", "triage", "running", 14));
+
+    // When
+    mountApp("#overview/factory=full", serve(served));
+    await screen.findByTestId("fe-map");
+
+    // Then
+    expect(screen.getByTestId("chip-w-14").getAttribute("href")).toBe("#work-item/w-14/back=overview/factory=full");
+  });
+
+  it("Given w-14 at Triage When Triage's panel is open Then w-14's row links to it with a way back to the full factory's map", async () => {
+    // Given
+    const served = withWorkItems(workItem("w-14", "triage", "running", 14));
+
+    // When
+    mountApp("#overview/factory=full/station=triage", serve(served));
+    await screen.findByTestId("station-panel");
+
+    // Then
+    expect(screen.getByTestId("station-panel-row-w-14").getAttribute("href")).toBe("#work-item/w-14/back=overview/factory=full");
+  });
+});
