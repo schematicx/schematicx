@@ -566,3 +566,49 @@ func TestWorkItem_ReadsBackTheOriginStationOrNoneWhenNoAgentFiledIt(t *testing.T
 		t.Errorf("G-2 origin = %+v, want none", second.Origin)
 	}
 }
+
+func TestWorkItem_ReadsBackItsStartStation(t *testing.T) {
+	// Given G-1 admitted at gizmo's build station
+	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	started := newWorkItem("g", "acme/widgets", 1, admitted)
+	started.StartStation = "build"
+	if _, err := s.InsertWorkItem(t.Context(), started); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	// When reading it back
+	got, err := s.WorkItem(t.Context(), "G", 1)
+	if err != nil {
+		t.Fatalf("read G-1: %v", err)
+	}
+
+	// Then it names build as its start station
+	if got.StartStation != "build" {
+		t.Errorf("start station = %q, want build", got.StartStation)
+	}
+}
+
+func TestStartStationMigration_LeavesAnEarlierWorkItemWithNoStartStation(t *testing.T) {
+	// Given a database at migration 0023 holding G-1
+	path := filepath.Join(t.TempDir(), "schematicx.db")
+	s, _, err := open(t.Context(), path, migrationsUpTo(t, 23))
+	if err != nil {
+		t.Fatalf("open at 0023: %v", err)
+	}
+	insertWorkItemAtSchema(t, s)
+	if err := s.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	// When opening it with every migration and reading G-1 back
+	s, _ = openFS(t, path, migrationFiles)
+	got, err := s.WorkItem(t.Context(), "G", 1)
+	if err != nil {
+		t.Fatalf("read G-1: %v", err)
+	}
+
+	// Then it has no start station
+	if got.StartStation != "" {
+		t.Errorf("start station = %q, want none", got.StartStation)
+	}
+}

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // CheckWaits looks once at every work item held at its station and settles each whose wait is over: it stores and
@@ -208,7 +207,7 @@ func (r *Runner) settle(ctx context.Context, w Wait, data EventData) error {
 		return err
 	}
 	// Outside lockRef: GitHub may be slow, and a failed label call must not hold up or fail the move.
-	workitem.MoveLabels(ctx, r.Labels, r.Logger, w.Item, w.Item.Station, w.Next)
+	r.moveLabels(ctx, w.Item, w.Next)
 	r.closeOutOnEnd(ctx, w.Item, w.RunID, w.Next)
 	r.Wake()
 	return nil

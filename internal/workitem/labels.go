@@ -45,3 +45,16 @@ func MoveLabels(ctx context.Context, labels Labeler, log *slog.Logger, w WorkIte
 			"err", err)
 	}
 }
+
+// RemoveTriggerLabel removes trigger, the label that started w at its start station, from w's issue. Like
+// MoveLabels, a failing call is logged and swallowed. A nil labels, a work item with no issue, or an empty trigger
+// does nothing.
+func RemoveTriggerLabel(ctx context.Context, labels Labeler, log *slog.Logger, w WorkItem, trigger string) {
+	if labels == nil || w.Issue == 0 || trigger == "" {
+		return
+	}
+	if err := labels.RemoveLabel(ctx, w.Repo, w.Issue, trigger); err != nil {
+		log.Error("remove trigger label", "label", trigger, "work_item", w.Ref(), "repo", w.Repo, "issue", w.Issue,
+			"err", err)
+	}
+}

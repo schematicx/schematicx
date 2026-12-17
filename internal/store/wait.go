@@ -71,7 +71,7 @@ func (s *Store) ListGitHubWaits(ctx context.Context) ([]run.Wait, error) {
 			RunID:    row.WaitRunID,
 			Item: workitem.WorkItem{
 				Factory: row.Factory, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo,
-				Issue: int(row.IssueNumber), Station: row.Station,
+				Issue: int(row.IssueNumber), Station: row.Station, StartStation: row.StartStation.String,
 			},
 			WaitFor: row.WaitFor, Next: row.WaitNext, Outcome: row.WaitOutcome, PR: int(row.PrNumber.Int64),
 		})

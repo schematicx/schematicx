@@ -6,8 +6,8 @@ RETURNING last_number;
 -- name: InsertWorkItem :exec
 INSERT INTO work_items (
     factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, scheduled_by,
-    origin_factory, origin_station
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    origin_factory, origin_station, start_station
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: HasWorkItem :one
 SELECT EXISTS (SELECT 1 FROM work_items WHERE repo = ? AND issue_number = ?);

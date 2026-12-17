@@ -46,6 +46,7 @@ func (s *Store) InsertWorkItem(ctx context.Context, w workitem.WorkItem) (int, e
 		ScheduledBy:    sql.NullString{String: w.ScheduledBy, Valid: w.ScheduledBy != ""},
 		OriginFactory:  sql.NullString{String: originFactory, Valid: w.Origin != nil},
 		OriginStation:  sql.NullString{String: originStation, Valid: w.Origin != nil},
+		StartStation:   sql.NullString{String: w.StartStation, Valid: w.StartStation != ""},
 	})
 	if err != nil {
 		return 0, errors.Join(fmt.Errorf("insert work item %s#%d: %w", w.Repo, w.Issue, err), tx.Rollback())
@@ -171,5 +172,6 @@ func toWorkItem(row WorkItem) (workitem.WorkItem, error) {
 		CreatedAt:      created,
 		ScheduledBy:    row.ScheduledBy.String,
 		Origin:         origin,
+		StartStation:   row.StartStation.String,
 	}, nil
 }

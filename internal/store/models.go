@@ -112,4 +112,5 @@ type WorkItem struct {
 	Ended          int64
 	OriginFactory  sql.NullString
 	OriginStation  sql.NullString
+	StartStation   sql.NullString
 }

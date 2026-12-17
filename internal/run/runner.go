@@ -719,7 +719,7 @@ func (r *Runner) end(ctx context.Context, runID int64, w workitem.WorkItem, reas
 			return err
 		}
 		// Outside lockRef: GitHub may be slow, and a failed label call must not hold up or fail the move.
-		workitem.MoveLabels(ctx, r.Labels, r.Logger, w, w.Station, finish.Next)
+		r.moveLabels(ctx, w, finish.Next)
 		r.closeOutOnEnd(ctx, w, runID, finish.Next)
 		return nil
 	}
@@ -1433,6 +1433,18 @@ func modelOf(factory definition.Factory, station definition.Station) string {
 
 func (r *Runner) station(w workitem.WorkItem) (definition.Factory, definition.Station, bool) {
 	return r.findStation(w.Factory, w.Station)
+}
+
+// moveLabels mirrors w's move from its station to station to on its issue; at End it also removes the trigger label
+// that admitted w at its start station, so the issue is left with factory:done and its factory label.
+func (r *Runner) moveLabels(ctx context.Context, w workitem.WorkItem, to string) {
+	workitem.MoveLabels(ctx, r.Labels, r.Logger, w, w.Station, to)
+	if to != End || w.StartStation == "" {
+		return
+	}
+	if _, st, found := r.findStation(w.Factory, w.StartStation); found {
+		workitem.RemoveTriggerLabel(ctx, r.Labels, r.Logger, w, st.StartsOn.Label)
+	}
 }
 
 func (r *Runner) findStation(factory, station string) (definition.Factory, definition.Station, bool) {

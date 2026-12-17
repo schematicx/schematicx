@@ -223,6 +223,7 @@ func (p *Poller) pollFactory(ctx context.Context, repo string, f definition.Fact
 			Author:         issue.Author,
 			IssueCreatedAt: issue.CreatedAt,
 			Station:        station,
+			StartStation:   station,
 			CreatedAt:      p.now(),
 		}
 		w.Number, err = p.Store.InsertWorkItem(ctx, w)

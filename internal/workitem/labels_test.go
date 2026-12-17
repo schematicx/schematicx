@@ -184,3 +184,31 @@ func TestMoveLabels_DoesNotLogARemovalGitHubAnswers404(t *testing.T) {
 		t.Errorf("log = %q, want nothing", logs.String())
 	}
 }
+
+func TestRemoveTriggerLabel_DoesNotLogATriggerLabelTheIssueNoLongerCarries(t *testing.T) {
+	// Given a GitHub that answers 404 to every removal, as for a label the issue does not carry
+	var removed []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			removed = append(removed, r.URL.Path)
+			http.Error(w, `{"message":"Label does not exist"}`, http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	var logs bytes.Buffer
+
+	// When removing G-3's trigger label factory:ready
+	workitem.RemoveTriggerLabel(t.Context(), client, slog.New(slog.NewTextHandler(&logs, nil)), movedItem,
+		"factory:ready")
+
+	// Then GitHub was asked to remove it and nothing is logged
+	if len(removed) != 1 || !strings.HasSuffix(removed[0], "/labels/factory:ready") {
+		t.Errorf("removals = %q, want one of factory:ready", removed)
+	}
+	if logs.Len() != 0 {
+		t.Errorf("log = %q, want nothing", logs.String())
+	}
+}

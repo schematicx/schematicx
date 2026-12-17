@@ -3,6 +3,7 @@ package run_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"strconv"
@@ -99,5 +100,105 @@ func TestRunOnce_AFailingLabelerStillMovesTheWorkItemAndRunsItsNextAgent(t *test
 	}
 	if !strings.Contains(logs.String(), "label=factory:b") || !strings.Contains(logs.String(), "work_item=G-1") {
 		t.Errorf("log %q does not name label factory:b and work item G-1", logs.String())
+	}
+}
+
+// startedAt records station as G-1's start station in SQL, with factory:ready as that station's trigger label.
+func startedAt(t *testing.T, f fixture, station string) {
+	t.Helper()
+	for i, st := range f.runner.Definition.Factories[0].Stations {
+		if st.Name == station {
+			f.runner.Definition.Factories[0].Stations[i].StartsOn.Label = "factory:ready"
+		}
+	}
+	db, err := sql.Open("sqlite", f.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.ExecContext(t.Context(), "UPDATE work_items SET start_station = ? WHERE number = 1",
+		station); err != nil {
+		t.Fatalf("set start station of G-1: %v", err)
+	}
+}
+
+func TestRunOnce_AFinishToEndRemovesTheTriggerLabelOfTheStartStation(t *testing.T) {
+	// Given G-1 started at station a by factory:ready, a factory a → b → end, a claude that finishes at both, and a
+	// labeler
+	f := newFixture(t, "")
+	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
+	startedAt(t, f, "a")
+	scriptedClaude(t, "finish_ok", "finish_ok")
+	labels := &fakeLabeler{}
+	f.runner.Labels = labels
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the finish to end added factory:done, removed factory:b and then factory:ready, and nothing removed the
+	// factory label or factory:done
+	want := []string{
+		"add factory:b to acme/widgets#7",
+		"remove factory:a from acme/widgets#7",
+		"add factory:done to acme/widgets#7",
+		"remove factory:b from acme/widgets#7",
+		"remove factory:ready from acme/widgets#7",
+	}
+	if diff := cmp.Diff(want, labels.recorded()); diff != "" {
+		t.Errorf("label calls (-want +got):\n%s", diff)
+	}
+}
+
+func TestRunOnce_AScheduledItemReachingEndMakesNoLabelCall(t *testing.T) {
+	// Given a scheduled G-1, which has no issue, a claude that finishes to end, and a labeler
+	f := newScheduledFixture(t)
+	fakeClaude(t, "")
+	labels := &fakeLabeler{}
+	f.runner.Labels = labels
+
+	// When the runner runs it
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then its run ended done to end and no label call was made
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Done || d.Run.Finish.Next != run.End {
+		t.Errorf("run = %+v, want done to end", d.Run)
+	}
+	if calls := labels.recorded(); len(calls) != 0 {
+		t.Errorf("label calls = %q, want none", calls)
+	}
+}
+
+func TestCheckWaits_SettlingAWaitToEndRemovesTheTriggerLabelOfTheStartStation(t *testing.T) {
+	// Given G-1 started at review by factory:ready, held there waiting for PR #12 to merge before end, PR #12 merged,
+	// and a labeler
+	gh := &prGitHub{}
+	f := newFixture(t, "")
+	review := station("review", to(run.End))
+	review.WaitsFor = run.WaitPRMerged
+	withStations(t, f, review)
+	startedAt(t, f, "review")
+	setPR(t, f, 12)
+	gh.set("open", false, 0)
+	f.runner.Pulls = githubClient(t, gh)
+	finishHeld(t, f)
+	gh.set("closed", true, 0)
+	labels := &fakeLabeler{}
+	f.runner.Labels = labels
+
+	// When the waits are checked
+	checkWaits(t, f.runner)
+
+	// Then G-1's issue got factory:done and lost factory:review and factory:ready
+	want := []string{
+		"add factory:done to acme/widgets#7",
+		"remove factory:review from acme/widgets#7",
+		"remove factory:ready from acme/widgets#7",
+	}
+	if diff := cmp.Diff(want, labels.recorded()); diff != "" {
+		t.Errorf("label calls (-want +got):\n%s", diff)
 	}
 }
