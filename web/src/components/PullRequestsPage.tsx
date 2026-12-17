@@ -46,7 +46,7 @@ const STATUS_DOTS: Record<PullRequestStatus, string | undefined> = {
 type MenuFlag = 'statusMenu' | 'factoryMenu' | 'sortMenu';
 
 const HELD_TEXT: Record<NonNullable<WorkItemWire['waitingFor']>, string> = {
-  pr_merged: 'Approved · waiting for you to merge',
+  pr_merged: 'Waiting for you to merge',
   person_approval: 'Waiting for your approval',
   person_reply: 'Waiting for your reply',
 };

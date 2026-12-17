@@ -241,7 +241,7 @@ test("Given the fixtures' prs route When it opens Then the page lists the open P
 
   // Then
   expect(await listedPrs()).toEqual(["pr-row-w-12", "pr-row-w-9"]);
-  expect(screen.getByTestId("pr-state-w-9").textContent).toBe("Approved · waiting for you to merge");
+  expect(screen.getByTestId("pr-state-w-9").textContent).toBe("Waiting for you to merge");
 });
 
 async function listedPrs() {

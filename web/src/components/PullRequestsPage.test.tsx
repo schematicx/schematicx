@@ -46,13 +46,13 @@ test("Given two PR rows When the page renders Then each row shows its repo, numb
       within(r).getByTestId(/^pr-age-/).textContent,
     ]);
   expect(shown).toEqual([
-    ["acme/billing", "#58", "Approved · waiting for you to merge", "3h ago"],
+    ["acme/billing", "#58", "Waiting for you to merge", "3h ago"],
     ["acme/billing", "#41", "In review", "2d ago"],
   ]);
 });
 
 test.each([
-  ["pr_merged", "Approved · waiting for you to merge"],
+  ["pr_merged", "Waiting for you to merge"],
   ["person_approval", "Waiting for your approval"],
   ["person_reply", "Waiting for your reply"],
 ] as const)("Given a PR row held for %s When the page renders Then its state reads %s", (waitingFor, text) => {
