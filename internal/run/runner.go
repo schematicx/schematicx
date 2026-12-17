@@ -861,7 +861,8 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	}
 	runCtx, cancel := context.WithTimeoutCause(ctx, limit, errTimeLimit)
 	defer cancel()
-	if start.resume != nil && start.resume.session == "" {
+	// A codex run without a thread starts a fresh exec with the resume prompt; claude cannot go on without its session.
+	if start.resume != nil && start.resume.session == "" && provider != definition.ProviderCodex {
 		return "the run has no claude session to resume", nil, nil
 	}
 	// A waiting run's resumed turn goes on in the worktree the parking turn left, re-added when it is gone.
@@ -914,8 +915,8 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	var prompt, session string
 	switch {
 	case start.resume != nil:
-		t.session.stored = true
 		prompt, session = start.resume.prompt, start.resume.session
+		t.session.stored = session != ""
 	case start.spawn != nil:
 		prompt = spawnedPrompt(station, *start.spawn)
 	default:
@@ -978,10 +979,15 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		if session == "" && start.resume != nil {
 			session = start.resume.session
 		}
-		if reminded || session == "" || provider == definition.ProviderCodex {
+		if reminded || session == "" {
 			return "the agent ended its turn without calling finish", nil, nil
 		}
-		args = append(claudeArgs(finishReminder, factory, station, mcpConfig), "--resume", session)
+		if provider == definition.ProviderCodex {
+			t.stdin = finishReminder
+			args = codexArgs(r.mcpURL(token), limit, model, session)
+		} else {
+			args = append(claudeArgs(finishReminder, factory, station, mcpConfig), "--resume", session)
+		}
 	}
 }
 
