@@ -99,7 +99,7 @@
     },
     {
       "name": "overview",
-      "hash": "#overview",
+      "hash": "#overview/factory=full",
       "state": "The Full factory’s map: START on Triage, pass/changes and merged/conflict labels, the dashed Build to Implement line, End, chips with +1 at Build, “Live · 4 open”."
     },
     {

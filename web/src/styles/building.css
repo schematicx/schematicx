@@ -1,0 +1,86 @@
+/* The building at #overview with several factories: one isometric floor per factory, its agent stations as blocks. */
+
+:root,
+:root[data-theme="dark"] {
+  --bld-top: oklch(0.26 0.003 250);
+  --bld-side-l: oklch(0.22 0.003 250);
+  --bld-side-r: oklch(0.18 0.003 250);
+  --bld-block: oklch(0.34 0.003 250);
+  --bld-lift-top: oklch(0.34 0.003 250);
+  --bld-lift-side-l: oklch(0.3 0.003 250);
+  --bld-lift-side-r: oklch(0.26 0.003 250);
+  --bld-lift-block: oklch(0.42 0.003 250);
+}
+:root[data-theme="light"] {
+  --bld-top: oklch(0.955 0.002 250);
+  --bld-side-l: oklch(0.91 0.002 250);
+  --bld-side-r: oklch(0.87 0.002 250);
+  --bld-block: oklch(0.82 0.003 250);
+  --bld-lift-top: oklch(0.99 0.002 250);
+  --bld-lift-side-l: oklch(0.94 0.002 250);
+  --bld-lift-side-r: oklch(0.9 0.002 250);
+  --bld-lift-block: oklch(0.76 0.003 250);
+}
+
+.building {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  max-width: 100%;
+  max-height: 100%;
+  overflow: visible;
+}
+.bld-floor {
+  cursor: pointer;
+  outline: none;
+}
+.bld-side,
+.bld-top {
+  stroke: var(--hair);
+  stroke-width: 1;
+}
+.bld-top {
+  fill: var(--bld-top);
+}
+.bld-side.l {
+  fill: var(--bld-side-l);
+}
+.bld-side.r {
+  fill: var(--bld-side-r);
+}
+.bld-block {
+  fill: var(--bld-block);
+}
+.bld-tick {
+  stroke: var(--t4);
+}
+.bld-letter {
+  font: 600 11px var(--mono);
+  fill: var(--on-accent);
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+.bld-name {
+  font-size: 13px;
+  font-weight: 600;
+  fill: var(--t2);
+  dominant-baseline: central;
+}
+.bld-floor:is(:hover, :focus-visible) .bld-top {
+  fill: var(--bld-lift-top);
+  stroke: var(--t2);
+  stroke-width: 1.5;
+}
+.bld-floor:is(:hover, :focus-visible) .bld-side.l {
+  fill: var(--bld-lift-side-l);
+}
+.bld-floor:is(:hover, :focus-visible) .bld-side.r {
+  fill: var(--bld-lift-side-r);
+}
+.bld-floor:is(:hover, :focus-visible) .bld-block {
+  fill: var(--bld-lift-block);
+}
+.bld-floor:is(:hover, :focus-visible) .bld-name {
+  fill: var(--t1);
+}
