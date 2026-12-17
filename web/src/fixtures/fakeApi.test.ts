@@ -27,7 +27,7 @@ describe("fakeApi factory layout", () => {
     const layout = await api.getFactoryLayout("full");
 
     // Then
-    expect(layout).toBeNull();
+    expect(layout).toEqual({ pos: {}, lines: {} });
   });
 
   it("Given Full's shaped sample When its Merge to Build line is deleted Then later reads hold no shape for that line", async () => {
@@ -39,6 +39,6 @@ describe("fakeApi factory layout", () => {
 
     // Then
     expect(ok).toBe(true);
-    expect(await api.getFactoryLayout("full")).toBeNull();
+    expect((await api.getFactoryLayout("full"))?.lines).not.toHaveProperty(["merge>build"]);
   });
 });

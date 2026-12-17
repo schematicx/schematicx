@@ -290,6 +290,17 @@ describe("overviewHash line", () => {
     expect([hash, route?.line]).toEqual(["#overview/factory=full/edit/line=merge,build", "merge>build"]);
   });
 
+  it("Given an edit hash with line=merge:build When the hash is read Then the Merge to Build line is selected", () => {
+    // Given the design's form of the line segment, ends joined by a colon
+    const hash = "#overview/factory=full/edit/line=merge:build";
+
+    // When it is read
+    const route = overviewRouteFromHash(hash);
+
+    // Then
+    expect(route?.line).toBe("merge>build");
+  });
+
   it("Given line=merge,build without the edit segment When the hash is read Then no line is selected", () => {
     // Given the map itself with a line segment
     const hash = "#overview/factory=full/line=merge,build";

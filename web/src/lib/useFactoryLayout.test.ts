@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createApi } from "../api";
 import type { FactoryLayout } from "../types";
 import { strictFetch, type Answer, type SentRequest } from "./strictFetch";
-import { useFactoryLayout } from "./useFactoryLayout";
+import { useFactoryLayout, type FactoryLayoutState } from "./useFactoryLayout";
 
 const STORED: FactoryLayout = { pos: { plan: [1102, 259] }, lines: { "plan>build": { c: [[300, 400]] } } };
 
@@ -34,7 +34,7 @@ async function renderLoaded(stored: FactoryLayout, puts?: number[]) {
   return { ...hook, sent };
 }
 
-function drag(hook: Awaited<ReturnType<typeof renderLoaded>>, name: string, origin: [number, number], dx: number, dy: number, zoom = 100) {
+function drag(hook: { result: { current: FactoryLayoutState } }, name: string, origin: [number, number], dx: number, dy: number, zoom = 100) {
   act(() => hook.result.current.pressCard(name, origin, { button: 0, clientX: 100, clientY: 100 }, zoom));
   fireEvent.pointerMove(window, { clientX: 100 + dx, clientY: 100 + dy });
   fireEvent.pointerUp(window, { clientX: 100 + dx, clientY: 100 + dy });
@@ -176,5 +176,99 @@ describe("useFactoryLayout resetLayout", () => {
 
     // Then
     expect(hook.result.current.failedNames).toEqual([]);
+  });
+});
+
+// A server whose GET and PUT answers wait until the test releases them, in the order they were asked.
+function heldServer() {
+  const sent: SentRequest[] = [];
+  const held: { request: SentRequest; release: (answer: Answer) => void }[] = [];
+  const hold = (request: SentRequest) =>
+    new Promise<Answer>((release) => {
+      if (request.method !== "GET") sent.push(request);
+      held.push({ request, release });
+    });
+  const api = createApi(
+    strictFetch({
+      "GET /api/factories/core/layout": hold,
+      "PUT /api/factories/core/layout": hold,
+    }),
+  );
+  return { api, sent, held };
+}
+
+describe("useFactoryLayout before the layout is read", () => {
+  it("Given the layout GET not answered yet When a card is dragged Then the PUT waits and keeps what the server holds", async () => {
+    // Given a server holding a stored line and position, its GET still out
+    const server = heldServer();
+    const hook = renderHook(() => useFactoryLayout(server.api, "core", true));
+    await waitFor(() => expect(server.held).toHaveLength(1));
+
+    // When a card is dragged, then the GET answers
+    drag(hook, "fix", [10, 10], 60, 30);
+    expect(server.sent).toEqual([]);
+    server.held[0]!.release({ status: 200, body: STORED });
+
+    // Then the one PUT holds the stored layout with the new position
+    await waitFor(() => expect(server.sent).toHaveLength(1));
+    expect(server.sent[0]!.body).toEqual({ pos: { ...STORED.pos, fix: [70, 40] }, lines: STORED.lines });
+  });
+
+  it("Given the layout GET failed When a card is dragged Then the layout is read again before the PUT", async () => {
+    // Given a server whose first GET fails
+    const server = heldServer();
+    const hook = renderHook(() => useFactoryLayout(server.api, "core", true));
+    await waitFor(() => expect(server.held).toHaveLength(1));
+    server.held[0]!.release({ status: 500, body: {} });
+
+    // When a card is dragged, and the second GET answers the stored layout
+    drag(hook, "fix", [10, 10], 60, 30);
+    await waitFor(() => expect(server.held).toHaveLength(2));
+    server.held[1]!.release({ status: 200, body: STORED });
+
+    // Then the PUT keeps what the server holds
+    await waitFor(() => expect(server.sent).toHaveLength(1));
+    expect(server.sent[0]!.body).toEqual({ pos: { ...STORED.pos, fix: [70, 40] }, lines: STORED.lines });
+  });
+
+  it("Given the layout GET fails again When a card is dragged Then no PUT is sent and the card is named as failed", async () => {
+    // Given a server whose GETs fail
+    const server = heldServer();
+    const hook = renderHook(() => useFactoryLayout(server.api, "core", true));
+    await waitFor(() => expect(server.held).toHaveLength(1));
+    server.held[0]!.release({ status: 500, body: {} });
+
+    // When a card is dragged and the second GET fails too
+    drag(hook, "fix", [10, 10], 60, 30);
+    await waitFor(() => expect(server.held).toHaveLength(2));
+    server.held[1]!.release({ status: 500, body: {} });
+
+    // Then
+    await waitFor(() => expect(hook.result.current.failedNames).toEqual(["fix"]));
+    expect(server.sent).toEqual([]);
+  });
+});
+
+describe("useFactoryLayout overlapping saves", () => {
+  it("Given a card moved twice When the first PUT is taken and the second refused Then it is drawn at the first move", async () => {
+    // Given a read layout and a card moved once, its PUT still out
+    const server = heldServer();
+    const hook = renderHook(() => useFactoryLayout(server.api, "core", true));
+    await waitFor(() => expect(server.held).toHaveLength(1));
+    server.held[0]!.release({ status: 200, body: STORED });
+    await waitFor(() => expect(hook.result.current.layout).toEqual(STORED));
+    drag(hook, "plan", [1102, 259], 60, 0);
+    await waitFor(() => expect(server.sent).toHaveLength(1));
+
+    // When it is moved again before the answer, the first PUT is taken and the second refused
+    drag(hook, "plan", [1162, 259], 60, 0);
+    expect(server.sent).toHaveLength(1);
+    server.held[1]!.release({ status: 200, body: {} });
+    await waitFor(() => expect(server.sent).toHaveLength(2));
+    server.held[2]!.release({ status: 500, body: {} });
+
+    // Then the card is back at the first move, the one the server took
+    await waitFor(() => expect(hook.result.current.failedNames).toEqual(["plan"]));
+    expect(hook.result.current.layout?.pos.plan).toEqual([1162, 259]);
   });
 });

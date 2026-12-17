@@ -260,7 +260,7 @@ export function createApi(
 
     /**
      * GET /api/factories/{key}/layout: 200 `{ pos, lines }`, the stored card positions and line shapes (see
-     * FactoryLayout). Nothing stored, any other answer or no answer at all is null: the map draws its computed layout.
+     * FactoryLayout); nothing stored is empty. Any other answer or no answer at all is null, a failed read.
      */
     getFactoryLayout(key) {
       return fetchFactoryLayout(key, fetcher);

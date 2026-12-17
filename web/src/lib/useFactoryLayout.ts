@@ -18,14 +18,16 @@ const DRAG_THRESHOLD_PX = 3;
 
 interface Store {
   key: string;
+  /** True once the server's layout was read, or emptied by a reset; a save before that would overwrite it unseen. */
+  read: boolean;
   /** What the server holds, as far as its answers tell. */
   confirmed: FactoryLayout;
-  /** Positions sent and not answered yet. */
+  /** Positions waiting to be saved or out in a save. */
   sent: Positions;
   /** Positions the server refused while in edit mode; their cards are drawn at the confirmed spot. */
   failed: Positions;
   drag: { name: string; at: Point } | null;
-  /** Line shapes sent and not answered yet, by `<from>><to>`. */
+  /** Line shapes waiting to be saved or out in a save, by `<from>><to>`. */
   sentLines: Lines;
   lineDrag: { key: string; shape: LineShape } | null;
   /** The line whose last save the server refused, in edit mode; it is drawn on its confirmed shape. */
@@ -36,6 +38,7 @@ interface Store {
 const EMPTY: FactoryLayout = { pos: {}, lines: {} };
 const fresh = (key: string): Store => ({
   key,
+  read: false,
   confirmed: EMPTY,
   sent: {},
   failed: {},
@@ -104,52 +107,71 @@ export function useFactoryLayout(api: Api, key: string, editing: boolean): Facto
   const stopPress = useRef<(() => void) | null>(null);
   const dragEnded = useRef(false);
 
-  useEffect(() => {
-    let live = true;
-    update(() => fresh(key));
-    void api.getFactoryLayout(key).then((found) => {
-      if (live && found) update((s) => ({ ...s, confirmed: found }));
-    });
-    return () => {
-      live = false;
-    };
+  // Every read and write of the layout runs after the one before it: each PUT replaces the whole document, so two
+  // saves out at once could land in either order, and a save must start from what the server holds.
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const enqueue = useCallback(<T,>(op: () => Promise<T>): Promise<T> => {
+    const next = queue.current.then(op);
+    queue.current = next;
+    return next;
+  }, []);
+
+  const ensureRead = useCallback(async (): Promise<boolean> => {
+    if (current.current.key !== key) return false;
+    if (current.current.read) return true;
+    const found = await api.getFactoryLayout(key);
+    if (current.current.key !== key || found === null) return false;
+    if (!current.current.read) update((s) => ({ ...s, read: true, confirmed: found }));
+    return true;
   }, [api, key, update]);
 
+  useEffect(() => {
+    update(() => fresh(key));
+    queue.current = Promise.resolve();
+    void enqueue(ensureRead);
+  }, [key, update, enqueue, ensureRead]);
+
+  // Saves everything waiting, on top of what the server holds; what it carried is confirmed, or refused as a whole.
+  const flush = useCallback(async () => {
+    if (current.current.key !== key) return;
+    if (Object.keys(current.current.sent).length + Object.keys(current.current.sentLines).length === 0) return;
+    const ok = await ensureRead();
+    if (current.current.key !== key) return;
+    const carried = current.current;
+    const body = sentLayout(carried);
+    const saved = ok && (await api.saveFactoryLayout(key, body));
+    if (current.current.key !== key) return;
+    update((s) => {
+      // A card or line changed again while this save was out stays as the newer change, for the next save.
+      const names = Object.keys(carried.sent).filter((name) => s.sent[name] === carried.sent[name]);
+      const lines = Object.keys(carried.sentLines).filter((line) => s.sentLines[line] === carried.sentLines[line]);
+      const sent = without(s.sent, names);
+      const sentLines = without(s.sentLines, lines);
+      if (saved) {
+        const lineError = s.lineError !== null && lines.includes(s.lineError) ? null : s.lineError;
+        return { ...s, sent, sentLines, confirmed: body, lineError };
+      }
+      if (!editingNow.current) return { ...s, sent, sentLines };
+      const refused = Object.fromEntries(names.map((name) => [name, carried.sent[name]!]));
+      return { ...s, sent, sentLines, failed: { ...s.failed, ...refused }, lineError: lines.at(-1) ?? s.lineError };
+    });
+  }, [api, key, ensureRead, update]);
+
   const send = useCallback(
-    async (positions: Positions) => {
-      const before = current.current;
-      const body = withPositions(sentLayout(before), positions);
+    (positions: Positions) => {
       const names = Object.keys(positions);
       update((s) => ({ ...s, sent: { ...s.sent, ...positions }, failed: without(s.failed, names) }));
-      const ok = await api.saveFactoryLayout(key, body);
-      if (current.current.key !== key) return;
-      update((s) => {
-        // A card moved again while this save was out stays as the newer move.
-        const answered = names.filter((name) => s.sent[name] === positions[name]);
-        const sent = without(s.sent, answered);
-        const mine = Object.fromEntries(answered.map((name) => [name, positions[name]!]));
-        if (ok) return { ...s, sent, confirmed: withPositions(s.confirmed, mine) };
-        return { ...s, sent, failed: editingNow.current ? { ...s.failed, ...mine } : s.failed };
-      });
+      return enqueue(flush);
     },
-    [api, key, update],
+    [enqueue, flush, update],
   );
 
   const sendLine = useCallback(
-    async (line: string, shape: LineShape) => {
-      const body = withLines(sentLayout(current.current), { [line]: shape });
+    (line: string, shape: LineShape) => {
       update((s) => ({ ...s, sentLines: { ...s.sentLines, [line]: shape }, lineResetFailed: false }));
-      const ok = await api.saveFactoryLayout(key, body);
-      if (current.current.key !== key) return;
-      update((s) => {
-        // A line reshaped again while this save was out stays as the newer shape.
-        if (s.sentLines[line] !== shape) return s;
-        const sentLines = without(s.sentLines, [line]);
-        if (ok) return { ...s, sentLines, confirmed: withLines(s.confirmed, { [line]: shape }), lineError: s.lineError === line ? null : s.lineError };
-        return { ...s, sentLines, lineError: editingNow.current ? line : s.lineError };
-      });
+      return enqueue(flush);
     },
-    [api, key, update],
+    [enqueue, flush, update],
   );
 
   const endDrag = useCallback(() => {
@@ -234,27 +256,28 @@ export function useFactoryLayout(api: Api, key: string, editing: boolean): Facto
 
   const retry = () => void send(current.current.failed);
 
-  const resetLayout = async () => {
-    const ok = await api.resetFactoryLayout(key);
-    if (!ok || current.current.key !== key) return;
-    update((s) => ({ ...s, confirmed: EMPTY, sent: {}, failed: {}, sentLines: {}, lineError: null, lineResetFailed: false }));
-  };
+  const resetLayout = () =>
+    enqueue(async () => {
+      const ok = await api.resetFactoryLayout(key);
+      if (!ok || current.current.key !== key) return;
+      update((s) => ({ ...s, read: true, confirmed: EMPTY, failed: {}, lineError: null, lineResetFailed: false }));
+    });
 
-  const resetLine = async (line: string) => {
-    const ok = await api.deleteLayoutLine(key, line);
-    if (current.current.key !== key) return;
-    if (!ok) {
-      update((s) => ({ ...s, lineResetFailed: true }));
-      return;
-    }
-    update((s) => ({
-      ...s,
-      confirmed: { pos: s.confirmed.pos, lines: without(s.confirmed.lines, [line]) },
-      sentLines: without(s.sentLines, [line]),
-      lineError: s.lineError === line ? null : s.lineError,
-      lineResetFailed: false,
-    }));
-  };
+  const resetLine = (line: string) =>
+    enqueue(async () => {
+      const ok = await api.deleteLayoutLine(key, line);
+      if (current.current.key !== key) return;
+      if (!ok) {
+        update((s) => ({ ...s, lineResetFailed: true }));
+        return;
+      }
+      update((s) => ({
+        ...s,
+        confirmed: { pos: s.confirmed.pos, lines: without(s.confirmed.lines, [line]) },
+        lineError: s.lineError === line ? null : s.lineError,
+        lineResetFailed: false,
+      }));
+    });
 
   const shown = store.key === key ? store : fresh(key);
   return {

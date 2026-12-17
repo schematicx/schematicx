@@ -35,13 +35,15 @@ export function layoutFrom(body: unknown): FactoryLayout {
   return layout;
 }
 
-/** Loads the stored map layout of a factory. A missing, empty or failed layout is no layout (null); it never rejects. */
+/**
+ * Loads the stored map layout of a factory; nothing stored is an empty layout. A read that fails or is not a 2xx is
+ * null, which is not the same as empty: a save made from it would overwrite what the server holds. It never rejects.
+ */
 export async function fetchFactoryLayout(key: string, fetcher: Fetcher = (path, init) => fetch(path, init)): Promise<FactoryLayout | null> {
   try {
     const response = await fetcher(layoutPath(key));
     if (!response.ok) return null;
-    const layout = layoutFrom(await response.json());
-    return Object.keys(layout.pos).length + Object.keys(layout.lines).length > 0 ? layout : null;
+    return layoutFrom(await response.json());
   } catch {
     return null;
   }

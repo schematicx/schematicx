@@ -33,7 +33,7 @@ describe("fetchFactoryLayout", () => {
     expect(fetcher).toHaveBeenCalledWith("/api/factories/a%20b/layout");
   });
 
-  it("Given nothing is saved When fetched Then there is no layout", async () => {
+  it("Given nothing is saved When fetched Then the layout is empty", async () => {
     // Given
     const fetcher = answer({ pos: {}, lines: {} });
 
@@ -41,7 +41,7 @@ describe("fetchFactoryLayout", () => {
     const layout = await fetchFactoryLayout("core", fetcher);
 
     // Then
-    expect(layout).toBeNull();
+    expect(layout).toEqual({ pos: {}, lines: {} });
   });
 
   it("Given a 404 When fetched Then there is no layout", async () => {
@@ -156,8 +156,11 @@ describe("layoutFrom input shapes", () => {
     ["an array", [1, 2]],
     ["pos and lines that are not objects", { pos: [[1, 2]], lines: "x" }],
   ])("Given %s as the body When read Then the layout is empty", (_name, body) => {
-    // Given / When
-    const layout = layoutFrom(body);
+    // Given the body from the table
+    const input = body;
+
+    // When it is read
+    const layout = layoutFrom(input);
 
     // Then
     expect(layout).toEqual({ pos: {}, lines: {} });
@@ -187,7 +190,7 @@ describe("fetchFactoryLayout failures", () => {
     expect(layout).toBeNull();
   });
 
-  it("Given a layout with only malformed entries When fetched Then there is no layout", async () => {
+  it("Given a layout with only malformed entries When fetched Then the layout is empty", async () => {
     // Given
     const fetcher = answer({ pos: { fix: "x" }, lines: { "a>b": { c: "x" } } });
 
@@ -195,7 +198,7 @@ describe("fetchFactoryLayout failures", () => {
     const layout = await fetchFactoryLayout("core", fetcher);
 
     // Then
-    expect(layout).toBeNull();
+    expect(layout).toEqual({ pos: {}, lines: {} });
   });
 });
 

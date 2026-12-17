@@ -100,6 +100,17 @@ describe("FactoryMapPage line selection", () => {
     // Then
     expect(handle("a0")).toBeTruthy();
   });
+
+  it("Given the design's line=merge:build in edit mode When the page opens Then that line is selected", async () => {
+    // Given the stored layout server
+    const { server } = layoutServer();
+
+    // When the page opens on the hash with the ends joined by a colon
+    await mountEdit(server, "#overview/factory=full/edit/line=merge:build");
+
+    // Then the line's end handle is drawn
+    expect(handle("a1")).toBeTruthy();
+  });
 });
 
 describe("FactoryMapPage line shaping", () => {

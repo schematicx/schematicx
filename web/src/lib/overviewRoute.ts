@@ -41,7 +41,7 @@ const decode = (value: string): string => {
 
 /**
  * Reads `#overview[/factory=<key>][/edit][/zoom=<percent>][/station=<name>][/prompt=edit][/tab=raw][/tools=all][/connect]`
- * `[/line=<from>,<to>]`; null for any other hash.
+ * `[/line=<from>,<to>]` (or `<from>:<to>`); null for any other hash.
  */
 export function overviewRouteFromHash(hash: string): OverviewRoute | null {
   const parts = hash.split(/[/?]/);
@@ -51,7 +51,8 @@ export function overviewRouteFromHash(hash: string): OverviewRoute | null {
   const zoom = value("zoom");
   const station = value("station");
   const edit = parts.includes("edit");
-  const ends = value("line").split(",");
+  // The design's hashes join the ends with a colon, ours with a comma; both select the line.
+  const ends = value("line").split(/[,:]/);
   return {
     factory: factory === "" ? null : decode(factory),
     zoom: /^\d+$/.test(zoom) ? clampZoom(Number(zoom)) : null,

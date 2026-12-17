@@ -323,6 +323,7 @@ describe("stationMap", () => {
   });
 
   describe("a stored layout", () => {
+    const build0 = () => card(stationMap(STATIONS, EDGES), "build");
     const lines = (key: string, shape: LineShape): FactoryLayout => ({ pos: {}, lines: { [key]: shape } });
 
     it.each<[string, FactoryLayout, string, { x: number; y: number }]>([
@@ -361,6 +362,27 @@ describe("stationMap", () => {
 
       // Then
       expect(arrow(map, "merge", "build").points).toEqual(want);
+    });
+
+    it.each<[string, [number, number]]>([
+      ["a little lower", [build0().x, build0().y + 60]],
+      ["a little to the right", [build0().x + 37, build0().y]],
+      ["between rows and columns", [build0().x - 101, build0().y + 83]],
+    ])("Given build moved %s off its grid place When laid out Then each of its lines meets it on its edge at a right angle", (_name, at) => {
+      // Given
+      const layout: FactoryLayout = { pos: { build: at }, lines: {} };
+
+      // When
+      const map = stationMap(STATIONS, EDGES, layout);
+
+      // Then
+      const build = card(map, "build");
+      for (const a of map.arrows.filter((x) => x.from === "build" || x.to === "build")) {
+        const end = a.from === "build" ? a.points[0]! : a.points.at(-1)!;
+        expect(onEdge(build, end), `${a.from}>${a.to} ends at ${end.x},${end.y}`).toBe(true);
+        const square = a.points.slice(1).every((p, i) => p.x === a.points[i]!.x || p.y === a.points[i]!.y);
+        expect(square, `${a.from}>${a.to} is ${a.d}`).toBe(true);
+      }
     });
 
     it("Given a stored line for one edge When laid out Then the other edges keep their computed paths", () => {
