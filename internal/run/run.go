@@ -88,6 +88,8 @@ type Finish struct {
 	Next string
 	// ReviewedHead is the PR's head commit a passing review approved, "" for any other finish.
 	ReviewedHead string
+	// HoldFor is a waits_for value that holds the work item at its station once the run ends, "" for none.
+	HoldFor string
 }
 
 // Agent is one agent of a work item, its station and number, with its latest run's status, end, finish and provider.

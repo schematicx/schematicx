@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/schematicx/schematicx/internal/definition"
@@ -13,7 +15,8 @@ import (
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
-// Recreates FactoryTools.mergePr and RepoPolicies.policyFor of the old engine at 723c29a5, up to the policy check.
+// Recreates FactoryTools.mergePr and RepoPolicies.policyFor of the old engine at 723c29a5, up to the mergeability
+// check.
 
 const mergePRName = "merge_pr"
 
@@ -73,8 +76,83 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 			"call merge_pr again. Call finish with a summary that asks the person to merge PR #%d.", why, number,
 			number)}, nil
 	}
+	files, err := s.runner.Pulls.PullRequestFiles(ctx, s.run.Repo, number)
+	if err != nil {
+		return mergeRefused("merge_pr could not read the pull request's files: " + firstLine(err.Error(), err)), nil
+	}
+	if changesRepoSettings(files) {
+		return s.holdForAPerson(number), nil
+	}
+	if blocker := mergeBlocker(pr); blocker != "" {
+		return mergeRefused(fmt.Sprintf("pull request #%d cannot be merged now: %s", number, blocker)), nil
+	}
 	return mergeRefused(fmt.Sprintf("pull request #%d may be merged by the factory, but merge_pr's remaining gates "+
-		"(mergeability, review, approval and checks) are not built yet, so nothing is merged", number)), nil
+		"(review, approval and checks) are not built yet, so nothing is merged", number)), nil
+}
+
+func changesRepoSettings(files []github.PullRequestFile) bool {
+	for _, f := range files {
+		if f.Filename == repoyaml.Path || f.PreviousFilename == repoyaml.Path {
+			return true
+		}
+	}
+	return false
+}
+
+// holdForAPerson ends the run at the station's exit toward end, holding the work item until a person merges PR number
+// by hand, as a PR that edits the repo's settings must not merge itself under settings it wrote.
+func (s ToolSet) holdForAPerson(number int) ToolResult {
+	why := fmt.Sprintf("pull request #%d changes %s, so a PR cannot widen its own powers; a person merges it on GitHub",
+		number, repoyaml.Path)
+	box, ok := s.runner.finishBox(s.run.ID)
+	if !ok {
+		return runEnded
+	}
+	outcome, next, ok := exitToEnd(s.station)
+	if !ok {
+		return mergeRefused(why + fmt.Sprintf(", but %s has no exit to end to wait at", s.station.Name))
+	}
+	f := Finish{
+		Summary: withNextLine(why+".", next), Short: "waits for a person to merge", Outcome: outcome, Next: next,
+		HoldFor: WaitPRMerged,
+	}
+	if !box.set(f) {
+		return runEnded
+	}
+	return mergeRefused(why + ". The run is over and the work item waits for the merge: end your turn without " +
+		"another tool call")
+}
+
+// exitToEnd is the outcome and station of station's exit toward End: its one exit, or the first outcome, by name, that
+// leads to End.
+func exitToEnd(station definition.Station) (outcome, next string, ok bool) {
+	if station.Next.Station != "" {
+		return "", station.Next.Station, true
+	}
+	for _, key := range slices.Sorted(maps.Keys(station.Next.Outcomes)) {
+		if station.Next.Outcomes[key] == End {
+			return key, End, true
+		}
+	}
+	return "", "", false
+}
+
+// mergeBlocker is why GitHub would not merge pr now, or "" when nothing stands in the way.
+// Recreates domain/merge/MergeReadiness.kt of the old engine at 723c29a5.
+func mergeBlocker(pr github.PullRequest) string {
+	switch {
+	case pr.State != "open":
+		return fmt.Sprintf("it is %s, not open", pr.State)
+	case pr.Draft:
+		return "it is still a draft"
+	case (pr.Mergeable != nil && !*pr.Mergeable) || pr.MergeableState == "dirty":
+		return "it has conflicts with its base"
+	case pr.Mergeable == nil:
+		return "GitHub has not said yet whether it can merge"
+	case pr.HeadSHA == "":
+		return "GitHub gave no head commit to pin the merge to"
+	}
+	return ""
 }
 
 // isWorkItemBranch reports whether branch is the work item ref's own branch: its prefix, and not a spawn's.
