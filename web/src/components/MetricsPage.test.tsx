@@ -265,9 +265,9 @@ describe("Metrics page", () => {
   it("Given a factory with no PR spending at the station When both are picked Then the page says so and shows no change", () => {
     // Given
     const prs = [pr(at(22), { build: 60_000 }, { factory: "bugs" })];
+    mount(prs, { factory: "bugs", station: "build" });
 
     // When
-    mount(prs, { factory: "bugs", station: "build" });
     fireEvent.click(screen.getByTestId("metrics-factory"));
     fireEvent.click(screen.getByTestId("metrics-factory-core"));
 
@@ -289,8 +289,11 @@ describe("Metrics page", () => {
   });
 
   it("Given the menu open on the last 2 weeks When drawn Then 10 and 23 Nov end the range, the line reads its 14 days and Custom is unchecked", () => {
+    // Given
+    const prs = [pr(at(1, 12, 8), { build: 1 })];
+
     // When
-    mount([pr(at(1, 12, 8), { build: 1 })], { menu: "period" });
+    mount(prs, { menu: "period" });
 
     // Then
     const ends = ["metrics-day-2026-11-10", "metrics-day-2026-11-23"].map((id) => screen.getByTestId(id).classList.contains("end"));
@@ -301,8 +304,11 @@ describe("Metrics page", () => {
   });
 
   it("Given the menu open on a range When drawn Then Custom is checked and no preset is", () => {
+    // Given
+    const prs = [pr(at(1), { build: 1 })];
+
     // When
-    mount([pr(at(1), { build: 1 })], { period: "2026-11-12..2026-11-16", menu: "period" });
+    mount(prs, { period: "2026-11-12..2026-11-16", menu: "period" });
 
     // Then
     const checked = ["7d", "14d", "30d", "custom"].map((key) => screen.getByTestId(`metrics-period-${key}`).getAttribute("aria-checked"));
@@ -310,8 +316,11 @@ describe("Metrics page", () => {
   });
 
   it("Given a backwards range, shown as the last 2 weeks When the menu is open Then Last 2 weeks is checked and Custom is not", () => {
+    // Given
+    const prs = [pr(at(1), { build: 1 })];
+
     // When
-    mount([pr(at(1), { build: 1 })], { period: "2026-11-16..2026-11-12", menu: "period" });
+    mount(prs, { period: "2026-11-16..2026-11-12", menu: "period" });
 
     // Then
     const checked = ["7d", "14d", "30d", "custom"].map((key) => screen.getByTestId(`metrics-period-${key}`).getAttribute("aria-checked"));
@@ -319,24 +328,33 @@ describe("Metrics page", () => {
   });
 
   it("Given a one-day range When the menu is open Then the line under the months says 1 day", () => {
+    // Given
+    const prs = [pr(at(1), { build: 1 })];
+
     // When
-    mount([pr(at(1), { build: 1 })], { period: "2026-11-12..2026-11-12", menu: "period" });
+    mount(prs, { period: "2026-11-12..2026-11-12", menu: "period" });
 
     // Then
     expect(text("metrics-calendar-range")).toBe("12 Nov – 12 Nov · 1 day");
   });
 
   it("Given the menu open on the default months When drawn Then › is disabled because November holds today", () => {
+    // Given
+    const prs = [pr(at(25, 12, 8), { build: 1 })];
+
     // When
-    mount([pr(at(25, 12, 8), { build: 1 })], { menu: "period" });
+    mount(prs, { menu: "period" });
 
     // Then
     expect([screen.getByTestId("metrics-month-prev").hasAttribute("disabled"), screen.getByTestId("metrics-month-next").hasAttribute("disabled")]).toEqual([false, true]);
   });
 
   it("Given a history from 25 Sep and the menu on September and October When drawn Then ‹ is disabled and › is not", () => {
+    // Given
+    const prs = [pr(at(25, 12, 8), { build: 1 })];
+
     // When
-    mount([pr(at(25, 12, 8), { build: 1 })], { menu: "period", month: "2026-10" });
+    mount(prs, { menu: "period", month: "2026-10" });
 
     // Then
     expect([screen.getByTestId("metrics-month-prev").hasAttribute("disabled"), screen.getByTestId("metrics-month-next").hasAttribute("disabled")]).toEqual([true, false]);
@@ -490,8 +508,11 @@ describe("Metrics page", () => {
   });
 
   it("Given the period menu When open Then it has no From or To field", () => {
+    // Given
+    const prs = [pr(at(1), { build: 1 })];
+
     // When
-    mount([pr(at(1), { build: 1 })], { menu: "period" });
+    mount(prs, { menu: "period" });
 
     // Then
     expect([screen.queryByTestId("metrics-from"), screen.queryByTestId("metrics-to")]).toEqual([null, null]);
@@ -706,24 +727,33 @@ describe("Metrics page", () => {
   });
 
   it("Given the weighted median line When opened Then the legend names the weighted median", () => {
+    // Given
+    const prs = [pr(at(22), { build: 60_000 })];
+
     // When
-    mount([pr(at(22), { build: 60_000 })], { line: "weighted-median" });
+    mount(prs, { line: "weighted-median" });
 
     // Then
     expect(text("metrics-legend")).toContain("3-day median, weighted by lines");
   });
 
   it("Given the median line When opened Then the legend names the plain median", () => {
+    // Given
+    const prs = [pr(at(22), { build: 60_000 })];
+
     // When
-    mount([pr(at(22), { build: 60_000 })], { line: "median" });
+    mount(prs, { line: "median" });
 
     // Then
     expect(text("metrics-legend")).toMatch(/3-day median$/);
   });
 
   it("Given the line off When opened Then the chart has no trend and the legend no line entry", () => {
+    // Given
+    const prs = [pr(at(21), { build: 60_000 }), pr(at(22), { build: 90_000 })];
+
     // When
-    const { container } = mount([pr(at(21), { build: 60_000 }), pr(at(22), { build: 90_000 })], { line: "off" });
+    const { container } = mount(prs, { line: "off" });
 
     // Then
     expect(screen.queryByTestId("metrics-trend")).toBeNull();
@@ -731,8 +761,11 @@ describe("Metrics page", () => {
   });
 
   it("Given the page When opened Then the Line button sits in the options row and reads Ratio", () => {
+    // Given
+    const prs = [pr(at(22), { build: 60_000 })];
+
     // When
-    mount([pr(at(22), { build: 60_000 })]);
+    mount(prs);
 
     // Then
     expect(screen.getByTestId("metrics-options").contains(screen.getByTestId("metrics-line"))).toBe(true);
@@ -816,8 +849,11 @@ describe("Metrics page", () => {
   });
 
   it("Given the page When opened Then Linear / Log and Small PRs sit in the options row, not the filter row", () => {
+    // Given
+    const prs = [pr(at(22), { build: 60_000 })];
+
     // When
-    const { container } = mount([pr(at(22), { build: 60_000 })]);
+    const { container } = mount(prs);
 
     // Then
     const options = screen.getByTestId("metrics-options");

@@ -63,28 +63,37 @@ describe("the measure", () => {
   });
 
   it("Given values with weights When taking the weighted median Then it is the value holding the middle of the weight", () => {
-    // When
-    const median = weightedMedian([
+    // Given
+    const values = [
       { value: 10, weight: 1 },
       { value: 50, weight: 1 },
       { value: 30, weight: 5 },
-    ]);
+    ];
+
+    // When
+    const median = weightedMedian(values);
 
     // Then
     expect(median).toBe(30);
   });
 
   it("Given equal weights split evenly When taking the weighted median Then it is the value at which the sum reaches half", () => {
+    // Given
+    const values = [80, 10, 40, 20].map((value) => ({ value, weight: 3 }));
+
     // When
-    const median = weightedMedian([80, 10, 40, 20].map((value) => ({ value, weight: 3 })));
+    const median = weightedMedian(values);
 
     // Then
     expect(median).toBe(20);
   });
 
   it("Given the design's sample When listing its merged PRs Then some changed fewer than 20 lines", () => {
+    // Given
+    const repo = "o/r";
+
     // When
-    const prs = sampleUsage(NOW, "o/r");
+    const prs = sampleUsage(NOW, repo);
 
     // Then
     expect(prs.some((p) => p.changedLines < 20)).toBe(true);
@@ -126,8 +135,11 @@ describe("the measure", () => {
   });
 
   it("Given no PR before the period When summarised Then there is no change figure", () => {
+    // Given
+    const prs = [pr(at(20), 91_000)];
+
     // When
-    const summary = usageSummary([pr(at(20), 91_000)], { factory: null, station: null }, "7d", NOW, "ratio");
+    const summary = usageSummary(prs, { factory: null, station: null }, "7d", NOW, "ratio");
 
     // Then
     expect([summary.before, summary.change]).toEqual([null, null]);
@@ -188,24 +200,33 @@ describe("the trend line", () => {
   const lastDays = () => [pr(at(22, 10), 40_000), pr(at(22, 12), 60_000), pr(at(23, 9), 200_000, { changedLines: 300 }), pr(at(23, 11), 100_000)];
 
   it("Given three values When taking the plain median Then it is the middle one", () => {
+    // Given
+    const values = [30, 10, 20];
+
     // When
-    const middle = median([30, 10, 20]);
+    const middle = median(values);
 
     // Then
     expect(middle).toBe(20);
   });
 
   it("Given four values When taking the plain median Then it is the mean of the middle two", () => {
+    // Given
+    const values = [40, 10, 30, 20];
+
     // When
-    const middle = median([40, 10, 30, 20]);
+    const middle = median(values);
 
     // Then
     expect(middle).toBe(25);
   });
 
   it("Given no values When taking the plain median Then there is none", () => {
+    // Given
+    const values: number[] = [];
+
     // When
-    const middle = median([]);
+    const middle = median(values);
 
     // Then
     expect(middle).toBeNull();
@@ -234,8 +255,11 @@ describe("the trend line", () => {
   });
 
   it("Given only PRs under 20 lines When taking their ratio Then there is none", () => {
+    // Given
+    const points = [point(900_000, 10)];
+
     // When
-    const ratio = usageRatio([point(900_000, 10)]);
+    const ratio = usageRatio(points);
 
     // Then
     expect(ratio).toBeNull();
@@ -254,40 +278,56 @@ describe("the trend line", () => {
   });
 
   it("Given four PRs in the last 3 days When summarised with the ratio line Then its last point is their tokens per 100 lines", () => {
+    // Given
+    const prs = lastDays();
+
     // When
-    const { trend } = usageSummary(lastDays(), all, "7d", NOW, "ratio");
+    const { trend } = usageSummary(prs, all, "7d", NOW, "ratio");
 
     // Then
     expect(trend.at(-1)![1]).toBeCloseTo(133_333.33, 1);
   });
 
   it("Given four PRs in the last 3 days When summarised with the weighted median line Then its last point holds the middle line", () => {
+    // Given
+    const prs = lastDays();
+
     // When
-    const { trend } = usageSummary(lastDays(), all, "7d", NOW, "weighted-median");
+    const { trend } = usageSummary(prs, all, "7d", NOW, "weighted-median");
 
     // Then
     expect(trend.at(-1)![1]).toBe(100_000);
   });
 
   it("Given four PRs in the last 3 days When summarised with the median line Then its last point is the mean of the middle two values", () => {
+    // Given
+    const prs = lastDays();
+
     // When
-    const { trend } = usageSummary(lastDays(), all, "7d", NOW, "median");
+    const { trend } = usageSummary(prs, all, "7d", NOW, "median");
 
     // Then
     expect(trend.at(-1)![1]).toBe(80_000);
   });
 
   it("Given four PRs in the last 3 days When summarised with the line off Then there is no trend", () => {
+    // Given
+    const prs = lastDays();
+
     // When
-    const { trend } = usageSummary(lastDays(), all, "7d", NOW, "off");
+    const { trend } = usageSummary(prs, all, "7d", NOW, "off");
 
     // Then
     expect(trend).toEqual([]);
   });
 
   it("Given four PRs in the last 3 days When summarised with each line Then the headline median is the weighted one every time", () => {
+    // Given
+    const prs = lastDays();
+    const lines = ["ratio", "weighted-median", "median", "off"] as const;
+
     // When
-    const medians = (["ratio", "weighted-median", "median", "off"] as const).map((line) => usageSummary(lastDays(), all, "7d", NOW, line).median);
+    const medians = lines.map((line) => usageSummary(prs, all, "7d", NOW, line).median);
 
     // Then
     expect(medians).toEqual([100_000, 100_000, 100_000, 100_000]);
@@ -366,40 +406,55 @@ describe("the period", () => {
   const history = [pr(at(1), 1)];
 
   it("Given a preset When read Then it ends today and spans its days", () => {
+    // Given
+    const period = "30d";
+
     // When
-    const range = usageRange("30d", NOW, history);
+    const range = usageRange(period, NOW, history);
 
     // Then
     expect([range.first, range.last, range.days]).toEqual([day(25, 9), day(23), 30]);
   });
 
   it("Given a range inside the history When read Then it is taken as it is", () => {
+    // Given
+    const period = "2026-11-12..2026-11-16";
+
     // When
-    const range = usageRange("2026-11-12..2026-11-16", NOW, history);
+    const range = usageRange(period, NOW, history);
 
     // Then
     expect([range.first, range.last, range.days]).toEqual([day(12), day(16), 5]);
   });
 
   it("Given ranges backwards, before the history, past today or unreadable When read Then each is the last 2 weeks", () => {
+    // Given
+    const periods = ["2026-11-16..2026-11-12", "2026-10-01..2026-11-05", "2026-11-20..2026-11-30", "2026-11-31..2026-12-01", "90d"];
+
     // When
-    const ranges = ["2026-11-16..2026-11-12", "2026-10-01..2026-11-05", "2026-11-20..2026-11-30", "2026-11-31..2026-12-01", "90d"].map((p) => usageRange(p, NOW, history));
+    const ranges = periods.map((p) => usageRange(p, NOW, history));
 
     // Then
     expect(ranges.every((r) => r.first === day(10) && r.last === day(23))).toBe(true);
   });
 
   it("Given a range When written as a route value Then it is two ISO days", () => {
+    // Given
+    const [first, last] = [day(12), day(16)];
+
     // When
-    const key = rangeKey(day(12), day(16));
+    const key = rangeKey(first, last);
 
     // Then
     expect(key).toBe("2026-11-12..2026-11-16");
   });
 
   it("Given 7, 14 and 30 days When labelling the x axis Then every day, every second and every fifth are named, counted back from the last", () => {
+    // Given
+    const spans = [7, 14, 30];
+
     // When
-    const labelled = [7, 14, 30].map(axisDays);
+    const labelled = spans.map(axisDays);
 
     // Then
     expect(labelled).toEqual([
@@ -410,16 +465,22 @@ describe("the period", () => {
   });
 
   it("Given 60 days When labelling the x axis Then every tenth day is named, counted back from the last", () => {
+    // Given
+    const days = 60;
+
     // When
-    const labelled = axisDays(60);
+    const labelled = axisDays(days);
 
     // Then
     expect(labelled).toEqual([59, 49, 39, 29, 19, 9]);
   });
 
   it("Given 31 days When labelling the x axis Then it still names every fifth day", () => {
+    // Given
+    const days = 31;
+
     // When
-    const labelled = axisDays(31);
+    const labelled = axisDays(days);
 
     // Then
     expect(labelled).toEqual([30, 25, 20, 15, 10, 5, 0]);
@@ -431,8 +492,11 @@ describe("the calendar", () => {
   const lastTwoWeeks = { period: "14d", first: day(10), last: day(23), days: 14 };
 
   it("Given November 2026 When laid out in weeks Then 6 blanks precede the Sunday the 1st and its 30 days follow", () => {
+    // Given
+    const month = "2026-11";
+
     // When
-    const weeks = monthWeeks("2026-11");
+    const weeks = monthWeeks(month);
 
     // Then
     const cells = weeks.flat();
@@ -441,32 +505,44 @@ describe("the calendar", () => {
   });
 
   it("Given a history from 25 Sep When asked about days around it Then the day before the oldest merge and tomorrow are outside", () => {
+    // Given
+    const days = [day(24, 8), day(25, 8), day(23), day(24)];
+
     // When
-    const inside = [day(24, 8), day(25, 8), day(23), day(24)].map((d) => inHistory(d, NOW, history));
+    const inside = days.map((d) => inHistory(d, NOW, history));
 
     // Then
     expect(inside).toEqual([false, true, true, false]);
   });
 
   it("Given no month in the route When the calendar opens on the last 2 weeks Then it shows October and November, › off", () => {
+    // Given
+    const month = null;
+
     // When
-    const months = calendarMonths(lastTwoWeeks, null, NOW, history);
+    const months = calendarMonths(lastTwoWeeks, month, NOW, history);
 
     // Then
     expect(months).toEqual({ left: "2026-10", right: "2026-11", canPrev: true, canNext: false });
   });
 
   it("Given October as the route's month When the calendar opens Then it shows September and October with ‹ off at the oldest merge", () => {
+    // Given
+    const month = "2026-10";
+
     // When
-    const months = calendarMonths(lastTwoWeeks, "2026-10", NOW, history);
+    const months = calendarMonths(lastTwoWeeks, month, NOW, history);
 
     // Then
     expect(months).toEqual({ left: "2026-09", right: "2026-10", canPrev: false, canNext: true });
   });
 
   it("Given a month outside the history When the calendar opens Then it is held between the oldest merge's month and today's", () => {
+    // Given
+    const outside = ["2026-03", "2027-02"];
+
     // When
-    const months = ["2026-03", "2027-02"].map((month) => calendarMonths(lastTwoWeeks, month, NOW, history).right);
+    const months = outside.map((month) => calendarMonths(lastTwoWeeks, month, NOW, history).right);
 
     // Then
     expect(months).toEqual(["2026-10", "2026-11"]);
@@ -475,8 +551,11 @@ describe("the calendar", () => {
 
 describe("the scale and the words", () => {
   it("Given values from 30k to 150k When scaled Then it runs from the lowest ÷ 1.4 to the highest × 1.4 with the gridlines inside", () => {
+    // Given
+    const values = [30_000, 150_000];
+
     // When
-    const scale = logScale([30_000, 150_000]);
+    const scale = logScale(values);
 
     // Then
     expect(scale.ticks).toEqual([25_000, 50_000, 100_000, 200_000]);
@@ -519,56 +598,77 @@ describe("the scale and the words", () => {
   });
 
   it("Given values over a wide spread When scaled Then more than six gridlines thin to every other one", () => {
+    // Given
+    const values = [800, 900_000];
+
     // When
-    const scale = logScale([800, 900_000]);
+    const scale = logScale(values);
 
     // Then
     expect(scale.ticks).toEqual([1_000, 5_000, 25_000, 100_000, 400_000]);
   });
 
   it("Given a highest value of 92k When scaled linearly Then it steps by 20k from 0 to 100k", () => {
+    // Given
+    const values = [3_000, 41_000, 92_000];
+
     // When
-    const scale = linearScale([3_000, 41_000, 92_000]);
+    const scale = linearScale(values);
 
     // Then
     expect(scale).toEqual({ min: 0, max: 100_000, ticks: [0, 20_000, 40_000, 60_000, 80_000, 100_000] });
   });
 
   it("Given a highest value of exactly 100k When scaled linearly Then the max is 100k", () => {
+    // Given
+    const values = [10_000, 100_000];
+
     // When
-    const scale = linearScale([10_000, 100_000]);
+    const scale = linearScale(values);
 
     // Then
     expect(scale.max).toBe(100_000);
   });
 
   it("Given a highest value of 4.2M When scaled linearly Then it steps by 1000k up to 5M", () => {
+    // Given
+    const values = [4_200_000];
+
     // When
-    const scale = linearScale([4_200_000]);
+    const scale = linearScale(values);
 
     // Then
     expect(scale.ticks).toEqual([0, 1_000_000, 2_000_000, 3_000_000, 4_000_000, 5_000_000]);
   });
 
   it("Given a highest value just over six steps of 2.5k When scaled linearly Then it takes the 5k step", () => {
+    // Given
+    const values = [15_001];
+
     // When
-    const scale = linearScale([15_001]);
+    const scale = linearScale(values);
 
     // Then
     expect(scale.ticks).toEqual([0, 5_000, 10_000, 15_000, 20_000]);
   });
 
   it("Given a highest value of exactly six steps of 2.5k When scaled linearly Then it keeps the 2.5k step", () => {
+    // Given
+    const values = [15_000];
+
     // When
-    const scale = linearScale([15_000]);
+    const scale = linearScale(values);
 
     // Then
     expect(scale.ticks).toEqual([0, 2_500, 5_000, 7_500, 10_000, 12_500, 15_000]);
   });
 
   it("Given token counts When written Then they read in k under a million and in M above", () => {
+    // Given
+    const counts = [4_500, 86_400, 1_234_000, 2_000_000];
+
     // When
-    const words = [4_500, 86_400, 1_234_000, 2_000_000].map(tokensLabel);
+    const words = counts.map(tokensLabel);
 
     // Then
     expect(words).toEqual(["4.5k", "86k", "1.2M", "2M"]);
@@ -611,32 +711,44 @@ describe("the route", () => {
   });
 
   it("Given a hash with every part When read Then each is taken", () => {
+    // Given
+    const hash = "#metrics/factory=bugs/station=build/period=2026-11-12..2026-11-16/period-menu";
+
     // When
-    const route = metricsRouteFromHash("#metrics/factory=bugs/station=build/period=2026-11-12..2026-11-16/period-menu");
+    const route = metricsRouteFromHash(hash);
 
     // Then
     expect(route).toEqual({ factory: "bugs", station: "build", period: "2026-11-12..2026-11-16", menu: "period", scale: "linear", small: "show", line: "ratio", window: 3, month: null, start: null, hover: null });
   });
 
   it("Given the default route When written Then it is plain #metrics", () => {
+    // Given
+    const route = { factory: null, station: null, period: "14d", menu: null, scale: "linear", small: "show", line: "ratio", window: 3, month: null, start: null, hover: null } as const;
+
     // When
-    const hash = metricsHash({ factory: null, station: null, period: "14d", menu: null, scale: "linear", small: "show", line: "ratio", window: 3, month: null, start: null, hover: null });
+    const hash = metricsHash(route);
 
     // Then
     expect(hash).toBe("#metrics");
   });
 
   it("Given a filtered route with a menu open When written Then the hash names the factory, station, period and menu", () => {
+    // Given
+    const route = { factory: "bugs", station: "build", period: "7d", menu: "station", scale: "linear", small: "show", line: "ratio", window: 3, month: null, start: null, hover: null } as const;
+
     // When
-    const hash = metricsHash({ factory: "bugs", station: "build", period: "7d", menu: "station", scale: "linear", small: "show", line: "ratio", window: 3, month: null, start: null, hover: null });
+    const hash = metricsHash(route);
 
     // Then
     expect(hash).toBe("#metrics/factory=bugs/station=build/period=7d/station-menu");
   });
 
   it("Given a factory and station named with a slash and a space When written Then the names are percent-encoded", () => {
+    // Given
+    const route = { factory: "a/b", station: "code review", period: "14d", menu: null, scale: "linear", small: "show", line: "ratio", window: 3, month: null, start: null, hover: null } as const;
+
     // When
-    const hash = metricsHash({ factory: "a/b", station: "code review", period: "14d", menu: null, scale: "linear", small: "show", line: "ratio", window: 3, month: null, start: null, hover: null });
+    const hash = metricsHash(route);
 
     // Then
     expect(hash).toBe("#metrics/factory=a%2Fb/station=code%20review");
@@ -654,56 +766,77 @@ describe("the route", () => {
   });
 
   it("Given a hash with the factory menu open When read Then the menu is the factory's", () => {
+    // Given
+    const hash = "#metrics/factory-menu";
+
     // When
-    const route = metricsRouteFromHash("#metrics/factory-menu");
+    const route = metricsRouteFromHash(hash);
 
     // Then
     expect(route).toEqual({ factory: null, station: null, period: "14d", menu: "factory", scale: "linear", small: "show", line: "ratio", window: 3, month: null, start: null, hover: null });
   });
 
   it("Given a hash with a station and the station menu open When read Then the station is kept and the menu is the station's", () => {
+    // Given
+    const hash = "#metrics/station=build/station-menu";
+
     // When
-    const route = metricsRouteFromHash("#metrics/station=build/station-menu");
+    const route = metricsRouteFromHash(hash);
 
     // Then
     expect(route).toEqual({ factory: null, station: "build", period: "14d", menu: "station", scale: "linear", small: "show", line: "ratio", window: 3, month: null, start: null, hover: null });
   });
 
   it("Given a hash with a factory, a period and the period menu When read Then the factory, period and menu are taken", () => {
+    // Given
+    const hash = "#metrics/factory=core/period=7d/period-menu";
+
     // When
-    const route = metricsRouteFromHash("#metrics/factory=core/period=7d/period-menu");
+    const route = metricsRouteFromHash(hash);
 
     // Then
     expect(route).toEqual({ factory: "core", station: null, period: "7d", menu: "period", scale: "linear", small: "show", line: "ratio", window: 3, month: null, start: null, hover: null });
   });
 
   it("Given a hash with a station, the log scale and the station menu When read Then the scale is log", () => {
+    // Given
+    const hash = "#metrics/station=spec/scale=log/station-menu";
+
     // When
-    const route = metricsRouteFromHash("#metrics/station=spec/scale=log/station-menu");
+    const route = metricsRouteFromHash(hash);
 
     // Then
     expect(route).toEqual({ factory: null, station: "spec", period: "14d", menu: "station", scale: "log", small: "show", line: "ratio", window: 3, month: null, start: null, hover: null });
   });
 
   it("Given a route on the log scale with a period and a menu When written Then scale=log follows the period and precedes the menu", () => {
+    // Given
+    const route = { factory: null, station: "spec", period: "7d", menu: "factory", scale: "log", small: "show", line: "ratio", window: 3, month: null, start: null, hover: null } as const;
+
     // When
-    const hash = metricsHash({ factory: null, station: "spec", period: "7d", menu: "factory", scale: "log", small: "show", line: "ratio", window: 3, month: null, start: null, hover: null });
+    const hash = metricsHash(route);
 
     // Then
     expect(hash).toBe("#metrics/station=spec/period=7d/scale=log/factory-menu");
   });
 
   it("Given the start route When written Then the hash is plain #metrics with no small segment", () => {
+    // Given
+    const route = METRICS_START;
+
     // When
-    const hash = metricsHash(METRICS_START);
+    const hash = metricsHash(route);
 
     // Then
     expect(hash).toBe("#metrics");
   });
 
   it("Given a route hiding small PRs on the log scale When written Then small=hide follows scale=log", () => {
+    // Given
+    const route = { ...METRICS_START, scale: "log", small: "hide" } as const;
+
     // When
-    const hash = metricsHash({ ...METRICS_START, scale: "log", small: "hide" });
+    const hash = metricsHash(route);
 
     // Then
     expect(hash).toBe("#metrics/scale=log/small=hide");
@@ -721,24 +854,33 @@ describe("the route", () => {
   });
 
   it("Given a hash with small set to anything but hide When read Then small PRs are shown", () => {
+    // Given
+    const hash = "#metrics/small=yes";
+
     // When
-    const route = metricsRouteFromHash("#metrics/small=yes");
+    const route = metricsRouteFromHash(hash);
 
     // Then
     expect(route?.small).toBe("show");
   });
 
   it("Given a hash with hover=12 When read Then hover is 12", () => {
+    // Given
+    const hash = "#metrics/hover=12";
+
     // When
-    const route = metricsRouteFromHash("#metrics/hover=12");
+    const route = metricsRouteFromHash(hash);
 
     // Then
     expect(route?.hover).toBe(12);
   });
 
   it("Given hashes with hover set to a word, a negative number, zero or a fraction When read Then hover is null", () => {
+    // Given
+    const hashes = ["abc", "-1", "0", "1.5"].map((value) => `#metrics/hover=${value}`);
+
     // When
-    const hovers = ["abc", "-1", "0", "1.5"].map((value) => metricsRouteFromHash(`#metrics/hover=${value}`)?.hover);
+    const hovers = hashes.map((hash) => metricsRouteFromHash(hash)?.hover);
 
     // Then
     expect(hovers).toEqual([null, null, null, null]);
@@ -789,112 +931,154 @@ describe("the route", () => {
   });
 
   it("Given the 3-day window When written Then the hash has no window segment", () => {
+    // Given
+    const route = { ...METRICS_START, window: 3 } as const;
+
     // When
-    const hash = metricsHash({ ...METRICS_START, window: 3 });
+    const hash = metricsHash(route);
 
     // Then
     expect(hash).toBe("#metrics");
   });
 
   it("Given a median line on a 7-day window with the Window menu When written Then window= follows line= and precedes the menu", () => {
+    // Given
+    const route = { ...METRICS_START, line: "median", window: 7, menu: "window" } as const;
+
     // When
-    const hash = metricsHash({ ...METRICS_START, line: "median", window: 7, menu: "window" });
+    const hash = metricsHash(route);
 
     // Then
     expect(hash).toBe("#metrics/line=median/window=7/window-menu");
   });
 
   it("Given a hash with a window of 5 days When read Then the window is 3 days", () => {
+    // Given
+    const hash = "#metrics/window=5";
+
     // When
-    const route = metricsRouteFromHash("#metrics/window=5");
+    const route = metricsRouteFromHash(hash);
 
     // Then
     expect(route?.window).toBe(3);
   });
 
   it("Given the ratio line When written Then the hash has no line segment", () => {
+    // Given
+    const route = { ...METRICS_START, line: "ratio" } as const;
+
     // When
-    const hash = metricsHash({ ...METRICS_START, line: "ratio" });
+    const hash = metricsHash(route);
 
     // Then
     expect(hash).toBe("#metrics");
   });
 
   it("Given a route hiding small PRs on the median line with the Line menu When written Then line= follows small=hide and precedes the menu", () => {
+    // Given
+    const route = { ...METRICS_START, small: "hide", line: "median", menu: "line" } as const;
+
     // When
-    const hash = metricsHash({ ...METRICS_START, small: "hide", line: "median", menu: "line" });
+    const hash = metricsHash(route);
 
     // Then
     expect(hash).toBe("#metrics/small=hide/line=median/line-menu");
   });
 
   it("Given a hash with an unknown line When read Then the line is the ratio", () => {
+    // Given
+    const hash = "#metrics/line=bogus";
+
     // When
-    const route = metricsRouteFromHash("#metrics/line=bogus");
+    const route = metricsRouteFromHash(hash);
 
     // Then
     expect(route?.line).toBe("ratio");
   });
 
   it("Given a hash with the period menu and a month When read Then the month is taken", () => {
+    // Given
+    const hash = "#metrics/period-menu/month=2026-10";
+
     // When
-    const route = metricsRouteFromHash("#metrics/period-menu/month=2026-10");
+    const route = metricsRouteFromHash(hash);
 
     // Then
     expect(route).toEqual({ factory: null, station: null, period: "14d", menu: "period", scale: "linear", small: "show", line: "ratio", window: 3, month: "2026-10", start: null, hover: null });
   });
 
   it("Given a hash with a month that is no month When read Then the month is unset", () => {
+    // Given
+    const hash = "#metrics/period-menu/month=2026-13";
+
     // When
-    const route = metricsRouteFromHash("#metrics/period-menu/month=2026-13");
+    const route = metricsRouteFromHash(hash);
 
     // Then
     expect(route?.month).toBeNull();
   });
 
   it("Given a route with the period menu and a month When written Then month= follows the menu", () => {
+    // Given
+    const route = { factory: null, station: null, period: "14d", menu: "period", scale: "linear", small: "show", line: "ratio", window: 3, month: "2026-10", start: null, hover: null } as const;
+
     // When
-    const hash = metricsHash({ factory: null, station: null, period: "14d", menu: "period", scale: "linear", small: "show", line: "ratio", window: 3, month: "2026-10", start: null, hover: null });
+    const hash = metricsHash(route);
 
     // Then
     expect(hash).toBe("#metrics/period-menu/month=2026-10");
   });
 
   it("Given a hash with the period menu and a start day When read Then the start is taken", () => {
+    // Given
+    const hash = "#metrics/period-menu/start=2026-11-03";
+
     // When
-    const route = metricsRouteFromHash("#metrics/period-menu/start=2026-11-03");
+    const route = metricsRouteFromHash(hash);
 
     // Then
     expect(route).toEqual({ factory: null, station: null, period: "14d", menu: "period", scale: "linear", small: "show", line: "ratio", window: 3, month: null, start: "2026-11-03", hover: null });
   });
 
   it.each(["2026-11-31", "2026-1-3", "soon"])("Given a hash whose start=%s is no day When read Then the start is unset", (start) => {
+    // Given
+    const hash = `#metrics/period-menu/start=${start}`;
+
     // When
-    const route = metricsRouteFromHash(`#metrics/period-menu/start=${start}`);
+    const route = metricsRouteFromHash(hash);
 
     // Then
     expect(route?.start).toBeNull();
   });
 
   it("Given a route with the period menu, a month and a start When written Then start= follows the month", () => {
+    // Given
+    const route = { factory: null, station: null, period: "14d", menu: "period", scale: "linear", small: "show", line: "ratio", window: 3, month: "2026-10", start: "2026-10-20", hover: null } as const;
+
     // When
-    const hash = metricsHash({ factory: null, station: null, period: "14d", menu: "period", scale: "linear", small: "show", line: "ratio", window: 3, month: "2026-10", start: "2026-10-20", hover: null });
+    const hash = metricsHash(route);
 
     // Then
     expect(hash).toBe("#metrics/period-menu/month=2026-10/start=2026-10-20");
   });
 
   it("Given the old #usage hash When read Then it is not a Metrics route", () => {
+    // Given
+    const hash = "#usage";
+
     // When
-    const route = metricsRouteFromHash("#usage");
+    const route = metricsRouteFromHash(hash);
 
     // Then
     expect(route).toBeNull();
   });
 
   it("Given a hash of another page When read Then it is not a Metrics route", () => {
+    // Given
+    const hash = "#activity/period=7d";
+
     // When
-    const route = metricsRouteFromHash("#activity/period=7d");
+    const route = metricsRouteFromHash(hash);
 
     // Then
     expect(route).toBeNull();
