@@ -324,8 +324,7 @@ func blockUploadPack(t *testing.T, clone string) func() {
 			return
 		}
 		once = true
-		// Opening blocks until the fetch's upload-pack reads the fifo, so the release never comes before the fetch; the
-		// limit fails a test whose fetch never reads it instead of hanging it.
+		// Opening the FIFO blocks until upload-pack reads it, so release cannot race ahead of the fetch.
 		opened := make(chan error, 1)
 		go func() { opened <- os.WriteFile(fifo, nil, 0o600) }()
 		select {
