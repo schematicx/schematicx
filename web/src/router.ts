@@ -11,7 +11,8 @@ import { useEffect, useState } from 'react';
  *   #overview                            #overview/factory=full  #overview/factory=full/station=triage
  *   #metrics[/factory=core][/station=spec][/period=30d][/factory-menu]...   (read in full by metricsRouteFromHash)
  *
- * `#overview` shows the map of the first factory by key, `#overview/factory=<key>` that factory's map, and an unknown
+ * `#overview` shows the building of every factory, one floor each (with a single factory, that factory's map),
+ * `#overview/factory=<key>` that factory's map, and an unknown
  * key "No such factory". `station=<name>` opens that station's panel. `edit` opens the factory's draft to edit, where
  * `prompt=edit` opens the station's prompt as text and `tab=raw` its file's whole text.
  *
@@ -75,7 +76,8 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: 'work-item-failed-chat', hash: '#work-item/w-11/agent=build', shows: 'The Build chat ending in the Failed outcome with the reason and Retry.' },
   { name: 'work-item-long-output', hash: '#work-item/w-6/agent=build/scroll=mid', shows: 'A long run (40+ entries) scrolled to the middle, with Latest ↓.' },
   { name: 'offline-banner', hash: '#work-item/w-13/agent=build/offline', shows: 'The running chat with the strip saying live updates stopped and the page is polling.' },
-  { name: 'overview', hash: '#overview', shows: 'The Full factory’s map: START on Triage, pass/changes and merged/conflict labels, the dashed Build to Implement line, End, chips with +1 at Build, “Live · 4 open”.' },
+  { name: 'building', hash: '#overview', shows: 'The building: Full and Minimal as floors 1 and 2, each with its letter, colour and name and a block per agent station; a click opens that floor’s map.' },
+  { name: 'overview', hash: '#overview/factory=full', shows: 'The Full factory’s map: START on Triage, pass/changes and merged/conflict labels, the dashed Build to Implement line, End, chips with +1 at Build, “Live · 4 open”.' },
   { name: 'overview-station', hash: '#overview/factory=full/station=triage', shows: 'The map with Triage’s panel open: Starts on label factory:ready and its one work item.' },
   { name: 'overview-zoom', hash: '#overview/factory=full/zoom=80', shows: 'The map at 80%.' },
   { name: 'overview-empty', hash: '#overview/factory=minimal', shows: 'The Minimal factory’s map with no work items: Answer and End cards, “Live · 0 open”.' },
