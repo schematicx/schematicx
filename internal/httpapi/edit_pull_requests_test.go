@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -19,15 +20,35 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/httpapi"
 )
 
-// factoryGitHub answers acme/factory's default branch main, its open pull requests and a new pull request #7, or
-// openStatus when it is set; it records every call.
+// factoryGitHub answers acme/factory's default branch main and its pull requests in the asked state, opens a pull
+// request #7 that it then lists, or answers openStatus when it is set and pullsStatus to a list when that is set; it
+// records every call.
 type factoryGitHub struct {
-	mu         sync.Mutex
-	open       string
-	openStatus int
-	calls      []string
+	mu          sync.Mutex
+	pulls       []fakePull
+	openStatus  int
+	pullsStatus int
+	calls       []string
+}
+
+type fakePull struct {
+	Number int    `json:"number"`
+	URL    string `json:"html_url"`
+	State  string `json:"state"`
+	Head   struct {
+		Ref string `json:"ref"`
+	} `json:"head"`
+}
+
+func (f *factoryGitHub) add(number int, head, state string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p := fakePull{Number: number, URL: "https://github.com/acme/factory/pull/" + strconv.Itoa(number), State: state}
+	p.Head.Ref = head
+	f.pulls = append(f.pulls, p)
 }
 
 func (f *factoryGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -37,18 +58,30 @@ func (f *factoryGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/factory":
 		_, _ = w.Write([]byte(`{"default_branch":"main"}`))
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/factory/pulls" && f.pullsStatus != 0:
+		w.WriteHeader(f.pullsStatus)
+		_, _ = w.Write([]byte(`{"message":"Server Error"}`))
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/factory/pulls":
-		open := f.open
-		if open == "" {
-			open = "[]"
+		listed := []fakePull{}
+		for _, p := range f.pulls {
+			if p.State == r.URL.Query().Get("state") {
+				listed = append(listed, p)
+			}
 		}
-		_, _ = w.Write([]byte(open))
+		_ = json.NewEncoder(w).Encode(listed)
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/factory/pulls" && f.openStatus != 0:
 		w.WriteHeader(f.openStatus)
 		_, _ = w.Write([]byte(`{"message":"Validation Failed"}`))
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/factory/pulls":
+		var body struct {
+			Head string `json:"head"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		p := fakePull{Number: 7, URL: "https://github.com/acme/factory/pull/7", State: "open"}
+		p.Head.Ref = body.Head
+		f.pulls = append(f.pulls, p)
 		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"number":7,"html_url":"https://github.com/acme/factory/pull/7","state":"open"}`))
+		_ = json.NewEncoder(w).Encode(p)
 	default:
 		http.NotFound(w, r)
 	}
@@ -77,6 +110,12 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 // newPullRequestEditServer serves a copy of the full example committed in a clone whose origin names
 // github.com/acme/factory, rewritten to a bare repository, with a fake GitHub for that repository.
 func newPullRequestEditServer(t *testing.T) pullRequestEditFixture {
+	t.Helper()
+	return newPullRequestEditServerWith(t, func(*httpapi.WorkItems) {})
+}
+
+// newPullRequestEditServerWith is newPullRequestEditServer with the served work items changed by tweak.
+func newPullRequestEditServerWith(t *testing.T, tweak func(*httpapi.WorkItems)) pullRequestEditFixture {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not on PATH")
@@ -111,6 +150,7 @@ func newPullRequestEditServer(t *testing.T) pullRequestEditFixture {
 	workItems := testWorkItems
 	workItems.Definition = holder
 	workItems.Editor = factoryedit.New(dir, testWorkItems.Repos, tempRoot, client)
+	tweak(&workItems)
 	return pullRequestEditFixture{
 		editFixture: editFixture{fixture: newServerWith(t, workItems), dir: dir, tempRoot: tempRoot, definition: holder},
 		clone:       clone, bare: bare, github: fake,
@@ -158,7 +198,7 @@ func TestEditFactory_OpensAPullRequestForACleanEditOfAGitHubClone(t *testing.T) 
 func TestEditFactory_AnswersConflictWhileTheFactoryHasAnOpenEditPullRequest(t *testing.T) {
 	// Given a session, the full example in a clone of acme/factory and an open edit PR #7 for full
 	f := newPullRequestEditServer(t)
-	f.github.open = `[{"number":7,"html_url":"https://github.com/acme/factory/pull/7","head":{"ref":"factory-edit/full-1"}}]`
+	f.github.add(7, "factory-edit/full-1", "open")
 
 	// When posting a second clean edit of full
 	code, answer := postEdit(t, f.editFixture, "full", moreReview(t, f))

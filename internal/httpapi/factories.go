@@ -16,11 +16,17 @@ import (
 )
 
 type factoryWire struct {
-	Key         string `json:"key"`
-	Name        string `json:"name"`
-	Letter      string `json:"letter"`
-	Color       string `json:"color"`
-	Description string `json:"description,omitempty"`
+	Key          string            `json:"key"`
+	Name         string            `json:"name"`
+	Letter       string            `json:"letter"`
+	Color        string            `json:"color"`
+	Description  string            `json:"description,omitempty"`
+	PendingEdits []pendingEditWire `json:"pendingEdits"`
+}
+
+type pendingEditWire struct {
+	PullRequest int    `json:"pullRequest"`
+	URL         string `json:"url"`
 }
 
 type startsOnWire struct {
@@ -56,16 +62,26 @@ type factoryMapResponse struct {
 	WorkItems []workItemWire   `json:"workItems"`
 }
 
-// listFactories handles GET /api/factories: every factory ordered by key, with key, name, letter, color and, when it
-// has one, description.
+// listFactories handles GET /api/factories: every factory ordered by key, with key, name, letter, color, when it has
+// one description, and pendingEdits, its open edit pull requests [{pullRequest, url}] by number. pendingEdits is []
+// when saveBy is folder, and GitHub is not asked then. When GitHub cannot be read every pendingEdits is [] and the
+// failure is logged, so the factories are still listed.
 func (a *api) listFactories(w http.ResponseWriter, r *http.Request) {
 	factories := slices.SortedFunc(slices.Values(a.workItems.Definition.Current().Factories), func(x, y definition.Factory) int {
 		return cmp.Compare(x.Key, y.Key)
 	})
+	pending, err := a.workItems.Editor.PendingEdits(r.Context())
+	if err != nil {
+		a.logger.Warn("list pending factory edits", "err", err)
+	}
 	wires := make([]factoryWire, 0, len(factories))
 	for _, f := range factories {
+		edits := make([]pendingEditWire, 0, len(pending[f.Key]))
+		for _, e := range pending[f.Key] {
+			edits = append(edits, pendingEditWire{PullRequest: e.PullRequest, URL: e.URL})
+		}
 		wires = append(wires, factoryWire{
-			Key: f.Key, Name: f.Name, Letter: f.Letter, Color: f.Color, Description: f.Description,
+			Key: f.Key, Name: f.Name, Letter: f.Letter, Color: f.Color, Description: f.Description, PendingEdits: edits,
 		})
 	}
 	a.writeJSON(w, r, http.StatusOK, wires)
