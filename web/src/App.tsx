@@ -6,15 +6,18 @@ import { WorkItemsPage } from "./components/WorkItemsPage";
 import { WorkItemPage } from "./components/WorkItemPage";
 import { AgentChat } from "./components/AgentChat";
 import { OfflineBanner } from "./components/OfflineBanner";
+import { MetricsPage } from "./components/MetricsPage";
 import { chatAgent } from "./lib/agents";
 import { NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat } from "./lib/workItems";
 import type { AgentSummary, WorkItemDetail } from "./data/types";
-import { useRoute } from "./router";
+import { METRICS_START, NO_USAGE, metricsHash, metricsRouteFromHash, useUsage } from "./lib/usage";
+import { useRoute, type Route } from "./router";
 import "./styles/theme.css";
 import "./styles/app.css";
 import "./styles/token.css";
 import "./styles/work-items.css";
 import "./styles/work-item.css";
+import "./styles/metrics.css";
 
 /**
  * How often a page asks the server again while its live stream is down or the server can't be reached, and how often
@@ -257,8 +260,26 @@ function Chat({ api, id, agent: param, scrollTo }: { api: Api; id: string; agent
   );
 }
 
-function Pages({ api }: { api: Api }) {
-  const route = useRoute();
+// The page waits for the usage instead of showing "No merged PRs" until it comes.
+function Metrics({ api }: { api: Api }) {
+  const usage = useUsage(true, api);
+  if (usage === NO_USAGE) return null;
+  const route = metricsRouteFromHash(window.location.hash) ?? METRICS_START;
+  return (
+    <MetricsPage
+      prs={usage.pullRequests}
+      factories={usage.factories}
+      route={route}
+      onRoute={(next) => {
+        window.location.hash = metricsHash(next);
+      }}
+      now={Date.now()}
+    />
+  );
+}
+
+function Page({ api, route }: { api: Api; route: Route }) {
+  if (route.page === "metrics") return <Metrics api={api} />;
   if (route.page === "work-item") {
     if (!route.id) return <WorkItemPage item={null} />;
     const agent = route.params.agent;
@@ -272,12 +293,19 @@ function Pages({ api }: { api: Api }) {
   return <WorkItems api={api} query={route.params.q ?? ""} />;
 }
 
+function Pages({ api }: { api: Api }) {
+  const route = useRoute();
+  return (
+    <Shell page={route.page === "metrics" ? "metrics" : "work-items"}>
+      <Page api={api} route={route} />
+    </Shell>
+  );
+}
+
 export function App({ api }: { api: Api }) {
   return (
     <Gate api={api}>
-      <Shell>
-        <Pages api={api} />
-      </Shell>
+      <Pages api={api} />
     </Gate>
   );
 }

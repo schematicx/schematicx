@@ -107,3 +107,32 @@ included; a station at 0 is left out, and a PR without a work item has `{}`.
 The optional `from` and `to` are RFC 3339 times and bound `mergedAt` half-open: from `from`, included, up to `to`,
 left out, so `from` equal to `to` lists none. A `from` or `to` that is not an RFC 3339 time answers 400 `from is not an
 RFC 3339 time` or `to is not an RFC 3339 time`, and a `from` after `to` answers 400 `from is after to`.
+
+## The Metrics page
+
+The sidebar's Metrics row opens `#metrics`, the clean page: every factory, every station, the last 2 weeks, the linear
+scale, small PRs shown, the 3-day ratio line. The row is `aria-current="page"` while the page is open, and clicking it
+resets every filter and option. The page loads `GET /api/usage` each time it opens and shows nothing until it answers.
+
+It reads its state from the hash, `#metrics` then `/key=value` segments, and writes it back on every click, leaving
+defaults out:
+
+- `factory=<key>` and `station=<name>`: the Factory and Station pickers. The Factory menu lists All factories, then
+  each factory with a dot and the period's PR count; the Station menu lists All stations, then each station that spent
+  tokens, in route order. A key or name the usage does not have reads as all.
+- `period=7d|14d|30d|YYYY-MM-DD..YYYY-MM-DD`: the Period menu, three presets and a two-month calendar. A first click on
+  a day sets `start=YYYY-MM-DD` and the foot asks for the last day; the second click sets the range. `month=YYYY-MM`
+  is the calendar's right-hand month while it is moved with ‹ and ›.
+- `scale=log`, `small=hide`, `line=weighted-median|median|off` and `window=1|7`: the Linear/Log and Small PRs
+  switches, and the Line and Window menus under the headline.
+- `<menu>-menu`, one of `factory`, `station`, `period`, `line`, `window`: the open menu.
+- `hover=<number>`: the PR whose card is open when the page loads, until the pointer or focus moves.
+
+The headline is the median tokens per 100 changed lines, weighted by lines, of the period's PRs of 20 lines or more,
+the change against the same number of days before, and the count. The chart draws one dot per PR, a ring for a PR
+under 20 lines (left out of the median, the line and the scale), a ▲ for one above the scale, and the trend line; a
+dot's card names its ref, title, tokens per 100 lines, lines and merge time. `#usage` is not this page: it opens Work
+items, as any unknown page does.
+
+The 20 `metrics…` routes of `design/routes.json` are its pixel-diff states. Each has `"clock": "2026-11-23T14:40:00Z"`,
+which `web/pixel-diff/states/app.mjs` passes on so both pages draw the sample PRs on the same day.

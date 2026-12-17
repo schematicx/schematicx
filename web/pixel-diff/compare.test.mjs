@@ -349,6 +349,32 @@ describe("design/refs/app.html state set", () => {
     // Then
     assert.deepEqual(unknown, []);
   });
+
+  test("Given the design's routes When loading the app state set Then each state runs on its route's clock, if any", async () => {
+    // Given
+    const expected = routes.map((r) => ({ name: r.name, clock: r.clock }));
+
+    // When
+    const { states } = await loadStateSet(path.join(here, "states", "app.mjs"));
+
+    // Then
+    assert.deepEqual(
+      states.map((s) => ({ name: s.name, clock: s.clock })),
+      expected,
+    );
+  });
+
+  test("Given the app state set When looking at its Metrics states Then each expects the Metrics page", async () => {
+    // Given
+    const { states } = await loadStateSet(path.join(here, "states", "app.mjs"));
+
+    // When
+    const metrics = states.filter((s) => s.name.startsWith("metrics"));
+
+    // Then
+    assert.equal(metrics.length, 20);
+    assert.deepEqual([...new Set(metrics.map((s) => s.expect))], ["page-metrics"]);
+  });
 });
 
 describe("design reference run", { skip: reason ? `pixel-diff tests did NOT run: ${reason}` : false }, () => {
