@@ -74,7 +74,7 @@ type designRun struct {
 func fetchDesignRun(t *testing.T, body, args string, setup func(*run.Runner)) designRun {
 	t.Helper()
 	f := newFixtureWithBody(t, "", body)
-	station := &f.runner.Definition.Factories[0].Stations[0]
+	station := &f.runner.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, definition.Tool{Name: "fetch_design"})
 	setup(f.runner)
 	out := t.TempDir()
@@ -281,7 +281,7 @@ func TestFetchDesign_RefusesArgumentsAndWritesNothing(t *testing.T) {
 func TestRunOnce_GivesClaudeFetchDesignAsAnMCPToolWhenTheStationListsIt(t *testing.T) {
 	// Given a station that lists fetch_design, and a claude that records how it was run
 	f := newFixture(t, "")
-	station := &f.runner.Definition.Factories[0].Stations[0]
+	station := &f.runner.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, definition.Tool{Name: "fetch_design"})
 	called := recordClaude(t)
 

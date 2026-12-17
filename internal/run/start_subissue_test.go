@@ -18,7 +18,7 @@ import (
 func startFixture(t *testing.T, gh *subIssuesGitHub) fixture {
 	t.Helper()
 	f := buildFixture(t, gh, "")
-	f.runner.Definition.Factories[0].Stations[0].Tools = []definition.Tool{
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{
 		{Name: "Edit"}, {Name: "Bash"}, {Name: "list_subissues"}, {Name: "start_subissue"},
 	}
 	return f

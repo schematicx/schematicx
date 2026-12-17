@@ -19,7 +19,7 @@ func TestRunOnce_StopsAHangingPostCheckoutHookAndItsChildrenAtTheTimeLimit(t *te
 	// Given a station with a time limit of 500ms, a post-checkout hook that starts a child sleep and then sleeps
 	// itself, and a claude that counts its calls
 	f := newFixture(t, "")
-	f.runner.Definition.Factories[0].Stations[0].TimeLimit = 500 * time.Millisecond
+	f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = 500 * time.Millisecond
 	pidFile := filepath.Join(t.TempDir(), "child")
 	hook := "#!/bin/sh\nsleep 30 & echo $! > '" + pidFile + "'\nsleep 30\n"
 	hooks := filepath.Join(f.clone, ".git", "hooks")

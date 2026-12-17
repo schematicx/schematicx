@@ -28,11 +28,11 @@ type codexCall struct {
 
 // codexStation makes the fixture's one station a read-only codex station with model, "" for none.
 func codexStation(f fixture, model string) {
-	station := &f.runner.Definition.Factories[0].Stations[0]
+	station := &f.runner.Definition.Current().Factories[0].Stations[0]
 	station.Provider = definition.ProviderCodex
 	station.Tools = []definition.Tool{{Name: "Read"}}
 	station.Model = model
-	f.runner.Definition.Factories[0].Model = ""
+	f.runner.Definition.Current().Factories[0].Model = ""
 }
 
 // fakeCodex puts a codex first on PATH that records how it was run, then runs script; it returns the recording.

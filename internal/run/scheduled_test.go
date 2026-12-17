@@ -26,7 +26,7 @@ func newScheduledFixture(t *testing.T) fixture {
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Title: "Sweep stale branches", ScheduledBy: "implement",
 		IssueCreatedAt: now.Add(-time.Minute), Station: "implement", CreatedAt: now.Add(-time.Minute),
 	}, nil)
-	f.runner.Definition.Factories[0].Stations[0].StartsOn = definition.StartsOn{
+	f.runner.Definition.Current().Factories[0].Stations[0].StartsOn = definition.StartsOn{
 		Schedule: "@daily", Repos: []string{"acme/widgets"},
 	}
 	return f
@@ -36,7 +36,7 @@ func TestRunOnce_EndsAScheduledItemDoneAtEndWithNoIssueCall(t *testing.T) {
 	// Given a scheduled G-1 at a station with create_subissue, a labeler, a GitHub, and a claude that calls
 	// create_subissue and then finish
 	f := newScheduledFixture(t)
-	f.runner.Definition.Factories[0].Stations[0].Tools = []definition.Tool{{Name: "create_subissue"}}
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{{Name: "create_subissue"}}
 	labels := &fakeLabeler{}
 	f.runner.Labels = labels
 	gh := newSubIssuesGitHub()
@@ -90,7 +90,7 @@ func TestRunOnce_KeepsAScheduledItemsStationAndNoIssueOnceItEnds(t *testing.T) {
 func TestRunOnce_GivesAScheduledItemsAgentTheStationPromptAndTitleWithoutAModelOrBody(t *testing.T) {
 	// Given a scheduled G-1 in a factory and at a station without a model, and a claude that records how it was run
 	f := newScheduledFixture(t)
-	f.runner.Definition.Factories[0].Model = ""
+	f.runner.Definition.Current().Factories[0].Model = ""
 	called := recordClaude(t)
 
 	// When the runner runs it
@@ -172,7 +172,7 @@ func TestRunOnce_FailsAScheduledItemsRunAsAnIssueItems(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// Given a scheduled G-1 and a claude that runs the case's script, then prints its stream
 			f := newScheduledFixture(t)
-			f.runner.Definition.Factories[0].Stations[0].TimeLimit = tt.limit
+			f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = tt.limit
 			fakeClaudeStream(t, tt.stream, tt.script)
 
 			// When the runner runs it

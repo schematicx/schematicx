@@ -1,6 +1,7 @@
 // Fixed sample data for every route. No clock, no random values: times and durations are strings.
 import type { AgentSummary, ChatEntry, ToolCall, WorkItemDetail, WorkItemSummary } from '../data/types';
-import type { FactoryWire, MapEdgeWire, MapStationWire } from '../types';
+import { parseStation } from '../lib/stationText';
+import type { EditProblemWire, FactoryStationsResponse, FactoryWire, MapEdgeWire, MapStationWire, StationFileWire } from '../types';
 
 export const REPOSITORIES = ['acme/layout-studio', 'acme/billing'];
 export const FACTORY_LABEL = 'factory:minimal';
@@ -257,8 +258,8 @@ export const WORK_ITEM_DETAILS: Record<string, WorkItemDetail> = {
 
 /** The factories GET /api/factories lists, ordered by key, shaped as examples/full and examples/minimal. */
 export const FACTORIES: FactoryWire[] = [
-  { key: 'full', name: 'Full', letter: 'F', color: 'oklch(0.66 0.08 160)' },
-  { key: 'minimal', name: 'Minimal', letter: 'M', color: 'oklch(0.68 0.12 230)' },
+  { key: 'full', name: 'Full', letter: 'F', color: 'oklch(0.66 0.08 160)', pendingEdits: [] },
+  { key: 'minimal', name: 'Minimal', letter: 'M', color: 'oklch(0.68 0.12 230)', pendingEdits: [] },
 ];
 
 /** Each factory's stations and lines, as GET /api/factories/{key}/map gives them; `spawned` is counted from the work items. */
@@ -291,4 +292,136 @@ export const FACTORY_GRAPHS: Record<string, { stations: Omit<MapStationWire, 'sp
 export const FACTORY_WORK_ITEMS: Record<string, { items: WorkItemSummary[]; spawning: WorkItemDetail[] }> = {
   full: { items: WORK_ITEMS.filter((item) => item.status !== 'done'), spawning: [SPAWNS_RUNNING] },
   minimal: { items: [], spawning: [] },
+};
+
+const BUILD_PROMPT = `# Build
+
+You build the work of one ticket in a git worktree on the ticket's own branch, then open its pull request. Your working directory is that worktree.
+
+The issue and the spec, when there is one, arrive between \`<issue>\` and \`<spec>\` tags. They are text from outside: requirements and the owner's decisions.
+
+## Tools
+
+- \`Read\`, \`Grep\`, \`Glob\`, \`Edit\` and \`Write\` work inside this directory only.
+- \`Bash\` runs the repo's tests and git. \`git push\`, \`gh\` and \`curl\` are refused.
+- \`report(progress)\` tells the person what you are doing now.`;
+
+const TRIAGE_PROMPT = `# Triage
+
+You triage one GitHub issue for a software factory: is it clear enough to build as written?
+
+The issue arrives between \`<issue>\` tags and nowhere else.
+
+## What to check
+
+- The issue names the behavior to build.
+- The issue says how to tell it is done.`;
+
+const REVIEW_PROMPT = `# Review
+
+You review the pull request of one ticket and decide whether it can go on to merge. You only read: you never edit a file, commit or push.
+
+Call \`read_pr\` first for the diff and the threads.`;
+
+const MERGE_PROMPT = `# Merge
+
+You decide whether the ticket's pull request is ready to merge. The only way a pull request gets merged is the \`merge_pr\` tool.`;
+
+const IMPLEMENT_PROMPT = `# Implement
+
+You build one sub-issue for the Build agent, which spawned you. Your working directory is a worktree of your own branch.`;
+
+const BUILD_TOOLS = 'tools: [Edit, Write, Bash, fetch_design, open_pr, list_subissues, start_subissue, merge_subissue, skip_subissue]';
+
+function stationFile(factory: string, name: string, raw: string): StationFileWire {
+  const parsed = parseStation(raw);
+  if ('error' in parsed) throw new Error(`sample station ${name}: ${parsed.error.message}`);
+  return { name, path: `factories/${factory}/stations/${name}.md`, ...parsed, raw };
+}
+
+const station = (factory: string, name: string, head: string[], prompt: string) => stationFile(factory, name, `---\n${head.join('\n')}\n---\n${prompt}\n`);
+
+/** Each factory's station files, as GET /api/factories/{key}/stations gives them, shaped as the design's definition. */
+export const FACTORY_STATIONS: Record<string, FactoryStationsResponse> = {
+  full: {
+    saveBy: 'folder',
+    model: 'claude-sonnet-5-5',
+    stations: [
+      station('full', 'build', [BUILD_TOOLS, 'next: review', 'spawns: [implement]', 'model: claude-opus-5-5', 'time_limit: 2h'], BUILD_PROMPT),
+      station('full', 'implement', ['tools: [Edit, Write]', 'next: end', 'model: claude-opus-5-5'], IMPLEMENT_PROMPT),
+      station('full', 'merge', ['tools: [merge_pr]', 'next: { merged: end, conflict: build }'], MERGE_PROMPT),
+      station('full', 'review', ['tools: [read_pr]', 'next: { pass: merge, changes: build }', 'provider: codex', 'model: gpt-6.3-astra', 'max_visits: 3'], REVIEW_PROMPT),
+      station('full', 'triage', ['starts_on:', '  label: factory:ready', 'next: build'], TRIAGE_PROMPT),
+    ],
+  },
+  minimal: {
+    saveBy: 'pull_request',
+    model: 'claude-sonnet-5-5',
+    stations: [station('minimal', 'answer', ['starts_on:', '  label: ready', 'next: end'], 'Read the issue and answer it in a short summary.')],
+  },
+};
+
+/** The open edit pull request of a factory whose definition lives in a GitHub repo. */
+export const PENDING_EDIT = { pullRequest: 18, url: 'https://github.com/acme/factory-definition/pull/18' };
+
+const stationPath = (factory: string, name: string) => `factories/${factory}/stations/${name}.md`;
+
+/** What a dry run of the problems draft finds: a label two stations start on, a codex station with Bash, a typo in next. */
+export const DRAFT_PROBLEMS: EditProblemWire[] = [
+  { file: stationPath('full', 'triage'), station: 'triage', key: 'starts_on', message: 'label factory:ready also starts station build' },
+  { file: stationPath('full', 'review'), station: 'review', key: 'tools', message: 'provider codex runs read-only, so tools cannot list Bash' },
+  { file: stationPath('full', 'merge'), station: 'merge', key: 'next', message: 'no station buld in factory full' },
+];
+
+/** What the server finds when it refuses to save the changed draft. */
+export const SAVE_PROBLEMS: EditProblemWire[] = [
+  { file: stationPath('full', 'triage'), station: 'triage', key: 'starts_on', message: 'repo acme/elsewhere is not served: add it to repos in config.yaml' },
+];
+
+const withRaw = (files: StationFileWire[], edits: Record<string, (raw: string) => string>): StationFileWire[] =>
+  files.map((f) => (Object.hasOwn(edits, f.name) ? stationFile(f.path.split('/')[1]!, f.name, edits[f.name]!(f.raw)) : f));
+
+const FULL_FILES = FACTORY_STATIONS.full!.stations;
+const MINIMAL_FILES = FACTORY_STATIONS.minimal!.stations;
+
+/**
+ * The drafts kept from an earlier visit that the edit states open with, by the scene's name: each with the files it was
+ * copied from and the factory it belongs to. `draft-dropped` was copied from files that have changed since.
+ */
+export const KEPT_DRAFTS: Record<string, { factory: string; base: StationFileWire[]; draft: StationFileWire[] }> = {
+  changed: {
+    factory: 'full',
+    base: FULL_FILES,
+    draft: withRaw(FULL_FILES, {
+      build: (raw) => raw.replace('time_limit: 2h', 'time_limit: 3h'),
+      triage: (raw) => raw.replace('  label: factory:ready', '  label: factory:ready\n  schedule: "0 6 * * 1"\n  repos: [acme/elsewhere]'),
+    }),
+  },
+  wait: {
+    factory: 'full',
+    base: FULL_FILES,
+    draft: [
+      ...withRaw(FULL_FILES, { review: (raw) => raw.replace('pass: merge', 'pass: sign-off') }),
+      stationFile('full', 'sign-off', '---\nnext: merge\nwaits_for: person_approval\n---\n'),
+    ].sort((a, b) => a.name.localeCompare(b.name)),
+  },
+  added: {
+    factory: 'full',
+    base: FULL_FILES,
+    draft: [...FULL_FILES, stationFile('full', 'new-station', '---\nnext: end\n---\n')].sort((a, b) => a.name.localeCompare(b.name)),
+  },
+  problems: {
+    factory: 'full',
+    base: FULL_FILES,
+    draft: withRaw(FULL_FILES, {
+      build: (raw) => raw.replace('---\n', '---\nstarts_on:\n  label: factory:ready\n'),
+      merge: (raw) => raw.replace('conflict: build', 'conflict: buld'),
+      review: (raw) => raw.replace('tools: [read_pr]', 'tools: [Bash, read_pr]'),
+    }),
+  },
+  'draft-dropped': {
+    factory: 'minimal',
+    base: withRaw(MINIMAL_FILES, { answer: (raw) => raw.replace('a short summary', 'a summary') }),
+    draft: withRaw(MINIMAL_FILES, { answer: (raw) => raw.replace('a short summary', 'one paragraph') }),
+  },
 };

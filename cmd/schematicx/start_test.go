@@ -447,17 +447,18 @@ func TestWorkItemsSettings_TakesTheReposAndTheFirstLabelOfTheFirstFactoryByKey(t
 	}}
 
 	// When building the work items settings
-	got := workItemsSettings(cfg, def)
+	got := workItemsSettings(cfg, definition.Fixed(def))
+	factoryLabel, trigger := got.TriggerLabels()
 
 	// Then they hold the repos, alpha's label and alpha's factory label
 	if diff := cmp.Diff([]string{"acme/widgets", "acme/gadgets"}, got.Repos); diff != "" {
 		t.Errorf("repos (-want +got):\n%s", diff)
 	}
-	if got.TriggerLabel != "ready" {
-		t.Errorf("trigger label = %q, want ready", got.TriggerLabel)
+	if trigger != "ready" {
+		t.Errorf("trigger label = %q, want ready", trigger)
 	}
-	if got.FactoryLabel != "factory:alpha" {
-		t.Errorf("factory label = %q, want factory:alpha", got.FactoryLabel)
+	if factoryLabel != "factory:alpha" {
+		t.Errorf("factory label = %q, want factory:alpha", factoryLabel)
 	}
 }
 
@@ -466,10 +467,10 @@ func TestWorkItemsSettings_TakesTheDefinitionsFactories(t *testing.T) {
 	def := definition.Definition{Factories: []definition.Factory{{Key: "gizmo", Letter: "G"}, {Key: "zeta", Letter: "Z"}}}
 
 	// When building the work items settings
-	got := workItemsSettings(config.Config{}, def)
+	got := workItemsSettings(config.Config{}, definition.Fixed(def))
 
 	// Then they hold both factories
-	if diff := cmp.Diff(def.Factories, got.Factories); diff != "" {
+	if diff := cmp.Diff(def.Factories, got.Definition.Current().Factories); diff != "" {
 		t.Errorf("factories (-want +got):\n%s", diff)
 	}
 }
@@ -482,14 +483,15 @@ func TestWorkItemsSettings_TakesTheLabelOfALaterFactoryWhenTheFirstHasNone(t *te
 	}}
 
 	// When building the work items settings
-	got := workItemsSettings(config.Config{}, def)
+	got := workItemsSettings(config.Config{}, definition.Fixed(def))
+	factoryLabel, trigger := got.TriggerLabels()
 
 	// Then the trigger label and the factory label are beta's
-	if got.TriggerLabel != "ready" {
-		t.Errorf("trigger label = %q, want ready", got.TriggerLabel)
+	if trigger != "ready" {
+		t.Errorf("trigger label = %q, want ready", trigger)
 	}
-	if got.FactoryLabel != "factory:beta" {
-		t.Errorf("factory label = %q, want factory:beta", got.FactoryLabel)
+	if factoryLabel != "factory:beta" {
+		t.Errorf("factory label = %q, want factory:beta", factoryLabel)
 	}
 }
 

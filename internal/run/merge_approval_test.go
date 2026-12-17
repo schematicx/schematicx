@@ -43,7 +43,7 @@ func mergeApprovalFixture(t *testing.T, repoYAML string, origin *workitem.Origin
 		Station: "implement", CreatedAt: now.Add(-time.Minute), Origin: origin,
 	}, nil), gh, "acme/widgets")
 	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
-	stations := &f.runner.Definition.Factories[0].Stations
+	stations := &f.runner.Definition.Current().Factories[0].Stations
 	*stations = append(*stations, definition.Station{
 		Name: "triage", Prompt: "Triage.", Next: to("implement"),
 		Tools: []definition.Tool{{Name: "create_issue", Settings: definition.ToolSettings{Approval: originApproval}}},
@@ -56,7 +56,7 @@ func mergeApprovalFixture(t *testing.T, repoYAML string, origin *workitem.Origin
 // of implement's first agent queued there.
 func reviewedThenQueued(t *testing.T, f fixture, head string) {
 	t.Helper()
-	stations := &f.runner.Definition.Factories[0].Stations
+	stations := &f.runner.Definition.Current().Factories[0].Stations
 	*stations = append(*stations, definition.Station{
 		Name: "review", Prompt: "Review the PR.", Tools: []definition.Tool{{Name: "read_pr"}}, Next: to("implement"),
 	})

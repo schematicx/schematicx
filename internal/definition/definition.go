@@ -260,7 +260,7 @@ func (r *reader) readStation(file, path string) Station {
 		r.add(file, "", fmt.Sprintf("read station: %v", err))
 		return station
 	}
-	front, body, err := splitFrontMatter(data)
+	front, body, err := SplitFrontMatter(data)
 	if err != nil {
 		r.add(file, "", err.Error())
 		return station
@@ -684,7 +684,8 @@ func mapValue(node *yaml.Node, key string) *yaml.Node {
 	return nil
 }
 
-func splitFrontMatter(data []byte) (front, body []byte, err error) {
+// SplitFrontMatter splits a station file into its YAML front matter, between --- lines, and the text after it.
+func SplitFrontMatter(data []byte) (front, body []byte, err error) {
 	data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
 	rest, ok := bytes.CutPrefix(data, []byte("---\n"))
 	if !ok {

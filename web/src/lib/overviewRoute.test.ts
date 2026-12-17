@@ -102,7 +102,7 @@ describe("overviewRouteFromHash zoom", () => {
     const route = overviewRouteFromHash(hash);
 
     // Then
-    expect(route).toEqual({ factory: "full", zoom: 80, station: null });
+    expect(route).toEqual({ factory: "full", zoom: 80, station: null, edit: false, promptEdit: false, raw: false, allTools: false, connect: false });
   });
 
   it.each([
@@ -141,7 +141,7 @@ describe("overviewHash zoom", () => {
 
     // Then
     expect(hash).toBe("#overview/factory=core/zoom=130");
-    expect(route).toEqual({ factory: "core", zoom: 130, station: null });
+    expect(route).toEqual({ factory: "core", zoom: 130, station: null, edit: false, promptEdit: false, raw: false, allTools: false, connect: false });
   });
 
   it("Given no factory and a zoom of 80 When the hash is built Then it is #overview/zoom=80", () => {
@@ -176,7 +176,7 @@ describe("overviewRouteFromHash station", () => {
     const route = overviewRouteFromHash(hash);
 
     // Then
-    expect(route).toEqual({ factory: "full", zoom: null, station: "triage" });
+    expect(route).toEqual({ factory: "full", zoom: null, station: "triage", edit: false, promptEdit: false, raw: false, allTools: false, connect: false });
   });
 
   it("Given an empty station value When parsed Then the station is null", () => {
@@ -201,7 +201,7 @@ describe("overviewHash station", () => {
 
     // Then
     expect(hash).toBe("#overview/factory=full/zoom=80/station=triage");
-    expect(route).toEqual({ factory: "full", zoom: 80, station: "triage" });
+    expect(route).toEqual({ factory: "full", zoom: 80, station: "triage", edit: false, promptEdit: false, raw: false, allTools: false, connect: false });
   });
 
   it("Given a station with a slash When the hash is built and parsed Then it reads back the same station", () => {
@@ -213,5 +213,67 @@ describe("overviewHash station", () => {
 
     // Then
     expect(route?.station).toBe("a/b");
+  });
+});
+
+describe("overviewHash edit", () => {
+  it("Given edit mode with Build's prompt open as text When the hash is built and read Then it reads back edit, station and prompt", () => {
+    // Given edit mode on Full with Build's prompt open
+    const hash = overviewHash("full", null, "build", { promptEdit: true });
+
+    // When it is read
+    const route = overviewRouteFromHash(hash);
+
+    // Then
+    expect([hash, route]).toEqual([
+      "#overview/factory=full/edit/station=build/prompt=edit",
+      { factory: "full", zoom: null, station: "build", edit: true, promptEdit: true, raw: false, allTools: false, connect: false },
+    ]);
+  });
+
+  it("Given edit mode with Build's Raw tab When the hash is built and read Then it reads back the Raw tab", () => {
+    // Given edit mode on Full with Build's Raw tab
+    const hash = overviewHash("full", null, "build", { raw: true });
+
+    // When it is read
+    const route = overviewRouteFromHash(hash);
+
+    // Then
+    expect([hash, route?.raw]).toEqual(["#overview/factory=full/edit/station=build/tab=raw", true]);
+  });
+
+  it("Given tab=raw without the edit segment When the hash is read Then the map is not in edit mode and shows no Raw tab", () => {
+    // Given the map's hash with a Raw tab but no edit
+    const hash = "#overview/factory=full/station=build/tab=raw";
+
+    // When it is read
+    const route = overviewRouteFromHash(hash);
+
+    // Then
+    expect([route?.edit, route?.raw]).toEqual([false, false]);
+  });
+});
+
+describe("tools=all and connect", () => {
+  it("Given Build's panel with every tool and the connect menu When writing and reading its hash Then both are kept", () => {
+    // Given Build's edit panel with every tool and the connect menu open
+    const hash = overviewHash("full", null, "build", { allTools: true, connect: true });
+
+    // When reading it back
+    const route = overviewRouteFromHash(hash);
+
+    // Then
+    expect([hash, route?.allTools, route?.connect]).toEqual(["#overview/factory=full/edit/station=build/tools=all/connect", true, true]);
+  });
+
+  it("Given tools=all and connect without the edit segment When the hash is read Then neither shows", () => {
+    // Given a map hash with the edit-only segments
+    const hash = "#overview/factory=full/station=build/tools=all/connect";
+
+    // When reading it
+    const route = overviewRouteFromHash(hash);
+
+    // Then
+    expect([route?.allTools, route?.connect]).toEqual([false, false]);
   });
 });

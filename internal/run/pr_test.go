@@ -82,7 +82,7 @@ func commitScript(head string) string {
 func prFixture(t *testing.T, gh *pullsGitHub) fixture {
 	t.Helper()
 	f := newFixture(t, "")
-	station := &f.runner.Definition.Factories[0].Stations[0]
+	station := &f.runner.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, definition.Tool{Name: "open_pr"})
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
@@ -350,7 +350,7 @@ func TestOpenPR_SummaryPromptIsTheFactorysPRSummaryFollowedByTheIssueAndTheDiff(
 	// Given a factory with a pr-summary.md and a claude that saves the summary prompt it gets
 	gh := &pullsGitHub{}
 	f := prFixture(t, gh)
-	f.runner.Definition.Factories[0].PRSummary = "Summarise the PR for the release notes.\n"
+	f.runner.Definition.Current().Factories[0].PRSummary = "Summarise the PR for the release notes.\n"
 	prompt := filepath.Join(t.TempDir(), "prompt")
 	fakePRSummary(t, `printf '%s' "$2" > '`+prompt+`'; echo Summary.`)
 
@@ -424,7 +424,7 @@ func TestOpenPR_BodyOfAnItemWithoutAnIssueHasNoClosingLine(t *testing.T) {
 			// Given a scheduled G-1 without an issue at a station listing open_pr, and the case's PR summary claude
 			gh := &pullsGitHub{}
 			f := newScheduledFixture(t)
-			f.runner.Definition.Factories[0].Stations[0].Tools = []definition.Tool{{Name: "open_pr"}}
+			f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{{Name: "open_pr"}}
 			server := httptest.NewServer(gh)
 			t.Cleanup(server.Close)
 			f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
@@ -445,7 +445,7 @@ func TestOpenPR_BodyOfAnItemWithoutAnIssueHasNoClosingLine(t *testing.T) {
 func pushFixture(t *testing.T, gh *pullsGitHub) fixture {
 	t.Helper()
 	f := newFixture(t, "")
-	station := &f.runner.Definition.Factories[0].Stations[0]
+	station := &f.runner.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, definition.Tool{Name: "push_branch"})
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)

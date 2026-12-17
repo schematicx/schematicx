@@ -2,20 +2,31 @@ package httpapi
 
 import (
 	"cmp"
+	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"slices"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factoryedit"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 type factoryWire struct {
-	Key         string `json:"key"`
-	Name        string `json:"name"`
-	Letter      string `json:"letter"`
-	Color       string `json:"color"`
-	Description string `json:"description,omitempty"`
+	Key          string            `json:"key"`
+	Name         string            `json:"name"`
+	Letter       string            `json:"letter"`
+	Color        string            `json:"color"`
+	Description  string            `json:"description,omitempty"`
+	PendingEdits []pendingEditWire `json:"pendingEdits"`
+}
+
+type pendingEditWire struct {
+	PullRequest int    `json:"pullRequest"`
+	URL         string `json:"url"`
 }
 
 type startsOnWire struct {
@@ -51,16 +62,26 @@ type factoryMapResponse struct {
 	WorkItems []workItemWire   `json:"workItems"`
 }
 
-// listFactories handles GET /api/factories: every factory ordered by key, with key, name, letter, color and, when it
-// has one, description.
+// listFactories handles GET /api/factories: every factory ordered by key, with key, name, letter, color, when it has
+// one description, and pendingEdits, its open edit pull requests [{pullRequest, url}] by number. pendingEdits is []
+// when saveBy is folder, and GitHub is not asked then. When GitHub cannot be read every pendingEdits is [] and the
+// failure is logged, so the factories are still listed.
 func (a *api) listFactories(w http.ResponseWriter, r *http.Request) {
-	factories := slices.SortedFunc(slices.Values(a.workItems.Factories), func(x, y definition.Factory) int {
+	factories := slices.SortedFunc(slices.Values(a.workItems.Definition.Current().Factories), func(x, y definition.Factory) int {
 		return cmp.Compare(x.Key, y.Key)
 	})
+	pending, err := a.workItems.Editor.PendingEdits(r.Context())
+	if err != nil {
+		a.logger.Warn("list pending factory edits", "err", err)
+	}
 	wires := make([]factoryWire, 0, len(factories))
 	for _, f := range factories {
+		edits := make([]pendingEditWire, 0, len(pending[f.Key]))
+		for _, e := range pending[f.Key] {
+			edits = append(edits, pendingEditWire{PullRequest: e.PullRequest, URL: e.URL})
+		}
 		wires = append(wires, factoryWire{
-			Key: f.Key, Name: f.Name, Letter: f.Letter, Color: f.Color, Description: f.Description,
+			Key: f.Key, Name: f.Name, Letter: f.Letter, Color: f.Color, Description: f.Description, PendingEdits: edits,
 		})
 	}
 	a.writeJSON(w, r, http.StatusOK, wires)
@@ -70,12 +91,13 @@ func (a *api) listFactories(w http.ResponseWriter, r *http.Request) {
 // and its work items that are not done, newest first, as GET /api/work-items shows them. Each station's spawned counts
 // the running and queued agents spawned at it for those work items. An unknown key answers 404.
 func (a *api) factoryMap(w http.ResponseWriter, r *http.Request) {
-	i := slices.IndexFunc(a.workItems.Factories, func(f definition.Factory) bool { return f.Key == r.PathValue("key") })
+	factories := a.workItems.Definition.Current().Factories
+	i := slices.IndexFunc(factories, func(f definition.Factory) bool { return f.Key == r.PathValue("key") })
 	if i < 0 {
 		a.writeError(w, r, http.StatusNotFound, "no such factory")
 		return
 	}
-	factory := a.workItems.Factories[i]
+	factory := factories[i]
 	stored, err := a.store.ListWorkItemsWithRuns(r.Context())
 	if err != nil {
 		a.internalError(w, r, err)
@@ -114,9 +136,164 @@ func (a *api) factoryMap(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type stationFileWire struct {
+	Name        string          `json:"name"`
+	Path        string          `json:"path"`
+	FrontMatter factoryedit.Map `json:"frontMatter"`
+	Prompt      string          `json:"prompt"`
+	Raw         string          `json:"raw"`
+}
+
+type factoryStationsResponse struct {
+	Stations []stationFileWire `json:"stations"`
+	SaveBy   string            `json:"saveBy"`
+	Model    string            `json:"model,omitempty"`
+}
+
+// factoryStations handles GET /api/factories/{key}/stations: the factory's station files as they are on disk, in
+// file-name order, saveBy, pull_request when the definition folder is a clone of a GitHub repository, else folder, and
+// the factory's model when it sets one. An unknown key answers 404.
+func (a *api) factoryStations(w http.ResponseWriter, r *http.Request) {
+	key := r.PathValue("key")
+	files, err := a.workItems.Editor.Stations(key)
+	if errors.Is(err, factoryedit.ErrNoFactory) {
+		a.writeError(w, r, http.StatusNotFound, "no factory "+key+" in the definition")
+		return
+	}
+	if err != nil {
+		a.internalError(w, r, err)
+		return
+	}
+	stations := make([]stationFileWire, 0, len(files))
+	for _, f := range files {
+		stations = append(stations, stationFileWire{
+			Name: f.Name, Path: f.Path, FrontMatter: f.FrontMatter, Prompt: f.Prompt, Raw: f.Raw,
+		})
+	}
+	var model string
+	factories := a.workItems.Definition.Current().Factories
+	if i := slices.IndexFunc(factories, func(f definition.Factory) bool { return f.Key == key }); i >= 0 {
+		model = factories[i].Model
+	}
+	a.writeJSON(w, r, http.StatusOK, factoryStationsResponse{
+		Stations: stations, SaveBy: string(a.workItems.Editor.SaveBy(r.Context())), Model: model,
+	})
+}
+
 func toStartsOnWire(s definition.StartsOn) *startsOnWire {
 	if s.IsZero() {
 		return nil
 	}
 	return &startsOnWire{Label: s.Label, Schedule: s.Schedule, Repos: s.Repos, Manual: s.Manual}
+}
+
+// maxEditBody bounds an edit's body; a factory's files are a few kilobytes each.
+const maxEditBody = 1 << 20
+
+type fileChangeWire struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+type editRequest struct {
+	Changes []fileChangeWire `json:"changes"`
+	Deletes []string         `json:"deletes"`
+	DryRun  bool             `json:"dryRun"`
+}
+
+type editProblemWire struct {
+	File    string `json:"file"`
+	Station string `json:"station,omitempty"`
+	Key     string `json:"key,omitempty"`
+	Message string `json:"message"`
+}
+
+type editResponse struct {
+	Key         string            `json:"key"`
+	Problems    []editProblemWire `json:"problems"`
+	PullRequest int               `json:"pullRequest,omitempty"`
+	URL         string            `json:"url,omitempty"`
+}
+
+// editFactory handles POST /api/factories/{key}/edits with the body {changes: [{path, content}], deletes: [path],
+// dryRun}: it checks the definition with the edit applied, on a temporary copy, as schematicx check and start would.
+// A dry run answers 200 {key, problems} and writes nothing. Otherwise any problem answers 422 {key, problems} and
+// writes nothing. A clean edit of a folder-saved definition is written into the folder, the engine's definition is
+// reloaded and it answers 200 {key, problems: []}. A clean edit of a pull-request-saved one is committed on a new
+// branch factory-edit/<key>-<n>, pushed and opened as a pull request, answering 201 {key, problems: [], pullRequest,
+// url}; while the factory has an open edit pull request it answers 409, a refused push answers 502 with git's message
+// and a pull request not opened after its push answers 502 naming the pushed branch. A file that cannot be written
+// answers 500 naming it. An unknown key answers 404; a path outside factories/<key>/, a delete of no live file, a
+// change of a folder or an edit that changes nothing answers 400, as does a malformed body.
+func (a *api) editFactory(w http.ResponseWriter, r *http.Request) {
+	var body editRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxEditBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil || !errors.Is(dec.Decode(&struct{}{}), io.EOF) {
+		a.writeError(w, r, http.StatusBadRequest, `the body must be {"changes": [{"path": "…", "content": "…"}], `+
+			`"deletes": ["…"], "dryRun": false}`)
+		return
+	}
+	key := r.PathValue("key")
+	edit := factoryedit.Edit{Deletes: body.Deletes}
+	for _, c := range body.Changes {
+		edit.Changes = append(edit.Changes, factoryedit.FileChange{Path: c.Path, Content: c.Content})
+	}
+	var problems []factoryedit.EditProblem
+	var pr github.PullRequest
+	var err error
+	editor := a.workItems.Editor
+	switch {
+	case body.DryRun:
+		problems, err = editor.Check(key, edit)
+	case editor.SaveBy(r.Context()) == factoryedit.SaveByFolder:
+		problems, err = editor.Save(key, edit, a.workItems.Definition)
+	default:
+		problems, pr, err = editor.SavePullRequest(r.Context(), key, edit)
+	}
+	if err != nil {
+		a.editFailed(w, r, err)
+		return
+	}
+	wires := make([]editProblemWire, 0, len(problems))
+	for _, p := range problems {
+		wires = append(wires, editProblemWire{File: p.File, Station: p.Station, Key: p.Key, Message: p.Message})
+	}
+	switch {
+	case body.DryRun:
+		a.writeJSON(w, r, http.StatusOK, editResponse{Key: key, Problems: wires})
+	case len(wires) > 0:
+		a.writeJSON(w, r, http.StatusUnprocessableEntity, editResponse{Key: key, Problems: wires})
+	case pr.Number != 0:
+		a.writeJSON(w, r, http.StatusCreated, editResponse{Key: key, Problems: wires, PullRequest: pr.Number, URL: pr.URL})
+	default:
+		a.writeJSON(w, r, http.StatusOK, editResponse{Key: key, Problems: wires})
+	}
+}
+
+func (a *api) editFailed(w http.ResponseWriter, r *http.Request, err error) {
+	var refusal *factoryedit.Refusal
+	var openEdit *factoryedit.OpenEditError
+	var writeErr *factoryedit.WriteError
+	var pushErr *factoryedit.PushError
+	var notOpened *factoryedit.NotOpenedError
+	switch {
+	case errors.As(err, &refusal) && refusal.Kind == factoryedit.RefusedUnknownFactory:
+		a.writeError(w, r, http.StatusNotFound, refusal.Message)
+	case errors.As(err, &refusal):
+		a.writeError(w, r, http.StatusBadRequest, refusal.Message)
+	case errors.As(err, &openEdit):
+		a.writeError(w, r, http.StatusConflict, openEdit.Error())
+	case errors.As(err, &writeErr):
+		a.logger.Error("api request", "method", r.Method, "path", r.URL.Path, "err", err)
+		a.writeError(w, r, http.StatusInternalServerError, writeErr.Error())
+	case errors.As(err, &pushErr):
+		a.logger.Error("api request", "method", r.Method, "path", r.URL.Path, "err", err)
+		a.writeError(w, r, http.StatusBadGateway, pushErr.Error())
+	case errors.As(err, &notOpened):
+		a.logger.Error("api request", "method", r.Method, "path", r.URL.Path, "err", err)
+		a.writeError(w, r, http.StatusBadGateway, notOpened.Error())
+	default:
+		a.internalError(w, r, err)
+	}
 }

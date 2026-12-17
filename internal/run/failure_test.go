@@ -56,7 +56,7 @@ func TestRunOnce_EndsTheRunDoneWhenAChildOfClaudeKeepsItsOutputOpen(t *testing.T
 	// Given a time limit and finish grace of 1 minute and a claude that calls finish, prints the successful stream,
 	// leaves a sleep holding its stdout and exits 0
 	f := newFixture(t, "")
-	f.runner.Definition.Factories[0].Stations[0].TimeLimit = time.Minute
+	f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = time.Minute
 	f.runner.FinishGrace = time.Minute
 	fakeClaudeStream(t, "success.jsonl", "finish_ok\n"+leftoverSleep(t))
 
@@ -74,7 +74,7 @@ func TestRunOnce_EndsTheRunFailedWithoutAResultWhenAChildOfASilentClaudeKeepsIts
 	// Given a time limit and finish grace of 1 minute and a claude that leaves a sleep holding its stdout and exits 0
 	// having printed nothing
 	f := newFixture(t, "")
-	f.runner.Definition.Factories[0].Stations[0].TimeLimit = time.Minute
+	f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = time.Minute
 	f.runner.FinishGrace = time.Minute
 	fakeClaudeScript(t, leftoverSleep(t)+"\nexit 0")
 
@@ -120,7 +120,7 @@ func TestRunOnce_StopsClaudeAndItsChildrenAtOnceWhenAnEntryCannotBeStored(t *tes
 	f := newFaultFixture(t, func(fs *faultStore) {
 		fs.addRunEntry = func(context.Context, int64, run.Entry) (int64, error) { return 0, injected }
 	})
-	f.runner.Definition.Factories[0].Stations[0].TimeLimit = time.Minute
+	f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = time.Minute
 	pidFile := filepath.Join(t.TempDir(), "child")
 	stream := testdataPath(t, "success.jsonl")
 	fakeClaudeScript(t, "sleep 30 & echo $! > '"+pidFile+"'; while :; do cat '"+stream+"'; done")

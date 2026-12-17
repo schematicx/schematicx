@@ -123,6 +123,76 @@
       "state": "The running work item opened from a chip, with the breadcrumb Full › #142 Snap guides between frames."
     },
     {
+      "name": "edit",
+      "hash": "#overview/factory=full/edit",
+      "state": "Full in edit mode: + Add, Reset layout, the tip, “0 stations changed”, Discard, Save and Done editing disabled or plain."
+    },
+    {
+      "name": "edit-prompt",
+      "hash": "#overview/factory=full/edit/station=build/prompt=edit",
+      "state": "Build’s prompt open as text to edit."
+    },
+    {
+      "name": "edit-raw",
+      "hash": "#overview/factory=full/edit/station=build/tab=raw",
+      "state": "Build’s Raw tab: the station file as written."
+    },
+    {
+      "name": "edit-problems",
+      "hash": "#overview/factory=full/edit/draft=problems/menu=problems/station=triage",
+      "state": "“3 problems” open, badges on Triage, Review and Merge, and the label problem under Triage’s label."
+    },
+    {
+      "name": "edit-station",
+      "hash": "#overview/factory=full/edit/station=build",
+      "state": "Build’s edit panel: starts_on, six tools and “more tools”, next, waits_for, spawns, context, provider, model, time_limit, max_visits, prompt."
+    },
+    {
+      "name": "edit-triage",
+      "hash": "#overview/factory=full/edit/station=triage",
+      "state": "Triage’s edit panel: starts_on with the label factory:ready, no schedule, manual off."
+    },
+    {
+      "name": "edit-wait",
+      "hash": "#overview/factory=full/edit/draft=wait/station=sign-off",
+      "state": "A wait station Sign off between Review and Merge, its panel showing waits_for and next only."
+    },
+    {
+      "name": "edit-all-tools",
+      "hash": "#overview/factory=full/edit/station=build/tools=all",
+      "state": "Build’s panel with every tool a station may list."
+    },
+    {
+      "name": "edit-connect",
+      "hash": "#overview/factory=full/edit/station=review/connect",
+      "state": "Review’s outcomes pass and changes, and the “connect to…” menu open."
+    },
+    {
+      "name": "edit-change",
+      "hash": "#overview/factory=full/edit/draft=changed/refusal",
+      "state": "“2 stations changed” and the server’s refusal of Save with its problem."
+    },
+    {
+      "name": "edit-pending",
+      "hash": "#overview/factory=minimal/pending",
+      "state": "Minimal’s map with Edit factory and “Pull request opened” with its link."
+    },
+    {
+      "name": "edit-minimal",
+      "hash": "#overview/factory=minimal/edit/draft-dropped",
+      "state": "Minimal in edit mode, saved by pull request, with the dropped-draft note."
+    },
+    {
+      "name": "edit-saved",
+      "hash": "#overview/factory=full/saved/station=triage",
+      "state": "Full after Save: “Saved” and Triage’s panel with Edit this station."
+    },
+    {
+      "name": "edit-added",
+      "hash": "#overview/factory=full/edit/draft=added/station=new-station/ask=discard",
+      "state": "A new station added, “1 station changed”, and “Discard all unsaved changes?”."
+    },
+    {
       "name": "metrics",
       "hash": "#metrics",
       "state": "The Metrics page: Factory All, Station All, Last 2 weeks; median tokens per 100 changed lines, the change against the 2 weeks before, merged PRs, and the chart with the 3-day ratio line.",

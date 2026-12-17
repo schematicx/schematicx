@@ -8,6 +8,7 @@ import './styles/token.css';
 import './styles/work-items.css';
 import './styles/work-item.css';
 import './styles/map.css';
+import './styles/edit.css';
 import './styles/metrics.css';
 
 // ?static=1 adds the class "static" to <html>: no animation, transition or caret blink, for pixel diffs.

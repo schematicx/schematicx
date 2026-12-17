@@ -63,7 +63,7 @@ func (a *api) getUsage(w http.ResponseWriter, r *http.Request) {
 		a.internalError(w, r, err)
 		return
 	}
-	factories := definition.ByKey(a.workItems.Factories)
+	factories := definition.ByKey(a.workItems.Definition.Current().Factories)
 	body := usageResponse{
 		Factories:    make([]usageFactoryWire, 0, len(factories)),
 		PullRequests: make([]usagePRWire, 0, len(prs)),

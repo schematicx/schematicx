@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { Factory, FactoryMap, StartsOn, WorkItemStatus, WorkItemSummary } from '../data/types';
 import { stationMap, type MapCard } from '../lib/stationMap';
 
@@ -91,7 +91,7 @@ function StartsOnList({ startsOn }: { startsOn: StartsOn }) {
   );
 }
 
-function StationPanel({ title, factory, startsOn, workItems, closeHref }: { title: string; factory: string; startsOn?: StartsOn; workItems: WorkItemSummary[]; closeHref: string }) {
+function StationPanel({ title, factory, startsOn, workItems, closeHref, editHref }: { title: string; factory: string; startsOn?: StartsOn; workItems: WorkItemSummary[]; closeHref: string; editHref?: string }) {
   return (
     <div className="panel" data-testid="station-panel">
       <div className="panel-head">
@@ -112,6 +112,11 @@ function StationPanel({ title, factory, startsOn, workItems, closeHref }: { titl
           </a>
         ))}
       </div>
+      {editHref && (
+        <div className="panel-foot">
+          <a className="panel-edit" data-testid="station-panel-edit" href={editHref}>✎ Edit this station</a>
+        </div>
+      )}
     </div>
   );
 }
@@ -134,10 +139,14 @@ export interface OverviewPageProps {
   zoom: number;
   /** The station whose panel is open. */
   station?: string;
+  /** Where Edit leads, for the factory and for a station; without it the map has no Edit. */
+  editHref?: (station?: string) => string;
+  /** A note at the top right, such as an open edit pull request. */
+  note?: ReactNode;
 }
 
 /** One factory's map at #overview: station cards with work item chips, the lines between them, START, Live and zoom. */
-export function OverviewPage({ factory, factories, zoom: initialZoom, station }: OverviewPageProps) {
+export function OverviewPage({ factory, factories, zoom: initialZoom, station, editHref, note }: OverviewPageProps) {
   const map = stationMap(factory.stations, factory.edges);
   const [zoom, setZoom] = useState(clampZoom(initialZoom));
   const at = (name: string) => factory.workItems.filter((item) => item.station === name);
@@ -150,7 +159,9 @@ export function OverviewPage({ factory, factories, zoom: initialZoom, station }:
       <div className="canvas" data-testid="canvas">
         <div className="ov-tools">
           <span className="live" data-testid="live-pill"><span className="live-dot" />{`Live · ${factory.workItems.length} open`}</span>
+          {editHref && <a className="ov-btn" data-testid="edit-floor" href={editHref()}>✎ Edit factory</a>}
         </div>
+        {note}
         <div
           className="map"
           data-testid="fe-map"
@@ -212,6 +223,7 @@ export function OverviewPage({ factory, factories, zoom: initialZoom, station }:
             startsOn={selected.startsOn}
             workItems={at(selected.name)}
             closeHref={overviewHash(factory.key, zoom === 100 ? undefined : zoom)}
+            editHref={editHref?.(selected.name)}
           />
         )}
         <ZoomControl zoom={zoom} withPanel={selected !== undefined} onZoom={setZoom} />

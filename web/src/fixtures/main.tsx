@@ -4,6 +4,9 @@ import { App } from "../App";
 import { parseRoute } from "../router";
 import { fakeApi, SIGN_IN_STATES } from "./fakeApi";
 import { followTheme } from "../lib/theme";
+import { writeKeptDraft } from "../lib/draftStore";
+import type { Route } from "../router";
+import { KEPT_DRAFTS } from "./sample";
 
 followTheme();
 
@@ -43,12 +46,20 @@ async function signInThroughTheDom() {
   (await whenRendered('[data-testid="token-continue"]')).click();
 }
 
+// A draft kept from an earlier visit, as a person who edited and reloaded has it: `draft=<name>`, or `draft-dropped`.
+function keepDraft(route: Route) {
+  const scene = route.flags.has("draft-dropped") ? "draft-dropped" : route.params.draft;
+  const kept = scene !== undefined && Object.hasOwn(KEPT_DRAFTS, scene) ? KEPT_DRAFTS[scene] : undefined;
+  if (kept) writeKeptDraft(kept.factory, { version: 1, base: { stations: kept.base }, draft: { stations: kept.draft }, positions: {} });
+}
+
 let root: Root | undefined;
 
 function show() {
   root?.unmount();
   root = createRoot(rootElement);
   const route = parseRoute(window.location.hash);
+  keepDraft(route);
   root.render(
     <StrictMode>
       <App api={fakeApi(route)} />

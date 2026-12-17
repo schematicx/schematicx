@@ -106,8 +106,14 @@ test("Given the server cannot be reached When replying Then the answer is offlin
 test("Given the server lists two factories When getting the factories Then the answer is that list", async () => {
   // Given
   const factories = [
-    { key: "full", name: "Full", letter: "F", color: "oklch(0.66 0.08 160)" },
-    { key: "minimal", name: "Minimal", letter: "M", color: "oklch(0.68 0.12 230)" },
+    { key: "full", name: "Full", letter: "F", color: "oklch(0.66 0.08 160)", pendingEdits: [] },
+    {
+      key: "minimal",
+      name: "Minimal",
+      letter: "M",
+      color: "oklch(0.68 0.12 230)",
+      pendingEdits: [{ pullRequest: 18, url: "https://github.com/acme/factory-definition/pull/18" }],
+    },
   ];
   const api = createApi(strictFetch({ "GET /api/factories": { status: 200, body: factories } }));
 
@@ -161,4 +167,74 @@ test("Given the server cannot be reached When getting the factories Then the ans
 
   // Then
   expect(result).toEqual({ kind: "offline" });
+});
+
+const EDIT = { changes: [{ path: "factories/full/stations/triage.md", content: "---\nnext: build\n---\nTriage.\n" }], deletes: [] };
+const EDITS = "POST /api/factories/full/edits";
+
+test("Given a factory's station files When getting them Then the answer is the files and how a save reaches them", async () => {
+  // Given
+  const files = {
+    stations: [{ name: "triage", path: "factories/full/stations/triage.md", frontMatter: { next: "build" }, prompt: "Triage.\n", raw: "---\nnext: build\n---\nTriage.\n" }],
+    saveBy: "folder",
+  };
+  const api = createApi(strictFetch({ "GET /api/factories/full/stations": { status: 200, body: files } }));
+
+  // When
+  const result = await api.getStations("full");
+
+  // Then
+  expect(result).toEqual({ kind: "ok", files });
+});
+
+test("Given an edit When checking it Then it is posted as a dry run and the answer is the loader's problems", async () => {
+  // Given
+  const sent: unknown[] = [];
+  const problem = { file: "factories/full/stations/triage.md", station: "triage", key: "next", message: "no station buld" };
+  const api = createApi(
+    strictFetch({
+      [EDITS]: (request) => {
+        sent.push(request.body);
+        return { status: 200, body: { key: "full", problems: [problem] } };
+      },
+    }),
+  );
+
+  // When
+  const result = await api.checkEdit("full", EDIT);
+
+  // Then
+  expect({ result, sent }).toEqual({ result: { kind: "ok", problems: [problem] }, sent: [{ ...EDIT, dryRun: true }] });
+});
+
+test.each([
+  ["a folder save", { status: 200, body: { key: "full", problems: [] } }, { kind: "saved" }],
+  [
+    "an opened pull request",
+    { status: 201, body: { key: "full", problems: [], pullRequest: 18, url: "https://github.com/acme/defs/pull/18" } },
+    { kind: "opened", pullRequest: 18, url: "https://github.com/acme/defs/pull/18" },
+  ],
+  [
+    "the loader's problems",
+    { status: 422, body: { key: "full", problems: [{ file: "factories/full/stations/triage.md", message: "bad" }] } },
+    { kind: "problems", problems: [{ file: "factories/full/stations/triage.md", message: "bad" }] },
+  ],
+  ["a refusal", { status: 409, body: { error: "the factory 'full' has an open edit pull request" } }, { kind: "refused", message: "the factory 'full' has an open edit pull request" }],
+])("Given the server answers %s When saving an edit Then the answer says so", async (_name, answer, expected) => {
+  // Given
+  const sent: unknown[] = [];
+  const api = createApi(
+    strictFetch({
+      [EDITS]: (request) => {
+        sent.push(request.body);
+        return answer;
+      },
+    }),
+  );
+
+  // When
+  const result = await api.saveEdit("full", EDIT);
+
+  // Then
+  expect({ result, sent }).toEqual({ result: expected, sent: [{ ...EDIT, dryRun: false }] });
 });

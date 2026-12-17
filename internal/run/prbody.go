@@ -88,7 +88,7 @@ func (r *Runner) prSummary(ctx context.Context, in prSummaryInput, log *slog.Log
 
 func (r *Runner) prSummaryPrompt(in prSummaryInput, diff string) string {
 	prompt := builtinPRSummaryPrompt
-	for _, f := range r.Definition.Factories {
+	for _, f := range r.Definition.Current().Factories {
 		if f.Key == in.factory && strings.TrimSpace(f.PRSummary) != "" {
 			prompt = strings.TrimSpace(f.PRSummary)
 		}

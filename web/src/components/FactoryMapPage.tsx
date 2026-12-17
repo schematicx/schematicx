@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import type { Api, FactoryMap, FactoryMapResult } from "../api";
-import type { FactoryWire } from "../types";
+import type { FactoryWire, PendingEditWire } from "../types";
 import { overviewHash, overviewRouteFromHash } from "../lib/overviewRoute";
 import { stationMap, type StationMap } from "../lib/stationMap";
 import { useAnswer } from "../lib/useAnswer";
 import { clampZoom, ZOOM_STEP } from "../lib/zoom";
+import { EditFloor, type EditSelection } from "./EditFloor";
 import { OfflineBanner } from "./OfflineBanner";
 import { StationPanel } from "./StationPanel";
 import { MAP_LEFT, StationMapView, type MapView } from "./StationMapView";
@@ -18,6 +19,36 @@ export interface FactoryMapPageProps {
   zoom?: number | null;
   /** The station whose panel opens with the map; null opens none. */
   station?: string | null;
+  /** Opens the map in edit mode, with the station panel's view; null opens the map itself. */
+  edit?: EditView | null;
+}
+
+/** The note after an edit left edit mode: it was saved into the folder, or opened as a pull request. */
+type EditNote = { kind: "saved" } | { kind: "opened"; edit: PendingEditWire };
+
+function PendingNote({ factory, edit }: { factory: string; edit: PendingEditWire }) {
+  return (
+    <div className="fe-pending" data-testid="fe-pending">
+      <span className="nf-dot" />
+      <span className="fe-pending-text">
+        <b>Pull request opened</b>
+        {` with edits to ${factory}. The changes go live once it is merged.`}
+      </span>
+      <a className="nf-link" data-testid="fe-pr-link" href={edit.url} target="_blank" rel="noopener noreferrer">{`#${edit.pullRequest}`}</a>
+    </div>
+  );
+}
+
+function SavedNote({ withPanel }: { withPanel: boolean }) {
+  return (
+    <div className={withPanel ? "fe-pending saved with-panel" : "fe-pending saved"} data-testid="fe-saved">
+      <span className="nf-dot" />
+      <span className="fe-pending-text">
+        <b>Saved</b>
+        {" to the definition folder. New work items follow it."}
+      </span>
+    </div>
+  );
 }
 
 type MapAnswer = Exclude<FactoryMapResult, { kind: "ok" }> | { kind: "ok"; map: FactoryMap; factories: FactoryWire[] } | { kind: "no-factories" };
@@ -142,19 +173,34 @@ function usePanZoom(map: StationMap, initialZoom: number, onZoom: (zoom: number)
 }
 
 interface MapPageProps {
+  api: Api;
   factory: FactoryMap;
   factories: FactoryWire[];
   factoryKey: string | null;
   initialZoom: number | null;
   initialStation: string | null;
+  /** The panel view edit mode opens with; null opens the map itself. */
+  initialEdit: EditView | null;
+  /** Asks for the map again, after an edit changed it. */
+  onReload: () => void;
 }
 
-function MapPage({ factory, factories, factoryKey, initialZoom, initialStation }: MapPageProps) {
+interface EditView {
+  raw: boolean;
+  promptEdit: boolean;
+  allTools: boolean;
+  connect: boolean;
+}
+
+function MapPage({ api, factory, factories, factoryKey, initialZoom, initialStation, initialEdit, onReload }: MapPageProps) {
   const map = useMemo(() => stationMap(factory.stations, factory.edges), [factory.stations, factory.edges]);
   const [hashZoom, setHashZoom] = useState(initialZoom);
   const [selected, setSelected] = useState(initialStation);
+  const [edit, setEdit] = useState(initialEdit);
+  const [note, setNote] = useState<EditNote | null>(null);
   // replaceState, so zooming and selecting leave no trail of history entries for Back to walk through.
-  const writeHash = (zoom: number | null, station: string | null) => window.history.replaceState(null, "", overviewHash(factoryKey, zoom, station));
+  const writeHash = (zoom: number | null, station: string | null, editView: EditView | null = edit) =>
+    window.history.replaceState(null, "", overviewHash(factoryKey, zoom, station, editView));
   const writeZoom = (zoom: number) => {
     setHashZoom(zoom);
     writeHash(zoom, selected);
@@ -163,6 +209,17 @@ function MapPage({ factory, factories, factoryKey, initialZoom, initialStation }
     setSelected(station);
     writeHash(hashZoom, station);
   };
+  const selectInEdit = (selection: EditSelection) => {
+    const view = { raw: selection.raw, promptEdit: selection.promptEdit, allTools: selection.allTools, connect: selection.connect };
+    setSelected(selection.station);
+    setEdit(view);
+    writeHash(hashZoom, selection.station, view);
+  };
+  const leaveEdit = (next: EditNote | null) => {
+    setEdit(null);
+    setNote(next);
+    writeHash(hashZoom, selected, null);
+  };
   const { view, bindCanvas, startPan, zoom, reset } = usePanZoom(map, initialZoom ?? 100, writeZoom);
   // Zooming and selecting write the hash without a hashchange, so a hashchange is a navigation the map follows.
   useEffect(() => {
@@ -170,6 +227,7 @@ function MapPage({ factory, factories, factoryKey, initialZoom, initialStation }
       const route = overviewRouteFromHash(window.location.hash);
       if (route === null) return;
       setSelected(route.station);
+      setEdit(route.edit ? { raw: route.raw, promptEdit: route.promptEdit, allTools: route.allTools, connect: route.connect } : null);
       setHashZoom(route.zoom);
       reset(route.zoom ?? 100);
     };
@@ -177,7 +235,7 @@ function MapPage({ factory, factories, factoryKey, initialZoom, initialStation }
     return () => window.removeEventListener("hashchange", follow);
   }, [reset]);
   useEffect(() => {
-    if (selected === null) return;
+    if (selected === null || edit !== null) return;
     const closeOnEscape = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       setSelected(null);
@@ -185,8 +243,31 @@ function MapPage({ factory, factories, factoryKey, initialZoom, initialStation }
     };
     document.addEventListener("keydown", closeOnEscape);
     return () => document.removeEventListener("keydown", closeOnEscape);
-  }, [selected, hashZoom, factoryKey]);
+  }, [selected, hashZoom, factoryKey, edit]);
+  const zoomControl = (className: string | undefined) => (
+    <ZoomControl zoom={view.zoom} className={className} onMinus={zoom.minus} onPlus={zoom.plus} onReset={zoom.reset} onFit={zoom.fit} />
+  );
+  if (edit !== null) {
+    return (
+      <EditFloor
+        api={api}
+        factory={factory}
+        selection={{ station: selected, ...edit }}
+        onSelect={selectInEdit}
+        onDone={() => leaveEdit(null)}
+        onSaved={(result) => {
+          leaveEdit(result.kind === "saved" ? { kind: "saved" } : { kind: "opened", edit: { pullRequest: result.pullRequest, url: result.url } });
+          onReload();
+        }}
+        view={view}
+        bindCanvas={bindCanvas}
+        onCanvasMouseDown={startPan}
+        zoomControl={zoomControl}
+      />
+    );
+  }
   const selectedStation = factory.stations.find((s) => s.name === selected);
+  const pending = note?.kind === "opened" ? note.edit : factories.find((f) => f.key === factory.key)?.pendingEdits[0];
   return (
     <div className="ov-page" data-testid="page-overview">
       <div className="bar" data-testid="page-bar">
@@ -198,7 +279,11 @@ function MapPage({ factory, factories, factoryKey, initialZoom, initialStation }
             <span className="live-dot" />
             {`Live · ${factory.workItems.length} open`}
           </span>
+          <a className="ov-btn" data-testid="edit-floor" href={overviewHash(factory.key, null, null, { raw: false, promptEdit: false })}>
+            ✎ Edit factory
+          </a>
         </div>
+        {pending ? <PendingNote factory={factory.name} edit={pending} /> : note?.kind === "saved" && <SavedNote withPanel={selectedStation !== undefined} />}
         <StationMapView map={map} factoryKey={factory.key} workItems={factory.workItems} view={view} selected={selected} onSelectStation={select} />
         {selectedStation && (
           <StationPanel
@@ -206,17 +291,11 @@ function MapPage({ factory, factories, factoryKey, initialZoom, initialStation }
             factoryKey={factory.key}
             startsOn={selectedStation.startsOn}
             workItems={factory.workItems.filter((item) => item.station === selectedStation.name)}
+            editHref={overviewHash(factory.key, null, selectedStation.name, { raw: false, promptEdit: false })}
             onClose={() => select(null)}
           />
         )}
-        <ZoomControl
-          zoom={view.zoom}
-          className={selectedStation ? "with-panel" : undefined}
-          onMinus={zoom.minus}
-          onPlus={zoom.plus}
-          onReset={zoom.reset}
-          onFit={zoom.fit}
-        />
+        {zoomControl(selectedStation ? "with-panel" : undefined)}
       </div>
     </div>
   );
@@ -229,7 +308,7 @@ const listedFactories = (api: Api): Promise<FactoryWire[]> =>
   );
 
 /** The map of one factory at `#overview`, asked for again every POLL_INTERVAL_MS while it is open. */
-export function FactoryMapPage({ api, factoryKey, zoom = null, station = null }: FactoryMapPageProps) {
+export function FactoryMapPage({ api, factoryKey, zoom = null, station = null, edit = null }: FactoryMapPageProps) {
   const load = useCallback(async (): Promise<MapAnswer> => {
     if (factoryKey !== null) {
       // The list only feeds the factory menu, so a list that can't be read leaves the map without one.
@@ -243,9 +322,20 @@ export function FactoryMapPage({ api, factoryKey, zoom = null, station = null }:
     const map = await api.getFactoryMap(first.key);
     return map.kind === "ok" ? { ...map, factories: list.factories } : map;
   }, [api, factoryKey]);
-  const { answer, offline } = useAnswer(load, { poll: true });
+  const { answer, offline, reload } = useAnswer(load, { poll: true });
   if (!answer) return offline ? <OfflineBanner /> : null;
   if (answer.kind === "no-factories") return <NoFactory title="No factories yet" text="Add a factory to the definition and it shows here." />;
   if (answer.kind === "not-found") return <NoFactory title="No such factory" text="Check the link, or open the first factory." back />;
-  return <MapPage factory={answer.map} factories={answer.factories} factoryKey={factoryKey} initialZoom={zoom} initialStation={station} />;
+  return (
+    <MapPage
+      api={api}
+      factory={answer.map}
+      factories={answer.factories}
+      factoryKey={factoryKey}
+      initialZoom={zoom}
+      initialStation={station}
+      initialEdit={edit}
+      onReload={reload}
+    />
+  );
 }

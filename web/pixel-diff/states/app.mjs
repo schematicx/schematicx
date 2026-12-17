@@ -29,6 +29,20 @@ export const EXPECT = {
   "overview-zoom": "page-overview",
   "overview-empty": "page-overview",
   "work-item-from-overview": "crumb-factory",
+  edit: "fe-changes",
+  "edit-prompt": "fe-prompt-text",
+  "edit-raw": "fe-raw",
+  "edit-problems": "fe-problems-menu",
+  "edit-station": "fe-more-tools",
+  "edit-triage": "fe-starts-label",
+  "edit-wait": "fe-waits-for",
+  "edit-all-tools": "fe-tool-skip_subissue",
+  "edit-connect": "fe-connect-menu",
+  "edit-change": "fe-refusal",
+  "edit-pending": "fe-pending",
+  "edit-minimal": "fe-draft-dropped",
+  "edit-saved": "fe-saved",
+  "edit-added": "fe-discard-ask",
   metrics: "page-metrics",
   "metrics-7d": "page-metrics",
   "metrics-30d": "page-metrics",
@@ -51,6 +65,35 @@ export const EXPECT = {
   "metrics-empty": "page-metrics",
 };
 
+export const targets = {
+  testid: (page, _side, id) => page.getByTestId(id),
+  tip: (page) => page.getByTestId("fe-tip"),
+};
+
+// The edit tip is the client's own wording until the map's lines and drag are built, so it is not compared.
+const TIP = ["tip"];
+const click = (id) => ({ click: "testid", arg: id });
+
+// What the live page does to reach a state the design opens by its hash alone. The fixtures keep the drafts that
+// `draft=<name>` and `draft-dropped` name, and the fake server answers edits as `refusal` and `pending` say.
+const LIVE = {
+  edit: { exempt: TIP },
+  "edit-prompt": { exempt: TIP },
+  "edit-station": { exempt: TIP },
+  "edit-triage": { exempt: TIP },
+  "edit-wait": { exempt: TIP },
+  "edit-all-tools": { exempt: TIP },
+  "edit-connect": { exempt: TIP },
+  "edit-raw": { exempt: TIP },
+  "edit-problems": { exempt: TIP, steps: [click("fe-problems")] },
+  "edit-change": { exempt: TIP, steps: [click("fe-save")] },
+  "edit-minimal": { exempt: TIP },
+  "edit-added": { exempt: TIP, steps: [click("fe-discard")] },
+  "edit-saved": {
+    steps: [click("station-panel-edit"), click("fe-prompt-edit"), { type: "Sort the issue.", into: "testid", arg: "fe-prompt-text" }, click("fe-save")],
+  },
+};
+
 // A route's `clock` fixes both pages' time for its state, so date-bound samples such as the Metrics page's hold still.
 export default routes.map((route) => ({
   name: route.name,
@@ -58,4 +101,5 @@ export default routes.map((route) => ({
   expect: EXPECT[route.name],
   steps: [],
   ...(route.clock === undefined ? {} : { clock: route.clock }),
+  ...LIVE[route.name],
 }));

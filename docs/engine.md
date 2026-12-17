@@ -29,6 +29,21 @@ work item in start order. The prompt holds the same as a `<handoff>` block betwe
 agents are every visit other than the run's own, so a retry is handed exactly what the failed run was. The first
 station's first agent gets neither.
 
+## Reloading the definition
+
+`start` reads the definition folder once and keeps it as the current definition, which the runner, the poller and the
+API all read. Every poll pass first checks the folder's fingerprint, the path, size and modification time of every
+file outside `.git`, and reads the folder again when it changed, so a saved edit or a `git pull` in the definition
+checkout is taken up within one poll interval, without a restart.
+
+A definition that does not read, or that `schematicx check` would refuse, is not taken: the engine logs
+`definition <folder> not reloaded:` with its problems and keeps the last good definition until the folder changes
+again.
+
+A run already going keeps the station it started with. Every later start, move and trigger reads the current
+definition, so a work item at a station the new definition lacks fails at its next step with `Station <name> of
+factory <key> is not in the definition.`
+
 ## Running a codex station
 
 A station with `provider: codex` runs OpenAI's Codex CLI instead of `claude`, read-only. There is no fallback: when

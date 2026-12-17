@@ -151,7 +151,7 @@ func mergePRFixture(t *testing.T, gh *mergeGitHub, mayMerge ...string) fixture {
 // withMergePR is f with its implement station listing merge_pr, reading gh, with mayMerge as the server's may_merge.
 func withMergePR(t *testing.T, f fixture, gh *mergeGitHub, mayMerge ...string) fixture {
 	t.Helper()
-	station := &f.runner.Definition.Factories[0].Stations[0]
+	station := &f.runner.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, definition.Tool{Name: "merge_pr"})
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
@@ -491,9 +491,9 @@ func TestMergePR_HoldsAPRThatChangesRepoYAMLAtAStationWhoseOneOutcomeLeadsElsewh
 				changed: []map[string]string{{"filename": ".factory/repo.yaml"}},
 			}
 			f := mergePRFixture(t, gh, "acme/widgets")
-			stations := f.runner.Definition.Factories[0].Stations
+			stations := f.runner.Definition.Current().Factories[0].Stations
 			stations[0].Next = definition.Next{Outcomes: tt.outcomes}
-			f.runner.Definition.Factories[0].Stations = append(stations,
+			f.runner.Definition.Current().Factories[0].Stations = append(stations,
 				definition.Station{Name: "verify", Prompt: "Verify.", Next: to(run.End)},
 				definition.Station{Name: "docs", Prompt: "Docs.", Next: to(run.End)})
 

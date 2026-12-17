@@ -63,7 +63,7 @@ func approvalFixture(t *testing.T, gh *approvalGitHub) fixture {
 	approve := station("approve", to("deploy"))
 	approve.WaitsFor = run.WaitPersonApproval
 	withStations(t, f, station("build", to("approve")), approve, station("deploy", to(run.End)))
-	f.runner.Definition.Factories[0].Stations[1].Prompt = ""
+	f.runner.Definition.Current().Factories[0].Stations[1].Prompt = ""
 	setPR(t, f, 12)
 	gh.state = "open"
 	f.runner.Pulls = githubClient(t, gh)

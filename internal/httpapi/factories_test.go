@@ -11,16 +11,23 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 type factoryWire struct {
-	Key         string `json:"key"`
-	Name        string `json:"name"`
-	Letter      string `json:"letter"`
-	Color       string `json:"color"`
-	Description string `json:"description,omitempty"`
+	Key          string            `json:"key"`
+	Name         string            `json:"name"`
+	Letter       string            `json:"letter"`
+	Color        string            `json:"color"`
+	Description  string            `json:"description,omitempty"`
+	PendingEdits []pendingEditWire `json:"pendingEdits"`
+}
+
+type pendingEditWire struct {
+	PullRequest int    `json:"pullRequest"`
+	URL         string `json:"url"`
 }
 
 type startsOnWire struct {
@@ -69,7 +76,8 @@ func newFactoriesServer(t *testing.T) fixture {
 		Stations: []definition.Station{{Name: "fit", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: run.End}}},
 	}
 	workItems := testWorkItems
-	workItems.Factories = append(def.Factories, assembly)
+	workItems.Definition = definition.Fixed(definition.Definition{Factories: append(def.Factories, assembly)})
+	workItems.Editor = factoryedit.New(copyFullExample(t), nil, "", nil)
 	return newServerWith(t, workItems)
 }
 
@@ -83,21 +91,24 @@ func decodeStrict(t *testing.T, body string, out any) {
 }
 
 func TestListFactories_AnswersTheFactoriesInKeyOrderWithoutAnEmptyDescription(t *testing.T) {
-	// Given a session and the factories full, without a description, and assembly, with one
+	// Given a session and the factories full, without a description, and assembly, with one, in a folder-saved definition
 	f := newFactoriesServer(t)
 
 	// When getting the factories
 	code, body := getAuthed(t, f, "/api/factories")
 
-	// Then it answers assembly then full, and full has no description key
+	// Then it answers assembly then full, each with no pending edits, and full has no description key
 	if code != http.StatusOK {
 		t.Fatalf("GET /api/factories = %d %q, want 200", code, body)
 	}
 	var got []factoryWire
 	decodeStrict(t, body, &got)
 	want := []factoryWire{
-		{Key: "assembly", Name: "Assembly", Letter: "A", Color: "oklch(0.7 0.1 30)", Description: "Puts parts together."},
-		{Key: "full", Name: "Full", Letter: "F", Color: "oklch(0.66 0.08 160)"},
+		{
+			Key: "assembly", Name: "Assembly", Letter: "A", Color: "oklch(0.7 0.1 30)", Description: "Puts parts together.",
+			PendingEdits: []pendingEditWire{},
+		},
+		{Key: "full", Name: "Full", Letter: "F", Color: "oklch(0.66 0.08 160)", PendingEdits: []pendingEditWire{}},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("factories (-want +got):\n%s", diff)

@@ -49,7 +49,7 @@ type usagePRWire struct {
 
 var usageSettings = httpapi.WorkItems{
 	Repos: []string{"acme/widgets", "acme/gadgets"},
-	Factories: []definition.Factory{
+	Definition: definition.Fixed(definition.Definition{Factories: []definition.Factory{
 		{Key: "zeta", Name: "Zeta", Letter: "Z", Stations: []definition.Station{
 			{Name: "only", StartsOn: definition.StartsOn{Manual: true}, Next: definition.Next{Station: run.End}},
 		}},
@@ -57,7 +57,7 @@ var usageSettings = httpapi.WorkItems{
 			{Name: "review", Next: definition.Next{Outcomes: map[string]string{"changes": "build", "approved": run.End}}},
 			{Name: "build", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: "review"}},
 		}},
-	},
+	}}),
 	GitHub: func() httpapi.GitHubStatus { return httpapi.GitHubStatus{OK: true} },
 }
 

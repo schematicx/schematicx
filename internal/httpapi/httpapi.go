@@ -18,6 +18,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/access"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
 	"github.com/schematicx/schematicx/internal/workitem"
@@ -61,14 +62,14 @@ type Replier interface {
 type WorkItems struct {
 	// Repos are the GitHub repositories worked on, as owner/repo.
 	Repos []string
-	// FactoryLabel is the label, factory:<key>, that names the factory TriggerLabel starts.
-	FactoryLabel string
-	// TriggerLabel is the label that admits an issue into a factory.
-	TriggerLabel string
+	// TriggerLabels gives the label that admits an issue into a factory, and the label, factory:<key>, of that factory.
+	TriggerLabels func() (factoryLabel, trigger string)
 	// GitHub tells whether GitHub can be read.
 	GitHub func() GitHubStatus
-	// Factories are the definition's factories, which GET /api/factories, the overview map and GET /api/usage show.
-	Factories []definition.Factory
+	// Definition holds the factories GET /api/factories, the overview map and GET /api/usage show.
+	Definition *definition.Holder
+	// Editor reads the definition folder's station files for the definition editor and checks its edits.
+	Editor *factoryedit.Editor
 }
 
 // GitHubStatus is whether GitHub can be read, and when not, why.
@@ -122,6 +123,12 @@ func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string,
 	guarded.HandleFunc("GET /api/session", a.session)
 	guarded.HandleFunc("GET /api/factories", a.listFactories)
 	guarded.HandleFunc("GET /api/factories/{key}/map", a.factoryMap)
+	guarded.HandleFunc("GET /api/factories/{key}/stations", a.factoryStations)
+	guarded.HandleFunc("POST /api/factories/{key}/edits", a.editFactory)
+	guarded.HandleFunc("GET /api/factories/{key}/layout", a.getLayout)
+	guarded.HandleFunc("PUT /api/factories/{key}/layout", a.putLayout)
+	guarded.HandleFunc("DELETE /api/factories/{key}/layout", a.deleteLayout)
+	guarded.HandleFunc("DELETE /api/factories/{key}/layout/lines/{edge}", a.deleteLayoutLine)
 	guarded.HandleFunc("GET /api/work-items", a.listWorkItems)
 	guarded.HandleFunc("GET /api/work-items/{id}", a.getWorkItem)
 	guarded.HandleFunc("GET /api/work-items/{id}/agents/{station}/{number}", a.getAgent)
@@ -319,11 +326,12 @@ func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
 	if repos == nil {
 		repos = []string{}
 	}
+	factoryLabel, trigger := a.workItems.TriggerLabels()
 	a.writeJSON(w, r, http.StatusOK, workItemsResponse{
 		Items:        items,
 		Repos:        repos,
-		FactoryLabel: a.workItems.FactoryLabel,
-		TriggerLabel: a.workItems.TriggerLabel,
+		FactoryLabel: factoryLabel,
+		TriggerLabel: trigger,
 		GitHub:       a.workItems.GitHub(),
 	})
 }

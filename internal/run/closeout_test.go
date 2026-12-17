@@ -139,7 +139,7 @@ func TestFinish_LeavesTheMergeStationForEndOnceThePRIsMerged(t *testing.T) {
 func TestFinish_LeavesAStationThatIsNotTheMergeStationForEndWithThePROpen(t *testing.T) {
 	// Given G-1 at docs, which leads to end, in a factory whose merge station is implement, with its PR #5 open
 	f := mergePRFixture(t, &mergeGitHub{pull: mergePull(branch, "open", false)}, "acme/widgets")
-	withStations(t, f, f.runner.Definition.Factories[0].Stations[0],
+	withStations(t, f, f.runner.Definition.Current().Factories[0].Stations[0],
 		definition.Station{Name: "docs", Prompt: "Write the docs.", Next: to(run.End)})
 	setStation(t, f, "docs")
 	out := filepath.Join(t.TempDir(), "finish.json")
@@ -254,9 +254,9 @@ func TestRunOnce_ClosesOutAWorkItemThatReachesEndThroughAStationAfterTheMerge(t 
 	// Given G-1 at implement, the merge station, which leads to verify and verify to end, with its reviewed open PR #5
 	// in a repo the factory merges without approval, and issue #7 with an open sub-issue #8 and a closed one #9
 	f, _ := mergeApprovalFixture(t, mergesWithoutReview, nil, "")
-	stations := f.runner.Definition.Factories[0].Stations
+	stations := f.runner.Definition.Current().Factories[0].Stations
 	stations[0].Next = to("verify")
-	f.runner.Definition.Factories[0].Stations = append(stations,
+	f.runner.Definition.Current().Factories[0].Stations = append(stations,
 		definition.Station{Name: "verify", Prompt: "Verify the merge.", Next: to(run.End)})
 	gh, labels := withCloseOut(t, f)
 

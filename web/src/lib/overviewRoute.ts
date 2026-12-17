@@ -7,6 +7,24 @@ export interface OverviewRoute {
   zoom: number | null;
   /** The `station=<name>` segment, the station whose panel is open; null when absent. */
   station: string | null;
+  /** The `edit` segment: the map shows the factory's draft, which a person edits. */
+  edit: boolean;
+  /** In edit mode, the `prompt=edit` segment: the open station's prompt shows as text to edit. */
+  promptEdit: boolean;
+  /** In edit mode, the `tab=raw` segment: the open station's panel shows its file's whole text. */
+  raw: boolean;
+  /** In edit mode, the `tools=all` segment: the open station's panel lists every tool a station may list. */
+  allTools: boolean;
+  /** In edit mode, the `connect` segment: the open station's “connect to…” menu is open. */
+  connect: boolean;
+}
+
+/** What edit mode shows; null for the map itself. */
+export interface EditView {
+  promptEdit?: boolean;
+  raw?: boolean;
+  allTools?: boolean;
+  connect?: boolean;
 }
 
 const decode = (value: string): string => {
@@ -17,7 +35,10 @@ const decode = (value: string): string => {
   }
 };
 
-/** Reads `#overview[/factory=<key>][/zoom=<percent>][/station=<name>]`; null for any other hash. */
+/**
+ * Reads `#overview[/factory=<key>][/edit][/zoom=<percent>][/station=<name>][/prompt=edit][/tab=raw][/tools=all][/connect]`;
+ * null for any other hash.
+ */
 export function overviewRouteFromHash(hash: string): OverviewRoute | null {
   const parts = hash.split(/[/?]/);
   if (parts[0] !== "#overview") return null;
@@ -25,22 +46,33 @@ export function overviewRouteFromHash(hash: string): OverviewRoute | null {
   const factory = value("factory");
   const zoom = value("zoom");
   const station = value("station");
+  const edit = parts.includes("edit");
   return {
     factory: factory === "" ? null : decode(factory),
     zoom: /^\d+$/.test(zoom) ? clampZoom(Number(zoom)) : null,
     station: station === "" ? null : decode(station),
+    edit,
+    promptEdit: edit && value("prompt") === "edit",
+    raw: edit && value("tab") === "raw",
+    allTools: edit && value("tools") === "all",
+    connect: edit && parts.includes("connect"),
   };
 }
 
 /**
  * The hash of the map of a factory, or of the first factory when `factory` is null, at `zoom` when it is set, with the
- * panel of `station` open when it is set.
+ * panel of `station` open when it is set, and in edit mode when `edit` is set.
  */
-export function overviewHash(factory: string | null, zoom: number | null = null, station: string | null = null): string {
+export function overviewHash(factory: string | null, zoom: number | null = null, station: string | null = null, edit: EditView | null = null): string {
   const segments = ["#overview"];
   if (factory !== null) segments.push(`factory=${encodeURIComponent(factory)}`);
+  if (edit !== null) segments.push("edit");
   if (zoom !== null) segments.push(`zoom=${zoom}`);
   if (station !== null) segments.push(`station=${encodeURIComponent(station)}`);
+  if (station !== null && edit?.promptEdit) segments.push("prompt=edit");
+  if (station !== null && edit?.raw) segments.push("tab=raw");
+  if (station !== null && edit?.allTools) segments.push("tools=all");
+  if (station !== null && edit?.connect) segments.push("connect");
   return segments.join("/");
 }
 

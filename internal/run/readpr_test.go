@@ -47,7 +47,7 @@ func reviewThreadsAnswer(comments ...string) string {
 func readPRFixture(t *testing.T, gh *readPRGitHub) fixture {
 	t.Helper()
 	f := newFixture(t, "")
-	station := &f.runner.Definition.Factories[0].Stations[0]
+	station := &f.runner.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, definition.Tool{Name: "open_pr"}, definition.Tool{Name: "read_pr"})
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)

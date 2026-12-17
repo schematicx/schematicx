@@ -29,7 +29,7 @@ func withStations(t *testing.T, f fixture, stations ...definition.Station) {
 		stations[i].Prompt = "At station " + stations[i].Name + "."
 	}
 	stations[0].StartsOn = definition.StartsOn{Label: "ready"}
-	f.runner.Definition.Factories[0].Stations = stations
+	f.runner.Definition.Current().Factories[0].Stations = stations
 	setStation(t, f, stations[0].Name)
 }
 

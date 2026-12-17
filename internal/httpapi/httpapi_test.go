@@ -34,10 +34,9 @@ const accessToken = "the-access-token"
 var start = time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
 
 var testWorkItems = httpapi.WorkItems{
-	Repos:        []string{"acme/widgets", "acme/gadgets"},
-	FactoryLabel: "factory:gizmo",
-	TriggerLabel: "ready",
-	GitHub:       func() httpapi.GitHubStatus { return httpapi.GitHubStatus{OK: true} },
+	Repos:         []string{"acme/widgets", "acme/gadgets"},
+	TriggerLabels: func() (string, string) { return "factory:gizmo", "ready" },
+	GitHub:        func() httpapi.GitHubStatus { return httpapi.GitHubStatus{OK: true} },
 }
 
 type clock struct {
@@ -781,10 +780,10 @@ func newPollingServer(t *testing.T) pollingServer {
 	gh := httptest.NewServer(fake)
 	t.Cleanup(gh.Close)
 	poller := &workitem.Poller{
-		Definition: definition.Definition{Factories: []definition.Factory{{
+		Definition: definition.Fixed(definition.Definition{Factories: []definition.Factory{{
 			Key: "gizmo", Letter: "G",
 			Stations: []definition.Station{{Name: "implement", StartsOn: definition.StartsOn{Label: "ready"}}},
-		}}},
+		}}}),
 		Repos:  []string{"acme/widgets"},
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Now:    func() time.Time { return start },

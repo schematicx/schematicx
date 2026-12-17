@@ -19,6 +19,12 @@ type AnsweredComment struct {
 	CommentID  string
 }
 
+type FactoryLayout struct {
+	Factory   string
+	Layout    string
+	UpdatedAt string
+}
+
 type LetterCounter struct {
 	Letter     string
 	LastNumber int64

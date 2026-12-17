@@ -20,6 +20,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
 	agentrun "github.com/schematicx/schematicx/internal/run"
@@ -96,20 +97,18 @@ func start(opts startOptions, stdout, stderr io.Writer, logger *slog.Logger) int
 }
 
 // workItemsSettings gives GET /api/work-items and GET /api/usage the config's repositories and the definition's
-// factories, and the trigger label of the first labelled station with its factory's label, taking factories by key;
-// GitHub reads as ok until a poller's status is set.
-func workItemsSettings(cfg config.Config, def definition.Definition) httpapi.WorkItems {
+// factories, and the trigger label of the first labelled station with its factory's label in the current definition,
+// taking factories by key; GitHub reads as ok until a poller's status is set.
+func workItemsSettings(cfg config.Config, def *definition.Holder) httpapi.WorkItems {
 	repos := make([]string, 0, len(cfg.Repos))
 	for _, r := range cfg.Repos {
 		repos = append(repos, r.GitHub)
 	}
-	factoryLabel, trigger := triggerLabels(def)
 	return httpapi.WorkItems{
-		Repos:        repos,
-		Factories:    def.Factories,
-		FactoryLabel: factoryLabel,
-		TriggerLabel: trigger,
-		GitHub:       func() httpapi.GitHubStatus { return httpapi.GitHubStatus{OK: true} },
+		Repos:         repos,
+		TriggerLabels: func() (string, string) { return triggerLabels(*def.Current()) },
+		GitHub:        func() httpapi.GitHubStatus { return httpapi.GitHubStatus{OK: true} },
+		Definition:    def,
 	}
 }
 
@@ -129,7 +128,7 @@ func triggerLabels(def definition.Definition) (factoryLabel, trigger string) {
 
 // newPoller polls the config's repositories for issues labelled for the definition's factories, reading GitHub with
 // client. It trusts nobody until trustTokensLogin sets its Trust.
-func newPoller(client *github.Client, opts startOptions, cfg config.Config, def definition.Definition, s *store.Store,
+func newPoller(client *github.Client, opts startOptions, cfg config.Config, def *definition.Holder, s *store.Store,
 	logger *slog.Logger,
 ) *workitem.Poller {
 	repos := make([]string, 0, len(cfg.Repos))
@@ -220,12 +219,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	def, err := definition.Read(cfg.Definition)
-	if err == nil {
-		if problems := definition.CheckRepos(def, servedRepos(cfg)); len(problems) > 0 {
-			err = problems
-		}
-	}
+	def, err := definition.NewHolder(cfg.Definition, servedRepos(cfg), logger)
 	if err != nil {
 		printDefinitionError(stderr, cfg.Definition, err)
 		return 2
@@ -277,6 +271,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		}
 	}
 	workItems := workItemsSettings(cfg, def)
+	workItems.Editor = factoryedit.New(cfg.Definition, servedRepos(cfg), "", client)
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	server := &http.Server{
 		Handler: httpapi.New(logger, s, events, listener.Addr().String(), cfg.SessionIdleDays, time.Now,

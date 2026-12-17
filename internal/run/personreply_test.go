@@ -225,7 +225,7 @@ func TestCheckWaits_MovesFromAPersonReplyWaitStationWithTheRepliedEventOnATruste
 	answer := station("answer", to("deploy"))
 	answer.WaitsFor = run.WaitPersonReply
 	withStations(t, f, station("build", to("answer")), answer, station("deploy", to(run.End)))
-	f.runner.Definition.Factories[0].Stations[1].Prompt = ""
+	f.runner.Definition.Current().Factories[0].Stations[1].Prompt = ""
 	setPR(t, f, 12)
 	gh := &replyGitHub{}
 	f.runner.Pulls = githubClient(t, gh)

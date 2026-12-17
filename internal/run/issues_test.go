@@ -66,7 +66,7 @@ func ghIssue(number int, title string, pullRequest bool) map[string]any {
 func listIssuesRun(t *testing.T, gh *issuesGitHub, args string) (toolAnswer, *run.Run) {
 	t.Helper()
 	f := newFixture(t, "")
-	station := &f.runner.Definition.Factories[0].Stations[0]
+	station := &f.runner.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, definition.Tool{Name: "list_issues"})
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
@@ -216,7 +216,7 @@ func TestRunOnce_GivesClaudeListIssuesOnlyWhenTheStationListsIt(t *testing.T) {
 			// Given a station that lists list_issues or not, and a claude that records how it was run
 			f := newFixture(t, "")
 			if tt.listed {
-				station := &f.runner.Definition.Factories[0].Stations[0]
+				station := &f.runner.Definition.Current().Factories[0].Stations[0]
 				station.Tools = append(station.Tools, definition.Tool{Name: "list_issues"})
 			}
 			called := recordClaude(t)

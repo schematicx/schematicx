@@ -24,7 +24,11 @@ A work item a station's schedule made has no issue: in `GET /api/work-items` and
 ## The overview map
 
 `GET /api/factories` answers every factory of the definition, ordered by key:
-`[{ key, name, letter, color, description? }]`, with `description` left out when the factory has none.
+`[{ key, name, letter, color, description?, pendingEdits }]`, with `description` left out when the factory has none.
+`pendingEdits` is `[{ pullRequest, url }]`: the factory's open edit pull requests, those whose branch is
+`factory-edit/<key>-<n>` for exactly its key (`a` does not list `a-b`'s), ordered by number. It is `[]` when there are
+none, and always when `saveBy` is `folder`, which asks GitHub nothing. When GitHub cannot be read every factory's
+`pendingEdits` is `[]` and the failure is logged, so the factories are still listed.
 
 `GET /api/factories/{key}/map` answers what the overview map draws for one factory:
 `{ key, name, letter, color, stations, edges, workItems }`. An unknown key answers 404
@@ -70,6 +74,79 @@ picking one opens its map at 100% with no panel. The map is read again every pol
 
 Pixel-diff compares the states `overview`, `overview-station`, `overview-zoom`, `overview-empty` and
 `work-item-from-overview` with `design/refs/app.html`.
+
+## Definition editor
+
+`GET /api/factories/{key}/stations` answers the factory's station files as they are on disk, which the definition
+editor starts from: `{ stations, saveBy }`. An unknown key answers 404 `{ "error": "no factory <key> in the definition" }`.
+
+- `stations`: `[{ name, path, frontMatter, prompt, raw }]`, one per `factories/<key>/stations/<name>.md`, in file-name
+  order. `path` is relative to the definition folder. `frontMatter` is the YAML front matter as a JSON object with the
+  file's key order, lists as arrays and maps as objects. `prompt` is the text after the closing `---` line, and `raw`
+  the whole file.
+- `saveBy`: how a save reaches the definition. `pull_request` when the definition folder is inside a git work tree whose
+  `origin` is a GitHub repository, so a save opens a pull request there; else `folder`, and a save writes the files.
+
+`POST /api/factories/{key}/edits` checks an edit of the factory with the body
+`{ changes: [{ path, content }], deletes: [path], dryRun }`. Each `path` is relative to the definition folder, such as
+`factories/<key>/stations/review.md`; a change writes the whole file. The check copies the whole definition folder to a
+temporary folder, applies the edit there and runs the same loader as `schematicx check` and `start`, including the
+check that each `starts_on.repos` is served; the copy is removed whatever the outcome.
+
+- `dryRun: true` answers 200 `{ key, problems }` and writes nothing. Otherwise any problem answers 422
+  `{ key, problems }`, and the definition folder and the running engine's definition stay as they were.
+- A clean edit when `saveBy` is `folder` is saved: each change is written to a temporary file beside its target and
+  renamed into place, then each delete is removed. The engine then reloads the definition at once, so the next work
+  item moves on the new route without a restart, and it answers 200 `{ key, problems: [] }`. A file that cannot be
+  written or deleted answers 500 `{ "error": "cannot write <path>: <reason>" }`, and the engine keeps its definition.
+  Saves run one at a time.
+- A clean edit when `saveBy` is `pull_request` opens a pull request instead of writing the live checkout. While an open
+  pull request of the repository has the head `factory-edit/<key>-<n>` for exactly this key, it answers 409
+  `{ "error": "the factory '<key>' has an open edit pull request: #<n> <url>; merge or close it first" }`. Otherwise
+  it fetches `origin/<default branch>`, adds a temporary `git worktree` of it on a new branch `factory-edit/<key>-<n>`,
+  `n` the first from 1 that neither the remote nor the clone has, applies the changes and deletes under the
+  definition's path in the repository, commits them as `Edit the <key> factory` and pushes the branch, never forcing.
+  It then opens the pull request `Edit factory: <key>` into the default branch, with the body
+  ``Edits `<path in repo>/factories/<key>/`. Merge it to change the factory.``, and answers 201
+  `{ key, problems: [], pullRequest, url }`. A refused push answers 502 `{ "error": "git push was rejected: <git's
+  message>" }`; a pull request GitHub does not open after the push answers 502
+  `{ "error": "branch <branch> was pushed but the pull request was not opened: <why>" }`. The worktree is removed
+  whatever the outcome, and the live checkout's files and HEAD never change. A dry run makes no GitHub call.
+- `problems`: `[{ file, station?, key?, message }]`, every fault the loader finds, in other factories' files too (a
+  letter clash). `file` is relative to the definition folder; `station` is set when the file is
+  `factories/<k>/stations/<name>.md`; `key` is the front-matter key at fault, such as `next.pass` or `starts_on.label`.
+- The body is at most 1 MB, and a malformed body or an unknown field answers 400.
+- Refusals, checked in this order before any copy is made, answer `{ "error": "…" }`:
+  1. 404 `unknown factory '<key>': the definition folder has no factories/<key>`.
+  2. 400 `the path '<path>' is outside factories/<key>/: an edit may only touch files inside that folder`, for a path
+     that does not start with `factories/<key>/` (another factory, a leading `/`) or holds a `..`, `.` or empty
+     segment, a backslash or a control character.
+  3. 400 `the path '<path>' is not a file of the factory, so it cannot be deleted`.
+  4. 400 `the path '<path>' is a folder, not a file`.
+  5. 400 `the edit changes nothing: every file already matches factories/<key>/`.
+
+### The overview-map layout
+
+Dragged station positions and shaped lines are kept per factory, one document in the `factory_layouts` table:
+
+```
+{ "pos":   { "<station>": [x, y] },
+  "lines": { "<from>><to>": { "c": [[x, y]], "a0": { "side": "r", "t": 0.5 }, "a1": { "side": "l", "t": 0.5 } } } }
+```
+
+`c` are the line's corners in order; `a0` and `a1` are where it leaves its first station and enters its last, a side
+(`l`, `r`, `t` or `b`) and how far along it from 0 to 1. Entries for stations the definition lacks are kept as sent.
+An unknown key answers 404 `{ "error": "no such factory" }` on each of these.
+
+- `GET /api/factories/{key}/layout` answers the stored layout, or `{ "pos": {}, "lines": {} }` when none is stored.
+- `PUT /api/factories/{key}/layout` replaces the stored layout with the body, the last write winning, and answers 200
+  with what it stored. It answers 400 `{ "error": "<reason>" }` and keeps what is stored for a body over 262144 bytes,
+  one that is not a single JSON object, an unknown field at any level, a line without `c`, `a0` or `a1`, a point
+  without exactly 2 numbers, a null coordinate or one outside -100000..100000, a `side` other than `l`, `r`, `t` or
+  `b`, or an anchor `t` outside 0..1.
+- `DELETE /api/factories/{key}/layout` forgets the layout and answers 204, also when none is stored.
+- `DELETE /api/factories/{key}/layout/lines/{edge}`, with `{edge}` as `from>to` sent as `from%3Eto`, removes that line,
+  keeps the rest and answers 204, also when the line or the layout is not stored.
 
 ## The page
 
