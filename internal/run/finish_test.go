@@ -289,7 +289,7 @@ func TestRunOnce_GivesClaudeAHowToFinishSectionNamingTheNextStation(t *testing.T
 
 // withOutcomes makes f's implement station lead to end on approve and back to implement on rework.
 func withOutcomes(f fixture) {
-	f.runner.Definition.Factories[0].Stations[0].Next = definition.Next{
+	f.runner.Definition.Current().Factories[0].Stations[0].Next = definition.Next{
 		Outcomes: map[string]string{"rework": "implement", "approve": run.End},
 	}
 }

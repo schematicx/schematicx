@@ -147,9 +147,9 @@ func newStreamRunnerOf(t *testing.T, f fixture, stations ...definition.Station) 
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	runner = f.runner
-	runner.Definition = definition.Definition{Factories: []definition.Factory{{
+	runner.Definition = definition.Fixed(definition.Definition{Factories: []definition.Factory{{
 		Key: "gizmo", Letter: "G", Stations: stations,
-	}}}
+	}}})
 	runner.Repos = []config.Repo{{Path: clone, GitHub: "acme/widgets"}}
 	runner.Home = t.TempDir()
 	runner.Now = time.Now

@@ -1,0 +1,174 @@
+package definition_test
+
+import (
+	"bytes"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/schematicx/schematicx/internal/definition"
+)
+
+// minimalCopy is a copy of the minimal example in a temporary folder, with its station file's path.
+func minimalCopy(t *testing.T) (dir, station string) {
+	t.Helper()
+	dir = t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "..", "examples", "minimal"))); err != nil {
+		t.Fatal(err)
+	}
+	return dir, filepath.Join(dir, "factories", "minimal", "stations", "answer.md")
+}
+
+func write(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func holder(t *testing.T, dir string, logs *bytes.Buffer) *definition.Holder {
+	t.Helper()
+	h, err := definition.NewHolder(dir, nil, slog.New(slog.NewTextHandler(logs, nil)))
+	if err != nil {
+		t.Fatalf("NewHolder: %v", err)
+	}
+	return h
+}
+
+func answerPrompt(h *definition.Holder) string {
+	return h.Current().Factories[0].Stations[0].Prompt
+}
+
+func TestNewHolder_RefusesAFolderWithProblems(t *testing.T) {
+	// Given the minimal example whose station goes next to a station that does not exist
+	dir, station := minimalCopy(t)
+	write(t, station, "---\nstarts_on: { label: ready }\nnext: missing\n---\nAnswer.\n")
+
+	// When holding it
+	_, err := definition.NewHolder(dir, nil, slog.New(slog.DiscardHandler))
+
+	// Then it is refused naming the missing station
+	if err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("err = %v, want a problem naming missing", err)
+	}
+}
+
+func TestHolderReloadIfChanged_TakesAChangedFile(t *testing.T) {
+	// Given a holder of the minimal example
+	dir, station := minimalCopy(t)
+	h := holder(t, dir, &bytes.Buffer{})
+
+	// When its station file is changed and the holder reloads if changed
+	write(t, station, "---\nstarts_on: { label: ready }\nnext: end\n---\nAnswer briefly.\n")
+	h.ReloadIfChanged()
+
+	// Then the holder holds the new prompt
+	if got := answerPrompt(h); got != "Answer briefly.\n" {
+		t.Errorf("prompt = %q, want the changed one", got)
+	}
+}
+
+func TestHolderReloadIfChanged_KeepsTheLastGoodDefinitionAndLogsTheProblems(t *testing.T) {
+	// Given a holder of the minimal example
+	dir, station := minimalCopy(t)
+	var logs bytes.Buffer
+	h := holder(t, dir, &logs)
+
+	// When its station is changed to go next to a missing station and the holder reloads if changed
+	write(t, station, "---\nstarts_on: { label: ready }\nnext: missing\n---\nAnswer briefly.\n")
+	h.ReloadIfChanged()
+
+	// Then it keeps the example's prompt and logs that the definition was not reloaded, with the problem
+	if got := answerPrompt(h); got != "Read the issue and answer it in a short summary.\n" {
+		t.Errorf("prompt = %q, want the example's", got)
+	}
+	if want := "definition " + dir + " not reloaded:"; !strings.Contains(logs.String(), want) ||
+		!strings.Contains(logs.String(), "missing") {
+		t.Errorf("logs = %q, want %q with the problem", logs.String(), want)
+	}
+}
+
+func TestHolderReloadIfChanged_DoesNotReadAnUnchangedFolder(t *testing.T) {
+	// Given a holder of a folder whose station has since gone missing next, and one reload that logged it
+	dir, station := minimalCopy(t)
+	var logs bytes.Buffer
+	h := holder(t, dir, &logs)
+	write(t, station, "---\nstarts_on: { label: ready }\nnext: missing\n---\nAnswer.\n")
+	h.ReloadIfChanged()
+	logged := logs.Len()
+
+	// When it reloads if changed again with nothing changed
+	h.ReloadIfChanged()
+
+	// Then nothing more is logged
+	if logs.Len() != logged {
+		t.Errorf("logs grew to %q, want no new line", logs.String())
+	}
+}
+
+func TestHolderReload_ReadsTheFolderEvenWhenItsFingerprintIsUnchanged(t *testing.T) {
+	// Given a holder of a folder whose station has since gone missing next, and one reload that logged it
+	dir, station := minimalCopy(t)
+	var logs bytes.Buffer
+	h := holder(t, dir, &logs)
+	write(t, station, "---\nstarts_on: { label: ready }\nnext: missing\n---\nAnswer.\n")
+	h.ReloadIfChanged()
+	logged := logs.Len()
+
+	// When it is forced to reload with nothing changed
+	h.Reload()
+
+	// Then it reads the folder again and logs the problem again
+	if !strings.Contains(logs.String()[logged:], "not reloaded:") {
+		t.Errorf("logs = %q, want a second not reloaded line", logs.String())
+	}
+}
+
+func TestFingerprint_ChangesWhenAFileIsAdded(t *testing.T) {
+	// Given the fingerprint of a copy of the minimal example
+	dir, _ := minimalCopy(t)
+	before, err := definition.Fingerprint(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// When a file is added
+	write(t, filepath.Join(dir, "factories", "minimal", "stations", "check.md"), "x")
+	after, err := definition.Fingerprint(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the fingerprint differs
+	if before == after {
+		t.Error("fingerprint unchanged after adding a file")
+	}
+}
+
+func TestHolder_IsSafeToReadWhileReloading(t *testing.T) {
+	// Given a holder of the minimal example
+	dir, _ := minimalCopy(t)
+	h := holder(t, dir, &bytes.Buffer{})
+
+	// When it reloads while other goroutines read it
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for range 20 {
+				_ = answerPrompt(h)
+			}
+		})
+	}
+	for range 5 {
+		h.Reload()
+	}
+	wg.Wait()
+
+	// Then it still holds the example's station
+	if got := answerPrompt(h); got != "Read the issue and answer it in a short summary.\n" {
+		t.Errorf("prompt = %q, want the example's", got)
+	}
+}

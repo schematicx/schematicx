@@ -1,0 +1,139 @@
+package definition
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+)
+
+// Holder is the current definition of a folder, safe for concurrent use. It keeps the last good definition when a
+// reload finds problems.
+type Holder struct {
+	dir    string
+	served []string
+	logger *slog.Logger
+
+	current atomic.Pointer[Definition]
+	// mu serialises reloads, so a slower read never replaces a newer one.
+	mu          sync.Mutex
+	fingerprint string
+}
+
+// NewHolder reads dir with Read and CheckRepos against served, the GitHub owner/repo of each served repository, and
+// holds the result; it returns the error of either when the definition does not load. Reloads log through logger.
+func NewHolder(dir string, served []string, logger *slog.Logger) (*Holder, error) {
+	h := &Holder{dir: dir, served: served, logger: logger}
+	fingerprint, fingerprintErr := Fingerprint(dir)
+	def, err := h.read()
+	if err != nil {
+		return nil, err
+	}
+	if fingerprintErr != nil {
+		return nil, fingerprintErr
+	}
+	h.fingerprint = fingerprint
+	h.current.Store(&def)
+	return h, nil
+}
+
+// Fixed holds def with no folder behind it; its reloads keep def.
+func Fixed(def Definition) *Holder {
+	h := &Holder{}
+	h.current.Store(&def)
+	return h
+}
+
+// Current is the last good definition. It is shared by every caller and must not be changed.
+func (h *Holder) Current() *Definition {
+	return h.current.Load()
+}
+
+// Dir is the folder the definition is read from, "" for a Fixed holder.
+func (h *Holder) Dir() string {
+	return h.dir
+}
+
+// ReloadIfChanged reads the folder again when its Fingerprint differs from the one at the last read, as after a git
+// pull. A definition with problems is logged and not taken.
+func (h *Holder) ReloadIfChanged() {
+	h.reload(false)
+}
+
+// Reload reads the folder again whatever its Fingerprint, as after a save into it. A definition with problems is
+// logged and not taken.
+func (h *Holder) Reload() {
+	h.reload(true)
+}
+
+func (h *Holder) reload(force bool) {
+	if h.dir == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	fingerprint, err := Fingerprint(h.dir)
+	if err != nil {
+		h.logger.Error("definition "+h.dir+" not reloaded: "+err.Error(), "err", err)
+		return
+	}
+	if !force && fingerprint == h.fingerprint {
+		return
+	}
+	// Taken even when the read fails, so a broken folder is logged once rather than on every pass.
+	h.fingerprint = fingerprint
+	def, err := h.read()
+	if err != nil {
+		h.logger.Error("definition "+h.dir+" not reloaded: "+err.Error(), "err", err)
+		return
+	}
+	h.current.Store(&def)
+	h.logger.Info("definition reloaded", "dir", h.dir)
+}
+
+func (h *Holder) read() (Definition, error) {
+	def, err := Read(h.dir)
+	if err != nil {
+		return Definition{}, err
+	}
+	if problems := CheckRepos(def, h.served); len(problems) > 0 {
+		return Definition{}, problems
+	}
+	return def, nil
+}
+
+// Fingerprint sums the path, size and modification time of every file under dir except .git, which Read never reads,
+// so it changes when a file is added, removed or written.
+func Fingerprint(dir string) (string, error) {
+	sum := sha256.New()
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() && entry.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			fmt.Fprintf(sum, "%s/\n", rel)
+			return nil
+		}
+		fmt.Fprintf(sum, "%s\x00%d\x00%d\n", rel, info.Size(), info.ModTime().UnixNano())
+		return nil
+	})
+	if err != nil {
+		return "", fmt.Errorf("fingerprint definition %s: %w", dir, err)
+	}
+	return hex.EncodeToString(sum.Sum(nil)), nil
+}

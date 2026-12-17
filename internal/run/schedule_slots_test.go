@@ -29,7 +29,7 @@ func (noIssues) LabelAdders(context.Context, string, int) (map[string]string, er
 // startScheduledByPoll makes implement run on 0 9 * * * and has a poller start its item due at now on acme/widgets.
 func startScheduledByPoll(t *testing.T, f fixture) {
 	t.Helper()
-	station := &f.runner.Definition.Factories[0].Stations[0]
+	station := &f.runner.Definition.Current().Factories[0].Stations[0]
 	station.StartsOn.Schedule = "0 9 * * *"
 	clock := now.Add(-23 * time.Hour)
 	p := &workitem.Poller{
@@ -88,7 +88,7 @@ func TestRunOnce_AScheduledItemTakesTheSlotFromALaterLabelledIssue(t *testing.T)
 	// Given max_working 1, scheduled G-1 waiting, and labelled G-2 admitted after it
 	f := newScheduledFixture(t)
 	f.runner.MaxWorking = 1
-	f.runner.Definition.Factories[0].Stations[0].StartsOn = definition.StartsOn{Label: "ready", Schedule: "@daily"}
+	f.runner.Definition.Current().Factories[0].Stations[0].StartsOn = definition.StartsOn{Label: "ready", Schedule: "@daily"}
 	_, err := f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 8, Title: "Another", Body: "More.",
 		Author: "octocat", IssueCreatedAt: now.Add(-time.Hour), Station: "implement", CreatedAt: now,

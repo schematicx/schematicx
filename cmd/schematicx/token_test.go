@@ -98,7 +98,7 @@ func serveRouter(t *testing.T, home string) string {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	runner := &agentrun.Runner{Store: s}
 	server.Config.Handler = httpapi.New(logger, s, &agentrun.Events{}, server.Listener.Addr().String(), 90, time.Now,
-		workItemsSettings(config.Config{}, definition.Definition{}), runner, runner, runner)
+		workItemsSettings(config.Config{}, definition.Fixed(definition.Definition{})), runner, runner, runner)
 	server.Start()
 	t.Cleanup(server.Close)
 	return server.URL

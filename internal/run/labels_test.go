@@ -149,9 +149,9 @@ func TestRunOnce_AFailingLabelerStillMovesTheWorkItemAndRunsItsNextAgent(t *test
 // startedAt records station as G-1's start station in SQL, with trigger as that station's trigger label.
 func startedAt(t *testing.T, f fixture, station, trigger string) {
 	t.Helper()
-	for i, st := range f.runner.Definition.Factories[0].Stations {
+	for i, st := range f.runner.Definition.Current().Factories[0].Stations {
 		if st.Name == station {
-			f.runner.Definition.Factories[0].Stations[i].StartsOn.Label = trigger
+			f.runner.Definition.Current().Factories[0].Stations[i].StartsOn.Label = trigger
 		}
 	}
 	db, err := sql.Open("sqlite", f.dbPath)

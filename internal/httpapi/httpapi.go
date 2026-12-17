@@ -62,14 +62,12 @@ type Replier interface {
 type WorkItems struct {
 	// Repos are the GitHub repositories worked on, as owner/repo.
 	Repos []string
-	// FactoryLabel is the label, factory:<key>, that names the factory TriggerLabel starts.
-	FactoryLabel string
-	// TriggerLabel is the label that admits an issue into a factory.
-	TriggerLabel string
+	// TriggerLabels gives the label that admits an issue into a factory, and the label, factory:<key>, of that factory.
+	TriggerLabels func() (factoryLabel, trigger string)
 	// GitHub tells whether GitHub can be read.
 	GitHub func() GitHubStatus
-	// Factories are the definition's factories, which GET /api/factories and the overview map show.
-	Factories []definition.Factory
+	// Definition holds the factories GET /api/factories and the overview map show.
+	Definition *definition.Holder
 	// Editor reads the definition folder's station files for the definition editor and checks its edits.
 	Editor *factoryedit.Editor
 }
@@ -323,11 +321,12 @@ func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
 	if repos == nil {
 		repos = []string{}
 	}
+	factoryLabel, trigger := a.workItems.TriggerLabels()
 	a.writeJSON(w, r, http.StatusOK, workItemsResponse{
 		Items:        items,
 		Repos:        repos,
-		FactoryLabel: a.workItems.FactoryLabel,
-		TriggerLabel: a.workItems.TriggerLabel,
+		FactoryLabel: factoryLabel,
+		TriggerLabel: trigger,
 		GitHub:       a.workItems.GitHub(),
 	})
 }

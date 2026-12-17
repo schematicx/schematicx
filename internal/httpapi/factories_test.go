@@ -69,7 +69,7 @@ func newFactoriesServer(t *testing.T) fixture {
 		Stations: []definition.Station{{Name: "fit", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: run.End}}},
 	}
 	workItems := testWorkItems
-	workItems.Factories = append(def.Factories, assembly)
+	workItems.Definition = definition.Fixed(definition.Definition{Factories: append(def.Factories, assembly)})
 	return newServerWith(t, workItems)
 }
 

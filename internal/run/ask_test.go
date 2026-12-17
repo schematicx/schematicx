@@ -25,7 +25,7 @@ const sessionOfSuccess = "5f2c9a3e-1b7d-4c1e-9a0b-2f6d8e4c7a10"
 
 // withAskPerson makes f's implement station list ask_person.
 func withAskPerson(f fixture) {
-	station := &f.runner.Definition.Factories[0].Stations[0]
+	station := &f.runner.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, definition.Tool{Name: "ask_person"})
 }
 
@@ -294,7 +294,7 @@ func TestAskPerson_RefusesWhenTheWorkItemHasMovedOffTheRunsStationAndParksNothin
 	})
 	dbPath = f.dbPath
 	withAskPerson(f)
-	stations := &f.runner.Definition.Factories[0].Stations
+	stations := &f.runner.Definition.Current().Factories[0].Stations
 	*stations = append(*stations, definition.Station{
 		Name: "review", Tools: []definition.Tool{{Name: "ask_person"}}, Next: definition.Next{Station: run.End},
 	})

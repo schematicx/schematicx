@@ -242,7 +242,7 @@ func newPoller(t *testing.T, fake *fakeGitHub) pollFixture {
 	}}}
 	p := &workitem.Poller{
 		Store:      s,
-		Definition: def,
+		Definition: definition.Fixed(def),
 		Repos:      []string{"acme/widgets"},
 		Logger:     slog.New(slog.NewTextHandler(&logs, nil)),
 		Now:        func() time.Time { return pollTime },
@@ -383,7 +383,7 @@ func TestPollOnce_LogsAnIssueInTwoDefinedFactoriesOnce(t *testing.T) {
 	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{
 		"acme/widgets": {{number: 4, labels: []string{"factory:g", "factory:h", "ready"}}},
 	}})
-	f.poller.Definition.Factories = append(f.poller.Definition.Factories, definition.Factory{
+	f.poller.Definition.Current().Factories = append(f.poller.Definition.Current().Factories, definition.Factory{
 		Key: "h", Letter: "H", Stations: []definition.Station{{Name: "start", StartsOn: definition.StartsOn{Label: "ready"}}},
 	})
 
@@ -406,7 +406,7 @@ func TestPollOnce_SkipsAnIssueInTwoFactoriesWhenOneFactoryLabelIsAlsoATrigger(t 
 	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{
 		"acme/widgets": {{number: 4, labels: []string{"factory:g", "factory:h", "ready"}}},
 	}})
-	f.poller.Definition.Factories = append(f.poller.Definition.Factories,
+	f.poller.Definition.Current().Factories = append(f.poller.Definition.Current().Factories,
 		definition.Factory{
 			Key: "h", Letter: "H", Stations: []definition.Station{{Name: "start", StartsOn: definition.StartsOn{Label: "ready"}}},
 		},
@@ -432,7 +432,7 @@ func TestPollOnce_SkipsAnIssueInTwoFactoriesWhenOneFactoryLabelIsAlsoATrigger(t 
 func TestPollOnce_AdmitsALabelledIssueInARepoOutsideTheStationsScheduleRepos(t *testing.T) {
 	// Given station build whose schedule runs on acme/other only, and an issue in acme/widgets labelled for it
 	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}})
-	f.poller.Definition.Factories[0].Stations[0].StartsOn.Repos = []string{"acme/other"}
+	f.poller.Definition.Current().Factories[0].Stations[0].StartsOn.Repos = []string{"acme/other"}
 
 	// When polling once
 	if err := f.poller.PollOnce(t.Context()); err != nil {
@@ -450,7 +450,7 @@ func TestPollOnce_AdmitsAnIssueWhoseStartingLabelBeginsWithFactory(t *testing.T)
 	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{
 		"acme/widgets": {{number: 7, labels: []string{"factory:g", "factory:ready"}}},
 	}})
-	f.poller.Definition.Factories[0].Stations[0].StartsOn.Label = "factory:ready"
+	f.poller.Definition.Current().Factories[0].Stations[0].StartsOn.Label = "factory:ready"
 
 	// When polling once
 	if err := f.poller.PollOnce(t.Context()); err != nil {

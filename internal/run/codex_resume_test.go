@@ -213,8 +213,8 @@ func TestSpawn_RunsASpawnAtACodexStationOnCodex(t *testing.T) {
 	// spawns a review and finishes, and a codex that finishes approved
 	f := newFixture(t, "")
 	withSpawns(t, f)
-	f.runner.Definition.Factories[0].Model = ""
-	f.runner.Definition.Factories[0].Stations[1].Provider = definition.ProviderCodex
+	f.runner.Definition.Current().Factories[0].Model = ""
+	f.runner.Definition.Current().Factories[0].Stations[1].Provider = definition.ProviderCodex
 	fakeClaudeStream(t, "success.jsonl", "tool spawn '"+spawnArgs+"'\nfinish_ok")
 	starts := countingCodex(t, "finish '"+approvedArgs+"'\n"+codexStream(t))
 
@@ -246,9 +246,9 @@ func TestWait_ResumesACodexSpawnersThreadWithTheSpawnResults(t *testing.T) {
 	// and waits, then finishes when resumed, and a review agent that finishes approved
 	f := newFixture(t, "")
 	withSpawns(t, f)
-	f.runner.Definition.Factories[0].Model = ""
-	for i := range f.runner.Definition.Factories[0].Stations {
-		f.runner.Definition.Factories[0].Stations[i].Provider = definition.ProviderCodex
+	f.runner.Definition.Current().Factories[0].Model = ""
+	for i := range f.runner.Definition.Current().Factories[0].Stations {
+		f.runner.Definition.Current().Factories[0].Stations[i].Provider = definition.ProviderCodex
 	}
 	starts := countingCodex(t, `case "$prompt" in
 *'<spawn_message>'*) finish '`+approvedArgs+`' ;;
@@ -310,9 +310,9 @@ func TestWait_AddsTheWokenCodexSpawnersCacheReadToItsEarlierTurns(t *testing.T) 
 	// reading 24448 cached input tokens
 	f := newFixture(t, "")
 	withSpawns(t, f)
-	f.runner.Definition.Factories[0].Model = ""
-	for i := range f.runner.Definition.Factories[0].Stations {
-		f.runner.Definition.Factories[0].Stations[i].Provider = definition.ProviderCodex
+	f.runner.Definition.Current().Factories[0].Model = ""
+	for i := range f.runner.Definition.Current().Factories[0].Stations {
+		f.runner.Definition.Current().Factories[0].Stations[i].Provider = definition.ProviderCodex
 	}
 	countingCodex(t, `case "$prompt" in
 *'<spawn_message>'*) finish '`+approvedArgs+`' ;;

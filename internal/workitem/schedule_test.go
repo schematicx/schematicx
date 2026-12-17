@@ -53,7 +53,7 @@ func scheduleFixtureOn(s *store.Store, repos ...string) scheduleFixture {
 	}}}
 	p := &workitem.Poller{
 		Store:      s,
-		Definition: def,
+		Definition: definition.Fixed(def),
 		Repos:      []string{"acme/widgets", "acme/gadgets"},
 		Logger:     slog.New(slog.NewTextHandler(&logs, nil)),
 		Now:        func() time.Time { return *clock },

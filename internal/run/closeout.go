@@ -41,7 +41,7 @@ func (r *Runner) closeOutOnEnd(ctx context.Context, w workitem.WorkItem, runID i
 
 // hasMergeStation reports whether factory has a merge station.
 func (r *Runner) hasMergeStation(factory string) bool {
-	for _, f := range r.Definition.Factories {
+	for _, f := range r.Definition.Current().Factories {
 		if f.Key == factory {
 			_, ok := definition.MergeStation(f)
 			return ok

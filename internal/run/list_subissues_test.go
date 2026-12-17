@@ -15,8 +15,8 @@ import (
 func buildFixture(t *testing.T, gh *subIssuesGitHub, doneLabel string) fixture {
 	t.Helper()
 	f := newFixture(t, "")
-	f.runner.Definition.Factories[0].SubissueDoneLabel = doneLabel
-	f.runner.Definition.Factories[0].Stations[0].Tools = []definition.Tool{
+	f.runner.Definition.Current().Factories[0].SubissueDoneLabel = doneLabel
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{
 		{Name: "Edit"}, {Name: "Bash"}, {Name: "list_subissues"},
 	}
 	server := httptest.NewServer(gh)

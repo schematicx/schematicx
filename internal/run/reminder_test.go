@@ -129,7 +129,7 @@ func TestRunOnce_FailsWithTheAgentsMessageWithoutAReminderWhenItStartsWithIStopp
 func TestRunOnce_GivesNoReminderToAFirstTurnThatHangsPastTheTimeLimit(t *testing.T) {
 	// Given a station with a time limit of 200ms and a claude that hangs on its first start
 	f := newFixture(t, "")
-	f.runner.Definition.Factories[0].Stations[0].TimeLimit = 200 * time.Millisecond
+	f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = 200 * time.Millisecond
 	starts := countingClaude(t, "exec sleep 30", "finish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
 
 	// When the runner runs once

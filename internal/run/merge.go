@@ -187,7 +187,7 @@ func (s ToolSet) requiresApproval(ctx context.Context, settings repoyaml.Setting
 	if err != nil {
 		return false, err
 	}
-	if approval := originApproval(s.runner.Definition, item.Origin); approval != "" {
+	if approval := originApproval(*s.runner.Definition.Current(), item.Origin); approval != "" {
 		return approval != repoyaml.ReviewNone, nil
 	}
 	return settings.Review == repoyaml.ReviewPersonApproval, nil

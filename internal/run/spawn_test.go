@@ -513,7 +513,7 @@ func TestSpawn_ResumesTheSpawnerWithAFailedSpawnsReasonWhileTheWorkItemStaysAtBu
 			// agent that fails as the case says
 			f := newFixture(t, "")
 			withSpawns(t, f)
-			f.runner.Definition.Factories[0].Stations[1].TimeLimit = time.Second
+			f.runner.Definition.Current().Factories[0].Stations[1].TimeLimit = time.Second
 			dir := t.TempDir()
 			failingSpawnClaude(t, dir, tc.spawned(t))
 
