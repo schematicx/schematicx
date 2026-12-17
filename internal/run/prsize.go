@@ -90,6 +90,52 @@ func (r *Runner) measureOnEnd(ctx context.Context, w workitem.WorkItem, runID in
 // gets no row; a stored row is never changed. Recreates PullRequestSizes.record and recordRepo of the old engine at
 // 723c29a5.
 func (r *Runner) MeasurePullRequest(ctx context.Context, repo string, number int) error {
+	var failure error
+	if err := r.measureRepo(ctx, repo, []int{number}, func(_ int, err error) { failure = err }); err != nil {
+		return err
+	}
+	return failure
+}
+
+// MeasureUnmeasured measures, as MeasurePullRequest does, every work item's PR of a configured repo that has no stored
+// size, with one fetch and one log per repo. It retries the PRs whose measuring at end failed or came before their
+// squash commit reached the default branch. Failures are logged and swallowed per repo and per PR. Recreates
+// PullRequestSizes.backfill of the old engine at 723c29a5, sizes only.
+func (r *Runner) MeasureUnmeasured(ctx context.Context) {
+	repos := make([]string, 0, len(r.Repos))
+	for _, repo := range r.Repos {
+		repos = append(repos, repo.GitHub)
+	}
+	unmeasured, err := r.Store.UnmeasuredPullRequests(ctx, repos)
+	if err != nil {
+		if ctx.Err() == nil {
+			r.Logger.Error("list unmeasured pull requests", "err", err)
+		}
+		return
+	}
+	byClone := map[string][]int{}
+	for repo, numbers := range unmeasured {
+		if clone, ok := r.repo(repo); ok {
+			byClone[clone.GitHub] = append(byClone[clone.GitHub], numbers...)
+		}
+	}
+	for repo, numbers := range byClone {
+		log := r.Logger.With("repo", repo)
+		failed := func(number int, err error) {
+			if ctx.Err() == nil {
+				log.Warn("measure an unmeasured pull request", "pr", number, "err", err)
+			}
+		}
+		if err := r.measureRepo(ctx, repo, numbers, failed); err != nil && ctx.Err() == nil {
+			log.Warn("measure the unmeasured pull requests of a repo", "prs", numbers, "err", err)
+		}
+	}
+}
+
+// measureRepo stores the size of each of repo's PRs numbers that has a squash commit on the clone's default branch,
+// reading that branch once under the clone's lock. A failure for one PR goes to failed and the others go on; the
+// error is one that stopped them all.
+func (r *Runner) measureRepo(ctx context.Context, repo string, numbers []int, failed func(number int, err error)) error {
 	clone, ok := r.repo(repo)
 	if !ok {
 		return fmt.Errorf("no clone of %s is in the config", repo)
@@ -103,17 +149,23 @@ func (r *Runner) MeasurePullRequest(ctx context.Context, repo string, number int
 	if err != nil {
 		return err
 	}
-	squash, ok := squashes[number]
-	if !ok {
-		return nil
+	for _, number := range numbers {
+		squash, ok := squashes[number]
+		if !ok {
+			continue
+		}
+		diff, err := gitLimited(ctx, clone.Path, "-c", "core.quotePath=false", "diff", "-w", "-U0", "-M", "--no-color",
+			"--no-ext-diff", "--no-textconv", squash.MergeCommit+"^", squash.MergeCommit)
+		if err != nil {
+			failed(number, fmt.Errorf("diff %s: %w", squash.MergeCommit, err))
+			continue
+		}
+		squash.Repo, squash.Number, squash.ChangedLines = repo, number, usage.ChangedLines(diff)
+		if err := r.Store.RecordPullRequestSize(ctx, squash); err != nil {
+			failed(number, err)
+		}
 	}
-	diff, err := gitLimited(ctx, clone.Path, "-c", "core.quotePath=false", "diff", "-w", "-U0", "-M", "--no-color",
-		"--no-ext-diff", "--no-textconv", squash.MergeCommit+"^", squash.MergeCommit)
-	if err != nil {
-		return fmt.Errorf("diff %s: %w", squash.MergeCommit, err)
-	}
-	squash.Repo, squash.Number, squash.ChangedLines = repo, number, usage.ChangedLines(diff)
-	return r.Store.RecordPullRequestSize(ctx, squash)
+	return nil
 }
 
 // squashCommits returns the squash commits on clone's default branch, brought up to date first (a failed fetch

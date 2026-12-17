@@ -7,6 +7,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"strings"
 )
 
 const insertPullRequestSize = `-- name: InsertPullRequestSize :exec
@@ -59,4 +61,50 @@ func (q *Queries) PullRequestSize(ctx context.Context, arg PullRequestSizeParams
 		&i.ChangedLines,
 	)
 	return i, err
+}
+
+const unmeasuredPullRequests = `-- name: UnmeasuredPullRequests :many
+SELECT DISTINCT w.repo, w.pr_number
+FROM work_items w
+WHERE w.pr_number IS NOT NULL AND w.pr_number > 0 AND w.repo IN (/*SLICE:repos*/?)
+    AND NOT EXISTS (SELECT 1 FROM pull_request_sizes s WHERE s.repo = w.repo AND s.number = w.pr_number)
+ORDER BY w.repo, w.pr_number
+`
+
+type UnmeasuredPullRequestsRow struct {
+	Repo     string
+	PrNumber sql.NullInt64
+}
+
+func (q *Queries) UnmeasuredPullRequests(ctx context.Context, repos []string) ([]UnmeasuredPullRequestsRow, error) {
+	query := unmeasuredPullRequests
+	var queryParams []interface{}
+	if len(repos) > 0 {
+		for _, v := range repos {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:repos*/?", strings.Repeat(",?", len(repos))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:repos*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UnmeasuredPullRequestsRow
+	for rows.Next() {
+		var i UnmeasuredPullRequestsRow
+		if err := rows.Scan(&i.Repo, &i.PrNumber); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

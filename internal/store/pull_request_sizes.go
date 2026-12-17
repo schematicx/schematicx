@@ -40,3 +40,17 @@ func (s *Store) PullRequestSize(ctx context.Context, repo string, number int) (u
 		ChangedLines: int(row.ChangedLines),
 	}, nil
 }
+
+// UnmeasuredPullRequests returns the numbers of the work items' pull requests in repos, matched case-insensitively,
+// that have no stored size, by repo as the work items spell it.
+func (s *Store) UnmeasuredPullRequests(ctx context.Context, repos []string) (map[string][]int, error) {
+	rows, err := New(s.reader).UnmeasuredPullRequests(ctx, repos)
+	if err != nil {
+		return nil, fmt.Errorf("list unmeasured pull requests: %w", err)
+	}
+	numbers := map[string][]int{}
+	for _, row := range rows {
+		numbers[row.Repo] = append(numbers[row.Repo], int(row.PrNumber.Int64))
+	}
+	return numbers, nil
+}
