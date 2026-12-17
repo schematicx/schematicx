@@ -594,10 +594,13 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agen
 	if len(earlier) > 0 {
 		entry = earlier[0].Station
 	}
-	_, entered, _ := r.findStation(w.Factory, entry)
-	issue, err := NewEntry(KindIssue, IssueData{
-		Title: w.Title, Body: w.Body, Label: entered.StartsOn.Label, At: formatTime(started),
-	}, started)
+	label := ""
+	if w.Issue != 0 {
+		_, entered, _ := r.findStation(w.Factory, entry)
+		label = entered.StartsOn.Label
+	}
+	issue, err := NewEntry(KindIssue, IssueData{Title: w.Title, Body: w.Body, Label: label, At: formatTime(started)},
+		started)
 	if err != nil {
 		return 0, agentStart{}, fmt.Errorf("start run of %s: %w", w.Ref(), err)
 	}
@@ -911,7 +914,10 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	case start.spawn != nil:
 		args = claudeArgs(spawnedPrompt(station, *start.spawn), factory, station, mcpConfig)
 	default:
-		prompt := station.Prompt + "\n\n# " + w.Title + "\n\n" + w.Body + "\n\n"
+		prompt := station.Prompt + "\n\n# " + w.Title + "\n\n"
+		if w.Body != "" {
+			prompt += w.Body + "\n\n"
+		}
 		if start.handoff != nil {
 			prompt += handoffBlock(*start.handoff) + "\n\n"
 		}
