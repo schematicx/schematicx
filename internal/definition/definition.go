@@ -47,6 +47,7 @@ type Station struct {
 	Spawns    []string      `yaml:"spawns"`
 	Context   string        `yaml:"context"`
 	Model     string        `yaml:"model"`
+	Provider  string        `yaml:"provider"`
 	TimeLimit time.Duration `yaml:"time_limit"`
 	MaxVisits int           `yaml:"max_visits"`
 	Prompt    string        `yaml:"-"`
@@ -150,6 +151,7 @@ var (
 		"spawns":     nil,
 		"context":    nil,
 		"model":      nil,
+		"provider":   nil,
 		"time_limit": nil,
 		"max_visits": nil,
 	}
@@ -390,6 +392,7 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 		r.checkWorktree(file, station.Tools)
 		r.checkWaits(file, station)
 		r.checkSpawns(file, station, factory)
+		r.checkProvider(file, station)
 		on := station.StartsOn
 		on.Label, on.Schedule = strings.TrimSpace(on.Label), strings.TrimSpace(on.Schedule)
 		if on.Label != "" || on.Schedule != "" || on.Manual {
@@ -474,6 +477,42 @@ func (r *reader) checkSpawns(file string, station Station, factory Factory) {
 			r.add(file, "spawns", name+" is a wait station: it has no agent to spawn")
 		}
 		seen[name] = true
+	}
+}
+
+// The CLIs a station's agent can run on.
+const (
+	ProviderClaude = "claude"
+	ProviderCodex  = "codex"
+)
+
+// RunsOn is the CLI the station's agent runs on: its provider, ProviderClaude when it sets none.
+func (s Station) RunsOn() string {
+	if s.Provider == "" {
+		return ProviderClaude
+	}
+	return s.Provider
+}
+
+// checkProvider refuses an unknown provider, a writing tool on a codex station, and a provider on a wait station.
+func (r *reader) checkProvider(file string, station Station) {
+	if station.Provider == "" {
+		return
+	}
+	if station.IsWaitStation() {
+		r.add(file, "provider", "a wait station runs no agent, so provider does nothing")
+		return
+	}
+	switch station.Provider {
+	case ProviderClaude:
+	case ProviderCodex:
+		for _, tool := range []string{"Edit", "Write", "Bash"} {
+			if station.lists(tool) {
+				r.add(file, "provider", "provider codex runs read-only, so tools cannot list "+tool)
+			}
+		}
+	default:
+		r.add(file, "provider", "provider must be claude or codex, not "+station.Provider)
 	}
 }
 
