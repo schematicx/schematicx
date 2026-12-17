@@ -1,0 +1,88 @@
+package definition
+
+import (
+	"maps"
+	"slices"
+)
+
+// Edge kinds: next follows a station's next, spawn goes to a station it spawns.
+const (
+	EdgeNext  = "next"
+	EdgeSpawn = "spawn"
+)
+
+// Station kinds: an agent runs at an agent station, a wait station only waits.
+const (
+	KindAgent = "agent"
+	KindWait  = "wait"
+)
+
+// Edge is a line on the factory's map from one station to another, or to end.
+type Edge struct {
+	From    string
+	To      string
+	Outcome string
+	Kind    string
+}
+
+// Kind is KindWait for a wait station, else KindAgent.
+func (s Station) Kind() string {
+	if s.IsWaitStation() {
+		return KindWait
+	}
+	return KindAgent
+}
+
+// Edges are the factory's lines in station order: for each station one next edge per target, an outcome's in outcome
+// order, then one spawn edge per station it spawns. A station only spawns reach, one without starts_on that no other
+// station's next leads to, has its next edges left out: its finish never moves the work item.
+func (f Factory) Edges() []Edge {
+	var edges []Edge
+	for _, station := range f.Stations {
+		if !f.onlySpawned(station) {
+			edges = append(edges, nextEdges(station)...)
+		}
+		for _, spawned := range station.Spawns {
+			edges = append(edges, Edge{From: station.Name, To: spawned, Kind: EdgeSpawn})
+		}
+	}
+	return edges
+}
+
+func nextEdges(station Station) []Edge {
+	if station.Next.Outcomes == nil {
+		if station.Next.Station == "" {
+			return nil
+		}
+		return []Edge{{From: station.Name, To: station.Next.Station, Kind: EdgeNext}}
+	}
+	edges := make([]Edge, 0, len(station.Next.Outcomes))
+	for _, outcome := range slices.Sorted(maps.Keys(station.Next.Outcomes)) {
+		edges = append(edges, Edge{
+			From: station.Name, To: station.Next.Outcomes[outcome], Outcome: outcome, Kind: EdgeNext,
+		})
+	}
+	return edges
+}
+
+func (f Factory) onlySpawned(station Station) bool {
+	if !station.StartsOn.IsZero() {
+		return false
+	}
+	for _, other := range f.Stations {
+		if other.Name == station.Name {
+			continue
+		}
+		for _, edge := range nextEdges(other) {
+			if edge.To == station.Name {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// IsZero reports whether the station starts on nothing: no label, schedule, repos or manual start.
+func (s StartsOn) IsZero() bool {
+	return s.Label == "" && s.Schedule == "" && len(s.Repos) == 0 && !s.Manual
+}

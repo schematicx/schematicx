@@ -108,6 +108,7 @@ func workItemsSettings(cfg config.Config, def definition.Definition) httpapi.Wor
 		FactoryLabel: factoryLabel,
 		TriggerLabel: trigger,
 		GitHub:       func() httpapi.GitHubStatus { return httpapi.GitHubStatus{OK: true} },
+		Factories:    def.Factories,
 	}
 }
 

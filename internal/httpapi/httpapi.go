@@ -67,6 +67,8 @@ type WorkItems struct {
 	TriggerLabel string
 	// GitHub tells whether GitHub can be read.
 	GitHub func() GitHubStatus
+	// Factories are the definition's factories, which GET /api/factories and the overview map show.
+	Factories []definition.Factory
 }
 
 // GitHubStatus is whether GitHub can be read, and when not, why.
@@ -118,6 +120,8 @@ func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string,
 	}
 	guarded := http.NewServeMux()
 	guarded.HandleFunc("GET /api/session", a.session)
+	guarded.HandleFunc("GET /api/factories", a.listFactories)
+	guarded.HandleFunc("GET /api/factories/{key}/map", a.factoryMap)
 	guarded.HandleFunc("GET /api/work-items", a.listWorkItems)
 	guarded.HandleFunc("GET /api/work-items/{id}", a.getWorkItem)
 	guarded.HandleFunc("GET /api/work-items/{id}/agents/{station}/{number}", a.getAgent)

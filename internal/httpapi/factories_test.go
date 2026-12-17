@@ -1,0 +1,226 @@
+package httpapi_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/workitem"
+)
+
+type factoryWire struct {
+	Key         string `json:"key"`
+	Name        string `json:"name"`
+	Letter      string `json:"letter"`
+	Color       string `json:"color"`
+	Description string `json:"description,omitempty"`
+}
+
+type startsOnWire struct {
+	Label    string   `json:"label,omitempty"`
+	Schedule string   `json:"schedule,omitempty"`
+	Repos    []string `json:"repos,omitempty"`
+	Manual   bool     `json:"manual,omitempty"`
+}
+
+type mapStationWire struct {
+	Name     string        `json:"name"`
+	Title    string        `json:"title"`
+	Kind     string        `json:"kind"`
+	WaitsFor string        `json:"waitsFor,omitempty"`
+	StartsOn *startsOnWire `json:"startsOn,omitempty"`
+	Spawned  int           `json:"spawned"`
+}
+
+type mapEdgeWire struct {
+	From    string `json:"from"`
+	To      string `json:"to"`
+	Outcome string `json:"outcome,omitempty"`
+	Kind    string `json:"kind"`
+}
+
+type factoryMapResponse struct {
+	Key       string           `json:"key"`
+	Name      string           `json:"name"`
+	Letter    string           `json:"letter"`
+	Color     string           `json:"color"`
+	Stations  []mapStationWire `json:"stations"`
+	Edges     []mapEdgeWire    `json:"edges"`
+	WorkItems []workItemWire   `json:"workItems"`
+}
+
+// newFactoriesServer serves the real router with the full example's factory and a second factory, assembly, that has
+// a description and sorts before it.
+func newFactoriesServer(t *testing.T) fixture {
+	t.Helper()
+	def, err := definition.Read(filepath.Join("..", "..", "examples", "full"))
+	if err != nil {
+		t.Fatalf("read examples/full: %v", err)
+	}
+	assembly := definition.Factory{
+		Key: "assembly", Name: "Assembly", Letter: "A", Color: "oklch(0.7 0.1 30)", Description: "Puts parts together.",
+		Stations: []definition.Station{{Name: "fit", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: run.End}}},
+	}
+	workItems := testWorkItems
+	workItems.Factories = append(def.Factories, assembly)
+	return newServerWith(t, workItems)
+}
+
+func decodeStrict(t *testing.T, body string, out any) {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(out); err != nil {
+		t.Fatalf("decode %q: %v", body, err)
+	}
+}
+
+func TestListFactories_AnswersTheFactoriesInKeyOrderWithoutAnEmptyDescription(t *testing.T) {
+	// Given a session and the factories full, without a description, and assembly, with one
+	f := newFactoriesServer(t)
+
+	// When getting the factories
+	code, body := getAuthed(t, f, "/api/factories")
+
+	// Then it answers assembly then full, and full has no description key
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/factories = %d %q, want 200", code, body)
+	}
+	var got []factoryWire
+	decodeStrict(t, body, &got)
+	want := []factoryWire{
+		{Key: "assembly", Name: "Assembly", Letter: "A", Color: "oklch(0.7 0.1 30)", Description: "Puts parts together."},
+		{Key: "full", Name: "Full", Letter: "F", Color: "oklch(0.66 0.08 160)"},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("factories (-want +got):\n%s", diff)
+	}
+	var raw []map[string]any
+	if err := json.Unmarshal([]byte(body), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := raw[1]["description"]; ok {
+		t.Errorf("full has a description key in %s, want none", body)
+	}
+}
+
+func TestFactoryMap_AnswersTheFullExamplesStationsEdgesAndOpenWorkItems(t *testing.T) {
+	// Given a session, the full example, F-1 done, F-2 still running and A-1 of another factory
+	f := newFactoriesServer(t)
+	insertFinishedWorkItem(t, f, "F", "Shipped already", run.Done)
+	admitted := start.Add(-5 * time.Minute)
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "full", Letter: "F", Repo: "acme/widgets", Issue: 8, Title: "Still building", Body: "b",
+		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "build", CreatedAt: admitted,
+	})
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "assembly", Letter: "A", Repo: "acme/widgets", Issue: 9, Title: "Other factory", Body: "b",
+		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "fit", CreatedAt: admitted,
+	})
+
+	// When getting full's map
+	code, body := getAuthed(t, f, "/api/factories/full/map")
+
+	// Then it answers its five stations, the edges with implement's next left out, and only F-2
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/factories/full/map = %d %q, want 200", code, body)
+	}
+	var got factoryMapResponse
+	decodeStrict(t, body, &got)
+	elapsed := 300
+	want := factoryMapResponse{
+		Key: "full", Name: "Full", Letter: "F", Color: "oklch(0.66 0.08 160)",
+		Stations: []mapStationWire{
+			{Name: "build", Title: "Build", Kind: "agent"},
+			{Name: "implement", Title: "Implement", Kind: "agent"},
+			{Name: "merge", Title: "Merge", Kind: "agent"},
+			{Name: "review", Title: "Review", Kind: "agent"},
+			{Name: "triage", Title: "Triage", Kind: "agent", StartsOn: &startsOnWire{Label: "factory:ready"}},
+		},
+		Edges: []mapEdgeWire{
+			{From: "build", To: "review", Kind: "next"},
+			{From: "build", To: "implement", Kind: "spawn"},
+			{From: "merge", To: "build", Outcome: "conflict", Kind: "next"},
+			{From: "merge", To: "end", Outcome: "merged", Kind: "next"},
+			{From: "review", To: "build", Outcome: "changes", Kind: "next"},
+			{From: "review", To: "merge", Outcome: "pass", Kind: "next"},
+			{From: "triage", To: "build", Kind: "next"},
+		},
+		WorkItems: []workItemWire{{
+			ID: "F-2", Issue: 8, Title: "Still building", Repo: "acme/widgets", Station: "build", Status: "running",
+			StartedAt: "2026-12-16T08:55:00Z", ElapsedSeconds: &elapsed,
+		}},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("map (-want +got):\n%s", diff)
+	}
+}
+
+func TestFactoryMap_LeavesAMissingOutcomeOutOfTheJSON(t *testing.T) {
+	// Given a session and the full example, whose triage goes to build without an outcome
+	f := newFactoriesServer(t)
+
+	// When getting full's map
+	code, body := getAuthed(t, f, "/api/factories/full/map")
+
+	// Then the triage to build edge has no outcome key
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/factories/full/map = %d %q, want 200", code, body)
+	}
+	var raw struct {
+		Edges []map[string]any `json:"edges"`
+	}
+	if err := json.Unmarshal([]byte(body), &raw); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"from": "triage", "to": "build", "kind": "next"}
+	for _, edge := range raw.Edges {
+		if edge["from"] == "triage" {
+			if diff := cmp.Diff(want, edge); diff != "" {
+				t.Errorf("triage edge (-want +got):\n%s", diff)
+			}
+			return
+		}
+	}
+	t.Errorf("no triage edge in %s", body)
+}
+
+func TestFactoryMap_AnswersNotFoundForAnUnknownKey(t *testing.T) {
+	// Given a session and no factory nope
+	f := newFactoriesServer(t)
+
+	// When getting nope's map
+	code, body := getAuthed(t, f, "/api/factories/nope/map")
+
+	// Then it answers 404 no such factory
+	if code != http.StatusNotFound || body != `{"error":"no such factory"}`+"\n" {
+		t.Errorf("GET /api/factories/nope/map = %d %q, want 404 no such factory", code, body)
+	}
+}
+
+// insertFinishedWorkItem stores a work item of letter, admitted 10 minutes before now, whose one run ended with status.
+func insertFinishedWorkItem(t *testing.T, f fixture, letter, title string, status run.Status) {
+	t.Helper()
+	admitted := start.Add(-10 * time.Minute)
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "full", Letter: letter, Repo: "acme/widgets", Issue: 7, Title: title, Body: "b", Author: "octocat",
+		IssueCreatedAt: admitted.Add(-time.Hour), Station: "merge", CreatedAt: admitted,
+	})
+	started := admitted.Add(time.Minute)
+	runID, _, err := f.store.StartRun(t.Context(), letter, 1, started, entry(t, run.KindIssue, run.IssueData{
+		Title: title, Body: "b", Label: "ready", At: "2026-12-16T08:51:00Z",
+	}, started))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if _, err := f.store.EndRun(t.Context(), runID, status, "", started.Add(time.Minute)); err != nil {
+		t.Fatalf("end run: %v", err)
+	}
+}

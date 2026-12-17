@@ -21,6 +21,26 @@ needs a session, and times are UTC RFC 3339.
 A work item a station's schedule made has no issue: in `GET /api/work-items` and `GET /api/work-items/{id}` its
 `issue` is `0` and `scheduledBy` names that station. A work item made from an issue has no `scheduledBy` key.
 
+## The overview map
+
+`GET /api/factories` answers every factory of the definition, ordered by key:
+`[{ key, name, letter, color, description? }]`, with `description` left out when the factory has none.
+
+`GET /api/factories/{key}/map` answers what the overview map draws for one factory:
+`{ key, name, letter, color, stations, edges, workItems }`. An unknown key answers 404
+`{ "error": "no such factory" }`.
+
+- `stations`: `[{ name, title, kind, waitsFor?, startsOn?, spawned }]` in the definition's order. `title` is the name as
+  people read it (`code_review` reads `Code review`). `kind` is `wait` for a wait station, where no agent runs, else
+  `agent`. `waitsFor` is the station's `waits_for`, left out when it has none. `startsOn` is
+  `{ label?, schedule?, repos?, manual? }`, with only the station's own `starts_on` fields, and left out when it has
+  none. `spawned` is 0 for now.
+- `edges`: `[{ from, to, outcome?, kind }]`. A station gives one `next` edge per target: one per outcome, in outcome
+  order and with `outcome` set, even when two outcomes share a target, or one without `outcome` for a single `next`;
+  `to` may be `end`. Each station in its `spawns` gives a `spawn` edge. A station only spawns reach, one without
+  `starts_on` that no other station's `next` leads to, has no `next` edges: its finish never moves the work item.
+- `workItems`: the factory's work items that are not `done`, newest first, each as in `GET /api/work-items`.
+
 ## The page
 
 A work item's page shows one Timeline row per agent: each visit to a station is one agent, numbered 1, 2, … per station
