@@ -823,7 +823,8 @@ func (q *Queries) ListQueuedSpawns(ctx context.Context) ([]ListQueuedSpawnsRow, 
 }
 
 const listRepliedRuns = `-- name: ListRepliedRuns :many
-SELECT runs.id AS run_id, runs.session_id, runs.reply, runs.input_tokens, runs.output_tokens, runs.station AS run_station,
+SELECT runs.id AS run_id, runs.session_id, runs.reply, runs.input_tokens, runs.output_tokens, runs.cache_read_tokens,
+    runs.station AS run_station,
     runs.agent_number, CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id, runs.parent_station,
     runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.issue_number, work_items.title, work_items.body, work_items.author, work_items.issue_created_at, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
@@ -832,20 +833,21 @@ ORDER BY runs.replied_at, runs.id
 `
 
 type ListRepliedRunsRow struct {
-	RunID         int64
-	SessionID     string
-	Reply         string
-	InputTokens   int64
-	OutputTokens  int64
-	RunStation    string
-	AgentNumber   int64
-	ParentRunID   int64
-	ParentStation string
-	ParentNumber  int64
-	SpawnTitle    string
-	SpawnMessage  string
-	Depth         int64
-	WorkItem      WorkItem
+	RunID           int64
+	SessionID       string
+	Reply           string
+	InputTokens     int64
+	OutputTokens    int64
+	CacheReadTokens int64
+	RunStation      string
+	AgentNumber     int64
+	ParentRunID     int64
+	ParentStation   string
+	ParentNumber    int64
+	SpawnTitle      string
+	SpawnMessage    string
+	Depth           int64
+	WorkItem        WorkItem
 }
 
 func (q *Queries) ListRepliedRuns(ctx context.Context) ([]ListRepliedRunsRow, error) {
@@ -863,6 +865,7 @@ func (q *Queries) ListRepliedRuns(ctx context.Context) ([]ListRepliedRunsRow, er
 			&i.Reply,
 			&i.InputTokens,
 			&i.OutputTokens,
+			&i.CacheReadTokens,
 			&i.RunStation,
 			&i.AgentNumber,
 			&i.ParentRunID,
@@ -1419,19 +1422,25 @@ func (q *Queries) RunReviewedHead(ctx context.Context, id int64) (string, error)
 }
 
 const sessionAndTokensOfRun = `-- name: SessionAndTokensOfRun :one
-SELECT session_id, input_tokens, output_tokens FROM runs WHERE id = ?
+SELECT session_id, input_tokens, output_tokens, cache_read_tokens FROM runs WHERE id = ?
 `
 
 type SessionAndTokensOfRunRow struct {
-	SessionID    string
-	InputTokens  int64
-	OutputTokens int64
+	SessionID       string
+	InputTokens     int64
+	OutputTokens    int64
+	CacheReadTokens int64
 }
 
 func (q *Queries) SessionAndTokensOfRun(ctx context.Context, id int64) (SessionAndTokensOfRunRow, error) {
 	row := q.db.QueryRowContext(ctx, sessionAndTokensOfRun, id)
 	var i SessionAndTokensOfRunRow
-	err := row.Scan(&i.SessionID, &i.InputTokens, &i.OutputTokens)
+	err := row.Scan(
+		&i.SessionID,
+		&i.InputTokens,
+		&i.OutputTokens,
+		&i.CacheReadTokens,
+	)
 	return i, err
 }
 

@@ -366,7 +366,9 @@ func (s *Store) ListRepliedRuns(ctx context.Context) ([]run.RepliedRun, error) {
 		}
 		runs = append(runs, run.RepliedRun{
 			ID: row.RunID, Item: w, Session: row.SessionID, Reply: row.Reply,
-			Usage: run.Usage{InputTokens: row.InputTokens, OutputTokens: row.OutputTokens},
+			Usage: run.Usage{
+				InputTokens: row.InputTokens, OutputTokens: row.OutputTokens, CacheReadTokens: row.CacheReadTokens,
+			},
 			Spawn: spawnColumns{
 				runID: row.RunID, station: row.RunStation, number: row.AgentNumber, parentRunID: row.ParentRunID,
 				parentStation: row.ParentStation, parentNumber: row.ParentNumber, title: row.SpawnTitle,

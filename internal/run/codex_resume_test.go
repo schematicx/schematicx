@@ -278,3 +278,55 @@ esac
 		t.Errorf("runs = %+v, want build done", runs)
 	}
 }
+
+func TestReply_AddsTheResumedCodexTurnsCacheReadToTheParkedTurns(t *testing.T) {
+	// Given a codex station listing ask_person whose codex asks the person on its first start and calls finish on the
+	// next, each turn reading 24448 cached input tokens
+	f := newFixture(t, "")
+	codexStation(f, "")
+	withAskPerson(f)
+	stream := testdataPath(t, "codex/success.jsonl")
+	countingCodex(t, `sed -n 1p '`+stream+`'
+if [ "$n" -eq 1 ]; then tool ask_person '{"question":"Which colour?"}'; else finish_ok; fi
+sed -n '$p' '`+stream+`'`)
+	parkG1(t, f)
+
+	// When the person replies and the runner runs once
+	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue"); err != nil {
+		t.Fatalf("Reply: %v", err)
+	}
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run's cache read is both turns'
+	if r := detail(t, f.store).Run; r == nil || r.CacheReadTokens != 2*24448 {
+		t.Errorf("run = %+v, want cache read %d", r, 2*24448)
+	}
+}
+
+func TestWait_AddsTheWokenCodexSpawnersCacheReadToItsEarlierTurns(t *testing.T) {
+	// Given G-1 at a codex build station that spawns a review and waits, then finishes when woken, each of its turns
+	// reading 24448 cached input tokens
+	f := newFixture(t, "")
+	withSpawns(t, f)
+	f.runner.Definition.Factories[0].Model = ""
+	for i := range f.runner.Definition.Factories[0].Stations {
+		f.runner.Definition.Factories[0].Stations[i].Provider = definition.ProviderCodex
+	}
+	countingCodex(t, `case "$prompt" in
+*'<spawn_message>'*) finish '`+approvedArgs+`' ;;
+*) if [ -n "$resume" ]; then finish_ok; else tool spawn '`+labelSpawnArgs+`'; tool wait '{}'; fi ;;
+esac
+`+codexStream(t))
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the build run's cache read is both its turns'
+	if runs := runsOfG1(t, f); len(runs) != 2 || runs[0].CacheReadTokens != 2*24448 {
+		t.Errorf("runs = %+v, want build's cache read %d", runs, 2*24448)
+	}
+}
