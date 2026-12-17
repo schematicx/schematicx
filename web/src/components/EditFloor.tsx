@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefCallback } from "react";
 import type { Api, Edit, FactoryMap, SaveResult } from "../api";
-import { addStation, changedStations, deleteStation, draftGraph, draftMeta, replaceStation, updatePrompt, updateStation, type StationFiles } from "../lib/draftMap";
+import { addStation, changedStations, deleteStation, draftGraph, draftMeta, draftTitle, replaceStation, updatePrompt, updateStation, type StationFiles } from "../lib/draftMap";
 import { isWaitStation } from "../lib/draftProblems";
 import { clearKeptDraft, readKeptDraft, sameFiles, writeKeptDraft } from "../lib/draftStore";
 import { editOf, useDryRun, type ShownProblem } from "../lib/dryRun";
 import { overviewHash } from "../lib/overviewRoute";
 import { END, stationMap } from "../lib/stationMap";
-import type { EditProblemWire, FactoryLayout, SaveBy } from "../types";
+import type { FactoryLayoutState } from "../lib/useFactoryLayout";
+import type { EditProblemWire, SaveBy } from "../types";
 import { MAP_LEFT, type MapView } from "./StationMapView";
 import { StationEditPanel, type PanelView } from "./StationEditPanel";
 
@@ -31,8 +32,8 @@ export interface EditFloorProps {
   api: Api;
   /** The factory's live map, for its name and its open work items. */
   factory: FactoryMap;
-  /** The factory's stored card positions and line shapes; null draws the computed layout. */
-  layout: FactoryLayout | null;
+  /** The factory's stored card positions and line shapes, and the card moves that change them. */
+  layout: FactoryLayoutState;
   selection: EditSelection;
   onSelect: (selection: EditSelection) => void;
   /** Leaves edit mode; the draft stays kept. */
@@ -88,7 +89,7 @@ function DraftMap({
   onSelect,
 }: {
   draft: StationFiles;
-  layout: FactoryLayout | null;
+  layout: FactoryLayoutState;
   selected: string | null;
   problems: ShownProblem[];
   view: MapView;
@@ -96,8 +97,8 @@ function DraftMap({
 }) {
   const map = useMemo(() => {
     const graph = draftGraph(draft);
-    return stationMap(graph.stations, graph.edges, layout);
-  }, [draft, layout]);
+    return stationMap(graph.stations, graph.edges, layout.layout);
+  }, [draft, layout.layout]);
   const metaOf = (name: string) => draftMeta(draft.stations.find((f) => f.name === name)?.frontMatter ?? {});
   return (
     <div className="map" data-testid="fe-map" style={{ left: MAP_LEFT, top: MAP_TOP, width: map.width, height: map.height, transform: transformOf(view) }}>
@@ -147,8 +148,15 @@ function DraftMap({
             key={card.name}
             className={className}
             data-testid={`station-${card.name}`}
-            style={{ left: card.x, top: card.y }}
-            onClick={end ? undefined : () => onSelect(card.name)}
+            style={{ left: card.x, top: card.y, cursor: end ? undefined : "grab" }}
+            onPointerDown={end ? undefined : (e) => layout.pressCard(card.name, [card.x, card.y], e, view.zoom)}
+            onClick={
+              end
+                ? undefined
+                : () => {
+                    if (!layout.clickEndsDrag()) onSelect(card.name);
+                  }
+            }
           >
             <span className="station-name">
               <span className="station-glyph" aria-hidden="true">
@@ -271,7 +279,7 @@ export function EditFloor({ api, factory, layout, selection, onSelect, onDone, o
           <button type="button" className="ov-btn" data-testid="fe-add" disabled={!draft} onClick={add}>
             + Add
           </button>
-          <button type="button" className="ov-btn" data-testid="fe-reset-layout" disabled>
+          <button type="button" className="ov-btn" data-testid="fe-reset-layout" disabled={layout.layout === null} onClick={() => void layout.resetLayout()}>
             Reset layout
           </button>
           {problems.length > 0 && (
@@ -293,6 +301,14 @@ export function EditFloor({ api, factory, layout, selection, onSelect, onDone, o
               {DROPPED_NOTE}
               <button type="button" className="ov-btn" data-testid="fe-draft-dropped-dismiss" onClick={() => setDropped(false)}>
                 Dismiss
+              </button>
+            </span>
+          )}
+          {layout.failedNames.length > 0 && (
+            <span className="fe-engine-note" data-testid="fe-position-error">
+              {`Could not save the position of ${layout.failedNames.map(draftTitle).join(", ")}`}
+              <button type="button" className="ov-btn" data-testid="fe-position-retry" onClick={layout.retry}>
+                Retry
               </button>
             </span>
           )}

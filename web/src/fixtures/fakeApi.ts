@@ -241,14 +241,34 @@ function factoriesAnswer(route: Route): Answer {
   return { status: 200, body };
 }
 
-// Full's stored layout is the moved sample with `layout=moved` and the shaped one with `layout=shaped`; otherwise, and
-// for every other factory, nothing is stored.
-function layoutAnswers(route: Route): Record<string, Answer> {
+// Full's stored layout starts as the moved sample with `layout=moved` and the shaped one with `layout=shaped`; otherwise,
+// and for every other factory, nothing is stored. A PUT stores its body and a DELETE forgets it, for later GETs.
+function layoutAnswers(route: Route): RouteTable {
   const samples: Record<string, FactoryLayout> = { moved: MOVED_LAYOUT, shaped: SHAPED_LAYOUT };
   const chosen = route.params.layout;
   const full = chosen !== undefined && Object.hasOwn(samples, chosen) ? samples[chosen]! : EMPTY_LAYOUT;
+  const stored = new Map(FACTORIES.map((factory) => [factory.key, factory.key === "full" ? full : EMPTY_LAYOUT]));
   return Object.fromEntries(
-    FACTORIES.map((factory): [string, Answer] => [`GET /api/factories/${factory.key}/layout`, { status: 200, body: factory.key === "full" ? full : EMPTY_LAYOUT }]),
+    FACTORIES.flatMap((factory): [string, RouteTable[string]][] => {
+      const path = `/api/factories/${factory.key}/layout`;
+      return [
+        [`GET ${path}`, () => ({ status: 200, body: stored.get(factory.key) })],
+        [
+          `PUT ${path}`,
+          ({ body }) => {
+            stored.set(factory.key, body as FactoryLayout);
+            return { status: 200, body };
+          },
+        ],
+        [
+          `DELETE ${path}`,
+          () => {
+            stored.set(factory.key, EMPTY_LAYOUT);
+            return { status: 204 };
+          },
+        ],
+      ];
+    }),
   );
 }
 

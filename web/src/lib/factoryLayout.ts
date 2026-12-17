@@ -1,6 +1,8 @@
 import type { Fetcher } from "../api";
 import type { FactoryLayout, LayoutEnd, LineShape } from "../types";
 
+const layoutPath = (key: string) => `/api/factories/${encodeURIComponent(key)}/layout`;
+
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isPoint = (v: unknown): v is [number, number] =>
   Array.isArray(v) && v.length === 2 && v.every((n) => typeof n === "number" && Number.isFinite(n));
@@ -36,11 +38,36 @@ export function layoutFrom(body: unknown): FactoryLayout {
 /** Loads the stored map layout of a factory. A missing, empty or failed layout is no layout (null); it never rejects. */
 export async function fetchFactoryLayout(key: string, fetcher: Fetcher = (path, init) => fetch(path, init)): Promise<FactoryLayout | null> {
   try {
-    const response = await fetcher(`/api/factories/${encodeURIComponent(key)}/layout`);
+    const response = await fetcher(layoutPath(key));
     if (!response.ok) return null;
     const layout = layoutFrom(await response.json());
     return Object.keys(layout.pos).length + Object.keys(layout.lines).length > 0 ? layout : null;
   } catch {
     return null;
+  }
+}
+
+
+/** Stores the whole layout of a factory in place of what was stored; true when the server took it. It never rejects. */
+export async function saveLayout(key: string, layout: FactoryLayout, fetcher: Fetcher = (path, init) => fetch(path, init)): Promise<boolean> {
+  try {
+    const response = await fetcher(layoutPath(key), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(layout),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Forgets the stored layout of a factory, so its map is computed again; true when the server took it. It never rejects. */
+export async function resetFactoryLayout(key: string, fetcher: Fetcher = (path, init) => fetch(path, init)): Promise<boolean> {
+  try {
+    const response = await fetcher(layoutPath(key), { method: "DELETE" });
+    return response.ok;
+  } catch {
+    return false;
   }
 }
