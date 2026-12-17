@@ -20,6 +20,13 @@ type PullRequest struct {
 	Merged bool
 	// HeadSHA is the commit the PR's branch points at.
 	HeadSHA string
+	// HeadRef is the name of the PR's branch.
+	HeadRef string
+	Draft   bool
+	// Mergeable is nil while GitHub has not worked it out yet.
+	Mergeable *bool
+	// MergeableState is GitHub's mergeable_state: clean, blocked, behind, dirty, unstable, unknown and the like.
+	MergeableState string
 }
 
 type pullWire struct {
@@ -29,15 +36,23 @@ type pullWire struct {
 	MergedAt *string `json:"merged_at"`
 	Head     struct {
 		SHA string `json:"sha"`
+		Ref string `json:"ref"`
 	} `json:"head"`
+	Draft          bool   `json:"draft"`
+	Mergeable      *bool  `json:"mergeable"`
+	MergeableState string `json:"mergeable_state"`
 }
 
 func (w pullWire) pullRequest() PullRequest {
 	return PullRequest{
 		Number: w.Number, URL: w.HTMLURL, State: w.State, Merged: w.MergedAt != nil,
-		HeadSHA: w.Head.SHA,
+		HeadSHA: w.Head.SHA, HeadRef: w.Head.Ref, Draft: w.Draft, Mergeable: w.Mergeable,
+		MergeableState: w.MergeableState,
 	}
 }
+
+// ErrNoSuchPullRequest is what PullRequest's error wraps when GitHub answers that the pull request does not exist.
+var ErrNoSuchPullRequest = errors.New("no such pull request")
 
 // FindPullRequest returns the first pull request of repo (owner/repo) from owner's branch in any state, or nil when
 // the branch has none.
@@ -54,10 +69,14 @@ func (c *Client) FindPullRequest(ctx context.Context, repo, owner, branch string
 	return &pr, nil
 }
 
-// PullRequest returns pull request number of repo (owner/repo).
+// PullRequest returns pull request number of repo (owner/repo); a 404 is an error wrapping ErrNoSuchPullRequest.
 func (c *Client) PullRequest(ctx context.Context, repo string, number int) (PullRequest, error) {
 	var wire pullWire
-	if _, err := c.get(ctx, c.base()+"/repos/"+repo+"/pulls/"+strconv.Itoa(number), &wire); err != nil {
+	_, err := c.get(ctx, c.base()+"/repos/"+repo+"/pulls/"+strconv.Itoa(number), &wire)
+	if status := (*StatusError)(nil); errors.As(err, &status) && status.Code == http.StatusNotFound {
+		return PullRequest{}, fmt.Errorf("read PR #%d in %s: %w: %w", number, repo, ErrNoSuchPullRequest, err)
+	}
+	if err != nil {
 		return PullRequest{}, fmt.Errorf("read PR #%d in %s: %w", number, repo, err)
 	}
 	return wire.pullRequest(), nil

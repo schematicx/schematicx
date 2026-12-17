@@ -21,8 +21,12 @@ type Pulls interface {
 	FindPullRequest(ctx context.Context, repo, owner, branch string) (*github.PullRequest, error)
 	// OpenPullRequest opens a PR in repo from head into base.
 	OpenPullRequest(ctx context.Context, repo, title, head, base, body string) (github.PullRequest, error)
-	// PullRequest returns PR number of repo, for CheckWaits to see whether it merged.
+	// PullRequest returns PR number of repo; a PR GitHub does not have is an error wrapping github.ErrNoSuchPullRequest.
 	PullRequest(ctx context.Context, repo string, number int) (github.PullRequest, error)
+	// DefaultBranch returns the name of repo's default branch.
+	DefaultBranch(ctx context.Context, repo string) (string, error)
+	// FileAt returns the content of the file at path in repo at ref, and false when ref has no such file.
+	FileAt(ctx context.Context, repo, path, ref string) (string, bool, error)
 	// PullRequestDiff returns the diff of PR number in repo.
 	PullRequestDiff(ctx context.Context, repo string, number int) (string, error)
 	// ReviewThreads returns the review threads of PR number in repo, failing rather than cutting a long list.

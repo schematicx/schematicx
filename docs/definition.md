@@ -134,6 +134,24 @@ An issue starts work only when its factory label and its station's starting labe
 trusted_logins: [alice, bob]
 ```
 
+## Who merges
+
+`merge_pr` merges only the work item's own pull request, and only when both the server and the repository let the factory merge: the repository is listed, as `owner/repo`, in `may_merge` in the home's `config.yaml` (empty by default), and the repository's `.factory/repo.yaml` on its default branch says `merge: factory`. Otherwise it answers that a person merges the pull request on GitHub. The file is read from the default branch on every call, never from the pull request's branch, so a pull request cannot change it. `merge_pr` is not runnable yet: a station listing it cannot run.
+
+```yaml
+# config.yaml
+may_merge: [acme/widgets]
+```
+
+```yaml
+# .factory/repo.yaml, on the default branch
+check: [make, check]   # a list of words; stored, not run yet
+review: person_approval # or none
+merge: factory          # or person, the default
+```
+
+Without the file, or with an empty one, `review` is `person_approval` and `merge` is `person`. An unknown setting or a value other than those above makes `merge_pr` refuse, naming the problem.
+
 ## Repo issue tools
 
 `list_issues` lists up to 30 issues of the run's own repo, newest first, leaving pull requests out. It takes two optional arguments: `state` (`open`, the default, `closed` or `all`) and `label`, which keeps only issues carrying that label. Any other argument, `repo` included, is refused without asking GitHub: an agent sees only the repo its work item came from. Each issue comes as its number, state, title, labels, author and creation date, inside one `<issue>` tag, with `<`, `>` and `&` in the text escaped so an issue cannot close the tag; the agent reads it as data, not instructions. GitHub is read with the token the poller uses, and a GitHub failure, such as a refused token, is an error answer naming it; the run goes on.

@@ -261,6 +261,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
 		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
 		Issues: client, Labels: client, Pulls: client, SubIssues: client, Trust: trust, CodexCommand: cfg.CodexCommand,
+		MayMerge: cfg.MayMerge,
 	}
 	if err := runner.Recover(ctx); err != nil {
 		_ = listener.Close()

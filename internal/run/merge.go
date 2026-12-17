@@ -1,0 +1,127 @@
+package run
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/repoyaml"
+	"github.com/schematicx/schematicx/internal/workitem"
+)
+
+// Recreates FactoryTools.mergePr and RepoPolicies.policyFor of the old engine at 723c29a5, up to the policy check.
+
+const mergePRName = "merge_pr"
+
+var mergePRTool = mcpTool{
+	name:   mergePRName,
+	listed: true,
+	info: func(definition.Station) ToolInfo {
+		return ToolInfo{
+			Name: mergePRName,
+			Description: "Merge the work item's own pull request, when the server's may_merge lists the repository and " +
+				"its .factory/repo.yaml on the default branch says merge: factory; otherwise the answer says a person " +
+				"merges. Takes no arguments.",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
+		}
+	},
+	call: callMergePR,
+}
+
+func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
+	if !noArguments(args) {
+		return mergeRefused("merge_pr takes no arguments: it merges this work item's own pull request and no other"), nil
+	}
+	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if number == 0 {
+		return mergeRefused("the work item has no pull request, so there is nothing to merge"), nil
+	}
+	if s.runner.Pulls == nil {
+		return mergeRefused("merge_pr cannot reach GitHub: no GitHub client is set up"), nil
+	}
+	pr, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
+	if errors.Is(err, github.ErrNoSuchPullRequest) {
+		return mergeRefused(fmt.Sprintf("pull request #%d does not exist", number)), nil
+	}
+	if err != nil {
+		return mergeRefused("merge_pr could not read GitHub: " + firstLine(err.Error(), err)), nil
+	}
+	if !isWorkItemBranch(pr.HeadRef, workitem.Ref(s.run.Letter, s.run.Number)) {
+		return mergeRefused(fmt.Sprintf("pull request #%d is on branch %s, not this work item's branch; the factory "+
+			"merges only the work item's own pull request", number, pr.HeadRef)), nil
+	}
+	if pr.Merged {
+		return ToolResult{Text: fmt.Sprintf("Pull request #%d is already merged. Now call finish.", number)}, nil
+	}
+	if pr.State != "open" {
+		return mergeRefused(fmt.Sprintf("pull request #%d was closed without merging, so a person has to decide what "+
+			"happens to the work item", number)), nil
+	}
+	why, unreadable := s.whyAPersonMerges(ctx)
+	if unreadable != "" {
+		return mergeRefused("the repository settings cannot be read, so nothing is merged: " + unreadable), nil
+	}
+	if why != "" {
+		return ToolResult{Text: fmt.Sprintf("Not merged: %s, so a person merges pull request #%d on GitHub. Do not "+
+			"call merge_pr again. Call finish with a summary that asks the person to merge PR #%d.", why, number,
+			number)}, nil
+	}
+	return mergeRefused(fmt.Sprintf("pull request #%d may be merged by the factory, but merge_pr's remaining gates "+
+		"(mergeability, review, approval and checks) are not built yet, so nothing is merged", number)), nil
+}
+
+// isWorkItemBranch reports whether branch is the work item ref's own branch: its prefix, and not a spawn's.
+func isWorkItemBranch(branch, ref string) bool {
+	slug, ok := strings.CutPrefix(branch, branchPrefix(ref))
+	return ok && slug != "" && !spawnSlug.MatchString(slug)
+}
+
+// whyAPersonMerges is why the factory may not merge the run's repo's pull requests, or why the repo's settings cannot be
+// read; both "" when it may. The settings are read from the default branch on every call, never from a pull request's
+// branch, so a PR cannot change them.
+func (s ToolSet) whyAPersonMerges(ctx context.Context) (why, unreadable string) {
+	repo := s.run.Repo
+	if !s.runner.mayMerge(repo) {
+		return "the server's may_merge does not list " + repo, ""
+	}
+	base, err := s.runner.Pulls.DefaultBranch(ctx, repo)
+	if err != nil {
+		return "", firstLine(err.Error(), err)
+	}
+	content, found, err := s.runner.Pulls.FileAt(ctx, repo, repoyaml.Path, base)
+	if err != nil {
+		return "", firstLine(err.Error(), err)
+	}
+	if !found {
+		return fmt.Sprintf("%s has no %s on %s to say merge: %s", repo, repoyaml.Path, base, repoyaml.MergeFactory), ""
+	}
+	settings, err := repoyaml.Parse(repo, []byte(content))
+	if err != nil {
+		return "", err.Error()
+	}
+	if settings.Merge != repoyaml.MergeFactory {
+		return fmt.Sprintf("the %s of %s on %s says merge: %s", repoyaml.Path, repo, base, settings.Merge), ""
+	}
+	return "", ""
+}
+
+// mayMerge reports whether MayMerge lists repo, matched case-insensitively as GitHub matches repository names.
+func (r *Runner) mayMerge(repo string) bool {
+	for _, listed := range r.MayMerge {
+		if strings.EqualFold(listed, repo) {
+			return true
+		}
+	}
+	return false
+}
+
+func mergeRefused(why string) ToolResult {
+	return refused(why + ". Do not work around this.")
+}
