@@ -39,18 +39,20 @@ type Factory struct {
 
 // Station is one stations/<name>.md file: its front matter and the prompt after it.
 type Station struct {
-	Name      string        `yaml:"-"`
-	StartsOn  StartsOn      `yaml:"starts_on"`
-	Tools     []Tool        `yaml:"tools"`
-	Next      Next          `yaml:"next"`
-	WaitsFor  string        `yaml:"waits_for"`
-	Spawns    []string      `yaml:"spawns"`
-	Context   string        `yaml:"context"`
-	Model     string        `yaml:"model"`
-	Provider  string        `yaml:"provider"`
-	TimeLimit time.Duration `yaml:"time_limit"`
-	MaxVisits int           `yaml:"max_visits"`
-	Prompt    string        `yaml:"-"`
+	Name     string   `yaml:"-"`
+	StartsOn StartsOn `yaml:"starts_on"`
+	Tools    []Tool   `yaml:"tools"`
+	Next     Next     `yaml:"next"`
+	WaitsFor string   `yaml:"waits_for"`
+	Spawns   []string `yaml:"spawns"`
+	Context  string   `yaml:"context"`
+	Model    string   `yaml:"model"`
+	Provider string   `yaml:"provider"`
+	// ProviderSet is whether the station's front matter has the provider key, even with no value.
+	ProviderSet bool          `yaml:"-"`
+	TimeLimit   time.Duration `yaml:"time_limit"`
+	MaxVisits   int           `yaml:"max_visits"`
+	Prompt      string        `yaml:"-"`
 }
 
 // StartsOn says what starts a work item at a station.
@@ -262,7 +264,9 @@ func (r *reader) readStation(file, path string) Station {
 		return station
 	}
 	station.Prompt = string(body)
-	r.decode(file, front, stationKeys, requiredStationKeys, &station)
+	if root := r.decode(file, front, stationKeys, requiredStationKeys, &station); root != nil {
+		station.ProviderSet = mapValue(root, "provider") != nil
+	}
 	return station
 }
 
@@ -279,18 +283,19 @@ func (r *reader) checkDuplicates(file string, root *yaml.Node) {
 	}
 }
 
-func (r *reader) decode(file string, data []byte, allowed keys, required []string, out any) {
+// It returns the decoded map, nil when the data is not one YAML map.
+func (r *reader) decode(file string, data []byte, allowed keys, required []string, out any) *yaml.Node {
 	var doc yaml.Node
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
 		r.add(file, "", err.Error())
-		return
+		return nil
 	}
 	// yaml.Unmarshal would read only the first document and ignore a broken second one.
 	var next yaml.Node
 	if err := decoder.Decode(&next); !errors.Is(err, io.EOF) {
 		r.add(file, "", "holds more than one YAML document")
-		return
+		return nil
 	}
 	root := &yaml.Node{Kind: yaml.MappingNode}
 	if len(doc.Content) > 0 {
@@ -298,7 +303,7 @@ func (r *reader) decode(file string, data []byte, allowed keys, required []strin
 	}
 	if root.Kind != yaml.MappingNode {
 		r.add(file, "", fmt.Sprintf("line %d: must be a map of keys", root.Line))
-		return
+		return nil
 	}
 	for _, key := range required {
 		switch value := mapValue(root, key); {
@@ -333,6 +338,7 @@ func (r *reader) decode(file string, data []byte, allowed keys, required []strin
 			r.add(file, root.Content[i].Value, err.Error())
 		}
 	}
+	return root
 }
 
 func (r *reader) checkKeys(file string, node *yaml.Node, allowed keys, prefix string) {
@@ -496,7 +502,7 @@ func (s Station) RunsOn() string {
 
 // checkProvider refuses an unknown provider, a writing tool on a codex station, and a provider on a wait station.
 func (r *reader) checkProvider(file string, station Station) {
-	if station.Provider == "" {
+	if !station.ProviderSet && station.Provider == "" {
 		return
 	}
 	if station.IsWaitStation() {

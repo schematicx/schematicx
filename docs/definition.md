@@ -67,7 +67,7 @@ The prompt.
 | `spawns` | Stations this station's agent may start helper agents at, and wait for: the agent gets the `spawn` and `wait` tools. They come only from `spawns`, so `check` refuses `spawn` or `wait` listed under `tools`. `check` also refuses a station that spawns itself, a target that is not a station of the factory, a target that is a wait station (it has no agent), a target listed twice, and `spawns` on a wait station. |
 | `context` | `fresh` (default): every visit starts a new agent session. `resume`: when the work item comes back to this station, its last session continues. |
 | `model` | Overrides the factory's model. It goes to whichever CLI the station runs on as `--model`. |
-| `provider` | The CLI the agent runs on: `claude` (default) or `codex`. A codex station's `tools` list is not passed to codex, which runs read-only, so `check` refuses a codex station that lists `Edit`, `Write` or `Bash`, and any value other than `claude` or `codex`. |
+| `provider` | The CLI the agent runs on: `claude` (default) or `codex`. A codex station's `tools` list is not passed to codex, which runs read-only, so `check` refuses a codex station that lists `Edit`, `Write` or `Bash`, and any value other than `claude` or `codex`, an empty one included: leave the key out for the default. |
 | `time_limit` | How long one run may take, such as `90m` or `2h`. Default `1h`. |
 | `max_visits` | How many times one work item may enter this station. |
 

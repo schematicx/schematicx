@@ -74,6 +74,11 @@ func TestRead_RefusesAProviderThatCannotWork(t *testing.T) {
 			want:  definition.Problems{{Key: "provider", Message: "provider must be claude or codex, not gpt"}},
 		},
 		{
+			name:  "an empty provider",
+			front: "provider: \"\"\nnext: end",
+			want:  definition.Problems{{Key: "provider", Message: "provider must be claude or codex, not "}},
+		},
+		{
 			name:  "codex with Bash",
 			front: "provider: codex\ntools: [Bash]\nnext: end",
 			want:  definition.Problems{{Key: "provider", Message: "provider codex runs read-only, so tools cannot list Bash"}},
@@ -119,6 +124,31 @@ func TestRead_RefusesAProviderOnAWaitStation(t *testing.T) {
 	writeMinimalFactory(t, dir)
 	writeFile(t, dir, "factories/minimal/stations/answer.md", "---\nstarts_on: { label: ready }\nnext: approve\n---\nA.\n")
 	writeFile(t, dir, "factories/minimal/stations/approve.md", "---\nwaits_for: person_approval\nprovider: claude\nnext: end\n---\n")
+
+	// When reading it
+	_, err := definition.Read(dir)
+
+	// Then exactly one problem says provider does nothing there
+	var problems definition.Problems
+	if !errors.As(err, &problems) {
+		t.Fatalf("Read error = %v, want problems", err)
+	}
+	want := definition.Problems{{
+		File:    "factories/minimal/stations/approve.md",
+		Key:     "provider",
+		Message: "a wait station runs no agent, so provider does nothing",
+	}}
+	if diff := cmp.Diff(want, problems); diff != "" {
+		t.Errorf("problems mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestRead_RefusesAnEmptyProviderOnAWaitStation(t *testing.T) {
+	// Given a front-matter-only wait station whose provider key has no value
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/answer.md", "---\nstarts_on: { label: ready }\nnext: approve\n---\nA.\n")
+	writeFile(t, dir, "factories/minimal/stations/approve.md", "---\nwaits_for: person_approval\nprovider:\nnext: end\n---\n")
 
 	// When reading it
 	_, err := definition.Read(dir)
