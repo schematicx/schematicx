@@ -1,5 +1,6 @@
 // Fixed sample data for every route. No clock, no random values: times and durations are strings.
 import type { AgentSummary, ChatEntry, ToolCall, WorkItemDetail, WorkItemSummary } from '../data/types';
+import type { FactoryWire, MapEdgeWire, MapStationWire } from '../types';
 
 export const REPOSITORIES = ['acme/layout-studio', 'acme/billing'];
 export const FACTORY_LABEL = 'factory:minimal';
@@ -252,4 +253,42 @@ export const WORK_ITEM_DETAILS: Record<string, WorkItemDetail> = {
   'spawns-queued': SPAWNS_QUEUED,
   'spawns-back': SPAWNS_BACK,
   'w-16': SCHEDULED,
+};
+
+/** The factories GET /api/factories lists, ordered by key, shaped as examples/full and examples/minimal. */
+export const FACTORIES: FactoryWire[] = [
+  { key: 'full', name: 'Full', letter: 'F', color: 'oklch(0.66 0.08 160)' },
+  { key: 'minimal', name: 'Minimal', letter: 'M', color: 'oklch(0.68 0.12 230)' },
+];
+
+/** Each factory's stations and lines, as GET /api/factories/{key}/map gives them; `spawned` is counted from the work items. */
+export const FACTORY_GRAPHS: Record<string, { stations: Omit<MapStationWire, 'spawned'>[]; edges: MapEdgeWire[] }> = {
+  full: {
+    stations: [
+      { name: 'build', title: 'Build', kind: 'agent' },
+      { name: 'implement', title: 'Implement', kind: 'agent' },
+      { name: 'merge', title: 'Merge', kind: 'agent' },
+      { name: 'review', title: 'Review', kind: 'agent' },
+      { name: 'triage', title: 'Triage', kind: 'agent', startsOn: { label: 'factory:ready' } },
+    ],
+    edges: [
+      { from: 'build', to: 'review', kind: 'next' },
+      { from: 'build', to: 'implement', kind: 'spawn' },
+      { from: 'merge', to: 'build', outcome: 'conflict', kind: 'next' },
+      { from: 'merge', to: 'end', outcome: 'merged', kind: 'next' },
+      { from: 'review', to: 'build', outcome: 'changes', kind: 'next' },
+      { from: 'review', to: 'merge', outcome: 'pass', kind: 'next' },
+      { from: 'triage', to: 'build', kind: 'next' },
+    ],
+  },
+  minimal: {
+    stations: [{ name: 'answer', title: 'Answer', kind: 'agent', startsOn: { label: 'ready' } }],
+    edges: [{ from: 'answer', to: 'end', kind: 'next' }],
+  },
+};
+
+/** The work items each factory's map shows: the list's open ones, and the spawns work item whose Implement agents run. */
+export const FACTORY_WORK_ITEMS: Record<string, { items: WorkItemSummary[]; spawning: WorkItemDetail[] }> = {
+  full: { items: WORK_ITEMS.filter((item) => item.status !== 'done'), spawning: [SPAWNS_RUNNING] },
+  minimal: { items: [], spawning: [] },
 };

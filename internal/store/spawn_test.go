@@ -8,6 +8,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 func TestSpawnRun_LeavesTheWorkItemsShownRunAndRetryOnItsMainLine(t *testing.T) {
@@ -344,4 +345,64 @@ func TestSpawnTally_CountsCollectedSpawnsInTheTotalOnly(t *testing.T) {
 	if diff := cmp.Diff(run.SpawnTally{Total: 2, AtStation: 2}, got); diff != "" {
 		t.Errorf("tally (-want +got):\n%s", diff)
 	}
+}
+
+func TestCountLiveSpawns_CountsRunningAndQueuedSpawnsOfTheLettersOpenWorkItemsByStation(t *testing.T) {
+	// Given G-1 running with a running and a queued implement spawn, a running and a done review spawn; G-2 done
+	// with a running implement spawn; and H-1 of another factory with a running implement spawn
+	s := openRunStore(t)
+	for _, item := range []workitem.WorkItem{
+		newWorkItem("g", "acme/widgets", 8, admitted), newWorkItem("h", "acme/widgets", 9, admitted),
+	} {
+		if _, err := s.InsertWorkItem(t.Context(), item); err != nil {
+			t.Fatalf("insert work item: %v", err)
+		}
+	}
+	g1 := startMainRun(t, s, "G", 1)
+	spawnRunning(t, s, g1, "implement")
+	if _, _, err := s.SpawnRun(t.Context(), g1, "implement", "Implement it", "Do it.", admitted); err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	spawnRunning(t, s, g1, "review")
+	if _, err := s.EndRun(t.Context(), spawnRunning(t, s, g1, "review"), run.Done, "", admitted); err != nil {
+		t.Fatalf("end spawn: %v", err)
+	}
+	g2 := startMainRun(t, s, "G", 2)
+	spawnRunning(t, s, g2, "implement")
+	if _, err := s.EndRun(t.Context(), g2, run.Done, "", admitted); err != nil {
+		t.Fatalf("end G-2: %v", err)
+	}
+	spawnRunning(t, s, startMainRun(t, s, "H", 1), "implement")
+
+	// When counting the live spawns of letter G
+	counts, err := s.CountLiveSpawns(t.Context(), "G")
+	if err != nil {
+		t.Fatalf("count: %v", err)
+	}
+
+	// Then only G-1's running and queued spawns count, by station
+	if diff := cmp.Diff(map[string]int{"implement": 2, "review": 1}, counts); diff != "" {
+		t.Errorf("counts (-want +got):\n%s", diff)
+	}
+}
+
+func startMainRun(t *testing.T, s *Store, letter string, number int) int64 {
+	t.Helper()
+	id, _, err := s.StartRun(t.Context(), letter, number, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start %s-%d: %v", letter, number, err)
+	}
+	return id
+}
+
+func spawnRunning(t *testing.T, s *Store, parent int64, station string) int64 {
+	t.Helper()
+	id, _, err := s.SpawnRun(t.Context(), parent, station, "Do a part", "Do it.", admitted)
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if err := s.StartQueuedSpawn(t.Context(), id, admitted); err != nil {
+		t.Fatalf("start spawn: %v", err)
+	}
+	return id
 }

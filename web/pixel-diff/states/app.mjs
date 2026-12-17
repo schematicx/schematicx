@@ -24,6 +24,11 @@ export const EXPECT = {
   "work-item-failed-chat": "work-item-output",
   "work-item-long-output": "work-item-output",
   "offline-banner": "offline-banner",
+  overview: "page-overview",
+  "overview-station": "station-panel",
+  "overview-zoom": "page-overview",
+  "overview-empty": "page-overview",
+  "work-item-from-overview": "crumb-factory",
 };
 
 export default routes.map((route) => ({ name: route.name, route: route.hash, expect: EXPECT[route.name], steps: [] }));

@@ -298,3 +298,14 @@ JOIN runs spawner ON spawner.work_item_id = agent.work_item_id AND spawner.stati
     AND spawner.agent_number = agent.agent_number
 JOIN runs s ON s.parent_run_id = spawner.id
 WHERE agent.id = sqlc.arg(run_id);
+
+-- name: CountLiveSpawnsByStation :many
+SELECT s.station, CAST(COUNT(*) AS INTEGER) AS spawned
+FROM runs s
+JOIN work_items ON work_items.id = s.work_item_id
+WHERE s.parent_run_id IS NOT NULL AND s.status IN ('running', 'queued')
+    AND UPPER(work_items.letter) = UPPER(sqlc.arg(letter)) AND work_items.ended = 0
+    AND COALESCE((SELECT r.status FROM runs r WHERE r.work_item_id = work_items.id AND r.parent_run_id IS NULL
+        ORDER BY r.id DESC LIMIT 1), '') != 'done'
+GROUP BY s.station
+ORDER BY s.station;
