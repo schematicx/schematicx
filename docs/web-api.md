@@ -83,6 +83,28 @@ editor starts from: `{ stations, saveBy }`. An unknown key answers 404 `{ "error
 - `saveBy`: how a save reaches the definition. `pull_request` when the definition folder is inside a git work tree whose
   `origin` is a GitHub repository, so a save opens a pull request there; else `folder`, and a save writes the files.
 
+`POST /api/factories/{key}/edits` checks an edit of the factory with the body
+`{ changes: [{ path, content }], deletes: [path], dryRun }`. Each `path` is relative to the definition folder, such as
+`factories/<key>/stations/review.md`; a change writes the whole file. The check copies the whole definition folder to a
+temporary folder, applies the edit there and runs the same loader as `schematicx check` and `start`, including the
+check that each `starts_on.repos` is served; the copy is removed whatever the outcome, and nothing is written to the
+definition folder.
+
+- `dryRun: true` answers 200 `{ key, problems }`. Otherwise any problem answers 422 `{ key, problems }`, and an edit
+  without problems answers 501 until saving is built.
+- `problems`: `[{ file, station?, key?, message }]`, every fault the loader finds, in other factories' files too (a
+  letter clash). `file` is relative to the definition folder; `station` is set when the file is
+  `factories/<k>/stations/<name>.md`; `key` is the front-matter key at fault, such as `next.pass` or `starts_on.label`.
+- The body is at most 1 MB, and a malformed body or an unknown field answers 400.
+- Refusals, checked in this order before any copy is made, answer `{ "error": "…" }`:
+  1. 404 `unknown factory '<key>': the definition folder has no factories/<key>`.
+  2. 400 `the path '<path>' is outside factories/<key>/: an edit may only touch files inside that folder`, for a path
+     that does not start with `factories/<key>/` (another factory, a leading `/`) or holds a `..`, `.` or empty
+     segment, a backslash or a control character.
+  3. 400 `the path '<path>' is not a file of the factory, so it cannot be deleted`.
+  4. 400 `the path '<path>' is a folder, not a file`.
+  5. 400 `the edit changes nothing: every file already matches factories/<key>/`.
+
 ## The page
 
 A work item's page shows one Timeline row per agent: each visit to a station is one agent, numbered 1, 2, … per station

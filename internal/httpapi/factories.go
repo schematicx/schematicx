@@ -2,7 +2,9 @@ package httpapi
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"slices"
 
@@ -159,4 +161,76 @@ func toStartsOnWire(s definition.StartsOn) *startsOnWire {
 		return nil
 	}
 	return &startsOnWire{Label: s.Label, Schedule: s.Schedule, Repos: s.Repos, Manual: s.Manual}
+}
+
+// maxEditBody bounds an edit's body; a factory's files are a few kilobytes each.
+const maxEditBody = 1 << 20
+
+type fileChangeWire struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+type editRequest struct {
+	Changes []fileChangeWire `json:"changes"`
+	Deletes []string         `json:"deletes"`
+	DryRun  bool             `json:"dryRun"`
+}
+
+type editProblemWire struct {
+	File    string `json:"file"`
+	Station string `json:"station,omitempty"`
+	Key     string `json:"key,omitempty"`
+	Message string `json:"message"`
+}
+
+type editResponse struct {
+	Key      string            `json:"key"`
+	Problems []editProblemWire `json:"problems"`
+}
+
+// editFactory handles POST /api/factories/{key}/edits with the body {changes: [{path, content}], deletes: [path],
+// dryRun}: it checks the definition with the edit applied, on a temporary copy, as schematicx check and start would.
+// A dry run answers 200 {key, problems}; otherwise any problem answers 422 {key, problems}, and a clean edit answers
+// 501 until saving is built. Nothing is written. An unknown key answers 404; a path outside factories/<key>/, a delete
+// of no live file, a change of a folder or an edit that changes nothing answers 400, as does a malformed body.
+func (a *api) editFactory(w http.ResponseWriter, r *http.Request) {
+	var body editRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxEditBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil || !errors.Is(dec.Decode(&struct{}{}), io.EOF) {
+		a.writeError(w, r, http.StatusBadRequest, `the body must be {"changes": [{"path": "…", "content": "…"}], `+
+			`"deletes": ["…"], "dryRun": false}`)
+		return
+	}
+	key := r.PathValue("key")
+	edit := factoryedit.Edit{Deletes: body.Deletes}
+	for _, c := range body.Changes {
+		edit.Changes = append(edit.Changes, factoryedit.FileChange{Path: c.Path, Content: c.Content})
+	}
+	problems, err := a.workItems.Editor.Check(key, edit)
+	var refusal *factoryedit.Refusal
+	switch {
+	case errors.As(err, &refusal) && refusal.Kind == factoryedit.RefusedUnknownFactory:
+		a.writeError(w, r, http.StatusNotFound, refusal.Message)
+		return
+	case errors.As(err, &refusal):
+		a.writeError(w, r, http.StatusBadRequest, refusal.Message)
+		return
+	case err != nil:
+		a.internalError(w, r, err)
+		return
+	}
+	wires := make([]editProblemWire, 0, len(problems))
+	for _, p := range problems {
+		wires = append(wires, editProblemWire{File: p.File, Station: p.Station, Key: p.Key, Message: p.Message})
+	}
+	switch {
+	case body.DryRun:
+		a.writeJSON(w, r, http.StatusOK, editResponse{Key: key, Problems: wires})
+	case len(wires) > 0:
+		a.writeJSON(w, r, http.StatusUnprocessableEntity, editResponse{Key: key, Problems: wires})
+	default:
+		a.writeError(w, r, http.StatusNotImplemented, "saving an edit is not built yet")
+	}
 }

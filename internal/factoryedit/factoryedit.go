@@ -1,5 +1,5 @@
-// Package factoryedit reads a definition folder's factories as the definition editor shows them: each station's file
-// as it is on disk, and whether a save writes the folder or opens a pull request.
+// Package factoryedit reads a definition folder's factories as the definition editor shows them, each station's file
+// as it is on disk and whether a save writes the folder or opens a pull request, and checks an edit of a factory.
 package factoryedit
 
 import (
@@ -34,14 +34,18 @@ const (
 	SaveByPullRequest SaveBy = "pull_request"
 )
 
-// Editor reads the definition folder dir.
+// Editor reads the definition folder dir and checks edits of it.
 type Editor struct {
-	dir string
+	dir      string
+	served   []string
+	tempRoot string
 }
 
-// New returns an editor of the definition folder dir.
-func New(dir string) *Editor {
-	return &Editor{dir: dir}
+// New returns an editor of the definition folder dir. served is the GitHub owner/repo of each served repository, which
+// a station's starts_on repos must be among. A check copies the definition into a new folder under tempRoot, or under
+// the system's temporary folder when tempRoot is "".
+func New(dir string, served []string, tempRoot string) *Editor {
+	return &Editor{dir: dir, served: served, tempRoot: tempRoot}
 }
 
 // StationFile is one station's file: its name, its path relative to the definition folder with / separators, its front
