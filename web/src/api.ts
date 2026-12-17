@@ -1,5 +1,6 @@
 import type { WorkItemDetail, WorkItemSummary } from "./data/types";
 import { browserStreams, openFeed, type StreamFactory } from "./lib/feed";
+import { toUsage, type Usage } from "./lib/usage";
 import { toWorkItemDetail, toWorkItemSummary } from "./lib/workItems";
 import type {
   AgentResponse,
@@ -39,6 +40,9 @@ export type WorkItemResult = { kind: "ok"; item: WorkItemDetail; seq: number } |
 
 export type AgentResult = { kind: "ok"; run: AgentResponse } | { kind: "not-found" } | { kind: "offline" };
 
+/** `refused`: any status but 200; `unreadable`: a 200 whose body is not the usage. */
+export type UsageResult = { kind: "ok"; usage: Usage } | { kind: "refused" } | { kind: "unreadable" } | { kind: "offline" };
+
 export type RetryResult = { kind: "ok" } | { kind: "offline" };
 
 /** `not-waiting`: the agent does not wait for a reply, or one is already on its way to it. */
@@ -61,6 +65,7 @@ export interface Api {
   getWorkItem(id: string): Promise<WorkItemResult>;
   getAgent(id: string, station: string, number: number): Promise<AgentResult>;
   retryWorkItem(id: string): Promise<RetryResult>;
+  getUsage(): Promise<UsageResult>;
   replyToAgent(id: string, station: string, number: number, text: string): Promise<ReplyResult>;
   /** Returns the function that stops listening, safe to call after the stream ended on its own. */
   subscribeWorkItem(id: string, handlers: WorkItemStreamHandlers): () => void;
@@ -178,6 +183,18 @@ export function createApi(
       if (res.status === 404) return { kind: "not-found" };
       if (res.status !== 200) throw new UnexpectedResponseError(`GET ${path}`, res.status);
       return { kind: "ok", run: (await res.json()) as AgentResponse };
+    },
+
+    /**
+     * GET /api/usage: 200 `{ factories, pullRequests }`, the factories with their stations in route order and the
+     * measured merged PRs oldest first, each `mergedAt` an RFC 3339 time (see UsageResponse).
+     */
+    async getUsage() {
+      const res = await send(fetcher, "/api/usage");
+      if (res === "offline") return { kind: "offline" };
+      if (res.status !== 200) return { kind: "refused" };
+      const usage = toUsage(await res.json().catch(() => null));
+      return usage === null ? { kind: "unreadable" } : { kind: "ok", usage };
     },
 
     /** POST /api/work-items/{id}/retry: 204 the work item's failed station runs again. */
