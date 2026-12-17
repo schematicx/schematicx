@@ -21,14 +21,24 @@ type Pulls interface {
 	FindPullRequest(ctx context.Context, repo, owner, branch string) (*github.PullRequest, error)
 	// OpenPullRequest opens a PR in repo from head into base.
 	OpenPullRequest(ctx context.Context, repo, title, head, base, body string) (github.PullRequest, error)
-	// PullRequest returns PR number of repo, for CheckWaits to see whether it merged.
+	// PullRequest returns PR number of repo; a PR GitHub does not have is an error wrapping github.ErrNoSuchPullRequest.
 	PullRequest(ctx context.Context, repo string, number int) (github.PullRequest, error)
+	// DefaultBranch returns the name of repo's default branch.
+	DefaultBranch(ctx context.Context, repo string) (string, error)
+	// FileAt returns the content of the file at path in repo at ref, and false when ref has no such file.
+	FileAt(ctx context.Context, repo, path, ref string) (string, bool, error)
 	// PullRequestDiff returns the diff of PR number in repo.
 	PullRequestDiff(ctx context.Context, repo string, number int) (string, error)
 	// ReviewThreads returns the review threads of PR number in repo, failing rather than cutting a long list.
 	ReviewThreads(ctx context.Context, repo string, number int) ([]github.ReviewThread, error)
 	// Reviews returns every review of PR number in repo, oldest first.
 	Reviews(ctx context.Context, repo string, number int) ([]github.Review, error)
+	// PullRequestFiles returns every file PR number in repo changes, with a rename's old name.
+	PullRequestFiles(ctx context.Context, repo string, number int) ([]github.PullRequestFile, error)
+	// MergePullRequest squash-merges PR number in repo pinned to its head sha; GitHub's refusal is an answer.
+	MergePullRequest(ctx context.Context, repo string, number int, sha string) (github.MergeAnswer, error)
+	// Checks returns the check runs and commit statuses of commit sha in repo.
+	Checks(ctx context.Context, repo, sha string) ([]github.Check, error)
 }
 
 // SubIssues files and lists the sub-issues of an issue on GitHub; *github.Client is one.

@@ -21,8 +21,7 @@ const mcpToolPrefix = "mcp__" + MCPServerName + "__"
 // deferredTools are the factory tools docs/definition.md names that this engine does not implement yet; a station
 // listing one cannot run.
 var deferredTools = []string{
-	"merge_pr", "open_spec_pr", "create_issue",
-	"create_gh_issue",
+	"open_spec_pr", "create_issue", "create_gh_issue",
 	"attach_evidence", "code_health",
 }
 
@@ -107,7 +106,7 @@ var offeredTools = []mcpTool{
 		call: callFetchDesign,
 	},
 	listIssuesTool, openPRTool, pushBranchTool, readPRTool, askPersonTool, spawnTool, waitTool, createSubissueTool, listSubissuesTool,
-	startSubissueTool, mergeSubissueTool, skipSubissueTool,
+	startSubissueTool, mergeSubissueTool, skipSubissueTool, mergePRTool,
 }
 
 // offeredAt are the offeredTools given to the agent at station.

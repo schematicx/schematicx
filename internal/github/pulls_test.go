@@ -273,3 +273,119 @@ func TestReviews_AnswersEachReviewsAuthorStateCommitAndTimeAcrossPages(t *testin
 		t.Errorf("reviews (-want +got):\n%s", diff)
 	}
 }
+
+func TestPullRequestFiles_AnswersEachFilesNameAndOldNameAcrossPages(t *testing.T) {
+	// Given a fake GitHub with one changed file of PR #12 on page 1 and one renamed file on page 2
+	mux := http.NewServeMux()
+	var queries []string
+	mux.HandleFunc("GET /repos/acme/widgets/pulls/12/files", func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.RawQuery)
+		if r.URL.Query().Get("page") == "" {
+			w.Header().Set("Link", `<http://`+r.Host+r.URL.Path+`?per_page=100&page=2>; rel="next"`)
+			_, _ = w.Write([]byte(`[{"filename":"main.go","status":"modified"}]`))
+			return
+		}
+		_, _ = w.Write([]byte(`[{"filename":"docs/new.md","previous_filename":"docs/old.md","status":"renamed"}]`))
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When reading the files of PR #12
+	files, err := client.PullRequestFiles(t.Context(), "acme/widgets", 12)
+	// Then both pages were asked for 100 files each and both files are answered in order with the rename's old name
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]string{"per_page=100", "per_page=100&page=2"}, queries); diff != "" {
+		t.Errorf("queries (-want +got):\n%s", diff)
+	}
+	want := []github.PullRequestFile{
+		{Filename: "main.go"},
+		{Filename: "docs/new.md", PreviousFilename: "docs/old.md"},
+	}
+	if diff := cmp.Diff(want, files); diff != "" {
+		t.Errorf("files (-want +got):\n%s", diff)
+	}
+}
+
+// mergeAnswerGitHub records each request and answers it with status and body.
+type mergeAnswerGitHub struct {
+	status   int
+	body     string
+	requests []pullRequest
+}
+
+func (f *mergeAnswerGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	f.requests = append(f.requests, pullRequest{Method: r.Method, Path: r.URL.Path, Body: string(body)})
+	w.WriteHeader(f.status)
+	_, _ = w.Write([]byte(f.body))
+}
+
+func TestMergePullRequest_PutsASquashPinnedToTheSHAAndAnswersMerged(t *testing.T) {
+	// Given a fake GitHub that merges
+	fake := &mergeAnswerGitHub{status: http.StatusOK, body: `{"sha":"m1","merged":true,"message":"Pull Request successfully merged"}`}
+	server := httptest.NewServer(fake)
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When merging PR #5 pinned to abc
+	answer, err := client.MergePullRequest(t.Context(), "acme/widgets", 5, "abc")
+	// Then one PUT to the PR's merge carries the squash method and the sha, and the answer is merged
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.requests) != 1 || fake.requests[0].Method != http.MethodPut ||
+		fake.requests[0].Path != "/repos/acme/widgets/pulls/5/merge" {
+		t.Fatalf("requests = %+v, want one PUT to /repos/acme/widgets/pulls/5/merge", fake.requests)
+	}
+	var sent map[string]string
+	if err := json.Unmarshal([]byte(fake.requests[0].Body), &sent); err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(map[string]string{"merge_method": "squash", "sha": "abc"}, sent); diff != "" {
+		t.Errorf("body (-want +got):\n%s", diff)
+	}
+	if !answer.Merged {
+		t.Errorf("answer = %+v, want merged", answer)
+	}
+}
+
+func TestMergePullRequest_AnswersARefusalWithGitHubsStatusAndMessage(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+		body   string
+		want   github.MergeAnswer
+	}{
+		{
+			"base modified", http.StatusMethodNotAllowed, `{"message":"Base branch was modified. Review and try the merge again."}`,
+			github.MergeAnswer{Status: 405, Message: "Base branch was modified. Review and try the merge again."},
+		},
+		{
+			"head moved", http.StatusConflict, `{"message":"Head branch was modified. Review and try the merge again."}`,
+			github.MergeAnswer{Status: 409, Message: "Head branch was modified. Review and try the merge again."},
+		},
+		{"no JSON", http.StatusBadGateway, "bad gateway", github.MergeAnswer{Status: 502, Message: "bad gateway"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a fake GitHub that refuses the merge with the case's status and body
+			fake := &mergeAnswerGitHub{status: tt.status, body: tt.body}
+			server := httptest.NewServer(fake)
+			t.Cleanup(server.Close)
+			client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+			// When merging PR #5
+			answer, err := client.MergePullRequest(t.Context(), "acme/widgets", 5, "abc")
+			// Then the answer, not an error, is unmerged with GitHub's status and message
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(tt.want, answer); diff != "" {
+				t.Errorf("answer (-want +got):\n%s", diff)
+			}
+		})
+	}
+}

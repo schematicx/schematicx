@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -20,6 +21,15 @@ type PullRequest struct {
 	Merged bool
 	// HeadSHA is the commit the PR's branch points at.
 	HeadSHA string
+	// HeadRef is the name of the PR's branch.
+	HeadRef string
+	Draft   bool
+	// Mergeable is nil while GitHub has not worked it out yet.
+	Mergeable *bool
+	// MergeableState is GitHub's mergeable_state: clean, blocked, behind, dirty, unstable, unknown and the like.
+	MergeableState string
+	// ChangedFiles is how many files the PR changes, which can exceed what PullRequestFiles lists (at most 3,000).
+	ChangedFiles int
 }
 
 type pullWire struct {
@@ -29,15 +39,24 @@ type pullWire struct {
 	MergedAt *string `json:"merged_at"`
 	Head     struct {
 		SHA string `json:"sha"`
+		Ref string `json:"ref"`
 	} `json:"head"`
+	Draft          bool   `json:"draft"`
+	Mergeable      *bool  `json:"mergeable"`
+	MergeableState string `json:"mergeable_state"`
+	ChangedFiles   int    `json:"changed_files"`
 }
 
 func (w pullWire) pullRequest() PullRequest {
 	return PullRequest{
 		Number: w.Number, URL: w.HTMLURL, State: w.State, Merged: w.MergedAt != nil,
-		HeadSHA: w.Head.SHA,
+		HeadSHA: w.Head.SHA, HeadRef: w.Head.Ref, Draft: w.Draft, Mergeable: w.Mergeable,
+		MergeableState: w.MergeableState, ChangedFiles: w.ChangedFiles,
 	}
 }
+
+// ErrNoSuchPullRequest is what PullRequest's error wraps when GitHub answers that the pull request does not exist.
+var ErrNoSuchPullRequest = errors.New("no such pull request")
 
 // FindPullRequest returns the first pull request of repo (owner/repo) from owner's branch in any state, or nil when
 // the branch has none.
@@ -54,10 +73,14 @@ func (c *Client) FindPullRequest(ctx context.Context, repo, owner, branch string
 	return &pr, nil
 }
 
-// PullRequest returns pull request number of repo (owner/repo).
+// PullRequest returns pull request number of repo (owner/repo); a 404 is an error wrapping ErrNoSuchPullRequest.
 func (c *Client) PullRequest(ctx context.Context, repo string, number int) (PullRequest, error) {
 	var wire pullWire
-	if _, err := c.get(ctx, c.base()+"/repos/"+repo+"/pulls/"+strconv.Itoa(number), &wire); err != nil {
+	_, err := c.get(ctx, c.base()+"/repos/"+repo+"/pulls/"+strconv.Itoa(number), &wire)
+	if status := (*StatusError)(nil); errors.As(err, &status) && status.Code == http.StatusNotFound {
+		return PullRequest{}, fmt.Errorf("read PR #%d in %s: %w: %w", number, repo, ErrNoSuchPullRequest, err)
+	}
+	if err != nil {
 		return PullRequest{}, fmt.Errorf("read PR #%d in %s: %w", number, repo, err)
 	}
 	return wire.pullRequest(), nil
@@ -241,4 +264,74 @@ func (c *Client) Reviews(ctx context.Context, repo string, number int) ([]Review
 		next = nextLink(link)
 	}
 	return reviews, nil
+}
+
+// PullRequestFile is one file a pull request changes; PreviousFilename is the old name of a renamed file, else "".
+type PullRequestFile struct {
+	Filename         string
+	PreviousFilename string
+}
+
+type pullFileWire struct {
+	Filename         string `json:"filename"`
+	PreviousFilename string `json:"previous_filename"`
+}
+
+// PullRequestFiles returns every file pull request number in repo (owner/repo) changes, following GitHub's pages.
+func (c *Client) PullRequestFiles(ctx context.Context, repo string, number int) ([]PullRequestFile, error) {
+	next := c.base() + "/repos/" + repo + "/pulls/" + strconv.Itoa(number) + "/files?per_page=100"
+	var files []PullRequestFile
+	for next != "" {
+		var page []pullFileWire
+		link, err := c.get(ctx, next, &page)
+		if err != nil {
+			return nil, fmt.Errorf("read files of PR #%d in %s: %w", number, repo, err)
+		}
+		for _, w := range page {
+			files = append(files, PullRequestFile(w))
+		}
+		next = nextLink(link)
+	}
+	return files, nil
+}
+
+// MergeAnswer is how GitHub answered a merge: Merged, or the HTTP status and GitHub's message of its refusal.
+type MergeAnswer struct {
+	Merged  bool
+	Status  int
+	Message string
+}
+
+// MergePullRequest squash-merges pull request number of repo (owner/repo) only if its head is still sha. GitHub's
+// refusal, such as 405 not mergeable or base branch modified and 409 head moved, is an answer, not an error; the
+// error is a request that got no answer.
+func (c *Client) MergePullRequest(ctx context.Context, repo string, number int, sha string) (MergeAnswer, error) {
+	request := struct {
+		MergeMethod string `json:"merge_method"`
+		SHA         string `json:"sha"`
+	}{MergeMethod: "squash", SHA: sha}
+	var wire struct {
+		Merged  bool   `json:"merged"`
+		Message string `json:"message"`
+	}
+	_, err := c.send(ctx, http.MethodPut, c.base()+"/repos/"+repo+"/pulls/"+strconv.Itoa(number)+"/merge", request,
+		&wire)
+	if status := (*StatusError)(nil); errors.As(err, &status) {
+		return MergeAnswer{Status: status.Code, Message: statusMessage(status.Detail)}, nil
+	}
+	if err != nil {
+		return MergeAnswer{}, fmt.Errorf("merge PR #%d in %s: %w", number, repo, err)
+	}
+	return MergeAnswer{Merged: wire.Merged, Status: http.StatusOK, Message: wire.Message}, nil
+}
+
+// statusMessage is the message of GitHub's JSON error body detail, or detail itself when it has none.
+func statusMessage(detail string) string {
+	var body struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal([]byte(detail), &body) == nil && body.Message != "" {
+		return body.Message
+	}
+	return detail
 }

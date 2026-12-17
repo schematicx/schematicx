@@ -1,0 +1,70 @@
+package run
+
+import (
+	"context"
+
+	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/workitem"
+)
+
+// closeOutOnEnd closes w's issue and its open sub-issues as completed when w moves to End in a factory with a merge
+// station and its PR, stored with run runID, is merged, whether the factory or a person merged it and whichever
+// station w ends from. Like the station labels, GitHub only mirrors the store, so a failing call is logged and
+// swallowed. The branch is kept. Call it outside lockRef.
+// Recreates MergeCloseout.closeOut of the old engine at 723c29a5.
+func (r *Runner) closeOutOnEnd(ctx context.Context, w workitem.WorkItem, runID int64, next string) {
+	if next != End || r.SubIssues == nil || r.Pulls == nil || w.Issue == 0 || !r.hasMergeStation(w.Factory) {
+		return
+	}
+	if !r.prMerged(ctx, w, runID) {
+		return
+	}
+	log := r.Logger.With("work_item", w.Ref(), "repo", w.Repo, "issue", w.Issue)
+	if err := r.SubIssues.CloseIssue(ctx, w.Repo, w.Issue, "completed"); err != nil {
+		log.Error("close the issue of a merged work item", "err", err)
+	}
+	subs, err := r.SubIssues.ListSubIssues(ctx, w.Repo, w.Issue)
+	if err != nil {
+		log.Error("list the sub-issues of a merged work item", "err", err)
+		return
+	}
+	for _, sub := range subs {
+		if sub.State == "closed" {
+			continue
+		}
+		if err := r.SubIssues.CloseIssue(ctx, sub.Repo, sub.Number, "completed"); err != nil {
+			log.Error("close a sub-issue of a merged work item", "sub_issue_repo", sub.Repo, "sub_issue", sub.Number,
+				"err", err)
+		}
+	}
+}
+
+// hasMergeStation reports whether factory has a merge station.
+func (r *Runner) hasMergeStation(factory string) bool {
+	for _, f := range r.Definition.Factories {
+		if f.Key == factory {
+			_, ok := definition.MergeStation(f)
+			return ok
+		}
+	}
+	return false
+}
+
+// prMerged reports whether GitHub says the PR stored with run runID is merged; a failure to tell is logged and is no.
+func (r *Runner) prMerged(ctx context.Context, w workitem.WorkItem, runID int64) bool {
+	log := r.Logger.With("work_item", w.Ref(), "repo", w.Repo)
+	number, _, err := r.Store.PullRequest(ctx, runID)
+	if err != nil {
+		log.Error("read the pull request of a work item at end", "err", err)
+		return false
+	}
+	if number == 0 {
+		return false
+	}
+	pr, err := r.Pulls.PullRequest(ctx, w.Repo, number)
+	if err != nil {
+		log.Error("read whether the pull request of a work item at end is merged", "pr", number, "err", err)
+		return false
+	}
+	return pr.Merged
+}

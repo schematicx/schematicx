@@ -53,6 +53,8 @@ const maxLineBytes = 10 << 20
 
 // Store keeps runs and their entries.
 type Store interface {
+	// WorkItem returns the work item letter-number.
+	WorkItem(ctx context.Context, letter string, number int) (workitem.WorkItem, error)
 	// ListWaitingWorkItems returns the work items that have no run or whose latest run is queued, oldest first.
 	ListWaitingWorkItems(ctx context.Context) ([]workitem.WorkItem, error)
 	// QueueRun adds a queued run to the work item letter-number when its latest run has status after, else answers
@@ -83,6 +85,8 @@ type Store interface {
 	// number 0 when it has none.
 	SetPullRequest(ctx context.Context, runID int64, number int, url string) error
 	PullRequest(ctx context.Context, runID int64) (number int, url string, err error)
+	// Runs returns every run of the work item letter-number, oldest first.
+	Runs(ctx context.Context, letter string, number int) ([]Run, error)
 	// EndRunWithEntry appends last and ends the running run with status in one change, returning both seqs.
 	// finish is what the agent handed in, zero for a failed run.
 	EndRunWithEntry(ctx context.Context, runID int64, last Entry, status Status, reason string, finish Finish,
@@ -194,6 +198,16 @@ type Runner struct {
 	SubIssues SubIssues
 	// Trust tells whose review comments read_pr shows; nil trusts nobody.
 	Trust Trust
+	// MayMerge are the repositories, as owner/repo, whose pull requests merge_pr may merge; nil lets it merge none.
+	MayMerge []string
+	// MergeRetryDelay is the wait before merge_pr retries a merge GitHub refused because the base branch moved; zero
+	// means DefaultMergeRetryDelay.
+	MergeRetryDelay time.Duration
+	// CheckPollInterval is how often merge_pr reads the checks on a PR's head while some still run; zero means
+	// DefaultCheckPollInterval.
+	CheckPollInterval time.Duration
+	// CheckWaitLimit is how long merge_pr waits for running checks before it refuses; zero means DefaultCheckWaitLimit.
+	CheckWaitLimit time.Duration
 	// PRSummaryLimit is how long claude may take to write a PR's summary; zero means DefaultPRSummaryLimit.
 	PRSummaryLimit time.Duration
 	// CodexCommand is the codex program a codex station runs; empty means codex on PATH.
@@ -690,10 +704,14 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 // end stores the run of w as done with a done entry holding finish's summary when reason is empty, moving w to
 // finish's exit and its issue's station label with it, else as failed with a failed entry saying reason. It publishes
 // the entry, then the move, or the status when the run failed or its exit is End. At a station that waits_for something
-// a done run whose exit leaves the station holds w there instead, waiting, until CheckWaits settles it.
+// a done run whose exit leaves the station holds w there instead, waiting, until CheckWaits settles it, as does a finish
+// with HoldFor.
 func (r *Runner) end(ctx context.Context, runID int64, w workitem.WorkItem, reason string, finish *Finish) error {
 	at := r.now()
 	if reason == "" && finish != nil {
+		if finish.HoldFor != "" {
+			return r.endHeld(ctx, runID, w.Ref(), *finish, finish.HoldFor, at)
+		}
 		if _, st, _ := r.station(w); st.WaitsFor != "" && finish.Next != w.Station {
 			return r.endHeld(ctx, runID, w.Ref(), *finish, st.WaitsFor, at)
 		}
@@ -702,6 +720,7 @@ func (r *Runner) end(ctx context.Context, runID int64, w workitem.WorkItem, reas
 		}
 		// Outside lockRef: GitHub may be slow, and a failed label call must not hold up or fail the move.
 		workitem.MoveLabels(ctx, r.Labels, r.Logger, w, w.Station, finish.Next)
+		r.closeOutOnEnd(ctx, w, runID, finish.Next)
 		return nil
 	}
 	ref := w.Ref()

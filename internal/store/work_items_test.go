@@ -535,3 +535,34 @@ func readWorkItemRows(t *testing.T, s *Store, query string) [][]any {
 	}
 	return got
 }
+
+func TestWorkItem_ReadsBackTheOriginStationOrNoneWhenNoAgentFiledIt(t *testing.T) {
+	// Given G-1 filed by gizmo's triage station and G-2 with no origin
+	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	filed := newWorkItem("g", "acme/widgets", 1, admitted)
+	filed.Origin = &workitem.Origin{Factory: "gizmo", Station: "triage"}
+	if _, err := s.InsertWorkItem(t.Context(), filed); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 2, admitted)); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	// When reading both back
+	first, err := s.WorkItem(t.Context(), "g", 1)
+	if err != nil {
+		t.Fatalf("read G-1: %v", err)
+	}
+	second, err := s.WorkItem(t.Context(), "G", 2)
+	if err != nil {
+		t.Fatalf("read G-2: %v", err)
+	}
+
+	// Then G-1 names its origin station and G-2 has none
+	if diff := cmp.Diff(&workitem.Origin{Factory: "gizmo", Station: "triage"}, first.Origin); diff != "" {
+		t.Errorf("G-1 origin (-want +got):\n%s", diff)
+	}
+	if second.Origin != nil {
+		t.Errorf("G-2 origin = %+v, want none", second.Origin)
+	}
+}

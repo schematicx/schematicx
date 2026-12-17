@@ -1,7 +1,8 @@
 // Package config reads and writes the home's config.yaml: the repositories to work on, the definition folder, the
 // address to listen on, how long sessions last, how many agents run at once, the hosts fetch_design may download
 // design files from (design_hosts) and the GitHub logins, besides the token's own, whose labels start work
-// (trusted_logins) and the zone schedules run in (schedule_zone).
+// (trusted_logins), the repositories whose pull requests the factory may merge (may_merge) and the zone schedules run
+// in (schedule_zone).
 package config
 
 import (
@@ -37,6 +38,8 @@ type Config struct {
 	DesignHosts []string `yaml:"design_hosts,omitempty"`
 	// TrustedLogins are the GitHub logins, besides the token's own, whose labels start work, matched case-insensitively.
 	TrustedLogins []string `yaml:"trusted_logins,omitempty"`
+	// MayMerge are the repositories, as owner/repo, whose pull requests the factory may merge itself; none by default.
+	MayMerge []string `yaml:"may_merge,omitempty"`
 	// CodexCommand is the codex program a codex station runs, empty for codex on PATH.
 	CodexCommand string `yaml:"codex_command,omitempty"`
 	// ScheduleZone is the IANA zone every starts_on schedule of the server runs in; DefaultScheduleZone when left out.
@@ -108,6 +111,7 @@ type fileConfig struct {
 	MaxWorking      yaml.Node `yaml:"max_working"`
 	DesignHosts     []string  `yaml:"design_hosts"`
 	TrustedLogins   yaml.Node `yaml:"trusted_logins"`
+	MayMerge        yaml.Node `yaml:"may_merge"`
 	CodexCommand    string    `yaml:"codex_command"`
 	ScheduleZone    string    `yaml:"schedule_zone"`
 }
@@ -145,6 +149,10 @@ func Load(path string) (Config, error) {
 		return Config{}, fmt.Errorf("read config %s: %w", path, err)
 	}
 	c.TrustedLogins, err = stringList(f.TrustedLogins, "trusted_logins")
+	if err != nil {
+		return Config{}, fmt.Errorf("read config %s: %w", path, err)
+	}
+	c.MayMerge, err = stringList(f.MayMerge, "may_merge")
 	if err != nil {
 		return Config{}, fmt.Errorf("read config %s: %w", path, err)
 	}
