@@ -16,6 +16,11 @@ needs a session, and times are UTC RFC 3339.
   A waiting agent asked the person a question through `ask_person`, or waits on the agents it spawned; it has no
   `endedAt`, as its run goes on once the person replies or its spawns have ended.
 
+## Scheduled work items
+
+A work item a station's schedule made has no issue: in `GET /api/work-items` and `GET /api/work-items/{id}` its
+`issue` is `0` and `scheduledBy` names that station. A work item made from an issue has no `scheduledBy` key.
+
 ## The page
 
 A work item's page shows one Timeline row per agent: each visit to a station is one agent, numbered 1, 2, … per station
