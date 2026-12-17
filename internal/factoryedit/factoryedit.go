@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,7 +18,6 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/schematicx/schematicx/internal/definition"
-	"github.com/schematicx/schematicx/internal/github"
 )
 
 // ErrNoFactory is answered for a key that names no folder under the definition's factories.
@@ -40,14 +38,16 @@ type Editor struct {
 	dir      string
 	served   []string
 	tempRoot string
+	github   PullRequests
 	saving   sync.Mutex
 }
 
 // New returns an editor of the definition folder dir. served is the GitHub owner/repo of each served repository, which
 // a station's starts_on repos must be among. A check copies the definition into a new folder under tempRoot, or under
-// the system's temporary folder when tempRoot is "".
-func New(dir string, served []string, tempRoot string) *Editor {
-	return &Editor{dir: dir, served: served, tempRoot: tempRoot}
+// the system's temporary folder when tempRoot is "". gh opens the pull request of a pull-request save; it may be nil
+// when saves only write the folder.
+func New(dir string, served []string, tempRoot string, gh PullRequests) *Editor {
+	return &Editor{dir: dir, served: served, tempRoot: tempRoot, github: gh}
 }
 
 // StationFile is one station's file: its name, its path relative to the definition folder with / separators, its front
@@ -209,16 +209,11 @@ func toValue(node *yaml.Node) (any, error) {
 // SaveBy answers SaveByPullRequest when the definition folder is inside a git work tree whose origin is a GitHub
 // repository, else SaveByFolder.
 func (e *Editor) SaveBy(ctx context.Context) SaveBy {
-	top, err := exec.CommandContext(ctx, "git", "-C", e.dir, "rev-parse", "--show-toplevel").Output()
+	top, err := gitOut(ctx, e.dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return SaveByFolder
 	}
-	origin, err := exec.CommandContext(ctx, "git", "-C", strings.TrimSpace(string(top)), "remote", "get-url", "origin").
-		Output()
-	if err != nil {
-		return SaveByFolder
-	}
-	if _, err := github.ParseURL(strings.TrimSpace(string(origin))); err != nil {
+	if _, err := originRepo(ctx, top); err != nil {
 		return SaveByFolder
 	}
 	return SaveByPullRequest

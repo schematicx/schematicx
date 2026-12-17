@@ -67,7 +67,7 @@ func newEditServer(t *testing.T) editFixture {
 	}
 	workItems := testWorkItems
 	workItems.Definition = holder
-	workItems.Editor = factoryedit.New(dir, testWorkItems.Repos, tempRoot)
+	workItems.Editor = factoryedit.New(dir, testWorkItems.Repos, tempRoot, nil)
 	return editFixture{fixture: newServerWith(t, workItems), dir: dir, tempRoot: tempRoot, definition: holder}
 }
 

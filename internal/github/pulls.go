@@ -73,6 +73,24 @@ func (c *Client) FindPullRequest(ctx context.Context, repo, owner, branch string
 	return &pr, nil
 }
 
+// ListOpenPullRequests returns every open pull request of repo (owner/repo), following GitHub's pages.
+func (c *Client) ListOpenPullRequests(ctx context.Context, repo string) ([]PullRequest, error) {
+	next := c.base() + "/repos/" + repo + "/pulls?" + url.Values{"state": {"open"}, "per_page": {"100"}}.Encode()
+	var pulls []PullRequest
+	for next != "" {
+		var page []pullWire
+		link, err := c.get(ctx, next, &page)
+		if err != nil {
+			return nil, fmt.Errorf("list open PRs of %s: %w", repo, err)
+		}
+		for _, w := range page {
+			pulls = append(pulls, w.pullRequest())
+		}
+		next = nextLink(link)
+	}
+	return pulls, nil
+}
+
 // PullRequest returns pull request number of repo (owner/repo); a 404 is an error wrapping ErrNoSuchPullRequest.
 func (c *Client) PullRequest(ctx context.Context, repo string, number int) (PullRequest, error) {
 	var wire pullWire
