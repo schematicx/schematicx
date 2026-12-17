@@ -3,6 +3,10 @@ import { browserStreams, openFeed, type StreamFactory } from "./lib/feed";
 import { toWorkItemDetail, toWorkItemSummary } from "./lib/workItems";
 import type {
   AgentResponse,
+  EditProblemWire,
+  EditRequest,
+  EditResponse,
+  FactoryStationsResponse,
   FactoryMapResponse,
   FactoryWire,
   MapEdgeWire,
@@ -57,6 +61,24 @@ export interface FactoryMap {
 
 export type FactoryMapResult = { kind: "ok"; map: FactoryMap } | { kind: "not-found" } | { kind: "offline" };
 
+export type StationsResult = { kind: "ok"; files: FactoryStationsResponse } | { kind: "not-found" } | { kind: "offline" };
+
+/** The files an edit writes whole and the files it removes, each path relative to the definition folder. */
+export type Edit = Omit<EditRequest, "dryRun">;
+
+export type DryRunResult = { kind: "ok"; problems: EditProblemWire[] } | { kind: "offline" };
+
+/**
+ * `saved`: written into the definition folder. `opened`: proposed as a pull request. `problems`: the loader refused
+ * the edit and nothing was written. `refused`: the server refused it for another reason, which `message` gives.
+ */
+export type SaveResult =
+  | { kind: "saved" }
+  | { kind: "opened"; pullRequest: number; url: string }
+  | { kind: "problems"; problems: EditProblemWire[] }
+  | { kind: "refused"; message: string }
+  | { kind: "offline" };
+
 export type RetryResult = { kind: "ok" } | { kind: "offline" };
 
 /** `not-waiting`: the agent does not wait for a reply, or one is already on its way to it. */
@@ -80,6 +102,9 @@ export interface Api {
   getFactories(): Promise<FactoriesResult>;
   getFactoryMap(key: string): Promise<FactoryMapResult>;
   getAgent(id: string, station: string, number: number): Promise<AgentResult>;
+  getStations(key: string): Promise<StationsResult>;
+  checkEdit(key: string, edit: Edit): Promise<DryRunResult>;
+  saveEdit(key: string, edit: Edit): Promise<SaveResult>;
   retryWorkItem(id: string): Promise<RetryResult>;
   replyToAgent(id: string, station: string, number: number, text: string): Promise<ReplyResult>;
   /** Returns the function that stops listening, safe to call after the stream ended on its own. */
@@ -112,6 +137,22 @@ function isWorkItemEvent(data: unknown): data is WorkItemEventWire {
   const { type, seq } = data as { type?: unknown; seq?: unknown };
   return (type === "entry" || type === "status" || type === "moved") && typeof seq === "number";
 }
+
+function errorMessage(body: unknown): string | null {
+  const error = typeof body === "object" && body !== null ? (body as { error?: unknown }).error : undefined;
+  return typeof error === "string" && error !== "" ? error : null;
+}
+
+function postEdit(fetcher: Fetcher, key: string, edit: Edit, dryRun: boolean) {
+  const request: EditRequest = { ...edit, dryRun };
+  return send(fetcher, editsPath(key), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+}
+
+const editsPath = (key: string) => `/api/factories/${encodeURIComponent(key)}/edits`;
 
 function agentPath(id: string, station: string, number: number): string {
   return `/api/work-items/${encodeURIComponent(id)}/agents/${encodeURIComponent(station)}/${number}`;
@@ -173,7 +214,9 @@ export function createApi(
       };
     },
 
-    /** GET /api/factories: 200 every factory ordered by key, each `{ key, name, letter, color, description? }`. */
+    /**
+     * GET /api/factories: 200 every factory ordered by key, each `{ key, name, letter, color, description?, pendingEdits }`.
+     */
     async getFactories() {
       const res = await send(fetcher, "/api/factories");
       if (res === "offline") return { kind: "offline" };
@@ -202,6 +245,48 @@ export function createApi(
           workItems: body.workItems.map((item) => toWorkItemSummary(item)),
         },
       };
+    },
+
+    /**
+     * GET /api/factories/{key}/stations: 200 `{ stations, saveBy }`, the factory's station files as they are on disk
+     * (see FactoryStationsResponse), 404 no factory with that key.
+     */
+    async getStations(key) {
+      const path = `/api/factories/${encodeURIComponent(key)}/stations`;
+      const res = await send(fetcher, path);
+      if (res === "offline") return { kind: "offline" };
+      if (res.status === 404) return { kind: "not-found" };
+      if (res.status !== 200) throw new UnexpectedResponseError(`GET ${path}`, res.status);
+      return { kind: "ok", files: (await res.json()) as FactoryStationsResponse };
+    },
+
+    /** POST /api/factories/{key}/edits with `dryRun: true`: 200 `{ key, problems }`, the loader's faults; writes nothing. */
+    async checkEdit(key, edit) {
+      const res = await postEdit(fetcher, key, edit, true);
+      if (res === "offline") return { kind: "offline" };
+      if (res.status !== 200) throw new UnexpectedResponseError(`POST ${editsPath(key)}`, res.status);
+      return { kind: "ok", problems: ((await res.json()) as EditResponse).problems };
+    },
+
+    /**
+     * POST /api/factories/{key}/edits: 200 saved into the folder, 201 `{ pullRequest, url }` opened as a pull request,
+     * 422 `{ problems }` refused by the loader; any other status with `{ error }` is a refusal for that reason.
+     */
+    async saveEdit(key, edit) {
+      const res = await postEdit(fetcher, key, edit, false);
+      if (res === "offline") return { kind: "offline" };
+      const body: unknown = await res.json().catch(() => null);
+      if (res.status === 200) return { kind: "saved" };
+      if (res.status === 201) {
+        const opened = body as EditResponse;
+        if (typeof opened.pullRequest === "number" && typeof opened.url === "string") {
+          return { kind: "opened", pullRequest: opened.pullRequest, url: opened.url };
+        }
+      }
+      if (res.status === 422) return { kind: "problems", problems: (body as EditResponse).problems };
+      const message = errorMessage(body);
+      if (message !== null) return { kind: "refused", message };
+      throw new UnexpectedResponseError(`POST ${editsPath(key)}`, res.status);
     },
 
     /**

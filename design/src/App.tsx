@@ -71,8 +71,6 @@ export default function App() {
         <span className="fe-pending-text"><b>Saved</b>{' to the definition folder. New work items follow it.'}</span>
       </div>
     ) : undefined;
-    // Only the edit states show Edit, so the overview states the client is compared against stay as they are.
-    const editable = note !== undefined;
     return (
       <Shell>
         <OverviewPage
@@ -81,7 +79,7 @@ export default function App() {
           factories={FACTORIES}
           zoom={zoom}
           station={route.params.station}
-          editHref={editable ? (station) => editHash(factory.key, station) : undefined}
+          editHref={(station) => editHash(factory.key, station)}
           note={note}
         />
       </Shell>

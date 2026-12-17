@@ -1,9 +1,9 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 import { createApi } from "../api";
 import { App } from "../App";
-import { strictFetch, type RouteTable } from "../lib/strictFetch";
-import type { FactoryMapResponse, FactoryWire, MapStationWire, WorkItemWire } from "../types";
+import { strictFetch, type Answer, type RouteTable } from "../lib/strictFetch";
+import type { EditProblemWire, EditRequest, FactoryMapResponse, FactoryWire, MapStationWire, SaveBy, StationFileWire, WorkItemWire } from "../types";
 import { FactoryMapPage } from "./FactoryMapPage";
 
 export const setupMap = () =>
@@ -11,6 +11,7 @@ export const setupMap = () =>
     cleanup();
     vi.useRealTimers();
     window.location.hash = "";
+    localStorage.clear();
   });
 
 const agent = (name: string, title: string, patch: Partial<MapStationWire> = {}): MapStationWire => ({ name, title, kind: "agent", spawned: 0, ...patch });
@@ -64,8 +65,8 @@ export const workItem = (id: string, station: string, status: WorkItemWire["stat
 export const withWorkItems = (...workItems: WorkItemWire[]): FactoryMapResponse => ({ ...FULL, workItems });
 
 export const FACTORIES: FactoryWire[] = [
-  { key: "full", name: "Full", letter: "F", color: "oklch(0.66 0.08 160)" },
-  { key: "minimal", name: "Minimal", letter: "M", color: "oklch(0.68 0.12 230)" },
+  { key: "full", name: "Full", letter: "F", color: "oklch(0.66 0.08 160)", pendingEdits: [] },
+  { key: "minimal", name: "Minimal", letter: "M", color: "oklch(0.68 0.12 230)", pendingEdits: [] },
 ];
 
 /** Renders the map page of `body`'s factory, and resolves once the map shows. */
@@ -82,3 +83,68 @@ export function mountApp(hash: string, routes: RouteTable) {
 }
 
 export const station = (name: string) => screen.getByTestId(`station-${name}`);
+
+const file = (name: string, head: string, prompt: string): StationFileWire => ({
+  name,
+  path: `factories/full/stations/${name}.md`,
+  frontMatter: {},
+  prompt,
+  raw: `---\n${head}\n---\n${prompt}`,
+});
+
+/** Full's station files on disk, enough for the map's lines: the front matter the map is drawn from, and a prompt each. */
+export const FULL_FILES: StationFileWire[] = [
+  { ...file("build", "next: review\nspawns: [implement]", "Build it.\n"), frontMatter: { next: "review", spawns: ["implement"] } },
+  { ...file("implement", "next: end", "Implement it.\n"), frontMatter: { next: "end" } },
+  { ...file("merge", "next: { merged: end, conflict: build }", "Merge it.\n"), frontMatter: { next: { merged: "end", conflict: "build" } } },
+  { ...file("review", "next: { pass: merge, changes: build }", "Review it.\n"), frontMatter: { next: { pass: "merge", changes: "build" } } },
+  {
+    ...file("triage", "starts_on: { label: factory:ready }\nnext: build", "Sort the issue.\n"),
+    frontMatter: { starts_on: { label: "factory:ready" }, next: "build" },
+  },
+];
+
+export interface EditServer {
+  routes: RouteTable;
+  /** Every edit posted, dry runs included, oldest first. */
+  sent: EditRequest[];
+}
+
+/**
+ * The server of Full's map in edit mode: its map, its station files saved by `saveBy`, a dry run that finds `problems`
+ * and a save answered with `saved`.
+ */
+export function editServer({
+  saveBy = "folder",
+  files = FULL_FILES,
+  problems = () => [],
+  saved = { status: 200, body: { key: "full", problems: [] } },
+}: { saveBy?: SaveBy; files?: StationFileWire[]; problems?: (edit: EditRequest) => EditProblemWire[]; saved?: Answer } = {}): EditServer {
+  const sent: EditRequest[] = [];
+  return {
+    sent,
+    routes: {
+      "GET /api/factories/full/map": { status: 200, body: FULL },
+      "GET /api/factories/full/stations": { status: 200, body: { stations: files, saveBy } },
+      "POST /api/factories/full/edits": ({ body }) => {
+        const edit = body as EditRequest;
+        sent.push(edit);
+        return edit.dryRun ? { status: 200, body: { key: "full", problems: problems(edit) } } : saved;
+      },
+    },
+  };
+}
+
+/** Opens Full in edit mode over `server` at `hash`, and resolves once the draft's map shows. */
+export async function mountEdit(server: EditServer, hash = "#overview/factory=full/edit") {
+  mountApp(hash, server.routes);
+  await screen.findByTestId("fe-changes");
+  return screen.findByTestId("station-triage");
+}
+
+/** Opens a station's panel, then its prompt as text, and types `text` as the whole prompt. */
+export function typePrompt(name: string, text: string) {
+  fireEvent.click(station(name));
+  fireEvent.click(screen.getByTestId("fe-prompt-edit"));
+  fireEvent.change(screen.getByTestId("fe-prompt-text"), { target: { value: text } });
+}

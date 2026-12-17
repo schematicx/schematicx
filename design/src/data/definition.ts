@@ -212,7 +212,7 @@ export interface Refusal {
 }
 
 export const SAVE_REFUSAL: Refusal = {
-  message: 'Not saved: schematicx check found 1 problem with this server’s config.',
+  message: 'Not saved: schematicx check found 1 problem.',
   problems: [
     { station: 'triage', file: stationPath('full', 'triage'), key: 'starts_on', message: 'repo acme/elsewhere is not served: add it to repos in config.yaml' },
   ],

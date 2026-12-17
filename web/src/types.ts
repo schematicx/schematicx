@@ -171,6 +171,14 @@ export interface FactoryWire {
   letter: string;
   color: string;
   description?: string;
+  /** The factory's open edit pull requests; always empty when edits are saved to the folder. */
+  pendingEdits: PendingEditWire[];
+}
+
+/** An open pull request that edits a factory's definition. */
+export interface PendingEditWire {
+  pullRequest: number;
+  url: string;
 }
 
 /** What starts work at a station; absent on the station when nothing does. */
@@ -213,4 +221,50 @@ export interface FactoryMapResponse {
   edges: MapEdgeWire[];
   /** The factory's work items that are not done, newest first. */
   workItems: WorkItemWire[];
+}
+
+/** One station file of GET /api/factories/{key}/stations, as it is on disk. */
+export interface StationFileWire {
+  /** The file name without `.md`. */
+  name: string;
+  /** Relative to the definition folder, such as `factories/full/stations/build.md`. */
+  path: string;
+  /** The YAML front matter as JSON, in the file's key order. */
+  frontMatter: Record<string, unknown>;
+  /** The text after the closing `---` line. */
+  prompt: string;
+  /** The whole file. */
+  raw: string;
+}
+
+/** How a save reaches the definition: written into the folder, or opened as a pull request on its GitHub repo. */
+export type SaveBy = "folder" | "pull_request";
+
+/** GET /api/factories/{key}/stations's body with status 200: the station files in file-name order. */
+export interface FactoryStationsResponse {
+  stations: StationFileWire[];
+  saveBy: SaveBy;
+}
+
+/** POST /api/factories/{key}/edits's request body; each change writes a whole file, each delete removes one. */
+export interface EditRequest {
+  changes: { path: string; content: string }[];
+  deletes: string[];
+  dryRun: boolean;
+}
+
+/** One fault the loader finds in an edit; `station` and `key` are set when the fault sits in a station's front matter. */
+export interface EditProblemWire {
+  file: string;
+  station?: string;
+  key?: string;
+  message: string;
+}
+
+/** POST /api/factories/{key}/edits's body with status 200, 201 or 422; a pull request only with 201. */
+export interface EditResponse {
+  key: string;
+  problems: EditProblemWire[];
+  pullRequest?: number;
+  url?: string;
 }

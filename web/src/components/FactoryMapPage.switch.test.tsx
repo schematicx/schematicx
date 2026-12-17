@@ -27,7 +27,7 @@ describe("factory menu", () => {
   it("Given a server with a single factory When its map opens Then its name is plain text with no overview-factory menu", async () => {
     // Given
     const routes = {
-      "GET /api/factories": { status: 200, body: [{ key: "full", name: "Full", letter: "F", color: FULL.color }] },
+      "GET /api/factories": { status: 200, body: [{ key: "full", name: "Full", letter: "F", color: FULL.color, pendingEdits: [] }] },
       "GET /api/factories/full/map": { status: 200, body: FULL },
     };
 
