@@ -100,7 +100,7 @@ SELECT * FROM runs WHERE work_item_id = ? ORDER BY id;
 
 -- name: ListEarlierAgents :many
 SELECT r.station, r.agent_number, r.status, r.ended_at, r.finish_summary, r.finish_short, r.finish_outcome,
-    r.finish_next
+    r.finish_next, r.provider
 FROM runs r
 JOIN runs latest ON latest.id = (SELECT MAX(l.id) FROM runs l
     WHERE l.work_item_id = r.work_item_id AND l.parent_run_id IS NULL)

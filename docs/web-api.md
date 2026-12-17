@@ -23,14 +23,17 @@ A work item's page shows one Timeline row per agent: each visit to a station is 
 
 `GET /api/work-items/{id}` answers the work item with:
 
-- `run`: the current agent's run, the latest run of the work item, with its entries.
-- `agents`: `[{ station, number, status, startedAt, endedAt?, outcome?, short?, parent?, title? }]`, one per agent, in
+- `run`: the current agent's run, the latest run of the work item, with its entries. Its `provider` is the CLI its
+  agent runs on, `claude` or `codex`, and `model` the model it was given, absent for the CLI's default. A run stored
+  before runs carried a provider, or a work item without a run yet, answers `claude`.
+- `agents`: `[{ station, number, status, startedAt, endedAt?, outcome?, short?, parent?, title?, provider }]`, one per
+  agent, in
   the order the agents first started, spawned agents among them. Each is at the state of its latest run, so a retried
   agent appears once, with its retry's status. A queued run on the main line shows `running`; a queued spawned agent
   shows `queued`, with `startedAt` when it was spawned. `endedAt` is there once the run ended; `outcome` and `short`,
   what the agent handed in through `finish`, only on a done agent, and `outcome` only at a station with more than one
   exit. A spawned agent has `parent`, `{ station, number }` of the agent that spawned it, and `title`, the part of the
-  work it was given; an agent on the main line has neither.
+  work it was given; an agent on the main line has neither. `provider` is its latest run's, as in `run`.
 - `waitingOnSpawns`: how many of its spawns the latest run has not collected the results of while it waits on them
   through `wait`, else 0.
 
@@ -41,7 +44,7 @@ Each spawned agent has its own chat page, `#work-item/<id>/agent=<station>-<numb
 ## The agent thread
 
 `GET /api/work-items/{id}/agents/{station}/{number}` answers that agent's latest run, a spawned agent's too, in the
-shape of `run` above: `{ startedAt, endedAt?, elapsedSeconds, failureReason?, entries }`. An unknown work item, station or number, or a
+shape of `run` above: `{ startedAt, endedAt?, elapsedSeconds, failureReason?, provider, model?, entries }`. An unknown work item, station or number, or a
 number that is not a positive integer, answers 404 `{ "error": "no such agent" }`.
 
 The current agent's thread grows live through `GET /api/work-items/{id}/events`; an earlier agent's thread has ended
