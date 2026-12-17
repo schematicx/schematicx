@@ -25,6 +25,14 @@ type WorkItem struct {
 	// ScheduledBy is the station whose schedule made the work item, which then has no issue: Issue is 0. It is empty
 	// for a work item admitted from an issue.
 	ScheduledBy string
+	// Origin is the factory station whose agent filed the work item's issue, nil when no agent did.
+	Origin *Origin
+}
+
+// Origin is a station of a factory, by their names.
+type Origin struct {
+	Factory string
+	Station string
 }
 
 // Ref is the work item's reference, its letter in upper case and its number: G-12.

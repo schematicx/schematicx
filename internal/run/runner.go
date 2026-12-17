@@ -53,6 +53,8 @@ const maxLineBytes = 10 << 20
 
 // Store keeps runs and their entries.
 type Store interface {
+	// WorkItem returns the work item letter-number.
+	WorkItem(ctx context.Context, letter string, number int) (workitem.WorkItem, error)
 	// ListWaitingWorkItems returns the work items that have no run or whose latest run is queued, oldest first.
 	ListWaitingWorkItems(ctx context.Context) ([]workitem.WorkItem, error)
 	// QueueRun adds a queued run to the work item letter-number when its latest run has status after, else answers

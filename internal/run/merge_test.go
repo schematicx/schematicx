@@ -20,7 +20,8 @@ import (
 )
 
 // mergeGitHub is a fake GitHub for merge_pr: acme/widgets with default branch main, PR #5 as pull (404 when nil) and
-// .factory/repo.yaml at each ref of files (404 at any other), with changed as the PR's changed files. It answers the
+// .factory/repo.yaml at each ref of files (404 at any other), with changed as the PR's changed files and reviews as its
+// reviews. It answers the
 // nth merge of PR #5 with the nth of merges, the last one again once they run out, and a merge when there are none.
 // It records each request's method, path and query, and each merge's body.
 type mergeGitHub struct {
@@ -28,6 +29,7 @@ type mergeGitHub struct {
 	pull     map[string]any
 	files    map[string]string
 	changed  []map[string]string
+	reviews  []map[string]any
 	merges   []mergeReply
 	requests []string
 	puts     []map[string]string
@@ -57,6 +59,9 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"merged": reply.status == http.StatusOK, "message": reply.message, "sha": "merged1",
 		})
 		return
+	case "/repos/acme/widgets/pulls/5/reviews":
+		_ = json.NewEncoder(w).Encode(append([]map[string]any{}, g.reviews...))
+		return
 	case "/repos/acme/widgets/pulls/5/files":
 		_ = json.NewEncoder(w).Encode(append([]map[string]string{}, g.changed...))
 		return
@@ -81,6 +86,12 @@ func (g *mergeGitHub) setPull(pull map[string]any) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.pull = pull
+}
+
+func (g *mergeGitHub) setReviews(reviews ...map[string]any) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.reviews = reviews
 }
 
 func (g *mergeGitHub) mergesAsked() []map[string]string {
@@ -109,7 +120,12 @@ func mergePull(headRef, state string, merged bool) map[string]any {
 // may_merge.
 func mergePRFixture(t *testing.T, gh *mergeGitHub, mayMerge ...string) fixture {
 	t.Helper()
-	f := newFixture(t, "")
+	return withMergePR(t, newFixture(t, ""), gh, mayMerge...)
+}
+
+// withMergePR is f with its implement station listing merge_pr, reading gh, with mayMerge as the server's may_merge.
+func withMergePR(t *testing.T, f fixture, gh *mergeGitHub, mayMerge ...string) fixture {
+	t.Helper()
 	station := &f.runner.Definition.Factories[0].Stations[0]
 	station.Tools = append(station.Tools, definition.Tool{Name: "merge_pr"})
 	server := httptest.NewServer(gh)

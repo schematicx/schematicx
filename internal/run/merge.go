@@ -17,8 +17,7 @@ import (
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
-// Recreates FactoryTools.mergePr and RepoPolicies.policyFor of the old engine at 723c29a5, without its approval and
-// check gates.
+// Recreates FactoryTools.mergePr and RepoPolicies.policyFor of the old engine at 723c29a5, without its check gate.
 
 const mergePRName = "merge_pr"
 
@@ -69,7 +68,7 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 		return mergeRefused(fmt.Sprintf("pull request #%d was closed without merging, so a person has to decide what "+
 			"happens to the work item", number)), nil
 	}
-	why, unreadable := s.whyAPersonMerges(ctx)
+	settings, why, unreadable := s.repoSettings(ctx)
 	if unreadable != "" {
 		return mergeRefused("the repository settings cannot be read, so nothing is merged: " + unreadable), nil
 	}
@@ -100,7 +99,63 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 		return mergeRefused(fmt.Sprintf("pull request #%d changed after the review (reviewed %s, now %s); it needs "+
 			"a new review", number, reviewed, pr.HeadSHA)), nil
 	}
+	required, err := s.requiresApproval(ctx, settings)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if required {
+		reviews, err := s.runner.Pulls.Reviews(ctx, s.run.Repo, number)
+		if err != nil {
+			return mergeRefused("merge_pr could not read the pull request's reviews: " + firstLine(err.Error(), err)), nil
+		}
+		approved, changesRequested := verdictOf(reviews, pr.HeadSHA, s.runner.trusted, s.runner.tokenLogin())
+		if changesRequested {
+			return mergeRefused(fmt.Sprintf("a person requested changes on pull request #%d, so it is not approved",
+				number)), nil
+		}
+		if !approved {
+			return s.holdForApproval(number), nil
+		}
+	}
 	return s.squashMerge(ctx, number, reviewed)
+}
+
+// requiresApproval reports whether a person must approve the work item's PR before it merges. The create_issue
+// approval setting of the station that filed the work item decides when set, else the repo's review setting.
+// Recreates requiresApproval of the old engine at 723c29a5.
+func (s ToolSet) requiresApproval(ctx context.Context, settings repoyaml.Settings) (bool, error) {
+	item, err := s.runner.Store.WorkItem(ctx, s.run.Letter, s.run.Number)
+	if err != nil {
+		return false, err
+	}
+	if approval := originApproval(s.runner.Definition, item.Origin); approval != "" {
+		return approval != repoyaml.ReviewNone, nil
+	}
+	return settings.Review == repoyaml.ReviewPersonApproval, nil
+}
+
+// originApproval is the approval setting of origin's create_issue tool, "" when there is no origin, no such station or
+// no setting.
+func originApproval(def definition.Definition, origin *workitem.Origin) string {
+	if origin == nil {
+		return ""
+	}
+	for _, f := range def.Factories {
+		if f.Key != origin.Factory {
+			continue
+		}
+		for _, st := range f.Stations {
+			if st.Name != origin.Station {
+				continue
+			}
+			for _, tool := range st.Tools {
+				if tool.Name == "create_issue" {
+					return tool.Settings.Approval
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // DefaultMergeRetryDelay is the wait before merge_pr retries a merge refused because the base branch moved.
@@ -201,6 +256,25 @@ func (s ToolSet) holdForAPerson(number int) ToolResult {
 		"another tool call")
 }
 
+// holdForApproval ends the run held until a trusted person approves PR number at its head, its exit the station
+// itself, so a new run there calls merge_pr again once the approval is in.
+func (s ToolSet) holdForApproval(number int) ToolResult {
+	box, ok := s.runner.finishBox(s.run.ID)
+	if !ok {
+		return runEnded
+	}
+	why := fmt.Sprintf("Pull request #%d needs a person's approval at its head commit", number)
+	f := Finish{
+		Summary: withNextLine(why+"; it merges once a person approves it on GitHub.", s.station.Name),
+		Short:   "waits for a person's approval", Next: s.station.Name, HoldFor: WaitPersonApproval,
+	}
+	if !box.set(f) {
+		return runEnded
+	}
+	return ToolResult{Text: fmt.Sprintf("Not merged yet: %s. It merges once a person approves it on GitHub. The run is "+
+		"over and the work item waits for the approval: end your turn without another tool call.", why)}
+}
+
 // exitToEnd is the outcome and station of station's exit toward End: its one exit, or the first outcome, by name, that
 // leads to End.
 func exitToEnd(station definition.Station) (outcome, next string, ok bool) {
@@ -239,33 +313,34 @@ func isWorkItemBranch(branch, ref string) bool {
 	return ok && slug != "" && !spawnSlug.MatchString(slug)
 }
 
-// whyAPersonMerges is why the factory may not merge the run's repo's pull requests, or why the repo's settings cannot be
-// read; both "" when it may. The settings are read from the default branch on every call, never from a pull request's
-// branch, so a PR cannot change them.
-func (s ToolSet) whyAPersonMerges(ctx context.Context) (why, unreadable string) {
+// repoSettings are the run's repo's settings from repo.yaml on the default branch, with why the factory may not merge
+// its pull requests, or why the settings cannot be read; both "" when it may. They are read on every call, never from
+// a pull request's branch, so a PR cannot change them.
+func (s ToolSet) repoSettings(ctx context.Context) (settings repoyaml.Settings, why, unreadable string) {
 	repo := s.run.Repo
 	if !s.runner.mayMerge(repo) {
-		return "the server's may_merge does not list " + repo, ""
+		return settings, "the server's may_merge does not list " + repo, ""
 	}
 	base, err := s.runner.Pulls.DefaultBranch(ctx, repo)
 	if err != nil {
-		return "", firstLine(err.Error(), err)
+		return settings, "", firstLine(err.Error(), err)
 	}
 	content, found, err := s.runner.Pulls.FileAt(ctx, repo, repoyaml.Path, base)
 	if err != nil {
-		return "", firstLine(err.Error(), err)
+		return settings, "", firstLine(err.Error(), err)
 	}
 	if !found {
-		return fmt.Sprintf("%s has no %s on %s to say merge: %s", repo, repoyaml.Path, base, repoyaml.MergeFactory), ""
+		return settings, fmt.Sprintf("%s has no %s on %s to say merge: %s", repo, repoyaml.Path, base,
+			repoyaml.MergeFactory), ""
 	}
-	settings, err := repoyaml.Parse(repo, []byte(content))
+	settings, err = repoyaml.Parse(repo, []byte(content))
 	if err != nil {
-		return "", err.Error()
+		return settings, "", err.Error()
 	}
 	if settings.Merge != repoyaml.MergeFactory {
-		return fmt.Sprintf("the %s of %s on %s says merge: %s", repoyaml.Path, repo, base, settings.Merge), ""
+		return settings, fmt.Sprintf("the %s of %s on %s says merge: %s", repoyaml.Path, repo, base, settings.Merge), ""
 	}
-	return "", ""
+	return settings, "", ""
 }
 
 // mayMerge reports whether MayMerge lists repo, matched case-insensitively as GitHub matches repository names.

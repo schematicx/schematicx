@@ -110,4 +110,6 @@ type WorkItem struct {
 	WaitRunID      sql.NullInt64
 	ScheduledBy    sql.NullString
 	Ended          int64
+	OriginFactory  sql.NullString
+	OriginStation  sql.NullString
 }
