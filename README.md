@@ -36,16 +36,16 @@ is in [docs/definition.md](docs/definition.md). Two examples ship with the binar
 
 ## Agents and accounts
 
-Schematicx starts the `claude` CLI for its agents, and `codex` for stations with `provider: codex`, and lets each use
-its own login; it never reads or stores those credentials. One person running it on their own subscription is fine. A
-factory that serves a team needs a Claude Console API key, or workload identity federation, for the agents, not a
-personal login.
+**Agents and accounts.** Agents run on each provider's official CLI, today Claude Code and Codex, with that CLI's own
+login. Schematicx never handles provider credentials. See [providers](docs/providers/) to set up each provider's CLI and
+sign in.
 
 ## Docs
 
 - [docs/definition.md](docs/definition.md): the definition format, its stations, tools and outcomes.
 - [docs/engine.md](docs/engine.md): how the engine takes a work item through its factory.
 - [docs/web-api.md](docs/web-api.md): what the client reads to show a work item and its agents.
+- [docs/providers/](docs/providers/): how to install and sign in to each provider's CLI, and the provider's terms.
 
 ## Licence
 
