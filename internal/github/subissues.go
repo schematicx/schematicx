@@ -110,3 +110,26 @@ func (c *Client) ListSubIssues(ctx context.Context, repo string, parent int) ([]
 	}
 	return subs, nil
 }
+
+// CreateComment posts body as a comment on issue number of repo (owner/repo).
+func (c *Client) CreateComment(ctx context.Context, repo string, number int, body string) error {
+	in := struct {
+		Body string `json:"body"`
+	}{Body: body}
+	if _, err := c.send(ctx, http.MethodPost, c.issueURL(repo, number)+"/comments", in, nil); err != nil {
+		return fmt.Errorf("comment on %s#%d: %w", repo, number, err)
+	}
+	return nil
+}
+
+// CloseIssue closes issue number of repo (owner/repo) with GitHub's state_reason reason (completed, not_planned, …).
+func (c *Client) CloseIssue(ctx context.Context, repo string, number int, reason string) error {
+	in := struct {
+		State       string `json:"state"`
+		StateReason string `json:"state_reason"`
+	}{State: "closed", StateReason: reason}
+	if _, err := c.send(ctx, http.MethodPatch, c.issueURL(repo, number), in, nil); err != nil {
+		return fmt.Errorf("close %s#%d as %s: %w", repo, number, reason, err)
+	}
+	return nil
+}

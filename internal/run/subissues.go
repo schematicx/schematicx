@@ -670,3 +670,79 @@ func hasChanges(ctx context.Context, worktree string) bool {
 	out, err := git(ctx, worktree, "status", "--porcelain")
 	return err == nil && strings.TrimSpace(out) != ""
 }
+
+// Recreates skip_subissue of BuildSubIssues of the old engine at 723c29a5.
+
+const skipSubissueName = "skip_subissue"
+
+var skipSubissueTool = mcpTool{
+	name:   skipSubissueName,
+	listed: true,
+	info: func(definition.Station) ToolInfo {
+		return ToolInfo{
+			Name: skipSubissueName,
+			Description: "Skip a sub-issue that need not be built: comment the reason on it and close it as not planned, " +
+				"so it counts as skipped. A merged sub-issue cannot be skipped.",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{` +
+				`"number":{"type":"integer","description":"The sub-issue's number, as list_subissues shows it."},` +
+				`"reason":{"type":"string","description":"Why it need not be built, such as covered by #12."}},` +
+				`"required":["number","reason"],"additionalProperties":false}`),
+		}
+	},
+	call: callSkipSubissue,
+}
+
+func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
+	var in struct {
+		Number int    `json:"number"`
+		Reason string `json:"reason"`
+	}
+	// Arguments of the wrong shape leave number 0 or reason empty, which is refused.
+	_ = json.Unmarshal(args, &in)
+	in.Reason = strings.TrimSpace(in.Reason)
+	if in.Number <= 0 {
+		return refused("number must be the number of a sub-issue, as list_subissues shows it."), nil
+	}
+	if in.Reason == "" {
+		return refused("reason must say why the sub-issue need not be built."), nil
+	}
+	gh, refusal, ok := s.subIssueClient(skipSubissueName)
+	if !ok {
+		return refusal, nil
+	}
+	subs, err := gh.ListSubIssues(ctx, s.run.Repo, s.run.Issue)
+	if err != nil {
+		return refused(skipSubissueName + " could not read GitHub: " + firstLine(err.Error(), err)), nil
+	}
+	i := slices.IndexFunc(subs, func(sub github.SubIssue) bool { return sub.Number == in.Number })
+	if i < 0 {
+		return refused(fmt.Sprintf("#%d is not a sub-issue of #%d.", in.Number, s.run.Issue)), nil
+	}
+	sub := subs[i]
+	merged, err := s.mergedSubtasks(ctx)
+	if err != nil {
+		return refused(skipSubissueName + " could not read the work item's branch: " + firstLine(err.Error(), err)), nil
+	}
+	switch progressOf(sub, s.subissueDoneLabel(), merged) {
+	case progressMerged:
+		return refused(fmt.Sprintf("#%d is already merged, so it cannot be skipped.", sub.Number)), nil
+	case progressSkipped:
+		return ToolResult{Text: fmt.Sprintf("#%d is already skipped; nothing more to do.", sub.Number)}, nil
+	}
+	marker, err := github.CommentMarker("skip", workitem.Ref(s.run.Letter, s.run.Number))
+	if err != nil {
+		return ToolResult{}, fmt.Errorf("skip sub-issue #%d of run %d: %w", sub.Number, s.run.ID, err)
+	}
+	if err := gh.CreateComment(ctx, s.run.Repo, sub.Number, "Skipped: "+in.Reason+"\n\n"+marker); err != nil {
+		return refused(fmt.Sprintf("Could not comment on #%d: %s", sub.Number, firstLine(err.Error(), err))), nil
+	}
+	if err := gh.CloseIssue(ctx, s.run.Repo, sub.Number, "not_planned"); err != nil {
+		return refused(fmt.Sprintf("Commented on #%d but could not close it: %s", sub.Number,
+			firstLine(err.Error(), err))), nil
+	}
+	if err := s.recordSubissue(ctx, SubissueSkipped, sub); err != nil {
+		return ToolResult{}, err
+	}
+	return ToolResult{Text: fmt.Sprintf("Skipped sub-issue #%d %s: it is closed as not planned.", sub.Number,
+		tagEscaper.Replace(sub.Title))}, nil
+}

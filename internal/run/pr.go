@@ -41,6 +41,10 @@ type SubIssues interface {
 	AddSubIssue(ctx context.Context, repo string, parent int, childID int64) error
 	// ListSubIssues returns the sub-issues of issue parent in GitHub's order, failing on more than 100.
 	ListSubIssues(ctx context.Context, repo string, parent int) ([]github.SubIssue, error)
+	// CreateComment posts body as a comment on issue number.
+	CreateComment(ctx context.Context, repo string, number int, body string) error
+	// CloseIssue closes issue number with GitHub's state_reason reason.
+	CloseIssue(ctx context.Context, repo string, number int, reason string) error
 }
 
 // Trust tells the logins whose words an agent may read; *github.Trust is one.

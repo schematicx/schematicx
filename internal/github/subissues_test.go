@@ -151,3 +151,44 @@ func TestListSubIssues_FailsWhenThereIsANextPage(t *testing.T) {
 		t.Errorf("ListSubIssues = %v, want ErrTooManySubIssues", err)
 	}
 }
+
+func TestCreateComment_PostsTheBodyToTheIssuesComments(t *testing.T) {
+	// Given a fake GitHub
+	fake := &subIssueGitHub{answer: `{"id":1}`}
+	client := newSubIssueClient(t, fake)
+
+	// When commenting on acme/widgets#14
+	err := client.CreateComment(t.Context(), "acme/widgets", 14, "Skipped: covered by #12")
+	// Then it posts the body to #14's comments
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.requests) != 1 || fake.requests[0].Method != http.MethodPost ||
+		fake.requests[0].Path != "/repos/acme/widgets/issues/14/comments" {
+		t.Fatalf("requests = %v, want one POST to #14's comments", fake.requests)
+	}
+	if diff := cmp.Diff(map[string]any{"body": "Skipped: covered by #12"}, jsonBody(t, fake.requests[0].Body)); diff != "" {
+		t.Errorf("body (-want +got):\n%s", diff)
+	}
+}
+
+func TestCloseIssue_PatchesTheIssueClosedWithTheReason(t *testing.T) {
+	// Given a fake GitHub
+	fake := &subIssueGitHub{answer: `{}`}
+	client := newSubIssueClient(t, fake)
+
+	// When closing acme/widgets#14 as not planned
+	err := client.CloseIssue(t.Context(), "acme/widgets", 14, "not_planned")
+	// Then it patches #14 closed with state_reason not_planned
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.requests) != 1 || fake.requests[0].Method != http.MethodPatch ||
+		fake.requests[0].Path != "/repos/acme/widgets/issues/14" {
+		t.Fatalf("requests = %v, want one PATCH /repos/acme/widgets/issues/14", fake.requests)
+	}
+	want := map[string]any{"state": "closed", "state_reason": "not_planned"}
+	if diff := cmp.Diff(want, jsonBody(t, fake.requests[0].Body)); diff != "" {
+		t.Errorf("body (-want +got):\n%s", diff)
+	}
+}
