@@ -13,12 +13,18 @@ export interface OverviewRoute {
   promptEdit: boolean;
   /** In edit mode, the `tab=raw` segment: the open station's panel shows its file's whole text. */
   raw: boolean;
+  /** In edit mode, the `tools=all` segment: the open station's panel lists every tool a station may list. */
+  allTools: boolean;
+  /** In edit mode, the `connect` segment: the open station's “connect to…” menu is open. */
+  connect: boolean;
 }
 
 /** What edit mode shows; null for the map itself. */
 export interface EditView {
   promptEdit?: boolean;
   raw?: boolean;
+  allTools?: boolean;
+  connect?: boolean;
 }
 
 const decode = (value: string): string => {
@@ -29,7 +35,10 @@ const decode = (value: string): string => {
   }
 };
 
-/** Reads `#overview[/factory=<key>][/edit][/zoom=<percent>][/station=<name>][/prompt=edit][/tab=raw]`; null for any other hash. */
+/**
+ * Reads `#overview[/factory=<key>][/edit][/zoom=<percent>][/station=<name>][/prompt=edit][/tab=raw][/tools=all][/connect]`;
+ * null for any other hash.
+ */
 export function overviewRouteFromHash(hash: string): OverviewRoute | null {
   const parts = hash.split(/[/?]/);
   if (parts[0] !== "#overview") return null;
@@ -45,6 +54,8 @@ export function overviewRouteFromHash(hash: string): OverviewRoute | null {
     edit,
     promptEdit: edit && value("prompt") === "edit",
     raw: edit && value("tab") === "raw",
+    allTools: edit && value("tools") === "all",
+    connect: edit && parts.includes("connect"),
   };
 }
 
@@ -60,6 +71,8 @@ export function overviewHash(factory: string | null, zoom: number | null = null,
   if (station !== null) segments.push(`station=${encodeURIComponent(station)}`);
   if (station !== null && edit?.promptEdit) segments.push("prompt=edit");
   if (station !== null && edit?.raw) segments.push("tab=raw");
+  if (station !== null && edit?.allTools) segments.push("tools=all");
+  if (station !== null && edit?.connect) segments.push("connect");
   return segments.join("/");
 }
 

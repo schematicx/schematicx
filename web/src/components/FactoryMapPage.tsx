@@ -185,6 +185,8 @@ interface MapPageProps {
 interface EditView {
   raw: boolean;
   promptEdit: boolean;
+  allTools: boolean;
+  connect: boolean;
 }
 
 function MapPage({ api, factory, factories, factoryKey, initialZoom, initialStation, initialEdit, onReload }: MapPageProps) {
@@ -205,7 +207,7 @@ function MapPage({ api, factory, factories, factoryKey, initialZoom, initialStat
     writeHash(hashZoom, station);
   };
   const selectInEdit = (selection: EditSelection) => {
-    const view = { raw: selection.raw, promptEdit: selection.promptEdit };
+    const view = { raw: selection.raw, promptEdit: selection.promptEdit, allTools: selection.allTools, connect: selection.connect };
     setSelected(selection.station);
     setEdit(view);
     writeHash(hashZoom, selection.station, view);
@@ -222,7 +224,7 @@ function MapPage({ api, factory, factories, factoryKey, initialZoom, initialStat
       const route = overviewRouteFromHash(window.location.hash);
       if (route === null) return;
       setSelected(route.station);
-      setEdit(route.edit ? { raw: route.raw, promptEdit: route.promptEdit } : null);
+      setEdit(route.edit ? { raw: route.raw, promptEdit: route.promptEdit, allTools: route.allTools, connect: route.connect } : null);
       setHashZoom(route.zoom);
       reset(route.zoom ?? 100);
     };

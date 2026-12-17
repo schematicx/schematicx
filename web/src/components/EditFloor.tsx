@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import type { Api, Edit, FactoryMap, SaveResult } from "../api";
-import { addStation, changedStations, deleteStation, draftGraph, draftMeta, replaceStation, updatePrompt, type StationFiles } from "../lib/draftMap";
+import { addStation, changedStations, deleteStation, draftGraph, draftMeta, replaceStation, updatePrompt, updateStation, type StationFiles } from "../lib/draftMap";
+import { isWaitStation } from "../lib/draftProblems";
 import { clearKeptDraft, readKeptDraft, sameFiles, writeKeptDraft } from "../lib/draftStore";
-import { editOf, useDryRun } from "../lib/dryRun";
+import { editOf, useDryRun, type ShownProblem } from "../lib/dryRun";
 import { overviewHash } from "../lib/overviewRoute";
 import { END, stationMap } from "../lib/stationMap";
 import type { EditProblemWire, SaveBy } from "../types";
 import { MAP_LEFT, type MapView } from "./StationMapView";
-import { StationEditPanel } from "./StationEditPanel";
+import { StationEditPanel, type PanelView } from "./StationEditPanel";
 
 const MAP_TOP = 40;
 const TIP_MAP = "Click a station to edit it.";
-const TIP_STATION = "Edit the prompt, or the whole file under Raw. Delete removes the station.";
+const TIP_STATION = "Add lines with “+ connect to…” in the panel. Delete removes the station.";
 const DISCARD_LABEL = "Discard changes";
 const DISCARD_QUESTION = "Discard all unsaved changes?";
 const DROPPED_NOTE = "Your unsaved draft was dropped because the definition changed.";
@@ -20,11 +21,11 @@ const OFFLINE_REFUSAL = "Not saved: the server could not be reached. Try again."
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
 /** Which station's panel is open in edit mode, and what it shows. */
-export interface EditSelection {
+export interface EditSelection extends PanelView {
   station: string | null;
-  raw: boolean;
-  promptEdit: boolean;
 }
+
+const CLOSED: PanelView = { raw: false, promptEdit: false, allTools: false, connect: false };
 
 export interface EditFloorProps {
   api: Api;
@@ -45,6 +46,7 @@ export interface EditFloorProps {
 interface Loaded {
   base: StationFiles;
   saveBy: SaveBy;
+  model: string | undefined;
 }
 
 interface Refusal {
@@ -75,7 +77,7 @@ function refusalOf(result: Exclude<SaveResult, { kind: "saved" | "opened" }>): R
 
 const transformOf = (view: MapView) => (view.zoom === 100 && view.x === 0 && view.y === 0 ? undefined : `translate(${view.x}px, ${view.y}px) scale(${view.zoom / 100})`);
 
-function DraftMap({ draft, selected, problems, view, onSelect }: { draft: StationFiles; selected: string | null; problems: EditProblemWire[]; view: MapView; onSelect: (name: string) => void }) {
+function DraftMap({ draft, selected, problems, view, onSelect }: { draft: StationFiles; selected: string | null; problems: ShownProblem[]; view: MapView; onSelect: (name: string) => void }) {
   const map = useMemo(() => {
     const graph = draftGraph(draft);
     return stationMap(graph.stations, graph.edges);
@@ -181,7 +183,7 @@ export function EditFloor({ api, factory, selection, onSelect, onDone, onSaved, 
         if (!active || result.kind !== "ok") return;
         const base = { stations: result.files.stations };
         const start = startingDraft(key, base);
-        setLoaded({ base, saveBy: result.files.saveBy });
+        setLoaded({ base, saveBy: result.files.saveBy, model: result.files.model });
         setDraft(start.draft);
         setDropped(start.dropped);
       },
@@ -192,7 +194,7 @@ export function EditFloor({ api, factory, selection, onSelect, onDone, onSaved, 
     };
   }, [api, key]);
   const check = useCallback((edit: Edit) => api.checkEdit(key, edit), [api, key]);
-  const problems = useDryRun(check, draft, loaded?.base ?? null);
+  const problems = useDryRun(check, draft, loaded?.base ?? null, key);
   const changed = draft && loaded ? changedStations(draft, loaded.base) : [];
 
   const change = (next: StationFiles) => {
@@ -202,12 +204,12 @@ export function EditFloor({ api, factory, selection, onSelect, onDone, onSaved, 
     if (changedStations(next, loaded.base).length === 0) clearKeptDraft(key);
     else writeKeptDraft(key, { version: 1, base: loaded.base, draft: next, positions: {} });
   };
-  const select = (station: string | null) => onSelect({ ...selection, station });
+  const select = (station: string | null) => onSelect({ ...selection, station, connect: false });
   const add = () => {
     if (!draft) return;
     const added = addStation(draft, key);
     change(added.files);
-    onSelect({ station: added.name, raw: false, promptEdit: false });
+    onSelect({ station: added.name, ...CLOSED });
   };
   const discard = () => {
     if (!loaded) return;
@@ -335,9 +337,13 @@ export function EditFloor({ api, factory, selection, onSelect, onDone, onSaved, 
           <StationEditPanel
             key={file.name}
             file={file}
-            raw={selection.raw}
-            promptEdit={selection.promptEdit}
-            onView={(v) => onSelect({ station: file.name, ...v })}
+            view={selection}
+            targets={[...draft.stations.map((f) => f.name).filter((n) => n !== file.name), "end"]}
+            spawnTargets={draft.stations.filter((f) => f.name !== file.name && !isWaitStation(f)).map((f) => f.name)}
+            factoryModel={loaded?.model}
+            problems={problems.filter((p) => p.station === file.name)}
+            onView={(v) => onSelect({ ...selection, ...v, station: file.name })}
+            onChange={(patch) => change(updateStation(draft, file.name, patch))}
             onPrompt={(prompt) => change(updatePrompt(draft, file.name, prompt))}
             onRaw={(text) => change(replaceStation(draft, file.name, text))}
             onDelete={() => {

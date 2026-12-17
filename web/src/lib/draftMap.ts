@@ -111,3 +111,65 @@ export function addStation(files: StationFiles, factoryKey: string): { files: St
 export function deleteStation(files: StationFiles, name: string): StationFiles {
   return { ...files, stations: files.stations.filter((file) => file.name !== name) };
 }
+
+/** The files with `patch` applied to the front matter of station `name`, a key patched to undefined removed, and its text written anew. */
+export function updateStation(files: StationFiles, name: string, patch: Record<string, unknown>): StationFiles {
+  return {
+    ...files,
+    stations: files.stations.map((file) => {
+      if (file.name !== name) return file;
+      const frontMatter = { ...file.frontMatter };
+      for (const [key, value] of Object.entries(patch)) {
+        if (value === undefined) delete frontMatter[key];
+        else frontMatter[key] = value;
+      }
+      return { ...file, frontMatter, raw: serializeStation({ frontMatter, prompt: file.prompt }) };
+    }),
+  };
+}
+
+export interface Outcome {
+  /** The outcome name; empty for the single-exit string form. */
+  outcome: string;
+  target: string;
+}
+
+/** The exits of a station's `next`: one unnamed exit for the string form, else one per outcome. */
+export function outcomesOf(next: unknown): Outcome[] {
+  if (typeof next === "string" && next !== "") return [{ outcome: "", target: next }];
+  if (!isMap(next)) return [];
+  return Object.entries(next).flatMap(([outcome, target]) => (typeof target === "string" ? [{ outcome, target }] : []));
+}
+
+const asMap = (next: unknown): Record<string, string> => Object.fromEntries(outcomesOf(next).map((o) => [o.outcome === "" ? "next" : o.outcome, o.target]));
+
+/** `next` after connecting to `target`: the single next when there is none, else a new outcome `outcome`, `outcome-2`, …. */
+export function connectNext(next: unknown, target: string): string | Record<string, string> {
+  if (outcomesOf(next).length === 0) return target;
+  const map = asMap(next);
+  let name = "outcome";
+  for (let i = 2; name in map; i += 1) name = `outcome-${i}`;
+  return { ...map, [name]: target };
+}
+
+/** `next` with outcome `from` renamed to `to`, in its place; unchanged when `to` is not a name or already an outcome. */
+export function renameOutcome(next: unknown, from: string, to: string): unknown {
+  const name = to.trim();
+  if (!isMap(next) || !/^[\w-]+$/.test(name) || name === from || name in next) return next;
+  return Object.fromEntries(Object.entries(next).map(([k, v]) => [k === from ? name : k, v]));
+}
+
+/** `next` with the exit `outcome` (empty for the string form) leading to `target`. */
+export function retargetOutcome(next: unknown, outcome: string, target: string): unknown {
+  if (typeof next === "string") return outcome === "" ? target : next;
+  if (!isMap(next) || !(outcome in next)) return next;
+  return { ...next, [outcome]: target };
+}
+
+/** `next` without the exit `outcome`; undefined when no exit is left. */
+export function removeOutcome(next: unknown, outcome: string): unknown {
+  if (typeof next === "string") return outcome === "" ? undefined : next;
+  if (!isMap(next)) return next;
+  const left = Object.entries(next).filter(([k]) => k !== outcome);
+  return left.length === 0 ? undefined : Object.fromEntries(left);
+}

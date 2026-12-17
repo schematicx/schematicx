@@ -143,6 +143,31 @@
       "state": "“3 problems” open, badges on Triage, Review and Merge, and the label problem under Triage’s label."
     },
     {
+      "name": "edit-station",
+      "hash": "#overview/factory=full/edit/station=build",
+      "state": "Build’s edit panel: starts_on, six tools and “more tools”, next, waits_for, spawns, context, provider, model, time_limit, max_visits, prompt."
+    },
+    {
+      "name": "edit-triage",
+      "hash": "#overview/factory=full/edit/station=triage",
+      "state": "Triage’s edit panel: starts_on with the label factory:ready, no schedule, manual off."
+    },
+    {
+      "name": "edit-wait",
+      "hash": "#overview/factory=full/edit/draft=wait/station=sign-off",
+      "state": "A wait station Sign off between Review and Merge, its panel showing waits_for and next only."
+    },
+    {
+      "name": "edit-all-tools",
+      "hash": "#overview/factory=full/edit/station=build/tools=all",
+      "state": "Build’s panel with every tool a station may list."
+    },
+    {
+      "name": "edit-connect",
+      "hash": "#overview/factory=full/edit/station=review/connect",
+      "state": "Review’s outcomes pass and changes, and the “connect to…” menu open."
+    },
+    {
       "name": "edit-change",
       "hash": "#overview/factory=full/edit/draft=changed/refusal",
       "state": "“2 stations changed” and the server’s refusal of Save with its problem."

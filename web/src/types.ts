@@ -244,6 +244,8 @@ export type SaveBy = "folder" | "pull_request";
 export interface FactoryStationsResponse {
   stations: StationFileWire[];
   saveBy: SaveBy;
+  /** The factory's model, the one a station that sets none runs on; absent when the factory sets none. */
+  model?: string;
 }
 
 /** POST /api/factories/{key}/edits's request body; each change writes a whole file, each delete removes one. */
