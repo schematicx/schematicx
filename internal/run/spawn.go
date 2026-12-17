@@ -324,14 +324,11 @@ func (r *Runner) spawnSource(ctx context.Context, clone, ref, spawnerWorktree st
 // addSpawnCheckout adds worktree in clone, one git call in the clone at a time: on branch, made at commit when commit
 // is not "", or with commit detached when branch is "".
 func addSpawnCheckout(ctx context.Context, clone, worktree, branch, commit string) (string, error) {
-	held, _ := cloneLocks.LoadOrStore(clone, make(chan struct{}, 1))
-	lock := held.(chan struct{})
-	select {
-	case lock <- struct{}{}:
-	case <-ctx.Done():
-		return "", fmt.Errorf("%w: %w", errCloneBusy, context.Cause(ctx))
+	unlock, err := lockClone(ctx, clone)
+	if err != nil {
+		return "", err
 	}
-	defer func() { <-lock }()
+	defer unlock()
 	switch {
 	case branch == "":
 		return git(ctx, clone, "worktree", "add", "--detach", worktree, commit)

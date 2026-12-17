@@ -110,6 +110,23 @@ func (s *Store) SetSpawnBranch(ctx context.Context, runID int64, branch string) 
 	return nil
 }
 
+// ListSpawns returns the spawns of the agent of run runID, made in any of its runs, with their branches and whether
+// each has ended, oldest first.
+func (s *Store) ListSpawns(ctx context.Context, runID int64) ([]run.Spawn, error) {
+	rows, err := New(s.reader).ListSpawns(ctx, runID)
+	if err != nil {
+		return nil, fmt.Errorf("list spawns of run %d's agent: %w", runID, err)
+	}
+	spawns := make([]run.Spawn, 0, len(rows))
+	for _, row := range rows {
+		spawns = append(spawns, run.Spawn{
+			RunID: row.ID, Station: row.Station, Number: int(row.AgentNumber), Branch: row.SpawnBranch,
+			Ended: row.Ended == 1,
+		})
+	}
+	return spawns, nil
+}
+
 // SpawnTally counts the spawns of every run of the agent of run runID (its work item, station and agent number): those
 // not collected yet, all of them, and those at station. Recreates RunQueries.spawnTally of the old engine at 723c29a5.
 func (s *Store) SpawnTally(ctx context.Context, runID int64, station string) (run.SpawnTally, error) {
