@@ -282,8 +282,10 @@ func (r *Runner) RunOnce(ctx context.Context) error {
 	}
 	wake := r.wakeChan()
 	for {
+		// A run that ends while startWaiting reads the store is missed by those reads; its Wake brings another pass.
+		idle := r.workingCount() == 0
 		left, err := r.startWaiting(ctx, &runs, failed)
-		if err != nil || failedErr() != nil || (!left && r.workingCount() == 0) {
+		if err != nil || failedErr() != nil || (!left && idle && r.workingCount() == 0) {
 			runs.Wait()
 			return errors.Join(err, failedErr())
 		}
