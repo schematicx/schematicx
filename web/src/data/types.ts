@@ -36,7 +36,16 @@ export type ChatEntry =
   | { kind: 'done'; label: string; text: string; outcome?: string; next?: string }
   | { kind: 'failed'; label: string; text: string }
   /** What a held work item waited for happened: `text` is "Merged PR #12", `label` the clock time it was seen. */
-  | { kind: 'event'; event: 'merged' | 'approved' | 'replied'; pr?: number; text: string; label: string };
+  | { kind: 'event'; event: 'merged' | 'approved' | 'replied'; pr?: number; text: string; label: string }
+  /** What happened to a sub-issue: `text` is "Planned #12 Add the label", `label` the clock time it happened. */
+  | {
+      kind: 'subissue';
+      action: 'planned' | 'started' | 'merged' | 'failed' | 'skipped';
+      number: number;
+      title: string;
+      text: string;
+      label: string;
+    };
 
 /** One agent of a work item, one per visit to a station, at the state of its latest run. */
 /** "queued" only for a spawned agent that has not started yet. */

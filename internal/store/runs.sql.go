@@ -1140,7 +1140,7 @@ func (q *Queries) ListWaits(ctx context.Context) ([]ListWaitsRow, error) {
 const liveRunByMCPTokenHash = `-- name: LiveRunByMCPTokenHash :one
 SELECT runs.id, work_items.letter, work_items.number, work_items.repo, work_items.factory, work_items.station,
     runs.station AS run_station, runs.status, runs.agent_number, CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id,
-    runs.parent_station, runs.parent_number, runs.depth
+    runs.parent_station, runs.parent_number, runs.depth, work_items.issue_number
 FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE runs.mcp_token_hash = ? AND runs.mcp_token_hash != '' AND runs.status IN ('running', 'waiting')
@@ -1160,6 +1160,7 @@ type LiveRunByMCPTokenHashRow struct {
 	ParentStation string
 	ParentNumber  int64
 	Depth         int64
+	IssueNumber   int64
 }
 
 func (q *Queries) LiveRunByMCPTokenHash(ctx context.Context, mcpTokenHash string) (LiveRunByMCPTokenHashRow, error) {
@@ -1179,6 +1180,7 @@ func (q *Queries) LiveRunByMCPTokenHash(ctx context.Context, mcpTokenHash string
 		&i.ParentStation,
 		&i.ParentNumber,
 		&i.Depth,
+		&i.IssueNumber,
 	)
 	return i, err
 }

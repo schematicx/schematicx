@@ -116,6 +116,7 @@ function Entry({ entry, station, n, onRetry, retryable, handoff }: EntryProps) {
         </div>
       );
     case 'event':
+    case 'subissue':
       return (
         <div className="ch-box" data-testid={`work-item-entry-${n}`}>
           <div className="ch-box-label">{entry.label}</div>
