@@ -131,47 +131,53 @@ export function useFactoryLayout(api: Api, key: string, editing: boolean): Facto
     void enqueue(ensureRead);
   }, [key, update, enqueue, ensureRead]);
 
-  // Saves everything waiting, on top of what the server holds; what it carried is confirmed, or refused as a whole.
-  const flush = useCallback(async () => {
-    if (current.current.key !== key) return;
-    if (Object.keys(current.current.sent).length + Object.keys(current.current.sentLines).length === 0) return;
-    const ok = await ensureRead();
-    if (current.current.key !== key) return;
-    const carried = current.current;
-    const body = sentLayout(carried);
-    const saved = ok && (await api.saveFactoryLayout(key, body));
-    if (current.current.key !== key) return;
-    update((s) => {
-      // A card or line changed again while this save was out stays as the newer change, for the next save.
-      const names = Object.keys(carried.sent).filter((name) => s.sent[name] === carried.sent[name]);
-      const lines = Object.keys(carried.sentLines).filter((line) => s.sentLines[line] === carried.sentLines[line]);
-      const sent = without(s.sent, names);
-      const sentLines = without(s.sentLines, lines);
-      if (saved) {
-        const lineError = s.lineError !== null && lines.includes(s.lineError) ? null : s.lineError;
-        return { ...s, sent, sentLines, confirmed: body, lineError };
-      }
-      if (!editingNow.current) return { ...s, sent, sentLines };
-      const refused = Object.fromEntries(names.map((name) => [name, carried.sent[name]!]));
-      return { ...s, sent, sentLines, failed: { ...s.failed, ...refused }, lineError: lines.at(-1) ?? s.lineError };
-    });
-  }, [api, key, ensureRead, update]);
+  // Saves one edit on top of what the server holds when its turn comes, so a reset queued before it is not undone
+  // and one queued after it is. A part changed again since is left to the later edit's own save.
+  const save = useCallback(
+    async (pos: Positions, lines: Lines) => {
+      await ensureRead();
+      const s0 = current.current;
+      if (s0.key !== key) return;
+      const names = Object.keys(pos).filter((name) => s0.sent[name] === pos[name]);
+      const lineKeys = Object.keys(lines).filter((line) => s0.sentLines[line] === lines[line]);
+      if (names.length + lineKeys.length === 0) return;
+      const mine = Object.fromEntries(names.map((name) => [name, pos[name]!]));
+      const myLines = Object.fromEntries(lineKeys.map((line) => [line, lines[line]!]));
+      const body = withLines(withPositions(s0.confirmed, mine), myLines);
+      const saved = s0.read && (await api.saveFactoryLayout(key, body));
+      if (current.current.key !== key) return;
+      update((s) => {
+        const answered = names.filter((name) => s.sent[name] === pos[name]);
+        const answeredLines = lineKeys.filter((line) => s.sentLines[line] === lines[line]);
+        const sent = without(s.sent, answered);
+        const sentLines = without(s.sentLines, answeredLines);
+        if (saved) {
+          const lineError = s.lineError !== null && answeredLines.includes(s.lineError) ? null : s.lineError;
+          return { ...s, sent, sentLines, confirmed: body, lineError };
+        }
+        if (!editingNow.current) return { ...s, sent, sentLines };
+        const refused = Object.fromEntries(answered.map((name) => [name, pos[name]!]));
+        return { ...s, sent, sentLines, failed: { ...s.failed, ...refused }, lineError: answeredLines.at(-1) ?? s.lineError };
+      });
+    },
+    [api, key, ensureRead, update],
+  );
 
   const send = useCallback(
     (positions: Positions) => {
       const names = Object.keys(positions);
       update((s) => ({ ...s, sent: { ...s.sent, ...positions }, failed: without(s.failed, names) }));
-      return enqueue(flush);
+      return enqueue(() => save(positions, {}));
     },
-    [enqueue, flush, update],
+    [enqueue, save, update],
   );
 
   const sendLine = useCallback(
     (line: string, shape: LineShape) => {
       update((s) => ({ ...s, sentLines: { ...s.sentLines, [line]: shape }, lineResetFailed: false }));
-      return enqueue(flush);
+      return enqueue(() => save({}, { [line]: shape }));
     },
-    [enqueue, flush, update],
+    [enqueue, save, update],
   );
 
   const endDrag = useCallback(() => {

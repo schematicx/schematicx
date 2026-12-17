@@ -272,3 +272,43 @@ describe("useFactoryLayout overlapping saves", () => {
     expect(hook.result.current.layout?.pos.plan).toEqual([1162, 259]);
   });
 });
+
+describe("useFactoryLayout a reset between moves", () => {
+  it("Given the GET held while Review moves, the layout is reset and Build moves When all is taken Then only Build is stored", async () => {
+    // Given a server whose GET, PUTs and DELETE wait, with Review moved, Reset layout clicked and Build moved
+    const sent: SentRequest[] = [];
+    const held: ((answer: Answer) => void)[] = [];
+    const hold = (request: SentRequest) =>
+      new Promise<Answer>((release) => {
+        if (request.method !== "GET") sent.push(request);
+        held.push(release);
+      });
+    const api = createApi(
+      strictFetch({
+        "GET /api/factories/core/layout": hold,
+        "PUT /api/factories/core/layout": hold,
+        "DELETE /api/factories/core/layout": hold,
+      }),
+    );
+    const hook = renderHook(() => useFactoryLayout(api, "core", true));
+    await waitFor(() => expect(held).toHaveLength(1));
+    drag(hook, "review", [40, 220], 60, 0);
+    void hook.result.current.resetLayout();
+    drag(hook, "build", [280, 60], 0, 60);
+
+    // When the GET answers and every write is taken in turn
+    held[0]!({ status: 200, body: { pos: {}, lines: {} } });
+    for (let i = 1; i <= 3; i++) {
+      await waitFor(() => expect(held).toHaveLength(i + 1));
+      held[i]!({ status: sent[i - 1]!.method === "DELETE" ? 204 : 200, body: {} });
+    }
+
+    // Then the writes are PUT Review, DELETE, PUT Build, and only Build is drawn moved
+    expect(sent.map((r) => [r.method, r.body])).toEqual([
+      ["PUT", { pos: { review: [100, 220] }, lines: {} }],
+      ["DELETE", undefined],
+      ["PUT", { pos: { build: [280, 120] }, lines: {} }],
+    ]);
+    await waitFor(() => expect(hook.result.current.layout).toEqual({ pos: { build: [280, 120] }, lines: {} }));
+  });
+});
