@@ -235,6 +235,7 @@ const FAILED_ITEM: WorkItemDetailResponse = {
   seq: 1,
   waitingOnSpawns: 0,
   run: {
+    provider: "claude",
     startedAt: "2026-12-02T09:30:00Z",
     endedAt: "2026-12-02T10:00:00Z",
     elapsedSeconds: 1800,
@@ -242,7 +243,7 @@ const FAILED_ITEM: WorkItemDetailResponse = {
     entries: [{ kind: "failed", at: "2026-12-02T10:00:00Z", text: "Stopped at the 30-minute time limit." }],
   },
   agents: [
-    { station: ITEMS[1]!.station, number: 1, status: "failed", startedAt: "2026-12-02T09:30:00Z", endedAt: "2026-12-02T10:00:00Z" },
+    { station: ITEMS[1]!.station, number: 1, status: "failed", startedAt: "2026-12-02T09:30:00Z", provider: "claude", endedAt: "2026-12-02T10:00:00Z" },
   ],
 };
 
@@ -280,7 +281,7 @@ test("Given a failed work item When Retry is clicked Then it asks the server to 
     status: "running",
     elapsedSeconds: 3,
     seq: 2,
-    run: { startedAt: "2026-12-02T10:05:00Z", elapsedSeconds: 3, entries: [] },
+    run: { provider: "claude", startedAt: "2026-12-02T10:05:00Z", elapsedSeconds: 3, entries: [] },
   };
   let retried = false;
   renderApp({
@@ -494,11 +495,12 @@ const RUNNING_ITEM: WorkItemDetailResponse = {
   seq: 1,
   waitingOnSpawns: 0,
   run: {
+    provider: "claude",
     startedAt: "2026-12-03T14:20:00Z",
     elapsedSeconds: 252,
     entries: [{ kind: "message", text: "I’ll read the invoice export first." }],
   },
-  agents: [{ station: ITEMS[0]!.station, number: 1, status: "running", startedAt: "2026-12-03T14:20:00Z" }],
+  agents: [{ station: ITEMS[0]!.station, number: 1, status: "running", startedAt: "2026-12-03T14:20:00Z", provider: "claude" }],
 };
 
 const SECOND_MESSAGE = { kind: "message", text: "Adding the CSV writer now." } as const;
@@ -516,7 +518,7 @@ test("Given a work item's page When the stream says it moved on Then the page as
   window.location.hash = "#work-item/w-2";
   const streams = fakeStreams();
   const build1 = { ...RUNNING_ITEM.agents[0]!, status: "done" as const, endedAt: "2026-12-03T14:30:00Z" };
-  const review = { station: "Review", number: 1, status: "running" as const, startedAt: "2026-12-03T14:30:00Z" };
+  const review = { station: "Review", number: 1, status: "running" as const, startedAt: "2026-12-03T14:30:00Z", provider: "claude" as const };
   const moved: WorkItemDetailResponse = { ...RUNNING_ITEM, station: "Review", seq: 2, agents: [build1, review] };
   let answer = RUNNING_ITEM;
   renderApp(
@@ -542,7 +544,7 @@ test("Given a visit queued at a move When its run starts Then the Timeline shows
   window.location.hash = "#work-item/w-2";
   const streams = fakeStreams();
   const build1 = { ...RUNNING_ITEM.agents[0]!, status: "done" as const, endedAt: "2026-12-03T14:30:00Z" };
-  const queued = { station: "Review", number: 1, status: "running" as const, startedAt: "2026-12-03T14:30:00Z" };
+  const queued = { station: "Review", number: 1, status: "running" as const, startedAt: "2026-12-03T14:30:00Z", provider: "claude" as const };
   const moved: WorkItemDetailResponse = {
     ...RUNNING_ITEM,
     station: "Review",
@@ -586,7 +588,7 @@ test("Given a work item's page after a move When the stream says the run is done
   window.location.hash = "#work-item/w-2";
   const streams = fakeStreams();
   const build1 = { ...RUNNING_ITEM.agents[0]!, status: "done" as const, endedAt: "2026-12-03T14:30:00Z" };
-  const review = { station: "Review", number: 1, status: "running" as const, startedAt: "2026-12-03T14:30:00Z" };
+  const review = { station: "Review", number: 1, status: "running" as const, startedAt: "2026-12-03T14:30:00Z", provider: "claude" as const };
   const moved: WorkItemDetailResponse = { ...RUNNING_ITEM, station: "Review", seq: 2, agents: [build1, review] };
   const done: WorkItemDetailResponse = {
     ...moved,
@@ -1182,8 +1184,8 @@ const SPAWNER_ITEM: WorkItemDetailResponse = {
   waitingOnSpawns: 2,
   agents: [
     RUNNING_ITEM.agents[0]!,
-    { station: "Review", number: 1, status: "running", startedAt: "2026-12-03T14:22:00Z", parent: { station: "Build", number: 1 }, title: "Review the export" },
-    { station: "Review", number: 2, status: "running", startedAt: "2026-12-03T14:23:00Z", parent: { station: "Build", number: 1 }, title: "Review the docs" },
+    { station: "Review", number: 1, status: "running", startedAt: "2026-12-03T14:22:00Z", provider: "claude", parent: { station: "Build", number: 1 }, title: "Review the export" },
+    { station: "Review", number: 2, status: "running", startedAt: "2026-12-03T14:23:00Z", provider: "claude", parent: { station: "Build", number: 1 }, title: "Review the docs" },
   ],
 };
 

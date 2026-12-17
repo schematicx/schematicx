@@ -110,6 +110,7 @@
 .ch-tool-detail { flex: none; font: 11px var(--mono); color: var(--t3); }
 .ch-tool-failed .ch-tool-detail { color: var(--fail-ink); }
 
+.ch-provider { font-size: 12px; color: var(--t3); }
 .ch-thinking { display: flex; align-items: center; gap: 9px; font-size: 13px; color: var(--t3); }
 
 .ch-retry {

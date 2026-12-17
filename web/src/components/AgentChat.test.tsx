@@ -136,3 +136,27 @@ test("Given the work item is held on GitHub after its agent finished When its ch
   // Then
   expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
 });
+
+test("Given a codex run with model gpt-5 When its chat shows Then its first line reads Codex · gpt-5", () => {
+  // Given
+  const base = WORK_ITEM_DETAILS["w-13"]!;
+  const item = { ...base, chat: [{ kind: "provider", text: "Codex · gpt-5" } as const, ...base.chat] };
+
+  // When
+  render(<AgentChat item={item} />);
+
+  // Then
+  const first = screen.getByTestId("work-item-output").firstElementChild;
+  expect([first?.getAttribute("data-testid"), first?.textContent]).toEqual(["agent-provider", "Codex · gpt-5"]);
+});
+
+test("Given a claude run When its chat shows Then it has no Codex line", () => {
+  // Given
+  const item = WORK_ITEM_DETAILS["w-13"]!;
+
+  // When
+  render(<AgentChat item={item} />);
+
+  // Then
+  expect(screen.queryByTestId("agent-provider")).toBeNull();
+});
