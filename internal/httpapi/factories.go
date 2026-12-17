@@ -67,7 +67,8 @@ func (a *api) listFactories(w http.ResponseWriter, r *http.Request) {
 }
 
 // factoryMap handles GET /api/factories/{key}/map: the factory's stations in definition order, the edges between them
-// and its work items that are not done, newest first, as GET /api/work-items shows them. An unknown key answers 404.
+// and its work items that are not done, newest first, as GET /api/work-items shows them. Each station's spawned counts
+// the running and queued agents spawned at it for those work items. An unknown key answers 404.
 func (a *api) factoryMap(w http.ResponseWriter, r *http.Request) {
 	i := slices.IndexFunc(a.workItems.Factories, func(f definition.Factory) bool { return f.Key == r.PathValue("key") })
 	if i < 0 {
@@ -91,11 +92,16 @@ func (a *api) factoryMap(w http.ResponseWriter, r *http.Request) {
 			items = append(items, wire)
 		}
 	}
+	spawned, err := a.store.CountLiveSpawns(r.Context(), factory.Letter)
+	if err != nil {
+		a.internalError(w, r, err)
+		return
+	}
 	stations := make([]mapStationWire, 0, len(factory.Stations))
 	for _, st := range factory.Stations {
 		stations = append(stations, mapStationWire{
 			Name: st.Name, Title: workitem.StationTitle(st.Name), Kind: st.Kind(), WaitsFor: st.WaitsFor,
-			StartsOn: toStartsOnWire(st.StartsOn),
+			StartsOn: toStartsOnWire(st.StartsOn), Spawned: spawned[st.Name],
 		})
 	}
 	edges := []mapEdgeWire{}
