@@ -1,6 +1,7 @@
 # The client is built right after the path check: web/embed.go embeds web/dist, so every Go step needs it.
 check:
 	./scripts/no-local-paths.sh
+	./scripts/no-local-paths_test.sh
 	cd web && npm ci --no-audit --no-fund && npm run build
 	golangci-lint fmt --diff
 	golangci-lint run
