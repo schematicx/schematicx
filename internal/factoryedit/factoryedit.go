@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"go.yaml.in/yaml/v3"
 
@@ -39,6 +40,7 @@ type Editor struct {
 	dir      string
 	served   []string
 	tempRoot string
+	saving   sync.Mutex
 }
 
 // New returns an editor of the definition folder dir. served is the GitHub owner/repo of each served repository, which

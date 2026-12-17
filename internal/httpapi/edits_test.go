@@ -2,8 +2,10 @@ package httpapi_test
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factoryedit"
 )
 
@@ -47,18 +50,25 @@ type editBody struct {
 
 type editFixture struct {
 	fixture
-	dir      string
-	tempRoot string
+	dir        string
+	tempRoot   string
+	definition *definition.Holder
 }
 
-// newEditServer serves a copy of examples/full, whose checks copy it under their own temp root.
+// newEditServer serves a copy of examples/full, held by a definition holder, whose checks copy it under their own temp
+// root.
 func newEditServer(t *testing.T) editFixture {
 	t.Helper()
 	dir := copyFullExample(t)
 	tempRoot := t.TempDir()
+	holder, err := definition.NewHolder(dir, testWorkItems.Repos, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("NewHolder: %v", err)
+	}
 	workItems := testWorkItems
+	workItems.Definition = holder
 	workItems.Editor = factoryedit.New(dir, testWorkItems.Repos, tempRoot)
-	return editFixture{fixture: newServerWith(t, workItems), dir: dir, tempRoot: tempRoot}
+	return editFixture{fixture: newServerWith(t, workItems), dir: dir, tempRoot: tempRoot, definition: holder}
 }
 
 func postEdit(t *testing.T, f editFixture, key, body string) (int, string) {
@@ -501,21 +511,117 @@ func TestEditFactory_AnswersBadRequestForABodyOverOneMegabyte(t *testing.T) {
 	}
 }
 
-func TestEditFactory_CleanEditAnswers501AndWritesNothingUntilSavingIsBuilt(t *testing.T) {
+// reviewPassesTo is where the held definition's review station goes on pass.
+func reviewPassesTo(t *testing.T, f editFixture) string {
+	t.Helper()
+	for _, st := range f.definition.Current().Factories[0].Stations {
+		if st.Name == "review" {
+			return st.Next.Outcomes["pass"]
+		}
+	}
+	t.Fatal("the held definition has no review station")
+	return ""
+}
+
+func reviewPassingTo(t *testing.T, f editFixture, station string) string {
+	t.Helper()
+	return strings.Replace(liveFile(t, f.dir, reviewPath), "pass: merge", "pass: "+station, 1)
+}
+
+func TestEditFactory_SavesACleanEditIntoTheFolderAndReloadsTheDefinition(t *testing.T) {
+	// Given a session and a copy of the full example held by the engine's definition holder
+	f := newEditServer(t)
+	review := reviewPassingTo(t, f, "probe")
+	probe := "---\ntools: [read_pr]\nnext: end\n---\nProbe it.\n"
+
+	// When posting a clean edit that sends review's pass to a new station probe
+	code, answer := postEdit(t, f, "full", editJSON(t, editBody{Changes: []fileChange{
+		{Path: reviewPath, Content: review},
+		{Path: "factories/full/stations/probe.md", Content: probe},
+	}}))
+
+	// Then it answers 200 with no problems, both files hold the edit and the held definition passes review to probe
+	if code != http.StatusOK || answer != `{"key":"full","problems":[]}` {
+		t.Errorf("POST edits = %d %q, want 200 with no problems", code, answer)
+	}
+	if got := liveFile(t, f.dir, reviewPath); got != review {
+		t.Errorf("review.md = %q, want the edit's content", got)
+	}
+	if got := liveFile(t, f.dir, "factories/full/stations/probe.md"); got != probe {
+		t.Errorf("probe.md = %q, want the edit's content", got)
+	}
+	if got := reviewPassesTo(t, f); got != "probe" {
+		t.Errorf("held review passes to %q, want probe", got)
+	}
+}
+
+func TestEditFactory_SaveRemovesTheDeletedFiles(t *testing.T) {
 	// Given a session and a copy of the full example
+	f := newEditServer(t)
+	build := strings.Replace(liveFile(t, f.dir, buildPath), "spawns: [implement]\n", "", 1)
+
+	// When posting a clean edit that deletes implement and drops it from build's spawns
+	code, answer := postEdit(t, f, "full", editJSON(t, editBody{
+		Changes: []fileChange{{Path: buildPath, Content: build}},
+		Deletes: []string{"factories/full/stations/implement.md"},
+	}))
+
+	// Then it answers 200 and implement's file is gone
+	if code != http.StatusOK {
+		t.Errorf("POST edits = %d %q, want 200", code, answer)
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, "factories", "full", "stations", "implement.md")); !errors.Is(err,
+		fs.ErrNotExist) {
+		t.Errorf("stat implement.md = %v, want it gone", err)
+	}
+}
+
+func TestEditFactory_ProblemEditKeepsTheFilesAndTheHeldDefinition(t *testing.T) {
+	// Given a session and a copy of the full example held by the engine's definition holder
 	f := newEditServer(t)
 	before := filesUnder(t, f.dir)
 
-	// When posting a clean edit that is not a dry run
-	code, answer := postEdit(t, f, "full", editJSON(t, editBody{Changes: []fileChange{{
-		Path: triagePath, Content: "---\nstarts_on: { label: factory:ready }\nnext: build\n---\nTriage it.\n",
-	}}}))
+	// When posting an edit that sends review's pass to a missing station
+	code, answer := postEdit(t, f, "full", editJSON(t, editBody{Changes: []fileChange{
+		{Path: reviewPath, Content: reviewPassingTo(t, f, "missing")},
+	}}))
 
-	// Then it answers 501 and no file has changed
-	if code != http.StatusNotImplemented {
-		t.Errorf("POST edits = %d %q, want 501", code, answer)
+	// Then it answers 422, no file has changed and the held definition still passes review to merge
+	if code != http.StatusUnprocessableEntity {
+		t.Errorf("POST edits = %d %q, want 422", code, answer)
 	}
 	if diff := cmp.Diff(before, filesUnder(t, f.dir)); diff != "" {
 		t.Errorf("definition files (-before +after):\n%s", diff)
+	}
+	if got := reviewPassesTo(t, f); got != "merge" {
+		t.Errorf("held review passes to %q, want merge", got)
+	}
+}
+
+func TestEditFactory_AnswersServerErrorNamingAFileThatCannotBeWritten(t *testing.T) {
+	// Given a session and a copy of the full example whose stations folder is read-only
+	f := newEditServer(t)
+	stations := filepath.Join(f.dir, "factories", "full", "stations")
+	if err := os.Chmod(stations, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(stations, 0o755) })
+	if probe, err := os.CreateTemp(stations, "probe"); err == nil {
+		_ = probe.Close()
+		t.Skip("a read-only folder is writable here, as for root")
+	}
+
+	// When posting a clean edit of review
+	code, answer := postEdit(t, f, "full", editJSON(t, editBody{Changes: []fileChange{
+		{Path: reviewPath, Content: reviewPassingTo(t, f, "build")},
+	}}))
+
+	// Then it answers 500 naming review's file, and the held definition still passes review to merge
+	want := `{"error":"cannot write ` + reviewPath + `: permission denied"}`
+	if code != http.StatusInternalServerError || answer != want {
+		t.Errorf("POST edits = %d %s, want 500 %s", code, answer, want)
+	}
+	if got := reviewPassesTo(t, f); got != "merge" {
+		t.Errorf("held review passes to %q, want merge", got)
 	}
 }
