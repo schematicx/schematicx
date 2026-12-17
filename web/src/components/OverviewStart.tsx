@@ -24,14 +24,15 @@ async function loadStart(api: Api): Promise<StartAnswer> {
 
 /**
  * `#overview` without a factory: the building of every factory when there are two or more, else the one map, opened at
- * `zoom` with `station`'s panel open as the hash asks. The building opens at `zoom` too, or fitted when it is null.
+ * `zoom` with `station`'s panel open as the hash asks. The building opens at `zoom` too, or fitted when it is null, and
+ * finds `find`.
  */
-export function OverviewStart({ api, zoom, station }: { api: Api; zoom: number | null; station: string | null }) {
+export function OverviewStart({ api, zoom, station, find = "" }: { api: Api; zoom: number | null; station: string | null; find?: string }) {
   const { answer, offline } = useAnswer(
     useCallback(() => loadStart(api), [api]),
     { poll: true },
   );
   if (!answer) return offline ? <OfflineBanner /> : null;
   if (answer.kind === "map") return <FactoryMapPage api={api} factoryKey={null} zoom={zoom} station={station} />;
-  return <Building floors={answer.floors} zoom={zoom} />;
+  return <Building floors={answer.floors} zoom={zoom} find={find} />;
 }

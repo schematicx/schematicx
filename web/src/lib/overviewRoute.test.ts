@@ -323,3 +323,17 @@ describe("overviewHash line", () => {
     expect(route?.line).toBeNull();
   });
 });
+
+describe("overviewRouteFromHash with a find", () => {
+  it("Given a find beside a zoom When parsed Then the factory is null and the zoom is read", () => {
+    // Given a find whose text looks like other segments
+    const hash = "#overview/zoom=80/find=factory%3Dfull%2Fzoom%3D50";
+
+    // When it is read
+    const route = overviewRouteFromHash(hash);
+
+    // Then
+    expect(route?.factory).toBeNull();
+    expect(route?.zoom).toBe(80);
+  });
+});
