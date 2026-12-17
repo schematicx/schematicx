@@ -15,12 +15,14 @@ import { useRoute, type Route } from "./router";
 import { POLL_INTERVAL_MS, useAnswer } from "./lib/useAnswer";
 import { overviewRouteFromHash } from "./lib/overviewRoute";
 import { FactoryMapPage } from "./components/FactoryMapPage";
+import { OverviewStart } from "./components/OverviewStart";
 import "./styles/theme.css";
 import "./styles/app.css";
 import "./styles/token.css";
 import "./styles/work-items.css";
 import "./styles/work-item.css";
 import "./styles/map.css";
+import "./styles/building.css";
 import "./styles/edit.css";
 import "./styles/metrics.css";
 
@@ -269,6 +271,7 @@ function Page({ api, route, usage }: { api: Api; route: Route; usage: Usage }) {
     const overview = overviewRouteFromHash(window.location.hash);
     const factory = overview?.factory ?? null;
     const edit = overview?.edit ? { raw: overview.raw, promptEdit: overview.promptEdit, allTools: overview.allTools, connect: overview.connect, line: overview.line } : null;
+    if (factory === null && edit === null) return <OverviewStart api={api} zoom={overview?.zoom ?? null} station={overview?.station ?? null} />;
     return <FactoryMapPage key={factory ?? ""} api={api} factoryKey={factory} zoom={overview?.zoom ?? null} station={overview?.station ?? null} edit={edit} />;
   }
   if (route.page === "work-item") {
