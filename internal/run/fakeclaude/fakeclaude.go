@@ -19,6 +19,7 @@ const (
 	envArgs      = "SCHEMATICX_FAKE_CLAUDE_ARGS"
 	envOut       = "SCHEMATICX_FAKE_CLAUDE_OUT"
 	envMCPConfig = "SCHEMATICX_FAKE_CLAUDE_MCP_CONFIG"
+	envMCPURL    = "SCHEMATICX_FAKE_CODEX_MCP_URL"
 )
 
 // EnvPRSummary names an sh script that a fake claude runs with its arguments in place of its own script when called
@@ -28,7 +29,8 @@ const EnvPRSummary = "SCHEMATICX_FAKE_CLAUDE_PR_SUMMARY"
 // OKFinishArgs are the finish arguments the header's finish_ok hands in.
 const OKFinishArgs = `{"summary":"The button gets the label Save.","short":"labelled the button"}`
 
-// Main acts as the MCP client and exits when the test binary was run by a fake claude's tool call; else it returns.
+// Main acts as the MCP client and exits when the test binary was run by a fake claude's or codex's tool call; else it
+// returns.
 // Call it first in TestMain.
 func Main() {
 	tool := os.Getenv(envTool)
@@ -72,6 +74,41 @@ finish_ok() { finish '` + OKFinishArgs + `'; }
 `
 }
 
+// CodexHeader opens a fake codex's sh script. It reads codex's stdin into $prompt, takes $mcp_url from the
+// -c mcp_servers.schematicx.url= argument and $resume from the argument after resume, and defines tool, finish and
+// finish_ok as Header does, calling the endpoint at $mcp_url. When record is not "", it writes its arguments, each
+// ended by a NUL, to record/args, its environment to record/env and its stdin to record/stdin.
+func CodexHeader(t testing.TB, record string) string {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := `mcp_url=; resume=; prev=
+for a in "$@"; do
+  if [ "$prev" = -c ]; then
+    case "$a" in mcp_servers.schematicx.url=*) mcp_url=${a#mcp_servers.schematicx.url=}; mcp_url=${mcp_url#\"}; mcp_url=${mcp_url%\"} ;; esac
+  fi
+  [ "$prev" = resume ] && resume=$a
+  prev=$a
+done
+`
+	if record != "" {
+		header += `for a in "$@"; do printf '%s\0' "$a"; done > '` + record + `/args'
+env > '` + record + `/env'
+cat > '` + record + `/stdin'
+prompt=$(cat '` + record + `/stdin')
+`
+	} else {
+		header += "prompt=$(cat)\n"
+	}
+	return header + `tool() { GORACE="${GORACE:+$GORACE }atexit_sleep_ms=0" ` + envTool + `="$1" ` + envArgs + `="$2" ` + envOut +
+		`="$3" ` + envMCPURL + `="$mcp_url" '` + self + `' || exit 9; }
+finish() { tool finish "$1" "$2"; }
+finish_ok() { finish '` + OKFinishArgs + `'; }
+`
+}
+
 // Post posts one JSON-RPC body to an MCP endpoint, never through a proxy.
 func Post(ctx context.Context, url, body string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(body))
@@ -82,17 +119,21 @@ func Post(ctx context.Context, url, body string) (*http.Response, error) {
 	return (&http.Client{Transport: &http.Transport{}}).Do(req)
 }
 
-// callTool initializes the server named schematicx in the MCP config, then calls tool with the arguments.
+// callTool initializes the server at the fake codex's MCP URL, or else the one named schematicx in the MCP config,
+// then calls tool with the arguments.
 func callTool(tool string) error {
-	var config struct {
-		MCPServers map[string]struct {
-			URL string `json:"url"`
-		} `json:"mcpServers"`
+	url := os.Getenv(envMCPURL)
+	if url == "" {
+		var config struct {
+			MCPServers map[string]struct {
+				URL string `json:"url"`
+			} `json:"mcpServers"`
+		}
+		if err := json.Unmarshal([]byte(os.Getenv(envMCPConfig)), &config); err != nil {
+			return fmt.Errorf("read the MCP config: %w", err)
+		}
+		url = config.MCPServers["schematicx"].URL
 	}
-	if err := json.Unmarshal([]byte(os.Getenv(envMCPConfig)), &config); err != nil {
-		return fmt.Errorf("read the MCP config: %w", err)
-	}
-	url := config.MCPServers["schematicx"].URL
 	initialize := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`
 	if _, err := postRPC(url, initialize); err != nil {
 		return err

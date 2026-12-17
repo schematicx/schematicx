@@ -63,7 +63,10 @@ SELECT runs.* FROM runs
 WHERE runs.id = (SELECT MAX(r.id) FROM runs r WHERE r.work_item_id = runs.work_item_id AND r.parent_run_id IS NULL);
 
 -- name: SetRunTokens :execrows
-UPDATE runs SET input_tokens = ?, output_tokens = ? WHERE id = ?;
+UPDATE runs SET input_tokens = ?, output_tokens = ?, cache_read_tokens = ? WHERE id = ?;
+
+-- name: SetRunProvider :execrows
+UPDATE runs SET provider = ?, model = ? WHERE id = ?;
 
 -- name: ListRunningRuns :many
 SELECT runs.id, work_items.letter, work_items.number, work_items.repo,
