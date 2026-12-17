@@ -209,6 +209,7 @@ func (r *Runner) settle(ctx context.Context, w Wait, data EventData) error {
 	}
 	// Outside lockRef: GitHub may be slow, and a failed label call must not hold up or fail the move.
 	workitem.MoveLabels(ctx, r.Labels, r.Logger, w.Item, w.Item.Station, w.Next)
+	r.closeOutOnEnd(ctx, w.Item, w.Next)
 	r.Wake()
 	return nil
 }

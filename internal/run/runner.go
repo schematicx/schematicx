@@ -720,6 +720,7 @@ func (r *Runner) end(ctx context.Context, runID int64, w workitem.WorkItem, reas
 		}
 		// Outside lockRef: GitHub may be slow, and a failed label call must not hold up or fail the move.
 		workitem.MoveLabels(ctx, r.Labels, r.Logger, w, w.Station, finish.Next)
+		r.closeOutOnEnd(ctx, w, finish.Next)
 		return nil
 	}
 	ref := w.Ref()

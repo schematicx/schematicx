@@ -23,8 +23,8 @@ import (
 // .factory/repo.yaml at each ref of files (404 at any other), with changed as the PR's changed files and reviews as its
 // reviews. It answers the nth read of the head's check runs with the nth of checkRuns, the last one again once they
 // run out, none when there are none, and the head's commit statuses with statuses. It answers the
-// nth merge of PR #5 with the nth of merges, the last one again once they run out, and a merge when there are none.
-// It records each request's method, path and query, and each merge's body.
+// nth merge of PR #5 with the nth of merges, the last one again once they run out, and a merge when there are none;
+// a merge leaves pull merged. It records each request's method, path and query, and each merge's body.
 type mergeGitHub struct {
 	mu      sync.Mutex
 	pull    map[string]any
@@ -58,6 +58,9 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply := mergeReply{http.StatusOK, "Pull Request successfully merged"}
 		if len(g.merges) > 0 {
 			reply = g.merges[min(len(g.puts), len(g.merges))-1]
+		}
+		if reply.status == http.StatusOK && g.pull != nil {
+			g.pull["state"], g.pull["merged_at"] = "closed", "2026-12-01T10:00:00Z"
 		}
 		w.WriteHeader(reply.status)
 		_ = json.NewEncoder(w).Encode(map[string]any{
