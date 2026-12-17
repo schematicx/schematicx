@@ -81,3 +81,22 @@ button { font: inherit; }
 .mark-done svg { display: block; width: 7px; height: 7px; }
 
 code { font-family: var(--mono); }
+
+/* ---- overview: the factory menu in the top bar */
+.ov-factory { position: relative; }
+.ov-factory-button {
+  display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none;
+  font: inherit; color: inherit; cursor: pointer;
+}
+.ov-factory-button::after { content: "▾"; font-size: 10px; color: var(--t3); }
+.ov-factory-button:hover::after { color: var(--t1); }
+.ov-factory-menu {
+  position: absolute; left: -8px; top: calc(100% + 8px); z-index: 5; min-width: 160px;
+  display: flex; flex-direction: column; padding: 4px;
+  border-radius: var(--r-item); background: var(--pop); box-shadow: inset 0 0 0 1px var(--hair2);
+}
+.ov-factory-item {
+  padding: 6px 8px; border: 0; border-radius: 4px; background: none; text-align: left;
+  font: inherit; font-size: 13px; color: var(--t1); cursor: pointer;
+}
+.ov-factory-item:hover { background: var(--pop-hover); }

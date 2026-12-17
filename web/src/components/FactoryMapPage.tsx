@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import type { Api, FactoryMap, FactoryMapResult } from "../api";
+import type { FactoryWire } from "../types";
 import { overviewHash } from "../lib/overviewRoute";
 import { stationMap, type StationMap } from "../lib/stationMap";
 import { useAnswer } from "../lib/useAnswer";
@@ -19,7 +20,54 @@ export interface FactoryMapPageProps {
   station?: string | null;
 }
 
-type MapAnswer = FactoryMapResult | { kind: "no-factories" };
+type MapAnswer = Exclude<FactoryMapResult, { kind: "ok" }> | { kind: "ok"; map: FactoryMap; factories: FactoryWire[] } | { kind: "no-factories" };
+
+// Picks another factory's map; the new hash drops the zoom and the open station, which belong to the old map.
+function FactoryMenu({ name, factories }: { name: string; factories: FactoryWire[] }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const closeOnEscape = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [open]);
+  const choose = (key: string) => {
+    setOpen(false);
+    window.location.hash = overviewHash(key);
+  };
+  return (
+    <div className="ov-factory">
+      <h1 className="bar-title">
+        <button
+          type="button"
+          className="ov-factory-button"
+          data-testid="overview-factory"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+        >
+          {name}
+        </button>
+      </h1>
+      {open && (
+        <div className="ov-factory-menu" role="menu">
+          {factories.map((f) => (
+            <button
+              type="button"
+              role="menuitem"
+              key={f.key}
+              className="ov-factory-item"
+              data-testid={`overview-factory-${f.key}`}
+              onClick={() => choose(f.key)}
+            >
+              {f.name}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function NoFactory({ title, text, back = false }: { title: string; text: string; back?: boolean }) {
   return (
@@ -90,12 +138,13 @@ function usePanZoom(map: StationMap, initialZoom: number, onZoom: (zoom: number)
 
 interface MapPageProps {
   factory: FactoryMap;
+  factories: FactoryWire[];
   factoryKey: string | null;
   initialZoom: number | null;
   initialStation: string | null;
 }
 
-function MapPage({ factory, factoryKey, initialZoom, initialStation }: MapPageProps) {
+function MapPage({ factory, factories, factoryKey, initialZoom, initialStation }: MapPageProps) {
   const map = useMemo(() => stationMap(factory.stations, factory.edges), [factory.stations, factory.edges]);
   const [hashZoom, setHashZoom] = useState(initialZoom);
   const [selected, setSelected] = useState(initialStation);
@@ -124,7 +173,7 @@ function MapPage({ factory, factoryKey, initialZoom, initialStation }: MapPagePr
   return (
     <div className="ov-page" data-testid="page-overview">
       <div className="bar" data-testid="page-bar">
-        <h1 className="bar-title">{factory.name}</h1>
+        {factories.length > 1 ? <FactoryMenu name={factory.name} factories={factories} /> : <h1 className="bar-title">{factory.name}</h1>}
       </div>
       <div className="canvas" data-testid="canvas" role="presentation" ref={canvasRef} onMouseDown={startPan}>
         <div className="ov-tools">
@@ -156,18 +205,30 @@ function MapPage({ factory, factoryKey, initialZoom, initialStation }: MapPagePr
   );
 }
 
+const listedFactories = (api: Api): Promise<FactoryWire[]> =>
+  api.getFactories().then(
+    (list) => (list.kind === "ok" ? list.factories : []),
+    () => [],
+  );
+
 /** The map of one factory at `#overview`, asked for again every POLL_INTERVAL_MS while it is open. */
 export function FactoryMapPage({ api, factoryKey, zoom = null, station = null }: FactoryMapPageProps) {
   const load = useCallback(async (): Promise<MapAnswer> => {
-    if (factoryKey !== null) return api.getFactoryMap(factoryKey);
+    if (factoryKey !== null) {
+      // The list only feeds the factory menu, so a list that can't be read leaves the map without one.
+      const [map, factories] = await Promise.all([api.getFactoryMap(factoryKey), listedFactories(api)]);
+      return map.kind === "ok" ? { ...map, factories } : map;
+    }
     const list = await api.getFactories();
     if (list.kind === "offline") return list;
     const first = list.factories[0];
-    return first === undefined ? { kind: "no-factories" } : api.getFactoryMap(first.key);
+    if (first === undefined) return { kind: "no-factories" };
+    const map = await api.getFactoryMap(first.key);
+    return map.kind === "ok" ? { ...map, factories: list.factories } : map;
   }, [api, factoryKey]);
   const { answer, offline } = useAnswer(load, { poll: true });
   if (!answer) return offline ? <OfflineBanner /> : null;
   if (answer.kind === "no-factories") return <NoFactory title="No factories yet" text="Add a factory to the definition and it shows here." />;
   if (answer.kind === "not-found") return <NoFactory title="No such factory" text="Check the link, or open the first factory." back />;
-  return <MapPage factory={answer.map} factoryKey={factoryKey} initialZoom={zoom} initialStation={station} />;
+  return <MapPage factory={answer.map} factories={answer.factories} factoryKey={factoryKey} initialZoom={zoom} initialStation={station} />;
 }
