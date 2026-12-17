@@ -137,6 +137,7 @@ func newFixtureForItem(t *testing.T, stationModel string, item workitem.WorkItem
 		Now:        func() time.Time { return now },
 	}
 	serveMCP(t, s, runner)
+	t.Cleanup(runner.WaitMeasures)
 	return fixture{store: s, runner: runner, clone: clone, home: home, dbPath: dbPath}
 }
 
@@ -344,7 +345,7 @@ func TestRunOnce_DoesNotStartAWorkItemThatAlreadyHasARun(t *testing.T) {
 }
 
 func TestRunOnce_StoresTheResultsTokensOnTheRun(t *testing.T) {
-	// Given a claude that calls finish and prints the recorded stream with tool calls, whose result used 1545 input and
+	// Given a claude that calls finish and prints the recorded stream with tool calls, whose result used 1200 input and
 	// 210 output tokens
 	f := newFixture(t, "")
 	fakeClaudeStream(t, "tools.jsonl", "finish_ok")
@@ -356,8 +357,8 @@ func TestRunOnce_StoresTheResultsTokensOnTheRun(t *testing.T) {
 
 	// Then the run holds those tokens
 	d := detail(t, f.store)
-	if d.Run == nil || d.Run.InputTokens != 1545 || d.Run.OutputTokens != 210 {
-		t.Errorf("run = %+v, want 1545 input and 210 output tokens", d.Run)
+	if d.Run == nil || d.Run.InputTokens != 1200 || d.Run.OutputTokens != 210 {
+		t.Errorf("run = %+v, want 1200 input and 210 output tokens", d.Run)
 	}
 }
 

@@ -95,8 +95,9 @@ func start(opts startOptions, stdout, stderr io.Writer, logger *slog.Logger) int
 	return serveHome(ctx, opts, listen, stdout, stderr, logger)
 }
 
-// workItemsSettings gives GET /api/work-items the config's repositories, and the trigger label of the first labelled
-// station with its factory's label, taking factories by key; GitHub reads as ok until a poller's status is set.
+// workItemsSettings gives GET /api/work-items and GET /api/usage the config's repositories and the definition's
+// factories, and the trigger label of the first labelled station with its factory's label, taking factories by key;
+// GitHub reads as ok until a poller's status is set.
 func workItemsSettings(cfg config.Config, def definition.Definition) httpapi.WorkItems {
 	repos := make([]string, 0, len(cfg.Repos))
 	for _, r := range cfg.Repos {
@@ -105,10 +106,10 @@ func workItemsSettings(cfg config.Config, def definition.Definition) httpapi.Wor
 	factoryLabel, trigger := triggerLabels(def)
 	return httpapi.WorkItems{
 		Repos:        repos,
+		Factories:    def.Factories,
 		FactoryLabel: factoryLabel,
 		TriggerLabel: trigger,
 		GitHub:       func() httpapi.GitHubStatus { return httpapi.GitHubStatus{OK: true} },
-		Factories:    def.Factories,
 	}
 }
 
@@ -287,6 +288,8 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	}
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
+	// Deferred first so it runs last: the poller's CheckWaits and the runner both start measures.
+	defer runner.WaitMeasures()
 	pollCtx, stopPolling := context.WithCancel(ctx)
 	polled := make(chan struct{})
 	go func() {
@@ -309,6 +312,15 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	defer func() {
 		stopRunning()
 		<-ran
+	}()
+	measured := make(chan struct{})
+	go func() {
+		defer close(measured)
+		runner.MeasureUnmeasured(runCtx)
+	}()
+	defer func() {
+		stopRunning()
+		<-measured
 	}()
 	fmt.Fprintln(stdout, browserURL(listener.Addr()))
 	select {

@@ -23,6 +23,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/usage"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -85,6 +86,10 @@ type Store interface {
 	// number 0 when it has none.
 	SetPullRequest(ctx context.Context, runID int64, number int, url string) error
 	PullRequest(ctx context.Context, runID int64) (number int, url string, err error)
+	// RecordPullRequestSize stores a merged pull request's size unless that pull request already has one.
+	RecordPullRequestSize(ctx context.Context, size usage.PullRequestSize) error
+	// UnmeasuredPullRequests lists the numbers of the work items' pull requests in repos that have no stored size.
+	UnmeasuredPullRequests(ctx context.Context, repos []string) (map[string][]int, error)
 	// Runs returns every run of the work item letter-number, oldest first.
 	Runs(ctx context.Context, letter string, number int) ([]Run, error)
 	// EndRunWithEntry appends last and ends the running run with status in one change, returning both seqs.
@@ -222,6 +227,8 @@ type Runner struct {
 	// refLocks holds one lock per work item ref, taken around each store change and its publication so subscribers
 	// see them in seq order. Never hold one while waiting on claude or git.
 	refLocks map[string]*sync.Mutex
+
+	measures background
 }
 
 // lockRef locks the work item ref's state changes and returns the unlock.
@@ -254,7 +261,7 @@ func (r *Runner) wakeChan() chan struct{} {
 }
 
 // Run looks for work at once, then on every tick, Wake or end of a run, until ctx is done, logging each failure. It
-// returns once the runs it started have stopped.
+// returns once the runs it started and the measuring of the PRs they ended have stopped.
 func (r *Runner) Run(ctx context.Context) {
 	interval := r.Interval
 	if interval <= 0 {
@@ -263,6 +270,7 @@ func (r *Runner) Run(ctx context.Context) {
 	wake := r.wakeChan()
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	defer r.measures.Wait()
 	var runs sync.WaitGroup
 	defer runs.Wait()
 	logFailure := func(err error) {
@@ -284,8 +292,8 @@ func (r *Runner) Run(ctx context.Context) {
 }
 
 // RunOnce runs every work item that has never had a run or has a queued one, oldest first and at most MaxWorking at
-// once, and returns when they have all ended. A run that cannot start or fails is stored as failed; only a failing
-// store ends RunOnce early, after the runs already going have ended.
+// once, and returns when they have all ended and the PRs they ended are measured. A run that cannot start or fails is
+// stored as failed; only a failing store ends RunOnce early, after the runs already going have ended.
 func (r *Runner) RunOnce(ctx context.Context) error {
 	var runs sync.WaitGroup
 	var mu sync.Mutex
@@ -307,11 +315,13 @@ func (r *Runner) RunOnce(ctx context.Context) error {
 		left, err := r.startWaiting(ctx, &runs, failed)
 		if err != nil || failedErr() != nil || (!left && idle && r.workingCount() == 0) {
 			runs.Wait()
+			r.measures.Wait()
 			return errors.Join(err, failedErr())
 		}
 		select {
 		case <-ctx.Done():
 			runs.Wait()
+			r.measures.Wait()
 			return errors.Join(ctx.Err(), failedErr())
 		case <-wake:
 		}
@@ -721,6 +731,7 @@ func (r *Runner) end(ctx context.Context, runID int64, w workitem.WorkItem, reas
 		// Outside lockRef: GitHub may be slow, and a failed label call must not hold up or fail the move.
 		r.moveLabels(ctx, w, finish.Next)
 		r.closeOutOnEnd(ctx, w, runID, finish.Next)
+		r.measureOnEnd(ctx, w, runID, finish.Next)
 		return nil
 	}
 	ref := w.Ref()
@@ -1207,6 +1218,7 @@ func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, to
 		total.InputTokens += usage.InputTokens
 		total.OutputTokens += usage.OutputTokens
 		total.CacheReadTokens += usage.CacheReadTokens
+		total.CacheCreationTokens += usage.CacheCreationTokens
 		if err := r.Store.SetRunTokens(context.WithoutCancel(ctx), t.runID, *total); err != nil {
 			return turnEnd{}, err
 		}

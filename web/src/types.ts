@@ -164,6 +164,36 @@ export type WorkItemEventWire =
    */
   | { type: "moved"; seq: number; station: string; number: number };
 
+/** One factory in GET /api/usage: its station names in route order. */
+export interface UsageFactoryWire {
+  key: string;
+  name: string;
+  letter: string;
+  stations: string[];
+}
+
+/** One measured merged PR in GET /api/usage. */
+export interface MergedPullRequestWire {
+  repo: string;
+  number: number;
+  /** The matching work item's ref, as `C-37`; null when none matches. */
+  ref: string | null;
+  title: string;
+  /** The matching work item's factory key; null when none matches. */
+  factory: string | null;
+  /** UTC RFC 3339. */
+  mergedAt: string;
+  changedLines: number;
+  /** Weighted tokens by station name; a station at 0 is left out. */
+  tokens: Record<string, number>;
+}
+
+/** GET /api/usage's body. */
+export interface UsageResponse {
+  factories: UsageFactoryWire[];
+  pullRequests: MergedPullRequestWire[];
+}
+
 /** One factory in GET /api/factories, which lists them ordered by key. */
 export interface FactoryWire {
   key: string;

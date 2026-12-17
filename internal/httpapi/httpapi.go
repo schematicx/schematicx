@@ -57,7 +57,7 @@ type Replier interface {
 	Reply(ctx context.Context, letter string, number int, station string, agentNumber int, text string) error
 }
 
-// WorkItems is what GET /api/work-items answers besides the stored work items.
+// WorkItems is what GET /api/work-items, GET /api/factories and GET /api/usage answer besides what is stored.
 type WorkItems struct {
 	// Repos are the GitHub repositories worked on, as owner/repo.
 	Repos []string
@@ -67,7 +67,7 @@ type WorkItems struct {
 	TriggerLabel string
 	// GitHub tells whether GitHub can be read.
 	GitHub func() GitHubStatus
-	// Factories are the definition's factories, which GET /api/factories and the overview map show.
+	// Factories are the definition's factories, which GET /api/factories, the overview map and GET /api/usage show.
 	Factories []definition.Factory
 }
 
@@ -128,6 +128,7 @@ func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string,
 	guarded.HandleFunc("GET /api/work-items/{id}/events", a.workItemEvents)
 	guarded.HandleFunc("POST /api/work-items/{id}/retry", a.retryWorkItem)
 	guarded.HandleFunc("POST /api/work-items/{id}/agents/{station}/{number}/reply", a.replyToAgent)
+	guarded.HandleFunc("GET /api/usage", a.getUsage)
 	guarded.HandleFunc("/api/", a.notFound)
 
 	mux := http.NewServeMux()

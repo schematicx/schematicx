@@ -18,9 +18,16 @@ export function CheckIcon() {
   );
 }
 
-/** The sidebar: the Schematicx name and the Overview and Work items tabs. Nothing at the bottom. */
+type SidebarPage = 'overview' | 'work-items' | 'metrics';
+
+function routePage(page: string): SidebarPage {
+  return page === 'overview' || page === 'metrics' ? page : 'work-items';
+}
+
+/** The sidebar: the Schematicx name and the Overview, Work items and Metrics tabs. Nothing at the bottom. */
 export function Sidebar() {
-  const overview = useRoute().page === 'overview';
+  const open = routePage(useRoute().page);
+  const current = (row: SidebarPage) => (row === open ? 'page' : undefined);
   return (
     <aside className="sb" data-testid="sidebar">
       <div className="sb-head" data-testid="sidebar-header">
@@ -29,7 +36,7 @@ export function Sidebar() {
         <span className="sb-name" data-testid="sidebar-name">Schematicx</span>
       </div>
       <nav className="sb-nav" aria-label="Main">
-        <a className="sb-row" data-testid="nav-overview" href="#overview" aria-current={overview ? 'page' : undefined}>
+        <a className="sb-row" data-testid="nav-overview" href="#overview" aria-current={current('overview')}>
           <span className="sb-icon">
             <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
               <rect x="2" y="2.5" width="5" height="4" rx="1" />
@@ -39,7 +46,7 @@ export function Sidebar() {
           </span>
           <span>Overview</span>
         </a>
-        <a className="sb-row" data-testid="nav-work-items" href="#work-items" aria-current={overview ? undefined : 'page'}>
+        <a className="sb-row" data-testid="nav-work-items" href="#work-items" aria-current={current('work-items')}>
           <span className="sb-icon">
             <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
               <circle cx="8" cy="8" r="5.5" />
@@ -47,6 +54,14 @@ export function Sidebar() {
             </svg>
           </span>
           <span>Work items</span>
+        </a>
+        <a className="sb-row" data-testid="nav-metrics" href="#metrics" aria-current={current('metrics')}>
+          <span className="sb-icon">
+            <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M2.5 13.5V9M6.5 13.5V5M10.5 13.5V7.5M14 13.5V3" />
+            </svg>
+          </span>
+          <span>Metrics</span>
         </a>
       </nav>
     </aside>
