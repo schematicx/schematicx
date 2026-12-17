@@ -8,10 +8,10 @@ import { useEffect, useState } from 'react';
  *   #work-items                          #work-items/empty  #work-items/github-error  #work-items/q=csv
  *   #work-item/w-13                      #work-item/w-13/agent=build  #work-item/w-13/agent=build/offline
  *   #work-item/w-6/agent=build/scroll=mid
- *   #overview                            #overview/factory=full
+ *   #overview                            #overview/factory=full  #overview/factory=full/station=triage
  *
  * `#overview` shows the map of the first factory by key, `#overview/factory=<key>` that factory's map, and an unknown
- * key "No such factory".
+ * key "No such factory". `station=<name>` opens that station's panel.
  * `agent=` opens one agent's chat: `<station>` for the newest agent at that station, `<station>-<k>` for its agent k.
  */
 export interface Route {

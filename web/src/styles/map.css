@@ -1,4 +1,4 @@
-/* The factory map at #overview: the canvas, station cards, lines, edge labels, START markers, chips and the Live pill. */
+/* The factory map at #overview: the canvas, station cards, lines, edge labels, START markers, chips, the Live pill and the station panel. */
 
 .canvas {
   position: absolute;
@@ -223,4 +223,138 @@
 }
 .zoom button.txt {
   font-size: 12px;
+}
+.zoom.with-panel {
+  right: 322px;
+}
+.panel {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 300px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+  border-left: 1px solid var(--hair);
+}
+.panel-trig {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 0;
+}
+.fe-tk {
+  min-width: 62px;
+  font: 11.5px var(--mono);
+  color: var(--t3);
+}
+.fe-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--bg-chip);
+  font: 11.5px var(--mono);
+  color: var(--t1);
+}
+.panel-starts {
+  padding: 0 16px 10px;
+}
+.panel-starts-key {
+  margin-bottom: 2px;
+  font: 12px var(--mono);
+  color: var(--t3);
+}
+.panel-cron {
+  font: 11.5px var(--mono);
+  color: var(--t1);
+}
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 16px 10px;
+}
+.panel-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  font-family: var(--mono);
+}
+.panel-count {
+  font-size: 12px;
+  color: var(--t3);
+}
+.panel-close {
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--t3);
+  font-size: 13px;
+  cursor: pointer;
+}
+.panel-list {
+  flex: 1;
+  padding: 0 8px;
+}
+.panel-empty {
+  padding: 9px 10px;
+  font-size: 12.5px;
+  color: var(--t3);
+}
+.panel-row {
+  text-decoration: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 283px;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.panel-row:hover {
+  background: var(--bg-hover);
+}
+.panel-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.panel-dot.run {
+  background: var(--run-dot);
+}
+.panel-dot.need {
+  background: var(--need-dot);
+}
+.panel-dot.fail {
+  background: var(--fail-dot);
+}
+.panel-dot.idle {
+  border: 1px solid var(--t3);
+}
+.pid {
+  width: 34px;
+  flex: 0 0 auto;
+  font-size: 12.5px;
+  color: var(--t3);
+  text-align: left;
+}
+.ptitle {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
 }
