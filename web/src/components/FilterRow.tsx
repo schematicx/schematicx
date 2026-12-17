@@ -1,0 +1,216 @@
+import { useEffect, useRef, type ReactNode } from "react";
+
+export interface FilterOption {
+  key: string;
+  label: string;
+  checked: boolean;
+  count?: number;
+  /** A CSS colour drawn as a dot before the label. */
+  dot?: string;
+  /**
+   * Chooses the option and closes the menu in one change; in a `multi` picker it toggles the option and leaves the menu
+   * open. Without it the item is a label that only shows whether it is checked.
+   */
+  onChoose?: () => void;
+}
+
+export interface FilterPicker {
+  /** Test id of the button; the menu is `<id>-menu`, each item `<id>-<key>` and its count `<id>-count-<key>`. */
+  id: string;
+  /** The dim key, such as "Status"; the button is named `<label>: <value>`. */
+  label: string;
+  /** The current choice, drawn bright after the label. */
+  value: string;
+  /** A count drawn dim after the value; the accessible name leaves it out. */
+  valueCount?: number;
+  open: boolean;
+  onOpen: (open: boolean) => void;
+  options: FilterOption[];
+  /** Several options may be checked at once: the items are `menuitemcheckbox` and choosing one keeps the menu open. */
+  multi?: boolean;
+}
+
+export interface FilterSort {
+  /** Test id of the ⇅ button, with the same menu and item ids as a picker. */
+  id: string;
+  /** The current sort's label; the button is named `Sort: <label>`, or `<label>: <text>` when `text` is given. */
+  label: string;
+  /** A visible value, drawn with a ▾ caret in place of the ⇅ icon. */
+  text?: string;
+  open: boolean;
+  onOpen: (open: boolean) => void;
+  options: FilterOption[];
+  /** Drawn in the menu to the right of the options, which then stand in a column of their own, such as a calendar. */
+  side?: ReactNode;
+}
+
+interface Props {
+  pickers: FilterPicker[];
+  /** The ⇅ menu; without it the row has no sort button. */
+  sort?: FilterSort;
+  /** Drawn at the right end of the row, before the sort button, such as a segmented switch. */
+  controls?: ReactNode;
+  className?: string;
+}
+
+interface MenuProps {
+  id: string;
+  open: boolean;
+  onOpen: (open: boolean) => void;
+  options: FilterOption[];
+  buttonClass: string;
+  ariaLabel?: string;
+  right?: boolean;
+  multi?: boolean;
+  side?: ReactNode;
+  children: ReactNode;
+}
+
+function Menu({ id, open, onOpen, options, buttonClass, ariaLabel, right = false, multi = false, side, children }: MenuProps) {
+  const root = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const away = (event: MouseEvent) => {
+      if (!root.current?.contains(event.target as Node)) onOpen(false);
+    };
+    // On the document, so Escape also closes a menu opened from the URL with focus on the body.
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      onOpen(false);
+    };
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("mousedown", away);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open, onOpen]);
+
+  const items = options.map(({ key, label, checked, count, dot, onChoose }) => {
+    const parts = (
+      <>
+        {multi && (
+          <span className={checked ? "fr-box on" : "fr-box"} aria-hidden="true">
+            {checked ? "✓" : ""}
+          </span>
+        )}
+        {dot !== undefined && <span className="fr-dot" aria-hidden="true" style={{ backgroundColor: dot }} />}
+        <span className="fr-name" data-testid={`${id}-label-${key}`}>{label}</span>
+        {count !== undefined && (
+          <span className="fr-n" data-testid={`${id}-count-${key}`}>
+            {count}
+          </span>
+        )}
+        {!multi && (
+          <span className="fr-ck" aria-hidden="true">
+            {checked ? "✓" : ""}
+          </span>
+        )}
+      </>
+    );
+    const role = multi ? "menuitemcheckbox" : "menuitemradio";
+    return onChoose === undefined ? (
+      <div key={key} role={role} aria-checked={checked} aria-disabled="true" className="fr-item fr-label" data-testid={`${id}-${key}`}>
+        {parts}
+      </div>
+    ) : (
+      <button key={key} type="button" role={role} aria-checked={checked} className="fr-item" data-testid={`${id}-${key}`} onClick={onChoose}>
+        {parts}
+      </button>
+    );
+  });
+
+  return (
+    <div
+      role="presentation"
+      className={right ? "fr-wrap fr-end" : "fr-wrap"}
+      ref={root}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !open) return;
+        event.stopPropagation();
+        onOpen(false);
+      }}
+      // A null relatedTarget (window blur, Safari's unfocusable buttons on click) is left to the outside mousedown.
+      onBlur={(event) => {
+        const next = event.relatedTarget as Node | null;
+        if (open && next && !root.current?.contains(next)) onOpen(false);
+      }}
+    >
+      <button
+        type="button"
+        className={open ? `${buttonClass} open` : buttonClass}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={ariaLabel}
+        data-testid={id}
+        onClick={() => onOpen(!open)}
+      >
+        {children}
+      </button>
+      {open && (
+        <div className={`fr-menu${right ? " right" : ""}${side !== undefined ? " fr-split" : ""}`} role="menu" data-testid={`${id}-menu`}>
+          {side !== undefined ? (
+            <>
+              <div className="fr-opts">{items}</div>
+              {side}
+            </>
+          ) : (
+            items
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One picker's `<label> <value> ▾` button and its menu, as the filter row draws them, for use outside the row. */
+export function PickerMenu({ picker }: { picker: FilterPicker }) {
+  return (
+    <Menu
+      id={picker.id}
+      open={picker.open}
+      onOpen={picker.onOpen}
+      options={picker.options}
+      multi={picker.multi}
+      buttonClass="fr-pick"
+      ariaLabel={`${picker.label}: ${picker.value}`}
+    >
+      <span className="fr-l">{picker.label}</span>
+      <span className="fr-v">
+        {picker.value}
+        {picker.valueCount !== undefined && (
+          <>
+            {" "}
+            <span className="fr-vn">{picker.valueCount}</span>
+          </>
+        )}
+      </span>
+      <span className="fr-caret" aria-hidden="true">▾</span>
+    </Menu>
+  );
+}
+
+/** One row of list filters: single- or multi-choice picker menus and an optional ⇅ sort menu at the end. */
+export function FilterRow({ pickers, sort, controls, className }: Props) {
+  return (
+    <div className={className ? `filter-row ${className}` : "filter-row"} data-testid="filter-row">
+      {pickers.map((picker) => (
+        <PickerMenu key={picker.id} picker={picker} />
+      ))}
+      {controls !== undefined && <div className="fr-controls">{controls}</div>}
+      {sort && sort.text === undefined && (
+        <Menu id={sort.id} open={sort.open} onOpen={sort.onOpen} options={sort.options} side={sort.side} buttonClass="fr-sort" ariaLabel={`Sort: ${sort.label}`} right>
+          <span aria-hidden="true">⇅</span>
+        </Menu>
+      )}
+      {sort && sort.text !== undefined && (
+        <Menu id={sort.id} open={sort.open} onOpen={sort.onOpen} options={sort.options} side={sort.side} buttonClass="fr-pick" ariaLabel={`${sort.label}: ${sort.text}`} right>
+          <span className="fr-v">{sort.text}</span>
+          <span className="fr-caret" aria-hidden="true">▾</span>
+        </Menu>
+      )}
+    </div>
+  );
+}

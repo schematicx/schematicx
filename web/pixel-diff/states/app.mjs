@@ -24,6 +24,33 @@ export const EXPECT = {
   "work-item-failed-chat": "work-item-output",
   "work-item-long-output": "work-item-output",
   "offline-banner": "offline-banner",
+  metrics: "page-metrics",
+  "metrics-7d": "page-metrics",
+  "metrics-30d": "page-metrics",
+  "metrics-period-menu": "page-metrics",
+  "metrics-range-menu": "page-metrics",
+  "metrics-calendar-month": "page-metrics",
+  "metrics-calendar-start": "page-metrics",
+  "metrics-factory-menu": "page-metrics",
+  "metrics-station-menu": "page-metrics",
+  "metrics-station": "page-metrics",
+  "metrics-log": "page-metrics",
+  "metrics-small-hidden": "page-metrics",
+  "metrics-hover": "page-metrics",
+  "metrics-hover-small": "page-metrics",
+  "metrics-line-weighted-median": "page-metrics",
+  "metrics-line-off": "page-metrics",
+  "metrics-window-7": "page-metrics",
+  "metrics-line-menu": "page-metrics",
+  "metrics-filtered": "page-metrics",
+  "metrics-empty": "page-metrics",
 };
 
-export default routes.map((route) => ({ name: route.name, route: route.hash, expect: EXPECT[route.name], steps: [] }));
+// A route's `clock` fixes both pages' time for its state, so date-bound samples such as the Metrics page's hold still.
+export default routes.map((route) => ({
+  name: route.name,
+  route: route.hash,
+  expect: EXPECT[route.name],
+  steps: [],
+  ...(route.clock === undefined ? {} : { clock: route.clock }),
+}));

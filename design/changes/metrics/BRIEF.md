@@ -15,7 +15,7 @@ node tools/compare.mjs main changes/metrics
 
 ## Routes
 
-The 20 Metrics states are in `ROUTES` in `src/router.ts`. They render on a fixed today, `2026-11-23T14:40:00Z` (Monday 23 Nov), so the sample PRs and the chart don't move with the clock. They are not in `routes.json` yet: `web/pixel-diff/check-design.mjs` compares every route there, and the client gets the Metrics page in a later issue, which adds them.
+The 20 Metrics states are in `ROUTES` in `src/router.ts`. They render on a fixed today, `2026-11-23T14:40:00Z` (Monday 23 Nov), so the sample PRs and the chart don't move with the clock. They are in `routes.json` with that `clock`, so `web/pixel-diff/check-design.mjs` compares each against the client's Metrics page (`web/src/components/MetricsPage.tsx`, documented in `docs/web-api.md`).
 
 | Name | Hash | Shows |
 | --- | --- | --- |
