@@ -75,7 +75,7 @@ describe("overviewRouteFromHash zoom", () => {
     const route = overviewRouteFromHash("#overview/factory=full/zoom=80");
 
     // Then
-    expect(route).toEqual({ factory: "full", zoom: 80 });
+    expect(route).toEqual({ factory: "full", zoom: 80, station: null });
   });
 
   it.each([
@@ -108,7 +108,7 @@ describe("overviewHash zoom", () => {
 
     // Then
     expect(hash).toBe("#overview/factory=core/zoom=130");
-    expect(route).toEqual({ factory: "core", zoom: 130 });
+    expect(route).toEqual({ factory: "core", zoom: 130, station: null });
   });
 
   it("Given no factory and a zoom of 80 When the hash is built Then it is #overview/zoom=80", () => {
@@ -117,5 +117,53 @@ describe("overviewHash zoom", () => {
 
     // Then
     expect(hash).toBe("#overview/zoom=80");
+  });
+});
+
+describe("overviewRouteFromHash station", () => {
+  it("Given a hash without a station segment When parsed Then the station is null", () => {
+    // Given / When
+    const route = overviewRouteFromHash("#overview/factory=full");
+
+    // Then
+    expect(route?.station).toBeNull();
+  });
+
+  it("Given factory=full and station=triage When parsed Then the station is triage", () => {
+    // Given / When
+    const route = overviewRouteFromHash("#overview/factory=full/station=triage");
+
+    // Then
+    expect(route).toEqual({ factory: "full", zoom: null, station: "triage" });
+  });
+
+  it("Given an empty station value When parsed Then the station is null", () => {
+    // Given / When
+    const route = overviewRouteFromHash("#overview/station=");
+
+    // Then
+    expect(route?.station).toBeNull();
+  });
+});
+
+describe("overviewHash station", () => {
+  it("Given a factory, a zoom and a station When the hash is built and parsed Then it reads back all three", () => {
+    // Given
+    const hash = overviewHash("full", 80, "triage");
+
+    // When
+    const route = overviewRouteFromHash(hash);
+
+    // Then
+    expect(hash).toBe("#overview/factory=full/zoom=80/station=triage");
+    expect(route).toEqual({ factory: "full", zoom: 80, station: "triage" });
+  });
+
+  it("Given a station with a slash When the hash is built and parsed Then it reads back the same station", () => {
+    // Given / When
+    const route = overviewRouteFromHash(overviewHash(null, null, "a/b"));
+
+    // Then
+    expect(route?.station).toBe("a/b");
   });
 });

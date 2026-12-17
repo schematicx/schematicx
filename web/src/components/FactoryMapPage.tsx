@@ -5,6 +5,7 @@ import { stationMap, type StationMap } from "../lib/stationMap";
 import { useAnswer } from "../lib/useAnswer";
 import { clampZoom, ZOOM_STEP } from "../lib/zoom";
 import { OfflineBanner } from "./OfflineBanner";
+import { StationPanel } from "./StationPanel";
 import { MAP_LEFT, StationMapView, type MapView } from "./StationMapView";
 import { ZoomControl } from "./ZoomControl";
 
@@ -14,6 +15,8 @@ export interface FactoryMapPageProps {
   factoryKey: string | null;
   /** The zoom in percent the map opens at; null opens it at 100%. */
   zoom?: number | null;
+  /** The station whose panel opens with the map; null opens none. */
+  station?: string | null;
 }
 
 type MapAnswer = FactoryMapResult | { kind: "no-factories" };
@@ -85,11 +88,39 @@ function usePanZoom(map: StationMap, initialZoom: number, onZoom: (zoom: number)
   return { view, canvasRef, startPan, zoom };
 }
 
-function MapPage({ factory, factoryKey, initialZoom }: { factory: FactoryMap; factoryKey: string | null; initialZoom: number }) {
+interface MapPageProps {
+  factory: FactoryMap;
+  factoryKey: string | null;
+  initialZoom: number | null;
+  initialStation: string | null;
+}
+
+function MapPage({ factory, factoryKey, initialZoom, initialStation }: MapPageProps) {
   const map = useMemo(() => stationMap(factory.stations, factory.edges), [factory.stations, factory.edges]);
-  // replaceState, so zooming leaves no trail of history entries for Back to walk through.
-  const writeZoom = (zoom: number) => window.history.replaceState(null, "", overviewHash(factoryKey, zoom));
-  const { view, canvasRef, startPan, zoom } = usePanZoom(map, initialZoom, writeZoom);
+  const [hashZoom, setHashZoom] = useState(initialZoom);
+  const [selected, setSelected] = useState(initialStation);
+  // replaceState, so zooming and selecting leave no trail of history entries for Back to walk through.
+  const writeHash = (zoom: number | null, station: string | null) => window.history.replaceState(null, "", overviewHash(factoryKey, zoom, station));
+  const writeZoom = (zoom: number) => {
+    setHashZoom(zoom);
+    writeHash(zoom, selected);
+  };
+  const select = (station: string | null) => {
+    setSelected(station);
+    writeHash(hashZoom, station);
+  };
+  const { view, canvasRef, startPan, zoom } = usePanZoom(map, initialZoom ?? 100, writeZoom);
+  useEffect(() => {
+    if (selected === null) return;
+    const closeOnEscape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setSelected(null);
+      window.history.replaceState(null, "", overviewHash(factoryKey, hashZoom, null));
+    };
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [selected, hashZoom, factoryKey]);
+  const selectedStation = factory.stations.find((s) => s.name === selected);
   return (
     <div className="ov-page" data-testid="page-overview">
       <div className="bar" data-testid="page-bar">
@@ -102,15 +133,30 @@ function MapPage({ factory, factoryKey, initialZoom }: { factory: FactoryMap; fa
             {`Live · ${factory.workItems.length} open`}
           </span>
         </div>
-        <StationMapView map={map} workItems={factory.workItems} view={view} />
-        <ZoomControl zoom={view.zoom} onMinus={zoom.minus} onPlus={zoom.plus} onReset={zoom.reset} onFit={zoom.fit} />
+        <StationMapView map={map} workItems={factory.workItems} view={view} selected={selected} onSelectStation={select} />
+        {selectedStation && (
+          <StationPanel
+            title={selectedStation.title}
+            startsOn={selectedStation.startsOn}
+            workItems={factory.workItems.filter((item) => item.station === selectedStation.name)}
+            onClose={() => select(null)}
+          />
+        )}
+        <ZoomControl
+          zoom={view.zoom}
+          className={selectedStation ? "with-panel" : undefined}
+          onMinus={zoom.minus}
+          onPlus={zoom.plus}
+          onReset={zoom.reset}
+          onFit={zoom.fit}
+        />
       </div>
     </div>
   );
 }
 
 /** The map of one factory at `#overview`, asked for again every POLL_INTERVAL_MS while it is open. */
-export function FactoryMapPage({ api, factoryKey, zoom = null }: FactoryMapPageProps) {
+export function FactoryMapPage({ api, factoryKey, zoom = null, station = null }: FactoryMapPageProps) {
   const load = useCallback(async (): Promise<MapAnswer> => {
     if (factoryKey !== null) return api.getFactoryMap(factoryKey);
     const list = await api.getFactories();
@@ -122,5 +168,5 @@ export function FactoryMapPage({ api, factoryKey, zoom = null }: FactoryMapPageP
   if (!answer) return offline ? <OfflineBanner /> : null;
   if (answer.kind === "no-factories") return <NoFactory title="No factories yet" text="Add a factory to the definition and it shows here." />;
   if (answer.kind === "not-found") return <NoFactory title="No such factory" text="Check the link, or open the first factory." back />;
-  return <MapPage factory={answer.map} factoryKey={factoryKey} initialZoom={zoom ?? 100} />;
+  return <MapPage factory={answer.map} factoryKey={factoryKey} initialZoom={zoom} initialStation={station} />;
 }
