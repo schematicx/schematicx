@@ -33,6 +33,8 @@ type Pulls interface {
 	ReviewThreads(ctx context.Context, repo string, number int) ([]github.ReviewThread, error)
 	// Reviews returns every review of PR number in repo, oldest first.
 	Reviews(ctx context.Context, repo string, number int) ([]github.Review, error)
+	// PullRequestFiles returns every file PR number in repo changes, with a rename's old name.
+	PullRequestFiles(ctx context.Context, repo string, number int) ([]github.PullRequestFile, error)
 }
 
 // SubIssues files and lists the sub-issues of an issue on GitHub; *github.Client is one.

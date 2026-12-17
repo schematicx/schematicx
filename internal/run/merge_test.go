@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
@@ -17,19 +20,24 @@ import (
 )
 
 // mergeGitHub is a fake GitHub for merge_pr: acme/widgets with default branch main, PR #5 as pull (404 when nil) and
-// .factory/repo.yaml at each ref of files (404 at any other). It records each request's path and query.
+// .factory/repo.yaml at each ref of files (404 at any other), with changed as the PR's changed files. It records each
+// request's method, path and query.
 type mergeGitHub struct {
 	mu       sync.Mutex
 	pull     map[string]any
 	files    map[string]string
+	changed  []map[string]string
 	requests []string
 }
 
 func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.requests = append(g.requests, r.URL.Path+"?"+r.URL.RawQuery)
+	g.requests = append(g.requests, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
 	switch r.URL.Path {
+	case "/repos/acme/widgets/pulls/5/files":
+		_ = json.NewEncoder(w).Encode(append([]map[string]string{}, g.changed...))
+		return
 	case "/repos/acme/widgets":
 		_, _ = w.Write([]byte(`{"full_name":"acme/widgets","default_branch":"main"}`))
 		return
@@ -47,16 +55,25 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
 }
 
+func (g *mergeGitHub) setPull(pull map[string]any) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.pull = pull
+}
+
 func (g *mergeGitHub) recorded() []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return append([]string(nil), g.requests...)
 }
 
-// mergePull is PR #5 of acme/widgets on headRef in state, merged when merged is set.
+// mergePull is PR #5 of acme/widgets on headRef in state, merged when merged is set, otherwise free to merge.
 func mergePull(headRef, state string, merged bool) map[string]any {
 	pr := ghPull(5, state, merged)
 	pr["head"] = map[string]any{"sha": "abc", "ref": headRef}
+	pr["draft"] = false
+	pr["mergeable"] = true
+	pr["mergeable_state"] = "clean"
 	return pr
 }
 
@@ -274,5 +291,152 @@ func TestMergePR_RefusesWhenTheRepoSettingsAreInvalid(t *testing.T) {
 		"unknown setting automerge (known: check, merge, review). Do not work around this."
 	if !answer.IsError || answer.Text != want {
 		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+}
+
+// repoYAMLHold is the answer merge_pr gives when PR #5 changes .factory/repo.yaml.
+const repoYAMLHold = "pull request #5 changes .factory/repo.yaml, so a PR cannot widen its own powers; a person merges " +
+	"it on GitHub. The run is over and the work item waits for the merge: end your turn without another tool call. " +
+	"Do not work around this."
+
+// mergeRunOnce runs G-1's agent with PR #5 at implement, which lists merge_pr and leads to end, in a repo the factory
+// may merge, and answers what merge_pr answered it.
+func mergeRunOnce(t *testing.T, f fixture) toolAnswer {
+	t.Helper()
+	run.RunMergePRStations(t)
+	setPR(t, f, 5)
+	out := filepath.Join(t.TempDir(), "answer.json")
+	scriptedClaude(t, "tool merge_pr '{}' '"+out+"'")
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	return readToolAnswer(t, out)
+}
+
+func TestMergePR_HoldsAPRThatChangesRepoYAMLUntilAPersonMergesIt(t *testing.T) {
+	tests := map[string]map[string]string{
+		"edited":             {"filename": ".factory/repo.yaml", "status": "modified"},
+		"renamed away from":  {"filename": ".factory/old.yaml", "previous_filename": ".factory/repo.yaml"},
+		"renamed into place": {"filename": ".factory/repo.yaml", "previous_filename": ".factory/old.yaml"},
+	}
+	for name, file := range tests {
+		t.Run(name, func(t *testing.T) {
+			// Given a repo the factory may merge and the work item's open PR #5, whose files include repo.yaml
+			gh := &mergeGitHub{
+				pull: mergePull(branch, "open", false), files: map[string]string{"main": factoryMerges},
+				changed: []map[string]string{{"filename": "main.go"}, file},
+			}
+			f := mergePRFixture(t, gh, "acme/widgets")
+
+			// When the agent calls merge_pr and ends its turn
+			answer := mergeRunOnce(t, f)
+
+			// Then the answer says a person merges, the run ended done toward end and G-1 is held for pr_merged, with
+			// no merge asked of GitHub
+			if !answer.IsError || answer.Content[0].Text != repoYAMLHold {
+				t.Errorf("answer = %+v, want the error %q", answer, repoYAMLHold)
+			}
+			want := []visit{{Station: "implement", Number: 1, Status: run.Done, Next: run.End}}
+			if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+				t.Errorf("runs (-want +got):\n%s", diff)
+			}
+			if d := detail(t, f.store); d.WaitFor != run.WaitPRMerged {
+				t.Errorf("G-1 waits for %q, want pr_merged", d.WaitFor)
+			}
+			for _, request := range gh.recorded() {
+				if !strings.HasPrefix(request, http.MethodGet+" ") {
+					t.Errorf("request %s, want only reads", request)
+				}
+			}
+		})
+	}
+}
+
+func TestCheckWaits_MovesAPRHeldForRepoYAMLToEndOnceAPersonMergesIt(t *testing.T) {
+	// Given G-1 held at implement because its PR #5 changes repo.yaml, and the PR then merged by a person
+	gh := &mergeGitHub{
+		pull: mergePull(branch, "open", false), files: map[string]string{"main": factoryMerges},
+		changed: []map[string]string{{"filename": ".factory/repo.yaml"}},
+	}
+	f := mergePRFixture(t, gh, "acme/widgets")
+	mergeRunOnce(t, f)
+	gh.setPull(mergePull(branch, "closed", true))
+
+	// When the runner checks the waits
+	checkWaits(t, f.runner)
+
+	// Then G-1 waits no longer, its run is done and its last entry is the merged event
+	d := detail(t, f.store)
+	if d.WaitFor != "" || d.Run == nil || d.Run.Status != run.Done {
+		t.Errorf("G-1 waits for %q with run %+v, want no wait and a done run", d.WaitFor, d.Run)
+	}
+	if last := d.Entries[len(d.Entries)-1]; last.Kind != run.KindEvent ||
+		!strings.Contains(string(last.Data), `"`+run.EventMerged+`"`) {
+		t.Errorf("last entry = %s %s, want the merged event", last.Kind, last.Data)
+	}
+}
+
+func TestMergePR_DoesNotHoldAPRWhoseFilesLeaveRepoYAMLAlone(t *testing.T) {
+	// Given a repo the factory may merge and the work item's open PR #5, which changes other files only
+	gh := &mergeGitHub{
+		pull: mergePull(branch, "open", false), files: map[string]string{"main": factoryMerges},
+		changed: []map[string]string{{"filename": "main.go"}, {"filename": ".factory/other.yaml"}},
+	}
+	f := mergePRFixture(t, gh, "acme/widgets")
+
+	// When the agent calls merge_pr and ends its turn
+	answer := mergeRunOnce(t, f)
+
+	// Then the answer is not the hold, and G-1 is not held
+	if answer.Content[0].Text == repoYAMLHold {
+		t.Errorf("answer = %+v, want no hold", answer)
+	}
+	if d := detail(t, f.store); d.WaitFor != "" {
+		t.Errorf("G-1 waits for %q, want nothing", d.WaitFor)
+	}
+}
+
+// Recreates MergeReadinessTest of the old engine at 723c29a5.
+func TestMergePR_RefusesAPRGitHubCannotMergeNowWithTheReason(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(pr map[string]any)
+		reason string
+	}{
+		{"still a draft", func(pr map[string]any) { pr["draft"] = true }, "it is still a draft"},
+		{
+			"not mergeable", func(pr map[string]any) { pr["mergeable"], pr["mergeable_state"] = false, "unknown" },
+			"it has conflicts with its base",
+		},
+		{
+			"dirty", func(pr map[string]any) { pr["mergeable"], pr["mergeable_state"] = nil, "dirty" },
+			"it has conflicts with its base",
+		},
+		{
+			"mergeability unknown", func(pr map[string]any) { pr["mergeable"], pr["mergeable_state"] = nil, "unknown" },
+			"GitHub has not said yet whether it can merge",
+		},
+		{
+			"no head commit", func(pr map[string]any) { pr["head"] = map[string]any{"sha": "", "ref": branch} },
+			"GitHub gave no head commit to pin the merge to",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a repo the factory may merge and the work item's open PR #5 in the case's state
+			pull := mergePull(branch, "open", false)
+			tt.change(pull)
+			gh := &mergeGitHub{pull: pull, files: map[string]string{"main": factoryMerges}}
+			f := mergePRFixture(t, gh, "acme/widgets")
+
+			// When the agent calls merge_pr
+			answer := callMergePR(t, f, 5, "{}")
+
+			// Then it is refused with the case's reason
+			want := "pull request #5 cannot be merged now: " + tt.reason + ". Do not work around this."
+			if !answer.IsError || answer.Text != want {
+				t.Errorf("answer = %+v, want the error %q", answer, want)
+			}
+		})
 	}
 }

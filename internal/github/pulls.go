@@ -261,3 +261,32 @@ func (c *Client) Reviews(ctx context.Context, repo string, number int) ([]Review
 	}
 	return reviews, nil
 }
+
+// PullRequestFile is one file a pull request changes; PreviousFilename is the old name of a renamed file, else "".
+type PullRequestFile struct {
+	Filename         string
+	PreviousFilename string
+}
+
+type pullFileWire struct {
+	Filename         string `json:"filename"`
+	PreviousFilename string `json:"previous_filename"`
+}
+
+// PullRequestFiles returns every file pull request number in repo (owner/repo) changes, following GitHub's pages.
+func (c *Client) PullRequestFiles(ctx context.Context, repo string, number int) ([]PullRequestFile, error) {
+	next := c.base() + "/repos/" + repo + "/pulls/" + strconv.Itoa(number) + "/files?per_page=100"
+	var files []PullRequestFile
+	for next != "" {
+		var page []pullFileWire
+		link, err := c.get(ctx, next, &page)
+		if err != nil {
+			return nil, fmt.Errorf("read files of PR #%d in %s: %w", number, repo, err)
+		}
+		for _, w := range page {
+			files = append(files, PullRequestFile(w))
+		}
+		next = nextLink(link)
+	}
+	return files, nil
+}

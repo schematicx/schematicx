@@ -692,10 +692,14 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 // end stores the run of w as done with a done entry holding finish's summary when reason is empty, moving w to
 // finish's exit and its issue's station label with it, else as failed with a failed entry saying reason. It publishes
 // the entry, then the move, or the status when the run failed or its exit is End. At a station that waits_for something
-// a done run whose exit leaves the station holds w there instead, waiting, until CheckWaits settles it.
+// a done run whose exit leaves the station holds w there instead, waiting, until CheckWaits settles it, as does a finish
+// with HoldFor.
 func (r *Runner) end(ctx context.Context, runID int64, w workitem.WorkItem, reason string, finish *Finish) error {
 	at := r.now()
 	if reason == "" && finish != nil {
+		if finish.HoldFor != "" {
+			return r.endHeld(ctx, runID, w.Ref(), *finish, finish.HoldFor, at)
+		}
 		if _, st, _ := r.station(w); st.WaitsFor != "" && finish.Next != w.Station {
 			return r.endHeld(ctx, runID, w.Ref(), *finish, st.WaitsFor, at)
 		}
