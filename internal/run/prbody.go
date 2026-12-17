@@ -30,14 +30,19 @@ type prSummaryInput struct {
 }
 
 // prBodyWithSummary is the description of the PR from in.worktree: claude's summary of the change followed by a line
-// closing the issue, or the fallback body when claude fails, times out or writes nothing.
+// closing the issue, or the fallback body when claude fails, times out or writes nothing. A work item without an issue
+// gets no closing line.
 func (r *Runner) prBodyWithSummary(ctx context.Context, in prSummaryInput) string {
-	closes := fmt.Sprintf("\n\nCloses #%d", in.issue)
+	closes, implements := "", "This PR implements "+in.title
+	if in.issue != 0 {
+		closes = fmt.Sprintf("\n\nCloses #%d", in.issue)
+		implements = fmt.Sprintf("This PR implements #%d: %s", in.issue, in.title)
+	}
 	log := r.logger().With("issue", in.issue, "worktree", in.worktree)
 	summary, err := r.prSummary(ctx, in, log)
 	if err != nil {
 		log.Warn("pr summary failed, using the fallback body", "err", err)
-		return fmt.Sprintf("This PR implements #%d: %s", in.issue, in.title) + closes
+		return implements + closes
 	}
 	return summary + closes
 }

@@ -737,6 +737,7 @@ func TestRead_RefusesAWaitStationWithAgentSettings(t *testing.T) {
 		{name: "an outcome map", front: "next: { pass: merge, fail: end }", wantKey: "next"},
 		{name: "tools", front: "tools: [Bash]\nnext: merge", wantKey: "tools"},
 		{name: "starts_on", front: "starts_on: { manual: true }\nnext: merge", wantKey: "starts_on"},
+		{name: "a starts_on schedule", front: "starts_on: { schedule: \"@daily\" }\nnext: merge", wantKey: "starts_on"},
 		{name: "model", front: "model: claude-sonnet-5-5\nnext: merge", wantKey: "model"},
 	}
 	for _, tc := range tests {

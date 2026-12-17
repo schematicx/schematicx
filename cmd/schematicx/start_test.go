@@ -402,6 +402,39 @@ func TestStart_RefusesADefinitionThatDoesNotReadWithoutListening(t *testing.T) {
 	}
 }
 
+func TestStart_RefusesAScheduleOnARepoItDoesNotServe(t *testing.T) {
+	// Given a home serving acme/widgets whose definition schedules a start on acme/other
+	home := t.TempDir()
+	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+	cfg, err := config.Load(filepath.Join(home, "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stationFile := filepath.Join(cfg.Definition, "factories", "minimal", "stations", "answer.md")
+	station := "---\nstarts_on: { schedule: \"@daily\", repos: [acme/other] }\nnext: end\n---\nA.\n"
+	if err := os.WriteFile(stationFile, []byte(station), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	listened := false
+	listen := func(string) (net.Listener, error) {
+		listened = true
+		return nil, net.ErrClosed
+	}
+
+	// When serving the home
+	var out, errOut bytes.Buffer
+	code := serveHome(t.Context(), startOptions{home: home}, listen, &out, &errOut,
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	// Then it returns 2 naming the station file and the repo, and never listens
+	if code != 2 || !strings.Contains(errOut.String(), stationFile) || !strings.Contains(errOut.String(), "acme/other") {
+		t.Errorf("serveHome = %d, stderr %q; want 2 naming %s and acme/other", code, errOut.String(), stationFile)
+	}
+	if listened {
+		t.Error("serveHome listened despite the unserved repo")
+	}
+}
+
 func TestWorkItemsSettings_TakesTheReposAndTheFirstLabelOfTheFirstFactoryByKey(t *testing.T) {
 	// Given two repos and two factories out of key order, the first by key labelling only its second station
 	cfg := config.Config{Repos: []config.Repo{{GitHub: "acme/widgets"}, {GitHub: "acme/gadgets"}}}

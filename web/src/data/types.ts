@@ -4,7 +4,10 @@ export type WorkItemStatus = 'running' | 'waiting' | 'done' | 'failed';
 /** One row of the Work items list. */
 export interface WorkItemSummary {
   id: string;
+  /** 0 for a scheduled work item. */
   issue: number;
+  /** The station whose schedule made the work item, which then has no issue. */
+  scheduledBy?: string;
   title: string;
   repo: string;
   station: string;

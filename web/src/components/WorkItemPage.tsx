@@ -32,13 +32,21 @@ export function WorkItemPage({ item, onRetry, retryFailed = false }: WorkItemPag
       <div className="bar" data-testid="breadcrumb">
         <a className="bar-crumb" href="#work-items" data-testid="crumb-work-items">Work items</a>
         <span className="bar-sep" aria-hidden="true">›</span>
-        <span className="bar-cur" data-testid="crumb-current">#{item.issue} {item.title}</span>
+        <span className="bar-cur" data-testid="crumb-current">{item.scheduledBy ? item.title : `#${item.issue} ${item.title}`}</span>
       </div>
       <div className="wk-scroll">
         <div className="wk-col">
           <header className="wk-head">
-            <h1 className="wk-title" data-testid="work-item-title"><span className="wk-num">#{item.issue}</span> {item.title}</h1>
+            <h1 className="wk-title" data-testid="work-item-title">
+              {!item.scheduledBy && <><span className="wk-num">#{item.issue}</span> </>}{item.title}
+            </h1>
             <div className="wk-source" data-testid="work-item-source">
+              {item.scheduledBy && (
+                <>
+                  <span data-testid="work-item-scheduled">Scheduled · {item.scheduledBy}</span>
+                  <span className="wk-dot">·</span>
+                </>
+              )}
               {item.repo}<span className="wk-dot">·</span>{item.station}<span className="wk-dot">·</span>{item.started}
               {item.pr && (
                 <>
@@ -73,7 +81,7 @@ export function WorkItemPage({ item, onRetry, retryFailed = false }: WorkItemPag
 
           <Timeline item={item} />
 
-          <section aria-label="Issue" data-testid="work-item-issue-section">
+          {!item.scheduledBy && <section aria-label="Issue" data-testid="work-item-issue-section">
             <div className="wk-section-head wk-section-head-link"><Chevron /><span className="wk-section-title">Issue</span></div>
             <a className="wk-issue" href={issueUrl(item)} target="_blank" rel="noreferrer" data-testid="work-item-issue-link">
               <svg className="wk-issue-icon" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
@@ -83,7 +91,7 @@ export function WorkItemPage({ item, onRetry, retryFailed = false }: WorkItemPag
               <span className="wk-issue-title">{item.title} <span className="wk-num">#{item.issue}</span></span>
               <span className="wk-issue-meta">{item.repo} · labelled <code>{item.issueLabel}</code></span>
             </a>
-          </section>
+          </section>}
         </div>
       </div>
     </div>

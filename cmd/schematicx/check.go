@@ -4,16 +4,63 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
+	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/schedule"
 )
 
 const examplesDir = "examples"
 
-func check(folders []string, stdout, stderr io.Writer, logger *slog.Logger) int {
+type checkOptions struct {
+	// home is the --home flag; empty means check reads no config.
+	home string
+	now  func() time.Time
+}
+
+// checkSettings are what a home's config adds to check: the zone schedules run in, and the served repos when known.
+type checkSettings struct {
+	zone   *time.Location
+	served []string
+	hasCfg bool
+}
+
+func loadCheckSettings(flagHome string) (checkSettings, error) {
+	settings := checkSettings{zone: time.UTC}
+	if flagHome == "" {
+		return settings, nil
+	}
+	home, err := resolveHome(flagHome)
+	if err != nil {
+		return settings, err
+	}
+	cfg, err := config.Load(filepath.Join(home, "config.yaml"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return settings, nil
+	}
+	if err != nil {
+		return settings, err
+	}
+	settings.zone = cfg.ScheduleLocation()
+	settings.hasCfg = true
+	for _, repo := range cfg.Repos {
+		settings.served = append(settings.served, repo.GitHub)
+	}
+	return settings, nil
+}
+
+func check(opts checkOptions, folders []string, stdout, stderr io.Writer, logger *slog.Logger) int {
+	settings, err := loadCheckSettings(opts.home)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	if len(folders) == 0 {
 		entries, err := os.ReadDir(examplesDir)
 		if err != nil {
@@ -30,18 +77,46 @@ func check(folders []string, stdout, stderr io.Writer, logger *slog.Logger) int 
 	for _, folder := range folders {
 		logger.Debug("reading definition", "folder", folder)
 		def, err := definition.Read(folder)
+		if err == nil && settings.hasCfg {
+			if problems := definition.CheckRepos(def, settings.served); len(problems) > 0 {
+				err = problems
+			}
+		}
 		if err != nil {
 			printDefinitionError(stderr, folder, err)
 			code = 1
 			continue
 		}
 		fmt.Fprintf(stdout, "ok %s\n", folder)
+		printSchedules(stdout, def, opts.now(), settings.zone)
 		fmt.Fprintf(stdout, "labels %s:\n", folder)
 		for _, label := range definition.LabelNames(def) {
 			fmt.Fprintf(stdout, "  %s\n", label)
 		}
 	}
 	return code
+}
+
+// printSchedules writes the next three runs of each scheduled station, in RFC 3339 in zone.
+func printSchedules(w io.Writer, def definition.Definition, now time.Time, zone *time.Location) {
+	for _, factory := range def.Factories {
+		for _, station := range factory.Stations {
+			text := strings.TrimSpace(station.StartsOn.Schedule)
+			if text == "" {
+				continue
+			}
+			cron, err := schedule.Parse(text)
+			if err != nil {
+				continue
+			}
+			runs := cron.NextRuns(now, zone, 3)
+			times := make([]string, len(runs))
+			for i, run := range runs {
+				times[i] = run.In(zone).Format(time.RFC3339)
+			}
+			fmt.Fprintf(w, "schedule %s (%s, %s): %s\n", station.Name, text, zone, strings.Join(times, ", "))
+		}
+	}
 }
 
 // printDefinitionError writes each problem from definition.Read on its own line, with its file joined to folder.

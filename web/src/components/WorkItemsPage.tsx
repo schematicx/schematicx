@@ -35,7 +35,7 @@ function WorkItemRow({ item }: { item: WorkItemSummary }) {
     <a className={`wi-row wi-${ROW_LOOK[item.status]}`} data-testid={`work-item-row-${item.id}`} href={`#work-item/${item.id}`}>
       <span className="wi-mark"><StatusMark status={item.status} /></span>
       <span className="wi-text">
-        <span className="wi-title"><span className="wi-num">#{item.issue}</span> {item.title}</span>
+        <span className="wi-title">{!item.scheduledBy && <><span className="wi-num">#{item.issue}</span> </>}{item.title}</span>
         <span className="wi-sub">
           {item.repo}<span className="wi-dot"> · </span>{item.station}<span className="wi-dot"> · </span>{item.started}
         </span>

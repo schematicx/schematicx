@@ -7,7 +7,8 @@ import (
 	"time"
 )
 
-// WorkItem is one GitHub issue admitted into a factory, numbered within its factory's letter.
+// WorkItem is one GitHub issue admitted into a factory, or one item a station's schedule made, numbered within its
+// factory's letter.
 type WorkItem struct {
 	Factory string
 	// Letter is the factory's letter at admission; it stays even if the factory's letter changes.
@@ -21,6 +22,9 @@ type WorkItem struct {
 	IssueCreatedAt time.Time
 	Station        string
 	CreatedAt      time.Time
+	// ScheduledBy is the station whose schedule made the work item, which then has no issue: Issue is 0. It is empty
+	// for a work item admitted from an issue.
+	ScheduledBy string
 }
 
 // Ref is the work item's reference, its letter in upper case and its number: G-12.

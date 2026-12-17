@@ -13,7 +13,10 @@ export interface SignInLocked {
 /** One work item in GET /api/work-items. */
 export interface WorkItemWire {
   id: string;
+  /** 0 for a work item a station's schedule made. */
   issue: number;
+  /** The station whose schedule made the work item; absent for one made from an issue. */
+  scheduledBy?: string;
   title: string;
   repo: string;
   station: string;

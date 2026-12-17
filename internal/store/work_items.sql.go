@@ -7,6 +7,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 )
 
 const hasWorkItem = `-- name: HasWorkItem :one
@@ -27,8 +28,8 @@ func (q *Queries) HasWorkItem(ctx context.Context, arg HasWorkItemParams) (bool,
 
 const insertWorkItem = `-- name: InsertWorkItem :exec
 INSERT INTO work_items (
-    factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, scheduled_by
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertWorkItemParams struct {
@@ -43,6 +44,7 @@ type InsertWorkItemParams struct {
 	IssueCreatedAt string
 	Station        string
 	CreatedAt      string
+	ScheduledBy    sql.NullString
 }
 
 func (q *Queries) InsertWorkItem(ctx context.Context, arg InsertWorkItemParams) error {
@@ -58,12 +60,50 @@ func (q *Queries) InsertWorkItem(ctx context.Context, arg InsertWorkItemParams) 
 		arg.IssueCreatedAt,
 		arg.Station,
 		arg.CreatedAt,
+		arg.ScheduledBy,
 	)
 	return err
 }
 
+const lastTick = `-- name: LastTick :one
+SELECT last_tick FROM scheduled_ticks WHERE factory = ? AND station = ? AND repo = ?
+`
+
+type LastTickParams struct {
+	Factory string
+	Station string
+	Repo    string
+}
+
+func (q *Queries) LastTick(ctx context.Context, arg LastTickParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, lastTick, arg.Factory, arg.Station, arg.Repo)
+	var last_tick string
+	err := row.Scan(&last_tick)
+	return last_tick, err
+}
+
+const latestScheduledAtEnd = `-- name: LatestScheduledAtEnd :one
+SELECT w.ended AS at_end
+FROM work_items w
+WHERE w.factory = ? AND w.scheduled_by = ? AND w.repo = ?
+ORDER BY w.id DESC LIMIT 1
+`
+
+type LatestScheduledAtEndParams struct {
+	Factory     string
+	ScheduledBy sql.NullString
+	Repo        string
+}
+
+func (q *Queries) LatestScheduledAtEnd(ctx context.Context, arg LatestScheduledAtEndParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, latestScheduledAtEnd, arg.Factory, arg.ScheduledBy, arg.Repo)
+	var at_end int64
+	err := row.Scan(&at_end)
+	return at_end, err
+}
+
 const listWorkItems = `-- name: ListWorkItems :many
-SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made, pr_number, pr_url, wait_for, wait_next, wait_outcome, wait_run_id FROM work_items ORDER BY created_at DESC, id DESC
+SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made, pr_number, pr_url, wait_for, wait_next, wait_outcome, wait_run_id, scheduled_by, ended FROM work_items ORDER BY created_at DESC, id DESC
 `
 
 func (q *Queries) ListWorkItems(ctx context.Context) ([]WorkItem, error) {
@@ -96,6 +136,8 @@ func (q *Queries) ListWorkItems(ctx context.Context) ([]WorkItem, error) {
 			&i.WaitNext,
 			&i.WaitOutcome,
 			&i.WaitRunID,
+			&i.ScheduledBy,
+			&i.Ended,
 		); err != nil {
 			return nil, err
 		}
@@ -121,4 +163,26 @@ func (q *Queries) NextWorkItemNumber(ctx context.Context, letter string) (int64,
 	var last_number int64
 	err := row.Scan(&last_number)
 	return last_number, err
+}
+
+const setLastTick = `-- name: SetLastTick :exec
+INSERT INTO scheduled_ticks (factory, station, repo, last_tick) VALUES (?, ?, ?, ?)
+ON CONFLICT (factory, station, repo) DO UPDATE SET last_tick = excluded.last_tick
+`
+
+type SetLastTickParams struct {
+	Factory  string
+	Station  string
+	Repo     string
+	LastTick string
+}
+
+func (q *Queries) SetLastTick(ctx context.Context, arg SetLastTickParams) error {
+	_, err := q.db.ExecContext(ctx, setLastTick,
+		arg.Factory,
+		arg.Station,
+		arg.Repo,
+		arg.LastTick,
+	)
+	return err
 }

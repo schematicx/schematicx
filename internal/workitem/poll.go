@@ -37,6 +37,11 @@ type Trust interface {
 type Store interface {
 	HasWorkItem(ctx context.Context, repo string, issue int) (bool, error)
 	InsertWorkItem(ctx context.Context, w WorkItem) (int, error)
+	// LastTick is when station's schedule last ticked for repo in factory, and false when it never has.
+	LastTick(ctx context.Context, factory, station, repo string) (time.Time, bool, error)
+	SetLastTick(ctx context.Context, factory, station, repo string, at time.Time) error
+	// HasOpenScheduled reports whether the latest work item station scheduled on repo in factory has not ended.
+	HasOpenScheduled(ctx context.Context, factory, station, repo string) (bool, error)
 }
 
 // Poller admits labelled GitHub issues as work items.
@@ -54,6 +59,8 @@ type Poller struct {
 	Interval time.Duration
 	Logger   *slog.Logger
 	Now      func() time.Time
+	// Zone is where the stations' schedules read their wall-clock times; nil means UTC.
+	Zone *time.Location
 	// AfterPass, when set, runs at the end of every PollOnce, whatever its result.
 	AfterPass func(context.Context)
 
@@ -135,15 +142,16 @@ func (p *Poller) Run(ctx context.Context) {
 	}
 }
 
-// PollOnce lists, for each repo and factory, the open issues labelled factory:<key> and admits each new one at the
-// starting station whose label it carries. It carries on past a failing repo or factory and returns every failure,
-// except that GitHub being unreachable or refusing the token ends the poll at once and is kept as Problem; a poll
-// without failures clears Problem. This recreates the Kotlin AgentsScheduler.enter and its "Factory labels" rules,
-// reading GitHub only.
+// PollOnce first starts the work items of the station schedules that are due, then lists, for each repo and factory,
+// the open issues labelled factory:<key> and admits each new one at the starting station whose label it carries. It
+// carries on past a failing repo or factory and returns every failure, except that GitHub being unreachable or
+// refusing the token ends the poll at once and is kept as Problem; a poll without GitHub failures clears Problem. This
+// recreates the Kotlin AgentsScheduler.enter and its "Factory labels" rules.
 func (p *Poller) PollOnce(ctx context.Context) error {
 	if p.AfterPass != nil {
 		defer p.AfterPass(ctx)
 	}
+	scheduleErr := p.startDueStations(ctx)
 	var errs []error
 	skipped := map[string]bool{}
 	for _, repo := range p.Repos {
@@ -154,7 +162,7 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 			}
 			if problem := gitHubProblem(err); problem != nil && ctx.Err() == nil {
 				p.setProblem(problem)
-				return err
+				return errors.Join(scheduleErr, err)
 			}
 			errs = append(errs, err)
 		}
@@ -162,7 +170,7 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 	if len(errs) == 0 {
 		p.setProblem(nil)
 	}
-	return errors.Join(errs...)
+	return errors.Join(append([]error{scheduleErr}, errs...)...)
 }
 
 // pollFactory admits repo's new issues into f; skipped holds the ambiguous issues already logged in this poll, as

@@ -412,6 +412,35 @@ func TestOpenPR_FallsBackToTheImplementsBodyWhenClaudeFails(t *testing.T) {
 	}
 }
 
+func TestOpenPR_BodyOfAnItemWithoutAnIssueHasNoClosingLine(t *testing.T) {
+	tests := []struct {
+		name, script, want string
+	}{
+		{name: "with claude's summary", script: "echo Swept the branches.", want: "Swept the branches."},
+		{name: "with the fallback body", script: "exit 1", want: "This PR implements Sweep stale branches"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a scheduled G-1 without an issue at a station listing open_pr, and the case's PR summary claude
+			gh := &pullsGitHub{}
+			f := newScheduledFixture(t)
+			f.runner.Definition.Factories[0].Stations[0].Tools = []definition.Tool{{Name: "open_pr"}}
+			server := httptest.NewServer(gh)
+			t.Cleanup(server.Close)
+			f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+			fakePRSummary(t, tt.script)
+
+			// When the agent commits a file and calls open_pr
+			openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
+
+			// Then the PR's body has no Closes line
+			if got := postedPRBody(t, gh); got != tt.want {
+				t.Errorf("PR body = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 // pushFixture is a fixture whose implement station lists push_branch, reading the fake GitHub gh.
 func pushFixture(t *testing.T, gh *pullsGitHub) fixture {
 	t.Helper()

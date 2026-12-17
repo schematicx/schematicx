@@ -144,3 +144,27 @@ test("Given the fixtures' spawns-back scene with nothing left to wait on When it
   await waitFor(() => expect(bannerTitle()).toBe("Build is running"));
   expect(timeline().querySelectorAll(".tl-row.spawn.wk-tl-done")).toHaveLength(2);
 });
+
+test("Given the fixtures' list with the scheduled flag When it loads Then the scheduled row shows no issue number", async () => {
+  // Given
+  const hash = "#work-items/scheduled";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  const row = await screen.findByTestId("work-item-row-w-16");
+  expect(row.textContent).not.toContain("#0");
+});
+
+test("Given the fixtures' scheduled w-16 When its page opens Then the header says Scheduled · sweep", async () => {
+  // Given
+  const hash = "#work-item/w-16";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  expect((await screen.findByTestId("work-item-scheduled")).textContent).toBe("Scheduled · sweep");
+  expect(screen.queryByTestId("work-item-issue-link")).toBeNull();
+});

@@ -594,10 +594,13 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agen
 	if len(earlier) > 0 {
 		entry = earlier[0].Station
 	}
-	_, entered, _ := r.findStation(w.Factory, entry)
-	issue, err := NewEntry(KindIssue, IssueData{
-		Title: w.Title, Body: w.Body, Label: entered.StartsOn.Label, At: formatTime(started),
-	}, started)
+	label := ""
+	if w.Issue != 0 {
+		_, entered, _ := r.findStation(w.Factory, entry)
+		label = entered.StartsOn.Label
+	}
+	issue, err := NewEntry(KindIssue, IssueData{Title: w.Title, Body: w.Body, Label: label, At: formatTime(started)},
+		started)
 	if err != nil {
 		return 0, agentStart{}, fmt.Errorf("start run of %s: %w", w.Ref(), err)
 	}
@@ -911,7 +914,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	case start.spawn != nil:
 		args = claudeArgs(spawnedPrompt(station, *start.spawn), factory, station, mcpConfig)
 	default:
-		prompt := station.Prompt + "\n\n# " + w.Title + "\n\n" + w.Body + "\n\n"
+		prompt := station.Prompt + "\n\n" + issueBlock(w)
 		if start.handoff != nil {
 			prompt += handoffBlock(*start.handoff) + "\n\n"
 		}
@@ -1501,4 +1504,17 @@ func (r *Runner) now() time.Time {
 		return time.Now()
 	}
 	return r.Now()
+}
+
+// issueBlock is the part of the first prompt about w's issue; a scheduled item has none, so an <issue> block holds
+// only its title.
+func issueBlock(w workitem.WorkItem) string {
+	if w.Issue == 0 {
+		return "<issue>\n" + w.Title + "\n</issue>\n\n"
+	}
+	block := "# " + w.Title + "\n\n"
+	if w.Body != "" {
+		block += w.Body + "\n\n"
+	}
+	return block
 }

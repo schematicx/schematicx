@@ -27,9 +27,9 @@ func StationLabel(station string) string {
 
 // MoveLabels mirrors w's move from station from ("" at admission) to station to on its issue: it adds to's label, then
 // removes from's. Like the Kotlin LabelMirror.move, a failing call is logged and swallowed, since labels only mirror
-// the store and the next move adds its label again. A nil labels does nothing.
+// the store and the next move adds its label again. A nil labels, or a work item with no issue, does nothing.
 func MoveLabels(ctx context.Context, labels Labeler, log *slog.Logger, w WorkItem, from, to string) {
-	if labels == nil {
+	if labels == nil || w.Issue == 0 {
 		return
 	}
 	added := StationLabel(to)

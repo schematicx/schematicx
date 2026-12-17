@@ -143,6 +143,7 @@ func newPoller(client *github.Client, opts startOptions, cfg config.Config, def 
 		Interval:   opts.pollInterval,
 		Logger:     logger,
 		Now:        time.Now,
+		Zone:       cfg.ScheduleLocation(),
 	}
 }
 
@@ -190,6 +191,14 @@ func newGitHubClient(opts startOptions) *github.Client {
 	return &github.Client{BaseURL: opts.githubURL, HTTP: &http.Client{Timeout: 30 * time.Second}, Tokens: tokens}
 }
 
+func servedRepos(cfg config.Config) []string {
+	served := make([]string, len(cfg.Repos))
+	for i, repo := range cfg.Repos {
+		served[i] = repo.GitHub
+	}
+	return served
+}
+
 // serveHome serves until ctx is done, then shuts the server down and returns 0; listen opens the config's address.
 func serveHome(ctx context.Context, opts startOptions, listen func(addr string) (net.Listener, error),
 	stdout, stderr io.Writer, logger *slog.Logger,
@@ -210,6 +219,11 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		return 2
 	}
 	def, err := definition.Read(cfg.Definition)
+	if err == nil {
+		if problems := definition.CheckRepos(def, servedRepos(cfg)); len(problems) > 0 {
+			err = problems
+		}
+	}
 	if err != nil {
 		printDefinitionError(stderr, cfg.Definition, err)
 		return 2
