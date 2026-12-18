@@ -207,6 +207,64 @@ func TestFinish_IsRefusedAtAStationListingOpenPRWithoutAnOpenPR(t *testing.T) {
 	}
 }
 
+// closedAfterOpenGitHub is a pullsGitHub that, once PR #12 is opened, answers it with state and merged.
+type closedAfterOpenGitHub struct {
+	*pullsGitHub
+	merged bool
+}
+
+func (g closedAfterOpenGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet && len(g.posts()) > 0 {
+		_ = json.NewEncoder(w).Encode([]map[string]any{ghPull(12, "closed", g.merged)})
+		return
+	}
+	g.pullsGitHub.ServeHTTP(w, r)
+}
+
+func TestFinish_AtAStationListingOpenPRTakesAMergedPRAndRefusesAClosedOne(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		merged bool
+		want   string
+	}{
+		{name: "merged", merged: true},
+		{
+			name: "closed without merging",
+			want: "this station needs an open PR before finish: call open_pr; PR #12 is no longer open",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a station listing open_pr, a claude that commits, calls open_pr and finishes, and a GitHub
+			// whose PR #12, once opened, is closed, merged or not
+			f := newFixture(t, "")
+			station := &f.runner.Definition.Current().Factories[0].Stations[0]
+			station.Tools = append(station.Tools, definition.Tool{Name: "open_pr"})
+			server := httptest.NewServer(closedAfterOpenGitHub{pullsGitHub: &pullsGitHub{}, merged: tt.merged})
+			t.Cleanup(server.Close)
+			f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+			dir := t.TempDir()
+			finishOut := filepath.Join(dir, "finish")
+			fakeClaudeStream(t, "success.jsonl", commitScript(filepath.Join(dir, "head"))+
+				"\ntool open_pr '{}' '"+filepath.Join(dir, "pr")+"'\n"+
+				"finish '{\"summary\":\"PR #12 was merged on GitHub.\",\"short\":\"pr merged\"}' '"+finishOut+"'")
+
+			// When the runner runs once
+			if err := f.runner.RunOnce(t.Context()); err != nil {
+				t.Fatalf("RunOnce: %v", err)
+			}
+
+			// Then finish is accepted for the merged PR and refused for the closed one
+			answer := readToolAnswer(t, finishOut)
+			if tt.want == "" && answer.IsError {
+				t.Errorf("finish answer = %+v, want it accepted", answer)
+			}
+			if tt.want != "" && (!answer.IsError || answer.Content[0].Text != tt.want) {
+				t.Errorf("finish answer = %+v, want the refusal %q", answer, tt.want)
+			}
+		})
+	}
+}
+
 func TestOpenPR_RefusesWithoutPushingOrOpening(t *testing.T) {
 	tests := []struct {
 		name   string

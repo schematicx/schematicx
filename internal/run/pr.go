@@ -247,7 +247,7 @@ func (s ToolSet) prTarget(ctx context.Context) (prTarget, string) {
 }
 
 // needsOpenPR is why a finish at a station listing open_pr is refused, or "" when the work item's stored PR is open
-// or the station does not list open_pr.
+// or merged, or the station does not list open_pr. A merged PR passes so a station can finish once a person merged it.
 func (s ToolSet) needsOpenPR(ctx context.Context) (string, error) {
 	if !slices.ContainsFunc(s.station.Tools, func(t definition.Tool) bool { return t.Name == openPRName }) {
 		return "", nil
@@ -271,7 +271,7 @@ func (s ToolSet) needsOpenPR(ctx context.Context) (string, error) {
 	if err != nil {
 		return refusal + "; could not read GitHub: " + firstLine(err.Error(), err), nil
 	}
-	if pr == nil || pr.Number != number || pr.State != "open" {
+	if pr == nil || pr.Number != number || (pr.State != "open" && !pr.Merged) {
 		return fmt.Sprintf("%s; PR #%d is no longer open", refusal, number), nil
 	}
 	return "", nil
