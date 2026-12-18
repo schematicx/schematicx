@@ -23,8 +23,11 @@ const KNOWN_DRIFT = {
   // Until the old client becomes the design: the old Issues page's rows and filter row differ from Go's design (2.873%
   // in CI).
   "work-items-github-error": 4.31,
-  // Until the Work item page's port: its not-found title differs from the design's (0.061% in CI).
-  "work-item-not-found": 0.09,
+  // The old client's Work item page has its own not-found title, unlike Go's design (0.037% on the build agents' machine).
+  "work-item-not-found": 0.057,
+  // The old client's Work item page opened from a floor's chip: its header, banner and Issue section differ from Go's
+  // design (1.232% on the build agents' machine).
+  "work-item-from-overview": 1.85,
   // Until the Overview page's port: the running station's w-11 and w-14 chips differ from the design's (0.023% in CI).
   "overview": 0.035,
   "overview-station": 0.035,
@@ -80,6 +83,12 @@ const PORTED = [
   "ticket-9-long-title",
   "ticket-51-long-title-cut",
   "ticket-127-done",
+  "ticket-12-spawns-back",
+  "ticket-118-back-building",
+  "ticket-118-back-floor",
+  "ticket-118-back-activity",
+  "ticket-140-back-issues",
+  "ticket-57-from-inbox",
 ];
 
 const { values } = parseArgs({ options: { reference: { type: "string" }, ported: { type: "string" }, "old-states": { type: "string" }, out: { type: "string" } } });

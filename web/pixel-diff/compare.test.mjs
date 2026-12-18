@@ -742,6 +742,17 @@ describe("live address", () => {
     // Then
     assert.equal(address, url);
   });
+
+  test("Given a ported state with scenes on the old world When building the live address Then the query names the scenes and the world", () => {
+    // Given
+    const state = { scene: ["spawns-back"], route: "", world: "old" };
+
+    // When
+    const address = liveAddress(url, state);
+
+    // Then
+    assert.equal(address, `${url}?scene=spawns-back&world=old`);
+  });
 });
 
 describe("local limits", () => {

@@ -114,7 +114,9 @@ async function prepare(browser, url, { side, theme, scene, expect, route, start 
   await context.clock.pauseAt(start + 1000);
   const page = await context.newPage();
   if (side === "live") liveWatchers.set(page, watchPageErrors(page));
-  await page.goto(side === "live" || PORTED ? liveAddress(url, { scene, route }) : url);
+  // The ported live page asks for the old world on the building and floors too, as the old fixture page has it.
+  const world = PORTED && side === "live" ? "old" : undefined;
+  await page.goto(side === "live" || PORTED ? liveAddress(url, { scene, route, world }) : url);
   if (side === "ref" && !PORTED) {
     try {
       await page.locator(expectSelector(expect)).first().waitFor({ state: "attached", timeout: 10_000 });

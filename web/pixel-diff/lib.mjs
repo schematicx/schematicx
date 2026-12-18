@@ -39,10 +39,11 @@ export function findStateSet(reference, { repoRoot, statesDir }) {
   return existsSync(stateSetPath) ? stateSetPath : undefined;
 }
 
-// The live page's address for a state: the fixture scenes it needs, then the state's route.
+// The live page's address for a state: the fixture scenes it needs and its world, then the state's route.
 // The client routes by hash like the design, so both pages open at the same route.
-export function liveAddress(url, { scene, route = "" }) {
-  return (scene?.length ? `${url}?scene=${scene.map(encodeURIComponent).join(",")}` : url) + route;
+export function liveAddress(url, { scene, route = "", world }) {
+  const query = [...(scene?.length ? [`scene=${scene.map(encodeURIComponent).join(",")}`] : []), ...(world ? [`world=${world}`] : [])];
+  return (query.length ? `${url}?${query.join("&")}` : url) + route;
 }
 
 // The target a click, hover or type step acts on; a goto step has none.

@@ -94,6 +94,8 @@ export interface FloorView {
   left: string;
   right: string;
   top: string;
+  /** The floor's whole outline, which takes the pointer for the floor between its station targets. */
+  hit: string;
   /** One block per agent station and per wait station holding an open work item, in definition order. */
   blocks: BlockView[];
   tick: { x1: number; x2: number; y: number };
@@ -154,6 +156,7 @@ export function buildingView(floors: FloorStations[]): BuildingView {
       left: pointsOf([project(0, D, top), project(W, D, top), project(W, D, z), project(0, D, z)]),
       right: pointsOf([project(W, 0, top), project(W, D, top), project(W, D, z), project(W, 0, z)]),
       top: pointsOf([project(0, 0, top), project(W, 0, top), project(W, D, top), project(0, D, top)]),
+      hit: pointsOf([project(0, 0, top), project(W, 0, top), project(W, 0, z), project(W, D, z), project(0, D, z), project(0, D, top)]),
       blocks,
       tick: { x1: Math.round(lx + 4), x2: Math.round(lx + 20), y: Math.round(ly) },
       stats: floorStats(workItems),
