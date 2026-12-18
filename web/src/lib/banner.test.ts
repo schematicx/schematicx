@@ -291,6 +291,56 @@ test("Given Merge held on GitHub until its PR is merged When the Overview's bann
   });
 });
 
+test("Given Merge held on GitHub for a reply on its PR When the Overview's banner is read Then it asks for a reply on GitHub", () => {
+  // Given
+  const held: WorkItem = { ...MERGE_HELD, waitingFor: "person_reply" };
+  const stations: StationInfo[] = [{ name: "merge", title: "Merge", agent: true, waitsFor: "person_reply" }];
+
+  // When
+  const banner = overviewBanner(held, stations);
+
+  // Then
+  expect(banner).toEqual({
+    tone: "need",
+    title: "Merge is waiting for you",
+    body: "Reply in a review thread on PR #141 on GitHub, and Merge goes on.",
+    primary: { kind: "pr", label: "Open PR #141", url: "https://github.com/example-org/schematicx/pull/141" },
+    secondary: { kind: "open", label: "Open Merge", station: "merge", agent: 1 },
+  });
+});
+
+test("Given a running Build whose Review spawn failed When the Overview's banner is read Then it offers no retry", () => {
+  // Given
+  const running: WorkItem = {
+    ...MERGE_HELD,
+    route: ["build", "review"],
+    currentStation: "build",
+    currentTitle: "Build",
+    status: "running",
+    stations: {
+      build: { state: "running", session: "build/1", startedAt: Date.UTC(2026, 10, 2, 10, 0) },
+      review: { state: "failed", session: "review/1", startedAt: Date.UTC(2026, 10, 2, 10, 20) },
+    },
+    agents: [
+      { station: "build", number: 1, state: "running", session: "build/1", startedAt: Date.UTC(2026, 10, 2, 10, 0) },
+      { station: "review", number: 1, state: "failed", session: "review/1", startedAt: Date.UTC(2026, 10, 2, 10, 20), parent: { station: "build", number: 1 } },
+    ],
+  };
+  delete running.waitingOn;
+  delete running.waitingFor;
+  delete running.waitingPr;
+  const stations: StationInfo[] = [
+    { name: "build", title: "Build", agent: true },
+    { name: "review", title: "Review", agent: true },
+  ];
+
+  // When
+  const banner = overviewBanner(running, stations);
+
+  // Then
+  expect([banner.primary?.kind, banner.secondary?.kind]).not.toContain("retry");
+});
+
 test("Given a done work item that merged at a station with no role When the Overview's banner is read Then it opens that station", () => {
   // Given
   const done: WorkItem = {

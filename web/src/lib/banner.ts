@@ -83,7 +83,7 @@ export interface Banner {
 
 const SPEC_PR_WAITS = new Set(["spec_pr_merged", "spec_pr_approved"]);
 // The waits where Review has approved the PR and the person's step on GitHub lets the merge go on; the old client
-// gave such a station the merge role.
+// gave such a station the merge role. pr_merged keeps the old approval copy while old-client.html is the design.
 const APPROVAL_WAITS: ReadonlySet<string> = new Set(["person_approval", "pr_merged"]);
 const ENDED: ReadonlySet<AgentState> = new Set(["done", "failed"]);
 
@@ -130,7 +130,8 @@ export function overviewBanner(workItem: WorkItem, stations: StationInfo[]): Ban
     return number === undefined || url === null ? null : { kind: "pr", label: `Open PR #${number}`, url };
   };
   const waiting = stationIn(workItem, "waiting");
-  const failed = stationIn(workItem, "failed");
+  // Retry looks only at the work item's main line, so a failed spawn under a running spawner offers none.
+  const failed = workItem.status === "failed" ? stationIn(workItem, "failed") : undefined;
   const running = stationIn(workItem, "running");
 
   if (workItem.status === "closed") {
@@ -144,6 +145,11 @@ export function overviewBanner(workItem: WorkItem, stations: StationInfo[]): Ban
       ? "The spec is written. Review and approve it on GitHub; the factory merges it after your approval."
       : "The spec is written. Review and merge it on GitHub; the factory never merges spec PRs.";
     return banner("need", number === undefined ? `${name(spec)} PR needs your review` : `${name(spec)} PR #${number} needs your review`, body, pr(number), open(spec));
+  }
+  if (waitingInfo !== undefined && workItem.waitingOn === "github" && waitingInfo.waitsFor === "person_reply") {
+    const number = workItem.waitingPr;
+    const s = newestName(waitingInfo.name);
+    return banner("need", `${s} is waiting for you`, `Reply in a review thread on ${number === undefined ? "the PR" : `PR #${number}`} on GitHub, and ${s} goes on.`, pr(number), open(waitingInfo.name));
   }
   if (waitingInfo !== undefined && ((waitingInfo.waitsFor !== undefined && APPROVAL_WAITS.has(waitingInfo.waitsFor)) || waitingInfo.role === "merge")) {
     const number = workItem.waitingPr;
