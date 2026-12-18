@@ -573,19 +573,20 @@ describe("design reference run", { skip: reason ? `pixel-diff tests did NOT run:
 
   test("Given a state far above the design check's limit When running check-design on that reference Then it exits 1 with the state's FAIL line last", async () => {
     // Given
-    const args = [path.join(here, "check-design.mjs"), "--reference", designFile];
+    // An empty ported list keeps the old client's states, and their flakes, out of a test about one failing state.
+    const args = [path.join(here, "check-design.mjs"), "--reference", designFile, "--ported", ""];
 
     // When
-    // check-design.mjs takes no --out, so the temp dir moves into this run's own output to leave the default untouched.
+    // Keep temporary output inside this run's directory to leave the default untouched.
     const env = { ...process.env, TMPDIR: out, TMP: out, TEMP: out };
     const result = await run(process.execPath, args, { env, maxBuffer: 64 * 1024 * 1024 }).then(
-      ({ stderr }) => ({ code: 0, lines: stderr.trimEnd().split("\n") }),
-      (error) => ({ code: error.code, lines: error.stderr.trimEnd().split("\n") }),
+      ({ stderr }) => ({ code: 0, stderr }),
+      (error) => ({ code: error.code, stderr: error.stderr }),
     );
 
     // Then
-    assert.equal(result.code, 1);
-    assert.match(result.lines.at(-1), /^FAIL dark other \d+(?:\.\d+)?% against design\/00-stub-\d+\.html$/);
+    assert.equal(result.code, 1, result.stderr);
+    assert.match(result.stderr.trimEnd().split("\n").at(-1), /^FAIL dark other \d+(?:\.\d+)?% against design\/00-stub-\d+\.html$/, result.stderr);
   });
 });
 
