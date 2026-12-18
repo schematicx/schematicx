@@ -2,15 +2,18 @@
 package activity
 
 import (
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // Limit is the most events one answer of the feed holds; older ones are cut.
 const Limit = 500
 
-// Kind is what happened. Merged and Need are named for the feed's full set; only Moved and Fail are derived so far.
+// Kind is what happened.
 type Kind string
 
 // The kinds of event, as the client names them.
@@ -22,17 +25,22 @@ const (
 )
 
 // Event is one thing that happened to a work item at At. A Moved event went from Station to To; a Fail event failed
-// at Station for Reason.
+// at Station for Reason; a Merged event merged pull request PR. A Need event is either an agent at Station asking
+// Question, or the work item held at the wait station Station until WaitFor, a waits_for value, happens.
 type Event struct {
-	At      time.Time
-	Kind    Kind
-	Item    workitem.WorkItem
-	Station string
-	To      string
-	Reason  string
+	At       time.Time
+	Kind     Kind
+	Item     workitem.WorkItem
+	Station  string
+	To       string
+	Reason   string
+	PR       int
+	Question string
+	WaitFor  string
 }
 
-// Text is the sentence that tells the event, such as "moved from build to review".
+// Text is the sentence that tells the event, such as "moved from build to review"; a question is told by its first
+// line.
 func (e Event) Text() string {
 	switch e.Kind {
 	case Moved:
@@ -42,7 +50,28 @@ func (e Event) Text() string {
 			return "failed at " + e.Station
 		}
 		return "failed at " + e.Station + ": " + e.Reason
+	case Merged:
+		return "merged PR #" + strconv.Itoa(e.PR)
+	case Need:
+		if e.WaitFor != "" {
+			return "waits at " + e.Station + " for " + waitedFor(e.WaitFor)
+		}
+		first, _, _ := strings.Cut(e.Question, "\n")
+		return strings.TrimSpace(first)
 	default:
 		return string(e.Kind)
+	}
+}
+
+func waitedFor(waitFor string) string {
+	switch waitFor {
+	case run.WaitPRMerged:
+		return "its PR to be merged"
+	case run.WaitPersonApproval:
+		return "your approval of its PR"
+	case run.WaitPersonReply:
+		return "your reply on its PR"
+	default:
+		return waitFor
 	}
 }

@@ -249,14 +249,23 @@ RFC 3339 time` or `to is not an RFC 3339 time`, and a `from` after `to` answers 
 { "events": [{ at, kind, workItem, factory, repo, issueNumber?, title, text }], "more": bool }
 ```
 
-Events are derived from runs, so no separate record can drift from them; a spawned agent's run gives none. A failed
-run is a `fail` event, with `text` like `failed at build: claude exited 1` (the station and the failure reason, left
-out when empty). A done run whose `next` names another station is a `moved` event, `moved from build to review`. Both
-are at the run's end, in UTC. `workItem` is the work item's reference (`G-12`), as `#work-item/<ref>` opens it,
-`factory` its factory's key and `issueNumber` its issue, left out for a scheduled work item. `kind` is one of `merged`,
-`moved`, `need` or `fail`; only `moved` and `fail` are told so far.
+Events are derived from what Go stores, so no separate record can drift from it; a spawned agent's run gives none.
+`kind` is one of:
 
-The answer holds at most the 500 newest events, ordered by `at`, then the newest run first; `more` is `true` when
+- `fail`: a failed run, at its end, with `text` like `failed at build: claude exited 1` (the station and the failure
+  reason, left out when empty).
+- `moved`: a done run whose `next` names another station, at its end, `moved from build to review`.
+- `merged`: a pull request whose merge was measured, at its merge, `merged PR #42`. Each PR is told once, on the first
+  work item that has it.
+- `need`: an agent's question, at its asking, with the question's first line as `text`; or a work item held at a wait
+  station, at the end of the run that finished there, with `text` like `waits at merge for its PR to be merged` (or
+  `for your approval of its PR`, `for your reply on its PR`). Only a current hold is told: Go keeps no record of a hold
+  once it has cleared.
+
+All are in UTC. `workItem` is the work item's reference (`G-12`), as `#work-item/<ref>` opens it, `factory` its
+factory's key and `issueNumber` its issue, left out for a scheduled work item.
+
+The answer holds at most the 500 newest events, ordered by `at`, newest first, across kinds; `more` is `true` when
 older ones were cut. The optional `since` is an RFC 3339 time and keeps only events at or after it; one that is not an
 RFC 3339 time answers 400 `since is not an RFC 3339 time`.
 

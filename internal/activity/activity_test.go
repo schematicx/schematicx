@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/schematicx/schematicx/internal/activity"
+	"github.com/schematicx/schematicx/internal/run"
 )
 
 func TestEventText_TellsEachKindInASentence(t *testing.T) {
@@ -19,6 +20,32 @@ func TestEventText_TellsEachKindInASentence(t *testing.T) {
 			"failed at build: timed out",
 		},
 		{"failed without a reason", activity.Event{Kind: activity.Fail, Station: "build"}, "failed at build"},
+		{"merged", activity.Event{Kind: activity.Merged, PR: 42}, "merged PR #42"},
+		{
+			"a question, by its first line",
+			activity.Event{Kind: activity.Need, Station: "build", Question: "Which label?\nThe issue names two."},
+			"Which label?",
+		},
+		{
+			"a hold for a merge",
+			activity.Event{Kind: activity.Need, Station: "merge", WaitFor: run.WaitPRMerged},
+			"waits at merge for its PR to be merged",
+		},
+		{
+			"a hold for an approval",
+			activity.Event{Kind: activity.Need, Station: "review", WaitFor: run.WaitPersonApproval},
+			"waits at review for your approval of its PR",
+		},
+		{
+			"a hold for a reply",
+			activity.Event{Kind: activity.Need, Station: "review", WaitFor: run.WaitPersonReply},
+			"waits at review for your reply on its PR",
+		},
+		{
+			"a hold for an unknown value",
+			activity.Event{Kind: activity.Need, Station: "ship", WaitFor: "launch"},
+			"waits at ship for launch",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Given an event of the kind
@@ -27,7 +54,7 @@ func TestEventText_TellsEachKindInASentence(t *testing.T) {
 			// When telling it
 			got := e.Text()
 
-			// Then the sentence names its stations and reason
+			// Then the sentence tells what happened
 			if got != tc.want {
 				t.Errorf("Text() = %q, want %q", got, tc.want)
 			}

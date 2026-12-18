@@ -11,6 +11,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/activity"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/usage"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -255,5 +256,166 @@ func TestActivity_AnswersAnEmptyListWithoutEvents(t *testing.T) {
 	// Then it answers an empty events array
 	if body != `{"events":[],"more":false}` {
 		t.Errorf("body = %s, want an empty events array", body)
+	}
+}
+
+// setActivityPR gives letter-1 pull request number through a running run, which itself tells no event.
+func setActivityPR(t *testing.T, f fixture, letter string, number int, at time.Time) {
+	t.Helper()
+	runID := startActivityRun(t, f, letter, at)
+	if err := f.store.SetPullRequest(t.Context(), runID, number, "https://github.com/acme/widgets/pull/1"); err != nil {
+		t.Fatalf("set PR: %v", err)
+	}
+}
+
+func mergeActivityPR(t *testing.T, f fixture, number int, at time.Time) {
+	t.Helper()
+	err := f.store.RecordPullRequestSize(t.Context(), usage.PullRequestSize{
+		Repo: "acme/widgets", Number: number, MergeCommit: "abc123", Title: "PR", MergedAt: at, ChangedLines: 10,
+	})
+	if err != nil {
+		t.Fatalf("record size: %v", err)
+	}
+}
+
+func askActivityQuestion(t *testing.T, f fixture, letter, question string, at time.Time) {
+	t.Helper()
+	runID := startActivityRun(t, f, letter, at.Add(-time.Minute))
+	asked := entry(t, run.KindQuestion, run.QuestionData{Text: question, At: at.Format(time.RFC3339)}, at)
+	if _, _, err := f.store.ParkRun(t.Context(), runID, asked, question); err != nil {
+		t.Fatalf("park run: %v", err)
+	}
+}
+
+func TestActivity_AnswersOneMergedEventAtTheMergeOfAMeasuredPR(t *testing.T) {
+	// Given G-1 with PR #42 merged an hour ago, and W-1 with PR #43 not merged
+	f := newServer(t)
+	insertActivityItem(t, f, "gizmo", "G", 3)
+	insertActivityItem(t, f, "widget", "W", 4)
+	setActivityPR(t, f, "G", 42, start.Add(-2*time.Hour))
+	setActivityPR(t, f, "W", 43, start.Add(-2*time.Hour))
+	mergeActivityPR(t, f, 42, start.Add(-time.Hour))
+
+	// When getting the activity
+	_, got := getActivity(t, f, nil)
+
+	// Then it answers G-1's merge alone, at the merge
+	want := []activityEventWire{{
+		At: "2026-12-16T08:00:00Z", Kind: "merged", WorkItem: "G-1", Factory: "gizmo", Repo: "acme/widgets",
+		IssueNumber: 3, Title: "Work item G", Text: "merged PR #42",
+	}}
+	if diff := cmp.Diff(want, got.Events); diff != "" {
+		t.Errorf("events (-want +got):\n%s", diff)
+	}
+}
+
+func TestActivity_AnswersAnAgentsQuestionAsANeedEventByItsFirstLine(t *testing.T) {
+	// Given G-1 whose build agent asked a two-line question an hour ago
+	f := newServer(t)
+	insertActivityItem(t, f, "gizmo", "G", 3)
+	askActivityQuestion(t, f, "G", "Which label?\nThe issue names two.", start.Add(-time.Hour))
+
+	// When getting the activity
+	_, got := getActivity(t, f, nil)
+
+	// Then it answers one need event at the question's time, told by its first line
+	want := []activityEventWire{{
+		At: "2026-12-16T08:00:00Z", Kind: "need", WorkItem: "G-1", Factory: "gizmo", Repo: "acme/widgets",
+		IssueNumber: 3, Title: "Work item G", Text: "Which label?",
+	}}
+	if diff := cmp.Diff(want, got.Events); diff != "" {
+		t.Errorf("events (-want +got):\n%s", diff)
+	}
+}
+
+func TestActivity_AnswersAWorkItemHeldAtAWaitStationAsANeedEventAtTheRunsEnd(t *testing.T) {
+	// Given G-1 whose build run finished into merge, a wait station for pr_merged, an hour ago
+	f := newServer(t)
+	insertActivityItem(t, f, "gizmo", "G", 3)
+	runID := startActivityRun(t, f, "G", start.Add(-2*time.Hour))
+	ended := start.Add(-time.Hour)
+	finish := run.Finish{Summary: "Built.", Short: "built", Outcome: "built", Next: "merge"}
+	done := entry(t, run.KindDone, run.EndData{At: ended.Format(time.RFC3339), Text: finish.Short}, ended)
+	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish,
+		run.WaitStation{WaitFor: run.WaitPRMerged, Next: "deploy"}, ended); err != nil {
+		t.Fatalf("finish build: %v", err)
+	}
+
+	// When getting the activity
+	_, got := getActivity(t, f, nil)
+
+	// Then it answers the hold at merge as a need event at the run's end, beside the move into merge
+	var need []activityEventWire
+	for _, e := range got.Events {
+		if e.Kind == "need" {
+			need = append(need, e)
+		}
+	}
+	want := []activityEventWire{{
+		At: "2026-12-16T08:00:00Z", Kind: "need", WorkItem: "G-1", Factory: "gizmo", Repo: "acme/widgets",
+		IssueNumber: 3, Title: "Work item G", Text: "waits at merge for its PR to be merged",
+	}}
+	if diff := cmp.Diff(want, need); diff != "" {
+		t.Errorf("need events (-want +got):\n%s", diff)
+	}
+}
+
+func TestActivity_InterleavesEveryKindNewestFirst(t *testing.T) {
+	// Given a failure four hours ago, a merge two hours ago, a question three hours ago and a move an hour ago, on three
+	// work items
+	f := newServer(t)
+	insertActivityItem(t, f, "gizmo", "G", 3)
+	insertActivityItem(t, f, "widget", "W", 4)
+	insertActivityItem(t, f, "gizmo", "Q", 5)
+	failActivityRun(t, f, "G", start.Add(-4*time.Hour))
+	setActivityPR(t, f, "G", 42, start.Add(-4*time.Hour))
+	mergeActivityPR(t, f, 42, start.Add(-2*time.Hour))
+	askActivityQuestion(t, f, "Q", "Which label?", start.Add(-3*time.Hour))
+	finishActivityRun(t, f, "W", "review", start.Add(-time.Hour))
+
+	// When getting the activity
+	_, got := getActivity(t, f, nil)
+
+	// Then it answers the move, the merge, the question and the failure, in that order
+	var kinds []string
+	for _, e := range got.Events {
+		kinds = append(kinds, e.At+" "+e.Kind)
+	}
+	want := []string{
+		"2026-12-16T08:00:00Z moved", "2026-12-16T07:00:00Z merged", "2026-12-16T06:00:00Z need",
+		"2026-12-16T05:00:00Z fail",
+	}
+	if diff := cmp.Diff(want, kinds); diff != "" || got.More {
+		t.Errorf("events (-want +got):\n%s more = %v", diff, got.More)
+	}
+}
+
+func TestActivity_CutsTheOldestEventsAcrossKindsAtTheCap(t *testing.T) {
+	// Given a question older than all, then two fewer failures than the cap a minute apart, then a merge newer than all
+	f := newServer(t)
+	insertActivityItem(t, f, "gizmo", "G", 3)
+	insertActivityItem(t, f, "gizmo", "Q", 5)
+	oldest := start.Add(-time.Duration(activity.Limit+1) * time.Minute)
+	askActivityQuestion(t, f, "Q", "Which label?", oldest)
+	for i := range activity.Limit - 1 {
+		failActivityRun(t, f, "G", oldest.Add(time.Duration(i+1)*time.Minute))
+	}
+	setActivityPR(t, f, "G", 42, oldest)
+	mergeActivityPR(t, f, 42, start)
+
+	// When getting the activity
+	_, got := getActivity(t, f, nil)
+
+	// Then it answers the cap's number of events, the merge first, the question cut, and more
+	if len(got.Events) != activity.Limit || !got.More {
+		t.Fatalf("events = %d, more = %v; want %d and true", len(got.Events), got.More, activity.Limit)
+	}
+	if first := got.Events[0].Kind; first != "merged" {
+		t.Errorf("first event is %s, want the merge", first)
+	}
+	for _, e := range got.Events {
+		if e.Kind == "need" {
+			t.Errorf("the question at %s is answered, want it cut", e.At)
+		}
 	}
 }
