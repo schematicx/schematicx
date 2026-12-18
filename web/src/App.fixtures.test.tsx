@@ -754,36 +754,41 @@ test.each([
   await waitFor(shows);
 });
 
+// Opens `hash` against the fixtures page's own server, which answers the old world on #inbox.
+function renderFixturesPage(hash: string) {
+  window.location.hash = hash;
+  render(<App api={fakeApi(parseRoute(hash))} />);
+}
+
 async function listedInbox() {
   await screen.findByTestId("page-inbox");
   return within(screen.getByTestId("inbox-list")).queryAllByTestId(/^inbox-row-/);
 }
 
-// The fixtures' w-9 waits for its merge with the status done, which Go never sends with waitingFor, so it is not listed.
 test("Given the fixtures' inbox route When it opens Then it lists exactly the waiting work items, newest first, and no running one", async () => {
   // Given
   const hash = ROUTES.find((route) => route.name === "inbox")!.hash;
 
   // When
-  renderFixtures(hash);
+  renderFixturesPage(hash);
 
   // Then
   const rows = await listedInbox();
-  expect(rows.map((row) => row.dataset.testid)).toEqual(["inbox-row-w-15", "inbox-row-w-11", "inbox-row-w-7"]);
-  expect(screen.queryByTestId("inbox-row-w-13")).toBeNull();
+  expect(rows.map((row) => row.dataset.testid)).toEqual(["inbox-row-C-42", "inbox-row-B-57", "inbox-row-C-39", "inbox-row-C-140"]);
+  expect(screen.queryByTestId("inbox-row-C-118")).toBeNull();
 });
 
-test("Given the fixtures' inbox route When the row of w-11 is clicked Then its work item opens with the way back to Work items", async () => {
+test("Given the fixtures' inbox route When the row of C-39 is clicked Then its work item opens with the way back to Work items", async () => {
   // Given
   const hash = ROUTES.find((route) => route.name === "inbox")!.hash;
-  renderFixtures(hash);
+  renderFixturesPage(hash);
   await listedInbox();
 
   // When
-  fireEvent.click(screen.getByTestId("inbox-row-w-11"));
+  fireEvent.click(screen.getByTestId("inbox-row-C-39"));
 
   // Then
-  await waitFor(() => expect(window.location.hash).toBe("#work-item/w-11/back=issues"));
+  await waitFor(() => expect(window.location.hash).toBe("#work-item/C-39/back=issues"));
 });
 
 test("Given the fixtures' inbox route When it opens Then each row's icon shows its factory's letter", async () => {
@@ -791,25 +796,25 @@ test("Given the fixtures' inbox route When it opens Then each row's icon shows i
   const hash = ROUTES.find((route) => route.name === "inbox")!.hash;
 
   // When
-  renderFixtures(hash);
+  renderFixturesPage(hash);
 
   // Then
   const rows = await listedInbox();
-  await waitFor(() => expect(rows.map((row) => row.querySelector(".ficon")?.textContent)).toEqual(["M", "F", "F"]));
+  await waitFor(() => expect(rows.map((row) => row.querySelector(".ficon")?.textContent)).toEqual(["C", "B", "C", "C"]));
 });
 
 test("Given the fixtures' inbox route with the factories offline When it opens Then it still lists the waiting work items", async () => {
   // Given
   const hash = ROUTES.find((route) => route.name === "inbox")!.hash;
   window.location.hash = hash;
-  const api = { ...goSampleApi(parseRoute(hash)), getFactories: async () => ({ kind: "offline" as const }) };
+  const api = { ...fakeApi(parseRoute(hash)), getFactories: async () => ({ kind: "offline" as const }) };
 
   // When
   render(<App api={api} />);
 
   // Then
   const rows = await listedInbox();
-  expect(rows.map((row) => row.dataset.testid)).toEqual(["inbox-row-w-15", "inbox-row-w-11", "inbox-row-w-7"]);
+  expect(rows.map((row) => row.dataset.testid)).toEqual(["inbox-row-C-42", "inbox-row-B-57", "inbox-row-C-39", "inbox-row-C-140"]);
 });
 
 test("Given the fixtures' inbox-empty route When it opens Then it says Nothing waiting for you and lists no rows", async () => {
@@ -817,7 +822,7 @@ test("Given the fixtures' inbox-empty route When it opens Then it says Nothing w
   const hash = ROUTES.find((route) => route.name === "inbox-empty")!.hash;
 
   // When
-  renderFixtures(hash);
+  renderFixturesPage(hash);
 
   // Then
   expect(await listedInbox()).toEqual([]);
@@ -829,10 +834,10 @@ test("Given the fixtures' inbox-search route When it opens Then it lists only th
   const hash = ROUTES.find((route) => route.name === "inbox-search")!.hash;
 
   // When
-  renderFixtures(hash);
+  renderFixturesPage(hash);
 
   // Then
-  await waitFor(async () => expect((await listedInbox()).map((row) => row.dataset.testid)).toEqual(["inbox-row-w-11"]));
+  await waitFor(async () => expect((await listedInbox()).map((row) => row.dataset.testid)).toEqual(["inbox-row-C-39"]));
 });
 
 test("Given the fixtures' inbox When it is searched by an issue number with # Then it lists only that work item", async () => {
@@ -840,10 +845,10 @@ test("Given the fixtures' inbox When it is searched by an issue number with # Th
   const hash = "#inbox/q=#57";
 
   // When
-  renderFixtures(hash);
+  renderFixturesPage(hash);
 
   // Then
-  await waitFor(async () => expect((await listedInbox()).map((row) => row.dataset.testid)).toEqual(["inbox-row-w-11"]));
+  await waitFor(async () => expect((await listedInbox()).map((row) => row.dataset.testid)).toEqual(["inbox-row-B-57"]));
 });
 
 test("Given the fixtures' inbox When it is searched for text nothing holds Then it says no work items match it", async () => {
@@ -851,7 +856,7 @@ test("Given the fixtures' inbox When it is searched for text nothing holds Then 
   const hash = "#inbox/q=zzz";
 
   // When
-  renderFixtures(hash);
+  renderFixturesPage(hash);
 
   // Then
   expect(await screen.findByTestId("inbox-empty")).toHaveProperty("textContent", "No work items match “zzz”");
@@ -860,19 +865,19 @@ test("Given the fixtures' inbox When it is searched for text nothing holds Then 
 
 test("Given the fixtures' inbox When the person types in the search field Then the address becomes #inbox/q=<text>", async () => {
   // Given
-  renderFixtures("#inbox");
+  renderFixturesPage("#inbox");
   const field = await screen.findByRole("textbox", { name: "Search the inbox" });
 
   // When
-  fireEvent.change(field, { target: { value: "prorate" } });
+  fireEvent.change(field, { target: { value: "snap" } });
 
   // Then
-  await waitFor(() => expect(window.location.hash).toBe("#inbox/q=prorate"));
+  await waitFor(() => expect(window.location.hash).toBe("#inbox/q=snap"));
 });
 
 test("Given the fixtures' inbox searched When the person clears the search field Then the address goes back to #inbox", async () => {
   // Given
-  renderFixtures("#inbox/q=prorate");
+  renderFixturesPage("#inbox/q=snap");
   const field = await screen.findByRole("textbox", { name: "Search the inbox" });
 
   // When
