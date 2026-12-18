@@ -325,6 +325,8 @@ export function Building({ floors, zoom = null, find = "" }: { floors: BuildingF
                     <title>{block.title}</title>
                   </polygon>
                 ))}
+                {/* After the faces and blocks and before the station targets, so a station still takes its own pointer. */}
+                <polygon className="bld-hit" data-testid={`bld-hit-${floor.key}`} points={floor.hit} />
                 {floor.blocks.map((block, blockIndex) => {
                   if (!block.dot) return null;
                   const cx = block.dotX.toFixed(1);

@@ -140,7 +140,7 @@ describe("check-design with a ported state", { skip: reason ? `pixel-diff tests 
     assert.deepEqual(references, ["design/refs/app.html"]);
   });
 
-  test("Given a ported state with a scene and a goto step When running check-design Then both pages open on its scene and end at the step's hash", () => {
+  test("Given a ported state with a scene and a goto step When running check-design Then both pages open on its scene, the live one on the old world, and end at the step's hash", () => {
     // Given
     const { pages } = results.find((r) => r.state === "overview");
 
@@ -149,7 +149,7 @@ describe("check-design with a ported state", { skip: reason ? `pixel-diff tests 
 
     // Then
     assert.match(ends[0], /\/design\/refs\/old-client\.html\?scene=agents#overview$/);
-    assert.match(ends[1], /\?scene=agents#overview$/);
+    assert.match(ends[1], /\?scene=agents&world=old#overview$/);
   });
 
   test("Given a ported state When check-design prints its result lines Then the state's line names old-client.html", () => {

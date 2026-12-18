@@ -197,11 +197,115 @@ describe("fakeApi on #prs", () => {
   });
 });
 
+describe("fakeApi spawns-back scene", () => {
+  it("Given the spawns-back scene When #issues reads its work items Then minimal's #12 has one Review spawn out", async () => {
+    // Given
+    const scenes: OldScene[] = ["spawns-back"];
+
+    // When
+    const list = await fakeApi(parseRoute("#issues"), scenes).getWorkItems();
+
+    // Then
+    if (list.kind !== "ok") throw new Error("#issues answered offline");
+    expect(list.list.wire.find((item) => item.id === "M-12")?.spawnStations).toEqual(["review"]);
+  });
+
+  it("Given the spawns-back scene When #12's page reads it Then Build waits on one of its three Review spawns, two back", async () => {
+    // Given
+    const scenes: OldScene[] = ["spawns-back"];
+
+    // When
+    const answer = await fakeApi(parseRoute("#work-item/M-12/back=issues"), scenes).getWorkItem("M-12");
+
+    // Then
+    if (answer.kind !== "ok") throw new Error(`#12 answered ${answer.kind}`);
+    const spawns = answer.wire.agents.filter((agent) => agent.parent !== undefined);
+    expect(spawns.map((agent) => [agent.station, agent.number, agent.status, agent.parent, agent.title])).toEqual([
+      ["review", 1, "done", { station: "build", number: 1 }, "Drop debug lines from the uploader"],
+      ["review", 2, "failed", { station: "build", number: 1 }, "Quiet the retry logger"],
+      ["review", 3, "running", { station: "build", number: 1 }, "Trim the request log"],
+    ]);
+    expect(answer.wire.waitingOnSpawns).toBe(1);
+    expect(answer.wire.run.startedAt).toBe("2026-11-02T10:08:00.000Z");
+  });
+
+  it("Given no scene When #12's page reads it Then Build has no spawns", async () => {
+    // Given
+    const scenes: OldScene[] = [];
+
+    // When
+    const answer = await fakeApi(parseRoute("#work-item/M-12"), scenes).getWorkItem("M-12");
+
+    // Then
+    if (answer.kind !== "ok") throw new Error(`#12 answered ${answer.kind}`);
+    expect(answer.wire.agents.some((agent) => agent.parent !== undefined)).toBe(false);
+    expect(answer.wire.waitingOnSpawns).toBe(0);
+  });
+});
+
+describe("fakeApi page start", () => {
+  it("Given a page started at 14:40 on 23 Nov When #118's page reads it Then its Review run, begun with the page, started then", async () => {
+    // Given
+    const pageStart = "2026-11-23T14:40:00.000Z";
+
+    // When
+    const answer = await fakeApi(parseRoute("#work-item/C-118/back=activity"), [], { pageStart }).getWorkItem("C-118");
+
+    // Then
+    if (answer.kind !== "ok") throw new Error(`#118 answered ${answer.kind}`);
+    expect(answer.wire.agents.at(-1)).toMatchObject({ station: "review", status: "running", startedAt: pageStart });
+  });
+});
+
+describe("fakeApi overview world", () => {
+  const openAt = async (api: ReturnType<typeof fakeApi>, key: string, station: string) => {
+    const map = await api.getFactoryMap(key);
+    if (map.kind !== "ok") throw new Error(`${key}'s map answered ${map.kind}`);
+    return map.map.workItemWires.filter((item) => item.station === station).map((item) => item.id);
+  };
+
+  it("Given the old world asked for the overview When #overview reads core's map Then #118 is at its Review", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview"), [], { overviewWorld: "old" });
+
+    // When
+    const atReview = await openAt(api, "core", "review");
+
+    // Then
+    expect(atReview).toEqual(["C-118"]);
+  });
+
+  it("Given the old world asked for the overview When #overview reads its factories Then they are the old world's floors", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview"), [], { overviewWorld: "old" });
+
+    // When
+    const factories = await api.getFactories();
+
+    // Then
+    if (factories.kind !== "ok") throw new Error("GET /api/factories answered offline");
+    expect(factories.factories.map((f) => f.key)).toEqual(["bugs", "core", "minimal"]);
+  });
+
+  it("Given no world asked for When #overview reads its factories Then they are Go's sample's", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview"));
+
+    // When
+    const factories = await api.getFactories();
+
+    // Then
+    if (factories.kind !== "ok") throw new Error("GET /api/factories answered offline");
+    expect(factories.factories.map((f) => f.key)).toEqual(["full", "minimal"]);
+  });
+});
+
 describe("oldScenes", () => {
   it.each([
     ["?scene=agents", ["agents"]],
     ["?scene=spawns,agents", ["agents"]],
     ["?scene=prs-only", ["prs-only"]],
+    ["?scene=spawns-back", ["spawns-back"]],
     ["?scene=nosuch", []],
     ["", []],
   ])("Given the search %s When it is read Then the old world's scenes are %j", (search, expected) => {

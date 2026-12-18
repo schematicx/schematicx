@@ -1,5 +1,16 @@
 import type { Answer } from "../lib/strictFetch";
-import type { AgentWire, FactoryStationWire, FactoryWire, PullRequestWire, RunEntryWire, WorkItemDetailResponse, WorkItemWire } from "../types";
+import { stationTitle } from "../lib/agents";
+import type {
+  AgentWire,
+  FactoryMapResponse,
+  FactoryStationWire,
+  FactoryWire,
+  MapEdgeWire,
+  PullRequestWire,
+  RunEntryWire,
+  WorkItemDetailResponse,
+  WorkItemWire,
+} from "../types";
 
 // The old client's fixture world (refs/old/clean:web/src/fixtures/world.ts) as Go's API sends it, so the Issues page
 // lists the same work items as design/refs/old-client.html: floors bugs, core and minimal, at its clock of 2 Nov 14:00.
@@ -79,6 +90,8 @@ const OLD_WORK_ITEMS: WorkItemWire[] = [
     station: "merge",
     status: "needs-input",
     startedAt: waitedSince(5),
+    waitingOn: "github",
+    waitingFor: "pr_merged",
     waitingPr: 58,
     pr: { number: 58, url: prUrl(58) },
     pullRequests: [{ ...pull(58, "Crash when a ticket title is empty", false), additions: 9, deletions: 2 }],
@@ -140,8 +153,8 @@ const OLD_WORK_ITEMS: WorkItemWire[] = [
 ];
 
 /** The old world's scenes that change what Go's work items list sends; the old page's other scenes change nothing here. */
-export type OldScene = "agents" | "prs-only";
-const OLD_SCENES: readonly OldScene[] = ["agents", "prs-only"];
+export type OldScene = "agents" | "prs-only" | "spawns-back";
+const OLD_SCENES: readonly OldScene[] = ["agents", "prs-only", "spawns-back"];
 
 /** The old page's `?scene=a,b` read as OldScenes; a name it does not know is dropped, as the old page drops it. */
 export function oldScenes(search: string): OldScene[] {
@@ -161,6 +174,7 @@ const asDesigned = (wire: WorkItemWire, startedAt: string): WorkItemWire => ({
 
 // `agents`: #118 at Review for the second time, after a Fix, as the old world's AGENTS_118 has it.
 // `prs-only`: of core's PRs only those of #140 and #118, the design's four, with its diffs and ages (#118 now, #140 8m).
+// `spawns-back`: minimal's #12 at Build waits on one Review spawn, two others back (SPAWNS_BACK_12).
 const withScene = (items: WorkItemWire[], scene: OldScene): WorkItemWire[] => {
   switch (scene) {
     case "agents":
@@ -171,6 +185,8 @@ const withScene = (items: WorkItemWire[], scene: OldScene): WorkItemWire[] => {
         if (wire.id === "C-118") return asDesigned(wire, waitedSince(0));
         return wire.factory === "core" ? { ...wire, pullRequests: [] } : wire;
       });
+    case "spawns-back":
+      return items.map((wire) => (wire.id === "M-12" ? { ...wire, spawnStations: ["review"] } : wire));
   }
 };
 
@@ -180,7 +196,7 @@ export function oldWorkItems(scenes: readonly OldScene[]): WorkItemWire[] {
 }
 
 // The old world's runs by work item, oldest first, as its `history` lists them. A run with no length had not ended at
-// the clock, 2 Nov 14:00; one with no start began with the page, which opens at that clock.
+// the clock, 2 Nov 14:00; one with no start began with the page, which opens at that clock unless told otherwise.
 type OldRun = { station: string; start?: readonly [number, number]; minutes?: number; state?: "waiting" | "failed" };
 const at = ([hours, minutes]: readonly [number, number]) => new Date(Date.UTC(2026, 10, 2, hours, minutes)).toISOString();
 const CLOCK = at([14, 0]);
@@ -238,43 +254,66 @@ const OLD_SUB_ISSUES: Record<string, RunEntryWire[]> = {
   ],
 };
 
-function toAgentWire(run: OldRun, number: number): AgentWire {
-  const startedAt = run.start === undefined ? CLOCK : at(run.start);
+function toAgentWire(run: OldRun, number: number, pageStart: string): AgentWire {
+  const startedAt = run.start === undefined ? pageStart : at(run.start);
   if (run.minutes === undefined) return { station: run.station, number, status: run.state ?? "running", startedAt, provider: "claude" };
   const endedAt = new Date(Date.parse(startedAt) + run.minutes * 60_000).toISOString();
   return { station: run.station, number, status: run.state ?? "done", startedAt, endedAt, provider: "claude" };
 }
 
 // Each run a new agent, numbered from 1 at its station.
-function agentsOf(runs: OldRun[]): AgentWire[] {
+function agentsOf(runs: OldRun[], pageStart: string): AgentWire[] {
   const counts = new Map<string, number>();
   return runs.map((run) => {
     const number = (counts.get(run.station) ?? 0) + 1;
     counts.set(run.station, number);
-    return toAgentWire(run, number);
+    return toAgentWire(run, number, pageStart);
   });
 }
 
+// The agents Build of #12 spawned at Review in the `spawns-back` scene, as the old world's SPAWNING_12 has them: one
+// done, one failed and one still running.
+const SPAWNS_BACK_12: AgentWire[] = (() => {
+  const parent = { station: "build", number: 1 };
+  const spawn = (number: number, minute: number, title: string, end?: { minutes: number; status: "done" | "failed" }): AgentWire => {
+    const startedAt = at([10, minute]);
+    if (end === undefined) return { station: "review", number, status: "running", startedAt, parent, title, provider: "claude" };
+    const endedAt = new Date(Date.parse(startedAt) + end.minutes * 60_000).toISOString();
+    return { station: "review", number, status: end.status, startedAt, endedAt, parent, title, provider: "claude" };
+  };
+  return [
+    spawn(1, 10, "Drop debug lines from the uploader", { minutes: 6, status: "done" }),
+    spawn(2, 11, "Quiet the retry logger", { minutes: 9, status: "failed" }),
+    spawn(3, 20, "Trim the request log"),
+  ];
+})();
+
+function spawnsOf(id: string, scenes: readonly OldScene[]): AgentWire[] {
+  return id === "M-12" && scenes.includes("spawns-back") ? SPAWNS_BACK_12 : [];
+}
+
 // The old world keeps no chats, so the current agent's run holds only the work item's sub-issues.
-function oldDetail(wire: WorkItemWire): WorkItemDetailResponse {
-  const agents = agentsOf(OLD_RUNS[wire.id] ?? []);
-  const current = agents.at(-1);
+function oldDetail(wire: WorkItemWire, scenes: readonly OldScene[], pageStart: string): WorkItemDetailResponse {
+  const own = agentsOf(OLD_RUNS[wire.id] ?? [], pageStart);
+  const spawns = spawnsOf(wire.id, scenes);
+  const agents = [...own, ...spawns];
+  const current = own.at(-1);
   const startedAt = current?.startedAt ?? wire.startedAt;
   const ended = current?.endedAt === undefined ? {} : { endedAt: current.endedAt };
   const failure = wire.failReason === undefined ? {} : { failureReason: wire.failReason };
-  const elapsedSeconds = Math.round((Date.parse(current?.endedAt ?? CLOCK) - Date.parse(startedAt)) / 1000);
+  const elapsedSeconds = Math.round((Date.parse(current?.endedAt ?? pageStart) - Date.parse(startedAt)) / 1000);
   return {
     ...wire,
     seq: 0,
     run: { startedAt, elapsedSeconds, provider: "claude", entries: OLD_SUB_ISSUES[wire.id] ?? [], ...ended, ...failure },
     agents,
-    waitingOnSpawns: 0,
+    waitingOnSpawns: spawns.filter((agent) => agent.status === "running" || agent.status === "queued").length,
   };
 }
 
 // The old world addresses a work item by its issue number (`118`) or its floor ref (`C-118`), and Go by its id.
-function oldWorkItem(id: string): WorkItemWire | undefined {
-  return OLD_WORK_ITEMS.find((wire) => wire.id === id || String(wire.issue) === id);
+function oldWorkItem(id: string, scenes: readonly OldScene[]): WorkItemWire | undefined {
+  return oldWorkItems(scenes).find((wire) => wire.id === id || String(wire.issue) === id);
 }
 
 /** Whether `id` is addressed the way the old world addresses its work items: an issue number or a floor ref. */
@@ -283,18 +322,63 @@ export function isOldWorkItemAddress(id: string): boolean {
 }
 
 /**
- * GET /api/work-items/{id} of the old world for each of `ids`, with no scene: the work item's agents, pull requests,
- * sub-issues and fail reason as the old world has them, and 404 for an id that names none of its work items. Retry
- * answers 204.
+ * GET /api/work-items/{id} of the old world on the given scenes for each of `ids`: the work item's agents, pull
+ * requests, sub-issues and fail reason as the old world has them, and 404 for an id that names none of its work items.
+ * `spawns-back` adds #12's Review spawns. A run that began with the page starts at `pageStart`, by default the old
+ * world's clock. Retry answers 204.
  */
-export function oldWorkItemAnswers(ids: Iterable<string>): Record<string, Answer> {
+export function oldWorkItemAnswers(ids: Iterable<string>, scenes: readonly OldScene[] = [], pageStart = CLOCK): Record<string, Answer> {
   return Object.fromEntries(
     [...ids].flatMap((id): [string, Answer][] => {
       const path = `/api/work-items/${encodeURIComponent(id)}`;
-      const wire = oldWorkItem(id);
+      const wire = oldWorkItem(id, scenes);
       return [
-        [`GET ${path}`, wire ? { status: 200, body: oldDetail(wire) } : { status: 404 }],
+        [`GET ${path}`, wire ? { status: 200, body: oldDetail(wire, scenes, pageStart) } : { status: 404 }],
         [`POST ${path}/retry`, { status: 204 }],
+      ];
+    }),
+  );
+}
+
+const line = (from: string, to: string, outcome?: string): MapEdgeWire => ({ from, to, kind: "next", ...(outcome === undefined ? {} : { outcome }) });
+const chain = (stations: string[]): MapEdgeWire[] => stations.map((from, i) => line(from, stations[i + 1] ?? "end"));
+// Core's Review sends changes to Fix, which hands back to Review; every other station has one way on.
+const OLD_EDGES: Record<string, MapEdgeWire[]> = {
+  bugs: chain(["triage", "build", "review", "merge"]),
+  core: [
+    ...chain(["triage", "spec", "spec_review", "plan", "build", "review"]).slice(0, -1),
+    line("review", "merge", "approved"),
+    line("review", "fix", "changes"),
+    line("fix", "review"),
+    line("merge", "end"),
+  ],
+  minimal: chain(["triage", "build", "review", "merge"]),
+};
+
+/**
+ * GET /api/factories/{key}/map of the old world on the given scenes for each of OLD_FACTORIES: its stations, lines and
+ * open work items, so the building and each floor show the old world's work items at their stations. Each layout is
+ * empty, so the maps draw their computed layout.
+ */
+export function oldFactoryAnswers(scenes: readonly OldScene[]): Record<string, Answer> {
+  const items = oldWorkItems(scenes);
+  return Object.fromEntries(
+    OLD_FACTORIES.flatMap((factory): [string, Answer][] => {
+      const open = items.filter((wire) => wire.factory === factory.key && wire.status !== "done");
+      const live = open.flatMap((wire) => spawnsOf(wire.id, scenes)).filter((agent) => agent.status === "running" || agent.status === "queued");
+      const body: FactoryMapResponse = {
+        ...factory,
+        stations: factory.stations.map((station) => ({
+          ...station,
+          title: stationTitle(station.name),
+          spawned: live.filter((agent) => agent.station === station.name).length,
+        })),
+        edges: OLD_EDGES[factory.key]!,
+        workItems: open,
+      };
+      return [
+        [`GET /api/factories/${factory.key}/map`, { status: 200, body }],
+        [`GET /api/factories/${factory.key}/layout`, { status: 200, body: { pos: {}, lines: {} } }],
       ];
     }),
   );

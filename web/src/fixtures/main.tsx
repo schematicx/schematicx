@@ -58,6 +58,10 @@ function keepDraft(route: Route) {
 
 // `?scene=a,b` varies the old world on #issues, #inbox and #prs, as the old fixture page's scenes vary its world.
 const scenes = oldScenes(window.location.search);
+// `?world=old` puts the building and floors in the old world too, as the ported compare asks.
+const overviewWorld = new URLSearchParams(window.location.search).get("world") === "old" ? "old" : "go";
+// As on the old fixture page, a run the old world starts with the page starts when the page loaded.
+const pageStart = new Date().toISOString();
 
 let root: Root | undefined;
 let shown: Route | undefined;
@@ -77,7 +81,7 @@ function show() {
   keepDraft(route);
   root.render(
     <StrictMode>
-      <App api={fakeApi(route, scenes)} />
+      <App api={fakeApi(route, scenes, { overviewWorld, pageStart })} />
     </StrictMode>,
   );
   if (focused !== undefined) void whenRendered(`[data-testid="${focused}"]`).then((field) => field.focus());

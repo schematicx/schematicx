@@ -84,6 +84,19 @@ describe("Building", () => {
     expect(screen.queryByTestId("building")).toBeNull();
   });
 
+  it("Given the building When minimal's floor outline is clicked Then minimal's map shows", async () => {
+    // Given
+    renderFixtures("#overview");
+    const outline = await screen.findByTestId("bld-hit-minimal");
+
+    // When
+    fireEvent.click(outline);
+
+    // Then
+    expect(await screen.findByTestId("station-answer")).toBeTruthy();
+    expect(window.location.hash).toBe("#overview/factory=minimal");
+  });
+
   it("Given the building When full's floor label is clicked Then full's map shows", async () => {
     // Given
     renderFixtures("#overview");
