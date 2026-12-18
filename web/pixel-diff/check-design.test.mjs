@@ -77,11 +77,12 @@ describe("check-design with a ported state", { skip: reason ? `pixel-diff tests 
   let result;
   let results;
 
-  // `overview` is also an app.html state, so the run shows it moved off that reference.
+  // `overview` is also an app.html state, so the run shows it moved off that reference. Its route differs from its
+  // goto, so a page that opens at the route without playing the steps ends at the wrong hash.
   before(async () => {
     dir = mkdtempSync(path.join(tmpdir(), "pixel-diff-ported-"));
     const oldStates = path.join(dir, "old-states.mjs");
-    writeFileSync(oldStates, `export default [{ name: "overview", scene: ["agents"], route: "#overview", expect: "building", steps: [{ goto: "#overview" }] }];`);
+    writeFileSync(oldStates, `export default [{ name: "overview", scene: ["agents"], route: "#issues", expect: "building", steps: [{ goto: "#overview" }] }];`);
     const out = path.join(dir, "out");
     result = await runCheckDesign(["--ported", "overview", "--old-states", oldStates, "--out", out]);
     results = JSON.parse(readFileSync(path.join(out, "results.json"), "utf8"));
