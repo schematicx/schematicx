@@ -1,10 +1,13 @@
 import { useState, type KeyboardEvent } from 'react';
 import type { AgentSummary, ChatEntry, ToolCall, WorkItemDetail } from '../data/types';
 import { agentName, agentParam, handedFrom } from '../lib/agents';
-import { issueUrl } from './WorkItemPage';
 import { OfflineBanner } from './OfflineBanner';
 import { RetryFailed } from './RetryFailed';
 import { useStickyScroll } from '../lib/useStickyScroll';
+
+function issueUrl(item: { repo: string; issue: number }) {
+  return `https://github.com/${item.repo}/issues/${item.issue}`;
+}
 
 export interface AgentChatProps {
   item: WorkItemDetail;

@@ -218,45 +218,53 @@ test("Given a work item the server does not know When its page loads Then it sho
   expect(screen.getByTestId("work-item-back").getAttribute("href")).toBe("#work-items");
 });
 
-test("Given a work item started by the label triage When its page loads Then the Issue section names triage", async () => {
+const bannerTitle = () => document.querySelector(".banner-title")?.textContent;
+const timelineRows = () => screen.queryAllByTestId(/^tl-agent-/);
+
+test("Given a work item from an issue When its page loads Then the Issues section links that issue", async () => {
   // Given
   window.location.hash = "#work-item/w-1";
-  const issue = { kind: "issue", title: "Export invoices", body: "As CSV.", label: "triage", at: "2026-12-02T09:30:00Z" } as const;
-  const item: WorkItemDetailResponse = { ...FAILED_ITEM, run: { ...FAILED_ITEM.run, entries: [issue, ...FAILED_ITEM.run.entries] } };
 
   // When
-  renderApp({ "GET /api/session": { status: 204 }, "GET /api/work-items/w-1": { status: 200, body: item } });
+  renderApp({ "GET /api/session": { status: 204 }, "GET /api/work-items/w-1": { status: 200, body: FAILED_ITEM } });
 
   // Then
-  const section = await screen.findByTestId("work-item-issue-section");
-  expect(section.textContent).toContain("labelled triage");
+  const link = within(await screen.findByRole("region", { name: "Issues" })).getByRole("link");
+  expect([link.textContent, link.getAttribute("href")]).toEqual(["Retry flaky uploads #119", "https://github.com/acme/layout-studio/issues/119"]);
 });
 
-test("Given a failed work item When Retry is clicked Then it asks the server to retry it and shows the item running", async () => {
+test("Given a work item's page When the poll answers with a changed status Then the page shows the new status", async () => {
   // Given
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
   window.location.hash = "#work-item/w-1";
-  const rerun: WorkItemDetailResponse = {
+  const running: WorkItemDetailResponse = {
     ...FAILED_ITEM,
     status: "running",
-    elapsedSeconds: 3,
     seq: 2,
-    run: { provider: "claude", startedAt: "2026-12-02T10:05:00Z", elapsedSeconds: 3, entries: [] },
+    agents: [{ ...FAILED_ITEM.agents[0]!, status: "running", endedAt: undefined }],
   };
-  let retried = false;
-  renderApp({
-    "GET /api/session": { status: 204 },
-    "GET /api/work-items/w-1": () => ({ status: 200, body: retried ? rerun : FAILED_ITEM }),
-    "POST /api/work-items/w-1/retry": () => {
-      retried = true;
-      return { status: 204 };
-    },
-  });
+  let answer = FAILED_ITEM;
+  renderApp({ "GET /api/session": { status: 204 }, "GET /api/work-items/w-1": () => ({ status: 200, body: answer }) });
+  await waitFor(() => expect(bannerTitle()).toBe("Build stopped"));
 
   // When
-  fireEvent.click(await screen.findByTestId("work-item-retry"));
+  answer = running;
+  await advance(POLL_INTERVAL_MS);
 
   // Then
-  await waitFor(() => expect(screen.getByTestId("status-title").textContent).toBe("Build is running"));
+  await waitFor(() => expect(bannerTitle()).toBe("Build is running"));
+});
+
+test("Given a work item's page When a Timeline row is clicked Then that agent's chat opens", async () => {
+  // Given
+  window.location.hash = "#work-item/w-1";
+  renderApp({ "GET /api/session": { status: 204 }, "GET /api/work-items/w-1": { status: 200, body: FAILED_ITEM } });
+
+  // When
+  fireEvent.click(await screen.findByTestId("tl-agent-build-1"));
+
+  // Then
+  expect(window.location.hash).toBe("#work-item/w-1/agent=build");
 });
 
 test("Given an unreachable server When the list loads Then it shows the offline banner, then the list once the server answers", async () => {
@@ -299,32 +307,8 @@ test("Given an unreachable server When a work item's page loads Then it shows th
   await advance(POLL_INTERVAL_MS);
 
   // Then
-  expect((await screen.findByTestId("status-title")).textContent).toBe("Build failed");
+  await waitFor(() => expect(bannerTitle()).toBe("Build stopped"));
   expect(screen.queryByTestId("offline-banner")).toBeNull();
-});
-
-test("Given a work item whose Retry did not reach the server When Retry is pressed again Then the item runs", async () => {
-  // Given
-  window.location.hash = "#work-item/w-1";
-  let posts = 0;
-  const rerun: WorkItemDetailResponse = { ...FAILED_ITEM, status: "running", seq: 2, run: { ...FAILED_ITEM.run, entries: [] } };
-  renderApp({
-    "GET /api/session": { status: 204 },
-    "GET /api/work-items/w-1": () => ({ status: 200, body: posts >= 2 ? rerun : FAILED_ITEM }),
-    "POST /api/work-items/w-1/retry": () => {
-      posts += 1;
-      return posts === 1 ? "network down" : { status: 204 };
-    },
-  });
-  fireEvent.click(await screen.findByTestId("work-item-retry"));
-  await screen.findByTestId("work-item-retry-failed");
-
-  // When
-  fireEvent.click(screen.getByTestId("work-item-retry"));
-
-  // Then
-  await waitFor(() => expect(screen.getByTestId("status-title").textContent).toBe("Build is running"));
-  expect(screen.queryByTestId("work-item-retry-failed")).toBeNull();
 });
 
 test("Given a server answering 503 When the list loads Then it shows the list once the server answers 200", async () => {
@@ -407,7 +391,7 @@ test("Given the list was open When the hash moves to a work item page Then the l
   act(() => {
     window.location.hash = "#work-item/w-1";
   });
-  await screen.findByTestId("status-title");
+  await screen.findByTestId("page-ticket");
   const loadsOnLeaving = listLoads;
   await advance(POLL_INTERVAL_MS * 3);
 
@@ -485,18 +469,18 @@ test("Given a work item's page When the stream says it moved on Then the page as
     { "GET /api/session": { status: 204 }, "GET /api/work-items/w-2": () => ({ status: 200, body: answer }) },
     streams.factory,
   );
-  await screen.findByTestId("tl-agent");
+  await screen.findByTestId("tl-agent-build-1");
   streams.open();
-  await waitFor(() => expect(screen.getByTestId("status-title").textContent).not.toBe("Review is running"));
+  await waitFor(() => expect(bannerTitle()).toBe("Build is running"));
 
   // When
   answer = moved;
   streams.send({ type: "moved", seq: 2, station: "Review", number: 1 });
 
   // Then
-  await waitFor(() => expect(screen.getAllByTestId("tl-agent")).toHaveLength(2));
-  expect(screen.getByTestId("status-title").textContent).toBe("Review is running");
-  expect(screen.getByTestId("open-agent").getAttribute("href")).toBe("#work-item/w-2/agent=review");
+  await waitFor(() => expect(timelineRows()).toHaveLength(2));
+  expect(bannerTitle()).toBe("Review is running");
+  expect(screen.getByRole("button", { name: "Open Review" })).toBeTruthy();
 });
 
 test("Given a visit queued at a move When its run starts Then the Timeline shows when it started", async () => {
@@ -523,11 +507,11 @@ test("Given a visit queued at a move When its run starts Then the Timeline shows
     { "GET /api/session": { status: 204 }, "GET /api/work-items/w-2": () => ({ status: 200, body: answer }) },
     streams.factory,
   );
-  await screen.findByTestId("tl-agent");
+  await screen.findByTestId("tl-agent-build-1");
   streams.open();
   answer = moved;
   streams.send({ type: "moved", seq: 2, station: "Review", number: 1 });
-  await waitFor(() => expect(screen.getAllByTestId("tl-agent")).toHaveLength(2));
+  await waitFor(() => expect(timelineRows()).toHaveLength(2));
 
   // When
   answer = started;
@@ -540,7 +524,7 @@ test("Given a visit queued at a move When its run starts Then the Timeline shows
   // Then
   const local = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const startedAt = local.format(new Date("2026-12-03T14:35:00Z"));
-  await waitFor(() => expect(screen.getAllByTestId("tl-agent")[1]!.textContent).toContain(startedAt));
+  await waitFor(() => expect(timelineRows()[1]!.textContent).toContain(startedAt));
 });
 
 test("Given a work item's page after a move When the stream says the run is done Then the page shows the item done", async () => {
@@ -561,50 +545,18 @@ test("Given a work item's page after a move When the stream says the run is done
     { "GET /api/session": { status: 204 }, "GET /api/work-items/w-2": () => ({ status: 200, body: answer }) },
     streams.factory,
   );
-  await screen.findByTestId("tl-agent");
+  await screen.findByTestId("tl-agent-build-1");
   streams.open();
   answer = moved;
   streams.send({ type: "moved", seq: 2, station: "Review", number: 1 });
-  await waitFor(() => expect(screen.getByTestId("status-title").textContent).toBe("Review is running"));
+  await waitFor(() => expect(bannerTitle()).toBe("Review is running"));
 
   // When
   answer = done;
   streams.send({ type: "status", seq: 3, status: "done" });
 
   // Then
-  await waitFor(() => expect(screen.getByTestId("status-title").textContent).toBe("Review finished"));
-});
-
-test("Given a failed work item's page When Retry succeeds Then the page listens to a new stream", async () => {
-  // Given
-  window.location.hash = "#work-item/w-2";
-  const streams = fakeStreams();
-  const failed: WorkItemDetailResponse = {
-    ...RUNNING_ITEM,
-    status: "failed",
-    agents: [{ ...RUNNING_ITEM.agents[0]!, status: "failed", endedAt: "2026-12-03T14:30:00Z" }],
-  };
-  let answer = failed;
-  renderApp(
-    {
-      "GET /api/session": { status: 204 },
-      "GET /api/work-items/w-2": () => ({ status: 200, body: answer }),
-      "POST /api/work-items/w-2/retry": () => {
-        answer = RUNNING_ITEM;
-        return { status: 204 };
-      },
-    },
-    streams.factory,
-  );
-  await screen.findByTestId("work-item-retry");
-  streams.send({ type: "status", seq: 1, status: "failed" });
-
-  // When
-  fireEvent.click(screen.getByTestId("work-item-retry"));
-
-  // Then
-  await waitFor(() => expect(streams.urls()).toHaveLength(2));
-  expect(streams.latestClosed()).toBe(false);
+  await waitFor(() => expect(bannerTitle()).toBe("Done"));
 });
 
 // Opens w-2's chat; `answer` gives the nth GET of the work item.
@@ -1123,8 +1075,8 @@ test("Given a work item waiting for the person When its page loads Then the stat
   renderApp({ "GET /api/session": { status: 204 }, "GET /api/work-items/w-2": { status: 200, body: WAITING_ITEM } });
 
   // Then
-  const card = await screen.findByTestId("status-card");
-  expect(card.textContent).toContain("Build is waiting for youOpen its chat to answer.");
+  const card = await screen.findByRole("region", { name: "Status" });
+  expect(card.textContent).toContain("Build is waiting for your reply. Open its chat to answer.");
 });
 
 const SCHEDULED_WIRE: WorkItemWire = {
@@ -1147,7 +1099,7 @@ test("Given a scheduled item and an issue item When the list loads Then only the
   expect(scheduled.parentElement?.classList.contains("row-item")).toBe(false);
 });
 
-test("Given a scheduled item When its page loads Then the header says Scheduled · sweep and nothing links to an issue", async () => {
+test("Given a scheduled item When its page loads Then the header says started by Sweep and nothing links to an issue", async () => {
   // Given
   window.location.hash = "#work-item/w-3";
   const item: WorkItemDetailResponse = {
@@ -1160,13 +1112,13 @@ test("Given a scheduled item When its page loads Then the header says Scheduled 
   renderApp({ "GET /api/session": { status: 204 }, "GET /api/work-items/w-3": { status: 200, body: item } });
 
   // Then
-  const source = await screen.findByTestId("work-item-source");
-  expect(source.textContent).toContain("Scheduled · sweep");
-  expect([screen.getByTestId("work-item-title").textContent, screen.getByTestId("crumb-current").textContent]).toEqual([
-    "Sweep · Wed 09:00",
+  const header = (await screen.findByTestId("page-ticket")).querySelector(".ticket-header")!;
+  expect(header.querySelector(".ticket-started-by")?.textContent).toBe("started by Sweep");
+  expect([header.querySelector(".ticket-head-title")?.textContent, screen.getByTestId("crumb-current").textContent]).toEqual([
+    "w-3 Sweep · Wed 09:00",
     "Sweep · Wed 09:00",
   ]);
-  expect(screen.queryByTestId("work-item-issue-link")).toBeNull();
+  expect(header.querySelector("a")).toBeNull();
 });
 
 test("Given an item made from an issue When its page loads Then it links to that issue", async () => {
@@ -1177,9 +1129,9 @@ test("Given an item made from an issue When its page loads Then it links to that
   renderApp({ "GET /api/session": { status: 204 }, "GET /api/work-items/w-1": { status: 200, body: FAILED_ITEM } });
 
   // Then
-  const link = await screen.findByTestId("work-item-issue-link");
-  expect(link.getAttribute("href")).toBe("https://github.com/acme/layout-studio/issues/119");
-  expect(screen.queryByTestId("work-item-scheduled")).toBeNull();
+  const header = (await screen.findByTestId("page-ticket")).querySelector(".ticket-header")!;
+  expect(header.querySelector("a")?.getAttribute("href")).toBe("https://github.com/acme/layout-studio/issues/119");
+  expect(header.querySelector(".ticket-started-by")).toBeNull();
 });
 
 const SPAWNER_ITEM: WorkItemDetailResponse = {

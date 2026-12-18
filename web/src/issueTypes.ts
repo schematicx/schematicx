@@ -1,5 +1,5 @@
-// The work item shapes of the old client's snapshot, which the Issues page reads; lib/issueItems.ts builds them from
-// Go's GET /api/work-items and GET /api/factories.
+// The work item shapes of the old client's snapshot, which its pages read; lib/issueItems.ts builds them from Go's
+// GET /api/work-items and GET /api/factories, lib/workItemPage.ts from GET /api/work-items/{id}.
 
 export type StationState = "running" | "waiting" | "failed" | "done";
 export type WorkItemStatus = "needs-input" | "failed" | "running" | "idle" | "held" | "done" | "closed";
@@ -9,6 +9,10 @@ export interface StationInfo {
   name: string;
   title: string;
   agent: boolean;
+  /** The part the station plays, when it plays one. */
+  role?: "spec" | "review" | "merge";
+  /** What a wait station waits for, for example `spec_pr_approved` or `spec_pr_merged`. */
+  waitsFor?: string;
 }
 
 /** One station of one work item; a station that never ran has no entry. */
@@ -35,7 +39,11 @@ export interface AgentView {
   parent?: { station: string; number: number };
   /** The task a spawned agent was given; untrusted, drawn through `cleanText`. */
   title?: string;
+  /** The agent CLI of its newest run. */
+  provider?: Provider;
 }
+
+export type Provider = "claude" | "codex";
 
 /** A pull request of the work item; `spec` marks the spec PR. */
 export interface PullRequestLink {
@@ -77,6 +85,8 @@ export interface WorkItem {
   route: string[];
   currentStation: string;
   currentTitle: string;
+  /** The station whose agent opens first: the current one if it has run, else the last that ran. */
+  open?: string;
   status: WorkItemStatus;
   /** When the work item entered its current station, ms since the epoch. */
   since: number;
@@ -85,18 +95,31 @@ export interface WorkItem {
   /** What a work item held on GitHub waits for on `waitingPr`; absent when it is not held there. */
   waitingFor?: "pr_merged" | "person_approval" | "person_reply";
   waitingPr?: number;
+  question?: string;
+  /** The number of the work item's code pull request. */
+  pr?: number;
   failReason?: string;
+  /** When the failed run ended, ms since the epoch; absent unless the current station failed. */
+  failedAt?: number;
   /** Every agent of every station, in start order. */
   agents: AgentView[];
   /** Code PR first, then the spec PR. */
   pullRequests: PullRequestLink[];
   subIssues: SubIssueLink[];
+  /** Title of the station whose issue the work item started from; absent for a person's issue. */
+  startedBy?: string;
   /** Why a held work item needs the person: a blocker closed as not planned, for example. */
   heldReason?: string;
   /** Numbers of the open issues a held work item waits for; empty or absent otherwise. */
   blockers?: number[];
   /** Why the issue was closed on GitHub outside the factory; absent when GitHub gave no reason or it is not closed. */
   closedReason?: "completed" | "not_planned";
+  /** When the factory saw the issue closed, ms since the epoch; absent unless the status is closed. */
+  closedAt?: number;
+  /** The login that opened the issue, or started a work item without one; untrusted, absent when unknown. */
+  openedBy?: string;
+  /** When the issue was opened or the work item started, ms since the epoch; absent when unknown. */
+  openedAt?: number;
   /** The station of each spawn of the current agent that has not ended, in start order; absent or empty when none. */
   waitingOnSpawns?: string[];
 }

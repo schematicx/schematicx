@@ -35,7 +35,7 @@ describe("the sidebar's entries", () => {
   it.each(entries)("Given a work item open When $entry is clicked Then the hash is $hash and $page shows with the entry current", async ({ entry, hash, page }) => {
     // Given
     await mount("#work-item/w-13");
-    await screen.findByTestId("page-work-item");
+    await screen.findByTestId("page-ticket");
 
     // When
     fireEvent.click(screen.getByTestId(entry));

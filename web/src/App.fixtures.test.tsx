@@ -16,7 +16,7 @@ function renderFixtures(hash: string) {
   render(<App api={goSampleApi(parseRoute(hash))} />);
 }
 
-test("Given the fixtures' w-1 with three visits When its page opens Then each Timeline row shows its own visit's times", async () => {
+test("Given the fixtures' w-1 with three visits When its page opens Then each Timeline row shows its own agent and duration", async () => {
   // Given
   const hash = "#work-item/w-1";
 
@@ -24,9 +24,14 @@ test("Given the fixtures' w-1 with three visits When its page opens Then each Ti
   renderFixtures(hash);
 
   // Then
-  await waitFor(() => expect(screen.getAllByTestId("tl-agent")).toHaveLength(3));
-  const rows = screen.getAllByTestId("tl-agent").map((row) => row.textContent);
-  expect(rows).toEqual(["10:00Build (1)20m 00s", "10:20Review10m 00s", "10:30Build (2)2m 10s · now"]);
+  await waitFor(() => expect(screen.getAllByTestId(/^tl-agent-/)).toHaveLength(3));
+  const rows = screen.getAllByTestId(/^tl-agent-/).map((row) => [row.querySelector(".tl-name")!.textContent, row.querySelector(".tl-dur")!.textContent]);
+  expect(rows.slice(0, 2)).toEqual([
+    ["Build (1)", "20m"],
+    ["Review", "10m"],
+  ]);
+  expect(rows[2]![0]).toBe("Build (2)");
+  expect(rows[2]![1]).toMatch(/ · now$/);
 });
 
 test("Given a station with two agents When the chat address names the station alone Then the newest agent's chat opens", async () => {
@@ -65,7 +70,7 @@ test("Given a station with two agents When the chat address names an agent it ne
   expect(await screen.findByTestId("work-item-not-found")).toBeTruthy();
 });
 
-test("Given the fixtures' w-1 with a PR When its page opens Then the source line links PR #<n> to the PR", async () => {
+test("Given the fixtures' w-1 with a PR When its page opens Then the Pull requests section links PR #<n> to the PR", async () => {
   // Given
   const hash = "#work-item/w-1";
   const pr = WORK_ITEM_DETAILS["w-1"]!.pr!;
@@ -74,8 +79,8 @@ test("Given the fixtures' w-1 with a PR When its page opens Then the source line
   renderFixtures(hash);
 
   // Then
-  const link = await screen.findByTestId("work-item-pr-link");
-  expect(link.textContent).toBe(`PR #${pr.number}`);
+  const link = within(await screen.findByRole("region", { name: "Pull requests" })).getByRole("link");
+  expect(link.textContent).toContain(`#${pr.number}`);
   expect(link.getAttribute("href")).toBe(pr.url);
 });
 
@@ -92,8 +97,8 @@ test("Given the fixtures' waiting w-15 When the person replies in its chat Then 
   expect(screen.queryByTestId("agent-reply-error")).toBeNull();
 });
 
-const timeline = () => screen.getByTestId("work-item-timeline");
-const bannerTitle = () => screen.getByTestId("status-title").textContent;
+const timeline = () => screen.getByRole("region", { name: "Timeline" });
+const bannerTitle = () => document.querySelector(".banner-title")?.textContent;
 
 test("Given the fixtures' spawns-queued scene When its page opens Then a spawn row points back at Build and says queued", async () => {
   // Given
@@ -129,7 +134,7 @@ test("Given the fixtures' spawns-running scene When its page opens Then both spa
 
   // Then
   await waitFor(() => expect(timeline().querySelectorAll(".tl-row.spawn")).toHaveLength(2));
-  expect(timeline().querySelectorAll(".tl-row.spawn.wk-tl-running")).toHaveLength(2);
+  expect(timeline().querySelectorAll(".tl-row.spawn .tl-icon.run")).toHaveLength(2);
   expect(bannerTitle()).toBe("Build is waiting on 2 agents");
 });
 
@@ -142,7 +147,7 @@ test("Given the fixtures' spawns-back scene with nothing left to wait on When it
 
   // Then
   await waitFor(() => expect(bannerTitle()).toBe("Build is running"));
-  expect(timeline().querySelectorAll(".tl-row.spawn.wk-tl-done")).toHaveLength(2);
+  expect(timeline().querySelectorAll(".tl-row.spawn.done")).toHaveLength(2);
 });
 
 test("Given the fixtures' list with the scheduled flag When it loads Then the scheduled row shows no issue number", async () => {
@@ -157,7 +162,7 @@ test("Given the fixtures' list with the scheduled flag When it loads Then the sc
   expect(row.textContent).not.toContain("#0");
 });
 
-test("Given the fixtures' scheduled w-16 When its page opens Then the header says Scheduled · sweep", async () => {
+test("Given the fixtures' scheduled w-16 When its page opens Then the header says started by Sweep and links no issue", async () => {
   // Given
   const hash = "#work-item/w-16";
 
@@ -165,8 +170,9 @@ test("Given the fixtures' scheduled w-16 When its page opens Then the header say
   renderFixtures(hash);
 
   // Then
-  expect((await screen.findByTestId("work-item-scheduled")).textContent).toBe("Scheduled · sweep");
-  expect(screen.queryByTestId("work-item-issue-link")).toBeNull();
+  const header = (await screen.findByTestId("page-ticket")).querySelector(".ticket-header")!;
+  expect(header.querySelector(".ticket-started-by")?.textContent).toBe("started by Sweep");
+  expect(header.querySelector("a")).toBeNull();
 });
 
 test("Given the fixtures' full factory When #overview/factory=full opens Then its map shows w-14 at Triage, +1 at Build and Implement's spawned agents, with Overview selected", async () => {
@@ -679,7 +685,7 @@ test("Given the fixtures' activity page When a row is clicked Then that work ite
   fireEvent.click(row);
 
   // Then
-  expect((await screen.findByTestId("work-item-title")).textContent).toContain("Snap guides between frames");
+  expect((await screen.findByTestId("page-ticket")).querySelector(".ticket-head-title")?.textContent).toContain("Snap guides between frames");
 });
 
 const listedActivity = () => screen.queryAllByTestId("activity-row").map((row) => row.querySelector(".ac-id")!.textContent);

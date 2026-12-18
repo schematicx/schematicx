@@ -1,5 +1,6 @@
+import type { AgentSummary, WorkItemDetail } from "../data/types";
 import { expect, test } from "vitest";
-import { agentLabel, agentName, agentParam, chatAgent, findAgent, handedFrom, otherAgent, parentLabel } from "./agents";
+import { agentHref, agentLabel, agentName, agentParam, chatAgent, currentAgent, findAgent, handedFrom, otherAgent, parentLabel } from "./agents";
 
 const BUILD_1 = { station: "Build", number: 1 };
 const REVIEW_1 = { station: "Review", number: 1 };
@@ -203,4 +204,51 @@ test("Given a station with one agent When asking for its other agent Then there 
 
   // Then
   expect(other).toBeUndefined();
+});
+
+function detailOf(agents: AgentSummary[]): WorkItemDetail {
+  return {
+    id: "w-7",
+    factory: "full",
+    issue: 63,
+    title: "Export invoices",
+    repo: "acme/billing",
+    station: agents.at(-1)?.station ?? "Build",
+    status: "running",
+    started: "3 Dec 14:20",
+    startedAt: "2026-12-03T14:20:00Z",
+    startTime: "14:20",
+    banner: { title: "", body: "" },
+    issueLabel: "ready",
+    duration: "",
+    chat: [],
+    agents,
+  };
+}
+
+function summary(station: string, number: number, status: AgentSummary["status"] = "done", parent?: AgentSummary["parent"]): AgentSummary {
+  return { station, number, status, startTime: `1${number}:00`, duration: "30m 00s", ...(parent && { parent }) };
+}
+
+test("Given agents build 1, review 1 and build 2 When addressing each agent's chat Then each address names its agent", () => {
+  // Given
+  const item = detailOf([summary("Build", 1), summary("Review", 1), summary("Build", 2, "running")]);
+
+  // When
+  const hrefs = item.agents.map((agent) => agentHref(item, agent));
+
+  // Then
+  expect(hrefs).toEqual(["#work-item/w-7/agent=build-1", "#work-item/w-7/agent=review", "#work-item/w-7/agent=build-2"]);
+});
+
+test("Given a spawner that went on after its spawns When asking for the current agent Then it is the spawner, not a spawn", () => {
+  // Given
+  const spawner = { station: "Build", number: 1 };
+  const item = detailOf([summary("Build", 1, "running"), summary("Implement", 1, "done", spawner), summary("Implement", 2, "done", spawner)]);
+
+  // When
+  const current = currentAgent(item);
+
+  // Then
+  expect(current).toBe(item.agents[0]);
 });

@@ -54,7 +54,7 @@ describe("the breadcrumb", () => {
 
     // Then
     expect(window.location.hash).toBe("#work-item/w-1");
-    expect(await screen.findByTestId("page-work-item")).toBeTruthy();
+    expect(await screen.findByTestId("page-ticket")).toBeTruthy();
   });
 
   it("Given a work item opened from Activity When the breadcrumb's first crumb is clicked Then Activity shows again", async () => {
@@ -76,7 +76,7 @@ describe("the breadcrumb", () => {
     renderFixtures("#work-item/w-1/back=prs");
 
     // When
-    fireEvent.click(await screen.findByTestId("open-agent"));
+    fireEvent.click(await screen.findByRole("button", { name: /^Open / }));
 
     // Then
     await screen.findByTestId("agent-title");
