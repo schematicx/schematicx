@@ -595,22 +595,25 @@ func TestRouter_AcceptsLoopbackHostsOnlyWhenTheListenHostIsAWildcardOrLoopback(t
 }
 
 type workItemWire struct {
-	ID             string  `json:"id"`
-	Issue          int     `json:"issue"`
-	ScheduledBy    string  `json:"scheduledBy,omitempty"`
-	Title          string  `json:"title"`
-	Repo           string  `json:"repo"`
-	Factory        string  `json:"factory"`
-	Station        string  `json:"station"`
-	Status         string  `json:"status"`
-	StartedAt      string  `json:"startedAt"`
-	ElapsedSeconds *int    `json:"elapsedSeconds,omitempty"`
-	WaitingOn      string  `json:"waitingOn,omitempty"`
-	WaitingFor     string  `json:"waitingFor,omitempty"`
-	WaitingPR      int     `json:"waitingPr,omitempty"`
-	PR             *prWire `json:"pr,omitempty"`
-	AskingStation  string  `json:"askingStation,omitempty"`
-	Replied        bool    `json:"replied,omitempty"`
+	ID             string   `json:"id"`
+	Issue          int      `json:"issue"`
+	ScheduledBy    string   `json:"scheduledBy,omitempty"`
+	Title          string   `json:"title"`
+	Repo           string   `json:"repo"`
+	Factory        string   `json:"factory"`
+	Station        string   `json:"station"`
+	Status         string   `json:"status"`
+	StartedAt      string   `json:"startedAt"`
+	ElapsedSeconds *int     `json:"elapsedSeconds,omitempty"`
+	WaitingOn      string   `json:"waitingOn,omitempty"`
+	WaitingFor     string   `json:"waitingFor,omitempty"`
+	WaitingPR      int      `json:"waitingPr,omitempty"`
+	PR             *prWire  `json:"pr,omitempty"`
+	AskingStation  string   `json:"askingStation,omitempty"`
+	Replied        bool     `json:"replied,omitempty"`
+	FailReason     string   `json:"failReason,omitempty"`
+	AgentNumber    int      `json:"agentNumber,omitempty"`
+	SpawnStations  []string `json:"spawnStations,omitempty"`
 }
 
 type gitHubError struct {

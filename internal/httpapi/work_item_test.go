@@ -130,7 +130,7 @@ func TestGetWorkItem_AnswersTheRunWithItsEntriesAndTheChangeCount(t *testing.T) 
 	want := workItemDetailResponse{
 		WorkItem: WorkItem{
 			ID: "G-1", Issue: 7, Title: "Label the button", Repo: "acme/widgets", Factory: "gizmo", Station: "implement",
-			Status: "done", StartedAt: "2026-12-16T08:52:00Z",
+			Status: "done", StartedAt: "2026-12-16T08:52:00Z", AgentNumber: 1,
 		},
 		Seq: 4,
 		Run: runWire{
@@ -264,7 +264,7 @@ func TestListWorkItems_ShowsAWorkItemWhoseRunIsDoneAsDoneWithoutElapsedSeconds(t
 	want := []workItemWire{{
 		ID: "G-1", Issue: 7, Title: "Label the button", Repo: "acme/widgets", Factory: "gizmo", Station: "implement",
 		Status:    "done",
-		StartedAt: "2026-12-16T08:52:00Z",
+		StartedAt: "2026-12-16T08:52:00Z", AgentNumber: 1,
 	}}
 	if diff := cmp.Diff(want, decodeWorkItems(t, body).Items); diff != "" {
 		t.Errorf("items (-want +got):\n%s", diff)
@@ -339,7 +339,7 @@ func TestListWorkItems_ShowsAWorkItemWhoseRunFailedAsFailed(t *testing.T) {
 	want := []workItemWire{{
 		ID: "G-1", Issue: 7, Title: "Label the button", Repo: "acme/widgets", Factory: "gizmo", Station: "implement",
 		Status:    "failed",
-		StartedAt: "2026-12-16T08:52:00Z",
+		StartedAt: "2026-12-16T08:52:00Z", FailReason: "boom: bad credentials", AgentNumber: 1,
 	}}
 	if diff := cmp.Diff(want, decodeWorkItems(t, body).Items); diff != "" {
 		t.Errorf("items (-want +got):\n%s", diff)
@@ -458,7 +458,7 @@ func TestListWorkItems_ShowsAWorkItemWhoseRunWaitsAsNeedsInputWithoutElapsedSeco
 	}
 	want := []workItemWire{{
 		ID: "G-1", Issue: 7, Title: "Label the button", Repo: "acme/widgets", Factory: "gizmo", Station: "implement",
-		Status: "needs-input", StartedAt: "2026-12-16T08:55:00Z",
+		Status: "needs-input", StartedAt: "2026-12-16T08:55:00Z", AgentNumber: 1,
 	}}
 	if diff := cmp.Diff(want, decodeWorkItems(t, body).Items); diff != "" {
 		t.Errorf("items (-want +got):\n%s", diff)
@@ -494,7 +494,7 @@ func TestListWorkItems_ShowsAWorkItemHeldForItsPRAsNeedsInputWaitingOnGitHub(t *
 	want := []workItemWire{{
 		ID: "G-1", Issue: 7, Title: "Label the button", Repo: "acme/widgets", Factory: "gizmo", Station: "implement",
 		Status: "needs-input", StartedAt: "2026-12-16T08:55:00Z",
-		WaitingOn: "github", WaitingFor: "pr_merged", WaitingPR: 12,
+		WaitingOn: "github", WaitingFor: "pr_merged", WaitingPR: 12, AgentNumber: 1,
 		PR: &prWire{Number: 12, URL: "https://github.com/acme/widgets/pull/12"},
 	}}
 	if diff := cmp.Diff(want, decodeWorkItems(t, body).Items); diff != "" {
@@ -881,7 +881,7 @@ func TestListWorkItems_MarksAWaitingRunWhoseReplyIsPendingAsReplied(t *testing.T
 	}
 	want := []workItemWire{{
 		ID: "G-1", Issue: 7, Title: "Label the button", Repo: "acme/widgets", Factory: "gizmo", Station: "implement",
-		Status: "needs-input", StartedAt: "2026-12-16T08:55:00Z", Replied: true,
+		Status: "needs-input", StartedAt: "2026-12-16T08:55:00Z", Replied: true, AgentNumber: 1,
 	}}
 	if diff := cmp.Diff(want, decodeWorkItems(t, body).Items); diff != "" {
 		t.Errorf("items (-want +got):\n%s", diff)

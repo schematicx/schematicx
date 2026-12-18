@@ -1223,6 +1223,44 @@ func (q *Queries) ListSpawns(ctx context.Context, parentRunID int64) ([]ListSpaw
 	return items, nil
 }
 
+const listUnendedSpawnStations = `-- name: ListUnendedSpawnStations :many
+SELECT agent.work_item_id, s.station
+FROM runs agent
+JOIN runs s ON s.parent_run_id IS NOT NULL AND s.work_item_id = agent.work_item_id
+    AND s.parent_station = agent.station AND s.parent_number = agent.agent_number
+WHERE agent.id = (SELECT MAX(r.id) FROM runs r WHERE r.work_item_id = agent.work_item_id AND r.parent_run_id IS NULL)
+    AND s.collected = 0 AND s.status NOT IN ('done', 'failed')
+ORDER BY s.id
+`
+
+type ListUnendedSpawnStationsRow struct {
+	WorkItemID int64
+	Station    string
+}
+
+func (q *Queries) ListUnendedSpawnStations(ctx context.Context) ([]ListUnendedSpawnStationsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listUnendedSpawnStations)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUnendedSpawnStationsRow
+	for rows.Next() {
+		var i ListUnendedSpawnStationsRow
+		if err := rows.Scan(&i.WorkItemID, &i.Station); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWaitingWorkItems = `-- name: ListWaitingWorkItems :many
 SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made, pr_number, pr_url, wait_for, wait_next, wait_outcome, wait_run_id, scheduled_by, ended, origin_factory, origin_station, start_station FROM work_items
 WHERE NOT EXISTS (SELECT 1 FROM runs WHERE runs.work_item_id = work_items.id AND runs.parent_run_id IS NULL)

@@ -40,6 +40,12 @@ export interface WorkItemWire {
   replied?: boolean;
   /** The work item's pull request, absent until one is opened; `merged` is true once Go has recorded its merge. */
   pr?: { number: number; url: string; merged?: boolean };
+  /** Why the latest run failed; absent unless the work item failed. */
+  failReason?: string;
+  /** The current station's agent, counted from 1 at that station; absent while no agent has run there. */
+  agentNumber?: number;
+  /** The station of each spawn of the current agent that has not ended, in start order; absent when none. */
+  spawnStations?: string[];
 }
 
 /** GET /api/work-items's body with status 200. */

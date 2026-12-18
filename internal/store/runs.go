@@ -722,6 +722,8 @@ type WorkItemRun struct {
 	Replied bool
 	// AskingStation is the station of a spawned run that waits for the person's reply and has none yet, "" when none does.
 	AskingStation string
+	// SpawnStations holds the station of each spawn of Run's agent that has not ended, in start order; nil for none.
+	SpawnStations []string
 }
 
 // ListWorkItemsWithRuns returns every work item with its latest run, newest admission first.
@@ -756,6 +758,14 @@ func (s *Store) ListWorkItemsWithRuns(ctx context.Context) ([]WorkItemRun, error
 	for _, row := range askingRows {
 		asking[row.WorkItemID] = row.Station
 	}
+	spawnRows, err := q.ListUnendedSpawnStations(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list work items with runs: %w", err)
+	}
+	spawns := make(map[int64][]string)
+	for _, row := range spawnRows {
+		spawns[row.WorkItemID] = append(spawns[row.WorkItemID], row.Station)
+	}
 	latest := make(map[int64]*run.Run, len(runRows))
 	replied := make(map[int64]bool, len(runRows))
 	for _, row := range runRows {
@@ -774,7 +784,7 @@ func (s *Store) ListWorkItemsWithRuns(ctx context.Context) ([]WorkItemRun, error
 		}
 		item := WorkItemRun{
 			Item: w, Run: latest[row.ID], WaitFor: row.WaitFor, WaitPR: int(row.PrNumber.Int64), AskingStation: asking[row.ID],
-			Replied: replied[row.ID],
+			Replied: replied[row.ID], SpawnStations: spawns[row.ID],
 		}
 		if row.PrNumber.Valid {
 			item.PR = &PullRequest{Number: int(row.PrNumber.Int64), URL: row.PrUrl.String, Merged: merged[row.ID]}
