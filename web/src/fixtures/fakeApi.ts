@@ -329,8 +329,8 @@ function quietStreams(failing: boolean): StreamFactory {
 
 /**
  * The server as the fixtures page shows it: signed out on `#token…`, and signing in as `state=` says.
- * The flag `empty` empties the work items list; `#inbox` adds the waiting w-15 to it; `github-error` makes GitHub unreadable; `scheduled` adds a scheduled
- * work item at the top of the list.
+ * The flag `empty` empties the work items list; `#inbox` adds the waiting w-15 to it; `github-error` makes GitHub
+ * unreadable; `scheduled` adds a scheduled work item at the top of the list.
  * `#work-item/<id>` answers from the sample's work item details, 404 for any other id, and each agent with the
  * work item's run, or with its own from EARLIER_AGENT_CHATS; Retry answers 204, and a reply 202 to a waiting agent,
  * 409 to any other. A work item in SPAWN_WAITS waits on that many of its spawned agents.

@@ -24,7 +24,7 @@ function routePage(page: string): SidebarPage {
   return page === 'overview' || page === 'inbox' || page === 'prs' || page === 'metrics' ? page : 'work-items';
 }
 
-/** The sidebar: the Schematicx name and the Overview, Work items, Pull requests, Metrics and Inbox tabs. Nothing at the bottom. */
+/** The sidebar: the Schematicx name and one tab per page. Nothing at the bottom. */
 export function Sidebar() {
   const open = routePage(useRoute().page);
   const current = (row: SidebarPage) => (row === open ? 'page' : undefined);
