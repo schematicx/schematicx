@@ -1,4 +1,4 @@
-import type { AgentState, AgentView, FactoryWorkItem, StationInfo, WorkItem } from "../issueTypes";
+import type { AgentState, AgentView, FactoryWorkItem, StationInfo, WorkItem, WorkItemLink } from "../issueTypes";
 import type { FactoryWire, WorkItemWire } from "../types";
 import { stationTitle } from "./agents";
 import type { IssueFloor } from "./issues";
@@ -27,12 +27,18 @@ function currentStationAgents(wire: WorkItemWire, since: number): AgentView[] {
   }));
 }
 
-// Go sends no tracker links, sub-issues, spec PR or held blockers in its list, so those stay empty.
+function issueLinks(wire: WorkItemWire): WorkItemLink[] {
+  if (wire.issue === 0) return [];
+  return [{ tracker: "github", key: `${wire.repo}#${wire.issue}`, url: `https://github.com/${wire.repo}/issues/${wire.issue}` }];
+}
+
+// Go's id is the work item's floor ref (C-42). Go sends no sub-issues, spec PR or held blockers in its list, so those
+// stay empty.
 function toWorkItem(wire: WorkItemWire, factory: FactoryWire | undefined): WorkItem {
   const workItem: WorkItem = {
     id: wire.id,
-    ref: wire.issue !== 0 ? `#${wire.issue}` : "",
-    links: [],
+    ref: wire.id,
+    links: issueLinks(wire),
     title: wire.title,
     repo: wire.repo,
     route: factory?.stations.map((s) => s.name) ?? [],

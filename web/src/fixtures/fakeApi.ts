@@ -40,6 +40,10 @@ import {
 } from "./sample";
 import { sampleUsage, USAGE_FACTORIES } from "./usage";
 import { sampleActivity } from "./activity";
+import { OLD_FACTORIES, OLD_WORK_ITEMS } from "./oldWorld";
+
+// Which work items and factories the server lists: Go's sample, or the old client's fixture world.
+type World = "go" | "old";
 
 const SIGN_IN_ANSWERS: Record<string, Answer> = {
   wrong: { status: 401 },
@@ -205,9 +209,10 @@ function listItems(route: Route): WorkItemSummary[] {
   return [...(route.flags.has("scheduled") ? [SCHEDULED_ITEM] : []), ...(route.page === "inbox" || route.page === "issues" ? [WAITING_ITEM] : []), ...WORK_ITEMS];
 }
 
-function workItemsAnswer(route: Route): Answer {
+function workItemsAnswer(route: Route, world: World): Answer {
+  const items = world === "old" ? OLD_WORK_ITEMS : listItems(route).map(toListWire);
   const body: WorkItemsResponse = {
-    items: route.flags.has("empty") ? [] : listItems(route).map(toListWire),
+    items: route.flags.has("empty") ? [] : items,
     repos: REPOSITORIES,
     factoryLabel: FACTORY_LABEL,
     triggerLabel: TRIGGER_LABEL,
@@ -337,8 +342,21 @@ function quietStreams(failing: boolean): StreamFactory {
 
 /**
  * The server as the fixtures page shows it: signed out on `#token…`, and signing in as `state=` says.
- * The flag `empty` empties the work items list; `github-error` makes GitHub unreadable; `scheduled` adds a scheduled
- * work item at the top of the list. On `#issues` and `#inbox` the list also holds WAITING_ITEM, so every status has a row.
+ * On `#issues` GET /api/work-items and GET /api/factories answer the old client's fixture world (OLD_WORK_ITEMS on the
+ * floors OLD_FACTORIES), so the Issues page matches design/refs/old-client.html. The ported compare opens the page
+ * with no route and clicks the Issues link, and the page builds a new server on every hashchange unless sameServer
+ * holds, so the click gets it.
+ * Every other page answers the Go sample, as goSampleApi does.
+ */
+export function fakeApi(route: Route): Api {
+  return fakeServer(route, route.page === "issues" ? "old" : "go");
+}
+
+/**
+ * The server with Go's sample on every page, `#issues` included.
+ * The flag `empty` empties the work items list (on `#issues` too); `github-error` makes GitHub unreadable; `scheduled`
+ * adds a scheduled work item at the top of the list. On `#issues` and `#inbox` the list also holds WAITING_ITEM, so every
+ * status has a row.
  * `#work-item/<id>` answers from the sample's work item details, 404 for any other id, and each agent with the
  * work item's run, or with its own from EARLIER_AGENT_CHATS; Retry answers 204, and a reply 202 to a waiting agent,
  * 409 to any other. A work item in SPAWN_WAITS waits on that many of its spawned agents.
@@ -350,7 +368,11 @@ function quietStreams(failing: boolean): StreamFactory {
  * key answers 404. Each factory's station files answer from FACTORY_STATIONS, and its edits as definitionAnswers says.
  * Each factory's stored layout answers as layoutAnswers says.
  */
-export function fakeApi(route: Route): Api {
+export function goSampleApi(route: Route): Api {
+  return fakeServer(route, "go");
+}
+
+function fakeServer(route: Route, world: World): Api {
   const state = route.params.state;
   return createApi(
     strictFetch({
@@ -358,10 +380,10 @@ export function fakeApi(route: Route): Api {
       "POST /api/session": (state !== undefined && Object.hasOwn(SIGN_IN_ANSWERS, state) && SIGN_IN_ANSWERS[state]) || {
         status: 204,
       },
-      "GET /api/work-items": workItemsAnswer(route),
+      "GET /api/work-items": workItemsAnswer(route, world),
       "GET /api/usage": () => usageAnswer(),
       "GET /api/activity": () => ({ status: 200, body: sampleActivity(Date.now()) }),
-      "GET /api/factories": factoriesAnswer(route),
+      "GET /api/factories": world === "old" ? { status: 200, body: OLD_FACTORIES } : factoriesAnswer(route),
       ...factoryMapAnswers(),
       ...definitionAnswers(route),
       ...layoutAnswers(route),
@@ -371,6 +393,14 @@ export function fakeApi(route: Route): Api {
     }),
     quietStreams(route.flags.has("offline")),
   );
+}
+
+// The flags that change what fakeApi answers on #issues; the Issues page's filters, sort and open menu do not.
+const ISSUES_SERVER_FLAGS = ["empty", "github-error", "offline"];
+
+/** Whether fakeApi answers `next` as it does `shown`: so far only for two routes on #issues with the same server flags. */
+export function sameServer(shown: Route, next: Route): boolean {
+  return shown.page === "issues" && next.page === "issues" && ISSUES_SERVER_FLAGS.every((flag) => shown.flags.has(flag) === next.flags.has(flag));
 }
 
 /** The states in which the fixtures page pastes the sample token and presses Continue. */

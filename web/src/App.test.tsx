@@ -1141,8 +1141,9 @@ test("Given a scheduled item and an issue item When the list loads Then only the
   // Then
   const scheduled = await screen.findByTestId("issue-row-full-w-3");
   const issue = screen.getByTestId("issue-row-full-w-2");
-  expect([scheduled.textContent?.includes("#0"), issue.textContent?.includes("#52")]).toEqual([false, true]);
-  expect(scheduled.querySelector('a[href*="github.com"]')).toBeNull();
+  const issueLink = issue.parentElement?.querySelector('a[href*="github.com"]');
+  expect([scheduled.textContent?.includes("#0"), issueLink?.textContent]).toEqual([false, "#52"]);
+  expect(scheduled.parentElement?.classList.contains("row-item")).toBe(false);
 });
 
 test("Given a scheduled item When its page loads Then the header says Scheduled · sweep and nothing links to an issue", async () => {

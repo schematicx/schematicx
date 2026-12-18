@@ -4,7 +4,7 @@ import { StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "../App";
 import { parseRoute } from "../router";
-import { fakeApi, SIGN_IN_STATES } from "./fakeApi";
+import { fakeApi, sameServer, SIGN_IN_STATES } from "./fakeApi";
 import { pageTheme } from "../lib/theme";
 import { writeKeptDraft } from "../lib/draftStore";
 import type { Route } from "../router";
@@ -56,17 +56,27 @@ function keepDraft(route: Route) {
 }
 
 let root: Root | undefined;
+let shown: Route | undefined;
 
+// A hash the same server answers is left to the App, which follows it and keeps the focus, as in a search field.
 function show() {
+  const route = parseRoute(window.location.hash);
+  if (shown !== undefined && sameServer(shown, route)) {
+    shown = route;
+    return;
+  }
+  shown = route;
+  // A step can type into the page the hashchange replaces, so the new page's same field takes the focus it had.
+  const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.testid : undefined;
   root?.unmount();
   root = createRoot(rootElement);
-  const route = parseRoute(window.location.hash);
   keepDraft(route);
   root.render(
     <StrictMode>
       <App api={fakeApi(route)} />
     </StrictMode>,
   );
+  if (focused !== undefined) void whenRendered(`[data-testid="${focused}"]`).then((field) => field.focus());
   const state = route.params.state;
   if (route.page === "token" && state !== undefined && SIGN_IN_STATES.includes(state)) void signInThroughTheDom();
 }
