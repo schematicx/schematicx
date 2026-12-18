@@ -185,7 +185,8 @@ export function menuFromHash(hash: string): boolean {
   return hash.split(/[/?]/).includes("sort-menu");
 }
 
-function decodedSegment(hash: string, name: string): string | null {
+/** The decoded value of the hash's `/<name>=<value>` segment; null when absent or empty. */
+export function decodedSegment(hash: string, name: string): string | null {
   const prefix = `${name}=`;
   const value = hash.split(/[/?]/).find((part) => part.startsWith(prefix))?.slice(prefix.length) ?? "";
   if (value === "") return null;

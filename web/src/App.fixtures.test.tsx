@@ -559,7 +559,7 @@ test("Given the Issues list When a row is clicked Then the address lands on that
   expect(window.location.hash).toBe("#work-item/w-11/back=issues");
 });
 
-test("Given the fixtures' prs route When it opens Then the page lists the open PRs of every factory, newest first", async () => {
+test("Given the fixtures' prs route When it opens Then the page lists the open PRs of every floor, newest first", async () => {
   // Given
   const hash = ROUTES.find((route) => route.name === "prs")!.hash;
 
@@ -567,8 +567,8 @@ test("Given the fixtures' prs route When it opens Then the page lists the open P
   renderFixtures(hash);
 
   // Then
-  expect(await listedPrs()).toEqual(["pr-row-w-12", "pr-row-w-9"]);
-  expect(screen.getByTestId("pr-state-w-9").textContent).toBe("Waiting for you to merge");
+  expect(await listedPrs()).toEqual(["pr-row-139", "pr-row-58"]);
+  expect(within(screen.getByTestId("pr-row-58")).getByText(/^Work item w-9 · /).textContent).toBe("Work item w-9 · Approved · waiting for you to merge");
 });
 
 async function listedPrs() {
@@ -576,14 +576,14 @@ async function listedPrs() {
   return within(screen.getByTestId("pr-list")).queryAllByTestId(/^pr-row-/).map((row) => row.dataset.testid);
 }
 
-test.each(["#prs/state=bogus", "#prs/factory=nope"])("Given the hash %s When it opens Then it lists what #prs lists", async (hash) => {
+test.each(["#prs/state=bogus", "#prs/floor=nope"])("Given the hash %s When it opens Then it lists what #prs lists", async (hash) => {
   // Given the hash
 
   // When
   renderFixtures(hash);
 
   // Then
-  expect(await listedPrs()).toEqual(["pr-row-w-12", "pr-row-w-9"]);
+  expect(await listedPrs()).toEqual(["pr-row-139", "pr-row-58"]);
 });
 
 test("Given the Pull requests page When choosing the status Merged Then the hash names it and the merged PR is listed", async () => {
@@ -596,11 +596,11 @@ test("Given the Pull requests page When choosing the status Merged Then the hash
 
   // Then
   await waitFor(() => expect(window.location.hash).toBe("#prs/state=merged"));
-  await waitFor(async () => expect(await listedPrs()).toEqual(["pr-row-w-10"]));
+  await waitFor(async () => expect(await listedPrs()).toEqual(["pr-row-133"]));
 });
 
 test.each([
-  ["choosing the factory Full", "prs-factory", "prs-factory-full", "#prs/factory=full"],
+  ["choosing the floor Full", "prs-floor", "prs-floor-full", "#prs/floor=full"],
   ["choosing the sort Oldest", "prs-sort", "prs-sort-oldest", "#prs/sort=oldest"],
 ])("Given the Pull requests page When %s Then the hash names it", async (_, button, item, hash) => {
   // Given
@@ -619,28 +619,28 @@ test("Given the Pull requests page When typing a search Then the hash holds it a
   renderFixtures("#prs");
 
   // When
-  fireEvent.change(await screen.findByTestId("prs-search"), { target: { value: "csv" } });
+  fireEvent.change(await screen.findByTestId("prs-search"), { target: { value: "#58" } });
 
   // Then
-  await waitFor(() => expect(window.location.hash).toBe("#prs/q=csv"));
-  await waitFor(async () => expect(await listedPrs()).toEqual(["pr-row-w-9"]));
+  await waitFor(() => expect(window.location.hash).toBe("#prs/q=%2358"));
+  await waitFor(async () => expect(await listedPrs()).toEqual(["pr-row-58"]));
 });
 
-test("Given a hash with a factory and a search When it opens Then only that factory's matching PRs are listed", async () => {
+test("Given a hash with a floor and a search When it opens Then only that floor's matching PRs are listed", async () => {
   // Given
-  const hash = "#prs/factory=minimal/q=%2358";
+  const hash = "#prs/floor=minimal/q=%2358";
 
   // When
   renderFixtures(hash);
 
   // Then
-  expect(await listedPrs()).toEqual(["pr-row-w-9"]);
-  expect(screen.getByTestId("prs-factory").textContent).toBe("FactoryMinimal▾");
+  expect(await listedPrs()).toEqual(["pr-row-58"]);
+  expect(screen.getByTestId("prs-floor").textContent).toBe("FloorMinimal▾");
 });
 
 test.each([
-  ["prs-all", () => expect(screen.getByTestId("pr-row-w-10")).toBeTruthy()],
-  ["prs-factory", () => expect(screen.getByTestId("prs-factory").textContent).toBe("FactoryMinimal▾")],
+  ["prs-all", () => expect(screen.getByTestId("pr-row-133")).toBeTruthy()],
+  ["prs-floor", () => expect(screen.getByTestId("prs-floor").textContent).toBe("FloorMinimal▾")],
   ["prs-search", () => expect(screen.getByTestId("prs-empty").textContent).toBe("No pull requests match “snap”")],
   ["prs-status-menu", () => expect(screen.getByTestId("prs-status-menu")).toBeTruthy()],
 ])("Given the fixtures' %s route When it opens Then it shows its filter", async (name, shows) => {

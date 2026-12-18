@@ -1,7 +1,6 @@
 import type { WorkItemDetail, WorkItemSummary } from "./data/types";
 import { deleteLine, fetchFactoryLayout, resetFactoryLayout, saveLayout } from "./lib/factoryLayout";
 import { browserStreams, openFeed, type StreamFactory } from "./lib/feed";
-import { pullRequestRows, type PullRequestRow } from "./lib/pullRequests";
 import { toUsage, type Usage } from "./lib/usage";
 import { toWorkItemDetail, toWorkItemSummary } from "./lib/workItems";
 import type {
@@ -45,8 +44,6 @@ export interface WorkItemList {
   triggerLabel: string;
   /** Set when GitHub can't be read: the tool that is not signed in and the command that fixes it. */
   githubError: { tool: string; fix: string } | null;
-  /** One row per work item with a pull request, newest first. */
-  pullRequests: PullRequestRow[];
   /** The work items as the server sends them, newest first, for pages that read more than a summary row has. */
   wire: WorkItemWire[];
 }
@@ -236,7 +233,6 @@ export function createApi(
           factoryLabel: body.factoryLabel,
           triggerLabel: body.triggerLabel,
           githubError: !body.github.ok && body.github.error ? body.github.error : null,
-          pullRequests: pullRequestRows(body.items),
           wire: body.items,
         },
       };

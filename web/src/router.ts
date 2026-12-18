@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
  *   #work-items                          #work-items/empty  #work-items/github-error  #work-items/q=csv
  *   #work-item/w-13                      #work-item/w-13/agent=build  #work-item/w-13/agent=build/offline
  *   #work-item/w-6/agent=build/scroll=mid
- *   #prs[/state=all][/factory=full][/q=csv][/sort=oldest][/status-menu]...   (read in full by pullRequestsRouteFromHash)
+ *   #prs[/state=need|merged|all][/floor=<key>][/q=<text>][/sort=newest|oldest|biggest][/status-menu]...   (read in full by prsRouteFromHash)
  *   #inbox                               #inbox/empty  #inbox/q=snap
  *   #overview                            #overview/factory=full  #overview/factory=full/station=triage
  *   #issues[/state=need|fail|run|done][/q=<text>][/floor=<key>][/station=<name>][/sort=waiting|recent|number]
@@ -121,7 +121,7 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: 'inbox-search', hash: '#inbox/q=snap', shows: 'The Inbox searched by title: only the failed “Snap guides between frames”.' },
   { name: 'prs', hash: '#prs', shows: 'The Pull requests page: the open PRs of every factory, newest first, one waiting for you to merge.' },
   { name: 'prs-all', hash: '#prs/state=all', shows: 'Every PR, the merged one too.' },
-  { name: 'prs-factory', hash: '#prs/factory=minimal', shows: 'Only the Minimal factory’s open PRs, Factory Minimal.' },
+  { name: 'prs-floor', hash: '#prs/floor=minimal', shows: 'Only the Minimal floor’s open PRs, Floor Minimal.' },
   { name: 'prs-search', hash: '#prs/q=snap', shows: 'A search with no match: “No pull requests match “snap””.' },
   { name: 'prs-status-menu', hash: '#prs/status-menu', shows: 'The Status menu open: Open (checked), Needs you, Merged and All, each with its count.' },
   { name: 'activity', hash: '#activity', shows: 'The Activity page: moves and failures of both factories, newest first, grouped by day.' },
