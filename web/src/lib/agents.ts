@@ -1,5 +1,5 @@
-import type { AgentSummary } from "../data/types";
-import type { AgentView, WorkItem } from "../issueTypes";
+import type { AgentSummary, WorkItemDetail } from "../data/types";
+import type { AgentState, AgentView, StationInfo, WorkItem } from "../issueTypes";
 import { cleanText } from "./text";
 
 type AgentKey = Pick<AgentSummary, "station" | "number">;
@@ -34,6 +34,28 @@ export function parentLabel(agents: readonly AgentKey[], agent: SpawnKey): strin
 export function agentParam(agents: readonly AgentKey[], agent: AgentKey): string {
   const station = agent.station.toLowerCase();
   return atStation(agents, agent.station).length > 1 ? `${station}-${agent.number}` : station;
+}
+
+/**
+ * The work item's newest agent on the main line, or, for a work item without agents yet, its agent 1 at its current
+ * station before the server lists any.
+ */
+export function currentAgent(item: WorkItemDetail): AgentSummary {
+  return (
+    item.agents.findLast((agent) => !agent.parent) ?? {
+      station: item.station,
+      number: 1,
+      status: item.status,
+      startTime: item.startTime,
+      duration: item.duration,
+    }
+  );
+}
+
+/** The address of the agent's chat on the work item's page; `origin` holds the segments naming where it was opened from. */
+export function agentHref(item: WorkItemDetail, agent: AgentSummary, origin = ""): string {
+  const agents = item.agents.length > 0 ? item.agents : [currentAgent(item)];
+  return `#work-item/${item.id}/agent=${agentParam(agents, agent)}${origin}`;
 }
 
 /** The agent an address's `agent=` names (see agentParam), or undefined when it names none. */
@@ -71,7 +93,7 @@ export function handedFrom<A extends AgentKey & Pick<AgentSummary, "status">>(ag
 }
 
 /** An Issues page work item's agents at the station by number; one without `agents` gives its one session as agent 1. */
-function stationAgents(workItem: WorkItem, station: string): AgentView[] {
+export function stationAgents(workItem: WorkItem, station: string): AgentView[] {
   const listed = workItem.agents.filter((agent) => agent.station === station);
   if (listed.length > 0) return listed.toSorted((a, b) => a.number - b.number);
   const view = workItem.stations[station];
@@ -105,3 +127,28 @@ export function currentAgentLabel(workItem: WorkItem): string {
   if (newest === undefined) return title;
   return own.length > 1 ? `${title} (${newest.number})` : title;
 }
+
+/** A station's title by its name among `stations`, or the name itself when no station carries it. */
+export const stationTitleIn = (stations: StationInfo[]) => (name: string) => stations.find((s) => s.name === name)?.title ?? name;
+
+/**
+ * How any agent of an Issues page work item is named, with `titleOf` giving a station's title: a spawned agent as
+ * `<station title> · <task>`, an own agent as `ownAgentName` does.
+ */
+export function workItemAgentLabel(workItem: WorkItem, agent: AgentView, titleOf: (station: string) => string): string {
+  const title = cleanText(titleOf(agent.station));
+  if (agent.parent === undefined) return ownAgentName(workItem, agent.station, title, agent.number);
+  return agent.title === undefined ? title : `${title} · ${cleanText(agent.title)}`;
+}
+
+/** The label of the agent that spawned `agent`; undefined for an own agent or a parent the work item does not list. */
+export function workItemParentLabel(workItem: WorkItem, agent: AgentView, titleOf: (station: string) => string): string | undefined {
+  if (agent.parent === undefined) return undefined;
+  const parent = workItemAgent(workItem, agent.parent.station, agent.parent.number);
+  return parent === undefined ? undefined : workItemAgentLabel(workItem, parent, titleOf);
+}
+
+const STATE_WORDS: Record<AgentState, string> = { running: "running", done: "finished", failed: "failed", waiting: "waiting for you", queued: "queued" };
+
+/** An agent's state as its page's head line reads it. */
+export const agentStateWord = (state: AgentState) => STATE_WORDS[state];

@@ -369,7 +369,7 @@ describe("the Inbox", () => {
     await openInbox();
     await search("ticket 2");
     fireEvent.click(screen.getByTestId("inbox-row-C-2"));
-    await screen.findByTestId("page-work-item");
+    await screen.findByTestId("page-ticket");
 
     // When
     await openInbox();
@@ -402,7 +402,7 @@ describe("the Inbox", () => {
     fireEvent.click(screen.getByTestId("inbox-row-C-2"));
 
     // Then
-    expect((await screen.findByTestId("work-item-title")).textContent).toBe("#2 Ticket 2");
+    expect((await screen.findByTestId("page-ticket")).querySelector(".ticket-head-title")?.textContent).toBe("C-2 Ticket 2");
   });
 });
 
@@ -423,7 +423,7 @@ describe("the Inbox across factories", () => {
   const sortedRows = () => listedInboxRows().sort();
   const icon = (testId: string) => screen.getByTestId(testId).querySelector(".ficon")!.textContent;
   // Go heads a work item from an issue with `#<issue> <title>`.
-  const opened = async (heading: string) => (await screen.findByTestId("work-item-title")).textContent === heading;
+  const opened = async (heading: string) => (await screen.findByTestId("page-ticket")).querySelector(".ticket-head-title")?.textContent === heading;
   const crumbLabels = () => [...screen.getByTestId("breadcrumb").querySelectorAll("[data-testid^='crumb-']")].map((crumb) => crumb.textContent);
   const open57 = async () => {
     fireEvent.click(screen.getByTestId("inbox-row-B-57"));
@@ -490,7 +490,7 @@ describe("the Inbox across factories", () => {
     fireEvent.click(screen.getByTestId("inbox-row-B-57"));
 
     // Then
-    expect(await opened(`#57 ${BUGS_TITLE}`)).toBe(true);
+    expect(await opened(`B-57 ${BUGS_TITLE}`)).toBe(true);
     expect(screen.queryByTestId("context-bar")).toBeNull();
     expect(document.querySelectorAll(".flash")).toHaveLength(0);
   });
@@ -501,14 +501,14 @@ describe("the Inbox across factories", () => {
     await mountWorld();
     await openInbox();
     fireEvent.click(screen.getByTestId("inbox-row-B-57"));
-    await screen.findByTestId("work-item-title");
+    await screen.findByTestId("page-ticket");
 
     // When
     await act(() => vi.advanceTimersByTimeAsync(2000));
 
     // Then
     expect(document.querySelectorAll(".flash")).toHaveLength(0);
-    expect(await opened(`#57 ${BUGS_TITLE}`)).toBe(true);
+    expect(await opened(`B-57 ${BUGS_TITLE}`)).toBe(true);
   });
 
   it("Given floor 1 shown When a core row is opened from the Inbox Then ticket 42 shows with core's stations", async () => {
@@ -520,8 +520,8 @@ describe("the Inbox across factories", () => {
     fireEvent.click(screen.getByTestId("inbox-row-C-42"));
 
     // Then
-    expect(await opened(`#42 ${CORE_TITLE}`)).toBe(true);
-    expect(screen.getByTestId("open-agent").textContent).toBe("Open Spec");
+    expect(await opened(`C-42 ${CORE_TITLE}`)).toBe(true);
+    expect(screen.getByRole("button", { name: "Open Spec" })).toBeTruthy();
   });
 
   it("Given core's map shown When a bugs row is opened from the Inbox Then the bugs ticket shows with bugs' stations, not core's", async () => {
@@ -534,8 +534,8 @@ describe("the Inbox across factories", () => {
     fireEvent.click(screen.getByTestId("inbox-row-B-57"));
 
     // Then
-    expect(await opened(`#57 ${BUGS_TITLE}`)).toBe(true);
-    expect(screen.getByTestId("open-agent").textContent).toBe("Open Triage");
+    expect(await opened(`B-57 ${BUGS_TITLE}`)).toBe(true);
+    expect(screen.getByRole("button", { name: "Open Triage" })).toBeTruthy();
     expect(screen.queryByText(/^Open Spec\b/)).toBeNull();
   });
 
@@ -609,7 +609,7 @@ describe("the Inbox across factories", () => {
     await mountWorld();
     await openInbox();
     fireEvent.click(screen.getByTestId("inbox-row-C-42"));
-    await screen.findByTestId("work-item-title");
+    await screen.findByTestId("page-ticket");
 
     // When
     await openInbox();

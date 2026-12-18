@@ -210,3 +210,8 @@ export function glowDelays(floors: FloorView[]): (number | null)[][] {
     }),
   );
 }
+
+/** A station name as a test id part: lower case, with each run of spaces or underscores turned into one `-`. */
+export function stationSlug(name: string): string {
+  return name.toLowerCase().replace(/[\s_]+/g, "-");
+}

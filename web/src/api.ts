@@ -50,7 +50,8 @@ export interface WorkItemList {
 
 export type WorkItemsResult = { kind: "ok"; list: WorkItemList } | { kind: "offline" };
 
-export type WorkItemResult = { kind: "ok"; item: WorkItemDetail; seq: number } | { kind: "not-found" } | { kind: "offline" };
+/** `wire` is the server's answer as sent, for pages that read more than `item` has. */
+export type WorkItemResult = { kind: "ok"; item: WorkItemDetail; seq: number; wire: WorkItemDetailResponse } | { kind: "not-found" } | { kind: "offline" };
 
 export type AgentResult = { kind: "ok"; run: AgentResponse } | { kind: "not-found" } | { kind: "offline" };
 
@@ -354,7 +355,7 @@ export function createApi(
       if (res.status === 404) return { kind: "not-found" };
       if (res.status !== 200) throw new UnexpectedResponseError(`GET ${path}`, res.status);
       const body = (await res.json()) as WorkItemDetailResponse;
-      return { kind: "ok", item: toWorkItemDetail(body), seq: body.seq };
+      return { kind: "ok", item: toWorkItemDetail(body), seq: body.seq, wire: body };
     },
 
     /**

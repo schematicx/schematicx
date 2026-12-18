@@ -83,8 +83,8 @@ async function settledActivity(events: ActivityEvent[]) {
   if (events.length > 0) await waitFor(() => expect(screen.getAllByTestId(/^activity-bar-\d+$/).some((b) => !b.className.split(" ").includes("zero"))).toBe(true));
 }
 
-// Go heads a work item from an issue with `#<issue> <title>`.
-const opened = (heading: string) => screen.queryByTestId("work-item-title")?.textContent === heading;
+// The work item page heads a work item with `<ref> <title>`.
+const opened = (heading: string) => document.querySelector(".ticket-head-title")?.textContent === heading;
 const barText = () => [...screen.getByTestId("breadcrumb").querySelectorAll("[data-testid^='crumb-']")].map((crumb) => crumb.textContent).join(" › ");
 const currentNavRows = () => document.querySelectorAll('.nav-row[aria-current="true"], .inbox-tile[aria-current="true"]').length;
 const clickRow = async () => {
@@ -140,7 +140,7 @@ describe("Activity across floors", () => {
     await clickRow();
 
     // Then
-    await waitFor(() => expect(opened("#118 Prorate seat changes mid-cycle")).toBe(true));
+    await waitFor(() => expect(opened("C-118 Prorate seat changes mid-cycle")).toBe(true));
     expect(window.location.hash).toBe("#work-item/C-118/back=activity");
   });
 
@@ -153,7 +153,7 @@ describe("Activity across floors", () => {
     await clickRow();
 
     // Then
-    await waitFor(() => expect(opened(`#57 ${BUGS_TITLE}`)).toBe(true));
+    await waitFor(() => expect(opened(`B-57 ${BUGS_TITLE}`)).toBe(true));
     expect(window.location.hash).toBe("#work-item/B-57/back=activity");
   });
 
@@ -197,7 +197,7 @@ describe("Activity across floors", () => {
     // Given
     window.location.hash = "#work-item/C-118/back=activity";
     await mountWorld([happened(T0 - HOUR)]);
-    await waitFor(() => expect(opened("#118 Prorate seat changes mid-cycle")).toBe(true));
+    await waitFor(() => expect(opened("C-118 Prorate seat changes mid-cycle")).toBe(true));
     const shownBar = barText();
 
     // When
@@ -217,7 +217,7 @@ describe("Activity across floors", () => {
     await mountWorld([happened(T0 - HOUR)]);
 
     // Then
-    await waitFor(() => expect(opened("#118 Prorate seat changes mid-cycle")).toBe(true));
+    await waitFor(() => expect(opened("C-118 Prorate seat changes mid-cycle")).toBe(true));
     expect(barText()).toBe("Work items › #118 Prorate seat changes mid-cycle");
     expect(currentNavRows()).toBe(0);
   });
@@ -261,7 +261,7 @@ describe("Activity across floors", () => {
     await mountWorld([event57()]);
     await clickRow();
     await openFromSearch("#140", "search-result-C-140");
-    await waitFor(() => expect(opened("#140 Export invoices as CSV")).toBe(true));
+    await waitFor(() => expect(opened("C-140 Export invoices as CSV")).toBe(true));
     (document.activeElement as HTMLElement | null)?.blur();
 
     // When
@@ -281,7 +281,7 @@ describe("Activity across floors", () => {
     await openFromSearch("#140", "search-result-C-140");
 
     // Then
-    await waitFor(() => expect(opened("#140 Export invoices as CSV")).toBe(true));
+    await waitFor(() => expect(opened("C-140 Export invoices as CSV")).toBe(true));
     expect(window.location.hash).toBe("#work-item/C-140");
     expect(barText()).toBe("Work items › #140 Export invoices as CSV");
   });

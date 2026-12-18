@@ -16,6 +16,19 @@ export function issueUrl(workItem: { repo: string; number?: number }): string | 
   return workItem.number === undefined ? null : safeIssueUrl(`https://github.com/${workItem.repo}/issues/${workItem.number}`);
 }
 
+const REPO = /^[\w.-]+\/[\w.-]+$/;
+
+export function pullUrl(repo: string, pr: number): string | null {
+  return REPO.test(repo) && Number.isInteger(pr) && pr > 0 ? `https://github.com/${repo}/pull/${pr}` : null;
+}
+
+// A link from the server is opened only if it is a pull request on github.com.
+const PULL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
+
+export function safePullUrl(url: unknown): string | null {
+  return typeof url === "string" && PULL.test(url) ? url : null;
+}
+
 /** Time of day as "14:05". */
 export function clockTime(at: number): string {
   return at > 0 ? new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : "";
