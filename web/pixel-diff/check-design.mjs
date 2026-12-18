@@ -48,6 +48,11 @@ const PORTED = [
   "issues-status-menu",
   "issues-sort-menu",
   "issues-sort-number",
+  "issues-running-agents",
+  "issues-floor-menu",
+  "issues-floor",
+  "issues-station-menu",
+  "issues-station",
 ];
 
 const { values } = parseArgs({ options: { reference: { type: "string" }, ported: { type: "string" }, "old-states": { type: "string" }, out: { type: "string" } } });

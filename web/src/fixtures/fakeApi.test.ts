@@ -3,6 +3,7 @@ import { parseRoute } from "../router";
 import type { FactoryLayout } from "../types";
 import { fakeApi, sameServer } from "./fakeApi";
 import { WORK_ITEMS } from "./sample";
+import { oldScenes, type OldScene } from "./oldWorld";
 
 const MOVED: FactoryLayout = { pos: { review: [40, 220] }, lines: {} };
 
@@ -111,5 +112,53 @@ describe("sameServer", () => {
 
     // Then
     expect(same).toBe(kept);
+  });
+});
+
+const agentOf118 = async (scenes: readonly OldScene[]) => {
+  const list = await fakeApi(parseRoute("#issues"), scenes).getWorkItems();
+  if (list.kind !== "ok") throw new Error("#issues answered offline");
+  return list.list.wire.find((item) => item.factory === "core" && item.issue === 118)?.agentNumber;
+};
+
+describe("fakeApi old world scenes", () => {
+  it("Given the agents scene When #issues reads its work items Then #118 runs its second agent", async () => {
+    // Given
+    const scenes: OldScene[] = ["agents"];
+
+    // When
+    const agent = await agentOf118(scenes);
+
+    // Then
+    expect(agent).toBe(2);
+  });
+
+  it("Given no scene When #issues reads its work items Then #118 runs its first agent", async () => {
+    // Given
+    const scenes: OldScene[] = [];
+
+    // When
+    const agent = await agentOf118(scenes);
+
+    // Then
+    expect(agent).toBe(1);
+  });
+});
+
+describe("oldScenes", () => {
+  it.each([
+    ["?scene=agents", ["agents"]],
+    ["?scene=spawns,agents", ["agents"]],
+    ["?scene=nosuch", []],
+    ["", []],
+  ])("Given the search %s When it is read Then the old world's scenes are %j", (search, expected) => {
+    // Given
+    const query = search;
+
+    // When
+    const scenes = oldScenes(query);
+
+    // Then
+    expect(scenes).toEqual(expected);
   });
 });
