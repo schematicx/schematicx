@@ -45,7 +45,7 @@ export interface FilterSort {
 }
 
 export interface FilterSearch {
-  /** Test id of the input. */
+  /** Test id of the text field. */
   id: string;
   query: string;
   onQuery: (query: string) => void;
@@ -53,9 +53,9 @@ export interface FilterSearch {
 }
 
 interface Props {
-  /** A search field at the start of the row. */
-  search?: FilterSearch;
   pickers: FilterPicker[];
+  /** A text field at the start of the row, focused by "/". */
+  search?: FilterSearch;
   /** The ⇅ menu; without it the row has no sort button. */
   sort?: FilterSort;
   /** Drawn at the right end of the row, before the sort button, such as a segmented switch. */
@@ -202,26 +202,48 @@ export function PickerMenu({ picker }: { picker: FilterPicker }) {
   );
 }
 
+function typingElementFocused(): boolean {
+  const el = document.activeElement;
+  if (!(el instanceof HTMLElement)) return false;
+  return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable;
+}
+
 function SearchField({ id, query, onQuery, placeholder }: FilterSearch) {
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || typingElementFocused()) return;
+      event.preventDefault();
+      input.current?.focus();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
   return (
-    <label className={query.trim() ? "wi-search fr-search has-query" : "wi-search fr-search"}>
-      <span className="wi-mag" aria-hidden="true">⌕</span>
+    <label className="fr-search">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
+        <circle cx="7" cy="7" r="4.5" />
+        <path d="M10.5 10.5L14 14" />
+      </svg>
       <input
-        data-testid={id}
-        type="search"
-        aria-label={placeholder}
+        ref={input}
+        type="text"
+        className="fr-search-input"
         placeholder={placeholder}
-        spellCheck={false}
-        autoComplete="off"
+        aria-label={placeholder}
         value={query}
+        data-testid={id}
         onChange={(event) => onQuery(event.target.value)}
       />
+      <span className="fr-search-hint" aria-hidden="true">/</span>
     </label>
   );
 }
 
-/** One row of list filters: an optional search, single- or multi-choice picker menus and an optional ⇅ sort menu at the end. */
-export function FilterRow({ search, pickers, sort, controls, className }: Props) {
+/** One row of list filters: an optional search field, single- or multi-choice picker menus and an optional ⇅ sort menu. */
+export function FilterRow({ pickers, search, sort, controls, className }: Props) {
   return (
     <div className={className ? `filter-row ${className}` : "filter-row"} data-testid="filter-row">
       {search && <SearchField {...search} />}

@@ -30,7 +30,9 @@ recorded in the PR sizes (see Usage in [engine.md](engine.md)), and `pr` is left
 ## The overview map
 
 `GET /api/factories` answers every factory of the definition, ordered by key:
-`[{ key, name, letter, color, description?, pendingEdits }]`, with `description` left out when the factory has none.
+`[{ key, name, letter, color, description?, stations, pendingEdits }]`, with `description` left out when the factory has
+none. `stations` is `[{ name, kind }]`, the factory's stations in the definition's order: `name` as a work item's
+`station` names it, and `kind` `agent` or `wait` as in the factory map.
 `pendingEdits` is `[{ pullRequest, url }]`: the factory's open edit pull requests, those whose branch is
 `factory-edit/<key>-<n>` for exactly its key (`a` does not list `a-b`'s), ordered by number. It is `[]` when there are
 none, and always when `saveBy` is `folder`, which asks GitHub nothing. When GitHub cannot be read every factory's

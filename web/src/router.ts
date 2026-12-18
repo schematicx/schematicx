@@ -10,6 +10,8 @@ import { useEffect, useState } from 'react';
  *   #work-item/w-6/agent=build/scroll=mid
  *   #prs[/state=all][/factory=full][/q=csv][/sort=oldest][/status-menu]...   (read in full by pullRequestsRouteFromHash)
  *   #overview                            #overview/factory=full  #overview/factory=full/station=triage
+ *   #issues[/state=need|fail|run|done][/factory=<key>][/station=<name>][/q=<text>][/sort=waiting|recent|number]
+ *     [/sort-menu][/status-menu][/factory-menu][/station-menu]               (read in full by issuesRouteFromHash)
  *   #activity[/q=csv][/factory=full,minimal][/event=merged,fail][/period=7d][/event-menu]...   (read in full by activityRouteFromHash)
  *   #metrics[/factory=core][/station=spec][/period=30d][/factory-menu]...   (read in full by metricsRouteFromHash)
  *
@@ -101,9 +103,19 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: 'edit-minimal', hash: '#overview/factory=minimal/edit/draft-dropped', shows: 'Minimal in edit mode, saved by pull request, with the dropped-draft note.' },
   { name: 'edit-saved', hash: '#overview/factory=full/saved/station=triage', shows: 'Full after Save: “Saved” and Triage’s panel with Edit this station.' },
   { name: 'edit-added', hash: '#overview/factory=full/edit/draft=added/station=new-station/ask=discard', shows: 'A new station added, “1 station changed”, and “Discard all unsaved changes?”.' },
+  { name: "issues", hash: "#issues", shows: "The Issues page: every work item with its status dot, number, title, repository, station and reason; Status All with its count." },
+  { name: "issues-need", hash: "#issues/state=need", shows: "Status Needs you: the one work item waiting for a reply." },
+  { name: "issues-status-menu", hash: "#issues/status-menu", shows: "The Status menu open: All, Needs you, Failed, Running and Done, each with its dot and count." },
+  { name: "issues-search", hash: "#issues/q=snap", shows: "The search “snap”: only “Snap guides between frames” is listed; the Status counts stay those of every work item." },
+  { name: "issues-factory", hash: "#issues/factory=full", shows: "Factory Full: only full's work items, with the Status counts of full's alone." },
+  { name: "issues-factory-menu", hash: "#issues/factory-menu", shows: "The Factory menu open: All factories, Full and Minimal, each with its colour dot and its count under All." },
+  { name: "issues-station", hash: "#issues/station=Build", shows: "Station Build: only the work items at Build, of every factory, with the Status and Factory counts of Build's alone." },
+  { name: "issues-station-menu", hash: "#issues/station-menu", shows: "The Station menu open: All stations, then Build, Docs, Implement, Merge, Review and Triage in alphabetical order, each with its count under All; the wait station Approval, with no work item, is left out." },
+  { name: "issues-sort-menu", hash: "#issues/sort-menu", shows: "The Sort menu open: Longest waiting (checked, All's own sort), Newest and Number." },
+  { name: "issues-empty", hash: "#issues/empty", shows: "No work items: “No work items yet”." },
   { name: 'prs', hash: '#prs', shows: 'The Pull requests page: the open PRs of every factory, newest first, one waiting for you to merge.' },
   { name: 'prs-all', hash: '#prs/state=all', shows: 'Every PR, the merged one too.' },
-  { name: 'prs-factory', hash: '#prs/factory=full', shows: 'Only the Full factory’s open PRs, Factory Full.' },
+  { name: 'prs-factory', hash: '#prs/factory=minimal', shows: 'Only the Minimal factory’s open PRs, Factory Minimal.' },
   { name: 'prs-search', hash: '#prs/q=snap', shows: 'A search with no match: “No pull requests match “snap””.' },
   { name: 'prs-status-menu', hash: '#prs/status-menu', shows: 'The Status menu open: Open (checked), Needs you, Merged and All, each with its count.' },
   { name: 'activity', hash: '#activity', shows: 'The Activity page: moves and failures of both factories, newest first, grouped by day.' },
