@@ -1,0 +1,451 @@
+/* Dots: the state of a ticket or an agent */
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--t3);
+  display: inline-block;
+}
+.dot-running {
+  background: var(--run-dot);
+}
+.dot-needs-input,
+.dot-waiting,
+.dot-need {
+  background: var(--need-dot);
+}
+.dot-failed,
+.dot-fail {
+  background: var(--fail-dot);
+}
+.dot-run {
+  background: var(--run-dot);
+}
+.dot-merged {
+  background: var(--merged-dot);
+}
+.dot-moved {
+  background: var(--run-map);
+}
+.dot.pulse {
+  animation: runPulse 1.8s ease-out infinite;
+}
+
+/* Main header: ticket title and tabs */
+.ticket-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 6px;
+  row-gap: 8px;
+  width: 100%;
+  max-width: var(--col-max);
+  margin: 0 auto;
+  box-sizing: border-box;
+  padding: 30px 0 10px 3px;
+  flex: none;
+}
+.ticket-head-title,
+.agent-head-title {
+  margin: 0 10px 0 -2px;
+  max-width: 100%;
+  min-width: 0;
+  font-size: 24px;
+  font-weight: 600;
+  overflow: hidden;
+}
+.agent-head-title {
+  flex: 0 1 auto;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A long title takes the width the links and floor button leave, wraps, and ends in … on its second line. */
+.ticket-head-title {
+  flex: 1 1 0;
+  line-height: 31px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+.ticket-head-title:focus,
+.agent-head-title:focus {
+  outline: none;
+}
+/* Level with the title's first line: as tall as one line, its items centred in it. */
+.ticket-head-side {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  flex: none;
+  height: 31px;
+}
+.ticket-header:has(> .ticket-head-side) > .sidebar-toggle {
+  align-self: flex-start;
+  margin-top: 1.5px;
+}
+.ticket-head-title .ticket-num {
+  font-weight: 400;
+}
+.ticket-started-by {
+  margin-right: 10px;
+  font-size: 13px;
+  color: var(--t3);
+}
+.ticket-links {
+  display: inline-flex;
+  gap: 8px;
+  margin-right: 10px;
+  font-size: 13px;
+}
+.tracker-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 500 11px var(--mono);
+  color: var(--t3);
+  text-decoration: none;
+}
+.ticket-links .tracker-link {
+  font-size: 12px;
+}
+a.tracker-link:hover {
+  color: var(--t1);
+}
+.ticket-floor {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  height: 30px;
+  padding: 0 11px 0 9px;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--hair2);
+  font: 12.5px "Geist List", "Geist", system-ui, sans-serif;
+  color: var(--t2);
+}
+.ticket-floor svg {
+  display: block;
+  flex: none;
+  color: var(--t3);
+}
+.ticket-floor:hover {
+  background: var(--tab-hover);
+  color: var(--t1);
+}
+.ticket-floor-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Parts wrap whole, or break anywhere when wider than the line; a dot's spaces collapse at its flex item's edges. */
+.ticket-source {
+  flex: 0 0 100%;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 6px;
+  margin-top: -2px;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  font: 12.5px "Geist List", "Geist", system-ui, sans-serif;
+  color: var(--t3);
+}
+.ticket-source .src-key {
+  font: 500 12px var(--mono);
+  color: var(--t1);
+}
+.ticket-source .src-dot {
+  color: var(--t4);
+}
+/* An agent page's head: the agent's name, then its work item's number and state under it. */
+.agent-head-sub {
+  flex: 0 0 100%;
+  display: flex;
+  align-items: baseline;
+  column-gap: 6px;
+  margin-top: -2px;
+  font: 12.5px "Geist List", "Geist", system-ui, sans-serif;
+  color: var(--t3);
+  white-space: nowrap;
+}
+.agent-head-sub .src-dot {
+  color: var(--t4);
+}
+
+/* Overview */
+.overview {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 16px;
+}
+.overview-col {
+  max-width: var(--col-max);
+  margin: 0 auto;
+  padding-bottom: 64px;
+  display: flex;
+  flex-direction: column;
+}
+.banner {
+  margin-top: 4px;
+  padding: 12px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  border: 1px solid var(--hair);
+  border-radius: var(--r-card);
+}
+.banner .dot {
+  outline: 1px solid rgba(0, 0, 0, 0.32);
+  outline-offset: -1px;
+}
+.banner-text {
+  flex: 1;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.banner-title {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.banner-body {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--t3);
+  text-wrap: pretty;
+}
+.banner-buttons {
+  display: flex;
+  gap: 8px;
+  flex: none;
+  white-space: nowrap;
+}
+.banner-btn {
+  padding: 5px 11px;
+  border: 1px solid transparent;
+  border-radius: var(--r-icon);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--t1);
+  background: var(--chip-active);
+  text-decoration: none;
+  cursor: pointer;
+}
+.banner-btn:hover {
+  filter: brightness(1.25);
+}
+.banner-btn.primary {
+  font-weight: 600;
+  background: var(--need-dot);
+  color: var(--on-accent);
+}
+.banner-btn.primary.fail {
+  background: var(--fail-ink);
+  color: var(--on-accent);
+}
+.banner-btn.secondary {
+  font-weight: 400;
+}
+/* A waiting spawner's buttons are neutral: nothing needs the person. */
+.banner-btn.primary.run {
+  font-weight: 400;
+  background: var(--chip-active);
+  color: var(--t1);
+}
+
+/* Timeline */
+.section-head {
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  padding: 24px 4px 9px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--hair3);
+  user-select: none;
+}
+.section-head .chevron {
+  color: var(--t3);
+  transition: transform 0.2s;
+}
+.section-head .chevron.closed {
+  transform: rotate(-90deg);
+}
+.section-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+.section-count {
+  position: relative;
+  top: 1px;
+  font-size: 13px;
+  color: var(--t3);
+}
+.tl-row {
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  align-items: center;
+  gap: 14px;
+  padding: 9px 4px;
+  cursor: pointer;
+  text-align: left;
+}
+.tl-row:hover {
+  background: var(--row-hov);
+}
+.tl-row.final {
+  cursor: default;
+}
+.tl-row.final:hover {
+  background: none;
+}
+.tl-when,
+.tl-dur {
+  flex: none;
+  min-width: 84px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--t3);
+  white-space: nowrap;
+}
+.tl-dur {
+  text-align: right;
+}
+.tl-dur.failed {
+  color: var(--fail-ink);
+}
+.tl-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--t1);
+}
+.tl-row.dimmed {
+  opacity: 0.6;
+}
+.tl-row.final .tl-name {
+  font-weight: 600;
+  color: var(--t1);
+}
+.tl-merged {
+  margin-left: 8px;
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--t3);
+}
+.tl-dur.total {
+  color: var(--tl-total);
+}
+.tl-row.done .tl-name {
+  font-weight: 400;
+  color: var(--done-ink);
+}
+.tl-row.spawn .tl-name {
+  padding-left: 18px;
+}
+.tl-from {
+  margin-left: 8px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--t4);
+}
+.tl-rail {
+  position: relative;
+  width: 15px;
+  flex: none;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tl-seg {
+  position: absolute;
+  left: 7px;
+  border-left: 1px solid var(--tl-rail);
+}
+.tl-seg.top {
+  top: -9px;
+  bottom: 50%;
+}
+.tl-seg.bottom {
+  top: 50%;
+  bottom: -9px;
+}
+.tl-icon {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  box-sizing: border-box;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  outline: 1px solid rgba(0, 0, 0, 0.14);
+  outline-offset: -1px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tl-icon.done {
+  background: var(--tint-g);
+  color: var(--done-fill);
+}
+.tl-icon.run {
+  background: var(--tint-c);
+  animation: runPulse 1.8s ease-out infinite;
+}
+.tl-icon.need {
+  background: var(--tint-l);
+}
+.tl-icon.fail {
+  background: var(--tint-r);
+}
+.tl-icon.queued {
+  outline: 1px dashed var(--queued-border);
+}
+.tl-icon.final {
+  background: var(--need-dot);
+  color: var(--on-accent);
+}
+.tl-mark {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+.tl-icon.run .tl-mark {
+  background: var(--run-dot);
+}
+.tl-icon.need .tl-mark {
+  background: var(--need-dot);
+}
+.tl-icon.fail .tl-mark {
+  background: var(--fail-dot);
+}
+.tl-gap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 4px;
+}
+.tl-gap-line {
+  flex: 1;
+  border-top: 1px dashed var(--hair2);
+}
+.tl-gap-pill {
+  padding: 4px 12px;
+  border: 1px solid var(--hair2);
+  border-radius: var(--r-pill);
+  font-size: 12px;
+  color: var(--t2);
+}
+.tl-gap-pill:hover {
+  background: var(--row-hov);
+}
