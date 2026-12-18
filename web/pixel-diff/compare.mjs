@@ -1,12 +1,15 @@
 // Pixel-diffs the client's fixtures page (web/fixtures.html) against a design ref, state by state.
 // Usage: npm install && node compare.mjs --reference <design html> [--theme dark|light|both] [--out <dir>]
-//   [--only <state,...>] [--port <n>] [--max-mismatch <percent>]   (exit 1 when a state is above the percent)
+//   [--only <state,...>] [--skip <state,...>] [--states <state set .mjs>] [--port <n>]
+//   [--max-mismatch <percent>]   (exit 1 when a state is above the percent)
+// Against design/refs/old-client.html (the old client's fixture page) the compare is ported: both pages open with the
+// state's scene and no route and are driven by its steps, as the old client's harness did.
 // Without --port, vite gets a free port on 127.0.0.1.
 // Needs a Chromium that playwright-core can launch (PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright).
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import pixelmatch from "pixelmatch";
 import { chromium } from "playwright-core";
@@ -41,7 +44,7 @@ function fail(message) {
 
 let values;
 try {
-  ({ values } = parseArgs({ args: joinMaxMismatchValue(process.argv.slice(2)), options: { reference: { type: "string" }, out: { type: "string" }, only: { type: "string" }, port: { type: "string" }, theme: { type: "string" }, "max-mismatch": { type: "string" } } }));
+  ({ values } = parseArgs({ args: joinMaxMismatchValue(process.argv.slice(2)), options: { reference: { type: "string" }, out: { type: "string" }, only: { type: "string" }, skip: { type: "string" }, states: { type: "string" }, port: { type: "string" }, theme: { type: "string" }, "max-mismatch": { type: "string" } } }));
 } catch (error) {
   fail(error.message.split("\n")[0]);
 }
@@ -56,7 +59,10 @@ if (!REFERENCE_ARG) fail("Pass --reference <design html> or set DESIGN_HTML.");
 const REFERENCE_PATH = resolveReference(REFERENCE_ARG, process.cwd(), repoRoot);
 if (!existsSync(REFERENCE_PATH)) fail(`The reference file ${REFERENCE_PATH} does not exist.`);
 const REFERENCE = REFERENCE_PATH;
-const stateSetPath = findStateSet(REFERENCE, { repoRoot, statesDir: path.join(here, "states") });
+const REFERENCE_NAME = path.relative(repoRoot, REFERENCE).split(path.sep).join("/");
+const PORTED = REFERENCE === path.join(repoRoot, "design", "refs", "old-client.html");
+const stateSetPath = values.states === undefined ? findStateSet(REFERENCE, { repoRoot, statesDir: path.join(here, "states") }) : path.resolve(values.states);
+if (values.states !== undefined && !existsSync(stateSetPath)) fail(`The state set ${stateSetPath} does not exist.`);
 if (!stateSetPath) fail(`${REFERENCE} has no state set: it must be an .html file under design/ with web/pixel-diff/states/<its name>.mjs.`);
 let stateSet;
 try {
@@ -69,6 +75,7 @@ const OUT = values.out ?? path.join(tmpdir(), "schematicx-pixel-diff");
 const ONLY = values.only?.split(",");
 const unknownOnly = ONLY?.filter((name) => !STATES.some((s) => s.name === name)) ?? [];
 if (unknownOnly.length > 0) fail(`--only names states the state set lacks: ${unknownOnly.join(", ")}.`);
+const SKIP = values.skip?.split(",") ?? [];
 const PORT = await choosePort(values.port, freePort);
 // The design is dark only for now, so dark is the default.
 const THEMES = values.theme === undefined ? ["dark"] : values.theme === "both" ? ["dark", "light"] : [values.theme];
@@ -85,9 +92,11 @@ const TARGETS = stateSet.targets;
 
 const FREEZE = `*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}`;
 
-function initScript({ theme }) {
+// The old client keeps its theme under its own key.
+function initScript({ side, theme }) {
+  const key = PORTED && side === "ref" ? "factoryAppearance" : "appearance";
   return `try {
-    localStorage.setItem("appearance", ${JSON.stringify(theme)});
+    localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(theme)});
   } catch {}`;
 }
 
@@ -100,13 +109,13 @@ const liveReady = (page) => page.locator("#root > *").first();
 
 async function prepare(browser, url, { side, theme, scene, expect, route, start = START }) {
   const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1, timezoneId: "UTC", locale: "en-US", reducedMotion: "no-preference" });
-  await context.addInitScript(initScript({ theme }));
+  await context.addInitScript(initScript({ side, theme }));
   await context.clock.install({ time: start });
   await context.clock.pauseAt(start + 1000);
   const page = await context.newPage();
   if (side === "live") liveWatchers.set(page, watchPageErrors(page));
-  await page.goto(side === "live" ? liveAddress(url, { scene, route }) : url);
-  if (side === "ref") {
+  await page.goto(side === "live" || PORTED ? liveAddress(url, { scene, route }) : url);
+  if (side === "ref" && !PORTED) {
     try {
       await page.locator(expectSelector(expect)).first().waitFor({ state: "attached", timeout: 10_000 });
     } catch {
@@ -152,9 +161,11 @@ async function gotoHash(page, hash) {
 
 async function drive(page, side, state) {
   await page.evaluate(() => document.fonts.ready);
-  // A design page is reached by its route alone, so its steps run on the live page only.
-  const steps = side === "ref" ? [] : state.steps;
-  await playSteps(steps, (name, arg) => TARGETS[name](page, side, arg), (hash) => gotoHash(page, hash));
+  // A design page is reached by its route alone, so its steps run on the live page only; a ported page needs them too.
+  const steps = side === "ref" && !PORTED ? [] : state.steps;
+  // Both ported pages are old-style fixture pages, so both take the live side's selectors.
+  const targetSide = PORTED ? "live" : side;
+  await playSteps(steps, (name, arg) => TARGETS[name](page, targetSide, arg), (hash) => gotoHash(page, hash));
   await page.clock.runFor(state.settle ?? SETTLE);
   await page.evaluate(() => document.fonts.ready);
   await restPointer(page, steps, VIEWPORT);
@@ -265,21 +276,25 @@ try {
   const warm = await prepare(browser, live, { side: "live", theme: "dark" });
   await warm.context.close();
   for (const theme of THEMES)
-    for (const state of STATES.filter((s) => !ONLY || ONLY.includes(s.name))) {
+    for (const state of STATES.filter((s) => (!ONLY || ONLY.includes(s.name)) && !SKIP.includes(s.name))) {
       const label = `${state.name}.${theme}`;
-      const refUrl = designUrl(REFERENCE, state.route);
       const start = stateStart(state, START);
-      const ref = await prepare(browser, refUrl, { side: "ref", theme, expect: state.expect, route: state.route, start });
-      const cur = await prepare(browser, live, { side: "live", theme, scene: state.scene, route: state.route, start });
+      // A ported state opens on its scene and reaches its screen by its steps, so neither page gets its route.
+      const ref = PORTED
+        ? await prepare(browser, pathToFileURL(REFERENCE).href, { side: "ref", theme, scene: state.scene, start })
+        : await prepare(browser, designUrl(REFERENCE, state.route), { side: "ref", theme, expect: state.expect, route: state.route, start });
+      const cur = await prepare(browser, live, { side: "live", theme, scene: state.scene, route: PORTED ? "" : state.route, start });
       await drive(ref.page, "ref", state);
       await drive(cur.page, "live", state);
-      await blankExempt([{ page: ref.page, side: "ref" }, { page: cur.page, side: "live" }], state.exempt);
+      const pages = { reference: ref.page.url(), live: cur.page.url() };
+      const sides = [{ page: ref.page, side: PORTED ? "live" : "ref" }, { page: cur.page, side: "live" }];
+      await blankExempt(sides, state.exempt);
       const a = await shoot(ref.page);
       const b = await shoot(cur.page);
       writeFileSync(path.join(OUT, `${label}.reference.png`), PNG.sync.write(a));
       writeFileSync(path.join(OUT, `${label}.live.png`), PNG.sync.write(b));
       if (a.width !== b.width || a.height !== b.height) {
-        results.push({ state: state.name, theme, error: `canvas ${a.width}x${a.height} vs ${b.width}x${b.height}` });
+        results.push({ state: state.name, theme, reference: REFERENCE_NAME, pages, error: `canvas ${a.width}x${a.height} vs ${b.width}x${b.height}` });
       } else {
         const diff = new PNG({ width: a.width, height: a.height });
         const count = pixelmatch(a.data, b.data, diff.data, a.width, a.height, { threshold: THRESHOLD });
@@ -288,7 +303,7 @@ try {
         for (const region of regions) region.element = await describe(cur.page, region.x + region.w / 2, region.y + region.h / 2);
         const hot = new Set();
         for (const r of regions) for (let x = r.x; x < r.x + r.w; x += CELL) for (let y = r.y; y < r.y + r.h; y += CELL) hot.add(`${x / CELL},${y / CELL}`);
-        results.push({ state: state.name, theme, mismatch: (count / (a.width * a.height)) * 100, pixels: count, regions, solidFill: flatFills(a, b, hot, a.width, a.height).slice(0, 8) });
+        results.push({ state: state.name, theme, reference: REFERENCE_NAME, pages, mismatch: (count / (a.width * a.height)) * 100, pixels: count, regions, solidFill: flatFills(a, b, hot, a.width, a.height).slice(0, 8) });
       }
       await ref.context.close();
       await cur.context.close();
@@ -303,7 +318,7 @@ try {
 if (usageError) fail(usageError.message);
 writeFileSync(path.join(OUT, "results.json"), JSON.stringify(results, null, 1));
 console.log(JSON.stringify(results, null, 1));
-for (const r of results) console.error(`${r.theme.padEnd(5)} ${r.state.padEnd(24)} ${r.error ?? `${+r.mismatch.toFixed(3)}%`}`);
+for (const r of results) console.error(`${r.theme.padEnd(5)} ${r.state.padEnd(24)} ${(r.error ?? `${+r.mismatch.toFixed(3)}%`).padEnd(10)} ${r.reference}`);
 const decision = exitDecision(results, MAX_MISMATCH);
 for (const line of decision.failures) console.error(line);
 process.exitCode = decision.code;
