@@ -60,8 +60,8 @@ export function stationCounts(items: WorkItemSummary[], status: IssueStatus, fac
 }
 
 /**
- * The Station menu: every factory's agent stations, each station a work item is at and the chosen one, `kept`; once each,
- * in alphabetical order. A wait station shows only while a work item is held there, as no agent works at it.
+ * The Station menu: every factory's agent stations, each station a work item is at and the chosen one, `kept`; once
+ * each, in alphabetical order. A wait station shows only while a work item is held there, as no agent works at it.
  */
 export function stationMenu(factories: FactoryWire[], items: WorkItemSummary[], kept: string | null = null): string[] {
   const agentStations = factories.flatMap((f) => f.stations.filter((s) => s.kind === "agent").map((s) => s.name));
@@ -144,8 +144,8 @@ export interface IssueRowOptions {
 }
 
 /**
- * The work items of a factory at a station under a status matching the search, in the chosen order; under All a time sort lists
- * open ones first.
+ * The work items of a factory at a station under a status matching the search, in the chosen order; under All a time
+ * sort lists open ones first.
  */
 export function issueRows(items: WorkItemSummary[], status: IssueStatus, { sort = defaultSort(status), q = "", factory = null, station = null }: IssueRowOptions = {}): WorkItemSummary[] {
   const under = underStatus(atStation(inFactory(items, factory), station), status);
@@ -189,15 +189,14 @@ export function issueEmpty(status: IssueStatus, q: string, factoryName: string |
 }
 
 /**
- * The state of
- * `#issues[/state=…][/factory=<key>][/station=<encoded>][/q=<encoded>][/sort=waiting|recent|number][/sort-menu][/status-menu]
- * [/factory-menu][/station-menu]`.
+ * The state of `#issues[/state=…][/factory=<key>][/station=<encoded>][/q=<encoded>][/sort=waiting|recent|number]
+ * [/sort-menu][/status-menu][/factory-menu][/station-menu]`.
  */
 export interface IssuesRoute {
   status: IssueStatus;
   /** The factory key as the hash gives it, null for All; a key no factory has also reads as All (see knownFactory). */
   factory: string | null;
-  /** The station name as the hash gives it, null for All; a name not in the menu also reads as All (see knownStation). */
+  /** The station name as the hash gives it, null for All; a name no menu has also reads as All (see knownStation). */
   station: string | null;
   q: string;
   /** Null until a sort is chosen, so the status's own sort applies. */

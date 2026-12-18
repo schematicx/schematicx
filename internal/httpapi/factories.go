@@ -70,8 +70,9 @@ type factoryMapResponse struct {
 
 // listFactories handles GET /api/factories: every factory ordered by key, with key, name, letter, color, when it has
 // one description, stations, its stations [{name, kind}] in definition order, kind agent or wait, and pendingEdits, its
-// open edit pull requests [{pullRequest, url}] by number. pendingEdits is [] when saveBy is folder, and GitHub is not asked then. When GitHub
-// cannot be read every pendingEdits is [] and the failure is logged, so the factories are still listed.
+// open edit pull requests [{pullRequest, url}] by number. pendingEdits is [] when saveBy is folder, and GitHub is not
+// asked then. When GitHub cannot be read every pendingEdits is [] and the failure is logged, so the factories are still
+// listed.
 func (a *api) listFactories(w http.ResponseWriter, r *http.Request) {
 	factories := slices.SortedFunc(slices.Values(a.workItems.Definition.Current().Factories), func(x, y definition.Factory) int {
 		return cmp.Compare(x.Key, y.Key)

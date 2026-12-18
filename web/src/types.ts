@@ -197,7 +197,7 @@ export interface UsageResponse {
 }
 
 /** One factory in GET /api/factories, which lists them ordered by key. */
-/** A station of GET /api/factories: its name as a work item's `station` names it, and its kind as the map gives it. */
+/** A station of GET /api/factories: its name as a work item's `station` names it, its kind as the map gives it. */
 export interface FactoryStationWire {
   name: string;
   kind: MapStationWire["kind"];
