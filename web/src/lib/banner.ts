@@ -1,13 +1,18 @@
-import type { WorkItemDetail } from "../data/types";
+import type { GithubWait, WorkItemDetail } from "../data/types";
 import type { WorkItemDetailResponse } from "../types";
 import { agentName, stationTitle } from "./agents";
 import { clockText, elapsedText } from "./time";
 
-const GITHUB_WAIT_TITLES: Record<NonNullable<WorkItemDetailResponse["waitingFor"]>, string> = {
+const GITHUB_WAIT_TITLES: Record<GithubWait, string> = {
   pr_merged: "Waiting for you to merge PR",
   person_approval: "Waiting for you to approve PR",
   person_reply: "Waiting for you to answer on PR",
 };
+
+/** What a work item held on GitHub waits for, naming its PR: `Waiting for you to approve PR #12`. */
+export function githubWaitTitle(waitingFor: GithubWait, pr: number): string {
+  return `${GITHUB_WAIT_TITLES[waitingFor]} #${pr}`;
+}
 
 function githubWaitBanner(wire: WorkItemDetailResponse): WorkItemDetail["banner"] | undefined {
   if (wire.waitingOn !== "github" || !wire.waitingFor) return undefined;
@@ -16,7 +21,7 @@ function githubWaitBanner(wire: WorkItemDetailResponse): WorkItemDetail["banner"
     return { title: "Waiting for a PR", body: "This work item has no PR yet, so what it waits for cannot happen." };
   }
   const banner: WorkItemDetail["banner"] = {
-    title: `${GITHUB_WAIT_TITLES[wire.waitingFor]} #${number}`,
+    title: githubWaitTitle(wire.waitingFor, number),
     body: "It goes on by itself once GitHub shows it.",
   };
   if (wire.pr) banner.link = { text: `Open PR #${wire.pr.number}`, url: wire.pr.url };

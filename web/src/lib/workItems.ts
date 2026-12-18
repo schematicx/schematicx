@@ -47,13 +47,17 @@ export function toWorkItemSummary(wire: WorkItemWire, timeZone?: string): WorkIt
   const summary: WorkItemSummary = {
     id: wire.id,
     issue: wire.issue,
+    factory: wire.factory,
     title: wire.title,
     repo: wire.repo,
     station: wire.station,
     status: shownStatus(wire.status),
     started: startedText(wire.startedAt, timeZone),
+    startedAt: wire.startedAt,
   };
   if (wire.scheduledBy !== undefined) summary.scheduledBy = wire.scheduledBy;
+  if (wire.waitingFor !== undefined) summary.waitingFor = wire.waitingFor;
+  if (wire.waitingPr !== undefined) summary.waitingPr = wire.waitingPr;
   if (wire.status === "running" && wire.elapsedSeconds !== undefined) {
     summary.elapsed = elapsedText(wire.elapsedSeconds);
   }

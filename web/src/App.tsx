@@ -7,12 +7,14 @@ import { WorkItemPage, type BackToFactory } from "./components/WorkItemPage";
 import { AgentChat } from "./components/AgentChat";
 import { OfflineBanner } from "./components/OfflineBanner";
 import { MetricsPage } from "./components/MetricsPage";
+import { IssuesPage } from "./components/IssuesPage";
 import { PullRequestsPage } from "./components/PullRequestsPage";
 import { chatAgent } from "./lib/agents";
 import { NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat } from "./lib/workItems";
 import type { AgentSummary, WorkItemDetail } from "./data/types";
 import { METRICS_START, NO_USAGE, type Usage, metricsHash, metricsRouteFromHash, useUsage } from "./lib/usage";
 import { useRoute, type Route } from "./router";
+import { ISSUES_START, issuesHash, issuesRouteFromHash } from "./lib/issues";
 import { POLL_INTERVAL_MS, useAnswer } from "./lib/useAnswer";
 import { overviewRouteFromHash } from "./lib/overviewRoute";
 import { PULL_REQUESTS_START, pullRequestsHash, pullRequestsRouteFromHash } from "./lib/pullRequestsRoute";
@@ -27,6 +29,7 @@ import "./styles/map.css";
 import "./styles/building.css";
 import "./styles/edit.css";
 import "./styles/metrics.css";
+import "./styles/issues.css";
 import "./styles/pull-requests.css";
 
 export { POLL_INTERVAL_MS } from "./lib/useAnswer";
@@ -65,6 +68,28 @@ function WorkItems({ api, query }: { api: Api; query: string }) {
       repositories={list.repositories}
       factoryLabel={list.factoryLabel}
       triggerLabel={list.triggerLabel}
+    />
+  );
+}
+
+function Issues({ api }: { api: Api }) {
+  const { answer, offline } = useAnswer(
+    useCallback(() => api.getWorkItems(), [api]),
+    { poll: true },
+  );
+  const factories = useAnswer(useCallback(() => api.getFactories(), [api]));
+  // The page waits for the factories too, so a chosen factory does not first show as All.
+  if (!answer || !factories.answer) return offline || factories.offline ? <OfflineBanner /> : null;
+  const route = issuesRouteFromHash(window.location.hash) ?? ISSUES_START;
+  return (
+    <IssuesPage
+      items={answer.list.items}
+      factories={factories.answer.factories}
+      route={route}
+      onRoute={(next, how) => {
+        if (how?.replace) window.location.replace(issuesHash(next));
+        else window.location.hash = issuesHash(next);
+      }}
     />
   );
 }
@@ -294,6 +319,7 @@ function Metrics({ usage }: { usage: Usage }) {
 
 function Page({ api, route, usage }: { api: Api; route: Route; usage: Usage }) {
   if (route.page === "metrics") return <Metrics usage={usage} />;
+  if (route.page === "issues") return <Issues api={api} />;
   if (route.page === "prs") return <PullRequests api={api} />;
   if (route.page === "overview") {
     const overview = overviewRouteFromHash(window.location.hash);

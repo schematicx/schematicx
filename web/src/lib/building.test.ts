@@ -7,10 +7,10 @@ const agent = (name: string): MapStationWire => ({ name, title: name.toUpperCase
 const wait = (name: string): MapStationWire => ({ name, title: name, kind: "wait", waitsFor: "pr_approved", spawned: 0 });
 const item = (id: string, station: string, status: WorkItemWire["status"], hold: Partial<WorkItemWire> = {}): WorkItemWire => ({
   id,
+  factory: "full",
   issue: 1,
   title: id,
   repo: "acme/billing",
-  factory: "full",
   station,
   status,
   startedAt: "2026-12-03T14:20:00Z",

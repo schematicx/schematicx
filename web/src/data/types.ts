@@ -4,12 +4,17 @@ import type { Provider } from '../types';
 export type WorkItemStatus = 'running' | 'waiting' | 'done' | 'failed';
 
 /** One row of the Work items list. */
+/** What a work item held on GitHub waits for: its station's `waits_for` value. */
+export type GithubWait = "pr_merged" | "person_approval" | "person_reply";
+
 export interface WorkItemSummary {
   id: string;
   /** 0 for a scheduled work item. */
   issue: number;
   /** The station whose schedule made the work item, which then has no issue. */
   scheduledBy?: string;
+  /** The key of the factory the work item belongs to. */
+  factory: string;
   title: string;
   repo: string;
   station: string;
@@ -18,6 +23,12 @@ export interface WorkItemSummary {
   elapsed?: string;
   /** Fixed string, e.g. "3 Dec 14:20". */
   started: string;
+  /** When the work item started, as the wire's UTC RFC 3339 text; what the Issues page sorts by. */
+  startedAt: string;
+  /** What a work item held on GitHub waits for; absent when it waits for a reply in its chat. */
+  waitingFor?: GithubWait;
+  /** The number of the PR a work item held on GitHub waits on. */
+  waitingPr?: number;
 }
 
 export interface ToolCall {

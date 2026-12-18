@@ -197,12 +197,20 @@ export interface UsageResponse {
 }
 
 /** One factory in GET /api/factories, which lists them ordered by key. */
+/** A station of GET /api/factories: its name as a work item's `station` names it, its kind as the map gives it. */
+export interface FactoryStationWire {
+  name: string;
+  kind: MapStationWire["kind"];
+}
+
 export interface FactoryWire {
   key: string;
   name: string;
   letter: string;
   color: string;
   description?: string;
+  /** The factory's stations in the definition's order. */
+  stations: FactoryStationWire[];
   /** The factory's open edit pull requests; always empty when edits are saved to the folder. */
   pendingEdits: PendingEditWire[];
 }
