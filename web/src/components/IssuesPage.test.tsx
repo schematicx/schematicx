@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkItemStatus, WorkItemSummary } from "../data/types";
 import { ISSUES_START, type IssuesRoute, issuesHash } from "../lib/issues";
 import type { FactoryWire } from "../types";
@@ -441,5 +441,82 @@ describe("the search", () => {
 
     // Then
     expect(screen.getByTestId("issues-empty").textContent).toBe("No work items match “zebra”in Failed");
+  });
+});
+
+describe("paging Done and All", () => {
+  let observers: Set<FakeObserver>;
+
+  class FakeObserver {
+    constructor(private readonly callback: IntersectionObserverCallback) {}
+    observe() {
+      observers.add(this);
+    }
+    disconnect() {
+      observers.delete(this);
+    }
+    fire() {
+      this.callback([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+    }
+  }
+
+  const scrollToEnd = () => act(() => [...observers].forEach((o) => o.fire()));
+  const many = (prefix: string, status: WorkItemStatus, n: number) => Array.from({ length: n }, (_, i) => item(`${prefix}-${i + 1}`, status));
+
+  beforeEach(() => {
+    observers = new Set();
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("Given 70 done work items When Done is shown Then 30 rows are listed with the sentinel after them", () => {
+    // Given
+    const items = many("d", "done", 70);
+
+    // When
+    mount({ status: "done" }, items);
+
+    // Then
+    expect([rowIds().length, screen.queryByTestId("issues-more") !== null]).toEqual([30, true]);
+  });
+
+  it("Given 70 done work items shown under Done When the end of the list scrolls into view twice Then 60 and then all 70 rows are listed and the sentinel is gone", () => {
+    // Given
+    mount({ status: "done" }, many("d", "done", 70));
+
+    // When
+    scrollToEnd();
+    const afterOne = rowIds().length;
+    scrollToEnd();
+
+    // Then
+    expect([afterOne, rowIds().length, screen.queryByTestId("issues-more")]).toEqual([60, 70, null]);
+  });
+
+  it("Given 40 failed work items When Failed is shown Then all 40 rows are listed with no sentinel", () => {
+    // Given
+    const items = many("f", "failed", 40);
+
+    // When
+    mount({ status: "fail" }, items);
+
+    // Then
+    expect([rowIds().length, screen.queryByTestId("issues-more")]).toEqual([40, null]);
+  });
+
+  it("Given Done scrolled to 60 rows of 70 When All is chosen in the Status menu Then All starts again at 30 rows", () => {
+    // Given
+    mount({ status: "done" }, many("d", "done", 70));
+    scrollToEnd();
+
+    // When
+    fireEvent.click(screen.getByTestId("issues-status"));
+    fireEvent.click(screen.getByTestId("issues-status-all"));
+
+    // Then
+    expect([rowIds().length, screen.queryByTestId("issues-more") !== null]).toEqual([30, true]);
   });
 });
