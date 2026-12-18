@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { App } from "../App";
 import { fakeApi } from "../fixtures/fakeApi";
@@ -65,7 +65,7 @@ describe("Building zoom", () => {
     fireEvent.click(screen.getByTestId("zoom-plus"));
 
     // Then
-    expect(zoomValue()).toBe("110%");
+    await waitFor(() => expect(zoomValue()).toBe("110%"));
     expect(scaleOf()).toBe("1.1");
     expect(window.location.hash).toBe("#overview/zoom=110");
     expect(window.history.length).toBe(entries);
@@ -105,7 +105,7 @@ describe("Building zoom", () => {
     fireEvent.click(screen.getByTestId("zoom-fit"));
 
     // Then
-    expect(zoomValue()).toBe("100%");
+    await waitFor(() => expect(zoomValue()).toBe("100%"));
     expect(window.location.hash).toBe("#overview");
   });
 
