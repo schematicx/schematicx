@@ -14,7 +14,7 @@ import {
   type PrsRoute,
 } from "../lib/pullRequests";
 import { cleanText } from "../lib/text";
-import type { PullRequestLink } from "../issueTypes";
+import type { PullRequestLink, WorkItem } from "../issueTypes";
 import type { RouteWrite } from "./ActivityPage";
 import { FilterRow, type FilterPicker } from "./FilterRow";
 import { TopBar } from "./TopBar";
@@ -36,6 +36,16 @@ const STATE_TEXT: Record<PrState, string> = {
   "in-review": "In review",
   merged: "Merged",
 };
+
+// Go also holds a work item on its PR for the person's approval or reply, not only for the merge.
+const NEEDS_YOU_TEXT: Record<NonNullable<WorkItem["waitingFor"]>, string> = {
+  pr_merged: STATE_TEXT["needs-you"],
+  person_approval: "Waiting for you to approve",
+  person_reply: "Waiting for your reply",
+};
+
+const stateText = (state: PrState, workItem: WorkItem) =>
+  state === "needs-you" && workItem.waitingFor ? NEEDS_YOU_TEXT[workItem.waitingFor] : STATE_TEXT[state];
 
 const STATUS_DOTS: Record<PrStatus, string | undefined> = {
   open: "var(--pr-open)",
@@ -156,7 +166,7 @@ export function PullRequestsPage({ workItems, floors, route, onRoute, onSelect, 
                   <span className="list-title">
                     <span className="id">{`#${pr.number}`}</span> {cleanText(pr.title)}
                   </span>
-                  <span className="list-sub">{`Work item ${workItem.ref} · ${STATE_TEXT[state]}`}</span>
+                  <span className="list-sub">{`Work item ${workItem.ref} · ${stateText(state, workItem)}`}</span>
                 </span>
                 {diff && <span className="list-diff">{diff}</span>}
                 <span className="list-age fixed">{ago(age, now)}</span>

@@ -85,6 +85,20 @@ describe("Pull requests page", () => {
     expect(rowOf(30).querySelector(".list-sub")!.textContent).toBe("Work item C-1 · Merged");
   });
 
+  it.each([
+    ["person_approval", "Work item C-3 · Waiting for you to approve"],
+    ["person_reply", "Work item C-3 · Waiting for your reply"],
+  ] as const)("Given an open PR its work item is held on for %s When rendered Then its subline says what the person owes", (waitingFor, text) => {
+    // Given
+    const tickets = [ticket(3, [pr(12)], { status: "needs-input", waitingOn: "github", waitingFor, waitingPr: 12 })];
+
+    // When
+    mount(tickets);
+
+    // Then
+    expect(rowOf(12).querySelector(".list-sub")!.textContent).toBe(text);
+  });
+
   it("Given a PR of a work item C-70 without an issue When rendered Then its subline names the work item by its ref", () => {
     // Given
     const tickets = [ticket(0, [pr(20)], { id: "w1", ref: "C-70", number: undefined, title: "Tidy the copy" })];

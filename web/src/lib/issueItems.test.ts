@@ -108,6 +108,17 @@ describe("issueWorkItems", () => {
     expect([pillOf(row!.workItem), row?.workItem.waitingOn, row?.workItem.waitingPr]).toEqual(["need", "github", 40]);
   });
 
+  it("Given a work item held for the person's approval of its PR When adapted Then it keeps what it waits for", () => {
+    // Given
+    const items = [wire("4", { status: "needs-input", waitingOn: "github", waitingFor: "person_approval", waitingPr: 40 })];
+
+    // When
+    const [row] = issueWorkItems(items, [factory("core")]);
+
+    // Then
+    expect([row?.workItem.waitingFor, row?.workItem.waitingPr]).toEqual(["person_approval", 40]);
+  });
+
   it("Given a running work item with an open PR When adapted Then that PR is its one open pull request", () => {
     // Given
     const items = [wire("5", { pr: { number: 51, url: "https://github.com/o/r/pull/51" } })];

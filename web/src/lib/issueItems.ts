@@ -90,6 +90,7 @@ function toWorkItem(wire: WorkItemWire, factory: FactoryWire | undefined): WorkI
   if (wire.issue !== 0) workItem.number = wire.issue;
   if (status === "needs-input") workItem.waitingOn = wire.waitingOn ?? "person";
   if (status === "needs-input" && wire.askingStation !== undefined) Object.assign(workItem, askingSpawn(wire, wire.askingStation, since));
+  if (wire.waitingFor !== undefined) workItem.waitingFor = wire.waitingFor;
   if (wire.waitingPr !== undefined) workItem.waitingPr = wire.waitingPr;
   if (wire.failReason !== undefined) workItem.failReason = wire.failReason;
   if (wire.spawnStations !== undefined) workItem.waitingOnSpawns = wire.spawnStations;
