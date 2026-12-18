@@ -82,7 +82,9 @@ export interface Banner {
 }
 
 const SPEC_PR_WAITS = new Set(["spec_pr_merged", "spec_pr_approved"]);
-const APPROVAL_WAIT = "person_approval";
+// The waits where Review has approved the PR and the person's step on GitHub lets the merge go on; the old client
+// gave such a station the merge role.
+const APPROVAL_WAITS: ReadonlySet<string> = new Set(["person_approval", "pr_merged"]);
 const ENDED: ReadonlySet<AgentState> = new Set(["done", "failed"]);
 
 // The work item's own current station wins, else the first in route order.
@@ -143,7 +145,7 @@ export function overviewBanner(workItem: WorkItem, stations: StationInfo[]): Ban
       : "The spec is written. Review and merge it on GitHub; the factory never merges spec PRs.";
     return banner("need", number === undefined ? `${name(spec)} PR needs your review` : `${name(spec)} PR #${number} needs your review`, body, pr(number), open(spec));
   }
-  if (waitingInfo !== undefined && (waitingInfo.waitsFor === APPROVAL_WAIT || waitingInfo.role === "merge")) {
+  if (waitingInfo !== undefined && ((waitingInfo.waitsFor !== undefined && APPROVAL_WAITS.has(waitingInfo.waitsFor)) || waitingInfo.role === "merge")) {
     const number = workItem.waitingPr;
     const which = number === undefined ? "the PR" : `PR #${number}`;
     const merge = withRole("merge") ?? waitingInfo.name;
@@ -190,7 +192,8 @@ export function overviewBanner(workItem: WorkItem, stations: StationInfo[]): Ban
   if (workItem.status === "done") {
     const noMerge = workItem.pr === undefined && stations.length > 0 && withRole("merge") === undefined;
     const merged = noMerge ? "Finished." : workItem.pr === undefined ? "Merged into main." : `Merged PR #${workItem.pr} into main.`;
-    return quiet("idle", "Done", `${merged} Every station stays open for questions.`, open(withRole("merge")));
+    // Go's stations have no roles, so its done work item opens the station that ran last, where it merged.
+    return quiet("idle", "Done", `${merged} Every station stays open for questions.`, open(withRole("merge") ?? workItem.open));
   }
   if (running !== undefined) {
     const started = workItem.stations[running]?.startedAt;

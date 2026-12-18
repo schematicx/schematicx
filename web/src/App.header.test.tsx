@@ -30,7 +30,7 @@ describe("the breadcrumb", () => {
 
     // Then
     await screen.findByTestId("agent-title");
-    expect(crumbTexts()).toEqual(["Work items", "#48 Warn before deleting a project", "Build (2)", "Build (1) ›"]);
+    expect(crumbTexts()).toEqual(["Work items", "w-1 Warn before deleting a project", "Build (2)", "Build (1) ›"]);
   });
 
   it("Given Build (2)'s chat When the other agent's link is clicked Then Build (1)'s chat address opens", async () => {
@@ -172,5 +172,30 @@ describe("the sidebar header", () => {
 
     // Then
     expect((await screen.findByTestId("sidebar-org")).textContent).toBe("acme");
+  });
+});
+
+describe("the work item header", () => {
+  it("Given the old world's C-118 When its page shows Then its source line says who opened its issue and when", async () => {
+    // Given
+    const hash = "#work-item/C-118";
+
+    // When
+    renderFixtures(hash);
+
+    // Then
+    expect((await screen.findByTestId("ticket-source")).textContent).toBe("acme/web#118 · GitHub · opened by mkarlsson on 3 Nov");
+  });
+
+  it("Given the old world's C-118 When its core floor button is clicked Then core's floor opens on the Overview", async () => {
+    // Given
+    renderFixtures("#work-item/C-118");
+    const floor = await screen.findByTestId("ticket-floor");
+
+    // When
+    fireEvent.click(floor);
+
+    // Then
+    expect(window.location.hash).toBe("#overview/factory=core");
   });
 });

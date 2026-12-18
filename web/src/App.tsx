@@ -192,8 +192,8 @@ interface Trail {
 
 const trailBack = (trail: Trail, ownFloor: string | null) => originHash(trail.origin, { ownFloor, building: trail.building, activity: trail.activity });
 
-// Go's work items have no floor ref: one from an issue is named `#<issue> <title>`, a scheduled one by its title alone.
-const itemLabel = (item: WorkItemDetail) => (item.scheduledBy ? item.title : `#${item.issue} ${item.title}`);
+// One from an issue is named by its floor ref, `C-42 <title>`, as the old client named it; a scheduled one by its title.
+const itemLabel = (item: WorkItemDetail) => (item.scheduledBy ? item.title : `${item.id} ${item.title}`);
 
 const BACK_TEST_IDS: Record<BackPage, string> = {
   issues: "crumb-work-items",
@@ -286,7 +286,8 @@ function WorkItem({ api, id, trail, factories }: WorkItemProps) {
   if (!answer) return offline ? <OfflineBanner /> : null;
   if (answer.kind !== "ok") return <NotFound />;
   const { item, wire } = answer;
-  const { workItem, stations } = toPageWorkItem(wire, factories.find((f) => f.key === wire.factory));
+  const factory = factories.find((f) => f.key === wire.factory);
+  const { workItem, stations } = toPageWorkItem(wire, factory);
   const openAgent = (station: string, number?: number) => {
     const atStation = item.agents.filter((a) => a.station === station);
     const agent = number === undefined ? atStation.at(-1) : atStation.find((a) => a.number === number);
@@ -295,7 +296,12 @@ function WorkItem({ api, id, trail, factories }: WorkItemProps) {
   return (
     <div className="ticket-page" data-testid="page-ticket">
       <Breadcrumb crumbs={workItemCrumbs(item, trail)} />
-      <WorkItemHeader workItem={workItem} stations={stations} />
+      <WorkItemHeader
+        workItem={workItem}
+        stations={stations}
+        floor={factory && { key: factory.key, name: factory.name }}
+        onFloor={(key) => (window.location.hash = overviewHash(key))}
+      />
       <Overview
         key={workItem.id}
         workItem={workItem}

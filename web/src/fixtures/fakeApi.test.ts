@@ -301,3 +301,82 @@ describe("fakeApi on #activity", () => {
     ]);
   });
 });
+
+describe("fakeApi on a work item addressed as the old world does", () => {
+  const detailOf = async (hash: string, id: string) => {
+    const result = await fakeApi(parseRoute(hash)).getWorkItem(id);
+    if (result.kind !== "ok") throw new Error(`GET /api/work-items/${id} answered ${result.kind}`);
+    return result.wire;
+  };
+
+  it("Given the fixtures page on #work-item/118 When #118 is read Then it answers the old world's #118 with its six agents", async () => {
+    // Given
+    const hash = "#work-item/118";
+
+    // When
+    const wire = await detailOf(hash, "118");
+
+    // Then
+    expect(wire.title).toBe("Prorate seat changes mid-cycle");
+    expect(wire.agents.map((agent) => `${agent.station} ${agent.number} ${agent.status} ${agent.startedAt}`)).toEqual([
+      "triage 1 done 2026-11-02T09:12:00.000Z",
+      "spec 1 done 2026-11-02T09:20:00.000Z",
+      "spec_review 1 done 2026-11-02T10:03:00.000Z",
+      "plan 1 done 2026-11-02T10:20:00.000Z",
+      "build 1 done 2026-11-02T11:30:00.000Z",
+      "review 1 running 2026-11-02T14:00:00.000Z",
+    ]);
+  });
+
+  it("Given the fixtures page on #work-item/118 When #118 is read Then its run names the old world's four sub-issues", async () => {
+    // Given
+    const hash = "#work-item/118";
+
+    // When
+    const wire = await detailOf(hash, "118");
+
+    // Then
+    expect(wire.run.entries.map((entry) => (entry.kind === "subissue" ? `#${entry.number} ${entry.action}` : entry.kind))).toEqual([
+      "#131 planned",
+      "#133 planned",
+      "#134 planned",
+      "#132 merged",
+    ]);
+  });
+
+  it("Given the fixtures page on #work-item/C-39 When C-39 is read Then its Build agent failed with the old world's reason", async () => {
+    // Given
+    const hash = "#work-item/C-39";
+
+    // When
+    const wire = await detailOf(hash, "C-39");
+
+    // Then
+    expect([wire.agents.at(-1), wire.run.failureReason]).toEqual([
+      { station: "build", number: 1, status: "failed", startedAt: "2026-11-02T11:40:00.000Z", endedAt: "2026-11-02T12:06:00.000Z", provider: "claude" },
+      "npm test exited with code 1",
+    ]);
+  });
+
+  it("Given the fixtures page on #work-item/999 When #999 is read Then it answers 404", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#work-item/999"));
+
+    // When
+    const result = await api.getWorkItem("999");
+
+    // Then
+    expect(result.kind).toBe("not-found");
+  });
+
+  it("Given the fixtures page on #work-item/M-9 When its factories are read Then they are the old world's floors", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#work-item/M-9"));
+
+    // When
+    const factories = await api.getFactories();
+
+    // Then
+    expect(factories.kind === "ok" && factories.factories.map((f) => f.key)).toEqual(OLD_FACTORIES.map((f) => f.key));
+  });
+});

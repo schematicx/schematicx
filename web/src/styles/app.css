@@ -26,6 +26,11 @@ button { font: inherit; }
   pointer-events: none;
 }
 .app-main > .ticket-header button { pointer-events: auto; }
+/* The work item page lies on the main area as on the old client's .main: a padded column below its 48px bar. */
+.app-main:has(> .ticket-page) {
+  box-sizing: border-box; display: flex; flex-direction: column; gap: 12px;
+  padding: calc(var(--main-pad) + 48px) var(--main-pad) var(--main-pad);
+}
 /* The frame's top bar lies over the page, whose own content starts 48px down. */
 .app-main > .top-bar { position: absolute; top: 0; left: 0; right: 0; z-index: 2; }
 .app-main:has(> .ticket-header) > .top-bar,

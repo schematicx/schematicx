@@ -169,7 +169,7 @@ describe("Activity across floors", () => {
     await clickRow();
 
     // Then
-    await waitFor(() => expect(barText()).toBe(`Activity › #57 ${BUGS_TITLE}`));
+    await waitFor(() => expect(barText()).toBe(`Activity › B-57 ${BUGS_TITLE}`));
     expect(window.location.hash).toBe("#work-item/B-57/back=activity");
     expect(currentNavRows()).toBe(0);
   });
@@ -205,7 +205,7 @@ describe("Activity across floors", () => {
 
     // Then
     expect(await screen.findByTestId("page-activity")).toBeTruthy();
-    expect(shownBar).toBe("Activity › #118 Prorate seat changes mid-cycle");
+    expect(shownBar).toBe("Activity › C-118 Prorate seat changes mid-cycle");
     expect(window.location.hash).toBe("#activity");
   });
 
@@ -218,7 +218,7 @@ describe("Activity across floors", () => {
 
     // Then
     await waitFor(() => expect(opened("C-118 Prorate seat changes mid-cycle")).toBe(true));
-    expect(barText()).toBe("Work items › #118 Prorate seat changes mid-cycle");
+    expect(barText()).toBe("Work items › C-118 Prorate seat changes mid-cycle");
     expect(currentNavRows()).toBe(0);
   });
 
@@ -241,7 +241,7 @@ describe("Activity across floors", () => {
     await waitFor(() => expect(window.location.hash.startsWith("#work-item/C-140")).toBe(true));
   };
 
-  it("Given #118 opened from Activity When #140 is opened from the sidebar search Then the hash names Work items and the breadcrumb reads Work items › #140", async () => {
+  it("Given #118 opened from Activity When #140 is opened from the sidebar search Then the hash names Work items and the breadcrumb reads Work items › C-140", async () => {
     // Given
     window.location.hash = "#activity";
     await mountWorld([happened(T0 - HOUR)]);
@@ -251,7 +251,7 @@ describe("Activity across floors", () => {
     await openFromSearch("#140", "search-result-C-140");
 
     // Then
-    await waitFor(() => expect(barText()).toBe("Work items › #140 Export invoices as CSV"));
+    await waitFor(() => expect(barText()).toBe("Work items › C-140 Export invoices as CSV"));
     expect(window.location.hash).toBe("#work-item/C-140/back=issues");
   });
 
@@ -283,7 +283,7 @@ describe("Activity across floors", () => {
     // Then
     await waitFor(() => expect(opened("C-140 Export invoices as CSV")).toBe(true));
     expect(window.location.hash).toBe("#work-item/C-140/back=issues");
-    expect(barText()).toBe("Work items › #140 Export invoices as CSV");
+    expect(barText()).toBe("Work items › C-140 Export invoices as CSV");
   });
 
   it("Given the Activity page When #140 is opened from the sidebar search Then the hash names Work items, not Activity, as the way back", async () => {
@@ -307,7 +307,7 @@ describe("Activity across floors", () => {
     await openFromSearch("#140", "search-result-C-140");
 
     // Then
-    await waitFor(() => expect(barText()).toBe("Work items › #140 Export invoices as CSV"));
+    await waitFor(() => expect(barText()).toBe("Work items › C-140 Export invoices as CSV"));
     expect(window.location.hash).toBe("#work-item/C-140/back=issues");
   });
 
