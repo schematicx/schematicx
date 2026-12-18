@@ -167,7 +167,10 @@ export function ActivityPage({ events, more, unread = false, factories, route, o
       <div className="ac-scroll">
         <div className="ac-col">
           <FilterRow
-            search={{ id: 'activity-search', query: route.q, onQuery: (q) => onRoute({ ...route, q }, 'replace'), placeholder: 'Search events' }}
+            searchId="activity-search"
+            query={route.q}
+            onQuery={(q) => onRoute({ ...route, q }, 'replace')}
+            placeholder="Search events"
             pickers={[factoryPicker, eventPicker]}
             sort={periodPicker}
           />

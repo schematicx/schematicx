@@ -1,0 +1,56 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { TrackerLinks } from "./TrackerLinks";
+
+afterEach(cleanup);
+
+const ISSUE_URL = "https://github.com/o/r/issues/937";
+
+describe("TrackerLinks", () => {
+  it("Given a github link for o/r#937 When it renders Then it shows #937 with the GitHub mark linking to the issue url", () => {
+    // When
+    const { container } = render(<TrackerLinks links={[{ tracker: "github", key: "o/r#937", url: ISSUE_URL }]} />);
+
+    // Then
+    const link = screen.getByRole("link");
+    expect(link.textContent).toBe("#937");
+    expect(link.getAttribute("href")).toBe(ISSUE_URL);
+    expect(container.querySelector('[data-testid="github-mark"]')).not.toBeNull();
+  });
+
+  it("Given a jira link PROJ-12 When it renders Then it shows the key as a link without the GitHub mark", () => {
+    // When
+    const { container } = render(<TrackerLinks links={[{ tracker: "jira", key: "PROJ-12", url: "https://jira.example/browse/PROJ-12" }]} />);
+
+    // Then
+    const link = screen.getByRole("link");
+    expect(link.textContent).toBe("PROJ-12");
+    expect(link.getAttribute("href")).toBe("https://jira.example/browse/PROJ-12");
+    expect(container.querySelector('[data-testid="github-mark"]')).toBeNull();
+  });
+
+  it("Given a link without a url When it renders Then it shows the key as plain text, not a link", () => {
+    // When
+    render(<TrackerLinks links={[{ tracker: "jira", key: "PROJ-12", url: null }]} />);
+
+    // Then
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.getByText("PROJ-12")).toBeTruthy();
+  });
+
+  it("Given a link whose url is not https When it renders Then it shows the key as plain text, not a link", () => {
+    // When
+    render(<TrackerLinks links={[{ tracker: "jira", key: "PROJ-12", url: "javascript:alert(1)" }]} />);
+
+    // Then
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("Given no links When it renders Then it draws nothing", () => {
+    // When
+    const { container } = render(<TrackerLinks links={[]} />);
+
+    // Then
+    expect(container.innerHTML).toBe("");
+  });
+});

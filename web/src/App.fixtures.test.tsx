@@ -244,7 +244,8 @@ function goTo(hash: string) {
   });
 }
 
-const issueRowIds = () => screen.queryAllByTestId(/^issue-row-/).map((row) => row.dataset.testid!.slice("issue-row-".length));
+// Rows are `issue-row-<floor>-<id>`; the fixtures' floor keys have no dash, so the id is what follows the first one.
+const issueRowIds = () => screen.queryAllByTestId(/^issue-row-/).map((row) => row.dataset.testid!.slice("issue-row-".length).replace(/^[^-]+-/, ""));
 
 test("Given the fixtures When #issues opens Then every work item is listed and the Status counts sum as the fixtures dictate", async () => {
   // Given
@@ -301,9 +302,9 @@ test("Given an unknown state When #issues/state=bogus opens Then All is shown wi
   expect(screen.getByTestId("issues-status").textContent).toBe("StatusAll 9▾");
 });
 
-test("Given the fixtures When #issues/factory=minimal opens Then only minimal's work items are listed and counted", async () => {
+test("Given the fixtures When #issues/floor=minimal opens Then only minimal's work items are listed and counted", async () => {
   // Given
-  const hash = "#issues/factory=minimal";
+  const hash = "#issues/floor=minimal";
 
   // When
   renderFixtures(hash);
@@ -322,33 +323,33 @@ test("Given the fixtures When the Factory menu opens on #issues/state=done Then 
   await waitFor(() => expect(issueRowIds()).toHaveLength(4));
 
   // When
-  fireEvent.click(screen.getByTestId("issues-factory"));
+  fireEvent.click(screen.getByTestId("issues-floor"));
 
   // Then
-  await screen.findByTestId("issues-factory-menu");
-  const counts = ["all", "full", "minimal"].map((key) => screen.getByTestId(`issues-factory-count-${key}`).textContent);
+  await screen.findByTestId("issues-floor-menu");
+  const counts = ["all", "full", "minimal"].map((key) => screen.getByTestId(`issues-floor-count-${key}`).textContent);
   expect(counts).toEqual(["4", "2", "2"]);
 });
 
-test("Given an unknown factory When #issues/factory=nope opens Then every factory's work items are listed with Factory All", async () => {
+test("Given an unknown factory When #issues/floor=nope opens Then every factory's work items are listed with Factory All", async () => {
   // Given
-  const hash = "#issues/factory=nope";
+  const hash = "#issues/floor=nope";
 
   // When
   renderFixtures(hash);
 
   // Then
   await waitFor(() => expect(issueRowIds()).toHaveLength(9));
-  expect(screen.getByTestId("issues-factory").textContent).toBe("FactoryAll▾");
+  expect(screen.getByTestId("issues-floor").textContent).toBe("FloorAll▾");
 });
 
 test("Given Minimal chosen on #issues When the address goes Back Then #issues lists every work item again", async () => {
   // Given
   renderFixtures("#issues");
   await waitFor(() => expect(issueRowIds()).toHaveLength(9));
-  fireEvent.click(screen.getByTestId("issues-factory"));
-  fireEvent.click(await screen.findByTestId("issues-factory-minimal"));
-  expect(window.location.hash).toBe("#issues/factory=minimal");
+  fireEvent.click(screen.getByTestId("issues-floor"));
+  fireEvent.click(await screen.findByTestId("issues-floor-minimal"));
+  expect(window.location.hash).toBe("#issues/floor=minimal");
   await waitFor(() => expect(issueRowIds()).toHaveLength(3));
 
   // When
@@ -356,7 +357,7 @@ test("Given Minimal chosen on #issues When the address goes Back Then #issues li
 
   // Then
   await waitFor(() => expect(issueRowIds()).toHaveLength(9));
-  expect(screen.getByTestId("issues-factory").textContent).toBe("FactoryAll▾");
+  expect(screen.getByTestId("issues-floor").textContent).toBe("FloorAll▾");
 });
 
 test("Given the fixtures When station Build is chosen Then only Build's work items are listed, the hash names it and reloading it shows the same", async () => {
@@ -377,9 +378,9 @@ test("Given the fixtures When station Build is chosen Then only Build's work ite
   await waitFor(() => expect(issueRowIds()).toEqual(atBuild));
 });
 
-test("Given the fixtures When #issues/factory=full/station=Build opens Then every Status, Factory and Station count matches a hand count", async () => {
+test("Given the fixtures When #issues/floor=full/station=Build opens Then every Status, Factory and Station count matches a hand count", async () => {
   // Given
-  const hash = "#issues/factory=full/station=Build";
+  const hash = "#issues/floor=full/station=Build";
   const countsOf = async (picker: string, keys: string[]) => {
     fireEvent.click(screen.getByTestId(picker));
     await screen.findByTestId(`${picker}-menu`);
@@ -390,7 +391,7 @@ test("Given the fixtures When #issues/factory=full/station=Build opens Then ever
   renderFixtures(hash);
   await waitFor(() => expect(issueRowIds()).toEqual(["w-7", "w-11", "w-13"]));
   const status = await countsOf("issues-status", ["all", "need", "fail", "run", "done"]);
-  const factory = await countsOf("issues-factory", ["all", "full", "minimal"]);
+  const factory = await countsOf("issues-floor", ["all", "full", "minimal"]);
   const station = await countsOf("issues-station", ["all", "Build", "Docs", "Triage"]);
 
   // Then
@@ -546,16 +547,16 @@ test("Given the fixtures When a search matches nothing Then it says no work item
   expect((await screen.findByTestId("issues-empty")).textContent).toBe("No work items match “zebra”in any status");
 });
 
-test("Given the Issues list When a row is clicked Then the address lands on that work item", async () => {
+test("Given the Issues list When a row is clicked Then the address lands on that work item, back to the Issues list", async () => {
   // Given
   renderFixtures("#issues");
-  const row = await screen.findByTestId("issue-row-w-11");
+  const row = await screen.findByTestId("issue-row-full-w-11");
 
   // When
   fireEvent.click(row);
 
   // Then
-  expect(window.location.hash).toBe("#work-item/w-11");
+  expect(window.location.hash).toBe("#work-item/w-11/back=issues");
 });
 
 test("Given the fixtures' prs route When it opens Then the page lists the open PRs of every factory, newest first", async () => {

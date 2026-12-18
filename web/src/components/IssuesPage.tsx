@@ -1,39 +1,53 @@
 import { useEffect, useRef, useState } from "react";
-import type { WorkItemSummary } from "../data/types";
+import { heldDot } from "../lib/building";
 import {
-  defaultSort,
-  factoryCounts,
-  ISSUE_PAGE_SIZE,
-  ISSUE_SORTS,
-  ISSUE_STATUSES,
-  type IssueStatus,
-  type IssuesRoute,
+  closedLine,
+  floorCounts,
+  floorIssueRows,
   issueEmpty,
-  issueReason,
-  issueRows,
-  knownFactory,
+  ISSUE_PAGE_SIZE,
+  ISSUE_PILLS,
+  knownFloor,
+  openLine,
   knownStation,
-  nextVisibleCount,
-  pillOf,
   stationCounts,
   stationMenu,
   statusCounts,
+  mergedPullRequest,
+  nextVisibleCount,
+  openPullRequest,
+  ISSUE_SORTS,
   visibleRows,
+  defaultSort,
+  pillOf,
+  type IssueFloor,
+  type IssueStatus,
+  type IssuesRoute,
 } from "../lib/issues";
-import type { FactoryWire } from "../types";
-import { FilterRow, type FilterPicker, type FilterSort } from "./FilterRow";
+import { cleanText } from "../lib/text";
+import type { FactoryWorkItem, StationInfo, WorkItem } from "../issueTypes";
+import type { RouteWrite } from "./PullRequestsPage";
+import { FilterRow, type FilterPicker } from "./FilterRow";
+import { TopBar } from "./TopBar";
+import { RowLinks } from "./RowLinks";
+import { WorkItemNumber } from "./WorkItemNumber";
 
 interface Props {
-  /** Newest first, as GET /api/work-items lists them. */
-  items: WorkItemSummary[];
-  /** In GET /api/factories order. */
-  factories: FactoryWire[];
+  /** The work items of every floor, each tagged with its floor, in floor order. */
+  workItems: FactoryWorkItem[];
+  /** Every floor with its stations, in floor order. */
+  floors: IssueFloor[];
+  /**
+   * The status, search, floor, station, sort and open menu the page shows. A floor key no floor has, or a station no floor
+   * has as an agent station, counts as All.
+   */
   route: IssuesRoute;
-  /** `replace` asks for the current history entry to be replaced, so typing a search adds no entry per keystroke. */
-  onRoute: (route: IssuesRoute, how?: { replace: boolean }) => void;
+  onRoute: (route: IssuesRoute, write?: RouteWrite) => void;
+  /** WorkItem ids repeat across floors, so a work item is named by its floor and id. */
+  onOpen: (floor: string, workItemId: string) => void;
 }
 
-// The old page's All dot is this fixed grey in both themes.
+// The design's All dot is this fixed grey in both themes; --t2 matches it only in dark.
 const STATUS_DOTS: Record<IssueStatus, string> = {
   all: "oklch(0.75 0.002 250)",
   need: "var(--need-dot)",
@@ -42,38 +56,86 @@ const STATUS_DOTS: Record<IssueStatus, string> = {
   done: "var(--done-ring)",
 };
 
-function IssueRow({ item }: { item: WorkItemSummary }) {
-  const pill = pillOf(item.status);
+function PrGlyph() {
   return (
-    <button
-      type="button"
-      className={`is-row is-${pill}`}
-      data-testid={`issue-row-${item.id}`}
-      onClick={() => {
-        window.location.hash = `#work-item/${encodeURIComponent(item.id)}`;
-      }}
-    >
-      <span className="is-dot" aria-hidden="true" style={{ backgroundColor: STATUS_DOTS[pill] }} />
-      <span className="is-text">
-        <span className="is-title">
-          {!item.scheduledBy && <span className="is-num">#{item.issue} </span>}
-          {item.title}
-        </span>
-        <span className="is-sub">
-          {item.repo} · {item.station} · {issueReason(item)}
-        </span>
-      </span>
-      <span className="is-chev" aria-hidden="true">›</span>
-    </button>
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="4.5" cy="3.5" r="1.6" />
+      <circle cx="4.5" cy="12.5" r="1.6" />
+      <circle cx="11.5" cy="12.5" r="1.6" />
+      <path d="M4.5 5.1v5.8M11.5 10.9V7a2 2 0 0 0-2-2H7" />
+    </svg>
   );
 }
 
-function IssueList({ rows, status }: { rows: WorkItemSummary[]; status: IssueStatus }) {
+function CheckGlyph() {
+  return (
+    <svg width="7" height="7" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2.5 6.3l2.3 2.3 4.7-5" />
+    </svg>
+  );
+}
+
+interface RowProps {
+  floor: string;
+  workItem: WorkItem;
+  stations: StationInfo[];
+  onOpen: (floor: string, workItemId: string) => void;
+}
+
+function IssueRow({ floor, workItem, stations, onOpen }: RowProps) {
+  const pill = pillOf(workItem);
+  const done = pill === "done";
+  const closed = workItem.status === "closed";
+  const pr = closed ? null : done ? mergedPullRequest(workItem) : pill === "run" ? openPullRequest(workItem) : null;
+  const sub = closed
+    ? closedLine(workItem)
+    : done
+      ? (pr !== null ? `Merged PR #${pr}` : "Merged")
+      : openLine(workItem, stations);
+  return (
+    <RowLinks links={workItem.links}>
+      <button type="button" className={done ? "is-row done" : "is-row"} data-testid={`issue-row-${floor}-${workItem.id}`} onClick={() => onOpen(floor, workItem.id)}>
+        {done ? (
+          <span className="is-check" aria-hidden="true">
+            <CheckGlyph />
+          </span>
+        ) : (
+          <span className={`dot dot-${workItem.status === "held" ? heldDot(workItem) : (pill ?? "idle")}`} aria-hidden="true" />
+        )}
+        <span className="is-text">
+          <span className="is-title">
+            <WorkItemNumber workItemRef={workItem.ref} className="id" />
+            {cleanText(workItem.title)}
+          </span>
+          <span className="is-sub">{sub}</span>
+        </span>
+        {pr !== null && (
+          <span className={done ? "is-pr merged" : "is-pr"}>
+            <PrGlyph />
+            {`#${pr}`}
+          </span>
+        )}
+        <span className="list-chev" aria-hidden="true">›</span>
+      </button>
+    </RowLinks>
+  );
+}
+
+interface ListProps {
+  rows: FactoryWorkItem[];
+  pill: IssueStatus;
+  query: string;
+  floorName: string | null;
+  stationTitle: string | null;
+  onOpen: (floor: string, workItemId: string) => void;
+}
+
+function IssueList({ rows, pill, query, floorName, stationTitle, onOpen }: ListProps) {
   const [visible, setVisible] = useState(ISSUE_PAGE_SIZE);
   const sentinel = useRef<HTMLDivElement>(null);
-  const paged = status === "done" || status === "all";
+  const paged = pill === "done" || pill === "all";
   const shown = paged ? visibleRows(rows, visible) : rows;
-  const hasMore = shown.length < rows.length;
+  const hasMore = paged && shown.length < rows.length;
 
   useEffect(() => {
     const node = sentinel.current;
@@ -85,72 +147,80 @@ function IssueList({ rows, status }: { rows: WorkItemSummary[]; status: IssueSta
     return () => observer.disconnect();
   }, [hasMore, visible, rows.length]);
 
+  if (rows.length === 0) {
+    const empty = issueEmpty(pill, query, floorName, stationTitle);
+    return (
+      <div className="is-empty" data-testid="issues-empty">
+        <span className="is-empty-title">{empty.title}</span>
+        <span className="is-empty-sub">{empty.sub}</span>
+      </div>
+    );
+  }
   return (
     <>
-      {shown.map((item) => (
-        <IssueRow key={item.id} item={item} />
+      {shown.map(({ factory, workItem, stations }) => (
+        <IssueRow key={`${factory}/${workItem.id}`} floor={factory} workItem={workItem} stations={stations ?? []} onOpen={onOpen} />
       ))}
       {hasMore && <div ref={sentinel} data-testid="issues-more" aria-hidden="true" style={{ height: 1 }} />}
     </>
   );
 }
 
-const MENUS_CLOSED = { sortMenu: false, statusMenu: false, factoryMenu: false, stationMenu: false };
+type MenuFlag = "statusMenu" | "floorMenu" | "stationMenu" | "sortMenu";
 
-/** Every work item as an issue, searched, narrowed by Status, Factory and Station pickers and sorted, all kept in the route. */
-export function IssuesPage({ items, factories, route, onRoute }: Props) {
-  const { status, q } = route;
-  const sort = route.sort ?? defaultSort(status);
-  const keys = factories.map((f) => f.key);
-  const factory = knownFactory(route.factory, keys);
-  const station = knownStation(route.station, [...factories.flatMap((f) => f.stations.map((s) => s.name)), ...items.map((item) => item.station)]);
-  const stations = stationMenu(factories, items, station);
-  const counts = statusCounts(items, factory, station);
-  const perFactory = factoryCounts(items, status, keys, station);
-  const perStation = stationCounts(items, status, factory, stations);
-  const rows = issueRows(items, status, { sort, q, factory, station });
-  const empty = issueEmpty(status, q, factories.find((f) => f.key === factory)?.name ?? null, station);
-  const openMenu = (menu: keyof typeof MENUS_CLOSED, open: boolean) => onRoute({ ...route, ...(open ? MENUS_CLOSED : {}), [menu]: open });
+export function IssuesPage({ workItems, floors, route, onRoute, onOpen }: Props) {
+  const { pill, q: query } = route;
+  const sort = route.sort ?? defaultSort(pill);
+  const floor = knownFloor(route.floor, floors);
+  const floorName = floors.find((f) => f.key === floor)?.name ?? null;
+  const stations = stationMenu(floors);
+  const station = knownStation(route.station, stations);
+  const stationTitle = stations.find((s) => s.name === station)?.title ?? null;
+  const statusTotals = statusCounts(workItems, floor, station);
+  const floorTotals = floorCounts(workItems, pill, station, floors);
+  const stationTotals = stationCounts(workItems, pill, floor, stations);
+  const rows = floorIssueRows(workItems, pill, { sort, floor, station, q: query });
+  const pillLabel = ISSUE_PILLS.find((p) => p.key === pill)?.label ?? "";
+
+  const toggleMenu = (flag: MenuFlag) => (open: boolean) => {
+    const next: IssuesRoute = open ? { ...route, statusMenu: false, floorMenu: false, stationMenu: false, sortMenu: false } : { ...route };
+    next[flag] = open;
+    onRoute(next);
+  };
 
   const statusPicker: FilterPicker = {
     id: "issues-status",
     label: "Status",
-    value: ISSUE_STATUSES.find((s) => s.key === status)?.label ?? "",
+    value: pillLabel,
     // Done grows without bound, so its count stays in the menu only.
-    valueCount: status === "done" ? undefined : counts[status],
+    valueCount: pill === "done" ? undefined : statusTotals[pill],
     open: route.statusMenu,
-    onOpen: (open) => openMenu("statusMenu", open),
-    options: ISSUE_STATUSES.map(({ key, label }) => ({
+    onOpen: toggleMenu("statusMenu"),
+    options: ISSUE_PILLS.map(({ key, label }) => ({
       key,
       label,
-      checked: status === key,
-      count: counts[key],
+      checked: pill === key,
+      count: statusTotals[key],
       dot: STATUS_DOTS[key],
-      onChoose: () => onRoute({ ...route, status: key, statusMenu: false }),
+      onChoose: () => onRoute({ ...route, pill: key, statusMenu: false }),
     })),
   };
 
-  const factoryPicker: FilterPicker = {
-    id: "issues-factory",
-    label: "Factory",
-    value: factories.find((f) => f.key === factory)?.name ?? "All",
-    open: route.factoryMenu,
-    onOpen: (open) => openMenu("factoryMenu", open),
+  const floorPicker: FilterPicker = {
+    id: "issues-floor",
+    label: "Floor",
+    value: floorName ?? "All",
+    open: route.floorMenu,
+    onOpen: toggleMenu("floorMenu"),
     options: [
-      {
-        key: "all",
-        label: "All factories",
-        checked: factory === null,
-        count: statusCounts(items, null, station)[status],
-        onChoose: () => onRoute({ ...route, factory: null, factoryMenu: false }),
-      },
-      ...factories.map((f) => ({
+      { key: "all", label: "All floors", checked: floor === null, count: floorTotals.all, onChoose: () => onRoute({ ...route, floor: null, floorMenu: false }) },
+      ...floors.map((f) => ({
         key: f.key,
         label: f.name,
-        checked: factory === f.key,
-        count: perFactory[f.key] ?? 0,
+        checked: floor === f.key,
+        count: floorTotals.byFloor[f.key] ?? 0,
         dot: f.color,
-        onChoose: () => onRoute({ ...route, factory: f.key, factoryMenu: false }),
+        onChoose: () => onRoute({ ...route, floor: f.key, floorMenu: false }),
       })),
     ],
   };
@@ -158,64 +228,42 @@ export function IssuesPage({ items, factories, route, onRoute }: Props) {
   const stationPicker: FilterPicker = {
     id: "issues-station",
     label: "Station",
-    value: station ?? "All",
+    value: stationTitle ?? "All",
     open: route.stationMenu,
-    onOpen: (open) => openMenu("stationMenu", open),
+    onOpen: toggleMenu("stationMenu"),
     options: [
-      {
-        key: "all",
-        label: "All stations",
-        checked: station === null,
-        count: statusCounts(items, factory)[status],
-        onChoose: () => onRoute({ ...route, station: null, stationMenu: false }),
-      },
-      ...stations.map((name) => ({
-        key: name,
-        label: name,
-        checked: station === name,
-        count: perStation[name] ?? 0,
-        onChoose: () => onRoute({ ...route, station: name, stationMenu: false }),
+      { key: "all", label: "All stations", checked: station === null, count: stationTotals.all, onChoose: () => onRoute({ ...route, station: null, stationMenu: false }) },
+      ...stations.map((s) => ({
+        key: s.name,
+        label: s.title,
+        checked: station === s.name,
+        count: stationTotals.byStation[s.name] ?? 0,
+        onChoose: () => onRoute({ ...route, station: s.name, stationMenu: false }),
       })),
     ],
   };
 
-  const sortMenu: FilterSort = {
-    id: "issues-sort",
-    label: ISSUE_SORTS.find((s) => s.key === sort)?.label ?? "",
-    open: route.sortMenu,
-    onOpen: (open) => openMenu("sortMenu", open),
-    options: ISSUE_SORTS.map(({ key, label }) => ({
-      key,
-      label,
-      checked: sort === key,
-      onChoose: () => onRoute({ ...route, sort: key, sortMenu: false }),
-    })),
-  };
-
   return (
-    <div className="is-root" data-testid="page-issues">
-      <div className="is-scroll">
-        <div className="is-page">
-          <FilterRow
-            pickers={[statusPicker, factoryPicker, stationPicker]}
-            search={{
-              id: "issues-search",
-              query: q,
-              placeholder: "Search issues",
-              onQuery: (query) => onRoute({ ...route, q: query }, { replace: true }),
-            }}
-            sort={sortMenu}
-          />
-          <div className="is-list" data-testid="issues-list">
-            {rows.length === 0 ? (
-              <div className="is-empty" data-testid="issues-empty">
-                <span className="is-empty-title">{empty.title}</span>
-                <span className="is-empty-sub">{empty.sub}</span>
-              </div>
-            ) : (
-              <IssueList key={status} rows={rows} status={status} />
-            )}
-          </div>
+    <div className="page" data-testid="page-issues">
+      <TopBar title="Work items" />
+      <div className="list-page is-page">
+        <FilterRow
+          className="is-head"
+          searchId="issues-search"
+          query={query}
+          onQuery={(q) => onRoute({ ...route, q }, "replace")}
+          placeholder="Search work items"
+          pickers={[statusPicker, floorPicker, stationPicker]}
+          sort={{
+            id: "issues-sort",
+            label: ISSUE_SORTS.find((s) => s.key === sort)?.label ?? "",
+            open: route.sortMenu,
+            onOpen: toggleMenu("sortMenu"),
+            options: ISSUE_SORTS.map(({ key, label }) => ({ key, label, checked: sort === key, onChoose: () => onRoute({ ...route, sort: key, sortMenu: false }) })),
+          }}
+        />
+        <div data-testid="issues-list" id="issues-list">
+          <IssueList key={pill} rows={rows} pill={pill} query={query} floorName={floorName} stationTitle={stationTitle} onOpen={onOpen} />
         </div>
       </div>
     </div>

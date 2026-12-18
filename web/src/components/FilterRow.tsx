@@ -44,23 +44,35 @@ export interface FilterSort {
   side?: ReactNode;
 }
 
-export interface FilterSearch {
-  /** Test id of the text field. */
-  id: string;
+interface Search {
+  searchId: string;
   query: string;
   onQuery: (query: string) => void;
   placeholder: string;
 }
 
-interface Props {
+type Props = {
   pickers: FilterPicker[];
-  /** A text field at the start of the row, focused by "/". */
-  search?: FilterSearch;
   /** The ⇅ menu; without it the row has no sort button. */
   sort?: FilterSort;
   /** Drawn at the right end of the row, before the sort button, such as a segmented switch. */
   controls?: ReactNode;
   className?: string;
+} & (Search | { searchId?: undefined });
+
+export function SearchGlyph() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="M10.5 10.5L14 14" />
+    </svg>
+  );
+}
+
+function typingElementFocused(): boolean {
+  const el = document.activeElement;
+  if (!(el instanceof HTMLElement)) return false;
+  return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable || el.getAttribute("contenteditable") === "true";
 }
 
 interface MenuProps {
@@ -84,7 +96,7 @@ function Menu({ id, open, onOpen, options, buttonClass, ariaLabel, right = false
     const away = (event: MouseEvent) => {
       if (!root.current?.contains(event.target as Node)) onOpen(false);
     };
-    // On the document, so Escape also closes a menu opened from the URL with focus on the body.
+    // On the document, so Escape also closes a menu opened from the URL with focus on the body or in the search field.
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
@@ -202,51 +214,12 @@ export function PickerMenu({ picker }: { picker: FilterPicker }) {
   );
 }
 
-function typingElementFocused(): boolean {
-  const el = document.activeElement;
-  if (!(el instanceof HTMLElement)) return false;
-  return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable;
-}
-
-function SearchField({ id, query, onQuery, placeholder }: FilterSearch) {
-  const input = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || typingElementFocused()) return;
-      event.preventDefault();
-      input.current?.focus();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, []);
-
-  return (
-    <label className="fr-search">
-      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
-        <circle cx="7" cy="7" r="4.5" />
-        <path d="M10.5 10.5L14 14" />
-      </svg>
-      <input
-        ref={input}
-        type="text"
-        className="fr-search-input"
-        placeholder={placeholder}
-        aria-label={placeholder}
-        value={query}
-        data-testid={id}
-        onChange={(event) => onQuery(event.target.value)}
-      />
-      <span className="fr-search-hint" aria-hidden="true">/</span>
-    </label>
-  );
-}
-
-/** One row of list filters: an optional search field, single- or multi-choice picker menus and an optional ⇅ sort menu. */
-export function FilterRow({ pickers, search, sort, controls, className }: Props) {
+/** One row of list filters: an optional search field ("/" focuses it), single- or multi-choice picker menus and an optional ⇅ sort menu at the end. */
+export function FilterRow(props: Props) {
+  const { pickers, sort, controls, className } = props;
   return (
     <div className={className ? `filter-row ${className}` : "filter-row"} data-testid="filter-row">
-      {search && <SearchField {...search} />}
+      {props.searchId !== undefined && <SearchField {...props} />}
       {pickers.map((picker) => (
         <PickerMenu key={picker.id} picker={picker} />
       ))}
@@ -263,5 +236,36 @@ export function FilterRow({ pickers, search, sort, controls, className }: Props)
         </Menu>
       )}
     </div>
+  );
+}
+
+function SearchField({ searchId, query, onQuery, placeholder }: Search) {
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || typingElementFocused()) return;
+      event.preventDefault();
+      input.current?.focus();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
+  return (
+    <label className="is-search fr-search">
+      <SearchGlyph />
+      <input
+        ref={input}
+        type="text"
+        className="is-search-input"
+        placeholder={placeholder}
+        aria-label={placeholder}
+        value={query}
+        data-testid={searchId}
+        onChange={(event) => onQuery(event.target.value)}
+      />
+      <span className="is-search-hint" aria-hidden="true">/</span>
+    </label>
   );
 }
