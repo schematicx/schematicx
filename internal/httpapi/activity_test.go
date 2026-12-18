@@ -328,6 +328,37 @@ func TestActivity_AnswersAnAgentsQuestionAsANeedEventByItsFirstLine(t *testing.T
 	}
 }
 
+func TestActivity_AnswersASpawnedAgentsQuestionAsANeedEvent(t *testing.T) {
+	// Given G-1 whose build run spawned a review agent that asked the person an hour ago
+	f := newServer(t)
+	insertActivityItem(t, f, "gizmo", "G", 3)
+	at := start.Add(-time.Hour)
+	parent := startActivityRun(t, f, "G", at.Add(-2*time.Minute))
+	spawned, _, err := f.store.SpawnRun(t.Context(), parent, "review", "Review", "Review it.", at.Add(-time.Minute))
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if err := f.store.StartQueuedSpawn(t.Context(), spawned, at.Add(-time.Minute)); err != nil {
+		t.Fatalf("start spawn: %v", err)
+	}
+	asked := entry(t, run.KindQuestion, run.QuestionData{Text: "Keep the old name?", At: at.Format(time.RFC3339)}, at)
+	if _, _, err := f.store.ParkRun(t.Context(), spawned, asked, "Keep the old name?"); err != nil {
+		t.Fatalf("park spawn: %v", err)
+	}
+
+	// When getting the activity
+	_, got := getActivity(t, f, nil)
+
+	// Then it answers the question as a need event at its time
+	want := []activityEventWire{{
+		At: "2026-12-16T08:00:00Z", Kind: "need", WorkItem: "G-1", Factory: "gizmo", Repo: "acme/widgets",
+		IssueNumber: 3, Title: "Work item G", Text: "Keep the old name?",
+	}}
+	if diff := cmp.Diff(want, got.Events); diff != "" {
+		t.Errorf("events (-want +got):\n%s", diff)
+	}
+}
+
 func TestActivity_AnswersAWorkItemHeldAtAWaitStationAsANeedEventAtTheRunsEnd(t *testing.T) {
 	// Given G-1 whose build run finished into merge, a wait station for pr_merged, an hour ago
 	f := newServer(t)

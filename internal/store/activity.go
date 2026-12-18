@@ -13,8 +13,9 @@ import (
 // Activity returns the newest limit events at or after since, or of all time when since is nil, newest first, and
 // whether older ones were cut. A failed run is a Fail event and a done run that handed the work item to another station
 // a Moved one, each at the run's end. A pull request with a measured merge is one Merged event at its merge, told on
-// the first work item that has it. An agent's question is a Need event at its asking, and a work item held at a wait
-// station a Need event at the end of the run that finished there. Spawned runs give none.
+// the first work item that has it. An agent's question, a spawned agent's too, is a Need event at its asking, and a
+// work item held at a wait station a Need event at the end of the run that finished there. Spawned runs give no
+// other event.
 func (s *Store) Activity(ctx context.Context, since *time.Time, limit int) (events []activity.Event, more bool,
 	err error,
 ) {

@@ -19,6 +19,11 @@ func TestEventText_TellsEachKindInASentence(t *testing.T) {
 			activity.Event{Kind: activity.Fail, Station: "build", Reason: "timed out"},
 			"failed at build: timed out",
 		},
+		{
+			"failed with a reason over several lines, on one line",
+			activity.Event{Kind: activity.Fail, Station: "build", Reason: "codex exited 1: broken\n  trace\n"},
+			"failed at build: codex exited 1: broken trace",
+		},
 		{"failed without a reason", activity.Event{Kind: activity.Fail, Station: "build"}, "failed at build"},
 		{"merged", activity.Event{Kind: activity.Merged, PR: 42}, "merged PR #42"},
 		{

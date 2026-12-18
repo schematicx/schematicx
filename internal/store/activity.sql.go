@@ -33,7 +33,7 @@ SELECT 'question', e.created_at, e.id, r.station, COALESCE(json_extract(e.data, 
 FROM run_entries e
 JOIN runs r ON r.id = e.run_id
 JOIN work_items w ON w.id = r.work_item_id
-WHERE e.kind = 'question' AND r.parent_run_id IS NULL AND e.created_at >= ?2
+WHERE e.kind = 'question' AND e.created_at >= ?2
 UNION ALL
 SELECT 'hold', r.ended_at, r.id, w.station, w.wait_for, 0,
     w.factory, w.letter, w.number, w.repo, w.issue_number, w.title
@@ -65,8 +65,9 @@ type ListActivityRow struct {
 }
 
 // One row per event, newest first. detail is the move's next station, the failure reason, the question's text or the
-// hold's wait_for, by kind. Spawned runs are left out: they belong to their spawner's agent and tell nothing new about
-// the work item. A hold that has cleared leaves no row: Go keeps only a work item's current wait.
+// hold's wait_for, by kind. A spawned run's moves, failures and holds are left out: they go back to its spawner and
+// tell nothing new about the work item. Its questions are told: only the person can answer them. A hold that has
+// cleared leaves no row: Go keeps only a work item's current wait.
 func (q *Queries) ListActivity(ctx context.Context, arg ListActivityParams) ([]ListActivityRow, error) {
 	rows, err := q.db.QueryContext(ctx, listActivity, arg.MaxEvents, arg.Since)
 	if err != nil {

@@ -1451,10 +1451,10 @@ function activityServer() {
   return { routes, paths };
 }
 
-const DAY_MS = 86_400_000;
-
-test("Given the Activity page When the 7d period is picked Then it asks for the events since about seven days back", async () => {
-  // Given
+test("Given the Activity page When the 7d period is picked Then it asks for the events since six local midnights back", async () => {
+  // Given the afternoon of 18 Dec 2026 and the Activity page with its period menu open
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 11, 18, 15, 30));
   const server = activityServer();
   window.location.hash = "#activity/period-menu";
   renderApp(server.routes);
@@ -1462,12 +1462,26 @@ test("Given the Activity page When the 7d period is picked Then it asks for the 
   // When
   fireEvent.click(await screen.findByTestId("activity-period-7d"));
 
+  // Then the request starts at midnight on 12 Dec, local time
+  const since = new Date(2026, 11, 12).toISOString().replace(".000Z", "Z");
+  await waitFor(() => expect(server.paths.at(-1)).toBe(`/api/activity?since=${encodeURIComponent(since)}`));
+});
+
+test("Given the Activity server refuses the feed When the page opens Then it says so instead of saying nothing has happened", async () => {
+  // Given
+  window.location.hash = "#activity";
+  renderApp({
+    "GET /api/session": { status: 204 },
+    "GET /api/factories": { status: 200, body: [] },
+    "GET /api/activity": { status: 500 },
+  });
+
+  // When
+  const unread = await screen.findByTestId("activity-unread");
+
   // Then
-  await waitFor(() => expect(server.paths.at(-1)).toMatch(/^\/api\/activity\?since=/));
-  const since = Date.parse(decodeURIComponent(server.paths.at(-1)!.split("since=")[1]!));
-  const daysBack = (Date.now() - since) / DAY_MS;
-  expect(daysBack).toBeGreaterThan(6);
-  expect(daysBack).toBeLessThanOrEqual(7);
+  expect(unread.textContent).toContain("refused");
+  expect(screen.queryByTestId("activity-empty")).toBeNull();
 });
 
 test("Given the Activity page When the max period is picked Then it asks for the events without since", async () => {

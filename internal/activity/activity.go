@@ -49,7 +49,8 @@ func (e Event) Text() string {
 		if e.Reason == "" {
 			return "failed at " + e.Station
 		}
-		return "failed at " + e.Station + ": " + e.Reason
+		// A reason can hold a tool's stderr over several lines; the feed tells it on one.
+		return "failed at " + e.Station + ": " + strings.Join(strings.Fields(e.Reason), " ")
 	case Merged:
 		return "merged PR #" + strconv.Itoa(e.PR)
 	case Need:

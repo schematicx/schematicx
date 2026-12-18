@@ -26,6 +26,8 @@ export interface ActivityPageProps {
   events: ActivityEvent[];
   /** Whether the server cut older events of the period. */
   more: boolean;
+  /** Whether the last request for the feed was refused; the events are then the last ones read, if any. */
+  unread?: boolean;
   factories: ActivityFactory[];
   /** The search, factories, kinds, period and open menu the page shows. */
   route: ActivityRoute;
@@ -99,7 +101,7 @@ function Bars({ bars }: { bars: ActivityBar[] }) {
  * The Activity page: what happened to work items across factories in the route's period, narrowed by factory, kind and
  * search, as bars over the period and a list by day, newest first; a row opens its work item.
  */
-export function ActivityPage({ events, more, factories, route, onRoute, now }: ActivityPageProps) {
+export function ActivityPage({ events, more, unread = false, factories, route, onRoute, now }: ActivityPageProps) {
   const filter: ActivityFilter = { period: route.period, factories: route.factories, kinds: route.events, q: route.q };
   const shown = filterEvents(events, filter, now);
   const { bars, days, older } = activityBuckets(shown, route.period, now);
@@ -184,7 +186,12 @@ export function ActivityPage({ events, more, factories, route, onRoute, now }: A
               ))}
             </section>
           ))}
-          {shown.length === 0 && !narrowed && (
+          {unread && (
+            <div className="ac-none" data-testid="activity-unread">
+              The server refused the activity, so it may be out of date.
+            </div>
+          )}
+          {shown.length === 0 && !narrowed && !unread && (
             <div className="empty ac-empty" data-testid="activity-empty">
               <span className="empty-title">Nothing has happened yet.</span>
               <span className="empty-text">Moves between stations and failures show here as work items run.</span>

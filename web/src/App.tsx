@@ -12,6 +12,7 @@ import { ActivityPage } from "./components/ActivityPage";
 import { chatAgent } from "./lib/agents";
 import { NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat } from "./lib/workItems";
 import type { AgentSummary, WorkItemDetail } from "./data/types";
+import type { ActivityResponse } from "./types";
 import { METRICS_START, NO_USAGE, type Usage, metricsHash, metricsRouteFromHash, useUsage } from "./lib/usage";
 import { useRoute, type Route } from "./router";
 import { POLL_INTERVAL_MS, useAnswer } from "./lib/useAnswer";
@@ -104,12 +105,16 @@ function Activity({ api }: { api: Api }) {
   const since = periodStart(route.period, now) ?? undefined;
   const { answer, offline } = useAnswer(useCallback(() => api.getActivity(since), [api, since]));
   const factories = useAnswer(useCallback(() => api.getFactories(), [api]));
+  // A refused reload, such as a new period's, keeps the feed last read rather than showing an empty one.
+  const lastRead = useRef<ActivityResponse>({ events: [], more: false });
+  if (answer?.kind === "ok") lastRead.current = answer.activity;
   if (!answer) return offline ? <OfflineBanner /> : null;
-  const activity = answer.kind === "ok" ? answer.activity : { events: [], more: false };
+  const activity = lastRead.current;
   return (
     <ActivityPage
       events={activity.events}
       more={activity.more}
+      unread={answer.kind !== "ok"}
       factories={factories.answer?.factories ?? []}
       route={route}
       onRoute={(next, write) => {
