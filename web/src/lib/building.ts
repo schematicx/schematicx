@@ -1,3 +1,4 @@
+import type { WorkItem } from "../issueTypes";
 import type { MapStationWire, WorkItemWire } from "../types";
 import { clampZoom } from "./zoom";
 
@@ -35,6 +36,11 @@ export function workItemDot(workItem: WorkItemWire): DotState {
   if (workItem.status === "needs-input") return "need";
   if (workItem.status === "running") return "run";
   return "idle";
+}
+
+/** The dot of a held work item of the Issues page: `need` when the hold has a reason for the person, else `held`. */
+export function heldDot(workItem: Pick<WorkItem, "heldReason">): DotState {
+  return workItem.heldReason !== undefined ? "need" : "held";
 }
 
 const DOT_RANK: Record<DotState, number> = { need: 0, fail: 1, run: 2, idle: 3, held: 3 };

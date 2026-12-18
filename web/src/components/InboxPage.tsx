@@ -44,7 +44,7 @@ export function InboxPage({ rows, factories, query, onQuery, now }: InboxPagePro
     <div className="ib-page" data-testid="page-inbox">
       <div className="ib-scroll">
         <div className="ib-col">
-          <FilterRow search={{ id: "inbox-search", query, onQuery, placeholder: "Search the inbox" }} pickers={[]} />
+          <FilterRow searchId="inbox-search" query={query} onQuery={onQuery} placeholder="Search the inbox" pickers={[]} />
           <div data-testid="inbox-list">
             {rows.map((row) => <InboxRowView key={row.workItem.id} row={row} owner={byKey.get(row.workItem.factory)} now={now} />)}
           </div>

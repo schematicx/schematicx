@@ -27,6 +27,7 @@ import type { AgentSummary, WorkItemDetail } from "./data/types";
 import type { ActivityResponse } from "./types";
 import { METRICS_START, NO_USAGE, type Usage, metricsHash, metricsRouteFromHash, useUsage } from "./lib/usage";
 import { useRoute, type Route } from "./router";
+import { issueFloors, issueWorkItems } from "./lib/issueItems";
 import { ISSUES_START, issuesHash, issuesRouteFromHash } from "./lib/issues";
 import { POLL_INTERVAL_MS, useAnswer } from "./lib/useAnswer";
 import { overviewHash, overviewRouteFromHash } from "./lib/overviewRoute";
@@ -47,7 +48,6 @@ import "./styles/go-map.css";
 import "./styles/building.css";
 import "./styles/edit.css";
 import "./styles/metrics.css";
-import "./styles/issues.css";
 import "./styles/pull-requests.css";
 import "./styles/activity.css";
 import "./styles/inbox.css";
@@ -100,17 +100,22 @@ function WorkItems({ lists, query }: { lists: Lists; query: string }) {
 function Issues({ lists }: { lists: Lists }) {
   const { answer, offline } = lists.workItems;
   const factories = lists.factories;
-  // The page waits for the factories too, so a chosen factory does not first show as All.
-  if (!answer || !factories.answer) return offline || factories.offline ? <OfflineBanner /> : null;
+  // Waits for the factories too, so a `floor=` route does not first show as All.
+  if (!answer || (!factories.answer && !factories.offline)) return offline ? <OfflineBanner /> : null;
   const route = issuesRouteFromHash(window.location.hash) ?? ISSUES_START;
+  const known = factories.answer?.factories ?? [];
   return (
     <IssuesPage
-      items={answer.list.items}
-      factories={factories.answer.factories}
+      workItems={issueWorkItems(answer.list.wire, known)}
+      floors={issueFloors(known)}
       route={route}
-      onRoute={(next, how) => {
-        if (how?.replace) window.location.replace(issuesHash(next));
-        else window.location.hash = issuesHash(next);
+      onRoute={(next, write) => {
+        const hash = issuesHash(next);
+        if (write === "replace") window.location.replace(hash);
+        else window.location.hash = hash;
+      }}
+      onOpen={(_floor, id) => {
+        window.location.hash = `#work-item/${encodeURIComponent(id)}${originSegments({ page: "issues", factory: null })}`;
       }}
     />
   );
