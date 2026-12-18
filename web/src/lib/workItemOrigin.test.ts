@@ -61,3 +61,25 @@ test("Given an origin When writing its segments into a work item's address Then 
   // Then
   expect(read).toEqual(origins);
 });
+
+test("Given a work item opened from the Issues list When reading its origin Then it leads back to #issues", () => {
+  // Given
+  const { params } = parseRoute("#work-item/w-13/back=issues");
+
+  // When
+  const origin = originOf(params);
+
+  // Then
+  expect([origin, originHash(origin)]).toEqual([{ page: "issues", factory: null }, "#issues"]);
+});
+
+test("Given the old client's address back=inbox When reading its origin Then it is the Issues list", () => {
+  // Given
+  const { params } = parseRoute("#work-item/w-13/back=inbox");
+
+  // When
+  const origin = originOf(params);
+
+  // Then
+  expect(origin).toEqual({ page: "issues", factory: null });
+});

@@ -773,7 +773,7 @@ test("Given the fixtures' inbox route When it opens Then it lists exactly the wa
   expect(screen.queryByTestId("inbox-row-w-13")).toBeNull();
 });
 
-test("Given the fixtures' inbox route When the row of w-11 is clicked Then its work item opens", async () => {
+test("Given the fixtures' inbox route When the row of w-11 is clicked Then its work item opens with the way back to Work items", async () => {
   // Given
   const hash = ROUTES.find((route) => route.name === "inbox")!.hash;
   renderFixtures(hash);
@@ -783,7 +783,7 @@ test("Given the fixtures' inbox route When the row of w-11 is clicked Then its w
   fireEvent.click(screen.getByTestId("inbox-row-w-11"));
 
   // Then
-  await waitFor(() => expect(window.location.hash).toBe("#work-item/w-11"));
+  await waitFor(() => expect(window.location.hash).toBe("#work-item/w-11/back=issues"));
 });
 
 test("Given the fixtures' inbox route When it opens Then each row's icon shows its factory's letter", async () => {
