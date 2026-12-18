@@ -178,6 +178,112 @@ describe("the Factory filter", () => {
   });
 });
 
+describe("the Station filter", () => {
+  const SPREAD = [
+    item("w-1", "waiting", { factory: "full", station: "Build" }),
+    item("w-2", "failed", { factory: "full", station: "Build" }),
+    item("w-3", "failed", { factory: "full", station: "Review" }),
+    item("w-4", "done", { factory: "full", station: "Docs" }),
+    item("w-5", "failed", { factory: "minimal", station: "Build" }),
+    item("w-6", "done", { factory: "minimal", station: "Build" }),
+    item("w-7", "done", { factory: "minimal", station: "Docs" }),
+  ];
+  const countsOf = (picker: string, keys: string[]) => keys.map((key) => screen.getByTestId(`${picker}-count-${key}`).textContent);
+
+  it("Given work items at three stations When Build is chosen in the Station menu Then only Build's rows are listed and the hash names it", () => {
+    // Given
+    const navigations: Navigation[] = [];
+    mount({}, SPREAD, navigations);
+    fireEvent.click(screen.getByTestId("issues-station"));
+
+    // When
+    fireEvent.click(screen.getByTestId("issues-station-Build"));
+
+    // Then
+    expect(rowIds().sort()).toEqual(["w-1", "w-2", "w-5", "w-6"]);
+    expect(issuesHash(navigations.at(-1)!.route)).toBe("#issues/station=Build");
+  });
+
+  it("Given Failed is chosen When the Station menu opens Then it lists All stations then each station alphabetically with its failed count", () => {
+    // Given
+    mount({ status: "fail" }, SPREAD);
+
+    // When
+    fireEvent.click(screen.getByTestId("issues-station"));
+
+    // Then
+    const keys = ["all", "Build", "Docs", "Review"];
+    expect(keys.map((key) => screen.getByTestId(`issues-station-label-${key}`).textContent)).toEqual(["All stations", "Build", "Docs", "Review"]);
+    expect(countsOf("issues-station", keys)).toEqual(["3", "2", "0", "1"]);
+  });
+
+  it("Given Failed, Minimal and Build are chosen When each menu is opened Then every count is narrowed by the other two choices", () => {
+    // Given
+    mount({ status: "fail", factory: "minimal", station: "Build" }, SPREAD);
+
+    // When
+    fireEvent.click(screen.getByTestId("issues-status"));
+    const status = countsOf("issues-status", ["all", "need", "fail", "run", "done"]);
+    fireEvent.click(screen.getByTestId("issues-factory"));
+    const factory = countsOf("issues-factory", ["all", "full", "minimal"]);
+    fireEvent.click(screen.getByTestId("issues-station"));
+    const station = countsOf("issues-station", ["all", "Build", "Docs", "Review"]);
+
+    // Then
+    expect({ status, factory, station }).toEqual({
+      status: ["2", "0", "1", "0", "1"],
+      factory: ["2", "1", "1"],
+      station: ["1", "1", "0", "0"],
+    });
+  });
+
+  it("Given the Status menu is open When the Station menu opens Then it is the only menu open", () => {
+    // Given
+    const navigations: Navigation[] = [];
+    mount({ statusMenu: true, factoryMenu: true, sortMenu: true }, SPREAD, navigations);
+
+    // When
+    fireEvent.click(screen.getByTestId("issues-station"));
+
+    // Then
+    expect(issuesHash(navigations.at(-1)!.route)).toBe("#issues/station-menu");
+  });
+
+  it("Given a station name no work item is at When the page shows Then every row is listed under Station All", () => {
+    // Given
+    const start = { station: "nowhere" };
+
+    // When
+    mount(start, SPREAD);
+
+    // Then
+    expect(rowIds()).toHaveLength(7);
+    expect(screen.getByTestId("issues-station").textContent).toBe("StationAll▾");
+  });
+
+  it("Given Failed and a station with no failed work items When the page shows Then it says no work items match, in Failed at that station", () => {
+    // Given
+    const start = { status: "fail" as const, station: "Docs" };
+
+    // When
+    mount(start, SPREAD);
+
+    // Then
+    expect(screen.getByTestId("issues-empty").textContent).toBe("No work items matchin Failed at Docs");
+  });
+
+  it("Given Done, Full and Build with nothing there When the page shows Then the empty text names the status, factory and station", () => {
+    // Given
+    const start = { status: "done" as const, factory: "full", station: "Build" };
+
+    // When
+    mount(start, SPREAD);
+
+    // Then
+    expect(screen.getByTestId("issues-empty").textContent).toBe("No work items matchin Done on Full at Build");
+  });
+});
+
 describe("a row", () => {
   it("Given a waiting row with an approved PR When the page shows Then it reads its number, title, repo, station and reason", () => {
     // Given

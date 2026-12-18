@@ -9,8 +9,8 @@ import { useEffect, useState } from 'react';
  *   #work-item/w-13                      #work-item/w-13/agent=build  #work-item/w-13/agent=build/offline
  *   #work-item/w-6/agent=build/scroll=mid
  *   #overview                            #overview/factory=full  #overview/factory=full/station=triage
- *   #issues[/state=need|fail|run|done][/factory=<key>][/q=<text>][/sort=waiting|recent|number][/sort-menu][/status-menu]
- *     [/factory-menu]                                                       (read in full by issuesRouteFromHash)
+ *   #issues[/state=need|fail|run|done][/factory=<key>][/station=<name>][/q=<text>][/sort=waiting|recent|number]
+ *     [/sort-menu][/status-menu][/factory-menu][/station-menu]               (read in full by issuesRouteFromHash)
  *   #metrics[/factory=core][/station=spec][/period=30d][/factory-menu]...   (read in full by metricsRouteFromHash)
  *
  * `#overview` shows the building of every factory, one floor each (with a single factory, that factory's map),
@@ -107,6 +107,8 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: "issues-search", hash: "#issues/q=snap", shows: "The search “snap”: only “Snap guides between frames” is listed; the Status counts stay those of every work item." },
   { name: "issues-factory", hash: "#issues/factory=full", shows: "Factory Full: only full's work items, with the Status counts of full's alone." },
   { name: "issues-factory-menu", hash: "#issues/factory-menu", shows: "The Factory menu open: All factories, Full and Minimal, each with its colour dot and its count under All." },
+  { name: "issues-station", hash: "#issues/station=Build", shows: "Station Build: only the work items at Build, of every factory, with the Status and Factory counts of Build's alone." },
+  { name: "issues-station-menu", hash: "#issues/station-menu", shows: "The Station menu open: All stations, then Build, Docs and Triage in alphabetical order, each with its count under All." },
   { name: "issues-sort-menu", hash: "#issues/sort-menu", shows: "The Sort menu open: Longest waiting (checked, All's own sort), Newest and Number." },
   { name: "issues-empty", hash: "#issues/empty", shows: "No work items: “No work items yet”." },
   { name: "metrics", hash: "#metrics", shows: "The Metrics page: Factory All, Station All, Last 2 weeks; median tokens per 100 changed lines, the change against the 2 weeks before, merged PRs, and the chart with the 3-day ratio line." },

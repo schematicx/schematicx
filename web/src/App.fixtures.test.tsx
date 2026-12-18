@@ -355,6 +355,71 @@ test("Given Minimal chosen on #issues When the address goes Back Then #issues li
   expect(screen.getByTestId("issues-factory").textContent).toBe("FactoryAll▾");
 });
 
+test("Given the fixtures When station Build is chosen Then only Build's work items are listed, the hash names it and reloading it shows the same", async () => {
+  // Given
+  renderFixtures("#issues");
+  await waitFor(() => expect(issueRowIds()).toHaveLength(9));
+  fireEvent.click(screen.getByTestId("issues-station"));
+
+  // When
+  fireEvent.click(await screen.findByTestId("issues-station-Build"));
+
+  // Then
+  const atBuild = ["w-7", "w-11", "w-13", "w-15", "w-9"];
+  await waitFor(() => expect(issueRowIds()).toEqual(atBuild));
+  expect(window.location.hash).toBe("#issues/station=Build");
+  cleanup();
+  renderFixtures("#issues/station=Build");
+  await waitFor(() => expect(issueRowIds()).toEqual(atBuild));
+});
+
+test("Given the fixtures When #issues/factory=full/station=Build opens Then every Status, Factory and Station count matches a hand count", async () => {
+  // Given
+  const hash = "#issues/factory=full/station=Build";
+  const countsOf = async (picker: string, keys: string[]) => {
+    fireEvent.click(screen.getByTestId(picker));
+    await screen.findByTestId(`${picker}-menu`);
+    return keys.map((key) => screen.getByTestId(`${picker}-count-${key}`).textContent);
+  };
+
+  // When
+  renderFixtures(hash);
+  await waitFor(() => expect(issueRowIds()).toEqual(["w-7", "w-11", "w-13"]));
+  const status = await countsOf("issues-status", ["all", "need", "fail", "run", "done"]);
+  const factory = await countsOf("issues-factory", ["all", "full", "minimal"]);
+  const station = await countsOf("issues-station", ["all", "Build", "Docs", "Triage"]);
+
+  // Then
+  expect({ status, factory, station }).toEqual({
+    status: ["3", "0", "2", "1", "0"],
+    factory: ["5", "3", "2"],
+    station: ["6", "3", "1", "2"],
+  });
+});
+
+test("Given an unknown station When #issues/station=nowhere opens Then every work item is listed with Station All", async () => {
+  // Given
+  const hash = "#issues/station=nowhere";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await waitFor(() => expect(issueRowIds()).toHaveLength(9));
+  expect(screen.getByTestId("issues-station").textContent).toBe("StationAll▾");
+});
+
+test("Given the fixtures When Failed at Docs opens Then it says no work items match, naming the status and the station", async () => {
+  // Given
+  const hash = "#issues/state=fail/station=Docs";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  expect((await screen.findByTestId("issues-empty")).textContent).toBe("No work items matchin Failed at Docs");
+});
+
 test("Given the fixtures with no work items When #issues/empty opens Then it says there are no work items yet", async () => {
   // Given
   const hash = "#issues/empty";
