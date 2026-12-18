@@ -425,9 +425,9 @@ describe("the status row and the message box", () => {
     expect(composer().placeholder).toBe("Message Spec");
   });
 
-  it("Given a work item that waits on GitHub When shown Then the chip says so and the agent's last message has a lime Open PR button that opens a new tab", async () => {
+  it("Given a work item held on GitHub after its merge agent finished When shown Then the chip says so and the agent's last message has a lime Open PR button that opens a new tab", async () => {
     // Given
-    const item = one({ status: "waiting", entries: [say("I can merge once you approve it on GitHub."), done("I can merge once you approve it on GitHub.")] }, { status: "needs-input", waitingOn: "github", waitingPr: 22 }, "merge");
+    const item = one({ status: "done", entries: [say("I can merge once you approve it on GitHub."), done("I can merge once you approve it on GitHub.")] }, { status: "needs-input", waitingOn: "github", waitingPr: 22 }, "merge");
 
     // When
     await open("#work-item/C-1/agent/merge/1", item);

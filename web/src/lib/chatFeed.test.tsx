@@ -77,6 +77,7 @@ describe("chatEventsOf", () => {
   it.each<[string, RunEntryWire[], string]>([
     ["no ending", [{ kind: "message", text: "Working." }], "working"],
     ["a question", [{ kind: "question", text: "Which one?", at: LATER }], "waiting"],
+    ["a question and its ask_person call", [{ kind: "question", text: "Which one?", at: LATER }, { kind: "tools", tools: [{ name: "ask_person", arg: "Which one?", detail: "", state: "running" }] }], "waiting"],
     ["done", [{ kind: "done", at: LATER, text: "Done.", next: "end" }], "waiting"],
     ["failed", [{ kind: "failed", at: LATER, text: "tests failed" }], "failed"],
   ])("Given a run ending in %s When translated Then the transcript's phase is %s", (_name, entries, phase) => {

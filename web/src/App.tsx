@@ -27,6 +27,7 @@ import { askedOf, sendReply } from "./lib/chatFeed";
 import { NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat } from "./lib/workItems";
 import { toPageWorkItem } from "./lib/workItemPage";
 import type { FactoryWire } from "./types";
+import type { AgentView, WorkItem as PageItem } from "./issueTypes";
 import type { AgentSummary, WorkItemDetail } from "./data/types";
 import { METRICS_START, NO_USAGE, type Usage, metricsHash, metricsRouteFromHash, useUsage } from "./lib/usage";
 import { useRoute, type Route } from "./router";
@@ -333,6 +334,12 @@ interface AgentPageProps {
   onDraft: (text: string) => void;
 }
 
+// Go ends the agent that holds a work item on GitHub as done; it is the newest main-line agent at the held station.
+function heldOnGithub(workItem: PageItem, view: AgentView): boolean {
+  if (workItem.waitingOn !== "github" || view.parent !== undefined) return false;
+  return workItem.agents.findLast((a) => a.station === workItem.currentStation && a.parent === undefined) === view;
+}
+
 // The old client's agent page: its chat polls the agent's run, the header and breadcrumb the work item.
 function AgentPage({ api, id, agent: wanted, trail, factories, draft, onDraft }: AgentPageProps) {
   const { answer, offline } = useAnswer(useCallback(() => api.getWorkItem(id), [api, id]), { poll: true });
@@ -354,7 +361,7 @@ function AgentPage({ api, id, agent: wanted, trail, factories, draft, onDraft }:
         workItem={workItem}
         station={station}
         agent={view.number}
-        view={{ state: view.state, session: view.session, startedAt: view.startedAt }}
+        view={{ state: heldOnGithub(workItem, view) ? "waiting" : view.state, session: view.session, startedAt: view.startedAt }}
         stationTitle={stationTitleIn(stations)}
         draft={draft}
         onDraft={onDraft}

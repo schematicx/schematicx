@@ -44,8 +44,15 @@ export function chatEventsOf(run: RunWire, number: number): ChatEvent[] {
     last = time || last;
     events.push({ seq: ++seq, type, payload, at: last });
   };
+  // The ask_person call is stored after its question, so the turn ends as waiting after the tools that follow it.
+  let asking = false;
+  const endAsking = () => {
+    if (asking) push("waiting", {});
+    asking = false;
+  };
   const pushEntry = (entry: RunEntryWire, index: number) => {
     const previous = run.entries[index - 1];
+    if (entry.kind !== "tools") endAsking();
     switch (entry.kind) {
       case "issue":
         return;
@@ -65,7 +72,8 @@ export function chatEventsOf(run: RunWire, number: number): ChatEvent[] {
         return push("tool", { verb: "Report", target: entry.text });
       case "question":
         push("text", { markdown: entry.text }, at(entry.at));
-        return push("waiting", {});
+        asking = true;
+        return;
       case "reply":
         return push("user", { text: entry.text }, at(entry.at));
       case "done":
@@ -81,6 +89,7 @@ export function chatEventsOf(run: RunWire, number: number): ChatEvent[] {
     }
   };
   run.entries.forEach(pushEntry);
+  endAsking();
   return events;
 }
 
