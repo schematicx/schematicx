@@ -139,8 +139,7 @@ export const stateStart = (state, start) => (state.clock === undefined ? start :
 // `expect` is a data-testid value, or a full selector when it starts with "[".
 export const expectSelector = (expected) => (expected.startsWith("[") ? expected : `[data-testid="${expected}"]`);
 
-// How many times larger CI has measured a state than the build agents' machine: at most ×1.39 so far (see MAX_MISMATCH
-// in check-design.mjs), so 1.5 leaves room.
+// CI has measured up to ×1.39 what the build agents' machine did (on x86_64); 1.5 covers that with room.
 export const CI_MISMATCH_FACTOR = 1.5;
 
 // The limits off CI: each CI limit divided by CI_MISMATCH_FACTOR, so a state CI would reject is rejected here too.

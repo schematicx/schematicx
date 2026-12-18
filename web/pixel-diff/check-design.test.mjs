@@ -38,29 +38,24 @@ describe("check-design without Chromium", () => {
 
   after(() => rmSync(empty, { recursive: true, force: true }));
 
-  test("Given no Chromium for playwright-core and no opt-out When running check-design Then it fails and says loudly the compare did not run", async () => {
-    // Given
-    const env = { PLAYWRIGHT_BROWSERS_PATH: empty, HOME: empty, PIXEL_DIFF_ALLOW_SKIP: undefined };
+  const optOutCases = [
+    { name: "no opt-out", allowSkip: undefined, code: 1, outcome: "it fails" },
+    { name: "PIXEL_DIFF_ALLOW_SKIP=1", allowSkip: "1", code: 0, outcome: "it exits 0" },
+  ];
 
-    // When
-    const result = await runCheckDesign([], env);
+  for (const c of optOutCases) {
+    test(`Given no Chromium for playwright-core and ${c.name} When running check-design Then ${c.outcome} and says loudly the compare did not run`, async () => {
+      // Given
+      const env = { PLAYWRIGHT_BROWSERS_PATH: empty, HOME: empty, PIXEL_DIFF_ALLOW_SKIP: c.allowSkip };
 
-    // Then
-    assert.equal(result.code, 1, result.stderr);
-    assert.ok(result.stderr.includes("design compare did NOT run"), result.stderr);
-  });
+      // When
+      const result = await runCheckDesign([], env);
 
-  test("Given no Chromium for playwright-core and PIXEL_DIFF_ALLOW_SKIP=1 When running check-design Then it exits 0 and still says loudly the compare did not run", async () => {
-    // Given
-    const env = { PLAYWRIGHT_BROWSERS_PATH: empty, HOME: empty, PIXEL_DIFF_ALLOW_SKIP: "1" };
-
-    // When
-    const result = await runCheckDesign([], env);
-
-    // Then
-    assert.equal(result.code, 0, result.stderr);
-    assert.ok(result.stderr.includes("design compare did NOT run"), result.stderr);
-  });
+      // Then
+      assert.equal(result.code, c.code, result.stderr);
+      assert.ok(result.stderr.includes("design compare did NOT run"), result.stderr);
+    });
+  }
 });
 
 describe("check-design with Chromium", { skip: reason ? `pixel-diff tests did NOT run: ${reason}` : false }, () => {
@@ -80,29 +75,24 @@ describe("check-design with Chromium", { skip: reason ? `pixel-diff tests did NO
     for (const dir of copies) rmSync(dir, { recursive: true, force: true });
   });
 
-  test("Given a design without the Activity row in the sidebar When running check-design on it Then it exits 1 with a FAIL line for a work-items state", async () => {
-    // Given
-    const reference = designWith('[data-testid="nav-activity"] { display: none !important; }');
+  const changedDesigns = [
+    { name: "without the Activity row in the sidebar", css: '[data-testid="nav-activity"] { display: none !important; }' },
+    { name: "whose work-items list has a 1px outline", css: '[data-testid="work-items-list"] { outline: 1px solid red !important; }' },
+  ];
 
-    // When
-    const result = await runCheckDesign(["--reference", reference]);
+  for (const c of changedDesigns) {
+    test(`Given a design ${c.name} When running check-design on it Then it exits 1 with a FAIL line for a work-items state`, async () => {
+      // Given
+      const reference = designWith(c.css);
 
-    // Then
-    assert.equal(result.code, 1, result.stderr);
-    assert.match(result.stderr, /^FAIL (dark|light) work-items /m);
-  });
+      // When
+      const result = await runCheckDesign(["--reference", reference]);
 
-  test("Given a design whose work-items list has a 1px outline When running check-design on it Then it exits 1 with the work-items FAIL line", async () => {
-    // Given
-    const reference = designWith('[data-testid="work-items-list"] { outline: 1px solid red !important; }');
-
-    // When
-    const result = await runCheckDesign(["--reference", reference]);
-
-    // Then
-    assert.equal(result.code, 1, result.stderr);
-    assert.match(result.stderr, /^FAIL (dark|light) work-items /m);
-  });
+      // Then
+      assert.equal(result.code, 1, result.stderr);
+      assert.match(result.stderr, /^FAIL (dark|light) work-items /m);
+    });
+  }
 
   test("Given a reference file that does not exist When running check-design Then it exits with the compare's setup-error code 2", async () => {
     // Given
