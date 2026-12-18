@@ -14,10 +14,12 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const reason = await browserUnavailable(here);
 if (reason) console.error(`\n!!! The check-design browser test did NOT run: ${reason}. !!!\n`);
 
+// An env value of undefined removes that variable from the child's environment.
 const runCheckDesign = async (args = [], env = {}) => {
+  const childEnv = Object.fromEntries(Object.entries({ ...process.env, ...env }).filter(([, value]) => value !== undefined));
   try {
     const { stdout, stderr } = await run(process.execPath, [path.join(here, "check-design.mjs"), ...args], {
-      env: { ...process.env, ...env },
+      env: childEnv,
       maxBuffer: 64 * 1024 * 1024,
     });
     return { code: 0, stdout, stderr };
@@ -35,9 +37,21 @@ describe("check-design without Chromium", () => {
 
   after(() => rmSync(empty, { recursive: true, force: true }));
 
-  test("Given no Chromium for playwright-core When running check-design Then it exits 0 and says loudly the compare did not run", async () => {
+  test("Given no Chromium for playwright-core and no opt-out When running check-design Then it fails and says loudly the compare did not run", async () => {
     // Given
-    const env = { PLAYWRIGHT_BROWSERS_PATH: empty, HOME: empty };
+    const env = { PLAYWRIGHT_BROWSERS_PATH: empty, HOME: empty, PIXEL_DIFF_ALLOW_SKIP: undefined };
+
+    // When
+    const result = await runCheckDesign([], env);
+
+    // Then
+    assert.equal(result.code, 1, result.stderr);
+    assert.ok(result.stderr.includes("design compare did NOT run"), result.stderr);
+  });
+
+  test("Given no Chromium for playwright-core and PIXEL_DIFF_ALLOW_SKIP=1 When running check-design Then it exits 0 and still says loudly the compare did not run", async () => {
+    // Given
+    const env = { PLAYWRIGHT_BROWSERS_PATH: empty, HOME: empty, PIXEL_DIFF_ALLOW_SKIP: "1" };
 
     // When
     const result = await runCheckDesign([], env);
