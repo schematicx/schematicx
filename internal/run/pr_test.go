@@ -40,7 +40,10 @@ func (g *pullsGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer g.mu.Unlock()
 	g.requests = append(g.requests, prRequest{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Body: string(body)})
 	if r.Method == http.MethodPost {
-		pr := map[string]any{"number": 12, "html_url": "https://github.com/acme/widgets/pull/12", "state": "open"}
+		pr := map[string]any{
+			"number": 12, "html_url": "https://github.com/acme/widgets/pull/12", "state": "open",
+			"title": "Label the button", "additions": 214, "deletions": 38,
+		}
 		g.pulls = append([]map[string]any{pr}, g.pulls...)
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(pr)
@@ -165,6 +168,22 @@ func TestOpenPR_StoresThePRNumberAndURLOnTheWorkItem(t *testing.T) {
 	number, url, err := f.store.PullRequest(t.Context(), detail(t, f.store).Run.ID)
 	if err != nil || number != 12 || url != "https://github.com/acme/widgets/pull/12" {
 		t.Errorf("PullRequest = %d, %q, %v; want 12 and its URL", number, url, err)
+	}
+}
+
+func TestOpenPR_StoresTheOpenedPRsTitleAndChangedLinesOnTheWorkItem(t *testing.T) {
+	// Given a station listing open_pr, a GitHub that opens PR #12 titled Label the button with +214 -38, and a claude
+	// that commits a file and calls open_pr
+	f := prFixture(t, &pullsGitHub{})
+
+	// When the run ends
+	openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
+
+	// Then the work item's PR has that title and those line counts
+	pr := detail(t, f.store).PR
+	if pr == nil || pr.Title != "Label the button" || pr.Additions == nil || *pr.Additions != 214 ||
+		pr.Deletions == nil || *pr.Deletions != 38 {
+		t.Errorf("PR = %+v, want title Label the button, 214 additions and 38 deletions", pr)
 	}
 }
 

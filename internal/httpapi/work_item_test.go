@@ -495,7 +495,8 @@ func TestListWorkItems_ShowsAWorkItemHeldForItsPRAsNeedsInputWaitingOnGitHub(t *
 		ID: "G-1", Issue: 7, Title: "Label the button", Repo: "acme/widgets", Factory: "gizmo", Station: "implement",
 		Status: "needs-input", StartedAt: "2026-12-16T08:55:00Z",
 		WaitingOn: "github", WaitingFor: "pr_merged", WaitingPR: 12, AgentNumber: 1,
-		PR: &prWire{Number: 12, URL: "https://github.com/acme/widgets/pull/12"},
+		PR:           &prWire{Number: 12, URL: "https://github.com/acme/widgets/pull/12"},
+		PullRequests: []pullRequestWire{{Number: 12, URL: "https://github.com/acme/widgets/pull/12"}},
 	}}
 	if diff := cmp.Diff(want, decodeWorkItems(t, body).Items); diff != "" {
 		t.Errorf("items (-want +got):\n%s", diff)

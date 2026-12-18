@@ -143,6 +143,12 @@ SELECT * FROM runs WHERE work_item_id = ? AND station = ? AND agent_number = ? O
 UPDATE work_items SET pr_number = ?, pr_url = ?
 WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?);
 
+-- name: SetWorkItemPullRequestDetailsForRun :execrows
+UPDATE work_items SET pr_title = sqlc.arg(title),
+    pr_additions = COALESCE(sqlc.narg(additions), pr_additions),
+    pr_deletions = COALESCE(sqlc.narg(deletions), pr_deletions)
+WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id));
+
 -- name: WorkItemPullRequestForRun :one
 SELECT work_items.pr_number, work_items.pr_url FROM work_items
 JOIN runs ON runs.work_item_id = work_items.id

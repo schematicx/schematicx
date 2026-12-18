@@ -165,7 +165,8 @@ export function openLine(workItem: WorkItem, stations: StationInfo[]): string {
 
 /** The number of the open pull request shown on the right of a running row. */
 export function openPullRequest(workItem: WorkItem): number | null {
-  return workItem.pullRequests.find((pr) => !pr.merged)?.number ?? null;
+  const open = workItem.pullRequests.filter((pr) => !pr.merged);
+  return (open.find((pr) => !pr.spec) ?? open[0])?.number ?? null;
 }
 
 /** The state of `#issues[/state=need|fail|run|done]`; all when absent or unknown. */

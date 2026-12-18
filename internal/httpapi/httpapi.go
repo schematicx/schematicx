@@ -245,6 +245,8 @@ type workItemWire struct {
 	WaitingFor string  `json:"waitingFor,omitempty"`
 	WaitingPR  int     `json:"waitingPr,omitempty"`
 	PR         *prWire `json:"pr,omitempty"`
+	// PullRequests is the work item's pull requests, set in the work items list only; absent when it has none.
+	PullRequests []pullRequestWire `json:"pullRequests,omitempty"`
 	// AskingStation is the station of a spawned agent waiting for the person's reply while the work item runs on.
 	AskingStation string `json:"askingStation,omitempty"`
 	// Replied is set while the latest run waits with a reply of the person the runner has not resumed it on yet.
@@ -334,7 +336,8 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, pr *store
 // is held at its station after its agent finished, with waitingOn, waitingFor and waitingPr then, done or failed;
 // elapsedSeconds only when running; askingStation while a spawned agent waits for the person; replied while its run's
 // reply is pending), its factory key and its pull request as pr {number, url, merged} when it has one, merged true only
-// when the PR's merge is recorded; failReason when it failed, agentNumber of its current station's agent (2 for the
+// when the PR's merge is recorded, and again as pullRequests [{number, url, title, merged, spec, additions, deletions}],
+// with spec false, additions and deletions absent until GitHub gave them, and the list absent without a PR; failReason when it failed, agentNumber of its current station's agent (2 for the
 // second agent there) and spawnStations with the station of each spawn of that agent that has not ended; with the
 // repositories, the factory and trigger labels and whether GitHub can be read.
 func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
@@ -348,6 +351,7 @@ func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
 	for _, item := range stored {
 		wire := toWorkItemWire(item.Item, item.Run, heldWait{For: item.WaitFor, PR: item.WaitPR}, item.PR, now)
 		wire.AskingStation, wire.Replied, wire.SpawnStations = item.AskingStation, item.Replied, item.SpawnStations
+		wire.PullRequests = toPullRequestsWire(item.PR)
 		items = append(items, wire)
 	}
 	repos := a.workItems.Repos
@@ -411,6 +415,26 @@ func toPRWire(pr *store.PullRequest) *prWire {
 		return nil
 	}
 	return &prWire{Number: pr.Number, URL: pr.URL, Merged: pr.Merged}
+}
+
+type pullRequestWire struct {
+	Number    int    `json:"number"`
+	URL       string `json:"url"`
+	Title     string `json:"title"`
+	Merged    bool   `json:"merged"`
+	Spec      bool   `json:"spec"`
+	Additions *int   `json:"additions,omitempty"`
+	Deletions *int   `json:"deletions,omitempty"`
+}
+
+func toPullRequestsWire(pr *store.PullRequest) []pullRequestWire {
+	if pr == nil {
+		return nil
+	}
+	return []pullRequestWire{{
+		Number: pr.Number, URL: pr.URL, Title: pr.Title, Merged: pr.Merged, Additions: pr.Additions,
+		Deletions: pr.Deletions,
+	}}
 }
 
 // getWorkItem handles GET /api/work-items/{id}, where id is a reference such as G-12 in either letter case: the work

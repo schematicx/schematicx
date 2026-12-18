@@ -580,6 +580,22 @@ func (s *Store) SetPullRequest(ctx context.Context, runID int64, number int, url
 	return nil
 }
 
+// SetPullRequestDetails records title and the added and deleted lines as run runID's work item's pull request's; a
+// nil count keeps the one stored. An unknown run answers ErrNotFound.
+func (s *Store) SetPullRequestDetails(ctx context.Context, runID int64, title string, additions, deletions *int) error {
+	n, err := New(s.writer).SetWorkItemPullRequestDetailsForRun(ctx, SetWorkItemPullRequestDetailsForRunParams{
+		Title: sql.NullString{String: title, Valid: true}, Additions: nullInt64(additions),
+		Deletions: nullInt64(deletions), RunID: runID,
+	})
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("set PR details of run %d: %w", runID, err)
+	}
+	return nil
+}
+
 // PullRequest returns the number and URL of run runID's work item's pull request, 0 and "" when it has none; an
 // unknown run answers ErrNotFound.
 func (s *Store) PullRequest(ctx context.Context, runID int64) (number int, url string, err error) {
@@ -726,11 +742,40 @@ type WorkItemDetail struct {
 	WaitingOnSpawns int
 }
 
-// PullRequest is the number and URL of a work item's pull request, and whether its size was recorded at its merge.
+// PullRequest is the number and URL of a work item's pull request, and whether its size was recorded at its merge,
+// with its title and added and deleted lines as GitHub last gave them: "" and nil until known.
 type PullRequest struct {
-	Number int
-	URL    string
-	Merged bool
+	Number    int
+	URL       string
+	Merged    bool
+	Title     string
+	Additions *int
+	Deletions *int
+}
+
+func workItemPullRequest(row WorkItem, merged bool) *PullRequest {
+	if !row.PrNumber.Valid {
+		return nil
+	}
+	return &PullRequest{
+		Number: int(row.PrNumber.Int64), URL: row.PrUrl.String, Merged: merged, Title: row.PrTitle.String,
+		Additions: nullInt(row.PrAdditions), Deletions: nullInt(row.PrDeletions),
+	}
+}
+
+func nullInt(n sql.NullInt64) *int {
+	if !n.Valid {
+		return nil
+	}
+	v := int(n.Int64)
+	return &v
+}
+
+func nullInt64(n *int) sql.NullInt64 {
+	if n == nil {
+		return sql.NullInt64{}
+	}
+	return sql.NullInt64{Int64: int64(*n), Valid: true}
 }
 
 // WorkItemDetail returns the work item letter-number read in one snapshot, or ErrNotFound when there is none.
@@ -761,7 +806,7 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 		if err != nil {
 			return WorkItemDetail{}, fmt.Errorf("read work item %s: merged: %w", ref, err)
 		}
-		detail.PR = &PullRequest{Number: int(row.PrNumber.Int64), URL: row.PrUrl.String, Merged: merged}
+		detail.PR = workItemPullRequest(row, merged)
 	}
 	agentRows, err := q.ListAgentRuns(ctx, row.ID)
 	if err != nil {

@@ -69,6 +69,9 @@ func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.Revi
 		log.Error("read PR of a waiting work item", "err", err)
 		return EventData{}, nil, false
 	}
+	if err := r.Store.SetPullRequestDetails(ctx, w.RunID, pr.Title, pr.Additions, pr.Deletions); err != nil {
+		log.Error("record the title and size of a waiting work item's PR", "err", err)
+	}
 	if pr.Merged && w.WaitFor != WaitPersonReply {
 		return r.event(EventMerged, w), nil, true
 	}

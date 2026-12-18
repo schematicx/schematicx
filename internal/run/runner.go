@@ -86,6 +86,9 @@ type Store interface {
 	// number 0 when it has none.
 	SetPullRequest(ctx context.Context, runID int64, number int, url string) error
 	PullRequest(ctx context.Context, runID int64) (number int, url string, err error)
+	// SetPullRequestDetails records the title and added and deleted lines of run runID's work item's pull request as
+	// GitHub gave them; a nil count keeps the one recorded.
+	SetPullRequestDetails(ctx context.Context, runID int64, title string, additions, deletions *int) error
 	// RecordPullRequestSize stores a merged pull request's size unless that pull request already has one.
 	RecordPullRequestSize(ctx context.Context, size usage.PullRequestSize) error
 	// UnmeasuredPullRequests lists the numbers of the work items' pull requests in repos that have no stored size.

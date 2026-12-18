@@ -1,4 +1,4 @@
-import type { AgentState, AgentView, FactoryWorkItem, StationInfo, WorkItem, WorkItemLink } from "../issueTypes";
+import type { AgentState, AgentView, FactoryWorkItem, PullRequestLink, StationInfo, WorkItem, WorkItemLink } from "../issueTypes";
 import type { FactoryWire, WorkItemWire } from "../types";
 import { stationTitle } from "./agents";
 import type { IssueFloor } from "./issues";
@@ -52,8 +52,22 @@ function issueLinks(wire: WorkItemWire): WorkItemLink[] {
   return [{ tracker: "github", key: `${wire.repo}#${wire.issue}`, url: `https://github.com/${wire.repo}/issues/${wire.issue}` }];
 }
 
-// Go's id is the work item's floor ref (C-42). Go sends no sub-issues, spec PR or held blockers in its list, so those
-// stay empty.
+function pullRequestLinks(wire: WorkItemWire): PullRequestLink[] {
+  if (wire.pullRequests) {
+    return wire.pullRequests.map((pr) => ({
+      number: pr.number,
+      title: pr.title,
+      url: pr.url,
+      merged: pr.merged,
+      spec: pr.spec,
+      additions: pr.additions ?? null,
+      deletions: pr.deletions ?? null,
+    }));
+  }
+  return wire.pr ? [{ number: wire.pr.number, title: "", url: wire.pr.url, merged: wire.pr.merged === true, spec: false }] : [];
+}
+
+// Go's id is the work item's floor ref (C-42). Go sends no sub-issues or held blockers in its list, so those stay empty.
 function toWorkItem(wire: WorkItemWire, factory: FactoryWire | undefined): WorkItem {
   const since = Date.parse(wire.startedAt);
   const status = statusOf(wire);
@@ -70,7 +84,7 @@ function toWorkItem(wire: WorkItemWire, factory: FactoryWire | undefined): WorkI
     since,
     stations: {},
     agents: currentStationAgents(wire, status, since),
-    pullRequests: wire.pr ? [{ number: wire.pr.number, title: "", url: wire.pr.url, merged: wire.pr.merged === true, spec: false }] : [],
+    pullRequests: pullRequestLinks(wire),
     subIssues: [],
   };
   if (wire.issue !== 0) workItem.number = wire.issue;
