@@ -11,6 +11,17 @@ export interface SignInLocked {
 }
 
 /** One work item in GET /api/work-items. */
+/** A work item's pull request in the work items list; `spec` marks a spec PR, `additions` and `deletions` are absent until known. */
+export interface PullRequestWire {
+  number: number;
+  url: string;
+  title: string;
+  merged: boolean;
+  spec: boolean;
+  additions?: number;
+  deletions?: number;
+}
+
 export interface WorkItemWire {
   id: string;
   /** 0 for a work item a station's schedule made. */
@@ -40,6 +51,8 @@ export interface WorkItemWire {
   replied?: boolean;
   /** The work item's pull request, absent until one is opened; `merged` is true once Go has recorded its merge. */
   pr?: { number: number; url: string; merged?: boolean };
+  /** The work item's pull requests with their titles and changed lines; absent when it has none. */
+  pullRequests?: PullRequestWire[];
   /** Why the latest run failed; absent unless the work item failed. */
   failReason?: string;
   /** The current station's agent, counted from 1 at that station; absent while no agent has run there. */

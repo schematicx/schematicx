@@ -56,7 +56,7 @@ function keepDraft(route: Route) {
   if (kept) writeKeptDraft(kept.factory, { version: 1, base: { stations: kept.base }, draft: { stations: kept.draft }, positions: {} });
 }
 
-// `?scene=a,b` varies the old world on #issues, as the old fixture page's scenes vary its world.
+// `?scene=a,b` varies the old world on #issues, #inbox and #prs, as the old fixture page's scenes vary its world.
 const scenes = oldScenes(window.location.search);
 
 let root: Root | undefined;

@@ -1,8 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { createElement } from "react";
+import { afterEach, describe, expect, it } from "vitest";
+import { PullRequestsPage } from "../components/PullRequestsPage";
 import type { FactoryWire, WorkItemWire } from "../types";
 import { inboxItems } from "./inbox";
 import { issueFloors, issueWorkItems } from "./issueItems";
-import { floorIssueRows, pillOf } from "./issues";
+import { floorIssueRows, mergedPullRequest, openPullRequest, pillOf } from "./issues";
+import { PRS_START } from "./pullRequests";
+
+afterEach(cleanup);
 
 const wire = (id: string, patch: Partial<WorkItemWire> = {}): WorkItemWire => ({
   id, issue: Number(id), title: `Item ${id}`, repo: "o/r", factory: "core", station: "build", status: "running", startedAt: "2026-12-01T10:00:00Z", ...patch,
@@ -102,6 +108,17 @@ describe("issueWorkItems", () => {
     expect([pillOf(row!.workItem), row?.workItem.waitingOn, row?.workItem.waitingPr]).toEqual(["need", "github", 40]);
   });
 
+  it("Given a work item held for the person's approval of its PR When adapted Then it keeps what it waits for", () => {
+    // Given
+    const items = [wire("4", { status: "needs-input", waitingOn: "github", waitingFor: "person_approval", waitingPr: 40 })];
+
+    // When
+    const [row] = issueWorkItems(items, [factory("core")]);
+
+    // Then
+    expect([row?.workItem.waitingFor, row?.workItem.waitingPr]).toEqual(["person_approval", 40]);
+  });
+
   it("Given a running work item with an open PR When adapted Then that PR is its one open pull request", () => {
     // Given
     const items = [wire("5", { pr: { number: 51, url: "https://github.com/o/r/pull/51" } })];
@@ -133,6 +150,74 @@ describe("issueWorkItems", () => {
 
     // Then
     expect(row?.workItem.since).toBe(Date.UTC(2026, 11, 1, 10));
+  });
+});
+
+describe("issueWorkItems with pull requests", () => {
+  const withSpecAndBuild = () =>
+    wire("7", {
+      pr: { number: 141, url: "https://github.com/o/r/pull/141" },
+      pullRequests: [
+        { number: 18, url: "https://github.com/o/r/pull/18", title: "Spec for prorating", merged: true, spec: true },
+        { number: 141, url: "https://github.com/o/r/pull/141", title: "Fix crash", merged: false, spec: false, additions: 214, deletions: 38 },
+      ],
+    });
+
+  it("Given a wire item with a merged spec PR #18 and an open PR #141 When adapted Then it has both as pull request links", () => {
+    // Given
+    const items = [withSpecAndBuild()];
+
+    // When
+    const [row] = issueWorkItems(items, [factory("core")]);
+
+    // Then
+    expect(row?.workItem.pullRequests).toEqual([
+      { number: 18, title: "Spec for prorating", url: "https://github.com/o/r/pull/18", merged: true, spec: true, additions: null, deletions: null },
+      { number: 141, title: "Fix crash", url: "https://github.com/o/r/pull/141", merged: false, spec: false, additions: 214, deletions: 38 },
+    ]);
+  });
+
+  it("Given a wire item with a merged spec PR #18 and an open PR #141 When the Pull requests page shows Status All Then both rows list and #141 reads +214 −38", () => {
+    // Given
+    const workItems = issueWorkItems([withSpecAndBuild()], [factory("core")]);
+
+    // When
+    render(
+      createElement(PullRequestsPage, {
+        workItems,
+        floors: [{ key: "core", name: "core", color: "#888" }],
+        route: { ...PRS_START, status: "all" },
+        onRoute: () => {},
+        onSelect: () => {},
+      }),
+    );
+
+    // Then
+    const rows = [...document.querySelectorAll("[data-testid^='pr-row-']")].map((el) => el.getAttribute("data-testid"));
+    expect(rows.sort()).toEqual(["pr-row-141", "pr-row-18"]);
+    expect(screen.getByTestId("pr-row-141").textContent).toContain("+214 −38");
+  });
+
+  it("Given a merged spec PR #18 and an open build PR #141 When the Issues page picks a PR Then the open one is #141 and no build PR is merged yet", () => {
+    // Given
+    const [row] = issueWorkItems([withSpecAndBuild()], [factory("core")]);
+
+    // When
+    const picked = row && [openPullRequest(row.workItem), mergedPullRequest(row.workItem)];
+
+    // Then
+    expect(picked).toEqual([141, 18]);
+  });
+
+  it("Given a wire item with only pr When adapted Then it has one build PR link without a title", () => {
+    // Given
+    const items = [wire("7", { pr: { number: 12, url: "u", merged: true } })];
+
+    // When
+    const [row] = issueWorkItems(items, [factory("core")]);
+
+    // Then
+    expect(row?.workItem.pullRequests).toEqual([{ number: 12, title: "", url: "u", merged: true, spec: false }]);
   });
 });
 

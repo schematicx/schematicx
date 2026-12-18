@@ -26,7 +26,7 @@ import {
 } from "../lib/issues";
 import { cleanText } from "../lib/text";
 import type { FactoryWorkItem, StationInfo, WorkItem } from "../issueTypes";
-import type { RouteWrite } from "./PullRequestsPage";
+import type { RouteWrite } from "./ActivityPage";
 import { FilterRow, type FilterPicker } from "./FilterRow";
 import { TopBar } from "./TopBar";
 import { RowLinks } from "./RowLinks";

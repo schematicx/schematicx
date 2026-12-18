@@ -11,7 +11,9 @@ import {
 import { ACTIVITY_KINDS, PERIODS, type ActivityMenu, type ActivityRoute } from '../lib/activityRoute';
 import type { ActivityEvent, ActivityKind } from '../types';
 import { FilterRow, type FilterPicker, type FilterSort } from './FilterRow';
-import type { RouteWrite } from './PullRequestsPage';
+
+/** `replace` writes the route over the current history entry instead of adding one. */
+export type RouteWrite = 'push' | 'replace';
 
 /** A factory as the rows and the Factory picker name it. */
 export interface ActivityFactory {

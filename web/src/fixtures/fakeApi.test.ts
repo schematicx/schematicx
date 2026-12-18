@@ -3,6 +3,8 @@ import { parseRoute } from "../router";
 import type { FactoryLayout } from "../types";
 import { fakeApi, sameServer } from "./fakeApi";
 import { WORK_ITEMS } from "./sample";
+import { issueWorkItems } from "../lib/issueItems";
+import { floorPullRequestRows } from "../lib/pullRequests";
 import { OLD_FACTORIES, oldScenes, oldWorkItems, type OldScene } from "./oldWorld";
 
 const MOVED: FactoryLayout = { pos: { review: [40, 220] }, lines: {} };
@@ -114,6 +116,8 @@ describe("sameServer", () => {
     ["#issues", "#issues/empty", false],
     ["#issues/state=run", "#issues/github-error", false],
     ["#work-items", "#issues", false],
+    ["#prs", "#prs/state=all/sort=biggest/sort-menu", true],
+    ["#prs", "#issues", false],
     ["#overview", "#overview/factory=full", false],
   ])("Given %s When the hash becomes %s Then keeping the server is %s", (from, to, kept) => {
     // Given
@@ -157,10 +161,43 @@ describe("fakeApi old world scenes", () => {
   });
 });
 
+const prsOn = async (hash: string, scenes: readonly OldScene[]) => {
+  const api = fakeApi(parseRoute(hash), scenes);
+  const [list, factories] = await Promise.all([api.getWorkItems(), api.getFactories()]);
+  if (list.kind !== "ok" || factories.kind !== "ok") throw new Error(`${hash} answered offline`);
+  return floorPullRequestRows(issueWorkItems(list.list.wire, factories.factories)).map((row) => ({ ...row.pr, floor: row.floor }));
+};
+
+describe("fakeApi on #prs", () => {
+  it("Given the prs-only scene When #prs reads its work items Then core's PRs are the design's four with its diffs", async () => {
+    // Given
+    const scenes: OldScene[] = ["prs-only"];
+
+    // When
+    const prs = await prsOn("#prs", scenes);
+
+    // Then
+    expect(prs.filter((pr) => pr.floor === "core").map((pr) => pr.number).toSorted((a, b) => a - b)).toEqual([18, 22, 130, 141]);
+    expect(prs.find((pr) => pr.number === 141)).toMatchObject({ additions: 214, deletions: 38 });
+  });
+
+  it("Given no scene When #prs reads its work items Then the old world's other PRs are listed too", async () => {
+    // Given
+    const scenes: OldScene[] = [];
+
+    // When
+    const prs = await prsOn("#prs", scenes);
+
+    // Then
+    expect(prs.map((pr) => pr.number)).toEqual(expect.arrayContaining([58, 129, 123, 141, 18, 130, 22]));
+  });
+});
+
 describe("oldScenes", () => {
   it.each([
     ["?scene=agents", ["agents"]],
     ["?scene=spawns,agents", ["agents"]],
+    ["?scene=prs-only", ["prs-only"]],
     ["?scene=nosuch", []],
     ["", []],
   ])("Given the search %s When it is read Then the old world's scenes are %j", (search, expected) => {

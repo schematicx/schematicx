@@ -433,3 +433,38 @@ func TestListOpenPullRequests_AsksForOpenPRsAndAnswersEveryPRAcrossPages(t *test
 		t.Errorf("PRs (-want +got):\n%s", diff)
 	}
 }
+
+func TestPullRequest_AnswersTheTitleAndChangedLines(t *testing.T) {
+	// Given a fake GitHub with PR #12 titled Fix crash, adding 214 lines and deleting 38
+	fake := &pullGitHub{answer: `{"number":12,"title":"Fix crash","additions":214,"deletions":38}`}
+	client := newPullClient(t, fake)
+
+	// When reading PR #12
+	pr, err := client.PullRequest(t.Context(), "acme/widgets", 12)
+	// Then the answer has the title and both line counts
+	if err != nil {
+		t.Fatal(err)
+	}
+	additions, deletions := 214, 38
+	want := github.PullRequest{Number: 12, Title: "Fix crash", Additions: &additions, Deletions: &deletions}
+	if diff := cmp.Diff(want, pr); diff != "" {
+		t.Errorf("PR (-want +got):\n%s", diff)
+	}
+}
+
+func TestFindPullRequest_AnswersNoChangedLinesWhenGitHubsListLeavesThemOut(t *testing.T) {
+	// Given a fake GitHub whose pulls list gives PR #3 with its title and no line counts, as the list API does
+	fake := &pullGitHub{answer: `[{"number":3,"title":"Fix crash"}]`}
+	client := newPullClient(t, fake)
+
+	// When finding the branch's PR
+	pr, err := client.FindPullRequest(t.Context(), "acme/widgets", "acme", "schematicx/G-1-x")
+	// Then it has the title and no line counts
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &github.PullRequest{Number: 3, Title: "Fix crash"}
+	if diff := cmp.Diff(want, pr); diff != "" {
+		t.Errorf("PR (-want +got):\n%s", diff)
+	}
+}
