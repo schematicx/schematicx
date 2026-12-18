@@ -15,7 +15,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const MAX_MISMATCH = 0.05;
 
 // States whose design is known to lag the client, each until its issue updates the design. work-items-empty shows the
-// two labels the poller needs (#93) where the design still shows one: 0.18% here, 0.25% on CI. Remove with #151.
+// two labels the poller needs (#93) where the design still shows one: 0.18% here and on CI, both arm64 (0.25% when
+// CI ran on x86_64). Remove with #151.
 const KNOWN_DRIFT = { "work-items-empty": 0.5 };
 
 const { values } = parseArgs({ options: { reference: { type: "string" } } });
