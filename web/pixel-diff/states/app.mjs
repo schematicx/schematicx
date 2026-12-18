@@ -10,11 +10,8 @@ export const EXPECT = {
   "token-wrong": "token-error",
   "token-locked": "token-error",
   "token-offline": "token-error",
-  "work-items": "work-items-list",
   "work-items-empty": "work-items-empty",
   "work-items-github-error": "work-items-github-error",
-  "work-items-search": "work-items-list",
-  "work-items-search-empty": "work-items-no-match",
   "work-item-running": "status-card",
   "work-item-done": "status-card",
   "work-item-failed": "work-item-retry",
@@ -105,8 +102,11 @@ const LIVE = {
   },
 };
 
+// The Issues page's port replaced Go's Work items page, so these states of the design no longer describe the client.
+export const REPLACED = ["work-items", "work-items-search", "work-items-search-empty"];
+
 // A route's `clock` fixes both pages' time for its state, so date-bound samples such as the Metrics page's hold still.
-export default routes.map((route) => ({
+export default routes.filter((route) => !REPLACED.includes(route.name)).map((route) => ({
   name: route.name,
   route: route.hash,
   expect: EXPECT[route.name],

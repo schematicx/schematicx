@@ -4,7 +4,6 @@ import type { Api, FactoriesResult, WorkItemsResult } from "./api";
 import { Gate } from "./Gate";
 import { Sidebar, type FactoryPageId } from "./components/Sidebar";
 import { SidebarToggle } from "./components/SidebarToggle";
-import { WorkItemsPage } from "./components/WorkItemsPage";
 import { WorkItemPage } from "./components/WorkItemPage";
 import { AgentChat } from "./components/AgentChat";
 import { OfflineBanner } from "./components/OfflineBanner";
@@ -27,7 +26,8 @@ import type { AgentSummary, WorkItemDetail } from "./data/types";
 import type { ActivityResponse } from "./types";
 import { METRICS_START, NO_USAGE, type Usage, metricsHash, metricsRouteFromHash, useUsage } from "./lib/usage";
 import { useRoute, type Route } from "./router";
-import { ISSUES_START, issuesHash, issuesRouteFromHash } from "./lib/issues";
+import { issueFloors, issueWorkItems } from "./lib/issueItems";
+import { ISSUES_START, issuesHash, issuesRouteFromHash, type IssuesRoute } from "./lib/issues";
 import { POLL_INTERVAL_MS, useAnswer } from "./lib/useAnswer";
 import { overviewHash, overviewRouteFromHash } from "./lib/overviewRoute";
 import { PULL_REQUESTS_START, pullRequestsHash, pullRequestsRouteFromHash } from "./lib/pullRequestsRoute";
@@ -41,13 +41,11 @@ import "./styles.css";
 import "./styles/go-tokens.css";
 import "./styles/app.css";
 import "./styles/token.css";
-import "./styles/work-items.css";
 import "./styles/work-item.css";
 import "./styles/go-map.css";
 import "./styles/building.css";
 import "./styles/edit.css";
 import "./styles/metrics.css";
-import "./styles/issues.css";
 import "./styles/pull-requests.css";
 import "./styles/activity.css";
 import "./styles/inbox.css";
@@ -77,40 +75,36 @@ interface Lists {
   factories: Answered<FactoriesResult>;
 }
 
-function WorkItems({ lists, query }: { lists: Lists; query: string }) {
-  const { answer, offline } = lists.workItems;
-  if (!answer) return offline ? <OfflineBanner /> : null;
-  const list = answer.list;
-  return (
-    <WorkItemsPage
-      items={list.items}
-      empty={list.items.length === 0}
-      query={query}
-      onQueryChange={(q) => {
-        window.location.hash = q ? `#work-items/q=${encodeURIComponent(q)}` : "#work-items";
-      }}
-      githubError={list.githubError}
-      repositories={list.repositories}
-      factoryLabel={list.factoryLabel}
-      triggerLabel={list.triggerLabel}
-    />
-  );
-}
-
-function Issues({ lists }: { lists: Lists }) {
+// Without `fixed`, the route is read from the hash on each render. A choice re-renders the page from the hash it wrote
+// at once, rather than on the hashchange that fires later, so input that follows at once builds on the new route.
+function Issues({ lists, fixed }: { lists: Lists; fixed?: IssuesRoute }) {
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
+  const fixedQuery = fixed?.q ?? "";
+  useEffect(() => {
+    if (fixedQuery !== "") window.location.replace(issuesHash({ ...ISSUES_START, q: fixedQuery }));
+  }, [fixedQuery]);
+  const route = fixed ?? issuesRouteFromHash(window.location.hash) ?? ISSUES_START;
   const { answer, offline } = lists.workItems;
   const factories = lists.factories;
-  // The page waits for the factories too, so a chosen factory does not first show as All.
-  if (!answer || !factories.answer) return offline || factories.offline ? <OfflineBanner /> : null;
-  const route = issuesRouteFromHash(window.location.hash) ?? ISSUES_START;
+  // Waits for the factories too, so a `floor=` route does not first show as All.
+  if (!answer || (!factories.answer && !factories.offline)) return offline ? <OfflineBanner /> : null;
+  const known = factories.answer?.factories ?? [];
+  const list = answer.list;
   return (
     <IssuesPage
-      items={answer.list.items}
-      factories={factories.answer.factories}
+      workItems={issueWorkItems(list.wire, known)}
+      floors={issueFloors(known)}
       route={route}
-      onRoute={(next, how) => {
-        if (how?.replace) window.location.replace(issuesHash(next));
-        else window.location.hash = issuesHash(next);
+      start={{ repositories: list.repositories, factoryLabel: list.factoryLabel, triggerLabel: list.triggerLabel }}
+      githubError={list.githubError}
+      onRoute={(next, write) => {
+        const hash = issuesHash(next);
+        if (write === "replace") window.location.replace(hash);
+        else window.location.hash = hash;
+        rerender();
+      }}
+      onOpen={(_floor, id) => {
+        window.location.hash = `#work-item/${encodeURIComponent(id)}${originSegments({ page: "issues", factory: null })}`;
       }}
     />
   );
@@ -230,7 +224,7 @@ function otherAgentAside(item: WorkItemDetail, agent: AgentSummary, { origin }: 
 function NotFound() {
   return (
     <>
-      <Breadcrumb crumbs={[{ label: "Work items", open: openHash("#work-items"), testId: "crumb-work-items" }, { label: "Not found", open: null, testId: "crumb-current" }]} />
+      <Breadcrumb crumbs={[{ label: "Work items", open: openHash("#issues"), testId: "crumb-work-items" }, { label: "Not found", open: null, testId: "crumb-current" }]} />
       <WorkItemPage item={null} />
     </>
   );
@@ -474,8 +468,9 @@ function Page({ api, lists, route, usage }: { api: Api; lists: Lists; route: Rou
     }
     return <WorkItem key={route.id} api={api} id={route.id} trail={trail} />;
   }
-  // #work-items and anything unknown
-  return <WorkItems lists={lists} query={route.params.q ?? ""} />;
+  // #work-items and unknown pages show the Issues page, which replaced Go's Work items page. Returning the same element
+  // type as the #issues branch keeps the page mounted when its first keystroke moves the hash to #issues.
+  return <Issues lists={lists} fixed={{ ...ISSUES_START, q: route.params.q ?? "" }} />;
 }
 
 // The pages whose top bar holds their title alone; the others draw their own bar or a breadcrumb.
@@ -501,7 +496,7 @@ function pageTitle(route: Route): string | null {
 
 const PAGE_HASHES: Record<FactoryPageId, string | null> = {
   overview: "#overview",
-  issues: "#work-items",
+  issues: "#issues",
   prs: "#prs",
   activity: "#activity",
   metrics: "#metrics",

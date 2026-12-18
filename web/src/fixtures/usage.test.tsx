@@ -28,7 +28,7 @@ async function fixturePrs(): Promise<MergedPullRequest[]> {
 async function open(hash: string) {
   window.location.hash = hash;
   render(<App api={fakeApi(parseRoute(hash))} />);
-  await screen.findByTestId(hash.startsWith("#metrics") ? "page-metrics" : "work-items-list");
+  await screen.findByTestId(hash.startsWith("#metrics") ? "page-metrics" : "issues-list");
 }
 
 async function clickMetricsRow() {

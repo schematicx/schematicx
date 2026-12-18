@@ -189,49 +189,6 @@ test("Given a server with no work items When the list loads Then the empty state
   expect(within(how).getByText("ready")).toBeTruthy();
 });
 
-test("Given GitHub can't be read When the list loads Then it shows the GitHub error and still lists the work items", async () => {
-  // Given
-  const routes = workItems({ github: { ok: false, error: { tool: "gh", fix: "gh auth login" } } });
-
-  // When
-  renderApp(routes);
-
-  // Then
-  const error = await screen.findByTestId("work-items-github-error");
-  expect(error.textContent).toContain("gh is not signed in");
-  expect(error.textContent).toContain("Run gh auth login");
-  const list = screen.getByTestId("work-items-list");
-  expect(within(list).getByTestId("work-item-row-w-2")).toBeTruthy();
-  expect(within(list).getByTestId("work-item-row-w-1")).toBeTruthy();
-});
-
-test("Given a loaded list When typing in the search Then only titles that match show and the count says so", async () => {
-  // Given
-  renderApp(workItems());
-  const search = await screen.findByTestId("work-items-search");
-  expect(screen.getByTestId("work-items-count").textContent).toBe("2 work items");
-
-  // When
-  fireEvent.change(search, { target: { value: "csv" } });
-
-  // Then
-  await waitFor(() => expect(screen.getByTestId("work-items-count").textContent).toBe("1 match"));
-  expect(screen.getByTestId("work-item-row-w-2")).toBeTruthy();
-  expect(screen.queryByTestId("work-item-row-w-1")).toBeNull();
-});
-
-test("Given a search with no matching title When the list loads Then it says no work items match", async () => {
-  // Given
-  window.location.hash = "#work-items/q=zzz";
-
-  // When
-  renderApp(workItems());
-
-  // Then
-  expect((await screen.findByTestId("work-items-no-match")).textContent).toContain("No work items match “zzz”");
-  expect(screen.getByTestId("work-items-list").children).toHaveLength(0);
-});
-
 const FAILED_ITEM: WorkItemDetailResponse = {
   ...ITEMS[1]!,
   seq: 1,
@@ -320,7 +277,7 @@ test("Given an unreachable server When the list loads Then it shows the offline 
   await advance(POLL_INTERVAL_MS);
 
   // Then
-  expect(await screen.findByTestId("work-items-list")).toBeTruthy();
+  expect(await screen.findByTestId("issues-list")).toBeTruthy();
   expect(screen.queryByTestId("offline-banner")).toBeNull();
 });
 
@@ -388,7 +345,7 @@ test("Given a server answering 503 When the list loads Then it shows the list on
   await advance(POLL_INTERVAL_MS);
 
   // Then
-  expect(await screen.findByTestId("work-items-list")).toBeTruthy();
+  expect(await screen.findByTestId("issues-list")).toBeTruthy();
 });
 
 function listBody(items: WorkItemWire[]): WorkItemsResponse {
@@ -410,7 +367,7 @@ test("Given an open list with no work items When the server starts listing one T
   await advance(POLL_INTERVAL_MS);
 
   // Then
-  expect((await screen.findByTestId("work-item-row-w-1")).textContent).toContain("Retry flaky uploads");
+  expect((await screen.findByTestId("issue-row-full-w-1")).textContent).toContain("Retry flaky uploads");
 });
 
 test("Given an open list When an item's status changes on the server Then the list shows the new status after POLL_INTERVAL_MS", async () => {
@@ -421,14 +378,15 @@ test("Given an open list When an item's status changes on the server Then the li
     "GET /api/session": { status: 204 },
     "GET /api/work-items": () => ({ status: 200, body: listBody([{ ...ITEMS[1]!, status }]) }),
   });
-  expect((await screen.findByTestId("work-item-status-w-1")).textContent).toBe("Failed");
+  expect((await screen.findByTestId("issue-row-full-w-1")).textContent).toContain("Build · Stopped");
 
   // When
   status = "done";
   await advance(POLL_INTERVAL_MS);
 
   // Then
-  await waitFor(() => expect(screen.getByTestId("work-item-status-w-1").textContent).toBe("Done"));
+  await waitFor(() => expect(screen.getByTestId("issue-row-full-w-1").textContent).toContain("Merged"));
+  expect(screen.getByTestId("issue-row-full-w-1").textContent).not.toContain("Stopped");
 });
 
 test("Given the list was open When the hash moves to a work item page Then the list is asked for once per poll, for the sidebar alone", async () => {
@@ -443,7 +401,7 @@ test("Given the list was open When the hash moves to a work item page Then the l
     },
     "GET /api/work-items/w-1": { status: 200, body: FAILED_ITEM },
   });
-  await screen.findByTestId("work-item-row-w-1");
+  await screen.findByTestId("issue-row-full-w-1");
 
   // When
   act(() => {
@@ -1169,18 +1127,6 @@ test("Given a work item waiting for the person When its page loads Then the stat
   expect(card.textContent).toContain("Build is waiting for youOpen its chat to answer.");
 });
 
-test("Given an item that needs the person's input When the list loads Then its row looks running and says Your turn", async () => {
-  // Given
-  const items: WorkItemWire[] = [{ ...ITEMS[0]!, status: "needs-input", elapsedSeconds: undefined }];
-
-  // When
-  renderApp(workItems({ items }));
-
-  // Then
-  expect((await screen.findByTestId("work-item-status-w-2")).textContent).toBe("Your turn");
-  expect(screen.getByTestId("work-item-row-w-2").className).toContain("wi-running");
-});
-
 const SCHEDULED_WIRE: WorkItemWire = {
   id: "w-3", issue: 0, scheduledBy: "sweep", title: "Sweep · Wed 09:00", repo: "acme/billing", factory: "full",
   station: "sweep", status: "running", startedAt: "2026-12-03T09:00:00Z", elapsedSeconds: 60,
@@ -1194,10 +1140,11 @@ test("Given a scheduled item and an issue item When the list loads Then only the
   renderApp(workItems({ items }));
 
   // Then
-  const scheduled = await screen.findByTestId("work-item-row-w-3");
-  const issue = screen.getByTestId("work-item-row-w-2");
-  expect([scheduled.textContent?.includes("#0"), issue.textContent?.includes("#52")]).toEqual([false, true]);
-  expect(scheduled.querySelector('a[href*="github.com"]')).toBeNull();
+  const scheduled = await screen.findByTestId("issue-row-full-w-3");
+  const issue = screen.getByTestId("issue-row-full-w-2");
+  const issueLink = issue.parentElement?.querySelector('a[href*="github.com"]');
+  expect([scheduled.textContent?.includes("#0"), issueLink?.textContent]).toEqual([false, "#52"]);
+  expect(scheduled.parentElement?.classList.contains("row-item")).toBe(false);
 });
 
 test("Given a scheduled item When its page loads Then the header says Scheduled · sweep and nothing links to an issue", async () => {
@@ -1425,7 +1372,7 @@ test("Given Metrics loaded once When it is reopened from Work items and the relo
   act(() => {
     window.location.hash = "#work-items";
   });
-  await screen.findByTestId("work-item-row-w-1");
+  await screen.findByTestId("issue-row-full-w-1");
 
   // When
   act(() => {

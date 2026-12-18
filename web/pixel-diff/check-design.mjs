@@ -20,8 +20,9 @@ const MAX_MISMATCH = 0.02;
 const KNOWN_DRIFT = {
   // Its design also lacks the poller's second label (#93) until #151: 0.18% on arm64, 0.25% on x86_64.
   "work-items-empty": 0.5,
-  // Until the Work items page's port: its no-match title differs from the design's (0.067% in CI).
-  "work-items-search-empty": 0.1,
+  // Until the old client becomes the design: the old Issues page's rows and filter row differ from Go's design (2.873%
+  // in CI).
+  "work-items-github-error": 4.31,
   // Until the Work item page's port: its not-found title differs from the design's (0.061% in CI).
   "work-item-not-found": 0.09,
   // Until the Overview page's port: the running station's w-11 and w-14 chips differ from the design's (0.023% in CI).
@@ -34,7 +35,26 @@ const KNOWN_DRIFT = {
 const limits = process.env.CI ? { maxMismatch: MAX_MISMATCH, perState: KNOWN_DRIFT } : localLimits(MAX_MISMATCH, KNOWN_DRIFT);
 
 // Names of states in states/old-client.mjs whose screen has been ported from the old client.
-const PORTED = ["frame-issues", "frame-overview", "frame-metrics"];
+const PORTED = [
+  "frame-issues",
+  "frame-overview",
+  "frame-metrics",
+  "issues",
+  "issues-need",
+  "issues-failed",
+  "issues-running",
+  "issues-done",
+  "issues-search",
+  "issues-search-empty",
+  "issues-status-menu",
+  "issues-sort-menu",
+  "issues-sort-number",
+  "issues-running-agents",
+  "issues-floor-menu",
+  "issues-floor",
+  "issues-station-menu",
+  "issues-station",
+];
 
 const { values } = parseArgs({ options: { reference: { type: "string" }, ported: { type: "string" }, "old-states": { type: "string" }, out: { type: "string" } } });
 const comparePath = path.join(here, "compare.mjs");

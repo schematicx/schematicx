@@ -4,11 +4,12 @@ import { StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "../App";
 import { parseRoute } from "../router";
-import { fakeApi, SIGN_IN_STATES } from "./fakeApi";
+import { fakeApi, sameServer, SIGN_IN_STATES } from "./fakeApi";
 import { pageTheme } from "../lib/theme";
 import { writeKeptDraft } from "../lib/draftStore";
 import type { Route } from "../router";
 import { KEPT_DRAFTS } from "./sample";
+import { oldScenes } from "./oldWorld";
 
 pageTheme().start();
 
@@ -55,18 +56,31 @@ function keepDraft(route: Route) {
   if (kept) writeKeptDraft(kept.factory, { version: 1, base: { stations: kept.base }, draft: { stations: kept.draft }, positions: {} });
 }
 
-let root: Root | undefined;
+// `?scene=a,b` varies the old world on #issues, as the old fixture page's scenes vary its world.
+const scenes = oldScenes(window.location.search);
 
+let root: Root | undefined;
+let shown: Route | undefined;
+
+// A hash the same server answers is left to the App, which follows it and keeps the focus, as in a search field.
 function show() {
+  const route = parseRoute(window.location.hash);
+  if (shown !== undefined && sameServer(shown, route)) {
+    shown = route;
+    return;
+  }
+  shown = route;
+  // A step can type into the page the hashchange replaces, so the new page's same field takes the focus it had.
+  const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.testid : undefined;
   root?.unmount();
   root = createRoot(rootElement);
-  const route = parseRoute(window.location.hash);
   keepDraft(route);
   root.render(
     <StrictMode>
-      <App api={fakeApi(route)} />
+      <App api={fakeApi(route, scenes)} />
     </StrictMode>,
   );
+  if (focused !== undefined) void whenRendered(`[data-testid="${focused}"]`).then((field) => field.focus());
   const state = route.params.state;
   if (route.page === "token" && state !== undefined && SIGN_IN_STATES.includes(state)) void signInThroughTheDom();
 }

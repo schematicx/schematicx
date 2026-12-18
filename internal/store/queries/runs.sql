@@ -318,3 +318,12 @@ JOIN work_items ON work_items.id = spawn.work_item_id
 WHERE spawn.parent_run_id IS NOT NULL AND spawn.status = 'waiting' AND spawn.waits_on_spawns = 0 AND spawn.replied_at IS NULL
     AND work_items.ended = 0
 GROUP BY spawn.work_item_id;
+
+-- name: ListUnendedSpawnStations :many
+SELECT agent.work_item_id, s.station
+FROM runs agent
+JOIN runs s ON s.parent_run_id IS NOT NULL AND s.work_item_id = agent.work_item_id
+    AND s.parent_station = agent.station AND s.parent_number = agent.agent_number
+WHERE agent.id = (SELECT MAX(r.id) FROM runs r WHERE r.work_item_id = agent.work_item_id AND r.parent_run_id IS NULL)
+    AND s.collected = 0 AND s.status NOT IN ('done', 'failed')
+ORDER BY s.id;

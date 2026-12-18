@@ -50,6 +50,8 @@ export interface WorkItemList {
   pullRequests: PullRequestRow[];
   /** The work items waiting for the person, newest first. */
   inbox: InboxRow[];
+  /** The work items as the server sends them, newest first, for pages that read more than a summary row has. */
+  wire: WorkItemWire[];
 }
 
 export type WorkItemsResult = { kind: "ok"; list: WorkItemList } | { kind: "offline" };
@@ -239,6 +241,7 @@ export function createApi(
           githubError: !body.github.ok && body.github.error ? body.github.error : null,
           pullRequests: pullRequestRows(body.items),
           inbox: inboxRows(body.items),
+          wire: body.items,
         },
       };
     },

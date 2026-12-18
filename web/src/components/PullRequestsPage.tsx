@@ -142,7 +142,10 @@ export function PullRequestsPage({ rows: all, factories, route, onRoute, now }: 
       <div className="pr-scroll">
         <div className="pr-col">
           <FilterRow
-            search={{ id: 'prs-search', query, onQuery: (q) => onRoute({ ...route, q }, 'replace'), placeholder: 'Search pull requests' }}
+            searchId="prs-search"
+            query={query}
+            onQuery={(q) => onRoute({ ...route, q }, 'replace')}
+            placeholder="Search pull requests"
             pickers={[statusPicker, factoryPicker]}
             sort={{
               id: 'prs-sort',

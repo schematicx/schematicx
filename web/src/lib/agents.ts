@@ -1,4 +1,6 @@
 import type { AgentSummary } from "../data/types";
+import type { WorkItem } from "../issueTypes";
+import { cleanText } from "./text";
 
 type AgentKey = Pick<AgentSummary, "station" | "number">;
 
@@ -66,4 +68,16 @@ export function otherAgent<A extends AgentKey>(agents: readonly A[], agent: Agen
 /** The agent whose handoff `agent` started from: the latest done agent before it, as the engine picks it. */
 export function handedFrom<A extends AgentKey & Pick<AgentSummary, "status">>(agents: readonly A[], agent: A): A | undefined {
   return agents.slice(0, agents.indexOf(agent)).findLast((a) => a.status === "done");
+}
+
+/**
+ * The newest own agent of an Issues page work item's current station, as list lines name it: the station title, or
+ * `Review (2)` when the station has two or more own agents. Spawned agents do not count.
+ */
+export function currentAgentLabel(workItem: WorkItem): string {
+  const title = cleanText(workItem.currentTitle);
+  const own = workItem.agents.filter((agent) => agent.station === workItem.currentStation && agent.parent === undefined);
+  const newest = own.toSorted((a, b) => a.number - b.number).at(-1);
+  if (newest === undefined) return title;
+  return own.length > 1 ? `${title} (${newest.number})` : title;
 }

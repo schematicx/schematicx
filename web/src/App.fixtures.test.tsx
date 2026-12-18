@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { App } from "./App";
-import { fakeApi } from "./fixtures/fakeApi";
+import { fakeApi, goSampleApi } from "./fixtures/fakeApi";
 import { WORK_ITEM_DETAILS } from "./fixtures/sample";
 import { parseRoute, ROUTES } from "./router";
 
@@ -10,10 +10,10 @@ afterEach(() => {
   window.location.hash = "";
 });
 
-// Opens `hash` against the fixtures' server, whose w-1 went Build, Review, then back to Build.
+// Opens `hash` against the Go sample's server, on #issues too, whose w-1 went Build, Review, then back to Build.
 function renderFixtures(hash: string) {
   window.location.hash = hash;
-  render(<App api={fakeApi(parseRoute(hash))} />);
+  render(<App api={goSampleApi(parseRoute(hash))} />);
 }
 
 test("Given the fixtures' w-1 with three visits When its page opens Then each Timeline row shows its own visit's times", async () => {
@@ -153,7 +153,7 @@ test("Given the fixtures' list with the scheduled flag When it loads Then the sc
   renderFixtures(hash);
 
   // Then
-  const row = await screen.findByTestId("work-item-row-w-16");
+  const row = (await screen.findAllByTestId(/^issue-row-.+-w-16$/))[0]!;
   expect(row.textContent).not.toContain("#0");
 });
 
@@ -244,7 +244,8 @@ function goTo(hash: string) {
   });
 }
 
-const issueRowIds = () => screen.queryAllByTestId(/^issue-row-/).map((row) => row.dataset.testid!.slice("issue-row-".length));
+// Rows are `issue-row-<floor>-<id>`; the fixtures' floor keys have no dash, so the id is what follows the first one.
+const issueRowIds = () => screen.queryAllByTestId(/^issue-row-/).map((row) => row.dataset.testid!.slice("issue-row-".length).replace(/^[^-]+-/, ""));
 
 test("Given the fixtures When #issues opens Then every work item is listed and the Status counts sum as the fixtures dictate", async () => {
   // Given
@@ -301,9 +302,9 @@ test("Given an unknown state When #issues/state=bogus opens Then All is shown wi
   expect(screen.getByTestId("issues-status").textContent).toBe("StatusAll 9▾");
 });
 
-test("Given the fixtures When #issues/factory=minimal opens Then only minimal's work items are listed and counted", async () => {
+test("Given the fixtures When #issues/floor=minimal opens Then only minimal's work items are listed and counted", async () => {
   // Given
-  const hash = "#issues/factory=minimal";
+  const hash = "#issues/floor=minimal";
 
   // When
   renderFixtures(hash);
@@ -322,33 +323,33 @@ test("Given the fixtures When the Factory menu opens on #issues/state=done Then 
   await waitFor(() => expect(issueRowIds()).toHaveLength(4));
 
   // When
-  fireEvent.click(screen.getByTestId("issues-factory"));
+  fireEvent.click(screen.getByTestId("issues-floor"));
 
   // Then
-  await screen.findByTestId("issues-factory-menu");
-  const counts = ["all", "full", "minimal"].map((key) => screen.getByTestId(`issues-factory-count-${key}`).textContent);
+  await screen.findByTestId("issues-floor-menu");
+  const counts = ["all", "full", "minimal"].map((key) => screen.getByTestId(`issues-floor-count-${key}`).textContent);
   expect(counts).toEqual(["4", "2", "2"]);
 });
 
-test("Given an unknown factory When #issues/factory=nope opens Then every factory's work items are listed with Factory All", async () => {
+test("Given an unknown factory When #issues/floor=nope opens Then every factory's work items are listed with Factory All", async () => {
   // Given
-  const hash = "#issues/factory=nope";
+  const hash = "#issues/floor=nope";
 
   // When
   renderFixtures(hash);
 
   // Then
   await waitFor(() => expect(issueRowIds()).toHaveLength(9));
-  expect(screen.getByTestId("issues-factory").textContent).toBe("FactoryAll▾");
+  expect(screen.getByTestId("issues-floor").textContent).toBe("FloorAll▾");
 });
 
 test("Given Minimal chosen on #issues When the address goes Back Then #issues lists every work item again", async () => {
   // Given
   renderFixtures("#issues");
   await waitFor(() => expect(issueRowIds()).toHaveLength(9));
-  fireEvent.click(screen.getByTestId("issues-factory"));
-  fireEvent.click(await screen.findByTestId("issues-factory-minimal"));
-  expect(window.location.hash).toBe("#issues/factory=minimal");
+  fireEvent.click(screen.getByTestId("issues-floor"));
+  fireEvent.click(await screen.findByTestId("issues-floor-minimal"));
+  expect(window.location.hash).toBe("#issues/floor=minimal");
   await waitFor(() => expect(issueRowIds()).toHaveLength(3));
 
   // When
@@ -356,7 +357,7 @@ test("Given Minimal chosen on #issues When the address goes Back Then #issues li
 
   // Then
   await waitFor(() => expect(issueRowIds()).toHaveLength(9));
-  expect(screen.getByTestId("issues-factory").textContent).toBe("FactoryAll▾");
+  expect(screen.getByTestId("issues-floor").textContent).toBe("FloorAll▾");
 });
 
 test("Given the fixtures When station Build is chosen Then only Build's work items are listed, the hash names it and reloading it shows the same", async () => {
@@ -377,9 +378,9 @@ test("Given the fixtures When station Build is chosen Then only Build's work ite
   await waitFor(() => expect(issueRowIds()).toEqual(atBuild));
 });
 
-test("Given the fixtures When #issues/factory=full/station=Build opens Then every Status, Factory and Station count matches a hand count", async () => {
+test("Given the fixtures When #issues/floor=full/station=Build opens Then every Status, Factory and Station count matches a hand count", async () => {
   // Given
-  const hash = "#issues/factory=full/station=Build";
+  const hash = "#issues/floor=full/station=Build";
   const countsOf = async (picker: string, keys: string[]) => {
     fireEvent.click(screen.getByTestId(picker));
     await screen.findByTestId(`${picker}-menu`);
@@ -390,7 +391,7 @@ test("Given the fixtures When #issues/factory=full/station=Build opens Then ever
   renderFixtures(hash);
   await waitFor(() => expect(issueRowIds()).toEqual(["w-7", "w-11", "w-13"]));
   const status = await countsOf("issues-status", ["all", "need", "fail", "run", "done"]);
-  const factory = await countsOf("issues-factory", ["all", "full", "minimal"]);
+  const factory = await countsOf("issues-floor", ["all", "full", "minimal"]);
   const station = await countsOf("issues-station", ["all", "Build", "Docs", "Triage"]);
 
   // Then
@@ -458,7 +459,7 @@ test("Given #issues/station=Merge left for the Work items page When the address 
   renderFixtures("#issues/station=Merge");
   await screen.findByTestId("issues-empty");
   goTo("#work-items");
-  await screen.findByTestId("page-work-items");
+  await waitFor(() => expect(screen.getByTestId("issues-station").textContent).toBe("StationAll▾"));
 
   // When
   goTo("#issues/station=Merge");
@@ -479,7 +480,7 @@ test("Given the fixtures When Failed at Docs opens Then it says no work items ma
   expect((await screen.findByTestId("issues-empty")).textContent).toBe("No work items matchin Failed at Docs");
 });
 
-test("Given the fixtures with no work items When #issues/empty opens Then it says there are no work items yet", async () => {
+test("Given the fixtures with no work items When #issues/empty opens Then it says there are no work items yet, as Go did", async () => {
   // Given
   const hash = "#issues/empty";
 
@@ -487,7 +488,7 @@ test("Given the fixtures with no work items When #issues/empty opens Then it say
   renderFixtures(hash);
 
   // Then
-  expect((await screen.findByTestId("issues-empty")).textContent).toContain("No work items yet");
+  expect((await screen.findByTestId("work-items-empty")).textContent).toContain("No work items yet");
 });
 
 const issueCounts = async () => {
@@ -546,16 +547,16 @@ test("Given the fixtures When a search matches nothing Then it says no work item
   expect((await screen.findByTestId("issues-empty")).textContent).toBe("No work items match “zebra”in any status");
 });
 
-test("Given the Issues list When a row is clicked Then the address lands on that work item", async () => {
+test("Given the Issues list When a row is clicked Then the address lands on that work item, back to the Issues list", async () => {
   // Given
   renderFixtures("#issues");
-  const row = await screen.findByTestId("issue-row-w-11");
+  const row = await screen.findByTestId("issue-row-full-w-11");
 
   // When
   fireEvent.click(row);
 
   // Then
-  expect(window.location.hash).toBe("#work-item/w-11");
+  expect(window.location.hash).toBe("#work-item/w-11/back=issues");
 });
 
 test("Given the fixtures' prs route When it opens Then the page lists the open PRs of every factory, newest first", async () => {
@@ -818,7 +819,7 @@ test("Given the fixtures' inbox route with the factories offline When it opens T
   // Given
   const hash = ROUTES.find((route) => route.name === "inbox")!.hash;
   window.location.hash = hash;
-  const api = { ...fakeApi(parseRoute(hash)), getFactories: async () => ({ kind: "offline" as const }) };
+  const api = { ...goSampleApi(parseRoute(hash)), getFactories: async () => ({ kind: "offline" as const }) };
 
   // When
   render(<App api={api} />);
@@ -896,4 +897,40 @@ test("Given the fixtures' inbox searched When the person clears the search field
 
   // Then
   await waitFor(() => expect(window.location.hash).toBe("#inbox"));
+});
+
+test("Given the fixtures with GitHub unreadable When #work-items/github-error opens Then the GitHub error shows above the listed rows", async () => {
+  // When
+  renderFixtures("#work-items/github-error");
+
+  // Then
+  expect((await screen.findByTestId("work-items-github-error")).textContent).toContain("Run gh auth login");
+  await waitFor(() => expect(issueRowIds().length).toBeGreaterThan(0));
+});
+
+test("Given the fixtures with no work items When #work-items/empty opens Then it says no work items yet and lists no row", async () => {
+  // When
+  renderFixtures("#work-items/empty");
+
+  // Then
+  expect((await screen.findByTestId("work-items-empty")).textContent).toContain("No work items yet");
+  expect(issueRowIds()).toEqual([]);
+});
+
+test("Given the old world's #issues with Running chosen When the Floor menu opens Then it lists bugs, core and minimal with their running counts", async () => {
+  // Given
+  const hash = "#issues/state=run";
+  window.location.hash = hash;
+  render(<App api={fakeApi(parseRoute(hash))} />);
+
+  // When
+  fireEvent.click(await screen.findByTestId("issues-floor"));
+
+  // Then
+  const rows = ["bugs", "core", "minimal"].map((key) => [screen.getByTestId(`issues-floor-label-${key}`).textContent, screen.getByTestId(`issues-floor-count-${key}`).textContent]);
+  expect(rows).toEqual([
+    ["bugs", "1"],
+    ["core", "2"],
+    ["minimal", "2"],
+  ]);
 });

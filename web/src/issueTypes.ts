@@ -1,0 +1,105 @@
+// The work item shapes of the old client's snapshot, which the Issues page reads; lib/issueItems.ts builds them from
+// Go's GET /api/work-items and GET /api/factories.
+
+export type StationState = "running" | "waiting" | "failed" | "done";
+export type WorkItemStatus = "needs-input" | "failed" | "running" | "idle" | "held" | "done" | "closed";
+
+/** A station of the factory definition; `agent` is false for a wait station, which has no chat. */
+export interface StationInfo {
+  name: string;
+  title: string;
+  agent: boolean;
+}
+
+/** One station of one work item; a station that never ran has no entry. */
+export interface StationView {
+  state: StationState;
+  runs?: number;
+  session?: string;
+  startedAt?: number;
+}
+
+/** An agent's state; `queued` is a spawn waiting for a working slot. */
+export type AgentState = StationState | "queued";
+
+/** One visit of a work item to a station; `number` counts the station's agents from 1. */
+export interface AgentView {
+  station: string;
+  number: number;
+  session: string;
+  state: AgentState;
+  startedAt: number;
+  finishedAt?: number;
+  short?: string;
+  /** The agent that spawned this one; absent on the work item's own agents. */
+  parent?: { station: string; number: number };
+  /** The task a spawned agent was given; untrusted, drawn through `cleanText`. */
+  title?: string;
+}
+
+/** A pull request of the work item; `spec` marks the spec PR. */
+export interface PullRequestLink {
+  number: number;
+  title: string;
+  url: string;
+  merged: boolean;
+  spec: boolean;
+}
+
+/** A task of the work item's plan; `done` once merged into the work item's branch or skipped. */
+export interface SubIssueLink {
+  number: number;
+  title: string;
+  url: string;
+  done: boolean;
+}
+
+/** An external ticket a work item stands for: its tracker (`github`), its key there (`o/r#937`) and its URL, if known. */
+export interface WorkItemLink {
+  tracker: string;
+  key: string;
+  url: string | null;
+}
+
+export interface WorkItem {
+  id: string;
+  /** The work item's label as the list shows it before the title. */
+  ref: string;
+  /** The external tickets the work item stands for; empty for one started without an issue. */
+  links: WorkItemLink[];
+  /** The issue number; absent for a work item without an issue. */
+  number?: number;
+  title: string;
+  repo: string;
+  /** Station names in route order, from the factory definition. */
+  route: string[];
+  currentStation: string;
+  currentTitle: string;
+  status: WorkItemStatus;
+  /** When the work item entered its current station, ms since the epoch. */
+  since: number;
+  stations: Record<string, StationView>;
+  waitingOn?: "person" | "github";
+  waitingPr?: number;
+  failReason?: string;
+  /** Every agent of every station, in start order. */
+  agents: AgentView[];
+  /** Code PR first, then the spec PR. */
+  pullRequests: PullRequestLink[];
+  subIssues: SubIssueLink[];
+  /** Why a held work item needs the person: a blocker closed as not planned, for example. */
+  heldReason?: string;
+  /** Numbers of the open issues a held work item waits for; empty or absent otherwise. */
+  blockers?: number[];
+  /** Why the issue was closed on GitHub outside the factory; absent when GitHub gave no reason or it is not closed. */
+  closedReason?: "completed" | "not_planned";
+  /** The station of each spawn of the current agent that has not ended, in start order; absent or empty when none. */
+  waitingOnSpawns?: string[];
+}
+
+/** A work item tagged with the key of the floor it belongs to, and that floor's stations when known. */
+export interface FactoryWorkItem {
+  factory: string;
+  workItem: WorkItem;
+  stations?: StationInfo[];
+}

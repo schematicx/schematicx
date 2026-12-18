@@ -34,3 +34,36 @@ test("Given the edit states When their exemptions are read Then the edit tip sta
   // Then
   assert.deepEqual(exempt, ["sidebar", "top-bar", "tip"]);
 });
+
+test("Given the states the Issues page's port replaced When the app.html state set is read Then none of them is in it", () => {
+  // Given
+  const replaced = ["work-items", "work-items-search", "work-items-search-empty"];
+
+  // When
+  const kept = states.filter((state) => replaced.includes(state.name)).map((state) => state.name);
+
+  // Then
+  assert.deepEqual(kept, []);
+});
+
+test("Given Go's empty list When the app.html state set is read Then it is still compared, with the frame exempt", () => {
+  // Given
+  const name = "work-items-empty";
+
+  // When
+  const state = states.find((s) => s.name === name);
+
+  // Then
+  assert.deepEqual([state?.name, state?.expect, state?.exempt], ["work-items-empty", "work-items-empty", FRAME]);
+});
+
+test("Given the GitHub error line on the old Issues page When the app.html state set is read Then it is still compared, with the frame exempt", () => {
+  // Given
+  const name = "work-items-github-error";
+
+  // When
+  const state = states.find((s) => s.name === name);
+
+  // Then
+  assert.deepEqual([state?.name, state?.expect, state?.exempt], ["work-items-github-error", "work-items-github-error", FRAME]);
+});
