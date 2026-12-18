@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { parseRoute } from "../router";
 import type { FactoryLayout } from "../types";
-import { fakeApi } from "./fakeApi";
+import { fakeApi, sameServer } from "./fakeApi";
+import { WORK_ITEMS } from "./sample";
 
 const MOVED: FactoryLayout = { pos: { review: [40, 220] }, lines: {} };
 
@@ -40,5 +41,75 @@ describe("fakeApi factory layout", () => {
     // Then
     expect(ok).toBe(true);
     expect((await api.getFactoryLayout("full"))?.lines).not.toHaveProperty(["merge>build"]);
+  });
+});
+
+const listed = async (hash: string) => {
+  const api = fakeApi(parseRoute(hash));
+  const [list, factories] = await Promise.all([api.getWorkItems(), api.getFactories()]);
+  if (list.kind !== "ok" || factories.kind !== "ok") throw new Error(`${hash} answered offline`);
+  return { items: list.list.wire.map((item) => `${item.factory} #${item.issue}`), floors: factories.factories.map((f) => f.key) };
+};
+
+describe("fakeApi work items by page", () => {
+  it("Given the fixtures page on #issues When its work items and factories are read Then they are the old world's 13 on bugs, core and minimal", async () => {
+    // Given
+    const hash = "#issues";
+
+    // When
+    const { items, floors } = await listed(hash);
+
+    // Then
+    expect(floors).toEqual(["bugs", "core", "minimal"]);
+    expect(items.toSorted()).toEqual(
+      [
+        "bugs #51", "bugs #55", "bugs #57",
+        "core #39", "core #42", "core #118", "core #121", "core #127", "core #135", "core #140",
+        "minimal #9", "minimal #12", "minimal #14",
+      ].toSorted(),
+    );
+  });
+
+  it("Given the fixtures page on #overview When its work items and factories are read Then they are Go's sample", async () => {
+    // Given
+    const hash = "#overview";
+
+    // When
+    const { items, floors } = await listed(hash);
+
+    // Then
+    expect(floors).toEqual(["full", "minimal"]);
+    expect(items).toEqual(WORK_ITEMS.map((item) => `${item.factory} #${item.issue}`));
+  });
+
+  it("Given the fixtures page on #work-items/empty When its work items and factories are read Then the list is empty on Go's factories", async () => {
+    // Given
+    const hash = "#work-items/empty";
+
+    // When
+    const { items, floors } = await listed(hash);
+
+    // Then
+    expect(floors).toEqual(["full", "minimal"]);
+    expect(items).toEqual([]);
+  });
+});
+
+describe("sameServer", () => {
+  it.each([
+    ["#issues", "#issues/state=run/q=seat/sort-menu", true],
+    ["#issues", "#issues/empty", false],
+    ["#issues/state=run", "#issues/github-error", false],
+    ["#work-items", "#issues", false],
+    ["#overview", "#overview/factory=full", false],
+  ])("Given %s When the hash becomes %s Then keeping the server is %s", (from, to, kept) => {
+    // Given
+    const before = parseRoute(from);
+
+    // When
+    const same = sameServer(before, parseRoute(to));
+
+    // Then
+    expect(same).toBe(kept);
   });
 });

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { App } from "./App";
-import { fakeApi } from "./fixtures/fakeApi";
+import { goSampleApi } from "./fixtures/fakeApi";
 import { WORK_ITEM_DETAILS } from "./fixtures/sample";
 import { parseRoute, ROUTES } from "./router";
 
@@ -10,10 +10,10 @@ afterEach(() => {
   window.location.hash = "";
 });
 
-// Opens `hash` against the fixtures' server, whose w-1 went Build, Review, then back to Build.
+// Opens `hash` against the Go sample's server, on #issues too, whose w-1 went Build, Review, then back to Build.
 function renderFixtures(hash: string) {
   window.location.hash = hash;
-  render(<App api={fakeApi(parseRoute(hash))} />);
+  render(<App api={goSampleApi(parseRoute(hash))} />);
 }
 
 test("Given the fixtures' w-1 with three visits When its page opens Then each Timeline row shows its own visit's times", async () => {
@@ -819,7 +819,7 @@ test("Given the fixtures' inbox route with the factories offline When it opens T
   // Given
   const hash = ROUTES.find((route) => route.name === "inbox")!.hash;
   window.location.hash = hash;
-  const api = { ...fakeApi(parseRoute(hash)), getFactories: async () => ({ kind: "offline" as const }) };
+  const api = { ...goSampleApi(parseRoute(hash)), getFactories: async () => ({ kind: "offline" as const }) };
 
   // When
   render(<App api={api} />);

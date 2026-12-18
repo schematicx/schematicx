@@ -75,7 +75,11 @@ interface Lists {
   factories: Answered<FactoriesResult>;
 }
 
-function Issues({ lists, route }: { lists: Lists; route: IssuesRoute }) {
+// Without `fixed`, the route is read from the hash on each render. A choice re-renders the page from the hash it wrote
+// at once, rather than on the hashchange that fires later, so input that follows at once builds on the new route.
+function Issues({ lists, fixed }: { lists: Lists; fixed?: IssuesRoute }) {
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
+  const route = fixed ?? issuesRouteFromHash(window.location.hash) ?? ISSUES_START;
   const { answer, offline } = lists.workItems;
   const factories = lists.factories;
   // Waits for the factories too, so a `floor=` route does not first show as All.
@@ -93,6 +97,7 @@ function Issues({ lists, route }: { lists: Lists; route: IssuesRoute }) {
         const hash = issuesHash(next);
         if (write === "replace") window.location.replace(hash);
         else window.location.hash = hash;
+        rerender();
       }}
       onOpen={(_floor, id) => {
         window.location.hash = `#work-item/${encodeURIComponent(id)}${originSegments({ page: "issues", factory: null })}`;
@@ -427,7 +432,7 @@ function Metrics({ usage }: { usage: Usage }) {
 
 function Page({ api, lists, route, usage }: { api: Api; lists: Lists; route: Route; usage: Usage }) {
   if (route.page === "metrics") return <Metrics usage={usage} />;
-  if (route.page === "issues") return <Issues lists={lists} route={issuesRouteFromHash(window.location.hash) ?? ISSUES_START} />;
+  if (route.page === "issues") return <Issues lists={lists} />;
   if (route.page === "prs") return <PullRequests lists={lists} />;
   if (route.page === "activity") return <Activity api={api} lists={lists} />;
   if (route.page === "inbox") return <Inbox lists={lists} query={route.params.q ?? ""} />;
@@ -467,7 +472,7 @@ function WorkItems({ lists, query }: { lists: Lists; query: string }) {
   useEffect(() => {
     if (query !== "") window.location.replace(issuesHash({ ...ISSUES_START, q: query }));
   }, [query]);
-  return <Issues lists={lists} route={{ ...ISSUES_START, q: query }} />;
+  return <Issues lists={lists} fixed={{ ...ISSUES_START, q: query }} />;
 }
 
 // The pages whose top bar holds their title alone; the others draw their own bar or a breadcrumb.

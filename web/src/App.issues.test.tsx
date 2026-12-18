@@ -68,6 +68,19 @@ describe("the Issues list", () => {
     expect(window.location.hash).toBe("#issues/state=need");
   });
 
+  it("Given Failed just chosen on #issues When a search is typed before the hashchange fires Then the hash keeps Failed and adds the search", async () => {
+    // Given
+    await openIssues("#issues");
+    fireEvent.click(screen.getByTestId("issues-status"));
+    fireEvent.click(await screen.findByTestId("issues-status-fail"));
+
+    // When
+    fireEvent.change(screen.getByTestId("issues-search"), { target: { value: "snap" } });
+
+    // Then
+    expect(window.location.hash).toBe("#issues/state=fail/q=snap");
+  });
+
   it("Given a floor key no factory has When #issues/floor=nope opens Then the Floor picker reads All and every work item is listed", async () => {
     // When
     await openIssues("#issues/floor=nope");

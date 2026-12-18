@@ -57,6 +57,28 @@ describe("issueWorkItems", () => {
     expect([row?.factory, row?.workItem.number]).toEqual(["web", 12]);
   });
 
+  it("Given Go's work item C-42 When adapted Then the row's ref is its id C-42", () => {
+    // Given
+    const items = [wire("C-42", { issue: 42 })];
+
+    // When
+    const [row] = issueWorkItems(items, [factory("core")]);
+
+    // Then
+    expect(row?.workItem.ref).toBe("C-42");
+  });
+
+  it("Given a work item from issue 42 of o/r When adapted Then it links to that GitHub issue", () => {
+    // Given
+    const items = [wire("C-42", { issue: 42, repo: "o/r" })];
+
+    // When
+    const [row] = issueWorkItems(items, [factory("core")]);
+
+    // Then
+    expect(row?.workItem.links).toEqual([{ tracker: "github", key: "o/r#42", url: "https://github.com/o/r/issues/42" }]);
+  });
+
   it("Given a scheduled work item When adapted Then it has no issue number and no tracker links", () => {
     // Given
     const items = [wire("9", { issue: 0, scheduledBy: "triage" })];
