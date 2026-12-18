@@ -577,7 +577,7 @@ describe("design reference run", { skip: reason ? `pixel-diff tests did NOT run:
     const args = [path.join(here, "check-design.mjs"), "--reference", designFile, "--ported", ""];
 
     // When
-    // check-design.mjs is run without --out, so the temp dir moves into this run's own output to leave the default untouched.
+    // Keep temporary output inside this run's directory to leave the default untouched.
     const env = { ...process.env, TMPDIR: out, TMP: out, TEMP: out };
     const result = await run(process.execPath, args, { env, maxBuffer: 64 * 1024 * 1024 }).then(
       ({ stderr }) => ({ code: 0, stderr }),
