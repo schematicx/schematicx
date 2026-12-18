@@ -1,6 +1,13 @@
+import type { WorkItemSummary } from "../data/types";
 import type { WorkItemWire } from "../types";
 import { stationTitle } from "./agents";
 import { WAITED_FOR } from "./pullRequests";
+
+/** A work item tagged with the key of the factory it belongs to. */
+export interface FactoryWorkItem {
+  factory: string;
+  workItem: WorkItemSummary;
+}
 
 export interface InboxRow {
   workItem: WorkItemWire;

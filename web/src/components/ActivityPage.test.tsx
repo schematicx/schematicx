@@ -61,7 +61,7 @@ test("Given a move today and a failure yesterday When the page renders Then each
   expect(within(rows[1]!).getByLabelText("Failed")).toBeTruthy();
 });
 
-test("Given a row When it is clicked Then the work item's page opens", () => {
+test("Given a row When it is clicked Then the work item's page opens with its way back to Activity", () => {
   // Given
   renderPage([MOVED]);
 
@@ -69,7 +69,7 @@ test("Given a row When it is clicked Then the work item's page opens", () => {
   fireEvent.click(screen.getByTestId("activity-row"));
 
   // Then
-  expect(window.location.hash).toBe("#work-item/w-13");
+  expect(window.location.hash).toBe("#work-item/w-13/back=activity");
 });
 
 test("Given no events When the page renders Then it shows the empty state and no rows", () => {

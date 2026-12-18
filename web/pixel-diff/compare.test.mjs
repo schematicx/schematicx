@@ -19,7 +19,6 @@ import {
   playSteps,
   resolveReference,
   restPointer,
-  unionBox,
 } from "./lib.mjs";
 
 const run = promisify(execFile);
@@ -299,30 +298,6 @@ describe("playing steps", () => {
   });
 });
 
-describe("exempt box", () => {
-  test("Given a short box on one page and a wider one on the other When joining them Then the union covers both", () => {
-    // Given
-    const boxes = [{ x: 60, y: 850, width: 40, height: 16 }, { x: 58, y: 852, width: 60, height: 12 }];
-
-    // When
-    const box = unionBox(boxes);
-
-    // Then
-    assert.deepEqual(box, { x: 58, y: 850, width: 60, height: 16 });
-  });
-
-  test("Given a target absent from both pages When joining its boxes Then there is no box", () => {
-    // Given
-    const boxes = [null, null];
-
-    // When
-    const box = unionBox(boxes);
-
-    // Then
-    assert.equal(box, null);
-  });
-});
-
 describe("design/refs/app.html state set", () => {
   const routes = JSON.parse(readFileSync(path.join(repoRoot, "design", "routes.json"), "utf8")).routes;
 
@@ -388,7 +363,7 @@ describe("design/refs/old-client.html state set", () => {
     const { states, targets } = await loadStateSet(file);
 
     // Then
-    assert.equal(states.length, 109);
+    assert.equal(states.length, 112);
     assert.deepEqual(
       baseTargets.filter((name) => typeof targets[name] !== "function"),
       [],

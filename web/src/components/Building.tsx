@@ -15,6 +15,7 @@ import { overviewHash, workItemFromMapHash } from "../lib/overviewRoute";
 import { findFromHash, hashWithFind, matchesFind } from "../lib/search";
 import { clampZoom, DRAG_THRESHOLD, ZOOM_STEP } from "../lib/zoom";
 import { ZoomControl } from "./ZoomControl";
+import { FACTORY_NAME } from "./Sidebar";
 
 export interface BuildingFloor {
   factory: FactoryWire;
@@ -259,8 +260,10 @@ export function Building({ floors, zoom = null, find = "" }: { floors: BuildingF
   };
   return (
     <div className="ov-page" data-testid="page-overview">
-      <div className="bar" data-testid="page-bar">
-        <h1 className="bar-title">Overview</h1>
+      <div className="top-bar" data-testid="breadcrumb">
+        <span className="crumb-factory">{FACTORY_NAME}</span> <span className="crumb-sep">/</span> <span className="crumb-page">Factory Overview</span>
+      </div>
+      <div className="bld-find-tools">
         {nothing && (
           <span className="bld-find-none" data-testid="building-find-none">
             Nothing matches

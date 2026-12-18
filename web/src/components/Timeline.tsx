@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import type { WorkItemDetail } from '../data/types';
 import { timelineOf } from '../lib/timeline';
-import { CheckIcon, Chevron } from './Shell';
+import { CheckIcon, Chevron } from './Icons';
 
 /** A work item's Timeline: a row per station visit linking to that agent's chat, oldest first, and Done at the end. */
-export function Timeline({ item }: { item: WorkItemDetail }) {
+export function Timeline({ item, origin = '' }: { item: WorkItemDetail; origin?: string }) {
   const [unfolded, setUnfolded] = useState(false);
-  const { rows, visits, folded } = timelineOf(item, { unfolded });
+  const { rows, visits, folded } = timelineOf(item, { unfolded, origin });
   return (
     <section aria-label="Timeline" data-testid="work-item-timeline">
       <div className="wk-section-head"><Chevron /><span className="wk-section-title">Timeline</span><span className="wk-section-count">{visits}</span></div>

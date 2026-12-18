@@ -1,4 +1,4 @@
-/* Page basics, the shell and the sidebar. Uses only the names from theme.css. */
+/* Page basics and the page beside the sidebar. Uses only the names from theme.css. */
 
 html, body { margin: 0; background: var(--bg-page); }
 body { font-family: var(--font-ui); color: var(--t1); -webkit-font-smoothing: antialiased; }
@@ -17,28 +17,19 @@ button { font: inherit; }
   100% { box-shadow: 0 0 0 0 var(--run-ring-off); }
 }
 
-/* ---- shell: sidebar + main */
-.app-shell { display: flex; width: 100%; height: 100vh; background: var(--bg-page); }
+/* ---- the page beside the sidebar */
 .app-main { position: relative; flex: 1; min-width: 0; height: 100%; overflow: hidden; }
-
-.sb {
-  width: 304px; flex: 0 0 304px; height: 100%; box-sizing: border-box;
-  display: flex; flex-direction: column;
-  padding: 18px 12px 18px 14px; background: var(--bg-panel);
+/* The Expand button floats over the page's 48px top bar, so the bar keeps its place while the sidebar is hidden. */
+.app-main > .ticket-header {
+  position: absolute; top: 0; left: 0; z-index: 3;
+  width: auto; max-width: none; height: 48px; margin: 0; padding: 0 0 0 12px;
+  pointer-events: none;
 }
-.sb-head { display: flex; align-items: center; gap: 8px; padding: 0 4px 24px; }
-.sb-logo { display: block; width: 21.7px; height: 26px; flex: none; }
-.sb-divider { width: 1px; height: 24px; margin: 0 2px; flex: none; background: var(--hair); }
-.sb-name { font-size: 13.5px; font-weight: 600; white-space: nowrap; }
-.sb-nav { display: flex; flex-direction: column; gap: 1px; }
-.sb-row {
-  display: flex; align-items: center; gap: 10px; padding: 7px 10px;
-  border-radius: var(--r-item); color: var(--t2); text-decoration: none; font-size: 13px;
-}
-.sb-row:hover { background: var(--row-hov); }
-.sb-row[aria-current="page"] { background: var(--bg-chip); color: var(--t1); }
-.sb-icon { display: flex; flex: none; color: var(--t3); }
-.sb-row[aria-current="page"] .sb-icon { color: var(--t1); }
+.app-main > .ticket-header button { pointer-events: auto; }
+/* The frame's top bar lies over the page, whose own content starts 48px down. */
+.app-main > .top-bar { position: absolute; top: 0; left: 0; right: 0; z-index: 2; }
+.app-main:has(> .ticket-header) > .top-bar,
+.app-main:has(> .ticket-header) > .ov-page > .top-bar { padding-left: 52px; }
 
 /* ---- shared: the 48px top bar and breadcrumbs */
 .bar {

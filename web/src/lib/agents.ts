@@ -55,6 +55,14 @@ export function chatAgent<A extends AgentKey>(agents: readonly A[], param: strin
   return agents.findLast((a) => a.station.toLowerCase() === param);
 }
 
+/** Another agent of the same station, for a link beside the path: the newest, or the one before it on the newest's page. */
+export function otherAgent<A extends AgentKey>(agents: readonly A[], agent: AgentKey): A | undefined {
+  const station = atStation(agents, agent.station).toSorted((a, b) => a.number - b.number) as A[];
+  if (station.length < 2) return undefined;
+  const newest = station.at(-1);
+  return newest?.number === agent.number ? station.at(-2) : newest;
+}
+
 /** The agent whose handoff `agent` started from: the latest done agent before it, as the engine picks it. */
 export function handedFrom<A extends AgentKey & Pick<AgentSummary, "status">>(agents: readonly A[], agent: A): A | undefined {
   return agents.slice(0, agents.indexOf(agent)).findLast((a) => a.status === "done");

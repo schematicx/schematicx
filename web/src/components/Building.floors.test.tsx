@@ -24,6 +24,17 @@ const WAITING_ONLY: FactoryMapResponse = {
 };
 
 describe("Building", () => {
+  it("Given the fixtures When #overview opens Then its top bar is the old client's: Factory / Factory Overview", async () => {
+    // Given
+    const hash = "#overview";
+
+    // When
+    renderFixtures(hash);
+
+    // Then
+    expect((await screen.findByTestId("breadcrumb")).textContent).toBe("Factory / Factory Overview");
+  });
+
   it("Given the fixtures' full and minimal factories When #overview opens Then the building shows both floors with a block per agent station and no map", async () => {
     // Given
     const hash = "#overview";
@@ -132,7 +143,7 @@ describe("Building", () => {
     expect(screen.queryByTestId("building")).toBeNull();
   });
 
-  it("Given a server answering one factory When #overview's map shows Then the factory list was asked for once", async () => {
+  it("Given a server answering one factory When #overview's map shows Then the factory list was asked for once by the map and once by the sidebar", async () => {
     // Given
     let listed = 0;
     const routes = {
@@ -148,7 +159,7 @@ describe("Building", () => {
     await screen.findByTestId("fe-map");
 
     // Then
-    expect(listed).toBe(1);
+    expect(listed).toBe(2);
   });
 
   it("Given a server that can't be reached When #overview opens Then the offline banner shows and no building", async () => {

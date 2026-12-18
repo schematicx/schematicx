@@ -29,6 +29,7 @@ import {
   resolveReference,
   restPointer,
   stateStart,
+  intersectBox,
   unionBox,
   watchPageErrors,
 } from "./lib.mjs";
@@ -92,11 +93,10 @@ const TARGETS = stateSet.targets;
 
 const FREEZE = `*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}`;
 
-// The old client keeps its theme under its own key.
-function initScript({ side, theme }) {
-  const key = PORTED && side === "ref" ? "factoryAppearance" : "appearance";
+// The live client and the old one share the old theme module's key; the design page has no theme switch.
+function initScript({ theme }) {
   return `try {
-    localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(theme)});
+    localStorage.setItem("factoryAppearance", ${JSON.stringify(theme)});
   } catch {}`;
 }
 
@@ -109,7 +109,7 @@ const liveReady = (page) => page.locator("#root > *").first();
 
 async function prepare(browser, url, { side, theme, scene, expect, route, start = START }) {
   const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1, timezoneId: "UTC", locale: "en-US", reducedMotion: "no-preference" });
-  await context.addInitScript(initScript({ side, theme }));
+  await context.addInitScript(initScript({ theme }));
   await context.clock.install({ time: start });
   await context.clock.pauseAt(start + 1000);
   const page = await context.newPage();
@@ -128,16 +128,22 @@ async function prepare(browser, url, { side, theme, scene, expect, route, start 
   return { context, page };
 }
 
+// A target is a locator, or for a region no one element covers, a promise of the region's box (null when absent).
 const exemptBox = async (page, side, name) => {
   const make = TARGETS[name];
-  return make ? await make(page, side).first().boundingBox({ timeout: 1000 }).catch(() => null) : null;
+  if (!make) return null;
+  const target = make(page, side);
+  if (typeof target.first !== "function") return await target;
+  return await target.first().boundingBox({ timeout: 1000 }).catch(() => null);
 };
 
 // Paints the same flat colour over the union of each exempted target's boxes on both pages, so text of a different
-// width still leaves equal pixels. A target absent from both pages (a collapsed sidebar, say) is skipped.
+// width still leaves equal pixels. A target absent from both pages (a collapsed sidebar, say) is skipped. A target
+// marked `shared` is covered only where both pages have it, so it cannot hide what one page draws and the other lacks.
 async function blankExempt(sides, names) {
   for (const name of names ?? []) {
-    const box = unionBox(await Promise.all(sides.map(({ page, side }) => exemptBox(page, side, name))));
+    const join = TARGETS[name]?.shared ? intersectBox : unionBox;
+    const box = join(await Promise.all(sides.map(({ page, side }) => exemptBox(page, side, name))));
     if (!box) continue;
     for (const { page } of sides) {
       await page.evaluate((b) => {

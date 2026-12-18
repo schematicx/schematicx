@@ -182,7 +182,7 @@ test("Given the fixtures' full factory When #overview/factory=full opens Then it
   expect(within(screen.getByTestId("station-triage")).getByTestId("chip-w-14")).toBeTruthy();
   expect(screen.getByTestId("chip-more-build").textContent).toBe("+1");
   expect(screen.getByTestId("station-implement").textContent).toContain("2 spawned");
-  expect(screen.getByTestId("nav-overview").getAttribute("aria-current")).toBe("page");
+  expect(screen.getByTestId("nav-overview").getAttribute("aria-current")).toBe("true");
 });
 
 test("Given the fixtures' minimal factory When its map opens Then it reads Live · 0 open with its one station drawn", async () => {
@@ -208,7 +208,7 @@ test("Given an unknown factory key When its map opens on the fixtures Then it sa
   expect((await screen.findByTestId("factory-not-found")).textContent).toContain("No such factory");
 });
 
-test("Given a work item address back to the full factory's map When it opens Then its breadcrumb starts with Full, linking to that map", async () => {
+test("Given a work item address back to the full factory's map When it opens Then its breadcrumb goes through Full floor, leading to that map", async () => {
   // Given
   const hash = "#work-item/w-13/back=overview/factory=full";
 
@@ -216,8 +216,10 @@ test("Given a work item address back to the full factory's map When it opens The
   renderFixtures(hash);
 
   // Then
-  await waitFor(() => expect(screen.getByTestId("crumb-factory").textContent).toBe("Full"));
-  expect(screen.getByTestId("crumb-factory").getAttribute("href")).toBe("#overview/factory=full");
+  await waitFor(() => expect(screen.getByTestId("crumb-factory").textContent).toBe("Full floor"));
+  expect(screen.getByTestId("crumb-overview").textContent).toBe("Factory Overview");
+  fireEvent.click(screen.getByTestId("crumb-factory"));
+  expect(window.location.hash).toBe("#overview/factory=full");
 });
 
 test("Given a plain work item address When it opens Then its breadcrumb starts with Work items", async () => {
@@ -228,8 +230,10 @@ test("Given a plain work item address When it opens Then its breadcrumb starts w
   renderFixtures(hash);
 
   // Then
-  expect((await screen.findByTestId("crumb-work-items")).getAttribute("href")).toBe("#work-items");
+  const first = await screen.findByTestId("crumb-work-items");
   expect(screen.queryByTestId("crumb-factory")).toBeNull();
+  fireEvent.click(first);
+  expect(window.location.hash).toBe("#work-items");
 });
 
 // Moves the address as the browser does on Back or a link: the hash changes, then hashchange fires.
@@ -662,7 +666,7 @@ test("Given the fixtures' activity route When it opens Then it lists the events 
   const days = screen.getAllByTestId("activity-day").map((day) => day.textContent);
   expect(days.slice(0, 2)).toEqual(["Today2 events", "Yesterday2 events"]);
   expect(days).toHaveLength(4);
-  expect(screen.getByTestId("nav-activity").getAttribute("aria-current")).toBe("page");
+  expect(screen.getByTestId("nav-activity").getAttribute("aria-current")).toBe("true");
 });
 
 test("Given the fixtures' activity page When a row is clicked Then that work item's page opens", async () => {

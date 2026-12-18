@@ -42,9 +42,6 @@ export function InboxPage({ rows, factories, query, onQuery, now }: InboxPagePro
   const byKey = new Map(factories.map((f) => [f.key, f]));
   return (
     <div className="ib-page" data-testid="page-inbox">
-      <div className="bar" data-testid="page-bar">
-        <h1 className="bar-title">Inbox</h1>
-      </div>
       <div className="ib-scroll">
         <div className="ib-col">
           <FilterRow search={{ id: "inbox-search", query, onQuery, placeholder: "Search the inbox" }} pickers={[]} />

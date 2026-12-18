@@ -111,6 +111,14 @@ export const targets = {
   accountAvatar: (page) => page.locator(".account .avatar"),
   accountName: (page) => page.locator(".account .account-name"),
   sidebarOrg: (page) => page.getByTestId("sidebar-org"),
+  // The page's area beside the sidebar and below its top bar, in the old client's main.main and the client's main.app-main.
+  pageArea: Object.assign(async (page) => {
+    const main = await page.locator("main").first().boundingBox({ timeout: 1000 }).catch(() => null);
+    if (!main) return null;
+    const bar = await page.locator("main .top-bar").first().boundingBox({ timeout: 1000 }).catch(() => null);
+    const top = bar ? bar.y + bar.height : main.y;
+    return { x: main.x, y: top, width: main.width, height: main.y + main.height - top };
+  }, { shared: true }),
 };
 
 const openFloor = (key) => [{ click: "overviewButton" }, { click: "floor", arg: key }];
@@ -172,6 +180,9 @@ const metricsStation = (name) => [{ click: "metricsStationButton" }, { click: "m
 // The design names the person "jdoe" with initials JW and the organisation "Acathorp Technologies"; the fixture's
 // account is "Account" and its organisation the GitHub owner "example-org".
 const EXEMPT = ["accountAvatar", "accountName", "sidebarOrg"];
+
+// The frame alone: the sidebar, its account row and the top bar, with the page's own area below the bar exempted.
+const frameState = (name, state) => ({ ...state, name, exempt: ["pageArea"] });
 
 const states = [
   { name: "overview-default", route: "#overview", expect: "building", steps: [{ click: "overviewButton" }] },
@@ -358,6 +369,9 @@ const states = [
   activityState("activity-search", "#activity/q=invoices", [{ type: "invoices", into: "activitySearch" }]),
   activityState("activity-empty", "#activity/q=zzz", [{ type: "zzz", into: "activitySearch" }]),
   metricsState("metrics", "#metrics", []),
+  frameState("frame-issues", issuesState("issues", "#issues", [])),
+  frameState("frame-overview", { route: "#overview", expect: "building", steps: [{ click: "overviewButton" }] }),
+  frameState("frame-metrics", metricsState("metrics", "#metrics", [])),
   metricsState("metrics-7d", "#metrics/period=7d", metricsPeriod("7d")),
   metricsState("metrics-30d", "#metrics/period=30d", metricsPeriod("30d")),
   metricsState("metrics-period-menu", "#metrics/period-menu", [{ click: "metricsPeriodButton" }]),
@@ -494,4 +508,4 @@ const states = [
   },
 ];
 
-export default states.map((state) => ({ ...state, exempt: EXEMPT }));
+export default states.map((state) => ({ ...state, exempt: [...EXEMPT, ...(state.exempt ?? [])] }));

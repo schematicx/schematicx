@@ -16,13 +16,25 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 // Matching states measure ≤0.0013%, a missing sidebar row 0.038%; off CI, localLimits adds the margin to CI's limit.
 const MAX_MISMATCH = 0.02;
 
-// work-items-empty's design lacks the poller's second label (#93) until #151: 0.18% on arm64, 0.25% on x86_64.
-const KNOWN_DRIFT = { "work-items-empty": 0.5 };
+// Each limit is 1.5 (CI_MISMATCH_FACTOR) times the state's measure in CI, which reads higher than the build agents' machine.
+const KNOWN_DRIFT = {
+  // Its design also lacks the poller's second label (#93) until #151: 0.18% on arm64, 0.25% on x86_64.
+  "work-items-empty": 0.5,
+  // Until the Work items page's port: its no-match title differs from the design's (0.067% in CI).
+  "work-items-search-empty": 0.1,
+  // Until the Work item page's port: its not-found title differs from the design's (0.061% in CI).
+  "work-item-not-found": 0.09,
+  // Until the Overview page's port: the running station's w-11 and w-14 chips differ from the design's (0.023% in CI).
+  "overview": 0.035,
+  "overview-station": 0.035,
+  // Until the factory editor's port: the same running-station chips on its map (0.023% in CI).
+  "edit-saved": 0.035,
+};
 
 const limits = process.env.CI ? { maxMismatch: MAX_MISMATCH, perState: KNOWN_DRIFT } : localLimits(MAX_MISMATCH, KNOWN_DRIFT);
 
 // Names of states in states/old-client.mjs whose screen has been ported from the old client.
-const PORTED = [];
+const PORTED = ["frame-issues", "frame-overview", "frame-metrics"];
 
 const { values } = parseArgs({ options: { reference: { type: "string" }, ported: { type: "string" }, "old-states": { type: "string" }, out: { type: "string" } } });
 const comparePath = path.join(here, "compare.mjs");
@@ -74,7 +86,8 @@ async function check() {
     if (design.code !== undefined) return design.code;
     const results = [...design.results];
     if (ported.length > 0) {
-      const old = await compare(["--reference", oldClient, "--states", oldStates, "--only", ported.join(",")], path.join(out, "ported"));
+      // The old client has a light theme too, so a ported state is compared in both; app.html is dark only.
+      const old = await compare(["--reference", oldClient, "--states", oldStates, "--only", ported.join(","), "--theme", "both"], path.join(out, "ported"));
       if (old.code !== undefined) return old.code;
       results.push(...old.results);
     }

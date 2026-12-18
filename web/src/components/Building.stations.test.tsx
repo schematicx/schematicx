@@ -129,6 +129,6 @@ describe("Building's work items", () => {
     // Then the click left the floor's own link alone, and the page shows its way back
     expect(afterClick).toBe("#overview");
     expect(row.getAttribute("href")).toBe(page);
-    await waitFor(() => expect(screen.getByTestId("crumb-factory").getAttribute("href")).toBe("#overview/factory=full"));
+    await waitFor(() => expect(screen.getByTestId("crumb-factory").textContent).toBe("Full floor"));
   });
 });

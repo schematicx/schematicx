@@ -62,7 +62,7 @@ function ActivityRow({ event, factoryName }: { event: ActivityEvent; factoryName
       className="ac-row"
       data-testid="activity-row"
       onClick={() => {
-        window.location.hash = `#work-item/${event.workItem}`;
+        window.location.hash = `#work-item/${event.workItem}/back=activity`;
       }}
     >
       <span className="ac-time">{timeOfDay(event.at)}</span>
@@ -164,9 +164,6 @@ export function ActivityPage({ events, more, unread = false, factories, route, o
 
   return (
     <div className="ac-page" data-testid="page-activity">
-      <div className="bar" data-testid="page-bar">
-        <h1 className="bar-title">Activity</h1>
-      </div>
       <div className="ac-scroll">
         <div className="ac-col">
           <FilterRow

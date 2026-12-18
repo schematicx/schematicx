@@ -1,25 +1,18 @@
 import type { WorkItemDetail } from '../data/types';
 import { agentName } from '../lib/agents';
-import { overviewHash } from '../lib/overviewRoute';
 import { providerBadge } from '../lib/provider';
 import { agentHref, currentAgent } from '../lib/timeline';
 import { RetryFailed } from './RetryFailed';
-import { CheckIcon, Chevron } from './Shell';
+import { CheckIcon, Chevron } from './Icons';
 import { Timeline } from './Timeline';
 
 /** The address of the chat of the work item's current agent. */
-export function chatHref(item: WorkItemDetail) {
-  return agentHref(item, currentAgent(item));
+export function chatHref(item: WorkItemDetail, origin = '') {
+  return agentHref(item, currentAgent(item), origin);
 }
 
 export function issueUrl(item: { repo: string; issue: number }) {
   return `https://github.com/${item.repo}/issues/${item.issue}`;
-}
-
-/** The factory whose map the work item was opened from. */
-export interface BackToFactory {
-  key: string;
-  name: string;
 }
 
 export interface WorkItemPageProps {
@@ -28,28 +21,18 @@ export interface WorkItemPageProps {
   onRetry?: () => void;
   /** The last Retry did not reach the server. */
   retryFailed?: boolean;
-  /** The breadcrumb starts with this factory, leading back to its map, instead of Work items. */
-  back?: BackToFactory;
-}
-
-function FirstCrumb({ back }: { back?: BackToFactory }) {
-  if (!back) return <a className="bar-crumb" href="#work-items" data-testid="crumb-work-items">Work items</a>;
-  return <a className="bar-crumb" href={overviewHash(back.key)} data-testid="crumb-factory">{back.name}</a>;
+  /** The address segments naming the page the work item was opened from, kept on the links to its agents. */
+  origin?: string;
 }
 
 /** A work item's page: header, status banner, Timeline (a row per station visit) and Issue. */
-export function WorkItemPage({ item, onRetry, retryFailed = false, back }: WorkItemPageProps) {
+export function WorkItemPage({ item, onRetry, retryFailed = false, origin = '' }: WorkItemPageProps) {
   if (!item) return <WorkItemNotFound />;
-  const href = chatHref(item);
+  const href = chatHref(item, origin);
   const current = currentAgent(item);
   const badge = providerBadge(current.provider);
   return (
     <div className="wk-page" data-testid="page-work-item">
-      <div className="bar" data-testid="breadcrumb">
-        <FirstCrumb back={back} />
-        <span className="bar-sep" aria-hidden="true">›</span>
-        <span className="bar-cur" data-testid="crumb-current">{item.scheduledBy ? item.title : `#${item.issue} ${item.title}`}</span>
-      </div>
       <div className="wk-scroll">
         <div className="wk-col">
           <header className="wk-head">
@@ -101,7 +84,7 @@ export function WorkItemPage({ item, onRetry, retryFailed = false, back }: WorkI
           </section>
           {retryFailed && <RetryFailed />}
 
-          <Timeline item={item} />
+          <Timeline item={item} origin={origin} />
 
           {!item.scheduledBy && <section aria-label="Issue" data-testid="work-item-issue-section">
             <div className="wk-section-head wk-section-head-link"><Chevron /><span className="wk-section-title">Issue</span></div>
@@ -123,11 +106,6 @@ export function WorkItemPage({ item, onRetry, retryFailed = false, back }: WorkI
 export function WorkItemNotFound() {
   return (
     <div className="wk-page" data-testid="page-work-item">
-      <div className="bar" data-testid="breadcrumb">
-        <a className="bar-crumb" href="#work-items" data-testid="crumb-work-items">Work items</a>
-        <span className="bar-sep" aria-hidden="true">›</span>
-        <span className="bar-cur" data-testid="crumb-current">Not found</span>
-      </div>
       <div className="empty wk-not-found" data-testid="work-item-not-found">
         <span className="empty-title">No work item at this address</span>
         <span className="empty-text">Check the link, or find the work in the Work items list.</span>

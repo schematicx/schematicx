@@ -71,7 +71,12 @@ export const EXPECT = {
 export const targets = {
   testid: (page, _side, id) => page.getByTestId(id),
   tip: (page) => page.getByTestId("fe-tip"),
+  sidebar: (page) => page.locator('[data-testid="sidebar"], nav.sidebar'),
+  "top-bar": (page) => page.locator('[data-testid="page-bar"], [data-testid="breadcrumb"], [data-testid="top-bar"]'),
 };
+
+// The sidebar and top bar become the old client's frame, which the design does not draw, so no state compares them.
+export const FRAME = ["sidebar", "top-bar"];
 
 // The edit tip is the client's own wording until the map's lines and drag are built, so it is not compared.
 const TIP = ["tip"];
@@ -108,4 +113,5 @@ export default routes.map((route) => ({
   steps: [],
   ...(route.clock === undefined ? {} : { clock: route.clock }),
   ...LIVE[route.name],
+  exempt: [...FRAME, ...(LIVE[route.name]?.exempt ?? [])],
 }));

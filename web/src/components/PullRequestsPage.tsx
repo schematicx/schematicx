@@ -77,7 +77,7 @@ function PullRequestRowView({ row, now }: { row: PullRequestRow; now: number }) 
         <span className="pr-sub">
           <span className="pr-state" data-testid={`pr-state-${workItem.id}`}>{stateText(row)}</span>
           <span className="pr-dot"> · </span>
-          <a className="pr-work-item" data-testid={`pr-work-item-${workItem.id}`} href={`#work-item/${workItem.id}`}>
+          <a className="pr-work-item" data-testid={`pr-work-item-${workItem.id}`} href={`#work-item/${workItem.id}/back=prs`}>
             {workItem.title}
           </a>
         </span>
@@ -139,9 +139,6 @@ export function PullRequestsPage({ rows: all, factories, route, onRoute, now }: 
 
   return (
     <div className="pr-page" data-testid="page-prs">
-      <div className="bar" data-testid="page-bar">
-        <h1 className="bar-title">Pull requests</h1>
-      </div>
       <div className="pr-scroll">
         <div className="pr-col">
           <FilterRow

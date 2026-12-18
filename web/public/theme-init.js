@@ -1,11 +1,11 @@
-// Sets data-theme before first paint, the same way src/lib/theme.ts does: the stored choice, else the system setting.
+// Sets data-theme before first paint; mirrors src/lib/theme.ts. A file because the CSP bars inline script.
 (function () {
-  var theme;
+  var stored = null;
   try {
-    theme = localStorage.getItem("appearance");
-  } catch (e) {}
-  if (theme !== "dark" && theme !== "light") {
-    theme = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+    stored = localStorage.getItem("factoryAppearance");
+  } catch {
+    // blocked storage leaves the default
   }
-  document.documentElement.setAttribute("data-theme", theme);
+  var light = stored === "light" || (stored === "system" && matchMedia("(prefers-color-scheme: light)").matches);
+  document.documentElement.dataset.theme = light ? "light" : "dark";
 })();

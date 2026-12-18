@@ -1,14 +1,16 @@
+import "@fontsource-variable/geist/wght.css";
+import "@fontsource-variable/geist-mono/wght.css";
 import { StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "../App";
 import { parseRoute } from "../router";
 import { fakeApi, SIGN_IN_STATES } from "./fakeApi";
-import { followTheme } from "../lib/theme";
+import { pageTheme } from "../lib/theme";
 import { writeKeptDraft } from "../lib/draftStore";
 import type { Route } from "../router";
 import { KEPT_DRAFTS } from "./sample";
 
-followTheme();
+pageTheme().start();
 
 // The demo page (`web/fixtures.html`): the App over a fake server, which pixel-diff compares with the design.
 // Each state is reached the way a user reaches it, through the DOM, so the components have no fixture branches.
