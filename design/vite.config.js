@@ -18,5 +18,6 @@ const rootToApp = {
 export default defineConfig({
   plugins: [react(), viteSingleFile(), rootToApp],
   server: { open: '/app.html' },
-  build: { outDir: 'refs', emptyOutDir: true, rollupOptions: { input: 'app.html' } },
+  // refs/ also holds old-client.html, built by tools/build-old-client.mjs, so the build must not empty it.
+  build: { outDir: 'refs', emptyOutDir: false, rollupOptions: { input: 'app.html' } },
 });
