@@ -471,23 +471,32 @@ describe("allTokens and firstUnit", () => {
     // Given
     const block = parseReply("```\n```", true).blocks[0];
 
+    // When
+    const unit = block && firstUnit(block);
+
     // Then
-    expect(block && firstUnit(block)).toBeNull();
+    expect(unit).toBeNull();
   });
 
   it("Given a rule after two words When asked for its first unit Then it is the rule's own offset", () => {
     // Given
     const block = parseReply("one two\n---", true).blocks[1];
 
+    // When
+    const unit = block && firstUnit(block);
+
     // Then
-    expect(block && firstUnit(block)).toBe(2);
+    expect(unit).toBe(2);
   });
 
   it("Given a paragraph after a word When asked for its first unit Then it is its first token's offset", () => {
     // Given
     const block = parseReply("# one\n\ntwo three", true).blocks[1];
 
+    // When
+    const unit = block && firstUnit(block);
+
     // Then
-    expect(block && firstUnit(block)).toBe(1);
+    expect(unit).toBe(1);
   });
 });

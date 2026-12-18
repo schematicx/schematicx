@@ -13,10 +13,12 @@ const kinds = (entries: Entry[]) => entries.map((e) => e.kind);
 
 describe("transcriptOf", () => {
   it("Given two runs When building Then each run has its divider with its number and start time", () => {
+    // Given
     seq = 0;
+    const events = [run(1, 111), say("one"), event("waiting"), run(2, 222), say("two")];
 
     // When
-    const { entries } = transcriptOf([run(1, 111), say("one"), event("waiting"), run(2, 222), say("two")]);
+    const { entries } = transcriptOf(events);
 
     // Then
     expect(entries.filter((e) => e.kind === "run").map((e) => (e.kind === "run" ? [e.number, e.at] : []))).toEqual([[1, 111], [2, 222]]);
@@ -24,10 +26,12 @@ describe("transcriptOf", () => {
   });
 
   it("Given consecutive tool steps with results When building Then they form one group with each result and the span as its duration", () => {
+    // Given
     seq = 0;
+    const events = [tool("Read", "a.ts", "t1", 1_000), result("t1", { lines: 142 }, 2_000), tool("Run", "npm test", "t2", 3_000), result("t2", { lines: 0 }, 14_000), say("done")];
 
     // When
-    const { entries } = transcriptOf([tool("Read", "a.ts", "t1", 1_000), result("t1", { lines: 142 }, 2_000), tool("Run", "npm test", "t2", 3_000), result("t2", { lines: 0 }, 14_000), say("done")]);
+    const { entries } = transcriptOf(events);
 
     // Then
     const group = entries[0];
@@ -36,10 +40,12 @@ describe("transcriptOf", () => {
   });
 
   it("Given a group whose turn is still open When building Then it is running and a step without a result is pending", () => {
+    // Given
     seq = 0;
+    const events = [run(), tool("Read", "a.ts", "t1")];
 
     // When
-    const { entries, phase } = transcriptOf([run(), tool("Read", "a.ts", "t1")]);
+    const { entries, phase } = transcriptOf(events);
 
     // Then
     expect(phase).toBe("working");
@@ -49,10 +55,12 @@ describe("transcriptOf", () => {
   });
 
   it("Given a failed tool result When building Then the step is marked failed", () => {
+    // Given
     seq = 0;
+    const events = [tool("Run", "npm test", "t1"), result("t1", { failed: true }), say("hm")];
 
     // When
-    const { entries } = transcriptOf([tool("Run", "npm test", "t1"), result("t1", { failed: true }), say("hm")]);
+    const { entries } = transcriptOf(events);
 
     // Then
     const group = entries[0];
@@ -60,6 +68,7 @@ describe("transcriptOf", () => {
   });
 
   it("Given a run that failed in the middle of a step When building Then the group is stopped with the reason and that step failed", () => {
+    // Given
     seq = 0;
     const events = [run(), tool("Run", "npm test", "t1"), event("waiting"), event("failed", { reason: "claude exited with code 1" })];
 
@@ -74,6 +83,7 @@ describe("transcriptOf", () => {
   });
 
   it("Given a failed run with an agent message after its tools When building Then the group is stopped and the message stays after it", () => {
+    // Given
     seq = 0;
     const events = [run(), tool("Edit", "a.ts", "t1"), result("t1"), say("I stopped: 2 tests fail"), event("waiting"), event("failed", { reason: "the agent ended its turn without calling finish" })];
 
@@ -86,6 +96,7 @@ describe("transcriptOf", () => {
   });
 
   it("Given a failure after text was streaming When building with the partial Then the cut-short reply is kept before the failure", () => {
+    // Given
     seq = 0;
     const events = [run(), event("failed", { reason: "boom" })];
 
@@ -97,6 +108,7 @@ describe("transcriptOf", () => {
   });
 
   it("Given a retry, a merge and an approval When building Then each is an event line with its time, the retry naming the station by its title", () => {
+    // Given
     seq = 0;
     const at = new Date(2026, 10, 2, 11, 23).getTime();
     const events = [
@@ -120,6 +132,7 @@ describe("transcriptOf", () => {
   });
 
   it("Given sub-issue rows When building Then they read as event lines, with titles and reasons as plain text", () => {
+    // Given
     seq = 0;
     const events = [
       event("subissue", { number: 5, title: "Add <b>x</b>", state: "planned" }),
@@ -136,6 +149,7 @@ describe("transcriptOf", () => {
   });
 
   it("Given a PR opened by the agent When its next message arrives Then the message carries an Open PR button", () => {
+    // Given
     seq = 0;
     const events = [say("Writing the spec."), event("event", { kind: "pr_opened", station: "spec", pr: 7, url: "https://github.com/o/r/pull/7" }), say("Spec written. Opened PR #7.")];
 
@@ -147,20 +161,24 @@ describe("transcriptOf", () => {
   });
 
   it("Given a PR event with a link that is not a GitHub pull request When building Then no button is made", () => {
+    // Given
     seq = 0;
+    const events = [event("event", { kind: "pr_opened", pr: 7, url: "javascript:alert(1)" }), say("Opened.")];
 
     // When
-    const { entries } = transcriptOf([event("event", { kind: "pr_opened", pr: 7, url: "javascript:alert(1)" }), say("Opened.")]);
+    const { entries } = transcriptOf(events);
 
     // Then
     expect(entries[0]).toMatchObject({ actions: [] });
   });
 
   it("Given a reply from the person When building Then the turn is open from that time", () => {
+    // Given
     seq = 0;
+    const events = [say("Q?"), event("waiting"), event("user", { text: "accept all" }, 9_000)];
 
     // When
-    const { entries, phase, turnStartedAt } = transcriptOf([say("Q?"), event("waiting"), event("user", { text: "accept all" }, 9_000)]);
+    const { entries, phase, turnStartedAt } = transcriptOf(events);
 
     // Then
     expect(kinds(entries)).toEqual(["agent", "mine"]);
@@ -169,6 +187,7 @@ describe("transcriptOf", () => {
   });
 
   it("Given events that arrive twice or out of the known types When building Then duplicates and unknown types are skipped", () => {
+    // Given
     seq = 0;
     const first = say("one");
 
@@ -181,10 +200,12 @@ describe("transcriptOf", () => {
   });
 
   it("Given control characters in a tool target When building Then they are replaced", () => {
+    // Given
     seq = 0;
+    const events = [tool("Read", "a‮b.ts")];
 
     // When
-    const { entries } = transcriptOf([tool("Read", "a‮b.ts")]);
+    const { entries } = transcriptOf(events);
 
     // Then
     expect(entries[0]?.kind === "tools" && entries[0].steps[0]?.target).toBe("a b.ts");
@@ -195,14 +216,12 @@ describe("handoff", () => {
   const handoff = (payload: Record<string, unknown>) => event("handoff", payload, 9_000);
 
   it("Given a thread that opens with a handoff from fix When building Then the first entry names Fix with its time, summary, outcome and earlier agents", () => {
+    // Given
     seq = 0;
+    const events = [handoff({ fromStation: "fix", at: 4_000, summary: "Made both changes.", outcome: "done", earlier: ["Review (1): asked for 2 changes", "Fix (1): made 2 changes"] }), run(1), say("ok")];
 
     // When
-    const { entries } = transcriptOf(
-      [handoff({ fromStation: "fix", at: 4_000, summary: "Made both changes.", outcome: "done", earlier: ["Review (1): asked for 2 changes", "Fix (1): made 2 changes"] }), run(1), say("ok")],
-      {},
-      (name) => (name === "fix" ? "Fix" : name),
-    );
+    const { entries } = transcriptOf(events, {}, (name) => (name === "fix" ? "Fix" : name));
 
     // Then
     expect(entries[0]).toEqual({
@@ -212,30 +231,36 @@ describe("handoff", () => {
   });
 
   it("Given a handoff with no time, outcome or earlier agents When building Then it takes the event's time and has no outcome", () => {
+    // Given
     seq = 0;
+    const events = [handoff({ fromStation: "build", summary: "Opened PR #5.", outcome: null, earlier: null })];
 
     // When
-    const { entries } = transcriptOf([handoff({ fromStation: "build", summary: "Opened PR #5.", outcome: null, earlier: null })]);
+    const { entries } = transcriptOf(events);
 
     // Then
     expect(entries[0]).toEqual({ kind: "handoff", key: "1", seq: 1, from: "build", at: 9_000, summary: "Opened PR #5.", earlier: [] });
   });
 
   it("Given a handoff without a station When building Then no entry is made", () => {
+    // Given
     seq = 0;
+    const events = [handoff({ summary: "x" })];
 
     // When
-    const { entries } = transcriptOf([handoff({ summary: "x" })]);
+    const { entries } = transcriptOf(events);
 
     // Then
     expect(entries).toEqual([]);
   });
 
   it("Given a handoff When building Then no turn is open", () => {
+    // Given
     seq = 0;
+    const events = [handoff({ fromStation: "fix", summary: "x" })];
 
     // When
-    const { phase } = transcriptOf([handoff({ fromStation: "fix", summary: "x" })]);
+    const { phase } = transcriptOf(events);
 
     // Then
     expect(phase).toBe("waiting");
@@ -244,11 +269,14 @@ describe("handoff", () => {
 
 describe("tool labels", () => {
   it("Given steps of every kind When summarising Then the summary names the counts", () => {
-    // When
-    const text = toolSummary([
+    // Given
+    const steps = [
       { verb: "Read", target: "a" }, { verb: "Read", target: "b" }, { verb: "Search", target: "c" }, { verb: "Edit", target: "d" },
       { verb: "Run", target: "e" }, { verb: "Run", target: "f" }, { verb: "Merge PR", target: "" },
-    ]);
+    ];
+
+    // When
+    const text = toolSummary(steps);
 
     // Then
     expect(text).toBe("Read 2 files, searched the code, changed 1 file, ran 2 commands, used 1 other tool");
@@ -258,6 +286,8 @@ describe("tool labels", () => {
     [{ verb: "Read", target: "src/store/index.ts" }, "Reading src/store/index.ts"],
     [{ verb: "Merge PR", target: "" }, "Merge PR"],
   ])("Given the step %j When labelling it as in progress Then it reads %s", (step, expected) => {
+    // Given the step from the table
+
     // When
     const label = doingLabel(step);
 
@@ -269,6 +299,8 @@ describe("tool labels", () => {
     [14_000, "14s"],
     [125_000, "2m 05s"],
   ])("Given %i ms When formatting the duration Then it reads %s", (ms, expected) => {
+    // Given the duration from the table
+
     // When
     const text = formatDuration(ms);
 
@@ -289,60 +321,72 @@ describe("tool results", () => {
     [{ failed: false, lines: "many" }, "ok"],
     [{ failed: true, lines: 7 }, "failed"],
   ])("Given a tool result %j When building Then the step shows %s", (patch, expected) => {
+    // Given
     seq = 0;
+    const events = [tool("Run", "x", "t1"), event("tool_result", { id: "t1", ...patch })];
 
     // When
-    const { entries } = transcriptOf([tool("Run", "x", "t1"), event("tool_result", { id: "t1", ...patch })]);
+    const { entries } = transcriptOf(events);
 
     // Then
     expect(entries[0]?.kind === "tools" && entries[0].steps[0]?.result).toBe(expected);
   });
 
   it("Given a tool step without an id When a result with an empty id arrives Then the step stays without a result", () => {
+    // Given
     seq = 0;
+    const events = [tool("Read", "a.ts"), result("")];
 
     // When
-    const { entries } = transcriptOf([tool("Read", "a.ts"), result("")]);
+    const { entries } = transcriptOf(events);
 
     // Then
     expect(entries[0]?.kind === "tools" && entries[0].steps[0]).toEqual({ verb: "Read", target: "a.ts" });
   });
 
   it("Given a result with an unknown id When building Then no step changes", () => {
+    // Given
     seq = 0;
+    const events = [tool("Read", "a.ts", "t1"), result("other")];
 
     // When
-    const { entries } = transcriptOf([tool("Read", "a.ts", "t1"), result("other")]);
+    const { entries } = transcriptOf(events);
 
     // Then
     expect(entries[0]?.kind === "tools" && entries[0].steps[0]?.result).toBeUndefined();
   });
 
   it("Given a result that arrives later than the group's last step When building Then the group ends at the result time", () => {
+    // Given
     seq = 0;
+    const events = [tool("Read", "a.ts", "t1", 1_000), result("t1", {}, 9_000)];
 
     // When
-    const { entries } = transcriptOf([tool("Read", "a.ts", "t1", 1_000), result("t1", {}, 9_000)]);
+    const { entries } = transcriptOf(events);
 
     // Then
     expect(entries[0]?.kind === "tools" && entries[0].endedAt).toBe(9_000);
   });
 
   it("Given a result stamped earlier than the group's end When building Then the group keeps its later end", () => {
+    // Given
     seq = 0;
+    const events = [tool("Read", "a.ts", "t1", 1_000), tool("Read", "b.ts", "t2", 5_000), result("t1", {}, 2_000)];
 
     // When
-    const { entries } = transcriptOf([tool("Read", "a.ts", "t1", 1_000), tool("Read", "b.ts", "t2", 5_000), result("t1", {}, 2_000)]);
+    const { entries } = transcriptOf(events);
 
     // Then
     expect(entries[0]?.kind === "tools" && entries[0].endedAt).toBe(5_000);
   });
 
   it("Given tool steps missing a verb or a string target When building Then they are skipped and lastSeq stays 0", () => {
+    // Given
     seq = 0;
+    const events = [event("tool", { target: "a" }), event("tool", { verb: "Read" }), event("tool", { verb: "Read", target: 3 })];
 
     // When
-    const { entries, lastSeq } = transcriptOf([event("tool", { target: "a" }), event("tool", { verb: "Read" }), event("tool", { verb: "Read", target: 3 })]);
+    const { entries, lastSeq } = transcriptOf(events);
 
     // Then
     expect(entries).toEqual([]);
@@ -365,26 +409,31 @@ describe("malformed events", () => {
     ["subissue with an unknown state", "subissue", { number: 3, state: "exploded" }],
     ["subissue with a negative number", "subissue", { number: -3, state: "merged" }],
   ])("Given a %s When building Then no entry is made, the phase stays waiting and lastSeq stays 0", (_name, type, payload) => {
+    // Given
     seq = 0;
+    const events = [event(type, payload)];
 
     // When
-    const transcript = transcriptOf([event(type, payload)]);
+    const transcript = transcriptOf(events);
 
     // Then
     expect(transcript).toMatchObject({ entries: [], phase: "waiting", lastSeq: 0 });
   });
 
   it("Given a valid event followed by a malformed one When building Then lastSeq is the valid event's seq", () => {
+    // Given
     seq = 0;
+    const events = [say("ok"), event("user", {})];
 
     // When
-    const { lastSeq } = transcriptOf([say("ok"), event("user", {})]);
+    const { lastSeq } = transcriptOf(events);
 
     // Then
     expect(lastSeq).toBe(1);
   });
 
   it("Given an event whose seq is not above the last one When building Then it is ignored", () => {
+    // Given
     seq = 0;
     const later: ChatEvent = { seq: 5, type: "text", payload: { markdown: "later" }, at: 1 };
     const earlier: ChatEvent = { seq: 3, type: "text", payload: { markdown: "earlier" }, at: 1 };
@@ -398,20 +447,24 @@ describe("malformed events", () => {
   });
 
   it("Given a run without startedAt When building Then the divider uses the event time", () => {
+    // Given
     seq = 0;
+    const events = [event("run", { number: 2 }, 7_000)];
 
     // When
-    const { entries } = transcriptOf([event("run", { number: 2 }, 7_000)]);
+    const { entries } = transcriptOf(events);
 
     // Then
     expect(entries[0]).toMatchObject({ kind: "run", number: 2, at: 7_000 });
   });
 
   it("Given a run event naming provider codex and a model When building Then the run entry carries both", () => {
+    // Given
     seq = 0;
+    const events = [event("run", { number: 1, provider: "codex", model: "gpt-5-codex" }, 7_000)];
 
     // When
-    const { entries } = transcriptOf([event("run", { number: 1, provider: "codex", model: "gpt-5-codex" }, 7_000)]);
+    const { entries } = transcriptOf(events);
 
     // Then
     expect(entries[0]).toMatchObject({ kind: "run", provider: "codex", model: "gpt-5-codex" });
@@ -424,10 +477,12 @@ describe("event lines", () => {
     ["approved", "You approved the PR"],
     ["replied", "You replied on the PR"],
   ])("Given a %s event without a valid pr When building Then the line names no PR", (kind, expected) => {
+    // Given
     seq = 0;
+    const events = [eventAt0({ kind }), eventAt0({ kind, pr: -2 }), eventAt0({ kind, pr: "7" })];
 
     // When
-    const { entries } = transcriptOf([eventAt0({ kind }), eventAt0({ kind, pr: -2 }), eventAt0({ kind, pr: "7" })]);
+    const { entries } = transcriptOf(events);
 
     // Then
     expect(lineTexts(entries)).toEqual([expected, expected, expected]);
@@ -438,26 +493,31 @@ describe("event lines", () => {
     ["approved", "You approved PR #12"],
     ["replied", "You replied on PR #12"],
   ])("Given a %s event with a valid pr When building Then the line names the PR", (kind, expected) => {
+    // Given
     seq = 0;
+    const events = [eventAt0({ kind, pr: 12 })];
 
     // When
-    const { entries } = transcriptOf([eventAt0({ kind, pr: 12 })]);
+    const { entries } = transcriptOf(events);
 
     // Then
     expect(lineTexts(entries)).toEqual([expected]);
   });
 
   it("Given a retried event without a station When building Then the title lookup gets an empty name", () => {
+    // Given
     seq = 0;
+    const events = [eventAt0({ kind: "retried" })];
 
     // When
-    const { entries } = transcriptOf([eventAt0({ kind: "retried" })], {}, (name) => (name === "" ? "the station" : name));
+    const { entries } = transcriptOf(events, {}, (name) => (name === "" ? "the station" : name));
 
     // Then
     expect(lineTexts(entries)).toEqual(["You retried the station"]);
   });
 
   it("Given a retried event by service for station merge When building Then the line reads Agent retried Merge", () => {
+    // Given
     seq = 0;
     const title = (name: string) => (name === "merge" ? "Merge" : name);
 
@@ -469,6 +529,7 @@ describe("event lines", () => {
   });
 
   it("Given a retried event without by for station merge When building Then the line reads You retried Merge", () => {
+    // Given
     seq = 0;
     const title = (name: string) => (name === "merge" ? "Merge" : name);
 
@@ -480,6 +541,7 @@ describe("event lines", () => {
   });
 
   it("Given an event line with a time When building Then the time follows the text", () => {
+    // Given
     seq = 0;
     const at = new Date(2026, 10, 2, 9, 5).getTime();
 
@@ -493,10 +555,12 @@ describe("event lines", () => {
 
 describe("message authors", () => {
   it("Given a user event from service When building Then the message is marked as from service", () => {
+    // Given
     seq = 0;
+    const events = [event("user", { text: "go on", from: "service" })];
 
     // When
-    const { entries } = transcriptOf([event("user", { text: "go on", from: "service" })]);
+    const { entries } = transcriptOf(events);
 
     // Then
     expect(entries).toEqual([{ kind: "mine", key: "1", seq: 1, text: "go on", from: "service" }]);
@@ -507,10 +571,12 @@ describe("message authors", () => {
     ["from an unknown author", { from: "someone" }],
     ["with a non-string from", { from: 3 }],
   ])("Given a user event %s When building Then the message is the person's own", (_name, extra) => {
+    // Given
     seq = 0;
+    const events = [event("user", { text: "go on", ...extra })];
 
     // When
-    const { entries } = transcriptOf([event("user", { text: "go on", ...extra })]);
+    const { entries } = transcriptOf(events);
 
     // Then
     expect(entries).toEqual([{ kind: "mine", key: "1", seq: 1, text: "go on" }]);
@@ -532,10 +598,12 @@ describe("sub-issue lines", () => {
     [{ number: 4, state: "planned", title: 9 }, "Planned #4"],
     [{ number: 4, state: "failed", reason: 9 }, "#4 failed"],
   ])("Given the sub-issue row %j When building Then the line reads %s", (payload, expected) => {
+    // Given
     seq = 0;
+    const events = [event("subissue", payload)];
 
     // When
-    const { entries } = transcriptOf([event("subissue", payload)]);
+    const { entries } = transcriptOf(events);
 
     // Then
     expect(lineTexts(entries)).toEqual([expected]);
@@ -544,10 +612,12 @@ describe("sub-issue lines", () => {
 
 describe("failure", () => {
   it("Given a failure without a reason When building Then the reason is that the run failed", () => {
+    // Given
     seq = 0;
+    const events = [run(), event("failed", {})];
 
     // When
-    const { failure, phase } = transcriptOf([run(), event("failed", {})]);
+    const { failure, phase } = transcriptOf(events);
 
     // Then
     expect(failure).toBe("the run failed");
@@ -555,20 +625,24 @@ describe("failure", () => {
   });
 
   it("Given a failure with a non-string reason When building Then the reason is that the run failed", () => {
+    // Given
     seq = 0;
+    const events = [run(), event("failed", { reason: 42 })];
 
     // When
-    const { failure } = transcriptOf([run(), event("failed", { reason: 42 })]);
+    const { failure } = transcriptOf(events);
 
     // Then
     expect(failure).toBe("the run failed");
   });
 
   it("Given a failure When a new turn starts Then the failure text is cleared", () => {
+    // Given
     seq = 0;
+    const events = [run(), event("failed", { reason: "boom" }), event("user", { text: "retry" })];
 
     // When
-    const { failure, phase } = transcriptOf([run(), event("failed", { reason: "boom" }), event("user", { text: "retry" })]);
+    const { failure, phase } = transcriptOf(events);
 
     // Then
     expect(failure).toBe("");
@@ -576,6 +650,7 @@ describe("failure", () => {
   });
 
   it("Given a failure with a partial reply and an open tool group When building Then the partial comes after the stopped group", () => {
+    // Given
     seq = 0;
     const events = [run(), tool("Run", "npm test", "t1"), event("failed", { reason: "boom" })];
 
@@ -588,6 +663,7 @@ describe("failure", () => {
   });
 
   it("Given a failure with an empty partial When building Then no partial entry is made", () => {
+    // Given
     seq = 0;
     const events = [run(), event("failed", { reason: "boom" })];
 
@@ -599,6 +675,7 @@ describe("failure", () => {
   });
 
   it("Given a stopped group with a finished and an open step When building Then only the open step is failed", () => {
+    // Given
     seq = 0;
     const events = [run(), tool("Read", "a.ts", "t1"), result("t1"), tool("Run", "npm test", "t2"), event("failed", { reason: "boom" })];
 
@@ -611,6 +688,7 @@ describe("failure", () => {
   });
 
   it("Given a stopped group whose steps all have results When building Then no step is marked failed", () => {
+    // Given
     seq = 0;
     const events = [run(), tool("Read", "a.ts", "t1"), result("t1"), event("failed", { reason: "boom" })];
 
@@ -623,6 +701,7 @@ describe("failure", () => {
   });
 
   it("Given a step without an id still open When the run fails Then the group stops but that step is not marked failed", () => {
+    // Given
     seq = 0;
     const events = [run(), tool("Read", "a.ts"), event("failed", { reason: "boom" })];
 
@@ -635,6 +714,7 @@ describe("failure", () => {
   });
 
   it("Given a tool group from an earlier run When a later run fails before any tools Then the earlier group is unchanged", () => {
+    // Given
     seq = 0;
     const events = [run(1), tool("Run", "npm test", "t1"), event("waiting"), run(2), event("failed", { reason: "boom" })];
 
@@ -658,6 +738,8 @@ describe("tool summary and labels", () => {
     [[{ verb: "Read", target: "a" }, { verb: "Report", target: "" }, { verb: "Ask", target: "" }], "Read 1 file, posted 1 update, used 1 other tool"],
     [[], ""],
   ])("Given the steps %j When summarising Then it reads %j", (steps, expected) => {
+    // Given the steps from the table
+
     // When
     const text = toolSummary(steps);
 
@@ -670,6 +752,8 @@ describe("tool summary and labels", () => {
     [{ verb: "Write", target: "a.ts" }, "Writing a.ts"],
     [{ verb: "Ponder", target: "it" }, "Ponder it"],
   ])("Given the step %j When labelling it Then it reads %s", (step, expected) => {
+    // Given the step from the table
+
     // When
     const label = doingLabel(step);
 

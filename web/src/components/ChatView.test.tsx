@@ -200,8 +200,11 @@ describe("ChatView composer", () => {
   const finished: StationView = { state: "done", session: SESSION, runs: 1 };
 
   it("Given an agent waiting on the person's answer When the chat is shown Then the composer is enabled and named after the station", async () => {
-    // Given / When
-    await mount({ view: waiting });
+    // Given
+    const options: Options = { view: waiting };
+
+    // When
+    await mount(options);
 
     // Then
     expect(composer().disabled).toBe(false);
@@ -209,8 +212,11 @@ describe("ChatView composer", () => {
   });
 
   it("Given a running agent When the chat is shown Then the box says a reply opens once the agent asks", async () => {
-    // Given / When
-    await mount({ view: running, entries: ENTRIES_BY_STATE.running! });
+    // Given
+    const options: Options = { view: running, entries: ENTRIES_BY_STATE.running! };
+
+    // When
+    await mount(options);
 
     // Then
     expect(composer().placeholder).toBe("Reply here once the agent asks you something");
@@ -223,8 +229,11 @@ describe("ChatView composer", () => {
     ["waiting whose question has its reply", waiting, [ASKED, { kind: "reply", text: "Grid", at: START }]],
     ["waiting that asked nothing", waiting, []],
   ] as [string, StationView, RunEntryWire[]][])("Given a %s agent When the chat is shown Then the reply box is read-only and Send is disabled", async (_name, view, entries) => {
-    // Given / When
-    await mount({ view, entries });
+    // Given
+    const options: Options = { view, entries };
+
+    // When
+    await mount(options);
 
     // Then
     expect((screen.getByLabelText("Reply") as HTMLTextAreaElement).readOnly).toBe(true);
@@ -250,8 +259,11 @@ describe("ChatView transcript", () => {
   });
 
   it("Given a run of two messages When rendered Then no Run divider is drawn and both messages show", async () => {
-    // Given / When
-    await mount({ entries: [{ kind: "message", text: "First pass" }, { kind: "message", text: "Second pass" }] });
+    // Given
+    const options: Options = { entries: [{ kind: "message", text: "First pass" }, { kind: "message", text: "Second pass" }] };
+
+    // When
+    await mount(options);
 
     // Then
     const shown = document.querySelector(".chat-col")?.textContent ?? "";
@@ -283,24 +295,33 @@ describe("ChatView transcript", () => {
   });
 
   it("Given a thread with no handoff When rendered Then there is no handoff box", async () => {
-    // Given / When
-    await mount({ entries: [{ kind: "message", text: "Hello" }] });
+    // Given
+    const options: Options = { entries: [{ kind: "message", text: "Hello" }] };
+
+    // When
+    await mount(options);
 
     // Then
     expect(screen.queryByTestId("handoff-box")).toBeNull();
   });
 
   it("Given a chat When a run on codex with a model is shown Then the thread names Codex and the model where the run starts", async () => {
-    // Given / When
-    await mount({ run: { provider: "codex", model: "gpt-5-codex" } });
+    // Given
+    const options: Options = { run: { provider: "codex", model: "gpt-5-codex" } };
+
+    // When
+    await mount(options);
 
     // Then
     expect(screen.getByTestId("chat-run-provider").textContent).toBe("Codex · gpt-5-codex");
   });
 
   it("Given a chat When a run on claude is shown Then the thread names no provider", async () => {
-    // Given / When
-    await mount({ run: { provider: "claude", model: "sonnet" } });
+    // Given
+    const options: Options = { run: { provider: "claude", model: "sonnet" } };
+
+    // When
+    await mount(options);
 
     // Then
     expect(screen.queryByTestId("chat-run-provider")).toBeNull();
@@ -405,8 +426,11 @@ describe("ChatView jump pill", () => {
   }
 
   it("Given the transcript at the latest entry When it is shown Then the jump pill is hidden and not focusable", async () => {
-    // Given / When
-    await mount();
+    // Given
+    const options: Options = {};
+
+    // When
+    await mount(options);
 
     // Then
     expect(pill().classList.contains("show")).toBe(false);

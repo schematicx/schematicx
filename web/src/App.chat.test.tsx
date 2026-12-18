@@ -161,8 +161,11 @@ describe("agent pages", () => {
   });
 
   it("Given Review (1)'s page When it shows Then the crumb ends at Review (1) and the bar links to Review (2)", async () => {
+    // Given
+    const item = twoReviews();
+
     // When
-    await open("#work-item/C-57/agent/review/1", twoReviews());
+    await open("#work-item/C-57/agent/review/1", item);
 
     // Then
     expect(screen.getByTestId("crumb-current").textContent).toBe("Review (1)");
@@ -170,8 +173,11 @@ describe("agent pages", () => {
   });
 
   it("Given #work-item/C-57/agent/review/2 When the page shows Then its head names Review (2) and its state, not the work item's title", async () => {
+    // Given
+    const item = twoReviews();
+
     // When
-    await open("#work-item/C-57/agent/review/2", twoReviews());
+    await open("#work-item/C-57/agent/review/2", item);
 
     // Then
     const page = screen.getByTestId("page-agent");
@@ -221,8 +227,11 @@ describe("agent pages", () => {
   });
 
   it("Given a station with one agent When its page shows Then the crumb ends at the station title Build alone and the bar has no link to another agent", async () => {
+    // Given
+    const item = twoReviews();
+
     // When
-    await open("#work-item/C-57/agent/build/1", twoReviews());
+    await open("#work-item/C-57/agent/build/1", item);
 
     // Then
     expect(screen.getByTestId("crumb-current").textContent).toBe("Build");
@@ -230,8 +239,11 @@ describe("agent pages", () => {
   });
 
   it("Given #work-item/C-57/agent/review/1/back=floor When the page loads Then Review (1) of C-57 opens and the hash stays", async () => {
+    // Given
+    const item = twoReviews();
+
     // When
-    await open("#work-item/C-57/agent/review/1/back=floor", twoReviews());
+    await open("#work-item/C-57/agent/review/1/back=floor", item);
 
     // Then
     expect(asked("/api/work-items/C-57/agents/review/1")).toBe(true);
@@ -239,8 +251,11 @@ describe("agent pages", () => {
   });
 
   it("Given the address #work-item/C-57/agent/review/1 When the page loads Then Review (1) opens and the hash stays", async () => {
+    // Given
+    const item = twoReviews();
+
     // When
-    await open("#work-item/C-57/agent/review/1", twoReviews());
+    await open("#work-item/C-57/agent/review/1", item);
 
     // Then
     expect(asked("/api/work-items/C-57/agents/review/1")).toBe(true);
@@ -277,8 +292,11 @@ describe("agent pages", () => {
   });
 
   it("Given Review (1) waiting on the person When its page opens Then the reply box has focus", async () => {
+    // Given
+    const item = twoReviews(1);
+
     // When
-    await open("#work-item/C-57/agent/review/1", twoReviews(1));
+    await open("#work-item/C-57/agent/review/1", item);
 
     // Then
     expect(document.activeElement).toBe(composer());
@@ -298,8 +316,11 @@ describe("agent pages", () => {
 
 describe("the chat thread", () => {
   it("Given a finished Review thread When opened Then it shows as Review with no Run divider and no header of its own", async () => {
+    // Given
+    const item: Item = { issue: 118, status: "running", station: "review", agents: [{ station: "review", number: 1, status: "running", entries: [say("Looks fine.")] }] };
+
     // When
-    await open("#work-item/C-118/agent/review/1", { issue: 118, status: "running", station: "review", agents: [{ station: "review", number: 1, status: "running", entries: [say("Looks fine.")] }] });
+    await open("#work-item/C-118/agent/review/1", item);
 
     // Then
     expect(screen.queryByRole("heading", { name: "Review agent" })).toBeNull();
@@ -322,18 +343,24 @@ describe("the chat thread", () => {
   });
 
   it("Given event lines for a merge and a sub-issue When shown Then they appear inline in the thread", async () => {
-    // When
+    // Given
     const entries: RunEntryWire[] = [{ kind: "subissue", action: "merged", number: 5, title: "Add rotation", at: iso(T0) }];
-    await open("#work-item/C-1/agent/review/1", { issue: 1, status: "running", station: "review", agents: [{ station: "review", number: 1, status: "running", entries }] });
+    const item: Item = { issue: 1, status: "running", station: "review", agents: [{ station: "review", number: 1, status: "running", entries }] };
+
+    // When
+    await open("#work-item/C-1/agent/review/1", item);
 
     // Then
     expect([...document.querySelectorAll(".event-line")].map((l) => l.textContent)).toEqual(["Merged #5 · Add rotation"]);
   });
 
   it("Given agent text with HTML and a script link When shown Then it is plain text and the link is not made", async () => {
-    // When
+    // Given
     const text = "<script>alert(1)</script> [click](javascript:alert(1)) [ok](https://example.com/x)";
-    await open("#work-item/C-1/agent/review/1", { issue: 1, status: "running", station: "review", agents: [{ station: "review", number: 1, status: "running", entries: [say(text)] }] });
+    const item: Item = { issue: 1, status: "running", station: "review", agents: [{ station: "review", number: 1, status: "running", entries: [say(text)] }] };
+
+    // When
+    await open("#work-item/C-1/agent/review/1", item);
 
     // Then
     expect(document.querySelector("script")).toBeNull();
@@ -352,16 +379,22 @@ describe("the status row and the message box", () => {
   const waitingSpec = one({ status: "waiting", entries: [question("**Q1** - Where?")] }, { status: "needs-input" }, "spec");
 
   it("Given a new run When it starts Then the chip says the agent is thinking", async () => {
+    // Given
+    const item = one({ status: "running" });
+
     // When
-    await open(review, one({ status: "running" }));
+    await open(review, item);
 
     // Then
     expect(chip()).toBe("Agent is thinking");
   });
 
   it("Given an agent running a tool step When shown Then the chip says the agent is working and the reply box is read-only", async () => {
+    // Given
+    const item = one({ status: "running", entries: [{ kind: "tools", tools: [{ name: "Read", arg: "a.ts", detail: "", state: "running" }] }] });
+
     // When
-    await open(review, one({ status: "running", entries: [{ kind: "tools", tools: [{ name: "Read", arg: "a.ts", detail: "", state: "running" }] }] }));
+    await open(review, item);
 
     // Then
     expect(chip()).toBe("Agent is working");
@@ -380,8 +413,11 @@ describe("the status row and the message box", () => {
   });
 
   it("Given an agent that asked the person When its turn ended Then the chip says Your turn and the box is open with the agent's name", async () => {
+    // Given
+    const item: Item = waitingSpec;
+
     // When
-    await open(spec, waitingSpec);
+    await open(spec, item);
 
     // Then
     expect(chip()).toBe("Your turn");
@@ -390,8 +426,11 @@ describe("the status row and the message box", () => {
   });
 
   it("Given a work item that waits on GitHub When shown Then the chip says so and the agent's last message has a lime Open PR button that opens a new tab", async () => {
+    // Given
+    const item = one({ status: "waiting", entries: [say("I can merge once you approve it on GitHub."), done("I can merge once you approve it on GitHub.")] }, { status: "needs-input", waitingOn: "github", waitingPr: 22 }, "merge");
+
     // When
-    await open("#work-item/C-1/agent/merge/1", one({ status: "waiting", entries: [say("I can merge once you approve it on GitHub."), done("I can merge once you approve it on GitHub.")] }, { status: "needs-input", waitingOn: "github", waitingPr: 22 }, "merge"));
+    await open("#work-item/C-1/agent/merge/1", item);
 
     // Then
     expect(chip()).toBe("Waiting for you on GitHub");
@@ -403,8 +442,11 @@ describe("the status row and the message box", () => {
   });
 
   it("Given a failed run When shown Then the chip, the reason and Retry appear and the reply box is read-only, so no reply can be sent", async () => {
+    // Given
+    const item = one({ status: "failed", entries: [{ kind: "failed", at: iso(T0), text: "I stopped: tests fail" }], failureReason: "I stopped: tests fail" }, { status: "failed" });
+
     // When
-    await open(review, one({ status: "failed", entries: [{ kind: "failed", at: iso(T0), text: "I stopped: tests fail" }], failureReason: "I stopped: tests fail" }, { status: "failed" }));
+    await open(review, item);
 
     // Then
     expect(chip()).toBe("The run stopped");
@@ -456,8 +498,11 @@ describe("the status row and the message box", () => {
   });
 
   it("Given a finished agent whose work item moved on When its chat opens Then the chip says Finished and the reply box is read-only", async () => {
+    // Given
+    const item: Item = { issue: 1, status: "running", station: "merge", agents: [{ station: "review", number: 1, status: "done", endedAt: T0, entries: [done("Approved.")] }, { station: "merge", number: 1, status: "running" }] };
+
     // When
-    await open(review, { issue: 1, status: "running", station: "merge", agents: [{ station: "review", number: 1, status: "done", endedAt: T0, entries: [done("Approved.")] }, { station: "merge", number: 1, status: "running" }] });
+    await open(review, item);
 
     // Then
     expect(chip()).toBe("Finished");
@@ -465,8 +510,11 @@ describe("the status row and the message box", () => {
   });
 
   it("Given a done work item When its last agent is open Then the chip says Work item done", async () => {
+    // Given
+    const item = one({ status: "done", endedAt: T0, entries: [done("Merged.")] }, { status: "done" }, "merge");
+
     // When
-    await open("#work-item/C-1/agent/merge/1", one({ status: "done", endedAt: T0, entries: [done("Merged.")] }, { status: "done" }, "merge"));
+    await open("#work-item/C-1/agent/merge/1", item);
 
     // Then
     expect(chip()).toBe("Work item done");

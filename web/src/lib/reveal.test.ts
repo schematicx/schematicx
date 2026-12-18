@@ -9,8 +9,10 @@ const run = (state: { rev: number; rate: number }, seconds: number, recv: number
 
 describe("stepReveal", () => {
   it("Given a steady feed of 30 units a second When 5 seconds pass Then the reveal keeps up with a short lag and no sprint", () => {
-    // When
+    // Given
     let s = { rev: 0, rate: BASE_UNITS_PER_SECOND };
+
+    // When
     for (let frame = 1; frame <= 300; frame++) s = stepReveal(s, 1 / 60, (frame / 60) * 30, false);
 
     // Then
@@ -33,24 +35,33 @@ describe("stepReveal", () => {
   });
 
   it("Given a large backlog and a finished message When stepping Then the rate never exceeds ten percent over the base", () => {
+    // Given
+    const start = { rev: 0, rate: BASE_UNITS_PER_SECOND };
+
     // When
-    const s = run({ rev: 0, rate: BASE_UNITS_PER_SECOND }, 3, 500, true);
+    const s = run(start, 3, 500, true);
 
     // Then
     expect(s.rate).toBeLessThanOrEqual(BASE_UNITS_PER_SECOND * 1.1 + 1e-9);
   });
 
   it("Given everything is revealed When stepping Then the position stops at what was received", () => {
+    // Given
+    const start = { rev: 9, rate: 40 };
+
     // When
-    const s = run({ rev: 9, rate: 40 }, 2, 10, false);
+    const s = run(start, 2, 10, false);
 
     // Then
     expect(s.rev).toBe(10);
   });
 
   it("Given a long frame When stepping Then the position still never passes what was received", () => {
+    // Given
+    const start = { rev: 0, rate: 400 };
+
     // When
-    const s = stepReveal({ rev: 0, rate: 400 }, 5, 3, false);
+    const s = stepReveal(start, 5, 3, false);
 
     // Then
     expect(s.rev).toBe(3);
