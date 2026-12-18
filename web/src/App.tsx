@@ -510,7 +510,7 @@ function pageTitle(route: Route): string | null {
     case "activity":
       return "Activity";
     case "inbox":
-      return "Inbox";
+      return null;
     default:
       return "Work items";
   }

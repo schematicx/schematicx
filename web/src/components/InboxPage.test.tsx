@@ -13,15 +13,18 @@ const world = () => issueWorkItems(oldWorkItems([]), FACTORIES);
 const everyWaiting = () => inboxItems(world());
 const firstWorkItem = () => world()[0]!.workItem;
 
-const show = (onOpen = vi.fn()) => {
-  render(<InboxPage items={everyWaiting()} factories={FACTORIES} onOpen={onOpen} query="" onQuery={() => undefined} now={NOW} />);
+const show = (onOpen = vi.fn(), items = everyWaiting()) => {
+  render(<InboxPage items={items} factories={FACTORIES} onOpen={onOpen} query="" onQuery={() => undefined} now={NOW} />);
   return onOpen;
 };
 
 describe("InboxPage", () => {
   it("Given waiting tickets When the Inbox shows Then its top bar reads only Inbox and no big page title is drawn", () => {
-    // Given / When
-    show();
+    // Given
+    const items = everyWaiting();
+
+    // When
+    show(vi.fn(), items);
 
     // Then
     expect(screen.getByTestId("top-bar").textContent).toBe("Inbox");
@@ -65,8 +68,11 @@ describe("InboxPage", () => {
   });
 
   it("Given waiting tickets When the Inbox shows Then its filter row holds the search alone, with no picker and no sort button", () => {
-    // Given / When
-    show();
+    // Given
+    const items = everyWaiting();
+
+    // When
+    show(vi.fn(), items);
 
     // Then
     const row = screen.getByTestId("filter-row");
@@ -91,8 +97,11 @@ describe("InboxPage", () => {
   });
 
   it("Given waiting tickets of two factories When shown Then each row has the letter of its factory", () => {
-    // Given / When
-    show();
+    // Given
+    const items = everyWaiting();
+
+    // When
+    show(vi.fn(), items);
 
     // Then
     const bugs = screen.getByTestId("inbox-row-B-57").querySelector<HTMLElement>(".ficon")!;
@@ -144,8 +153,11 @@ describe("InboxPage", () => {
   });
 
   it("Given no waiting tickets When shown Then it says nothing is waiting and shows no row", () => {
-    // Given / When
-    render(<InboxPage items={[]} factories={FACTORIES} onOpen={() => undefined} query="" onQuery={() => undefined} />);
+    // Given
+    const items: ReturnType<typeof inboxItems> = [];
+
+    // When
+    render(<InboxPage items={items} factories={FACTORIES} onOpen={() => undefined} query="" onQuery={() => undefined} />);
 
     // Then
     expect(screen.getByTestId("inbox-empty").textContent).toBe("Nothing waiting for you.");
@@ -153,8 +165,11 @@ describe("InboxPage", () => {
   });
 
   it("Given a search that matches no waiting ticket When shown Then the empty message says no work items match the search", () => {
-    // Given / When
-    render(<InboxPage items={[]} factories={FACTORIES} onOpen={() => undefined} query=" qqq " onQuery={() => undefined} />);
+    // Given
+    const query = " qqq ";
+
+    // When
+    render(<InboxPage items={[]} factories={FACTORIES} onOpen={() => undefined} query={query} onQuery={() => undefined} />);
 
     // Then
     expect(screen.getByTestId("inbox-empty").textContent).toBe("No work items match “qqq”");

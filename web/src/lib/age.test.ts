@@ -28,8 +28,11 @@ describe("ago", () => {
   });
 
   it("Given a time slightly ahead of this clock When its age is shown Then it reads now", () => {
+    // Given
+    const at = NOW + 5_000;
+
     // When
-    const label = ago(NOW + 5_000, NOW);
+    const label = ago(at, NOW);
 
     // Then
     expect(label).toBe("now");

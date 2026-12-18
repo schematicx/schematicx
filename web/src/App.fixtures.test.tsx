@@ -778,7 +778,7 @@ test("Given the fixtures' inbox route When it opens Then it lists exactly the wa
   expect(screen.queryByTestId("inbox-row-C-118")).toBeNull();
 });
 
-test("Given the fixtures' inbox route When the row of C-39 is clicked Then its work item opens with the way back to Work items", async () => {
+test("Given the fixtures' inbox route When the row of C-39 is clicked Then the hash names its work item with the way back to Work items", async () => {
   // Given
   const hash = ROUTES.find((route) => route.name === "inbox")!.hash;
   renderFixturesPage(hash);

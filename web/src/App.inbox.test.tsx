@@ -114,6 +114,18 @@ describe("the Inbox", () => {
     expect(window.location.hash).toBe("#inbox");
   });
 
+  it("Given a waiting work item When #inbox opens Then the page shows one top bar, titled Inbox", async () => {
+    // Given
+    const items = [item("C-1", { status: "failed" })];
+
+    // When
+    await open("#inbox", items);
+
+    // Then
+    await screen.findByTestId("page-inbox");
+    expect(screen.getAllByTestId("top-bar").map((bar) => bar.textContent)).toEqual(["Inbox"]);
+  });
+
   it("Given no work item waiting for the person When #inbox opens Then the tile has no count and the page says nothing is waiting", async () => {
     // Given
     const items = [item("C-3"), item("C-4", { status: "done" })];
@@ -458,8 +470,10 @@ describe("the Inbox across factories", () => {
   });
 
   it("Given waiting tickets of other factories When the tab title is read Then it counts the Inbox tickets of every factory", async () => {
-    // Given / When
+    // Given
     window.location.hash = "#issues";
+
+    // When
     await mountWorld();
 
     // Then
