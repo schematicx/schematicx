@@ -255,7 +255,7 @@ test("Given a work item's page When the poll answers with a changed status Then 
   await waitFor(() => expect(bannerTitle()).toBe("Build is running"));
 });
 
-test("Given a work item's page When a Timeline row is clicked Then that agent's chat opens", async () => {
+test("Given a work item's page When a Timeline row is clicked Then that agent's page opens at its station and number", async () => {
   // Given
   window.location.hash = "#work-item/w-1";
   renderApp({ "GET /api/session": { status: 204 }, "GET /api/work-items/w-1": { status: 200, body: FAILED_ITEM } });
@@ -264,7 +264,19 @@ test("Given a work item's page When a Timeline row is clicked Then that agent's 
   fireEvent.click(await screen.findByTestId("tl-agent-build-1"));
 
   // Then
-  expect(window.location.hash).toBe("#work-item/w-1/agent=build");
+  expect(window.location.hash).toBe("#work-item/w-1/agent/Build/1");
+});
+
+test("Given a work item opened from Activity When its banner's Open button is clicked Then the agent's page keeps the origin", async () => {
+  // Given
+  window.location.hash = "#work-item/w-1/back=activity";
+  renderApp({ "GET /api/session": { status: 204 }, "GET /api/work-items/w-1": { status: 200, body: FAILED_ITEM } });
+
+  // When
+  fireEvent.click(await screen.findByRole("button", { name: "Open Build" }));
+
+  // Then
+  expect(window.location.hash).toBe("#work-item/w-1/agent/Build/1/back=activity");
 });
 
 test("Given an unreachable server When the list loads Then it shows the offline banner, then the list once the server answers", async () => {
