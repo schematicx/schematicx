@@ -8,6 +8,7 @@ import { AgentChat } from "./components/AgentChat";
 import { OfflineBanner } from "./components/OfflineBanner";
 import { MetricsPage } from "./components/MetricsPage";
 import { PullRequestsPage } from "./components/PullRequestsPage";
+import { InboxPage } from "./components/InboxPage";
 import { chatAgent } from "./lib/agents";
 import { NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat } from "./lib/workItems";
 import type { AgentSummary, WorkItemDetail } from "./data/types";
@@ -28,6 +29,7 @@ import "./styles/building.css";
 import "./styles/edit.css";
 import "./styles/metrics.css";
 import "./styles/pull-requests.css";
+import "./styles/inbox.css";
 
 export { POLL_INTERVAL_MS } from "./lib/useAnswer";
 
@@ -91,6 +93,15 @@ function PullRequests({ api }: { api: Api }) {
       now={Date.now()}
     />
   );
+}
+
+function Inbox({ api }: { api: Api }) {
+  const { answer, offline } = useAnswer(
+    useCallback(() => api.getWorkItems(), [api]),
+    { poll: true },
+  );
+  if (!answer) return offline ? <OfflineBanner /> : null;
+  return <InboxPage rows={answer.list.inbox} now={Date.now()} />;
 }
 
 // The factory a work item page leads back to, named by its key until GET /api/factories gives its name.
@@ -295,6 +306,7 @@ function Metrics({ usage }: { usage: Usage }) {
 function Page({ api, route, usage }: { api: Api; route: Route; usage: Usage }) {
   if (route.page === "metrics") return <Metrics usage={usage} />;
   if (route.page === "prs") return <PullRequests api={api} />;
+  if (route.page === "inbox") return <Inbox api={api} />;
   if (route.page === "overview") {
     const overview = overviewRouteFromHash(window.location.hash);
     const factory = overview?.factory ?? null;

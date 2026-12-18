@@ -149,8 +149,8 @@ const BUILD_AGAIN: WorkItemDetail = {
   ],
 };
 
-// Not in WORK_ITEMS, so the list's screenshots stay as the design has them; only tests open it.
-const WAITING: WorkItemDetail = {
+// Not in WORK_ITEMS, so the list's screenshots stay as the design has them; only tests and the Inbox open it.
+export const WAITING: WorkItemDetail = {
   id: 'w-15', issue: 66, title: 'Send invoices to a billing contact', repo: 'acme/billing', station: 'Build', status: 'waiting', started: '3 Dec 14:40',
   startTime: '14:40',
   issueLabel: 'ready',
