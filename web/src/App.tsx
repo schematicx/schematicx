@@ -100,8 +100,9 @@ function Inbox({ api }: { api: Api }) {
     useCallback(() => api.getWorkItems(), [api]),
     { poll: true },
   );
+  const factories = useAnswer(useCallback(() => api.getFactories(), [api]));
   if (!answer) return offline ? <OfflineBanner /> : null;
-  return <InboxPage rows={answer.list.inbox} now={Date.now()} />;
+  return <InboxPage rows={answer.list.inbox} factories={factories.answer?.factories ?? []} now={Date.now()} />;
 }
 
 // The factory a work item page leads back to, named by its key until GET /api/factories gives its name.

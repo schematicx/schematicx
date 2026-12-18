@@ -375,6 +375,34 @@ test("Given the fixtures' inbox route When it opens Then the held w-9 reads as w
   expect(screen.getByTestId("inbox-line-w-9").textContent).toBe("Add a CSV export to the invoice list is waiting for you to merge.");
 });
 
+test("Given the fixtures' inbox route When it opens Then each row's icon shows its factory's letter", async () => {
+  // Given
+  const hash = ROUTES.find((route) => route.name === "inbox")!.hash;
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await listedInbox();
+  await waitFor(() =>
+    expect(screen.getAllByTestId(/^inbox-factory-/).map((icon) => icon.textContent)).toEqual(["F", "F", "F", "F"]),
+  );
+});
+
+test("Given the fixtures' inbox route with the factories offline When it opens Then it still lists the waiting work items", async () => {
+  // Given
+  const hash = ROUTES.find((route) => route.name === "inbox")!.hash;
+  window.location.hash = hash;
+  const api = { ...fakeApi(parseRoute(hash)), getFactories: async () => ({ kind: "offline" as const }) };
+
+  // When
+  render(<App api={api} />);
+
+  // Then
+  const rows = await listedInbox();
+  expect(rows.map((row) => row.dataset.testid)).toEqual(["inbox-row-w-15", "inbox-row-w-11", "inbox-row-w-9", "inbox-row-w-7"]);
+});
+
 test("Given the fixtures' inbox-empty route When it opens Then it says Nothing waiting for you and lists no rows", async () => {
   // Given
   const hash = ROUTES.find((route) => route.name === "inbox-empty")!.hash;

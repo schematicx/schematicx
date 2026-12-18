@@ -1,16 +1,18 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import type { InboxRow } from "../lib/inbox";
-import type { WorkItemWire } from "../types";
+import type { FactoryWire, WorkItemWire } from "../types";
 import { InboxPage } from "./InboxPage";
 
 afterEach(cleanup);
 
 const NOW = Date.parse("2026-12-03T12:00:00Z");
 
-function row(id: string, issue: number, line: string, startedAt: string): InboxRow {
+const FULL: FactoryWire = { key: "full", name: "Full", letter: "F", color: "rgb(10, 140, 90)", pendingEdits: [] };
+
+function row(id: string, issue: number, line: string, startedAt: string, factory = "full"): InboxRow {
   const workItem: WorkItemWire = {
-    id, issue, title: `Work item ${id}`, repo: "acme/billing", factory: "full", station: "Build", status: "failed", startedAt,
+    id, issue, title: `Work item ${id}`, repo: "acme/billing", factory, station: "Build", status: "failed", startedAt,
   };
   return { workItem, line, since: Date.parse(startedAt) };
 }
@@ -23,7 +25,7 @@ test("Given two inbox rows When the page renders Then each row shows its issue n
   ];
 
   // When
-  render(<InboxPage rows={rows} now={NOW} />);
+  render(<InboxPage rows={rows} factories={[FULL]} now={NOW} />);
 
   // Then
   const shown = within(screen.getByTestId("inbox-list"))
@@ -40,7 +42,7 @@ test("Given an inbox row When the page renders Then the row links to its work it
   const rows = [row("w-7", 119, "Work item w-7 stopped at Build.", "2026-12-03T09:00:00Z")];
 
   // When
-  render(<InboxPage rows={rows} now={NOW} />);
+  render(<InboxPage rows={rows} factories={[FULL]} now={NOW} />);
 
   // Then
   expect(screen.getByTestId("inbox-row-w-7").getAttribute("href")).toBe("#work-item/w-7");
@@ -51,7 +53,7 @@ test("Given no inbox rows When the page renders Then it says Nothing waiting for
   const rows: InboxRow[] = [];
 
   // When
-  render(<InboxPage rows={rows} now={NOW} />);
+  render(<InboxPage rows={rows} factories={[FULL]} now={NOW} />);
 
   // Then
   expect(screen.getByTestId("inbox-empty").textContent).toBe("Nothing waiting for you.");
@@ -63,8 +65,32 @@ test("Given one inbox row When the page renders Then the empty state does not sh
   const rows = [row("w-7", 119, "Work item w-7 stopped at Build.", "2026-12-03T09:00:00Z")];
 
   // When
-  render(<InboxPage rows={rows} now={NOW} />);
+  render(<InboxPage rows={rows} factories={[FULL]} now={NOW} />);
 
   // Then
   expect(screen.queryByTestId("inbox-empty")).toBeNull();
+});
+
+test("Given a row of factory full When the page renders Then its icon shows Full's letter on Full's colour", () => {
+  // Given
+  const rows = [row("w-7", 119, "Work item w-7 stopped at Build.", "2026-12-03T09:00:00Z", "full")];
+
+  // When
+  render(<InboxPage rows={rows} factories={[FULL]} now={NOW} />);
+
+  // Then
+  const icon = within(screen.getByTestId("inbox-row-w-7")).getByTestId("inbox-factory-w-7");
+  expect([icon.textContent, icon.style.background]).toEqual(["F", "rgb(10, 140, 90)"]);
+});
+
+test("Given a row whose factory is not in the list When the page renders Then its icon falls back to the key's first letter with no colour", () => {
+  // Given
+  const rows = [row("w-8", 120, "Work item w-8 stopped at Build.", "2026-12-03T09:00:00Z", "bugs")];
+
+  // When
+  render(<InboxPage rows={rows} factories={[FULL]} now={NOW} />);
+
+  // Then
+  const icon = screen.getByTestId("inbox-factory-w-8");
+  expect([icon.textContent, icon.style.background]).toEqual(["B", ""]);
 });
