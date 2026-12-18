@@ -1436,3 +1436,51 @@ test("Given Metrics loaded once When it is reopened from Work items and the relo
   // Then
   expect(await screen.findByTestId("metrics-pr-7")).toBeTruthy();
 });
+
+// Records the path of each GET /api/activity, answering no events.
+function activityServer() {
+  const paths: string[] = [];
+  const routes: RouteTable = {
+    "GET /api/session": { status: 204 },
+    "GET /api/factories": { status: 200, body: [] },
+    "GET /api/activity": (request) => {
+      paths.push(request.path);
+      return { status: 200, body: { events: [], more: false } };
+    },
+  };
+  return { routes, paths };
+}
+
+const DAY_MS = 86_400_000;
+
+test("Given the Activity page When the 7d period is picked Then it asks for the events since about seven days back", async () => {
+  // Given
+  const server = activityServer();
+  window.location.hash = "#activity/period-menu";
+  renderApp(server.routes);
+
+  // When
+  fireEvent.click(await screen.findByTestId("activity-period-7d"));
+
+  // Then
+  await waitFor(() => expect(server.paths.at(-1)).toMatch(/^\/api\/activity\?since=/));
+  const since = Date.parse(decodeURIComponent(server.paths.at(-1)!.split("since=")[1]!));
+  const daysBack = (Date.now() - since) / DAY_MS;
+  expect(daysBack).toBeGreaterThan(6);
+  expect(daysBack).toBeLessThanOrEqual(7);
+});
+
+test("Given the Activity page When the max period is picked Then it asks for the events without since", async () => {
+  // Given
+  const server = activityServer();
+  window.location.hash = "#activity/period-menu";
+  renderApp(server.routes);
+  await screen.findByTestId("activity-period-max");
+
+  // When
+  fireEvent.click(screen.getByTestId("activity-period-max"));
+
+  // Then
+  await waitFor(() => expect(server.paths.at(-1)).toBe("/api/activity"));
+  expect(server.paths[0]).toMatch(/^\/api\/activity\?since=/);
+});

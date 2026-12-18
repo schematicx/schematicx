@@ -10,7 +10,7 @@ import { useEffect, useState } from 'react';
  *   #work-item/w-6/agent=build/scroll=mid
  *   #prs[/state=all][/factory=full][/q=csv][/sort=oldest][/status-menu]...   (read in full by pullRequestsRouteFromHash)
  *   #overview                            #overview/factory=full  #overview/factory=full/station=triage
- *   #activity
+ *   #activity[/q=csv][/factory=full,minimal][/event=merged,fail][/period=7d][/event-menu]...   (read in full by activityRouteFromHash)
  *   #metrics[/factory=core][/station=spec][/period=30d][/factory-menu]...   (read in full by metricsRouteFromHash)
  *
  * `#overview` shows the building of every factory, one floor each (with a single factory, that factory's map),
@@ -107,6 +107,13 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: 'prs-search', hash: '#prs/q=snap', shows: 'A search with no match: “No pull requests match “snap””.' },
   { name: 'prs-status-menu', hash: '#prs/status-menu', shows: 'The Status menu open: Open (checked), Needs you, Merged and All, each with its count.' },
   { name: 'activity', hash: '#activity', shows: 'The Activity page: moves and failures of both factories, newest first, grouped by day.' },
+  { name: 'activity-period=7d', hash: '#activity/period=7d', shows: 'The last 7 days: seven day bars, today’s last.' },
+  { name: 'activity-event', hash: '#activity/event=fail', shows: 'Only the failures, Event Failed.' },
+  { name: 'activity-factory', hash: '#activity/factory=minimal', shows: 'Only the Minimal factory’s events, Factory Minimal.' },
+  { name: 'activity-search', hash: '#activity/q=zzz', shows: 'A search with no match: “No events match “zzz”.”' },
+  { name: 'activity-factory-menu', hash: '#activity/factory-menu', shows: 'The Factory menu open: Full and Minimal, each with its dot and count.' },
+  { name: 'activity-event-menu', hash: '#activity/event-menu', shows: 'The Event menu open: Merged, Moved on, Needs you and Failed, each with its count.' },
+  { name: 'activity-period-menu', hash: '#activity/period-menu', shows: 'The Period menu open: Last 24 hours to Everything, Last 2 weeks checked.' },
   { name: "metrics", hash: "#metrics", shows: "The Metrics page: Factory All, Station All, Last 2 weeks; median tokens per 100 changed lines, the change against the 2 weeks before, merged PRs, and the chart with the 3-day ratio line." },
   { name: "metrics-7d", hash: "#metrics/period=7d", shows: "The last 7 days: one x-axis label a day." },
   { name: "metrics-30d", hash: "#metrics/period=30d", shows: "The last 30 days: a label every fifth day." },
