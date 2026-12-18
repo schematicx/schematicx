@@ -20,9 +20,9 @@ const MAX_MISMATCH = 0.02;
 const KNOWN_DRIFT = {
   // Its design also lacks the poller's second label (#93) until #151: 0.18% on arm64, 0.25% on x86_64.
   "work-items-empty": 0.5,
-  // Until the old client becomes the design: the old Issues page's rows and filter row differ from Go's design (2.259%
-  // here; CI's log was out of the build's reach, so its measure is taken as CI_MISMATCH_FACTOR's ×1.39, 3.14%).
-  "work-items-github-error": 4.71,
+  // Until the old client becomes the design: the old Issues page's rows and filter row differ from Go's design (2.873%
+  // in CI).
+  "work-items-github-error": 4.31,
   // Until the Work item page's port: its not-found title differs from the design's (0.061% in CI).
   "work-item-not-found": 0.09,
   // Until the Overview page's port: the running station's w-11 and w-14 chips differ from the design's (0.023% in CI).
