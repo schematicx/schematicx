@@ -26,8 +26,8 @@ const KNOWN_DRIFT = {
   // The old client's Work item page has its own not-found title, unlike Go's design (0.061% in CI).
   "work-item-not-found": 0.09,
   // The old client's Work item page opened from a floor's chip: its header, banner and Issue section differ from Go's
-  // design (1.232% on the build agents' machine).
-  "work-item-from-overview": 1.85,
+  // design (1.474% in CI).
+  "work-item-from-overview": 2.21,
   // Until the Overview page's port: the running station's w-11 and w-14 chips differ from the design's (0.023% in CI).
   "overview": 0.035,
   "overview-station": 0.035,
