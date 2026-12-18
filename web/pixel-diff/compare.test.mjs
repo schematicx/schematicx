@@ -308,6 +308,7 @@ describe("playing steps", () => {
     // Then
     assert.deepEqual({ opened, filled: page.filled }, { opened: ["#new"], filled: { nameInput: "payments" } });
   });
+
   test("Given a type step and a wait step on its result When playing them Then the result is awaited until it shows", async () => {
     // Given
     const { page, resolve } = fakePage();

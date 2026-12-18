@@ -12,8 +12,9 @@ const floorHit = (hit) => ({
 });
 
 // States of design/refs/old-client.html, the old client's fixture page. Both pages open with the state's scene and no
-// route and reach the state by its steps: { click: target, arg? }, { hover: target, arg? }, { type: text, into: target }
-// { wait: target, arg? } (until it shows), { gone: target, arg? } (until none is left) and { goto: hash }. `route` and `expect` name the old design's route; the ported compare does not use them.
+// route and reach the state by its steps: { click: target, arg? }, { hover: target, arg? }, { type: text, into: target },
+// { wait: target, arg? } (until it shows), { gone: target, arg? } (until none is left) and { goto: hash }.
+// `route` and `expect` name the old design's route; the ported compare does not use them.
 // Both pages are old-style fixture pages, so every target is the old harness's live-side selector.
 export const targets = {
   account: (page) => page.getByRole("button", { name: "Account menu" }),
