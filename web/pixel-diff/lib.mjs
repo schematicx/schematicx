@@ -45,8 +45,11 @@ export function liveAddress(url, { scene, route = "" }) {
   return (scene?.length ? `${url}?scene=${scene.map(encodeURIComponent).join(",")}` : url) + route;
 }
 
-// The target a click, hover or type step acts on; a goto step has none.
-export const stepTarget = (step) => (step.type !== undefined ? step.into : (step.click ?? step.hover));
+// The target a click, hover, type, wait or gone step acts on; a goto step has none.
+export const stepTarget = (step) => (step.type !== undefined ? step.into : (step.click ?? step.hover ?? step.wait ?? step.gone));
+
+// A wait or gone step holds the shot until a type step's result is on screen, which can lag the typing under load.
+const STEP_WAIT_MS = 10_000;
 
 // Runs a state's steps on one page. `resolve(name, arg)` gives a step's locator and `goto(hash)` reopens the page there.
 export async function playSteps(steps, resolve, goto) {
@@ -57,6 +60,8 @@ export async function playSteps(steps, resolve, goto) {
     }
     const target = resolve(stepTarget(step), step.arg);
     if (step.type !== undefined) await target.fill(step.type);
+    else if (step.wait !== undefined) await target.first().waitFor({ state: "visible", timeout: STEP_WAIT_MS });
+    else if (step.gone !== undefined) await target.first().waitFor({ state: "detached", timeout: STEP_WAIT_MS });
     else if (step.hover !== undefined) await target.hover();
     else await target.click();
   }
@@ -95,12 +100,12 @@ function invalid(file, message) {
 
 const isText = (value) => typeof value === "string" && value !== "";
 
-// A step's problem as a phrase, or null when it is a known click, hover, type or goto step.
+// A step's problem as a phrase, or null when it is a known click, hover, type, wait, gone or goto step.
 function stepProblem(step, known) {
   if (typeof step !== "object" || step === null) return "is not an object";
   if (step.goto !== undefined) return typeof step.goto === "string" && step.goto.startsWith("#") ? null : 'has a goto that is not a hash such as "#new"';
-  const kinds = ["click", "hover", "type"].filter((kind) => step[kind] !== undefined);
-  if (kinds.length !== 1) return "is not one of a click, hover, type or goto step";
+  const kinds = ["click", "hover", "type", "wait", "gone"].filter((kind) => step[kind] !== undefined);
+  if (kinds.length !== 1) return "is not one of a click, hover, type, wait, gone or goto step";
   if (step.type !== undefined && typeof step.type !== "string") return "has a type that is not text";
   const name = stepTarget(step);
   if (!isText(name)) return `has no target for its ${kinds[0]}`;

@@ -224,7 +224,18 @@ export const targets = { floor: () => null };`);
     const loading = loadStateSet(file);
 
     // Then
-    await assert.rejects(loading, /step 0 is not one of a click, hover, type or goto step/);
+    await assert.rejects(loading, /step 0 is not one of a click, hover, type, wait, gone or goto step/);
+  });
+
+  test("Given a wait step on a target the set does not define When loading the state set Then it is rejected naming the target", async () => {
+    // Given
+    const file = withStep("unknown-wait", { wait: "nowhere" });
+
+    // When
+    const loading = loadStateSet(file);
+
+    // Then
+    await assert.rejects(loading, /lift.*step 0 names the unknown target nowhere/);
   });
 
   test("Given a goto step whose value is not a hash When loading the state set Then it is rejected", async () => {
@@ -243,8 +254,9 @@ describe("playing steps", () => {
   const VIEWPORT = { width: 1440, height: 900 };
 
   // A stand-in for a browser page: a click or hover leaves the pointer over its target, a mouse move takes it away.
+  // A wait on a target settles only when the test releases it, as a browser's does when the page reaches the state.
   const fakePage = () => {
-    const page = { hovered: null, filled: {}, mouse: { move: async () => (page.hovered = null) } };
+    const page = { hovered: null, filled: {}, pending: [], mouse: { move: async () => (page.hovered = null) } };
     const resolve = (name, arg) => {
       const id = arg === undefined ? name : `${name}-${arg}`;
       return {
@@ -252,6 +264,9 @@ describe("playing steps", () => {
         click: async () => (page.hovered = id),
         hover: async () => (page.hovered = id),
         fill: async (text) => (page.filled[id] = text),
+        first: () => ({
+          waitFor: ({ state }) => new Promise((release) => page.pending.push({ on: `${id} ${state}`, release })),
+        }),
       };
     };
     return { page, resolve };
@@ -295,6 +310,39 @@ describe("playing steps", () => {
 
     // Then
     assert.deepEqual({ opened, filled: page.filled }, { opened: ["#new"], filled: { nameInput: "payments" } });
+  });
+
+  // Plays the steps up to the first held wait and returns what that wait is on and what the page shows meanwhile.
+  const playUntilHeld = async (steps) => {
+    const { page, resolve } = fakePage();
+    const playing = playSteps(steps, resolve, noGoto);
+    while (page.pending.length === 0) await new Promise(setImmediate);
+    const held = { on: page.pending[0].on, hoveredWhileHeld: page.hovered };
+    page.pending[0].release();
+    await playing;
+    return { ...held, hoveredAfter: page.hovered };
+  };
+
+  test("Given a wait step on the search's result before a click When playing them Then the click waits until the result shows", async () => {
+    // Given
+    const steps = [{ type: "zzz", into: "issuesSearch" }, { wait: "issuesEmpty" }, { click: "issuesRow", arg: "12" }];
+
+    // When
+    const played = await playUntilHeld(steps);
+
+    // Then
+    assert.deepEqual(played, { on: "issuesEmpty visible", hoveredWhileHeld: null, hoveredAfter: "issuesRow-12" });
+  });
+
+  test("Given a gone step on the rows the search filters out before a click When playing them Then the click waits until none is left", async () => {
+    // Given
+    const steps = [{ type: "seat", into: "issuesSearch" }, { gone: "issuesRowWithout", arg: "seat" }, { click: "issuesRow", arg: "12" }];
+
+    // When
+    const played = await playUntilHeld(steps);
+
+    // Then
+    assert.deepEqual(played, { on: "issuesRowWithout-seat detached", hoveredWhileHeld: null, hoveredAfter: "issuesRow-12" });
   });
 });
 
@@ -368,6 +416,24 @@ describe("design/refs/old-client.html state set", () => {
     assert.equal(states.length, 112);
     assert.deepEqual(
       baseTargets.filter((name) => typeof targets[name] !== "function"),
+      [],
+    );
+  });
+
+  test("Given the old client's states that type into a page's search When looking at their steps Then each waits on its result after the typing", async () => {
+    // Given
+    const { states } = await loadStateSet(path.join(here, "states", "old-client.mjs"));
+    const searching = states.filter((state) => state.steps.some((step) => step.into?.endsWith("Search")));
+
+    // When
+    const unwaited = searching.filter((state) => {
+      const lastType = state.steps.findLastIndex((step) => step.type !== undefined);
+      return !state.steps.slice(lastType + 1).some((step) => step.wait !== undefined || step.gone !== undefined);
+    });
+
+    // Then
+    assert.deepEqual(
+      unwaited.map((state) => state.name),
       [],
     );
   });

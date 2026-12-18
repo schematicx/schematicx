@@ -12,8 +12,9 @@ const floorHit = (hit) => ({
 });
 
 // States of design/refs/old-client.html, the old client's fixture page. Both pages open with the state's scene and no
-// route and reach the state by its steps: { click: target, arg? }, { hover: target, arg? }, { type: text, into: target }
-// and { goto: hash }. `route` and `expect` name the old design's route; the ported compare does not use them.
+// route and reach the state by its steps: { click: target, arg? }, { hover: target, arg? }, { type: text, into: target },
+// { wait: target, arg? } (until it shows), { gone: target, arg? } (until none is left) and { goto: hash }.
+// `route` and `expect` name the old design's route; the ported compare does not use them.
 // Both pages are old-style fixture pages, so every target is the old harness's live-side selector.
 export const targets = {
   account: (page) => page.getByRole("button", { name: "Account menu" }),
@@ -27,11 +28,13 @@ export const targets = {
   ticketChip: (page, _side, number) => page.getByTestId(`chip-${number}`),
   inboxTile: (page) => page.getByTestId("inbox-tile"),
   inboxSearch: (page) => page.getByTestId("inbox-search"),
+  inboxEmpty: (page) => page.getByTestId("inbox-empty"),
   // The page keys rows by the floor ref (`inbox-row-B-57`), the design by the issue number (`inbox-row-57`).
   inboxRow: (page, _side, number) => page.locator(`[data-testid="inbox-row-${number}"], [data-testid$="-${number}"][data-testid^="inbox-row-"]`).first(),
   prsButton: (page) => page.getByTestId("nav-prs"),
   prsPageRow: (page, _side, number) => page.getByTestId(`pr-row-${number}`),
   prsSearch: (page) => page.getByTestId("prs-search"),
+  prsEmpty: (page) => page.getByTestId("prs-empty"),
   prsStatusButton: (page) => page.getByTestId("prs-status"),
   prsStatusItem: (page, _side, key) => page.getByTestId(`prs-status-${key}`),
   prsFloorButton: (page) => page.getByTestId("prs-floor"),
@@ -57,6 +60,8 @@ export const targets = {
     },
   }),
   issuesSearch: (page) => page.getByTestId("issues-search"),
+  issuesEmpty: (page) => page.getByTestId("issues-empty"),
+  issuesRowWithout: (page, _side, text) => page.locator('[data-testid^="issue-row-"]').filter({ hasNotText: text }),
   issuesStatusButton: (page) => page.getByTestId("issues-status"),
   issuesStatusItem: (page, _side, key) => page.getByTestId(`issues-status-${key}`),
   issuesFloorButton: (page) => page.getByTestId("issues-floor"),
@@ -89,6 +94,8 @@ export const targets = {
   activityEventButton: (page) => page.getByTestId("activity-event"),
   activityEventItem: (page, _side, kind) => page.getByTestId(`activity-event-${kind}`),
   activitySearch: (page) => page.getByTestId("activity-search"),
+  activityEmpty: (page) => page.getByTestId("activity-empty"),
+  activityRowWithout: (page, _side, text) => page.getByTestId("activity-row").filter({ hasNotText: text }),
   activityRow: (page, _side, number) =>
     page.getByTestId("activity-row").filter({ has: page.locator(".ac-id", { hasText: new RegExp(`^(#|[A-Z]-)${number}$`) }) }).first(),
   metricsButton: (page) => page.getByTestId("nav-metrics"),
@@ -247,7 +254,7 @@ const states = [
     { click: "prsSortItem", arg: "biggest" },
     { click: "prsSortButton" },
   ]),
-  prsState("prs-search-empty", "#prs/q=zzz", [{ type: "zzz", into: "prsSearch" }]),
+  prsState("prs-search-empty", "#prs/q=zzz", [{ type: "zzz", into: "prsSearch" }, { wait: "prsEmpty" }]),
   { name: "ticket-118", route: "#ticket/118", expect: "page-ticket", steps: [{ goto: "#work-item/118" }] },
   { name: "ticket-140", route: "#work-item/C-19", expect: "page-ticket", steps: [{ goto: "#work-item/140" }] },
   { name: "ticket-42", route: "#work-item/C-5", expect: "page-ticket", steps: [{ goto: "#work-item/42" }] },
@@ -310,7 +317,7 @@ const states = [
     steps: [{ goto: "#work-item/127" }],
   },
   { name: "inbox", route: "#inbox", expect: "page-inbox", steps: [{ click: "inboxTile" }] },
-  { name: "inbox-empty", route: "#inbox/q=zzz", expect: "page-inbox", steps: [{ click: "inboxTile" }, { type: "zzz", into: "inboxSearch" }] },
+  { name: "inbox-empty", route: "#inbox/q=zzz", expect: "page-inbox", steps: [{ click: "inboxTile" }, { type: "zzz", into: "inboxSearch" }, { wait: "inboxEmpty" }] },
   // A jump: the design opens it with no back=, and both pages start its path at Work items.
   { name: "ticket-57-from-inbox", route: "#work-item/57", expect: "page-ticket", steps: [{ click: "inboxTile" }, { click: "inboxRow", arg: "57" }] },
   { name: "new-default", route: "#new", expect: "page-new", steps: [{ goto: "#new" }] },
@@ -337,8 +344,8 @@ const states = [
   // ref-0032: a row's second line names its agent, Review (2) · Working.
   { ...issuesState("issues-running-agents", "#issues/state=run", [runPill]), scene: ["agents"] },
   issuesState("issues-done", "#issues/state=done", [{ click: "issuesPill", arg: "done" }]),
-  issuesState("issues-search", "#issues/state=run/q=seat", [runPill, { type: "seat", into: "issuesSearch" }]),
-  issuesState("issues-search-empty", "#issues/q=zzz", [{ type: "zzz", into: "issuesSearch" }]),
+  issuesState("issues-search", "#issues/state=run/q=seat", [runPill, { type: "seat", into: "issuesSearch" }, { gone: "issuesRowWithout", arg: "seat" }]),
+  issuesState("issues-search-empty", "#issues/q=zzz", [{ type: "zzz", into: "issuesSearch" }, { wait: "issuesEmpty" }]),
   issuesState("issues-station", "#issues/state=run/station=review", [
     runPill,
     { click: "issuesStationButton" },
@@ -366,8 +373,8 @@ const states = [
     eventItem("need"),
     ...period("30d"),
   ]),
-  activityState("activity-search", "#activity/q=invoices", [{ type: "invoices", into: "activitySearch" }]),
-  activityState("activity-empty", "#activity/q=zzz", [{ type: "zzz", into: "activitySearch" }]),
+  activityState("activity-search", "#activity/q=invoices", [{ type: "invoices", into: "activitySearch" }, { gone: "activityRowWithout", arg: "invoices" }]),
+  activityState("activity-empty", "#activity/q=zzz", [{ type: "zzz", into: "activitySearch" }, { wait: "activityEmpty" }]),
   metricsState("metrics", "#metrics", []),
   frameState("frame-issues", issuesState("issues", "#issues", [])),
   frameState("frame-overview", { route: "#overview", expect: "building", steps: [{ click: "overviewButton" }] }),
