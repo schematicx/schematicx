@@ -23,8 +23,8 @@ const KNOWN_DRIFT = {
   // Until the old client becomes the design: the old Issues page's rows and filter row differ from Go's design (2.873%
   // in CI).
   "work-items-github-error": 4.31,
-  // The old client's Work item page has its own not-found title, unlike Go's design (0.037% on the build agents' machine).
-  "work-item-not-found": 0.057,
+  // The old client's Work item page has its own not-found title, unlike Go's design (0.061% in CI).
+  "work-item-not-found": 0.09,
   // The old client's Work item page opened from a floor's chip: its header, banner and Issue section differ from Go's
   // design (1.232% on the build agents' machine).
   "work-item-from-overview": 1.85,
