@@ -11,7 +11,7 @@ import {
 } from "react";
 import type { FactoryWire, MapStationWire, WorkItemWire } from "../types";
 import { buildingView, fitBuilding, glowDelays, workItemDot, type BlockView } from "../lib/building";
-import { overviewHash, workItemFromMapHash } from "../lib/overviewRoute";
+import { overviewHash, workItemFromOverviewHash } from "../lib/overviewRoute";
 import { findFromHash, hashWithFind, matchesFind } from "../lib/search";
 import { clampZoom, DRAG_THRESHOLD, ZOOM_STEP } from "../lib/zoom";
 import { ZoomControl } from "./ZoomControl";
@@ -48,7 +48,7 @@ function StationCard({ floorKey, block, rowFind }: { floorKey: string; block: Bl
             key={workItem.id}
             className={`bld-row${rowFind(workItem)}`}
             data-testid={`station-row-${workItem.id}`}
-            href={workItemFromMapHash(workItem.id, floorKey)}
+            href={workItemFromOverviewHash(workItem.id, "building")}
             onClick={keepToRow}
             onKeyDown={keepToRow}
           >
@@ -325,6 +325,8 @@ export function Building({ floors, zoom = null, find = "" }: { floors: BuildingF
                     <title>{block.title}</title>
                   </polygon>
                 ))}
+                {/* After the faces and blocks and before the station targets, so a station still takes its own pointer. */}
+                <polygon className="bld-hit" data-testid={`bld-hit-${floor.key}`} points={floor.hit} />
                 {floor.blocks.map((block, blockIndex) => {
                   if (!block.dot) return null;
                   const cx = block.dotX.toFixed(1);

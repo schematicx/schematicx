@@ -102,8 +102,9 @@ const LIVE = {
   },
 };
 
-// The Issues page's port replaced Go's Work items page, so these states of the design no longer describe the client.
-export const REPLACED = ["work-items", "work-items-search", "work-items-search-empty"];
+// The ports of the Issues page and of the work item page replaced Go's Work items and work item pages, so these
+// states of the design no longer describe the client.
+export const REPLACED = ["work-items", "work-items-search", "work-items-search-empty", "work-item-running", "work-item-done", "work-item-failed"];
 
 // A route's `clock` fixes both pages' time for its state, so date-bound samples such as the Metrics page's hold still.
 export default routes.filter((route) => !REPLACED.includes(route.name)).map((route) => ({

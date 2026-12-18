@@ -40,11 +40,11 @@ import {
 } from "./sample";
 import { sampleUsage, USAGE_FACTORIES } from "./usage";
 import { sampleActivity } from "./activity";
-import { OLD_FACTORIES, oldWorkItemAnswers, oldWorkItems, type OldScene } from "./oldWorld";
+import { isOldWorkItemAddress, OLD_FACTORIES, oldFactoryAnswers, oldWorkItemAnswers, oldWorkItems, type OldScene } from "./oldWorld";
 import { oldActivity } from "./oldActivity";
 
-// Which work items and factories the server lists: Go's sample, or the old client's fixture world.
-type World = "go" | "old";
+/** Which work items and factories the server lists: Go's sample, or the old client's fixture world. */
+export type World = "go" | "old";
 
 const SIGN_IN_ANSWERS: Record<string, Answer> = {
   wrong: { status: 401 },
@@ -191,10 +191,19 @@ function openedFromActivity(route: Route): boolean {
   return route.page === "work-item" && route.params.back === "activity";
 }
 
+// A work item addressed as the old world addresses its own, by issue number or floor ref; Go's sample ids are `w-<n>`.
+function oldWorkItemRoute(route: Route): boolean {
+  return route.page === "work-item" && route.id !== undefined && isOldWorkItemAddress(route.id);
+}
+
+function oldWorkItemAnswer(route: Route, old: OldWorld): Record<string, Answer> {
+  return route.page === "work-item" && route.id !== undefined ? oldWorkItemAnswers([route.id], old.scenes, old.pageStart) : {};
+}
+
 // The Activity page's rows open their work items, so its server answers each of them as their own page would.
-function activityAnswers(route: Route, world: World): Record<string, Answer> {
+function activityAnswers(route: Route, world: World, old: OldWorld): Record<string, Answer> {
   if (route.page !== "activity" && !openedFromActivity(route)) return {};
-  if (world === "old") return oldWorkItemAnswers(new Set(oldActivity(Date.now()).events.map((event) => event.workItem)));
+  if (world === "old") return oldWorkItemAnswers(new Set(oldActivity(Date.now()).events.map((event) => event.workItem)), old.scenes, old.pageStart);
   const ids = new Set(sampleActivity(Date.now()).events.map((event) => event.workItem));
   return Object.assign({}, ...[...ids].map((id) => workItemAnswer({ page: "work-item", id, params: {}, flags: new Set() })));
 }
@@ -220,7 +229,7 @@ function listItems(route: Route): WorkItemSummary[] {
   return [...(route.flags.has("scheduled") ? [SCHEDULED_ITEM] : []), ...(route.page === "inbox" || route.page === "issues" ? [WAITING_ITEM] : []), ...WORK_ITEMS];
 }
 
-function workItemsAnswer(route: Route, world: World, scenes: readonly OldScene[]): Answer {
+function workItemsAnswer(route: Route, world: World, { scenes }: OldWorld): Answer {
   const items = world === "old" ? oldWorkItems(scenes) : listItems(route).map(toListWire);
   const body: WorkItemsResponse = {
     items: route.flags.has("empty") ? [] : items,
@@ -358,15 +367,27 @@ const OLD_WORLD_PAGES = ["issues", "inbox", "prs", "activity"];
  * On `#issues`, `#inbox`, `#prs` and `#activity` GET /api/work-items and GET /api/factories answer the old client's
  * fixture world (oldWorkItems on the floors OLD_FACTORIES), and GET /api/activity its sample history (oldActivity), so
  * the Issues, Inbox, Pull requests and Activity pages match design/refs/old-client.html. On `#activity` each work item
- * of that history answers too, so a row opens its page, and `#work-item/<id>/back=activity` answers the same. The ported compare opens the page with no route and clicks the
- * Issues link, the Inbox tile, the Pull requests link or the Activity link, and the page builds a new server on every
- * hashchange unless sameServer holds, so the click gets it.
+ * of that history answers too, so a row opens its page, and `#work-item/<id>/back=activity` answers the same. A work item
+ * addressed by its issue number or floor ref (`#work-item/118`, `#work-item/M-9`) answers from the old world too, its
+ * agents, pull requests, sub-issues and fail reason as the old world has them, and 404 for one it lacks. The ported
+ * compare opens the page with no route and clicks the Issues link, the Inbox tile, the Pull requests link or the
+ * Activity link, and the page builds a new server on every hashchange unless sameServer holds, so the click gets it.
  * The old world's `scenes` vary it there as the old page's do: `agents` puts #118's second Review agent to work, and
- * `prs-only` keeps only #140's and #118's of core's PRs.
+ * `prs-only` keeps only #140's and #118's of core's PRs, and `spawns-back` gives #12 Review spawns, one of them still out.
+ * With `overviewWorld` "old", `#overview` answers the old world too: the building and each floor's map of its floors
+ * (oldFactoryAnswers), so their rows and chips open the old world's work items. The ported compare asks for it.
+ * A run the old world starts with the page starts at `pageStart` (UTC RFC 3339), by default the old world's clock.
  * Every other page answers the Go sample, as goSampleApi does.
  */
-export function fakeApi(route: Route, scenes: readonly OldScene[] = []): Api {
-  return OLD_WORLD_PAGES.includes(route.page) || openedFromActivity(route) ? fakeServer(route, "old", scenes) : fakeServer(route, "go");
+export function fakeApi(route: Route, scenes: readonly OldScene[] = [], { overviewWorld = "go", pageStart }: FakeApiOptions = {}): Api {
+  const old = OLD_WORLD_PAGES.includes(route.page) || openedFromActivity(route) || oldWorkItemRoute(route) || (overviewWorld === "old" && route.page === "overview");
+  return old ? fakeServer(route, "old", { scenes, pageStart }) : fakeServer(route, "go");
+}
+
+/** How fakeApi's old world is asked for beyond its scenes. */
+export interface FakeApiOptions {
+  overviewWorld?: World;
+  pageStart?: string;
 }
 
 /**
@@ -389,7 +410,13 @@ export function goSampleApi(route: Route): Api {
   return fakeServer(route, "go");
 }
 
-function fakeServer(route: Route, world: World, scenes: readonly OldScene[] = []): Api {
+// The old world's scenes, and when a run that began with the page started; undefined is the old world's clock.
+interface OldWorld {
+  scenes: readonly OldScene[];
+  pageStart?: string;
+}
+
+function fakeServer(route: Route, world: World, old: OldWorld = { scenes: [] }): Api {
   const state = route.params.state;
   return createApi(
     strictFetch({
@@ -397,16 +424,13 @@ function fakeServer(route: Route, world: World, scenes: readonly OldScene[] = []
       "POST /api/session": (state !== undefined && Object.hasOwn(SIGN_IN_ANSWERS, state) && SIGN_IN_ANSWERS[state]) || {
         status: 204,
       },
-      "GET /api/work-items": workItemsAnswer(route, world, scenes),
+      "GET /api/work-items": workItemsAnswer(route, world, old),
       "GET /api/usage": () => usageAnswer(),
       "GET /api/activity": activityAnswer(world),
       "GET /api/factories": world === "old" ? { status: 200, body: OLD_FACTORIES } : factoriesAnswer(route),
-      ...factoryMapAnswers(),
-      ...definitionAnswers(route),
-      ...layoutAnswers(route),
-      ...unknownFactoryAnswer(route),
-      ...workItemAnswer(route),
-      ...activityAnswers(route, world),
+      ...(world === "old" ? oldFactoryAnswers(old.scenes) : { ...factoryMapAnswers(), ...definitionAnswers(route), ...layoutAnswers(route), ...unknownFactoryAnswer(route) }),
+      ...(world === "old" ? oldWorkItemAnswer(route, old) : workItemAnswer(route)),
+      ...activityAnswers(route, world, old),
     }),
     quietStreams(route.flags.has("offline")),
   );

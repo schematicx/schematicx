@@ -294,11 +294,10 @@ function MapPage({ api, factory, factories, factoryKey, initialZoom, initialStat
           </a>
         </div>
         {pending ? <PendingNote factory={factory.name} edit={pending} /> : note?.kind === "saved" && <SavedNote withPanel={selectedStation !== undefined} />}
-        <StationMapView map={map} factoryKey={factory.key} workItems={factory.workItems} view={view} selected={selected} onSelectStation={select} />
+        <StationMapView map={map} workItems={factory.workItems} view={view} selected={selected} onSelectStation={select} />
         {selectedStation && (
           <StationPanel
             title={selectedStation.title}
-            factoryKey={factory.key}
             startsOn={selectedStation.startsOn}
             workItems={factory.workItems.filter((item) => item.station === selectedStation.name)}
             editHref={overviewHash(factory.key, null, selectedStation.name, { raw: false, promptEdit: false })}

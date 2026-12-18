@@ -83,8 +83,8 @@ async function settledActivity(events: ActivityEvent[]) {
   if (events.length > 0) await waitFor(() => expect(screen.getAllByTestId(/^activity-bar-\d+$/).some((b) => !b.className.split(" ").includes("zero"))).toBe(true));
 }
 
-// Go heads a work item from an issue with `#<issue> <title>`.
-const opened = (heading: string) => screen.queryByTestId("work-item-title")?.textContent === heading;
+// The work item page heads a work item with `<ref> <title>`.
+const opened = (heading: string) => document.querySelector(".ticket-head-title")?.textContent === heading;
 const barText = () => [...screen.getByTestId("breadcrumb").querySelectorAll("[data-testid^='crumb-']")].map((crumb) => crumb.textContent).join(" › ");
 const currentNavRows = () => document.querySelectorAll('.nav-row[aria-current="true"], .inbox-tile[aria-current="true"]').length;
 const clickRow = async () => {
@@ -140,7 +140,7 @@ describe("Activity across floors", () => {
     await clickRow();
 
     // Then
-    await waitFor(() => expect(opened("#118 Prorate seat changes mid-cycle")).toBe(true));
+    await waitFor(() => expect(opened("C-118 Prorate seat changes mid-cycle")).toBe(true));
     expect(window.location.hash).toBe("#work-item/C-118/back=activity");
   });
 
@@ -153,7 +153,7 @@ describe("Activity across floors", () => {
     await clickRow();
 
     // Then
-    await waitFor(() => expect(opened(`#57 ${BUGS_TITLE}`)).toBe(true));
+    await waitFor(() => expect(opened(`B-57 ${BUGS_TITLE}`)).toBe(true));
     expect(window.location.hash).toBe("#work-item/B-57/back=activity");
   });
 
@@ -169,7 +169,7 @@ describe("Activity across floors", () => {
     await clickRow();
 
     // Then
-    await waitFor(() => expect(barText()).toBe(`Activity › #57 ${BUGS_TITLE}`));
+    await waitFor(() => expect(barText()).toBe(`Activity › B-57 ${BUGS_TITLE}`));
     expect(window.location.hash).toBe("#work-item/B-57/back=activity");
     expect(currentNavRows()).toBe(0);
   });
@@ -197,7 +197,7 @@ describe("Activity across floors", () => {
     // Given
     window.location.hash = "#work-item/C-118/back=activity";
     await mountWorld([happened(T0 - HOUR)]);
-    await waitFor(() => expect(opened("#118 Prorate seat changes mid-cycle")).toBe(true));
+    await waitFor(() => expect(opened("C-118 Prorate seat changes mid-cycle")).toBe(true));
     const shownBar = barText();
 
     // When
@@ -205,7 +205,7 @@ describe("Activity across floors", () => {
 
     // Then
     expect(await screen.findByTestId("page-activity")).toBeTruthy();
-    expect(shownBar).toBe("Activity › #118 Prorate seat changes mid-cycle");
+    expect(shownBar).toBe("Activity › C-118 Prorate seat changes mid-cycle");
     expect(window.location.hash).toBe("#activity");
   });
 
@@ -217,8 +217,8 @@ describe("Activity across floors", () => {
     await mountWorld([happened(T0 - HOUR)]);
 
     // Then
-    await waitFor(() => expect(opened("#118 Prorate seat changes mid-cycle")).toBe(true));
-    expect(barText()).toBe("Work items › #118 Prorate seat changes mid-cycle");
+    await waitFor(() => expect(opened("C-118 Prorate seat changes mid-cycle")).toBe(true));
+    expect(barText()).toBe("Work items › C-118 Prorate seat changes mid-cycle");
     expect(currentNavRows()).toBe(0);
   });
 
@@ -241,7 +241,7 @@ describe("Activity across floors", () => {
     await waitFor(() => expect(window.location.hash.startsWith("#work-item/C-140")).toBe(true));
   };
 
-  it("Given #118 opened from Activity When #140 is opened from the sidebar search Then the hash names no origin and the breadcrumb reads Work items › #140", async () => {
+  it("Given #118 opened from Activity When #140 is opened from the sidebar search Then the hash names Work items and the breadcrumb reads Work items › C-140", async () => {
     // Given
     window.location.hash = "#activity";
     await mountWorld([happened(T0 - HOUR)]);
@@ -251,17 +251,17 @@ describe("Activity across floors", () => {
     await openFromSearch("#140", "search-result-C-140");
 
     // Then
-    await waitFor(() => expect(barText()).toBe("Work items › #140 Export invoices as CSV"));
-    expect(window.location.hash).toBe("#work-item/C-140");
+    await waitFor(() => expect(barText()).toBe("Work items › C-140 Export invoices as CSV"));
+    expect(window.location.hash).toBe("#work-item/C-140/back=issues");
   });
 
-  it("Given #140 opened from the search on #57 opened from a filtered Activity When Esc is pressed Then the Work items page shows, not Activity", async () => {
+  it("Given #140 opened from the search on #57 opened from a filtered Activity When Esc is pressed Then the Work items page shows at #issues, not Activity", async () => {
     // Given
     window.location.hash = SEARCHED_57;
     await mountWorld([event57()]);
     await clickRow();
     await openFromSearch("#140", "search-result-C-140");
-    await waitFor(() => expect(opened("#140 Export invoices as CSV")).toBe(true));
+    await waitFor(() => expect(opened("C-140 Export invoices as CSV")).toBe(true));
     (document.activeElement as HTMLElement | null)?.blur();
 
     // When
@@ -269,10 +269,10 @@ describe("Activity across floors", () => {
 
     // Then
     expect(await screen.findByTestId("page-issues")).toBeTruthy();
-    expect(window.location.hash).toBe("#work-items");
+    expect(window.location.hash).toBe("#issues");
   });
 
-  it("Given the route #work-item/118 When #140 is opened from the sidebar search Then the breadcrumb starts at Work items", async () => {
+  it("Given the route #work-item/118 When #140 is opened from the sidebar search Then the hash names Work items and the breadcrumb starts at Work items", async () => {
     // Given
     window.location.hash = "#work-item/C-118";
     await mountWorld([]);
@@ -281,12 +281,12 @@ describe("Activity across floors", () => {
     await openFromSearch("#140", "search-result-C-140");
 
     // Then
-    await waitFor(() => expect(opened("#140 Export invoices as CSV")).toBe(true));
-    expect(window.location.hash).toBe("#work-item/C-140");
-    expect(barText()).toBe("Work items › #140 Export invoices as CSV");
+    await waitFor(() => expect(opened("C-140 Export invoices as CSV")).toBe(true));
+    expect(window.location.hash).toBe("#work-item/C-140/back=issues");
+    expect(barText()).toBe("Work items › C-140 Export invoices as CSV");
   });
 
-  it("Given the Activity page When #140 is opened from the sidebar search Then the hash does not name Activity as the way back", async () => {
+  it("Given the Activity page When #140 is opened from the sidebar search Then the hash names Work items, not Activity, as the way back", async () => {
     // Given
     window.location.hash = "#activity";
     await mountWorld([]);
@@ -295,10 +295,10 @@ describe("Activity across floors", () => {
     await openFromSearch("#140", "search-result-C-140");
 
     // Then
-    expect(window.location.hash).toBe("#work-item/C-140");
+    expect(window.location.hash).toBe("#work-item/C-140/back=issues");
   });
 
-  it("Given the Issues page When #140 is opened from the sidebar search Then the breadcrumb leads back to Work items", async () => {
+  it("Given the Issues page When #140 is opened from the sidebar search Then the hash names Issues as the way back", async () => {
     // Given
     window.location.hash = "#issues";
     await mountWorld([]);
@@ -307,8 +307,8 @@ describe("Activity across floors", () => {
     await openFromSearch("#140", "search-result-C-140");
 
     // Then
-    await waitFor(() => expect(barText()).toBe("Work items › #140 Export invoices as CSV"));
-    expect(window.location.hash).toBe("#work-item/C-140");
+    await waitFor(() => expect(barText()).toBe("Work items › C-140 Export invoices as CSV"));
+    expect(window.location.hash).toBe("#work-item/C-140/back=issues");
   });
 
   it("Given acme/layout-studio's open ticket 39 and an event of example-org/schematicx's closed ticket 39 When its row is clicked Then layout-studio's 39 does not open", async () => {

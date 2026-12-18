@@ -25,7 +25,8 @@ export const targets = {
   moreVisits: (page) => page.getByText(/^\d+ more visits$/).first(),
   overviewRow: (page) => page.getByRole("button", { name: /^Factory Overview\b/ }).first(),
   prsRow: (page) => page.getByRole("button", { name: /^Pull requests\b/ }).first(),
-  ticketChip: (page, _side, number) => page.getByTestId(`chip-${number}`),
+  // The page keys chips by the floor ref (`chip-C-118`), the design by the issue number (`chip-118`).
+  ticketChip: (page, _side, number) => page.locator(`[data-testid="chip-${number}"], [data-testid^="chip-"][data-testid$="-${number}"]`).first(),
   inboxTile: (page) => page.getByTestId("inbox-tile"),
   inboxSearch: (page) => page.getByTestId("inbox-search"),
   inboxEmpty: (page) => page.getByTestId("inbox-empty"),

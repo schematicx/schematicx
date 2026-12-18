@@ -137,7 +137,7 @@ describe("Pull requests across floors", () => {
     await screen.findByTestId("pr-list");
   };
   // Go heads a work item from an issue with `#<issue> <title>`.
-  const opened = async (heading: string) => (await screen.findByTestId("work-item-title")).textContent === heading;
+  const opened = async (heading: string) => (await screen.findByTestId("page-ticket")).querySelector(".ticket-head-title")?.textContent === heading;
   const crumbLabels = () => [...screen.getByTestId("breadcrumb").querySelectorAll("[data-testid^='crumb-']")].map((crumb) => crumb.textContent);
   const goTo = async (hash: string) => {
     window.location.hash = hash;
@@ -147,7 +147,7 @@ describe("Pull requests across floors", () => {
   const open140 = async () => {
     await openPrs();
     fireEvent.click(screen.getByTestId("pr-row-141"));
-    await screen.findByTestId("work-item-title");
+    await screen.findByTestId("page-ticket");
   };
 
   it("Given PRs on bugs, core and minimal and the route on Status All When the Pull requests row is clicked Then every row shows newest first across floors", async () => {
@@ -234,8 +234,8 @@ describe("Pull requests across floors", () => {
     fireEvent.click(screen.getByTestId("pr-row-141"));
 
     // Then
-    expect(await opened("#140 Export invoices as CSV")).toBe(true);
-    expect(screen.getByTestId("open-agent").textContent).toBe("Open Spec");
+    expect(await opened("C-140 Export invoices as CSV")).toBe(true);
+    expect(screen.getByRole("button", { name: "Open Spec" })).toBeTruthy();
   });
 
   it("Given ticket 57 open When the Pull requests row is clicked Then the hash is #prs", async () => {
@@ -274,7 +274,7 @@ describe("Pull requests across floors", () => {
     await goTo("#work-item/C-140/back=prs");
 
     // Then
-    expect(await opened("#140 Export invoices as CSV")).toBe(true);
+    expect(await opened("C-140 Export invoices as CSV")).toBe(true);
     expect(screen.queryByTestId("page-prs")).toBeNull();
     expect(crumbLabels()[0]).toBe("Pull requests");
   });

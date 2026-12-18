@@ -597,6 +597,8 @@ type workItemWire struct {
 	ID             string            `json:"id"`
 	Issue          int               `json:"issue"`
 	ScheduledBy    string            `json:"scheduledBy,omitempty"`
+	OpenedBy       string            `json:"openedBy,omitempty"`
+	OpenedAt       string            `json:"openedAt,omitempty"`
 	Title          string            `json:"title"`
 	Repo           string            `json:"repo"`
 	Factory        string            `json:"factory"`
@@ -708,11 +710,11 @@ func TestListWorkItems_AnswersTheStoredItemsNewestFirstWithReposLabelAndGitHub(t
 	want := workItemsResponse{
 		Items: []workItemWire{
 			{
-				ID: "G-2", Issue: 3, Title: "Newer", Repo: "acme/gadgets", Factory: "gizmo", Station: "review", Status: "running",
+				ID: "G-2", Issue: 3, OpenedBy: "octocat", OpenedAt: "2026-12-16T07:55:00Z", Title: "Newer", Repo: "acme/gadgets", Factory: "gizmo", Station: "review", Status: "running",
 				StartedAt: "2026-12-16T08:55:00Z", ElapsedSeconds: &elapsedNewer,
 			},
 			{
-				ID: "G-1", Issue: 7, Title: "Older", Repo: "acme/widgets", Factory: "gizmo", Station: "implement", Status: "running",
+				ID: "G-1", Issue: 7, OpenedBy: "octocat", OpenedAt: "2026-12-16T07:50:00Z", Title: "Older", Repo: "acme/widgets", Factory: "gizmo", Station: "implement", Status: "running",
 				StartedAt: "2026-12-16T08:50:00Z", ElapsedSeconds: &elapsedOlder,
 			},
 		},

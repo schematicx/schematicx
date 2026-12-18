@@ -197,11 +197,115 @@ describe("fakeApi on #prs", () => {
   });
 });
 
+describe("fakeApi spawns-back scene", () => {
+  it("Given the spawns-back scene When #issues reads its work items Then minimal's #12 has one Review spawn out", async () => {
+    // Given
+    const scenes: OldScene[] = ["spawns-back"];
+
+    // When
+    const list = await fakeApi(parseRoute("#issues"), scenes).getWorkItems();
+
+    // Then
+    if (list.kind !== "ok") throw new Error("#issues answered offline");
+    expect(list.list.wire.find((item) => item.id === "M-12")?.spawnStations).toEqual(["review"]);
+  });
+
+  it("Given the spawns-back scene When #12's page reads it Then Build waits on one of its three Review spawns, two back", async () => {
+    // Given
+    const scenes: OldScene[] = ["spawns-back"];
+
+    // When
+    const answer = await fakeApi(parseRoute("#work-item/M-12/back=issues"), scenes).getWorkItem("M-12");
+
+    // Then
+    if (answer.kind !== "ok") throw new Error(`#12 answered ${answer.kind}`);
+    const spawns = answer.wire.agents.filter((agent) => agent.parent !== undefined);
+    expect(spawns.map((agent) => [agent.station, agent.number, agent.status, agent.parent, agent.title])).toEqual([
+      ["review", 1, "done", { station: "build", number: 1 }, "Drop debug lines from the uploader"],
+      ["review", 2, "failed", { station: "build", number: 1 }, "Quiet the retry logger"],
+      ["review", 3, "running", { station: "build", number: 1 }, "Trim the request log"],
+    ]);
+    expect(answer.wire.waitingOnSpawns).toBe(1);
+    expect(answer.wire.run.startedAt).toBe("2026-11-02T10:08:00.000Z");
+  });
+
+  it("Given no scene When #12's page reads it Then Build has no spawns", async () => {
+    // Given
+    const scenes: OldScene[] = [];
+
+    // When
+    const answer = await fakeApi(parseRoute("#work-item/M-12"), scenes).getWorkItem("M-12");
+
+    // Then
+    if (answer.kind !== "ok") throw new Error(`#12 answered ${answer.kind}`);
+    expect(answer.wire.agents.some((agent) => agent.parent !== undefined)).toBe(false);
+    expect(answer.wire.waitingOnSpawns).toBe(0);
+  });
+});
+
+describe("fakeApi page start", () => {
+  it("Given a page started at 14:40 on 23 Nov When #118's page reads it Then its Review run, begun with the page, started then", async () => {
+    // Given
+    const pageStart = "2026-11-23T14:40:00.000Z";
+
+    // When
+    const answer = await fakeApi(parseRoute("#work-item/C-118/back=activity"), [], { pageStart }).getWorkItem("C-118");
+
+    // Then
+    if (answer.kind !== "ok") throw new Error(`#118 answered ${answer.kind}`);
+    expect(answer.wire.agents.at(-1)).toMatchObject({ station: "review", status: "running", startedAt: pageStart });
+  });
+});
+
+describe("fakeApi overview world", () => {
+  const openAt = async (api: ReturnType<typeof fakeApi>, key: string, station: string) => {
+    const map = await api.getFactoryMap(key);
+    if (map.kind !== "ok") throw new Error(`${key}'s map answered ${map.kind}`);
+    return map.map.workItemWires.filter((item) => item.station === station).map((item) => item.id);
+  };
+
+  it("Given the old world asked for the overview When #overview reads core's map Then #118 is at its Review", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview"), [], { overviewWorld: "old" });
+
+    // When
+    const atReview = await openAt(api, "core", "review");
+
+    // Then
+    expect(atReview).toEqual(["C-118"]);
+  });
+
+  it("Given the old world asked for the overview When #overview reads its factories Then they are the old world's floors", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview"), [], { overviewWorld: "old" });
+
+    // When
+    const factories = await api.getFactories();
+
+    // Then
+    if (factories.kind !== "ok") throw new Error("GET /api/factories answered offline");
+    expect(factories.factories.map((f) => f.key)).toEqual(["bugs", "core", "minimal"]);
+  });
+
+  it("Given no world asked for When #overview reads its factories Then they are Go's sample's", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview"));
+
+    // When
+    const factories = await api.getFactories();
+
+    // Then
+    if (factories.kind !== "ok") throw new Error("GET /api/factories answered offline");
+    expect(factories.factories.map((f) => f.key)).toEqual(["full", "minimal"]);
+  });
+});
+
 describe("oldScenes", () => {
   it.each([
     ["?scene=agents", ["agents"]],
     ["?scene=spawns,agents", ["agents"]],
     ["?scene=prs-only", ["prs-only"]],
+    ["?scene=spawns-back", ["spawns-back"]],
     ["?scene=nosuch", []],
     ["", []],
   ])("Given the search %s When it is read Then the old world's scenes are %j", (search, expected) => {
@@ -299,5 +403,95 @@ describe("fakeApi on #activity", () => {
     expect(events.map((event) => `${event.factory} ${event.workItem}`)).toEqual([
       "full w-13", "full w-15", "full w-11", "minimal w-12", "minimal w-12", "full w-1", "minimal w-6",
     ]);
+  });
+});
+
+describe("fakeApi on a work item addressed as the old world does", () => {
+  const detailOf = async (hash: string, id: string) => {
+    const result = await fakeApi(parseRoute(hash)).getWorkItem(id);
+    if (result.kind !== "ok") throw new Error(`GET /api/work-items/${id} answered ${result.kind}`);
+    return result.wire;
+  };
+
+  it("Given the fixtures page on #work-item/118 When #118 is read Then it answers the old world's #118 with its six agents", async () => {
+    // Given
+    const hash = "#work-item/118";
+
+    // When
+    const wire = await detailOf(hash, "118");
+
+    // Then
+    expect(wire.title).toBe("Prorate seat changes mid-cycle");
+    expect(wire.agents.map((agent) => `${agent.station} ${agent.number} ${agent.status} ${agent.startedAt}`)).toEqual([
+      "triage 1 done 2026-11-02T09:12:00.000Z",
+      "spec 1 done 2026-11-02T09:20:00.000Z",
+      "spec_review 1 done 2026-11-02T10:03:00.000Z",
+      "plan 1 done 2026-11-02T10:20:00.000Z",
+      "build 1 done 2026-11-02T11:30:00.000Z",
+      "review 1 running 2026-11-02T14:00:00.000Z",
+    ]);
+  });
+
+  it("Given the fixtures page on #work-item/118 When #118 is read Then its run names the old world's four sub-issues", async () => {
+    // Given
+    const hash = "#work-item/118";
+
+    // When
+    const wire = await detailOf(hash, "118");
+
+    // Then
+    expect(wire.run.entries.map((entry) => (entry.kind === "subissue" ? `#${entry.number} ${entry.action}` : entry.kind))).toEqual([
+      "#131 planned",
+      "#133 planned",
+      "#134 planned",
+      "#132 merged",
+    ]);
+  });
+
+  it("Given the fixtures page on #work-item/C-39 When C-39 is read Then its Build agent failed with the old world's reason", async () => {
+    // Given
+    const hash = "#work-item/C-39";
+
+    // When
+    const wire = await detailOf(hash, "C-39");
+
+    // Then
+    expect([wire.agents.at(-1), wire.run.failureReason]).toEqual([
+      { station: "build", number: 1, status: "failed", startedAt: "2026-11-02T11:40:00.000Z", endedAt: "2026-11-02T12:06:00.000Z", provider: "claude" },
+      "npm test exited with code 1",
+    ]);
+  });
+
+  it("Given the fixtures page on #work-item/140 When #140 is read Then its Merge waits for the person to approve PR #141", async () => {
+    // Given
+    const hash = "#work-item/140";
+
+    // When
+    const wire = await detailOf(hash, "140");
+
+    // Then
+    expect([wire.waitingOn, wire.waitingFor, wire.waitingPr]).toEqual(["github", "person_approval", 141]);
+  });
+
+  it("Given the fixtures page on #work-item/999 When #999 is read Then it answers 404", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#work-item/999"));
+
+    // When
+    const result = await api.getWorkItem("999");
+
+    // Then
+    expect(result.kind).toBe("not-found");
+  });
+
+  it("Given the fixtures page on #work-item/M-9 When its factories are read Then they are the old world's floors", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#work-item/M-9"));
+
+    // When
+    const factories = await api.getFactories();
+
+    // Then
+    expect(factories.kind === "ok" && factories.factories.map((f) => f.key)).toEqual(OLD_FACTORIES.map((f) => f.key));
   });
 });

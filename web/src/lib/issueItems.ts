@@ -3,7 +3,8 @@ import type { FactoryWire, WorkItemWire } from "../types";
 import { stationTitle } from "./agents";
 import type { IssueFloor } from "./issues";
 
-function stationsOf(factory: FactoryWire): StationInfo[] {
+/** A factory's stations in the old shape: titled from their names, with a chat at agent stations. */
+export function stationsOf(factory: FactoryWire): StationInfo[] {
   return factory.stations.map((s) => ({ name: s.name, title: stationTitle(s.name), agent: s.kind === "agent" }));
 }
 
@@ -29,7 +30,7 @@ function currentStationAgents(wire: WorkItemWire, status: WorkItemWire["status"]
 
 // An answered question waits only for its agent to resume on the reply, so the work item runs; a spawn's question
 // leaves Go's work item running, where the old snapshot had it need input.
-function statusOf(wire: WorkItemWire): WorkItemWire["status"] {
+export function statusOf(wire: WorkItemWire): WorkItemWire["status"] {
   if (wire.status === "needs-input" && wire.replied === true) return "running";
   if (wire.status === "running" && wire.askingStation !== undefined) return "needs-input";
   return wire.status;
@@ -47,12 +48,14 @@ function askingSpawn(wire: WorkItemWire, asking: string, since: number): Pick<Wo
   };
 }
 
-function issueLinks(wire: WorkItemWire): WorkItemLink[] {
+/** The work item's GitHub issue as its one link; none for a scheduled work item. */
+export function issueLinks(wire: WorkItemWire): WorkItemLink[] {
   if (wire.issue === 0) return [];
   return [{ tracker: "github", key: `${wire.repo}#${wire.issue}`, url: `https://github.com/${wire.repo}/issues/${wire.issue}` }];
 }
 
-function pullRequestLinks(wire: WorkItemWire): PullRequestLink[] {
+/** The work item's pull requests, or its one PR without a title when the server lists none. */
+export function pullRequestLinks(wire: WorkItemWire): PullRequestLink[] {
   if (wire.pullRequests) {
     return wire.pullRequests.map((pr) => ({
       number: pr.number,

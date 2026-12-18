@@ -1,6 +1,10 @@
 import type { GithubWait, WorkItemDetail } from "../data/types";
 import type { WorkItemDetailResponse } from "../types";
-import { agentName, stationTitle } from "./agents";
+import type { AgentState, StationInfo, StationState, WorkItem } from "../issueTypes";
+import { agentName, ownAgentName, stationAgents, stationTitle, workItemAgent, workItemAgentLabel } from "./agents";
+import { heldText } from "./blockedBy";
+import { closedLine } from "./issues";
+import { cleanText, clockTime, pullUrl } from "./text";
 import { clockText, elapsedText } from "./time";
 
 const GITHUB_WAIT_TITLES: Record<GithubWait, string> = {
@@ -55,4 +59,157 @@ export function bannerOf(wire: WorkItemDetailResponse, timeZone?: string): WorkI
       };
     }
   }
+}
+
+export type BannerTone = "need" | "fail" | "run" | "idle";
+
+/**
+ * `agent` is the number of the station's agent the action is for, absent when the station has none. `message` opens
+ * that agent's chat with its reply box focused.
+ */
+export type BannerAction =
+  | { kind: "pr"; label: string; url: string }
+  | { kind: "open"; label: string; station: string; agent?: number }
+  | { kind: "message"; label: string; station: string; agent?: number }
+  | { kind: "retry"; label: string; station: string; agent?: number };
+
+export interface Banner {
+  tone: BannerTone;
+  title: string;
+  body: string;
+  primary?: BannerAction;
+  secondary?: BannerAction;
+}
+
+const SPEC_PR_WAITS = new Set(["spec_pr_merged", "spec_pr_approved"]);
+// The waits where Review has approved the PR and the person's step on GitHub lets the merge go on; the old client
+// gave such a station the merge role.
+const APPROVAL_WAITS: ReadonlySet<string> = new Set(["person_approval"]);
+const ENDED: ReadonlySet<AgentState> = new Set(["done", "failed"]);
+
+// The work item's own current station wins, else the first in route order.
+function stationIn(workItem: WorkItem, state: StationState): string | undefined {
+  if (workItem.stations[workItem.currentStation]?.state === state) return workItem.currentStation;
+  return workItem.route.find((name) => workItem.stations[name]?.state === state);
+}
+
+function withoutTrailingDots(text: string): string {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === ".") end--;
+  return text.slice(0, end);
+}
+
+function banner(tone: BannerTone, title: string, body: string, ...actions: (BannerAction | null)[]): Banner {
+  const [primary, secondary] = actions.filter((action) => action !== null);
+  return { tone, title, body, ...(primary && { primary }), ...(secondary && { secondary }) };
+}
+
+// A banner whose one button only opens a chat: the design draws it quiet, not as the call to action.
+function quiet(tone: BannerTone, title: string, body: string, action: BannerAction | null): Banner {
+  return { tone, title, body, ...(action && { secondary: action }) };
+}
+
+/** What the Overview's status banner says for a work item: the first of ten rules that matches. */
+export function overviewBanner(workItem: WorkItem, stations: StationInfo[]): Banner {
+  const name = (station: string) => cleanText(stations.find((s) => s.name === station)?.title ?? station);
+  const withRole = (role: StationInfo["role"]) => stations.find((s) => s.role === role)?.name;
+  const newest = (station: string) => workItemAgent(workItem, station, null);
+  const newestName = (station: string) => {
+    const agent = newest(station);
+    return agent === undefined ? name(station) : ownAgentName(workItem, station, name(station), agent.number);
+  };
+  const agentOf = (station: string): { agent?: number } => {
+    const agent = newest(station);
+    return agent === undefined ? {} : { agent: agent.number };
+  };
+  // A station without a chat has nothing to open.
+  const open = (station: string | undefined): BannerAction | null =>
+    station === undefined || workItem.stations[station]?.session === undefined ? null : { kind: "open", label: `Open ${name(station)}`, station, ...agentOf(station) };
+  const pr = (number: number | undefined): BannerAction | null => {
+    const url = number === undefined ? null : pullUrl(workItem.repo, number);
+    return number === undefined || url === null ? null : { kind: "pr", label: `Open PR #${number}`, url };
+  };
+  const waiting = stationIn(workItem, "waiting");
+  // Retry looks only at the work item's main line, so a failed spawn under a running spawner offers none.
+  const failed = workItem.status === "failed" ? stationIn(workItem, "failed") : undefined;
+  const running = stationIn(workItem, "running");
+
+  if (workItem.status === "closed") {
+    return quiet("idle", closedLine(workItem), "The factory stopped work on it. Reopen the issue on GitHub to bring the work item back.", open(workItem.open));
+  }
+  const waitingInfo = stations.find((s) => s.name === waiting);
+  if (waitingInfo !== undefined && workItem.waitingOn === "github" && ((waitingInfo.waitsFor !== undefined && SPEC_PR_WAITS.has(waitingInfo.waitsFor)) || waitingInfo.role === "spec")) {
+    const number = workItem.waitingPr;
+    const spec = withRole("spec") ?? waitingInfo.name;
+    const body = waitingInfo.waitsFor === "spec_pr_approved"
+      ? "The spec is written. Review and approve it on GitHub; the factory merges it after your approval."
+      : "The spec is written. Review and merge it on GitHub; the factory never merges spec PRs.";
+    return banner("need", number === undefined ? `${name(spec)} PR needs your review` : `${name(spec)} PR #${number} needs your review`, body, pr(number), open(spec));
+  }
+  if (waitingInfo !== undefined && workItem.waitingOn === "github" && waitingInfo.waitsFor === "person_reply") {
+    const number = workItem.waitingPr;
+    const s = newestName(waitingInfo.name);
+    return banner("need", `${s} is waiting for you`, `Reply in a review thread on ${number === undefined ? "the PR" : `PR #${number}`} on GitHub, and ${s} goes on.`, pr(number), open(waitingInfo.name));
+  }
+  if (waitingInfo !== undefined && workItem.waitingOn === "github" && waitingInfo.waitsFor === "pr_merged") {
+    const number = workItem.waitingPr;
+    const s = newestName(waitingInfo.name);
+    return banner("need", `${s} is waiting for you`, `${s} is done. Merge ${number === undefined ? "the PR" : `PR #${number}`} on GitHub, and the work item moves on.`, pr(number), open(waitingInfo.name));
+  }
+  if (waitingInfo !== undefined && ((waitingInfo.waitsFor !== undefined && APPROVAL_WAITS.has(waitingInfo.waitsFor)) || waitingInfo.role === "merge")) {
+    const number = workItem.waitingPr;
+    const which = number === undefined ? "the PR" : `PR #${number}`;
+    const merge = withRole("merge") ?? waitingInfo.name;
+    return banner("need", `${name(merge)} is waiting for you`, `Review approved ${which}. Approve it on GitHub and ${name(merge)} will run.`, pr(number), open(merge));
+  }
+  if (workItem.heldReason !== undefined) {
+    return banner("need", "Held by a blocker", `${cleanText(workItem.heldReason)}. Remove the dependency on GitHub to release it.`);
+  }
+  const held = heldText(workItem);
+  if (held !== null) {
+    return banner("idle", held, "Held until its blockers are done. The factory starts it then.");
+  }
+  const spawnsOut = workItem.waitingOnSpawns ?? [];
+  // A spawn asking a person leaves a waiting station view, so the person rule below takes over.
+  if (spawnsOut.length > 0 && waiting === undefined && workItem.stations[workItem.currentStation]?.state === "running") {
+    const station = workItem.currentStation;
+    const lead = stationAgents(workItem, station).filter((agent) => agent.parent === undefined).at(-1);
+    const s = lead === undefined ? name(station) : ownAgentName(workItem, station, name(station), lead.number);
+    const spawns = lead === undefined ? [] : workItem.agents.filter((agent) => agent.parent?.station === station && agent.parent.number === lead.number);
+    const pending = spawns.filter((agent) => !ENDED.has(agent.state));
+    const names = pending.length > 0 ? pending.map((agent) => workItemAgentLabel(workItem, agent, name)) : spawnsOut.map(name);
+    const back = spawns.length - pending.length;
+    const count = spawnsOut.length;
+    const ref = lead === undefined ? {} : { agent: lead.number };
+    return banner(
+      "run",
+      `${s} is waiting on ${count} ${count === 1 ? "agent" : "agents"}`,
+      `Waiting on ${names.join(", ")}${back > 0 ? ` (${back} back already)` : ""}. ${s} keeps its memory and continues when they return. You can message it meanwhile.`,
+      { kind: "message", label: `Message ${s}`, station, ...ref },
+      { kind: "open", label: `Open ${s}`, station, ...ref },
+    );
+  }
+  if (waiting !== undefined) {
+    const s = newestName(waiting);
+    return banner("need", `${s} is waiting for you`, `${s} is waiting for your reply. Open its chat to answer.`, open(waiting));
+  }
+  if (failed !== undefined) {
+    const s = newestName(failed);
+    const time = workItem.failedAt === undefined ? "" : clockTime(workItem.failedAt);
+    const reason = withoutTrailingDots(cleanText(workItem.failReason ?? ""));
+    const retry: BannerAction = { kind: "retry", label: `Retry ${s}`, station: failed, ...agentOf(failed) };
+    return banner("fail", `${s} stopped`, `${s} stopped${time ? ` at ${time}` : ""}${reason ? `: ${reason}` : ""}. Retry it, or open its chat to tell it how to continue.`, retry, open(failed));
+  }
+  if (workItem.status === "done") {
+    const noMerge = workItem.pr === undefined && stations.length > 0 && withRole("merge") === undefined;
+    const merged = noMerge ? "Finished." : workItem.pr === undefined ? "Merged into main." : `Merged PR #${workItem.pr} into main.`;
+    // Go's stations have no roles, so its done work item opens the station that ran last, where it merged.
+    return quiet("idle", "Done", `${merged} Every station stays open for questions.`, open(withRole("merge") ?? workItem.open));
+  }
+  if (running !== undefined) {
+    const started = workItem.stations[running]?.startedAt;
+    const time = started === undefined ? "" : clockTime(started);
+    return quiet("run", `${newestName(running)} is running`, `${time ? `Started at ${time}. ` : ""}Open its chat to follow along or add context.`, open(running));
+  }
+  return banner("idle", "Between stations", "Nothing is running right now. The next station starts shortly.");
 }

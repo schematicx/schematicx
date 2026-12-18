@@ -28,6 +28,10 @@ export interface WorkItemWire {
   issue: number;
   /** The station whose schedule made the work item; absent for one made from an issue. */
   scheduledBy?: string;
+  /** The login of who opened the work item's issue; absent for a work item without an issue. */
+  openedBy?: string;
+  /** When the work item's issue was opened, UTC RFC 3339; absent for a work item without an issue. */
+  openedAt?: string;
   title: string;
   repo: string;
   /** The key of the factory the work item runs in. */

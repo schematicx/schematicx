@@ -4,7 +4,9 @@ import type { Api, FactoriesResult, WorkItemsResult } from "./api";
 import { Gate } from "./Gate";
 import { FACTORY_NAME, Sidebar, type FactoryPageId } from "./components/Sidebar";
 import { SidebarToggle } from "./components/SidebarToggle";
-import { WorkItemPage } from "./components/WorkItemPage";
+import { WorkItemNotFound } from "./components/WorkItemNotFound";
+import { WorkItemHeader } from "./components/WorkItemHeader";
+import { Overview } from "./components/Overview";
 import { AgentChat } from "./components/AgentChat";
 import { OfflineBanner } from "./components/OfflineBanner";
 import { MetricsPage } from "./components/MetricsPage";
@@ -15,13 +17,14 @@ import { InboxPage } from "./components/InboxPage";
 import { AccountMenu } from "./components/AccountMenu";
 import { Breadcrumb } from "./components/Breadcrumb";
 import { TopBar } from "./components/TopBar";
-import { agentName, chatAgent, otherAgent } from "./lib/agents";
+import { agentHref, agentName, chatAgent, otherAgent } from "./lib/agents";
 import type { BackPage } from "./lib/backRoute";
 import { breadcrumb, otherAgentCrumb, type Crumb } from "./lib/breadcrumb";
 import { organisationOf } from "./lib/organisation";
-import { agentHref } from "./lib/timeline";
-import { originHash, originOf, originSegments, type WorkItemOrigin } from "./lib/workItemOrigin";
+import { originFloor, originHash, originOf, originSegments, type WorkItemOrigin } from "./lib/workItemOrigin";
 import { NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat } from "./lib/workItems";
+import { toPageWorkItem } from "./lib/workItemPage";
+import type { FactoryWire } from "./types";
 import type { AgentSummary, WorkItemDetail } from "./data/types";
 import { METRICS_START, NO_USAGE, type Usage, metricsHash, metricsRouteFromHash, useUsage } from "./lib/usage";
 import { useRoute, type Route } from "./router";
@@ -152,7 +155,7 @@ function Activity({ events, lists }: { events: ActivityEvent[]; lists: Lists }) 
   );
 }
 
-// A row of the Inbox is a jump, so the work item's breadcrumb and Esc lead to Work items, as from the Issues list.
+// An Inbox row and a sidebar search result are jumps, so the work item's breadcrumb and Esc lead to Work items.
 const JUMP_ORIGIN: WorkItemOrigin = { page: "issues", factory: null };
 
 function Inbox({ lists, query }: { lists: Lists; query: string }) {
@@ -178,16 +181,19 @@ const openHash = (hash: string) => () => {
   window.location.hash = hash;
 };
 
-// The page a work item was opened from, with the name of its floor once GET /api/factories gives it, and the hash its
-// crumb and Esc go back to.
+// The page a work item was opened from, the floors that name its floor crumb, and the pages as last left that its
+// crumbs and Esc go back to.
 interface Trail {
   origin: WorkItemOrigin;
-  floorName: string | null;
-  back: string;
+  floors: FactoryWire[];
+  building: string;
+  activity: string;
 }
 
-// Go's work items have no floor ref: one from an issue is named `#<issue> <title>`, a scheduled one by its title alone.
-const itemLabel = (item: WorkItemDetail) => (item.scheduledBy ? item.title : `#${item.issue} ${item.title}`);
+const trailBack = (trail: Trail, ownFloor: string | null) => originHash(trail.origin, { ownFloor, building: trail.building, activity: trail.activity });
+
+// One from an issue is named by its floor ref, `C-42 <title>`, as the old client named it; a scheduled one by its title.
+const itemLabel = (item: WorkItemDetail) => (item.scheduledBy ? item.title : `${item.id} ${item.title}`);
 
 const BACK_TEST_IDS: Record<BackPage, string> = {
   issues: "crumb-work-items",
@@ -198,14 +204,16 @@ const BACK_TEST_IDS: Record<BackPage, string> = {
 };
 
 // The old breadcrumb's path from the trail's page to the work item, or to the agent whose page is shown.
-function workItemCrumbs(item: WorkItemDetail, { origin, floorName, back: backHash }: Trail, agent: AgentSummary | null = null): Crumb[] {
-  const back = openHash(backHash);
+function workItemCrumbs(item: WorkItemDetail, trail: Trail, agent: AgentSummary | null = null): Crumb[] {
+  const { origin, floors } = trail;
+  const back = openHash(trailBack(trail, item.factory));
+  const floorKey = originFloor(origin, item.factory);
   const crumbs = breadcrumb({
     origin: origin.page,
-    floor: origin.factory === null ? null : { key: origin.factory, name: floorName },
+    floor: floorKey === null ? null : { key: floorKey, name: floors.find((f) => f.key === floorKey)?.name ?? null },
     workItem: { ref: `#${item.issue}`, title: item.title },
     agent: agent && { label: agentName(item.agents, agent) },
-    actions: { building: openHash("#overview"), back, workItem: openHash(`#work-item/${item.id}${originSegments(origin)}`) },
+    actions: { building: openHash(trail.building), back, workItem: openHash(`#work-item/${item.id}${originSegments(origin)}`) },
   });
   const itemIndex = crumbs.length - (agent ? 2 : 1);
   return crumbs.map((crumb, index) => {
@@ -224,7 +232,7 @@ function NotFound() {
   return (
     <>
       <Breadcrumb crumbs={[{ label: "Work items", open: openHash("#issues"), testId: "crumb-work-items" }, { label: "Not found", open: null, testId: "crumb-current" }]} />
-      <WorkItemPage item={null} />
+      <WorkItemNotFound />
     </>
   );
 }
@@ -246,16 +254,18 @@ function useEscapeTo(hash: string) {
   }, [hash]);
 }
 
-function WorkItem({ api, id, trail }: { api: Api; id: string; trail: Trail }) {
-  const { answer, offline, reload } = useAnswer(useCallback(() => api.getWorkItem(id), [api, id]));
-  useEscapeTo(trail.back);
-  // The stream ends with the run's done or failed status; a Retry runs the item again, so it opens a new one.
-  const [streamsOpened, setStreamsOpened] = useState(0);
-  const reopen = useCallback(async () => {
-    await reload();
-    setStreamsOpened((n) => n + 1);
-  }, [reload]);
-  const { retry, failed } = useRetry(api, id, reopen);
+interface WorkItemProps {
+  api: Api;
+  id: string;
+  trail: Trail;
+  factories: FactoryWire[];
+}
+
+// The old client's work item page, asked for again every POLL_INTERVAL_MS and whenever its stream says it changed.
+function WorkItem({ api, id, trail, factories }: WorkItemProps) {
+  const { answer, offline, reload } = useAnswer(useCallback(() => api.getWorkItem(id), [api, id]), { poll: true });
+  const [timelineExpanded, setTimelineExpanded] = useState(false);
+  useEscapeTo(trailBack(trail, answer?.kind === "ok" ? answer.item.factory : null));
   // The issue entry marks the actual start of a queued visit, which can differ from its move time.
   useEffect(
     () =>
@@ -266,16 +276,43 @@ function WorkItem({ api, id, trail }: { api: Api; id: string; trail: Trail }) {
         onOpen: () => void reload(),
         onError: () => {},
       }),
-    [api, id, reload, streamsOpened],
+    [api, id, reload],
   );
+  const retry = useCallback(async () => {
+    const result = await api.retryItem(id);
+    if (result.ok) reload();
+    return result;
+  }, [api, id, reload]);
   if (!answer) return offline ? <OfflineBanner /> : null;
   if (answer.kind !== "ok") return <NotFound />;
-  const { item } = answer;
+  const { item, wire } = answer;
+  const factory = factories.find((f) => f.key === wire.factory);
+  const { workItem, stations } = toPageWorkItem(wire, factory);
+  const openAgent = (station: string, number?: number) => {
+    const atStation = item.agents.filter((a) => a.station === station);
+    const agent = number === undefined ? atStation.at(-1) : atStation.find((a) => a.number === number);
+    if (agent) window.location.hash = agentHref(item, agent, originSegments(trail.origin));
+  };
   return (
-    <>
+    <div className="ticket-page" data-testid="page-ticket">
       <Breadcrumb crumbs={workItemCrumbs(item, trail)} />
-      <WorkItemPage item={item} onRetry={() => void retry()} retryFailed={failed} origin={originSegments(trail.origin)} />
-    </>
+      <WorkItemHeader
+        workItem={workItem}
+        stations={stations}
+        floor={factory && { key: factory.key, name: factory.name }}
+        onFloor={(key) => (window.location.hash = overviewHash(key))}
+      />
+      <Overview
+        key={workItem.id}
+        workItem={workItem}
+        stations={stations}
+        onOpenStation={openAgent}
+        onMessageStation={openAgent}
+        timelineExpanded={timelineExpanded}
+        onExpandTimeline={() => setTimelineExpanded(true)}
+        onRetry={retry}
+      />
+    </div>
   );
 }
 
@@ -458,10 +495,12 @@ interface PageProps {
   usage: Usage;
   /** The Activity page as last shown, with its search, filters and period, where a work item opened from it goes back. */
   activityBack: string;
+  /** The building as last shown, at its zoom, where a work item opened from it or a floor goes back. */
+  buildingBack: string;
   activityEvents: ActivityEvent[];
 }
 
-function Page({ api, lists, route, usage, activityBack, activityEvents }: PageProps) {
+function Page({ api, lists, route, usage, activityBack, buildingBack, activityEvents }: PageProps) {
   if (route.page === "metrics") return <Metrics usage={usage} />;
   if (route.page === "issues") return <Issues lists={lists} />;
   if (route.page === "prs") return <PullRequests lists={lists} />;
@@ -485,15 +524,13 @@ function Page({ api, lists, route, usage, activityBack, activityEvents }: PagePr
   }
   if (route.page === "work-item") {
     if (!route.id) return <NotFound />;
-    const origin = originOf(route.params);
-    const floorName = lists.factories.answer?.factories.find((f) => f.key === origin.factory)?.name ?? null;
-    const trail = { origin, floorName, back: origin.page === "activity" ? activityBack : originHash(origin) };
+    const trail = { origin: originOf(route.params), floors: lists.factories.answer?.factories ?? [], building: buildingBack, activity: activityBack };
     const agent = route.params.agent;
     if (agent) {
       const scrollTo = route.params.scroll === "mid" ? SCROLL_MID : undefined;
       return <Chat key={`${route.id}/${agent}`} api={api} id={route.id} agent={agent} trail={trail} scrollTo={scrollTo} />;
     }
-    return <WorkItem key={route.id} api={api} id={route.id} trail={trail} />;
+    return <WorkItem key={route.id} api={api} id={route.id} trail={trail} factories={lists.factories.answer?.factories ?? []} />;
   }
   // #work-items and unknown pages show the Issues page, which replaced Go's Work items page. Returning the same element
   // type as the #issues branch keeps the page mounted when its first keystroke moves the hash to #issues.
@@ -555,6 +592,27 @@ function useLists(api: Api): Lists {
   return { workItems, factories };
 }
 
+const isBuilding = (hash: string) => {
+  const overview = overviewRouteFromHash(hash);
+  return overview !== null && overview.factory === null && !overview.edit;
+};
+
+// The building's hash as last left, its find dropped. Read from the hash a navigation leaves, since the building writes
+// its zoom with replaceState, which no render sees.
+function useBuildingBack(): string {
+  const [hash, setHash] = useState("#overview");
+  useEffect(() => {
+    const remember = (event: HashChangeEvent) => {
+      if (!URL.canParse(event.oldURL)) return;
+      const left = new URL(event.oldURL).hash;
+      if (isBuilding(left)) setHash(hashWithFind(left, ""));
+    };
+    window.addEventListener("hashchange", remember);
+    return () => window.removeEventListener("hashchange", remember);
+  }, []);
+  return hash;
+}
+
 function Pages({ api }: { api: Api }) {
   const route = useRoute();
   // Held above the page so a reopened Metrics page keeps the last usage when its reload is refused.
@@ -583,6 +641,7 @@ function Pages({ api }: { api: Api }) {
   const activityBack = useRef(activityHash(ACTIVITY_START));
   const activityRoute = activityRouteFromHash(window.location.hash);
   if (route.page === "activity" && activityRoute !== null) activityBack.current = activityHash({ ...activityRoute, menu: null });
+  const buildingBack = useBuildingBack();
   const layout = useSidebarLayout();
   const narrow = useNarrowViewport();
   const sidebarHidden = layout.collapsed || narrow;
@@ -648,7 +707,7 @@ function Pages({ api }: { api: Api }) {
         }}
         floors={lists.factories.answer?.factories ?? []}
         onOpenFloor={(key) => go(overviewHash(key))}
-        onOpenWorkItem={(_key, id) => go(`#work-item/${encodeURIComponent(id)}`)}
+        onOpenWorkItem={(_key, id) => go(`#work-item/${encodeURIComponent(id)}${originSegments(JUMP_ORIGIN)}`)}
         initialFind={initialFind}
         onFind={writeFind}
         organisation={list && organisationOf(list.repositories)}
@@ -662,7 +721,7 @@ function Pages({ api }: { api: Api }) {
           </header>
         )}
         {title !== null && <TopBar title={title} />}
-        <Page api={api} lists={lists} route={route} usage={usage} activityBack={activityBack.current} activityEvents={activity.events} />
+        <Page api={api} lists={lists} route={route} usage={usage} activityBack={activityBack.current} buildingBack={buildingBack} activityEvents={activity.events} />
       </main>
     </div>
   );
