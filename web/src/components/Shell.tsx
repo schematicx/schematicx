@@ -18,10 +18,10 @@ export function CheckIcon() {
   );
 }
 
-type SidebarPage = 'overview' | 'inbox' | 'work-items' | 'prs' | 'metrics';
+type SidebarPage = 'overview' | 'work-items' | 'issues' | 'prs' | 'metrics' | 'inbox';
 
 function routePage(page: string): SidebarPage {
-  return page === 'overview' || page === 'inbox' || page === 'prs' || page === 'metrics' ? page : 'work-items';
+  return page === 'overview' || page === 'issues' || page === 'prs' || page === 'metrics' || page === 'inbox' ? page : 'work-items';
 }
 
 /** The sidebar: the Schematicx name and one tab per page. Nothing at the bottom. */
@@ -54,6 +54,17 @@ export function Sidebar() {
             </svg>
           </span>
           <span>Work items</span>
+        </a>
+        <a className="sb-row" data-testid="nav-issues" href="#issues" aria-current={current('issues')}>
+          <span className="sb-icon">
+            <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
+              <circle cx="3" cy="4" r="0.9" fill="currentColor" />
+              <circle cx="3" cy="8" r="0.9" fill="currentColor" />
+              <circle cx="3" cy="12" r="0.9" fill="currentColor" />
+              <path d="M6 4H13.5M6 8H13.5M6 12H13.5" />
+            </svg>
+          </span>
+          <span>Issues</span>
         </a>
         <a className="sb-row" data-testid="nav-prs" href="#prs" aria-current={current('prs')}>
           <span className="sb-icon">

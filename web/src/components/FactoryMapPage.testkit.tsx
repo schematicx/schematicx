@@ -54,10 +54,10 @@ export const WAITING: FactoryMapResponse = {
 
 export const workItem = (id: string, station: string, status: WorkItemWire["status"], issue = 1): WorkItemWire => ({
   id,
+  factory: "full",
   issue,
   title: `Work item ${id}`,
   repo: "acme/billing",
-  factory: "full",
   station,
   status,
   startedAt: "2026-12-03T14:20:00Z",
@@ -66,8 +66,8 @@ export const workItem = (id: string, station: string, status: WorkItemWire["stat
 export const withWorkItems = (...workItems: WorkItemWire[]): FactoryMapResponse => ({ ...FULL, workItems });
 
 export const FACTORIES: FactoryWire[] = [
-  { key: "full", name: "Full", letter: "F", color: "oklch(0.66 0.08 160)", pendingEdits: [] },
-  { key: "minimal", name: "Minimal", letter: "M", color: "oklch(0.68 0.12 230)", pendingEdits: [] },
+  { key: "full", name: "Full", letter: "F", color: "oklch(0.66 0.08 160)", stations: [{ name: "triage", kind: "agent" }, { name: "build", kind: "agent" }, { name: "review", kind: "agent" }, { name: "merge", kind: "agent" }], pendingEdits: [] },
+  { key: "minimal", name: "Minimal", letter: "M", color: "oklch(0.68 0.12 230)", stations: [{ name: "build", kind: "agent" }], pendingEdits: [] },
 ];
 
 /** Renders the map page of `body`'s factory, and resolves once the map shows. */

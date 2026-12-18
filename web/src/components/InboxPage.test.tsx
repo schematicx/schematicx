@@ -8,7 +8,7 @@ afterEach(cleanup);
 
 const NOW = Date.parse("2026-12-03T12:00:00Z");
 
-const FULL: FactoryWire = { key: "full", name: "Full", letter: "F", color: "rgb(10, 140, 90)", pendingEdits: [] };
+const FULL: FactoryWire = { key: "full", name: "Full", letter: "F", color: "rgb(10, 140, 90)", stations: [], pendingEdits: [] };
 
 function row(id: string, issue: number, line: string, startedAt: string, factory = "full"): InboxRow {
   const workItem: WorkItemWire = {
@@ -112,7 +112,7 @@ test("Given the inbox When the person types in the search field Then the page ha
   render(<InboxPage rows={[]} factories={[FULL]} query="" onQuery={(q) => typed.push(q)} now={NOW} />);
 
   // When
-  fireEvent.change(screen.getByRole("searchbox", { name: "Search the inbox" }), { target: { value: "csv" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Search the inbox" }), { target: { value: "csv" } });
 
   // Then
   expect(typed).toEqual(["csv"]);

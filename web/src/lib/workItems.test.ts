@@ -4,10 +4,10 @@ import { applyWorkItemEvent, NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat,
 
 const WIRE: WorkItemWire = {
   id: "w-13",
+  factory: "full",
   issue: 142,
   title: "Snap guides between frames",
   repo: "acme/layout-studio",
-  factory: "full",
   station: "Build",
   status: "running",
   startedAt: "2026-12-03T13:20:00Z",
@@ -25,6 +25,17 @@ test("Given a UTC start When shown in Stockholm Then it reads as day, month and 
   expect(summary.started).toBe("3 Dec 14:20");
 });
 
+test("Given a UTC start When shown Then the summary keeps the raw start time for sorting", () => {
+  // Given
+  const wire = WIRE;
+
+  // When
+  const summary = toWorkItemSummary(wire, "Europe/Stockholm");
+
+  // Then
+  expect(summary.startedAt).toBe("2026-12-03T13:20:00Z");
+});
+
 test("Given a start before ten in the morning When shown Then the hour has two digits", () => {
   // Given
   const wire = { ...WIRE, startedAt: "2026-09-02T09:05:00Z" };
@@ -34,6 +45,17 @@ test("Given a start before ten in the morning When shown Then the hour has two d
 
   // Then
   expect(summary.started).toBe("2 Sep 09:05");
+});
+
+test("Given an item waiting for approval of a PR When shown Then the summary keeps what it waits for and the PR's number", () => {
+  // Given
+  const wire = { ...WIRE, status: "needs-input" as const, waitingOn: "github" as const, waitingFor: "person_approval" as const, waitingPr: 12 };
+
+  // When
+  const summary = toWorkItemSummary(wire, "UTC");
+
+  // Then
+  expect({ waitingFor: summary.waitingFor, waitingPr: summary.waitingPr }).toEqual({ waitingFor: "person_approval", waitingPr: 12 });
 });
 
 test("Given a running item When shown Then elapsed reads as minutes and two-digit seconds", () => {

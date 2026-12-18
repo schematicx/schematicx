@@ -34,7 +34,7 @@ import {
   SHAPED_LAYOUT,
   SPAWN_WAITS,
   TRIGGER_LABEL,
-  WAITING,
+  WAITING_ITEM,
   WORK_ITEMS,
   WORK_ITEM_DETAILS,
 } from "./sample";
@@ -61,7 +61,7 @@ function elapsedSeconds(elapsed: string): number {
   return (minutes ?? 0) * 60 + (seconds ?? 0);
 }
 
-function toWire(item: WorkItemSummary, factory = "full"): WorkItemWire {
+function toWire(item: WorkItemSummary, factory = item.factory): WorkItemWire {
   const { started, elapsed, status, ...rest } = item;
   const wire: WorkItemWire = { ...rest, factory, status: status === "waiting" ? "needs-input" : status, startedAt: startedAt(started) };
   if (elapsed !== undefined) wire.elapsedSeconds = elapsedSeconds(elapsed);
@@ -192,9 +192,9 @@ function toListWire(item: WorkItemSummary): WorkItemWire {
   return wire;
 }
 
-// The Inbox adds the waiting w-15, which the design's work items list has no row for.
+// The Inbox and Issues add the waiting w-15, which the design's work items list has no row for.
 function listItems(route: Route): WorkItemSummary[] {
-  return [...(route.flags.has("scheduled") ? [SCHEDULED_ITEM] : []), ...(route.page === "inbox" ? [WAITING] : []), ...WORK_ITEMS];
+  return [...(route.flags.has("scheduled") ? [SCHEDULED_ITEM] : []), ...(route.page === "inbox" || route.page === "issues" ? [WAITING_ITEM] : []), ...WORK_ITEMS];
 }
 
 function workItemsAnswer(route: Route): Answer {
@@ -329,8 +329,8 @@ function quietStreams(failing: boolean): StreamFactory {
 
 /**
  * The server as the fixtures page shows it: signed out on `#token…`, and signing in as `state=` says.
- * The flag `empty` empties the work items list; `#inbox` adds the waiting w-15 to it; `github-error` makes GitHub
- * unreadable; `scheduled` adds a scheduled work item at the top of the list.
+ * The flag `empty` empties the work items list; `github-error` makes GitHub unreadable; `scheduled` adds a scheduled
+ * work item at the top of the list. On `#issues` and `#inbox` the list also holds WAITING_ITEM, so every status has a row.
  * `#work-item/<id>` answers from the sample's work item details, 404 for any other id, and each agent with the
  * work item's run, or with its own from EARLIER_AGENT_CHATS; Retry answers 204, and a reply 202 to a waiting agent,
  * 409 to any other. A work item in SPAWN_WAITS waits on that many of its spawned agents.

@@ -948,3 +948,34 @@ func TestListWorkItems_AnswersGitHubOKWithoutAnErrorKeyAfterALaterSuccessfulPoll
 		t.Errorf("github = %s, want {\"ok\":true}", got)
 	}
 }
+
+func TestListWorkItems_NamesEachItemsFactory(t *testing.T) {
+	// Given a session, a work item of factory gizmo and a newer one of factory sprocket
+	f := newServer(t)
+	older := start.Add(-10 * time.Minute)
+	newer := start.Add(-5 * time.Minute)
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Older", Body: "b", Author: "octocat",
+		IssueCreatedAt: older.Add(-time.Hour), Station: "implement", CreatedAt: older,
+	})
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "sprocket", Letter: "S", Repo: "acme/widgets", Issue: 8, Title: "Newer", Body: "b", Author: "octocat",
+		IssueCreatedAt: newer.Add(-time.Hour), Station: "review", CreatedAt: newer,
+	})
+
+	// When getting the work items
+	code, body := getWorkItems(t, f)
+
+	// Then each item names its own factory's key
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+	}
+	got := map[string]string{}
+	for _, item := range decodeWorkItems(t, body).Items {
+		got[item.ID] = item.Factory
+	}
+	want := map[string]string{"S-1": "sprocket", "G-1": "gizmo"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("factory by id (-want +got):\n%s", diff)
+	}
+}

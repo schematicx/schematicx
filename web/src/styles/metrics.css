@@ -14,6 +14,42 @@
   margin-bottom: 22px;
   font-family: "Geist List", "Geist", system-ui, sans-serif;
 }
+.fr-search {
+  display: flex;
+  align-items: center;
+  flex: 0 1 240px;
+  gap: 8px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 8px;
+  color: var(--t3);
+  background: var(--filter-field);
+  box-shadow: inset 0 0 0 1px var(--filter-line);
+}
+.fr-search:focus-within {
+  box-shadow: inset 0 0 0 1px var(--t3);
+}
+.fr-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--t1, inherit);
+}
+.fr-search-input::placeholder {
+  color: var(--t3);
+}
+.fr-search-hint {
+  padding: 0 5px;
+  border-radius: 4px;
+  font: 10.5px var(--mono);
+  color: var(--t4);
+  box-shadow: inset 0 0 0 1px var(--hair);
+}
 .fr-wrap {
   position: relative;
   display: flex;
