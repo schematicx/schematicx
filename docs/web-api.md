@@ -21,6 +21,12 @@ needs a session, and times are UTC RFC 3339.
 A work item a station's schedule made has no issue: in `GET /api/work-items` and `GET /api/work-items/{id}` its
 `issue` is `0` and `scheduledBy` names that station. A work item made from an issue has no `scheduledBy` key.
 
+## Pull requests
+
+A work item in `GET /api/work-items`, `GET /api/work-items/{id}` and a factory map's `workItems` has `factory`, its
+factory's key, and `pr: { number, url, merged? }` once its PR is stored; `merged` is `true` only when the PR's merge is
+recorded in the PR sizes (see Usage in [engine.md](engine.md)), and `pr` is left out for a work item without one.
+
 ## The overview map
 
 `GET /api/factories` answers every factory of the definition, ordered by key:

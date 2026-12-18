@@ -44,7 +44,17 @@ export interface FilterSort {
   side?: ReactNode;
 }
 
+export interface FilterSearch {
+  /** Test id of the input. */
+  id: string;
+  query: string;
+  onQuery: (query: string) => void;
+  placeholder: string;
+}
+
 interface Props {
+  /** A search field at the start of the row. */
+  search?: FilterSearch;
   pickers: FilterPicker[];
   /** The ⇅ menu; without it the row has no sort button. */
   sort?: FilterSort;
@@ -192,10 +202,29 @@ export function PickerMenu({ picker }: { picker: FilterPicker }) {
   );
 }
 
-/** One row of list filters: single- or multi-choice picker menus and an optional ⇅ sort menu at the end. */
-export function FilterRow({ pickers, sort, controls, className }: Props) {
+function SearchField({ id, query, onQuery, placeholder }: FilterSearch) {
+  return (
+    <label className={query.trim() ? "wi-search fr-search has-query" : "wi-search fr-search"}>
+      <span className="wi-mag" aria-hidden="true">⌕</span>
+      <input
+        data-testid={id}
+        type="search"
+        aria-label={placeholder}
+        placeholder={placeholder}
+        spellCheck={false}
+        autoComplete="off"
+        value={query}
+        onChange={(event) => onQuery(event.target.value)}
+      />
+    </label>
+  );
+}
+
+/** One row of list filters: an optional search, single- or multi-choice picker menus and an optional ⇅ sort menu at the end. */
+export function FilterRow({ search, pickers, sort, controls, className }: Props) {
   return (
     <div className={className ? `filter-row ${className}` : "filter-row"} data-testid="filter-row">
+      {search && <SearchField {...search} />}
       {pickers.map((picker) => (
         <PickerMenu key={picker.id} picker={picker} />
       ))}

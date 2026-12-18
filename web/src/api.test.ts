@@ -133,7 +133,7 @@ test("Given a factory map with a needs-input work item When getting it Then the 
     color: "oklch(0.66 0.08 160)",
     stations: [{ name: "build", title: "Build", kind: "agent", spawned: 1 }],
     edges: [{ from: "build", to: "end", kind: "next" }],
-    workItems: [{ id: "w-1", issue: 4, title: "Fix it", repo: "acme/billing", station: "build", status: "needs-input", startedAt: "2026-12-03T14:20:00Z" }],
+    workItems: [{ id: "w-1", issue: 4, title: "Fix it", repo: "acme/billing", factory: "full", station: "build", status: "needs-input", startedAt: "2026-12-03T14:20:00Z" }],
   };
   const api = createApi(strictFetch({ "GET /api/factories/full/map": { status: 200, body } }));
 
@@ -149,7 +149,7 @@ test("Given a factory map with a needs-input work item When getting it Then the 
 
 test("Given a factory map with a work item held for a PR merge When getting it Then its wire keeps what it waits for", async () => {
   // Given
-  const held = { id: "w-2", issue: 5, title: "Ship it", repo: "acme/billing", station: "merge_wait", status: "needs-input" as const, startedAt: "2026-12-03T14:20:00Z", waitingOn: "github" as const, waitingFor: "pr_merged" as const, waitingPr: 9 };
+  const held = { id: "w-2", issue: 5, title: "Ship it", repo: "acme/billing", factory: "full", station: "merge_wait", status: "needs-input" as const, startedAt: "2026-12-03T14:20:00Z", waitingOn: "github" as const, waitingFor: "pr_merged" as const, waitingPr: 9 };
   const body: FactoryMapResponse = { key: "full", name: "Full", letter: "F", color: "oklch(0.66 0.08 160)", stations: [], edges: [], workItems: [held] };
   const api = createApi(strictFetch({ "GET /api/factories/full/map": { status: 200, body } }));
 

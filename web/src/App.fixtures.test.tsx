@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "vitest";
 import { App } from "./App";
 import { fakeApi } from "./fixtures/fakeApi";
 import { WORK_ITEM_DETAILS } from "./fixtures/sample";
-import { parseRoute } from "./router";
+import { parseRoute, ROUTES } from "./router";
 
 afterEach(() => {
   cleanup();
@@ -230,4 +230,100 @@ test("Given a plain work item address When it opens Then its breadcrumb starts w
   // Then
   expect((await screen.findByTestId("crumb-work-items")).getAttribute("href")).toBe("#work-items");
   expect(screen.queryByTestId("crumb-factory")).toBeNull();
+});
+
+test("Given the fixtures' prs route When it opens Then the page lists the open PRs of every factory, newest first", async () => {
+  // Given
+  const hash = ROUTES.find((route) => route.name === "prs")!.hash;
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  expect(await listedPrs()).toEqual(["pr-row-w-12", "pr-row-w-9"]);
+  expect(screen.getByTestId("pr-state-w-9").textContent).toBe("Waiting for you to merge");
+});
+
+async function listedPrs() {
+  await screen.findByTestId("page-prs");
+  return within(screen.getByTestId("pr-list")).queryAllByTestId(/^pr-row-/).map((row) => row.dataset.testid);
+}
+
+test.each(["#prs/state=bogus", "#prs/factory=nope"])("Given the hash %s When it opens Then it lists what #prs lists", async (hash) => {
+  // Given the hash
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  expect(await listedPrs()).toEqual(["pr-row-w-12", "pr-row-w-9"]);
+});
+
+test("Given the Pull requests page When choosing the status Merged Then the hash names it and the merged PR is listed", async () => {
+  // Given
+  renderFixtures("#prs");
+  fireEvent.click(await screen.findByTestId("prs-status"));
+
+  // When
+  fireEvent.click(await screen.findByTestId("prs-status-merged"));
+
+  // Then
+  await waitFor(() => expect(window.location.hash).toBe("#prs/state=merged"));
+  await waitFor(async () => expect(await listedPrs()).toEqual(["pr-row-w-10"]));
+});
+
+test.each([
+  ["choosing the factory Full", "prs-factory", "prs-factory-full", "#prs/factory=full"],
+  ["choosing the sort Oldest", "prs-sort", "prs-sort-oldest", "#prs/sort=oldest"],
+])("Given the Pull requests page When %s Then the hash names it", async (_, button, item, hash) => {
+  // Given
+  renderFixtures("#prs");
+  fireEvent.click(await screen.findByTestId(button));
+
+  // When
+  fireEvent.click(await screen.findByTestId(item));
+
+  // Then
+  await waitFor(() => expect(window.location.hash).toBe(hash));
+});
+
+test("Given the Pull requests page When typing a search Then the hash holds it and only the matching PR is listed", async () => {
+  // Given
+  renderFixtures("#prs");
+
+  // When
+  fireEvent.change(await screen.findByTestId("prs-search"), { target: { value: "csv" } });
+
+  // Then
+  await waitFor(() => expect(window.location.hash).toBe("#prs/q=csv"));
+  await waitFor(async () => expect(await listedPrs()).toEqual(["pr-row-w-9"]));
+});
+
+test("Given a hash with a factory and a search When it opens Then only that factory's matching PRs are listed", async () => {
+  // Given
+  const hash = "#prs/factory=full/q=%2358";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  expect(await listedPrs()).toEqual(["pr-row-w-9"]);
+  expect(screen.getByTestId("prs-factory").textContent).toBe("FactoryFull▾");
+});
+
+test.each([
+  ["prs-all", () => expect(screen.getByTestId("pr-row-w-10")).toBeTruthy()],
+  ["prs-factory", () => expect(screen.getByTestId("prs-factory").textContent).toBe("FactoryFull▾")],
+  ["prs-search", () => expect(screen.getByTestId("prs-empty").textContent).toBe("No pull requests match “snap”")],
+  ["prs-status-menu", () => expect(screen.getByTestId("prs-status-menu")).toBeTruthy()],
+])("Given the fixtures' %s route When it opens Then it shows its filter", async (name, shows) => {
+  // Given
+  const hash = ROUTES.find((route) => route.name === name)!.hash;
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await screen.findByTestId("page-prs");
+  await waitFor(shows);
 });

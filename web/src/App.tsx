@@ -7,6 +7,7 @@ import { WorkItemPage, type BackToFactory } from "./components/WorkItemPage";
 import { AgentChat } from "./components/AgentChat";
 import { OfflineBanner } from "./components/OfflineBanner";
 import { MetricsPage } from "./components/MetricsPage";
+import { PullRequestsPage } from "./components/PullRequestsPage";
 import { chatAgent } from "./lib/agents";
 import { NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat } from "./lib/workItems";
 import type { AgentSummary, WorkItemDetail } from "./data/types";
@@ -14,6 +15,7 @@ import { METRICS_START, NO_USAGE, type Usage, metricsHash, metricsRouteFromHash,
 import { useRoute, type Route } from "./router";
 import { POLL_INTERVAL_MS, useAnswer } from "./lib/useAnswer";
 import { overviewRouteFromHash } from "./lib/overviewRoute";
+import { PULL_REQUESTS_START, pullRequestsHash, pullRequestsRouteFromHash } from "./lib/pullRequestsRoute";
 import { findFromHash } from "./lib/search";
 import { FactoryMapPage } from "./components/FactoryMapPage";
 import "./styles/theme.css";
@@ -25,6 +27,7 @@ import "./styles/map.css";
 import "./styles/building.css";
 import "./styles/edit.css";
 import "./styles/metrics.css";
+import "./styles/pull-requests.css";
 
 export { POLL_INTERVAL_MS } from "./lib/useAnswer";
 
@@ -62,6 +65,30 @@ function WorkItems({ api, query }: { api: Api; query: string }) {
       repositories={list.repositories}
       factoryLabel={list.factoryLabel}
       triggerLabel={list.triggerLabel}
+    />
+  );
+}
+
+function PullRequests({ api }: { api: Api }) {
+  const { answer, offline } = useAnswer(
+    useCallback(() => api.getWorkItems(), [api]),
+    { poll: true },
+  );
+  const factories = useAnswer(useCallback(() => api.getFactories(), [api]));
+  // Waits for the factories too, so a `factory=` route does not first list every factory.
+  if (!answer || (!factories.answer && !factories.offline)) return offline ? <OfflineBanner /> : null;
+  const route = pullRequestsRouteFromHash(window.location.hash) ?? PULL_REQUESTS_START;
+  return (
+    <PullRequestsPage
+      rows={answer.list.pullRequests}
+      factories={factories.answer?.factories ?? []}
+      route={route}
+      onRoute={(next, write) => {
+        const hash = pullRequestsHash(next);
+        if (write === "replace") window.location.replace(hash);
+        else window.location.hash = hash;
+      }}
+      now={Date.now()}
     />
   );
 }
@@ -267,6 +294,7 @@ function Metrics({ usage }: { usage: Usage }) {
 
 function Page({ api, route, usage }: { api: Api; route: Route; usage: Usage }) {
   if (route.page === "metrics") return <Metrics usage={usage} />;
+  if (route.page === "prs") return <PullRequests api={api} />;
   if (route.page === "overview") {
     const overview = overviewRouteFromHash(window.location.hash);
     const factory = overview?.factory ?? null;

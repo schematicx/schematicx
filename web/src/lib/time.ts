@@ -14,3 +14,12 @@ export function clockText(at: string, timeZone?: string): string {
     new Date(at),
   );
 }
+
+/** How long ago `seconds` was, as "just now", "5m ago", "3h ago" or "2d ago". */
+export function agoText(seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds));
+  if (whole < 60) return "just now";
+  if (whole < 3600) return `${Math.floor(whole / 60)}m ago`;
+  if (whole < 86400) return `${Math.floor(whole / 3600)}h ago`;
+  return `${Math.floor(whole / 86400)}d ago`;
+}

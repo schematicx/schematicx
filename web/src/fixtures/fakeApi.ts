@@ -25,6 +25,7 @@ import {
   FACTORY_WORK_ITEMS,
   GITHUB_ERROR,
   GITHUB_WAITS,
+  LIST_PULL_REQUESTS,
   MOVED_LAYOUT,
   PENDING_EDIT,
   REPOSITORIES,
@@ -59,9 +60,9 @@ function elapsedSeconds(elapsed: string): number {
   return (minutes ?? 0) * 60 + (seconds ?? 0);
 }
 
-function toWire(item: WorkItemSummary): WorkItemWire {
+function toWire(item: WorkItemSummary, factory = "full"): WorkItemWire {
   const { started, elapsed, status, ...rest } = item;
-  const wire: WorkItemWire = { ...rest, status: status === "waiting" ? "needs-input" : status, startedAt: startedAt(started) };
+  const wire: WorkItemWire = { ...rest, factory, status: status === "waiting" ? "needs-input" : status, startedAt: startedAt(started) };
   if (elapsed !== undefined) wire.elapsedSeconds = elapsedSeconds(elapsed);
   return wire;
 }
@@ -174,9 +175,25 @@ function workItemAnswer(route: Route): Record<string, Answer> {
   };
 }
 
+// A list item with its sample pull request, held for its merge when the sample says it waits.
+function toListWire(item: WorkItemSummary): WorkItemWire {
+  const wire = toWire(item);
+  const pr = Object.hasOwn(LIST_PULL_REQUESTS, item.id) ? LIST_PULL_REQUESTS[item.id] : undefined;
+  if (!pr) return wire;
+  wire.pr = { number: pr.number, url: pr.url };
+  if (pr.merged) wire.pr.merged = true;
+  // The status stays as the design's work items list draws it, which has no needs-input row.
+  if (pr.waiting) {
+    wire.waitingOn = 'github';
+    wire.waitingFor = 'pr_merged';
+    wire.waitingPr = pr.number;
+  }
+  return wire;
+}
+
 function workItemsAnswer(route: Route): Answer {
   const body: WorkItemsResponse = {
-    items: route.flags.has("empty") ? [] : [...(route.flags.has("scheduled") ? [SCHEDULED_ITEM] : []), ...WORK_ITEMS].map(toWire),
+    items: route.flags.has("empty") ? [] : [...(route.flags.has("scheduled") ? [SCHEDULED_ITEM] : []), ...WORK_ITEMS].map(toListWire),
     repos: REPOSITORIES,
     factoryLabel: FACTORY_LABEL,
     triggerLabel: TRIGGER_LABEL,
@@ -206,7 +223,7 @@ function factoryMapAnswers(): Record<string, Answer> {
           spawned: live.filter((a) => a.station.toLowerCase() === station.name).length,
         })),
         edges: graph.edges,
-        workItems: items.map((item) => ({ ...toWire(item), station: item.station.toLowerCase() })),
+        workItems: items.map((item) => ({ ...toWire(item, factory.key), station: item.station.toLowerCase() })),
       };
       return [`GET /api/factories/${factory.key}/map`, { status: 200, body }];
     }),

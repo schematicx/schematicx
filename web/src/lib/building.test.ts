@@ -10,6 +10,7 @@ const item = (id: string, station: string, status: WorkItemWire["status"], hold:
   issue: 1,
   title: id,
   repo: "acme/billing",
+  factory: "full",
   station,
   status,
   startedAt: "2026-12-03T14:20:00Z",

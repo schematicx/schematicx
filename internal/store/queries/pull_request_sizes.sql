@@ -14,3 +14,11 @@ FROM work_items w
 WHERE w.pr_number IS NOT NULL AND w.pr_number > 0 AND w.repo IN (sqlc.slice('repos'))
     AND NOT EXISTS (SELECT 1 FROM pull_request_sizes s WHERE s.repo = w.repo AND s.number = w.pr_number)
 ORDER BY w.repo, w.pr_number;
+
+-- name: ListMergedWorkItemIDs :many
+SELECT w.id
+FROM work_items w
+JOIN pull_request_sizes s ON s.repo = w.repo AND s.number = w.pr_number;
+
+-- name: IsPullRequestMerged :one
+SELECT EXISTS (SELECT 1 FROM pull_request_sizes WHERE repo = ? AND number = ?);

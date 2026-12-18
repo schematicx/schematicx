@@ -716,6 +716,8 @@ type WorkItemRun struct {
 	// WaitFor is what the work item is held at its station for, "" when it is not held; WaitPR is its PR, 0 for none.
 	WaitFor string
 	WaitPR  int
+	// PR is the work item's pull request, nil when it has none.
+	PR *PullRequest
 }
 
 // ListWorkItemsWithRuns returns every work item with its latest run, newest admission first.
@@ -734,6 +736,14 @@ func (s *Store) ListWorkItemsWithRuns(ctx context.Context) ([]WorkItemRun, error
 	if err != nil {
 		return nil, fmt.Errorf("list work items with runs: %w", err)
 	}
+	mergedIDs, err := q.ListMergedWorkItemIDs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list work items with runs: %w", err)
+	}
+	merged := make(map[int64]bool, len(mergedIDs))
+	for _, id := range mergedIDs {
+		merged[id] = true
+	}
 	latest := make(map[int64]*run.Run, len(runRows))
 	for _, row := range runRows {
 		r, err := toRun(row)
@@ -748,9 +758,11 @@ func (s *Store) ListWorkItemsWithRuns(ctx context.Context) ([]WorkItemRun, error
 		if err != nil {
 			return nil, fmt.Errorf("list work items with runs: %w", err)
 		}
-		items = append(items, WorkItemRun{
-			Item: w, Run: latest[row.ID], WaitFor: row.WaitFor, WaitPR: int(row.PrNumber.Int64),
-		})
+		item := WorkItemRun{Item: w, Run: latest[row.ID], WaitFor: row.WaitFor, WaitPR: int(row.PrNumber.Int64)}
+		if row.PrNumber.Valid {
+			item.PR = &PullRequest{Number: int(row.PrNumber.Int64), URL: row.PrUrl.String, Merged: merged[row.ID]}
+		}
+		items = append(items, item)
 	}
 	return items, nil
 }
@@ -772,10 +784,11 @@ type WorkItemDetail struct {
 	WaitingOnSpawns int
 }
 
-// PullRequest is the number and URL of a work item's pull request.
+// PullRequest is the number and URL of a work item's pull request, and whether its size was recorded at its merge.
 type PullRequest struct {
 	Number int
 	URL    string
+	Merged bool
 }
 
 // WorkItemDetail returns the work item letter-number read in one snapshot, or ErrNotFound when there is none.
@@ -802,7 +815,11 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 	}
 	detail := WorkItemDetail{Item: w, Seq: row.Seq, WaitFor: row.WaitFor}
 	if row.PrNumber.Valid {
-		detail.PR = &PullRequest{Number: int(row.PrNumber.Int64), URL: row.PrUrl.String}
+		merged, err := q.IsPullRequestMerged(ctx, IsPullRequestMergedParams{Repo: row.Repo, Number: row.PrNumber.Int64})
+		if err != nil {
+			return WorkItemDetail{}, fmt.Errorf("read work item %s: merged: %w", ref, err)
+		}
+		detail.PR = &PullRequest{Number: int(row.PrNumber.Int64), URL: row.PrUrl.String, Merged: merged}
 	}
 	agentRows, err := q.ListAgentRuns(ctx, row.ID)
 	if err != nil {
