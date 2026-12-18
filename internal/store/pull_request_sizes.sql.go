@@ -38,6 +38,51 @@ func (q *Queries) InsertPullRequestSize(ctx context.Context, arg InsertPullReque
 	return err
 }
 
+const isPullRequestMerged = `-- name: IsPullRequestMerged :one
+SELECT EXISTS (SELECT 1 FROM pull_request_sizes WHERE repo = ? AND number = ?)
+`
+
+type IsPullRequestMergedParams struct {
+	Repo   string
+	Number int64
+}
+
+func (q *Queries) IsPullRequestMerged(ctx context.Context, arg IsPullRequestMergedParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, isPullRequestMerged, arg.Repo, arg.Number)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const listMergedWorkItemIDs = `-- name: ListMergedWorkItemIDs :many
+SELECT w.id
+FROM work_items w
+JOIN pull_request_sizes s ON s.repo = w.repo AND s.number = w.pr_number
+`
+
+func (q *Queries) ListMergedWorkItemIDs(ctx context.Context) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, listMergedWorkItemIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const pullRequestSize = `-- name: PullRequestSize :one
 SELECT repo, number, merge_commit, title, merged_at, changed_lines
 FROM pull_request_sizes

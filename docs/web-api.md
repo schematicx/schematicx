@@ -16,15 +16,16 @@ needs a session, and times are UTC RFC 3339.
   A waiting agent asked the person a question through `ask_person`, or waits on the agents it spawned; it has no
   `endedAt`, as its run goes on once the person replies or its spawns have ended.
 
-## Factories of work items
-
-Every work item in `GET /api/work-items`, `GET /api/work-items/{id}` and a factory map's `workItems` has `factory`,
-the key of the factory it belongs to, as `GET /api/factories` lists it. The Issues page filters and counts by it.
-
 ## Scheduled work items
 
 A work item a station's schedule made has no issue: in `GET /api/work-items` and `GET /api/work-items/{id}` its
 `issue` is `0` and `scheduledBy` names that station. A work item made from an issue has no `scheduledBy` key.
+
+## Pull requests
+
+A work item in `GET /api/work-items`, `GET /api/work-items/{id}` and a factory map's `workItems` has `factory`, its
+factory's key, and `pr: { number, url, merged? }` once its PR is stored; `merged` is `true` only when the PR's merge is
+recorded in the PR sizes (see Usage in [engine.md](engine.md)), and `pr` is left out for a work item without one.
 
 ## The overview map
 

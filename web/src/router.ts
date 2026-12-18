@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
  *   #work-items                          #work-items/empty  #work-items/github-error  #work-items/q=csv
  *   #work-item/w-13                      #work-item/w-13/agent=build  #work-item/w-13/agent=build/offline
  *   #work-item/w-6/agent=build/scroll=mid
+ *   #prs[/state=all][/factory=full][/q=csv][/sort=oldest][/status-menu]...   (read in full by pullRequestsRouteFromHash)
  *   #overview                            #overview/factory=full  #overview/factory=full/station=triage
  *   #issues[/state=need|fail|run|done][/factory=<key>][/station=<name>][/q=<text>][/sort=waiting|recent|number]
  *     [/sort-menu][/status-menu][/factory-menu][/station-menu]               (read in full by issuesRouteFromHash)
@@ -111,6 +112,11 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: "issues-station-menu", hash: "#issues/station-menu", shows: "The Station menu open: All stations, then Build, Docs and Triage in alphabetical order, each with its count under All." },
   { name: "issues-sort-menu", hash: "#issues/sort-menu", shows: "The Sort menu open: Longest waiting (checked, All's own sort), Newest and Number." },
   { name: "issues-empty", hash: "#issues/empty", shows: "No work items: “No work items yet”." },
+  { name: 'prs', hash: '#prs', shows: 'The Pull requests page: the open PRs of every factory, newest first, one waiting for you to merge.' },
+  { name: 'prs-all', hash: '#prs/state=all', shows: 'Every PR, the merged one too.' },
+  { name: 'prs-factory', hash: '#prs/factory=minimal', shows: 'Only the Minimal factory’s open PRs, Factory Minimal.' },
+  { name: 'prs-search', hash: '#prs/q=snap', shows: 'A search with no match: “No pull requests match “snap””.' },
+  { name: 'prs-status-menu', hash: '#prs/status-menu', shows: 'The Status menu open: Open (checked), Needs you, Merged and All, each with its count.' },
   { name: "metrics", hash: "#metrics", shows: "The Metrics page: Factory All, Station All, Last 2 weeks; median tokens per 100 changed lines, the change against the 2 weeks before, merged PRs, and the chart with the 3-day ratio line." },
   { name: "metrics-7d", hash: "#metrics/period=7d", shows: "The last 7 days: one x-axis label a day." },
   { name: "metrics-30d", hash: "#metrics/period=30d", shows: "The last 30 days: a label every fifth day." },

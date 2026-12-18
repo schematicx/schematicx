@@ -26,6 +26,7 @@ import (
 	"github.com/schematicx/schematicx/internal/httpapi"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/usage"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -594,19 +595,20 @@ func TestRouter_AcceptsLoopbackHostsOnlyWhenTheListenHostIsAWildcardOrLoopback(t
 }
 
 type workItemWire struct {
-	ID             string `json:"id"`
-	Issue          int    `json:"issue"`
-	ScheduledBy    string `json:"scheduledBy,omitempty"`
-	Factory        string `json:"factory"`
-	Title          string `json:"title"`
-	Repo           string `json:"repo"`
-	Station        string `json:"station"`
-	Status         string `json:"status"`
-	StartedAt      string `json:"startedAt"`
-	ElapsedSeconds *int   `json:"elapsedSeconds,omitempty"`
-	WaitingOn      string `json:"waitingOn,omitempty"`
-	WaitingFor     string `json:"waitingFor,omitempty"`
-	WaitingPR      int    `json:"waitingPr,omitempty"`
+	ID             string  `json:"id"`
+	Issue          int     `json:"issue"`
+	ScheduledBy    string  `json:"scheduledBy,omitempty"`
+	Title          string  `json:"title"`
+	Repo           string  `json:"repo"`
+	Factory        string  `json:"factory"`
+	Station        string  `json:"station"`
+	Status         string  `json:"status"`
+	StartedAt      string  `json:"startedAt"`
+	ElapsedSeconds *int    `json:"elapsedSeconds,omitempty"`
+	WaitingOn      string  `json:"waitingOn,omitempty"`
+	WaitingFor     string  `json:"waitingFor,omitempty"`
+	WaitingPR      int     `json:"waitingPr,omitempty"`
+	PR             *prWire `json:"pr,omitempty"`
 }
 
 type gitHubError struct {
@@ -691,11 +693,11 @@ func TestListWorkItems_AnswersTheStoredItemsNewestFirstWithReposLabelAndGitHub(t
 	want := workItemsResponse{
 		Items: []workItemWire{
 			{
-				ID: "G-2", Factory: "gizmo", Issue: 3, Title: "Newer", Repo: "acme/gadgets", Station: "review", Status: "running",
+				ID: "G-2", Issue: 3, Title: "Newer", Repo: "acme/gadgets", Factory: "gizmo", Station: "review", Status: "running",
 				StartedAt: "2026-12-16T08:55:00Z", ElapsedSeconds: &elapsedNewer,
 			},
 			{
-				ID: "G-1", Factory: "gizmo", Issue: 7, Title: "Older", Repo: "acme/widgets", Station: "implement", Status: "running",
+				ID: "G-1", Issue: 7, Title: "Older", Repo: "acme/widgets", Factory: "gizmo", Station: "implement", Status: "running",
 				StartedAt: "2026-12-16T08:50:00Z", ElapsedSeconds: &elapsedOlder,
 			},
 		},
@@ -709,34 +711,95 @@ func TestListWorkItems_AnswersTheStoredItemsNewestFirstWithReposLabelAndGitHub(t
 	}
 }
 
-func TestListWorkItems_NamesEachItemsFactory(t *testing.T) {
-	// Given a session, a work item of factory gizmo and a newer one of factory sprocket
+func TestListWorkItems_AnswersEachItemsFactoryAndItsPROnlyWhenItHasOne(t *testing.T) {
+	// Given G-1 of factory gizmo with PR #12 stored, and G-2 without a PR
 	f := newServer(t)
-	older := start.Add(-10 * time.Minute)
-	newer := start.Add(-5 * time.Minute)
+	runID := insertRunningRun(t, f)
+	if err := f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
+		t.Fatalf("set PR: %v", err)
+	}
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Older", Body: "b", Author: "octocat",
-		IssueCreatedAt: older.Add(-time.Hour), Station: "implement", CreatedAt: older,
-	})
-	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "sprocket", Letter: "S", Repo: "acme/widgets", Issue: 8, Title: "Newer", Body: "b", Author: "octocat",
-		IssueCreatedAt: newer.Add(-time.Hour), Station: "review", CreatedAt: newer,
+		Factory: "gizmo", Letter: "G", Repo: "acme/gadgets", Issue: 3, Title: "No PR", Body: "b", Author: "octocat",
+		IssueCreatedAt: start.Add(-time.Hour), Station: "implement", CreatedAt: start.Add(-time.Minute),
 	})
 
 	// When getting the work items
 	code, body := getWorkItems(t, f)
 
-	// Then each item names its own factory's key
+	// Then G-1 answers factory gizmo and its PR, and G-2 answers factory gizmo and no pr key
 	if code != http.StatusOK {
 		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
 	}
-	got := map[string]string{}
-	for _, item := range decodeWorkItems(t, body).Items {
-		got[item.ID] = item.Factory
+	var got struct {
+		Items []map[string]json.RawMessage `json:"items"`
 	}
-	want := map[string]string{"S-1": "sprocket", "G-1": "gizmo"}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("factory by id (-want +got):\n%s", diff)
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("decode %q: %v", body, err)
+	}
+	type shown struct{ ID, Factory, PR string }
+	var shownItems []shown
+	for _, item := range got.Items {
+		shownItems = append(shownItems, shown{
+			ID: string(item["id"]), Factory: string(item["factory"]), PR: string(item["pr"]),
+		})
+	}
+	want := []shown{
+		{ID: `"G-2"`, Factory: `"gizmo"`},
+		{ID: `"G-1"`, Factory: `"gizmo"`, PR: `{"number":12,"url":"https://github.com/acme/widgets/pull/12"}`},
+	}
+	if diff := cmp.Diff(want, shownItems); diff != "" {
+		t.Errorf("items (-want +got):\n%s", diff)
+	}
+}
+
+func TestListWorkItems_AnswersMergedOnlyForAPRRecordedAsMerged(t *testing.T) {
+	// Given G-1 with PR #12 recorded as merged, and G-2 with PR #4 that is not recorded
+	f := newServer(t)
+	runID := insertRunningRun(t, f)
+	if err := f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
+		t.Fatalf("set PR: %v", err)
+	}
+	if err := f.store.RecordPullRequestSize(t.Context(), usage.PullRequestSize{
+		Repo: "acme/widgets", Number: 12, MergeCommit: "abc", Title: "Widgets", MergedAt: start, ChangedLines: 3,
+	}); err != nil {
+		t.Fatalf("record size: %v", err)
+	}
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 3, Title: "Open", Body: "b", Author: "octocat",
+		IssueCreatedAt: start.Add(-time.Hour), Station: "implement", CreatedAt: start.Add(-time.Minute),
+	})
+	otherRun, _, err := f.store.StartRun(t.Context(), "G", 2, start.Add(-time.Minute),
+		entry(t, run.KindIssue, run.IssueData{Title: "Open"}, start.Add(-time.Minute)))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if err := f.store.SetPullRequest(t.Context(), otherRun, 4, "https://github.com/acme/widgets/pull/4"); err != nil {
+		t.Fatalf("set PR: %v", err)
+	}
+
+	// When getting the work items
+	code, body := getWorkItems(t, f)
+
+	// Then G-1's pr answers merged true and G-2's pr has no merged
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+	}
+	var got struct {
+		Items []struct {
+			ID string                     `json:"id"`
+			PR map[string]json.RawMessage `json:"pr"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("decode %q: %v", body, err)
+	}
+	merged := map[string]string{}
+	for _, item := range got.Items {
+		merged[item.ID] = string(item.PR["merged"])
+	}
+	want := map[string]string{"G-1": "true", "G-2": ""}
+	if diff := cmp.Diff(want, merged); diff != "" {
+		t.Errorf("merged by item (-want +got):\n%s", diff)
 	}
 }
 
@@ -883,5 +946,36 @@ func TestListWorkItems_AnswersGitHubOKWithoutAnErrorKeyAfterALaterSuccessfulPoll
 	}
 	if got := string(raw.GitHub); got != `{"ok":true}` {
 		t.Errorf("github = %s, want {\"ok\":true}", got)
+	}
+}
+
+func TestListWorkItems_NamesEachItemsFactory(t *testing.T) {
+	// Given a session, a work item of factory gizmo and a newer one of factory sprocket
+	f := newServer(t)
+	older := start.Add(-10 * time.Minute)
+	newer := start.Add(-5 * time.Minute)
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Older", Body: "b", Author: "octocat",
+		IssueCreatedAt: older.Add(-time.Hour), Station: "implement", CreatedAt: older,
+	})
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "sprocket", Letter: "S", Repo: "acme/widgets", Issue: 8, Title: "Newer", Body: "b", Author: "octocat",
+		IssueCreatedAt: newer.Add(-time.Hour), Station: "review", CreatedAt: newer,
+	})
+
+	// When getting the work items
+	code, body := getWorkItems(t, f)
+
+	// Then each item names its own factory's key
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+	}
+	got := map[string]string{}
+	for _, item := range decodeWorkItems(t, body).Items {
+		got[item.ID] = item.Factory
+	}
+	want := map[string]string{"S-1": "sprocket", "G-1": "gizmo"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("factory by id (-want +got):\n%s", diff)
 	}
 }

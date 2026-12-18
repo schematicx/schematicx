@@ -135,20 +135,22 @@ test("Given an unreachable server When Continue is pressed Then it says the serv
 
 const ITEMS: WorkItemWire[] = [
   {
-    id: "w-2", factory: "full",
+    id: "w-2",
     issue: 52,
     title: "Add a CSV export to the invoice list",
     repo: "acme/billing",
+    factory: "full",
     station: "Build",
     status: "running",
     startedAt: "2026-12-03T14:20:00Z",
     elapsedSeconds: 252,
   },
   {
-    id: "w-1", factory: "full",
+    id: "w-1",
     issue: 119,
     title: "Retry flaky uploads",
     repo: "acme/layout-studio",
+    factory: "full",
     station: "Build",
     status: "failed",
     startedAt: "2026-12-02T09:30:00Z",
@@ -1180,8 +1182,8 @@ test("Given an item that needs the person's input When the list loads Then its r
 });
 
 const SCHEDULED_WIRE: WorkItemWire = {
-  id: "w-3", factory: "full", issue: 0, scheduledBy: "sweep", title: "Sweep · Wed 09:00", repo: "acme/billing", station: "sweep",
-  status: "running", startedAt: "2026-12-03T09:00:00Z", elapsedSeconds: 60,
+  id: "w-3", issue: 0, scheduledBy: "sweep", title: "Sweep · Wed 09:00", repo: "acme/billing", factory: "full",
+  station: "sweep", status: "running", startedAt: "2026-12-03T09:00:00Z", elapsedSeconds: 60,
 };
 
 test("Given a scheduled item and an issue item When the list loads Then only the issue item shows its issue number", async () => {

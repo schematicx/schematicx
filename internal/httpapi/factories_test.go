@@ -198,7 +198,8 @@ func TestFactoryMap_AnswersTheFullExamplesStationsEdgesAndOpenWorkItems(t *testi
 			{From: "triage", To: "build", Kind: "next"},
 		},
 		WorkItems: []workItemWire{{
-			ID: "F-2", Factory: "full", Issue: 8, Title: "Still building", Repo: "acme/widgets", Station: "build", Status: "running",
+			ID: "F-2", Issue: 8, Title: "Still building", Repo: "acme/widgets", Factory: "full", Station: "build",
+			Status:    "running",
 			StartedAt: "2026-12-16T08:55:00Z", ElapsedSeconds: &elapsed,
 		}},
 	}
@@ -310,5 +311,40 @@ func TestFactoryMap_CountsTheRunningAndQueuedSpawnedAgentsAtEachStation(t *testi
 	want := map[string]int{"build": 0, "implement": 2, "merge": 0, "review": 0, "triage": 0}
 	if diff := cmp.Diff(want, spawned); diff != "" {
 		t.Errorf("spawned by station (-want +got):\n%s", diff)
+	}
+}
+
+func TestFactoryMap_AnswersAWorkItemsPRAsTheWorkItemsListDoes(t *testing.T) {
+	// Given a session and F-1 of the full example, running, with PR #7 stored
+	f := newFactoriesServer(t)
+	admitted := start.Add(-5 * time.Minute)
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "full", Letter: "F", Repo: "acme/widgets", Issue: 8, Title: "Still building", Body: "b",
+		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "build", CreatedAt: admitted,
+	})
+	runID, _, err := f.store.StartRun(t.Context(), "F", 1, admitted,
+		entry(t, run.KindIssue, run.IssueData{Title: "Still building"}, admitted))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if err := f.store.SetPullRequest(t.Context(), runID, 7, "https://github.com/acme/widgets/pull/7"); err != nil {
+		t.Fatalf("set PR: %v", err)
+	}
+
+	// When getting full's map
+	code, body := getAuthed(t, f, "/api/factories/full/map")
+
+	// Then F-1's row answers pr #7 with its URL
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/factories/full/map = %d %q, want 200", code, body)
+	}
+	var got factoryMapResponse
+	decodeStrict(t, body, &got)
+	if len(got.WorkItems) != 1 {
+		t.Fatalf("workItems = %+v, want F-1 only", got.WorkItems)
+	}
+	want := &prWire{Number: 7, URL: "https://github.com/acme/widgets/pull/7"}
+	if diff := cmp.Diff(want, got.WorkItems[0].PR); diff != "" {
+		t.Errorf("pr (-want +got):\n%s", diff)
 	}
 }

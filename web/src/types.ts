@@ -17,10 +17,10 @@ export interface WorkItemWire {
   issue: number;
   /** The station whose schedule made the work item; absent for one made from an issue. */
   scheduledBy?: string;
-  /** The key of the factory the work item belongs to, as GET /api/factories lists it. */
-  factory: string;
   title: string;
   repo: string;
+  /** The key of the factory the work item runs in. */
+  factory: string;
   station: string;
   /** "needs-input" while the current agent waits for the person's reply. */
   status: "running" | "needs-input" | "done" | "failed";
@@ -34,6 +34,8 @@ export interface WorkItemWire {
   waitingFor?: "pr_merged" | "person_approval" | "person_reply";
   /** The number of the PR a held work item waits on. */
   waitingPr?: number;
+  /** The work item's pull request, absent until one is opened; `merged` is true once Go has recorded its merge. */
+  pr?: { number: number; url: string; merged?: boolean };
 }
 
 /** GET /api/work-items's body with status 200. */
@@ -131,8 +133,6 @@ export interface WorkItemDetailResponse extends WorkItemWire {
   run: RunWire;
   /** Oldest first; a work item without a run yet has one running agent at its station, number 1. */
   agents: AgentWire[];
-  /** The work item's pull request, absent until one is opened. */
-  pr?: { number: number; url: string };
   /** How many of its spawns the latest run waits on and has not collected the results of, else 0. */
   waitingOnSpawns: number;
 }

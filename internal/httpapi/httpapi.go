@@ -232,17 +232,18 @@ type workItemWire struct {
 	ID             string `json:"id"`
 	Issue          int    `json:"issue"`
 	ScheduledBy    string `json:"scheduledBy,omitempty"`
-	Factory        string `json:"factory"`
 	Title          string `json:"title"`
 	Repo           string `json:"repo"`
+	Factory        string `json:"factory"`
 	Station        string `json:"station"`
 	Status         string `json:"status"`
 	StartedAt      string `json:"startedAt"`
 	ElapsedSeconds *int64 `json:"elapsedSeconds,omitempty"`
 	// WaitingOn, WaitingFor and WaitingPR say what a work item held at its station after its agent finished waits for.
-	WaitingOn  string `json:"waitingOn,omitempty"`
-	WaitingFor string `json:"waitingFor,omitempty"`
-	WaitingPR  int    `json:"waitingPr,omitempty"`
+	WaitingOn  string  `json:"waitingOn,omitempty"`
+	WaitingFor string  `json:"waitingFor,omitempty"`
+	WaitingPR  int     `json:"waitingPr,omitempty"`
+	PR         *prWire `json:"pr,omitempty"`
 }
 
 // heldWait is what a work item held at its station waits for, For empty when it is not held, and its PR, 0 for none.
@@ -277,8 +278,8 @@ func shownRun(item workitem.WorkItem, r *run.Run) *run.Run {
 const needsInput = "needs-input"
 
 // toWorkItemWire shows item at the state of r, its latest run: running, also while r waits on its spawns, needs-input
-// while r waits for the person or item is held by wait, done or failed.
-func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, now time.Time) workItemWire {
+// while r waits for the person or item is held by wait, done or failed, with its pull request pr, nil for none.
+func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, pr *store.PullRequest, now time.Time) workItemWire {
 	r = shownRun(item, r)
 	status := string(r.Status)
 	switch {
@@ -291,12 +292,13 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, now time.
 		ID:          item.Ref(),
 		Issue:       item.Issue,
 		ScheduledBy: item.ScheduledBy,
-		Factory:     item.Factory,
 		Title:       item.Title,
 		Repo:        item.Repo,
+		Factory:     item.Factory,
 		Station:     item.Station,
 		Status:      status,
 		StartedAt:   formatTime(r.StartedAt),
+		PR:          toPRWire(pr),
 	}
 	if status == string(run.Running) {
 		elapsed := seconds(r.Elapsed(now))
@@ -311,8 +313,9 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, now time.
 // listWorkItems handles GET /api/work-items: every work item newest first, at the state of its latest run (status
 // running, also while its agent waits on the agents it spawned, needs-input while its agent waits for the person or it
 // is held at its station after its agent finished, with waitingOn, waitingFor and waitingPr then, done or failed;
-// elapsedSeconds only when running), with the repositories, the factory and trigger labels and whether GitHub can be
-// read.
+// elapsedSeconds only when running), its factory key and its pull request as pr {number, url, merged} when it has one,
+// merged true only when the PR's merge is recorded, with the repositories, the factory and trigger labels and whether
+// GitHub can be read.
 func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
 	stored, err := a.store.ListWorkItemsWithRuns(r.Context())
 	if err != nil {
@@ -322,7 +325,8 @@ func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
 	now := a.now()
 	items := make([]workItemWire, 0, len(stored))
 	for _, item := range stored {
-		items = append(items, toWorkItemWire(item.Item, item.Run, heldWait{For: item.WaitFor, PR: item.WaitPR}, now))
+		wire := toWorkItemWire(item.Item, item.Run, heldWait{For: item.WaitFor, PR: item.WaitPR}, item.PR, now)
+		items = append(items, wire)
 	}
 	repos := a.workItems.Repos
 	if repos == nil {
@@ -371,20 +375,20 @@ type workItemDetailResponse struct {
 	Seq             int64       `json:"seq"`
 	Run             runWire     `json:"run"`
 	Agents          []agentWire `json:"agents"`
-	PR              *prWire     `json:"pr,omitempty"`
 	WaitingOnSpawns int         `json:"waitingOnSpawns"`
 }
 
 type prWire struct {
 	Number int    `json:"number"`
 	URL    string `json:"url"`
+	Merged bool   `json:"merged,omitempty"`
 }
 
 func toPRWire(pr *store.PullRequest) *prWire {
 	if pr == nil {
 		return nil
 	}
-	return &prWire{Number: pr.Number, URL: pr.URL}
+	return &prWire{Number: pr.Number, URL: pr.URL, Merged: pr.Merged}
 }
 
 // getWorkItem handles GET /api/work-items/{id}, where id is a reference such as G-12 in either letter case: the work
@@ -420,12 +424,12 @@ func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
 	if d.PR != nil {
 		wait.PR = d.PR.Number
 	}
+	item := toWorkItemWire(d.Item, d.Run, wait, d.PR, now)
 	a.writeJSON(w, r, http.StatusOK, workItemDetailResponse{
-		workItemWire:    toWorkItemWire(d.Item, d.Run, wait, now),
+		workItemWire:    item,
 		Seq:             d.Seq,
 		Run:             runBody,
 		Agents:          toAgentWires(d.Item, d.Agents),
-		PR:              toPRWire(d.PR),
 		WaitingOnSpawns: d.WaitingOnSpawns,
 	})
 }
