@@ -7,17 +7,23 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import { browserUnavailable, exitDecision } from "./lib.mjs";
+import { browserUnavailable, exitDecision, localLimits } from "./lib.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-// The states match the design at 0%, here and on CI. A 1px red outline around .bar measures 0.18%, so 0.05% catches it.
+// The limits CI holds the states to. A 1px red outline around .bar measures 0.18%, so 0.05% catches it.
+// Off CI (no CI variable) every limit is divided by CI_MISMATCH_FACTOR (1.5, in lib.mjs), a margin proportional to the
+// limit: rendering here and on CI may still differ, and the largest gaps measured were ×1.34 (dark work-items, 0.038%
+// here, 0.051% on CI) and ×1.39 (work-items-empty, 0.18% vs 0.25%), both with CI on x86_64. So 0.05% is 0.033% here and
+// 0.5% is 0.33%: a state CI rejects fails here first.
 const MAX_MISMATCH = 0.05;
 
 // States whose design is known to lag the client, each until its issue updates the design. work-items-empty shows the
-// two labels the poller needs (#93) where the design still shows one: 0.18% here and on CI, both arm64 (0.25% when
-// CI ran on x86_64). Remove with #151.
+// two labels the poller needs (#93) where the design still shows one: 0.18% here (0.25% when CI ran on x86_64).
+// Remove with #151.
 const KNOWN_DRIFT = { "work-items-empty": 0.5 };
+
+const limits = process.env.CI ? { maxMismatch: MAX_MISMATCH, perState: KNOWN_DRIFT } : localLimits(MAX_MISMATCH, KNOWN_DRIFT);
 
 const { values } = parseArgs({ options: { reference: { type: "string" } } });
 const comparePath = path.join(here, "compare.mjs");
@@ -44,7 +50,7 @@ async function check() {
     }
     if (code !== 0) return code;
     const results = JSON.parse(readFileSync(path.join(out, "results.json"), "utf8"));
-    const decision = exitDecision(results, MAX_MISMATCH, KNOWN_DRIFT);
+    const decision = exitDecision(results, limits.maxMismatch, limits.perState);
     for (const line of decision.failures) console.error(line);
     return decision.code;
   } finally {
