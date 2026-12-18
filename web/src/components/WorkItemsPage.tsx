@@ -53,9 +53,6 @@ export function WorkItemsPage({ items, empty = false, query = '', onQueryChange,
 
   return (
     <div className="wi-page" data-testid="page-work-items">
-      <div className="bar" data-testid="page-bar">
-        <h1 className="bar-title">Work items</h1>
-      </div>
       <div className="wi-scroll">
         <div className="wi-col">
           {!empty && (

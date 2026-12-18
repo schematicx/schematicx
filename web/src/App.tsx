@@ -13,7 +13,13 @@ import { IssuesPage } from "./components/IssuesPage";
 import { PullRequestsPage } from "./components/PullRequestsPage";
 import { ActivityPage } from "./components/ActivityPage";
 import { InboxPage } from "./components/InboxPage";
-import { chatAgent } from "./lib/agents";
+import { AccountMenu } from "./components/AccountMenu";
+import { Breadcrumb } from "./components/Breadcrumb";
+import { TopBar } from "./components/TopBar";
+import { agentName, chatAgent, otherAgent } from "./lib/agents";
+import { otherAgentCrumb, type Crumb } from "./lib/breadcrumb";
+import { organisationOf } from "./lib/organisation";
+import { agentHref } from "./lib/timeline";
 import { NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat } from "./lib/workItems";
 import type { AgentSummary, WorkItemDetail } from "./data/types";
 import type { ActivityResponse } from "./types";
@@ -175,6 +181,42 @@ function Inbox({ lists, query }: { lists: Lists; query: string }) {
   );
 }
 
+const openHash = (hash: string) => () => {
+  window.location.hash = hash;
+};
+
+const workItemsCrumb: Crumb = { label: "Work items", open: openHash("#work-items"), testId: "crumb-work-items" };
+
+const itemLabel = (item: WorkItemDetail) => (item.scheduledBy ? item.title : `#${item.issue} ${item.title}`);
+
+// The path to a work item's page: from the factory map it was opened from, else from Work items.
+function workItemCrumbs(item: WorkItemDetail | null, back?: BackToFactory): Crumb[] {
+  const first = back ? { label: back.name, open: openHash(overviewHash(back.key)), testId: "crumb-factory" } : workItemsCrumb;
+  return [first, { label: item ? itemLabel(item) : "Not found", open: null, testId: "crumb-current" }];
+}
+
+function agentCrumbs(item: WorkItemDetail, agent: AgentSummary): Crumb[] {
+  return [
+    workItemsCrumb,
+    { label: itemLabel(item), open: openHash(`#work-item/${item.id}`), testId: "crumb-work-item" },
+    { label: agentName(item.agents, agent), open: null, testId: "crumb-current" },
+  ];
+}
+
+function otherAgentAside(item: WorkItemDetail, agent: AgentSummary): Crumb | null {
+  const other = otherAgent(item.agents, agent);
+  return other ? otherAgentCrumb(agentName(item.agents, other), openHash(agentHref(item, other))) : null;
+}
+
+function NotFound() {
+  return (
+    <>
+      <Breadcrumb crumbs={workItemCrumbs(null)} />
+      <WorkItemPage item={null} />
+    </>
+  );
+}
+
 // The factory a work item page leads back to, named by its key until GET /api/factories gives its name.
 function useBackToFactory(api: Api, key: string | null): BackToFactory | undefined {
   const [name, setName] = useState<string>();
@@ -216,7 +258,12 @@ function WorkItem({ api, id, backTo }: { api: Api; id: string; backTo: string | 
   );
   if (!answer) return offline ? <OfflineBanner /> : null;
   const item = answer.kind === "ok" ? answer.item : null;
-  return <WorkItemPage item={item} onRetry={() => void retry()} retryFailed={failed} back={back} />;
+  return (
+    <>
+      <Breadcrumb crumbs={workItemCrumbs(item, back)} />
+      <WorkItemPage item={item} onRetry={() => void retry()} retryFailed={failed} />
+    </>
+  );
 }
 
 // The work item, kept up to date by its event stream. Each time the stream opens it is asked for once, since changes
@@ -309,14 +356,19 @@ function OtherAgentChat({ api, item, agent, offline, onReply }: OtherAgentChatPr
     if (agent !== first.current) reload();
   }, [agent, reload]);
   if (!answer) return unreachable ? <OfflineBanner /> : null;
-  if (answer.kind === "not-found") return <WorkItemPage item={null} />;
+  if (answer.kind === "not-found") return <NotFound />;
   const chat = toAgentChat(issue, answer.run);
   // A waiting spawned agent asked the person when its latest question has no reply yet; else it waits on its spawns.
   // Entries such as the ask_person tool call may follow the question.
   const lastExchange = answer.run.entries.findLast((e) => e.kind === "question" || e.kind === "reply");
   const asked = agent.status === "waiting" && lastExchange?.kind === "question";
   const replyTo = asked ? onReply : undefined;
-  return <AgentChat item={item} agent={agent} chat={chat} offline={offline || unreachable} onReply={replyTo} />;
+  return (
+    <>
+      <Breadcrumb crumbs={agentCrumbs(item, agent)} aside={otherAgentAside(item, agent)} />
+      <AgentChat item={item} agent={agent} chat={chat} offline={offline || unreachable} onReply={replyTo} />
+    </>
+  );
 }
 
 // The current agent's reply: resolves to why it was not sent, or null once the server took it.
@@ -346,14 +398,17 @@ function Chat({ api, id, agent: param, scrollTo }: { api: Api; id: string; agent
   const agent = item ? chatAgent(item.agents, param) : undefined;
   const reply = useReply(api, id, agent);
   if (item === undefined) return offline ? <OfflineBanner /> : null;
-  if (!item || !agent) return <WorkItemPage item={null} />;
+  if (!item || !agent) return <NotFound />;
   if (agent !== item.agents.findLast((a) => !a.parent)) {
     const key = `${agent.station}-${agent.number}`;
     const onReply = agent.parent ? reply : undefined;
     return <OtherAgentChat key={key} api={api} item={item} agent={agent} offline={offline} onReply={onReply} />;
   }
   return (
-    <AgentChat item={item} offline={offline} scrollTo={scrollTo} onRetry={() => void retry()} retryFailed={failed} onReply={reply} />
+    <>
+      <Breadcrumb crumbs={agentCrumbs(item, agent)} aside={otherAgentAside(item, agent)} />
+      <AgentChat item={item} offline={offline} scrollTo={scrollTo} onRetry={() => void retry()} retryFailed={failed} onReply={reply} />
+    </>
   );
 }
 
@@ -397,7 +452,7 @@ function Page({ api, lists, route, usage }: { api: Api; lists: Lists; route: Rou
     );
   }
   if (route.page === "work-item") {
-    if (!route.id) return <WorkItemPage item={null} />;
+    if (!route.id) return <NotFound />;
     const agent = route.params.agent;
     if (agent) {
       const scrollTo = route.params.scroll === "mid" ? SCROLL_MID : undefined;
@@ -408,6 +463,27 @@ function Page({ api, lists, route, usage }: { api: Api; lists: Lists; route: Rou
   }
   // #work-items and anything unknown
   return <WorkItems lists={lists} query={route.params.q ?? ""} />;
+}
+
+// The pages whose top bar holds their title alone; the others draw their own bar or a breadcrumb.
+function pageTitle(route: Route): string | null {
+  switch (route.page) {
+    case "overview":
+    case "work-item":
+      return null;
+    case "metrics":
+      return "Metrics";
+    case "issues":
+      return "Issues";
+    case "prs":
+      return "Pull requests";
+    case "activity":
+      return "Activity";
+    case "inbox":
+      return "Inbox";
+    default:
+      return "Work items";
+  }
 }
 
 const PAGE_HASHES: Record<FactoryPageId, string | null> = {
@@ -454,6 +530,7 @@ function Pages({ api }: { api: Api }) {
   const layout = useSidebarLayout();
   const narrow = useNarrowViewport();
   const sidebarHidden = layout.collapsed || narrow;
+  const title = pageTitle(route);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const drawer = narrow && drawerOpen;
   const expandButton = useRef<HTMLButtonElement>(null);
@@ -518,6 +595,8 @@ function Pages({ api }: { api: Api }) {
         onOpenWorkItem={(_key, id) => go(`#work-item/${encodeURIComponent(id)}`)}
         initialFind={initialFind}
         onFind={writeFind}
+        organisation={list && organisationOf(list.repositories)}
+        account={<AccountMenu />}
       />
       {drawer && <div className="sidebar-scrim" data-testid="sidebar-scrim" aria-hidden="true" onClick={closeDrawer} />}
       <main className="app-main" data-testid="main" inert={drawer}>
@@ -526,6 +605,7 @@ function Pages({ api }: { api: Api }) {
             <SidebarToggle ref={expandButton} collapsed onClick={expandSidebar} />
           </header>
         )}
+        {title !== null && <TopBar title={title} />}
         <Page api={api} lists={lists} route={route} usage={usage} />
       </main>
     </div>

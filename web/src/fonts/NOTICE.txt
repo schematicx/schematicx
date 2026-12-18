@@ -1,0 +1,3 @@
+Geist and Geist Mono (Latin subsets) are by Vercel, licensed under the SIL Open Font License 1.1 (https://openfontlicense.org).
+The files are the ones the design prototype ships, so the page measures text as the design does.
+The geist-list-* and geist-mono-list-* files are the design's static faces for its list pages (the Activity page).

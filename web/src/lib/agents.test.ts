@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { agentLabel, agentName, agentParam, chatAgent, findAgent, handedFrom, parentLabel } from "./agents";
+import { agentLabel, agentName, agentParam, chatAgent, findAgent, handedFrom, otherAgent, parentLabel } from "./agents";
 
 const BUILD_1 = { station: "Build", number: 1 };
 const REVIEW_1 = { station: "Review", number: 1 };
@@ -170,4 +170,37 @@ test("Given an agent on the main line When naming its parent Then it has none", 
 
   // Then
   expect(label).toBeUndefined();
+});
+
+test("Given a station with two agents When asking for the other agent of the newest Then it is the one before it", () => {
+  // Given
+  const agents = AGENTS;
+
+  // When
+  const other = otherAgent(agents, BUILD_2);
+
+  // Then
+  expect(other).toBe(BUILD_1);
+});
+
+test("Given a station with two agents When asking for the other agent of an older one Then it is the newest", () => {
+  // Given
+  const agents = AGENTS;
+
+  // When
+  const other = otherAgent(agents, BUILD_1);
+
+  // Then
+  expect(other).toBe(BUILD_2);
+});
+
+test("Given a station with one agent When asking for its other agent Then there is none", () => {
+  // Given
+  const agents = AGENTS;
+
+  // When
+  const other = otherAgent(agents, REVIEW_1);
+
+  // Then
+  expect(other).toBeUndefined();
 });

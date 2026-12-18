@@ -441,9 +441,6 @@ export function MetricsPage({ prs, factories, route: given, onRoute, now }: Prop
   const days = range.days === 1 ? "day" : `${range.days} days`;
   return (
     <div className="us-root" data-testid="page-metrics">
-      <div className="bar" data-testid="page-bar">
-        <h1 className="bar-title">Metrics</h1>
-      </div>
       <div className="us-scroll">
         <div className="us-page">
           <FilterRow pickers={[factoryPicker, stationPicker]} sort={periodPicker} />

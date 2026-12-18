@@ -226,13 +226,6 @@ export function AgentChat({ item, agent, chat, offline = false, scrollTo, onRetr
 
   return (
     <div className={`ch-page${offline ? ' ch-offline' : ''}${replyTo ? ' ch-replying' : ''}`} data-testid="page-agent">
-      <div className="bar" data-testid="breadcrumb">
-        <a className="bar-crumb" href="#work-items" data-testid="crumb-work-items">Work items</a>
-        <span className="bar-sep" aria-hidden="true">›</span>
-        <a className="bar-crumb" href={`#work-item/${item.id}`} data-testid="crumb-work-item">{item.scheduledBy ? item.title : `#${item.issue} ${item.title}`}</a>
-        <span className="bar-sep" aria-hidden="true">›</span>
-        <span className="bar-cur" data-testid="crumb-current">{name}</span>
-      </div>
       {offline && <OfflineBanner />}
       <div className="ch-scroll" ref={scroller} onScroll={onScroll} data-testid="work-item-output-scroll">
         <div className="ch-col">

@@ -26,6 +26,9 @@ button { font: inherit; }
   pointer-events: none;
 }
 .app-main > .ticket-header button { pointer-events: auto; }
+/* The frame's top bar lies over the page, whose own content starts 48px down. */
+.app-main > .top-bar { position: absolute; top: 0; left: 0; right: 0; z-index: 2; }
+.app-main:has(> .ticket-header) > .top-bar { padding-left: 52px; }
 
 /* ---- shared: the 48px top bar and breadcrumbs */
 .bar {
