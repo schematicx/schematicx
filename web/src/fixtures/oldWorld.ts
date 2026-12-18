@@ -1,5 +1,5 @@
 import type { Answer } from "../lib/strictFetch";
-import type { AgentStatusWire, FactoryStationWire, FactoryWire, PullRequestWire, WorkItemDetailResponse, WorkItemWire } from "../types";
+import type { AgentWire, FactoryStationWire, FactoryWire, PullRequestWire, RunEntryWire, WorkItemDetailResponse, WorkItemWire } from "../types";
 
 // The old client's fixture world (refs/old/clean:web/src/fixtures/world.ts) as Go's API sends it, so the Issues page
 // lists the same work items as design/refs/old-client.html: floors bugs, core and minimal, at its clock of 2 Nov 14:00.
@@ -42,6 +42,12 @@ const pull = (number: number, title: string, merged: boolean, spec = false): Pul
   deletions: ((number * 11) % 90) + 3,
 });
 
+// Who opened the issue and on which November day; noon UTC keeps the day in any time zone.
+const openedBy = (login: string, day: number): Pick<WorkItemWire, "openedBy" | "openedAt"> => ({
+  openedBy: login,
+  openedAt: new Date(Date.UTC(2026, 10, day, 12)).toISOString(),
+});
+
 type Patch = Partial<WorkItemWire> & Pick<WorkItemWire, "title" | "station" | "status">;
 // Go's id is the floor ref; the old world numbers each work item on its floor by its issue, so #42 on core is C-42.
 const item = (factory: string, issue: number, patch: Patch): WorkItemWire => ({
@@ -55,6 +61,11 @@ const item = (factory: string, issue: number, patch: Patch): WorkItemWire => ({
 });
 const merged = (factory: string, issue: number, title: string, pr: number): WorkItemWire =>
   item(factory, issue, { title, station: "merge", status: "done", pr: { number: pr, url: prUrl(pr), merged: true } });
+// Core's done work items, which merged their spec PR before their code PR.
+const mergedWithSpec = (issue: number, title: string, pr: number, specPr: number): WorkItemWire => ({
+  ...merged("core", issue, title, pr),
+  pullRequests: [pull(pr, title, true), pull(specPr, `Spec: ${title}`, true, true)],
+});
 // The bugs and minimal floors' done work items, with the diffs the old world gives their PRs.
 const smallDone = (factory: string, issue: number, title: string, pr: number, additions: number, deletions: number): WorkItemWire => ({
   ...merged(factory, issue, title, pr),
@@ -81,8 +92,16 @@ const OLD_WORK_ITEMS: WorkItemWire[] = [
     31,
     12,
   ),
-  item("core", 42, { title: "Save canvas layout per project", repo: LAYOUT, station: "spec", status: "needs-input", startedAt: waitedSince(2) }),
+  item("core", 42, {
+    ...openedBy("lnguyen", 12),
+    title: "Save canvas layout per project",
+    repo: LAYOUT,
+    station: "spec",
+    status: "needs-input",
+    startedAt: waitedSince(2),
+  }),
   item("core", 140, {
+    ...openedBy("mkarlsson", 10),
     title: "Export invoices as CSV",
     station: "merge",
     status: "needs-input",
@@ -94,6 +113,7 @@ const OLD_WORK_ITEMS: WorkItemWire[] = [
     pullRequests: [pull(141, "Export invoices as CSV", false), pull(18, "Spec: Export invoices as CSV", true, true)],
   }),
   item("core", 39, {
+    ...openedBy("jdoe", 13),
     title: "Snap guides between frames",
     repo: LAYOUT,
     station: "build",
@@ -102,6 +122,7 @@ const OLD_WORK_ITEMS: WorkItemWire[] = [
     failReason: "npm test exited with code 1",
   }),
   item("core", 118, {
+    ...openedBy("mkarlsson", 3),
     title: "Prorate seat changes mid-cycle",
     repo: "acme/web",
     station: "review",
@@ -110,9 +131,9 @@ const OLD_WORK_ITEMS: WorkItemWire[] = [
     pr: { number: 130, url: prUrl(130) },
     pullRequests: [pull(130, "Prorate seat changes mid-cycle", false), pull(22, "Spec: Prorate seat changes mid-cycle", true, true)],
   }),
-  item("core", 135, { title: "Team invites by link", station: "plan", status: "running", elapsedSeconds: 0 }),
-  merged("core", 127, "Webhook retries with backoff", 129),
-  merged("core", 121, "Dark mode for code blocks", 123),
+  item("core", 135, { title: "Team invites by link", station: "plan", status: "running", elapsedSeconds: 0, ...openedBy("apopescu", 11) }),
+  { ...mergedWithSpec(127, "Webhook retries with backoff", 129, 16), ...openedBy("jdoe", 6) },
+  { ...mergedWithSpec(121, "Dark mode for code blocks", 123, 12), ...openedBy("lnguyen", 2) },
   item("minimal", 12, { title: "Trim noisy log lines", station: "build", status: "running", elapsedSeconds: 0 }),
   item("minimal", 14, { title: "Retry flaky uploads", station: "triage", status: "running", elapsedSeconds: 0 }),
   smallDone("minimal", 9, "Split the largest test files, styles.css and CLAUDE.md so agents read less context per change", 10, 12, 4),
@@ -158,24 +179,123 @@ export function oldWorkItems(scenes: readonly OldScene[]): WorkItemWire[] {
   return scenes.reduce(withScene, OLD_WORK_ITEMS);
 }
 
-const AGENT_STATUS: Record<WorkItemWire["status"], AgentStatusWire> = { running: "running", "needs-input": "waiting", done: "done", failed: "failed" };
+// The old world's runs by work item, oldest first, as its `history` lists them. A run with no length had not ended at
+// the clock, 2 Nov 14:00; one with no start began with the page, which opens at that clock.
+type OldRun = { station: string; start?: readonly [number, number]; minutes?: number; state?: "waiting" | "failed" };
+const at = ([hours, minutes]: readonly [number, number]) => new Date(Date.UTC(2026, 10, 2, hours, minutes)).toISOString();
+const CLOCK = at([14, 0]);
+// The prototype's seeded run lengths by station.
+const LENGTH: Record<string, number> = { triage: 4, spec: 18, spec_review: 3, plan: 12, build: 41, review: 14, fix: 9, merge: 1 };
+const ran = (station: string, hours: number, minutes: number, length = LENGTH[station]): OldRun => ({ station, start: [hours, minutes], minutes: length });
+const underway = (station: string, hours?: number, minutes?: number): OldRun =>
+  hours === undefined || minutes === undefined ? { station } : { station, start: [hours, minutes] };
+const waits = (station: string, hours: number, minutes: number): OldRun => ({ station, start: [hours, minutes], state: "waiting" });
+// A work item that went through every station of core and merged; `from` is its start hour, negative for the day before.
+const mergedRuns = (from: number, minute: number): OldRun[] =>
+  (
+    [
+      ["triage", 0],
+      ["spec", 8],
+      ["spec_review", 40],
+      ["plan", 48],
+      ["build", 63],
+      ["review", 98],
+      ["merge", 110],
+    ] as const
+  ).map(([station, offset]) => ran(station, from + Math.floor((minute + offset) / 60), (minute + offset) % 60));
 
-// The old world keeps no runs, so a work item's page shows its one agent at its station with an empty chat.
+const OLD_RUNS: Record<string, OldRun[]> = {
+  "B-57": [ran("triage", 9, 40, 2), ran("build", 9, 45, 18), ran("review", 10, 5, 6), waits("merge", 10, 12)],
+  "B-55": [ran("triage", 11, 2, 3), underway("build", 11, 6)],
+  "B-51": [ran("triage", 7, 30, 2), ran("build", 7, 34, 15), ran("review", 7, 51, 5), ran("merge", 7, 57, 1)],
+  "C-42": [ran("triage", 13, 2), waits("spec", 13, 5)],
+  "C-140": [
+    ran("triage", 8, 10),
+    ran("spec", 8, 20),
+    ran("spec_review", 9, 0),
+    ran("plan", 9, 10),
+    ran("build", 9, 40),
+    ran("review", 10, 30),
+    waits("merge", 10, 31),
+  ],
+  "C-39": [ran("triage", 10, 1), ran("spec", 10, 10), ran("spec_review", 11, 2), ran("plan", 11, 20), { ...ran("build", 11, 40, 26), state: "failed" }],
+  "C-118": [ran("triage", 9, 12), ran("spec", 9, 20), ran("spec_review", 10, 3), ran("plan", 10, 20), ran("build", 11, 30), underway("review")],
+  "C-135": [ran("triage", 12, 40), ran("spec", 12, 50), ran("spec_review", 13, 20), underway("plan")],
+  "C-127": mergedRuns(7, 2),
+  "C-121": mergedRuns(-17, 2),
+  "M-12": [ran("triage", 10, 2, 4), underway("build", 10, 8)],
+  "M-14": [underway("triage", 11, 20)],
+  "M-9": [ran("triage", 8, 0, 3), ran("build", 8, 5, 22), ran("review", 8, 30, 9), ran("merge", 8, 41, 1)],
+};
+
+// #118's sub-issues, which Go reports as its run's sub-issue entries.
+const OLD_SUB_ISSUES: Record<string, RunEntryWire[]> = {
+  "C-118": [
+    { kind: "subissue", action: "planned", number: 131, title: "Round credits in one place", at: CLOCK },
+    { kind: "subissue", action: "planned", number: 133, title: "Backfill prorated invoices", at: CLOCK },
+    { kind: "subissue", action: "planned", number: 134, title: "Show proration on the billing page", at: CLOCK },
+    { kind: "subissue", action: "merged", number: 132, title: "Docs for proration", at: CLOCK },
+  ],
+};
+
+function toAgentWire(run: OldRun, number: number): AgentWire {
+  const startedAt = run.start === undefined ? CLOCK : at(run.start);
+  if (run.minutes === undefined) return { station: run.station, number, status: run.state ?? "running", startedAt, provider: "claude" };
+  const endedAt = new Date(Date.parse(startedAt) + run.minutes * 60_000).toISOString();
+  return { station: run.station, number, status: run.state ?? "done", startedAt, endedAt, provider: "claude" };
+}
+
+// Each run a new agent, numbered from 1 at its station.
+function agentsOf(runs: OldRun[]): AgentWire[] {
+  const counts = new Map<string, number>();
+  return runs.map((run) => {
+    const number = (counts.get(run.station) ?? 0) + 1;
+    counts.set(run.station, number);
+    return toAgentWire(run, number);
+  });
+}
+
+// The old world keeps no chats, so the current agent's run holds only the work item's sub-issues.
 function oldDetail(wire: WorkItemWire): WorkItemDetailResponse {
-  const status = AGENT_STATUS[wire.status];
-  const ended = status === "done" || status === "failed" ? { endedAt: wire.startedAt } : {};
-  const failure = wire.failReason !== undefined ? { failureReason: wire.failReason } : {};
+  const agents = agentsOf(OLD_RUNS[wire.id] ?? []);
+  const current = agents.at(-1);
+  const startedAt = current?.startedAt ?? wire.startedAt;
+  const ended = current?.endedAt === undefined ? {} : { endedAt: current.endedAt };
+  const failure = wire.failReason === undefined ? {} : { failureReason: wire.failReason };
+  const elapsedSeconds = Math.round((Date.parse(current?.endedAt ?? CLOCK) - Date.parse(startedAt)) / 1000);
   return {
     ...wire,
     seq: 0,
-    run: { startedAt: wire.startedAt, elapsedSeconds: wire.elapsedSeconds ?? 0, provider: "claude", entries: [], ...ended, ...failure },
-    agents: [{ station: wire.station, number: wire.agentNumber ?? 1, status, startedAt: wire.startedAt, provider: "claude", ...ended }],
+    run: { startedAt, elapsedSeconds, provider: "claude", entries: OLD_SUB_ISSUES[wire.id] ?? [], ...ended, ...failure },
+    agents,
     waitingOnSpawns: 0,
   };
 }
 
-/** GET /api/work-items/{id} of the old world for each of `ids`, with no scene. */
-export function oldWorkItemAnswers(ids: ReadonlySet<string>): Record<string, Answer> {
-  const items = oldWorkItems([]).filter((wire) => ids.has(wire.id));
-  return Object.fromEntries(items.map((wire) => [`GET /api/work-items/${encodeURIComponent(wire.id)}`, { status: 200, body: oldDetail(wire) }]));
+// The old world addresses a work item by its issue number (`118`) or its floor ref (`C-118`), and Go by its id.
+function oldWorkItem(id: string): WorkItemWire | undefined {
+  return OLD_WORK_ITEMS.find((wire) => wire.id === id || String(wire.issue) === id);
+}
+
+/** Whether `id` is addressed the way the old world addresses its work items: an issue number or a floor ref. */
+export function isOldWorkItemAddress(id: string): boolean {
+  return /^(?:[A-Z]-)?\d+$/.test(id);
+}
+
+/**
+ * GET /api/work-items/{id} of the old world for each of `ids`, with no scene: the work item's agents, pull requests,
+ * sub-issues and fail reason as the old world has them, and 404 for an id that names none of its work items. Retry
+ * answers 204.
+ */
+export function oldWorkItemAnswers(ids: Iterable<string>): Record<string, Answer> {
+  return Object.fromEntries(
+    [...ids].flatMap((id): [string, Answer][] => {
+      const path = `/api/work-items/${encodeURIComponent(id)}`;
+      const wire = oldWorkItem(id);
+      return [
+        [`GET ${path}`, wire ? { status: 200, body: oldDetail(wire) } : { status: 404 }],
+        [`POST ${path}/retry`, { status: 204 }],
+      ];
+    }),
+  );
 }

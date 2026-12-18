@@ -551,7 +551,7 @@ describe("the Inbox across factories", () => {
     // Then
     expect(window.location.hash).toBe("#work-item/B-57/back=issues");
     expect(screen.getByTestId("inbox-tile").getAttribute("aria-current")).toBe("false");
-    expect(crumbLabels()).toEqual(["Work items", `#57 ${BUGS_TITLE}`]);
+    expect(crumbLabels()).toEqual(["Work items", `B-57 ${BUGS_TITLE}`]);
   });
 
   it("Given the Inbox open When row 57 is opened Then the crumbs are Work items then ticket 57", async () => {
@@ -563,7 +563,7 @@ describe("the Inbox across factories", () => {
     await open57();
 
     // Then
-    expect(crumbLabels()).toEqual(["Work items", `#57 ${BUGS_TITLE}`]);
+    expect(crumbLabels()).toEqual(["Work items", `B-57 ${BUGS_TITLE}`]);
   });
 
   it("Given ticket 57 opened from the Inbox When Esc is pressed Then the Work items page shows at #issues", async () => {
@@ -589,7 +589,7 @@ describe("the Inbox across factories", () => {
     await screen.findByTestId("breadcrumb");
 
     // Then
-    expect(crumbLabels()).toEqual(["Work items", `#57 ${BUGS_TITLE}`]);
+    expect(crumbLabels()).toEqual(["Work items", `B-57 ${BUGS_TITLE}`]);
   });
 
   it("Given the old route #work-item/57/back=inbox When the app loads Then ticket 57 opens with the crumbs Work items then ticket 57", async () => {
@@ -601,7 +601,7 @@ describe("the Inbox across factories", () => {
     await screen.findByTestId("breadcrumb");
 
     // Then
-    expect(crumbLabels()).toEqual(["Work items", `#57 ${BUGS_TITLE}`]);
+    expect(crumbLabels()).toEqual(["Work items", `B-57 ${BUGS_TITLE}`]);
   });
 
   it("Given a core ticket opened from the Inbox When the Inbox button is clicked Then the Inbox shows again with every row", async () => {

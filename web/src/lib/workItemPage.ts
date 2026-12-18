@@ -95,6 +95,8 @@ export function toPageWorkItem(wire: WorkItemDetailResponse, factory: FactoryWir
   if (open !== undefined) workItem.open = open;
   if (wire.issue !== 0) workItem.number = wire.issue;
   if (wire.scheduledBy !== undefined) workItem.startedBy = stationTitle(wire.scheduledBy);
+  if (wire.openedBy !== undefined) workItem.openedBy = wire.openedBy;
+  if (wire.openedAt !== undefined) workItem.openedAt = Date.parse(wire.openedAt);
   if (status === "needs-input") workItem.waitingOn = wire.waitingOn ?? "person";
   if (wire.waitingFor !== undefined) workItem.waitingFor = wire.waitingFor;
   if (wire.waitingPr !== undefined) workItem.waitingPr = wire.waitingPr;

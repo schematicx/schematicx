@@ -230,9 +230,13 @@ func (a *api) session(w http.ResponseWriter, _ *http.Request) {
 }
 
 type workItemWire struct {
-	ID             string `json:"id"`
-	Issue          int    `json:"issue"`
-	ScheduledBy    string `json:"scheduledBy,omitempty"`
+	ID          string `json:"id"`
+	Issue       int    `json:"issue"`
+	ScheduledBy string `json:"scheduledBy,omitempty"`
+	// OpenedBy is the login of who opened the work item's issue, and OpenedAt when, UTC RFC 3339; both are absent for a
+	// work item without an issue.
+	OpenedBy       string `json:"openedBy,omitempty"`
+	OpenedAt       string `json:"openedAt,omitempty"`
 	Title          string `json:"title"`
 	Repo           string `json:"repo"`
 	Factory        string `json:"factory"`
@@ -314,6 +318,9 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, pr *store
 		Status:      status,
 		StartedAt:   formatTime(r.StartedAt),
 		PR:          toPRWire(pr),
+	}
+	if item.Issue != 0 && item.Author != "" {
+		wire.OpenedBy, wire.OpenedAt = item.Author, formatTime(item.IssueCreatedAt)
 	}
 	if r.Status == run.Failed {
 		wire.FailReason = r.FailureReason

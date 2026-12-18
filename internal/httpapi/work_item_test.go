@@ -129,7 +129,7 @@ func TestGetWorkItem_AnswersTheRunWithItsEntriesAndTheChangeCount(t *testing.T) 
 	}
 	want := workItemDetailResponse{
 		WorkItem: WorkItem{
-			ID: "G-1", Issue: 7, Title: "Label the button", Repo: "acme/widgets", Factory: "gizmo", Station: "implement",
+			ID: "G-1", Issue: 7, OpenedBy: "octocat", OpenedAt: "2026-12-16T07:50:00Z", Title: "Label the button", Repo: "acme/widgets", Factory: "gizmo", Station: "implement",
 			Status: "done", StartedAt: "2026-12-16T08:52:00Z", AgentNumber: 1,
 		},
 		Seq: 4,
@@ -219,7 +219,7 @@ func TestGetWorkItem_ShowsAWorkItemWithoutARunAsRunningSinceItsAdmission(t *test
 	elapsed := 300
 	want := workItemDetailResponse{
 		WorkItem: WorkItem{
-			ID: "G-1", Issue: 7, Title: "Label the button", Repo: "acme/widgets", Factory: "gizmo", Station: "implement",
+			ID: "G-1", Issue: 7, OpenedBy: "octocat", OpenedAt: "2026-12-16T07:55:00Z", Title: "Label the button", Repo: "acme/widgets", Factory: "gizmo", Station: "implement",
 			Status: "running", StartedAt: "2026-12-16T08:55:00Z", ElapsedSeconds: &elapsed,
 		},
 		Run: runWire{
@@ -262,7 +262,7 @@ func TestListWorkItems_ShowsAWorkItemWhoseRunIsDoneAsDoneWithoutElapsedSeconds(t
 		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
 	}
 	want := []workItemWire{{
-		ID: "G-1", Issue: 7, Title: "Label the button", Repo: "acme/widgets", Factory: "gizmo", Station: "implement",
+		ID: "G-1", Issue: 7, OpenedBy: "octocat", OpenedAt: "2026-12-16T07:50:00Z", Title: "Label the button", Repo: "acme/widgets", Factory: "gizmo", Station: "implement",
 		Status:    "done",
 		StartedAt: "2026-12-16T08:52:00Z", AgentNumber: 1,
 	}}
@@ -337,7 +337,7 @@ func TestListWorkItems_ShowsAWorkItemWhoseRunFailedAsFailed(t *testing.T) {
 		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
 	}
 	want := []workItemWire{{
-		ID: "G-1", Issue: 7, Title: "Label the button", Repo: "acme/widgets", Factory: "gizmo", Station: "implement",
+		ID: "G-1", Issue: 7, OpenedBy: "octocat", OpenedAt: "2026-12-16T07:50:00Z", Title: "Label the button", Repo: "acme/widgets", Factory: "gizmo", Station: "implement",
 		Status:    "failed",
 		StartedAt: "2026-12-16T08:52:00Z", FailReason: "boom: bad credentials", AgentNumber: 1,
 	}}
@@ -457,7 +457,7 @@ func TestListWorkItems_ShowsAWorkItemWhoseRunWaitsAsNeedsInputWithoutElapsedSeco
 		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
 	}
 	want := []workItemWire{{
-		ID: "G-1", Issue: 7, Title: "Label the button", Repo: "acme/widgets", Factory: "gizmo", Station: "implement",
+		ID: "G-1", Issue: 7, OpenedBy: "octocat", OpenedAt: "2026-12-16T07:55:00Z", Title: "Label the button", Repo: "acme/widgets", Factory: "gizmo", Station: "implement",
 		Status: "needs-input", StartedAt: "2026-12-16T08:55:00Z", AgentNumber: 1,
 	}}
 	if diff := cmp.Diff(want, decodeWorkItems(t, body).Items); diff != "" {
@@ -492,7 +492,7 @@ func TestListWorkItems_ShowsAWorkItemHeldForItsPRAsNeedsInputWaitingOnGitHub(t *
 		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
 	}
 	want := []workItemWire{{
-		ID: "G-1", Issue: 7, Title: "Label the button", Repo: "acme/widgets", Factory: "gizmo", Station: "implement",
+		ID: "G-1", Issue: 7, OpenedBy: "octocat", OpenedAt: "2026-12-16T07:55:00Z", Title: "Label the button", Repo: "acme/widgets", Factory: "gizmo", Station: "implement",
 		Status: "needs-input", StartedAt: "2026-12-16T08:55:00Z",
 		WaitingOn: "github", WaitingFor: "pr_merged", WaitingPR: 12, AgentNumber: 1,
 		PR:           &prWire{Number: 12, URL: "https://github.com/acme/widgets/pull/12"},
@@ -881,10 +881,49 @@ func TestListWorkItems_MarksAWaitingRunWhoseReplyIsPendingAsReplied(t *testing.T
 		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
 	}
 	want := []workItemWire{{
-		ID: "G-1", Issue: 7, Title: "Label the button", Repo: "acme/widgets", Factory: "gizmo", Station: "implement",
+		ID: "G-1", Issue: 7, OpenedBy: "octocat", OpenedAt: "2026-12-16T07:55:00Z", Title: "Label the button", Repo: "acme/widgets", Factory: "gizmo", Station: "implement",
 		Status: "needs-input", StartedAt: "2026-12-16T08:55:00Z", Replied: true, AgentNumber: 1,
 	}}
 	if diff := cmp.Diff(want, decodeWorkItems(t, body).Items); diff != "" {
 		t.Errorf("items (-want +got):\n%s", diff)
+	}
+}
+
+func TestGetWorkItem_AnswersWhoOpenedTheIssueAndWhen(t *testing.T) {
+	// Given a session and G-1 made from issue 7, opened by octocat an hour before its admission
+	f := newServer(t)
+	insertScheduledAndIssueItems(t, f)
+
+	// When getting G-1
+	code, body := getAuthed(t, f, "/api/work-items/G-1")
+
+	// Then it answers openedBy octocat and openedAt the issue's creation time
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
+	}
+	raw := rawItemKeys(t, body)
+	want := []string{`"octocat"`, `"2026-12-16T07:55:00Z"`}
+	if diff := cmp.Diff(want, []string{string(raw["openedBy"]), string(raw["openedAt"])}); diff != "" {
+		t.Errorf("openedBy, openedAt (-want +got):\n%s", diff)
+	}
+}
+
+func TestGetWorkItem_LeavesOutWhoOpenedForAScheduledItem(t *testing.T) {
+	// Given a session and G-2 scheduled by station sweep, which has no issue
+	f := newServer(t)
+	insertScheduledAndIssueItems(t, f)
+
+	// When getting G-2
+	code, body := getAuthed(t, f, "/api/work-items/G-2")
+
+	// Then it has no openedBy or openedAt key
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items/G-2 = %d %q, want 200", code, body)
+	}
+	raw := rawItemKeys(t, body)
+	for _, key := range []string{"openedBy", "openedAt"} {
+		if _, ok := raw[key]; ok {
+			t.Errorf("G-2 has %s %s, want none", key, raw[key])
+		}
 	}
 }

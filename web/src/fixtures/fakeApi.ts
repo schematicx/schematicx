@@ -40,7 +40,7 @@ import {
 } from "./sample";
 import { sampleUsage, USAGE_FACTORIES } from "./usage";
 import { sampleActivity } from "./activity";
-import { OLD_FACTORIES, oldWorkItemAnswers, oldWorkItems, type OldScene } from "./oldWorld";
+import { isOldWorkItemAddress, OLD_FACTORIES, oldWorkItemAnswers, oldWorkItems, type OldScene } from "./oldWorld";
 import { oldActivity } from "./oldActivity";
 
 // Which work items and factories the server lists: Go's sample, or the old client's fixture world.
@@ -189,6 +189,15 @@ function activityAnswer(world: World): () => Answer {
 // A work item opened from an Activity row, whose page and way back the Activity page's server answers.
 function openedFromActivity(route: Route): boolean {
   return route.page === "work-item" && route.params.back === "activity";
+}
+
+// A work item addressed as the old world addresses its own, by issue number or floor ref; Go's sample ids are `w-<n>`.
+function oldWorkItemRoute(route: Route): boolean {
+  return route.page === "work-item" && route.id !== undefined && isOldWorkItemAddress(route.id);
+}
+
+function oldWorkItemAnswer(route: Route): Record<string, Answer> {
+  return route.page === "work-item" && route.id !== undefined ? oldWorkItemAnswers([route.id]) : {};
 }
 
 // The Activity page's rows open their work items, so its server answers each of them as their own page would.
@@ -358,15 +367,17 @@ const OLD_WORLD_PAGES = ["issues", "inbox", "prs", "activity"];
  * On `#issues`, `#inbox`, `#prs` and `#activity` GET /api/work-items and GET /api/factories answer the old client's
  * fixture world (oldWorkItems on the floors OLD_FACTORIES), and GET /api/activity its sample history (oldActivity), so
  * the Issues, Inbox, Pull requests and Activity pages match design/refs/old-client.html. On `#activity` each work item
- * of that history answers too, so a row opens its page, and `#work-item/<id>/back=activity` answers the same. The ported compare opens the page with no route and clicks the
- * Issues link, the Inbox tile, the Pull requests link or the Activity link, and the page builds a new server on every
- * hashchange unless sameServer holds, so the click gets it.
+ * of that history answers too, so a row opens its page, and `#work-item/<id>/back=activity` answers the same. A work item
+ * addressed by its issue number or floor ref (`#work-item/118`, `#work-item/M-9`) answers from the old world too, its
+ * agents, pull requests, sub-issues and fail reason as the old world has them, and 404 for one it lacks. The ported
+ * compare opens the page with no route and clicks the Issues link, the Inbox tile, the Pull requests link or the
+ * Activity link, and the page builds a new server on every hashchange unless sameServer holds, so the click gets it.
  * The old world's `scenes` vary it there as the old page's do: `agents` puts #118's second Review agent to work, and
  * `prs-only` keeps only #140's and #118's of core's PRs.
  * Every other page answers the Go sample, as goSampleApi does.
  */
 export function fakeApi(route: Route, scenes: readonly OldScene[] = []): Api {
-  return OLD_WORLD_PAGES.includes(route.page) || openedFromActivity(route) ? fakeServer(route, "old", scenes) : fakeServer(route, "go");
+  return OLD_WORLD_PAGES.includes(route.page) || openedFromActivity(route) || oldWorkItemRoute(route) ? fakeServer(route, "old", scenes) : fakeServer(route, "go");
 }
 
 /**
@@ -405,7 +416,7 @@ function fakeServer(route: Route, world: World, scenes: readonly OldScene[] = []
       ...definitionAnswers(route),
       ...layoutAnswers(route),
       ...unknownFactoryAnswer(route),
-      ...workItemAnswer(route),
+      ...(world === "old" ? oldWorkItemAnswer(route) : workItemAnswer(route)),
       ...activityAnswers(route, world),
     }),
     quietStreams(route.flags.has("offline")),

@@ -76,6 +76,17 @@ test("Given a work item from an issue When mapped Then it links to that issue on
   expect(workItem.links).toEqual([{ tracker: "github", key: "acme/layout-studio#142", url: "https://github.com/acme/layout-studio/issues/142" }]);
 });
 
+test("Given a work item whose issue mkarlsson opened on 10 Nov When mapped Then it says who opened it and when", () => {
+  // Given
+  const wire = detail({ openedBy: "mkarlsson", openedAt: "2026-11-10T12:00:00Z" });
+
+  // When
+  const { workItem } = toPageWorkItem(wire, FACTORY);
+
+  // Then
+  expect([workItem.openedBy, workItem.openedAt]).toEqual(["mkarlsson", Date.UTC(2026, 10, 10, 12)]);
+});
+
 test("Given a scheduled work item When mapped Then it has no links", () => {
   // Given
   const wire = detail({ issue: 0, scheduledBy: "sweep" });

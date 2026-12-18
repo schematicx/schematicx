@@ -73,6 +73,13 @@ const PORTED = [
   "activity-filtered",
   "activity-search",
   "activity-empty",
+  "ticket-118",
+  "ticket-140",
+  "ticket-42",
+  "ticket-39",
+  "ticket-9-long-title",
+  "ticket-51-long-title-cut",
+  "ticket-127-done",
 ];
 
 const { values } = parseArgs({ options: { reference: { type: "string" }, ported: { type: "string" }, "old-states": { type: "string" }, out: { type: "string" } } });

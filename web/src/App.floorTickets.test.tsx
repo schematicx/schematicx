@@ -121,7 +121,7 @@ describe("the floors", () => {
       // Then
       expect(window.location.hash).toBe("#work-item/C-118/back=building");
       expect(currentNavRows()).toBe(0);
-      expect(barText()).toBe(`Factory Overview › #118 ${TITLE_118}`);
+      expect(barText()).toBe(`Factory Overview › C-118 ${TITLE_118}`);
     });
 
     it("Given the building at 150% and #118 opened from it When the Factory Overview crumb is clicked Then the hash is #overview/zoom=150 and the zoom reads 150%", async () => {
@@ -155,7 +155,7 @@ describe("the floors", () => {
       await navigate("#work-item/C-39/back=building");
 
       // Then
-      expect(barText()).toBe("Factory Overview › #39 Snap guides between frames");
+      expect(barText()).toBe("Factory Overview › C-39 Snap guides between frames");
     });
 
     it("Given the route #work-item/118/back=building When the Factory Overview crumb is clicked Then the building shows at 100% and the hash is #overview", async () => {
@@ -182,7 +182,7 @@ describe("the floors", () => {
       // Then
       expect(window.location.hash).toBe("#work-item/C-118/back=floor");
       expect(currentNavRows()).toBe(0);
-      await waitFor(() => expect(barText()).toBe(`Factory Overview › core floor › #118 ${TITLE_118}`));
+      await waitFor(() => expect(barText()).toBe(`Factory Overview › core floor › C-118 ${TITLE_118}`));
     });
 
     it("Given core's map When chip-118 is clicked Then the breadcrumb's first crumb is Factory Overview, not Work items", async () => {
@@ -213,7 +213,7 @@ describe("the floors", () => {
 
       // Then
       expect(window.location.hash).toBe("#work-item/C-118/back=issues");
-      expect(barText()).toBe(`Work items › #118 ${TITLE_118}`);
+      expect(barText()).toBe(`Work items › C-118 ${TITLE_118}`);
     });
 
     it("Given the building When #118 is opened from the sidebar search Then the breadcrumb starts at Work items, not Factory Overview", async () => {
@@ -225,7 +225,7 @@ describe("the floors", () => {
       await open118FromSearch();
 
       // Then
-      expect(barText()).toBe(`Work items › #118 ${TITLE_118}`);
+      expect(barText()).toBe(`Work items › C-118 ${TITLE_118}`);
     });
 
     it("Given #118 opened from the sidebar search on core's map When Esc is pressed Then the Work items page shows at #issues", async () => {
@@ -299,7 +299,7 @@ describe("the floors", () => {
       await mountWorld();
 
       // Then
-      await waitFor(() => expect(barText()).toBe(`Factory Overview › core floor › #118 ${TITLE_118}`));
+      await waitFor(() => expect(barText()).toBe(`Factory Overview › core floor › C-118 ${TITLE_118}`));
     });
 
     it("Given an address with an unknown back= value When it opens Then the work item shows with the breadcrumb Work items › C-118", async () => {
@@ -311,7 +311,7 @@ describe("the floors", () => {
 
       // Then
       expect(opened(`C-118 ${TITLE_118}`)).toBe(true);
-      expect(barText()).toBe(`Work items › #118 ${TITLE_118}`);
+      expect(barText()).toBe(`Work items › C-118 ${TITLE_118}`);
     });
 
     const open118FromFloor = async () => {

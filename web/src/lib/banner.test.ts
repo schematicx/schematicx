@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { WorkItemDetailResponse } from "../types";
-import { bannerOf } from "./banner";
+import { bannerOf, overviewBanner } from "./banner";
+import type { StationInfo, WorkItem } from "../issueTypes";
 
 const RUNNING: WorkItemDetailResponse = {
   id: "w-13",
@@ -250,4 +251,63 @@ test("Given a spawner whose spawns all came back When choosing the banner Then i
 
   // Then
   expect(banner.title).toBe("Build is running");
+});
+
+const MERGE_HELD: WorkItem = {
+  id: "C-140",
+  ref: "C-140",
+  links: [],
+  number: 140,
+  title: "Export invoices as CSV",
+  repo: "example-org/schematicx",
+  route: ["review", "merge"],
+  currentStation: "merge",
+  currentTitle: "Merge",
+  status: "needs-input",
+  since: Date.UTC(2026, 10, 2, 13, 46),
+  stations: { merge: { state: "waiting", session: "merge/1", startedAt: Date.UTC(2026, 10, 2, 10, 31) } },
+  waitingOn: "github",
+  waitingFor: "pr_merged",
+  waitingPr: 141,
+  agents: [],
+  pullRequests: [],
+  subIssues: [],
+};
+
+test("Given Merge held on GitHub until its PR is merged When the Overview's banner is read Then it asks the person to act on the approved PR", () => {
+  // Given
+  const stations: StationInfo[] = [{ name: "merge", title: "Merge", agent: true, waitsFor: "pr_merged" }];
+
+  // When
+  const banner = overviewBanner(MERGE_HELD, stations);
+
+  // Then
+  expect(banner).toEqual({
+    tone: "need",
+    title: "Merge is waiting for you",
+    body: "Review approved PR #141. Approve it on GitHub and Merge will run.",
+    primary: { kind: "pr", label: "Open PR #141", url: "https://github.com/example-org/schematicx/pull/141" },
+    secondary: { kind: "open", label: "Open Merge", station: "merge", agent: 1 },
+  });
+});
+
+test("Given a done work item that merged at a station with no role When the Overview's banner is read Then it opens that station", () => {
+  // Given
+  const done: WorkItem = {
+    ...MERGE_HELD,
+    status: "done",
+    open: "merge",
+    pr: 141,
+    stations: { merge: { state: "done", session: "merge/1", startedAt: Date.UTC(2026, 10, 2, 10, 31) } },
+  };
+  const stations: StationInfo[] = [{ name: "merge", title: "Merge", agent: true }];
+
+  // When
+  const banner = overviewBanner(done, stations);
+
+  // Then
+  expect([banner.body, banner.secondary]).toEqual([
+    "Merged PR #141 into main. Every station stays open for questions.",
+    { kind: "open", label: "Open Merge", station: "merge", agent: 1 },
+  ]);
 });
