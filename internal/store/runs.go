@@ -718,7 +718,7 @@ type WorkItemRun struct {
 	WaitPR  int
 	// PR is the work item's pull request, nil when it has none.
 	PR *PullRequest
-	// AskingStation is the station of a spawned run that waits for the person's reply, "" when none does.
+	// AskingStation is the station of a spawned run that waits for the person's reply and has none yet, "" when none does.
 	AskingStation string
 }
 

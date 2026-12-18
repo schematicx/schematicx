@@ -807,15 +807,14 @@ func TestGetWorkItem_LeavesOutScheduledByForAnIssueItem(t *testing.T) {
 }
 
 // insertBuildWaitingOnAnAskingReview inserts G-1 whose build 1 waits on two reviews, the first of which asks the person
-// "Which label?", and answers that review's run.
-func insertBuildWaitingOnAnAskingReview(t *testing.T, f fixture) (review1 int64) {
+// "Which label?".
+func insertBuildWaitingOnAnAskingReview(t *testing.T, f fixture) {
 	t.Helper()
 	build, review1, _ := insertBuildWithTwoReviews(t, f)
 	if _, err := f.store.ParkRunOnSpawns(t.Context(), build); err != nil {
 		t.Fatalf("park on spawns: %v", err)
 	}
 	parkRun(t, f, review1)
-	return review1
 }
 
 func TestListWorkItems_NamesTheStationOfASpawnedAgentWaitingForThePerson(t *testing.T) {
@@ -839,16 +838,13 @@ func TestListWorkItems_NamesTheStationOfASpawnedAgentWaitingForThePerson(t *test
 	}
 }
 
-func TestListWorkItems_NamesNoAskingStationOnceTheSpawnedAgentResumedOnItsReply(t *testing.T) {
-	// Given a session and G-1 whose asking review was replied to and resumed while build still waits on its reviews
+func TestListWorkItems_NamesNoAskingStationOnceThePersonRepliedToTheSpawnedAgent(t *testing.T) {
+	// Given a session and G-1 whose asking review has a reply the runner has not resumed it on yet
 	f := newServer(t)
-	review1 := insertBuildWaitingOnAnAskingReview(t, f)
+	insertBuildWaitingOnAnAskingReview(t, f)
 	reply := entry(t, run.KindReply, run.ReplyData{Text: "Save.", At: "2026-12-16T09:01:00Z"}, start)
 	if _, _, err := f.store.ReplyToRun(t.Context(), "G", 1, "review", 1, reply, "Save."); err != nil {
 		t.Fatalf("reply: %v", err)
-	}
-	if _, err := f.store.ResumeRun(t.Context(), review1); err != nil {
-		t.Fatalf("resume: %v", err)
 	}
 
 	// When listing the work items

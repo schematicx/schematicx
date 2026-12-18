@@ -12,8 +12,8 @@ needs a session, and times are UTC RFC 3339.
   work item also has `waitingOn`, who it waits on (`github`), `waitingFor`, the station's `waits_for` value
   (`pr_merged`), and `waitingPr`, its PR's number; the three are left out otherwise. A work item whose latest run
   waits on the agents it spawned is `running`, not `needs-input`: the work goes on in its spawns. While one of its
-  spawned agents waits for the person's reply, `GET /api/work-items` names that agent's station in `askingStation`;
-  the key is left out otherwise.
+  spawned agents waits for a reply the person has not given yet, `GET /api/work-items` names that agent's station in
+  `askingStation`; the key is left out otherwise.
 - An agent in `agents` is `running`, `waiting`, `done` or `failed`, and a spawned agent not started yet is `queued`.
   A waiting agent asked the person a question through `ask_person`, or waits on the agents it spawned; it has no
   `endedAt`, as its run goes on once the person replies or its spawns have ended.
