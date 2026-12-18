@@ -378,14 +378,15 @@ test("Given an open list When an item's status changes on the server Then the li
     "GET /api/session": { status: 204 },
     "GET /api/work-items": () => ({ status: 200, body: listBody([{ ...ITEMS[1]!, status }]) }),
   });
-  expect((await screen.findByTestId("issue-row-full-w-1")).className).toBe("is-row");
+  expect((await screen.findByTestId("issue-row-full-w-1")).textContent).toContain("Build · Stopped");
 
   // When
   status = "done";
   await advance(POLL_INTERVAL_MS);
 
   // Then
-  await waitFor(() => expect(screen.getByTestId("issue-row-full-w-1").className).toBe("is-row done"));
+  await waitFor(() => expect(screen.getByTestId("issue-row-full-w-1").textContent).toContain("Merged"));
+  expect(screen.getByTestId("issue-row-full-w-1").textContent).not.toContain("Stopped");
 });
 
 test("Given the list was open When the hash moves to a work item page Then the list is asked for once per poll, for the sidebar alone", async () => {
