@@ -273,6 +273,11 @@ function WorkItem({ api, id, trail, factories }: WorkItemProps) {
       }),
     [api, id, reload],
   );
+  const retry = useCallback(async () => {
+    const result = await api.retryItem(id);
+    if (result.ok) reload();
+    return result;
+  }, [api, id, reload]);
   if (!answer) return offline ? <OfflineBanner /> : null;
   if (answer.kind !== "ok") return <NotFound />;
   const { item, wire } = answer;
@@ -294,6 +299,7 @@ function WorkItem({ api, id, trail, factories }: WorkItemProps) {
         onMessageStation={openAgent}
         timelineExpanded={timelineExpanded}
         onExpandTimeline={() => setTimelineExpanded(true)}
+        onRetry={retry}
       />
     </div>
   );
