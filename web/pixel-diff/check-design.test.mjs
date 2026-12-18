@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -10,14 +10,17 @@ import { browserUnavailable } from "./lib.mjs";
 
 const run = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
+const designDir = path.resolve(here, "..", "..", "design");
 
 const reason = await browserUnavailable(here);
 if (reason) console.error(`\n!!! The check-design browser test did NOT run: ${reason}. !!!\n`);
 
+// An env value of undefined removes that variable from the child's environment.
 const runCheckDesign = async (args = [], env = {}) => {
+  const childEnv = Object.fromEntries(Object.entries({ ...process.env, ...env }).filter(([, value]) => value !== undefined));
   try {
     const { stdout, stderr } = await run(process.execPath, [path.join(here, "check-design.mjs"), ...args], {
-      env: { ...process.env, ...env },
+      env: childEnv,
       maxBuffer: 64 * 1024 * 1024,
     });
     return { code: 0, stdout, stderr };
@@ -35,20 +38,62 @@ describe("check-design without Chromium", () => {
 
   after(() => rmSync(empty, { recursive: true, force: true }));
 
-  test("Given no Chromium for playwright-core When running check-design Then it exits 0 and says loudly the compare did not run", async () => {
-    // Given
-    const env = { PLAYWRIGHT_BROWSERS_PATH: empty, HOME: empty };
+  const optOutCases = [
+    { name: "no opt-out", allowSkip: undefined, code: 1, outcome: "it fails" },
+    { name: "PIXEL_DIFF_ALLOW_SKIP=1", allowSkip: "1", code: 0, outcome: "it exits 0" },
+  ];
 
-    // When
-    const result = await runCheckDesign([], env);
+  for (const c of optOutCases) {
+    test(`Given no Chromium for playwright-core and ${c.name} When running check-design Then ${c.outcome} and says loudly the compare did not run`, async () => {
+      // Given
+      const env = { PLAYWRIGHT_BROWSERS_PATH: empty, HOME: empty, PIXEL_DIFF_ALLOW_SKIP: c.allowSkip };
 
-    // Then
-    assert.equal(result.code, 0, result.stderr);
-    assert.ok(result.stderr.includes("design compare did NOT run"), result.stderr);
-  });
+      // When
+      const result = await runCheckDesign([], env);
+
+      // Then
+      assert.equal(result.code, c.code, result.stderr);
+      assert.ok(result.stderr.includes("design compare did NOT run"), result.stderr);
+    });
+  }
 });
 
 describe("check-design with Chromium", { skip: reason ? `pixel-diff tests did NOT run: ${reason}` : false }, () => {
+  const copies = [];
+
+  // A copy of the design with `css` added to its head, as design/<temp>/app.html so it keeps the app state set.
+  const designWith = (css) => {
+    const dir = mkdtempSync(path.join(designDir, ".check-design-"));
+    copies.push(dir);
+    const html = readFileSync(path.join(designDir, "refs", "app.html"), "utf8");
+    const file = path.join(dir, "app.html");
+    writeFileSync(file, html.replace("</head>", `<style>${css}</style></head>`));
+    return file;
+  };
+
+  after(() => {
+    for (const dir of copies) rmSync(dir, { recursive: true, force: true });
+  });
+
+  const changedDesigns = [
+    { name: "without the Activity row in the sidebar", css: '[data-testid="nav-activity"] { display: none !important; }' },
+    { name: "whose work-items list has a 1px outline", css: '[data-testid="work-items-list"] { outline: 1px solid red !important; }' },
+  ];
+
+  for (const c of changedDesigns) {
+    test(`Given a design ${c.name} When running check-design on it Then it exits 1 with a FAIL line for a work-items state`, async () => {
+      // Given
+      const reference = designWith(c.css);
+
+      // When
+      const result = await runCheckDesign(["--reference", reference]);
+
+      // Then
+      assert.equal(result.code, 1, result.stderr);
+      assert.match(result.stderr, /^FAIL (dark|light) work-items /m);
+    });
+  }
+
   test("Given a reference file that does not exist When running check-design Then it exits with the compare's setup-error code 2", async () => {
     // Given
     const reference = path.join(here, "no-such-design.html");

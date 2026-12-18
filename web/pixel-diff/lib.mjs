@@ -139,6 +139,18 @@ export const stateStart = (state, start) => (state.clock === undefined ? start :
 // `expect` is a data-testid value, or a full selector when it starts with "[".
 export const expectSelector = (expected) => (expected.startsWith("[") ? expected : `[data-testid="${expected}"]`);
 
+// CI has measured up to ×1.39 what the build agents' machine did (on x86_64); 1.5 covers that with room.
+export const CI_MISMATCH_FACTOR = 1.5;
+
+// The limits off CI: each CI limit divided by CI_MISMATCH_FACTOR, so a state CI would reject is rejected here too.
+export function localLimits(maxMismatch, perState = {}) {
+  const lower = (limit) => limit / CI_MISMATCH_FACTOR;
+  return {
+    maxMismatch: lower(maxMismatch),
+    perState: Object.fromEntries(Object.entries(perState).map(([state, limit]) => [state, lower(limit)])),
+  };
+}
+
 // Without a limit nothing fails; with one, a state fails above it (strictly), or above its own limit in perState, or on
 // a canvas-size error.
 export function exitDecision(results, maxMismatch, perState = {}) {

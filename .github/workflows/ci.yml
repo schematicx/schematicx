@@ -12,7 +12,8 @@ permissions:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    # arm64 like the build agents: Chromium on x86_64 antialiases text differently, so the design compare disagreed.
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
 

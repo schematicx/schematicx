@@ -14,6 +14,7 @@ import {
   joinMaxMismatchValue,
   liveAddress,
   loadStateSet,
+  localLimits,
   parseMaxMismatch,
   playSteps,
   resolveReference,
@@ -745,6 +746,47 @@ describe("live address", () => {
 
     // Then
     assert.equal(address, url);
+  });
+});
+
+describe("local limits", () => {
+  test("Given a state CI measured at 0.051% against its 0.05% limit and this machine at 0.038% When deciding the exit under the local limits Then the run fails", () => {
+    // Given
+    const results = [{ state: "work-items", theme: "dark", mismatch: 0.038 }];
+
+    // When
+    const limits = localLimits(0.05, {});
+    const decision = exitDecision(results, limits.maxMismatch, limits.perState);
+
+    // Then
+    assert.deepEqual(decision.failures, ["FAIL dark work-items 0.038%"]);
+  });
+
+  test("Given work-items-empty CI measured at 0.25% and this machine at 0.18% When deciding the exit against a 0.2% own limit under the local limits Then the run fails", () => {
+    // Given
+    const results = [{ state: "work-items-empty", theme: "dark", mismatch: 0.18 }];
+
+    // When
+    const limits = localLimits(0.05, { "work-items-empty": 0.2 });
+    const decision = exitDecision(results, limits.maxMismatch, limits.perState);
+
+    // Then
+    assert.deepEqual(decision.failures, ["FAIL dark work-items-empty 0.18%"]);
+  });
+
+  test("Given a state at 0.0013% and work-items-empty at 0.1765% When deciding the exit under the local limits of the current ones Then the run passes", () => {
+    // Given
+    const results = [
+      { state: "inbox", theme: "dark", mismatch: 0.0013 },
+      { state: "work-items-empty", theme: "dark", mismatch: 0.1765 },
+    ];
+
+    // When
+    const limits = localLimits(0.02, { "work-items-empty": 0.5 });
+    const decision = exitDecision(results, limits.maxMismatch, limits.perState);
+
+    // Then
+    assert.equal(decision.code, 0, decision.failures.join("\n"));
   });
 });
 

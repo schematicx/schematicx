@@ -6,3 +6,5 @@ changes/*
 !changes/*/
 changes/*/*
 !changes/*/BRIEF.md
+# Modified copies of refs/app.html that web/pixel-diff/check-design.test.mjs writes and removes.
+.check-design-*/
