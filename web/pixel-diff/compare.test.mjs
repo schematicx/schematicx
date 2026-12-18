@@ -224,7 +224,18 @@ export const targets = { floor: () => null };`);
     const loading = loadStateSet(file);
 
     // Then
-    await assert.rejects(loading, /step 0 is not one of a click, hover, type or goto step/);
+    await assert.rejects(loading, /step 0 is not one of a click, hover, type, wait, gone or goto step/);
+  });
+
+  test("Given a wait step on a target the set does not define When loading the state set Then it is rejected naming the target", async () => {
+    // Given
+    const file = withStep("unknown-wait", { wait: "nowhere" });
+
+    // When
+    const loading = loadStateSet(file);
+
+    // Then
+    await assert.rejects(loading, /lift.*step 0 names the unknown target nowhere/);
   });
 
   test("Given a goto step whose value is not a hash When loading the state set Then it is rejected", async () => {
@@ -244,7 +255,7 @@ describe("playing steps", () => {
 
   // A stand-in for a browser page: a click or hover leaves the pointer over its target, a mouse move takes it away.
   const fakePage = () => {
-    const page = { hovered: null, filled: {}, mouse: { move: async () => (page.hovered = null) } };
+    const page = { hovered: null, filled: {}, awaited: {}, mouse: { move: async () => (page.hovered = null) } };
     const resolve = (name, arg) => {
       const id = arg === undefined ? name : `${name}-${arg}`;
       return {
@@ -252,6 +263,7 @@ describe("playing steps", () => {
         click: async () => (page.hovered = id),
         hover: async () => (page.hovered = id),
         fill: async (text) => (page.filled[id] = text),
+        first: () => ({ waitFor: async ({ state }) => (page.awaited[id] = state) }),
       };
     };
     return { page, resolve };
@@ -295,6 +307,29 @@ describe("playing steps", () => {
 
     // Then
     assert.deepEqual({ opened, filled: page.filled }, { opened: ["#new"], filled: { nameInput: "payments" } });
+  });
+  test("Given a type step and a wait step on its result When playing them Then the result is awaited until it shows", async () => {
+    // Given
+    const { page, resolve } = fakePage();
+    const steps = [{ type: "zzz", into: "issuesSearch" }, { wait: "issuesEmpty" }];
+
+    // When
+    await playSteps(steps, resolve, noGoto);
+
+    // Then
+    assert.deepEqual(page.awaited, { issuesEmpty: "visible" });
+  });
+
+  test("Given a type step and a gone step on the rows it filters out When playing them Then those rows are awaited until none is left", async () => {
+    // Given
+    const { page, resolve } = fakePage();
+    const steps = [{ type: "seat", into: "issuesSearch" }, { gone: "issuesRowWithout", arg: "seat" }];
+
+    // When
+    await playSteps(steps, resolve, noGoto);
+
+    // Then
+    assert.deepEqual(page.awaited, { "issuesRowWithout-seat": "detached" });
   });
 });
 
@@ -368,6 +403,24 @@ describe("design/refs/old-client.html state set", () => {
     assert.equal(states.length, 112);
     assert.deepEqual(
       baseTargets.filter((name) => typeof targets[name] !== "function"),
+      [],
+    );
+  });
+
+  test("Given the old client's states that type into a page's search When looking at their steps Then each waits on its result after the typing", async () => {
+    // Given
+    const { states } = await loadStateSet(path.join(here, "states", "old-client.mjs"));
+    const searching = states.filter((state) => state.steps.some((step) => step.into?.endsWith("Search")));
+
+    // When
+    const unwaited = searching.filter((state) => {
+      const lastType = state.steps.findLastIndex((step) => step.type !== undefined);
+      return !state.steps.slice(lastType + 1).some((step) => step.wait !== undefined || step.gone !== undefined);
+    });
+
+    // Then
+    assert.deepEqual(
+      unwaited.map((state) => state.name),
       [],
     );
   });
