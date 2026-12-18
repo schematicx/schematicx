@@ -168,7 +168,7 @@ export function openPullRequest(workItem: WorkItem): number | null {
   return workItem.pullRequests.find((pr) => !pr.merged)?.number ?? null;
 }
 
-/** The state of `#issues[/state=need|fail|run|done]`; all when absent or unknown. Issues covers every floor, so a `factory=` segment is ignored. */
+/** The state of `#issues[/state=need|fail|run|done]`; all when absent or unknown. */
 export function pillFromHash(hash: string): IssueStatus {
   const value = hash.split(/[/?]/).find((part) => part.startsWith("state="))?.slice("state=".length);
   return ISSUE_PILLS.find((p) => p.key === value)?.key ?? "all";
@@ -201,14 +201,18 @@ export function stationFromHash(hash: string): string | null {
   return decodedSegment(hash, "station");
 }
 
-/** The key of a `/floor=<key>` route segment; null when absent or empty. */
+/**
+ * The key of a `/floor=<key>` route segment, else of a `/factory=<key>` one, the form of links to Go's earlier Issues
+ * page; null when both are absent or empty.
+ */
 export function floorFromHash(hash: string): string | null {
-  return decodedSegment(hash, "floor");
+  return decodedSegment(hash, "floor") ?? decodedSegment(hash, "factory");
 }
 
-/** Whether the hash has a `/floor-menu` segment, which loads the Floor menu open. */
+/** Whether the hash has a `/floor-menu` segment, or the `/factory-menu` of Go's earlier Issues page, which loads the Floor menu open. */
 export function floorMenuFromHash(hash: string): boolean {
-  return hash.split(/[/?]/).includes("floor-menu");
+  const segments = hash.split(/[/?]/);
+  return segments.includes("floor-menu") || segments.includes("factory-menu");
 }
 
 /** Whether the hash has a `/station-menu` segment, which loads the Station menu open. */

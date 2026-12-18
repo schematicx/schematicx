@@ -49,8 +49,11 @@ const listed = () => screen.queryAllByTestId(/^issue-row-/).map((row) => row.dat
 
 describe("the Issues list", () => {
   it("Given failed work items When #issues/state=fail/q=snap opens Then only the failed ones whose title has snap are listed", async () => {
+    // Given
+    const hash = "#issues/state=fail/q=snap";
+
     // When
-    await openIssues("#issues/state=fail/q=snap");
+    await openIssues(hash);
 
     // Then
     await waitFor(() => expect(listed().sort()).toEqual(["issue-row-core-w-1", "issue-row-core-w-2"]));
@@ -82,8 +85,11 @@ describe("the Issues list", () => {
   });
 
   it("Given a floor key no factory has When #issues/floor=nope opens Then the Floor picker reads All and every work item is listed", async () => {
+    // Given
+    const hash = "#issues/floor=nope";
+
     // When
-    await openIssues("#issues/floor=nope");
+    await openIssues(hash);
 
     // Then
     await waitFor(() => expect(listed()).toHaveLength(ITEMS.length));
@@ -91,8 +97,11 @@ describe("the Issues list", () => {
   });
 
   it("Given a work item whose factory GET /api/factories leaves out When #issues opens Then it is still listed", async () => {
+    // Given
+    const items = [item("w-6", { factory: "gone" })];
+
     // When
-    await openIssues("#issues");
+    await openIssues("#issues", items);
 
     // Then
     await waitFor(() => expect(listed()).toContain("issue-row-gone-w-6"));
@@ -122,8 +131,11 @@ describe("the Issues list", () => {
   });
 
   it("Given a title that looks like markup When listed Then it shows as text and creates no element", async () => {
+    // Given
+    const items = [item("w-9", { title: "<img src=x onerror=alert(1)> **bold**" })];
+
     // When
-    await openIssues("#issues", [item("w-9", { title: "<img src=x onerror=alert(1)> **bold**" })]);
+    await openIssues("#issues", items);
 
     // Then
     expect((await screen.findByTestId("issue-row-core-w-9")).textContent).toContain("<img src=x onerror=alert(1)> **bold**");
@@ -132,9 +144,24 @@ describe("the Issues list", () => {
 });
 
 describe("the Work items address", () => {
-  it("Given work items titled with snap When #work-items/q=snap opens Then the Issues page is searched for snap at #issues/q=snap", async () => {
+  it("Given a link of Go's earlier Issues page to factory core When #issues/factory=core opens Then only core's work items are listed", async () => {
+    // Given
+    const hash = "#issues/factory=core";
+
     // When
-    await openIssues("#work-items/q=snap");
+    await openIssues(hash);
+
+    // Then
+    await waitFor(() => expect(listed()).toHaveLength(ITEMS.length - 1));
+    expect(listed()).not.toContain("issue-row-gone-w-6");
+  });
+
+  it("Given work items titled with snap When #work-items/q=snap opens Then the Issues page is searched for snap at #issues/q=snap", async () => {
+    // Given
+    const hash = "#work-items/q=snap";
+
+    // When
+    await openIssues(hash);
 
     // Then
     await waitFor(() => expect(window.location.hash).toBe("#issues/q=snap"));
@@ -158,16 +185,22 @@ describe("the Work items address", () => {
   });
 
   it("Given a page the client does not know When #nope opens Then the Issues page lists every work item", async () => {
+    // Given
+    const hash = "#nope";
+
     // When
-    await openIssues("#nope");
+    await openIssues(hash);
 
     // Then
     await waitFor(() => expect(listed()).toHaveLength(ITEMS.length));
   });
 
   it("Given no work items at all When #work-items opens Then it says no work items yet, naming the labels, and lists no row", async () => {
+    // Given
+    const items: WorkItemWire[] = [];
+
     // When
-    await openIssues("#work-items", []);
+    await openIssues("#work-items", items);
 
     // Then
     const how = (await screen.findByTestId("work-items-empty")).textContent;
@@ -175,8 +208,11 @@ describe("the Work items address", () => {
   });
 
   it("Given GitHub unreadable When #work-items opens Then the GitHub error shows above the rows, which are still listed", async () => {
+    // Given
+    const github: WorkItemsResponse["github"] = { ok: false, error: { tool: "gh", fix: "gh auth login" } };
+
     // When
-    await openIssues("#work-items", ITEMS, { ok: false, error: { tool: "gh", fix: "gh auth login" } });
+    await openIssues("#work-items", ITEMS, github);
 
     // Then
     const error = await screen.findByTestId("work-items-github-error");

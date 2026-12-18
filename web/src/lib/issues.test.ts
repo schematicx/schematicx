@@ -1184,6 +1184,39 @@ describe("floor filter", () => {
     expect(read).toEqual({ ...ISSUES_START, floorMenu: true });
   });
 
+  it("Given a link of Go's Issues page with factory=full and factory-menu When read Then floor full is chosen and its menu open", () => {
+    // Given
+    const hash = "#issues/factory=full/factory-menu";
+
+    // When
+    const read = issuesRouteFromHash(hash);
+
+    // Then
+    expect(read).toEqual({ ...ISSUES_START, floor: "full", floorMenu: true });
+  });
+
+  it("Given a link with both floor=core and factory=full When read Then floor= wins", () => {
+    // Given
+    const hash = "#issues/factory=full/floor=core";
+
+    // When
+    const read = issuesRouteFromHash(hash);
+
+    // Then
+    expect(read?.floor).toBe("core");
+  });
+
+  it("Given a link of Go's Issues page with factory=full When read and written again Then the hash is #issues/floor=full", () => {
+    // Given
+    const hash = "#issues/factory=full";
+
+    // When
+    const rewritten = issuesHash(issuesRouteFromHash(hash) ?? ISSUES_START);
+
+    // Then
+    expect(rewritten).toBe("#issues/floor=full");
+  });
+
   it("Given the bugs floor chosen When written Then the hash is #issues/floor=bugs", () => {
     // Given
     const route: IssuesRoute = { ...ISSUES_START, floor: "bugs" };
