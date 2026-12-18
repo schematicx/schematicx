@@ -23,7 +23,6 @@ import { agentHref } from "./lib/timeline";
 import { originHash, originOf, originSegments, type WorkItemOrigin } from "./lib/workItemOrigin";
 import { NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat } from "./lib/workItems";
 import type { AgentSummary, WorkItemDetail } from "./data/types";
-import type { ActivityResponse } from "./types";
 import { METRICS_START, NO_USAGE, type Usage, metricsHash, metricsRouteFromHash, useUsage } from "./lib/usage";
 import { useRoute, type Route } from "./router";
 import { issueFloors, issueWorkItems } from "./lib/issueItems";
@@ -31,8 +30,7 @@ import { ISSUES_START, issuesHash, issuesRouteFromHash, type IssuesRoute } from 
 import { POLL_INTERVAL_MS, useAnswer } from "./lib/useAnswer";
 import { overviewHash, overviewRouteFromHash } from "./lib/overviewRoute";
 import { PRS_START, prsHash, prsRouteFromHash } from "./lib/pullRequests";
-import { ACTIVITY_START, activityHash, activityRouteFromHash } from "./lib/activityRoute";
-import { periodStart } from "./lib/activity";
+import { ACTIVITY_START, activityHash, activityRouteFromHash, useActivity, type ActivityEvent } from "./lib/activity";
 import { inboxItems } from "./lib/inbox";
 import { findFromHash, hashWithFind } from "./lib/search";
 import { useNarrowViewport, useSidebarLayout } from "./lib/sidebarLayout";
@@ -46,7 +44,6 @@ import "./styles/go-map.css";
 import "./styles/building.css";
 import "./styles/edit.css";
 import "./styles/metrics.css";
-import "./styles/activity.css";
 
 export { POLL_INTERVAL_MS } from "./lib/useAnswer";
 
@@ -134,31 +131,23 @@ function PullRequests({ lists }: { lists: Lists }) {
   );
 }
 
-function Activity({ api, lists }: { api: Api; lists: Lists }) {
+function Activity({ events, lists }: { events: ActivityEvent[]; lists: Lists }) {
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
   const route = activityRouteFromHash(window.location.hash) ?? ACTIVITY_START;
-  const now = Date.now();
-  // A period's start moves only at a new hour or day, so the request repeats only when the period or that start changes.
-  const since = periodStart(route.period, now) ?? undefined;
-  const { answer, offline } = useAnswer(useCallback(() => api.getActivity(since), [api, since]));
-  const factories = lists.factories;
-  // A refused reload, such as a new period's, keeps the feed last read rather than showing an empty one.
-  const lastRead = useRef<ActivityResponse>({ events: [], more: false });
-  if (answer?.kind === "ok") lastRead.current = answer.activity;
-  if (!answer) return offline ? <OfflineBanner /> : null;
-  const activity = lastRead.current;
   return (
     <ActivityPage
-      events={activity.events}
-      more={activity.more}
-      unread={answer.kind !== "ok"}
-      factories={factories.answer?.factories ?? []}
+      events={events}
+      floors={lists.factories.answer?.factories ?? []}
       route={route}
       onRoute={(next, write) => {
         const hash = activityHash(next);
         if (write === "replace") window.location.replace(hash);
         else window.location.hash = hash;
+        rerender();
       }}
-      now={now}
+      onOpen={(event) => {
+        window.location.hash = `#work-item/${encodeURIComponent(event.workItem)}${originSegments({ page: "activity", factory: null })}`;
+      }}
     />
   );
 }
@@ -189,10 +178,12 @@ const openHash = (hash: string) => () => {
   window.location.hash = hash;
 };
 
-// The page a work item was opened from, with the name of its floor once GET /api/factories gives it.
+// The page a work item was opened from, with the name of its floor once GET /api/factories gives it, and the hash its
+// crumb and Esc go back to.
 interface Trail {
   origin: WorkItemOrigin;
   floorName: string | null;
+  back: string;
 }
 
 // Go's work items have no floor ref: one from an issue is named `#<issue> <title>`, a scheduled one by its title alone.
@@ -207,8 +198,8 @@ const BACK_TEST_IDS: Record<BackPage, string> = {
 };
 
 // The old breadcrumb's path from the trail's page to the work item, or to the agent whose page is shown.
-function workItemCrumbs(item: WorkItemDetail, { origin, floorName }: Trail, agent: AgentSummary | null = null): Crumb[] {
-  const back = openHash(originHash(origin));
+function workItemCrumbs(item: WorkItemDetail, { origin, floorName, back: backHash }: Trail, agent: AgentSummary | null = null): Crumb[] {
+  const back = openHash(backHash);
   const crumbs = breadcrumb({
     origin: origin.page,
     floor: origin.factory === null ? null : { key: origin.factory, name: floorName },
@@ -257,7 +248,7 @@ function useEscapeTo(hash: string) {
 
 function WorkItem({ api, id, trail }: { api: Api; id: string; trail: Trail }) {
   const { answer, offline, reload } = useAnswer(useCallback(() => api.getWorkItem(id), [api, id]));
-  useEscapeTo(originHash(trail.origin));
+  useEscapeTo(trail.back);
   // The stream ends with the run's done or failed status; a Retry runs the item again, so it opens a new one.
   const [streamsOpened, setStreamsOpened] = useState(0);
   const reopen = useCallback(async () => {
@@ -460,11 +451,21 @@ function Metrics({ usage }: { usage: Usage }) {
   );
 }
 
-function Page({ api, lists, route, usage }: { api: Api; lists: Lists; route: Route; usage: Usage }) {
+interface PageProps {
+  api: Api;
+  lists: Lists;
+  route: Route;
+  usage: Usage;
+  /** The Activity page as last shown, with its search, filters and period, where a work item opened from it goes back. */
+  activityBack: string;
+  activityEvents: ActivityEvent[];
+}
+
+function Page({ api, lists, route, usage, activityBack, activityEvents }: PageProps) {
   if (route.page === "metrics") return <Metrics usage={usage} />;
   if (route.page === "issues") return <Issues lists={lists} />;
   if (route.page === "prs") return <PullRequests lists={lists} />;
-  if (route.page === "activity") return <Activity api={api} lists={lists} />;
+  if (route.page === "activity") return <Activity events={activityEvents} lists={lists} />;
   if (route.page === "inbox") return <Inbox lists={lists} query={route.params.q ?? ""} />;
   if (route.page === "overview") {
     const overview = overviewRouteFromHash(window.location.hash);
@@ -486,7 +487,7 @@ function Page({ api, lists, route, usage }: { api: Api; lists: Lists; route: Rou
     if (!route.id) return <NotFound />;
     const origin = originOf(route.params);
     const floorName = lists.factories.answer?.factories.find((f) => f.key === origin.factory)?.name ?? null;
-    const trail = { origin, floorName };
+    const trail = { origin, floorName, back: origin.page === "activity" ? activityBack : originHash(origin) };
     const agent = route.params.agent;
     if (agent) {
       const scrollTo = route.params.scroll === "mid" ? SCROLL_MID : undefined;
@@ -512,7 +513,6 @@ function pageTitle(route: Route): string | null {
     case "prs":
       return "Pull requests";
     case "activity":
-      return "Activity";
     case "inbox":
       return null;
     default:
@@ -560,6 +560,17 @@ function Pages({ api }: { api: Api }) {
   // Held above the page so a reopened Metrics page keeps the last usage when its reload is refused.
   const usage = useUsage(route.page === "metrics", api);
   const lists = useLists(api);
+  // Held above the page and reloaded on each return to it, so a refused reload keeps the events last shown.
+  const activity = useActivity(api);
+  const { reload: reloadActivity } = activity;
+  const onActivity = useRef(route.page === "activity");
+  useEffect(() => {
+    if (route.page !== "activity") onActivity.current = false;
+    else if (!onActivity.current) {
+      onActivity.current = true;
+      reloadActivity();
+    }
+  }, [route.page, reloadActivity]);
   const list = lists.workItems.answer?.list;
   const inboxCount = list ? inboxItems(issueWorkItems(list.wire, lists.factories.answer?.factories ?? [])).length : 0;
   useEffect(() => {
@@ -568,6 +579,10 @@ function Pages({ api }: { api: Api }) {
   // The Inbox reopens with the search it was left with.
   const inboxQuery = useRef("");
   if (route.page === "inbox") inboxQuery.current = route.params.q ?? "";
+  // Without its open menu, so going back does not reopen one.
+  const activityBack = useRef(activityHash(ACTIVITY_START));
+  const activityRoute = activityRouteFromHash(window.location.hash);
+  if (route.page === "activity" && activityRoute !== null) activityBack.current = activityHash({ ...activityRoute, menu: null });
   const layout = useSidebarLayout();
   const narrow = useNarrowViewport();
   const sidebarHidden = layout.collapsed || narrow;
@@ -647,7 +662,7 @@ function Pages({ api }: { api: Api }) {
           </header>
         )}
         {title !== null && <TopBar title={title} />}
-        <Page api={api} lists={lists} route={route} usage={usage} />
+        <Page api={api} lists={lists} route={route} usage={usage} activityBack={activityBack.current} activityEvents={activity.events} />
       </main>
     </div>
   );

@@ -1,4 +1,5 @@
-import type { FactoryStationWire, FactoryWire, PullRequestWire, WorkItemWire } from "../types";
+import type { Answer } from "../lib/strictFetch";
+import type { AgentStatusWire, FactoryStationWire, FactoryWire, PullRequestWire, WorkItemDetailResponse, WorkItemWire } from "../types";
 
 // The old client's fixture world (refs/old/clean:web/src/fixtures/world.ts) as Go's API sends it, so the Issues page
 // lists the same work items as design/refs/old-client.html: floors bugs, core and minimal, at its clock of 2 Nov 14:00.
@@ -155,4 +156,26 @@ const withScene = (items: WorkItemWire[], scene: OldScene): WorkItemWire[] => {
 /** GET /api/work-items of the old world on the given scenes. */
 export function oldWorkItems(scenes: readonly OldScene[]): WorkItemWire[] {
   return scenes.reduce(withScene, OLD_WORK_ITEMS);
+}
+
+const AGENT_STATUS: Record<WorkItemWire["status"], AgentStatusWire> = { running: "running", "needs-input": "waiting", done: "done", failed: "failed" };
+
+// The old world keeps no runs, so a work item's page shows its one agent at its station with an empty chat.
+function oldDetail(wire: WorkItemWire): WorkItemDetailResponse {
+  const status = AGENT_STATUS[wire.status];
+  const ended = status === "done" || status === "failed" ? { endedAt: wire.startedAt } : {};
+  const failure = wire.failReason !== undefined ? { failureReason: wire.failReason } : {};
+  return {
+    ...wire,
+    seq: 0,
+    run: { startedAt: wire.startedAt, elapsedSeconds: wire.elapsedSeconds ?? 0, provider: "claude", entries: [], ...ended, ...failure },
+    agents: [{ station: wire.station, number: wire.agentNumber ?? 1, status, startedAt: wire.startedAt, provider: "claude", ...ended }],
+    waitingOnSpawns: 0,
+  };
+}
+
+/** GET /api/work-items/{id} of the old world for each of `ids`, with no scene. */
+export function oldWorkItemAnswers(ids: ReadonlySet<string>): Record<string, Answer> {
+  const items = oldWorkItems([]).filter((wire) => ids.has(wire.id));
+  return Object.fromEntries(items.map((wire) => [`GET /api/work-items/${encodeURIComponent(wire.id)}`, { status: 200, body: oldDetail(wire) }]));
 }

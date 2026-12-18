@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseRoute } from "../router";
 import type { FactoryLayout } from "../types";
-import { fakeApi, sameServer } from "./fakeApi";
+import { fakeApi, goSampleApi, sameServer } from "./fakeApi";
 import { WORK_ITEMS } from "./sample";
 import { issueWorkItems } from "../lib/issueItems";
 import { floorPullRequestRows } from "../lib/pullRequests";
@@ -119,6 +119,10 @@ describe("sameServer", () => {
     ["#prs", "#prs/state=all/sort=biggest/sort-menu", true],
     ["#prs", "#issues", false],
     ["#overview", "#overview/factory=full", false],
+    ["#activity", "#activity/floor=bugs/event=fail,need/period=30d/q=inv", true],
+    ["#activity", "#work-item/C-118", false],
+    ["#activity/floor=bugs", "#work-item/C-118/back=activity", true],
+    ["#work-item/C-118/back=activity", "#activity/floor=bugs", true],
   ])("Given %s When the hash becomes %s Then keeping the server is %s", (from, to, kept) => {
     // Given
     const before = parseRoute(from);
@@ -209,5 +213,91 @@ describe("oldScenes", () => {
 
     // Then
     expect(scenes).toEqual(expected);
+  });
+});
+
+describe("fakeApi on #activity", () => {
+  // The page's day, Mon 23 Nov 2026 at 14:40 local time, as the design's clock has it.
+  const PAGE_DAY = new Date(2026, 10, 23, 14, 40);
+  const onPageDay = (at: string) => new Date(at).toDateString() === PAGE_DAY.toDateString();
+  const localTime = (at: string) => new Date(at).toTimeString().slice(0, 5);
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(PAGE_DAY);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const activityOf = async (api: ReturnType<typeof fakeApi>) => {
+    const result = await api.getActivity();
+    if (result.kind !== "ok") throw new Error(`GET /api/activity answered ${result.kind}`);
+    return result.activity;
+  };
+
+  it("Given the fixtures page on #activity When its activity is read Then it is the old world's history with today's 10 events on the page's day", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#activity"));
+
+    // When
+    const { events, more } = await activityOf(api);
+
+    // Then
+    const today = events.filter((event) => onPageDay(event.at));
+    expect(today.map((event) => `${localTime(event.at)} ${event.workItem} ${event.kind} ${event.text}`)).toEqual([
+      "14:32 C-118 moved moved from build to review",
+      "14:20 C-140 need is waiting for you to merge",
+      "14:05 C-39 fail failed at build",
+      "13:48 C-127 merged was merged (PR #129)",
+      "13:12 M-12 moved moved from triage to build",
+      "12:55 B-57 need is waiting for you to merge",
+      "12:40 C-121 merged was merged (PR #123)",
+      "11:58 B-55 moved moved from triage to build",
+      "11:20 C-42 need asks you a question at spec",
+      "09:30 C-135 moved moved from spec to plan",
+    ]);
+    expect(today[0]).toMatchObject({ factory: "core", repo: "acme/web", issueNumber: 118, title: "Prorate seat changes mid-cycle" });
+    expect(events).toHaveLength(1171);
+    const oldest = new Date(events.at(-1)!.at);
+    expect(Math.round((PAGE_DAY.getTime() - oldest.getTime()) / 86_400_000)).toBe(179);
+    expect(more).toBe(false);
+  });
+
+  it("Given the fixtures page on #activity When a row's work item is read Then it answers that old world work item", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#activity"));
+
+    // When
+    const result = await api.getWorkItem("C-118");
+
+    // Then
+    expect(result.kind).toBe("ok");
+    if (result.kind === "ok") expect(result.item.title).toBe("Prorate seat changes mid-cycle");
+  });
+
+  it("Given the fixtures page on a work item opened from Activity When it is read Then it answers that old world work item", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#work-item/C-118/back=activity"));
+
+    // When
+    const result = await api.getWorkItem("C-118");
+
+    // Then
+    expect(result.kind).toBe("ok");
+    if (result.kind === "ok") expect(result.item.title).toBe("Prorate seat changes mid-cycle");
+  });
+
+  it("Given Go's sample server on #activity When its activity is read Then it is the design world's events on full and minimal", async () => {
+    // Given
+    const api = goSampleApi(parseRoute("#activity"));
+
+    // When
+    const { events } = await activityOf(api);
+
+    // Then
+    expect(events.map((event) => `${event.factory} ${event.workItem}`)).toEqual([
+      "full w-13", "full w-15", "full w-11", "minimal w-12", "minimal w-12", "full w-1", "minimal w-6",
+    ]);
   });
 });

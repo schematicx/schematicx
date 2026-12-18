@@ -62,6 +62,17 @@ const PORTED = [
   "prs-floor-menu",
   "prs-sort-biggest",
   "prs-search-empty",
+  "activity",
+  "activity-24h",
+  "activity-30d",
+  "activity-90d",
+  "activity-max",
+  "activity-floor-menu",
+  "activity-event-menu",
+  "activity-period-menu",
+  "activity-filtered",
+  "activity-search",
+  "activity-empty",
 ];
 
 const { values } = parseArgs({ options: { reference: { type: "string" }, ported: { type: "string" }, "old-states": { type: "string" }, out: { type: "string" } } });
