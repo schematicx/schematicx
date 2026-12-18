@@ -18,7 +18,7 @@ import { InboxPage } from "./components/InboxPage";
 import { AccountMenu } from "./components/AccountMenu";
 import { Breadcrumb } from "./components/Breadcrumb";
 import { TopBar } from "./components/TopBar";
-import { agentHref, agentName, agentPageHref, chatAgent, otherAgent, stationTitle, stationTitleIn } from "./lib/agents";
+import { agentHref, agentName, agentPageHref, isCurrentAgent, chatAgent, otherAgent, stationTitle, stationTitleIn } from "./lib/agents";
 import type { BackPage } from "./lib/backRoute";
 import { breadcrumb, otherAgentCrumb, type Crumb } from "./lib/breadcrumb";
 import { organisationOf } from "./lib/organisation";
@@ -230,7 +230,7 @@ function otherAgentAside(item: WorkItemDetail, agent: AgentSummary, { origin }: 
   return other ? otherAgentCrumb(agentName(item.agents, other), openHash(href(item, other, originSegments(origin)))) : null;
 }
 
-const agentPageHrefOf = (item: WorkItemDetail, agent: AgentSummary, origin: string) => agentPageHref(item.id, agent, origin);
+const agentPageHrefOf = (item: WorkItemDetail, agent: AgentSummary, origin = "") => agentPageHref(item.id, agent, origin);
 
 function NotFound() {
   return (
@@ -359,6 +359,7 @@ function AgentPage({ api, id, agent: wanted, trail, factories, draft, onDraft }:
         draft={draft}
         onDraft={onDraft}
         api={api}
+        retryable={isCurrentAgent(item, summary)}
         onEscape={() => (window.location.hash = back)}
       />
     </div>

@@ -31,6 +31,8 @@ interface Props {
   onDraft: (text: string) => void;
   /** Asked for the agent's run every POLL_INTERVAL_MS, and to retry the work item. */
   api: Api;
+  /** Whether a failed run offers Retry: only the work item's newest main-line agent can be retried. */
+  retryable: boolean;
   /** Escape was pressed while the draft is empty. */
   onEscape?: () => void;
   /** The reply box takes focus when the chat opens, wherever focus was. */
@@ -97,7 +99,7 @@ function withWaitingPr(entries: Entry[], label: string, url: string | null): Ent
   return entries.map((entry, i) => (i === index ? { ...last, actions: [...last.actions, { label, url }] } : entry));
 }
 
-export function ChatView({ workItem, station, agent, view, stationTitle, draft, onDraft, api, onEscape, focusReply = false }: Props) {
+export function ChatView({ workItem, station, agent, view, stationTitle, draft, onDraft, api, retryable, onEscape, focusReply = false }: Props) {
   const feed = useChatEvents(api, workItem.id, station.name, agent);
 
   // The stored message ends the draft but its last words may still be fading in: later events wait until it has settled.
@@ -297,7 +299,7 @@ export function ChatView({ workItem, station, agent, view, stationTitle, draft, 
           <span className="chip sr-only">{status.label}</span>
           <div className="spacer" />
           <span className="status-meta">{status.meta}</span>
-          {status.failed && (
+          {status.failed && retryable && (
             <button type="button" className="retry-pill" onClick={() => void retry()}>
               Retry
             </button>

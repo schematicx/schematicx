@@ -52,6 +52,12 @@ export function currentAgent(item: WorkItemDetail): AgentSummary {
   );
 }
 
+/** Whether `agent` is the work item's newest main-line agent, the only one Retry restarts. */
+export function isCurrentAgent(item: WorkItemDetail, agent: AgentKey): boolean {
+  const current = currentAgent(item);
+  return current.station === agent.station && current.number === agent.number;
+}
+
 /** The address of the agent's own page, as the old client names it; `origin` holds the segments naming where it was opened from. */
 export function agentPageHref(itemId: string, agent: AgentKey, origin = ""): string {
   return `#work-item/${encodeURIComponent(itemId)}/agent/${encodeURIComponent(agent.station)}/${agent.number}${origin}`;

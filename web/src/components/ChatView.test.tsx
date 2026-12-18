@@ -82,6 +82,7 @@ async function mount(options: Options = {}) {
           setText(next);
         }}
         api={agent.api}
+        retryable
       />
     );
   }
@@ -352,7 +353,7 @@ describe("ChatView polling", () => {
     agent.found = false;
 
     // When
-    render(<ChatView workItem={ticket} station={spec} agent={3} view={undefined} stationTitle={(n) => n} draft="" onDraft={() => undefined} api={agent.api} />);
+    render(<ChatView workItem={ticket} station={spec} agent={3} view={undefined} stationTitle={(n) => n} draft="" onDraft={() => undefined} api={agent.api} retryable />);
     await act(async () => undefined);
 
     // Then

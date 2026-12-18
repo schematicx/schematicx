@@ -414,6 +414,23 @@ describe("the status row and the message box", () => {
     expect(posts()).toEqual([]);
   });
 
+  it("Given a failed spawn under a waiting Build When its page shows Then there is no Retry, as only the main line is retried", async () => {
+    // Given
+    const item: Item = {
+      issue: 1, status: "needs-input", station: "build", waitingOnSpawns: 1,
+      agents: [
+        { station: "build", number: 1, status: "waiting" },
+        { station: "review", number: 1, status: "failed", parent: { station: "build", number: 1 }, entries: [{ kind: "failed", at: iso(T0), text: "x" }] },
+      ],
+    };
+
+    // When
+    await open(review, item);
+
+    // Then
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
   it("Given a failed run When pressing Retry Then the work item is retried", async () => {
     // Given
     await open(review, one({ status: "failed", entries: [{ kind: "failed", at: iso(T0), text: "x" }] }, { status: "failed" }));
