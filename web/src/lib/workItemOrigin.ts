@@ -12,6 +12,8 @@ export function originOf(params: Record<string, string>): WorkItemOrigin {
   const { back, factory } = params;
   if (back === "overview") return factory ? { page: "floor", factory } : { page: "building", factory: null };
   if (back === "issues" || back === "prs" || back === "activity") return { page: back, factory: null };
+  // The old client's Inbox opened work items with `back=inbox`; such links now lead back to Work items.
+  if (back === "inbox") return { page: "issues", factory: null };
   return { page: null, factory: null };
 }
 
@@ -33,8 +35,9 @@ export function originSegments(origin: WorkItemOrigin): string {
 export function originHash(origin: WorkItemOrigin): string {
   switch (origin.page) {
     case null:
-    case "issues":
       return "#work-items";
+    case "issues":
+      return "#issues";
     case "prs":
       return "#prs";
     case "activity":
