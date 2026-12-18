@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { WorkItemDetail } from '../data/types';
 import { timelineOf } from '../lib/timeline';
-import { CheckIcon, Chevron } from './Shell';
+import { CheckIcon, Chevron } from './Icons';
 
 /** A work item's Timeline: a row per station visit linking to that agent's chat, oldest first, and Done at the end. */
 export function Timeline({ item }: { item: WorkItemDetail }) {

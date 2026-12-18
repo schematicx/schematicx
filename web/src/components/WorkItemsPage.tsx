@@ -1,5 +1,5 @@
 import type { WorkItemSummary } from '../data/types';
-import { CheckIcon } from './Shell';
+import { CheckIcon } from './Icons';
 
 export interface WorkItemsPageProps {
   items: WorkItemSummary[];

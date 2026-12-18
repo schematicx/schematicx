@@ -44,7 +44,7 @@ test("Given a session When the app loads Then it shows the app", async () => {
   renderApp(routes);
 
   // Then
-  expect(await screen.findByTestId("sidebar")).toBeTruthy();
+  expect(await screen.findByRole("navigation", { name: "Work items" })).toBeTruthy();
 });
 
 test("Given a server that accepts the token When Continue is pressed Then the app shows", async () => {
@@ -58,7 +58,7 @@ test("Given a server that accepts the token When Continue is pressed Then the ap
   await pasteAndContinue(TOKEN);
 
   // Then
-  expect(await screen.findByTestId("sidebar")).toBeTruthy();
+  expect(await screen.findByRole("navigation", { name: "Work items" })).toBeTruthy();
 });
 
 test("Given a server that refuses the token When Continue is pressed Then it says the token is not valid", async () => {
@@ -119,7 +119,7 @@ test("Given a lock-out of 5 minutes When the 5 minutes pass Then Continue signs 
   await pasteAndContinue(TOKEN);
 
   // Then
-  expect(await screen.findByTestId("sidebar")).toBeTruthy();
+  expect(await screen.findByRole("navigation", { name: "Work items" })).toBeTruthy();
 });
 
 test("Given an unreachable server When Continue is pressed Then it says the server could not be reached", async () => {
@@ -431,7 +431,7 @@ test("Given an open list When an item's status changes on the server Then the li
   await waitFor(() => expect(screen.getByTestId("work-item-status-w-1").textContent).toBe("Done"));
 });
 
-test("Given the list was open When the hash moves to a work item page Then the list is not asked for again", async () => {
+test("Given the list was open When the hash moves to a work item page Then the list is asked for once per poll, for the sidebar alone", async () => {
   // Given
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
   let listLoads = 0;
@@ -454,7 +454,7 @@ test("Given the list was open When the hash moves to a work item page Then the l
   await advance(POLL_INTERVAL_MS * 3);
 
   // Then
-  expect(listLoads).toBe(loadsOnLeaving);
+  expect(listLoads - loadsOnLeaving).toBe(3);
 });
 
 // An answer the test gives when it chooses, to put responses and stream events in a set order.
