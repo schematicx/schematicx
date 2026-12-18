@@ -10,13 +10,13 @@ export function CheckIcon() {
   );
 }
 
-type SidebarPage = 'overview' | 'work-items' | 'metrics';
+type SidebarPage = 'overview' | 'inbox' | 'work-items' | 'prs' | 'metrics';
 
 function routePage(page: string): SidebarPage {
-  return page === 'overview' || page === 'metrics' ? page : 'work-items';
+  return page === 'overview' || page === 'inbox' || page === 'prs' || page === 'metrics' ? page : 'work-items';
 }
 
-/** The sidebar: the Schematicx name and the Overview, Work items and Metrics tabs. Nothing at the bottom. */
+/** The sidebar: the Schematicx name and one tab per page. Nothing at the bottom. */
 export function Sidebar() {
   const open = routePage(useRoute().page);
   const current = (row: SidebarPage) => (row === open ? 'page' : undefined);
@@ -47,6 +47,17 @@ export function Sidebar() {
           </span>
           <span>Work items</span>
         </a>
+        <a className="sb-row" data-testid="nav-prs" href="#prs" aria-current={current('prs')}>
+          <span className="sb-icon">
+            <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="4.5" cy="3.5" r="1.6" />
+              <circle cx="4.5" cy="12.5" r="1.6" />
+              <circle cx="11.5" cy="12.5" r="1.6" />
+              <path d="M4.5 5.1v5.8M11.5 10.9V7a2 2 0 0 0-2-2H7" />
+            </svg>
+          </span>
+          <span>Pull requests</span>
+        </a>
         <a className="sb-row" data-testid="nav-metrics" href="#metrics" aria-current={current('metrics')}>
           <span className="sb-icon">
             <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -54,6 +65,15 @@ export function Sidebar() {
             </svg>
           </span>
           <span>Metrics</span>
+        </a>
+        <a className="sb-row" data-testid="nav-inbox" href="#inbox" aria-current={current('inbox')}>
+          <span className="sb-icon">
+            <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M2.5 9.5L4.2 3.5H11.8L13.5 9.5V12.5H2.5Z" />
+              <path d="M2.5 9.5H5.5L6.5 11H9.5L10.5 9.5H13.5" />
+            </svg>
+          </span>
+          <span>Inbox</span>
         </a>
       </nav>
     </aside>
