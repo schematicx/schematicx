@@ -301,9 +301,10 @@ describe("playing steps", () => {
 describe("design/refs/app.html state set", () => {
   const routes = JSON.parse(readFileSync(path.join(repoRoot, "design", "routes.json"), "utf8")).routes;
 
-  test("Given the design's routes When loading the app state set Then it has one state per route, at the route's hash", async () => {
+  test("Given the design's routes When loading the app state set Then it has one state per route not replaced by a port, at the route's hash", async () => {
     // Given
-    const expected = routes.map((r) => ({ name: r.name, route: r.hash }));
+    const { REPLACED } = await import(path.join(here, "states", "app.mjs"));
+    const expected = routes.filter((r) => !REPLACED.includes(r.name)).map((r) => ({ name: r.name, route: r.hash }));
 
     // When
     const { states } = await loadStateSet(path.join(here, "states", "app.mjs"));
@@ -328,7 +329,8 @@ describe("design/refs/app.html state set", () => {
 
   test("Given the design's routes When loading the app state set Then each state runs on its route's clock, if any", async () => {
     // Given
-    const expected = routes.map((r) => ({ name: r.name, clock: r.clock }));
+    const { REPLACED } = await import(path.join(here, "states", "app.mjs"));
+    const expected = routes.filter((r) => !REPLACED.includes(r.name)).map((r) => ({ name: r.name, clock: r.clock }));
 
     // When
     const { states } = await loadStateSet(path.join(here, "states", "app.mjs"));

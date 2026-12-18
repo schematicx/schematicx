@@ -153,7 +153,7 @@ test("Given the fixtures' list with the scheduled flag When it loads Then the sc
   renderFixtures(hash);
 
   // Then
-  const row = await screen.findByTestId("work-item-row-w-16");
+  const row = (await screen.findAllByTestId(/^issue-row-.+-w-16$/))[0]!;
   expect(row.textContent).not.toContain("#0");
 });
 
@@ -459,7 +459,7 @@ test("Given #issues/station=Merge left for the Work items page When the address 
   renderFixtures("#issues/station=Merge");
   await screen.findByTestId("issues-empty");
   goTo("#work-items");
-  await screen.findByTestId("page-work-items");
+  await waitFor(() => expect(screen.getByTestId("issues-station").textContent).toBe("StationAll▾"));
 
   // When
   goTo("#issues/station=Merge");
@@ -480,7 +480,7 @@ test("Given the fixtures When Failed at Docs opens Then it says no work items ma
   expect((await screen.findByTestId("issues-empty")).textContent).toBe("No work items matchin Failed at Docs");
 });
 
-test("Given the fixtures with no work items When #issues/empty opens Then it says there are no work items yet", async () => {
+test("Given the fixtures with no work items When #issues/empty opens Then it says there are no work items yet, as Go did", async () => {
   // Given
   const hash = "#issues/empty";
 
@@ -488,7 +488,7 @@ test("Given the fixtures with no work items When #issues/empty opens Then it say
   renderFixtures(hash);
 
   // Then
-  expect((await screen.findByTestId("issues-empty")).textContent).toContain("No work items yet");
+  expect((await screen.findByTestId("work-items-empty")).textContent).toContain("No work items yet");
 });
 
 const issueCounts = async () => {
@@ -897,4 +897,22 @@ test("Given the fixtures' inbox searched When the person clears the search field
 
   // Then
   await waitFor(() => expect(window.location.hash).toBe("#inbox"));
+});
+
+test("Given the fixtures with GitHub unreadable When #work-items/github-error opens Then the GitHub error shows above the listed rows", async () => {
+  // When
+  renderFixtures("#work-items/github-error");
+
+  // Then
+  expect((await screen.findByTestId("work-items-github-error")).textContent).toContain("Run gh auth login");
+  await waitFor(() => expect(issueRowIds().length).toBeGreaterThan(0));
+});
+
+test("Given the fixtures with no work items When #work-items/empty opens Then it says no work items yet and lists no row", async () => {
+  // When
+  renderFixtures("#work-items/empty");
+
+  // Then
+  expect((await screen.findByTestId("work-items-empty")).textContent).toContain("No work items yet");
+  expect(issueRowIds()).toEqual([]);
 });

@@ -32,9 +32,9 @@ const ITEMS: WorkItemWire[] = [
 ];
 
 // Renders App on `hash` over a server that has `items` in the core factory, and waits for the Issues page.
-async function openIssues(hash: string, items: WorkItemWire[] = ITEMS) {
+async function openIssues(hash: string, items: WorkItemWire[] = ITEMS, github: WorkItemsResponse["github"] = { ok: true }) {
   window.location.hash = hash;
-  const list: WorkItemsResponse = { items, repos: ["acme/app"], factoryLabel: "factory:core", triggerLabel: "ready", github: { ok: true } };
+  const list: WorkItemsResponse = { items, repos: ["acme/app"], factoryLabel: "factory:core", triggerLabel: "ready", github };
   const routes = {
     "GET /api/session": { status: 204 },
     "GET /api/work-items": { status: 200, body: list },
@@ -115,5 +115,45 @@ describe("the Issues list", () => {
     // Then
     expect((await screen.findByTestId("issue-row-core-w-9")).textContent).toContain("<img src=x onerror=alert(1)> **bold**");
     expect(document.querySelector("img")).toBeNull();
+  });
+});
+
+describe("the Work items address", () => {
+  it("Given work items titled with snap When #work-items/q=snap opens Then the Issues page is searched for snap at #issues/q=snap", async () => {
+    // When
+    await openIssues("#work-items/q=snap");
+
+    // Then
+    await waitFor(() => expect(window.location.hash).toBe("#issues/q=snap"));
+    expect((screen.getByTestId("issues-search") as HTMLInputElement).value).toBe("snap");
+    expect(listed().sort()).toEqual(["issue-row-core-w-1", "issue-row-core-w-2", "issue-row-core-w-4"]);
+  });
+
+  it("Given a page the client does not know When #nope opens Then the Issues page lists every work item", async () => {
+    // When
+    await openIssues("#nope");
+
+    // Then
+    await waitFor(() => expect(listed()).toHaveLength(ITEMS.length));
+  });
+
+  it("Given no work items at all When #work-items opens Then it says no work items yet, naming the labels, and lists no row", async () => {
+    // When
+    await openIssues("#work-items", []);
+
+    // Then
+    const how = (await screen.findByTestId("work-items-empty")).textContent;
+    expect([how?.includes("No work items yet"), how?.includes("factory:core"), how?.includes("acme/app"), listed()]).toEqual([true, true, true, []]);
+  });
+
+  it("Given GitHub unreadable When #work-items opens Then the GitHub error shows above the rows, which are still listed", async () => {
+    // When
+    await openIssues("#work-items", ITEMS, { ok: false, error: { tool: "gh", fix: "gh auth login" } });
+
+    // Then
+    const error = await screen.findByTestId("work-items-github-error");
+    expect(error.textContent).toBe("GitHub can’t be read, so new issues won’t be picked up: gh is not signed in. Run gh auth login in a terminal.");
+    await waitFor(() => expect(listed()).toHaveLength(ITEMS.length));
+    expect(error.compareDocumentPosition(screen.getByTestId("issues-list")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

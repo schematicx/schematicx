@@ -25,7 +25,7 @@ const sidebar = () => document.querySelector<HTMLElement>(".sidebar")!;
 describe("the sidebar's entries", () => {
   const entries = [
     { entry: "nav-overview", hash: "#overview", page: "page-overview" },
-    { entry: "nav-issues", hash: "#work-items", page: "page-work-items" },
+    { entry: "nav-issues", hash: "#issues", page: "page-issues" },
     { entry: "nav-prs", hash: "#prs", page: "page-prs" },
     { entry: "nav-activity", hash: "#activity", page: "page-activity" },
     { entry: "nav-metrics", hash: "#metrics", page: "page-metrics" },
@@ -57,7 +57,7 @@ describe("the sidebar's entries", () => {
   it("Given Work items open When a floor's search result is picked Then that factory's map opens", async () => {
     // Given
     await mount("#work-items");
-    await screen.findByTestId("page-work-items");
+    await screen.findByTestId("page-issues");
     fireEvent.change(screen.getByTestId("search-input"), { target: { value: "Minimal" } });
 
     // When
@@ -71,7 +71,7 @@ describe("the sidebar's entries", () => {
   it("Given Work items open When a work item's search result is picked Then that work item's page opens", async () => {
     // Given
     await mount("#work-items", "#work-item/w-13");
-    await screen.findByTestId("page-work-items");
+    await screen.findByTestId("page-issues");
     fireEvent.change(screen.getByTestId("search-input"), { target: { value: "Snap" } });
 
     // When
@@ -270,7 +270,7 @@ describe("the sidebar layout", () => {
       const openDrawer = async () => {
         viewport(true);
         await mount("#work-items", "#work-item/w-11");
-        await screen.findByTestId("page-work-items");
+        await screen.findByTestId("page-issues");
         fireEvent.click(expandButton());
       };
 
