@@ -102,7 +102,8 @@ const settle = async () => {
   for (let turn = 0; turn < 5; turn++) await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
 };
 const composer = () => screen.getByLabelText("Reply") as HTMLTextAreaElement;
-const noReplyBox = () => screen.queryByLabelText("Reply") === null;
+const replyClosed = () =>
+  (screen.getByLabelText("Reply") as HTMLTextAreaElement).readOnly && (screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled;
 const type = (text: string) => fireEvent.change(composer(), { target: { value: text } });
 const chip = () => document.querySelector(".status-row .chip")!.textContent;
 const question = (text: string): RunEntryWire => ({ kind: "question", text, at: iso(T0) });
@@ -345,13 +346,13 @@ describe("the status row and the message box", () => {
     expect(chip()).toBe("Agent is thinking");
   });
 
-  it("Given an agent running a tool step When shown Then the chip says the agent is working and there is no reply box", async () => {
+  it("Given an agent running a tool step When shown Then the chip says the agent is working and the reply box is read-only", async () => {
     // When
     await open(review, one({ status: "running", entries: [{ kind: "tools", tools: [{ name: "Read", arg: "a.ts", detail: "", state: "running" }] }] }));
 
     // Then
     expect(chip()).toBe("Agent is working");
-    expect(noReplyBox()).toBe(true);
+    expect(replyClosed()).toBe(true);
   });
 
   it("Given a running agent When 65 seconds pass Then the status shows the elapsed time", async () => {
@@ -388,7 +389,7 @@ describe("the status row and the message box", () => {
     expect(button.className).toContain("need");
   });
 
-  it("Given a failed run When shown Then the chip, the reason and Retry appear and there is no reply box, so no reply can be sent", async () => {
+  it("Given a failed run When shown Then the chip, the reason and Retry appear and the reply box is read-only, so no reply can be sent", async () => {
     // When
     await open(review, one({ status: "failed", entries: [{ kind: "failed", at: iso(T0), text: "I stopped: tests fail" }], failureReason: "I stopped: tests fail" }, { status: "failed" }));
 
@@ -396,7 +397,7 @@ describe("the status row and the message box", () => {
     expect(chip()).toBe("The run stopped");
     expect(document.querySelector(".status-meta")!.textContent).toBe("I stopped: tests fail");
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
-    expect(noReplyBox()).toBe(true);
+    expect(replyClosed()).toBe(true);
     expect(posts()).toEqual([]);
   });
 
@@ -424,13 +425,13 @@ describe("the status row and the message box", () => {
     expect(screen.getByRole("alert").textContent).toBe("all 3 working slots are in use");
   });
 
-  it("Given a finished agent whose work item moved on When its chat opens Then the chip says Finished and there is no reply box", async () => {
+  it("Given a finished agent whose work item moved on When its chat opens Then the chip says Finished and the reply box is read-only", async () => {
     // When
     await open(review, { issue: 1, status: "running", station: "merge", agents: [{ station: "review", number: 1, status: "done", endedAt: T0, entries: [done("Approved.")] }, { station: "merge", number: 1, status: "running" }] });
 
     // Then
     expect(chip()).toBe("Finished");
-    expect(noReplyBox()).toBe(true);
+    expect(replyClosed()).toBe(true);
   });
 
   it("Given a done work item When its last agent is open Then the chip says Work item done", async () => {

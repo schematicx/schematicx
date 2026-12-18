@@ -207,19 +207,27 @@ describe("ChatView composer", () => {
     expect(composer().placeholder).toBe("Message Spec");
   });
 
+  it("Given a running agent When the chat is shown Then the box says a reply opens once the agent asks", async () => {
+    // Given / When
+    await mount({ view: running, entries: ENTRIES_BY_STATE.running! });
+
+    // Then
+    expect(composer().placeholder).toBe("Reply here once the agent asks you something");
+  });
+
   it.each([
     ["running", running, ENTRIES_BY_STATE.running!],
     ["finished", finished, ENTRIES_BY_STATE.done!],
     ["failed", failed, ENTRIES_BY_STATE.failed!],
     ["waiting whose question has its reply", waiting, [ASKED, { kind: "reply", text: "Grid", at: START }]],
     ["waiting that asked nothing", waiting, []],
-  ] as [string, StationView, RunEntryWire[]][])("Given a %s agent When the chat is shown Then no reply box shows", async (_name, view, entries) => {
+  ] as [string, StationView, RunEntryWire[]][])("Given a %s agent When the chat is shown Then the reply box is read-only and Send is disabled", async (_name, view, entries) => {
     // Given / When
     await mount({ view, entries });
 
     // Then
-    expect(screen.queryByLabelText("Reply")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    expect((screen.getByLabelText("Reply") as HTMLTextAreaElement).readOnly).toBe(true);
+    expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
 

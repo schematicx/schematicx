@@ -13,6 +13,8 @@ import { ToolGroup } from "./ToolGroup";
 import { WorkItemNotFound } from "./WorkItemNotFound";
 
 const MAX_ROWS = 8;
+// Go takes a reply only once the agent asks, so a busy agent's box says so instead of the old queueing hint.
+const WORKING_PLACEHOLDER = "Reply here once the agent asks you something";
 // The longest later events wait for a reply to finish fading in, whatever else happens.
 const MAX_HOLD_MS = 6000;
 
@@ -159,7 +161,7 @@ export function ChatView({ workItem, station, agent, view, stationTitle, draft, 
     scroll.pin();
   }, []);
 
-  // Go takes a reply only from a person the agent asked, so the box shows only then.
+  // Go takes a reply only from a person the agent asked, so the box is read-only otherwise.
   const canReply = stationState === "waiting" && feed.asked;
   const reply = useRef<HTMLTextAreaElement>(null);
   const focused = useRef(false);
@@ -169,7 +171,7 @@ export function ChatView({ workItem, station, agent, view, stationTitle, draft, 
     // Once, when the first poll shows the box; the control that opened the chat may have unmounted with the Overview.
     if (focusReply || document.activeElement === null || document.activeElement === document.body) reply.current?.focus();
   }, [canReply]);
-  const canSend = draft.trim() !== "";
+  const canSend = canReply && draft.trim() !== "";
   const latest = useRef({ draft, lastSeq: transcript.lastSeq, onDraft });
   latest.current = { draft, lastSeq: transcript.lastSeq, onDraft };
 
@@ -185,7 +187,7 @@ export function ChatView({ workItem, station, agent, view, stationTitle, draft, 
   };
 
   const send = () => {
-    if (!canReply || !canSend) return;
+    if (!canSend) return;
     const text = draft.trim();
     onDraft("");
     void post(text);
@@ -301,29 +303,26 @@ export function ChatView({ workItem, station, agent, view, stationTitle, draft, 
             </button>
           )}
         </div>
-        {canReply && (
-          <>
-            <div className={`composer${status.failed ? " failed" : ""}`}>
-              <textarea
-                className="composer-input"
-                ref={reply}
-                rows={rows}
-                value={draft}
-                placeholder={`Message ${cleanText(title)}`}
-                aria-label="Reply"
-                aria-describedby={hintId}
-                onChange={(event) => onDraft(event.target.value)}
-                onKeyDown={onKeyDown}
-              />
-              <button type="button" className={`composer-send${canSend ? " ready" : ""}`} disabled={!canSend} title="Send" aria-label="Send" onClick={send}>
-                →
-              </button>
-            </div>
-            <span id={hintId} className="sr-only">
-              Enter sends, Shift+Enter adds a line
-            </span>
-          </>
-        )}
+        <div className={`composer${status.failed ? " failed" : ""}`}>
+          <textarea
+            className="composer-input"
+            ref={reply}
+            rows={rows}
+            value={draft}
+            placeholder={canReply || !active ? `Message ${cleanText(title)}` : WORKING_PLACEHOLDER}
+            readOnly={!canReply}
+            aria-label="Reply"
+            aria-describedby={hintId}
+            onChange={(event) => onDraft(event.target.value)}
+            onKeyDown={onKeyDown}
+          />
+          <button type="button" className={`composer-send${canSend ? " ready" : ""}`} disabled={!canSend} title="Send" aria-label="Send" onClick={send}>
+            →
+          </button>
+        </div>
+        <span id={hintId} className="sr-only">
+          Enter sends, Shift+Enter adds a line
+        </span>
         {error && (
           <div className="chat-error" role="alert">
             {error}
