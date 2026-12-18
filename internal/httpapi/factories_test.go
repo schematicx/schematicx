@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factoryedit"
@@ -22,6 +23,7 @@ type factoryWire struct {
 	Letter       string            `json:"letter"`
 	Color        string            `json:"color"`
 	Description  string            `json:"description,omitempty"`
+	Stations     []string          `json:"stations"`
 	PendingEdits []pendingEditWire `json:"pendingEdits"`
 }
 
@@ -110,7 +112,7 @@ func TestListFactories_AnswersTheFactoriesInKeyOrderWithoutAnEmptyDescription(t 
 		},
 		{Key: "full", Name: "Full", Letter: "F", Color: "oklch(0.66 0.08 160)", PendingEdits: []pendingEditWire{}},
 	}
-	if diff := cmp.Diff(want, got); diff != "" {
+	if diff := cmp.Diff(want, got, cmpopts.IgnoreFields(factoryWire{}, "Stations")); diff != "" {
 		t.Errorf("factories (-want +got):\n%s", diff)
 	}
 	var raw []map[string]any
@@ -119,6 +121,37 @@ func TestListFactories_AnswersTheFactoriesInKeyOrderWithoutAnEmptyDescription(t 
 	}
 	if _, ok := raw[1]["description"]; ok {
 		t.Errorf("full has a description key in %s, want none", body)
+	}
+}
+
+func TestListFactories_NamesEachFactorysStationsInDefinitionOrder(t *testing.T) {
+	// Given a session and a factory whose stations are review then build
+	shop := definition.Factory{
+		Key: "shop", Name: "Shop", Letter: "S", Color: "oklch(0.7 0.1 30)",
+		Stations: []definition.Station{
+			{Name: "review", Next: definition.Next{Station: run.End}},
+			{Name: "build", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: "review"}},
+		},
+	}
+	workItems := testWorkItems
+	workItems.Definition = definition.Fixed(definition.Definition{Factories: []definition.Factory{shop}})
+	workItems.Editor = factoryedit.New(copyFullExample(t), nil, "", nil)
+	f := newServerWith(t, workItems)
+
+	// When getting the factories
+	code, body := getAuthed(t, f, "/api/factories")
+
+	// Then the factory names review then build
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/factories = %d %q, want 200", code, body)
+	}
+	var got []factoryWire
+	decodeStrict(t, body, &got)
+	if len(got) != 1 {
+		t.Fatalf("factories = %d in %s, want 1", len(got), body)
+	}
+	if diff := cmp.Diff([]string{"review", "build"}, got[0].Stations); diff != "" {
+		t.Errorf("stations (-want +got):\n%s", diff)
 	}
 }
 

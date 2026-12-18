@@ -262,8 +262,8 @@ export const WORK_ITEM_DETAILS: Record<string, WorkItemDetail> = {
 
 /** The factories GET /api/factories lists, ordered by key, shaped as examples/full and examples/minimal. */
 export const FACTORIES: FactoryWire[] = [
-  { key: 'full', name: 'Full', letter: 'F', color: 'oklch(0.66 0.08 160)', pendingEdits: [] },
-  { key: 'minimal', name: 'Minimal', letter: 'M', color: 'oklch(0.68 0.12 230)', pendingEdits: [] },
+  { key: 'full', name: 'Full', letter: 'F', color: 'oklch(0.66 0.08 160)', stations: ['Triage', 'Build', 'Implement', 'Review', 'Merge', 'Docs'], pendingEdits: [] },
+  { key: 'minimal', name: 'Minimal', letter: 'M', color: 'oklch(0.68 0.12 230)', stations: ['Build', 'Docs'], pendingEdits: [] },
 ];
 
 /** Each factory's stations and lines, as GET /api/factories/{key}/map gives them; `spawned` is counted from the work items. */

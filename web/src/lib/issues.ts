@@ -59,8 +59,9 @@ export function stationCounts(items: WorkItemSummary[], status: IssueStatus, fac
 }
 
 /**
- * The Station menu: the name of each station a work item is at, and `kept` too, once each, in alphabetical order. The
- * endpoints give no station titles nor which stations run agents, so any other station with no work items is not listed.
+ * The Station menu: the name of each station a work item is at, and the chosen one, `kept`, even with none there; once
+ * each, in alphabetical order. GET /api/factories gives no station titles nor which stations run agents, so a menu of
+ * every station would list wait stations no agent works at.
  */
 export function stationMenu(items: WorkItemSummary[], kept: string | null = null): string[] {
   const names = new Set(items.map((item) => item.station));
@@ -68,9 +69,9 @@ export function stationMenu(items: WorkItemSummary[], kept: string | null = null
   return [...names].sort((a, b) => a.localeCompare(b));
 }
 
-/** The chosen station: `name` when the menu lists it, else null for All. */
-export function knownStation(name: string | null, menu: string[]): string | null {
-  return name !== null && menu.includes(name) ? name : null;
+/** The chosen station: `name` when `known` has it, else null for All. */
+export function knownStation(name: string | null, known: string[]): string | null {
+  return name !== null && known.includes(name) ? name : null;
 }
 
 /** The chosen factory: `key` when a factory has it, else null for All. */

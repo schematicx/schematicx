@@ -409,6 +409,34 @@ test("Given an unknown station When #issues/station=nowhere opens Then every wor
   expect(screen.getByTestId("issues-station").textContent).toBe("StationAll▾");
 });
 
+test("Given Full's station Merge with no work items at it When a link to #issues/station=Merge opens Then Merge stays chosen with nothing listed", async () => {
+  // Given
+  const hash = "#issues/station=Merge";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await waitFor(() => expect(screen.getByTestId("issues-empty").textContent).toBe("No work items matchin any status at Merge"));
+  expect(screen.getByTestId("issues-station").textContent).toBe("StationMerge▾");
+  expect(window.location.hash).toBe(hash);
+});
+
+test("Given #issues/station=Merge left for the Work items page When the address goes Back Then Merge is still chosen", async () => {
+  // Given
+  renderFixtures("#issues/station=Merge");
+  await screen.findByTestId("issues-empty");
+  goTo("#work-items");
+  await screen.findByTestId("page-work-items");
+
+  // When
+  goTo("#issues/station=Merge");
+
+  // Then
+  await waitFor(() => expect(screen.getByTestId("issues-station").textContent).toBe("StationMerge▾"));
+  expect(issueRowIds()).toEqual([]);
+});
+
 test("Given the fixtures When Failed at Docs opens Then it says no work items match, naming the status and the station", async () => {
   // Given
   const hash = "#issues/state=fail/station=Docs";

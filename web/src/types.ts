@@ -203,6 +203,8 @@ export interface FactoryWire {
   letter: string;
   color: string;
   description?: string;
+  /** The names of the factory's stations in the definition's order, as a work item's `station` names them. */
+  stations: string[];
   /** The factory's open edit pull requests; always empty when edits are saved to the folder. */
   pendingEdits: PendingEditWire[];
 }

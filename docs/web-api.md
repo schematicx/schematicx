@@ -29,7 +29,8 @@ A work item a station's schedule made has no issue: in `GET /api/work-items` and
 ## The overview map
 
 `GET /api/factories` answers every factory of the definition, ordered by key:
-`[{ key, name, letter, color, description?, pendingEdits }]`, with `description` left out when the factory has none.
+`[{ key, name, letter, color, description?, stations, pendingEdits }]`, with `description` left out when the factory has
+none. `stations` is the names of the factory's stations in the definition's order, as a work item's `station` names them.
 `pendingEdits` is `[{ pullRequest, url }]`: the factory's open edit pull requests, those whose branch is
 `factory-edit/<key>-<n>` for exactly its key (`a` does not list `a-b`'s), ordered by number. It is `[]` when there are
 none, and always when `saveBy` is `folder`, which asks GitHub nothing. When GitHub cannot be read every factory's

@@ -21,6 +21,7 @@ type factoryWire struct {
 	Letter       string            `json:"letter"`
 	Color        string            `json:"color"`
 	Description  string            `json:"description,omitempty"`
+	Stations     []string          `json:"stations"`
 	PendingEdits []pendingEditWire `json:"pendingEdits"`
 }
 
@@ -63,9 +64,9 @@ type factoryMapResponse struct {
 }
 
 // listFactories handles GET /api/factories: every factory ordered by key, with key, name, letter, color, when it has
-// one description, and pendingEdits, its open edit pull requests [{pullRequest, url}] by number. pendingEdits is []
-// when saveBy is folder, and GitHub is not asked then. When GitHub cannot be read every pendingEdits is [] and the
-// failure is logged, so the factories are still listed.
+// one description, stations, its station names in definition order, and pendingEdits, its open edit pull requests
+// [{pullRequest, url}] by number. pendingEdits is [] when saveBy is folder, and GitHub is not asked then. When GitHub
+// cannot be read every pendingEdits is [] and the failure is logged, so the factories are still listed.
 func (a *api) listFactories(w http.ResponseWriter, r *http.Request) {
 	factories := slices.SortedFunc(slices.Values(a.workItems.Definition.Current().Factories), func(x, y definition.Factory) int {
 		return cmp.Compare(x.Key, y.Key)
@@ -80,8 +81,13 @@ func (a *api) listFactories(w http.ResponseWriter, r *http.Request) {
 		for _, e := range pending[f.Key] {
 			edits = append(edits, pendingEditWire{PullRequest: e.PullRequest, URL: e.URL})
 		}
+		stations := make([]string, 0, len(f.Stations))
+		for _, s := range f.Stations {
+			stations = append(stations, s.Name)
+		}
 		wires = append(wires, factoryWire{
-			Key: f.Key, Name: f.Name, Letter: f.Letter, Color: f.Color, Description: f.Description, PendingEdits: edits,
+			Key: f.Key, Name: f.Name, Letter: f.Letter, Color: f.Color, Description: f.Description, Stations: stations,
+			PendingEdits: edits,
 		})
 	}
 	a.writeJSON(w, r, http.StatusOK, wires)

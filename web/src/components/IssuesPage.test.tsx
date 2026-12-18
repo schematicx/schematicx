@@ -35,8 +35,8 @@ const ITEMS = [
 ];
 
 const FACTORIES: FactoryWire[] = [
-  { key: "full", name: "Full", letter: "F", color: "oklch(0.66 0.08 160)", pendingEdits: [] },
-  { key: "minimal", name: "Minimal", letter: "M", color: "oklch(0.68 0.12 230)", pendingEdits: [] },
+  { key: "full", name: "Full", letter: "F", color: "oklch(0.66 0.08 160)", stations: ["Build", "Review", "Docs"], pendingEdits: [] },
+  { key: "minimal", name: "Minimal", letter: "M", color: "oklch(0.68 0.12 230)", stations: ["Build", "Docs"], pendingEdits: [] },
 ];
 
 interface Navigation {
@@ -261,14 +261,13 @@ describe("the Station filter", () => {
     expect(screen.getByTestId("issues-station").textContent).toBe("StationAll▾");
   });
 
-  it("Given Build is chosen When a refresh leaves no work item at Build Then Build stays chosen with no rows and no navigation", () => {
+  it("Given a factory's station with no work items at it When the page opens on it Then that station stays chosen with no rows", () => {
     // Given
-    const navigations: Navigation[] = [];
-    const { rerender } = mount({ station: "Build" }, SPREAD, navigations);
     const elsewhere = SPREAD.map((workItem) => (workItem.station === "Build" ? { ...workItem, station: "Review" } : workItem));
+    const navigations: Navigation[] = [];
 
     // When
-    rerender(<Routed items={elsewhere} start={{ station: "Build" }} navigations={navigations} />);
+    mount({ station: "Build" }, elsewhere, navigations);
 
     // Then
     expect(screen.getByTestId("issues-station").textContent).toBe("StationBuild▾");
