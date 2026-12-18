@@ -33,3 +33,8 @@ export function safePullUrl(url: unknown): string | null {
 export function clockTime(at: number): string {
   return at > 0 ? new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : "";
 }
+
+export function elapsed(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}

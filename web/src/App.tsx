@@ -8,6 +8,7 @@ import { WorkItemNotFound } from "./components/WorkItemNotFound";
 import { WorkItemHeader } from "./components/WorkItemHeader";
 import { Overview } from "./components/Overview";
 import { AgentChat } from "./components/AgentChat";
+import { ChatView } from "./components/ChatView";
 import { OfflineBanner } from "./components/OfflineBanner";
 import { MetricsPage } from "./components/MetricsPage";
 import { IssuesPage } from "./components/IssuesPage";
@@ -17,7 +18,7 @@ import { InboxPage } from "./components/InboxPage";
 import { AccountMenu } from "./components/AccountMenu";
 import { Breadcrumb } from "./components/Breadcrumb";
 import { TopBar } from "./components/TopBar";
-import { agentHref, agentName, chatAgent, otherAgent } from "./lib/agents";
+import { agentHref, agentName, chatAgent, otherAgent, stationTitle, stationTitleIn } from "./lib/agents";
 import type { BackPage } from "./lib/backRoute";
 import { breadcrumb, otherAgentCrumb, type Crumb } from "./lib/breadcrumb";
 import { organisationOf } from "./lib/organisation";
@@ -316,6 +317,46 @@ function WorkItem({ api, id, trail, factories }: WorkItemProps) {
   );
 }
 
+interface AgentPageProps {
+  api: Api;
+  id: string;
+  /** The agent's station and its number there. */
+  agent: { station: string; number: number };
+  trail: Trail;
+  factories: FactoryWire[];
+}
+
+// The old client's agent page: its chat polls the agent's run, the header and breadcrumb the work item.
+function AgentPage({ api, id, agent: wanted, trail, factories }: AgentPageProps) {
+  const { answer, offline } = useAnswer(useCallback(() => api.getWorkItem(id), [api, id]), { poll: true });
+  const [draft, setDraft] = useState("");
+  useEscapeTo(`#work-item/${id}${originSegments(trail.origin)}`);
+  if (!answer) return offline ? <OfflineBanner /> : null;
+  if (answer.kind !== "ok") return <NotFound />;
+  const { item, wire } = answer;
+  const summary = item.agents.find((a) => a.station === wanted.station && a.number === wanted.number);
+  const { workItem, stations } = toPageWorkItem(wire, factories.find((f) => f.key === wire.factory));
+  const view = workItem.agents.find((a) => a.station === wanted.station && a.number === wanted.number);
+  if (!summary || !view) return <NotFound />;
+  const station = stations.find((s) => s.name === view.station) ?? { name: view.station, title: stationTitle(view.station), agent: true };
+  return (
+    <div className="ticket-page" data-testid="page-agent">
+      <Breadcrumb crumbs={workItemCrumbs(item, trail, summary)} aside={otherAgentAside(item, summary, trail)} />
+      <WorkItemHeader workItem={workItem} stations={stations} agent={view} />
+      <ChatView
+        workItem={workItem}
+        station={station}
+        agent={view.number}
+        view={{ state: view.state, session: view.session, startedAt: view.startedAt }}
+        stationTitle={stationTitleIn(stations)}
+        draft={draft}
+        onDraft={setDraft}
+        api={api}
+      />
+    </div>
+  );
+}
+
 // The work item, kept up to date by its event stream. Each time the stream opens it is asked for once, since changes
 // made before the stream was listening are not sent; until that answer comes, while the stream is down, or while an
 // event shows a change was missed, it is polled. `offline` is set while the stream is down or no answer can be had.
@@ -525,12 +566,14 @@ function Page({ api, lists, route, usage, activityBack, buildingBack, activityEv
   if (route.page === "work-item") {
     if (!route.id) return <NotFound />;
     const trail = { origin: originOf(route.params), floors: lists.factories.answer?.factories ?? [], building: buildingBack, activity: activityBack };
+    const factories = lists.factories.answer?.factories ?? [];
+    if (route.agent) return <AgentPage key={`${route.id}/${route.agent.station}/${route.agent.number}`} api={api} id={route.id} agent={route.agent} trail={trail} factories={factories} />;
     const agent = route.params.agent;
     if (agent) {
       const scrollTo = route.params.scroll === "mid" ? SCROLL_MID : undefined;
       return <Chat key={`${route.id}/${agent}`} api={api} id={route.id} agent={agent} trail={trail} scrollTo={scrollTo} />;
     }
-    return <WorkItem key={route.id} api={api} id={route.id} trail={trail} factories={lists.factories.answer?.factories ?? []} />;
+    return <WorkItem key={route.id} api={api} id={route.id} trail={trail} factories={factories} />;
   }
   // #work-items and unknown pages show the Issues page, which replaced Go's Work items page. Returning the same element
   // type as the #issues branch keeps the page mounted when its first keystroke moves the hash to #issues.
