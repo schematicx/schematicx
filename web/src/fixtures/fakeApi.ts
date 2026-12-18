@@ -38,6 +38,7 @@ import {
   WORK_ITEM_DETAILS,
 } from "./sample";
 import { sampleUsage, USAGE_FACTORIES } from "./usage";
+import { sampleActivity } from "./activity";
 
 const SIGN_IN_ANSWERS: Record<string, Answer> = {
   wrong: { status: 401 },
@@ -173,6 +174,13 @@ function workItemAnswer(route: Route): Record<string, Answer> {
     ...Object.fromEntries(replies),
     [`POST ${path}/retry`]: { status: 204 },
   };
+}
+
+// The Activity page's rows open their work items, so its server answers each of them as their own page would.
+function activityAnswers(route: Route): Record<string, Answer> {
+  if (route.page !== "activity") return {};
+  const ids = new Set(sampleActivity(Date.now()).events.map((event) => event.workItem));
+  return Object.assign({}, ...[...ids].map((id) => workItemAnswer({ page: "work-item", id, params: {}, flags: new Set() })));
 }
 
 // A list item with its sample pull request, held for its merge when the sample says it waits.
@@ -329,6 +337,8 @@ function quietStreams(failing: boolean): StreamFactory {
  * work item's run, or with its own from EARLIER_AGENT_CHATS; Retry answers 204, and a reply 202 to a waiting agent,
  * 409 to any other. A work item in SPAWN_WAITS waits on that many of its spawned agents.
  * `/api/usage` answers the design's sample merged PRs, the last of them today, and the factories bugs, core and minimal.
+ * `/api/activity` answers the sample events of both factories over the last days, the newest today; on `#activity` each
+ * of their work items answers too, so a row opens its page.
  * A work item's event stream opens and stays quiet; with the flag `offline` it fails at once, so the chat polls.
  * GET /api/factories lists FACTORIES, and each one's map answers from FACTORY_GRAPHS and FACTORY_WORK_ITEMS; any other
  * key answers 404. Each factory's station files answer from FACTORY_STATIONS, and its edits as definitionAnswers says.
@@ -344,12 +354,14 @@ export function fakeApi(route: Route): Api {
       },
       "GET /api/work-items": workItemsAnswer(route),
       "GET /api/usage": () => usageAnswer(),
+      "GET /api/activity": () => ({ status: 200, body: sampleActivity(Date.now()) }),
       "GET /api/factories": factoriesAnswer(route),
       ...factoryMapAnswers(),
       ...definitionAnswers(route),
       ...layoutAnswers(route),
       ...unknownFactoryAnswer(route),
       ...workItemAnswer(route),
+      ...activityAnswers(route),
     }),
     quietStreams(route.flags.has("offline")),
   );

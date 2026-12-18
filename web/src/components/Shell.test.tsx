@@ -18,7 +18,7 @@ function goTo(hash: string) {
   });
 }
 
-test("Given the shell When it renders Then the sidebar has Overview, Work items, Pull requests and Metrics rows, Metrics last and linking to #metrics", () => {
+test("Given the shell When it renders Then the sidebar has Overview, Work items, Pull requests, Activity and Metrics rows, Metrics last and linking to #metrics", () => {
   // Given
   const shell = <Shell>page</Shell>;
 
@@ -31,6 +31,7 @@ test("Given the shell When it renders Then the sidebar has Overview, Work items,
     ["nav-overview", "Overview", "#overview"],
     ["nav-work-items", "Work items", "#work-items"],
     ["nav-prs", "Pull requests", "#prs"],
+    ["nav-activity", "Activity", "#activity"],
     ["nav-metrics", "Metrics", "#metrics"],
   ]);
 });
@@ -66,6 +67,17 @@ test("Given the Pull requests hash When the shell renders Then only the Pull req
 
   // Then
   expect(currentRows()).toEqual(["nav-prs"]);
+});
+
+test("Given the Activity hash When the shell renders Then only the Activity row is current", () => {
+  // Given
+  window.location.hash = "#activity";
+
+  // When
+  render(<Shell>page</Shell>);
+
+  // Then
+  expect(currentRows()).toEqual(["nav-activity"]);
 });
 
 test("Given the shell on Metrics after Overview When the hash moves back to Overview Then only the Overview row is current", () => {

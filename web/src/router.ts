@@ -10,6 +10,7 @@ import { useEffect, useState } from 'react';
  *   #work-item/w-6/agent=build/scroll=mid
  *   #prs[/state=all][/factory=full][/q=csv][/sort=oldest][/status-menu]...   (read in full by pullRequestsRouteFromHash)
  *   #overview                            #overview/factory=full  #overview/factory=full/station=triage
+ *   #activity
  *   #metrics[/factory=core][/station=spec][/period=30d][/factory-menu]...   (read in full by metricsRouteFromHash)
  *
  * `#overview` shows the building of every factory, one floor each (with a single factory, that factory's map),
@@ -105,6 +106,7 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: 'prs-factory', hash: '#prs/factory=full', shows: 'Only the Full factory’s open PRs, Factory Full.' },
   { name: 'prs-search', hash: '#prs/q=snap', shows: 'A search with no match: “No pull requests match “snap””.' },
   { name: 'prs-status-menu', hash: '#prs/status-menu', shows: 'The Status menu open: Open (checked), Needs you, Merged and All, each with its count.' },
+  { name: 'activity', hash: '#activity', shows: 'The Activity page: moves and failures of both factories, newest first, grouped by day.' },
   { name: "metrics", hash: "#metrics", shows: "The Metrics page: Factory All, Station All, Last 2 weeks; median tokens per 100 changed lines, the change against the 2 weeks before, merged PRs, and the chart with the 3-day ratio line." },
   { name: "metrics-7d", hash: "#metrics/period=7d", shows: "The last 7 days: one x-axis label a day." },
   { name: "metrics-30d", hash: "#metrics/period=30d", shows: "The last 30 days: a label every fifth day." },

@@ -327,3 +327,30 @@ test.each([
   await screen.findByTestId("page-prs");
   await waitFor(shows);
 });
+
+test("Given the fixtures' activity route When it opens Then it lists the events by day with Activity current", async () => {
+  // Given
+  const hash = ROUTES.find((route) => route.name === "activity")!.hash;
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await screen.findByTestId("page-activity");
+  const days = screen.getAllByTestId("activity-day").map((day) => day.textContent);
+  expect(days.slice(0, 2)).toEqual(["Today2 events", "Yesterday2 events"]);
+  expect(days).toHaveLength(4);
+  expect(screen.getByTestId("nav-activity").getAttribute("aria-current")).toBe("page");
+});
+
+test("Given the fixtures' activity page When a row is clicked Then that work item's page opens", async () => {
+  // Given
+  renderFixtures("#activity");
+  const row = (await screen.findAllByTestId("activity-row"))[0]!;
+
+  // When
+  fireEvent.click(row);
+
+  // Then
+  expect((await screen.findByTestId("work-item-title")).textContent).toContain("Snap guides between frames");
+});
