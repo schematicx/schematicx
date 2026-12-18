@@ -650,6 +650,105 @@ test.each([
   await waitFor(shows);
 });
 
+test("Given the fixtures' activity route When it opens Then it lists the events by day with Activity current", async () => {
+  // Given
+  const hash = ROUTES.find((route) => route.name === "activity")!.hash;
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await screen.findByTestId("page-activity");
+  const days = screen.getAllByTestId("activity-day").map((day) => day.textContent);
+  expect(days.slice(0, 2)).toEqual(["Today2 events", "Yesterday2 events"]);
+  expect(days).toHaveLength(4);
+  expect(screen.getByTestId("nav-activity").getAttribute("aria-current")).toBe("page");
+});
+
+test("Given the fixtures' activity page When a row is clicked Then that work item's page opens", async () => {
+  // Given
+  renderFixtures("#activity");
+  const row = (await screen.findAllByTestId("activity-row"))[0]!;
+
+  // When
+  fireEvent.click(row);
+
+  // Then
+  expect((await screen.findByTestId("work-item-title")).textContent).toContain("Snap guides between frames");
+});
+
+const listedActivity = () => screen.queryAllByTestId("activity-row").map((row) => row.querySelector(".ac-id")!.textContent);
+
+test("Given the Activity page's Event menu When Failed is picked Then the hash holds it and only the failures are listed", async () => {
+  // Given
+  renderFixtures("#activity/event-menu");
+
+  // When
+  fireEvent.click(await screen.findByTestId("activity-event-fail"));
+
+  // Then
+  await waitFor(() => expect(window.location.hash).toBe("#activity/event=fail/event-menu"));
+  await waitFor(() => expect(listedActivity()).toEqual(["w-11", "w-6"]));
+});
+
+test("Given the Activity page's Factory menu When Minimal is picked Then the hash holds it and only Minimal's events are listed", async () => {
+  // Given
+  renderFixtures("#activity/factory-menu");
+
+  // When
+  fireEvent.click(await screen.findByTestId("activity-factory-minimal"));
+
+  // Then
+  await waitFor(() => expect(window.location.hash).toBe("#activity/factory=minimal/factory-menu"));
+  await waitFor(() => expect(listedActivity()).toEqual(["w-12", "w-12", "w-6"]));
+});
+
+test("Given the Activity page When typing a search Then the hash holds it and only the matching events are listed", async () => {
+  // Given
+  renderFixtures("#activity");
+
+  // When
+  fireEvent.change(await screen.findByTestId("activity-search"), { target: { value: "#57" } });
+
+  // Then
+  await waitFor(() => expect(window.location.hash).toBe("#activity/q=%2357"));
+  await waitFor(() => expect(listedActivity()).toEqual(["w-11"]));
+});
+
+test("Given a hash with a factory, a kind and a search When it opens Then the page shows them applied", async () => {
+  // Given
+  const hash = "#activity/q=grid/factory=minimal/event=moved";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await waitFor(() => expect(listedActivity()).toEqual(["w-12"]));
+  expect(screen.getByTestId("activity-factory").textContent).toBe("FactoryMinimal▾");
+  expect(screen.getByTestId("activity-event").textContent).toBe("EventMoved on▾");
+  expect((screen.getByTestId("activity-search") as HTMLInputElement).value).toBe("grid");
+});
+
+test.each([
+  ["activity-period=7d", () => expect(screen.getAllByTestId(/^activity-bar-\d+$/)).toHaveLength(7)],
+  ["activity-event", () => expect(screen.getByTestId("activity-event").textContent).toBe("EventFailed▾")],
+  ["activity-factory", () => expect(screen.getByTestId("activity-factory").textContent).toBe("FactoryMinimal▾")],
+  ["activity-search", () => expect(screen.getByTestId("activity-none").textContent).toBe("No events match “zzz”.")],
+  ["activity-factory-menu", () => expect(screen.getByTestId("activity-factory-menu")).toBeTruthy()],
+  ["activity-event-menu", () => expect(screen.getByTestId("activity-event-menu")).toBeTruthy()],
+  ["activity-period-menu", () => expect(screen.getByTestId("activity-period-menu")).toBeTruthy()],
+])("Given the fixtures' %s route When it opens Then it shows its filter", async (name, shows) => {
+  // Given
+  const hash = ROUTES.find((route) => route.name === name)!.hash;
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await screen.findByTestId("page-activity");
+  await waitFor(shows);
+});
+
 async function listedInbox() {
   await screen.findByTestId("page-inbox");
   return within(screen.getByTestId("inbox-list")).queryAllByTestId(/^inbox-row-/);

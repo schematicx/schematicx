@@ -1436,3 +1436,65 @@ test("Given Metrics loaded once When it is reopened from Work items and the relo
   // Then
   expect(await screen.findByTestId("metrics-pr-7")).toBeTruthy();
 });
+
+// Records the path of each GET /api/activity, answering no events.
+function activityServer() {
+  const paths: string[] = [];
+  const routes: RouteTable = {
+    "GET /api/session": { status: 204 },
+    "GET /api/factories": { status: 200, body: [] },
+    "GET /api/activity": (request) => {
+      paths.push(request.path);
+      return { status: 200, body: { events: [], more: false } };
+    },
+  };
+  return { routes, paths };
+}
+
+test("Given the Activity page When the 7d period is picked Then it asks for the events since six local midnights back", async () => {
+  // Given the afternoon of 18 Dec 2026 and the Activity page with its period menu open
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 11, 18, 15, 30));
+  const server = activityServer();
+  window.location.hash = "#activity/period-menu";
+  renderApp(server.routes);
+
+  // When
+  fireEvent.click(await screen.findByTestId("activity-period-7d"));
+
+  // Then the request starts at midnight on 12 Dec, local time
+  const since = new Date(2026, 11, 12).toISOString().replace(".000Z", "Z");
+  await waitFor(() => expect(server.paths.at(-1)).toBe(`/api/activity?since=${encodeURIComponent(since)}`));
+});
+
+test("Given the Activity server refuses the feed When the page opens Then it says so instead of saying nothing has happened", async () => {
+  // Given
+  window.location.hash = "#activity";
+  renderApp({
+    "GET /api/session": { status: 204 },
+    "GET /api/factories": { status: 200, body: [] },
+    "GET /api/activity": { status: 500 },
+  });
+
+  // When
+  const unread = await screen.findByTestId("activity-unread");
+
+  // Then
+  expect(unread.textContent).toContain("refused");
+  expect(screen.queryByTestId("activity-empty")).toBeNull();
+});
+
+test("Given the Activity page When the max period is picked Then it asks for the events without since", async () => {
+  // Given
+  const server = activityServer();
+  window.location.hash = "#activity/period-menu";
+  renderApp(server.routes);
+  await screen.findByTestId("activity-period-max");
+
+  // When
+  fireEvent.click(screen.getByTestId("activity-period-max"));
+
+  // Then
+  await waitFor(() => expect(server.paths.at(-1)).toBe("/api/activity"));
+  expect(server.paths[0]).toMatch(/^\/api\/activity\?since=/);
+});

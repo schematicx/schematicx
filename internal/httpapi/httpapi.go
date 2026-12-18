@@ -136,6 +136,7 @@ func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string,
 	guarded.HandleFunc("POST /api/work-items/{id}/retry", a.retryWorkItem)
 	guarded.HandleFunc("POST /api/work-items/{id}/agents/{station}/{number}/reply", a.replyToAgent)
 	guarded.HandleFunc("GET /api/usage", a.getUsage)
+	guarded.HandleFunc("GET /api/activity", a.getActivity)
 	guarded.HandleFunc("/api/", a.notFound)
 
 	mux := http.NewServeMux()

@@ -200,6 +200,31 @@ export interface UsageResponse {
   pullRequests: MergedPullRequestWire[];
 }
 
+export type ActivityKind = "merged" | "moved" | "need" | "fail";
+
+/** One event of GET /api/activity. */
+export interface ActivityEvent {
+  /** RFC 3339, UTC. */
+  at: string;
+  kind: ActivityKind;
+  /** The work item's ref, as `#work-item/<ref>` opens it. */
+  workItem: string;
+  /** The factory's key. */
+  factory: string;
+  repo: string;
+  /** Left out for a scheduled work item, which has no issue. */
+  issueNumber?: number;
+  title: string;
+  /** The sentence that tells what happened, such as "moved from build to review". */
+  text: string;
+}
+
+/** GET /api/activity's body: the newest events, newest first; `more` when older ones were cut. */
+export interface ActivityResponse {
+  events: ActivityEvent[];
+  more: boolean;
+}
+
 /** One factory in GET /api/factories, which lists them ordered by key. */
 /** A station of GET /api/factories: its name as a work item's `station` names it, its kind as the map gives it. */
 export interface FactoryStationWire {
