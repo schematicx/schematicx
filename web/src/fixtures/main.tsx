@@ -9,6 +9,7 @@ import { pageTheme } from "../lib/theme";
 import { writeKeptDraft } from "../lib/draftStore";
 import type { Route } from "../router";
 import { KEPT_DRAFTS } from "./sample";
+import { oldScenes } from "./oldWorld";
 
 pageTheme().start();
 
@@ -55,6 +56,9 @@ function keepDraft(route: Route) {
   if (kept) writeKeptDraft(kept.factory, { version: 1, base: { stations: kept.base }, draft: { stations: kept.draft }, positions: {} });
 }
 
+// `?scene=a,b` varies the old world on #issues, as the old fixture page's scenes vary its world.
+const scenes = oldScenes(window.location.search);
+
 let root: Root | undefined;
 let shown: Route | undefined;
 
@@ -73,7 +77,7 @@ function show() {
   keepDraft(route);
   root.render(
     <StrictMode>
-      <App api={fakeApi(route)} />
+      <App api={fakeApi(route, scenes)} />
     </StrictMode>,
   );
   if (focused !== undefined) void whenRendered(`[data-testid="${focused}"]`).then((field) => field.focus());

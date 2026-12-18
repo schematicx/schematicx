@@ -40,7 +40,7 @@ import {
 } from "./sample";
 import { sampleUsage, USAGE_FACTORIES } from "./usage";
 import { sampleActivity } from "./activity";
-import { OLD_FACTORIES, OLD_WORK_ITEMS } from "./oldWorld";
+import { OLD_FACTORIES, oldWorkItems, type OldScene } from "./oldWorld";
 
 // Which work items and factories the server lists: Go's sample, or the old client's fixture world.
 type World = "go" | "old";
@@ -209,8 +209,8 @@ function listItems(route: Route): WorkItemSummary[] {
   return [...(route.flags.has("scheduled") ? [SCHEDULED_ITEM] : []), ...(route.page === "inbox" || route.page === "issues" ? [WAITING_ITEM] : []), ...WORK_ITEMS];
 }
 
-function workItemsAnswer(route: Route, world: World): Answer {
-  const items = world === "old" ? OLD_WORK_ITEMS : listItems(route).map(toListWire);
+function workItemsAnswer(route: Route, world: World, scenes: readonly OldScene[]): Answer {
+  const items = world === "old" ? oldWorkItems(scenes) : listItems(route).map(toListWire);
   const body: WorkItemsResponse = {
     items: route.flags.has("empty") ? [] : items,
     repos: REPOSITORIES,
@@ -342,14 +342,15 @@ function quietStreams(failing: boolean): StreamFactory {
 
 /**
  * The server as the fixtures page shows it: signed out on `#token…`, and signing in as `state=` says.
- * On `#issues` GET /api/work-items and GET /api/factories answer the old client's fixture world (OLD_WORK_ITEMS on the
+ * On `#issues` GET /api/work-items and GET /api/factories answer the old client's fixture world (oldWorkItems on the
  * floors OLD_FACTORIES), so the Issues page matches design/refs/old-client.html. The ported compare opens the page
  * with no route and clicks the Issues link, and the page builds a new server on every hashchange unless sameServer
  * holds, so the click gets it.
+ * The old world's `scenes` vary it there as the old page's do: `agents` puts #118's second Review agent to work.
  * Every other page answers the Go sample, as goSampleApi does.
  */
-export function fakeApi(route: Route): Api {
-  return fakeServer(route, route.page === "issues" ? "old" : "go");
+export function fakeApi(route: Route, scenes: readonly OldScene[] = []): Api {
+  return route.page === "issues" ? fakeServer(route, "old", scenes) : fakeServer(route, "go");
 }
 
 /**
@@ -372,7 +373,7 @@ export function goSampleApi(route: Route): Api {
   return fakeServer(route, "go");
 }
 
-function fakeServer(route: Route, world: World): Api {
+function fakeServer(route: Route, world: World, scenes: readonly OldScene[] = []): Api {
   const state = route.params.state;
   return createApi(
     strictFetch({
@@ -380,7 +381,7 @@ function fakeServer(route: Route, world: World): Api {
       "POST /api/session": (state !== undefined && Object.hasOwn(SIGN_IN_ANSWERS, state) && SIGN_IN_ANSWERS[state]) || {
         status: 204,
       },
-      "GET /api/work-items": workItemsAnswer(route, world),
+      "GET /api/work-items": workItemsAnswer(route, world, scenes),
       "GET /api/usage": () => usageAnswer(),
       "GET /api/activity": () => ({ status: 200, body: sampleActivity(Date.now()) }),
       "GET /api/factories": world === "old" ? { status: 200, body: OLD_FACTORIES } : factoriesAnswer(route),

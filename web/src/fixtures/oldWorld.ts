@@ -46,7 +46,7 @@ const merged = (factory: string, issue: number, title: string, pr: number): Work
   item(factory, issue, { title, station: "merge", status: "done", pr: { number: pr, url: prUrl(pr), merged: true } });
 
 /** GET /api/work-items of the old world: its 13 work items on bugs, core and minimal. */
-export const OLD_WORK_ITEMS: WorkItemWire[] = [
+const OLD_WORK_ITEMS: WorkItemWire[] = [
   item("bugs", 57, {
     title: "Crash when a ticket title is empty",
     station: "merge",
@@ -96,3 +96,26 @@ export const OLD_WORK_ITEMS: WorkItemWire[] = [
   item("minimal", 14, { title: "Retry flaky uploads", station: "triage", status: "running", elapsedSeconds: 0 }),
   merged("minimal", 9, "Split the largest test files, styles.css and CLAUDE.md so agents read less context per change", 10),
 ];
+
+/** The old world's scenes that change what Go's work items list sends; the old page's other scenes change nothing here. */
+export type OldScene = "agents";
+const OLD_SCENES: readonly OldScene[] = ["agents"];
+
+/** The old page's `?scene=a,b` read as OldScenes; a name it does not know is dropped, as the old page drops it. */
+export function oldScenes(search: string): OldScene[] {
+  const asked = (new URLSearchParams(search).get("scene") ?? "").split(",");
+  return OLD_SCENES.filter((scene) => asked.includes(scene));
+}
+
+// `agents`: #118 at Review for the second time, after a Fix, as the old world's AGENTS_118 has it.
+const withScene = (items: WorkItemWire[], scene: OldScene): WorkItemWire[] => {
+  switch (scene) {
+    case "agents":
+      return items.map((wire) => (wire.id === "C-118" ? { ...wire, agentNumber: 2 } : wire));
+  }
+};
+
+/** GET /api/work-items of the old world on the given scenes. */
+export function oldWorkItems(scenes: readonly OldScene[]): WorkItemWire[] {
+  return scenes.reduce(withScene, OLD_WORK_ITEMS);
+}

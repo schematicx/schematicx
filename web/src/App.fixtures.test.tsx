@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { App } from "./App";
-import { goSampleApi } from "./fixtures/fakeApi";
+import { fakeApi, goSampleApi } from "./fixtures/fakeApi";
 import { WORK_ITEM_DETAILS } from "./fixtures/sample";
 import { parseRoute, ROUTES } from "./router";
 
@@ -915,4 +915,22 @@ test("Given the fixtures with no work items When #work-items/empty opens Then it
   // Then
   expect((await screen.findByTestId("work-items-empty")).textContent).toContain("No work items yet");
   expect(issueRowIds()).toEqual([]);
+});
+
+test("Given the old world's #issues with Running chosen When the Floor menu opens Then it lists bugs, core and minimal with their running counts", async () => {
+  // Given
+  const hash = "#issues/state=run";
+  window.location.hash = hash;
+  render(<App api={fakeApi(parseRoute(hash))} />);
+
+  // When
+  fireEvent.click(await screen.findByTestId("issues-floor"));
+
+  // Then
+  const rows = ["bugs", "core", "minimal"].map((key) => [screen.getByTestId(`issues-floor-label-${key}`).textContent, screen.getByTestId(`issues-floor-count-${key}`).textContent]);
+  expect(rows).toEqual([
+    ["bugs", "1"],
+    ["core", "2"],
+    ["minimal", "2"],
+  ]);
 });
