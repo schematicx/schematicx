@@ -173,7 +173,7 @@ describe("the usage fixture", () => {
 });
 
 describe("the Metrics page on the fixtures", () => {
-  it("Given Work items open When the sidebar's Metrics row is clicked Then the Metrics page shows under its bar title and its row is current", async () => {
+  it("Given Work items open When the sidebar's Metrics row is clicked Then the Metrics page shows under its top bar title and its row is current", async () => {
     // Given
     await open("#work-items");
 
@@ -181,7 +181,8 @@ describe("the Metrics page on the fixtures", () => {
     await clickMetricsRow();
 
     // Then
-    expect(screen.getByTestId("page-metrics").querySelector(".bar-title")!.textContent).toBe("Metrics");
+    expect(screen.getByTestId("page-metrics")).toBeTruthy();
+    expect(screen.getByTestId("top-bar").textContent).toBe("Metrics");
     expect(screen.getByTestId("nav-metrics").getAttribute("aria-current")).toBe("true");
     expect(screen.getByTestId("nav-issues").getAttribute("aria-current")).toBe("false");
   });

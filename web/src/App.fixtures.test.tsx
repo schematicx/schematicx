@@ -208,7 +208,7 @@ test("Given an unknown factory key When its map opens on the fixtures Then it sa
   expect((await screen.findByTestId("factory-not-found")).textContent).toContain("No such factory");
 });
 
-test("Given a work item address back to the full factory's map When it opens Then its breadcrumb starts with Full, linking to that map", async () => {
+test("Given a work item address back to the full factory's map When it opens Then its breadcrumb starts with Full, leading to that map", async () => {
   // Given
   const hash = "#work-item/w-13/back=overview/factory=full";
 
@@ -217,7 +217,8 @@ test("Given a work item address back to the full factory's map When it opens The
 
   // Then
   await waitFor(() => expect(screen.getByTestId("crumb-factory").textContent).toBe("Full"));
-  expect(screen.getByTestId("crumb-factory").getAttribute("href")).toBe("#overview/factory=full");
+  fireEvent.click(screen.getByTestId("crumb-factory"));
+  expect(window.location.hash).toBe("#overview/factory=full");
 });
 
 test("Given a plain work item address When it opens Then its breadcrumb starts with Work items", async () => {
@@ -228,8 +229,10 @@ test("Given a plain work item address When it opens Then its breadcrumb starts w
   renderFixtures(hash);
 
   // Then
-  expect((await screen.findByTestId("crumb-work-items")).getAttribute("href")).toBe("#work-items");
+  const first = await screen.findByTestId("crumb-work-items");
   expect(screen.queryByTestId("crumb-factory")).toBeNull();
+  fireEvent.click(first);
+  expect(window.location.hash).toBe("#work-items");
 });
 
 // Moves the address as the browser does on Back or a link: the hash changes, then hashchange fires.

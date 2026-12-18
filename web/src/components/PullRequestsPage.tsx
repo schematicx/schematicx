@@ -139,9 +139,6 @@ export function PullRequestsPage({ rows: all, factories, route, onRoute, now }: 
 
   return (
     <div className="pr-page" data-testid="page-prs">
-      <div className="bar" data-testid="page-bar">
-        <h1 className="bar-title">Pull requests</h1>
-      </div>
       <div className="pr-scroll">
         <div className="pr-col">
           <FilterRow

@@ -194,9 +194,6 @@ export function IssuesPage({ items, factories, route, onRoute }: Props) {
 
   return (
     <div className="is-root" data-testid="page-issues">
-      <div className="bar" data-testid="page-bar">
-        <h1 className="bar-title">Issues</h1>
-      </div>
       <div className="is-scroll">
         <div className="is-page">
           <FilterRow

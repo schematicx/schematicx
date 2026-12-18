@@ -1,3 +1,50 @@
+/* The design's own Latin subsets of Geist: a newer build than @fontsource's, with wider advances. Other scripts use the packages. */
+@font-face {
+  font-family: "Geist";
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../fonts/geist-latin.woff2") format("woff2");
+  unicode-range: U+0-FF, U+131, U+152-153, U+2BB-2BC, U+2C6, U+2DA, U+2DC, U+304, U+308, U+329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Geist Mono";
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../fonts/geist-mono-latin.woff2") format("woff2");
+  unicode-range: U+0-FF, U+131, U+152-153, U+2BB-2BC, U+2C6, U+2DA, U+2DC, U+304, U+308, U+329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* The design draws its Activity page with an older static Geist build, narrower than the build above. */
+@font-face {
+  font-family: "Geist List";
+  font-weight: 400;
+  font-display: block;
+  src: url("../fonts/geist-list-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Geist List";
+  font-weight: 500;
+  font-display: block;
+  src: url("../fonts/geist-list-500.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Geist List";
+  font-weight: 600;
+  font-display: block;
+  src: url("../fonts/geist-list-600.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Geist Mono List";
+  font-weight: 400;
+  font-display: block;
+  src: url("../fonts/geist-mono-list-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Geist Mono List";
+  font-weight: 500;
+  font-display: block;
+  src: url("../fonts/geist-mono-list-500.woff2") format("woff2");
+}
+
 /* Handoff section 6 tokens per theme; dark is the default, data-theme is set by theme.ts and theme-init.js. */
 :root,
 :root[data-theme="dark"] {

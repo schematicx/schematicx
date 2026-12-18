@@ -70,6 +70,22 @@ describe("check-design ported list", () => {
     assert.equal(result.code, 1, result.stderr);
     assert.match(result.stderr, /ported list names states .*old-client\.mjs lacks: no-such-old-state\./);
   });
+
+  test("Given the old client's state set without frame-metrics When running check-design on its own ported list Then it fails naming frame-metrics", async () => {
+    // Given
+    const dir = mkdtempSync(path.join(tmpdir(), "pixel-diff-old-states-"));
+    const oldStates = path.join(dir, "old-client.mjs");
+    const real = JSON.stringify(path.join(here, "states", "old-client.mjs"));
+    writeFileSync(oldStates, `import states, { targets } from ${real};\nexport { targets };\nexport default states.filter((s) => s.name !== "frame-metrics");\n`);
+
+    // When
+    const result = await runCheckDesign(["--old-states", oldStates]);
+    rmSync(dir, { recursive: true, force: true });
+
+    // Then
+    assert.equal(result.code, 1, result.stderr);
+    assert.match(result.stderr, /ported list names states .*old-client\.mjs lacks: frame-metrics\./);
+  });
 });
 
 describe("check-design with a ported state", { skip: reason ? `pixel-diff tests did NOT run: ${reason}` : false }, () => {
