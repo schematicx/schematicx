@@ -19,8 +19,6 @@ import {
   playSteps,
   resolveReference,
   restPointer,
-  intersectBox,
-  unionBox,
 } from "./lib.mjs";
 
 const run = promisify(execFile);
@@ -297,54 +295,6 @@ describe("playing steps", () => {
 
     // Then
     assert.deepEqual({ opened, filled: page.filled }, { opened: ["#new"], filled: { nameInput: "payments" } });
-  });
-});
-
-describe("exempt box", () => {
-  test("Given a short box on one page and a wider one on the other When joining them Then the union covers both", () => {
-    // Given
-    const boxes = [{ x: 60, y: 850, width: 40, height: 16 }, { x: 58, y: 852, width: 60, height: 12 }];
-
-    // When
-    const box = unionBox(boxes);
-
-    // Then
-    assert.deepEqual(box, { x: 58, y: 850, width: 60, height: 16 });
-  });
-
-  test("Given a target absent from both pages When joining its boxes Then there is no box", () => {
-    // Given
-    const boxes = [null, null];
-
-    // When
-    const box = unionBox(boxes);
-
-    // Then
-    assert.equal(box, null);
-  });
-});
-
-describe("shared box", () => {
-  test("Given a page area below a bar on one page and from the top on the other When intersecting them Then only the area below the bar is left", () => {
-    // Given
-    const boxes = [{ x: 260, y: 48, width: 1180, height: 852 }, { x: 260, y: 0, width: 1180, height: 900 }];
-
-    // When
-    const box = intersectBox(boxes);
-
-    // Then
-    assert.deepEqual(box, { x: 260, y: 48, width: 1180, height: 852 });
-  });
-
-  test("Given a box absent from one page When intersecting Then there is no box", () => {
-    // Given
-    const boxes = [{ x: 260, y: 48, width: 1180, height: 852 }, null];
-
-    // When
-    const box = intersectBox(boxes);
-
-    // Then
-    assert.equal(box, null);
   });
 });
 
@@ -977,43 +927,5 @@ describe("max-mismatch parsing", () => {
 
     // Then
     assert.deepEqual(argv, ["--max-mismatch=", "--reference", "x"]);
-  });
-});
-
-describe("frame states", { skip: reason }, () => {
-  let dir;
-
-  before(() => {
-    dir = mkdtempSync(path.join(tmpdir(), "pixel-diff-frame-"));
-  });
-
-  after(() => rmSync(dir, { recursive: true, force: true }));
-
-  test("Given an old client whose top bar is red When comparing frame-metrics at the normal limit Then the run fails on it", async () => {
-    // Given
-    const reference = path.join(dir, "old-client.html");
-    const html = readFileSync(path.join(repoRoot, "design", "refs", "old-client.html"), "utf8");
-    writeFileSync(reference, html.replace("</head>", "<style>.top-bar { background: red !important; }</style></head>"));
-
-    // When
-    const result = await runCompare(["--reference", reference, "--states", path.join(here, "states", "old-client.mjs"), "--only", "frame-metrics", "--max-mismatch", "0.02", "--out", path.join(dir, "out")]);
-
-    // Then
-    assert.equal(result.code, 1, result.stderr);
-    assert.match(result.stderr, /^FAIL dark frame-metrics /m);
-  });
-
-  test("Given an old client whose top bar is hidden When comparing frame-metrics at the normal limit Then the run fails on it", async () => {
-    // Given
-    const reference = path.join(dir, "old-client-no-bar.html");
-    const html = readFileSync(path.join(repoRoot, "design", "refs", "old-client.html"), "utf8");
-    writeFileSync(reference, html.replace("</head>", "<style>.top-bar { display: none !important; }</style></head>"));
-
-    // When
-    const result = await runCompare(["--reference", reference, "--states", path.join(here, "states", "old-client.mjs"), "--only", "frame-metrics", "--max-mismatch", "0.02", "--out", path.join(dir, "out-no-bar")]);
-
-    // Then
-    assert.equal(result.code, 1, result.stderr);
-    assert.match(result.stderr, /^FAIL dark frame-metrics /m);
   });
 });

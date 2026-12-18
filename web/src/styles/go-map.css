@@ -355,3 +355,20 @@
   text-overflow: ellipsis;
   text-align: left;
 }
+/* The old client's top bar over the building, as .app-main > .top-bar; the find field sits on the canvas below it. */
+.ov-page > .top-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2;
+}
+.bld-find-tools {
+  position: absolute;
+  top: 60px;
+  right: 24px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

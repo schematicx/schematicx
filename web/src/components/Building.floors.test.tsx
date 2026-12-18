@@ -24,6 +24,17 @@ const WAITING_ONLY: FactoryMapResponse = {
 };
 
 describe("Building", () => {
+  it("Given the fixtures When #overview opens Then its top bar is the old client's: Factory / Factory Overview", async () => {
+    // Given
+    const hash = "#overview";
+
+    // When
+    renderFixtures(hash);
+
+    // Then
+    expect((await screen.findByTestId("breadcrumb")).textContent).toBe("Factory / Factory Overview");
+  });
+
   it("Given the fixtures' full and minimal factories When #overview opens Then the building shows both floors with a block per agent station and no map", async () => {
     // Given
     const hash = "#overview";
