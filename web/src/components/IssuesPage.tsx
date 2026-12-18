@@ -10,7 +10,10 @@ import {
   issueReason,
   issueRows,
   knownFactory,
+  knownStation,
   pillOf,
+  stationCounts,
+  stationMenu,
   statusCounts,
 } from "../lib/issues";
 import type { FactoryWire } from "../types";
@@ -61,16 +64,22 @@ function IssueRow({ item }: { item: WorkItemSummary }) {
   );
 }
 
-/** Every work item as an issue, searched, narrowed by Status and Factory pickers and sorted, all kept in the route. */
+const MENUS_CLOSED = { sortMenu: false, statusMenu: false, factoryMenu: false, stationMenu: false };
+
+/** Every work item as an issue, searched, narrowed by Status, Factory and Station pickers and sorted, all kept in the route. */
 export function IssuesPage({ items, factories, route, onRoute }: Props) {
   const { status, q } = route;
   const sort = route.sort ?? defaultSort(status);
   const keys = factories.map((f) => f.key);
   const factory = knownFactory(route.factory, keys);
-  const counts = statusCounts(items, factory);
-  const perFactory = factoryCounts(items, status, keys);
-  const rows = issueRows(items, status, { sort, q, factory });
-  const empty = issueEmpty(status, q);
+  const stations = stationMenu(items);
+  const station = knownStation(route.station, stations);
+  const counts = statusCounts(items, factory, station);
+  const perFactory = factoryCounts(items, status, keys, station);
+  const perStation = stationCounts(items, status, factory, stations);
+  const rows = issueRows(items, status, { sort, q, factory, station });
+  const empty = issueEmpty(status, q, factories.find((f) => f.key === factory)?.name ?? null, station);
+  const openMenu = (menu: keyof typeof MENUS_CLOSED, open: boolean) => onRoute({ ...route, ...(open ? MENUS_CLOSED : {}), [menu]: open });
 
   const statusPicker: FilterPicker = {
     id: "issues-status",
@@ -79,7 +88,7 @@ export function IssuesPage({ items, factories, route, onRoute }: Props) {
     // Done grows without bound, so its count stays in the menu only.
     valueCount: status === "done" ? undefined : counts[status],
     open: route.statusMenu,
-    onOpen: (open) => onRoute({ ...route, statusMenu: open }),
+    onOpen: (open) => openMenu("statusMenu", open),
     options: ISSUE_STATUSES.map(({ key, label }) => ({
       key,
       label,
@@ -95,13 +104,13 @@ export function IssuesPage({ items, factories, route, onRoute }: Props) {
     label: "Factory",
     value: factories.find((f) => f.key === factory)?.name ?? "All",
     open: route.factoryMenu,
-    onOpen: (open) => onRoute({ ...route, factoryMenu: open }),
+    onOpen: (open) => openMenu("factoryMenu", open),
     options: [
       {
         key: "all",
         label: "All factories",
         checked: factory === null,
-        count: statusCounts(items)[status],
+        count: statusCounts(items, null, station)[status],
         onChoose: () => onRoute({ ...route, factory: null, factoryMenu: false }),
       },
       ...factories.map((f) => ({
@@ -115,11 +124,35 @@ export function IssuesPage({ items, factories, route, onRoute }: Props) {
     ],
   };
 
+  const stationPicker: FilterPicker = {
+    id: "issues-station",
+    label: "Station",
+    value: station ?? "All",
+    open: route.stationMenu,
+    onOpen: (open) => openMenu("stationMenu", open),
+    options: [
+      {
+        key: "all",
+        label: "All stations",
+        checked: station === null,
+        count: statusCounts(items, factory)[status],
+        onChoose: () => onRoute({ ...route, station: null, stationMenu: false }),
+      },
+      ...stations.map((name) => ({
+        key: name,
+        label: name,
+        checked: station === name,
+        count: perStation[name] ?? 0,
+        onChoose: () => onRoute({ ...route, station: name, stationMenu: false }),
+      })),
+    ],
+  };
+
   const sortMenu: FilterSort = {
     id: "issues-sort",
     label: ISSUE_SORTS.find((s) => s.key === sort)?.label ?? "",
     open: route.sortMenu,
-    onOpen: (open) => onRoute({ ...route, sortMenu: open }),
+    onOpen: (open) => openMenu("sortMenu", open),
     options: ISSUE_SORTS.map(({ key, label }) => ({
       key,
       label,
@@ -136,7 +169,7 @@ export function IssuesPage({ items, factories, route, onRoute }: Props) {
       <div className="is-scroll">
         <div className="is-page">
           <FilterRow
-            pickers={[statusPicker, factoryPicker]}
+            pickers={[statusPicker, factoryPicker, stationPicker]}
             search={{
               id: "issues-search",
               query: q,

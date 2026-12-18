@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WorkItemStatus, WorkItemSummary } from "../data/types";
-import { defaultSort, factoryCounts, issueEmpty, ISSUE_SORTS, ISSUE_STATUSES, ISSUES_START, issueReason, issueRows, issuesHash, issuesRouteFromHash, knownFactory, pillOf, statusCounts } from "./issues";
+import { defaultSort, factoryCounts, issueEmpty, ISSUE_SORTS, ISSUE_STATUSES, ISSUES_START, issueReason, issueRows, issuesHash, issuesRouteFromHash, knownFactory, knownStation, pillOf, stationCounts, stationMenu, statusCounts } from "./issues";
 
 const item = (id: string, status: WorkItemStatus, more: Partial<WorkItemSummary> = {}): WorkItemSummary => ({
   id,
@@ -139,6 +139,99 @@ describe("the factories", () => {
 
     // When
     const known = knownFactory(key, keys);
+
+    // Then
+    expect(known).toBe(chosen);
+  });
+});
+
+describe("the stations", () => {
+  const items = [
+    item("w-1", "waiting", { factory: "full", station: "Build" }),
+    item("w-2", "failed", { factory: "full", station: "Build" }),
+    item("w-3", "failed", { factory: "full", station: "Review" }),
+    item("w-4", "done", { factory: "full", station: "Docs" }),
+    item("w-5", "failed", { factory: "minimal", station: "Build" }),
+    item("w-6", "done", { factory: "minimal", station: "Build" }),
+    item("w-7", "done", { factory: "minimal", station: "Docs" }),
+  ];
+
+  it("Given work items at three stations, some at the same one When the Station menu is built Then each name shows once, in alphabetical order", () => {
+    // Given the items above
+
+    // When
+    const menu = stationMenu(items);
+
+    // Then
+    expect(menu).toEqual(["Build", "Docs", "Review"]);
+  });
+
+  it.each([
+    ["all", { Build: 4, Docs: 2, Review: 1 }],
+    ["need", { Build: 1, Docs: 0, Review: 0 }],
+    ["fail", { Build: 2, Docs: 0, Review: 1 }],
+    ["run", { Build: 0, Docs: 0, Review: 0 }],
+    ["done", { Build: 1, Docs: 2, Review: 0 }],
+  ] as const)("Given work items at three stations When counted per station under %s Then each station counts its own", (status, want) => {
+    // Given the items above
+
+    // When
+    const counts = stationCounts(items, status, null, ["Build", "Docs", "Review"]);
+
+    // Then
+    expect(counts).toEqual(want);
+  });
+
+  it("Given Failed and Minimal chosen When counted per station Then only Minimal's failed work items count", () => {
+    // Given the items above
+
+    // When
+    const counts = stationCounts(items, "fail", "minimal", ["Build", "Docs", "Review"]);
+
+    // Then
+    expect(counts).toEqual({ Build: 1, Docs: 0, Review: 0 });
+  });
+
+  it("Given Full and Build chosen When the status counts are asked Then they count Full's work items at Build alone", () => {
+    // Given the items above
+
+    // When
+    const counts = statusCounts(items, "full", "Build");
+
+    // Then
+    expect(counts).toEqual({ all: 2, need: 1, fail: 1, run: 0, done: 0 });
+  });
+
+  it("Given Build chosen When counted per factory under Failed Then each factory counts its failed work items at Build alone", () => {
+    // Given the items above
+
+    // When
+    const counts = factoryCounts(items, "fail", ["full", "minimal"], "Build");
+
+    // Then
+    expect(counts).toEqual({ full: 1, minimal: 1 });
+  });
+
+  it("Given Build chosen When the rows are asked Then only the work items at Build are listed, of every factory", () => {
+    // Given the items above
+
+    // When
+    const rows = issueRows(items, "all", { station: "Build", sort: "number" });
+
+    // Then
+    expect(rows.map((row) => row.id).sort()).toEqual(["w-1", "w-2", "w-5", "w-6"]);
+  });
+
+  it.each([
+    ["Build", "Build"],
+    ["nowhere", null],
+    [null, null],
+  ])("Given the stations Build and Docs When the name %s is looked up Then the chosen station is %s", (name, chosen) => {
+    // Given
+    const menu = ["Build", "Docs"];
+
+    // When
+    const known = knownStation(name, menu);
 
     // Then
     expect(known).toBe(chosen);
@@ -313,6 +406,28 @@ describe("the search", () => {
     // Then
     expect(empty.title).toBe("Nothing done yet");
   });
+
+  it("Given Failed, a factory and a station but no search When the empty text is asked Then it names the status, factory and station", () => {
+    // Given
+    const q = "";
+
+    // When
+    const empty = issueEmpty("fail", q, "Full", "build");
+
+    // Then
+    expect(empty).toEqual({ title: "No work items match", sub: "in Failed on Full at build" });
+  });
+
+  it("Given All, a station and a search When the empty text is asked Then it names the search, any status and the station", () => {
+    // Given
+    const q = "zebra";
+
+    // When
+    const empty = issueEmpty("all", q, null, "Docs");
+
+    // Then
+    expect(empty).toEqual({ title: "No work items match “zebra”", sub: "in any status at Docs" });
+  });
 });
 
 describe("the reason", () => {
@@ -356,7 +471,7 @@ describe("the route", () => {
     expect(route).toEqual(ISSUES_START);
   });
 
-  it.each(["#issues", "#issues/state=need", "#issues/status-menu", "#issues/state=done/status-menu", "#issues/q=snap%20guides", "#issues/state=fail/sort=number/sort-menu", "#issues/factory=minimal", "#issues/factory-menu", "#issues/state=done/factory=full/q=snap"])(
+  it.each(["#issues", "#issues/state=need", "#issues/status-menu", "#issues/state=done/status-menu", "#issues/q=snap%20guides", "#issues/state=fail/sort=number/sort-menu", "#issues/factory=minimal", "#issues/factory-menu", "#issues/state=done/factory=full/q=snap", "#issues/station=Build", "#issues/station=Code%20review/station-menu", "#issues/state=fail/factory=full/station=Build"])(
     "Given %s When read and written again Then the hash is the same",
     (hash) => {
       // Given the hash
@@ -411,6 +526,17 @@ describe("the route", () => {
 
     // Then
     expect(route).toEqual({ ...ISSUES_START, factory: "minimal", factoryMenu: true });
+  });
+
+  it("Given a hash with an encoded station and the Station menu open When read Then both are taken", () => {
+    // Given
+    const hash = "#issues/station=Code%20review/station-menu";
+
+    // When
+    const route = issuesRouteFromHash(hash);
+
+    // Then
+    expect(route).toEqual({ ...ISSUES_START, station: "Code review", stationMenu: true });
   });
 
   it("Given an unknown sort When read Then no sort is chosen", () => {
