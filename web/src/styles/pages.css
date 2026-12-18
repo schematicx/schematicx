@@ -737,3 +737,35 @@
   font: 500 11px var(--mono);
   min-width: calc(16px + 5ch);
 }
+.is-gh-error {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 14px;
+  padding: 9px 12px;
+  border-radius: var(--r-item);
+  background: var(--fail-bg);
+  box-shadow: inset 0 0 0 1px var(--fail-border);
+  font-size: 12.5px;
+  line-height: 19px;
+  color: var(--fail-ink);
+}
+.is-gh-error code {
+  font-size: 12px;
+}
+.is-start {
+  padding-top: 160px;
+}
+.is-start-how {
+  max-width: 430px;
+}
+.is-label {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-chip);
+  font-size: 11.5px;
+  color: var(--t1);
+}
+.is-repo {
+  color: var(--t2);
+}

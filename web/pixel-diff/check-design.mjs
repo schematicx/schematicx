@@ -20,8 +20,8 @@ const MAX_MISMATCH = 0.02;
 const KNOWN_DRIFT = {
   // Its design also lacks the poller's second label (#93) until #151: 0.18% on arm64, 0.25% on x86_64.
   "work-items-empty": 0.5,
-  // Until the Work items page's port: its no-match title differs from the design's (0.067% in CI).
-  "work-items-search-empty": 0.1,
+  // Until the design draws the Issues page: its filter row and rows differ from Go's (2.264% local; CI unmeasured).
+  "work-items-github-error": 3.4,
   // Until the Work item page's port: its not-found title differs from the design's (0.061% in CI).
   "work-item-not-found": 0.09,
   // Until the Overview page's port: the running station's w-11 and w-14 chips differ from the design's (0.023% in CI).
