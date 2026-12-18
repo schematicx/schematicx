@@ -664,7 +664,7 @@ test("Given the fixtures' activity route When it opens Then it lists the events 
 
   // Then
   await screen.findByTestId("page-activity");
-  const days = screen.getAllByTestId("activity-day").map((day) => day.textContent);
+  const days = (await screen.findAllByTestId("activity-day")).map((day) => day.textContent);
   expect(days.slice(0, 2)).toEqual(["Today2 events", "Yesterday2 events"]);
   expect(days).toHaveLength(4);
   expect(screen.getByTestId("nav-activity").getAttribute("aria-current")).toBe("true");
@@ -696,15 +696,15 @@ test("Given the Activity page's Event menu When Failed is picked Then the hash h
   await waitFor(() => expect(listedActivity()).toEqual(["w-11", "w-6"]));
 });
 
-test("Given the Activity page's Factory menu When Minimal is picked Then the hash holds it and only Minimal's events are listed", async () => {
+test("Given the Activity page's Floor menu When Minimal is picked Then the hash holds it and only Minimal's events are listed", async () => {
   // Given
-  renderFixtures("#activity/factory-menu");
+  renderFixtures("#activity/floor-menu");
 
   // When
-  fireEvent.click(await screen.findByTestId("activity-factory-minimal"));
+  fireEvent.click(await screen.findByTestId("activity-floor-minimal"));
 
   // Then
-  await waitFor(() => expect(window.location.hash).toBe("#activity/factory=minimal/factory-menu"));
+  await waitFor(() => expect(window.location.hash).toBe("#activity/floor=minimal/floor-menu"));
   await waitFor(() => expect(listedActivity()).toEqual(["w-12", "w-12", "w-6"]));
 });
 
@@ -720,16 +720,16 @@ test("Given the Activity page When typing a search Then the hash holds it and on
   await waitFor(() => expect(listedActivity()).toEqual(["w-11"]));
 });
 
-test("Given a hash with a factory, a kind and a search When it opens Then the page shows them applied", async () => {
+test("Given a hash with a floor, a kind and a search When it opens Then the page shows them applied", async () => {
   // Given
-  const hash = "#activity/q=grid/factory=minimal/event=moved";
+  const hash = "#activity/q=grid/floor=minimal/event=moved";
 
   // When
   renderFixtures(hash);
 
   // Then
   await waitFor(() => expect(listedActivity()).toEqual(["w-12"]));
-  expect(screen.getByTestId("activity-factory").textContent).toBe("FactoryMinimal▾");
+  expect(screen.getByTestId("activity-floor").textContent).toBe("FloorMinimal▾");
   expect(screen.getByTestId("activity-event").textContent).toBe("EventMoved on▾");
   expect((screen.getByTestId("activity-search") as HTMLInputElement).value).toBe("grid");
 });
@@ -737,9 +737,9 @@ test("Given a hash with a factory, a kind and a search When it opens Then the pa
 test.each([
   ["activity-period=7d", () => expect(screen.getAllByTestId(/^activity-bar-\d+$/)).toHaveLength(7)],
   ["activity-event", () => expect(screen.getByTestId("activity-event").textContent).toBe("EventFailed▾")],
-  ["activity-factory", () => expect(screen.getByTestId("activity-factory").textContent).toBe("FactoryMinimal▾")],
-  ["activity-search", () => expect(screen.getByTestId("activity-none").textContent).toBe("No events match “zzz”.")],
-  ["activity-factory-menu", () => expect(screen.getByTestId("activity-factory-menu")).toBeTruthy()],
+  ["activity-floor", () => expect(screen.getByTestId("activity-floor").textContent).toBe("FloorMinimal▾")],
+  ["activity-search", () => expect(screen.getByTestId("activity-empty").textContent).toBe("Nothing matches.")],
+  ["activity-floor-menu", () => expect(screen.getByTestId("activity-floor-menu")).toBeTruthy()],
   ["activity-event-menu", () => expect(screen.getByTestId("activity-event-menu")).toBeTruthy()],
   ["activity-period-menu", () => expect(screen.getByTestId("activity-period-menu")).toBeTruthy()],
 ])("Given the fixtures' %s route When it opens Then it shows its filter", async (name, shows) => {
