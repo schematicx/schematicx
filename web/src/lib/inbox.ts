@@ -1,4 +1,5 @@
 import type { WorkItemWire } from "../types";
+import { stationTitle } from "./agents";
 import { WAITED_FOR } from "./pullRequests";
 
 export interface InboxRow {
@@ -9,13 +10,15 @@ export interface InboxRow {
   since: number;
 }
 
-// Go has no "held" status: a work item held at a wait station keeps its status and sets `waitingFor`.
+// Neither a held work item nor a spawn's question changes Go's status: `waitingFor` and `askingStation` show them.
 const waitsForPerson = (workItem: WorkItemWire) =>
-  workItem.status === "needs-input" || workItem.status === "failed" || workItem.waitingFor !== undefined;
+  workItem.status === "needs-input" || workItem.status === "failed" || workItem.waitingFor !== undefined ||
+  workItem.askingStation !== undefined;
 
-function lineOf({ title, status, station, waitingFor }: WorkItemWire): string {
+function lineOf({ title, status, station, waitingFor, askingStation }: WorkItemWire): string {
   if (status === "failed") return `${title} stopped at ${station}.`;
   if (waitingFor !== undefined) return `${title} is waiting for ${WAITED_FOR[waitingFor]}.`;
+  if (askingStation !== undefined) return `${title} is waiting for your answer to ${stationTitle(askingStation)}.`;
   return `${title} is waiting for your answer.`;
 }
 

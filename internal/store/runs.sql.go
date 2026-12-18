@@ -563,6 +563,43 @@ func (q *Queries) ListAnsweredComments(ctx context.Context, runID int64) ([]stri
 	return items, nil
 }
 
+const listAskingSpawnStations = `-- name: ListAskingSpawnStations :many
+SELECT spawn.work_item_id, CAST(MIN(spawn.station) AS TEXT) AS station
+FROM runs spawn
+JOIN work_items ON work_items.id = spawn.work_item_id
+WHERE spawn.parent_run_id IS NOT NULL AND spawn.status = 'waiting' AND spawn.waits_on_spawns = 0
+    AND work_items.ended = 0
+GROUP BY spawn.work_item_id
+`
+
+type ListAskingSpawnStationsRow struct {
+	WorkItemID int64
+	Station    string
+}
+
+func (q *Queries) ListAskingSpawnStations(ctx context.Context) ([]ListAskingSpawnStationsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAskingSpawnStations)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAskingSpawnStationsRow
+	for rows.Next() {
+		var i ListAskingSpawnStationsRow
+		if err := rows.Scan(&i.WorkItemID, &i.Station); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCollectableSpawners = `-- name: ListCollectableSpawners :many
 SELECT runs.id AS run_id, runs.station AS run_station, runs.agent_number, CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id, runs.parent_station,
     runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.issue_number, work_items.title, work_items.body, work_items.author, work_items.issue_created_at, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id, work_items.scheduled_by, work_items.ended, work_items.origin_factory, work_items.origin_station, work_items.start_station

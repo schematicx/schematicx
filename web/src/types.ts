@@ -34,6 +34,8 @@ export interface WorkItemWire {
   waitingFor?: "pr_merged" | "person_approval" | "person_reply";
   /** The number of the PR a held work item waits on. */
   waitingPr?: number;
+  /** The station of a spawned agent waiting for the person's reply while the work item runs on; absent otherwise. */
+  askingStation?: string;
   /** The work item's pull request, absent until one is opened; `merged` is true once Go has recorded its merge. */
   pr?: { number: number; url: string; merged?: boolean };
 }

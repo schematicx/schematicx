@@ -310,3 +310,11 @@ WHERE s.parent_run_id IS NOT NULL AND s.status IN ('running', 'queued')
         ORDER BY r.id DESC LIMIT 1), '') != 'done'
 GROUP BY s.station
 ORDER BY s.station;
+
+-- name: ListAskingSpawnStations :many
+SELECT spawn.work_item_id, CAST(MIN(spawn.station) AS TEXT) AS station
+FROM runs spawn
+JOIN work_items ON work_items.id = spawn.work_item_id
+WHERE spawn.parent_run_id IS NOT NULL AND spawn.status = 'waiting' AND spawn.waits_on_spawns = 0
+    AND work_items.ended = 0
+GROUP BY spawn.work_item_id;

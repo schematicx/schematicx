@@ -805,3 +805,64 @@ func TestGetWorkItem_LeavesOutScheduledByForAnIssueItem(t *testing.T) {
 		t.Errorf("scheduledBy = %s, want no key", v)
 	}
 }
+
+// insertBuildWaitingOnAnAskingReview inserts G-1 whose build 1 waits on two reviews, the first of which asks the person
+// "Which label?", and answers that review's run.
+func insertBuildWaitingOnAnAskingReview(t *testing.T, f fixture) (review1 int64) {
+	t.Helper()
+	build, review1, _ := insertBuildWithTwoReviews(t, f)
+	if _, err := f.store.ParkRunOnSpawns(t.Context(), build); err != nil {
+		t.Fatalf("park on spawns: %v", err)
+	}
+	parkRun(t, f, review1)
+	return review1
+}
+
+func TestListWorkItems_NamesTheStationOfASpawnedAgentWaitingForThePerson(t *testing.T) {
+	// Given a session and G-1 whose build waits on its reviews, the first of which asks the person
+	f := newServer(t)
+	insertBuildWaitingOnAnAskingReview(t, f)
+
+	// When listing the work items
+	code, body := getAuthed(t, f, "/api/work-items")
+
+	// Then G-1 is running and names review as the station asking
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+	}
+	items := decodeWorkItems(t, body).Items
+	if len(items) != 1 {
+		t.Fatalf("items = %+v, want G-1 alone", items)
+	}
+	if diff := cmp.Diff([]string{"running", "review"}, []string{items[0].Status, items[0].AskingStation}); diff != "" {
+		t.Errorf("status and askingStation (-want +got):\n%s", diff)
+	}
+}
+
+func TestListWorkItems_NamesNoAskingStationOnceTheSpawnedAgentResumedOnItsReply(t *testing.T) {
+	// Given a session and G-1 whose asking review was replied to and resumed while build still waits on its reviews
+	f := newServer(t)
+	review1 := insertBuildWaitingOnAnAskingReview(t, f)
+	reply := entry(t, run.KindReply, run.ReplyData{Text: "Save.", At: "2026-12-16T09:01:00Z"}, start)
+	if _, _, err := f.store.ReplyToRun(t.Context(), "G", 1, "review", 1, reply, "Save."); err != nil {
+		t.Fatalf("reply: %v", err)
+	}
+	if _, err := f.store.ResumeRun(t.Context(), review1); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+
+	// When listing the work items
+	code, body := getAuthed(t, f, "/api/work-items")
+
+	// Then G-1 is running and names no station asking
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+	}
+	items := decodeWorkItems(t, body).Items
+	if len(items) != 1 {
+		t.Fatalf("items = %+v, want G-1 alone", items)
+	}
+	if diff := cmp.Diff([]string{"running", ""}, []string{items[0].Status, items[0].AskingStation}); diff != "" {
+		t.Errorf("status and askingStation (-want +got):\n%s", diff)
+	}
+}
