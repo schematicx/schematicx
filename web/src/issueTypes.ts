@@ -130,3 +130,11 @@ export interface FactoryWorkItem {
   workItem: WorkItem;
   stations?: StationInfo[];
 }
+
+/** One stored event of an agent's thread, as lib/chat.ts's transcriptOf reads it; `at` is epoch ms. */
+export interface ChatEvent {
+  seq: number;
+  type: string;
+  payload: Record<string, unknown>;
+  at: number;
+}

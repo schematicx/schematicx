@@ -24,12 +24,15 @@ import { useEffect, useState } from 'react';
  * `prompt=edit` opens the station's prompt as text and `tab=raw` its file's whole text.
  *
  * `agent=` opens one agent's chat: `<station>` for the newest agent at that station, `<station>-<k>` for its agent k.
+ * `#work-item/<id>/agent/<station>/<k>`, the old client's address of an agent, opens agent k of the station in its chat.
  */
 export interface Route {
   page: string;
   id?: string;
   params: Record<string, string>;
   flags: Set<string>;
+  /** The agent of `#work-item/<id>/agent/<station>/<k>`. */
+  agent?: { station: string; number: number };
 }
 
 // A malformed escape such as `%` is kept as typed instead of failing the page.
@@ -44,7 +47,11 @@ function decodeSegment(part: string): string {
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#/, '').split('/').filter(Boolean).map(decodeSegment);
   const route: Route = { page: parts[0] || 'work-items', params: {}, flags: new Set() };
-  for (const part of parts.slice(1)) {
+  const [, , word, station, number] = parts;
+  const named = route.page === 'work-item' && word === 'agent' && station !== undefined && /^[1-9]\d*$/.test(number ?? '');
+  if (named) route.agent = { station, number: Number(number) };
+  const rest = named ? [...parts.slice(1, 2), ...parts.slice(5)] : parts.slice(1);
+  for (const part of rest) {
     const eq = part.indexOf('=');
     if (eq > 0) route.params[part.slice(0, eq)] = part.slice(eq + 1);
     else if (!route.id && route.page === 'work-item') route.id = part;

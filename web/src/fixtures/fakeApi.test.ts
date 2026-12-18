@@ -163,6 +163,30 @@ describe("fakeApi old world scenes", () => {
     // Then
     expect(agent).toBe(1);
   });
+
+  it("Given the agents scene When #118's agent page asks for both Review agents Then each answers its own handoff", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#work-item/118/agent/review/2"), ["agents"]);
+
+    // When
+    const answers = await Promise.all([api.getAgent("C-118", "review", 1), api.getAgent("C-118", "review", 2)]);
+
+    // Then
+    const handoffs = answers.map((answer) => (answer.kind === "ok" ? answer.run.entries.find((e) => e.kind === "handoff") : undefined));
+    expect(handoffs.map((h) => h?.kind === "handoff" && h.from)).toEqual(["build", "fix"]);
+  });
+
+  it("Given the agents scene When #118's page is read Then Review ran twice, a Fix between, the second still running", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#work-item/118/agent/review/2"), ["agents"]);
+
+    // When
+    const answer = await api.getWorkItem("118");
+
+    // Then
+    const agents = answer.kind === "ok" ? answer.wire.agents.slice(-3).map((a) => `${a.station}/${a.number}:${a.status}`) : [];
+    expect(agents).toEqual(["review/1:done", "fix/1:done", "review/2:running"]);
+  });
 });
 
 const prsOn = async (hash: string, scenes: readonly OldScene[]) => {
