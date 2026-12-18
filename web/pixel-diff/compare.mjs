@@ -127,9 +127,13 @@ async function prepare(browser, url, { side, theme, scene, expect, route, start 
   return { context, page };
 }
 
+// A target is a locator, or for a region no one element covers, a promise of the region's box (null when absent).
 const exemptBox = async (page, side, name) => {
   const make = TARGETS[name];
-  return make ? await make(page, side).first().boundingBox({ timeout: 1000 }).catch(() => null) : null;
+  if (!make) return null;
+  const target = make(page, side);
+  if (typeof target.first !== "function") return await target;
+  return await target.first().boundingBox({ timeout: 1000 }).catch(() => null);
 };
 
 // Paints the same flat colour over the union of each exempted target's boxes on both pages, so text of a different

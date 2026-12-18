@@ -954,3 +954,27 @@ describe("max-mismatch parsing", () => {
     assert.deepEqual(argv, ["--max-mismatch=", "--reference", "x"]);
   });
 });
+
+describe("frame states", { skip: reason }, () => {
+  let dir;
+
+  before(() => {
+    dir = mkdtempSync(path.join(tmpdir(), "pixel-diff-frame-"));
+  });
+
+  after(() => rmSync(dir, { recursive: true, force: true }));
+
+  test("Given an old client whose top bar is red When comparing frame-metrics at the normal limit Then the run fails on it", async () => {
+    // Given
+    const reference = path.join(dir, "old-client.html");
+    const html = readFileSync(path.join(repoRoot, "design", "refs", "old-client.html"), "utf8");
+    writeFileSync(reference, html.replace("</head>", "<style>.top-bar { background: red !important; }</style></head>"));
+
+    // When
+    const result = await runCompare(["--reference", reference, "--states", path.join(here, "states", "old-client.mjs"), "--only", "frame-metrics", "--max-mismatch", "0.02", "--out", path.join(dir, "out")]);
+
+    // Then
+    assert.equal(result.code, 1, result.stderr);
+    assert.match(result.stderr, /^FAIL dark frame-metrics /m);
+  });
+});

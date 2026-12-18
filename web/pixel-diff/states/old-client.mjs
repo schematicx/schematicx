@@ -111,8 +111,14 @@ export const targets = {
   accountAvatar: (page) => page.locator(".account .avatar"),
   accountName: (page) => page.locator(".account .account-name"),
   sidebarOrg: (page) => page.getByTestId("sidebar-org"),
-  // The page's area beside the sidebar: the old client's main.main and the client's main.app-main.
-  main: (page) => page.locator("main"),
+  // The page's area beside the sidebar and below its top bar, in the old client's main.main and the client's main.app-main.
+  pageArea: async (page) => {
+    const main = await page.locator("main").first().boundingBox({ timeout: 1000 }).catch(() => null);
+    if (!main) return null;
+    const bar = await page.locator("main .top-bar").first().boundingBox({ timeout: 1000 }).catch(() => null);
+    const top = bar ? bar.y + bar.height : main.y;
+    return { x: main.x, y: top, width: main.width, height: main.y + main.height - top };
+  },
 };
 
 const openFloor = (key) => [{ click: "overviewButton" }, { click: "floor", arg: key }];
@@ -175,8 +181,8 @@ const metricsStation = (name) => [{ click: "metricsStationButton" }, { click: "m
 // account is "Account" and its organisation the GitHub owner "example-org".
 const EXEMPT = ["accountAvatar", "accountName", "sidebarOrg"];
 
-// The frame alone: the sidebar and its account row, with the page's own area beside it exempted.
-const frameState = (name, state) => ({ ...state, name, exempt: ["main"] });
+// The frame alone: the sidebar, its account row and the top bar, with the page's own area below the bar exempted.
+const frameState = (name, state) => ({ ...state, name, exempt: ["pageArea"] });
 
 const states = [
   { name: "overview-default", route: "#overview", expect: "building", steps: [{ click: "overviewButton" }] },
