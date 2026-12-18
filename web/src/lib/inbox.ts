@@ -1,50 +1,44 @@
-import type { WorkItemSummary } from "../data/types";
-import type { WorkItemWire } from "../types";
-import { stationTitle } from "./agents";
-import { WAITED_FOR } from "./pullRequests";
+import type { FactoryWorkItem, StationInfo, WorkItem } from "../issueTypes";
+import { currentAgentLabel, ownAgentName, workItemAgent } from "./agents";
+import { cleanText } from "./text";
+import { searchKeys } from "./workItemLabel";
 
-/** A work item tagged with the key of the factory it belongs to. */
-export interface FactoryWorkItem {
+export type { FactoryWorkItem };
+
+export interface InboxItem {
   factory: string;
-  workItem: WorkItemSummary;
-}
-
-export interface InboxRow {
-  workItem: WorkItemWire;
-  /** What the work item waits for the person to do, as one sentence. */
+  workItem: WorkItem;
   line: string;
-  /** When the work item's current station started, in epoch ms; the row's age counts from it. */
-  since: number;
 }
 
-// Go's status leaves out a spawn's question and keeps an answered one needs-input until the agent resumes on it.
-const waitsForPerson = (workItem: WorkItemWire) =>
-  (workItem.status === "needs-input" && workItem.replied !== true) || workItem.status === "failed" ||
-  workItem.waitingFor !== undefined || workItem.askingStation !== undefined;
-
-function lineOf({ title, status, station, waitingFor, askingStation }: WorkItemWire): string {
-  if (status === "failed") return `${title} stopped at ${station}.`;
-  if (waitingFor !== undefined) return `${title} is waiting for ${WAITED_FOR[waitingFor]}.`;
-  if (askingStation !== undefined) return `${title} is waiting for your answer to ${stationTitle(askingStation)}.`;
-  return `${title} is waiting for your answer.`;
+// A spawned agent asks from its own station while the work item stays at its spawner's, which keeps running.
+function spawnedAsker(workItem: WorkItem, stations: StationInfo[]): string | undefined {
+  if (workItem.waitingOn !== "person" || workItem.stations[workItem.currentStation]?.state === "waiting") return undefined;
+  const station = workItem.route.find((name) => name !== workItem.currentStation && workItem.stations[name]?.state === "waiting");
+  const agent = station === undefined ? undefined : workItemAgent(workItem, station, null);
+  if (station === undefined || agent === undefined) return undefined;
+  return ownAgentName(workItem, station, cleanText(stations.find((s) => s.name === station)?.title ?? station), agent.number);
 }
 
-/** The work items of every factory waiting for the person, newest `startedAt` first, then issue number descending. */
-export function inboxRows(items: WorkItemWire[]): InboxRow[] {
-  return items
-    .filter(waitsForPerson)
-    .map((workItem) => ({ workItem, line: lineOf(workItem), since: Date.parse(workItem.startedAt) }))
-    .sort((a, b) => b.since - a.since || b.workItem.issue - a.workItem.issue);
+function lineOf(workItem: WorkItem, stations: StationInfo[]): string {
+  const title = cleanText(workItem.title);
+  if (workItem.status === "failed") return `${title} stopped at ${currentAgentLabel(workItem)}.`;
+  if (workItem.status === "held") return `${title} is blocked: ${cleanText(workItem.heldReason ?? "")}.`;
+  const asker = spawnedAsker(workItem, stations);
+  return asker === undefined ? `${title} is waiting for your answer.` : `${title} is waiting for your answer to ${asker}.`;
 }
 
-/**
- * The rows whose title, `#<issue>` or line contains `query`, ignoring case and surrounding spaces, in the given order;
- * an empty query keeps every row.
- */
-export function searchInbox(rows: InboxRow[], query: string): InboxRow[] {
+export const waitsForPerson = (workItem: WorkItem) =>
+  workItem.status === "needs-input" || workItem.status === "failed" || (workItem.status === "held" && workItem.heldReason !== undefined);
+
+/** Work items of every factory waiting for the person, newest wait first; derived from the snapshots so nothing can go stale. */
+export function inboxItems(workItems: FactoryWorkItem[], query = ""): InboxItem[] {
   const needle = query.trim().toLowerCase();
-  if (needle === "") return rows;
-  return rows.filter(({ workItem: { title, issue }, line }) =>
-    [title, issue !== 0 ? `#${issue}` : "", line].join("\n").toLowerCase().includes(needle),
-  );
+  const matches = ({ workItem, line }: InboxItem) =>
+    [...searchKeys(workItem), cleanText(workItem.title), line].join("\n").toLowerCase().includes(needle);
+  return workItems
+    .filter(({ workItem }) => waitsForPerson(workItem))
+    .map(({ factory, workItem, stations }) => ({ factory, workItem, line: lineOf(workItem, stations ?? []) }))
+    .filter(matches)
+    .sort((a, b) => b.workItem.since - a.workItem.since || (b.workItem.number ?? 0) - (a.workItem.number ?? 0));
 }

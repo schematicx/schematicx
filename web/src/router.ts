@@ -116,7 +116,7 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: "issues-station-menu", hash: "#issues/station-menu", shows: "The Station menu open: All stations, then every factory's agent stations once each, in factory then route order, each with its count under All; the wait station Approval is left out." },
   { name: "issues-sort-menu", hash: "#issues/sort-menu", shows: "The Sort menu open: Longest waiting (checked, All's own sort), Newest and Number." },
   { name: "issues-empty", hash: "#issues/empty", shows: "No work items: “No work items yet”." },
-  { name: 'inbox', hash: '#inbox', shows: 'The Inbox: the work items waiting for the person, newest first: one waiting for an answer, two failed, one held for its merge.' },
+  { name: 'inbox', hash: '#inbox', shows: 'The Inbox: the work items waiting for the person, newest first: one waiting for an answer and two failed.' },
   { name: 'inbox-empty', hash: '#inbox/empty', shows: 'An empty Inbox: “Nothing waiting for you.”' },
   { name: 'inbox-search', hash: '#inbox/q=prorate', shows: 'The Inbox searched by title: only the failed “Prorate seat changes mid-cycle”.' },
   { name: 'prs', hash: '#prs', shows: 'The Pull requests page: the open PRs of every factory, newest first, one waiting for you to merge.' },
