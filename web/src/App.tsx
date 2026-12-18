@@ -179,10 +179,12 @@ const openHash = (hash: string) => () => {
   window.location.hash = hash;
 };
 
-// The page a work item was opened from, with the name of its floor once GET /api/factories gives it.
+// The page a work item was opened from, with the name of its floor once GET /api/factories gives it, and the hash its
+// crumb and Esc go back to.
 interface Trail {
   origin: WorkItemOrigin;
   floorName: string | null;
+  back: string;
 }
 
 // Go's work items have no floor ref: one from an issue is named `#<issue> <title>`, a scheduled one by its title alone.
@@ -197,8 +199,8 @@ const BACK_TEST_IDS: Record<BackPage, string> = {
 };
 
 // The old breadcrumb's path from the trail's page to the work item, or to the agent whose page is shown.
-function workItemCrumbs(item: WorkItemDetail, { origin, floorName }: Trail, agent: AgentSummary | null = null): Crumb[] {
-  const back = openHash(originHash(origin));
+function workItemCrumbs(item: WorkItemDetail, { origin, floorName, back: backHash }: Trail, agent: AgentSummary | null = null): Crumb[] {
+  const back = openHash(backHash);
   const crumbs = breadcrumb({
     origin: origin.page,
     floor: origin.factory === null ? null : { key: origin.factory, name: floorName },
@@ -247,7 +249,7 @@ function useEscapeTo(hash: string) {
 
 function WorkItem({ api, id, trail }: { api: Api; id: string; trail: Trail }) {
   const { answer, offline, reload } = useAnswer(useCallback(() => api.getWorkItem(id), [api, id]));
-  useEscapeTo(originHash(trail.origin));
+  useEscapeTo(trail.back);
   // The stream ends with the run's done or failed status; a Retry runs the item again, so it opens a new one.
   const [streamsOpened, setStreamsOpened] = useState(0);
   const reopen = useCallback(async () => {
@@ -450,7 +452,16 @@ function Metrics({ usage }: { usage: Usage }) {
   );
 }
 
-function Page({ api, lists, route, usage }: { api: Api; lists: Lists; route: Route; usage: Usage }) {
+interface PageProps {
+  api: Api;
+  lists: Lists;
+  route: Route;
+  usage: Usage;
+  /** The Activity page as last shown, with its search, filters and period, where a work item opened from it goes back. */
+  activityBack: string;
+}
+
+function Page({ api, lists, route, usage, activityBack }: PageProps) {
   if (route.page === "metrics") return <Metrics usage={usage} />;
   if (route.page === "issues") return <Issues lists={lists} />;
   if (route.page === "prs") return <PullRequests lists={lists} />;
@@ -476,7 +487,7 @@ function Page({ api, lists, route, usage }: { api: Api; lists: Lists; route: Rou
     if (!route.id) return <NotFound />;
     const origin = originOf(route.params);
     const floorName = lists.factories.answer?.factories.find((f) => f.key === origin.factory)?.name ?? null;
-    const trail = { origin, floorName };
+    const trail = { origin, floorName, back: origin.page === "activity" ? activityBack : originHash(origin) };
     const agent = route.params.agent;
     if (agent) {
       const scrollTo = route.params.scroll === "mid" ? SCROLL_MID : undefined;
@@ -557,6 +568,10 @@ function Pages({ api }: { api: Api }) {
   // The Inbox reopens with the search it was left with.
   const inboxQuery = useRef("");
   if (route.page === "inbox") inboxQuery.current = route.params.q ?? "";
+  // Without its open menu, so going back does not reopen one.
+  const activityBack = useRef(activityHash(ACTIVITY_START));
+  const activityRoute = activityRouteFromHash(window.location.hash);
+  if (route.page === "activity" && activityRoute !== null) activityBack.current = activityHash({ ...activityRoute, menu: null });
   const layout = useSidebarLayout();
   const narrow = useNarrowViewport();
   const sidebarHidden = layout.collapsed || narrow;
@@ -636,7 +651,7 @@ function Pages({ api }: { api: Api }) {
           </header>
         )}
         {title !== null && <TopBar title={title} />}
-        <Page api={api} lists={lists} route={route} usage={usage} />
+        <Page api={api} lists={lists} route={route} usage={usage} activityBack={activityBack.current} />
       </main>
     </div>
   );
