@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { AgentState, ChatEvent, StationInfo, StationView, WorkItem } from "../issueTypes";
+import type { AgentState, StationInfo, StationView, WorkItem } from "../issueTypes";
 import { transcriptOf, type Action, type Entry } from "../lib/chat";
 import type { Api } from "../api";
 import { sendReply, useChatEvents } from "../lib/chatFeed";
@@ -15,7 +15,6 @@ import { WorkItemNotFound } from "./WorkItemNotFound";
 const MAX_ROWS = 8;
 // The longest later events wait for a reply to finish fading in, whatever else happens.
 const MAX_HOLD_MS = 6000;
-const BUSY_PLACEHOLDER = "Write anytime · the agent reads it after this reply";
 
 type Turn = "thinking" | "working" | "replying";
 
@@ -96,45 +95,6 @@ function withWaitingPr(entries: Entry[], label: string, url: string | null): Ent
   return entries.map((entry, i) => (i === index ? { ...last, actions: [...last.actions, { label, url }] } : entry));
 }
 
-interface Queued {
-  id: number;
-  text: string;
-}
-
-// Messages stored as queued that no delivered event has taken yet, in send order.
-function queuedOf(events: ChatEvent[]): Queued[] {
-  const delivered = new Set<number>();
-  for (const event of events) {
-    if (event.type !== "delivered" || !Array.isArray(event.payload.ids)) continue;
-    for (const id of event.payload.ids) if (typeof id === "number") delivered.add(id);
-  }
-  const waiting: Queued[] = [];
-  for (const event of events) {
-    const { id, text } = event.payload;
-    if (event.type === "queued" && typeof id === "number" && typeof text === "string" && !delivered.has(id)) waiting.push({ id, text });
-  }
-  return waiting;
-}
-
-function maxQueuedId(events: ChatEvent[]): number {
-  let newest = 0;
-  for (const event of events) if (event.type === "queued" && typeof event.payload.id === "number") newest = Math.max(newest, event.payload.id);
-  return newest;
-}
-
-// The delivered event stands before the user events it releases: the last of each batch, by entry seq, gets the delivery time.
-function readTimes(events: ChatEvent[], entries: Entry[]): Map<number, number> {
-  const times = new Map<number, number>();
-  for (const event of events) {
-    if (event.type !== "delivered" || !Array.isArray(event.payload.ids)) continue;
-    const size = event.payload.ids.filter((id) => typeof id === "number").length;
-    const batch = entries.filter((entry) => entry.kind === "mine" && entry.seq > event.seq).slice(0, size);
-    const closing = batch[size - 1];
-    if (size > 0 && closing !== undefined) times.set(closing.seq, typeof event.payload.deliveredAt === "number" ? event.payload.deliveredAt : event.at);
-  }
-  return times;
-}
-
 export function ChatView({ workItem, station, agent, view, stationTitle, draft, onDraft, api, onEscape, focusReply = false }: Props) {
   const feed = useChatEvents(api, workItem.id, station.name, agent);
 
@@ -155,18 +115,13 @@ export function ChatView({ workItem, station, agent, view, stationTitle, draft, 
     return () => clearTimeout(timer);
   }, [holdSeq, release]);
 
-  const stored = queuedOf(events);
   const transcript = transcriptOf(events, feed.partials, stationTitle);
   const { phase } = transcript;
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [error, setError] = useState("");
   const [pending, setPending] = useState<{ text: string; after: number; at: number } | null>(null);
-  const [unconfirmed, setUnconfirmed] = useState<{ text: string; afterId: number } | null>(null);
   const section = useRef<HTMLElement>(null);
   const hintId = useId();
-  const newestQueuedId = maxQueuedId(events);
-  const showUnconfirmed = unconfirmed !== null && !events.some((e) => e.type === "queued" && e.payload.text === unconfirmed.text && typeof e.payload.id === "number" && e.payload.id > unconfirmed.afterId);
-  const queued: Queued[] = showUnconfirmed ? [...stored, { id: -1, text: unconfirmed.text }] : stored;
   const scroll = useChatScroll();
 
   const waitingPr = workItem.waitingOn === "github" && view?.state === "waiting" ? workItem.waitingPr : undefined;
@@ -196,38 +151,41 @@ export function ChatView({ workItem, station, agent, view, stationTitle, draft, 
   const began = sent ? pending.at : turnOpen && transcript.turnStartedAt > 0 ? transcript.turnStartedAt : (view?.startedAt ?? now);
   const status = statusOf({ workItem, station: station.name, failedNow, waitingNow, runningNow, turnOpen, sent, turn, seconds: Math.max(0, (now - began) / 1000), failure: transcript.failure });
 
-  const scrollKey = `${entries.length}:${last?.kind === "tools" ? last.steps.length : 0}:${last?.kind === "tools" ? last.state : ""}:${phase}:${feed.live.length}:${expanded.size}:${pending ? 1 : 0}:${queued.length}:${status.label}`;
+  const scrollKey = `${entries.length}:${last?.kind === "tools" ? last.steps.length : 0}:${last?.kind === "tools" ? last.state : ""}:${phase}:${feed.live.length}:${expanded.size}:${pending ? 1 : 0}:${status.label}`;
   useLayoutEffect(() => {
     scroll.follow();
   }, [scrollKey]);
-  const reply = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     scroll.pin();
-    // The control that opened the chat may have unmounted with the Overview; keep focus where it was otherwise.
-    if (focusReply || document.activeElement === null || document.activeElement === document.body) reply.current?.focus();
   }, []);
 
+  // Go takes a reply only from a person the agent asked, so the box shows only then.
+  const canReply = stationState === "waiting" && feed.asked;
+  const reply = useRef<HTMLTextAreaElement>(null);
+  const focused = useRef(false);
+  useLayoutEffect(() => {
+    if (!canReply || focused.current) return;
+    focused.current = true;
+    // Once, when the first poll shows the box; the control that opened the chat may have unmounted with the Overview.
+    if (focusReply || document.activeElement === null || document.activeElement === document.body) reply.current?.focus();
+  }, [canReply]);
   const canSend = draft.trim() !== "";
-  const busy = turnOpen || runningNow;
-  const latest = useRef({ draft, lastSeq: transcript.lastSeq, onDraft, busy, newestQueuedId });
-  latest.current = { draft, lastSeq: transcript.lastSeq, onDraft, busy, newestQueuedId };
+  const latest = useRef({ draft, lastSeq: transcript.lastSeq, onDraft });
+  latest.current = { draft, lastSeq: transcript.lastSeq, onDraft };
 
   const post = async (text: string) => {
     setError("");
-    const queuing = latest.current.busy;
-    if (queuing) setUnconfirmed({ text, afterId: latest.current.newestQueuedId });
-    else setPending({ text, after: latest.current.lastSeq, at: Date.now() });
+    setPending({ text, after: latest.current.lastSeq, at: Date.now() });
     scroll.pin();
-    const result = await sendReply(view?.session ?? "", text);
+    const result = await sendReply(api, workItem.id, station.name, agent, text);
     if (result.ok) return;
     setPending(null);
-    setUnconfirmed(null);
     setError(result.message);
     if (latest.current.draft === "") latest.current.onDraft(text);
   };
 
   const send = () => {
-    if (!canSend) return;
+    if (!canReply || !canSend) return;
     const text = draft.trim();
     onDraft("");
     void post(text);
@@ -258,9 +216,6 @@ export function ChatView({ workItem, station, agent, view, stationTitle, draft, 
 
   const showTail = (turnOpen || runningNow) && !hasLive && !liveGroup && !holding && last?.kind !== "agent";
   const rows = Math.min(MAX_ROWS, Math.max(2, draft.split("\n").length));
-  const placeholder = active ? BUSY_PLACEHOLDER : `Message ${cleanText(title)}`;
-
-  const reads = readTimes(events, entries);
   let agents = 0;
   let users = 0;
   const body: ReactNode[] = [];
@@ -287,8 +242,6 @@ export function ChatView({ workItem, station, agent, view, stationTitle, draft, 
       );
     } else if (entry.kind === "mine") {
       const key = `user-${users++}`;
-      const readAt = reads.get(entry.seq);
-      const time = readAt === undefined ? "" : clockTime(readAt);
       body.push(
         <Fragment key={key}>
           {entry.from === "service" && (
@@ -297,14 +250,6 @@ export function ChatView({ workItem, station, agent, view, stationTitle, draft, 
             </div>
           )}
           <UserBubble text={entry.text} enter={false} />
-          {time !== "" && (
-            <div className="chat-read-caption">
-              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M2.5 6.3l2.3 2.3 4.7-5" />
-              </svg>
-              <span>{`Read ${time}`}</span>
-            </div>
-          )}
         </Fragment>,
       );
     } else if (entry.kind === "event") {
@@ -333,25 +278,6 @@ export function ChatView({ workItem, station, agent, view, stationTitle, draft, 
       </div>,
     );
   }
-  if (queued.length > 0) {
-    body.push(
-      <div key="queued">
-        {queued.map((message) => (
-          <div key={message.id} className="chat-queued">
-            <div className="chat-queued-text">{message.text}</div>
-          </div>
-        ))}
-        <div className="chat-queued-caption">
-          <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-            <circle cx="6" cy="6" r="4.5" />
-            <path d="M6 3.6V6l1.6 1" />
-          </svg>
-          <span>{queued.length > 1 ? `${queued.length} queued · after this reply` : "Queued · after this reply"}</span>
-        </div>
-      </div>,
-    );
-  }
-
   if (feed.status === "not-found") return <WorkItemNotFound />;
   return (
     <section className="chat" aria-label={`${cleanText(title)} agent`} ref={section} tabIndex={-1} onKeyDown={onSectionKeyDown}>
@@ -375,25 +301,29 @@ export function ChatView({ workItem, station, agent, view, stationTitle, draft, 
             </button>
           )}
         </div>
-        <div className={`composer${status.failed ? " failed" : ""}`}>
-          <textarea
-            className="composer-input"
-            ref={reply}
-            rows={rows}
-            value={draft}
-            placeholder={placeholder}
-            aria-label="Reply"
-            aria-describedby={hintId}
-            onChange={(event) => onDraft(event.target.value)}
-            onKeyDown={onKeyDown}
-          />
-          <button type="button" className={`composer-send${canSend ? " ready" : ""}`} disabled={!canSend} title="Send" aria-label="Send" onClick={send}>
-            →
-          </button>
-        </div>
-        <span id={hintId} className="sr-only">
-          Enter sends, Shift+Enter adds a line
-        </span>
+        {canReply && (
+          <>
+            <div className={`composer${status.failed ? " failed" : ""}`}>
+              <textarea
+                className="composer-input"
+                ref={reply}
+                rows={rows}
+                value={draft}
+                placeholder={`Message ${cleanText(title)}`}
+                aria-label="Reply"
+                aria-describedby={hintId}
+                onChange={(event) => onDraft(event.target.value)}
+                onKeyDown={onKeyDown}
+              />
+              <button type="button" className={`composer-send${canSend ? " ready" : ""}`} disabled={!canSend} title="Send" aria-label="Send" onClick={send}>
+                →
+              </button>
+            </div>
+            <span id={hintId} className="sr-only">
+              Enter sends, Shift+Enter adds a line
+            </span>
+          </>
+        )}
         {error && (
           <div className="chat-error" role="alert">
             {error}

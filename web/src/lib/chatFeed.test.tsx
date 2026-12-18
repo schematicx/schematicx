@@ -1,13 +1,13 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentResult, Api } from "../api";
+import { createApi, type AgentResult, type Api, type Fetcher } from "../api";
+import type { StreamFactory } from "./feed";
 import type { RunEntryWire, RunWire } from "../types";
-import { chatEventsOf, sendReply, useChatEvents } from "./chatFeed";
+import { askedOf, chatEventsOf, sendReply, useChatEvents } from "./chatFeed";
 import { transcriptOf } from "./chat";
 import { clockTime } from "./text";
 import { POLL_INTERVAL_MS } from "./useAnswer";
 
-const SESSION = "11111111-2222-3333-4444-555555555555";
 const START = "2026-01-01T10:00:00Z";
 const LATER = "2026-01-01T10:05:00Z";
 const runOf = (entries: RunEntryWire[], extra: Partial<RunWire> = {}): RunWire => ({ startedAt: START, elapsedSeconds: 0, provider: "claude", entries, ...extra });
@@ -153,72 +153,55 @@ describe("useChatEvents", () => {
   });
 });
 
-describe("sendReply", () => {
-  it("Given a session When replying Then the text is posted to its reply endpoint", async () => {
+describe("askedOf", () => {
+  it.each([
+    ["no question", [{ kind: "message", text: "Working" }], false],
+    ["a question followed by a tool call", [{ kind: "question", text: "Which?", at: START }, { kind: "tools", tools: [] }], true],
+    ["a question already replied to", [{ kind: "question", text: "Which?", at: START }, { kind: "reply", text: "This", at: LATER }], false],
+  ] as [string, RunEntryWire[], boolean][])("Given a run with %s When asked whether it waits for the person Then it says %s", (_name, entries, asked) => {
     // Given
-    const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 202 }));
+    const run = runOf(entries);
 
     // When
-    const result = await sendReply(SESSION, "accept all", fetcher as unknown as typeof fetch);
+    const result = askedOf(run);
+
+    // Then
+    expect(result).toBe(asked);
+  });
+});
+
+describe("sendReply", () => {
+  const noStreams: StreamFactory = () => ({ onopen: null, onmessage: null, onerror: null, close: () => {} });
+  const apiAnswering = (answer: () => Promise<Response>) => {
+    const fetcher = vi.fn<Fetcher>(answer);
+    return { api: createApi(fetcher, noStreams), fetcher };
+  };
+
+  it("Given a waiting agent When replying Then the text is posted to its reply endpoint and the reply is sent", async () => {
+    // Given
+    const { api, fetcher } = apiAnswering(async () => new Response(null, { status: 202 }));
+
+    // When
+    const result = await sendReply(api, "C-7", "review", 2, "accept all");
 
     // Then
     expect(result).toEqual({ ok: true });
-    expect(fetcher).toHaveBeenCalledWith(`/api/chat/${SESSION}/reply`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "accept all" }) });
+    const [path, init] = fetcher.mock.calls[0]!;
+    expect([init?.method, path, init?.body]).toEqual(["POST", "/api/work-items/C-7/agents/review/2/reply", JSON.stringify({ text: "accept all" })]);
   });
 
-  it("Given a busy agent When replying Then the refusal is explained", async () => {
+  it.each([
+    ["a 409", async () => new Response(null, { status: 409 }), "Not sent: the agent is not waiting for a reply."],
+    ["a network error", async () => Promise.reject(new TypeError("network down")), "Not sent: the server could not be reached. Try again."],
+    ["an unexpected status", async () => new Response(null, { status: 500 }), "Not sent: the server could not take the reply. Try again."],
+  ])("Given the server answers %s When replying Then the reply is not sent and why is said", async (_name, answer, message) => {
     // Given
-    const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 409 }));
+    const { api } = apiAnswering(answer);
 
     // When
-    const result = await sendReply(SESSION, "x", fetcher as unknown as typeof fetch);
+    const result = await sendReply(api, "C-7", "review", 2, "x");
 
     // Then
-    expect(result).toEqual({ ok: false, message: "The agent is busy or the session has ended." });
-  });
-
-  it("Given something that is not a session id When replying Then nothing is sent", async () => {
-    // Given
-    const fetcher = vi.fn();
-
-    // When
-    const result = await sendReply("../../etc", "x", fetcher as unknown as typeof fetch);
-
-    // Then
-    expect(result.ok).toBe(false);
-    expect(fetcher).not.toHaveBeenCalled();
-  });
-
-  it("Given too many running sessions When replying Then the 429 refusal is explained", async () => {
-    // Given
-    const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 429 }));
-
-    // When
-    const result = await sendReply(SESSION, "x", fetcher as unknown as typeof fetch);
-
-    // Then
-    expect(result).toEqual({ ok: false, message: "Too many sessions are running at once. Try again in a moment." });
-  });
-
-  it("Given an unexpected status When replying Then the generic failure is reported", async () => {
-    // Given
-    const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 500 }));
-
-    // When
-    const result = await sendReply(SESSION, "x", fetcher as unknown as typeof fetch);
-
-    // Then
-    expect(result).toEqual({ ok: false, message: "Couldn't send. Try again." });
-  });
-
-  it("Given a network error When replying Then the generic failure is reported", async () => {
-    // Given
-    const fetcher = vi.fn().mockRejectedValue(new TypeError("network down"));
-
-    // When
-    const result = await sendReply(SESSION, "x", fetcher as unknown as typeof fetch);
-
-    // Then
-    expect(result).toEqual({ ok: false, message: "Couldn't send. Try again." });
+    expect(result).toEqual({ ok: false, message });
   });
 });
