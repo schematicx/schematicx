@@ -3,7 +3,7 @@ import { parseRoute } from "../router";
 import type { FactoryLayout } from "../types";
 import { fakeApi, sameServer } from "./fakeApi";
 import { WORK_ITEMS } from "./sample";
-import { oldScenes, type OldScene } from "./oldWorld";
+import { OLD_FACTORIES, oldScenes, oldWorkItems, type OldScene } from "./oldWorld";
 
 const MOVED: FactoryLayout = { pos: { review: [40, 220] }, lines: {} };
 
@@ -69,6 +69,18 @@ describe("fakeApi work items by page", () => {
         "minimal #9", "minimal #12", "minimal #14",
       ].toSorted(),
     );
+  });
+
+  it("Given the fixtures page on #inbox When its work items and factories are read Then they are the old world's", async () => {
+    // Given
+    const hash = "#inbox";
+
+    // When
+    const { items, floors } = await listed(hash);
+
+    // Then
+    expect(floors).toEqual(OLD_FACTORIES.map((factory) => factory.key));
+    expect(items).toEqual(oldWorkItems([]).map((item) => `${item.factory} #${item.issue}`));
   });
 
   it("Given the fixtures page on #overview When its work items and factories are read Then they are Go's sample", async () => {

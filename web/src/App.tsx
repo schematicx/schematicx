@@ -2,7 +2,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Api, FactoriesResult, WorkItemsResult } from "./api";
 import { Gate } from "./Gate";
-import { Sidebar, type FactoryPageId } from "./components/Sidebar";
+import { FACTORY_NAME, Sidebar, type FactoryPageId } from "./components/Sidebar";
 import { SidebarToggle } from "./components/SidebarToggle";
 import { WorkItemPage } from "./components/WorkItemPage";
 import { AgentChat } from "./components/AgentChat";
@@ -33,7 +33,7 @@ import { overviewHash, overviewRouteFromHash } from "./lib/overviewRoute";
 import { PULL_REQUESTS_START, pullRequestsHash, pullRequestsRouteFromHash } from "./lib/pullRequestsRoute";
 import { ACTIVITY_START, activityHash, activityRouteFromHash } from "./lib/activityRoute";
 import { periodStart } from "./lib/activity";
-import { searchInbox } from "./lib/inbox";
+import { inboxItems } from "./lib/inbox";
 import { findFromHash, hashWithFind } from "./lib/search";
 import { useNarrowViewport, useSidebarLayout } from "./lib/sidebarLayout";
 import { FactoryMapPage } from "./components/FactoryMapPage";
@@ -48,7 +48,6 @@ import "./styles/edit.css";
 import "./styles/metrics.css";
 import "./styles/pull-requests.css";
 import "./styles/activity.css";
-import "./styles/inbox.css";
 
 export { POLL_INTERVAL_MS } from "./lib/useAnswer";
 
@@ -160,19 +159,24 @@ function Activity({ api, lists }: { api: Api; lists: Lists }) {
   );
 }
 
+// A row of the Inbox is a jump, so the work item's breadcrumb and Esc lead to Work items, as from the Issues list.
+const JUMP_ORIGIN: WorkItemOrigin = { page: "issues", factory: null };
+
 function Inbox({ lists, query }: { lists: Lists; query: string }) {
   const { answer, offline } = lists.workItems;
-  const factories = lists.factories;
   if (!answer) return offline ? <OfflineBanner /> : null;
+  const factories = lists.factories.answer?.factories ?? [];
   return (
     <InboxPage
-      rows={searchInbox(answer.list.inbox, query)}
-      factories={factories.answer?.factories ?? []}
+      items={inboxItems(issueWorkItems(answer.list.wire, factories), query)}
+      factories={factories}
       query={query}
       onQuery={(q) => {
         window.location.hash = q ? `#inbox/q=${encodeURIComponent(q)}` : "#inbox";
       }}
-      now={Date.now()}
+      onOpen={(_factory, id) => {
+        window.location.hash = `#work-item/${encodeURIComponent(id)}${originSegments(JUMP_ORIGIN)}`;
+      }}
     />
   );
 }
@@ -230,8 +234,26 @@ function NotFound() {
   );
 }
 
+const isTypingTarget = (target: EventTarget | null) =>
+  target instanceof Element && (target.matches("input, textarea, select") || target.closest('[contenteditable]:not([contenteditable="false"])') !== null);
+
+// On window, so a document listener that takes the key first (a menu, the drawer) can mark it handled.
+function useEscapeTo(hash: string) {
+  useEffect(() => {
+    const back = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented || isTypingTarget(event.target)) return;
+      if (document.querySelector('[role="menu"], [role="listbox"]') !== null) return;
+      event.preventDefault();
+      window.location.hash = hash;
+    };
+    window.addEventListener("keydown", back);
+    return () => window.removeEventListener("keydown", back);
+  }, [hash]);
+}
+
 function WorkItem({ api, id, trail }: { api: Api; id: string; trail: Trail }) {
   const { answer, offline, reload } = useAnswer(useCallback(() => api.getWorkItem(id), [api, id]));
+  useEscapeTo(originHash(trail.origin));
   // The stream ends with the run's done or failed status; a Retry runs the item again, so it opens a new one.
   const [streamsOpened, setStreamsOpened] = useState(0);
   const reopen = useCallback(async () => {
@@ -488,7 +510,7 @@ function pageTitle(route: Route): string | null {
     case "activity":
       return "Activity";
     case "inbox":
-      return "Inbox";
+      return null;
     default:
       return "Work items";
   }
@@ -535,6 +557,13 @@ function Pages({ api }: { api: Api }) {
   const usage = useUsage(route.page === "metrics", api);
   const lists = useLists(api);
   const list = lists.workItems.answer?.list;
+  const inboxCount = list ? inboxItems(issueWorkItems(list.wire, lists.factories.answer?.factories ?? [])).length : 0;
+  useEffect(() => {
+    document.title = inboxCount > 0 ? `(${inboxCount}) ${FACTORY_NAME}` : FACTORY_NAME;
+  }, [inboxCount]);
+  // The Inbox reopens with the search it was left with.
+  const inboxQuery = useRef("");
+  if (route.page === "inbox") inboxQuery.current = route.params.q ?? "";
   const layout = useSidebarLayout();
   const narrow = useNarrowViewport();
   const sidebarHidden = layout.collapsed || narrow;
@@ -586,7 +615,7 @@ function Pages({ api }: { api: Api }) {
     <div className="app">
       <Sidebar
         workItems={list?.items.map((workItem) => ({ factory: workItem.factory, workItem })) ?? []}
-        inboxCount={list?.inbox.length ?? 0}
+        inboxCount={inboxCount}
         width={layout.width}
         collapsed={sidebarHidden && !drawer}
         drawer={drawer}
@@ -595,7 +624,7 @@ function Pages({ api }: { api: Api }) {
         onResetWidth={layout.resetWidth}
         page={sidebarPage(route)}
         onPage={(next) => {
-          const hash = PAGE_HASHES[next];
+          const hash = next === "inbox" && inboxQuery.current !== "" ? `#inbox/q=${encodeURIComponent(inboxQuery.current)}` : PAGE_HASHES[next];
           if (hash !== null) go(hash);
         }}
         floors={lists.factories.answer?.factories ?? []}

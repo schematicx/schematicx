@@ -1,119 +1,177 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
-import type { InboxRow } from "../lib/inbox";
-import type { FactoryWire, WorkItemWire } from "../types";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { OLD_FACTORIES as FACTORIES, oldWorkItems } from "../fixtures/oldWorld";
+import type { WorkItem } from "../issueTypes";
+import { inboxItems } from "../lib/inbox";
+import { issueWorkItems } from "../lib/issueItems";
 import { InboxPage } from "./InboxPage";
 
 afterEach(cleanup);
 
-const NOW = Date.parse("2026-12-03T12:00:00Z");
+const NOW = 1_000_000_000_000;
+const world = () => issueWorkItems(oldWorkItems([]), FACTORIES);
+const everyWaiting = () => inboxItems(world());
+const firstWorkItem = () => world()[0]!.workItem;
 
-const FULL: FactoryWire = { key: "full", name: "Full", letter: "F", color: "rgb(10, 140, 90)", stations: [], pendingEdits: [] };
+const show = (onOpen = vi.fn(), items = everyWaiting()) => {
+  render(<InboxPage items={items} factories={FACTORIES} onOpen={onOpen} query="" onQuery={() => undefined} now={NOW} />);
+  return onOpen;
+};
 
-function row(id: string, issue: number, line: string, startedAt: string, factory = "full"): InboxRow {
-  const workItem: WorkItemWire = {
-    id, issue, title: `Work item ${id}`, repo: "acme/billing", factory, station: "Build", status: "failed", startedAt,
-  };
-  return { workItem, line, since: Date.parse(startedAt) };
-}
+describe("InboxPage", () => {
+  it("Given waiting tickets When the Inbox shows Then its top bar reads only Inbox and no big page title is drawn", () => {
+    // Given
+    const items = everyWaiting();
 
-test("Given two inbox rows When the page renders Then each row shows its issue number, title, line and age in the given order", () => {
-  // Given
-  const rows = [
-    row("w-2", 58, "Work item w-2 stopped at Build.", "2026-12-03T09:00:00Z"),
-    row("w-1", 41, "Work item w-1 is waiting for your answer.", "2026-12-01T12:00:00Z"),
-  ];
+    // When
+    show(vi.fn(), items);
 
-  // When
-  render(<InboxPage rows={rows} factories={[FULL]} query="" onQuery={() => {}} now={NOW} />);
+    // Then
+    expect(screen.getByTestId("top-bar").textContent).toBe("Inbox");
+    expect(screen.getByTestId("page-inbox").querySelector(".page-title")).toBeNull();
+  });
 
-  // Then
-  const shown = within(screen.getByTestId("inbox-list"))
-    .getAllByTestId(/^inbox-row-/)
-    .map((r) => [r.querySelector(".ib-title")?.textContent, within(r).getByTestId(/^inbox-line-/).textContent, within(r).getByTestId(/^inbox-age-/).textContent]);
-  expect(shown).toEqual([
-    ["#58 Work item w-2", "Work item w-2 stopped at Build.", "3h ago"],
-    ["#41 Work item w-1", "Work item w-1 is waiting for your answer.", "2d ago"],
-  ]);
-});
+  it("Given a search typed in the Inbox When the field changes Then the page reports the new query", () => {
+    // Given
+    const onQuery = vi.fn();
+    render(<InboxPage items={everyWaiting()} factories={FACTORIES} onOpen={() => undefined} query="" onQuery={onQuery} now={NOW} />);
 
-test("Given an inbox row When the page renders Then the row links to its work item", () => {
-  // Given
-  const rows = [row("w-7", 119, "Work item w-7 stopped at Build.", "2026-12-03T09:00:00Z")];
+    // When
+    fireEvent.change(screen.getByTestId("inbox-search"), { target: { value: "seat" } });
 
-  // When
-  render(<InboxPage rows={rows} factories={[FULL]} query="" onQuery={() => {}} now={NOW} />);
+    // Then
+    expect(onQuery).toHaveBeenCalledWith("seat");
+  });
+  it("Given a waiting work item C-70 without an issue When the Inbox shows Then its row, keyed by its ref, reads its ref and title with no issue link", () => {
+    // Given
+    const run = { ...firstWorkItem(), id: "70", ref: "C-70", links: [], number: undefined, title: "Tidy the copy" };
 
-  // Then
-  expect(screen.getByTestId("inbox-row-w-7").getAttribute("href")).toBe("#work-item/w-7");
-});
+    // When
+    render(<InboxPage items={inboxItems([{ factory: "core", workItem: run }])} factories={FACTORIES} onOpen={() => undefined} query="" onQuery={() => undefined} now={NOW} />);
 
-test("Given no inbox rows When the page renders Then it says Nothing waiting for you and lists no rows", () => {
-  // Given
-  const rows: InboxRow[] = [];
+    // Then
+    expect(screen.getByTestId("inbox-row-C-70").querySelector(".list-title")!.textContent).toBe("C-70 Tidy the copy");
+    expect(screen.queryByRole("link")).toBeNull();
+  });
 
-  // When
-  render(<InboxPage rows={rows} factories={[FULL]} query="" onQuery={() => {}} now={NOW} />);
+  it("Given a waiting work item C-3 from issue o/r#57 When the Inbox shows Then its row reads C-3 and the #57 link beside it opens the issue", () => {
+    // Given
+    const url = "https://github.com/o/r/issues/57";
+    const item = { ...firstWorkItem(), status: "needs-input" as const, ref: "C-3", number: 57, links: [{ tracker: "github", key: "o/r#57", url }] };
 
-  // Then
-  expect(screen.getByTestId("inbox-empty").textContent).toBe("Nothing waiting for you.");
-  expect(screen.queryAllByTestId(/^inbox-row-/)).toEqual([]);
-});
+    // When
+    render(<InboxPage items={inboxItems([{ factory: "core", workItem: item }])} factories={FACTORIES} onOpen={() => undefined} query="" onQuery={() => undefined} now={NOW} />);
 
-test("Given one inbox row When the page renders Then the empty state does not show", () => {
-  // Given
-  const rows = [row("w-7", 119, "Work item w-7 stopped at Build.", "2026-12-03T09:00:00Z")];
+    // Then
+    expect(screen.getByTestId("inbox-row-C-3").querySelector(".id")!.textContent).toBe("C-3");
+    expect(screen.getByRole("link", { name: "#57" }).getAttribute("href")).toBe(url);
+  });
 
-  // When
-  render(<InboxPage rows={rows} factories={[FULL]} query="" onQuery={() => {}} now={NOW} />);
+  it("Given waiting tickets When the Inbox shows Then its filter row holds the search alone, with no picker and no sort button", () => {
+    // Given
+    const items = everyWaiting();
 
-  // Then
-  expect(screen.queryByTestId("inbox-empty")).toBeNull();
-});
+    // When
+    show(vi.fn(), items);
 
-test("Given a row of factory full When the page renders Then its icon shows Full's letter on Full's colour", () => {
-  // Given
-  const rows = [row("w-7", 119, "Work item w-7 stopped at Build.", "2026-12-03T09:00:00Z", "full")];
+    // Then
+    const row = screen.getByTestId("filter-row");
+    expect([
+      row.contains(screen.getByTestId("inbox-search")),
+      (screen.getByTestId("inbox-search") as HTMLInputElement).placeholder,
+      row.querySelectorAll(".fr-pick").length,
+      row.querySelectorAll(".fr-sort").length,
+    ]).toEqual([true, "Search the inbox", 0, 0]);
+  });
 
-  // When
-  render(<InboxPage rows={rows} factories={[FULL]} query="" onQuery={() => {}} now={NOW} />);
+  it("Given focus on the body When / is pressed Then the Inbox search is focused and no / is typed", () => {
+    // Given
+    show();
 
-  // Then
-  const icon = within(screen.getByTestId("inbox-row-w-7")).getByTestId("inbox-factory-w-7");
-  expect([icon.textContent, icon.style.background]).toEqual(["F", "rgb(10, 140, 90)"]);
-});
+    // When
+    const typed = fireEvent.keyDown(document.body, { key: "/" });
 
-test("Given a row whose factory is not in the list When the page renders Then its icon falls back to the key's first letter with no colour", () => {
-  // Given
-  const rows = [row("w-8", 120, "Work item w-8 stopped at Build.", "2026-12-03T09:00:00Z", "bugs")];
+    // Then
+    const search = screen.getByTestId("inbox-search") as HTMLInputElement;
+    expect([typed, document.activeElement === search, search.value]).toEqual([false, true, ""]);
+  });
 
-  // When
-  render(<InboxPage rows={rows} factories={[FULL]} query="" onQuery={() => {}} now={NOW} />);
+  it("Given waiting tickets of two factories When shown Then each row has the letter of its factory", () => {
+    // Given
+    const items = everyWaiting();
 
-  // Then
-  const icon = screen.getByTestId("inbox-factory-w-8");
-  expect([icon.textContent, icon.style.background]).toEqual(["B", ""]);
-});
+    // When
+    show(vi.fn(), items);
 
-test("Given a search with no matching rows When the page renders Then it says no work items match the search instead of nothing waiting", () => {
-  // Given
-  const rows: InboxRow[] = [];
+    // Then
+    const bugs = screen.getByTestId("inbox-row-B-57").querySelector<HTMLElement>(".ficon")!;
+    const core = screen.getByTestId("inbox-row-C-42").querySelector<HTMLElement>(".ficon")!;
+    expect(bugs.textContent).toBe("B");
+    expect(core.textContent).toBe("C");
+  });
 
-  // When
-  render(<InboxPage rows={rows} factories={[FULL]} query=" zzz " onQuery={() => {}} now={NOW} />);
+  it("Given a row of the bugs factory When clicked Then the page reports that factory and the ticket id", () => {
+    // Given
+    const onOpen = show();
 
-  // Then
-  expect(screen.getByTestId("inbox-empty").textContent).toBe("No work items match “zzz”");
-});
+    // When
+    fireEvent.click(screen.getByTestId("inbox-row-B-57"));
 
-test("Given the inbox When the person types in the search field Then the page hands on the typed text", () => {
-  // Given
-  const typed: string[] = [];
-  render(<InboxPage rows={[]} factories={[FULL]} query="" onQuery={(q) => typed.push(q)} now={NOW} />);
+    // Then
+    expect(onOpen).toHaveBeenCalledWith("bugs", "B-57");
+  });
 
-  // When
-  fireEvent.change(screen.getByRole("textbox", { name: "Search the inbox" }), { target: { value: "csv" } });
+  it("Given a held ticket with a reason When shown Then its row names the blocker", () => {
+    // Given
+    const held = {
+      id: "t10", number: 10, ref: "C-10", links: [], title: "Prorate", repo: "o/r", route: [], currentStation: "build", currentTitle: "Build",
+      status: "held" as const, since: 0, agents: [], pullRequests: [], subIssues: [], stations: {},
+      heldReason: "acme/api#10 (closed as not planned)",
+    };
+    const items = inboxItems([{ factory: "core", workItem: held }]);
 
-  // Then
-  expect(typed).toEqual(["csv"]);
+    // When
+    render(<InboxPage items={items} factories={FACTORIES} onOpen={() => undefined} query="" onQuery={() => undefined} now={NOW} />);
+
+    // Then
+    expect(screen.getByTestId("inbox-row-C-10").textContent).toContain("acme/api#10");
+  });
+
+  it("Given the closed scene with ticket 64 closed as not planned at a failed station When the Inbox renders Then 64 is not listed and the failed 39 is", () => {
+    // Given
+    const closed: WorkItem = {
+      ...firstWorkItem(), id: "C-64", ref: "C-64", number: 64, title: "Drop the legacy importer", currentStation: "build", currentTitle: "Build",
+      status: "closed", closedReason: "not_planned", stations: { build: { state: "failed" } }, failReason: "check failed",
+    };
+    const tickets = [...world(), { factory: "core", workItem: closed }];
+
+    // When
+    render(<InboxPage items={inboxItems(tickets)} factories={FACTORIES} onOpen={() => undefined} query="" onQuery={() => undefined} now={NOW} />);
+
+    // Then
+    expect([screen.queryByTestId("inbox-row-C-64"), screen.queryByTestId("inbox-row-C-39") !== null]).toEqual([null, true]);
+  });
+
+  it("Given no waiting tickets When shown Then it says nothing is waiting and shows no row", () => {
+    // Given
+    const items: ReturnType<typeof inboxItems> = [];
+
+    // When
+    render(<InboxPage items={items} factories={FACTORIES} onOpen={() => undefined} query="" onQuery={() => undefined} />);
+
+    // Then
+    expect(screen.getByTestId("inbox-empty").textContent).toBe("Nothing waiting for you.");
+    expect(screen.queryAllByTestId(/^inbox-row-/)).toHaveLength(0);
+  });
+
+  it("Given a search that matches no waiting ticket When shown Then the empty message says no work items match the search", () => {
+    // Given
+    const query = " qqq ";
+
+    // When
+    render(<InboxPage items={[]} factories={FACTORIES} onOpen={() => undefined} query={query} onQuery={() => undefined} />);
+
+    // Then
+    expect(screen.getByTestId("inbox-empty").textContent).toBe("No work items match “qqq”");
+  });
 });

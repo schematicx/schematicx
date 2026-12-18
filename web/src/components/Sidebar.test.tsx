@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkItemStatus, WorkItemSummary as WorkItem } from "../data/types";
 import type { FactoryWire as Factory } from "../types";
-import type { FactoryWorkItem } from "../lib/inbox";
+import type { FactoryWorkItem } from "../lib/search";
 import { MAX_WIDTH } from "../lib/sidebarLayout";
 import { Sidebar } from "./Sidebar";
 

@@ -29,7 +29,8 @@ button { font: inherit; }
 /* The frame's top bar lies over the page, whose own content starts 48px down. */
 .app-main > .top-bar { position: absolute; top: 0; left: 0; right: 0; z-index: 2; }
 .app-main:has(> .ticket-header) > .top-bar,
-.app-main:has(> .ticket-header) > .ov-page > .top-bar { padding-left: 52px; }
+.app-main:has(> .ticket-header) > .ov-page > .top-bar,
+.app-main:has(> .ticket-header) > .page > .top-bar { padding-left: 52px; }
 
 /* ---- shared: the 48px top bar and breadcrumbs */
 .bar {

@@ -16,15 +16,35 @@ const AGENT_STATE: Record<WorkItemWire["status"], AgentState> = { running: "runn
 
 // Go's list names only the current agent's number, so the station's earlier agents stand in as done ones; the Issues
 // page reads no more of them than their count and numbers.
-function currentStationAgents(wire: WorkItemWire, since: number): AgentView[] {
+function currentStationAgents(wire: WorkItemWire, status: WorkItemWire["status"], since: number): AgentView[] {
   const count = wire.agentNumber ?? 0;
   return Array.from({ length: count }, (_, i) => ({
     station: wire.station,
     number: i + 1,
     session: "",
-    state: i + 1 === count ? AGENT_STATE[wire.status] : "done",
+    state: i + 1 === count ? AGENT_STATE[status] : "done",
     startedAt: since,
   }));
+}
+
+// An answered question waits only for its agent to resume on the reply, so the work item runs; a spawn's question
+// leaves Go's work item running, where the old snapshot had it need input.
+function statusOf(wire: WorkItemWire): WorkItemWire["status"] {
+  if (wire.status === "needs-input" && wire.replied === true) return "running";
+  if (wire.status === "running" && wire.askingStation !== undefined) return "needs-input";
+  return wire.status;
+}
+
+// The old snapshot told a spawn's question by its station waiting while the spawner's runs, with the spawned agent
+// listed there.
+function askingSpawn(wire: WorkItemWire, asking: string, since: number): Pick<WorkItem, "stations" | "agents"> {
+  return {
+    stations: { [wire.station]: { state: "running" }, [asking]: { state: "waiting" } },
+    agents: [
+      ...currentStationAgents(wire, "running", since),
+      { station: asking, number: 1, session: "", state: "waiting", startedAt: since, parent: { station: wire.station, number: wire.agentNumber ?? 1 } },
+    ],
+  };
 }
 
 function issueLinks(wire: WorkItemWire): WorkItemLink[] {
@@ -35,6 +55,8 @@ function issueLinks(wire: WorkItemWire): WorkItemLink[] {
 // Go's id is the work item's floor ref (C-42). Go sends no sub-issues, spec PR or held blockers in its list, so those
 // stay empty.
 function toWorkItem(wire: WorkItemWire, factory: FactoryWire | undefined): WorkItem {
+  const since = Date.parse(wire.startedAt);
+  const status = statusOf(wire);
   const workItem: WorkItem = {
     id: wire.id,
     ref: wire.id,
@@ -44,15 +66,16 @@ function toWorkItem(wire: WorkItemWire, factory: FactoryWire | undefined): WorkI
     route: factory?.stations.map((s) => s.name) ?? [],
     currentStation: wire.station,
     currentTitle: stationTitle(wire.station),
-    status: wire.status,
-    since: Date.parse(wire.startedAt),
+    status,
+    since,
     stations: {},
-    agents: currentStationAgents(wire, Date.parse(wire.startedAt)),
+    agents: currentStationAgents(wire, status, since),
     pullRequests: wire.pr ? [{ number: wire.pr.number, title: "", url: wire.pr.url, merged: wire.pr.merged === true, spec: false }] : [],
     subIssues: [],
   };
   if (wire.issue !== 0) workItem.number = wire.issue;
-  if (wire.status === "needs-input") workItem.waitingOn = wire.waitingOn ?? "person";
+  if (status === "needs-input") workItem.waitingOn = wire.waitingOn ?? "person";
+  if (status === "needs-input" && wire.askingStation !== undefined) Object.assign(workItem, askingSpawn(wire, wire.askingStation, since));
   if (wire.waitingPr !== undefined) workItem.waitingPr = wire.waitingPr;
   if (wire.failReason !== undefined) workItem.failReason = wire.failReason;
   if (wire.spawnStations !== undefined) workItem.waitingOnSpawns = wire.spawnStations;

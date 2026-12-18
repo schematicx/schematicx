@@ -1,6 +1,11 @@
 import type { WorkItemSummary } from "../data/types";
 import type { FactoryWire, WorkItemWire } from "../types";
-import type { FactoryWorkItem } from "./inbox";
+
+/** A work item tagged with the key of the factory it belongs to. */
+export interface FactoryWorkItem {
+  factory: string;
+  workItem: WorkItemSummary;
+}
 
 const NUMBER = /^#?\d+$/;
 
