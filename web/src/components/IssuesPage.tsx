@@ -1,7 +1,9 @@
+import { useEffect, useRef, useState } from "react";
 import type { WorkItemSummary } from "../data/types";
 import {
   defaultSort,
   factoryCounts,
+  ISSUE_PAGE_SIZE,
   ISSUE_SORTS,
   ISSUE_STATUSES,
   type IssueStatus,
@@ -11,10 +13,12 @@ import {
   issueRows,
   knownFactory,
   knownStation,
+  nextVisibleCount,
   pillOf,
   stationCounts,
   stationMenu,
   statusCounts,
+  visibleRows,
 } from "../lib/issues";
 import type { FactoryWire } from "../types";
 import { FilterRow, type FilterPicker, type FilterSort } from "./FilterRow";
@@ -61,6 +65,33 @@ function IssueRow({ item }: { item: WorkItemSummary }) {
       </span>
       <span className="is-chev" aria-hidden="true">›</span>
     </button>
+  );
+}
+
+function IssueList({ rows, status }: { rows: WorkItemSummary[]; status: IssueStatus }) {
+  const [visible, setVisible] = useState(ISSUE_PAGE_SIZE);
+  const sentinel = useRef<HTMLDivElement>(null);
+  const paged = status === "done" || status === "all";
+  const shown = paged ? visibleRows(rows, visible) : rows;
+  const hasMore = shown.length < rows.length;
+
+  useEffect(() => {
+    const node = sentinel.current;
+    if (!hasMore || !node || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setVisible((count) => nextVisibleCount(count, rows.length));
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMore, visible, rows.length]);
+
+  return (
+    <>
+      {shown.map((item) => (
+        <IssueRow key={item.id} item={item} />
+      ))}
+      {hasMore && <div ref={sentinel} data-testid="issues-more" aria-hidden="true" style={{ height: 1 }} />}
+    </>
   );
 }
 
@@ -185,7 +216,7 @@ export function IssuesPage({ items, factories, route, onRoute }: Props) {
                 <span className="is-empty-sub">{empty.sub}</span>
               </div>
             ) : (
-              rows.map((item) => <IssueRow key={item.id} item={item} />)
+              <IssueList key={status} rows={rows} status={status} />
             )}
           </div>
         </div>

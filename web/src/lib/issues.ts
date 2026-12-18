@@ -77,6 +77,19 @@ export function knownFactory(key: string | null, keys: string[]): string | null 
 
 export type IssueSort = "waiting" | "recent" | "number";
 
+/** Done and All are revealed this many rows at a time, since Done grows without bound. */
+export const ISSUE_PAGE_SIZE = 30;
+
+/** The first `count` rows of a list that is revealed a page at a time. */
+export function visibleRows<T>(rows: T[], count: number): T[] {
+  return rows.slice(0, count);
+}
+
+/** The visible count after one more page, never beyond the rows there are. */
+export function nextVisibleCount(count: number, total: number): number {
+  return Math.min(count + ISSUE_PAGE_SIZE, total);
+}
+
 /** The Sort menu in order. */
 export const ISSUE_SORTS: { key: IssueSort; label: string }[] = [
   { key: "waiting", label: "Longest waiting" },
