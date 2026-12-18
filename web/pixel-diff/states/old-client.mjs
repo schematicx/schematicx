@@ -119,6 +119,7 @@ export const targets = {
     const top = bar ? bar.y + bar.height : main.y;
     return { x: main.x, y: top, width: main.width, height: main.y + main.height - top };
   }, { shared: true }),
+  wholeMain: Object.assign(async (page) => await page.locator("main").first().boundingBox({ timeout: 1000 }).catch(() => null), { shared: true }),
 };
 
 const openFloor = (key) => [{ click: "overviewButton" }, { click: "floor", arg: key }];
@@ -182,7 +183,7 @@ const metricsStation = (name) => [{ click: "metricsStationButton" }, { click: "m
 const EXEMPT = ["accountAvatar", "accountName", "sidebarOrg"];
 
 // The frame alone: the sidebar, its account row and the top bar, with the page's own area below the bar exempted.
-const frameState = (name, state) => ({ ...state, name, exempt: ["pageArea"] });
+const frameState = (name, state, exempt = "pageArea") => ({ ...state, name, exempt: [exempt] });
 
 const states = [
   { name: "overview-default", route: "#overview", expect: "building", steps: [{ click: "overviewButton" }] },
@@ -370,7 +371,8 @@ const states = [
   activityState("activity-empty", "#activity/q=zzz", [{ type: "zzz", into: "activitySearch" }]),
   metricsState("metrics", "#metrics", []),
   frameState("frame-issues", issuesState("issues", "#issues", [])),
-  frameState("frame-overview", { route: "#overview", expect: "building", steps: [{ click: "overviewButton" }] }),
+  // The Overview draws its own bar in both clients (the old Building's crumbs, Go's with its find box): the page's port.
+  frameState("frame-overview", { route: "#overview", expect: "building", steps: [{ click: "overviewButton" }] }, "wholeMain"),
   frameState("frame-metrics", metricsState("metrics", "#metrics", [])),
   metricsState("metrics-7d", "#metrics/period=7d", metricsPeriod("7d")),
   metricsState("metrics-30d", "#metrics/period=30d", metricsPeriod("30d")),
