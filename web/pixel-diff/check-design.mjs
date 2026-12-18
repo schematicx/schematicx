@@ -27,6 +27,7 @@ const KNOWN_DRIFT = {
   // Until the Overview page's port: the running station's w-11 and w-14 chips differ from the design's (0.018%).
   "overview": 0.03,
   "overview-station": 0.03,
+  // Until the factory editor's port: the same running-station chips on its map (0.018%).
   "edit-saved": 0.03,
 };
 
