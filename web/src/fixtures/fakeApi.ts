@@ -340,22 +340,24 @@ function quietStreams(failing: boolean): StreamFactory {
   };
 }
 
+const OLD_WORLD_PAGES = ["issues", "inbox"];
+
 /**
  * The server as the fixtures page shows it: signed out on `#token…`, and signing in as `state=` says.
- * On `#issues` GET /api/work-items and GET /api/factories answer the old client's fixture world (oldWorkItems on the
- * floors OLD_FACTORIES), so the Issues page matches design/refs/old-client.html. The ported compare opens the page
- * with no route and clicks the Issues link, and the page builds a new server on every hashchange unless sameServer
- * holds, so the click gets it.
+ * On `#issues` and `#inbox` GET /api/work-items and GET /api/factories answer the old client's fixture world
+ * (oldWorkItems on the floors OLD_FACTORIES), so the Issues page and the Inbox match design/refs/old-client.html. The
+ * ported compare opens the page with no route and clicks the Issues link or the Inbox tile, and the page builds a new
+ * server on every hashchange unless sameServer holds, so the click gets it.
  * The old world's `scenes` vary it there as the old page's do: `agents` puts #118's second Review agent to work.
  * Every other page answers the Go sample, as goSampleApi does.
  */
 export function fakeApi(route: Route, scenes: readonly OldScene[] = []): Api {
-  return route.page === "issues" ? fakeServer(route, "old", scenes) : fakeServer(route, "go");
+  return OLD_WORLD_PAGES.includes(route.page) ? fakeServer(route, "old", scenes) : fakeServer(route, "go");
 }
 
 /**
- * The server with Go's sample on every page, `#issues` included.
- * The flag `empty` empties the work items list (on `#issues` too); `github-error` makes GitHub unreadable; `scheduled`
+ * The server with Go's sample on every page, `#issues` and `#inbox` included.
+ * The flag `empty` empties the work items list (on `#issues` and `#inbox` too); `github-error` makes GitHub unreadable; `scheduled`
  * adds a scheduled work item at the top of the list. On `#issues` and `#inbox` the list also holds WAITING_ITEM, so every
  * status has a row.
  * `#work-item/<id>` answers from the sample's work item details, 404 for any other id, and each agent with the

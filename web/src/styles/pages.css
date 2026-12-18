@@ -120,6 +120,11 @@
   /* Chromium breaks a kerned run of one letter 1px wider than the box; unkerned it fits. */
   font-kerning: none;
 }
+/* The old Inbox's message starts at the list's left edge, not centred as app.css centres every .empty. */
+.ib-page .empty {
+  display: block;
+  text-align: left;
+}
 .list-row {
   display: flex;
   align-items: center;

@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react';
  *   #work-item/w-13                      #work-item/w-13/agent=build  #work-item/w-13/agent=build/offline
  *   #work-item/w-6/agent=build/scroll=mid
  *   #prs[/state=all][/factory=full][/q=csv][/sort=oldest][/status-menu]...   (read in full by pullRequestsRouteFromHash)
- *   #inbox                               #inbox/empty  #inbox/q=prorate
+ *   #inbox                               #inbox/empty  #inbox/q=snap
  *   #overview                            #overview/factory=full  #overview/factory=full/station=triage
  *   #issues[/state=need|fail|run|done][/q=<text>][/floor=<key>][/station=<name>][/sort=waiting|recent|number]
  *     [/sort-menu][/station-menu][/status-menu][/floor-menu]                 (read in full by issuesRouteFromHash)
@@ -116,9 +116,9 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: "issues-station-menu", hash: "#issues/station-menu", shows: "The Station menu open: All stations, then every factory's agent stations once each, in factory then route order, each with its count under All; the wait station Approval is left out." },
   { name: "issues-sort-menu", hash: "#issues/sort-menu", shows: "The Sort menu open: Longest waiting (checked, All's own sort), Newest and Number." },
   { name: "issues-empty", hash: "#issues/empty", shows: "No work items: “No work items yet”." },
-  { name: 'inbox', hash: '#inbox', shows: 'The Inbox: the work items waiting for the person, newest first: one waiting for an answer and two failed.' },
+  { name: 'inbox', hash: '#inbox', shows: 'The Inbox of the old world: the work items waiting for the person, newest first: three waiting for an answer or a merge and one failed.' },
   { name: 'inbox-empty', hash: '#inbox/empty', shows: 'An empty Inbox: “Nothing waiting for you.”' },
-  { name: 'inbox-search', hash: '#inbox/q=prorate', shows: 'The Inbox searched by title: only the failed “Prorate seat changes mid-cycle”.' },
+  { name: 'inbox-search', hash: '#inbox/q=snap', shows: 'The Inbox searched by title: only the failed “Snap guides between frames”.' },
   { name: 'prs', hash: '#prs', shows: 'The Pull requests page: the open PRs of every factory, newest first, one waiting for you to merge.' },
   { name: 'prs-all', hash: '#prs/state=all', shows: 'Every PR, the merged one too.' },
   { name: 'prs-factory', hash: '#prs/factory=minimal', shows: 'Only the Minimal factory’s open PRs, Factory Minimal.' },
