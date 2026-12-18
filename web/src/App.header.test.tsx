@@ -57,6 +57,32 @@ describe("the breadcrumb", () => {
     expect(await screen.findByTestId("page-work-item")).toBeTruthy();
   });
 
+  it("Given a work item opened from Activity When the breadcrumb's first crumb is clicked Then Activity shows again", async () => {
+    // Given
+    renderFixtures("#activity");
+    fireEvent.click((await screen.findAllByTestId("activity-row"))[0]!);
+    const first = await within(await screen.findByTestId("breadcrumb")).findByText("Activity");
+
+    // When
+    fireEvent.click(first);
+
+    // Then
+    expect(window.location.hash).toBe("#activity");
+    expect((await screen.findAllByTestId("activity-row")).length).toBeGreaterThan(0);
+  });
+
+  it("Given a work item opened from Pull requests When its agent's chat is opened Then the breadcrumb still starts at Pull requests", async () => {
+    // Given
+    renderFixtures("#work-item/w-1/back=prs");
+
+    // When
+    fireEvent.click(await screen.findByTestId("open-agent"));
+
+    // Then
+    await screen.findByTestId("agent-title");
+    expect(crumbTexts()[0]).toBe("Pull requests");
+  });
+
   it("Given an address with no work item When it opens Then the breadcrumb reads Work items › Not found", async () => {
     // Given
     const hash = "#work-item/w-999";

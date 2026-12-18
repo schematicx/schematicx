@@ -77,7 +77,7 @@ function PullRequestRowView({ row, now }: { row: PullRequestRow; now: number }) 
         <span className="pr-sub">
           <span className="pr-state" data-testid={`pr-state-${workItem.id}`}>{stateText(row)}</span>
           <span className="pr-dot"> · </span>
-          <a className="pr-work-item" data-testid={`pr-work-item-${workItem.id}`} href={`#work-item/${workItem.id}`}>
+          <a className="pr-work-item" data-testid={`pr-work-item-${workItem.id}`} href={`#work-item/${workItem.id}/back=prs`}>
             {workItem.title}
           </a>
         </span>

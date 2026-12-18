@@ -92,7 +92,7 @@ test("Given a PR row When the page renders Then it links to the PR on GitHub in 
     "https://github.com/acme/billing/pull/58",
     "_blank",
     "noopener noreferrer",
-    "#work-item/w-2",
+    "#work-item/w-2/back=prs",
   ]);
 });
 

@@ -208,7 +208,7 @@ test("Given an unknown factory key When its map opens on the fixtures Then it sa
   expect((await screen.findByTestId("factory-not-found")).textContent).toContain("No such factory");
 });
 
-test("Given a work item address back to the full factory's map When it opens Then its breadcrumb starts with Full, leading to that map", async () => {
+test("Given a work item address back to the full factory's map When it opens Then its breadcrumb goes through Full floor, leading to that map", async () => {
   // Given
   const hash = "#work-item/w-13/back=overview/factory=full";
 
@@ -216,7 +216,8 @@ test("Given a work item address back to the full factory's map When it opens The
   renderFixtures(hash);
 
   // Then
-  await waitFor(() => expect(screen.getByTestId("crumb-factory").textContent).toBe("Full"));
+  await waitFor(() => expect(screen.getByTestId("crumb-factory").textContent).toBe("Full floor"));
+  expect(screen.getByTestId("crumb-overview").textContent).toBe("Factory Overview");
   fireEvent.click(screen.getByTestId("crumb-factory"));
   expect(window.location.hash).toBe("#overview/factory=full");
 });

@@ -49,9 +49,9 @@ function agentsOf(item: WorkItemDetail): AgentSummary[] {
   return item.agents.length > 0 ? item.agents : [currentAgent(item)];
 }
 
-/** The address of the agent's chat on the work item's page. */
-export function agentHref(item: WorkItemDetail, agent: AgentSummary): string {
-  return `#work-item/${item.id}/agent=${agentParam(agentsOf(item), agent)}`;
+/** The address of the agent's chat on the work item's page; `origin` holds the segments naming where it was opened from. */
+export function agentHref(item: WorkItemDetail, agent: AgentSummary, origin = ""): string {
+  return `#work-item/${item.id}/agent=${agentParam(agentsOf(item), agent)}${origin}`;
 }
 
 const isAgent = (agent: AgentSummary, key: { station: string; number: number }) =>
@@ -70,7 +70,7 @@ function spawnerOrder(agents: AgentSummary[]): AgentSummary[] {
 }
 
 /** The work item's Timeline: one row per station visit, oldest first, then a Done row once the work item is done. */
-export function timelineOf(item: WorkItemDetail, { unfolded = false } = {}): Timeline {
+export function timelineOf(item: WorkItemDetail, { unfolded = false, origin = "" } = {}): Timeline {
   const agents = agentsOf(item);
   const folded = unfolded || agents.length <= TIMELINE_FOLD_LIMIT ? 0 : agents.length - TIMELINE_FOLD_LIMIT;
   const rows: TimelineRow[] = spawnerOrder(agents)
@@ -79,7 +79,7 @@ export function timelineOf(item: WorkItemDetail, { unfolded = false } = {}): Tim
       const row: TimelineRow = {
         kind: "visit",
         key: `${agent.station}-${agent.number}`,
-        href: agentHref(item, agent),
+        href: agentHref(item, agent, origin),
         when: agent.startTime,
         name: agentLabel(agents, agent),
         status: agent.status,

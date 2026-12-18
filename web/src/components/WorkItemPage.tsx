@@ -7,18 +7,12 @@ import { CheckIcon, Chevron } from './Icons';
 import { Timeline } from './Timeline';
 
 /** The address of the chat of the work item's current agent. */
-export function chatHref(item: WorkItemDetail) {
-  return agentHref(item, currentAgent(item));
+export function chatHref(item: WorkItemDetail, origin = '') {
+  return agentHref(item, currentAgent(item), origin);
 }
 
 export function issueUrl(item: { repo: string; issue: number }) {
   return `https://github.com/${item.repo}/issues/${item.issue}`;
-}
-
-/** The factory whose map the work item was opened from. */
-export interface BackToFactory {
-  key: string;
-  name: string;
 }
 
 export interface WorkItemPageProps {
@@ -27,12 +21,14 @@ export interface WorkItemPageProps {
   onRetry?: () => void;
   /** The last Retry did not reach the server. */
   retryFailed?: boolean;
+  /** The address segments naming the page the work item was opened from, kept on the links to its agents. */
+  origin?: string;
 }
 
 /** A work item's page: header, status banner, Timeline (a row per station visit) and Issue. */
-export function WorkItemPage({ item, onRetry, retryFailed = false }: WorkItemPageProps) {
+export function WorkItemPage({ item, onRetry, retryFailed = false, origin = '' }: WorkItemPageProps) {
   if (!item) return <WorkItemNotFound />;
-  const href = chatHref(item);
+  const href = chatHref(item, origin);
   const current = currentAgent(item);
   const badge = providerBadge(current.provider);
   return (
@@ -88,7 +84,7 @@ export function WorkItemPage({ item, onRetry, retryFailed = false }: WorkItemPag
           </section>
           {retryFailed && <RetryFailed />}
 
-          <Timeline item={item} />
+          <Timeline item={item} origin={origin} />
 
           {!item.scheduledBy && <section aria-label="Issue" data-testid="work-item-issue-section">
             <div className="wk-section-head wk-section-head-link"><Chevron /><span className="wk-section-title">Issue</span></div>

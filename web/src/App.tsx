@@ -5,7 +5,7 @@ import { Gate } from "./Gate";
 import { Sidebar, type FactoryPageId } from "./components/Sidebar";
 import { SidebarToggle } from "./components/SidebarToggle";
 import { WorkItemsPage } from "./components/WorkItemsPage";
-import { WorkItemPage, type BackToFactory } from "./components/WorkItemPage";
+import { WorkItemPage } from "./components/WorkItemPage";
 import { AgentChat } from "./components/AgentChat";
 import { OfflineBanner } from "./components/OfflineBanner";
 import { MetricsPage } from "./components/MetricsPage";
@@ -17,9 +17,11 @@ import { AccountMenu } from "./components/AccountMenu";
 import { Breadcrumb } from "./components/Breadcrumb";
 import { TopBar } from "./components/TopBar";
 import { agentName, chatAgent, otherAgent } from "./lib/agents";
-import { otherAgentCrumb, type Crumb } from "./lib/breadcrumb";
+import type { BackPage } from "./lib/backRoute";
+import { breadcrumb, otherAgentCrumb, type Crumb } from "./lib/breadcrumb";
 import { organisationOf } from "./lib/organisation";
 import { agentHref } from "./lib/timeline";
+import { originHash, originOf, originSegments, type WorkItemOrigin } from "./lib/workItemOrigin";
 import { NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat } from "./lib/workItems";
 import type { AgentSummary, WorkItemDetail } from "./data/types";
 import type { ActivityResponse } from "./types";
@@ -185,57 +187,56 @@ const openHash = (hash: string) => () => {
   window.location.hash = hash;
 };
 
-const workItemsCrumb: Crumb = { label: "Work items", open: openHash("#work-items"), testId: "crumb-work-items" };
+// The page a work item was opened from, with the name of its floor once GET /api/factories gives it.
+interface Trail {
+  origin: WorkItemOrigin;
+  floorName: string | null;
+}
 
+// Go's work items have no floor ref: one from an issue is named `#<issue> <title>`, a scheduled one by its title alone.
 const itemLabel = (item: WorkItemDetail) => (item.scheduledBy ? item.title : `#${item.issue} ${item.title}`);
 
-// The path to a work item's page: from the factory map it was opened from, else from Work items.
-function workItemCrumbs(item: WorkItemDetail | null, back?: BackToFactory): Crumb[] {
-  const first = back ? { label: back.name, open: openHash(overviewHash(back.key)), testId: "crumb-factory" } : workItemsCrumb;
-  return [first, { label: item ? itemLabel(item) : "Not found", open: null, testId: "crumb-current" }];
+const BACK_TEST_IDS: Record<BackPage, string> = {
+  issues: "crumb-work-items",
+  prs: "crumb-prs",
+  activity: "crumb-activity",
+  building: "crumb-overview",
+  floor: "crumb-factory",
+};
+
+// The old breadcrumb's path from the trail's page to the work item, or to the agent whose page is shown.
+function workItemCrumbs(item: WorkItemDetail, { origin, floorName }: Trail, agent: AgentSummary | null = null): Crumb[] {
+  const back = openHash(originHash(origin));
+  const crumbs = breadcrumb({
+    origin: origin.page,
+    floor: origin.factory === null ? null : { key: origin.factory, name: floorName },
+    workItem: { ref: `#${item.issue}`, title: item.title },
+    agent: agent && { label: agentName(item.agents, agent) },
+    actions: { building: openHash("#overview"), back, workItem: openHash(`#work-item/${item.id}${originSegments(origin)}`) },
+  });
+  const itemIndex = crumbs.length - (agent ? 2 : 1);
+  return crumbs.map((crumb, index) => {
+    if (index === itemIndex) return { ...crumb, label: itemLabel(item), testId: agent ? "crumb-work-item" : "crumb-current" };
+    if (index > itemIndex) return { ...crumb, testId: "crumb-current" };
+    return { ...crumb, testId: crumb.open === back ? BACK_TEST_IDS[origin.page ?? "issues"] : "crumb-overview" };
+  });
 }
 
-function agentCrumbs(item: WorkItemDetail, agent: AgentSummary): Crumb[] {
-  return [
-    workItemsCrumb,
-    { label: itemLabel(item), open: openHash(`#work-item/${item.id}`), testId: "crumb-work-item" },
-    { label: agentName(item.agents, agent), open: null, testId: "crumb-current" },
-  ];
-}
-
-function otherAgentAside(item: WorkItemDetail, agent: AgentSummary): Crumb | null {
+function otherAgentAside(item: WorkItemDetail, agent: AgentSummary, { origin }: Trail): Crumb | null {
   const other = otherAgent(item.agents, agent);
-  return other ? otherAgentCrumb(agentName(item.agents, other), openHash(agentHref(item, other))) : null;
+  return other ? otherAgentCrumb(agentName(item.agents, other), openHash(agentHref(item, other, originSegments(origin)))) : null;
 }
 
 function NotFound() {
   return (
     <>
-      <Breadcrumb crumbs={workItemCrumbs(null)} />
+      <Breadcrumb crumbs={[{ label: "Work items", open: openHash("#work-items"), testId: "crumb-work-items" }, { label: "Not found", open: null, testId: "crumb-current" }]} />
       <WorkItemPage item={null} />
     </>
   );
 }
 
-// The factory a work item page leads back to, named by its key until GET /api/factories gives its name.
-function useBackToFactory(api: Api, key: string | null): BackToFactory | undefined {
-  const [name, setName] = useState<string>();
-  useEffect(() => {
-    if (key === null) return;
-    let active = true;
-    api.getFactories().then(
-      (result) => active && result.kind === "ok" && setName(result.factories.find((f) => f.key === key)?.name),
-      () => {},
-    );
-    return () => {
-      active = false;
-    };
-  }, [api, key]);
-  return key === null ? undefined : { key, name: name ?? key };
-}
-
-function WorkItem({ api, id, backTo }: { api: Api; id: string; backTo: string | null }) {
-  const back = useBackToFactory(api, backTo);
+function WorkItem({ api, id, trail }: { api: Api; id: string; trail: Trail }) {
   const { answer, offline, reload } = useAnswer(useCallback(() => api.getWorkItem(id), [api, id]));
   // The stream ends with the run's done or failed status; a Retry runs the item again, so it opens a new one.
   const [streamsOpened, setStreamsOpened] = useState(0);
@@ -257,11 +258,12 @@ function WorkItem({ api, id, backTo }: { api: Api; id: string; backTo: string | 
     [api, id, reload, streamsOpened],
   );
   if (!answer) return offline ? <OfflineBanner /> : null;
-  const item = answer.kind === "ok" ? answer.item : null;
+  if (answer.kind !== "ok") return <NotFound />;
+  const { item } = answer;
   return (
     <>
-      <Breadcrumb crumbs={workItemCrumbs(item, back)} />
-      <WorkItemPage item={item} onRetry={() => void retry()} retryFailed={failed} />
+      <Breadcrumb crumbs={workItemCrumbs(item, trail)} />
+      <WorkItemPage item={item} onRetry={() => void retry()} retryFailed={failed} origin={originSegments(trail.origin)} />
     </>
   );
 }
@@ -340,12 +342,13 @@ interface OtherAgentChatProps {
   item: WorkItemDetail;
   agent: AgentSummary;
   offline: boolean;
+  trail: Trail;
   onReply?: (text: string) => Promise<string | null>;
 }
 
 // An agent other than the current one: an earlier agent, or a spawned agent. Its entries come from the agent endpoint,
 // read again whenever an event of the spawned agent gives it a new summary in `item`.
-function OtherAgentChat({ api, item, agent, offline, onReply }: OtherAgentChatProps) {
+function OtherAgentChat({ api, item, agent, offline, trail, onReply }: OtherAgentChatProps) {
   const { id, issue } = item;
   const { station, number } = agent;
   const { answer, offline: unreachable, reload } = useAnswer(
@@ -365,7 +368,7 @@ function OtherAgentChat({ api, item, agent, offline, onReply }: OtherAgentChatPr
   const replyTo = asked ? onReply : undefined;
   return (
     <>
-      <Breadcrumb crumbs={agentCrumbs(item, agent)} aside={otherAgentAside(item, agent)} />
+      <Breadcrumb crumbs={workItemCrumbs(item, trail, agent)} aside={otherAgentAside(item, agent, trail)} />
       <AgentChat item={item} agent={agent} chat={chat} offline={offline || unreachable} onReply={replyTo} />
     </>
   );
@@ -392,7 +395,15 @@ function useReply(api: Api, id: string, agent: AgentSummary | undefined) {
   );
 }
 
-function Chat({ api, id, agent: param, scrollTo }: { api: Api; id: string; agent: string; scrollTo?: number }) {
+interface ChatProps {
+  api: Api;
+  id: string;
+  agent: string;
+  trail: Trail;
+  scrollTo?: number;
+}
+
+function Chat({ api, id, agent: param, trail, scrollTo }: ChatProps) {
   const { item, offline, refresh } = useLiveWorkItem(api, id);
   const { retry, failed } = useRetry(api, id, refresh);
   const agent = item ? chatAgent(item.agents, param) : undefined;
@@ -402,11 +413,11 @@ function Chat({ api, id, agent: param, scrollTo }: { api: Api; id: string; agent
   if (agent !== item.agents.findLast((a) => !a.parent)) {
     const key = `${agent.station}-${agent.number}`;
     const onReply = agent.parent ? reply : undefined;
-    return <OtherAgentChat key={key} api={api} item={item} agent={agent} offline={offline} onReply={onReply} />;
+    return <OtherAgentChat key={key} api={api} item={item} agent={agent} offline={offline} trail={trail} onReply={onReply} />;
   }
   return (
     <>
-      <Breadcrumb crumbs={agentCrumbs(item, agent)} aside={otherAgentAside(item, agent)} />
+      <Breadcrumb crumbs={workItemCrumbs(item, trail, agent)} aside={otherAgentAside(item, agent, trail)} />
       <AgentChat item={item} offline={offline} scrollTo={scrollTo} onRetry={() => void retry()} retryFailed={failed} onReply={reply} />
     </>
   );
@@ -453,13 +464,15 @@ function Page({ api, lists, route, usage }: { api: Api; lists: Lists; route: Rou
   }
   if (route.page === "work-item") {
     if (!route.id) return <NotFound />;
+    const origin = originOf(route.params);
+    const floorName = lists.factories.answer?.factories.find((f) => f.key === origin.factory)?.name ?? null;
+    const trail = { origin, floorName };
     const agent = route.params.agent;
     if (agent) {
       const scrollTo = route.params.scroll === "mid" ? SCROLL_MID : undefined;
-      return <Chat key={`${route.id}/${agent}`} api={api} id={route.id} agent={agent} scrollTo={scrollTo} />;
+      return <Chat key={`${route.id}/${agent}`} api={api} id={route.id} agent={agent} trail={trail} scrollTo={scrollTo} />;
     }
-    const backTo = route.params.back === "overview" && route.params.factory ? route.params.factory : null;
-    return <WorkItem key={route.id} api={api} id={route.id} backTo={backTo} />;
+    return <WorkItem key={route.id} api={api} id={route.id} trail={trail} />;
   }
   // #work-items and anything unknown
   return <WorkItems lists={lists} query={route.params.q ?? ""} />;

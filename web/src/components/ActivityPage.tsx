@@ -62,7 +62,7 @@ function ActivityRow({ event, factoryName }: { event: ActivityEvent; factoryName
       className="ac-row"
       data-testid="activity-row"
       onClick={() => {
-        window.location.hash = `#work-item/${event.workItem}`;
+        window.location.hash = `#work-item/${event.workItem}/back=activity`;
       }}
     >
       <span className="ac-time">{timeOfDay(event.at)}</span>
