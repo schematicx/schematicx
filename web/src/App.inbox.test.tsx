@@ -77,7 +77,7 @@ async function poll() {
   await act(() => vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS));
 }
 
-const inboxRows = () => within(screen.getByTestId("page-inbox")).queryAllByTestId(/^inbox-row-/).map((row) => row.dataset.testid);
+const listedInboxRows = () => within(screen.getByTestId("page-inbox")).queryAllByTestId(/^inbox-row-/).map((row) => row.dataset.testid);
 const currentNavRows = () => ["nav-overview", "nav-issues", "nav-prs"].filter((id) => screen.getByTestId(id).getAttribute("aria-current") === "true");
 const overviewShown = () => screen.queryByRole("region", { name: "Status" }) !== null;
 const openInbox = async () => {
@@ -110,7 +110,7 @@ describe("the Inbox", () => {
 
     // Then
     await screen.findByTestId("page-inbox");
-    expect(inboxRows().sort()).toEqual(["inbox-row-C-1", "inbox-row-C-2"]);
+    expect(listedInboxRows().sort()).toEqual(["inbox-row-C-1", "inbox-row-C-2"]);
     expect(window.location.hash).toBe("#inbox");
   });
 
@@ -158,7 +158,7 @@ describe("the Inbox", () => {
     await open(hash, mixed());
 
     // Then
-    await waitFor(() => expect(inboxRows()).toEqual(["inbox-row-C-2", "inbox-row-C-1"]));
+    await waitFor(() => expect(listedInboxRows()).toEqual(["inbox-row-C-2", "inbox-row-C-1"]));
   });
 
   it("Given the Issues page opened after the Inbox When the hash goes back to #inbox Then the Inbox shows with its tile current", async () => {
@@ -185,7 +185,7 @@ describe("the Inbox", () => {
     await openInbox();
 
     // Then
-    expect(inboxRows().sort()).toEqual(["inbox-row-C-1", "inbox-row-C-2"]);
+    expect(listedInboxRows().sort()).toEqual(["inbox-row-C-1", "inbox-row-C-2"]);
   });
 
   it("Given a failed ticket stopped at Build When the Inbox opens Then its line names the station", async () => {
@@ -234,7 +234,7 @@ describe("the Inbox", () => {
     await openInbox();
 
     // Then
-    expect(inboxRows()).toEqual(["inbox-row-C-4", "inbox-row-C-3", "inbox-row-C-1", "inbox-row-C-2"]);
+    expect(listedInboxRows()).toEqual(["inbox-row-C-4", "inbox-row-C-3", "inbox-row-C-1", "inbox-row-C-2"]);
   });
 
   it("Given an open Inbox When a ticket turns running in the snapshot Then its row is gone with no read action", async () => {
@@ -248,7 +248,7 @@ describe("the Inbox", () => {
     await poll();
 
     // Then
-    await waitFor(() => expect(inboxRows()).toEqual(["inbox-row-C-2"]));
+    await waitFor(() => expect(listedInboxRows()).toEqual(["inbox-row-C-2"]));
     expect(sent.filter((request) => !request.startsWith("GET "))).toEqual([]);
   });
 
@@ -263,7 +263,7 @@ describe("the Inbox", () => {
     await poll();
 
     // Then
-    await waitFor(() => expect(inboxRows()).toEqual(["inbox-row-C-1"]));
+    await waitFor(() => expect(listedInboxRows()).toEqual(["inbox-row-C-1"]));
   });
 
   it("Given two waiting tickets When the header renders Then the badge shows 2", async () => {
@@ -310,7 +310,7 @@ describe("the Inbox", () => {
     await search("TICKET 2");
 
     // Then
-    expect(inboxRows()).toEqual(["inbox-row-C-2"]);
+    expect(listedInboxRows()).toEqual(["inbox-row-C-2"]);
   });
 
   it("Given an open Inbox When a term matching nothing is typed Then no rows show and the message says no work items match the term", async () => {
@@ -322,7 +322,7 @@ describe("the Inbox", () => {
     await search("zzz");
 
     // Then
-    expect(inboxRows()).toEqual([]);
+    expect(listedInboxRows()).toEqual([]);
     expect(screen.getByTestId("inbox-empty").textContent).toBe("No work items match “zzz”");
   });
 
@@ -336,7 +336,7 @@ describe("the Inbox", () => {
     await search("");
 
     // Then
-    expect([inboxRows().length > 0, screen.queryByTestId("inbox-empty")]).toEqual([true, null]);
+    expect([listedInboxRows().length > 0, screen.queryByTestId("inbox-empty")]).toEqual([true, null]);
   });
 
   it("Given an active filter When the header renders Then the badge keeps the unfiltered count", async () => {
@@ -348,7 +348,7 @@ describe("the Inbox", () => {
     await search("zzz");
 
     // Then
-    expect([inboxRows(), screen.getByTestId("inbox-tile-count").textContent]).toEqual([[], "2"]);
+    expect([listedInboxRows(), screen.getByTestId("inbox-tile-count").textContent]).toEqual([[], "2"]);
   });
 
   it("Given a filter typed When a row is opened and the Inbox reopened Then the filter is kept", async () => {
@@ -408,7 +408,7 @@ describe("the Inbox across factories", () => {
   ];
   const mountWorld = () => open(window.location.hash, WORLD, [CORE, BUGS]);
   const EVERY_ROW = ["inbox-row-B-57", "inbox-row-C-140", "inbox-row-C-39", "inbox-row-C-42"];
-  const sortedRows = () => inboxRows().sort();
+  const sortedRows = () => listedInboxRows().sort();
   const icon = (testId: string) => screen.getByTestId(testId).querySelector(".ficon")!.textContent;
   // Go heads a work item from an issue with `#<issue> <title>`.
   const opened = async (heading: string) => (await screen.findByTestId("work-item-title")).textContent === heading;
