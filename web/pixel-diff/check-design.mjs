@@ -56,6 +56,12 @@ const PORTED = [
   "issues-station",
   "inbox",
   "inbox-empty",
+  "prs",
+  "prs-merged",
+  "prs-status-menu",
+  "prs-floor-menu",
+  "prs-sort-biggest",
+  "prs-search-empty",
 ];
 
 const { values } = parseArgs({ options: { reference: { type: "string" }, ported: { type: "string" }, "old-states": { type: "string" }, out: { type: "string" } } });
