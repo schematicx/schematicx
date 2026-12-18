@@ -18,7 +18,7 @@ import { InboxPage } from "./components/InboxPage";
 import { AccountMenu } from "./components/AccountMenu";
 import { Breadcrumb } from "./components/Breadcrumb";
 import { TopBar } from "./components/TopBar";
-import { agentHref, agentName, chatAgent, otherAgent, stationTitle, stationTitleIn } from "./lib/agents";
+import { agentHref, agentName, agentPageHref, chatAgent, otherAgent, stationTitle, stationTitleIn } from "./lib/agents";
 import type { BackPage } from "./lib/backRoute";
 import { breadcrumb, otherAgentCrumb, type Crumb } from "./lib/breadcrumb";
 import { organisationOf } from "./lib/organisation";
@@ -225,10 +225,12 @@ function workItemCrumbs(item: WorkItemDetail, trail: Trail, agent: AgentSummary 
   });
 }
 
-function otherAgentAside(item: WorkItemDetail, agent: AgentSummary, { origin }: Trail): Crumb | null {
+function otherAgentAside(item: WorkItemDetail, agent: AgentSummary, { origin }: Trail, href = agentHref): Crumb | null {
   const other = otherAgent(item.agents, agent);
-  return other ? otherAgentCrumb(agentName(item.agents, other), openHash(agentHref(item, other, originSegments(origin)))) : null;
+  return other ? otherAgentCrumb(agentName(item.agents, other), openHash(href(item, other, originSegments(origin)))) : null;
 }
+
+const agentPageHrefOf = (item: WorkItemDetail, agent: AgentSummary, origin: string) => agentPageHref(item.id, agent, origin);
 
 function NotFound() {
   return (
@@ -294,8 +296,7 @@ function WorkItem({ api, id, trail, factories }: WorkItemProps) {
     const atStation = item.agents.filter((a) => a.station === station);
     const agent = number === undefined ? atStation.at(-1) : atStation.find((a) => a.number === number);
     if (!agent) return;
-    const path = `#work-item/${encodeURIComponent(item.id)}/agent/${encodeURIComponent(agent.station)}/${agent.number}`;
-    window.location.hash = `${path}${originSegments(trail.origin)}`;
+    window.location.hash = agentPageHref(item.id, agent, originSegments(trail.origin));
   };
   return (
     <div className="ticket-page" data-testid="page-ticket">
@@ -347,7 +348,7 @@ function AgentPage({ api, id, agent: wanted, trail, factories, draft, onDraft }:
   const station = stations.find((s) => s.name === view.station) ?? { name: view.station, title: stationTitle(view.station), agent: true };
   return (
     <div className="ticket-page" data-testid="page-agent">
-      <Breadcrumb crumbs={workItemCrumbs(item, trail, summary)} aside={otherAgentAside(item, summary, trail)} />
+      <Breadcrumb crumbs={workItemCrumbs(item, trail, summary)} aside={otherAgentAside(item, summary, trail, agentPageHrefOf)} />
       <WorkItemHeader workItem={workItem} stations={stations} agent={view} />
       <ChatView
         workItem={workItem}

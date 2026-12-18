@@ -52,6 +52,11 @@ export function currentAgent(item: WorkItemDetail): AgentSummary {
   );
 }
 
+/** The address of the agent's own page, as the old client names it; `origin` holds the segments naming where it was opened from. */
+export function agentPageHref(itemId: string, agent: AgentKey, origin = ""): string {
+  return `#work-item/${encodeURIComponent(itemId)}/agent/${encodeURIComponent(agent.station)}/${agent.number}${origin}`;
+}
+
 /** The address of the agent's chat on the work item's page; `origin` holds the segments naming where it was opened from. */
 export function agentHref(item: WorkItemDetail, agent: AgentSummary, origin = ""): string {
   const agents = item.agents.length > 0 ? item.agents : [currentAgent(item)];

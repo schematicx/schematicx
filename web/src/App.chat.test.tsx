@@ -182,6 +182,19 @@ describe("agent pages", () => {
     expect(page.querySelector(".ticket-header")!.textContent).not.toContain("Crash when a ticket title is empty");
   });
 
+  it("Given Review (1)'s page opened from a floor When the bar's Review (2) is clicked Then Review (2)'s page opens with the same origin", async () => {
+    // Given
+    await open("#work-item/C-57/agent/review/1/back=floor", twoReviews());
+
+    // When
+    fireEvent.click(screen.getByTestId("agent-other"));
+    await settle();
+
+    // Then
+    expect(window.location.hash).toBe("#work-item/C-57/agent/review/2/back=floor");
+    expect(screen.getByTestId("page-agent").querySelector("[data-testid='agent-title']")!.textContent).toBe("Review (2)");
+  });
+
   it("Given Review (2)'s page When the work item's crumb is clicked Then the work item's overview opens", async () => {
     // Given
     await open("#work-item/C-57/agent/review/2", twoReviews());
