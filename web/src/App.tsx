@@ -23,6 +23,7 @@ import type { BackPage } from "./lib/backRoute";
 import { breadcrumb, otherAgentCrumb, type Crumb } from "./lib/breadcrumb";
 import { organisationOf } from "./lib/organisation";
 import { originFloor, originHash, originOf, originSegments, type WorkItemOrigin } from "./lib/workItemOrigin";
+import { askedOf, sendReply } from "./lib/chatFeed";
 import { NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat } from "./lib/workItems";
 import { toPageWorkItem } from "./lib/workItemPage";
 import type { FactoryWire } from "./types";
@@ -324,13 +325,16 @@ interface AgentPageProps {
   agent: { station: string; number: number };
   trail: Trail;
   factories: FactoryWire[];
+  /** The reply typed in this agent's chat, kept while the person looks elsewhere. */
+  draft: string;
+  onDraft: (text: string) => void;
 }
 
 // The old client's agent page: its chat polls the agent's run, the header and breadcrumb the work item.
-function AgentPage({ api, id, agent: wanted, trail, factories }: AgentPageProps) {
+function AgentPage({ api, id, agent: wanted, trail, factories, draft, onDraft }: AgentPageProps) {
   const { answer, offline } = useAnswer(useCallback(() => api.getWorkItem(id), [api, id]), { poll: true });
-  const [draft, setDraft] = useState("");
-  useEscapeTo(`#work-item/${id}${originSegments(trail.origin)}`);
+  const back = `#work-item/${id}${originSegments(trail.origin)}`;
+  useEscapeTo(back);
   if (!answer) return offline ? <OfflineBanner /> : null;
   if (answer.kind !== "ok") return <NotFound />;
   const { item, wire } = answer;
@@ -350,8 +354,9 @@ function AgentPage({ api, id, agent: wanted, trail, factories }: AgentPageProps)
         view={{ state: view.state, session: view.session, startedAt: view.startedAt }}
         stationTitle={stationTitleIn(stations)}
         draft={draft}
-        onDraft={setDraft}
+        onDraft={onDraft}
         api={api}
+        onEscape={() => (window.location.hash = back)}
       />
     </div>
   );
@@ -451,9 +456,7 @@ function OtherAgentChat({ api, item, agent, offline, trail, onReply }: OtherAgen
   if (answer.kind === "not-found") return <NotFound />;
   const chat = toAgentChat(issue, answer.run);
   // A waiting spawned agent asked the person when its latest question has no reply yet; else it waits on its spawns.
-  // Entries such as the ask_person tool call may follow the question.
-  const lastExchange = answer.run.entries.findLast((e) => e.kind === "question" || e.kind === "reply");
-  const asked = agent.status === "waiting" && lastExchange?.kind === "question";
+  const asked = agent.status === "waiting" && askedOf(answer.run);
   const replyTo = asked ? onReply : undefined;
   return (
     <>
@@ -468,17 +471,8 @@ function useReply(api: Api, id: string, agent: AgentSummary | undefined) {
   return useCallback(
     async (text: string) => {
       if (!agent) return "There is no agent to reply to.";
-      const result = await api.replyToAgent(id, agent.station, agent.number, text).catch(() => ({ kind: "error" }) as const);
-      switch (result.kind) {
-        case "ok":
-          return null;
-        case "not-waiting":
-          return "Not sent: the agent is not waiting for a reply.";
-        case "offline":
-          return "Not sent: the server could not be reached. Try again.";
-        case "error":
-          return "Not sent: the server could not take the reply. Try again.";
-      }
+      const result = await sendReply(api, id, agent.station, agent.number, text);
+      return result.ok ? null : result.message;
     },
     [api, id, agent],
   );
@@ -542,6 +536,7 @@ interface PageProps {
 }
 
 function Page({ api, lists, route, usage, activityBack, buildingBack, activityEvents }: PageProps) {
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   if (route.page === "metrics") return <Metrics usage={usage} />;
   if (route.page === "issues") return <Issues lists={lists} />;
   if (route.page === "prs") return <PullRequests lists={lists} />;
@@ -567,7 +562,11 @@ function Page({ api, lists, route, usage, activityBack, buildingBack, activityEv
     if (!route.id) return <NotFound />;
     const trail = { origin: originOf(route.params), floors: lists.factories.answer?.factories ?? [], building: buildingBack, activity: activityBack };
     const factories = lists.factories.answer?.factories ?? [];
-    if (route.agent) return <AgentPage key={`${route.id}/${route.agent.station}/${route.agent.number}`} api={api} id={route.id} agent={route.agent} trail={trail} factories={factories} />;
+    if (route.agent) {
+      const key = `${route.id}/${route.agent.station}/${route.agent.number}`;
+      const onDraft = (text: string) => setDrafts((all) => ({ ...all, [key]: text }));
+      return <AgentPage key={key} api={api} id={route.id} agent={route.agent} trail={trail} factories={factories} draft={drafts[key] ?? ""} onDraft={onDraft} />;
+    }
     const agent = route.params.agent;
     if (agent) {
       const scrollTo = route.params.scroll === "mid" ? SCROLL_MID : undefined;

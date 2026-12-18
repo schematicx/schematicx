@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentResult, Api } from "../api";
+import { createApi, type AgentResult, type Api, type Fetcher } from "../api";
 import { POLL_INTERVAL_MS } from "../lib/useAnswer";
 import type { StationInfo, StationView, WorkItem } from "../issueTypes";
 import type { RunEntryWire, RunWire } from "../types";
@@ -15,17 +15,21 @@ const ASKED: RunEntryWire = { kind: "question", text: "Which layout?", at: START
 class FakeAgent {
   entries: RunEntryWire[];
   found = true;
+  readonly api: Api;
   constructor(
     entries: RunEntryWire[],
     private run: Partial<RunWire> = {},
+    fetcher: Fetcher = vi.fn<Fetcher>(),
   ) {
     this.entries = [...entries];
+    const server = createApi(fetcher, () => ({ onopen: null, onmessage: null, onerror: null, close: () => {} }));
+    this.api = {
+      getAgent: async (): Promise<AgentResult> =>
+        this.found ? { kind: "ok", run: { startedAt: START, elapsedSeconds: 0, provider: "claude", ...this.run, entries: [...this.entries] } } : { kind: "not-found" },
+      retryItem: async () => ({ ok: true }),
+      replyToAgent: server.replyToAgent,
+    } as unknown as Api;
   }
-  readonly api = {
-    getAgent: async (): Promise<AgentResult> =>
-      this.found ? { kind: "ok", run: { startedAt: START, elapsedSeconds: 0, provider: "claude", ...this.run, entries: [...this.entries] } } : { kind: "not-found" },
-    retryItem: async () => ({ ok: true }),
-  } as unknown as Api;
   // Adds the entry and lets the next poll take it.
   async add(...entries: RunEntryWire[]) {
     this.entries.push(...entries);
@@ -52,17 +56,16 @@ const ENTRIES_BY_STATE: Record<string, RunEntryWire[]> = {
 interface Options {
   draft?: string;
   view?: StationView | undefined;
-  fetcher?: typeof fetch;
+  fetcher?: Fetcher;
   ticket?: WorkItem;
   entries?: RunEntryWire[];
   run?: Partial<RunWire>;
 }
 
 async function mount(options: Options = {}) {
-  const { draft = "", fetcher = vi.fn() as unknown as typeof fetch, ticket: shown = ticket } = options;
+  const { draft = "", fetcher = vi.fn<Fetcher>(), ticket: shown = ticket } = options;
   const view = "view" in options ? options.view : waiting;
-  const agent = new FakeAgent(options.entries ?? ENTRIES_BY_STATE[view?.state ?? "running"] ?? [], options.run);
-  vi.stubGlobal("fetch", fetcher);
+  const agent = new FakeAgent(options.entries ?? ENTRIES_BY_STATE[view?.state ?? "running"] ?? [], options.run, fetcher);
   const onDraft = vi.fn();
   function Host() {
     const [text, setText] = useState(draft);
@@ -95,7 +98,7 @@ const bubbles = () => Array.from(document.querySelectorAll(".chat-user-text")).m
 
 function deferredFetch() {
   let finish: (response: Response) => void = () => undefined;
-  const fetcher = vi.fn(() => new Promise<Response>((resolve) => (finish = resolve))) as unknown as typeof fetch;
+  const fetcher = vi.fn<Fetcher>(() => new Promise<Response>((resolve) => (finish = resolve)));
   return { fetcher, finish: (status: number) => act(async () => finish(new Response(null, { status }))) };
 }
 
@@ -104,12 +107,11 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
-  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
 describe("ChatView sending a reply", () => {
-  it("Given a reply the server refuses and an empty composer When the send fails Then the text is back in the composer, the pending message is gone and the error shows", async () => {
+  it("Given a reply the server refuses as not waiting and an empty composer When the send fails Then the text is back in the composer, the pending message is gone and the not-waiting message shows", async () => {
     // Given
     const pending = deferredFetch();
     const { onDraft } = await mount({ draft: "please retry", fetcher: pending.fetcher });
@@ -124,7 +126,7 @@ describe("ChatView sending a reply", () => {
     await waitFor(() => expect(composer().value).toBe("please retry"));
     expect(onDraft).toHaveBeenLastCalledWith("please retry");
     expect(bubbles()).toEqual([]);
-    expect(error()).toBe("The agent is busy or the session has ended.");
+    expect(error()).toBe("Not sent: the agent is not waiting for a reply.");
   });
 
   it("Given new text typed while the send was in flight When the send fails Then the new text stays and the old one is not put back", async () => {
@@ -139,14 +141,27 @@ describe("ChatView sending a reply", () => {
     await pending.finish(500);
 
     // Then
-    await waitFor(() => expect(error()).toBe("Couldn't send. Try again."));
+    await waitFor(() => expect(error()).toBe("Not sent: the server could not take the reply. Try again."));
     expect(onDraft).not.toHaveBeenCalled();
     expect(composer().value).toBe("something else");
   });
 
-  it("Given a reply the server accepts When it is sent Then the text goes to the session's reply path and the composer is cleared", async () => {
+  it("Given a server that cannot be reached When a reply is sent Then the text comes back with the offline message", async () => {
     // Given
-    const fetcher = vi.fn(async () => new Response(null, { status: 200 })) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>(async () => Promise.reject(new TypeError("network down")));
+    await mount({ draft: "hello", fetcher });
+
+    // When
+    pressEnter();
+
+    // Then
+    await waitFor(() => expect(error()).toBe("Not sent: the server could not be reached. Try again."));
+    expect(composer().value).toBe("hello");
+  });
+
+  it("Given a reply the server accepts When it is sent Then the text goes to the agent's reply endpoint and the composer is cleared", async () => {
+    // Given
+    const fetcher = vi.fn<Fetcher>(async () => new Response(null, { status: 202 }));
     await mount({ draft: "  looks good  ", fetcher });
 
     // When
@@ -154,26 +169,10 @@ describe("ChatView sending a reply", () => {
 
     // Then
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
-    const [path, init] = vi.mocked(fetcher).mock.calls[0]!;
-    expect(path).toBe(`/api/chat/${SESSION}/reply`);
-    expect(JSON.parse(init!.body as string)).toEqual({ text: "looks good" });
+    const [path, init] = fetcher.mock.calls[0]!;
+    expect([init?.method, path, init?.body]).toEqual(["POST", "/api/work-items/t1/agents/spec/1/reply", JSON.stringify({ text: "looks good" })]);
     expect(composer().value).toBe("");
     expect(error()).toBeUndefined();
-  });
-
-  it("Given the page of a finished agent whose work item moved on When the person sends a message Then the composer takes it and it goes to that agent's session", async () => {
-    // Given
-    const fetcher = vi.fn(async () => new Response(null, { status: 202 })) as unknown as typeof fetch;
-    const movedOn: WorkItem = { ...ticket, currentStation: "build", currentTitle: "Build", status: "running", waitingOn: undefined };
-    await mount({ draft: "Why did you ask for changes?", fetcher, view: { state: "done", session: SESSION, runs: 1 }, ticket: movedOn });
-    expect(composer().disabled).toBe(false);
-
-    // When
-    clickSend();
-
-    // Then
-    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(fetcher).mock.calls[0]![0]).toBe(`/api/chat/${SESSION}/reply`);
   });
 
   it.each([
@@ -181,7 +180,7 @@ describe("ChatView sending a reply", () => {
     ["whitespace-only", "   \n "],
   ])("Given a %s draft When the person presses Enter or clicks send Then no request goes out and the draft stays", async (_name, draft) => {
     // Given
-    const fetcher = vi.fn() as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>();
     const { onDraft } = await mount({ draft, fetcher });
 
     // When
@@ -193,85 +192,34 @@ describe("ChatView sending a reply", () => {
     expect(onDraft).not.toHaveBeenCalled();
     expect(composer().value).toBe(draft);
   });
-
-  it("Given a running agent and a draft When the person presses Enter Then the reply is sent and the composer is cleared", async () => {
-    // Given
-    const fetcher = vi.fn(async () => new Response(null, { status: 202 })) as unknown as typeof fetch;
-    await mount({ draft: "hello", view: running, fetcher });
-    expect(composer().disabled).toBe(false);
-
-    // When
-    pressEnter();
-
-    // Then
-    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
-    expect(composer().value).toBe("");
-  });
-
-  it("Given a running agent When the person sends a message Then it shows at once as a queued bubble and the status is not Sent", async () => {
-    // Given
-    const fetcher = vi.fn(async () => new Response(null, { status: 202 })) as unknown as typeof fetch;
-    await mount({ draft: "hello", view: running, fetcher });
-
-    // When
-    pressEnter();
-
-    // Then
-    await waitFor(() => expect(document.querySelector(".chat-queued-text")?.textContent).toBe("hello"));
-    expect(document.querySelector(".chat-user-text")).toBeNull();
-    expect(document.body.textContent).not.toContain("Sent");
-  });
-
-  it("Given a station with no session When a reply is sent Then no request goes out, the error says there is no session and the text comes back", async () => {
-    // Given
-    const fetcher = vi.fn() as unknown as typeof fetch;
-    await mount({ draft: "hello", view: undefined, fetcher });
-
-    // When
-    pressEnter();
-
-    // Then
-    await waitFor(() => expect(error()).toBe("This item has no session to reply to."));
-    expect(fetcher).not.toHaveBeenCalled();
-    expect(composer().value).toBe("hello");
-  });
 });
 
 describe("ChatView composer", () => {
-  const BUSY = "Write anytime · the agent reads it after this reply";
   const failed: StationView = { state: "failed", session: SESSION, runs: 1 };
   const finished: StationView = { state: "done", session: SESSION, runs: 1 };
 
-  it.each([
-    ["running", running, BUSY],
-    ["waiting", waiting, "Message Spec"],
-    ["finished", finished, "Message Spec"],
-    ["failed", failed, "Message Spec"],
-  ])("Given a %s agent When the chat is shown Then the composer is enabled with the matching placeholder", async (_name, view, placeholder) => {
-    // Given / When
-    await mount({ view });
-
-    // Then
-    expect(composer().disabled).toBe(false);
-    expect(composer().placeholder).toBe(placeholder);
-    expect(screen.queryByPlaceholderText("The agent will hand back when it needs you")).toBeNull();
-  });
-
-  it("Given an agent writing its reply When the chat is shown Then the composer is enabled with the write-anytime placeholder", async () => {
-    // Given / When
-    await mount({ entries: [] });
-
-    // Then
-    expect(composer().disabled).toBe(false);
-    expect(composer().placeholder).toBe(BUSY);
-  });
-
-  it("Given a waiting agent with no queued events When rendered Then no queued styling shows", async () => {
+  it("Given an agent waiting on the person's answer When the chat is shown Then the composer is enabled and named after the station", async () => {
     // Given / When
     await mount({ view: waiting });
 
     // Then
-    expect(document.querySelector(".chat-queued")).toBeNull();
+    expect(composer().disabled).toBe(false);
+    expect(composer().placeholder).toBe("Message Spec");
+  });
+
+  it.each([
+    ["running", running, ENTRIES_BY_STATE.running!],
+    ["finished", finished, ENTRIES_BY_STATE.done!],
+    ["failed", failed, ENTRIES_BY_STATE.failed!],
+    ["waiting whose question has its reply", waiting, [ASKED, { kind: "reply", text: "Grid", at: START }]],
+    ["waiting that asked nothing", waiting, []],
+  ] as [string, StationView, RunEntryWire[]][])("Given a %s agent When the chat is shown Then no reply box shows", async (_name, view, entries) => {
+    // Given / When
+    await mount({ view, entries });
+
+    // Then
+    expect(screen.queryByLabelText("Reply")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
   });
 });
 

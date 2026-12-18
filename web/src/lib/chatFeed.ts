@@ -4,12 +4,6 @@ import type { ChatEvent } from "../issueTypes";
 import type { RunEntryWire, RunWire } from "../types";
 import { useAnswer } from "./useAnswer";
 
-const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-export function isSessionId(value: string | undefined): value is string {
-  return value !== undefined && SESSION_ID.test(value);
-}
-
 export interface ChatFeed {
   events: ChatEvent[];
   // The agent's text of the turn in progress, streamed before its stored message arrives; "" when none.
@@ -23,6 +17,8 @@ export interface PolledChat extends ChatFeed {
   status: "loading" | "ok" | "not-found";
   /** The server could not be reached on the latest ask. */
   offline: boolean;
+  /** The run's latest question has no reply yet; entries such as the ask_person tool call may follow it. */
+  asked: boolean;
 }
 
 const at = (time: string | undefined) => {
@@ -93,28 +89,29 @@ export function useChatEvents(api: Api, workItem: string, station: string, agent
     useCallback(() => api.getAgent(workItem, station, agent), [api, workItem, station, agent]),
     { poll: true },
   );
-  if (answer === undefined) return { status: "loading", offline, events: [], live: "", partials: NO_PARTIALS };
-  if (answer.kind === "not-found") return { status: "not-found", offline, events: [], live: "", partials: NO_PARTIALS };
-  return { status: "ok", offline, events: chatEventsOf(answer.run, agent), live: "", partials: NO_PARTIALS };
+  if (answer === undefined) return { status: "loading", offline, asked: false, events: [], live: "", partials: NO_PARTIALS };
+  if (answer.kind === "not-found") return { status: "not-found", offline, asked: false, events: [], live: "", partials: NO_PARTIALS };
+  return { status: "ok", offline, asked: askedOf(answer.run), events: chatEventsOf(answer.run, agent), live: "", partials: NO_PARTIALS };
+}
+
+/** The run's latest question has had no reply yet. */
+export function askedOf(run: RunWire): boolean {
+  return run.entries.findLast((entry) => entry.kind === "question" || entry.kind === "reply")?.kind === "question";
 }
 
 export type SendResult = { ok: true } | { ok: false; message: string };
 
-const REFUSALS: Record<number, string> = {
-  409: "The agent is busy or the session has ended.",
-  429: "Too many sessions are running at once. Try again in a moment.",
-};
-
-export async function sendReply(session: string, text: string, fetcher: typeof fetch = fetch): Promise<SendResult> {
-  if (!isSessionId(session)) return { ok: false, message: "This item has no session to reply to." };
-  try {
-    const response = await fetcher(`/api/chat/${session}/reply`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
-    });
-    return response.ok ? { ok: true } : { ok: false, message: REFUSALS[response.status] ?? "Couldn't send. Try again." };
-  } catch {
-    return { ok: false, message: "Couldn't send. Try again." };
+/** Replies to agent `number` at `station` of the work item; resolves to why it was not sent when it was not. */
+export async function sendReply(api: Api, workItem: string, station: string, number: number, text: string): Promise<SendResult> {
+  const result = await api.replyToAgent(workItem, station, number, text).catch(() => ({ kind: "error" }) as const);
+  switch (result.kind) {
+    case "ok":
+      return { ok: true };
+    case "not-waiting":
+      return { ok: false, message: "Not sent: the agent is not waiting for a reply." };
+    case "offline":
+      return { ok: false, message: "Not sent: the server could not be reached. Try again." };
+    case "error":
+      return { ok: false, message: "Not sent: the server could not take the reply. Try again." };
   }
 }
