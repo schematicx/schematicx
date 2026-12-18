@@ -1,4 +1,4 @@
-import type { FactoryWorkItem, StationInfo, WorkItem } from "../issueTypes";
+import type { AgentState, AgentView, FactoryWorkItem, StationInfo, WorkItem } from "../issueTypes";
 import type { FactoryWire, WorkItemWire } from "../types";
 import { stationTitle } from "./agents";
 import type { IssueFloor } from "./issues";
@@ -12,7 +12,22 @@ export function issueFloors(factories: FactoryWire[]): IssueFloor[] {
   return factories.map((f) => ({ key: f.key, name: f.name, color: f.color, stations: stationsOf(f) }));
 }
 
-// Go sends no agents, tracker links, sub-issues, fail reason or held blockers in its list, so those stay empty.
+const AGENT_STATE: Record<WorkItemWire["status"], AgentState> = { running: "running", "needs-input": "waiting", done: "done", failed: "failed" };
+
+// Go's list names only the current agent's number, so the station's earlier agents stand in as done ones; the Issues
+// page reads no more of them than their count and numbers.
+function currentStationAgents(wire: WorkItemWire, since: number): AgentView[] {
+  const count = wire.agentNumber ?? 0;
+  return Array.from({ length: count }, (_, i) => ({
+    station: wire.station,
+    number: i + 1,
+    session: "",
+    state: i + 1 === count ? AGENT_STATE[wire.status] : "done",
+    startedAt: since,
+  }));
+}
+
+// Go sends no tracker links, sub-issues, spec PR or held blockers in its list, so those stay empty.
 function toWorkItem(wire: WorkItemWire, factory: FactoryWire | undefined): WorkItem {
   const workItem: WorkItem = {
     id: wire.id,
@@ -26,13 +41,15 @@ function toWorkItem(wire: WorkItemWire, factory: FactoryWire | undefined): WorkI
     status: wire.status,
     since: Date.parse(wire.startedAt),
     stations: {},
-    agents: [],
+    agents: currentStationAgents(wire, Date.parse(wire.startedAt)),
     pullRequests: wire.pr ? [{ number: wire.pr.number, title: "", url: wire.pr.url, merged: wire.pr.merged === true, spec: false }] : [],
     subIssues: [],
   };
   if (wire.issue !== 0) workItem.number = wire.issue;
   if (wire.status === "needs-input") workItem.waitingOn = wire.waitingOn ?? "person";
   if (wire.waitingPr !== undefined) workItem.waitingPr = wire.waitingPr;
+  if (wire.failReason !== undefined) workItem.failReason = wire.failReason;
+  if (wire.spawnStations !== undefined) workItem.waitingOnSpawns = wire.spawnStations;
   return workItem;
 }
 
