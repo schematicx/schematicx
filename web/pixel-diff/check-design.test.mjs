@@ -58,6 +58,85 @@ describe("check-design without Chromium", () => {
   }
 });
 
+describe("check-design ported list", () => {
+  test("Given a ported name the old client's state set lacks When running check-design Then it fails with a message naming it", async () => {
+    // Given
+    const args = ["--ported", "no-such-old-state"];
+
+    // When
+    const result = await runCheckDesign(args);
+
+    // Then
+    assert.equal(result.code, 1, result.stderr);
+    assert.match(result.stderr, /ported list names states .*old-client\.mjs lacks: no-such-old-state\./);
+  });
+});
+
+describe("check-design with a ported state", { skip: reason ? `pixel-diff tests did NOT run: ${reason}` : false }, () => {
+  let dir;
+  let result;
+  let results;
+
+  // `overview` is also an app.html state, so the run shows it moved off that reference. Its route differs from its
+  // goto, so a page that opens at the route without playing the steps ends at the wrong hash.
+  before(async () => {
+    dir = mkdtempSync(path.join(tmpdir(), "pixel-diff-ported-"));
+    const oldStates = path.join(dir, "old-states.mjs");
+    writeFileSync(oldStates, `export default [{ name: "overview", scene: ["agents"], route: "#issues", expect: "building", steps: [{ goto: "#overview" }] }];`);
+    const out = path.join(dir, "out");
+    result = await runCheckDesign(["--ported", "overview", "--old-states", oldStates, "--out", out]);
+    results = JSON.parse(readFileSync(path.join(out, "results.json"), "utf8"));
+  });
+
+  after(() => rmSync(dir, { recursive: true, force: true }));
+
+  test("Given overview on the ported list When running check-design Then overview is compared against old-client.html only", () => {
+    // Given
+    const overview = results.filter((r) => r.state === "overview");
+
+    // When
+    const references = overview.map((r) => r.reference);
+
+    // Then
+    assert.deepEqual(references, ["design/refs/old-client.html"]);
+  });
+
+  test("Given overview on the ported list When running check-design Then every other state is compared against app.html", () => {
+    // Given
+    const others = results.filter((r) => r.state !== "overview");
+
+    // When
+    const references = [...new Set(others.map((r) => r.reference))];
+
+    // Then
+    assert.ok(others.length > 0);
+    assert.deepEqual(references, ["design/refs/app.html"]);
+  });
+
+  test("Given a ported state with a scene and a goto step When running check-design Then both pages open on its scene and end at the step's hash", () => {
+    // Given
+    const { pages } = results.find((r) => r.state === "overview");
+
+    // When
+    const ends = [pages.reference, pages.live];
+
+    // Then
+    assert.match(ends[0], /\/design\/refs\/old-client\.html\?scene=agents#overview$/);
+    assert.match(ends[1], /\?scene=agents#overview$/);
+  });
+
+  test("Given a ported state When check-design prints its result lines Then the state's line names old-client.html", () => {
+    // Given
+    const lines = result.stderr.split("\n");
+
+    // When
+    const line = lines.find((l) => /^dark\s+overview\s/.test(l));
+
+    // Then
+    assert.match(line ?? "", /design\/refs\/old-client\.html$/);
+  });
+});
+
 describe("check-design with Chromium", { skip: reason ? `pixel-diff tests did NOT run: ${reason}` : false }, () => {
   const copies = [];
 

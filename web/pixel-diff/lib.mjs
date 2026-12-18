@@ -157,7 +157,7 @@ export function exitDecision(results, maxMismatch, perState = {}) {
   if (maxMismatch === undefined) return { code: 0, failures: [] };
   const failures = results
     .filter((r) => r.error !== undefined || r.mismatch > (perState[r.state] ?? maxMismatch))
-    .map((r) => `FAIL ${r.theme} ${r.state} ${r.error ?? `${+r.mismatch.toFixed(3)}%`}`);
+    .map((r) => `FAIL ${r.theme} ${r.state} ${r.error ?? `${+r.mismatch.toFixed(3)}%`}${r.reference === undefined ? "" : ` against ${r.reference}`}`);
   return { code: failures.length > 0 ? 1 : 0, failures };
 }
 
