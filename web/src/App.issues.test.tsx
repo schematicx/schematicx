@@ -142,6 +142,21 @@ describe("the Work items address", () => {
     expect(listed().sort()).toEqual(["issue-row-core-w-1", "issue-row-core-w-2", "issue-row-core-w-4"]);
   });
 
+  it("Given the search focused on #work-items When a first character is typed and the hash moves to #issues Then the search keeps focus", async () => {
+    // Given
+    await openIssues("#work-items");
+    const search = screen.getByTestId("issues-search") as HTMLInputElement;
+    search.focus();
+
+    // When
+    fireEvent.change(search, { target: { value: "s" } });
+    await waitFor(() => expect(window.location.hash).toBe("#issues/q=s"));
+
+    // Then
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("issues-search")));
+    expect(screen.getByTestId("issues-search")).toBe(search);
+  });
+
   it("Given a page the client does not know When #nope opens Then the Issues page lists every work item", async () => {
     // When
     await openIssues("#nope");

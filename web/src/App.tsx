@@ -79,6 +79,10 @@ interface Lists {
 // at once, rather than on the hashchange that fires later, so input that follows at once builds on the new route.
 function Issues({ lists, fixed }: { lists: Lists; fixed?: IssuesRoute }) {
   const [, rerender] = useReducer((n: number) => n + 1, 0);
+  const fixedQuery = fixed?.q ?? "";
+  useEffect(() => {
+    if (fixedQuery !== "") window.location.replace(issuesHash({ ...ISSUES_START, q: fixedQuery }));
+  }, [fixedQuery]);
   const route = fixed ?? issuesRouteFromHash(window.location.hash) ?? ISSUES_START;
   const { answer, offline } = lists.workItems;
   const factories = lists.factories;
@@ -464,15 +468,9 @@ function Page({ api, lists, route, usage }: { api: Api; lists: Lists; route: Rou
     }
     return <WorkItem key={route.id} api={api} id={route.id} trail={trail} />;
   }
-  return <WorkItems lists={lists} query={route.params.q ?? ""} />;
-}
-
-// #work-items and unknown pages show the Issues page, which replaced Go's Work items page; a search moves to #issues.
-function WorkItems({ lists, query }: { lists: Lists; query: string }) {
-  useEffect(() => {
-    if (query !== "") window.location.replace(issuesHash({ ...ISSUES_START, q: query }));
-  }, [query]);
-  return <Issues lists={lists} fixed={{ ...ISSUES_START, q: query }} />;
+  // #work-items and unknown pages show the Issues page, which replaced Go's Work items page. Returning the same element
+  // type as the #issues branch keeps the page mounted when its first keystroke moves the hash to #issues.
+  return <Issues lists={lists} fixed={{ ...ISSUES_START, q: route.params.q ?? "" }} />;
 }
 
 // The pages whose top bar holds their title alone; the others draw their own bar or a breadcrumb.
