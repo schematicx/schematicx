@@ -16,9 +16,6 @@ export const EXPECT = {
   "work-item-done": "status-card",
   "work-item-failed": "work-item-retry",
   "work-item-not-found": "work-item-not-found",
-  "work-item-running-chat": "work-item-output",
-  "work-item-done-chat": "work-item-output",
-  "work-item-failed-chat": "work-item-output",
   "work-item-long-output": "work-item-output",
   "offline-banner": "offline-banner",
   overview: "page-overview",
@@ -102,9 +99,19 @@ const LIVE = {
   },
 };
 
-// The ports of the Issues page and of the work item page replaced Go's Work items and work item pages, so these
-// states of the design no longer describe the client.
-export const REPLACED = ["work-items", "work-items-search", "work-items-search-empty", "work-item-running", "work-item-done", "work-item-failed"];
+// The ports of the Issues page, the work item page and its chat replaced Go's Work items, work item and chat pages, so
+// these states of the design no longer describe the client.
+export const REPLACED = [
+  "work-items",
+  "work-items-search",
+  "work-items-search-empty",
+  "work-item-running",
+  "work-item-done",
+  "work-item-failed",
+  "work-item-running-chat",
+  "work-item-done-chat",
+  "work-item-failed-chat",
+];
 
 // A route's `clock` fixes both pages' time for its state, so date-bound samples such as the Metrics page's hold still.
 export default routes.filter((route) => !REPLACED.includes(route.name)).map((route) => ({
