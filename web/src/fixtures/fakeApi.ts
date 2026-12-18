@@ -340,15 +340,17 @@ function quietStreams(failing: boolean): StreamFactory {
   };
 }
 
-const OLD_WORLD_PAGES = ["issues", "inbox"];
+const OLD_WORLD_PAGES = ["issues", "inbox", "prs"];
 
 /**
  * The server as the fixtures page shows it: signed out on `#token…`, and signing in as `state=` says.
- * On `#issues` and `#inbox` GET /api/work-items and GET /api/factories answer the old client's fixture world
- * (oldWorkItems on the floors OLD_FACTORIES), so the Issues page and the Inbox match design/refs/old-client.html. The
- * ported compare opens the page with no route and clicks the Issues link or the Inbox tile, and the page builds a new
- * server on every hashchange unless sameServer holds, so the click gets it.
- * The old world's `scenes` vary it there as the old page's do: `agents` puts #118's second Review agent to work.
+ * On `#issues`, `#inbox` and `#prs` GET /api/work-items and GET /api/factories answer the old client's fixture world
+ * (oldWorkItems on the floors OLD_FACTORIES), so the Issues, Inbox and Pull requests pages match
+ * design/refs/old-client.html. The ported compare opens the page with no route and clicks the Issues link, the Inbox tile
+ * or the Pull requests link, and the page builds a new server on every hashchange unless sameServer holds, so the click
+ * gets it.
+ * The old world's `scenes` vary it there as the old page's do: `agents` puts #118's second Review agent to work, and
+ * `prs-only` keeps only #140's and #118's of core's PRs.
  * Every other page answers the Go sample, as goSampleApi does.
  */
 export function fakeApi(route: Route, scenes: readonly OldScene[] = []): Api {
@@ -356,7 +358,7 @@ export function fakeApi(route: Route, scenes: readonly OldScene[] = []): Api {
 }
 
 /**
- * The server with Go's sample on every page, `#issues` and `#inbox` included.
+ * The server with Go's sample on every page, `#issues`, `#inbox` and `#prs` included.
  * The flag `empty` empties the work items list (on `#issues` and `#inbox` too); `github-error` makes GitHub unreadable; `scheduled`
  * adds a scheduled work item at the top of the list. On `#issues` and `#inbox` the list also holds WAITING_ITEM, so every
  * status has a row.
@@ -398,12 +400,17 @@ function fakeServer(route: Route, world: World, scenes: readonly OldScene[] = []
   );
 }
 
-// The flags that change what fakeApi answers on #issues; the Issues page's filters, sort and open menu do not.
-const ISSUES_SERVER_FLAGS = ["empty", "github-error", "offline"];
+// The flags that change what fakeApi answers on #issues and #prs; the pages' filters, sort and open menu do not.
+const LIST_SERVER_FLAGS = ["empty", "github-error", "offline"];
+const LIST_PAGES = ["issues", "prs"];
 
-/** Whether fakeApi answers `next` as it does `shown`: so far only for two routes on #issues with the same server flags. */
+/** Whether fakeApi answers `next` as it does `shown`: so far only for two routes on #issues, or two on #prs, with the same server flags. */
 export function sameServer(shown: Route, next: Route): boolean {
-  return shown.page === "issues" && next.page === "issues" && ISSUES_SERVER_FLAGS.every((flag) => shown.flags.has(flag) === next.flags.has(flag));
+  return (
+    LIST_PAGES.includes(shown.page) &&
+    next.page === shown.page &&
+    LIST_SERVER_FLAGS.every((flag) => shown.flags.has(flag) === next.flags.has(flag))
+  );
 }
 
 /** The states in which the fixtures page pastes the sample token and presses Continue. */
