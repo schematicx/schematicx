@@ -21,7 +21,7 @@ import { agentHref, agentName, chatAgent, otherAgent } from "./lib/agents";
 import type { BackPage } from "./lib/backRoute";
 import { breadcrumb, otherAgentCrumb, type Crumb } from "./lib/breadcrumb";
 import { organisationOf } from "./lib/organisation";
-import { originHash, originOf, originSegments, type WorkItemOrigin } from "./lib/workItemOrigin";
+import { originFloor, originHash, originOf, originSegments, type WorkItemOrigin } from "./lib/workItemOrigin";
 import { NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat } from "./lib/workItems";
 import { toPageWorkItem } from "./lib/workItemPage";
 import type { FactoryWire } from "./types";
@@ -155,7 +155,7 @@ function Activity({ events, lists }: { events: ActivityEvent[]; lists: Lists }) 
   );
 }
 
-// A row of the Inbox is a jump, so the work item's breadcrumb and Esc lead to Work items, as from the Issues list.
+// An Inbox row and a sidebar search result are jumps, so the work item's breadcrumb and Esc lead to Work items.
 const JUMP_ORIGIN: WorkItemOrigin = { page: "issues", factory: null };
 
 function Inbox({ lists, query }: { lists: Lists; query: string }) {
@@ -181,13 +181,16 @@ const openHash = (hash: string) => () => {
   window.location.hash = hash;
 };
 
-// The page a work item was opened from, with the name of its floor once GET /api/factories gives it, and the hash its
-// crumb and Esc go back to.
+// The page a work item was opened from, the floors that name its floor crumb, and the pages as last left that its
+// crumbs and Esc go back to.
 interface Trail {
   origin: WorkItemOrigin;
-  floorName: string | null;
-  back: string;
+  floors: FactoryWire[];
+  building: string;
+  activity: string;
 }
+
+const trailBack = (trail: Trail, ownFloor: string | null) => originHash(trail.origin, { ownFloor, building: trail.building, activity: trail.activity });
 
 // Go's work items have no floor ref: one from an issue is named `#<issue> <title>`, a scheduled one by its title alone.
 const itemLabel = (item: WorkItemDetail) => (item.scheduledBy ? item.title : `#${item.issue} ${item.title}`);
@@ -201,14 +204,16 @@ const BACK_TEST_IDS: Record<BackPage, string> = {
 };
 
 // The old breadcrumb's path from the trail's page to the work item, or to the agent whose page is shown.
-function workItemCrumbs(item: WorkItemDetail, { origin, floorName, back: backHash }: Trail, agent: AgentSummary | null = null): Crumb[] {
-  const back = openHash(backHash);
+function workItemCrumbs(item: WorkItemDetail, trail: Trail, agent: AgentSummary | null = null): Crumb[] {
+  const { origin, floors } = trail;
+  const back = openHash(trailBack(trail, item.factory));
+  const floorKey = originFloor(origin, item.factory);
   const crumbs = breadcrumb({
     origin: origin.page,
-    floor: origin.factory === null ? null : { key: origin.factory, name: floorName },
+    floor: floorKey === null ? null : { key: floorKey, name: floors.find((f) => f.key === floorKey)?.name ?? null },
     workItem: { ref: `#${item.issue}`, title: item.title },
     agent: agent && { label: agentName(item.agents, agent) },
-    actions: { building: openHash("#overview"), back, workItem: openHash(`#work-item/${item.id}${originSegments(origin)}`) },
+    actions: { building: openHash(trail.building), back, workItem: openHash(`#work-item/${item.id}${originSegments(origin)}`) },
   });
   const itemIndex = crumbs.length - (agent ? 2 : 1);
   return crumbs.map((crumb, index) => {
@@ -260,7 +265,7 @@ interface WorkItemProps {
 function WorkItem({ api, id, trail, factories }: WorkItemProps) {
   const { answer, offline, reload } = useAnswer(useCallback(() => api.getWorkItem(id), [api, id]), { poll: true });
   const [timelineExpanded, setTimelineExpanded] = useState(false);
-  useEscapeTo(trail.back);
+  useEscapeTo(trailBack(trail, answer?.kind === "ok" ? answer.item.factory : null));
   // The issue entry marks the actual start of a queued visit, which can differ from its move time.
   useEffect(
     () =>
@@ -484,10 +489,12 @@ interface PageProps {
   usage: Usage;
   /** The Activity page as last shown, with its search, filters and period, where a work item opened from it goes back. */
   activityBack: string;
+  /** The building as last shown, at its zoom, where a work item opened from it or a floor goes back. */
+  buildingBack: string;
   activityEvents: ActivityEvent[];
 }
 
-function Page({ api, lists, route, usage, activityBack, activityEvents }: PageProps) {
+function Page({ api, lists, route, usage, activityBack, buildingBack, activityEvents }: PageProps) {
   if (route.page === "metrics") return <Metrics usage={usage} />;
   if (route.page === "issues") return <Issues lists={lists} />;
   if (route.page === "prs") return <PullRequests lists={lists} />;
@@ -511,9 +518,7 @@ function Page({ api, lists, route, usage, activityBack, activityEvents }: PagePr
   }
   if (route.page === "work-item") {
     if (!route.id) return <NotFound />;
-    const origin = originOf(route.params);
-    const floorName = lists.factories.answer?.factories.find((f) => f.key === origin.factory)?.name ?? null;
-    const trail = { origin, floorName, back: origin.page === "activity" ? activityBack : originHash(origin) };
+    const trail = { origin: originOf(route.params), floors: lists.factories.answer?.factories ?? [], building: buildingBack, activity: activityBack };
     const agent = route.params.agent;
     if (agent) {
       const scrollTo = route.params.scroll === "mid" ? SCROLL_MID : undefined;
@@ -581,6 +586,26 @@ function useLists(api: Api): Lists {
   return { workItems, factories };
 }
 
+const isBuilding = (hash: string) => {
+  const overview = overviewRouteFromHash(hash);
+  return overview !== null && overview.factory === null && !overview.edit;
+};
+
+// The building's hash as last left, its find dropped. Read from the hash a navigation leaves, since the building writes
+// its zoom with replaceState, which no render sees.
+function useBuildingBack(): string {
+  const [hash, setHash] = useState("#overview");
+  useEffect(() => {
+    const remember = (event: HashChangeEvent) => {
+      const left = new URL(event.oldURL).hash;
+      if (isBuilding(left)) setHash(hashWithFind(left, ""));
+    };
+    window.addEventListener("hashchange", remember);
+    return () => window.removeEventListener("hashchange", remember);
+  }, []);
+  return hash;
+}
+
 function Pages({ api }: { api: Api }) {
   const route = useRoute();
   // Held above the page so a reopened Metrics page keeps the last usage when its reload is refused.
@@ -609,6 +634,7 @@ function Pages({ api }: { api: Api }) {
   const activityBack = useRef(activityHash(ACTIVITY_START));
   const activityRoute = activityRouteFromHash(window.location.hash);
   if (route.page === "activity" && activityRoute !== null) activityBack.current = activityHash({ ...activityRoute, menu: null });
+  const buildingBack = useBuildingBack();
   const layout = useSidebarLayout();
   const narrow = useNarrowViewport();
   const sidebarHidden = layout.collapsed || narrow;
@@ -674,7 +700,7 @@ function Pages({ api }: { api: Api }) {
         }}
         floors={lists.factories.answer?.factories ?? []}
         onOpenFloor={(key) => go(overviewHash(key))}
-        onOpenWorkItem={(_key, id) => go(`#work-item/${encodeURIComponent(id)}`)}
+        onOpenWorkItem={(_key, id) => go(`#work-item/${encodeURIComponent(id)}${originSegments(JUMP_ORIGIN)}`)}
         initialFind={initialFind}
         onFind={writeFind}
         organisation={list && organisationOf(list.repositories)}
@@ -688,7 +714,7 @@ function Pages({ api }: { api: Api }) {
           </header>
         )}
         {title !== null && <TopBar title={title} />}
-        <Page api={api} lists={lists} route={route} usage={usage} activityBack={activityBack.current} activityEvents={activity.events} />
+        <Page api={api} lists={lists} route={route} usage={usage} activityBack={activityBack.current} buildingBack={buildingBack} activityEvents={activity.events} />
       </main>
     </div>
   );

@@ -79,7 +79,7 @@ describe("the sidebar's entries", () => {
 
     // Then
     expect((await screen.findByTestId("crumb-current")).textContent).toBe("#142 Snap guides between frames");
-    expect(window.location.hash).toBe("#work-item/w-13");
+    expect(window.location.hash).toBe("#work-item/w-13/back=issues");
   });
 });
 
