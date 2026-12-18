@@ -327,3 +327,62 @@ test.each([
   await screen.findByTestId("page-prs");
   await waitFor(shows);
 });
+
+async function listedInbox() {
+  await screen.findByTestId("page-inbox");
+  return within(screen.getByTestId("inbox-list")).queryAllByTestId(/^inbox-row-/);
+}
+
+test("Given the fixtures' inbox route When it opens Then it lists exactly the waiting work items, newest first, and no running one", async () => {
+  // Given
+  const hash = ROUTES.find((route) => route.name === "inbox")!.hash;
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  const rows = await listedInbox();
+  expect(rows.map((row) => row.dataset.testid)).toEqual(["inbox-row-w-15", "inbox-row-w-11", "inbox-row-w-9", "inbox-row-w-7"]);
+  expect(screen.queryByTestId("inbox-row-w-13")).toBeNull();
+});
+
+test("Given the fixtures' inbox route When it opens Then each row links to its work item", async () => {
+  // Given
+  const hash = ROUTES.find((route) => route.name === "inbox")!.hash;
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  const rows = await listedInbox();
+  expect(rows.map((row) => [row.dataset.testid, row.getAttribute("href")])).toEqual([
+    ["inbox-row-w-15", "#work-item/w-15"],
+    ["inbox-row-w-11", "#work-item/w-11"],
+    ["inbox-row-w-9", "#work-item/w-9"],
+    ["inbox-row-w-7", "#work-item/w-7"],
+  ]);
+});
+
+test("Given the fixtures' inbox route When it opens Then the held w-9 reads as waiting for you to merge", async () => {
+  // Given
+  const hash = ROUTES.find((route) => route.name === "inbox")!.hash;
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await listedInbox();
+  expect(screen.getByTestId("inbox-line-w-9").textContent).toBe("Add a CSV export to the invoice list is waiting for you to merge.");
+});
+
+test("Given the fixtures' inbox-empty route When it opens Then it says Nothing waiting for you and lists no rows", async () => {
+  // Given
+  const hash = ROUTES.find((route) => route.name === "inbox-empty")!.hash;
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  expect(await listedInbox()).toEqual([]);
+  expect(screen.getByTestId("inbox-empty").textContent).toBe("Nothing waiting for you.");
+});

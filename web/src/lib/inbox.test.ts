@@ -1,0 +1,72 @@
+import { expect, test } from "vitest";
+import type { WorkItemWire } from "../types";
+import { inboxRows } from "./inbox";
+
+function item(id: string, extra: Partial<WorkItemWire> = {}): WorkItemWire {
+  return {
+    id, issue: 1, title: `Title ${id}`, repo: "acme/widgets", factory: "full", station: "Build", status: "running",
+    startedAt: "2026-12-03T10:00:00Z", ...extra,
+  };
+}
+
+test.each([
+  ["a needs-input item", item("w-1", { status: "needs-input" }), true],
+  ["a failed item", item("w-1", { status: "failed" }), true],
+  ["an item held for its PR's merge", item("w-1", { waitingOn: "github", waitingFor: "pr_merged", waitingPr: 4 }), true],
+  ["an item held for the person's approval", item("w-1", { waitingFor: "person_approval" }), true],
+  ["an item held for the person's reply", item("w-1", { waitingFor: "person_reply" }), true],
+  ["a running item", item("w-1", { status: "running" }), false],
+  ["a done item", item("w-1", { status: "done" }), false],
+])("Given %s When listing the inbox Then it is listed: %s", (_, workItem, listed) => {
+  // Given the work item
+
+  // When
+  const rows = inboxRows([workItem]);
+
+  // Then
+  expect(rows.map((row) => row.workItem.id)).toEqual(listed ? ["w-1"] : []);
+});
+
+test("Given waiting items started at different times and two at the same time When listing the inbox Then the newest comes first and ties go by issue number descending", () => {
+  // Given
+  const items = [
+    item("w-1", { status: "failed", issue: 10, startedAt: "2026-12-03T09:00:00Z" }),
+    item("w-2", { status: "failed", issue: 11, startedAt: "2026-12-03T11:00:00Z" }),
+    item("w-3", { status: "failed", issue: 12, startedAt: "2026-12-03T11:00:00Z" }),
+    item("w-4", { status: "failed", issue: 13, startedAt: "2026-12-03T10:00:00Z" }),
+  ];
+
+  // When
+  const rows = inboxRows(items);
+
+  // Then
+  expect(rows.map((row) => row.workItem.id)).toEqual(["w-3", "w-2", "w-4", "w-1"]);
+});
+
+test.each([
+  ["needs-input", { status: "needs-input" }, "Title w-1 is waiting for your answer."],
+  ["failed", { status: "failed", station: "Review" }, "Title w-1 stopped at Review."],
+  ["held for a merge", { waitingFor: "pr_merged" }, "Title w-1 is waiting for you to merge."],
+  ["held for an approval", { waitingFor: "person_approval" }, "Title w-1 is waiting for your approval."],
+  ["held for a reply", { waitingFor: "person_reply" }, "Title w-1 is waiting for your reply."],
+] as const)("Given a %s item When listing the inbox Then its line reads as the old Inbox did", (_, extra, line) => {
+  // Given
+  const workItem = item("w-1", extra);
+
+  // When
+  const rows = inboxRows([workItem]);
+
+  // Then
+  expect(rows[0]?.line).toBe(line);
+});
+
+test("Given a waiting item When listing the inbox Then its row counts its age from when its station started", () => {
+  // Given
+  const workItem = item("w-1", { status: "failed", startedAt: "2026-12-03T10:00:00Z" });
+
+  // When
+  const rows = inboxRows([workItem]);
+
+  // Then
+  expect(rows[0]?.since).toBe(Date.parse("2026-12-03T10:00:00Z"));
+});
