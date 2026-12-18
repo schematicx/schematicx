@@ -12,7 +12,7 @@ async function reasonOf(response: Response): Promise<string> {
 }
 
 // The server answers 409 with its reason when the item has not failed, a run is active or every slot is busy.
-export async function retryItem(itemId: string, fetcher: typeof fetch = fetch): Promise<RetryResult> {
+export async function retryItem(itemId: string, fetcher: (path: string, init?: RequestInit) => Promise<Response> = fetch): Promise<RetryResult> {
   try {
     const response = await fetcher(`/api/work-items/${encodeURIComponent(itemId)}/retry`, { method: "POST" });
     if (response.ok) return { ok: true };

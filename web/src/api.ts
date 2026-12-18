@@ -1,6 +1,7 @@
 import type { WorkItemDetail, WorkItemSummary } from "./data/types";
 import { deleteLine, fetchFactoryLayout, resetFactoryLayout, saveLayout } from "./lib/factoryLayout";
 import { browserStreams, openFeed, type StreamFactory } from "./lib/feed";
+import { retryItem, type RetryResult as ItemRetryResult } from "./lib/retry";
 import { toUsage, type Usage } from "./lib/usage";
 import { toWorkItemDetail, toWorkItemSummary } from "./lib/workItems";
 import type {
@@ -126,6 +127,8 @@ export interface Api {
   checkEdit(key: string, edit: Edit): Promise<DryRunResult>;
   saveEdit(key: string, edit: Edit): Promise<SaveResult>;
   retryWorkItem(id: string): Promise<RetryResult>;
+  /** Asks the same as `retryWorkItem`, but resolves to the server's reason when it refuses or cannot be reached. */
+  retryItem(id: string): Promise<ItemRetryResult>;
   getUsage(): Promise<UsageResult>;
   /** `since` in epoch ms bounds the events to those at or after it; without it the newest of all are sent. */
   getActivity(since?: number): Promise<ActivityResult>;
@@ -399,6 +402,10 @@ export function createApi(
       if (res === "offline") return { kind: "offline" };
       if (res.status !== 204) throw new UnexpectedResponseError(`POST ${path}`, res.status);
       return { kind: "ok" };
+    },
+
+    retryItem(id) {
+      return retryItem(id, fetcher);
     },
 
     /**

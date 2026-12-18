@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { overviewBanner as bannerOf, type BannerAction } from "../lib/banner";
-import { retryItem } from "../lib/retry";
+import type { RetryResult } from "../lib/retry";
 import { issueUrl, safeIssueUrl, safePullUrl } from "../lib/text";
 import { LinkSection } from "./LinkSection";
 import { Timeline } from "./Timeline";
@@ -16,18 +16,19 @@ interface Props {
   /** The work item's long timeline is shown in full. */
   timelineExpanded: boolean;
   onExpandTimeline: () => void;
-  fetcher?: typeof fetch;
+  /** Asks the server to run the failed station again; a refusal's message shows under the banner. */
+  onRetry: () => Promise<RetryResult>;
 }
 
 const NO_ISSUE = "No issue. The factory reports on this page.";
 
-export function Overview({ workItem, stations, onOpenStation, onMessageStation, timelineExpanded, onExpandTimeline, fetcher }: Props) {
+export function Overview({ workItem, stations, onOpenStation, onMessageStation, timelineExpanded, onExpandTimeline, onRetry }: Props) {
   const [error, setError] = useState("");
   const banner = bannerOf(workItem, stations);
 
   const retry = async () => {
     setError("");
-    const result = await retryItem(workItem.id, fetcher);
+    const result = await onRetry();
     if (!result.ok) setError(result.message);
   };
 
