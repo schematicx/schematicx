@@ -33,6 +33,9 @@ const KNOWN_DRIFT = {
   "overview-station": 0.035,
   // Until the factory editor's port: the same running-station chips on its map (0.023% in CI).
   "edit-saved": 0.035,
+  // A running agent's reply box says replies open once it asks, as Go queues none; the old client's "Write anytime"
+  // promised a queue (0.063% locally).
+  "ticket-118-agent-review-2": 0.095,
 };
 
 const limits = process.env.CI ? { maxMismatch: MAX_MISMATCH, perState: KNOWN_DRIFT } : localLimits(MAX_MISMATCH, KNOWN_DRIFT);
@@ -89,6 +92,10 @@ const PORTED = [
   "ticket-118-back-activity",
   "ticket-140-back-issues",
   "ticket-57-from-inbox",
+  "ticket-118-agent-review-2",
+  "ticket-118-agent-review-1",
+  "ticket-118-agents",
+  "ticket-118-agents-banner",
 ];
 
 const { values } = parseArgs({ options: { reference: { type: "string" }, ported: { type: "string" }, "old-states": { type: "string" }, out: { type: "string" } } });

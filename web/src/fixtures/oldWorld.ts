@@ -8,6 +8,7 @@ import type {
   MapEdgeWire,
   PullRequestWire,
   RunEntryWire,
+  RunWire,
   WorkItemDetailResponse,
   WorkItemWire,
 } from "../types";
@@ -244,6 +245,49 @@ const OLD_RUNS: Record<string, OldRun[]> = {
   "M-9": [ran("triage", 8, 0, 3), ran("build", 8, 5, 22), ran("review", 8, 30, 9), ran("merge", 8, 41, 1)],
 };
 
+// `agents`: #118's runs as the old world's AGENTS_118 has them: Review, then Fix, then Review again, underway.
+const AGENTS_118_RUNS: OldRun[] = [...OLD_RUNS["C-118"]!.slice(0, -1), ran("review", 12, 11), ran("fix", 12, 25, 25), underway("review", 12, 50)];
+
+function runsOf(id: string, scenes: readonly OldScene[]): OldRun[] {
+  return id === "C-118" && scenes.includes("agents") ? AGENTS_118_RUNS : (OLD_RUNS[id] ?? []);
+}
+
+const handoff = (from: string, time: readonly [number, number], text: string, outcome?: string, earlier: string[] = []): RunEntryWire => ({
+  kind: "handoff", from, at: at(time), text, ...(outcome === undefined ? {} : { outcome }), earlier,
+});
+const said = (text: string, time: readonly [number, number], outcome: string, next: string): RunEntryWire[] => [
+  { kind: "message", text },
+  { kind: "done", at: at(time), text, outcome, next },
+];
+
+// The entries of #118's agents in the `agents` scene, by `<station>/<number>`, each opening with its handoff in the words
+// design 0032 draws, as the old world's AGENT_THREADS has them; any other agent's run has no entries.
+const AGENT_ENTRIES_118: Record<string, RunEntryWire[]> = {
+  "review/1": [
+    handoff("build", [12, 11], "Built it on one branch and opened the pull request. The work item is yours now."),
+    ...said("Asked for two changes: round credits in one place, and drop the unused migration.", [12, 12], "changes", "fix"),
+  ],
+  "fix/1": [
+    handoff("review", [12, 25], "Asked for two changes: round credits in one place, and drop the unused migration.", "changes", [
+      "Build (1): PR #130 opened",
+      "Review (1): asked for 2 changes",
+    ]),
+    ...said("Made both changes and pushed them.", [12, 26], "done", "review"),
+  ],
+  "review/2": [handoff("fix", [12, 50], "Made both changes and pushed them. The work item is yours now.")],
+};
+
+function agentEntries(id: string, scenes: readonly OldScene[], agent: AgentWire): RunEntryWire[] {
+  const own = id === "C-118" && scenes.includes("agents") ? AGENT_ENTRIES_118[`${agent.station}/${agent.number}`] : undefined;
+  return own ?? [];
+}
+
+function agentRun(agent: AgentWire, entries: RunEntryWire[], pageStart: string): RunWire {
+  const elapsedSeconds = Math.round((Date.parse(agent.endedAt ?? pageStart) - Date.parse(agent.startedAt)) / 1000);
+  const ended = agent.endedAt === undefined ? {} : { endedAt: agent.endedAt };
+  return { startedAt: agent.startedAt, elapsedSeconds, provider: agent.provider, entries, ...ended };
+}
+
 // #118's sub-issues, which Go reports as its run's sub-issue entries.
 const OLD_SUB_ISSUES: Record<string, RunEntryWire[]> = {
   "C-118": [
@@ -295,7 +339,7 @@ function spawnsOf(id: string, scenes: readonly OldScene[]): AgentWire[] {
 // The old world keeps no chats, so the current agent's run holds only the work item's sub-issues. Its Merge waits for
 // the person to approve the PR, as its page words it; the lists keep pr_merged, which the ported list pages draw.
 function oldDetail(wire: WorkItemWire, scenes: readonly OldScene[], pageStart: string): WorkItemDetailResponse {
-  const own = agentsOf(OLD_RUNS[wire.id] ?? [], pageStart);
+  const own = agentsOf(runsOf(wire.id, scenes), pageStart);
   const spawns = spawnsOf(wire.id, scenes);
   const agents = [...own, ...spawns];
   const current = own.at(-1);
@@ -327,17 +371,24 @@ export function isOldWorkItemAddress(id: string): boolean {
  * GET /api/work-items/{id} of the old world on the given scenes for each of `ids`: the work item's agents, pull
  * requests, sub-issues and fail reason as the old world has them, and 404 for an id that names none of its work items.
  * `spawns-back` adds #12's Review spawns. A run that began with the page starts at `pageStart`, by default the old
- * world's clock. Retry answers 204.
+ * world's clock. Retry answers 204. GET .../agents/{station}/{number} answers each agent's run, under the address asked
+ * and under the work item's id; `agents` gives #118 its second Review after a Fix, each of the three with its thread.
  */
 export function oldWorkItemAnswers(ids: Iterable<string>, scenes: readonly OldScene[] = [], pageStart = CLOCK): Record<string, Answer> {
   return Object.fromEntries(
     [...ids].flatMap((id): [string, Answer][] => {
       const path = `/api/work-items/${encodeURIComponent(id)}`;
       const wire = oldWorkItem(id, scenes);
-      return [
-        [`GET ${path}`, wire ? { status: 200, body: oldDetail(wire, scenes, pageStart) } : { status: 404 }],
-        [`POST ${path}/retry`, { status: 204 }],
-      ];
+      if (!wire) return [[`GET ${path}`, { status: 404 }], [`POST ${path}/retry`, { status: 204 }]];
+      const detail = oldDetail(wire, scenes, pageStart);
+      // The page asks for an agent by the work item's id, whichever address opened it.
+      const agents = [path, `/api/work-items/${encodeURIComponent(wire.id)}`].flatMap((base) =>
+        detail.agents.map((agent): [string, Answer] => [
+          `GET ${base}/agents/${encodeURIComponent(agent.station)}/${agent.number}`,
+          { status: 200, body: agentRun(agent, agentEntries(wire.id, scenes, agent), pageStart) },
+        ]),
+      );
+      return [[`GET ${path}`, { status: 200, body: detail }], [`POST ${path}/retry`, { status: 204 }], ...agents];
     }),
   );
 }

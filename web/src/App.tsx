@@ -8,6 +8,7 @@ import { WorkItemNotFound } from "./components/WorkItemNotFound";
 import { WorkItemHeader } from "./components/WorkItemHeader";
 import { Overview } from "./components/Overview";
 import { AgentChat } from "./components/AgentChat";
+import { ChatView } from "./components/ChatView";
 import { OfflineBanner } from "./components/OfflineBanner";
 import { MetricsPage } from "./components/MetricsPage";
 import { IssuesPage } from "./components/IssuesPage";
@@ -17,14 +18,16 @@ import { InboxPage } from "./components/InboxPage";
 import { AccountMenu } from "./components/AccountMenu";
 import { Breadcrumb } from "./components/Breadcrumb";
 import { TopBar } from "./components/TopBar";
-import { agentHref, agentName, chatAgent, otherAgent } from "./lib/agents";
+import { agentHref, agentName, agentPageHref, isCurrentAgent, chatAgent, otherAgent, stationTitle, stationTitleIn } from "./lib/agents";
 import type { BackPage } from "./lib/backRoute";
 import { breadcrumb, otherAgentCrumb, type Crumb } from "./lib/breadcrumb";
 import { organisationOf } from "./lib/organisation";
 import { originFloor, originHash, originOf, originSegments, type WorkItemOrigin } from "./lib/workItemOrigin";
+import { askedOf, sendReply } from "./lib/chatFeed";
 import { NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat } from "./lib/workItems";
 import { toPageWorkItem } from "./lib/workItemPage";
 import type { FactoryWire } from "./types";
+import type { AgentView, WorkItem as PageItem } from "./issueTypes";
 import type { AgentSummary, WorkItemDetail } from "./data/types";
 import { METRICS_START, NO_USAGE, type Usage, metricsHash, metricsRouteFromHash, useUsage } from "./lib/usage";
 import { useRoute, type Route } from "./router";
@@ -223,10 +226,12 @@ function workItemCrumbs(item: WorkItemDetail, trail: Trail, agent: AgentSummary 
   });
 }
 
-function otherAgentAside(item: WorkItemDetail, agent: AgentSummary, { origin }: Trail): Crumb | null {
+function otherAgentAside(item: WorkItemDetail, agent: AgentSummary, { origin }: Trail, href = agentHref): Crumb | null {
   const other = otherAgent(item.agents, agent);
-  return other ? otherAgentCrumb(agentName(item.agents, other), openHash(agentHref(item, other, originSegments(origin)))) : null;
+  return other ? otherAgentCrumb(agentName(item.agents, other), openHash(href(item, other, originSegments(origin)))) : null;
 }
+
+const agentPageHrefOf = (item: WorkItemDetail, agent: AgentSummary, origin = "") => agentPageHref(item.id, agent, origin);
 
 function NotFound() {
   return (
@@ -291,7 +296,8 @@ function WorkItem({ api, id, trail, factories }: WorkItemProps) {
   const openAgent = (station: string, number?: number) => {
     const atStation = item.agents.filter((a) => a.station === station);
     const agent = number === undefined ? atStation.at(-1) : atStation.find((a) => a.number === number);
-    if (agent) window.location.hash = agentHref(item, agent, originSegments(trail.origin));
+    if (!agent) return;
+    window.location.hash = agentPageHref(item.id, agent, originSegments(trail.origin));
   };
   return (
     <div className="ticket-page" data-testid="page-ticket">
@@ -311,6 +317,57 @@ function WorkItem({ api, id, trail, factories }: WorkItemProps) {
         timelineExpanded={timelineExpanded}
         onExpandTimeline={() => setTimelineExpanded(true)}
         onRetry={retry}
+      />
+    </div>
+  );
+}
+
+interface AgentPageProps {
+  api: Api;
+  id: string;
+  /** The agent's station and its number there. */
+  agent: { station: string; number: number };
+  trail: Trail;
+  factories: FactoryWire[];
+  /** The reply typed in this agent's chat, kept while the person looks elsewhere. */
+  draft: string;
+  onDraft: (text: string) => void;
+}
+
+// Go ends the agent that holds a work item on GitHub as done; it is the newest main-line agent at the held station.
+function heldOnGithub(workItem: PageItem, view: AgentView): boolean {
+  if (workItem.waitingOn !== "github" || view.parent !== undefined) return false;
+  return workItem.agents.findLast((a) => a.station === workItem.currentStation && a.parent === undefined) === view;
+}
+
+// The old client's agent page: its chat polls the agent's run, the header and breadcrumb the work item.
+function AgentPage({ api, id, agent: wanted, trail, factories, draft, onDraft }: AgentPageProps) {
+  const { answer, offline } = useAnswer(useCallback(() => api.getWorkItem(id), [api, id]), { poll: true });
+  const back = `#work-item/${id}${originSegments(trail.origin)}`;
+  useEscapeTo(back);
+  if (!answer) return offline ? <OfflineBanner /> : null;
+  if (answer.kind !== "ok") return <NotFound />;
+  const { item, wire } = answer;
+  const summary = item.agents.find((a) => a.station === wanted.station && a.number === wanted.number);
+  const { workItem, stations } = toPageWorkItem(wire, factories.find((f) => f.key === wire.factory));
+  const view = workItem.agents.find((a) => a.station === wanted.station && a.number === wanted.number);
+  if (!summary || !view) return <NotFound />;
+  const station = stations.find((s) => s.name === view.station) ?? { name: view.station, title: stationTitle(view.station), agent: true };
+  return (
+    <div className="ticket-page" data-testid="page-agent">
+      <Breadcrumb crumbs={workItemCrumbs(item, trail, summary)} aside={otherAgentAside(item, summary, trail, agentPageHrefOf)} />
+      <WorkItemHeader workItem={workItem} stations={stations} agent={view} />
+      <ChatView
+        workItem={workItem}
+        station={station}
+        agent={view.number}
+        view={{ state: heldOnGithub(workItem, view) ? "waiting" : view.state, session: view.session, startedAt: view.startedAt }}
+        stationTitle={stationTitleIn(stations)}
+        draft={draft}
+        onDraft={onDraft}
+        api={api}
+        retryable={isCurrentAgent(item, summary)}
+        onEscape={() => (window.location.hash = back)}
       />
     </div>
   );
@@ -410,9 +467,7 @@ function OtherAgentChat({ api, item, agent, offline, trail, onReply }: OtherAgen
   if (answer.kind === "not-found") return <NotFound />;
   const chat = toAgentChat(issue, answer.run);
   // A waiting spawned agent asked the person when its latest question has no reply yet; else it waits on its spawns.
-  // Entries such as the ask_person tool call may follow the question.
-  const lastExchange = answer.run.entries.findLast((e) => e.kind === "question" || e.kind === "reply");
-  const asked = agent.status === "waiting" && lastExchange?.kind === "question";
+  const asked = agent.status === "waiting" && askedOf(answer.run);
   const replyTo = asked ? onReply : undefined;
   return (
     <>
@@ -427,17 +482,8 @@ function useReply(api: Api, id: string, agent: AgentSummary | undefined) {
   return useCallback(
     async (text: string) => {
       if (!agent) return "There is no agent to reply to.";
-      const result = await api.replyToAgent(id, agent.station, agent.number, text).catch(() => ({ kind: "error" }) as const);
-      switch (result.kind) {
-        case "ok":
-          return null;
-        case "not-waiting":
-          return "Not sent: the agent is not waiting for a reply.";
-        case "offline":
-          return "Not sent: the server could not be reached. Try again.";
-        case "error":
-          return "Not sent: the server could not take the reply. Try again.";
-      }
+      const result = await sendReply(api, id, agent.station, agent.number, text);
+      return result.ok ? null : result.message;
     },
     [api, id, agent],
   );
@@ -501,6 +547,7 @@ interface PageProps {
 }
 
 function Page({ api, lists, route, usage, activityBack, buildingBack, activityEvents }: PageProps) {
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   if (route.page === "metrics") return <Metrics usage={usage} />;
   if (route.page === "issues") return <Issues lists={lists} />;
   if (route.page === "prs") return <PullRequests lists={lists} />;
@@ -525,12 +572,18 @@ function Page({ api, lists, route, usage, activityBack, buildingBack, activityEv
   if (route.page === "work-item") {
     if (!route.id) return <NotFound />;
     const trail = { origin: originOf(route.params), floors: lists.factories.answer?.factories ?? [], building: buildingBack, activity: activityBack };
+    const factories = lists.factories.answer?.factories ?? [];
+    if (route.agent) {
+      const key = `${route.id}/${route.agent.station}/${route.agent.number}`;
+      const onDraft = (text: string) => setDrafts((all) => ({ ...all, [key]: text }));
+      return <AgentPage key={key} api={api} id={route.id} agent={route.agent} trail={trail} factories={factories} draft={drafts[key] ?? ""} onDraft={onDraft} />;
+    }
     const agent = route.params.agent;
     if (agent) {
       const scrollTo = route.params.scroll === "mid" ? SCROLL_MID : undefined;
       return <Chat key={`${route.id}/${agent}`} api={api} id={route.id} agent={agent} trail={trail} scrollTo={scrollTo} />;
     }
-    return <WorkItem key={route.id} api={api} id={route.id} trail={trail} factories={lists.factories.answer?.factories ?? []} />;
+    return <WorkItem key={route.id} api={api} id={route.id} trail={trail} factories={factories} />;
   }
   // #work-items and unknown pages show the Issues page, which replaced Go's Work items page. Returning the same element
   // type as the #issues branch keeps the page mounted when its first keystroke moves the hash to #issues.
