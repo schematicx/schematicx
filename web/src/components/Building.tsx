@@ -82,7 +82,12 @@ function writeFind(text: string) {
 // The find text, starting from the hash's; a changed hash find is a navigation, an edited hash or Back.
 function useFind(initial: string) {
   const [text, setText] = useState(initial);
-  useEffect(() => setText(initial), [initial]);
+  // Synced while rendering, not in an effect: a mount effect flushed after the first keystroke would erase it.
+  const [followed, setFollowed] = useState(initial);
+  if (followed !== initial) {
+    setFollowed(initial);
+    setText(initial);
+  }
   const change = (next: string) => {
     setText(next);
     writeFind(next);
