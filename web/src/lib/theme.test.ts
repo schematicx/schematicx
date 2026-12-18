@@ -1,100 +1,199 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { followTheme } from "./theme";
+import { describe, expect, it, vi } from "vitest";
+import { APPEARANCE_KEY, ThemeController, parseAppearance, resolveTheme } from "./theme";
 
-type Listener = (event: MediaQueryListEvent) => void;
-
-function stubSystem(prefersLight: boolean) {
-  const listeners: Listener[] = [];
-  const query = {
-    matches: prefersLight,
-    media: "(prefers-color-scheme: light)",
-    addEventListener: (_type: string, listener: Listener) => listeners.push(listener),
-    removeEventListener: (_type: string, listener: Listener) => listeners.splice(listeners.indexOf(listener), 1),
-  };
-  window.matchMedia = ((media: string) =>
-    media === "(prefers-color-scheme: light)"
-      ? query
-      : { matches: false, media, addEventListener() {}, removeEventListener() {} }) as unknown as typeof window.matchMedia;
-  return {
-    change(light: boolean) {
-      query.matches = light;
-      for (const listener of listeners) listener({ matches: light } as MediaQueryListEvent);
-    },
-  };
+class FakeMedia extends EventTarget {
+  matches: boolean;
+  constructor(matches: boolean) {
+    super();
+    this.matches = matches;
+  }
+  flip(matches: boolean) {
+    this.matches = matches;
+    this.dispatchEvent(new Event("change"));
+  }
 }
 
-const originalMatchMedia = window.matchMedia;
-let stop: (() => void) | undefined;
+function memoryStorage(initial: Record<string, string> = {}) {
+  const data = new Map(Object.entries(initial));
+  return { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v) };
+}
 
-beforeEach(() => {
-  localStorage.clear();
-  delete document.documentElement.dataset.theme;
+const setup = (stored: Record<string, string> = {}, systemLight = false) => {
+  const media = new FakeMedia(systemLight);
+  const storage = memoryStorage(stored);
+  const root = document.createElement("html");
+  const controller = new ThemeController(storage, media as unknown as MediaQueryList, root);
+  return { media, storage, root, controller };
+};
+
+describe("parseAppearance", () => {
+  it.each([["light"], ["dark"], ["system"]])("Given %s stored When parsing Then keep it", (raw) => {
+    // Given / When
+    const parsed = parseAppearance(raw);
+
+    // Then
+    expect(parsed).toBe(raw);
+  });
+
+  it.each([[null], [""], ["sepia"], ["1"]])("Given %j stored When parsing Then default to dark", (raw) => {
+    // Given / When
+    const parsed = parseAppearance(raw);
+
+    // Then
+    expect(parsed).toBe("dark");
+  });
 });
 
-afterEach(() => {
-  stop?.();
-  stop = undefined;
-  window.matchMedia = originalMatchMedia;
+describe("resolveTheme", () => {
+  it.each([
+    ["light", false, "light"],
+    ["light", true, "light"],
+    ["dark", true, "dark"],
+    ["dark", false, "dark"],
+    ["system", true, "light"],
+    ["system", false, "dark"],
+  ] as const)("Given %s with system light=%s When resolving Then %s", (appearance, systemLight, expected) => {
+    // Given / When
+    const theme = resolveTheme(appearance, systemLight);
+
+    // Then
+    expect(theme).toBe(expected);
+  });
 });
 
-describe("followTheme", () => {
-  it("sets the light theme when light is stored", () => {
-    // Given a stored light choice and a system that prefers dark
-    stubSystem(false);
-    localStorage.setItem("appearance", "light");
+describe("ThemeController", () => {
+  it("Given nothing stored When started Then the dark theme applies", () => {
+    // Given
+    const { controller, root } = setup();
 
-    // When the theme starts
-    stop = followTheme();
+    // When
+    controller.start();
 
-    // Then the page is light
-    expect(document.documentElement.dataset.theme).toBe("light");
+    // Then
+    expect(root.dataset.theme).toBe("dark");
+    expect(controller.appearance).toBe("dark");
   });
 
-  it("follows a system that prefers light when nothing is stored", () => {
-    // Given no stored choice and a system that prefers light
-    stubSystem(true);
+  it("Given light stored When started Then the light theme applies", () => {
+    // Given
+    const { controller, root } = setup({ [APPEARANCE_KEY]: "light" });
 
-    // When the theme starts
-    stop = followTheme();
+    // When
+    controller.start();
 
-    // Then the page is light
-    expect(document.documentElement.dataset.theme).toBe("light");
+    // Then
+    expect(root.dataset.theme).toBe("light");
   });
 
-  it("keeps a stored dark choice over a system that prefers light", () => {
-    // Given a stored dark choice and a system that prefers light
-    stubSystem(true);
-    localStorage.setItem("appearance", "dark");
+  it("Given Light is chosen When set Then it applies at once and is persisted", () => {
+    // Given
+    const { controller, root, storage } = setup();
+    controller.start();
 
-    // When the theme starts
-    stop = followTheme();
+    // When
+    controller.set("light");
 
-    // Then the page is dark
-    expect(document.documentElement.dataset.theme).toBe("dark");
+    // Then
+    expect(root.dataset.theme).toBe("light");
+    expect(storage.getItem(APPEARANCE_KEY)).toBe("light");
   });
 
-  it("switches with the system when nothing is stored", () => {
-    // Given no stored choice, a system that prefers dark and a started theme
-    const system = stubSystem(false);
-    stop = followTheme();
+  it("Given a saved choice When a new controller starts Then it restores it", () => {
+    // Given
+    const first = setup();
+    first.controller.set("light");
+    const root = document.createElement("html");
 
-    // When the system switches to light
-    system.change(true);
+    // When
+    new ThemeController(first.storage, new FakeMedia(false) as unknown as MediaQueryList, root).start();
 
-    // Then the page turns light
-    expect(document.documentElement.dataset.theme).toBe("light");
+    // Then
+    expect(root.dataset.theme).toBe("light");
   });
 
-  it("ignores system changes while a choice is stored", () => {
-    // Given a stored dark choice, a system that prefers dark and a started theme
-    const system = stubSystem(false);
-    localStorage.setItem("appearance", "dark");
-    stop = followTheme();
+  it("Given System and a light OS When the OS turns dark Then the theme follows live", () => {
+    // Given
+    const { controller, root, media } = setup({ [APPEARANCE_KEY]: "system" }, true);
+    controller.start();
 
-    // When the system switches to light
-    system.change(true);
+    // When
+    media.flip(false);
 
-    // Then the page stays dark
-    expect(document.documentElement.dataset.theme).toBe("dark");
+    // Then
+    expect(root.dataset.theme).toBe("dark");
+  });
+
+  it("Given Dark chosen When the OS turns light Then the theme stays dark", () => {
+    // Given
+    const { controller, root, media } = setup({ [APPEARANCE_KEY]: "dark" });
+    controller.start();
+
+    // When
+    media.flip(true);
+
+    // Then
+    expect(root.dataset.theme).toBe("dark");
+  });
+
+  it("Given a stopped controller When the OS changes Then nothing changes", () => {
+    // Given
+    const { controller, root, media } = setup({ [APPEARANCE_KEY]: "system" }, true);
+    controller.start();
+    controller.stop();
+
+    // When
+    media.flip(false);
+
+    // Then
+    expect(root.dataset.theme).toBe("light");
+  });
+
+  it("Given a listener When the appearance is set Then it is told once", () => {
+    // Given
+    const { controller } = setup();
+    const listener = vi.fn();
+    controller.subscribe(listener);
+
+    // When
+    controller.set("system");
+
+    // Then
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it("Given storage that refuses writes When set Then the theme still applies", () => {
+    // Given
+    const root = document.createElement("html");
+    const storage = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error("quota");
+      },
+    };
+    const controller = new ThemeController(storage, new FakeMedia(false) as unknown as MediaQueryList, root);
+
+    // When
+    controller.set("light");
+
+    // Then
+    expect(root.dataset.theme).toBe("light");
+  });
+
+  it("Given storage that refuses reads When started Then the theme is dark", () => {
+    // Given
+    const root = document.createElement("html");
+    const storage = {
+      getItem: () => {
+        throw new Error("blocked");
+      },
+      setItem: () => undefined,
+    };
+    const controller = new ThemeController(storage, new FakeMedia(true) as unknown as MediaQueryList, root);
+
+    // When
+    controller.start();
+
+    // Then
+    expect(root.dataset.theme).toBe("dark");
   });
 });

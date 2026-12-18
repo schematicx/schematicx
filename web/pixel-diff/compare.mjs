@@ -92,11 +92,10 @@ const TARGETS = stateSet.targets;
 
 const FREEZE = `*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}`;
 
-// The old client keeps its theme under its own key.
-function initScript({ side, theme }) {
-  const key = PORTED && side === "ref" ? "factoryAppearance" : "appearance";
+// The live client and the old one share the old theme module's key; the design page has no theme switch.
+function initScript({ theme }) {
   return `try {
-    localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(theme)});
+    localStorage.setItem("factoryAppearance", ${JSON.stringify(theme)});
   } catch {}`;
 }
 
@@ -109,7 +108,7 @@ const liveReady = (page) => page.locator("#root > *").first();
 
 async function prepare(browser, url, { side, theme, scene, expect, route, start = START }) {
   const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1, timezoneId: "UTC", locale: "en-US", reducedMotion: "no-preference" });
-  await context.addInitScript(initScript({ side, theme }));
+  await context.addInitScript(initScript({ theme }));
   await context.clock.install({ time: start });
   await context.clock.pauseAt(start + 1000);
   const page = await context.newPage();
