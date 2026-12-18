@@ -16,13 +16,18 @@ import (
 )
 
 type factoryWire struct {
-	Key          string            `json:"key"`
-	Name         string            `json:"name"`
-	Letter       string            `json:"letter"`
-	Color        string            `json:"color"`
-	Description  string            `json:"description,omitempty"`
-	Stations     []string          `json:"stations"`
-	PendingEdits []pendingEditWire `json:"pendingEdits"`
+	Key          string               `json:"key"`
+	Name         string               `json:"name"`
+	Letter       string               `json:"letter"`
+	Color        string               `json:"color"`
+	Description  string               `json:"description,omitempty"`
+	Stations     []factoryStationWire `json:"stations"`
+	PendingEdits []pendingEditWire    `json:"pendingEdits"`
+}
+
+type factoryStationWire struct {
+	Name string `json:"name"`
+	Kind string `json:"kind"`
 }
 
 type pendingEditWire struct {
@@ -64,8 +69,8 @@ type factoryMapResponse struct {
 }
 
 // listFactories handles GET /api/factories: every factory ordered by key, with key, name, letter, color, when it has
-// one description, stations, its station names in definition order, and pendingEdits, its open edit pull requests
-// [{pullRequest, url}] by number. pendingEdits is [] when saveBy is folder, and GitHub is not asked then. When GitHub
+// one description, stations, its stations [{name, kind}] in definition order, kind agent or wait, and pendingEdits, its
+// open edit pull requests [{pullRequest, url}] by number. pendingEdits is [] when saveBy is folder, and GitHub is not asked then. When GitHub
 // cannot be read every pendingEdits is [] and the failure is logged, so the factories are still listed.
 func (a *api) listFactories(w http.ResponseWriter, r *http.Request) {
 	factories := slices.SortedFunc(slices.Values(a.workItems.Definition.Current().Factories), func(x, y definition.Factory) int {
@@ -81,9 +86,9 @@ func (a *api) listFactories(w http.ResponseWriter, r *http.Request) {
 		for _, e := range pending[f.Key] {
 			edits = append(edits, pendingEditWire{PullRequest: e.PullRequest, URL: e.URL})
 		}
-		stations := make([]string, 0, len(f.Stations))
+		stations := make([]factoryStationWire, 0, len(f.Stations))
 		for _, s := range f.Stations {
-			stations = append(stations, s.Name)
+			stations = append(stations, factoryStationWire{Name: s.Name, Kind: s.Kind()})
 		}
 		wires = append(wires, factoryWire{
 			Key: f.Key, Name: f.Name, Letter: f.Letter, Color: f.Color, Description: f.Description, Stations: stations,

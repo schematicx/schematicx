@@ -1,4 +1,5 @@
 import type { WorkItemStatus, WorkItemSummary } from "../data/types";
+import type { FactoryWire } from "../types";
 import { githubWaitTitle } from "./banner";
 
 /** The status a work item is listed under, as the old client's pills named them. */
@@ -59,12 +60,12 @@ export function stationCounts(items: WorkItemSummary[], status: IssueStatus, fac
 }
 
 /**
- * The Station menu: the name of each station a work item is at, and the chosen one, `kept`, even with none there; once
- * each, in alphabetical order. GET /api/factories gives no station titles nor which stations run agents, so a menu of
- * every station would list wait stations no agent works at.
+ * The Station menu: every factory's agent stations, each station a work item is at and the chosen one, `kept`; once each,
+ * in alphabetical order. A wait station shows only while a work item is held there, as no agent works at it.
  */
-export function stationMenu(items: WorkItemSummary[], kept: string | null = null): string[] {
-  const names = new Set(items.map((item) => item.station));
+export function stationMenu(factories: FactoryWire[], items: WorkItemSummary[], kept: string | null = null): string[] {
+  const agentStations = factories.flatMap((f) => f.stations.filter((s) => s.kind === "agent").map((s) => s.name));
+  const names = new Set([...agentStations, ...items.map((item) => item.station)]);
   if (kept !== null) names.add(kept);
   return [...names].sort((a, b) => a.localeCompare(b));
 }

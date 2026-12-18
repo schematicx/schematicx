@@ -422,6 +422,33 @@ test("Given Full's station Merge with no work items at it When a link to #issues
   expect(window.location.hash).toBe(hash);
 });
 
+test("Given the Station menu open on #issues When Full's empty agent station Merge is chosen Then the hash names it and nothing is listed", async () => {
+  // Given
+  renderFixtures("#issues/station-menu");
+  const merge = await screen.findByTestId("issues-station-Merge");
+  expect(screen.getByTestId("issues-station-count-Merge").textContent).toBe("0");
+
+  // When
+  fireEvent.click(merge);
+
+  // Then
+  await waitFor(() => expect(window.location.hash).toBe("#issues/station=Merge"));
+  await waitFor(() => expect(screen.getByTestId("issues-station").textContent).toBe("StationMerge▾"));
+  expect(issueRowIds()).toEqual([]);
+});
+
+test("Given Full's wait station Approval with no work items at it When the Station menu opens on #issues Then Approval is not listed", async () => {
+  // Given
+  const hash = "#issues/station-menu";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await screen.findByTestId("issues-station-Merge");
+  expect(screen.queryByTestId("issues-station-Approval")).toBeNull();
+});
+
 test("Given #issues/station=Merge left for the Work items page When the address goes Back Then Merge is still chosen", async () => {
   // Given
   renderFixtures("#issues/station=Merge");

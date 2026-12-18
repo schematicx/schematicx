@@ -109,7 +109,7 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: "issues-factory", hash: "#issues/factory=full", shows: "Factory Full: only full's work items, with the Status counts of full's alone." },
   { name: "issues-factory-menu", hash: "#issues/factory-menu", shows: "The Factory menu open: All factories, Full and Minimal, each with its colour dot and its count under All." },
   { name: "issues-station", hash: "#issues/station=Build", shows: "Station Build: only the work items at Build, of every factory, with the Status and Factory counts of Build's alone." },
-  { name: "issues-station-menu", hash: "#issues/station-menu", shows: "The Station menu open: All stations, then Build, Docs and Triage in alphabetical order, each with its count under All." },
+  { name: "issues-station-menu", hash: "#issues/station-menu", shows: "The Station menu open: All stations, then Build, Docs, Implement, Merge, Review and Triage in alphabetical order, each with its count under All; the wait station Approval, with no work item, is left out." },
   { name: "issues-sort-menu", hash: "#issues/sort-menu", shows: "The Sort menu open: Longest waiting (checked, All's own sort), Newest and Number." },
   { name: "issues-empty", hash: "#issues/empty", shows: "No work items: “No work items yet”." },
   { name: 'prs', hash: '#prs', shows: 'The Pull requests page: the open PRs of every factory, newest first, one waiting for you to merge.' },

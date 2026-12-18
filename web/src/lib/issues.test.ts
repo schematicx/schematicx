@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WorkItemStatus, WorkItemSummary } from "../data/types";
+import type { FactoryStationWire, FactoryWire } from "../types";
 import { defaultSort, factoryCounts, issueEmpty, ISSUE_SORTS, ISSUE_STATUSES, ISSUES_START, issueReason, issueRows, issuesHash, issuesRouteFromHash, knownFactory, knownStation, pillOf, stationCounts, stationMenu, statusCounts } from "./issues";
 
 const item = (id: string, status: WorkItemStatus, more: Partial<WorkItemSummary> = {}): WorkItemSummary => ({
@@ -14,6 +15,8 @@ const item = (id: string, status: WorkItemStatus, more: Partial<WorkItemSummary>
   startedAt: "2026-12-03T14:20:00Z",
   ...more,
 });
+
+const factory = (key: string, stations: FactoryStationWire[]): FactoryWire => ({ key, name: key, letter: "F", color: "oklch(0.66 0.08 160)", stations, pendingEdits: [] });
 
 describe("the status of a work item", () => {
   it.each([
@@ -160,10 +163,54 @@ describe("the stations", () => {
     // Given the items above
 
     // When
-    const menu = stationMenu(items);
+    const menu = stationMenu([], items);
 
     // Then
     expect(menu).toEqual(["Build", "Docs", "Review"]);
+  });
+
+  it("Given a factory with an agent station no work item is at When the Station menu is built Then that station is listed", () => {
+    // Given the items above and Full defining the agent station Merge
+    const factories: FactoryWire[] = [factory("full", [{ name: "Merge", kind: "agent" }])];
+
+    // When
+    const menu = stationMenu(factories, items);
+
+    // Then
+    expect(menu).toEqual(["Build", "Docs", "Merge", "Review"]);
+  });
+
+  it("Given a factory with a wait station no work item is at When the Station menu is built Then that station is not listed", () => {
+    // Given the items above and Full defining the wait station Sign-off
+    const factories: FactoryWire[] = [factory("full", [{ name: "Sign-off", kind: "wait" }])];
+
+    // When
+    const menu = stationMenu(factories, items);
+
+    // Then
+    expect(menu).toEqual(["Build", "Docs", "Review"]);
+  });
+
+  it("Given a work item at a wait station When the Station menu is built Then that station is listed", () => {
+    // Given a work item held at the wait station Sign-off
+    const factories: FactoryWire[] = [factory("full", [{ name: "Sign-off", kind: "wait" }])];
+    const held = [item("w-8", "waiting", { factory: "full", station: "Sign-off" })];
+
+    // When
+    const menu = stationMenu(factories, held);
+
+    // Then
+    expect(menu).toEqual(["Sign-off"]);
+  });
+
+  it("Given a chosen station no factory defines nor any work item is at When the Station menu is built Then the chosen one is kept", () => {
+    // Given the items above
+
+    // When
+    const menu = stationMenu([], items, "Archive");
+
+    // Then
+    expect(menu).toEqual(["Archive", "Build", "Docs", "Review"]);
   });
 
   it.each([

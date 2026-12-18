@@ -35,8 +35,8 @@ const ITEMS = [
 ];
 
 const FACTORIES: FactoryWire[] = [
-  { key: "full", name: "Full", letter: "F", color: "oklch(0.66 0.08 160)", stations: ["Build", "Review", "Docs"], pendingEdits: [] },
-  { key: "minimal", name: "Minimal", letter: "M", color: "oklch(0.68 0.12 230)", stations: ["Build", "Docs"], pendingEdits: [] },
+  { key: "full", name: "Full", letter: "F", color: "oklch(0.66 0.08 160)", stations: [{ name: "Build", kind: "agent" }, { name: "Review", kind: "agent" }, { name: "Docs", kind: "agent" }], pendingEdits: [] },
+  { key: "minimal", name: "Minimal", letter: "M", color: "oklch(0.68 0.12 230)", stations: [{ name: "Build", kind: "agent" }, { name: "Docs", kind: "agent" }], pendingEdits: [] },
 ];
 
 interface Navigation {

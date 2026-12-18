@@ -103,8 +103,8 @@ export function IssuesPage({ items, factories, route, onRoute }: Props) {
   const sort = route.sort ?? defaultSort(status);
   const keys = factories.map((f) => f.key);
   const factory = knownFactory(route.factory, keys);
-  const station = knownStation(route.station, [...factories.flatMap((f) => f.stations), ...items.map((item) => item.station)]);
-  const stations = stationMenu(items, station);
+  const station = knownStation(route.station, [...factories.flatMap((f) => f.stations.map((s) => s.name)), ...items.map((item) => item.station)]);
+  const stations = stationMenu(factories, items, station);
   const counts = statusCounts(items, factory, station);
   const perFactory = factoryCounts(items, status, keys, station);
   const perStation = stationCounts(items, status, factory, stations);

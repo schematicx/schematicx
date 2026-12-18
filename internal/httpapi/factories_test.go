@@ -18,13 +18,18 @@ import (
 )
 
 type factoryWire struct {
-	Key          string            `json:"key"`
-	Name         string            `json:"name"`
-	Letter       string            `json:"letter"`
-	Color        string            `json:"color"`
-	Description  string            `json:"description,omitempty"`
-	Stations     []string          `json:"stations"`
-	PendingEdits []pendingEditWire `json:"pendingEdits"`
+	Key          string               `json:"key"`
+	Name         string               `json:"name"`
+	Letter       string               `json:"letter"`
+	Color        string               `json:"color"`
+	Description  string               `json:"description,omitempty"`
+	Stations     []factoryStationWire `json:"stations"`
+	PendingEdits []pendingEditWire    `json:"pendingEdits"`
+}
+
+type factoryStationWire struct {
+	Name string `json:"name"`
+	Kind string `json:"kind"`
 }
 
 type pendingEditWire struct {
@@ -124,13 +129,14 @@ func TestListFactories_AnswersTheFactoriesInKeyOrderWithoutAnEmptyDescription(t 
 	}
 }
 
-func TestListFactories_NamesEachFactorysStationsInDefinitionOrder(t *testing.T) {
-	// Given a session and a factory whose stations are review then build
+func TestListFactories_NamesEachFactorysStationsWithTheirKindInDefinitionOrder(t *testing.T) {
+	// Given a session and a factory whose stations are the agent station review, the wait station sign_off, then build
 	shop := definition.Factory{
 		Key: "shop", Name: "Shop", Letter: "S", Color: "oklch(0.7 0.1 30)",
 		Stations: []definition.Station{
-			{Name: "review", Next: definition.Next{Station: run.End}},
-			{Name: "build", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: "review"}},
+			{Name: "review", Prompt: "Review it.", Next: definition.Next{Station: "sign_off"}},
+			{Name: "sign_off", WaitsFor: "person_approval", Next: definition.Next{Station: run.End}},
+			{Name: "build", Prompt: "Build it.", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: "review"}},
 		},
 	}
 	workItems := testWorkItems
@@ -141,7 +147,7 @@ func TestListFactories_NamesEachFactorysStationsInDefinitionOrder(t *testing.T) 
 	// When getting the factories
 	code, body := getAuthed(t, f, "/api/factories")
 
-	// Then the factory names review then build
+	// Then the factory names review as agent, sign_off as wait, then build as agent
 	if code != http.StatusOK {
 		t.Fatalf("GET /api/factories = %d %q, want 200", code, body)
 	}
@@ -150,7 +156,8 @@ func TestListFactories_NamesEachFactorysStationsInDefinitionOrder(t *testing.T) 
 	if len(got) != 1 {
 		t.Fatalf("factories = %d in %s, want 1", len(got), body)
 	}
-	if diff := cmp.Diff([]string{"review", "build"}, got[0].Stations); diff != "" {
+	want := []factoryStationWire{{Name: "review", Kind: "agent"}, {Name: "sign_off", Kind: "wait"}, {Name: "build", Kind: "agent"}}
+	if diff := cmp.Diff(want, got[0].Stations); diff != "" {
 		t.Errorf("stations (-want +got):\n%s", diff)
 	}
 }
