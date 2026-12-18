@@ -105,13 +105,8 @@ const LIVE = {
 // The Issues page's port replaced Go's Work items page, so these states of the design no longer describe the client.
 export const REPLACED = ["work-items", "work-items-search", "work-items-search-empty"];
 
-// Go-only states drawn on an old page, which the design cannot place until the old client becomes the design (#303's
-// rule, step 9.2). The GitHub error line sits 8px lower on the old Issues page, in its fonts; App.issues.test.tsx
-// checks its text and place above the list.
-export const UNTIL_OLD_DESIGN = ["work-items-github-error"];
-
 // A route's `clock` fixes both pages' time for its state, so date-bound samples such as the Metrics page's hold still.
-export default routes.filter((route) => !REPLACED.includes(route.name) && !UNTIL_OLD_DESIGN.includes(route.name)).map((route) => ({
+export default routes.filter((route) => !REPLACED.includes(route.name)).map((route) => ({
   name: route.name,
   route: route.hash,
   expect: EXPECT[route.name],

@@ -57,7 +57,7 @@ test("Given Go's empty list When the app.html state set is read Then it is still
   assert.deepEqual([state?.name, state?.expect, state?.exempt], ["work-items-empty", "work-items-empty", FRAME]);
 });
 
-test("Given the GitHub error line on the old Issues page When the app.html state set is read Then it waits for the old design", () => {
+test("Given the GitHub error line on the old Issues page When the app.html state set is read Then it is still compared, with the frame exempt", () => {
   // Given
   const name = "work-items-github-error";
 
@@ -65,5 +65,5 @@ test("Given the GitHub error line on the old Issues page When the app.html state
   const state = states.find((s) => s.name === name);
 
   // Then
-  assert.equal(state, undefined);
+  assert.deepEqual([state?.name, state?.expect, state?.exempt], ["work-items-github-error", "work-items-github-error", FRAME]);
 });
