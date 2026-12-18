@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FactoryWire, WorkItemWire } from "../types";
+import { inboxItems } from "./inbox";
 import { issueFloors, issueWorkItems } from "./issueItems";
 import { floorIssueRows, pillOf } from "./issues";
 
@@ -132,6 +133,43 @@ describe("issueWorkItems", () => {
 
     // Then
     expect(row?.workItem.since).toBe(Date.UTC(2026, 11, 1, 10));
+  });
+});
+
+describe("issueWorkItems in the Inbox", () => {
+  const core = factory("core", { stations: [{ name: "build", kind: "agent" }, { name: "ux_probe", kind: "agent" }] });
+
+  it("Given a needs-input work item the person has replied to When the Inbox is derived Then it is not listed", () => {
+    // Given
+    const items = [wire("7", { status: "needs-input", replied: true })];
+
+    // When
+    const listed = inboxItems(issueWorkItems(items, [core]));
+
+    // Then
+    expect(listed).toEqual([]);
+  });
+
+  it("Given a running work item whose spawn at ux_probe asks the person When the Inbox is derived Then the line names Ux probe", () => {
+    // Given
+    const items = [wire("7", { title: "Prorate", status: "running", agentNumber: 1, askingStation: "ux_probe" })];
+
+    // When
+    const [item] = inboxItems(issueWorkItems(items, [core]));
+
+    // Then
+    expect(item?.line).toBe("Prorate is waiting for your answer to Ux probe.");
+  });
+
+  it("Given a needs-input work item whose own agent asks When the Inbox is derived Then the line names no station", () => {
+    // Given
+    const items = [wire("7", { title: "Prorate", status: "needs-input", agentNumber: 1 })];
+
+    // When
+    const [item] = inboxItems(issueWorkItems(items, [core]));
+
+    // Then
+    expect(item?.line).toBe("Prorate is waiting for your answer.");
   });
 });
 

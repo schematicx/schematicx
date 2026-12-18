@@ -33,7 +33,7 @@ import { overviewHash, overviewRouteFromHash } from "./lib/overviewRoute";
 import { PULL_REQUESTS_START, pullRequestsHash, pullRequestsRouteFromHash } from "./lib/pullRequestsRoute";
 import { ACTIVITY_START, activityHash, activityRouteFromHash } from "./lib/activityRoute";
 import { periodStart } from "./lib/activity";
-import { searchInbox } from "./lib/inbox";
+import { inboxItems } from "./lib/inbox";
 import { findFromHash, hashWithFind } from "./lib/search";
 import { useNarrowViewport, useSidebarLayout } from "./lib/sidebarLayout";
 import { FactoryMapPage } from "./components/FactoryMapPage";
@@ -48,7 +48,6 @@ import "./styles/edit.css";
 import "./styles/metrics.css";
 import "./styles/pull-requests.css";
 import "./styles/activity.css";
-import "./styles/inbox.css";
 
 export { POLL_INTERVAL_MS } from "./lib/useAnswer";
 
@@ -162,17 +161,19 @@ function Activity({ api, lists }: { api: Api; lists: Lists }) {
 
 function Inbox({ lists, query }: { lists: Lists; query: string }) {
   const { answer, offline } = lists.workItems;
-  const factories = lists.factories;
   if (!answer) return offline ? <OfflineBanner /> : null;
+  const factories = lists.factories.answer?.factories ?? [];
   return (
     <InboxPage
-      rows={searchInbox(answer.list.inbox, query)}
-      factories={factories.answer?.factories ?? []}
+      items={inboxItems(issueWorkItems(answer.list.wire, factories), query)}
+      factories={factories}
       query={query}
       onQuery={(q) => {
         window.location.hash = q ? `#inbox/q=${encodeURIComponent(q)}` : "#inbox";
       }}
-      now={Date.now()}
+      onOpen={(_factory, id) => {
+        window.location.hash = `#work-item/${encodeURIComponent(id)}`;
+      }}
     />
   );
 }
@@ -586,7 +587,7 @@ function Pages({ api }: { api: Api }) {
     <div className="app">
       <Sidebar
         workItems={list?.items.map((workItem) => ({ factory: workItem.factory, workItem })) ?? []}
-        inboxCount={list?.inbox.length ?? 0}
+        inboxCount={list ? inboxItems(issueWorkItems(list.wire, lists.factories.answer?.factories ?? [])).length : 0}
         width={layout.width}
         collapsed={sidebarHidden && !drawer}
         drawer={drawer}

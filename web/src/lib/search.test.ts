@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { WorkItemStatus, WorkItemSummary } from "../data/types";
 import type { FactoryWire, WorkItemWire } from "../types";
-import type { FactoryWorkItem } from "./inbox";
+import type { FactoryWorkItem } from "./search";
 import { findFromHash, hashWithFind, matchesFind, searchResults } from "./search";
 
 const item = (issue: number, title: string, more: Partial<WorkItemWire> = {}): WorkItemWire => ({

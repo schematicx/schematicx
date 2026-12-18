@@ -51,7 +51,7 @@ describe("the sidebar's entries", () => {
     await mount("#work-items");
 
     // Then
-    expect((await screen.findByTestId("inbox-tile-count")).textContent).toBe("3");
+    expect((await screen.findByTestId("inbox-tile-count")).textContent).toBe("2");
   });
 
   it("Given Work items open When a floor's search result is picked Then that factory's map opens", async () => {

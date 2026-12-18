@@ -1,5 +1,5 @@
 import type { AgentSummary } from "../data/types";
-import type { WorkItem } from "../issueTypes";
+import type { AgentView, WorkItem } from "../issueTypes";
 import { cleanText } from "./text";
 
 type AgentKey = Pick<AgentSummary, "station" | "number">;
@@ -68,6 +68,30 @@ export function otherAgent<A extends AgentKey>(agents: readonly A[], agent: Agen
 /** The agent whose handoff `agent` started from: the latest done agent before it, as the engine picks it. */
 export function handedFrom<A extends AgentKey & Pick<AgentSummary, "status">>(agents: readonly A[], agent: A): A | undefined {
   return agents.slice(0, agents.indexOf(agent)).findLast((a) => a.status === "done");
+}
+
+/** An Issues page work item's agents at the station by number; one without `agents` gives its one session as agent 1. */
+function stationAgents(workItem: WorkItem, station: string): AgentView[] {
+  const listed = workItem.agents.filter((agent) => agent.station === station);
+  if (listed.length > 0) return listed.toSorted((a, b) => a.number - b.number);
+  const view = workItem.stations[station];
+  if (view?.session === undefined) return [];
+  return [{ station, number: 1, session: view.session, state: view.state, startedAt: view.startedAt ?? 0 }];
+}
+
+/** Agent `number` of an Issues page work item's station, or its newest when `number` is null; undefined when none. */
+export function workItemAgent(workItem: WorkItem, station: string, number: number | null): AgentView | undefined {
+  const agents = stationAgents(workItem, station);
+  return number === null ? agents.at(-1) : agents.find((agent) => agent.number === number);
+}
+
+/**
+ * How an agent of an Issues page work item is named: `title` alone when its station has one own agent, `Review (2)`
+ * when it has two or more. Spawned agents do not count.
+ */
+export function ownAgentName(workItem: WorkItem, station: string, title: string, number: number): string {
+  const own = stationAgents(workItem, station).filter((agent) => agent.parent === undefined);
+  return own.length > 1 ? `${title} (${number})` : title;
 }
 
 /**

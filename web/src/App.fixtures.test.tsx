@@ -759,6 +759,7 @@ async function listedInbox() {
   return within(screen.getByTestId("inbox-list")).queryAllByTestId(/^inbox-row-/);
 }
 
+// The fixtures' w-9 waits for its merge with the status done, which Go never sends with waitingFor, so it is not listed.
 test("Given the fixtures' inbox route When it opens Then it lists exactly the waiting work items, newest first, and no running one", async () => {
   // Given
   const hash = ROUTES.find((route) => route.name === "inbox")!.hash;
@@ -768,37 +769,21 @@ test("Given the fixtures' inbox route When it opens Then it lists exactly the wa
 
   // Then
   const rows = await listedInbox();
-  expect(rows.map((row) => row.dataset.testid)).toEqual(["inbox-row-w-15", "inbox-row-w-11", "inbox-row-w-9", "inbox-row-w-7"]);
+  expect(rows.map((row) => row.dataset.testid)).toEqual(["inbox-row-w-15", "inbox-row-w-11", "inbox-row-w-7"]);
   expect(screen.queryByTestId("inbox-row-w-13")).toBeNull();
 });
 
-test("Given the fixtures' inbox route When it opens Then each row links to its work item", async () => {
+test("Given the fixtures' inbox route When the row of w-11 is clicked Then its work item opens", async () => {
   // Given
   const hash = ROUTES.find((route) => route.name === "inbox")!.hash;
-
-  // When
   renderFixtures(hash);
-
-  // Then
-  const rows = await listedInbox();
-  expect(rows.map((row) => [row.dataset.testid, row.getAttribute("href")])).toEqual([
-    ["inbox-row-w-15", "#work-item/w-15"],
-    ["inbox-row-w-11", "#work-item/w-11"],
-    ["inbox-row-w-9", "#work-item/w-9"],
-    ["inbox-row-w-7", "#work-item/w-7"],
-  ]);
-});
-
-test("Given the fixtures' inbox route When it opens Then the held w-9 reads as waiting for you to merge", async () => {
-  // Given
-  const hash = ROUTES.find((route) => route.name === "inbox")!.hash;
-
-  // When
-  renderFixtures(hash);
-
-  // Then
   await listedInbox();
-  expect(screen.getByTestId("inbox-line-w-9").textContent).toBe("Add a CSV export to the invoice list is waiting for you to merge.");
+
+  // When
+  fireEvent.click(screen.getByTestId("inbox-row-w-11"));
+
+  // Then
+  await waitFor(() => expect(window.location.hash).toBe("#work-item/w-11"));
 });
 
 test("Given the fixtures' inbox route When it opens Then each row's icon shows its factory's letter", async () => {
@@ -809,10 +794,8 @@ test("Given the fixtures' inbox route When it opens Then each row's icon shows i
   renderFixtures(hash);
 
   // Then
-  await listedInbox();
-  await waitFor(() =>
-    expect(screen.getAllByTestId(/^inbox-factory-/).map((icon) => icon.textContent)).toEqual(["M", "F", "M", "F"]),
-  );
+  const rows = await listedInbox();
+  await waitFor(() => expect(rows.map((row) => row.querySelector(".ficon")?.textContent)).toEqual(["M", "F", "F"]));
 });
 
 test("Given the fixtures' inbox route with the factories offline When it opens Then it still lists the waiting work items", async () => {
@@ -826,7 +809,7 @@ test("Given the fixtures' inbox route with the factories offline When it opens T
 
   // Then
   const rows = await listedInbox();
-  expect(rows.map((row) => row.dataset.testid)).toEqual(["inbox-row-w-15", "inbox-row-w-11", "inbox-row-w-9", "inbox-row-w-7"]);
+  expect(rows.map((row) => row.dataset.testid)).toEqual(["inbox-row-w-15", "inbox-row-w-11", "inbox-row-w-7"]);
 });
 
 test("Given the fixtures' inbox-empty route When it opens Then it says Nothing waiting for you and lists no rows", async () => {
