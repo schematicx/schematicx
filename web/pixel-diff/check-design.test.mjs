@@ -181,18 +181,6 @@ describe("check-design with Chromium", { skip: reason ? `pixel-diff tests did NO
     for (const dir of copies) rmSync(dir, { recursive: true, force: true });
   });
 
-  test("Given a design whose GitHub error line has a 1px outline When running check-design on it Then it exits 1 with a FAIL line for work-items-github-error", async () => {
-    // Given
-    const reference = designWith('[data-testid="work-items-github-error"] { outline: 1px solid red !important; }');
-
-    // When
-    const result = await runCheckDesign(["--reference", reference]);
-
-    // Then
-    assert.equal(result.code, 1, result.stderr);
-    assert.match(result.stderr, /^FAIL (dark|light) work-items-github-error /m);
-  });
-
   test("Given a design without the Activity row in the sidebar When running check-design on it Then it passes, as the frame is exempt", async () => {
     // Given
     const reference = designWith('[data-testid="nav-activity"] { display: none !important; }');

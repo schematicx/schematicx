@@ -46,16 +46,24 @@ test("Given the states the Issues page's port replaced When the app.html state s
   assert.deepEqual(kept, []);
 });
 
-test("Given Go's empty list and GitHub error When the app.html state set is read Then both are still compared, with the frame exempt", () => {
+test("Given Go's empty list When the app.html state set is read Then it is still compared, with the frame exempt", () => {
   // Given
-  const names = ["work-items-empty", "work-items-github-error"];
+  const name = "work-items-empty";
 
   // When
-  const found = names.map((name) => states.find((state) => state.name === name)).map((state) => [state?.name, state?.expect, state?.exempt]);
+  const state = states.find((s) => s.name === name);
 
   // Then
-  assert.deepEqual(found, [
-    ["work-items-empty", "work-items-empty", FRAME],
-    ["work-items-github-error", "work-items-github-error", FRAME],
-  ]);
+  assert.deepEqual([state?.name, state?.expect, state?.exempt], ["work-items-empty", "work-items-empty", FRAME]);
+});
+
+test("Given the GitHub error line on the old Issues page When the app.html state set is read Then it waits for the old design", () => {
+  // Given
+  const name = "work-items-github-error";
+
+  // When
+  const state = states.find((s) => s.name === name);
+
+  // Then
+  assert.equal(state, undefined);
 });
