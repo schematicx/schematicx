@@ -603,6 +603,7 @@ function useBuildingBack(): string {
   const [hash, setHash] = useState("#overview");
   useEffect(() => {
     const remember = (event: HashChangeEvent) => {
+      if (!URL.canParse(event.oldURL)) return;
       const left = new URL(event.oldURL).hash;
       if (isBuilding(left)) setHash(hashWithFind(left, ""));
     };
