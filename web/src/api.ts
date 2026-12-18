@@ -5,6 +5,7 @@ import { pullRequestRows, type PullRequestRow } from "./lib/pullRequests";
 import { toUsage, type Usage } from "./lib/usage";
 import { toWorkItemDetail, toWorkItemSummary } from "./lib/workItems";
 import type {
+  ActivityResponse,
   AgentResponse,
   EditProblemWire,
   EditRequest,
@@ -56,6 +57,9 @@ export type AgentResult = { kind: "ok"; run: AgentResponse } | { kind: "not-foun
 
 /** `refused`: any status but 200; `unreadable`: a 200 whose body is not the usage. */
 export type UsageResult = { kind: "ok"; usage: Usage } | { kind: "refused" } | { kind: "unreadable" } | { kind: "offline" };
+
+/** `refused`: any status but 200. */
+export type ActivityResult = { kind: "ok"; activity: ActivityResponse } | { kind: "refused" } | { kind: "offline" };
 
 export type FactoriesResult = { kind: "ok"; factories: FactoryWire[] } | { kind: "offline" };
 
@@ -123,6 +127,7 @@ export interface Api {
   saveEdit(key: string, edit: Edit): Promise<SaveResult>;
   retryWorkItem(id: string): Promise<RetryResult>;
   getUsage(): Promise<UsageResult>;
+  getActivity(): Promise<ActivityResult>;
   replyToAgent(id: string, station: string, number: number, text: string): Promise<ReplyResult>;
   /** Returns the function that stops listening, safe to call after the stream ended on its own. */
   subscribeWorkItem(id: string, handlers: WorkItemStreamHandlers): () => void;
@@ -375,6 +380,14 @@ export function createApi(
       if (res.status !== 200) return { kind: "refused" };
       const usage = toUsage(await res.json().catch(() => null));
       return usage === null ? { kind: "unreadable" } : { kind: "ok", usage };
+    },
+
+    /** GET /api/activity: 200 `{ events, more }`, the newest events across factories, newest first. */
+    async getActivity() {
+      const res = await send(fetcher, "/api/activity");
+      if (res === "offline") return { kind: "offline" };
+      if (res.status !== 200) return { kind: "refused" };
+      return { kind: "ok", activity: (await res.json()) as ActivityResponse };
     },
 
     /** POST /api/work-items/{id}/retry: 204 the work item's failed station runs again. */

@@ -241,6 +241,25 @@ The optional `from` and `to` are RFC 3339 times and bound `mergedAt` half-open: 
 left out, so `from` equal to `to` lists none. A `from` or `to` that is not an RFC 3339 time answers 400 `from is not an
 RFC 3339 time` or `to is not an RFC 3339 time`, and a `from` after `to` answers 400 `from is after to`.
 
+## Activity
+
+`GET /api/activity` answers what happened to work items across factories, newest first:
+
+```
+{ "events": [{ at, kind, workItem, factory, repo, issueNumber?, title, text }], "more": bool }
+```
+
+Events are derived from runs, so no separate record can drift from them; a spawned agent's run gives none. A failed
+run is a `fail` event, with `text` like `failed at build: claude exited 1` (the station and the failure reason, left
+out when empty). A done run whose `next` names another station is a `moved` event, `moved from build to review`. Both
+are at the run's end, in UTC. `workItem` is the work item's reference (`G-12`), as `#work-item/<ref>` opens it,
+`factory` its factory's key and `issueNumber` its issue, left out for a scheduled work item. `kind` is one of `merged`,
+`moved`, `need` or `fail`; only `moved` and `fail` are told so far.
+
+The answer holds at most the 500 newest events, ordered by `at`, then the newest run first; `more` is `true` when
+older ones were cut. The optional `since` is an RFC 3339 time and keeps only events at or after it; one that is not an
+RFC 3339 time answers 400 `since is not an RFC 3339 time`.
+
 ## The Metrics page
 
 The sidebar's Metrics row opens `#metrics`, the clean page: every factory, every station, the last 2 weeks, the linear
