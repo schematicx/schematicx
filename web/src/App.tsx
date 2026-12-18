@@ -30,7 +30,7 @@ import { ISSUES_START, issuesHash, issuesRouteFromHash, type IssuesRoute } from 
 import { POLL_INTERVAL_MS, useAnswer } from "./lib/useAnswer";
 import { overviewHash, overviewRouteFromHash } from "./lib/overviewRoute";
 import { PRS_START, prsHash, prsRouteFromHash } from "./lib/pullRequests";
-import { ACTIVITY_START, activityHash, activityRouteFromHash, useActivity } from "./lib/activity";
+import { ACTIVITY_START, activityHash, activityRouteFromHash, useActivity, type ActivityEvent } from "./lib/activity";
 import { inboxItems } from "./lib/inbox";
 import { findFromHash, hashWithFind } from "./lib/search";
 import { useNarrowViewport, useSidebarLayout } from "./lib/sidebarLayout";
@@ -131,9 +131,8 @@ function PullRequests({ lists }: { lists: Lists }) {
   );
 }
 
-function Activity({ api, lists }: { api: Api; lists: Lists }) {
+function Activity({ events, lists }: { events: ActivityEvent[]; lists: Lists }) {
   const [, rerender] = useReducer((n: number) => n + 1, 0);
-  const { events } = useActivity(api);
   const route = activityRouteFromHash(window.location.hash) ?? ACTIVITY_START;
   return (
     <ActivityPage
@@ -459,13 +458,14 @@ interface PageProps {
   usage: Usage;
   /** The Activity page as last shown, with its search, filters and period, where a work item opened from it goes back. */
   activityBack: string;
+  activityEvents: ActivityEvent[];
 }
 
-function Page({ api, lists, route, usage, activityBack }: PageProps) {
+function Page({ api, lists, route, usage, activityBack, activityEvents }: PageProps) {
   if (route.page === "metrics") return <Metrics usage={usage} />;
   if (route.page === "issues") return <Issues lists={lists} />;
   if (route.page === "prs") return <PullRequests lists={lists} />;
-  if (route.page === "activity") return <Activity api={api} lists={lists} />;
+  if (route.page === "activity") return <Activity events={activityEvents} lists={lists} />;
   if (route.page === "inbox") return <Inbox lists={lists} query={route.params.q ?? ""} />;
   if (route.page === "overview") {
     const overview = overviewRouteFromHash(window.location.hash);
@@ -560,6 +560,17 @@ function Pages({ api }: { api: Api }) {
   // Held above the page so a reopened Metrics page keeps the last usage when its reload is refused.
   const usage = useUsage(route.page === "metrics", api);
   const lists = useLists(api);
+  // Held above the page and reloaded on each return to it, so a refused reload keeps the events last shown.
+  const activity = useActivity(api);
+  const { reload: reloadActivity } = activity;
+  const onActivity = useRef(route.page === "activity");
+  useEffect(() => {
+    if (route.page !== "activity") onActivity.current = false;
+    else if (!onActivity.current) {
+      onActivity.current = true;
+      reloadActivity();
+    }
+  }, [route.page, reloadActivity]);
   const list = lists.workItems.answer?.list;
   const inboxCount = list ? inboxItems(issueWorkItems(list.wire, lists.factories.answer?.factories ?? [])).length : 0;
   useEffect(() => {
@@ -651,7 +662,7 @@ function Pages({ api }: { api: Api }) {
           </header>
         )}
         {title !== null && <TopBar title={title} />}
-        <Page api={api} lists={lists} route={route} usage={usage} activityBack={activityBack.current} />
+        <Page api={api} lists={lists} route={route} usage={usage} activityBack={activityBack.current} activityEvents={activity.events} />
       </main>
     </div>
   );

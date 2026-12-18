@@ -186,9 +186,14 @@ function activityAnswer(world: World): () => Answer {
   return () => ({ status: 200, body: world === "old" ? oldActivity(Date.now()) : sampleActivity(Date.now()) });
 }
 
+// A work item opened from an Activity row, whose page and way back the Activity page's server answers.
+function openedFromActivity(route: Route): boolean {
+  return route.page === "work-item" && route.params.back === "activity";
+}
+
 // The Activity page's rows open their work items, so its server answers each of them as their own page would.
 function activityAnswers(route: Route, world: World): Record<string, Answer> {
-  if (route.page !== "activity") return {};
+  if (route.page !== "activity" && !openedFromActivity(route)) return {};
   if (world === "old") return oldWorkItemAnswers(new Set(oldActivity(Date.now()).events.map((event) => event.workItem)));
   const ids = new Set(sampleActivity(Date.now()).events.map((event) => event.workItem));
   return Object.assign({}, ...[...ids].map((id) => workItemAnswer({ page: "work-item", id, params: {}, flags: new Set() })));
@@ -353,7 +358,7 @@ const OLD_WORLD_PAGES = ["issues", "inbox", "prs", "activity"];
  * On `#issues`, `#inbox`, `#prs` and `#activity` GET /api/work-items and GET /api/factories answer the old client's
  * fixture world (oldWorkItems on the floors OLD_FACTORIES), and GET /api/activity its sample history (oldActivity), so
  * the Issues, Inbox, Pull requests and Activity pages match design/refs/old-client.html. On `#activity` each work item
- * of that history answers too, so a row opens its page. The ported compare opens the page with no route and clicks the
+ * of that history answers too, so a row opens its page, and `#work-item/<id>/back=activity` answers the same. The ported compare opens the page with no route and clicks the
  * Issues link, the Inbox tile, the Pull requests link or the Activity link, and the page builds a new server on every
  * hashchange unless sameServer holds, so the click gets it.
  * The old world's `scenes` vary it there as the old page's do: `agents` puts #118's second Review agent to work, and
@@ -361,7 +366,7 @@ const OLD_WORLD_PAGES = ["issues", "inbox", "prs", "activity"];
  * Every other page answers the Go sample, as goSampleApi does.
  */
 export function fakeApi(route: Route, scenes: readonly OldScene[] = []): Api {
-  return OLD_WORLD_PAGES.includes(route.page) ? fakeServer(route, "old", scenes) : fakeServer(route, "go");
+  return OLD_WORLD_PAGES.includes(route.page) || openedFromActivity(route) ? fakeServer(route, "old", scenes) : fakeServer(route, "go");
 }
 
 /**
@@ -412,13 +417,14 @@ const LIST_SERVER_FLAGS = ["empty", "github-error", "offline"];
 const LIST_PAGES = ["issues", "prs", "activity"];
 
 /**
- * Whether fakeApi answers `next` as it does `shown`: so far only for two routes on the same one of #issues, #prs and
- * #activity, with the same server flags.
+ * Whether fakeApi answers `next` as it does `shown`: for two routes on the same one of #issues, #prs and #activity, and
+ * between #activity and a work item opened from it, with the same server flags.
  */
 export function sameServer(shown: Route, next: Route): boolean {
+  const page = (route: Route) => (openedFromActivity(route) ? "activity" : route.page);
   return (
-    LIST_PAGES.includes(shown.page) &&
-    next.page === shown.page &&
+    LIST_PAGES.includes(page(shown)) &&
+    page(next) === page(shown) &&
     LIST_SERVER_FLAGS.every((flag) => shown.flags.has(flag) === next.flags.has(flag))
   );
 }

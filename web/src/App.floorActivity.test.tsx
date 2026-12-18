@@ -57,14 +57,14 @@ const happened = (ms: number, patch: Partial<ActivityEvent> = {}): ActivityEvent
   at: at(ms), kind: "moved", workItem: "C-118", factory: "core", repo: "acme/billing-api", issueNumber: 118, title: "Prorate seat changes mid-cycle", text: "moved from build to review", ...patch,
 });
 
-async function mountWorld(events: ActivityEvent[]) {
+async function mountWorld(events: ActivityEvent[], activityAnswer?: RouteTable[string]) {
   const list: WorkItemsResponse = { items: WORLD, repos: ["acme/billing-api"], factoryLabel: "factory:core", triggerLabel: "ready", github: { ok: true } };
   const activity: ActivityResponse = { events, more: false };
   const routes: RouteTable = {
     "GET /api/session": { status: 204 },
     "GET /api/work-items": { status: 200, body: list },
     "GET /api/factories": { status: 200, body: FLOORS },
-    "GET /api/activity": { status: 200, body: activity },
+    "GET /api/activity": activityAnswer ?? { status: 200, body: activity },
     "GET /api/work-items/B-39": { status: 404 },
   };
   for (const wire of WORLD) routes[`GET /api/work-items/${wire.id}`] = { status: 200, body: detail(wire) };
@@ -557,5 +557,24 @@ describe("Activity across floors", () => {
     expect(rowIds()).toHaveLength(0);
     expect(screen.getAllByTestId(/^activity-bar-\d+$/).every((b) => b.className.split(" ").includes("zero"))).toBe(true);
     expect(barTotal()).toBe(0);
+  });
+
+  it("Given Activity left for Work items When Activity is opened again and its reload is refused Then the events last shown stay", async () => {
+    // Given
+    window.location.hash = "#activity";
+    let refused = false;
+    const events = [happened(T0 - HOUR)];
+    await mountWorld(events, () => (refused ? { status: 500 } : { status: 200, body: { events, more: false } }));
+    fireEvent.click(screen.getByTestId("nav-issues"));
+    await waitFor(() => expect(screen.queryByTestId("page-activity")).toBeNull());
+    refused = true;
+
+    // When
+    fireEvent.click(screen.getByTestId("nav-activity"));
+    await screen.findByTestId("page-activity");
+
+    // Then
+    await waitFor(() => expect(screen.getAllByTestId("activity-row")).toHaveLength(1));
+    expect(screen.queryByTestId("activity-empty")).toBeNull();
   });
 });

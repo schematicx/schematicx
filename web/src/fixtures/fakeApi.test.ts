@@ -121,6 +121,8 @@ describe("sameServer", () => {
     ["#overview", "#overview/factory=full", false],
     ["#activity", "#activity/floor=bugs/event=fail,need/period=30d/q=inv", true],
     ["#activity", "#work-item/C-118", false],
+    ["#activity/floor=bugs", "#work-item/C-118/back=activity", true],
+    ["#work-item/C-118/back=activity", "#activity/floor=bugs", true],
   ])("Given %s When the hash becomes %s Then keeping the server is %s", (from, to, kept) => {
     // Given
     const before = parseRoute(from);
@@ -265,6 +267,18 @@ describe("fakeApi on #activity", () => {
   it("Given the fixtures page on #activity When a row's work item is read Then it answers that old world work item", async () => {
     // Given
     const api = fakeApi(parseRoute("#activity"));
+
+    // When
+    const result = await api.getWorkItem("C-118");
+
+    // Then
+    expect(result.kind).toBe("ok");
+    if (result.kind === "ok") expect(result.item.title).toBe("Prorate seat changes mid-cycle");
+  });
+
+  it("Given the fixtures page on a work item opened from Activity When it is read Then it answers that old world work item", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#work-item/C-118/back=activity"));
 
     // When
     const result = await api.getWorkItem("C-118");
