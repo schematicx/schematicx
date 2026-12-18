@@ -13,7 +13,7 @@ import { useEffect, useState } from 'react';
  *   #overview                            #overview/factory=full  #overview/factory=full/station=triage
  *   #issues[/state=need|fail|run|done][/q=<text>][/floor=<key>][/station=<name>][/sort=waiting|recent|number]
  *     [/sort-menu][/station-menu][/status-menu][/floor-menu]                 (read in full by issuesRouteFromHash)
- *   #activity[/q=csv][/factory=full,minimal][/event=merged,fail][/period=7d][/event-menu]...   (read in full by activityRouteFromHash)
+ *   #activity[/q=csv][/floor=full,minimal][/event=merged,fail][/period=7d][/floor-menu|/event-menu|/period-menu]   (read in full by activityRouteFromHash)
  *   #metrics[/factory=core][/station=spec][/period=30d][/factory-menu]...   (read in full by metricsRouteFromHash)
  *
  * `#inbox` lists the work items of every factory waiting for the person: a question, a failure or a hold.
@@ -127,9 +127,9 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: 'activity', hash: '#activity', shows: 'The Activity page: moves and failures of both factories, newest first, grouped by day.' },
   { name: 'activity-period=7d', hash: '#activity/period=7d', shows: 'The last 7 days: seven day bars, today’s last.' },
   { name: 'activity-event', hash: '#activity/event=fail', shows: 'Only the failures, Event Failed.' },
-  { name: 'activity-factory', hash: '#activity/factory=minimal', shows: 'Only the Minimal factory’s events, Factory Minimal.' },
-  { name: 'activity-search', hash: '#activity/q=zzz', shows: 'A search with no match: “No events match “zzz”.”' },
-  { name: 'activity-factory-menu', hash: '#activity/factory-menu', shows: 'The Factory menu open: Full and Minimal, each with its dot and count.' },
+  { name: 'activity-floor', hash: '#activity/floor=minimal', shows: 'Only the Minimal floor’s events, Floor Minimal.' },
+  { name: 'activity-search', hash: '#activity/q=zzz', shows: 'A search with no match: “Nothing matches.”' },
+  { name: 'activity-floor-menu', hash: '#activity/floor-menu', shows: 'The Floor menu open: Full and Minimal, each with its dot and count.' },
   { name: 'activity-event-menu', hash: '#activity/event-menu', shows: 'The Event menu open: Merged, Moved on, Needs you and Failed, each with its count.' },
   { name: 'activity-period-menu', hash: '#activity/period-menu', shows: 'The Period menu open: Last 24 hours to Everything, Last 2 weeks checked.' },
   { name: "metrics", hash: "#metrics", shows: "The Metrics page: Factory All, Station All, Last 2 weeks; median tokens per 100 changed lines, the change against the 2 weeks before, merged PRs, and the chart with the 3-day ratio line." },

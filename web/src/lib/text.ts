@@ -12,6 +12,10 @@ export function safeIssueUrl(url: unknown): string | null {
   return typeof url === "string" && ISSUE.test(url) ? url : null;
 }
 
+export function issueUrl(workItem: { repo: string; number?: number }): string | null {
+  return workItem.number === undefined ? null : safeIssueUrl(`https://github.com/${workItem.repo}/issues/${workItem.number}`);
+}
+
 /** Time of day as "14:05". */
 export function clockTime(at: number): string {
   return at > 0 ? new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : "";

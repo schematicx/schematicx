@@ -23,7 +23,6 @@ import { agentHref } from "./lib/timeline";
 import { originHash, originOf, originSegments, type WorkItemOrigin } from "./lib/workItemOrigin";
 import { NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat } from "./lib/workItems";
 import type { AgentSummary, WorkItemDetail } from "./data/types";
-import type { ActivityResponse } from "./types";
 import { METRICS_START, NO_USAGE, type Usage, metricsHash, metricsRouteFromHash, useUsage } from "./lib/usage";
 import { useRoute, type Route } from "./router";
 import { issueFloors, issueWorkItems } from "./lib/issueItems";
@@ -31,8 +30,7 @@ import { ISSUES_START, issuesHash, issuesRouteFromHash, type IssuesRoute } from 
 import { POLL_INTERVAL_MS, useAnswer } from "./lib/useAnswer";
 import { overviewHash, overviewRouteFromHash } from "./lib/overviewRoute";
 import { PRS_START, prsHash, prsRouteFromHash } from "./lib/pullRequests";
-import { ACTIVITY_START, activityHash, activityRouteFromHash } from "./lib/activityRoute";
-import { periodStart } from "./lib/activity";
+import { ACTIVITY_START, activityHash, activityRouteFromHash, useActivity } from "./lib/activity";
 import { inboxItems } from "./lib/inbox";
 import { findFromHash, hashWithFind } from "./lib/search";
 import { useNarrowViewport, useSidebarLayout } from "./lib/sidebarLayout";
@@ -46,7 +44,6 @@ import "./styles/go-map.css";
 import "./styles/building.css";
 import "./styles/edit.css";
 import "./styles/metrics.css";
-import "./styles/activity.css";
 
 export { POLL_INTERVAL_MS } from "./lib/useAnswer";
 
@@ -135,30 +132,23 @@ function PullRequests({ lists }: { lists: Lists }) {
 }
 
 function Activity({ api, lists }: { api: Api; lists: Lists }) {
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
+  const { events } = useActivity(api);
   const route = activityRouteFromHash(window.location.hash) ?? ACTIVITY_START;
-  const now = Date.now();
-  // A period's start moves only at a new hour or day, so the request repeats only when the period or that start changes.
-  const since = periodStart(route.period, now) ?? undefined;
-  const { answer, offline } = useAnswer(useCallback(() => api.getActivity(since), [api, since]));
-  const factories = lists.factories;
-  // A refused reload, such as a new period's, keeps the feed last read rather than showing an empty one.
-  const lastRead = useRef<ActivityResponse>({ events: [], more: false });
-  if (answer?.kind === "ok") lastRead.current = answer.activity;
-  if (!answer) return offline ? <OfflineBanner /> : null;
-  const activity = lastRead.current;
   return (
     <ActivityPage
-      events={activity.events}
-      more={activity.more}
-      unread={answer.kind !== "ok"}
-      factories={factories.answer?.factories ?? []}
+      events={events}
+      floors={lists.factories.answer?.factories ?? []}
       route={route}
       onRoute={(next, write) => {
         const hash = activityHash(next);
         if (write === "replace") window.location.replace(hash);
         else window.location.hash = hash;
+        rerender();
       }}
-      now={now}
+      onOpen={(event) => {
+        window.location.hash = `#work-item/${encodeURIComponent(event.workItem)}${originSegments({ page: "activity", factory: null })}`;
+      }}
     />
   );
 }
@@ -512,7 +502,6 @@ function pageTitle(route: Route): string | null {
     case "prs":
       return "Pull requests";
     case "activity":
-      return "Activity";
     case "inbox":
       return null;
     default:

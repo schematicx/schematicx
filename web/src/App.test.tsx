@@ -1398,50 +1398,60 @@ function activityServer() {
   return { routes, paths };
 }
 
-test("Given the Activity page When the 7d period is picked Then it asks for the events since six local midnights back", async () => {
-  // Given the afternoon of 18 Dec 2026 and the Activity page with its period menu open
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date(2026, 11, 18, 15, 30));
+test("Given the Activity page When the 7d period is picked Then it filters the events it has without asking again", async () => {
+  // Given the Activity page with its period menu open
   const server = activityServer();
   window.location.hash = "#activity/period-menu";
   renderApp(server.routes);
+  await waitFor(() => expect(server.paths).toEqual(["/api/activity"]));
 
   // When
   fireEvent.click(await screen.findByTestId("activity-period-7d"));
 
-  // Then the request starts at midnight on 12 Dec, local time
-  const since = new Date(2026, 11, 12).toISOString().replace(".000Z", "Z");
-  await waitFor(() => expect(server.paths.at(-1)).toBe(`/api/activity?since=${encodeURIComponent(since)}`));
+  // Then the page shows seven day bars from the one request for every event
+  await waitFor(() => expect(screen.getAllByTestId(/^activity-bar-\d+$/)).toHaveLength(7));
+  expect(server.paths).toEqual(["/api/activity"]);
 });
 
-test("Given the Activity server refuses the feed When the page opens Then it says so instead of saying nothing has happened", async () => {
+test("Given the Activity server refuses the feed When the page opens Then the page shows no rows", async () => {
   // Given
+  let asked = 0;
   window.location.hash = "#activity";
   renderApp({
     "GET /api/session": { status: 204 },
     "GET /api/factories": { status: 200, body: [] },
-    "GET /api/activity": { status: 500 },
+    "GET /api/activity": () => {
+      asked += 1;
+      return { status: 500 };
+    },
   });
 
   // When
-  const unread = await screen.findByTestId("activity-unread");
+  await screen.findByTestId("page-activity");
+  await waitFor(() => expect(asked).toBe(1));
 
   // Then
-  expect(unread.textContent).toContain("refused");
-  expect(screen.queryByTestId("activity-empty")).toBeNull();
+  expect(screen.queryAllByTestId("activity-row")).toEqual([]);
+  expect(screen.getByTestId("activity-empty")).toBeTruthy();
 });
 
-test("Given the Activity page When the max period is picked Then it asks for the events without since", async () => {
+test("Given the Activity server answers an event When the page opens Then its row shows with its issue link", async () => {
   // Given
-  const server = activityServer();
-  window.location.hash = "#activity/period-menu";
-  renderApp(server.routes);
-  await screen.findByTestId("activity-period-max");
+  const now = new Date().toISOString();
+  window.location.hash = "#activity";
+  renderApp({
+    "GET /api/session": { status: 204 },
+    "GET /api/factories": { status: 200, body: [] },
+    "GET /api/activity": {
+      status: 200,
+      body: { events: [{ at: now, kind: "moved", workItem: "C-118", factory: "core", repo: "o/r", issueNumber: 118, title: "Prorate seat changes", text: "moved from build to review" }], more: false },
+    },
+  });
 
   // When
-  fireEvent.click(screen.getByTestId("activity-period-max"));
+  const row = await screen.findByTestId("activity-row");
 
   // Then
-  await waitFor(() => expect(server.paths.at(-1)).toBe("/api/activity"));
-  expect(server.paths[0]).toMatch(/^\/api\/activity\?since=/);
+  expect(row.querySelector(".ac-id")!.textContent).toBe("C-118");
+  expect(screen.getByRole("link", { name: "#118" }).getAttribute("href")).toBe("https://github.com/o/r/issues/118");
 });
