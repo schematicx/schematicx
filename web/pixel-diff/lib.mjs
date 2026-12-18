@@ -79,6 +79,16 @@ export function unionBox(boxes) {
   return { x, y, width: right - x, height: bottom - y };
 }
 
+// The part of the region both pages share; null unless the target is on both.
+export function intersectBox(boxes) {
+  if (boxes.length === 0 || boxes.some((b) => !b)) return null;
+  const x = Math.max(...boxes.map((b) => b.x));
+  const y = Math.max(...boxes.map((b) => b.y));
+  const right = Math.min(...boxes.map((b) => b.x + b.width));
+  const bottom = Math.min(...boxes.map((b) => b.y + b.height));
+  return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null;
+}
+
 function invalid(file, message) {
   return new Error(`State set ${path.basename(file)}: ${message}`);
 }

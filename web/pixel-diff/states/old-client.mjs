@@ -112,13 +112,13 @@ export const targets = {
   accountName: (page) => page.locator(".account .account-name"),
   sidebarOrg: (page) => page.getByTestId("sidebar-org"),
   // The page's area beside the sidebar and below its top bar, in the old client's main.main and the client's main.app-main.
-  pageArea: async (page) => {
+  pageArea: Object.assign(async (page) => {
     const main = await page.locator("main").first().boundingBox({ timeout: 1000 }).catch(() => null);
     if (!main) return null;
     const bar = await page.locator("main .top-bar").first().boundingBox({ timeout: 1000 }).catch(() => null);
     const top = bar ? bar.y + bar.height : main.y;
     return { x: main.x, y: top, width: main.width, height: main.y + main.height - top };
-  },
+  }, { shared: true }),
 };
 
 const openFloor = (key) => [{ click: "overviewButton" }, { click: "floor", arg: key }];

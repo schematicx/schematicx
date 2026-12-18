@@ -29,6 +29,7 @@ import {
   resolveReference,
   restPointer,
   stateStart,
+  intersectBox,
   unionBox,
   watchPageErrors,
 } from "./lib.mjs";
@@ -137,10 +138,12 @@ const exemptBox = async (page, side, name) => {
 };
 
 // Paints the same flat colour over the union of each exempted target's boxes on both pages, so text of a different
-// width still leaves equal pixels. A target absent from both pages (a collapsed sidebar, say) is skipped.
+// width still leaves equal pixels. A target absent from both pages (a collapsed sidebar, say) is skipped. A target
+// marked `shared` is covered only where both pages have it, so it cannot hide what one page draws and the other lacks.
 async function blankExempt(sides, names) {
   for (const name of names ?? []) {
-    const box = unionBox(await Promise.all(sides.map(({ page, side }) => exemptBox(page, side, name))));
+    const join = TARGETS[name]?.shared ? intersectBox : unionBox;
+    const box = join(await Promise.all(sides.map(({ page, side }) => exemptBox(page, side, name))));
     if (!box) continue;
     for (const { page } of sides) {
       await page.evaluate((b) => {
