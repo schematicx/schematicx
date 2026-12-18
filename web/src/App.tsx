@@ -17,6 +17,7 @@ import { useRoute, type Route } from "./router";
 import { POLL_INTERVAL_MS, useAnswer } from "./lib/useAnswer";
 import { overviewRouteFromHash } from "./lib/overviewRoute";
 import { PULL_REQUESTS_START, pullRequestsHash, pullRequestsRouteFromHash } from "./lib/pullRequestsRoute";
+import { searchInbox } from "./lib/inbox";
 import { findFromHash } from "./lib/search";
 import { FactoryMapPage } from "./components/FactoryMapPage";
 import "./styles/theme.css";
@@ -95,14 +96,24 @@ function PullRequests({ api }: { api: Api }) {
   );
 }
 
-function Inbox({ api }: { api: Api }) {
+function Inbox({ api, query }: { api: Api; query: string }) {
   const { answer, offline } = useAnswer(
     useCallback(() => api.getWorkItems(), [api]),
     { poll: true },
   );
   const factories = useAnswer(useCallback(() => api.getFactories(), [api]));
   if (!answer) return offline ? <OfflineBanner /> : null;
-  return <InboxPage rows={answer.list.inbox} factories={factories.answer?.factories ?? []} now={Date.now()} />;
+  return (
+    <InboxPage
+      rows={searchInbox(answer.list.inbox, query)}
+      factories={factories.answer?.factories ?? []}
+      query={query}
+      onQuery={(q) => {
+        window.location.hash = q ? `#inbox/q=${encodeURIComponent(q)}` : "#inbox";
+      }}
+      now={Date.now()}
+    />
+  );
 }
 
 // The factory a work item page leads back to, named by its key until GET /api/factories gives its name.
@@ -307,7 +318,7 @@ function Metrics({ usage }: { usage: Usage }) {
 function Page({ api, route, usage }: { api: Api; route: Route; usage: Usage }) {
   if (route.page === "metrics") return <Metrics usage={usage} />;
   if (route.page === "prs") return <PullRequests api={api} />;
-  if (route.page === "inbox") return <Inbox api={api} />;
+  if (route.page === "inbox") return <Inbox api={api} query={route.params.q ?? ""} />;
   if (route.page === "overview") {
     const overview = overviewRouteFromHash(window.location.hash);
     const factory = overview?.factory ?? null;

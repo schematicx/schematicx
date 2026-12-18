@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import type { InboxRow } from "../lib/inbox";
 import type { FactoryWire, WorkItemWire } from "../types";
@@ -25,7 +25,7 @@ test("Given two inbox rows When the page renders Then each row shows its issue n
   ];
 
   // When
-  render(<InboxPage rows={rows} factories={[FULL]} now={NOW} />);
+  render(<InboxPage rows={rows} factories={[FULL]} query="" onQuery={() => {}} now={NOW} />);
 
   // Then
   const shown = within(screen.getByTestId("inbox-list"))
@@ -42,7 +42,7 @@ test("Given an inbox row When the page renders Then the row links to its work it
   const rows = [row("w-7", 119, "Work item w-7 stopped at Build.", "2026-12-03T09:00:00Z")];
 
   // When
-  render(<InboxPage rows={rows} factories={[FULL]} now={NOW} />);
+  render(<InboxPage rows={rows} factories={[FULL]} query="" onQuery={() => {}} now={NOW} />);
 
   // Then
   expect(screen.getByTestId("inbox-row-w-7").getAttribute("href")).toBe("#work-item/w-7");
@@ -53,7 +53,7 @@ test("Given no inbox rows When the page renders Then it says Nothing waiting for
   const rows: InboxRow[] = [];
 
   // When
-  render(<InboxPage rows={rows} factories={[FULL]} now={NOW} />);
+  render(<InboxPage rows={rows} factories={[FULL]} query="" onQuery={() => {}} now={NOW} />);
 
   // Then
   expect(screen.getByTestId("inbox-empty").textContent).toBe("Nothing waiting for you.");
@@ -65,7 +65,7 @@ test("Given one inbox row When the page renders Then the empty state does not sh
   const rows = [row("w-7", 119, "Work item w-7 stopped at Build.", "2026-12-03T09:00:00Z")];
 
   // When
-  render(<InboxPage rows={rows} factories={[FULL]} now={NOW} />);
+  render(<InboxPage rows={rows} factories={[FULL]} query="" onQuery={() => {}} now={NOW} />);
 
   // Then
   expect(screen.queryByTestId("inbox-empty")).toBeNull();
@@ -76,7 +76,7 @@ test("Given a row of factory full When the page renders Then its icon shows Full
   const rows = [row("w-7", 119, "Work item w-7 stopped at Build.", "2026-12-03T09:00:00Z", "full")];
 
   // When
-  render(<InboxPage rows={rows} factories={[FULL]} now={NOW} />);
+  render(<InboxPage rows={rows} factories={[FULL]} query="" onQuery={() => {}} now={NOW} />);
 
   // Then
   const icon = within(screen.getByTestId("inbox-row-w-7")).getByTestId("inbox-factory-w-7");
@@ -88,9 +88,32 @@ test("Given a row whose factory is not in the list When the page renders Then it
   const rows = [row("w-8", 120, "Work item w-8 stopped at Build.", "2026-12-03T09:00:00Z", "bugs")];
 
   // When
-  render(<InboxPage rows={rows} factories={[FULL]} now={NOW} />);
+  render(<InboxPage rows={rows} factories={[FULL]} query="" onQuery={() => {}} now={NOW} />);
 
   // Then
   const icon = screen.getByTestId("inbox-factory-w-8");
   expect([icon.textContent, icon.style.background]).toEqual(["B", ""]);
+});
+
+test("Given a search with no matching rows When the page renders Then it says no work items match the search instead of nothing waiting", () => {
+  // Given
+  const rows: InboxRow[] = [];
+
+  // When
+  render(<InboxPage rows={rows} factories={[FULL]} query=" zzz " onQuery={() => {}} now={NOW} />);
+
+  // Then
+  expect(screen.getByTestId("inbox-empty").textContent).toBe("No work items match “zzz”");
+});
+
+test("Given the inbox When the person types in the search field Then the page hands on the typed text", () => {
+  // Given
+  const typed: string[] = [];
+  render(<InboxPage rows={[]} factories={[FULL]} query="" onQuery={(q) => typed.push(q)} now={NOW} />);
+
+  // When
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search the inbox" }), { target: { value: "csv" } });
+
+  // Then
+  expect(typed).toEqual(["csv"]);
 });

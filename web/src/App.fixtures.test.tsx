@@ -414,3 +414,61 @@ test("Given the fixtures' inbox-empty route When it opens Then it says Nothing w
   expect(await listedInbox()).toEqual([]);
   expect(screen.getByTestId("inbox-empty").textContent).toBe("Nothing waiting for you.");
 });
+
+test("Given the fixtures' inbox-search route When it opens Then it lists only the work item whose title matches", async () => {
+  // Given
+  const hash = ROUTES.find((route) => route.name === "inbox-search")!.hash;
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await waitFor(async () => expect((await listedInbox()).map((row) => row.dataset.testid)).toEqual(["inbox-row-w-11"]));
+});
+
+test("Given the fixtures' inbox When it is searched by an issue number with # Then it lists only that work item", async () => {
+  // Given
+  const hash = "#inbox/q=#57";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  await waitFor(async () => expect((await listedInbox()).map((row) => row.dataset.testid)).toEqual(["inbox-row-w-11"]));
+});
+
+test("Given the fixtures' inbox When it is searched for text nothing holds Then it says no work items match it", async () => {
+  // Given
+  const hash = "#inbox/q=zzz";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  expect(await screen.findByTestId("inbox-empty")).toHaveProperty("textContent", "No work items match “zzz”");
+  expect(await listedInbox()).toEqual([]);
+});
+
+test("Given the fixtures' inbox When the person types in the search field Then the address becomes #inbox/q=<text>", async () => {
+  // Given
+  renderFixtures("#inbox");
+  const field = await screen.findByRole("searchbox", { name: "Search the inbox" });
+
+  // When
+  fireEvent.change(field, { target: { value: "prorate" } });
+
+  // Then
+  await waitFor(() => expect(window.location.hash).toBe("#inbox/q=prorate"));
+});
+
+test("Given the fixtures' inbox searched When the person clears the search field Then the address goes back to #inbox", async () => {
+  // Given
+  renderFixtures("#inbox/q=prorate");
+  const field = await screen.findByRole("searchbox", { name: "Search the inbox" });
+
+  // When
+  fireEvent.change(field, { target: { value: "" } });
+
+  // Then
+  await waitFor(() => expect(window.location.hash).toBe("#inbox"));
+});
