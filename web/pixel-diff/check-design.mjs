@@ -34,8 +34,8 @@ const KNOWN_DRIFT = {
   // Until the factory editor's port: the same running-station chips on its map (0.023% in CI).
   "edit-saved": 0.035,
   // A running agent's reply box says replies open once it asks, as Go queues none; the old client's "Write anytime"
-  // promised a queue (0.063% locally).
-  "ticket-118-agent-review-2": 0.095,
+  // promised a queue (0.083% in CI).
+  "ticket-118-agent-review-2": 0.125,
 };
 
 const limits = process.env.CI ? { maxMismatch: MAX_MISMATCH, perState: KNOWN_DRIFT } : localLimits(MAX_MISMATCH, KNOWN_DRIFT);
