@@ -82,7 +82,7 @@ func commitScript(head string) string {
 }
 
 // prFixture is a fixture whose implement station lists open_pr, reading the fake GitHub gh.
-func prFixture(t *testing.T, gh *pullsGitHub) fixture {
+func prFixture(t *testing.T, gh http.Handler) fixture {
 	t.Helper()
 	f := newFixture(t, "")
 	station := &f.runner.Definition.Current().Factories[0].Stations[0]
@@ -236,12 +236,7 @@ func TestFinish_AtAStationListingOpenPRTakesAMergedPRAndRefusesAClosedOne(t *tes
 		t.Run(tt.name, func(t *testing.T) {
 			// Given a station listing open_pr, a claude that commits, calls open_pr and finishes, and a GitHub
 			// whose PR #12, once opened, is closed, merged or not
-			f := newFixture(t, "")
-			station := &f.runner.Definition.Current().Factories[0].Stations[0]
-			station.Tools = append(station.Tools, definition.Tool{Name: "open_pr"})
-			server := httptest.NewServer(closedAfterOpenGitHub{pullsGitHub: &pullsGitHub{}, merged: tt.merged})
-			t.Cleanup(server.Close)
-			f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+			f := prFixture(t, closedAfterOpenGitHub{pullsGitHub: &pullsGitHub{}, merged: tt.merged})
 			dir := t.TempDir()
 			finishOut := filepath.Join(dir, "finish")
 			fakeClaudeStream(t, "success.jsonl", commitScript(filepath.Join(dir, "head"))+
