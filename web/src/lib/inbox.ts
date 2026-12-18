@@ -10,10 +10,10 @@ export interface InboxRow {
   since: number;
 }
 
-// Neither a held work item nor a spawn's question changes Go's status: `waitingFor` and `askingStation` show them.
+// Go's status leaves out a spawn's question and keeps an answered one needs-input until the agent resumes on it.
 const waitsForPerson = (workItem: WorkItemWire) =>
-  workItem.status === "needs-input" || workItem.status === "failed" || workItem.waitingFor !== undefined ||
-  workItem.askingStation !== undefined;
+  (workItem.status === "needs-input" && workItem.replied !== true) || workItem.status === "failed" ||
+  workItem.waitingFor !== undefined || workItem.askingStation !== undefined;
 
 function lineOf({ title, status, station, waitingFor, askingStation }: WorkItemWire): string {
   if (status === "failed") return `${title} stopped at ${station}.`;

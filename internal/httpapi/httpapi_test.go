@@ -610,6 +610,7 @@ type workItemWire struct {
 	WaitingPR      int     `json:"waitingPr,omitempty"`
 	PR             *prWire `json:"pr,omitempty"`
 	AskingStation  string  `json:"askingStation,omitempty"`
+	Replied        bool    `json:"replied,omitempty"`
 }
 
 type gitHubError struct {

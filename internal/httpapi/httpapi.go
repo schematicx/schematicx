@@ -246,6 +246,8 @@ type workItemWire struct {
 	PR         *prWire `json:"pr,omitempty"`
 	// AskingStation is the station of a spawned agent waiting for the person's reply while the work item runs on.
 	AskingStation string `json:"askingStation,omitempty"`
+	// Replied is set while the latest run waits with a reply of the person the runner has not resumed it on yet.
+	Replied bool `json:"replied,omitempty"`
 }
 
 // heldWait is what a work item held at its station waits for, For empty when it is not held, and its PR, 0 for none.
@@ -315,9 +317,10 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, pr *store
 // listWorkItems handles GET /api/work-items: every work item newest first, at the state of its latest run (status
 // running, also while its agent waits on the agents it spawned, needs-input while its agent waits for the person or it
 // is held at its station after its agent finished, with waitingOn, waitingFor and waitingPr then, done or failed;
-// elapsedSeconds only when running; askingStation while a spawned agent waits for the person), its factory key and its
-// pull request as pr {number, url, merged} when it has one, merged true only when the PR's merge is recorded, with the
-// repositories, the factory and trigger labels and whether GitHub can be read.
+// elapsedSeconds only when running; askingStation while a spawned agent waits for the person; replied while its run's
+// reply is pending), its factory key and its pull request as pr {number, url, merged} when it has one, merged true only
+// when the PR's merge is recorded, with the repositories, the factory and trigger labels and whether GitHub can be
+// read.
 func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
 	stored, err := a.store.ListWorkItemsWithRuns(r.Context())
 	if err != nil {
@@ -328,7 +331,7 @@ func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
 	items := make([]workItemWire, 0, len(stored))
 	for _, item := range stored {
 		wire := toWorkItemWire(item.Item, item.Run, heldWait{For: item.WaitFor, PR: item.WaitPR}, item.PR, now)
-		wire.AskingStation = item.AskingStation
+		wire.AskingStation, wire.Replied = item.AskingStation, item.Replied
 		items = append(items, wire)
 	}
 	repos := a.workItems.Repos

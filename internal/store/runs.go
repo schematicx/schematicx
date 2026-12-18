@@ -718,6 +718,8 @@ type WorkItemRun struct {
 	WaitPR  int
 	// PR is the work item's pull request, nil when it has none.
 	PR *PullRequest
+	// Replied is whether Run waits with a reply of the person the runner has not resumed it on yet.
+	Replied bool
 	// AskingStation is the station of a spawned run that waits for the person's reply and has none yet, "" when none does.
 	AskingStation string
 }
@@ -755,7 +757,9 @@ func (s *Store) ListWorkItemsWithRuns(ctx context.Context) ([]WorkItemRun, error
 		asking[row.WorkItemID] = row.Station
 	}
 	latest := make(map[int64]*run.Run, len(runRows))
+	replied := make(map[int64]bool, len(runRows))
 	for _, row := range runRows {
+		replied[row.WorkItemID] = row.Status == string(run.Waiting) && row.RepliedAt.Valid
 		r, err := toRun(row)
 		if err != nil {
 			return nil, fmt.Errorf("list work items with runs: %w", err)
@@ -770,6 +774,7 @@ func (s *Store) ListWorkItemsWithRuns(ctx context.Context) ([]WorkItemRun, error
 		}
 		item := WorkItemRun{
 			Item: w, Run: latest[row.ID], WaitFor: row.WaitFor, WaitPR: int(row.PrNumber.Int64), AskingStation: asking[row.ID],
+			Replied: replied[row.ID],
 		}
 		if row.PrNumber.Valid {
 			item.PR = &PullRequest{Number: int(row.PrNumber.Int64), URL: row.PrUrl.String, Merged: merged[row.ID]}

@@ -17,6 +17,9 @@ test.each([
   ["an item held for the person's reply", item("w-1", { waitingFor: "person_reply" }), true],
   ["a running item whose spawned agent asks the person", item("w-1", { status: "running", askingStation: "ux_probe" }), true],
   ["a running item", item("w-1", { status: "running" }), false],
+  ["a needs-input item whose reply is pending", item("w-1", { status: "needs-input", replied: true }), false],
+  ["a replied item held for its PR's merge", item("w-1", { status: "needs-input", replied: true, waitingFor: "pr_merged" }), true],
+  ["a replied item whose spawned agent asks", item("w-1", { status: "needs-input", replied: true, askingStation: "ux_probe" }), true],
   ["a done item", item("w-1", { status: "done" }), false],
 ])("Given %s When listing the inbox Then it is listed: %s", (_, workItem, listed) => {
   // Given the work item
@@ -51,6 +54,7 @@ test.each([
   ["held for an approval", { waitingFor: "person_approval" }, "Title w-1 is waiting for your approval."],
   ["held for a reply", { waitingFor: "person_reply" }, "Title w-1 is waiting for your reply."],
   ["running-with-an-asking-spawn", { askingStation: "ux_probe" }, "Title w-1 is waiting for your answer to Ux probe."],
+  ["replied-with-an-asking-spawn", { status: "needs-input", replied: true, askingStation: "ux_probe" }, "Title w-1 is waiting for your answer to Ux probe."],
 ] as const)("Given a %s item When listing the inbox Then its line reads as the old Inbox did", (_, extra, line) => {
   // Given
   const workItem = item("w-1", extra);

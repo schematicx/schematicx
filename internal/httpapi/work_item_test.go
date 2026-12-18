@@ -862,3 +862,28 @@ func TestListWorkItems_NamesNoAskingStationOnceThePersonRepliedToTheSpawnedAgent
 		t.Errorf("status and askingStation (-want +got):\n%s", diff)
 	}
 }
+
+func TestListWorkItems_MarksAWaitingRunWhoseReplyIsPendingAsReplied(t *testing.T) {
+	// Given a session and G-1 whose run asked the person and has a reply the runner has not resumed it on yet
+	f := newServer(t)
+	parkRun(t, f, insertRunningRun(t, f))
+	reply := entry(t, run.KindReply, run.ReplyData{Text: "Save.", At: "2026-12-16T09:01:00Z"}, start)
+	if _, _, err := f.store.ReplyToRun(t.Context(), "G", 1, "implement", 1, reply, "Save."); err != nil {
+		t.Fatalf("reply: %v", err)
+	}
+
+	// When getting the work items
+	code, body := getWorkItems(t, f)
+
+	// Then G-1 still needs input, as its run still waits, and is marked replied
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+	}
+	want := []workItemWire{{
+		ID: "G-1", Issue: 7, Title: "Label the button", Repo: "acme/widgets", Factory: "gizmo", Station: "implement",
+		Status: "needs-input", StartedAt: "2026-12-16T08:55:00Z", Replied: true,
+	}}
+	if diff := cmp.Diff(want, decodeWorkItems(t, body).Items); diff != "" {
+		t.Errorf("items (-want +got):\n%s", diff)
+	}
+}
