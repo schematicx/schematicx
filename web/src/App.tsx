@@ -10,6 +10,7 @@ import { MetricsPage } from "./components/MetricsPage";
 import { IssuesPage } from "./components/IssuesPage";
 import { PullRequestsPage } from "./components/PullRequestsPage";
 import { ActivityPage } from "./components/ActivityPage";
+import { InboxPage } from "./components/InboxPage";
 import { chatAgent } from "./lib/agents";
 import { NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat } from "./lib/workItems";
 import type { AgentSummary, WorkItemDetail } from "./data/types";
@@ -22,6 +23,7 @@ import { overviewRouteFromHash } from "./lib/overviewRoute";
 import { PULL_REQUESTS_START, pullRequestsHash, pullRequestsRouteFromHash } from "./lib/pullRequestsRoute";
 import { ACTIVITY_START, activityHash, activityRouteFromHash } from "./lib/activityRoute";
 import { periodStart } from "./lib/activity";
+import { searchInbox } from "./lib/inbox";
 import { findFromHash } from "./lib/search";
 import { FactoryMapPage } from "./components/FactoryMapPage";
 import "./styles/theme.css";
@@ -36,6 +38,7 @@ import "./styles/metrics.css";
 import "./styles/issues.css";
 import "./styles/pull-requests.css";
 import "./styles/activity.css";
+import "./styles/inbox.css";
 
 export { POLL_INTERVAL_MS } from "./lib/useAnswer";
 
@@ -148,6 +151,26 @@ function Activity({ api }: { api: Api }) {
         else window.location.hash = hash;
       }}
       now={now}
+    />
+  );
+}
+
+function Inbox({ api, query }: { api: Api; query: string }) {
+  const { answer, offline } = useAnswer(
+    useCallback(() => api.getWorkItems(), [api]),
+    { poll: true },
+  );
+  const factories = useAnswer(useCallback(() => api.getFactories(), [api]));
+  if (!answer) return offline ? <OfflineBanner /> : null;
+  return (
+    <InboxPage
+      rows={searchInbox(answer.list.inbox, query)}
+      factories={factories.answer?.factories ?? []}
+      query={query}
+      onQuery={(q) => {
+        window.location.hash = q ? `#inbox/q=${encodeURIComponent(q)}` : "#inbox";
+      }}
+      now={Date.now()}
     />
   );
 }
@@ -356,6 +379,7 @@ function Page({ api, route, usage }: { api: Api; route: Route; usage: Usage }) {
   if (route.page === "issues") return <Issues api={api} />;
   if (route.page === "prs") return <PullRequests api={api} />;
   if (route.page === "activity") return <Activity api={api} />;
+  if (route.page === "inbox") return <Inbox api={api} query={route.params.q ?? ""} />;
   if (route.page === "overview") {
     const overview = overviewRouteFromHash(window.location.hash);
     const factory = overview?.factory ?? null;

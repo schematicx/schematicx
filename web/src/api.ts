@@ -1,6 +1,7 @@
 import type { WorkItemDetail, WorkItemSummary } from "./data/types";
 import { deleteLine, fetchFactoryLayout, resetFactoryLayout, saveLayout } from "./lib/factoryLayout";
 import { browserStreams, openFeed, type StreamFactory } from "./lib/feed";
+import { inboxRows, type InboxRow } from "./lib/inbox";
 import { pullRequestRows, type PullRequestRow } from "./lib/pullRequests";
 import { toUsage, type Usage } from "./lib/usage";
 import { toWorkItemDetail, toWorkItemSummary } from "./lib/workItems";
@@ -47,6 +48,8 @@ export interface WorkItemList {
   githubError: { tool: string; fix: string } | null;
   /** One row per work item with a pull request, newest first. */
   pullRequests: PullRequestRow[];
+  /** The work items waiting for the person, newest first. */
+  inbox: InboxRow[];
 }
 
 export type WorkItemsResult = { kind: "ok"; list: WorkItemList } | { kind: "offline" };
@@ -235,6 +238,7 @@ export function createApi(
           triggerLabel: body.triggerLabel,
           githubError: !body.github.ok && body.github.error ? body.github.error : null,
           pullRequests: pullRequestRows(body.items),
+          inbox: inboxRows(body.items),
         },
       };
     },

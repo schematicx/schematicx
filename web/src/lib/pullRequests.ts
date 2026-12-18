@@ -5,6 +5,13 @@ import type { PullRequestSort, PullRequestStatus } from "./pullRequestsRoute";
  * for); `open`: in review. */
 export type PullRequestState = "merged" | "needs-you" | "open";
 
+/** Who a held work item waits for and to do what, after "waiting for", by its `waitingFor`. */
+export const WAITED_FOR: Record<NonNullable<WorkItemWire["waitingFor"]>, string> = {
+  pr_merged: "you to merge",
+  person_approval: "your approval",
+  person_reply: "your reply",
+};
+
 export interface PullRequestRow {
   pr: { number: number; url: string; merged?: boolean };
   workItem: WorkItemWire;

@@ -18,15 +18,15 @@ export function CheckIcon() {
   );
 }
 
-type SidebarPage = 'overview' | 'work-items' | 'issues' | 'prs' | 'activity' | 'metrics';
+type SidebarPage = 'overview' | 'work-items' | 'issues' | 'prs' | 'activity' | 'metrics' | 'inbox';
 
 function routePage(page: string): SidebarPage {
-  return page === 'overview' || page === 'issues' || page === 'prs' || page === 'activity' || page === 'metrics'
+  return page === 'overview' || page === 'issues' || page === 'prs' || page === 'activity' || page === 'metrics' || page === 'inbox'
     ? page
     : 'work-items';
 }
 
-/** The sidebar: the Schematicx name and the Overview, Work items, Issues, Pull requests, Activity and Metrics tabs. Nothing at the bottom. */
+/** The sidebar: the Schematicx name and one tab per page. Nothing at the bottom. */
 export function Sidebar() {
   const open = routePage(useRoute().page);
   const current = (row: SidebarPage) => (row === open ? 'page' : undefined);
@@ -94,6 +94,15 @@ export function Sidebar() {
             </svg>
           </span>
           <span>Metrics</span>
+        </a>
+        <a className="sb-row" data-testid="nav-inbox" href="#inbox" aria-current={current('inbox')}>
+          <span className="sb-icon">
+            <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M2.5 9.5L4.2 3.5H11.8L13.5 9.5V12.5H2.5Z" />
+              <path d="M2.5 9.5H5.5L6.5 11H9.5L10.5 9.5H13.5" />
+            </svg>
+          </span>
+          <span>Inbox</span>
         </a>
       </nav>
     </aside>

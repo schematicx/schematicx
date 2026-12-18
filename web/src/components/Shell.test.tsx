@@ -18,7 +18,7 @@ function goTo(hash: string) {
   });
 }
 
-test("Given the shell When it renders Then the sidebar has Overview, Work items, Issues, Pull requests, Activity and Metrics rows, Metrics last and linking to #metrics", () => {
+test("Given the shell When it renders Then the sidebar has Overview, Work items, Issues, Pull requests, Activity, Metrics and Inbox rows, each linking to its page", () => {
   // Given
   const shell = <Shell>page</Shell>;
 
@@ -34,6 +34,7 @@ test("Given the shell When it renders Then the sidebar has Overview, Work items,
     ["nav-prs", "Pull requests", "#prs"],
     ["nav-activity", "Activity", "#activity"],
     ["nav-metrics", "Metrics", "#metrics"],
+    ["nav-inbox", "Inbox", "#inbox"],
   ]);
 });
 
@@ -103,4 +104,27 @@ test("Given the Issues hash with a status When the shell renders Then only the I
 
   // Then
   expect(currentRows()).toEqual(["nav-issues"]);
+});
+
+test("Given the Inbox hash When the shell renders Then only the Inbox row is current", () => {
+  // Given
+  window.location.hash = "#inbox";
+
+  // When
+  render(<Shell>page</Shell>);
+
+  // Then
+  expect(currentRows()).toEqual(["nav-inbox"]);
+});
+
+test("Given the shell on the Inbox When the hash moves to Work items Then the Inbox row is no longer current", () => {
+  // Given
+  window.location.hash = "#inbox";
+  render(<Shell>page</Shell>);
+
+  // When
+  goTo("#work-items");
+
+  // Then
+  expect(currentRows()).toEqual(["nav-work-items"]);
 });

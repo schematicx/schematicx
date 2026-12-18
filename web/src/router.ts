@@ -9,11 +9,14 @@ import { useEffect, useState } from 'react';
  *   #work-item/w-13                      #work-item/w-13/agent=build  #work-item/w-13/agent=build/offline
  *   #work-item/w-6/agent=build/scroll=mid
  *   #prs[/state=all][/factory=full][/q=csv][/sort=oldest][/status-menu]...   (read in full by pullRequestsRouteFromHash)
+ *   #inbox                               #inbox/empty  #inbox/q=prorate
  *   #overview                            #overview/factory=full  #overview/factory=full/station=triage
  *   #issues[/state=need|fail|run|done][/factory=<key>][/station=<name>][/q=<text>][/sort=waiting|recent|number]
  *     [/sort-menu][/status-menu][/factory-menu][/station-menu]               (read in full by issuesRouteFromHash)
  *   #activity[/q=csv][/factory=full,minimal][/event=merged,fail][/period=7d][/event-menu]...   (read in full by activityRouteFromHash)
  *   #metrics[/factory=core][/station=spec][/period=30d][/factory-menu]...   (read in full by metricsRouteFromHash)
+ *
+ * `#inbox` lists the work items of every factory waiting for the person: a question, a failure or a hold.
  *
  * `#overview` shows the building of every factory, one floor each (with a single factory, that factory's map),
  * `#overview/factory=<key>` that factory's map, and an unknown
@@ -113,6 +116,9 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: "issues-station-menu", hash: "#issues/station-menu", shows: "The Station menu open: All stations, then Build, Docs, Implement, Merge, Review and Triage in alphabetical order, each with its count under All; the wait station Approval, with no work item, is left out." },
   { name: "issues-sort-menu", hash: "#issues/sort-menu", shows: "The Sort menu open: Longest waiting (checked, All's own sort), Newest and Number." },
   { name: "issues-empty", hash: "#issues/empty", shows: "No work items: “No work items yet”." },
+  { name: 'inbox', hash: '#inbox', shows: 'The Inbox: the work items waiting for the person, newest first: one waiting for an answer, two failed, one held for its merge.' },
+  { name: 'inbox-empty', hash: '#inbox/empty', shows: 'An empty Inbox: “Nothing waiting for you.”' },
+  { name: 'inbox-search', hash: '#inbox/q=prorate', shows: 'The Inbox searched by title: only the failed “Prorate seat changes mid-cycle”.' },
   { name: 'prs', hash: '#prs', shows: 'The Pull requests page: the open PRs of every factory, newest first, one waiting for you to merge.' },
   { name: 'prs-all', hash: '#prs/state=all', shows: 'Every PR, the merged one too.' },
   { name: 'prs-factory', hash: '#prs/factory=minimal', shows: 'Only the Minimal factory’s open PRs, Factory Minimal.' },
