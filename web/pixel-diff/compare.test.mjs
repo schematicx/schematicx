@@ -378,6 +378,24 @@ describe("design/refs/app.html state set", () => {
   });
 });
 
+describe("design/refs/old-client.html state set", () => {
+  test("Given the old client's state set When loading it Then every state and every step target is accepted, the old harness's base targets included", async () => {
+    // Given
+    const file = path.join(here, "states", "old-client.mjs");
+    const baseTargets = ["account", "collapse", "row", "text", "section", "moreVisits"];
+
+    // When
+    const { states, targets } = await loadStateSet(file);
+
+    // Then
+    assert.equal(states.length, 109);
+    assert.deepEqual(
+      baseTargets.filter((name) => typeof targets[name] !== "function"),
+      [],
+    );
+  });
+});
+
 describe("design reference run", { skip: reason ? `pixel-diff tests did NOT run: ${reason}` : false }, () => {
   const name = `00-stub-${process.pid}`;
   const designFile = path.join(repoRoot, "design", `${name}.html`);
@@ -482,7 +500,7 @@ describe("design reference run", { skip: reason ? `pixel-diff tests did NOT run:
     // Then
     assert.equal(result.code, 1);
     // A fresh render under load can differ from the earlier run by a few pixels, so the exact percentage is not stable.
-    const failed = /^FAIL dark other (\d+(?:\.\d+)?)%$/.exec(result.lines.at(-1));
+    const failed = /^FAIL dark other (\d+(?:\.\d+)?)% against design\/00-stub-\d+\.html$/.exec(result.lines.at(-1));
     assert.ok(failed, `last line was: ${result.lines.at(-1)}`);
     assert.ok(Number(failed[1]) > limit);
     assert.equal(result.lines.filter((line) => line.startsWith("FAIL ")).length, 1);
@@ -524,7 +542,7 @@ describe("design reference run", { skip: reason ? `pixel-diff tests did NOT run:
 
     // Then
     assert.equal(result.code, 1);
-    assert.match(result.lines.at(-1), /^FAIL dark other \d+(?:\.\d+)?%$/);
+    assert.match(result.lines.at(-1), /^FAIL dark other \d+(?:\.\d+)?% against design\/00-stub-\d+\.html$/);
   });
 });
 
@@ -825,6 +843,17 @@ describe("exit decision", () => {
     // Then
     assert.equal(decision.code, 1);
     assert.deepEqual(decision.failures, ["FAIL dark inbox 1.001%"]);
+  });
+
+  test("Given a failing result compared against the old client's page When deciding the exit Then its FAIL line names that reference", () => {
+    // Given
+    const results = [{ ...state(2), reference: "design/refs/old-client.html" }];
+
+    // When
+    const decision = exitDecision(results, 1);
+
+    // Then
+    assert.deepEqual(decision.failures, ["FAIL dark inbox 2% against design/refs/old-client.html"]);
   });
 
   test("Given a state with its own limit When deciding the exit Then that state is held to its limit and the others to the run's", () => {
