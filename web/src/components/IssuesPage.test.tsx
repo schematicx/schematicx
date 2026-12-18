@@ -25,7 +25,7 @@ const item = (id: string, status: WorkItemStatus, more: Partial<WorkItemSummary>
 });
 
 const ITEMS = [
-  item("w-1", "waiting", { waitingPr: 12 }),
+  item("w-1", "waiting", { waitingFor: "person_approval", waitingPr: 12 }),
   item("w-2", "failed"),
   item("w-3", "failed"),
   item("w-4", "running"),
@@ -261,6 +261,21 @@ describe("the Station filter", () => {
     expect(screen.getByTestId("issues-station").textContent).toBe("StationAll▾");
   });
 
+  it("Given Build is chosen When a refresh leaves no work item at Build Then Build stays chosen with no rows and no navigation", () => {
+    // Given
+    const navigations: Navigation[] = [];
+    const { rerender } = mount({ station: "Build" }, SPREAD, navigations);
+    const elsewhere = SPREAD.map((workItem) => (workItem.station === "Build" ? { ...workItem, station: "Review" } : workItem));
+
+    // When
+    rerender(<Routed items={elsewhere} start={{ station: "Build" }} navigations={navigations} />);
+
+    // Then
+    expect(screen.getByTestId("issues-station").textContent).toBe("StationBuild▾");
+    expect(screen.getByTestId("issues-empty").textContent).toBe("No work items matchin any status at Build");
+    expect(navigations).toEqual([]);
+  });
+
   it("Given Failed and a station with no failed work items When the page shows Then it says no work items match, in Failed at that station", () => {
     // Given
     const start = { status: "fail" as const, station: "Docs" };
@@ -285,15 +300,15 @@ describe("the Station filter", () => {
 });
 
 describe("a row", () => {
-  it("Given a waiting row with an approved PR When the page shows Then it reads its number, title, repo, station and reason", () => {
+  it("Given a row waiting for approval of its PR When the page shows Then it reads its number, title, repo, station and reason", () => {
     // Given
-    const items = [item("w-1", "waiting", { waitingPr: 12 })];
+    const items = [item("w-1", "waiting", { waitingFor: "person_approval", waitingPr: 12 })];
 
     // When
     mount({}, items);
 
     // Then
-    expect(screen.getByTestId("issue-row-w-1").textContent).toBe("#101 Item w-1acme/billing · Build · Review approved PR #12›");
+    expect(screen.getByTestId("issue-row-w-1").textContent).toBe("#101 Item w-1acme/billing · Build · Waiting for you to approve PR #12›");
   });
 
   it("Given a scheduled work item When the page shows Then its row has no issue number", () => {

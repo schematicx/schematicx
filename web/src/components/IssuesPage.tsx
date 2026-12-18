@@ -103,7 +103,10 @@ export function IssuesPage({ items, factories, route, onRoute }: Props) {
   const sort = route.sort ?? defaultSort(status);
   const keys = factories.map((f) => f.key);
   const factory = knownFactory(route.factory, keys);
-  const stations = stationMenu(items);
+  // A station the page has listed stays chosen when a refresh moves its last work item on; a name never listed reads as All.
+  const listed = useRef(new Set<string>());
+  for (const item of items) listed.current.add(item.station);
+  const stations = stationMenu(items, route.station !== null && listed.current.has(route.station) ? route.station : null);
   const station = knownStation(route.station, stations);
   const counts = statusCounts(items, factory, station);
   const perFactory = factoryCounts(items, status, keys, station);

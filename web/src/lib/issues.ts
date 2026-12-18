@@ -1,4 +1,5 @@
 import type { WorkItemStatus, WorkItemSummary } from "../data/types";
+import { githubWaitTitle } from "./banner";
 
 /** The status a work item is listed under, as the old client's pills named them. */
 export type IssuePill = "need" | "fail" | "run" | "done";
@@ -58,11 +59,13 @@ export function stationCounts(items: WorkItemSummary[], status: IssueStatus, fac
 }
 
 /**
- * The Station menu: the name of each station a work item is at, once each, in alphabetical order. The endpoints give
- * no station titles nor which stations run agents, so a station with no work items is not listed.
+ * The Station menu: the name of each station a work item is at, and `kept` too, once each, in alphabetical order. The
+ * endpoints give no station titles nor which stations run agents, so any other station with no work items is not listed.
  */
-export function stationMenu(items: WorkItemSummary[]): string[] {
-  return [...new Set(items.map((item) => item.station))].sort((a, b) => a.localeCompare(b));
+export function stationMenu(items: WorkItemSummary[], kept: string | null = null): string[] {
+  const names = new Set(items.map((item) => item.station));
+  if (kept !== null) names.add(kept);
+  return [...names].sort((a, b) => a.localeCompare(b));
 }
 
 /** The chosen station: `name` when the menu lists it, else null for All. */
@@ -154,7 +157,8 @@ export function issueRows(items: WorkItemSummary[], status: IssueStatus, { sort 
 export function issueReason(item: WorkItemSummary): string {
   switch (pillOf(item.status)) {
     case "need":
-      return item.waitingPr !== undefined ? `Review approved PR #${item.waitingPr}` : "Waiting for your reply";
+      if (item.waitingFor === undefined) return "Waiting for your reply";
+      return item.waitingPr === undefined ? "Waiting for a PR" : githubWaitTitle(item.waitingFor, item.waitingPr);
     case "fail":
       return "Failed";
     case "run":

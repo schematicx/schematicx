@@ -47,15 +47,15 @@ test("Given a start before ten in the morning When shown Then the hour has two d
   expect(summary.started).toBe("2 Sep 09:05");
 });
 
-test("Given an item waiting on an approved PR When shown Then the summary keeps the PR's number", () => {
+test("Given an item waiting for approval of a PR When shown Then the summary keeps what it waits for and the PR's number", () => {
   // Given
-  const wire = { ...WIRE, status: "needs-input" as const, waitingPr: 12 };
+  const wire = { ...WIRE, status: "needs-input" as const, waitingOn: "github" as const, waitingFor: "person_approval" as const, waitingPr: 12 };
 
   // When
   const summary = toWorkItemSummary(wire, "UTC");
 
   // Then
-  expect(summary.waitingPr).toBe(12);
+  expect({ waitingFor: summary.waitingFor, waitingPr: summary.waitingPr }).toEqual({ waitingFor: "person_approval", waitingPr: 12 });
 });
 
 test("Given a running item When shown Then elapsed reads as minutes and two-digit seconds", () => {

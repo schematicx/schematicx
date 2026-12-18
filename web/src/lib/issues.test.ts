@@ -432,12 +432,15 @@ describe("the search", () => {
 
 describe("the reason", () => {
   it.each([
-    ["a waiting item with a PR", item("a", "waiting", { waitingPr: 12 }), "Review approved PR #12"],
-    ["a waiting item without a PR", item("a", "waiting"), "Waiting for your reply"],
+    ["an item waiting for approval of its PR", item("a", "waiting", { waitingFor: "person_approval", waitingPr: 12 }), "Waiting for you to approve PR #12"],
+    ["an item waiting for an answer on its PR", item("a", "waiting", { waitingFor: "person_reply", waitingPr: 12 }), "Waiting for you to answer on PR #12"],
+    ["an item waiting for its PR to be merged", item("a", "waiting", { waitingFor: "pr_merged", waitingPr: 12 }), "Waiting for you to merge PR #12"],
+    ["an item waiting on GitHub with no PR yet", item("a", "waiting", { waitingFor: "pr_merged" }), "Waiting for a PR"],
+    ["an item waiting for a reply in its chat", item("a", "waiting"), "Waiting for your reply"],
     ["a failed item", item("a", "failed"), "Failed"],
     ["a running item", item("a", "running"), "Working"],
     ["a done item", item("a", "done"), "Done"],
-  ])("Given %s When its reason is asked Then it reads as the old page did", (_, workItem, reason) => {
+  ])("Given %s When its reason is asked Then it says what it waits for, as its status card does", (_, workItem, reason) => {
     // Given the work item
 
     // When
