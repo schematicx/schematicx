@@ -462,6 +462,17 @@ describe("fakeApi on a work item addressed as the old world does", () => {
     ]);
   });
 
+  it("Given the fixtures page on #work-item/140 When #140 is read Then its Merge waits for the person to approve PR #141", async () => {
+    // Given
+    const hash = "#work-item/140";
+
+    // When
+    const wire = await detailOf(hash, "140");
+
+    // Then
+    expect([wire.waitingOn, wire.waitingFor, wire.waitingPr]).toEqual(["github", "person_approval", 141]);
+  });
+
   it("Given the fixtures page on #work-item/999 When #999 is read Then it answers 404", async () => {
     // Given
     const api = fakeApi(parseRoute("#work-item/999"));

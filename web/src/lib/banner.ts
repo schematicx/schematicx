@@ -83,8 +83,8 @@ export interface Banner {
 
 const SPEC_PR_WAITS = new Set(["spec_pr_merged", "spec_pr_approved"]);
 // The waits where Review has approved the PR and the person's step on GitHub lets the merge go on; the old client
-// gave such a station the merge role. pr_merged keeps the old approval copy while old-client.html is the design.
-const APPROVAL_WAITS: ReadonlySet<string> = new Set(["person_approval", "pr_merged"]);
+// gave such a station the merge role.
+const APPROVAL_WAITS: ReadonlySet<string> = new Set(["person_approval"]);
 const ENDED: ReadonlySet<AgentState> = new Set(["done", "failed"]);
 
 // The work item's own current station wins, else the first in route order.
@@ -150,6 +150,11 @@ export function overviewBanner(workItem: WorkItem, stations: StationInfo[]): Ban
     const number = workItem.waitingPr;
     const s = newestName(waitingInfo.name);
     return banner("need", `${s} is waiting for you`, `Reply in a review thread on ${number === undefined ? "the PR" : `PR #${number}`} on GitHub, and ${s} goes on.`, pr(number), open(waitingInfo.name));
+  }
+  if (waitingInfo !== undefined && workItem.waitingOn === "github" && waitingInfo.waitsFor === "pr_merged") {
+    const number = workItem.waitingPr;
+    const s = newestName(waitingInfo.name);
+    return banner("need", `${s} is waiting for you`, `${s} is done. Merge ${number === undefined ? "the PR" : `PR #${number}`} on GitHub, and the work item moves on.`, pr(number), open(waitingInfo.name));
   }
   if (waitingInfo !== undefined && ((waitingInfo.waitsFor !== undefined && APPROVAL_WAITS.has(waitingInfo.waitsFor)) || waitingInfo.role === "merge")) {
     const number = workItem.waitingPr;

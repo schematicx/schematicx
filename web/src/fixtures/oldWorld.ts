@@ -292,7 +292,8 @@ function spawnsOf(id: string, scenes: readonly OldScene[]): AgentWire[] {
   return id === "M-12" && scenes.includes("spawns-back") ? SPAWNS_BACK_12 : [];
 }
 
-// The old world keeps no chats, so the current agent's run holds only the work item's sub-issues.
+// The old world keeps no chats, so the current agent's run holds only the work item's sub-issues. Its Merge waits for
+// the person to approve the PR, as its page words it; the lists keep pr_merged, which the ported list pages draw.
 function oldDetail(wire: WorkItemWire, scenes: readonly OldScene[], pageStart: string): WorkItemDetailResponse {
   const own = agentsOf(OLD_RUNS[wire.id] ?? [], pageStart);
   const spawns = spawnsOf(wire.id, scenes);
@@ -304,6 +305,7 @@ function oldDetail(wire: WorkItemWire, scenes: readonly OldScene[], pageStart: s
   const elapsedSeconds = Math.round((Date.parse(current?.endedAt ?? pageStart) - Date.parse(startedAt)) / 1000);
   return {
     ...wire,
+    ...(wire.waitingFor === "pr_merged" && { waitingFor: "person_approval" }),
     seq: 0,
     run: { startedAt, elapsedSeconds, provider: "claude", entries: OLD_SUB_ISSUES[wire.id] ?? [], ...ended, ...failure },
     agents,

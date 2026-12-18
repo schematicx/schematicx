@@ -274,12 +274,30 @@ const MERGE_HELD: WorkItem = {
   subIssues: [],
 };
 
-test("Given Merge held on GitHub until its PR is merged When the Overview's banner is read Then it asks the person to act on the approved PR", () => {
+test("Given Merge held on GitHub until its PR is merged When the Overview's banner is read Then it asks the person to merge the PR", () => {
   // Given
   const stations: StationInfo[] = [{ name: "merge", title: "Merge", agent: true, waitsFor: "pr_merged" }];
 
   // When
   const banner = overviewBanner(MERGE_HELD, stations);
+
+  // Then
+  expect(banner).toEqual({
+    tone: "need",
+    title: "Merge is waiting for you",
+    body: "Merge is done. Merge PR #141 on GitHub, and the work item moves on.",
+    primary: { kind: "pr", label: "Open PR #141", url: "https://github.com/example-org/schematicx/pull/141" },
+    secondary: { kind: "open", label: "Open Merge", station: "merge", agent: 1 },
+  });
+});
+
+test("Given Merge held on GitHub until a person approves its PR When the Overview's banner is read Then it asks the person to approve the PR", () => {
+  // Given
+  const held: WorkItem = { ...MERGE_HELD, waitingFor: "person_approval" };
+  const stations: StationInfo[] = [{ name: "merge", title: "Merge", agent: true, waitsFor: "person_approval" }];
+
+  // When
+  const banner = overviewBanner(held, stations);
 
   // Then
   expect(banner).toEqual({
