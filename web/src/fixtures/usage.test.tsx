@@ -182,8 +182,8 @@ describe("the Metrics page on the fixtures", () => {
 
     // Then
     expect(screen.getByTestId("page-metrics").querySelector(".bar-title")!.textContent).toBe("Metrics");
-    expect(screen.getByTestId("nav-metrics").getAttribute("aria-current")).toBe("page");
-    expect(screen.getByTestId("nav-work-items").getAttribute("aria-current")).toBeNull();
+    expect(screen.getByTestId("nav-metrics").getAttribute("aria-current")).toBe("true");
+    expect(screen.getByTestId("nav-issues").getAttribute("aria-current")).toBe("false");
   });
 
   it("Given the address #usage When the app opens Then Work items show, not the Metrics page", async () => {
@@ -195,7 +195,7 @@ describe("the Metrics page on the fixtures", () => {
 
     // Then
     expect(screen.queryByTestId("page-metrics")).toBeNull();
-    expect(screen.getByTestId("nav-metrics").getAttribute("aria-current")).toBeNull();
+    expect(screen.getByTestId("nav-metrics").getAttribute("aria-current")).toBe("false");
   });
 
   it("Given Work items open When the sidebar's Metrics row is clicked Then B-14 and C-31 are named by their refs, titles and values", async () => {

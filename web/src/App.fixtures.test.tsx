@@ -182,7 +182,7 @@ test("Given the fixtures' full factory When #overview/factory=full opens Then it
   expect(within(screen.getByTestId("station-triage")).getByTestId("chip-w-14")).toBeTruthy();
   expect(screen.getByTestId("chip-more-build").textContent).toBe("+1");
   expect(screen.getByTestId("station-implement").textContent).toContain("2 spawned");
-  expect(screen.getByTestId("nav-overview").getAttribute("aria-current")).toBe("page");
+  expect(screen.getByTestId("nav-overview").getAttribute("aria-current")).toBe("true");
 });
 
 test("Given the fixtures' minimal factory When its map opens Then it reads Live · 0 open with its one station drawn", async () => {
@@ -662,7 +662,7 @@ test("Given the fixtures' activity route When it opens Then it lists the events 
   const days = screen.getAllByTestId("activity-day").map((day) => day.textContent);
   expect(days.slice(0, 2)).toEqual(["Today2 events", "Yesterday2 events"]);
   expect(days).toHaveLength(4);
-  expect(screen.getByTestId("nav-activity").getAttribute("aria-current")).toBe("page");
+  expect(screen.getByTestId("nav-activity").getAttribute("aria-current")).toBe("true");
 });
 
 test("Given the fixtures' activity page When a row is clicked Then that work item's page opens", async () => {

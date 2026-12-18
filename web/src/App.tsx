@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import type { Api } from "./api";
+import { flushSync } from "react-dom";
+import type { Api, FactoriesResult, WorkItemsResult } from "./api";
 import { Gate } from "./Gate";
-import { Shell } from "./components/Shell";
+import { Sidebar, type FactoryPageId } from "./components/Sidebar";
+import { SidebarToggle } from "./components/SidebarToggle";
 import { WorkItemsPage } from "./components/WorkItemsPage";
 import { WorkItemPage, type BackToFactory } from "./components/WorkItemPage";
 import { AgentChat } from "./components/AgentChat";
@@ -19,12 +21,13 @@ import { METRICS_START, NO_USAGE, type Usage, metricsHash, metricsRouteFromHash,
 import { useRoute, type Route } from "./router";
 import { ISSUES_START, issuesHash, issuesRouteFromHash } from "./lib/issues";
 import { POLL_INTERVAL_MS, useAnswer } from "./lib/useAnswer";
-import { overviewRouteFromHash } from "./lib/overviewRoute";
+import { overviewHash, overviewRouteFromHash } from "./lib/overviewRoute";
 import { PULL_REQUESTS_START, pullRequestsHash, pullRequestsRouteFromHash } from "./lib/pullRequestsRoute";
 import { ACTIVITY_START, activityHash, activityRouteFromHash } from "./lib/activityRoute";
 import { periodStart } from "./lib/activity";
 import { searchInbox } from "./lib/inbox";
-import { findFromHash } from "./lib/search";
+import { findFromHash, hashWithFind } from "./lib/search";
+import { useNarrowViewport, useSidebarLayout } from "./lib/sidebarLayout";
 import { FactoryMapPage } from "./components/FactoryMapPage";
 import "./styles.css";
 import "./styles/go-tokens.css";
@@ -58,11 +61,16 @@ function useRetry(api: Api, id: string, after: () => unknown) {
   return { retry, failed };
 }
 
-function WorkItems({ api, query }: { api: Api; query: string }) {
-  const { answer, offline } = useAnswer(
-    useCallback(() => api.getWorkItems(), [api]),
-    { poll: true },
-  );
+type Answered<R extends { kind: string }> = { answer?: Exclude<R, { kind: "offline" }>; offline: boolean };
+
+// The work items and the factories, read once for the sidebar and every page that lists them.
+interface Lists {
+  workItems: Answered<WorkItemsResult>;
+  factories: Answered<FactoriesResult>;
+}
+
+function WorkItems({ lists, query }: { lists: Lists; query: string }) {
+  const { answer, offline } = lists.workItems;
   if (!answer) return offline ? <OfflineBanner /> : null;
   const list = answer.list;
   return (
@@ -81,12 +89,9 @@ function WorkItems({ api, query }: { api: Api; query: string }) {
   );
 }
 
-function Issues({ api }: { api: Api }) {
-  const { answer, offline } = useAnswer(
-    useCallback(() => api.getWorkItems(), [api]),
-    { poll: true },
-  );
-  const factories = useAnswer(useCallback(() => api.getFactories(), [api]));
+function Issues({ lists }: { lists: Lists }) {
+  const { answer, offline } = lists.workItems;
+  const factories = lists.factories;
   // The page waits for the factories too, so a chosen factory does not first show as All.
   if (!answer || !factories.answer) return offline || factories.offline ? <OfflineBanner /> : null;
   const route = issuesRouteFromHash(window.location.hash) ?? ISSUES_START;
@@ -103,12 +108,9 @@ function Issues({ api }: { api: Api }) {
   );
 }
 
-function PullRequests({ api }: { api: Api }) {
-  const { answer, offline } = useAnswer(
-    useCallback(() => api.getWorkItems(), [api]),
-    { poll: true },
-  );
-  const factories = useAnswer(useCallback(() => api.getFactories(), [api]));
+function PullRequests({ lists }: { lists: Lists }) {
+  const { answer, offline } = lists.workItems;
+  const factories = lists.factories;
   // Waits for the factories too, so a `factory=` route does not first list every factory.
   if (!answer || (!factories.answer && !factories.offline)) return offline ? <OfflineBanner /> : null;
   const route = pullRequestsRouteFromHash(window.location.hash) ?? PULL_REQUESTS_START;
@@ -127,13 +129,13 @@ function PullRequests({ api }: { api: Api }) {
   );
 }
 
-function Activity({ api }: { api: Api }) {
+function Activity({ api, lists }: { api: Api; lists: Lists }) {
   const route = activityRouteFromHash(window.location.hash) ?? ACTIVITY_START;
   const now = Date.now();
   // A period's start moves only at a new hour or day, so the request repeats only when the period or that start changes.
   const since = periodStart(route.period, now) ?? undefined;
   const { answer, offline } = useAnswer(useCallback(() => api.getActivity(since), [api, since]));
-  const factories = useAnswer(useCallback(() => api.getFactories(), [api]));
+  const factories = lists.factories;
   // A refused reload, such as a new period's, keeps the feed last read rather than showing an empty one.
   const lastRead = useRef<ActivityResponse>({ events: [], more: false });
   if (answer?.kind === "ok") lastRead.current = answer.activity;
@@ -156,12 +158,9 @@ function Activity({ api }: { api: Api }) {
   );
 }
 
-function Inbox({ api, query }: { api: Api; query: string }) {
-  const { answer, offline } = useAnswer(
-    useCallback(() => api.getWorkItems(), [api]),
-    { poll: true },
-  );
-  const factories = useAnswer(useCallback(() => api.getFactories(), [api]));
+function Inbox({ lists, query }: { lists: Lists; query: string }) {
+  const { answer, offline } = lists.workItems;
+  const factories = lists.factories;
   if (!answer) return offline ? <OfflineBanner /> : null;
   return (
     <InboxPage
@@ -375,12 +374,12 @@ function Metrics({ usage }: { usage: Usage }) {
   );
 }
 
-function Page({ api, route, usage }: { api: Api; route: Route; usage: Usage }) {
+function Page({ api, lists, route, usage }: { api: Api; lists: Lists; route: Route; usage: Usage }) {
   if (route.page === "metrics") return <Metrics usage={usage} />;
-  if (route.page === "issues") return <Issues api={api} />;
-  if (route.page === "prs") return <PullRequests api={api} />;
-  if (route.page === "activity") return <Activity api={api} />;
-  if (route.page === "inbox") return <Inbox api={api} query={route.params.q ?? ""} />;
+  if (route.page === "issues") return <Issues lists={lists} />;
+  if (route.page === "prs") return <PullRequests lists={lists} />;
+  if (route.page === "activity") return <Activity api={api} lists={lists} />;
+  if (route.page === "inbox") return <Inbox lists={lists} query={route.params.q ?? ""} />;
   if (route.page === "overview") {
     const overview = overviewRouteFromHash(window.location.hash);
     const factory = overview?.factory ?? null;
@@ -408,17 +407,128 @@ function Page({ api, route, usage }: { api: Api; route: Route; usage: Usage }) {
     return <WorkItem key={route.id} api={api} id={route.id} backTo={backTo} />;
   }
   // #work-items and anything unknown
-  return <WorkItems api={api} query={route.params.q ?? ""} />;
+  return <WorkItems lists={lists} query={route.params.q ?? ""} />;
+}
+
+const PAGE_HASHES: Record<FactoryPageId, string | null> = {
+  overview: "#overview",
+  issues: "#work-items",
+  prs: "#prs",
+  activity: "#activity",
+  metrics: "#metrics",
+  inbox: "#inbox",
+  new: null,
+};
+
+// The sidebar's Work items row stands for the Go client's Work items and Issues pages; a work item selects no row.
+function sidebarPage(route: Route): FactoryPageId | null {
+  switch (route.page) {
+    case "overview":
+    case "prs":
+    case "activity":
+    case "metrics":
+    case "inbox":
+      return route.page;
+    case "work-item":
+      return null;
+    default:
+      return "issues";
+  }
+}
+
+function useLists(api: Api): Lists {
+  const workItems = useAnswer(
+    useCallback(() => api.getWorkItems(), [api]),
+    { poll: true },
+  );
+  const factories = useAnswer(useCallback(() => api.getFactories(), [api]));
+  return { workItems, factories };
 }
 
 function Pages({ api }: { api: Api }) {
   const route = useRoute();
   // Held above the page so a reopened Metrics page keeps the last usage when its reload is refused.
   const usage = useUsage(route.page === "metrics", api);
+  const lists = useLists(api);
+  const list = lists.workItems.answer?.list;
+  const layout = useSidebarLayout();
+  const narrow = useNarrowViewport();
+  const sidebarHidden = layout.collapsed || narrow;
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const drawer = narrow && drawerOpen;
+  const expandButton = useRef<HTMLButtonElement>(null);
+  const [initialFind] = useState(() => findFromHash(window.location.hash));
+  const find = useRef(initialFind);
+  const withFind = (hash: string) => (find.current === "" ? hash : hashWithFind(hash, find.current));
+  // Replaced, not pushed: typing in the search adds no history entry.
+  const writeFind = (text: string) => {
+    find.current = text;
+    const next = hashWithFind(window.location.hash, text);
+    window.history.replaceState(window.history.state, "", next === "#" ? window.location.pathname + window.location.search : next);
+  };
+
+  // Leaving narrow mode drops the drawer, so narrowing again starts with it closed.
+  useEffect(() => {
+    if (!narrow) setDrawerOpen(false);
+  }, [narrow]);
+
+  // On the document, so Escape also closes the drawer from the search field, whose own handler only clears and blurs it.
+  useEffect(() => {
+    if (!drawer) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      // The Expand button sits in <main>, which is inert until the drawer has closed, so close it before focusing.
+      flushSync(() => setDrawerOpen(false));
+      expandButton.current?.focus();
+    };
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [drawer]);
+
+  // Narrow mode never writes the stored collapsed flag; its toggle opens the in-memory drawer instead.
+  const expandSidebar = () => {
+    if (narrow) setDrawerOpen(true);
+    else layout.setCollapsed(false);
+  };
+  const closeDrawer = () => setDrawerOpen(false);
+  const go = (hash: string) => {
+    closeDrawer();
+    window.location.hash = withFind(hash);
+  };
+
   return (
-    <Shell>
-      <Page api={api} route={route} usage={usage} />
-    </Shell>
+    <div className="app">
+      <Sidebar
+        workItems={list?.items.map((workItem) => ({ factory: workItem.factory, workItem })) ?? []}
+        inboxCount={list?.inbox.length ?? 0}
+        width={layout.width}
+        collapsed={sidebarHidden && !drawer}
+        drawer={drawer}
+        onResize={layout.resize}
+        onResizeEnd={layout.commitWidth}
+        onResetWidth={layout.resetWidth}
+        page={sidebarPage(route)}
+        onPage={(next) => {
+          const hash = PAGE_HASHES[next];
+          if (hash !== null) go(hash);
+        }}
+        floors={lists.factories.answer?.factories ?? []}
+        onOpenFloor={(key) => go(overviewHash(key))}
+        onOpenWorkItem={(_key, id) => go(`#work-item/${encodeURIComponent(id)}`)}
+        initialFind={initialFind}
+        onFind={writeFind}
+      />
+      {drawer && <div className="sidebar-scrim" data-testid="sidebar-scrim" aria-hidden="true" onClick={closeDrawer} />}
+      <main className="app-main" data-testid="main" inert={drawer}>
+        {sidebarHidden && (
+          <header className="ticket-header">
+            <SidebarToggle ref={expandButton} collapsed onClick={expandSidebar} />
+          </header>
+        )}
+        <Page api={api} lists={lists} route={route} usage={usage} />
+      </main>
+    </div>
   );
 }
 

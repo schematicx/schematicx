@@ -264,7 +264,7 @@ describe("Overview route", () => {
 
     // Then
     await screen.findByTestId("building");
-    expect(screen.getByTestId("nav-overview").getAttribute("aria-current")).toBe("page");
-    expect(screen.getByTestId("nav-work-items").getAttribute("aria-current")).toBeNull();
+    expect(screen.getByTestId("nav-overview").getAttribute("aria-current")).toBe("true");
+    expect(screen.getByTestId("nav-issues").getAttribute("aria-current")).toBe("false");
   });
 });

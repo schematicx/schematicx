@@ -1,6 +1,57 @@
-import type { WorkItemWire } from "../types";
+import type { WorkItemSummary } from "../data/types";
+import type { FactoryWire, WorkItemWire } from "../types";
+import type { FactoryWorkItem } from "./inbox";
 
 const NUMBER = /^#?\d+$/;
+
+export interface FloorResult {
+  kind: "floor";
+  key: string;
+  /** `Floor N`, floor 1 being the first in floor order. */
+  shortKey: string;
+  name: string;
+  open: number;
+}
+
+export interface WorkItemResult {
+  kind: "workItem";
+  /** The key of the work item's floor. */
+  floor: string;
+  id: string;
+  /** `#<issue>`, or empty for a scheduled work item, which has no issue. */
+  shortKey: string;
+  title: string;
+  floorName: string;
+}
+
+export type SearchResult = FloorResult | WorkItemResult;
+
+export const MAX_RESULTS = 8;
+
+const isOpen = (workItem: WorkItemSummary) => workItem.status !== "done";
+
+/**
+ * The sidebar search's results for `text`, ignoring case: floors whose name contains it, then work items of every floor,
+ * in floor order, whose title contains it or, when the text is a number with or without `#`, whose issue number
+ * contains it. At most {@link MAX_RESULTS}; an empty text finds nothing.
+ */
+export function searchResults(text: string, floors: FactoryWire[], everyWorkItem: FactoryWorkItem[]): SearchResult[] {
+  const query = text.trim().toLowerCase();
+  if (query === "") return [];
+  const number = NUMBER.test(query) ? query.replace("#", "") : null;
+  const workItemsOf = (key: string) => everyWorkItem.filter((t) => t.factory === key).map((t) => t.workItem);
+  const floorResults = floors.flatMap((floor, index): FloorResult[] =>
+    floor.name.toLowerCase().includes(query)
+      ? [{ kind: "floor", key: floor.key, shortKey: `Floor ${index + 1}`, name: floor.name, open: workItemsOf(floor.key).filter(isOpen).length }]
+      : [],
+  );
+  const workItemResults = floors.flatMap((floor) =>
+    workItemsOf(floor.key)
+      .filter((t) => t.title.toLowerCase().includes(query) || (number !== null && t.issue !== 0 && String(t.issue).includes(number)))
+      .map((t): WorkItemResult => ({ kind: "workItem", floor: floor.key, id: t.id, shortKey: t.issue === 0 ? "" : `#${t.issue}`, title: t.title, floorName: floor.name })),
+  );
+  return [...floorResults, ...workItemResults].slice(0, MAX_RESULTS);
+}
 
 /**
  * Whether `workItem` matches the find text, ignoring case and surrounding spaces: a number, with or without `#`, matches

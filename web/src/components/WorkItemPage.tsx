@@ -4,7 +4,7 @@ import { overviewHash } from '../lib/overviewRoute';
 import { providerBadge } from '../lib/provider';
 import { agentHref, currentAgent } from '../lib/timeline';
 import { RetryFailed } from './RetryFailed';
-import { CheckIcon, Chevron } from './Shell';
+import { CheckIcon, Chevron } from './Icons';
 import { Timeline } from './Timeline';
 
 /** The address of the chat of the work item's current agent. */
