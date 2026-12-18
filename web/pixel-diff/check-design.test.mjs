@@ -111,10 +111,21 @@ describe("check-design with a ported state", { skip: reason ? `pixel-diff tests 
     const overview = results.filter((r) => r.state === "overview");
 
     // When
-    const references = overview.map((r) => r.reference);
+    const references = [...new Set(overview.map((r) => r.reference))];
 
     // Then
     assert.deepEqual(references, ["design/refs/old-client.html"]);
+  });
+
+  test("Given overview on the ported list When running check-design Then overview is compared in dark and in light", () => {
+    // Given
+    const overview = results.filter((r) => r.state === "overview");
+
+    // When
+    const themes = overview.map((r) => r.theme).sort();
+
+    // Then
+    assert.deepEqual(themes, ["dark", "light"]);
   });
 
   test("Given overview on the ported list When running check-design Then every other state is compared against app.html", () => {

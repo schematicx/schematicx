@@ -85,7 +85,8 @@ async function check() {
     if (design.code !== undefined) return design.code;
     const results = [...design.results];
     if (ported.length > 0) {
-      const old = await compare(["--reference", oldClient, "--states", oldStates, "--only", ported.join(",")], path.join(out, "ported"));
+      // The old client has a light theme too, so a ported state is compared in both; app.html is dark only.
+      const old = await compare(["--reference", oldClient, "--states", oldStates, "--only", ported.join(","), "--theme", "both"], path.join(out, "ported"));
       if (old.code !== undefined) return old.code;
       results.push(...old.results);
     }
