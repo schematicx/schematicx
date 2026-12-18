@@ -293,7 +293,9 @@ function WorkItem({ api, id, trail, factories }: WorkItemProps) {
   const openAgent = (station: string, number?: number) => {
     const atStation = item.agents.filter((a) => a.station === station);
     const agent = number === undefined ? atStation.at(-1) : atStation.find((a) => a.number === number);
-    if (agent) window.location.hash = agentHref(item, agent, originSegments(trail.origin));
+    if (!agent) return;
+    const path = `#work-item/${encodeURIComponent(item.id)}/agent/${encodeURIComponent(agent.station)}/${agent.number}`;
+    window.location.hash = `${path}${originSegments(trail.origin)}`;
   };
   return (
     <div className="ticket-page" data-testid="page-ticket">

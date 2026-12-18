@@ -91,6 +91,8 @@ const PORTED = [
   "ticket-57-from-inbox",
   "ticket-118-agent-review-2",
   "ticket-118-agent-review-1",
+  "ticket-118-agents",
+  "ticket-118-agents-banner",
 ];
 
 const { values } = parseArgs({ options: { reference: { type: "string" }, ported: { type: "string" }, "old-states": { type: "string" }, out: { type: "string" } } });
