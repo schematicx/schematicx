@@ -113,9 +113,9 @@ describe("Building's work items", () => {
     expect(screen.getByTestId("station-card-full-build")).toBeTruthy();
   });
 
-  it("Given the fixtures' building with full's build hovered When w-13's row is followed Then w-13's page opens with the breadcrumb back to full's map", async () => {
+  it("Given the fixtures' building with full's build hovered When w-13's row is followed Then w-13's page opens with the breadcrumb back to the building", async () => {
     // Given the fixtures answering for w-13's page too
-    const page = "#work-item/w-13/back=overview/factory=full";
+    const page = "#work-item/w-13/back=building";
     window.location.hash = "#overview";
     render(<App api={fakeApi(parseRoute(page))} />);
     fireEvent.mouseEnter(await screen.findByTestId("floor-station-full-build"));
@@ -129,6 +129,6 @@ describe("Building's work items", () => {
     // Then the click left the floor's own link alone, and the page shows its way back
     expect(afterClick).toBe("#overview");
     expect(row.getAttribute("href")).toBe(page);
-    await waitFor(() => expect(screen.getByTestId("crumb-factory").textContent).toBe("Full floor"));
+    await waitFor(() => expect(screen.getByTestId("crumb-overview").textContent).toBe("Factory Overview"));
   });
 });

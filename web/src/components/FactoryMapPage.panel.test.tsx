@@ -170,7 +170,7 @@ describe("Links to work items", () => {
     await screen.findByTestId("fe-map");
 
     // Then
-    expect(screen.getByTestId("chip-w-14").getAttribute("href")).toBe("#work-item/w-14/back=overview/factory=full");
+    expect(screen.getByTestId("chip-w-14").getAttribute("href")).toBe("#work-item/w-14/back=floor");
   });
 
   it("Given w-14 at Triage When Triage's panel is open Then w-14's row links to it with a way back to the full factory's map", async () => {
@@ -182,6 +182,6 @@ describe("Links to work items", () => {
     await screen.findByTestId("station-panel");
 
     // Then
-    expect(screen.getByTestId("station-panel-row-w-14").getAttribute("href")).toBe("#work-item/w-14/back=overview/factory=full");
+    expect(screen.getByTestId("station-panel-row-w-14").getAttribute("href")).toBe("#work-item/w-14/back=floor");
   });
 });

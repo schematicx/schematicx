@@ -11,7 +11,7 @@ import {
 } from "react";
 import type { FactoryWire, MapStationWire, WorkItemWire } from "../types";
 import { buildingView, fitBuilding, glowDelays, workItemDot, type BlockView } from "../lib/building";
-import { overviewHash, workItemFromMapHash } from "../lib/overviewRoute";
+import { overviewHash, workItemFromOverviewHash } from "../lib/overviewRoute";
 import { findFromHash, hashWithFind, matchesFind } from "../lib/search";
 import { clampZoom, DRAG_THRESHOLD, ZOOM_STEP } from "../lib/zoom";
 import { ZoomControl } from "./ZoomControl";
@@ -48,7 +48,7 @@ function StationCard({ floorKey, block, rowFind }: { floorKey: string; block: Bl
             key={workItem.id}
             className={`bld-row${rowFind(workItem)}`}
             data-testid={`station-row-${workItem.id}`}
-            href={workItemFromMapHash(workItem.id, floorKey)}
+            href={workItemFromOverviewHash(workItem.id, "building")}
             onClick={keepToRow}
             onKeyDown={keepToRow}
           >

@@ -84,7 +84,10 @@ export function overviewHash(factory: string | null, zoom: number | null = null,
   return segments.join("/");
 }
 
-/** The hash of a work item opened from a factory's map, whose breadcrumb leads back to that map. */
-export function workItemFromMapHash(id: string, factory: string): string {
-  return `#work-item/${encodeURIComponent(id)}/back=overview/factory=${encodeURIComponent(factory)}`;
+/**
+ * The hash of a work item opened from the building or a floor's map, whose breadcrumb leads back there; a floor is the
+ * work item's own, so its key is not written.
+ */
+export function workItemFromOverviewHash(id: string, from: "building" | "floor"): string {
+  return `#work-item/${encodeURIComponent(id)}/back=${from}`;
 }
