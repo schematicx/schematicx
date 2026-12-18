@@ -48,7 +48,9 @@ export async function startFixturesServer(port) {
   if (port !== undefined) await portFree(port);
   const chosen = port ?? (await freePort());
   const url = fixturesUrl(chosen);
-  const vite = spawn(path.join(webDir, "node_modules", ".bin", "vite"), ["--host", "127.0.0.1", "--port", String(chosen), "--strictPort"], {
+  // --bypass-lock: test files run in parallel, each with its own server on its own port, which Vite's lock refuses.
+  const args = ["--host", "127.0.0.1", "--port", String(chosen), "--strictPort", "--bypass-lock"];
+  const vite = spawn(path.join(webDir, "node_modules", ".bin", "vite"), args, {
     cwd: webDir,
     stdio: ["ignore", "ignore", "inherit"],
   });

@@ -782,7 +782,7 @@ describe("local limits", () => {
     ];
 
     // When
-    const limits = localLimits(0.05, { "work-items-empty": 0.5 });
+    const limits = localLimits(0.02, { "work-items-empty": 0.5 });
     const decision = exitDecision(results, limits.maxMismatch, limits.perState);
 
     // Then

@@ -11,12 +11,13 @@ import { browserUnavailable, exitDecision, localLimits } from "./lib.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-// The limits CI holds the states to. A 1px red outline around .bar measures 0.18%, so 0.05% catches it.
+// The limit CI holds the states to. They match at most 0.0013% (the rest is anti-aliasing), while a design missing
+// one sidebar row measures 0.038% and a 1px outline 0.18%, so 0.02% catches both with room either side.
 // Off CI (no CI variable) every limit is divided by CI_MISMATCH_FACTOR (1.5, in lib.mjs), a margin proportional to the
 // limit: rendering here and on CI may still differ, and the largest gaps measured were ×1.34 (dark work-items, 0.038%
-// here, 0.051% on CI) and ×1.39 (work-items-empty, 0.18% vs 0.25%), both with CI on x86_64. So 0.05% is 0.033% here and
+// here, 0.051% on CI) and ×1.39 (work-items-empty, 0.18% vs 0.25%), both with CI on x86_64. So 0.02% is 0.013% here and
 // 0.5% is 0.33%: a state CI rejects fails here first.
-const MAX_MISMATCH = 0.05;
+const MAX_MISMATCH = 0.02;
 
 // States whose design is known to lag the client, each until its issue updates the design. work-items-empty shows the
 // two labels the poller needs (#93) where the design still shows one: 0.18% here (0.25% when CI ran on x86_64).

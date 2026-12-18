@@ -65,8 +65,6 @@ describe("check-design without Chromium", () => {
 
 describe("check-design with Chromium", { skip: reason ? `pixel-diff tests did NOT run: ${reason}` : false }, () => {
   const copies = [];
-  // The build agents' limits, also when the tests run on CI: CI's own limits let a missing sidebar row (0.038%) pass.
-  const LOCAL = { CI: undefined };
 
   // A copy of the design with `css` added to its head, as design/<temp>/app.html so it keeps the app state set.
   const designWith = (css) => {
@@ -87,7 +85,7 @@ describe("check-design with Chromium", { skip: reason ? `pixel-diff tests did NO
     const reference = designWith('[data-testid="nav-activity"] { display: none !important; }');
 
     // When
-    const result = await runCheckDesign(["--reference", reference], LOCAL);
+    const result = await runCheckDesign(["--reference", reference]);
 
     // Then
     assert.equal(result.code, 1, result.stderr);
@@ -99,7 +97,7 @@ describe("check-design with Chromium", { skip: reason ? `pixel-diff tests did NO
     const reference = designWith('[data-testid="work-items-list"] { outline: 1px solid red !important; }');
 
     // When
-    const result = await runCheckDesign(["--reference", reference], LOCAL);
+    const result = await runCheckDesign(["--reference", reference]);
 
     // Then
     assert.equal(result.code, 1, result.stderr);
