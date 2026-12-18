@@ -30,7 +30,7 @@ import { issueFloors, issueWorkItems } from "./lib/issueItems";
 import { ISSUES_START, issuesHash, issuesRouteFromHash, type IssuesRoute } from "./lib/issues";
 import { POLL_INTERVAL_MS, useAnswer } from "./lib/useAnswer";
 import { overviewHash, overviewRouteFromHash } from "./lib/overviewRoute";
-import { PULL_REQUESTS_START, pullRequestsHash, pullRequestsRouteFromHash } from "./lib/pullRequestsRoute";
+import { PRS_START, prsHash, prsRouteFromHash } from "./lib/pullRequests";
 import { ACTIVITY_START, activityHash, activityRouteFromHash } from "./lib/activityRoute";
 import { periodStart } from "./lib/activity";
 import { inboxItems } from "./lib/inbox";
@@ -46,7 +46,6 @@ import "./styles/go-map.css";
 import "./styles/building.css";
 import "./styles/edit.css";
 import "./styles/metrics.css";
-import "./styles/pull-requests.css";
 import "./styles/activity.css";
 
 export { POLL_INTERVAL_MS } from "./lib/useAnswer";
@@ -110,22 +109,27 @@ function Issues({ lists, fixed }: { lists: Lists; fixed?: IssuesRoute }) {
 }
 
 function PullRequests({ lists }: { lists: Lists }) {
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
   const { answer, offline } = lists.workItems;
   const factories = lists.factories;
-  // Waits for the factories too, so a `factory=` route does not first list every factory.
+  // Waits for the factories too, so a `floor=` route does not first show as All.
   if (!answer || (!factories.answer && !factories.offline)) return offline ? <OfflineBanner /> : null;
-  const route = pullRequestsRouteFromHash(window.location.hash) ?? PULL_REQUESTS_START;
+  const known = factories.answer?.factories ?? [];
+  const route = prsRouteFromHash(window.location.hash) ?? PRS_START;
   return (
     <PullRequestsPage
-      rows={answer.list.pullRequests}
-      factories={factories.answer?.factories ?? []}
+      workItems={issueWorkItems(answer.list.wire, known)}
+      floors={issueFloors(known)}
       route={route}
       onRoute={(next, write) => {
-        const hash = pullRequestsHash(next);
+        const hash = prsHash(next);
         if (write === "replace") window.location.replace(hash);
         else window.location.hash = hash;
+        rerender();
       }}
-      now={Date.now()}
+      onSelect={(_floor, id) => {
+        window.location.hash = `#work-item/${encodeURIComponent(id)}${originSegments({ page: "prs", factory: null })}`;
+      }}
     />
   );
 }

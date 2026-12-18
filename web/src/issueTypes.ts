@@ -44,6 +44,8 @@ export interface PullRequestLink {
   url: string;
   merged: boolean;
   spec: boolean;
+  additions?: number | null;
+  deletions?: number | null;
 }
 
 /** A task of the work item's plan; `done` once merged into the work item's branch or skipped. */
