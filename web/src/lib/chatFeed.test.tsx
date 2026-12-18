@@ -52,6 +52,28 @@ describe("chatEventsOf", () => {
     expect(entries.filter((e) => e.kind === "event").map((e) => e.kind === "event" && e.text)).toEqual([`You merged PR #7 · ${clockTime(Date.parse(LATER))}`, "Merged #12 · Docs"]);
   });
 
+  it("Given a run that ends with only its summary When translated Then the summary shows as the agent's last message", () => {
+    // Given
+    const run = runOf([{ kind: "done", at: LATER, text: "Fixed rounding", next: "end" }]);
+
+    // When
+    const { entries } = transcriptOf(chatEventsOf(run, 1));
+
+    // Then
+    expect(entries.filter((e) => e.kind === "agent").map((e) => e.kind === "agent" && e.markdown)).toEqual(["Fixed rounding"]);
+  });
+
+  it("Given a run whose last message is its summary When translated Then the summary shows once", () => {
+    // Given
+    const run = runOf([{ kind: "message", text: "Fixed rounding" }, { kind: "done", at: LATER, text: "Fixed rounding", next: "end" }]);
+
+    // When
+    const { entries } = transcriptOf(chatEventsOf(run, 1));
+
+    // Then
+    expect(entries.filter((e) => e.kind === "agent")).toHaveLength(1);
+  });
+
   it.each<[string, RunEntryWire[], string]>([
     ["no ending", [{ kind: "message", text: "Working." }], "working"],
     ["a question", [{ kind: "question", text: "Which one?", at: LATER }], "waiting"],

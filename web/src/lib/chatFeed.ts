@@ -44,7 +44,8 @@ export function chatEventsOf(run: RunWire, number: number): ChatEvent[] {
     last = time || last;
     events.push({ seq: ++seq, type, payload, at: last });
   };
-  const pushEntry = (entry: RunEntryWire) => {
+  const pushEntry = (entry: RunEntryWire, index: number) => {
+    const previous = run.entries[index - 1];
     switch (entry.kind) {
       case "issue":
         return;
@@ -68,6 +69,8 @@ export function chatEventsOf(run: RunWire, number: number): ChatEvent[] {
       case "reply":
         return push("user", { text: entry.text }, at(entry.at));
       case "done":
+        // A run's finish summary often repeats its last message; that one is shown once.
+        if (entry.text !== "" && !(previous?.kind === "message" && previous.text === entry.text)) push("text", { markdown: entry.text }, at(entry.at));
         return push("waiting", {}, at(entry.at));
       case "failed":
         return push("failed", { reason: entry.text }, at(entry.at));
