@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { WorkItemWire } from "../types";
-import { inboxRows } from "./inbox";
+import { inboxRows, searchInbox } from "./inbox";
 
 function item(id: string, extra: Partial<WorkItemWire> = {}): WorkItemWire {
   return {
@@ -69,4 +69,29 @@ test("Given a waiting item When listing the inbox Then its row counts its age fr
 
   // Then
   expect(rows[0]?.since).toBe(Date.parse("2026-12-03T10:00:00Z"));
+});
+
+const waiting = [
+  item("w-1", { status: "failed", issue: 41, title: "Add a CSV export", station: "Review" }),
+  item("w-2", { status: "needs-input", issue: 58, title: "Fix the login page" }),
+  item("w-3", { waitingFor: "pr_merged", issue: 7, title: "Rename the invoice list" }),
+];
+
+test.each([
+  ["part of a title, in another case", "csv EXPORT", ["w-1"]],
+  ["an issue number with #", "#58", ["w-2"]],
+  ["part of a row's line", "you to merge", ["w-3"]],
+  ["part of a failed row's line", "stopped at review", ["w-1"]],
+  ["text that only spaces surround", "  login  ", ["w-2"]],
+  ["text nothing holds", "zzz", []],
+  ["an empty query", "", ["w-2", "w-1", "w-3"]],
+])("Given waiting items When searching the inbox for %s Then only the matching rows are kept", (_, query, ids) => {
+  // Given
+  const rows = inboxRows(waiting);
+
+  // When
+  const found = searchInbox(rows, query);
+
+  // Then
+  expect(found.map((row) => row.workItem.id)).toEqual(ids);
 });

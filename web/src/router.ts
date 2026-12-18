@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react';
  *   #work-item/w-13                      #work-item/w-13/agent=build  #work-item/w-13/agent=build/offline
  *   #work-item/w-6/agent=build/scroll=mid
  *   #prs[/state=all][/factory=full][/q=csv][/sort=oldest][/status-menu]...   (read in full by pullRequestsRouteFromHash)
- *   #inbox                               #inbox/empty
+ *   #inbox                               #inbox/empty  #inbox/q=prorate
  *   #overview                            #overview/factory=full  #overview/factory=full/station=triage
  *   #metrics[/factory=core][/station=spec][/period=30d][/factory-menu]...   (read in full by metricsRouteFromHash)
  *
@@ -105,6 +105,7 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: 'edit-added', hash: '#overview/factory=full/edit/draft=added/station=new-station/ask=discard', shows: 'A new station added, “1 station changed”, and “Discard all unsaved changes?”.' },
   { name: 'inbox', hash: '#inbox', shows: 'The Inbox: the work items waiting for the person, newest first: one waiting for an answer, two failed, one held for its merge.' },
   { name: 'inbox-empty', hash: '#inbox/empty', shows: 'An empty Inbox: “Nothing waiting for you.”' },
+  { name: 'inbox-search', hash: '#inbox/q=prorate', shows: 'The Inbox searched by title: only the failed “Prorate seat changes mid-cycle”.' },
   { name: 'prs', hash: '#prs', shows: 'The Pull requests page: the open PRs of every factory, newest first, one waiting for you to merge.' },
   { name: 'prs-all', hash: '#prs/state=all', shows: 'Every PR, the merged one too.' },
   { name: 'prs-factory', hash: '#prs/factory=full', shows: 'Only the Full factory’s open PRs, Factory Full.' },

@@ -26,3 +26,15 @@ export function inboxRows(items: WorkItemWire[]): InboxRow[] {
     .map((workItem) => ({ workItem, line: lineOf(workItem), since: Date.parse(workItem.startedAt) }))
     .sort((a, b) => b.since - a.since || b.workItem.issue - a.workItem.issue);
 }
+
+/**
+ * The rows whose title, `#<issue>` or line contains `query`, ignoring case and surrounding spaces, in the given order;
+ * an empty query keeps every row.
+ */
+export function searchInbox(rows: InboxRow[], query: string): InboxRow[] {
+  const needle = query.trim().toLowerCase();
+  if (needle === "") return rows;
+  return rows.filter(({ workItem: { title, issue }, line }) =>
+    [title, issue !== 0 ? `#${issue}` : "", line].join("\n").toLowerCase().includes(needle),
+  );
+}
