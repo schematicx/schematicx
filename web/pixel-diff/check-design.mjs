@@ -1,4 +1,5 @@
-// Compares the client against the design and fails when a state is above its limit; skips loudly without Chromium.
+// Compares the client against the design and fails when a state is above its limit. Without Chromium it fails, unless
+// PIXEL_DIFF_ALLOW_SKIP=1 (a person's own machine only, never CI or the factory) lets it skip loudly.
 // Usage: node check-design.mjs [--reference <design html>]
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -25,6 +26,8 @@ async function check() {
   const reason = await browserUnavailable(here);
   if (reason) {
     console.error(`\n!!! The pixel-diff design compare did NOT run: ${reason}. !!!\n`);
+    if (process.env.PIXEL_DIFF_ALLOW_SKIP !== "1") return 1;
+    console.error("The skip was allowed by PIXEL_DIFF_ALLOW_SKIP=1.");
     return 0;
   }
   const out = mkdtempSync(path.join(tmpdir(), "pixel-diff-check-design-"));
