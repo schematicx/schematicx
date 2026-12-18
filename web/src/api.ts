@@ -127,7 +127,8 @@ export interface Api {
   saveEdit(key: string, edit: Edit): Promise<SaveResult>;
   retryWorkItem(id: string): Promise<RetryResult>;
   getUsage(): Promise<UsageResult>;
-  getActivity(): Promise<ActivityResult>;
+  /** `since` in epoch ms bounds the events to those at or after it; without it the newest of all are sent. */
+  getActivity(since?: number): Promise<ActivityResult>;
   replyToAgent(id: string, station: string, number: number, text: string): Promise<ReplyResult>;
   /** Returns the function that stops listening, safe to call after the stream ended on its own. */
   subscribeWorkItem(id: string, handlers: WorkItemStreamHandlers): () => void;
@@ -382,9 +383,10 @@ export function createApi(
       return usage === null ? { kind: "unreadable" } : { kind: "ok", usage };
     },
 
-    /** GET /api/activity: 200 `{ events, more }`, the newest events across factories, newest first. */
-    async getActivity() {
-      const res = await send(fetcher, "/api/activity");
+    /** GET /api/activity[?since=<RFC 3339>]: 200 `{ events, more }`, the newest events across factories, newest first. */
+    async getActivity(since) {
+      const query = since === undefined ? "" : `?since=${encodeURIComponent(new Date(since).toISOString().replace(/\.\d{3}Z$/, "Z"))}`;
+      const res = await send(fetcher, `/api/activity${query}`);
       if (res === "offline") return { kind: "offline" };
       if (res.status !== 200) return { kind: "refused" };
       return { kind: "ok", activity: (await res.json()) as ActivityResponse };

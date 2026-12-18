@@ -17,6 +17,8 @@ import { useRoute, type Route } from "./router";
 import { POLL_INTERVAL_MS, useAnswer } from "./lib/useAnswer";
 import { overviewRouteFromHash } from "./lib/overviewRoute";
 import { PULL_REQUESTS_START, pullRequestsHash, pullRequestsRouteFromHash } from "./lib/pullRequestsRoute";
+import { ACTIVITY_START, activityHash, activityRouteFromHash } from "./lib/activityRoute";
+import { periodStart } from "./lib/activity";
 import { findFromHash } from "./lib/search";
 import { FactoryMapPage } from "./components/FactoryMapPage";
 import "./styles/theme.css";
@@ -96,11 +98,28 @@ function PullRequests({ api }: { api: Api }) {
 }
 
 function Activity({ api }: { api: Api }) {
-  const { answer, offline } = useAnswer(useCallback(() => api.getActivity(), [api]));
+  const route = activityRouteFromHash(window.location.hash) ?? ACTIVITY_START;
+  const now = Date.now();
+  // A period's start moves only at a new hour or day, so the request repeats only when the period or that start changes.
+  const since = periodStart(route.period, now) ?? undefined;
+  const { answer, offline } = useAnswer(useCallback(() => api.getActivity(since), [api, since]));
   const factories = useAnswer(useCallback(() => api.getFactories(), [api]));
   if (!answer) return offline ? <OfflineBanner /> : null;
   const activity = answer.kind === "ok" ? answer.activity : { events: [], more: false };
-  return <ActivityPage events={activity.events} more={activity.more} factories={factories.answer?.factories ?? []} now={Date.now()} />;
+  return (
+    <ActivityPage
+      events={activity.events}
+      more={activity.more}
+      factories={factories.answer?.factories ?? []}
+      route={route}
+      onRoute={(next, write) => {
+        const hash = activityHash(next);
+        if (write === "replace") window.location.replace(hash);
+        else window.location.hash = hash;
+      }}
+      now={now}
+    />
+  );
 }
 
 // The factory a work item page leads back to, named by its key until GET /api/factories gives its name.
