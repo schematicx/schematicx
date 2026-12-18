@@ -62,6 +62,9 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 		return mergeRefused(fmt.Sprintf("pull request #%d is on branch %s, not this work item's branch; the factory "+
 			"merges only the work item's own pull request", number, pr.HeadRef)), nil
 	}
+	if err := s.runner.Store.SetPullRequestDetails(ctx, s.run.ID, pr.Title, pr.Additions, pr.Deletions); err != nil {
+		return ToolResult{}, err
+	}
 	if pr.Merged {
 		return ToolResult{Text: fmt.Sprintf("Pull request #%d is already merged. Now call finish.", number)}, nil
 	}

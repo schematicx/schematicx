@@ -595,25 +595,36 @@ func TestRouter_AcceptsLoopbackHostsOnlyWhenTheListenHostIsAWildcardOrLoopback(t
 }
 
 type workItemWire struct {
-	ID             string   `json:"id"`
-	Issue          int      `json:"issue"`
-	ScheduledBy    string   `json:"scheduledBy,omitempty"`
-	Title          string   `json:"title"`
-	Repo           string   `json:"repo"`
-	Factory        string   `json:"factory"`
-	Station        string   `json:"station"`
-	Status         string   `json:"status"`
-	StartedAt      string   `json:"startedAt"`
-	ElapsedSeconds *int     `json:"elapsedSeconds,omitempty"`
-	WaitingOn      string   `json:"waitingOn,omitempty"`
-	WaitingFor     string   `json:"waitingFor,omitempty"`
-	WaitingPR      int      `json:"waitingPr,omitempty"`
-	PR             *prWire  `json:"pr,omitempty"`
-	AskingStation  string   `json:"askingStation,omitempty"`
-	Replied        bool     `json:"replied,omitempty"`
-	FailReason     string   `json:"failReason,omitempty"`
-	AgentNumber    int      `json:"agentNumber,omitempty"`
-	SpawnStations  []string `json:"spawnStations,omitempty"`
+	ID             string            `json:"id"`
+	Issue          int               `json:"issue"`
+	ScheduledBy    string            `json:"scheduledBy,omitempty"`
+	Title          string            `json:"title"`
+	Repo           string            `json:"repo"`
+	Factory        string            `json:"factory"`
+	Station        string            `json:"station"`
+	Status         string            `json:"status"`
+	StartedAt      string            `json:"startedAt"`
+	ElapsedSeconds *int              `json:"elapsedSeconds,omitempty"`
+	WaitingOn      string            `json:"waitingOn,omitempty"`
+	WaitingFor     string            `json:"waitingFor,omitempty"`
+	WaitingPR      int               `json:"waitingPr,omitempty"`
+	PR             *prWire           `json:"pr,omitempty"`
+	PullRequests   []pullRequestWire `json:"pullRequests,omitempty"`
+	AskingStation  string            `json:"askingStation,omitempty"`
+	Replied        bool              `json:"replied,omitempty"`
+	FailReason     string            `json:"failReason,omitempty"`
+	AgentNumber    int               `json:"agentNumber,omitempty"`
+	SpawnStations  []string          `json:"spawnStations,omitempty"`
+}
+
+type pullRequestWire struct {
+	Number    int    `json:"number"`
+	URL       string `json:"url"`
+	Title     string `json:"title"`
+	Merged    bool   `json:"merged"`
+	Spec      bool   `json:"spec"`
+	Additions *int   `json:"additions,omitempty"`
+	Deletions *int   `json:"deletions,omitempty"`
 }
 
 type gitHubError struct {
@@ -751,6 +762,55 @@ func TestListWorkItems_AnswersEachItemsFactoryAndItsPROnlyWhenItHasOne(t *testin
 	want := []shown{
 		{ID: `"G-2"`, Factory: `"gizmo"`},
 		{ID: `"G-1"`, Factory: `"gizmo"`, PR: `{"number":12,"url":"https://github.com/acme/widgets/pull/12"}`},
+	}
+	if diff := cmp.Diff(want, shownItems); diff != "" {
+		t.Errorf("items (-want +got):\n%s", diff)
+	}
+}
+
+func TestListWorkItems_SendsThePullRequestsTitleAndSize(t *testing.T) {
+	// Given G-1 with PR #12 read from GitHub as Fix crash, +214 -38, and G-2 without a PR
+	f := newServer(t)
+	runID := insertRunningRun(t, f)
+	if err := f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
+		t.Fatalf("set PR: %v", err)
+	}
+	additions, deletions := 214, 38
+	if err := f.store.SetPullRequestDetails(t.Context(), runID, "Fix crash", &additions, &deletions); err != nil {
+		t.Fatalf("set PR details: %v", err)
+	}
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/gadgets", Issue: 3, Title: "No PR", Body: "b", Author: "octocat",
+		IssueCreatedAt: start.Add(-time.Hour), Station: "implement", CreatedAt: start.Add(-time.Minute),
+	})
+
+	// When getting the work items
+	code, body := getWorkItems(t, f)
+
+	// Then G-1 sends its one PR with title and size, not a spec PR, and G-2 has no pullRequests key
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+	}
+	var got struct {
+		Items []map[string]json.RawMessage `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("decode %q: %v", body, err)
+	}
+	type shown struct {
+		ID           string
+		PullRequests string
+		HasKey       bool
+	}
+	var shownItems []shown
+	for _, item := range got.Items {
+		prs, ok := item["pullRequests"]
+		shownItems = append(shownItems, shown{ID: string(item["id"]), PullRequests: string(prs), HasKey: ok})
+	}
+	want := []shown{
+		{ID: `"G-2"`},
+		{ID: `"G-1"`, HasKey: true, PullRequests: `[{"number":12,"url":"https://github.com/acme/widgets/pull/12",` +
+			`"title":"Fix crash","merged":false,"spec":false,"additions":214,"deletions":38}]`},
 	}
 	if diff := cmp.Diff(want, shownItems); diff != "" {
 		t.Errorf("items (-want +got):\n%s", diff)

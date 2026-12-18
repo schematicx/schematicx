@@ -15,7 +15,8 @@ import (
 type PullRequest struct {
 	Number int
 	// URL is the PR's page on GitHub.
-	URL string
+	URL   string
+	Title string
 	// State is open or closed; a merged PR is closed with Merged set.
 	State  string
 	Merged bool
@@ -30,6 +31,10 @@ type PullRequest struct {
 	MergeableState string
 	// ChangedFiles is how many files the PR changes, which can exceed what PullRequestFiles lists (at most 3,000).
 	ChangedFiles int
+	// Additions and Deletions are the PR's added and deleted lines, nil when GitHub's answer leaves them out, as its
+	// pulls list does.
+	Additions *int
+	Deletions *int
 }
 
 type pullWire struct {
@@ -45,13 +50,17 @@ type pullWire struct {
 	Mergeable      *bool  `json:"mergeable"`
 	MergeableState string `json:"mergeable_state"`
 	ChangedFiles   int    `json:"changed_files"`
+	Title          string `json:"title"`
+	Additions      *int   `json:"additions"`
+	Deletions      *int   `json:"deletions"`
 }
 
 func (w pullWire) pullRequest() PullRequest {
 	return PullRequest{
 		Number: w.Number, URL: w.HTMLURL, State: w.State, Merged: w.MergedAt != nil,
 		HeadSHA: w.Head.SHA, HeadRef: w.Head.Ref, Draft: w.Draft, Mergeable: w.Mergeable,
-		MergeableState: w.MergeableState, ChangedFiles: w.ChangedFiles,
+		MergeableState: w.MergeableState, ChangedFiles: w.ChangedFiles, Title: w.Title, Additions: w.Additions,
+		Deletions: w.Deletions,
 	}
 }
 

@@ -129,4 +129,7 @@ type WorkItem struct {
 	OriginFactory  sql.NullString
 	OriginStation  sql.NullString
 	StartStation   sql.NullString
+	PrTitle        sql.NullString
+	PrAdditions    sql.NullInt64
+	PrDeletions    sql.NullInt64
 }

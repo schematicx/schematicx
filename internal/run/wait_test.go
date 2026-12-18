@@ -28,10 +28,11 @@ import (
 // prGitHub is a fake GitHub holding one PR, #12 of acme/widgets, open until it is closed or merged; with status set
 // it answers every request with that status instead.
 type prGitHub struct {
-	mu     sync.Mutex
-	state  string
-	merged bool
-	status int
+	mu        sync.Mutex
+	state     string
+	merged    bool
+	status    int
+	additions int
 }
 
 func (g *prGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -47,6 +48,7 @@ func (g *prGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	pr := ghPull(12, g.state, g.merged)
 	pr["head"] = map[string]any{"sha": "abc123"}
+	pr["title"], pr["additions"], pr["deletions"] = "Label the button", g.additions, 38
 	_ = json.NewEncoder(w).Encode(pr)
 }
 
@@ -166,6 +168,22 @@ func TestCheckWaits_KeepsWaitingWhileThePRIsOpen(t *testing.T) {
 
 	// Then G-1 is still held at review
 	assertHeld(t, f)
+}
+
+func TestCheckWaits_RecordsThePRsTitleAndChangedLinesAsGitHubGivesThem(t *testing.T) {
+	// Given G-1 held at review and its PR #12 open, titled Label the button, after a push to 220 added lines
+	f, _ := waitFixture(t, &prGitHub{additions: 220}, true)
+	finishHeld(t, f)
+
+	// When the waits are checked
+	checkWaits(t, f.runner)
+
+	// Then G-1's PR has the title and the line counts GitHub gave
+	pr := detail(t, f.store).PR
+	if pr == nil || pr.Title != "Label the button" || pr.Additions == nil || *pr.Additions != 220 ||
+		pr.Deletions == nil || *pr.Deletions != 38 {
+		t.Errorf("PR = %+v, want title Label the button, 220 additions and 38 deletions", pr)
+	}
 }
 
 func TestCheckWaits_PublishesTheMergedEventThenMovesToTheExitWithAQueuedRun(t *testing.T) {

@@ -129,6 +129,10 @@ func callOpenPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	if err := s.runner.Store.SetPullRequest(ctx, s.run.ID, existing.Number, existing.URL); err != nil {
 		return ToolResult{}, err
 	}
+	if err := s.runner.Store.SetPullRequestDetails(ctx, s.run.ID, existing.Title, existing.Additions,
+		existing.Deletions); err != nil {
+		return ToolResult{}, err
+	}
 	return ToolResult{Text: fmt.Sprintf("PR #%d is open: %s", existing.Number, existing.URL)}, nil
 }
 

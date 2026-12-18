@@ -86,9 +86,7 @@ func (s *Store) ListWorkItemsWithRuns(ctx context.Context) ([]WorkItemRun, error
 			Item: w, Run: latest[row.ID], WaitFor: row.WaitFor, WaitPR: int(row.PrNumber.Int64), AskingStation: asking[row.ID],
 			Replied: replied[row.ID], SpawnStations: spawns[row.ID],
 		}
-		if row.PrNumber.Valid {
-			item.PR = &PullRequest{Number: int(row.PrNumber.Int64), URL: row.PrUrl.String, Merged: merged[row.ID]}
-		}
+		item.PR = workItemPullRequest(row, merged[row.ID])
 		items = append(items, item)
 	}
 	return items, nil

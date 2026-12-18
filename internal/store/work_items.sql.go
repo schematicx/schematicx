@@ -110,7 +110,7 @@ func (q *Queries) LatestScheduledAtEnd(ctx context.Context, arg LatestScheduledA
 }
 
 const listWorkItems = `-- name: ListWorkItems :many
-SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made, pr_number, pr_url, wait_for, wait_next, wait_outcome, wait_run_id, scheduled_by, ended, origin_factory, origin_station, start_station FROM work_items ORDER BY created_at DESC, id DESC
+SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made, pr_number, pr_url, wait_for, wait_next, wait_outcome, wait_run_id, scheduled_by, ended, origin_factory, origin_station, start_station, pr_title, pr_additions, pr_deletions FROM work_items ORDER BY created_at DESC, id DESC
 `
 
 func (q *Queries) ListWorkItems(ctx context.Context) ([]WorkItem, error) {
@@ -148,6 +148,9 @@ func (q *Queries) ListWorkItems(ctx context.Context) ([]WorkItem, error) {
 			&i.OriginFactory,
 			&i.OriginStation,
 			&i.StartStation,
+			&i.PrTitle,
+			&i.PrAdditions,
+			&i.PrDeletions,
 		); err != nil {
 			return nil, err
 		}
