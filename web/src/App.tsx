@@ -31,24 +31,24 @@ import type { AgentView, WorkItem as PageItem } from "./issueTypes";
 import type { AgentSummary, WorkItemDetail } from "./data/types";
 import { METRICS_START, NO_USAGE, type Usage, metricsHash, metricsRouteFromHash, useUsage } from "./lib/usage";
 import { useRoute, type Route } from "./router";
-import { issueFloors, issueWorkItems } from "./lib/issueItems";
+import { buildingFloors, issueFloors, issueWorkItems } from "./lib/issueItems";
 import { ISSUES_START, issuesHash, issuesRouteFromHash, type IssuesRoute } from "./lib/issues";
 import { POLL_INTERVAL_MS, useAnswer } from "./lib/useAnswer";
 import { useFeed } from "./lib/feed";
-import { overviewHash, overviewRouteFromHash } from "./lib/overviewRoute";
+import { overviewHash, overviewRouteFromHash, workItemFromOverviewHash } from "./lib/overviewRoute";
 import { PRS_START, prsHash, prsRouteFromHash } from "./lib/pullRequests";
 import { ACTIVITY_START, activityHash, activityRouteFromHash, useActivity, type ActivityEvent } from "./lib/activity";
 import { inboxItems } from "./lib/inbox";
 import { findFromHash, hashWithFind } from "./lib/search";
 import { useNarrowViewport, useSidebarLayout } from "./lib/sidebarLayout";
 import { FactoryMapPage } from "./components/FactoryMapPage";
+import { Building } from "./components/Building";
 import "./styles.css";
 import "./styles/go-tokens.css";
 import "./styles/app.css";
 import "./styles/token.css";
 import "./styles/work-item.css";
 import "./styles/go-map.css";
-import "./styles/building.css";
 import "./styles/edit.css";
 import "./styles/metrics.css";
 
@@ -555,6 +555,11 @@ function Page({ api, lists, route, usage, activityBack, buildingBack, activityEv
   if (route.page === "activity") return <Activity events={activityEvents} lists={lists} />;
   if (route.page === "inbox") return <Inbox lists={lists} query={route.params.q ?? ""} />;
   if (route.page === "overview") {
+    if (isBuilding(window.location.hash)) {
+      const factories = lists.factories;
+      if (!factories.answer && !factories.offline) return null;
+      if ((factories.answer?.factories.length ?? 0) >= 2) return <BuildingPage lists={lists} />;
+    }
     const overview = overviewRouteFromHash(window.location.hash);
     const factory = overview?.factory ?? null;
     const edit = overview?.edit ? { raw: overview.raw, promptEdit: overview.promptEdit, allTools: overview.allTools, connect: overview.connect, line: overview.line } : null;
@@ -566,7 +571,6 @@ function Page({ api, lists, route, usage, activityBack, buildingBack, activityEv
         zoom={overview?.zoom ?? null}
         station={overview?.station ?? null}
         edit={edit}
-        find={findFromHash(window.location.hash)}
       />
     );
   }
@@ -589,6 +593,23 @@ function Page({ api, lists, route, usage, activityBack, buildingBack, activityEv
   // #work-items and unknown pages show the Issues page, which replaced Go's Work items page. Returning the same element
   // type as the #issues branch keeps the page mounted when its first keystroke moves the hash to #issues.
   return <Issues lists={lists} fixed={{ ...ISSUES_START, q: route.params.q ?? "" }} />;
+}
+
+const openFloor = (key: string) => {
+  window.location.hash = overviewHash(key);
+};
+
+const openWorkItemFromBuilding = (_floor: string, id: string) => {
+  window.location.hash = workItemFromOverviewHash(id, "building");
+};
+
+// Shown for two or more factories; with one, #overview is that factory's map.
+function BuildingPage({ lists }: { lists: Lists }) {
+  const { answer, offline } = lists.workItems;
+  const known = lists.factories.answer;
+  const { floors, snapshots } = useMemo(() => buildingFloors(known?.factories ?? [], answer?.list.wire ?? []), [known, answer]);
+  if (!answer) return offline ? <OfflineBanner /> : null;
+  return <Building floors={floors} snapshots={snapshots} onOpen={openFloor} onWorkItem={openWorkItemFromBuilding} />;
 }
 
 // The pages whose top bar holds their title alone; the others draw their own bar or a breadcrumb.

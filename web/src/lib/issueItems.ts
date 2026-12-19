@@ -1,4 +1,4 @@
-import type { AgentState, AgentView, FactoryWorkItem, PullRequestLink, StationInfo, WorkItem, WorkItemLink } from "../issueTypes";
+import type { AgentState, AgentView, Factory, FactoryWorkItem, PullRequestLink, Snapshot, StationInfo, WorkItem, WorkItemLink } from "../issueTypes";
 import type { FactoryWire, WorkItemWire } from "../types";
 import { stationTitle } from "./agents";
 import type { IssueFloor } from "./issues";
@@ -112,4 +112,14 @@ export function issueWorkItems(items: WorkItemWire[], factories: FactoryWire[]):
     if (factory) row.stations = stationsOf(factory);
     return row;
   });
+}
+
+/**
+ * Go's factories as the building's floors, in the server's order, with each floor's stations and work items. A work
+ * item whose factory is not among `factories` has no floor to stand on, so the building leaves it out.
+ */
+export function buildingFloors(factories: FactoryWire[], items: WorkItemWire[]): { floors: Factory[]; snapshots: Record<string, Snapshot> } {
+  const snapshots: Record<string, Snapshot> = Object.fromEntries(factories.map((f) => [f.key, { stations: stationsOf(f), workItems: [] as WorkItem[] }]));
+  for (const row of issueWorkItems(items, factories)) snapshots[row.factory]?.workItems.push(row.workItem);
+  return { floors: factories, snapshots };
 }

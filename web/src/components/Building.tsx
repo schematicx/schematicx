@@ -1,180 +1,224 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ChangeEvent,
-  type FocusEvent,
-  type KeyboardEvent,
-  type MouseEvent,
-} from "react";
-import type { FactoryWire, MapStationWire, WorkItemWire } from "../types";
-import { buildingView, fitBuilding, glowDelays, workItemDot, type BlockView } from "../lib/building";
-import { overviewHash, workItemFromOverviewHash } from "../lib/overviewRoute";
-import { findFromHash, hashWithFind, matchesFind } from "../lib/search";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
+import type { Factory, Snapshot } from "../issueTypes";
+import { BUILDING, type BlockView, type DotState, fitBuilding, floorView, glowDelays, stationSlug, workItemDot } from "../lib/building";
+import { issueCounts } from "../lib/issues";
+import { overviewHash, overviewRouteFromHash } from "../lib/overviewRoute";
+import { findFromHash, hashWithFind } from "../lib/search";
+import { cleanText } from "../lib/text";
+import { testKey } from "../lib/workItemLabel";
 import { clampZoom, DRAG_THRESHOLD, ZOOM_STEP } from "../lib/zoom";
-import { ZoomControl } from "./ZoomControl";
 import { FACTORY_NAME } from "./Sidebar";
+import { ZoomControl } from "./ZoomControl";
+import { WorkItemNumber } from "./WorkItemNumber";
+import { TrackerLinks } from "./TrackerLinks";
 
-export interface BuildingFloor {
-  factory: FactoryWire;
-  stations: MapStationWire[];
-  workItems: WorkItemWire[];
+interface Props {
+  /** The floors in floor order: floor 1 first. */
+  floors: Factory[];
+  /** The latest snapshot of each floor by key; a floor without one counts no work items yet. */
+  snapshots: Record<string, Snapshot>;
+  onOpen: (key: string) => void;
+  /** Opens a work item's page by its floor key and work item id. */
+  onWorkItem: (floorKey: string, workItemId: string) => void;
+  /** The zoom and offset the building starts at, in place of the hash's zoom at rest. */
+  initial?: Viewport;
+  /** Hears the zoom and offset at mount and after every change. */
+  onViewport?: (viewport: Viewport) => void;
 }
 
-const open = (key: string) => {
-  window.location.hash = overviewHash(key);
-};
-
-const openOnKey = (key: string) => (e: KeyboardEvent) => {
-  if (e.key !== "Enter" && e.key !== " ") return;
-  e.preventDefault();
-  open(key);
-};
-
-// A row opens its work item, not the floor its card sits on.
-const keepToRow = (e: MouseEvent | KeyboardEvent) => e.stopPropagation();
-
-const CARD = { x: 10, y: 6, width: 260, row: 26 };
-
-// While finding, `rowFind` marks each row as a match or not; the block's one dot cannot tell its items apart.
-function StationCard({ floorKey, block, rowFind }: { floorKey: string; block: BlockView; rowFind: (workItem: WorkItemWire) => string }) {
-  return (
-    <foreignObject x={block.dotX + CARD.x} y={block.dotY + CARD.y} width={CARD.width} height={CARD.row * block.workItems.length + 12}>
-      <div className="bld-card" data-testid={`station-card-${floorKey}-${block.station}`}>
-        {block.workItems.map((workItem) => (
-          <a
-            key={workItem.id}
-            className={`bld-row${rowFind(workItem)}`}
-            data-testid={`station-row-${workItem.id}`}
-            href={workItemFromOverviewHash(workItem.id, "building")}
-            onClick={keepToRow}
-            onKeyDown={keepToRow}
-          >
-            <i className={`br-dot ${workItemDot(workItem)}`} />
-            {!workItem.scheduledBy && <span className="br-id">#{workItem.issue} </span>}
-            <span className="br-title">{workItem.title}</span>
-          </a>
-        ))}
-      </div>
-    </foreignObject>
-  );
-}
-
-interface Viewport {
+export interface Viewport {
   zoom: number;
   x: number;
   y: number;
   /** Set while the building follows the canvas, fitted and centred, until the user pans or zooms. */
-  fitted: boolean;
+  fitted?: boolean;
 }
 
-// Replaced, not pushed: zooming adds no history entry. Null writes the fitted building's #overview, keeping its find.
-function writeZoom(zoom: number | null) {
-  window.history.replaceState(window.history.state, "", hashWithFind(overviewHash(null, zoom), findFromHash(window.location.hash)));
+interface PointedStation {
+  floorIndex: number;
+  blockIndex: number;
 }
 
-// Replaced, not pushed: each keystroke adds no history entry, and Back from a floor's map returns to the same find.
-function writeFind(text: string) {
-  window.history.replaceState(window.history.state, "", hashWithFind(window.location.hash, text));
+// A zoom= segment belongs to the building only; next to factory= the hash names a floor's map.
+function initialZoom(hash: string): number | null {
+  const route = overviewRouteFromHash(hash);
+  return route !== null && route.factory === null ? route.zoom : null;
 }
 
-// The find text, starting from the hash's; a changed hash find is a navigation, an edited hash or Back.
-function useFind(initial: string) {
-  const [text, setText] = useState(initial);
-  // Synced while rendering, not in an effect: a mount effect flushed after the first keystroke would erase it.
-  const [followed, setFollowed] = useState(initial);
-  if (followed !== initial) {
-    setFollowed(initial);
-    setText(initial);
-  }
-  const change = (next: string) => {
-    setText(next);
-    writeFind(next);
-  };
-  const onChange = (e: ChangeEvent<HTMLInputElement>) => change(e.target.value);
-  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Escape") change("");
-  };
-  return { text, onChange, onKeyDown };
+// The building's labels are measured: their width depends on the floor names, the counts and the loaded font.
+function fittedView(canvas: HTMLElement, floorCount: number): Viewport {
+  const labels = [...canvas.querySelectorAll<HTMLElement>(".bld-label")];
+  const labelsEnd = Math.max(0, ...labels.map((label) => label.offsetLeft + label.offsetWidth));
+  return { ...fitBuilding({ width: canvas.clientWidth, height: canvas.clientHeight }, floorCount, labelsEnd), fitted: true };
 }
 
-const isOpenItem = (workItem: WorkItemWire) => workItem.status !== "done";
-
-// The labels are measured, in drawing units: their width depends on the floor names, the counts and the loaded font.
-function labelsEnd(svg: SVGSVGElement, drawingWidth: number): number {
-  const box = svg.getBoundingClientRect();
-  if (box.width <= 0) return 0;
-  const ends = [...svg.querySelectorAll(".bld-label")].map((label) => (label.getBoundingClientRect().right - box.left) * (drawingWidth / box.width));
-  return Math.max(0, ...ends);
+// The hash names a zoom only when the user chose one; a fitted building is plain #overview.
+function startView(hash: string): Viewport {
+  const zoom = initialZoom(hash);
+  return zoom === null ? { zoom: 100, x: 0, y: 0, fitted: true } : { zoom, x: 0, y: 0 };
 }
+
+const toFitted = (v: Viewport): Viewport => (v.fitted ? v : { ...v, fitted: true });
 
 const sameView = (a: Viewport, b: Viewport) => a.zoom === b.zoom && a.x === b.x && a.y === b.y && a.fitted === b.fitted;
 
-// Pans by a drag or a plain wheel and zooms by the control; the zoom it chooses is kept in the hash.
-function useBuildingView(initialZoom: number | null, floorCount: number, drawingWidth: number) {
-  const [viewport, setViewport] = useState<Viewport>(() =>
-    initialZoom === null ? { zoom: 100, x: 0, y: 0, fitted: true } : { zoom: initialZoom, x: 0, y: 0, fitted: false },
+// Replaced, not pushed: zooming adds no history entry. Null writes the fitted building's plain #overview.
+function writeZoom(zoom: number | null) {
+  const hash = hashWithFind(overviewHash(null, zoom), findFromHash(window.location.hash));
+  window.history.replaceState(window.history.state, "", hash);
+}
+
+// Scales by next/current around the point p, given relative to the building's untransformed centre, so p stays put.
+function zoomAround(v: Viewport, next: number, p: { x: number; y: number }): Viewport {
+  const k = next / v.zoom;
+  return { zoom: next, x: p.x - (p.x - v.x) * k, y: p.y - (p.y - v.y) * k };
+}
+
+const STATE_WORD: Record<DotState, string> = { need: "waiting", fail: "failed", run: "", idle: "", held: "" };
+
+interface StationCardProps {
+  floorKey: string;
+  block: BlockView;
+  /** The bottom floor's card opens upward, so it stays inside the building. */
+  up: boolean;
+  cardRef: RefObject<HTMLDivElement | null>;
+  onLeave: () => void;
+  onWorkItem: (floorKey: string, workItemId: string) => void;
+}
+
+// The card's corner sits just off the block's centre, still inside the station target, so the pointer can cross onto it.
+const CARD_OFFSET = { x: 10, y: 6 };
+
+function StationCard({ floorKey, block, up, cardRef, onLeave, onWorkItem }: StationCardProps) {
+  const left = Math.round(block.dotX + CARD_OFFSET.x);
+  const place = up
+    ? { left, bottom: Math.round(BUILDING.height - block.dotY + CARD_OFFSET.y) }
+    : { left, top: Math.round(block.dotY + CARD_OFFSET.y) };
+  return (
+    <div
+      ref={cardRef}
+      className={`bld-card${up ? " up" : ""}`}
+      data-testid={`station-card-${floorKey}-${stationSlug(block.station)}`}
+      style={place}
+      onMouseLeave={onLeave}
+    >
+      <div className="bc-box">
+        <div className="bc-head">
+          <span className="bc-name">{block.station}</span>
+          <span className="bc-count">{block.workItems.length}</span>
+        </div>
+        {block.workItems.map((workItem) => {
+          const state = workItemDot(workItem);
+          return (
+            <div key={workItem.id} className="bld-item">
+              <button
+                type="button"
+                className="bld-row"
+                data-testid={`station-row-${testKey(workItem)}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onWorkItem(floorKey, workItem.id);
+                }}
+              >
+                <i className={`br-dot ${state}`} />
+                <WorkItemNumber workItemRef={workItem.ref} className="br-id" />
+                <span className="br-title">{cleanText(workItem.title)}</span>
+                {STATE_WORD[state] !== "" ? <span className={`br-state ${state}`}>{STATE_WORD[state]}</span> : null}
+              </button>
+              <TrackerLinks links={workItem.links} className="br-links" />
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
+}
+
+// The Overview without a floor: every floor as an isometric slab, floor 1 at the bottom. Clicking a floor, or a station
+// block on it, opens the floor's map; pointing at a station with open work items shows a card listing them.
+export function Building({ floors, snapshots, onOpen, onWorkItem, initial, onViewport }: Props) {
+  const [viewport, setViewport] = useState<Viewport>(() => initial ?? startView(window.location.hash));
+  useEffect(() => {
+    onViewport?.(viewport);
+  }, [viewport, onViewport]);
+  const canvasRef = useRef<HTMLDivElement>(null);
   // Wheel events can come faster than renders; each step builds on the one before it, not on the last render.
   const latest = useRef(viewport);
-  const show = useCallback((next: Viewport) => {
-    latest.current = next;
-    setViewport(next);
-  }, []);
-  // A changed hash zoom is a navigation, an edited hash or Back; the building follows it.
+  useLayoutEffect(() => {
+    latest.current = viewport;
+  }, [viewport]);
+  // An edited hash or Back that still names the building sets its zoom; a hash naming anything else leaves it alone.
   useEffect(() => {
-    const v = latest.current;
-    if (initialZoom === null) {
-      if (!v.fitted) show({ ...v, fitted: true });
-    } else if (v.zoom !== initialZoom || v.fitted) show({ zoom: initialZoom, x: v.x, y: v.y, fitted: false });
-  }, [initialZoom, show]);
-  const canvasRef = useRef<HTMLDivElement | null>(null);
-  const svgRef = useRef<SVGSVGElement | null>(null);
-  // Before the first paint and on every return to fitted, then whenever the canvas resizes while fitted.
+    const follow = () => {
+      const route = overviewRouteFromHash(window.location.hash);
+      if (route === null || route.factory !== null) return;
+      const zoom = route.zoom;
+      if (zoom === null) setViewport(toFitted);
+      else setViewport((v) => (v.zoom === zoom && !v.fitted ? v : { zoom, x: v.x, y: v.y }));
+    };
+    window.addEventListener("hashchange", follow);
+    return () => window.removeEventListener("hashchange", follow);
+  }, []);
+  const stepZoom = (delta: number) => {
+    const zoom = clampZoom(viewport.zoom + delta);
+    setViewport((v) => ({ zoom, x: v.x, y: v.y }));
+    writeZoom(zoom);
+  };
+  const resetView = () => {
+    setViewport({ zoom: 100, x: 0, y: 0 });
+    writeZoom(100);
+  };
+  const resting = viewport.zoom === 100 && viewport.x === 0 && viewport.y === 0;
+  const fit = () => {
+    setViewport(toFitted);
+    writeZoom(null);
+  };
+  // Before the first paint and on every return to fitted, then whenever the canvas or a label resizes while fitted.
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
-    const svg = svgRef.current;
-    if (!canvas || !svg) return;
+    if (!canvas) return;
     const refit = () => {
       if (!latest.current.fitted) return;
-      const fit = fitBuilding({ width: canvas.clientWidth, height: canvas.clientHeight }, floorCount, labelsEnd(svg, drawingWidth));
-      const next = { ...fit, fitted: true };
-      if (!sameView(next, latest.current)) show(next);
+      const next = fittedView(canvas, floors.length);
+      if (sameView(next, latest.current)) return;
+      latest.current = next;
+      setViewport(next);
     };
     refit();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(refit);
     observer.observe(canvas);
+    canvas.querySelectorAll(".bld-label").forEach((label) => observer.observe(label));
     return () => observer.disconnect();
-  }, [floorCount, drawingWidth, viewport.fitted, show]);
-  // Panning a fitted building keeps its zoom, so the hash names that zoom from then on.
-  const pan = useCallback(
-    (x: number, y: number) => {
-      const v = latest.current;
-      if (v.fitted) writeZoom(v.zoom);
-      show({ zoom: v.zoom, x, y, fitted: false });
-    },
-    [show],
-  );
-  // A ref callback, not an effect: it binds in the commit that adds the canvas, so no wheel lands before the listener.
-  const bindCanvas = useCallback(
-    (canvas: HTMLDivElement) => {
-      canvasRef.current = canvas;
-      const onWheel = (e: WheelEvent) => {
-        if (e.ctrlKey || e.metaKey) return;
-        e.preventDefault();
-        pan(latest.current.x - e.deltaX, latest.current.y - e.deltaY);
-      };
-      canvas.addEventListener("wheel", onWheel, { passive: false });
-      return () => {
-        canvas.removeEventListener("wheel", onWheel);
-        canvasRef.current = null;
-      };
-    },
-    [pan],
-  );
+  }, [floors.length, viewport.fitted]);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const current = latest.current;
+      if (!e.ctrlKey && !e.metaKey) {
+        const moved = { zoom: current.zoom, x: current.x - e.deltaX, y: current.y - e.deltaY };
+        latest.current = moved;
+        setViewport(moved);
+        if (current.fitted) writeZoom(current.zoom);
+        return;
+      }
+      // A trackpad pinch arrives as a wheel event with ctrlKey set, so it steps like Ctrl + scroll.
+      if (e.deltaY === 0) return;
+      const next = clampZoom(current.zoom + (e.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP));
+      if (next === current.zoom) return;
+      // .building is centred in the canvas with left/top 50%, so its untransformed centre is the canvas's centre.
+      const rect = canvas.getBoundingClientRect();
+      const pointer = { x: e.clientX - (rect.left + rect.width / 2), y: e.clientY - (rect.top + rect.height / 2) };
+      const zoomed = zoomAround(current, next, pointer);
+      latest.current = zoomed;
+      setViewport(zoomed);
+      writeZoom(next);
+    };
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    return () => canvas.removeEventListener("wheel", onWheel);
+  }, []);
   // Set once a press travels past the threshold; the click that ends that press is then not a click.
   const dragged = useRef(false);
   const stopDrag = useRef<(() => void) | null>(null);
@@ -187,13 +231,15 @@ function useBuildingView(initialZoom: number | null, floorCount: number, drawing
     const moves = target.closest(".bld-card") === null;
     stopDrag.current?.();
     const start = { x: e.clientX, y: e.clientY };
-    const origin = { x: latest.current.x, y: latest.current.y };
+    const origin = { x: viewport.x, y: viewport.y };
     const move = (ev: globalThis.MouseEvent) => {
       const dx = ev.clientX - start.x;
       const dy = ev.clientY - start.y;
       if (!dragged.current && Math.hypot(dx, dy) <= DRAG_THRESHOLD) return;
       dragged.current = true;
-      if (moves) pan(origin.x + dx, origin.y + dy);
+      if (!moves) return;
+      if (latest.current.fitted) writeZoom(latest.current.zoom);
+      setViewport((v) => ({ zoom: v.zoom, x: origin.x + dx, y: origin.y + dy }));
     };
     const end = () => {
       window.removeEventListener("mousemove", move);
@@ -215,185 +261,149 @@ function useBuildingView(initialZoom: number | null, floorCount: number, drawing
     dragged.current = false;
     e.stopPropagation();
   };
-  const zoomTo = (zoom: number, at?: { x: number; y: number }) => {
-    const v = latest.current;
-    show({ zoom, ...(at ?? { x: v.x, y: v.y }), fitted: false });
-    writeZoom(zoom);
-  };
-  const zoom = {
-    minus: () => zoomTo(clampZoom(viewport.zoom - ZOOM_STEP)),
-    plus: () => zoomTo(clampZoom(viewport.zoom + ZOOM_STEP)),
-    reset: () => zoomTo(100, { x: 0, y: 0 }),
-    fit: () => {
-      show({ ...latest.current, fitted: true });
-      writeZoom(null);
-    },
-  };
-  return { viewport, svgRef, bindCanvas, startDrag, swallowDragClick, zoom };
-}
-
-// The stylesheet centres the building with translate(-50%, -50%); the pan moves it from there.
-const transformOf = ({ zoom, x, y }: Viewport) => `translate(calc(-50% + ${x}px), calc(-50% + ${y}px)) scale(${zoom / 100})`;
-
-/**
- * The Overview of several factories: each factory a floor of one isometric building, floor 1 at the bottom, with a
- * block per agent station and a dot on each block that holds open work items. Clicking a floor or its label opens that
- * factory's map; hovering or focusing a block lists its work items, each linking to its page. It opens at `zoom`, or
- * fitted to the canvas when that is null, and pans by a drag or a wheel. The find field highlights the blocks holding
- * a work item whose number or title matches, starting from `find`, and counts the matches on each floor.
- */
-export function Building({ floors, zoom = null, find = "" }: { floors: BuildingFloor[]; zoom?: number | null; find?: string }) {
-  const [pointed, setPointed] = useState<{ key: string; station: string } | null>(null);
-  const view = buildingView(floors.map((f) => ({ key: f.factory.key, stations: f.stations, workItems: f.workItems })));
-  const { viewport, svgRef, bindCanvas, startDrag, swallowDragClick, zoom: zoomBy } = useBuildingView(zoom, floors.length, view.width);
-  const delays = glowDelays(view.floors);
-  const finder = useFind(find);
-  const finding = finder.text.trim() !== "";
-  const matches = (workItem: WorkItemWire) => matchesFind(workItem, finder.text);
-  const matchCounts = floors.map((f) => f.workItems.filter((w) => isOpenItem(w) && matches(w)).length);
-  const nothing = finding && matchCounts.every((n) => n === 0);
-  const blockFind = (block: BlockView) => (!finding ? "" : block.workItems.some(matches) ? " hit" : " dim");
-  const rowFind = (workItem: WorkItemWire) => (!finding ? "" : matches(workItem) ? " hit" : " dim");
-  const leave = (key: string, station: string) => setPointed((p) => (p?.key === key && p.station === station ? null : p));
-  const blur = (key: string, station: string) => (e: FocusEvent) => {
-    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) leave(key, station);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [pointed, setPointed] = useState<PointedStation | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const open = floors.reduce((sum, floor) => sum + issueCounts(snapshots[floor.key]?.workItems ?? []).open, 0);
+  const views = floors.map((floor, index) => {
+    const snapshot = snapshots[floor.key];
+    return { floor, view: floorView(index, snapshot?.stations ?? [], snapshot?.workItems ?? []) };
+  });
+  const delays = glowDelays(views.map(({ view }) => view));
+  const pointedFloor = pointed ? views[pointed.floorIndex] : undefined;
+  const pointedBlock = pointed ? pointedFloor?.view.blocks[pointed.blockIndex] : undefined;
+  const leaveTarget = (floorIndex: number, blockIndex: number) => (event: MouseEvent) => {
+    const to = event.relatedTarget;
+    if (to instanceof Node && cardRef.current?.contains(to)) return;
+    setPointed((current) => (current?.floorIndex === floorIndex && current.blockIndex === blockIndex ? null : current));
   };
   return (
-    <div className="ov-page" data-testid="page-overview">
+    <div className="page" data-testid="page-overview">
       <div className="top-bar" data-testid="breadcrumb">
         <span className="crumb-factory">{FACTORY_NAME}</span> <span className="crumb-sep">/</span> <span className="crumb-page">Factory Overview</span>
       </div>
-      <div className="bld-find-tools">
-        {nothing && (
-          <span className="bld-find-none" data-testid="building-find-none">
-            Nothing matches
-          </span>
-        )}
-        <label className={`bld-find${finding ? " has-query" : ""}`}>
-          <span className="bld-find-mag" aria-hidden="true">
-            ⌕
-          </span>
-          <input
-            data-testid="building-find"
-            type="search"
-            aria-label="Find work items by number or title"
-            placeholder="Find #number or title"
-            spellCheck={false}
-            autoComplete="off"
-            value={finder.text}
-            onChange={finder.onChange}
-            onKeyDown={finder.onKeyDown}
-          />
-        </label>
-      </div>
       <div
-        ref={bindCanvas}
+        ref={canvasRef}
         className="canvas building-canvas"
         data-testid="canvas"
         role="presentation"
         onMouseDown={startDrag}
         onClickCapture={swallowDragClick}
       >
-        <svg
-          ref={svgRef}
+        <div className="ov-tools">
+          <span className="live" data-testid="live-pill">
+            <span className="live-dot" />
+            {`Live · ${open} open`}
+          </span>
+        </div>
+        <div
           className="building"
           data-testid="building"
-          width={view.width}
-          height={view.height}
-          viewBox={`0 0 ${view.width} ${view.height}`}
-          style={{ transform: transformOf(viewport) }}
+          style={{
+            width: BUILDING.width,
+            height: BUILDING.height,
+            // The first translate keeps the stylesheet's centring; the scale then works around the building's centre.
+            transform: resting ? undefined : `translate(-50%, -50%) translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom / 100})`,
+          }}
         >
-          {view.floors.map((floor, floorIndex) => {
-            const { factory } = floors[floorIndex]!;
-            const matchCount = matchCounts[floorIndex] ?? 0;
+          {views.map(({ floor, view }, floorIndex) => {
+            const highlighted = hovered === floor.key || pointed?.floorIndex === floorIndex;
             return (
-              <g
+              <div
                 key={floor.key}
-                className={`bld-floor${matchCount > 0 ? " match" : ""}`}
+                role="presentation"
+                className={`bld-floor${highlighted ? " lift" : ""}`}
                 data-testid={`floor-${floor.key}`}
-                role="link"
-                tabIndex={0}
-                aria-label={`Floor ${floor.number}: ${factory.name}`}
-                onClick={() => open(floor.key)}
-                onKeyDown={openOnKey(floor.key)}
+                onClick={() => onOpen(floor.key)}
+                onMouseEnter={() => setHovered(floor.key)}
+                onMouseLeave={() => setHovered((current) => (current === floor.key ? null : current))}
               >
-                <polygon className="bld-side l" points={floor.left} />
-                <polygon className="bld-side r" points={floor.right} />
-                <polygon className="bld-top" points={floor.top} />
-                {floor.blocks.map((block) => (
-                  <polygon key={block.station} className={`bld-block${block.wait ? " wait" : ""}${blockFind(block)}`} data-testid={`floor-block-${floor.key}-${block.station}`} points={block.points}>
-                    <title>{block.title}</title>
-                  </polygon>
-                ))}
-                {/* After the faces and blocks and before the station targets, so a station still takes its own pointer. */}
-                <polygon className="bld-hit" data-testid={`bld-hit-${floor.key}`} points={floor.hit} />
-                {floor.blocks.map((block, blockIndex) => {
-                  if (!block.dot) return null;
-                  const cx = block.dotX.toFixed(1);
-                  const cy = block.dotY.toFixed(1);
-                  const shown = pointed?.key === floor.key && pointed.station === block.station;
-                  return (
-                    <g
-                      key={block.station}
-                      className="bld-station"
-                      data-testid={`floor-station-${floor.key}-${block.station}`}
-                      tabIndex={0}
-                      aria-label={`${block.title}: ${block.workItems.length} open`}
-                      onMouseEnter={() => setPointed({ key: floor.key, station: block.station })}
-                      onMouseLeave={() => leave(floor.key, block.station)}
-                      onFocus={() => setPointed({ key: floor.key, station: block.station })}
-                      onBlur={blur(floor.key, block.station)}
-                    >
-                      <polygon className="bld-station-hit" points={block.points} />
-                      {block.running && (
-                        <ellipse
-                          className="bld-glow"
-                          data-testid={`bld-glow-${floor.key}-${block.station}`}
-                          cx={cx}
-                          cy={cy}
-                          rx={30}
-                          ry={17}
-                          style={{ animationDelay: `${delays[floorIndex]?.[blockIndex] ?? 0}s` }}
-                        />
-                      )}
-                      <circle className={`bld-dot ${block.dot}${blockFind(block)}`} data-testid={`bld-dot-${floor.key}-${block.station}`} cx={cx} cy={cy} r={4.5} />
-                      {shown && <StationCard floorKey={floor.key} block={block} rowFind={rowFind} />}
-                    </g>
-                  );
-                })}
-                <line className="bld-tick" x1={floor.tick.x1} y1={floor.tick.y} x2={floor.tick.x2} y2={floor.tick.y} />
-                <g className="bld-label" data-testid={`floor-label-${floor.key}`} transform={`translate(${floor.label.x} ${floor.label.y})`}>
-                  <rect className="bld-letter-box" x={0} y={-10} width={20} height={20} rx={5} style={{ fill: factory.color }} />
-                  <text className="bld-letter" x={10} y={0}>
-                    {factory.letter}
-                  </text>
-                  <text className="bld-name" x={28} y={0}>
-                    <tspan data-testid={`bld-name-${floor.key}`}>{factory.name}</tspan>
-                    <tspan className="bld-open" data-testid={`bld-open-${floor.key}`} dx={8}>
-                      {floor.stats.open}
-                    </tspan>
-                    {floor.stats.needsYou > 0 && (
-                      <tspan className="bld-need" data-testid={`bld-need-${floor.key}`} dx={8}>
-                        {floor.stats.needsYou}
-                      </tspan>
-                    )}
-                    {matchCount > 0 && (
-                      <tspan className="bld-matches" data-testid={`bld-matches-${floor.key}`} dx={8}>
-                        {matchCount} found
-                      </tspan>
-                    )}
-                    {floor.stats.failed && (
-                      <tspan className="bld-fail" data-testid={`bld-fail-${floor.key}`} dx={8} aria-label="failed">
-                        ●
-                      </tspan>
-                    )}
-                  </text>
-                </g>
-              </g>
+                <svg className="bld-svg" width={BUILDING.width} height={BUILDING.height} aria-hidden="true">
+                  <g className="bld-g">
+                    <polygon className="bld-side l" points={view.left} />
+                    <polygon className="bld-side r" points={view.right} />
+                    <polygon className="bld-top" points={view.top} />
+                    {view.blocks.map((block, blockIndex) => (
+                      <Fragment key={block.station}>
+                        <polygon className="bld-block" data-testid={`bld-block-${floor.key}-${block.station}`} points={block.points} />
+                        {block.running && (
+                          <ellipse
+                            className="bld-glow"
+                            data-testid={`bld-glow-${floor.key}-${block.station}`}
+                            cx={block.dotX.toFixed(1)}
+                            cy={block.dotY.toFixed(1)}
+                            rx={30}
+                            ry={17}
+                            style={{ animationDelay: `${delays[floorIndex]?.[blockIndex] ?? 0}s` }}
+                          />
+                        )}
+                        {block.dot && (
+                          <circle
+                            className={`bld-dot ${block.dot}`}
+                            data-testid={`bld-dot-${floor.key}-${block.station}`}
+                            cx={block.dotX.toFixed(1)}
+                            cy={block.dotY.toFixed(1)}
+                            r={4.5}
+                          />
+                        )}
+                      </Fragment>
+                    ))}
+                  </g>
+                  {/* One outline for the whole floor, so moving between its faces and blocks never leaves the floor. */}
+                  <polygon className="bld-hit" data-testid={`bld-hit-${floor.key}`} points={view.hit} />
+                  {/* After this floor's outline and before the next floor's, so a higher floor still covers the target. */}
+                  {view.blocks.map((block, blockIndex) => {
+                    const on = pointed?.floorIndex === floorIndex && pointed.blockIndex === blockIndex;
+                    return (
+                      <polygon
+                        key={block.station}
+                        className={`bld-station-hit${on ? " on" : ""}`}
+                        data-testid={`floor-station-${floor.key}-${stationSlug(block.station)}`}
+                        points={block.target}
+                        onMouseEnter={() => setPointed({ floorIndex, blockIndex })}
+                        onMouseLeave={leaveTarget(floorIndex, blockIndex)}
+                      />
+                    );
+                  })}
+                  <line className="bld-tick" x1={view.tick.x1} y1={view.tick.y} x2={view.tick.x2} y2={view.tick.y} />
+                </svg>
+                <button
+                  type="button"
+                  className="bld-label"
+                  data-testid={`floor-label-${floor.key}`}
+                  style={{ left: view.label.left, top: view.label.top }}
+                >
+                  <span className="bld-num">{view.number}</span>
+                  <span className="bld-name">{floor.name}</span>
+                  {view.stats.needsYou > 0 && (
+                    <span className="bld-need" data-testid={`bld-need-${floor.key}`}>
+                      {view.stats.needsYou}
+                    </span>
+                  )}
+                  {view.stats.failed && <span className="bld-fail" data-testid={`bld-fail-${floor.key}`} />}
+                </button>
+              </div>
             );
           })}
-        </svg>
-        <ZoomControl zoom={viewport.zoom} onMinus={zoomBy.minus} onPlus={zoomBy.plus} onReset={zoomBy.reset} onFit={zoomBy.fit} />
+          {/* After every floor, so the card draws above the floors higher up. */}
+          {pointed && pointedFloor && pointedBlock && pointedBlock.workItems.length > 0 && (
+            <StationCard
+              floorKey={pointedFloor.floor.key}
+              block={pointedBlock}
+              up={pointed.floorIndex === 0}
+              cardRef={cardRef}
+              onLeave={() => setPointed(null)}
+              onWorkItem={onWorkItem}
+            />
+          )}
+        </div>
+        <ZoomControl
+          zoom={viewport.zoom}
+          onMinus={() => stepZoom(-ZOOM_STEP)}
+          onPlus={() => stepZoom(ZOOM_STEP)}
+          onReset={resetView}
+          onFit={fit}
+        />
       </div>
     </div>
   );

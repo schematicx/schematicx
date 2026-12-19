@@ -6,7 +6,6 @@ import { stationMap, type StationMap } from "../lib/stationMap";
 import { useAnswer } from "../lib/useAnswer";
 import { useFactoryLayout } from "../lib/useFactoryLayout";
 import { clampZoom, ZOOM_STEP } from "../lib/zoom";
-import { Building, type BuildingFloor } from "./Building";
 import { EditFloor, type EditSelection } from "./EditFloor";
 import { OfflineBanner } from "./OfflineBanner";
 import { StationPanel } from "./StationPanel";
@@ -15,7 +14,7 @@ import { ZoomControl } from "./ZoomControl";
 
 export interface FactoryMapPageProps {
   api: Api;
-  /** The factory to show; null shows the building of every factory when there are two or more, else the only one. */
+  /** The factory to show; null shows the first one. */
   factoryKey: string | null;
   /** The zoom in percent the map opens at; null opens it at 100%. */
   zoom?: number | null;
@@ -23,8 +22,6 @@ export interface FactoryMapPageProps {
   station?: string | null;
   /** Opens the map in edit mode, with the station panel's view; null opens the map itself. */
   edit?: EditView | null;
-  /** The find text the building opens with. */
-  find?: string;
 }
 
 /** The note after an edit left edit mode: it was saved into the folder, or opened as a pull request. */
@@ -55,8 +52,7 @@ function SavedNote({ withPanel }: { withPanel: boolean }) {
   );
 }
 
-type MapAnswer = Exclude<FactoryMapResult, { kind: "ok" }> | { kind: "ok"; map: FactoryMap; factories: FactoryWire[] } | { kind: "no-factories" }
-  | { kind: "building"; floors: BuildingFloor[] };
+type MapAnswer = Exclude<FactoryMapResult, { kind: "ok" }> | { kind: "ok"; map: FactoryMap; factories: FactoryWire[] } | { kind: "no-factories" };
 
 // Picks another factory's map; the new hash drops the zoom and the open station, which belong to the old map.
 function FactoryMenu({ name, factories }: { name: string; factories: FactoryWire[] }) {
@@ -316,24 +312,8 @@ const listedFactories = (api: Api): Promise<FactoryWire[]> =>
     () => [],
   );
 
-// GET /api/factories names no stations, so each floor's stations come from that factory's map.
-async function loadBuilding(api: Api, factories: FactoryWire[]): Promise<MapAnswer> {
-  const maps = await Promise.all(factories.map((f) => api.getFactoryMap(f.key)));
-  if (maps.some((m) => m.kind === "offline")) return { kind: "offline" };
-  // A factory whose map is gone was removed after the list was read; it gets no floor.
-  const floors = factories.flatMap((factory, i) => {
-    const map = maps[i];
-    return map?.kind === "ok" ? [{ factory, stations: map.map.stations, workItems: map.map.workItemWires }] : [];
-  });
-  return { kind: "building", floors };
-}
-
-/**
- * The map of one factory at `#overview`, asked for again every POLL_INTERVAL_MS while it is open. Without a factory or
- * an edit, two or more factories show as the building instead, finding `find`.
- */
-export function FactoryMapPage({ api, factoryKey, zoom = null, station = null, edit = null, find = "" }: FactoryMapPageProps) {
-  const startsOnBuilding = factoryKey === null && edit === null;
+/** The map of one factory at `#overview`, asked for again every POLL_INTERVAL_MS while it is open. */
+export function FactoryMapPage({ api, factoryKey, zoom = null, station = null, edit = null }: FactoryMapPageProps) {
   const load = useCallback(async (): Promise<MapAnswer> => {
     if (factoryKey !== null) {
       // The list only feeds the factory menu, so a list that can't be read leaves the map without one.
@@ -344,13 +324,11 @@ export function FactoryMapPage({ api, factoryKey, zoom = null, station = null, e
     if (list.kind === "offline") return list;
     const first = list.factories[0];
     if (first === undefined) return { kind: "no-factories" };
-    if (startsOnBuilding && list.factories.length >= 2) return loadBuilding(api, list.factories);
     const map = await api.getFactoryMap(first.key);
     return map.kind === "ok" ? { ...map, factories: list.factories } : map;
-  }, [api, factoryKey, startsOnBuilding]);
+  }, [api, factoryKey]);
   const { answer, offline, reload } = useAnswer(load, { poll: true });
   if (!answer) return offline ? <OfflineBanner /> : null;
-  if (answer.kind === "building") return <Building floors={answer.floors} zoom={zoom} find={find} />;
   if (answer.kind === "no-factories") return <NoFactory title="No factories yet" text="Add a factory to the definition and it shows here." />;
   if (answer.kind === "not-found") return <NoFactory title="No such factory" text="Check the link, or open the first factory." back />;
   return (
