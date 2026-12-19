@@ -414,10 +414,29 @@ describe("design/refs/old-client.html state set", () => {
     const { states, targets } = await loadStateSet(file);
 
     // Then
-    assert.equal(states.length, 112);
+    assert.equal(states.length, 116);
     assert.deepEqual(
       baseTargets.filter((name) => typeof targets[name] !== "function"),
       [],
+    );
+  });
+
+  test("Given the token page's states in the old client's state set When looking at their steps Then each opens its hash and waits on what the state shows", async () => {
+    // Given
+    const { states } = await loadStateSet(path.join(here, "states", "old-client.mjs"));
+
+    // When
+    const tokens = states.filter((state) => state.name === "token" || state.name.startsWith("token-"));
+
+    // Then
+    assert.deepEqual(
+      tokens.map((state) => ({ name: state.name, steps: state.steps })),
+      [
+        { name: "token", steps: [{ goto: "#token" }, { wait: "tokenCard" }] },
+        { name: "token-wrong", steps: [{ goto: "#token/state=wrong" }, { wait: "tokenError" }] },
+        { name: "token-locked", steps: [{ goto: "#token/state=locked" }, { wait: "tokenError" }] },
+        { name: "token-offline", steps: [{ goto: "#token/state=offline" }, { wait: "tokenError" }] },
+      ],
     );
   });
 

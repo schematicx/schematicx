@@ -78,3 +78,14 @@ test("Given the GitHub error line on the old Issues page When the app.html state
   // Then
   assert.deepEqual([state?.name, state?.expect, state?.exempt], ["work-items-github-error", "work-items-github-error", FRAME]);
 });
+
+test("Given the token page drawn by the design app When the app.html state set is read Then no token state is compared there", () => {
+  // Given
+  const isToken = (name) => name === "token" || name.startsWith("token-");
+
+  // When
+  const kept = states.filter((state) => isToken(state.name)).map((state) => state.name);
+
+  // Then
+  assert.deepEqual(kept, []);
+});

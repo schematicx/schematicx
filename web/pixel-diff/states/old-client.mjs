@@ -115,6 +115,8 @@ export const targets = {
   metricsMonthPrev: (page) => page.getByTestId("metrics-month-prev"),
   metricsMonthNext: (page) => page.getByTestId("metrics-month-next"),
   metricsDay: (page, _side, day) => page.getByTestId(`metrics-day-${day}`),
+  tokenCard: (page) => page.getByTestId("token-card"),
+  tokenError: (page) => page.getByTestId("token-error"),
   // Exempt regions: both pages carry these classes and test ids.
   accountAvatar: (page) => page.locator(".account .avatar"),
   accountName: (page) => page.locator(".account .account-name"),
@@ -192,7 +194,15 @@ const EXEMPT = ["accountAvatar", "accountName", "sidebarOrg"];
 // The frame alone: the sidebar, its account row and the top bar, with the page's own area below the bar exempted.
 const frameState = (name, state) => ({ ...state, name, exempt: ["pageArea"] });
 
+// Go's token sign-in, which the old client never had; the design app draws it as Go does. The wait keeps a page that
+// does not answer the hash from passing as a blank one.
+const tokenState = (name, route, wait) => ({ name, route, expect: "token-card", steps: [{ goto: route }, { wait }] });
+
 const states = [
+  tokenState("token", "#token", "tokenCard"),
+  tokenState("token-wrong", "#token/state=wrong", "tokenError"),
+  tokenState("token-locked", "#token/state=locked", "tokenError"),
+  tokenState("token-offline", "#token/state=offline", "tokenError"),
   { name: "overview-default", route: "#overview", expect: "building", steps: [{ click: "overviewButton" }] },
   {
     name: "overview-lift",
