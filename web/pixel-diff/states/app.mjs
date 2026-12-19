@@ -99,9 +99,10 @@ const LIVE = {
   },
 };
 
-// The ports of the Issues page, the work item page and its chat replaced Go's Work items, work item and chat pages, so
-// these states of the design no longer describe the client.
+// The ports of the Issues page, the work item page and its chat, and of a floor's map, replaced Go's Work items, work item
+// and chat pages and its factory map, so these states of the design no longer describe the client.
 export const REPLACED = [
+  "overview",
   "work-items",
   "work-items-search",
   "work-items-search-empty",

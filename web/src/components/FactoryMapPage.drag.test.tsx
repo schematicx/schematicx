@@ -1,9 +1,9 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { stationMap } from "../lib/stationMap";
+import { stationMap } from "../lib/editStationMap";
 import type { Answer, SentRequest } from "../lib/strictFetch";
 import type { FactoryLayout } from "../types";
-import { FULL, editServer, mountApp, mountEdit, setupMap, station } from "./FactoryMapPage.testkit";
+import { FULL, editServer, mountMap, mountEdit, setupMap, station } from "./FactoryMapPage.testkit";
 
 setupMap();
 
@@ -72,7 +72,7 @@ describe("FactoryMapPage card dragging", () => {
   it("Given the map out of edit mode When Review's card is dragged Then it stays and no PUT is sent", async () => {
     // Given
     const { server, writes } = layoutServer();
-    mountApp("#overview/factory=full", server.routes);
+    mountMap("#overview/factory=full", server.routes);
     await screen.findByTestId("station-review");
     const before = placeOf("review");
 

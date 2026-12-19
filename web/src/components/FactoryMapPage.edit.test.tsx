@@ -24,6 +24,24 @@ describe("Edit mode", () => {
     ]);
   });
 
+  it("Given the editor opened from the old floor page's Edit floor When an edited prompt is saved Then the saved note shows", async () => {
+    // Given the editor, opened by following Edit floor on Full's old floor page
+    const server = editServer();
+    mountApp("#overview/factory=full", server.routes);
+    const edit = await screen.findByTestId("edit-floor");
+    window.location.hash = edit.getAttribute("href")!;
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await screen.findByTestId("fe-changes");
+    await screen.findByTestId("station-triage");
+    typePrompt("triage", "Sort it.\n");
+
+    // When saving
+    fireEvent.click(screen.getByTestId("fe-save"));
+
+    // Then
+    expect(await screen.findByTestId("fe-saved")).toBeTruthy();
+  });
+
   it("Given Triage's panel on the map When Edit this station is followed Then edit mode opens with Triage's prompt", async () => {
     // Given Triage's panel on Full's map
     const server = editServer();

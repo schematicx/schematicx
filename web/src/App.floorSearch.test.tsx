@@ -35,7 +35,7 @@ describe("the floors", () => {
     const searchInput = () => screen.getByTestId("search-input") as HTMLInputElement;
     const search = (text: string) => fireEvent.change(searchInput(), { target: { value: text } });
 
-    it("Given mini typed into the search When the minimal floor result is clicked Then minimal's map shows with Overview the current nav row and the field is empty", async () => {
+    it("Given mini typed into the search When the minimal floor result is clicked Then minimal's map shows with no nav row current and the field is empty", async () => {
       // Given
       await mountWorld();
       search("mini");
@@ -47,8 +47,8 @@ describe("the floors", () => {
       // Then
       expect(screen.getByTestId("page-overview")).toBeTruthy();
       expect(screen.queryByTestId("building")).toBeNull();
-      expect(screen.getByTestId("page-bar").textContent).toBe("minimal");
-      expect(currentNavRows().map((row) => row.getAttribute("data-testid"))).toEqual(["nav-overview"]);
+      expect(screen.getByTestId("crumb-floor").textContent).toBe("minimal floor");
+      expect(currentNavRows()).toEqual([]);
       expect(searchInput().value).toBe("");
     });
 
@@ -93,7 +93,7 @@ describe("the floors", () => {
 
       // Then
       expect(screen.queryByTestId("building")).toBeNull();
-      expect(screen.getByTestId("page-bar").textContent).toBe("minimal");
+      expect(screen.getByTestId("crumb-floor").textContent).toBe("minimal floor");
       expect(searchInput().value).toBe("");
     });
 
@@ -280,7 +280,7 @@ describe("the floors", () => {
       await mountWorld();
 
       // Then
-      expect(screen.getByTestId("page-bar").textContent).toBe("core");
+      expect(screen.getByTestId("crumb-floor").textContent).toBe("core floor");
     });
 
     const shortcuts: { name: string; modifier: { metaKey?: boolean; ctrlKey?: boolean } }[] = [

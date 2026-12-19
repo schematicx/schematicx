@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as R
 import type { Api, FactoryMap, FactoryMapResult } from "../api";
 import type { FactoryWire, PendingEditWire } from "../types";
 import { overviewHash, overviewRouteFromHash } from "../lib/overviewRoute";
-import { stationMap, type StationMap } from "../lib/stationMap";
+import { stationMap, type StationMap } from "../lib/editStationMap";
 import { useAnswer } from "../lib/useAnswer";
-import { useFactoryLayout } from "../lib/useFactoryLayout";
+import { useFactoryLayout } from "../lib/useEditFactoryLayout";
 import { clampZoom, ZOOM_STEP } from "../lib/zoom";
 import { EditFloor, type EditSelection } from "./EditFloor";
 import { OfflineBanner } from "./OfflineBanner";
@@ -101,7 +101,8 @@ function FactoryMenu({ name, factories }: { name: string; factories: FactoryWire
   );
 }
 
-function NoFactory({ title, text, back = false }: { title: string; text: string; back?: boolean }) {
+/** The Overview without a map: no factory yet, or none with the key asked for, with a link to the first one when `back`. */
+export function NoFactory({ title, text, back = false }: { title: string; text: string; back?: boolean }) {
   return (
     <div className="ov-page" data-testid="page-overview">
       <div className="bar" data-testid="page-bar">

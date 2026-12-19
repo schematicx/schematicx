@@ -2,7 +2,7 @@ import { act, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { POLL_INTERVAL_MS } from "../App";
 import type { FactoryMapResponse } from "../types";
-import { FACTORIES, FULL, WAITING, mount, mountApp, setupMap, station, withWorkItems, workItem } from "./FactoryMapPage.testkit";
+import { FACTORIES, FULL, WAITING, mount, mountApp, mountMap, setupMap, station, withWorkItems, workItem } from "./FactoryMapPage.testkit";
 
 setupMap();
 
@@ -195,7 +195,7 @@ describe("Factory map page", () => {
     // Given
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
     let opened = false;
-    mountApp("#overview/factory=full", {
+    mountMap("#overview/factory=full", {
       "GET /api/factories/full/map": () => ({ status: 200, body: opened ? withWorkItems(workItem("w-1", "triage", "running")) : FULL }),
     });
     await screen.findByTestId("fe-map");
@@ -218,7 +218,7 @@ describe("Overview route", () => {
     "GET /api/work-items": { status: 200, body: { items: [], repos: [], factoryLabel: "factory:core", triggerLabel: "ready", github: { ok: true } } },
   };
 
-  it("Given factories full and minimal When #overview/factory=full opens Then full's map shows", async () => {
+  it("Given factories full and minimal When #overview/factory=full opens Then the old floor page shows full's map", async () => {
     // Given
     const hash = "#overview/factory=full";
 
@@ -227,11 +227,11 @@ describe("Overview route", () => {
 
     // Then
     await screen.findByTestId("fe-map");
-    expect(screen.getByTestId("page-bar").textContent).toBe("Full");
+    expect(screen.getByTestId("breadcrumb").textContent).toBe("Factory Overview›Full floor");
     expect(station("triage")).toBeTruthy();
   });
 
-  it("Given factories full and minimal When #overview/factory=minimal opens Then minimal's map shows", async () => {
+  it("Given factories full and minimal When #overview/factory=minimal opens Then the old floor page shows minimal's map", async () => {
     // Given
     const hash = "#overview/factory=minimal";
 
@@ -240,7 +240,7 @@ describe("Overview route", () => {
 
     // Then
     await screen.findByTestId("fe-map");
-    expect(screen.getByTestId("page-bar").textContent).toBe("Minimal");
+    expect(screen.getByTestId("breadcrumb").textContent).toBe("Factory Overview›Minimal floor");
     expect(station("answer")).toBeTruthy();
   });
 

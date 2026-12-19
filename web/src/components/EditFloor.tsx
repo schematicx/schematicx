@@ -6,8 +6,8 @@ import { clearKeptDraft, readKeptDraft, sameFiles, writeKeptDraft } from "../lib
 import { editOf, useDryRun, type ShownProblem } from "../lib/dryRun";
 import { overviewHash } from "../lib/overviewRoute";
 import { dragHandle, lineHandles } from "../lib/lineShape";
-import { END, stationMap, type MapArrow } from "../lib/stationMap";
-import type { FactoryLayoutState } from "../lib/useFactoryLayout";
+import { END, stationMap, type MapArrow } from "../lib/editStationMap";
+import type { FactoryLayoutState } from "../lib/useEditFactoryLayout";
 import type { EditProblemWire, SaveBy } from "../types";
 import { MAP_LEFT, type MapView } from "./StationMapView";
 import { StationEditPanel, type PanelView } from "./StationEditPanel";

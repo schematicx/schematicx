@@ -1,9 +1,9 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { stationMap } from "../lib/stationMap";
+import { stationMap } from "../lib/editStationMap";
 import type { Answer, SentRequest } from "../lib/strictFetch";
 import type { FactoryLayout, LineShape } from "../types";
-import { FULL, editServer, mountApp, mountEdit, setupMap } from "./FactoryMapPage.testkit";
+import { FULL, editServer, mountMap, mountEdit, setupMap } from "./FactoryMapPage.testkit";
 
 setupMap();
 
@@ -79,7 +79,7 @@ describe("FactoryMapPage line selection", () => {
   it("Given the map out of edit mode When the Merge to Build line is clicked Then nothing is selected", async () => {
     // Given
     const { server } = layoutServer();
-    mountApp("#overview/factory=full", server.routes);
+    mountMap("#overview/factory=full", server.routes);
     await screen.findByTestId("station-merge");
 
     // When
