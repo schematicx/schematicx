@@ -94,13 +94,15 @@ describe("check-design with a ported state", { skip: reason ? `pixel-diff tests 
   let results;
 
   // `overview` is also an app.html state, so the run shows it moved off that reference. Its route differs from its
-  // goto, so a page that opens at the route without playing the steps ends at the wrong hash.
+  // goto, so a page that opens at the route without playing the steps ends at the wrong hash. `overview-station` is on
+  // the list of names whose app.html state stays until the map's port.
   before(async () => {
     dir = mkdtempSync(path.join(tmpdir(), "pixel-diff-ported-"));
     const oldStates = path.join(dir, "old-states.mjs");
-    writeFileSync(oldStates, `export default [{ name: "overview", scene: ["agents"], route: "#issues", expect: "building", steps: [{ goto: "#overview" }] }];`);
+    const state = (name) => `{ name: "${name}", scene: ["agents"], route: "#issues", expect: "building", steps: [{ goto: "#overview" }] }`;
+    writeFileSync(oldStates, `export default [${state("overview")}, ${state("overview-station")}];`);
     const out = path.join(dir, "out");
-    result = await runCheckDesign(["--ported", "overview", "--old-states", oldStates, "--out", out]);
+    result = await runCheckDesign(["--ported", "overview,overview-station", "--old-states", oldStates, "--out", out]);
     results = JSON.parse(readFileSync(path.join(out, "results.json"), "utf8"));
   });
 
@@ -130,7 +132,7 @@ describe("check-design with a ported state", { skip: reason ? `pixel-diff tests 
 
   test("Given overview on the ported list When running check-design Then every other state is compared against app.html", () => {
     // Given
-    const others = results.filter((r) => r.state !== "overview");
+    const others = results.filter((r) => r.state !== "overview" && r.state !== "overview-station");
 
     // When
     const references = [...new Set(others.map((r) => r.reference))];
@@ -138,6 +140,17 @@ describe("check-design with a ported state", { skip: reason ? `pixel-diff tests 
     // Then
     assert.ok(others.length > 0);
     assert.deepEqual(references, ["design/refs/app.html"]);
+  });
+
+  test("Given overview-station on the ported list and still on app.html When running check-design Then it is compared against both references", () => {
+    // Given
+    const station = results.filter((r) => r.state === "overview-station");
+
+    // When
+    const references = [...new Set(station.map((r) => r.reference))].sort();
+
+    // Then
+    assert.deepEqual(references, ["design/refs/app.html", "design/refs/old-client.html"]);
   });
 
   test("Given a ported state with a scene and a goto step When running check-design Then both pages open on its scene, the live one on the old world, and end at the step's hash", () => {

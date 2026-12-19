@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import { browserUnavailable, exitDecision, loadStateSet, localLimits } from "./lib.mjs";
+import { browserUnavailable, combinedDecision, loadStateSet, localLimits } from "./lib.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -37,7 +37,14 @@ const KNOWN_DRIFT = {
   "ticket-118-agent-review-2": 0.125,
 };
 
+// Limits for app.html's states only, for a name that is also on PORTED, whose old-client state keeps the normal limit.
+const APP_ONLY_DRIFT = {
+  // Until the Overview page's port: the running station's w-11 and w-14 chips differ from the design's (0.023% in CI).
+  "overview-station": 0.035,
+};
+
 const limits = process.env.CI ? { maxMismatch: MAX_MISMATCH, perState: KNOWN_DRIFT } : localLimits(MAX_MISMATCH, KNOWN_DRIFT);
+const appOnly = process.env.CI ? APP_ONLY_DRIFT : localLimits(MAX_MISMATCH, APP_ONLY_DRIFT).perState;
 
 // Names of states in states/old-client.mjs whose screen has been ported from the old client.
 const PORTED = [
@@ -105,6 +112,10 @@ const PORTED = [
   "ticket-118-agents-banner",
 ];
 
+// Names on PORTED whose app.html state of the same name is a different screen (the factory map), so it is still compared
+// against app.html until the map's port.
+const STILL_ON_APP = ["overview-station", "overview-zoom"];
+
 const { values } = parseArgs({ options: { reference: { type: "string" }, ported: { type: "string" }, "old-states": { type: "string" }, out: { type: "string" } } });
 const comparePath = path.join(here, "compare.mjs");
 const refsDir = path.join(here, "..", "..", "design", "refs");
@@ -150,18 +161,21 @@ async function check() {
   if (values.out !== undefined) mkdirSync(values.out, { recursive: true });
   const out = values.out ?? mkdtempSync(path.join(tmpdir(), "pixel-diff-check-design-"));
   try {
-    const skip = ported.length > 0 ? ["--skip", ported.join(",")] : [];
+    const replaced = ported.filter((name) => !STILL_ON_APP.includes(name));
+    const skip = replaced.length > 0 ? ["--skip", replaced.join(",")] : [];
     const design = await compare(["--reference", reference, ...skip], path.join(out, "design"));
     if (design.code !== undefined) return design.code;
     const results = [...design.results];
+    let portedResults = [];
     if (ported.length > 0) {
       // The old client has a light theme too, so a ported state is compared in both; app.html is dark only.
       const old = await compare(["--reference", oldClient, "--states", oldStates, "--only", ported.join(","), "--theme", "both"], path.join(out, "ported"));
       if (old.code !== undefined) return old.code;
-      results.push(...old.results);
+      portedResults = old.results;
+      results.push(...portedResults);
     }
     writeFileSync(path.join(out, "results.json"), JSON.stringify(results, null, 1));
-    const decision = exitDecision(results, limits.maxMismatch, limits.perState);
+    const decision = combinedDecision(design.results, portedResults, limits.maxMismatch, limits.perState, appOnly);
     for (const line of decision.failures) console.error(line);
     return decision.code;
   } finally {

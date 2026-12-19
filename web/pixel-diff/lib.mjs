@@ -177,6 +177,14 @@ export function exitDecision(results, maxMismatch, perState = {}) {
   return { code: failures.length > 0 ? 1 : 0, failures };
 }
 
+// Decides the exit of a run against both references: designOnly adds limits that hold for the design's results only.
+export function combinedDecision(design, ported, maxMismatch, perState = {}, designOnly = {}) {
+  const fromDesign = exitDecision(design, maxMismatch, { ...perState, ...designOnly });
+  const fromPorted = exitDecision(ported, maxMismatch, perState);
+  const failures = [...fromDesign.failures, ...fromPorted.failures];
+  return { code: failures.length > 0 ? 1 : 0, failures };
+}
+
 export async function choosePort(value, pickFree) {
   return value === undefined ? await pickFree() : Number(value);
 }
