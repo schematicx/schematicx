@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -181,7 +182,7 @@ func initHome(opts initOptions, stdin io.Reader, stdout, stderr io.Writer, logge
 	}
 	fmt.Fprintf(stdout, "created database %s\n", paths.database)
 	// The token is stored now, so it is shown at once; a failed config or interrupted claude check would lose it.
-	printToken(stdout, token)
+	printToken(stdout, token, config.DefaultListen)
 	// config.yaml marks the home as set up, so it is written last: a run that fails before it can simply be retried.
 	if err := writeConfig(paths, repoConfig, definitionDir); err != nil {
 		fmt.Fprintln(stderr, err)
@@ -343,8 +344,11 @@ func replaceToken(ctx context.Context, database string, logger *slog.Logger) (st
 	return token, nil
 }
 
-func printToken(stdout io.Writer, token string) {
+// printToken prints the token and the sign-in link for a server on listen, which carries the token in its fragment so
+// it never reaches a server log.
+func printToken(stdout io.Writer, token, listen string) {
 	fmt.Fprintf(stdout, "\naccess token:\n%s\n", token)
+	fmt.Fprintf(stdout, "sign-in link:\n%s#t=%s\n", listenURL(listen), url.QueryEscape(token))
 	fmt.Fprintln(stdout, "This token isn't shown again; `schematicx token reset` makes a new one.")
 }
 
