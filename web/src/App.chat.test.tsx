@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createApi, type Fetcher } from "./api";
+import type { Fetcher } from "./api";
+import { createSnapshotApi } from "./fixtures/workItemsStreams";
 import { App } from "./App";
 import type { StreamFactory } from "./lib/feed";
 import { strictFetch, type Answer, type RouteTable, type SentRequest } from "./lib/strictFetch";
@@ -94,7 +95,7 @@ async function open(hash: string, item: Item, routes: RouteTable = {}) {
     return answer(path, init);
   };
   window.location.hash = hash;
-  render(<App api={createApi(fetcher, silentStreams)} />);
+  render(<App api={createSnapshotApi(fetcher, silentStreams)} />);
   await settle();
 }
 

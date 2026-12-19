@@ -11,6 +11,8 @@ export interface SessionControl {
   session: Session;
   /** Resolves with the token page's state after the attempt, or null once signed in. */
   signIn(token: string): Promise<TokenState | null>;
+  /** Shows the token page again, for a session the server no longer accepts. */
+  signOut(): void;
 }
 
 /** Asks the server for the session once, then signs in with a pasted token; a lock-out ends after its minutes. */
@@ -59,5 +61,7 @@ export function useSession(api: Api): SessionControl {
     [api],
   );
 
-  return { session, signIn };
+  const signOut = useCallback(() => setSession({ status: "signed-out", token: "empty" }), []);
+
+  return { session, signIn, signOut };
 }

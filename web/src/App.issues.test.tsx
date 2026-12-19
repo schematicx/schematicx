@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createApi } from "./api";
+import { createSnapshotApi } from "./fixtures/workItemsStreams";
 import { App } from "./App";
 import type { StreamFactory } from "./lib/feed";
 import { strictFetch } from "./lib/strictFetch";
@@ -40,7 +40,7 @@ async function openIssues(hash: string, items: WorkItemWire[] = ITEMS, github: W
     "GET /api/work-items": { status: 200, body: list },
     "GET /api/factories": { status: 200, body: [CORE] },
   };
-  render(<App api={createApi(strictFetch(routes), silentStreams)} />);
+  render(<App api={createSnapshotApi(strictFetch(routes), silentStreams)} />);
   await screen.findByTestId("page-issues");
 }
 

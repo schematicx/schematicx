@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { createApi } from "./api";
+import { createSnapshotApi } from "./fixtures/workItemsStreams";
 import { App } from "./App";
 import type { StreamFactory } from "./lib/feed";
 import { strictFetch, type RouteTable } from "./lib/strictFetch";
@@ -48,7 +48,7 @@ function open(hash: string) {
   };
   for (const wire of ITEMS) routes[`GET /api/work-items/${wire.id}`] = { status: 200, body: detail(wire) };
   for (const f of FACTORIES) routes[`GET /api/factories/${f.key}/map`] = { status: 404 };
-  render(<App api={createApi(strictFetch(routes), silentStreams)} />);
+  render(<App api={createSnapshotApi(strictFetch(routes), silentStreams)} />);
 }
 
 const listedPrs = () => within(screen.getByTestId("pr-list")).queryAllByTestId(/^pr-row-/).map((row) => row.dataset.testid);
@@ -125,7 +125,7 @@ describe("Pull requests across floors", () => {
     };
     for (const wire of WORLD) routes[`GET /api/work-items/${wire.id}`] = { status: 200, body: detail(wire) };
     for (const f of FLOORS) routes[`GET /api/factories/${f.key}/map`] = { status: 404 };
-    render(<App api={createApi(strictFetch(routes), silentStreams)} />);
+    render(<App api={createSnapshotApi(strictFetch(routes), silentStreams)} />);
     await screen.findByTestId("inbox-tile");
     await waitFor(() => expect(screen.getByTestId("main").childElementCount).toBeGreaterThan(0));
     if (window.location.hash.startsWith("#prs")) await screen.findByTestId("pr-list");
