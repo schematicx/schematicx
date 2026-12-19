@@ -572,9 +572,10 @@ func (r *Runner) removeWorktree(ctx context.Context, repo, ref, worktree string)
 	r.gitRemoveWorktree(ctx, clone.Path, worktree, r.Logger.With("work_item", ref))
 }
 
-// gitRemoveWorktree force-removes worktree from clone within WorktreeRemoveLimit, even after ctx is done, logging a
-// failure.
+// gitRemoveWorktree kills the processes working inside worktree, then force-removes it from clone within
+// WorktreeRemoveLimit, even after ctx is done, logging a failure.
 func (r *Runner) gitRemoveWorktree(ctx context.Context, clone, worktree string, log *slog.Logger) {
+	killProcessesIn(worktree, log)
 	limit := r.worktreeRemoveLimit()
 	ctx, cancel := r.removeLimitContext(ctx)
 	defer cancel()
