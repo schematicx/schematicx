@@ -51,7 +51,7 @@ async function mount(factories: FactoryWire[]) {
   await screen.findByTestId("inbox-tile");
 }
 
-const floorGroups = () => [...screen.getByTestId("building").querySelectorAll("[data-testid^='floor-']")].filter((el) => el.classList.contains("bld-floor"));
+const floorLabels = () => [...screen.getByTestId("building").querySelectorAll("[data-testid^='floor-label-']")];
 
 describe("#overview with one factory", () => {
   it("Given one factory from the API When #overview opens Then the building shows with exactly one floor", async () => {
@@ -63,7 +63,7 @@ describe("#overview with one factory", () => {
 
     // Then
     await screen.findByTestId("building");
-    expect(floorGroups().map((el) => el.getAttribute("data-testid"))).toEqual(["floor-core"]);
+    expect(floorLabels().map((el) => el.getAttribute("data-testid"))).toEqual(["floor-label-core"]);
   });
 
   it("Given the building with one factory When its floor is clicked Then the hash names that factory and its map shows", async () => {

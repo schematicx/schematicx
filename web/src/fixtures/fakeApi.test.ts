@@ -336,26 +336,17 @@ describe("fakeApi old world one-floor scene", () => {
     return factories.factories.map((f) => f.key);
   };
 
-  it("Given the one-floor scene When the old overview reads its factories Then only core is listed", async () => {
-    // Given
-    const scenes: OldScene[] = ["one-floor"];
+  it.each<[string, OldScene[], string[]]>([
+    ["the one-floor scene", ["one-floor"], ["core"]],
+    ["no scene", [], ["bugs", "core", "minimal"]],
+  ])("Given %s When the old overview reads its factories Then it lists %j", async (_name, scenes, expected) => {
+    // Given the scenes of the case
 
     // When
     const keys = await factoryKeys(scenes);
 
     // Then
-    expect(keys).toEqual(["core"]);
-  });
-
-  it("Given no scene When the old overview reads its factories Then all three floors are listed", async () => {
-    // Given
-    const scenes: OldScene[] = [];
-
-    // When
-    const keys = await factoryKeys(scenes);
-
-    // Then
-    expect(keys).toEqual(["bugs", "core", "minimal"]);
+    expect(keys).toEqual(expected);
   });
 
   it("Given the one-floor scene When the old overview reads core's map Then it still answers core's work items", async () => {
