@@ -9,7 +9,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const mount = () => render(<AccountMenu />);
+const mount = (onSignOut = () => {}) => render(<AccountMenu onSignOut={onSignOut} />);
 const openMenu = () => fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
 
 describe("account row", () => {
@@ -152,7 +152,7 @@ describe("menu", () => {
 });
 
 describe("keyboard", () => {
-  const items = () => screen.getAllByRole("menuitemradio");
+  const items = () => [...screen.getAllByRole("menuitemradio"), ...screen.getAllByRole("menuitem")];
 
   it("Given the closed menu When it opens Then focus moves to its first item", () => {
     // Given
@@ -255,11 +255,41 @@ describe("outside press", () => {
   });
 });
 
+describe("sign out", () => {
+  it("Given the open menu When Sign out is chosen Then onSignOut is called and the menu closes", () => {
+    // Given
+    let signedOut = 0;
+    mount(() => signedOut++);
+    openMenu();
+
+    // When
+    fireEvent.click(screen.getByRole("menuitem", { name: "Sign out" }));
+
+    // Then
+    expect(signedOut).toBe(1);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("Given the open menu When rendered Then a separator sets Sign out apart after the themes", () => {
+    // Given
+    mount();
+
+    // When
+    openMenu();
+
+    // Then
+    const menu = screen.getByRole("menu");
+    const order = [...menu.querySelectorAll("[role]")].map((el) => el.getAttribute("role"));
+    expect(order).toEqual(["menuitemradio", "menuitemradio", "menuitemradio", "separator", "menuitem"]);
+    expect(screen.getByRole("menuitem").textContent).toBe("Sign out");
+  });
+});
+
 describe("focus leaving", () => {
   const mountWithOutside = () => {
     render(
       <>
-        <AccountMenu />
+        <AccountMenu onSignOut={() => {}} />
         <button type="button">Resize sidebar</button>
       </>,
     );

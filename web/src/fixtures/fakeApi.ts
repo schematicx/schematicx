@@ -420,7 +420,8 @@ interface OldWorld {
 
 function sessionAnswers(scenes: readonly OldScene[]): RouteTable {
   const signedOut = scenes.includes("signed-out") || scenes.includes("signed-out-token");
-  return signedOut ? { "GET /api/session": { status: 401 }, "POST /api/session": { status: 401 } } : { "GET /api/session": { status: 204 } };
+  return signedOut ? { "GET /api/session": { status: 401 }, "POST /api/session": { status: 401 }, "DELETE /api/session": { status: 204 } }
+    : { "GET /api/session": { status: 204 }, "DELETE /api/session": { status: 204 } };
 }
 
 function fakeServer(route: Route, world: World, old: OldWorld = { scenes: [] }): Api {

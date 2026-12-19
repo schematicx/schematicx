@@ -108,6 +108,8 @@ export interface Api {
   /** Whether the server accepted the token; false for a refused one and for no answer. */
   signIn(token: string): Promise<boolean>;
   getSession(): Promise<SessionStatus>;
+  /** Ends the session; it resolves whether or not the server answered, as there is nothing left to do on failure. */
+  signOut(): Promise<void>;
   getWorkItems(): Promise<WorkItemsResult>;
   getWorkItem(id: string): Promise<WorkItemResult>;
   getFactories(): Promise<FactoriesResult>;
@@ -211,6 +213,15 @@ export function createApi(
       if (res.status === 204) return "signed-in";
       if (res.status === 401) return "signed-out";
       throw new UnexpectedResponseError("GET /api/session", res.status);
+    },
+
+    /** DELETE /api/session: 204, with the session cookie cleared, with or without a session. */
+    async signOut() {
+      try {
+        await fetcher("/api/session", { method: "DELETE" });
+      } catch {
+        // Signing out goes back to the sign-in screen whatever the server answered.
+      }
     },
 
     /**

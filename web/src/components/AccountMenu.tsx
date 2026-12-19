@@ -10,7 +10,7 @@ const APPEARANCES: { value: Appearance; label: string }[] = [
 
 const ACCOUNT_NAME = "Account";
 
-export function AccountMenu() {
+export function AccountMenu({ onSignOut }: { onSignOut: () => void }) {
   const [open, setOpen] = useState(false);
   const [appearance, setAppearance] = useAppearance();
   const root = useRef<HTMLDivElement>(null);
@@ -45,10 +45,10 @@ export function AccountMenu() {
     if (open && next && !root.current?.contains(next)) setOpen(false);
   };
 
-  const choose = (value: Appearance) => () => {
+  const choose = (action: () => void) => () => {
     setOpen(false);
     trigger.current?.focus();
-    setAppearance(value);
+    action();
   };
 
   return (
@@ -68,11 +68,15 @@ export function AccountMenu() {
         <div className="account-menu" role="menu" tabIndex={-1} ref={menu} onKeyDown={arrow}>
           <div className="account-label">APPEARANCE</div>
           {APPEARANCES.map(({ value, label }) => (
-            <button key={value} type="button" role="menuitemradio" aria-checked={appearance === value} className="account-item" onClick={choose(value)}>
+            <button key={value} type="button" role="menuitemradio" aria-checked={appearance === value} className="account-item" onClick={choose(() => setAppearance(value))}>
               {label}
               {appearance === value && <span className="account-check">✓</span>}
             </button>
           ))}
+          <div className="account-divider" role="separator" />
+          <button type="button" role="menuitem" className="account-item" onClick={choose(onSignOut)}>
+            Sign out
+          </button>
         </div>
       )}
     </div>
