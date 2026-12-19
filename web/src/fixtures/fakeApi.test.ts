@@ -5,6 +5,8 @@ import { fakeApi, goSampleApi, sameServer } from "./fakeApi";
 import { WORK_ITEMS } from "./sample";
 import { issueWorkItems } from "../lib/issueItems";
 import { floorPullRequestRows } from "../lib/pullRequests";
+import { addStation } from "../lib/draftMap";
+import { editBody } from "../lib/dryRun";
 import { OLD_FACTORIES, oldScenes, oldWorkItems, type OldScene } from "./oldWorld";
 
 const MOVED: FactoryLayout = { pos: { review: [40, 220] }, lines: {} };
@@ -437,6 +439,24 @@ describe("fakeApi old world definition", () => {
 
     // Then
     expect(result).toEqual({ kind: "ok", problems: [] });
+  });
+
+  it("Given core with a station added When the draft is checked Then the engine finds the added station's missing next", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview/factory=core"), ["overview"], { overviewWorld: "old" });
+    const loaded = await api.getStations("core");
+    if (loaded.kind !== "ok") throw new Error(`stations answered ${loaded.kind}`);
+    const edit = editBody(addStation(loaded.files, "core"), loaded.files);
+    if (edit === null) throw new Error("adding a station changed nothing");
+
+    // When
+    const result = await api.checkEdit("core", edit);
+
+    // Then
+    expect(result).toEqual({
+      kind: "ok",
+      problems: [{ file: "factories/core/stations/station-1.md", station: "station-1", key: "next", message: "required key is missing" }],
+    });
   });
 });
 
