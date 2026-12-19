@@ -584,3 +584,36 @@ func TestMergePR_RefusesAPRGitHubCannotMergeNowWithTheReason(t *testing.T) {
 		})
 	}
 }
+
+func TestMergePR_TellsTheSubscribersOfEveryWorkItemThatTheWorkItemChanged(t *testing.T) {
+	// Given the work item's PR #5, already merged, and a watch on every work item
+	f := mergePRFixture(t, &mergeGitHub{pull: mergePull(branch, "closed", true)}, "acme/widgets")
+	changes := watchChanges(f.runner)
+
+	// When the agent calls merge_pr, which records the PR's title and size
+	callMergePR(t, f, 5, "{}")
+
+	// Then G-1 was told as changed once
+	if diff := cmp.Diff([]string{"G-1"}, changes()); diff != "" {
+		t.Errorf("changed work items (-want +got):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_TellsTheSubscribersOfEveryWorkItemThatAHeldWorkItemsPRChanged(t *testing.T) {
+	// Given G-1 held at implement because its PR #5 changes repo.yaml, and a watch on every work item
+	gh := &mergeGitHub{
+		pull: mergePull(branch, "open", false), files: map[string]string{"main": factoryMerges},
+		changed: []map[string]string{{"filename": ".factory/repo.yaml"}},
+	}
+	f := mergePRFixture(t, gh, "acme/widgets")
+	mergeRunOnce(t, f)
+	changes := watchChanges(f.runner)
+
+	// When the runner checks the waits, reading PR #5 still open
+	checkWaits(t, f.runner)
+
+	// Then G-1 was told as changed once, for its PR's title and size
+	if diff := cmp.Diff([]string{"G-1"}, changes()); diff != "" {
+		t.Errorf("changed work items (-want +got):\n%s", diff)
+	}
+}

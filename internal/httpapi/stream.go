@@ -15,8 +15,8 @@ const snapshotDelay = 150 * time.Millisecond
 
 // workItemsStream handles GET /api/work-items/stream: server-sent events named work-items, whose data is GET
 // /api/work-items's body, with only the items of factory <key> when ?factory=<key> is given. It sends one on connect
-// and a fresh one shortly after any work item's run changes, one for a burst of changes. A stream quiet for 5 seconds
-// sends an event named ping with the data {}. The stream ends when the request ends, at shutdown too.
+// and a fresh one shortly after any work item's run changes, a work item is created or its PR is recorded, one for a
+// burst of changes. A stream quiet for 5 seconds sends an event named ping with the data {}. The stream ends when the request ends, at shutdown too.
 func (a *api) workItemsStream(w http.ResponseWriter, r *http.Request) {
 	factory := r.URL.Query().Get("factory")
 	// Subscribing before reading the snapshot means no change falls between the two.

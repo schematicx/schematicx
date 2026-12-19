@@ -307,3 +307,19 @@ func TestPollOnce_AFailedStartAfterTheStoredTickIsNotRetriedOnRestart(t *testing
 		t.Errorf("items = %+v, want none", got)
 	}
 }
+
+func TestPollOnce_TellsCreatedOfEachScheduledWorkItem(t *testing.T) {
+	// Given a sweep station on 0 9 * * * first seen on the 16th at 10:00, and a poller noting what it created
+	f := newSchedulePoller(t)
+	var created []string
+	f.poller.Created = func(workItem string) { created = append(created, workItem) }
+	f.passAt(t, at(16, 10, 0))
+
+	// When a pass runs after 09:00 on the 17th
+	f.passAt(t, at(17, 9, 1))
+
+	// Then it is told G-1 and G-2, the work items started on acme/widgets and acme/gadgets
+	if diff := cmp.Diff([]string{"G-1", "G-2"}, created); diff != "" {
+		t.Errorf("created (-want +got):\n%s", diff)
+	}
+}
