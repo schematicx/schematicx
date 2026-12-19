@@ -152,9 +152,6 @@ const isUtcTime = (value) => typeof value === "string" && UTC_TIME.test(value) &
 // The moment both pages' clocks start at for a state: its own `clock`, else `start`.
 export const stateStart = (state, start) => (state.clock === undefined ? start : Date.parse(state.clock));
 
-// `expect` is a data-testid value, or a full selector when it starts with "[".
-export const expectSelector = (expected) => (expected.startsWith("[") ? expected : `[data-testid="${expected}"]`);
-
 // CI has measured up to ×1.39 what the build agents' machine did (on x86_64); 1.5 covers that with room.
 export const CI_MISMATCH_FACTOR = 1.5;
 
@@ -177,20 +174,8 @@ export function exitDecision(results, maxMismatch, perState = {}) {
   return { code: failures.length > 0 ? 1 : 0, failures };
 }
 
-// Decides the exit of a run against both references: designOnly adds limits that hold for the design's results only.
-export function combinedDecision(design, ported, maxMismatch, perState = {}, designOnly = {}) {
-  const fromDesign = exitDecision(design, maxMismatch, { ...perState, ...designOnly });
-  const fromPorted = exitDecision(ported, maxMismatch, perState);
-  const failures = [...fromDesign.failures, ...fromPorted.failures];
-  return { code: failures.length > 0 ? 1 : 0, failures };
-}
-
 export async function choosePort(value, pickFree) {
   return value === undefined ? await pickFree() : Number(value);
-}
-
-export function designUrl(file, route) {
-  return `${pathToFileURL(file).href}?static=1${route}`;
 }
 
 // parseArgs rejects a value that starts with a dash, so "--max-mismatch -1" becomes "--max-mismatch=-1".

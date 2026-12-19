@@ -2,18 +2,12 @@
   "name": "schematicx-design",
   "private": true,
   "type": "module",
-  "description": "Design refs: React pages built into one HTML file each, screenshotted per route and compared between versions",
+  "description": "The design app, built into refs/app.html: one self-contained HTML file that web/pixel-diff compares the client against",
   "scripts": {
-    "build": "vite build",
-    "shoot": "node tools/shoot.mjs",
-    "check": "vite build && node tools/shoot.mjs",
-    "compare": "node tools/compare.mjs"
+    "build": "vite build"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "6.3.1",
-    "pixelmatch": "8.0.0",
-    "playwright": "1.66.0",
-    "pngjs": "7.0.0",
     "vite": "8.4.3",
     "vite-plugin-singlefile": "2.3.4"
   },
