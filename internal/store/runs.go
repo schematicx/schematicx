@@ -44,7 +44,7 @@ func (s *Store) QueueRun(ctx context.Context, letter string, number int, after r
 	if err != nil {
 		return 0, fmt.Errorf("queue run of %s: %w", ref, err)
 	}
-	seq, err := queueRun(ctx, New(tx), letter, number, after, at)
+	seq, err := queueRun(ctx, New(tx), letter, number, after, 0, at)
 	if err != nil {
 		return 0, errors.Join(fmt.Errorf("queue run of %s: %w", ref, err), tx.Rollback())
 	}
@@ -54,9 +54,43 @@ func (s *Store) QueueRun(ctx context.Context, letter string, number int, after r
 	return seq, nil
 }
 
-func queueRun(ctx context.Context, q *Queries, letter string, number int, after run.Status, at time.Time) (int64,
-	error,
-) {
+// QueueRetry adds a queued run, at at, to the work item letter-number when its latest main-line run is still the
+// failed run failedRunID, else answers run.ErrStatusDiffers. When text is not nil it also stores text as the work
+// item's issue title and body and marks the queued run as starting from updated issue text, in one transaction. The
+// branch keeps its name.
+func (s *Store) QueueRetry(ctx context.Context, letter string, number int, failedRunID int64, at time.Time,
+	text *run.IssueText,
+) (int64, error) {
+	ref := workitem.Ref(letter, number)
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("queue retry of %s: %w", ref, err)
+	}
+	seq, err := queueRetry(ctx, New(tx), letter, number, failedRunID, at, text)
+	if err != nil {
+		return 0, errors.Join(fmt.Errorf("queue retry of %s: %w", ref, err), tx.Rollback())
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("queue retry of %s: commit: %w", ref, err)
+	}
+	return seq, nil
+}
+
+func queueRetry(ctx context.Context, q *Queries, letter string, number int, failedRunID int64, at time.Time,
+	text *run.IssueText,
+) (int64, error) {
+	seq, err := queueRun(ctx, q, letter, number, run.Failed, failedRunID, at)
+	if err != nil || text == nil {
+		return seq, err
+	}
+	return seq, updateIssueText(ctx, q, workitem.NormalLetter(letter), number, text.Title, text.Body)
+}
+
+// queueRun queues a run after the latest main-line run when that run has status after and, unless latestID is 0, is
+// the run latestID.
+func queueRun(ctx context.Context, q *Queries, letter string, number int, after run.Status, latestID int64,
+	at time.Time,
+) (int64, error) {
 	workItemID, err := q.WorkItemIDByRef(ctx, WorkItemIDByRefParams{
 		Letter: workitem.NormalLetter(letter), Number: int64(number),
 	})
@@ -73,7 +107,7 @@ func queueRun(ctx context.Context, q *Queries, letter string, number int, after 
 	if err != nil {
 		return 0, fmt.Errorf("latest run: %w", err)
 	}
-	if run.Status(latest.Status) != after {
+	if run.Status(latest.Status) != after || (latestID != 0 && latest.ID != latestID) {
 		return 0, run.ErrStatusDiffers
 	}
 	runID, seq, err := queueAgent(ctx, q, workItemID, latest.Station, latest.AgentNumber, at)

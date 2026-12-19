@@ -109,6 +109,15 @@ func (c *Client) ListIssues(ctx context.Context, repo, state, label string, limi
 	return issues, nil
 }
 
+// Issue returns issue number of repo (owner/repo) as GitHub has it now.
+func (c *Client) Issue(ctx context.Context, repo string, number int) (Issue, error) {
+	var wire issueWire
+	if _, err := c.get(ctx, c.base()+"/repos/"+repo+"/issues/"+strconv.Itoa(number), &wire); err != nil {
+		return Issue{}, fmt.Errorf("read issue %s#%d: %w", repo, number, err)
+	}
+	return wire.issue(), nil
+}
+
 func (c *Client) base() string {
 	if c.BaseURL == "" {
 		return DefaultBaseURL
@@ -182,22 +191,26 @@ func (c *Client) getPage(ctx context.Context, pageURL string) ([]Issue, string, 
 	}
 	issues := make([]Issue, 0, len(wire))
 	for _, w := range wire {
-		labels := make([]string, 0, len(w.Labels))
-		for _, l := range w.Labels {
-			labels = append(labels, l.Name)
-		}
-		issues = append(issues, Issue{
-			Number:      w.Number,
-			Title:       w.Title,
-			Body:        w.Body,
-			State:       w.State,
-			Author:      w.User.Login,
-			CreatedAt:   w.CreatedAt,
-			Labels:      labels,
-			PullRequest: len(w.PullRequest) > 0 && string(w.PullRequest) != "null",
-		})
+		issues = append(issues, w.issue())
 	}
 	return issues, link, nil
+}
+
+func (w issueWire) issue() Issue {
+	labels := make([]string, 0, len(w.Labels))
+	for _, l := range w.Labels {
+		labels = append(labels, l.Name)
+	}
+	return Issue{
+		Number:      w.Number,
+		Title:       w.Title,
+		Body:        w.Body,
+		State:       w.State,
+		Author:      w.User.Login,
+		CreatedAt:   w.CreatedAt,
+		Labels:      labels,
+		PullRequest: len(w.PullRequest) > 0 && string(w.PullRequest) != "null",
+	}
 }
 
 // get decodes the JSON GitHub answers at getURL into into and returns the Link header, failing as send does.

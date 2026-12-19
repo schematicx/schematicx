@@ -74,6 +74,7 @@ type Run struct {
 	Model               string
 	CacheReadTokens     int64
 	CacheCreationTokens int64
+	IssueUpdated        int64
 }
 
 type RunEntry struct {

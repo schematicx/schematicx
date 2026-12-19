@@ -55,8 +55,11 @@ export type ChatEntry =
   /** `outcome` only at a station with more than one exit; `next` is the station it leads to, or "end". */
   | { kind: 'done'; label: string; text: string; outcome?: string; next?: string }
   | { kind: 'failed'; label: string; text: string }
-  /** What a held work item waited for happened: `text` is "Merged PR #12", `label` the clock time it was seen. */
-  | { kind: 'event'; event: 'merged' | 'approved' | 'replied'; pr?: number; text: string; label: string }
+  /**
+   * What a held work item waited for happened, `text` "Merged PR #12", or a retried run's issue text changed on GitHub;
+   * `label` is the clock time it was seen.
+   */
+  | { kind: 'event'; event: 'merged' | 'approved' | 'replied' | 'issue_updated'; pr?: number; text: string; label: string }
   /** What happened to a sub-issue: `text` is "Planned #12 Add the label", `label` the clock time it happened. */
   | {
       kind: 'subissue';
