@@ -235,11 +235,13 @@ type ReplyData struct {
 	At   string `json:"at"`
 }
 
-// The kinds of event entry: what a held work item waited for happened.
+// The kinds of event entry: what a held work item waited for happened, or, as a retried run's entry after its issue,
+// that the run works from issue text changed on GitHub since the run before.
 const (
-	EventMerged   = "merged"
-	EventApproved = "approved"
-	EventReplied  = "replied"
+	EventMerged       = "merged"
+	EventApproved     = "approved"
+	EventReplied      = "replied"
+	EventIssueUpdated = "issue_updated"
 )
 
 // EventData is an event entry's data: what happened that a held work item waited for, the PR it happened to, if any,
@@ -309,6 +311,14 @@ type Wait struct {
 type QueuedResume struct {
 	Session string
 	Prompt  string
+	// IssueUpdated is set when the Retry that queued the run found the issue text changed on GitHub.
+	IssueUpdated bool
+}
+
+// IssueText is an issue's title and body.
+type IssueText struct {
+	Title string
+	Body  string
 }
 
 // SpawnedBy is the agent that spawned a run: its run, station and number.

@@ -225,7 +225,9 @@ branch is kept. Like the station labels, GitHub only mirrors the store, so a fai
 
 ## Retry and replies
 
-A failed run is retried as the same agent; a waiting one goes on with the person's reply. The person replies on the
+A failed run is retried as the same agent; a waiting one goes on with the person's reply. On a retry, before the run
+starts, the engine rereads the issue's title and body from GitHub, keeping the stored text when GitHub can't be reached,
+so an issue edited to answer a stopped ticket reaches the retried run. The person replies on the
 agent's chat page (`POST /api/work-items/{id}/agents/{station}/{number}/reply`, see [web-api.md](web-api.md)). The
 engine appends the reply entry at once and starts the run again when a working slot is free, sharing `max_working`
 with queued visits, so a reply never jumps past the limit. Starting it moves the run back to `running`; the turn:

@@ -226,14 +226,21 @@ and its status goes back to `running`, when a working slot is free. A text that 
 characters, or a malformed body, answers 400; an agent that is not waiting, or whose reply is already waiting for a
 slot, answers 409 `{ "error": "not waiting for a reply" }`; an unknown work item or agent answers 404.
 
+`POST /api/work-items/{id}/retry` queues a new run of a work item whose latest run failed, and answers 204. It first
+rereads the issue's title and body from GitHub, so the new run works from the issue as it reads now; when GitHub can't
+be reached the stored text is kept and the run still starts. A work item whose latest run has not failed answers 409
+`{ "error": "only a failed work item can be retried" }`, without asking GitHub; an unknown work item answers 404.
+
 ## Entries
 
 Each entry of `run.entries` is a `RunEntryWire` with its `kind`. A codex agent's `report` call is `{ kind: "report", text }`: its progress sentence. A question the agent asked the person is
 `{ kind: "question", text, at }`: what it asked, and when. The run waits after it until the reply, which is
 `{ kind: "reply", text, at }`: what the person replied, and when. A held work item's run, done, gets one more entry when what it
-waited for happens: `{ kind: "event", event: "merged" | "approved" | "replied", pr?, at }`: what happened, the PR's
-number for a PR event, and when the engine saw it. A `replied` event at an agent station is instead the first entry of
-the run that resumes the same agent.
+waited for happens: `{ kind: "event", event: "merged" | "approved" | "replied" | "issue_updated", pr?, at }`: what
+happened, the PR's number for a PR event, and when the engine saw it. A `replied` event at an agent station is instead
+the first entry of the run that resumes the same agent. An `issue_updated` event, without a PR, is the entry after
+`issue` in a retried run whose issue title or body changed on GitHub since the run before; the client shows it as
+"Issue text updated from GitHub".
 
 ## The event stream
 

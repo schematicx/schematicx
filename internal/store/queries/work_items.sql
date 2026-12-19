@@ -27,3 +27,6 @@ SELECT last_tick FROM scheduled_ticks WHERE factory = ? AND station = ? AND repo
 -- name: SetLastTick :exec
 INSERT INTO scheduled_ticks (factory, station, repo, last_tick) VALUES (?, ?, ?, ?)
 ON CONFLICT (factory, station, repo) DO UPDATE SET last_tick = excluded.last_tick;
+
+-- name: SetWorkItemIssueText :exec
+UPDATE work_items SET title = ?, body = ? WHERE letter = ? AND number = ?;

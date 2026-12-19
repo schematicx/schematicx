@@ -114,6 +114,21 @@ func (s *Store) SetLastTick(ctx context.Context, factory, station, repo string, 
 	return nil
 }
 
+func updateIssueText(ctx context.Context, q *Queries, letter string, number int, title, body string) error {
+	err := q.SetWorkItemIssueText(ctx, SetWorkItemIssueTextParams{
+		Title: title, Body: body, Letter: letter, Number: int64(number),
+	})
+	if err != nil {
+		return fmt.Errorf("set text: %w", err)
+	}
+	if _, err := q.MarkQueuedRunIssueUpdated(ctx, MarkQueuedRunIssueUpdatedParams{
+		Letter: letter, Number: int64(number),
+	}); err != nil {
+		return fmt.Errorf("mark queued run: %w", err)
+	}
+	return nil
+}
+
 // ListWorkItems returns every work item, newest admission first.
 func (s *Store) ListWorkItems(ctx context.Context) ([]workitem.WorkItem, error) {
 	rows, err := New(s.reader).ListWorkItems(ctx)

@@ -19,6 +19,8 @@ function shownStatus(status: WorkItemWire["status"] | AgentStatusWire): WorkItem
 
 const EVENT_VERBS = { merged: "Merged", approved: "Approved", replied: "Replied on" } as const;
 
+const ISSUE_UPDATED_TEXT = "Issue text updated from GitHub";
+
 const SUBISSUE_VERBS = {
   planned: "Planned",
   started: "Started",
@@ -89,7 +91,10 @@ function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): Cha
       return { kind: "reply", text: entry.text };
     case "event": {
       const { at, kind, ...event } = entry;
-      const text = `${EVENT_VERBS[entry.event]} ${entry.pr === undefined ? "the PR" : `PR #${entry.pr}`}`;
+      const text =
+        entry.event === "issue_updated"
+          ? ISSUE_UPDATED_TEXT
+          : `${EVENT_VERBS[entry.event]} ${entry.pr === undefined ? "the PR" : `PR #${entry.pr}`}`;
       return { kind, ...event, text, label: clockText(at, timeZone) };
     }
     case "subissue": {

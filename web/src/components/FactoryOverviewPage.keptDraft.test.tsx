@@ -189,9 +189,12 @@ describe("Factory overview edit mode", () => {
       const discardButton = () => screen.getByTestId("fe-discard") as HTMLButtonElement;
       const editTriageAt25 = async () => {
         keepCoreTriageAt25();
+        const seeded = localStorage.getItem("factoryDraft.core");
         window.location.hash = "#overview/factory=core/edit/station=triage";
         mountEditable(filesFetcher());
         await waitFor(() => expect(changes()).toBe("1 station changed"));
+        // The page stores the kept draft again in its own shape; wait for that write so later reads see a settled value.
+        await waitFor(() => expect(localStorage.getItem("factoryDraft.core")).not.toBe(seeded));
       };
 
       it("Given edit mode with 0 stations changed When the edit toolbar shows Then Discard changes is disabled", async () => {
