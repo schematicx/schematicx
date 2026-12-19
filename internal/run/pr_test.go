@@ -463,6 +463,14 @@ func TestOpenPR_FallsBackToTheImplementsBodyWhenClaudeFails(t *testing.T) {
 		{name: "claude exits 1", script: "echo partial; exit 1"},
 		{name: "claude runs past the limit", script: "echo partial; sleep 30"},
 		{name: "claude writes nothing", script: "printf '\\n'"},
+		{
+			name:   "claude writes a tool call",
+			script: `printf '%s\n' '<invoke name="Bash"><parameter name="command">git log main..HEAD</parameter></invoke>'`,
+		},
+		{name: "claude writes an invoke tag", script: `printf '%s\n' 'Adds a label. <invoke name="Bash">'`},
+		{name: "claude writes a parameter tag", script: `printf '%s\n' 'Adds a label. <parameter name="command">'`},
+		{name: "claude writes a function_calls tag", script: `printf '%s\n' 'Adds a label. <function_calls>'`},
+		{name: "claude writes an antml prefix", script: `printf '%s\n' 'Adds a label. antml:invoke'`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

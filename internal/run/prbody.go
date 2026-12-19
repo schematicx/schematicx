@@ -83,7 +83,22 @@ func (r *Runner) prSummary(ctx context.Context, in prSummaryInput, log *slog.Log
 	if summary == "" {
 		return "", errors.New("claude wrote no summary")
 	}
+	if holdsToolCallMarkup(summary) {
+		return "", errors.New("claude wrote tool-call markup instead of a summary")
+	}
 	return summary, nil
+}
+
+// toolCallMarkers are traces of a tool call that claude wrote out as text, which no PR summary may hold.
+var toolCallMarkers = []string{"<invoke", "<parameter", "<function_calls>", "antml:"}
+
+func holdsToolCallMarkup(summary string) bool {
+	for _, m := range toolCallMarkers {
+		if strings.Contains(summary, m) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *Runner) prSummaryPrompt(in prSummaryInput, diff string) string {
