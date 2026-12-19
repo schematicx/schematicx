@@ -51,7 +51,6 @@ import "./styles/token.css";
 import "./styles/work-item.css";
 import "./styles/go-map.css";
 import "./styles/edit.css";
-import "./styles/metrics.css";
 
 export { POLL_INTERVAL_MS } from "./lib/useAnswer";
 
@@ -519,14 +518,23 @@ function Chat({ api, id, agent: param, trail, scrollTo }: ChatProps) {
   );
 }
 
-// The page waits for the usage instead of showing "No merged PRs" until it comes.
-function Metrics({ usage }: { usage: Usage }) {
+// The page waits for the usage instead of showing "No merged PRs" until it comes. A factory the factories list has not
+// named (yet) gets no colour.
+function Metrics({ usage, lists }: { usage: Usage; lists: Lists }) {
   if (usage === NO_USAGE) return null;
   const route = metricsRouteFromHash(window.location.hash) ?? METRICS_START;
+  const listed = lists.factories.answer?.factories ?? [];
+  const floors = usage.factories.map((f) => ({
+    key: f.key,
+    name: f.name,
+    letter: f.letter,
+    color: listed.find((l) => l.key === f.key)?.color ?? "",
+    stations: f.stations.map((name) => ({ name, title: stationTitle(name) })),
+  }));
   return (
     <MetricsPage
       prs={usage.pullRequests}
-      factories={usage.factories}
+      floors={floors}
       route={route}
       onRoute={(next) => {
         window.location.hash = metricsHash(next);
@@ -553,7 +561,7 @@ interface PageProps {
 function Page({ api, lists, route, usage, activityBack, buildingBack, buildingViewport, activityEvents }: PageProps) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const editorOpen = useEditorOpen();
-  if (route.page === "metrics") return <Metrics usage={usage} />;
+  if (route.page === "metrics") return <Metrics usage={usage} lists={lists} />;
   if (route.page === "issues") return <Issues lists={lists} />;
   if (route.page === "prs") return <PullRequests lists={lists} />;
   if (route.page === "activity") return <Activity events={activityEvents} lists={lists} />;
@@ -664,13 +672,12 @@ function pageTitle(route: Route): string | null {
     case "overview":
     case "work-item":
       return null;
-    case "metrics":
-      return "Metrics";
     case "issues":
       return "Issues";
     case "prs":
       return "Pull requests";
     case "activity":
+    case "metrics":
     case "inbox":
       return null;
     default:

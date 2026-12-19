@@ -103,7 +103,7 @@ describe("the usage fixture", () => {
     // Then
     const pr = prs.find((p) => p.ref === ref)!;
     const merged = new Date(pr.mergedAt);
-    expect([pr.title, pr.factory, pr.changedLines, merged.getMonth(), merged.getDate()]).toEqual(["Fix a typo in the retry log", "bugs", 1, 10, 18]);
+    expect([pr.title, pr.floor, pr.changedLines, merged.getMonth(), merged.getDate()]).toEqual(["Fix a typo in the retry log", "bugs", 1, 10, 18]);
     expect(tokens(pr)).toBeCloseTo(707_000);
   });
 
@@ -117,7 +117,7 @@ describe("the usage fixture", () => {
     // Then
     const pr = prs.find((p) => p.ref === ref)!;
     const merged = new Date(pr.mergedAt);
-    expect([pr.title, pr.factory, pr.changedLines, merged.getMonth(), merged.getDate()]).toEqual(["Rewrite the invoice engine", "core", 7000, 10, 20]);
+    expect([pr.title, pr.floor, pr.changedLines, merged.getMonth(), merged.getDate()]).toEqual(["Rewrite the invoice engine", "core", 7000, 10, 20]);
     expect(tokens(pr)).toBeCloseTo(10_500_000);
   });
 
@@ -130,7 +130,7 @@ describe("the usage fixture", () => {
 
     // Then
     const added = prs.filter((p) => p.number >= 2003);
-    expect(added.map((p) => [p.factory, new Date(p.mergedAt).getDate(), p.changedLines, perHundred(p)])).toEqual([
+    expect(added.map((p) => [p.floor, new Date(p.mergedAt).getDate(), p.changedLines, perHundred(p)])).toEqual([
       ["core", 21, 90, 38_000],
       ["core", 21, 107, 45_000],
       ["core", 21, 124, 52_000],
@@ -215,13 +215,13 @@ describe("the Metrics page on the fixtures", () => {
 
   it("Given the Metrics page opened on a factory When the sidebar's Metrics row is clicked Then the filters reset to the last 2 weeks of every factory", async () => {
     // Given
-    await open("#metrics/factory=bugs/period=7d");
+    await open("#metrics/floor=bugs/period=7d");
 
     // When
     await clickMetricsRow();
 
     // Then
-    await vi.waitFor(() => expect(screen.getByTestId("metrics-factory").getAttribute("aria-label")).toBe("Factory: All"));
+    await vi.waitFor(() => expect(screen.getByTestId("metrics-floor").getAttribute("aria-label")).toBe("Floor: All"));
     expect(screen.getByTestId("metrics-count").textContent).toBe("154");
   });
 
