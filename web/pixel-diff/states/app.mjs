@@ -120,6 +120,8 @@ export const targets = {
   workItemOutput: (page) => page.getByTestId("work-item-output"),
   savedBanner: (page) => page.getByTestId("fe-saved"),
   floorCrumb: (page) => page.getByTestId("crumb-factory"),
+  fullFloorCrumb: (page) => page.locator(".top-bar").getByText("Full floor", { exact: true }),
+  triageStartsOnReady: (page) => page.getByText("factory:ready", { exact: true }),
   // Exempt regions: both pages carry these classes and test ids.
   accountAvatar: (page) => page.locator(".account .avatar"),
   accountName: (page) => page.locator(".account .account-name"),
@@ -216,12 +218,14 @@ const states = [
     { goto: "#work-item/w-13/back=overview/factory=full" },
     { wait: "floorCrumb" },
   ]),
-  // The old world has no Full floor, so core's Triage stands in for Full's.
-  goScreen("edit-saved", "#overview/factory=core/saved/station=triage", "fe-saved", [
-    { goto: "#overview/factory=core/saved" },
+  // Go's own Full floor, which the old world lacks, so both pages show Go's floors for it.
+  goScreen("edit-saved", "#overview/factory=full/saved/station=triage", "fe-saved", [
+    { goto: "#overview/factory=full/saved" },
+    { wait: "fullFloorCrumb" },
     { click: "stationCard", arg: "triage" },
+    { wait: "triageStartsOnReady" },
     { wait: "savedBanner" },
-  ]),
+  ], { scene: ["go-full"] }),
   tokenState("token", "#token", "tokenCard"),
   tokenState("token-wrong", "#token/state=wrong", "tokenError"),
   tokenState("token-locked", "#token/state=locked", "tokenError"),

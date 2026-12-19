@@ -4,7 +4,7 @@ import { StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "../App";
 import { parseRoute } from "../router";
-import { fakeApi, sameServer, SIGN_IN_STATES } from "./fakeApi";
+import { fakeApi, overviewWorldOf, sameServer, SIGN_IN_STATES } from "./fakeApi";
 import { pageTheme } from "../lib/theme";
 import { writeKeptDraft } from "../lib/draftStore";
 import type { Route } from "../router";
@@ -58,8 +58,7 @@ function keepDraft(route: Route) {
 
 // `?scene=a,b` varies the old world on #issues, #inbox and #prs, as the old fixture page's scenes vary its world.
 const scenes = oldScenes(window.location.search);
-// `?world=old` puts the building and floors in the old world too, as the compare asks.
-const overviewWorld = new URLSearchParams(window.location.search).get("world") === "old" ? "old" : "go";
+const overviewWorld = overviewWorldOf(window.location.search);
 // As on the old fixture page, a run the old world starts with the page starts when the page loaded.
 const pageStart = new Date().toISOString();
 

@@ -3,7 +3,7 @@ import { sampleHistory } from "./activity";
 import { sampleUsage } from "./usage";
 import { createdFactory, editedFactory, MOVED_LAYOUT, openPullRequestRefusal, SHAPED_LAYOUT, stationFiles } from "./definitions";
 import type { Snapshot } from "../types";
-import { FACTORIES, snapshot, split, StartedWorkItems, threadScript, UnknownFactoryError, wire, type Scene, type Scripted, type StartRequest } from "./world";
+import { factoriesOf, snapshot, split, StartedWorkItems, threadScript, UnknownFactoryError, wire, type Scene, type Scripted, type StartRequest } from "./world";
 
 type Listener = (event: { data?: string }) => void;
 
@@ -118,7 +118,7 @@ export function fixtureFetcher(scenes: readonly Scene[] = [], pending: readonly 
     const startIn = /^\/api\/factories\/([^/]+)\/work-items$/.exec(url.pathname);
     if (startIn !== null && init?.method === "POST") {
       const key = decodeURIComponent(startIn[1]!);
-      if (!FACTORIES.some((f) => f.key === key)) return Promise.resolve(json({ status: 404, message: `no factory '${key}'` }, 404));
+      if (!factoriesOf(scenes).some((f) => f.key === key)) return Promise.resolve(json({ status: 404, message: `no factory '${key}'` }, 404));
       const result = started.start(key, JSON.parse(String(init.body)) as StartRequest, FIXTURE_REPOS[0]!, Date.now());
       return Promise.resolve("id" in result ? json(result, 201) : json({ status: 400, message: result.refused }, 400));
     }
@@ -131,7 +131,7 @@ export function fixtureFetcher(scenes: readonly Scene[] = [], pending: readonly 
     if (/^\/api\/factories\/[^/]+\/edits$/.test(url.pathname) && init?.method === "POST") {
       return Promise.resolve(json(editedFactory(opened++), 201));
     }
-    if (url.pathname === "/api/factories") return Promise.resolve(json(FACTORIES));
+    if (url.pathname === "/api/factories") return Promise.resolve(json(factoriesOf(scenes)));
     if (url.pathname === "/api/activity") return Promise.resolve(json(sampleHistory(startedAt)));
     if (url.pathname === "/api/usage") return Promise.resolve(json(sampleUsage(startedAt, FIXTURE_REPOS[0]!)));
     const stationsOf = /^\/api\/factories\/([^/]+)\/stations$/.exec(url.pathname);

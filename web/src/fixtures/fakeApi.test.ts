@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseRoute } from "../router";
 import type { FactoryLayout } from "../types";
-import { fakeApi, goSampleApi, sameServer } from "./fakeApi";
+import { fakeApi, goSampleApi, overviewWorldOf, sameServer } from "./fakeApi";
 import { WORK_ITEMS } from "./sample";
 import { issueWorkItems } from "../lib/issueItems";
 import { floorPullRequestRows } from "../lib/pullRequests";
@@ -703,5 +703,29 @@ describe("fakeApi on one of Go's sample work items in the old world", () => {
 
     // Then
     expect(factories.kind === "ok" && factories.factories.map((f) => f.key)).toEqual(OLD_FACTORIES.map((f) => f.key));
+  });
+});
+
+describe("overviewWorldOf", () => {
+  it("Given the old world asked for When the go-full scene is not named Then the floors answer the old world", () => {
+    // Given
+    const search = "?scene=empty&world=old";
+
+    // When
+    const world = overviewWorldOf(search);
+
+    // Then
+    expect(world).toBe("old");
+  });
+
+  it("Given the old world asked for When the go-full scene is named Then the floors answer Go's sample with its Full floor", async () => {
+    // Given
+    const server = fakeApi(parseRoute("#overview/factory=full/saved"), [], { overviewWorld: overviewWorldOf("?scene=go-full&world=old") });
+
+    // When
+    const map = await server.getFactoryMap("full");
+
+    // Then
+    expect(map.kind === "ok" && map.map.name).toBe("Full");
   });
 });

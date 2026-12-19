@@ -415,6 +415,16 @@ export function fakeApi(route: Route, scenes: readonly OldScene[] = [], { overvi
   return old ? fakeServer(route, "old", { scenes, pageStart }) : fakeServer(route, "go");
 }
 
+/**
+ * The world the building and floors answer for a fixtures page's query: `?world=old` asks for the old world, as the
+ * compare does, but the `go-full` scene keeps Go's sample, whose Full floor the old world lacks.
+ */
+export function overviewWorldOf(search: string): World {
+  const query = new URLSearchParams(search);
+  const goFull = (query.get("scene") ?? "").split(",").includes("go-full");
+  return query.get("world") === "old" && !goFull ? "old" : "go";
+}
+
 /** How fakeApi's old world is asked for beyond its scenes. */
 export interface FakeApiOptions {
   overviewWorld?: World;

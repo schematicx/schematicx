@@ -2,6 +2,8 @@ import type { AgentState, AgentView, ChatEvent, Factory, FinalStation, PullReque
 
 import { startsManually } from "../lib/draftProblems";
 
+import { GO_FACTORIES, GO_FLOORS } from "./goFloors";
+
 export { CORE_LAYOUT, stationFiles } from "./definitions";
 
 // The design prototype's mock world (factory.html, prototype 4), as the API would send it: five work items, the same
@@ -288,10 +290,10 @@ const CLOSED: WorkItem = workItem({
 // others core.
 export type Scene =
   | "every" | "spec-pr" | "done" | "between" | "long" | "prs-only" | "overview" | "held" | "held-running" | "closed" | "layout" | "layout-moved" | "agents" | "run-started" | "spawns"
-  | "spawns-running" | "spawns-queued" | "spawns-back" | "empty";
+  | "spawns-running" | "spawns-queued" | "spawns-back" | "empty" | "go-full";
 export const SCENES: readonly Scene[] = [
   "every", "spec-pr", "done", "between", "long", "prs-only", "overview", "held", "held-running", "closed", "layout", "layout-moved", "agents", "run-started", "spawns",
-  "spawns-running", "spawns-queued", "spawns-back", "empty",
+  "spawns-running", "spawns-queued", "spawns-back", "empty", "go-full",
 ];
 
 // The five open work items of design 04: #42, #140, #39, #118 and #135.
@@ -340,6 +342,7 @@ function withScene(workItems: WorkItem[], scene: Scene): WorkItem[] {
     case "spawns-running":
     case "spawns-queued":
     case "spawns-back":
+    case "go-full":
       return workItems;
     case "overview":
       return workItems.filter((t) => OVERVIEW_OPEN.includes(t.id));
@@ -357,7 +360,7 @@ const startedWith = (t: WorkItem, pageStart: number): WorkItem => ({
   agents: t.agents.map((a) => (a.startedAt === PAGE_START ? { ...a, startedAt: pageStart } : a)),
 });
 
-// The factories the engine lists, ordered by key as `GET /api/factories` does.
+// The factories the engine lists, ordered by key as `GET /api/factories` does; `factoriesOf` swaps in Go's for `go-full`.
 export const FACTORIES: Factory[] = [
   { key: "bugs", name: "bugs", letter: "B", color: "oklch(0.66 0.15 30)" },
   { key: "core", name: "core", letter: "C", color: "oklch(0.68 0.12 230)" },
@@ -522,6 +525,11 @@ export class UnknownFactoryError extends Error {
  * engine answers 404.
  */
 export function snapshot(scenes: readonly Scene[], pageStart: number, factory = "core"): Snapshot {
+  if (scenes.includes("go-full")) {
+    const floor = GO_FLOORS[factory];
+    if (floor === undefined) throw new UnknownFactoryError(factory);
+    return floor;
+  }
   if (!FACTORIES.some((f) => f.key === factory)) throw new UnknownFactoryError(factory);
   if (factory === "core") {
     const workItems = scenes.reduce((acc, scene) => withScene(acc, scene), WORK_ITEMS).map((t) => startedWith(t, pageStart));
@@ -531,6 +539,9 @@ export function snapshot(scenes: readonly Scene[], pageStart: number, factory = 
   const workItems = (scenes.includes("empty") ? [] : listed).map((t) => startedWith(t, pageStart));
   return { stations: MINIMAL_STATIONS, edges: MINIMAL_EDGES, final: FINAL, workItems };
 }
+
+/** The factories `GET /api/factories` lists in a world varied by `scenes`. */
+export const factoriesOf = (scenes: readonly Scene[]): Factory[] => (scenes.includes("go-full") ? GO_FACTORIES : FACTORIES);
 
 /** The fields of `POST /api/factories/{key}/work-items`. */
 export interface StartRequest {
