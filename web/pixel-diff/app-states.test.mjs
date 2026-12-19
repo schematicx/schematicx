@@ -24,15 +24,15 @@ test("Given the frame exemptions When their targets are looked up Then each name
   assert.deepEqual(unknown, []);
 });
 
-test("Given the edit states When their exemptions are read Then the edit tip stays exempt beside the frame", () => {
+test("Given the states the definition editor's port replaced When the app.html state set is read Then none of them is in it", () => {
   // Given
-  const edit = states.find((state) => state.name === "edit");
+  const isEdit = (name) => name === "edit" || name.startsWith("edit-");
 
   // When
-  const exempt = edit?.exempt;
+  const kept = states.filter((state) => isEdit(state.name)).map((state) => state.name);
 
   // Then
-  assert.deepEqual(exempt, ["sidebar", "top-bar", "tip"]);
+  assert.deepEqual(kept, []);
 });
 
 test("Given the states the Issues page's port replaced When the app.html state set is read Then none of them is in it", () => {

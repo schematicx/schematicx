@@ -63,7 +63,6 @@ export const EXPECT = {
 
 export const targets = {
   testid: (page, _side, id) => page.getByTestId(id),
-  tip: (page) => page.getByTestId("fe-tip"),
   sidebar: (page) => page.locator('[data-testid="sidebar"], nav.sidebar'),
   "top-bar": (page) => page.locator('[data-testid="page-bar"], [data-testid="breadcrumb"], [data-testid="top-bar"]'),
 };
@@ -71,35 +70,9 @@ export const targets = {
 // The sidebar and top bar become the old client's frame, which the design does not draw, so no state compares them.
 export const FRAME = ["sidebar", "top-bar"];
 
-// The edit tip is the client's own wording until the map's lines and drag are built, so it is not compared.
-const TIP = ["tip"];
-const click = (id) => ({ click: "testid", arg: id });
-
-// What the live page does to reach a state the design opens by its hash alone. The fixtures keep the drafts that
-// `draft=<name>` and `draft-dropped` name, and the fake server answers edits as `refusal` and `pending` say.
-const LIVE = {
-  edit: { exempt: TIP },
-  "edit-layout-moved": { exempt: TIP },
-  "edit-line-selected": { exempt: TIP },
-  "edit-line-shaped": { exempt: TIP },
-  "edit-prompt": { exempt: TIP },
-  "edit-station": { exempt: TIP },
-  "edit-triage": { exempt: TIP },
-  "edit-wait": { exempt: TIP },
-  "edit-all-tools": { exempt: TIP },
-  "edit-connect": { exempt: TIP },
-  "edit-raw": { exempt: TIP },
-  "edit-problems": { exempt: TIP, steps: [click("fe-problems")] },
-  "edit-change": { exempt: TIP, steps: [click("fe-save")] },
-  "edit-minimal": { exempt: TIP },
-  "edit-added": { exempt: TIP, steps: [click("fe-discard")] },
-  "edit-saved": {
-    steps: [click("station-panel-edit"), click("fe-prompt-edit"), { type: "Sort the issue.", into: "testid", arg: "fe-prompt-text" }, click("fe-save")],
-  },
-};
-
-// The ports of the Issues page, the work item page and its chat, and of a floor's map, replaced Go's Work items, work item
-// and chat pages and its factory map, so these states of the design no longer describe the client.
+// The ports of the Issues page, the work item page and its chat, of a floor's map and of its edit mode, replaced Go's Work
+// items, work item and chat pages, its factory map and its definition editor, so these states of the design no longer
+// describe the client.
 export const REPLACED = [
   "overview",
   "overview-station",
@@ -113,6 +86,25 @@ export const REPLACED = [
   "work-item-running-chat",
   "work-item-done-chat",
   "work-item-failed-chat",
+  "edit",
+  "edit-layout-moved",
+  "edit-wait",
+  "edit-terminal",
+  "edit-line-selected",
+  "edit-line-shaped",
+  "edit-station",
+  "edit-triage",
+  "edit-prompt",
+  "edit-raw",
+  "edit-all-tools",
+  "edit-connect",
+  "edit-added",
+  "edit-problems",
+  "edit-change",
+  "edit-pending",
+  "edit-minimal",
+  // The old editor's local checks read the old definition format, so they flag Go's Full and its Save stays disabled.
+  "edit-saved",
 ];
 
 // A route's `clock` fixes both pages' time for its state, so date-bound samples such as the Metrics page's hold still.
@@ -122,6 +114,5 @@ export default routes.filter((route) => !REPLACED.includes(route.name)).map((rou
   expect: EXPECT[route.name],
   steps: [],
   ...(route.clock === undefined ? {} : { clock: route.clock }),
-  ...LIVE[route.name],
-  exempt: [...FRAME, ...(LIVE[route.name]?.exempt ?? [])],
+  exempt: FRAME,
 }));
