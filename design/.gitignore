@@ -1,10 +1,6 @@
-# Only text is committed: src/, routes.json, refs/app.html and the change briefs.
-# Screenshots and compare reports are built locally or in CI (PNGs add about 4 MB per ref).
+# Only text is committed: src/, refs/app.html and the change briefs.
 node_modules/
-shots/
 changes/*
 !changes/*/
 changes/*/*
 !changes/*/BRIEF.md
-# Modified copies of refs/app.html that web/pixel-diff/check-design.test.mjs writes and removes.
-.check-design-*/

@@ -10,7 +10,7 @@ import { browserUnavailable } from "./lib.mjs";
 
 const run = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
-const oldClient = path.join(here, "..", "..", "design", "refs", "old-client.html");
+const design = path.join(here, "..", "..", "design", "refs", "app.html");
 const FRAME_STATES = ["frame-issues", "frame-overview", "frame-metrics"];
 
 const reason = await browserUnavailable(here);
@@ -40,11 +40,11 @@ describe("frame states", { skip: reason ? `frame state tests did NOT run: ${reas
   ];
 
   for (const [index, bar] of changedBars.entries()) {
-    test(`Given an old client whose top bar is ${bar.name} When comparing the frame states at the normal limit Then each of them fails`, async () => {
+    test(`Given a design app whose top bar is ${bar.name} When comparing the frame states at the normal limit Then each of them fails`, async () => {
       // Given
-      const reference = path.join(dir, `old-client-${index}.html`);
-      writeFileSync(reference, readFileSync(oldClient, "utf8").replace("</head>", `<style>${bar.css}</style></head>`));
-      const states = path.join(here, "states", "old-client.mjs");
+      const reference = path.join(dir, `app-${index}.html`);
+      writeFileSync(reference, readFileSync(design, "utf8").replace("</head>", `<style>${bar.css}</style></head>`));
+      const states = path.join(here, "states", "app.mjs");
 
       // When
       const result = await runCompare(["--reference", reference, "--states", states, "--only", FRAME_STATES.join(","), "--max-mismatch", "0.02", "--out", path.join(dir, `out-${index}`)]);

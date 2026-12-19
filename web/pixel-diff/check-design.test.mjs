@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { browserUnavailable } from "./lib.mjs";
+import { designDecision, KNOWN_DRIFT, MAX_MISMATCH } from "./check-design.mjs";
+import { browserUnavailable, loadStateSet } from "./lib.mjs";
 
 const run = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
-const designDir = path.resolve(here, "..", "..", "design");
 
 const reason = await browserUnavailable(here);
 if (reason) console.error(`\n!!! The check-design browser test did NOT run: ${reason}. !!!\n`);
@@ -58,141 +58,68 @@ describe("check-design without Chromium", () => {
   }
 });
 
-describe("check-design ported list", () => {
-  test("Given a ported name the old client's state set lacks When running check-design Then it fails with a message naming it", async () => {
-    // Given
-    const args = ["--ported", "no-such-old-state"];
+describe("check-design arguments", () => {
+  for (const flag of ["--ported", "--old-states"]) {
+    test(`Given ${flag}, which picked a second reference, When running check-design Then it exits with the usage error code 2 naming it`, async () => {
+      // Given
+      const args = [flag, "overview"];
 
-    // When
-    const result = await runCheckDesign(args);
+      // When
+      const result = await runCheckDesign(args);
 
-    // Then
-    assert.equal(result.code, 1, result.stderr);
-    assert.match(result.stderr, /ported list names states .*old-client\.mjs lacks: no-such-old-state\./);
-  });
-
-  test("Given the old client's state set without frame-metrics When running check-design on its own ported list Then it fails naming frame-metrics", async () => {
-    // Given
-    const dir = mkdtempSync(path.join(tmpdir(), "pixel-diff-old-states-"));
-    const oldStates = path.join(dir, "old-client.mjs");
-    const real = JSON.stringify(path.join(here, "states", "old-client.mjs"));
-    writeFileSync(oldStates, `import states, { targets } from ${real};\nexport { targets };\nexport default states.filter((s) => s.name !== "frame-metrics");\n`);
-
-    // When
-    const result = await runCheckDesign(["--old-states", oldStates]);
-    rmSync(dir, { recursive: true, force: true });
-
-    // Then
-    assert.equal(result.code, 1, result.stderr);
-    assert.match(result.stderr, /ported list names states .*old-client\.mjs lacks: frame-metrics\./);
-  });
+      // Then
+      assert.equal(result.code, 2, result.stderr);
+      assert.ok(result.stderr.includes(flag), result.stderr);
+    });
+  }
 });
 
-describe("check-design with a ported state", { skip: reason ? `pixel-diff tests did NOT run: ${reason}` : false }, () => {
-  let dir;
-  let result;
-  let results;
+describe("check-design decision", () => {
+  // Every state of app.html at exactly its CI limit, in both themes.
+  const atLimits = async () => {
+    const { states } = await loadStateSet(path.join(here, "states", "app.mjs"));
+    return states.flatMap((state) =>
+      ["dark", "light"].map((theme) => ({ state: state.name, theme, mismatch: KNOWN_DRIFT[state.name] ?? MAX_MISMATCH, reference: "design/refs/app.html" })),
+    );
+  };
 
-  // `overview` is also an app.html state, so the run shows it moved off that reference. Its route differs from its
-  // goto, so a page that opens at the route without playing the steps ends at the wrong hash.
-  before(async () => {
-    dir = mkdtempSync(path.join(tmpdir(), "pixel-diff-ported-"));
-    const oldStates = path.join(dir, "old-states.mjs");
-    const state = (name) => `{ name: "${name}", scene: ["agents"], route: "#issues", expect: "building", steps: [{ goto: "#overview" }] }`;
-    writeFileSync(oldStates, `export default [${state("overview")}];`);
-    const out = path.join(dir, "out");
-    result = await runCheckDesign(["--ported", "overview", "--old-states", oldStates, "--out", out]);
-    results = JSON.parse(readFileSync(path.join(out, "results.json"), "utf8"));
-  });
-
-  after(() => rmSync(dir, { recursive: true, force: true }));
-
-  test("Given overview on the ported list When running check-design Then overview is compared against old-client.html only", () => {
+  test("Given every state of app.html at its CI limit When deciding on CI Then the run passes", async () => {
     // Given
-    const overview = results.filter((r) => r.state === "overview");
+    const results = await atLimits();
 
     // When
-    const references = [...new Set(overview.map((r) => r.reference))];
+    const decision = designDecision(results, { ci: true });
 
     // Then
-    assert.deepEqual(references, ["design/refs/old-client.html"]);
+    assert.deepEqual(decision, { code: 0, failures: [] });
   });
 
-  test("Given overview on the ported list When running check-design Then overview is compared in dark and in light", () => {
+  test("Given every state at its CI limit but edit-connect's light result just above its own When deciding on CI Then the run fails on that result alone", async () => {
     // Given
-    const overview = results.filter((r) => r.state === "overview");
+    const results = await atLimits();
+    const raised = results.find((r) => r.state === "edit-connect" && r.theme === "light");
+    raised.mismatch = 1.25;
 
     // When
-    const themes = overview.map((r) => r.theme).sort();
+    const decision = designDecision(results, { ci: true });
 
     // Then
-    assert.deepEqual(themes, ["dark", "light"]);
+    assert.deepEqual(decision, { code: 1, failures: ["FAIL light edit-connect 1.25% against design/refs/app.html"] });
   });
 
-  test("Given overview on the ported list When running check-design Then every other state is compared against app.html", () => {
+  test("Given inbox at the CI limit When deciding off CI Then the run fails, as the local limit is lower", () => {
     // Given
-    const others = results.filter((r) => r.state !== "overview");
+    const results = [{ state: "inbox", theme: "dark", mismatch: MAX_MISMATCH, reference: "design/refs/app.html" }];
 
     // When
-    const references = [...new Set(others.map((r) => r.reference))];
+    const decision = designDecision(results, { ci: false });
 
     // Then
-    assert.ok(others.length > 0);
-    assert.deepEqual(references, ["design/refs/app.html"]);
-  });
-
-  test("Given a ported state with a scene and a goto step When running check-design Then both pages open on its scene, the live one on the old world, and end at the step's hash", () => {
-    // Given
-    const { pages } = results.find((r) => r.state === "overview");
-
-    // When
-    const ends = [pages.reference, pages.live];
-
-    // Then
-    assert.match(ends[0], /\/design\/refs\/old-client\.html\?scene=agents#overview$/);
-    assert.match(ends[1], /\?scene=agents&world=old#overview$/);
-  });
-
-  test("Given a ported state When check-design prints its result lines Then the state's line names old-client.html", () => {
-    // Given
-    const lines = result.stderr.split("\n");
-
-    // When
-    const line = lines.find((l) => /^dark\s+overview\s/.test(l));
-
-    // Then
-    assert.match(line ?? "", /design\/refs\/old-client\.html$/);
+    assert.equal(decision.code, 1);
   });
 });
 
 describe("check-design with Chromium", { skip: reason ? `pixel-diff tests did NOT run: ${reason}` : false }, () => {
-  const copies = [];
-
-  // A copy of the design with `css` added to its head, as design/<temp>/app.html so it keeps the app state set.
-  const designWith = (css) => {
-    const dir = mkdtempSync(path.join(designDir, ".check-design-"));
-    copies.push(dir);
-    const html = readFileSync(path.join(designDir, "refs", "app.html"), "utf8");
-    const file = path.join(dir, "app.html");
-    writeFileSync(file, html.replace("</head>", `<style>${css}</style></head>`));
-    return file;
-  };
-
-  after(() => {
-    for (const dir of copies) rmSync(dir, { recursive: true, force: true });
-  });
-
-  test("Given a design without the Activity row in the sidebar When running check-design on it Then it passes, as the frame is exempt", async () => {
-    // Given
-    const reference = designWith('[data-testid="nav-activity"] { display: none !important; }');
-
-    // When
-    const result = await runCheckDesign(["--reference", reference]);
-
-    // Then
-    assert.equal(result.code, 0, result.stderr);
-  });
-
   test("Given a reference file that does not exist When running check-design Then it exits with the compare's setup-error code 2", async () => {
     // Given
     const reference = path.join(here, "no-such-design.html");
