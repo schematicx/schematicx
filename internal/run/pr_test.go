@@ -19,6 +19,7 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
+	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 type prRequest struct {
@@ -567,6 +568,44 @@ func TestOpenPR_BodyOfAnItemWithoutAnIssueHasNoClosingLine(t *testing.T) {
 			openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
 
 			// Then the PR's body has no Closes line
+			if got := postedPRBody(t, gh); got != tt.want {
+				t.Errorf("PR body = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestOpenPR_FallbackBodyLeavesOutATitleHoldingToolCallMarkup(t *testing.T) {
+	tests := []struct {
+		name  string
+		issue int
+		want  string
+	}{
+		{name: "with an issue", issue: 7, want: "This PR implements #7.\n\nCloses #7"},
+		{name: "without an issue", want: "This PR implements its work item."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given G-1 titled with tool-call markup at a station listing open_pr, and a claude that fails at the summary
+			gh := &pullsGitHub{}
+			item := workitem.WorkItem{
+				Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: tt.issue, Title: `Remove <invoke name="Bash">`,
+				IssueCreatedAt: now.Add(-time.Hour), Station: "implement", CreatedAt: now.Add(-time.Minute),
+			}
+			if tt.issue == 0 {
+				item.ScheduledBy = "implement"
+			}
+			f := newFixtureForItem(t, "", item, nil)
+			f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{{Name: "open_pr"}}
+			server := httptest.NewServer(gh)
+			t.Cleanup(server.Close)
+			f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+			fakePRSummary(t, "exit 1")
+
+			// When the agent commits a file and calls open_pr
+			openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
+
+			// Then the fallback body names no title
 			if got := postedPRBody(t, gh); got != tt.want {
 				t.Errorf("PR body = %q, want %q", got, tt.want)
 			}
