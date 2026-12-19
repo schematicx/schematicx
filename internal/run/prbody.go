@@ -23,6 +23,14 @@ const builtinPRSummaryPrompt = "Write the description of a pull request that imp
 // maxPRDiffBytes keeps the prompt, which goes to claude as one argument, under Linux's 128 KiB limit per argument.
 const maxPRDiffBytes = 64 << 10
 
+// maxPRDiffStatBytes keeps the diff stat small enough that the prompt with the cut diff stays under that limit too.
+const maxPRDiffStatBytes = 4 << 10
+
+// prSummaryNoTools follows every summary prompt, pr-summary.md or not: claude runs without tools, and when it does not
+// know, it writes a tool call out as text instead of a summary.
+const prSummaryNoTools = "You have no tools: do not run commands or read files. Write the description only from the " +
+	"issue, the diff and the diff stat above; when the diff is cut off, use the stat for the files it does not show."
+
 type prSummaryInput struct {
 	worktree, base, factory string
 	issue                   int
@@ -57,13 +65,18 @@ func (r *Runner) prSummary(ctx context.Context, in prSummaryInput, log *slog.Log
 		log.Warn("pr summary without the diff", "err", err)
 		diff = ""
 	}
+	stat, err := git(ctx, in.worktree, "diff", "--stat", "origin/"+in.base+"...HEAD")
+	if err != nil {
+		log.Warn("pr summary without the diff stat", "err", err)
+		stat = ""
+	}
 	limit := r.PRSummaryLimit
 	if limit == 0 {
 		limit = DefaultPRSummaryLimit
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, claude, "-p", r.prSummaryPrompt(in, diff), "--output-format", "text",
+	cmd := exec.CommandContext(ctx, claude, "-p", r.prSummaryPrompt(in, diff, stat), "--output-format", "text",
 		"--tools", "", "--strict-mcp-config")
 	cmd.Dir = in.worktree
 	killGroupOnCancel(cmd)
@@ -101,7 +114,7 @@ func holdsToolCallMarkup(summary string) bool {
 	return false
 }
 
-func (r *Runner) prSummaryPrompt(in prSummaryInput, diff string) string {
+func (r *Runner) prSummaryPrompt(in prSummaryInput, diff, stat string) string {
 	prompt := builtinPRSummaryPrompt
 	for _, f := range r.Definition.Current().Factories {
 		if f.Key == in.factory && strings.TrimSpace(f.PRSummary) != "" {
@@ -111,13 +124,17 @@ func (r *Runner) prSummaryPrompt(in prSummaryInput, diff string) string {
 	if len(diff) > maxPRDiffBytes {
 		diff = diff[:maxPRDiffBytes] + "\n(the diff is cut off here)\n"
 	}
+	if len(stat) > maxPRDiffStatBytes {
+		stat = stat[:maxPRDiffStatBytes] + "\n(the diff stat is cut off here)\n"
+	}
 	var b strings.Builder
 	b.WriteString(prompt)
 	for _, part := range []struct{ tag, text string }{
-		{"issue_title", in.title}, {"issue_body", in.body}, {"diff", diff},
+		{"issue_title", in.title}, {"issue_body", in.body}, {"diff", diff}, {"diff_stat", stat},
 	} {
 		fmt.Fprintf(&b, "\n\n<%s>\n%s\n</%s>", part.tag, tagEscaper.Replace(part.text), part.tag)
 	}
+	b.WriteString("\n\n" + prSummaryNoTools)
 	return b.String()
 }
 
