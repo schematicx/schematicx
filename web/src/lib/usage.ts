@@ -1,38 +1,37 @@
 import { useEffect, useState } from "react";
 import type { Api } from "../api";
-import type { UsageResponse } from "../types";
-import { stationTitle } from "./agents";
+import type { UsageFactoryWire, UsageResponse } from "../types";
+
+/** A station as the page names it: its name in `tokens` and its title. */
+export interface StationInfo {
+  name: string;
+  title: string;
+}
+
+/** A factory as the page shows it. */
+export interface Factory {
+  key: string;
+  name: string;
+  letter: string;
+  color: string;
+}
 
 /** One merged pull request of `GET /api/usage`. */
 export interface MergedPullRequest {
   repo: string;
   number: number;
-  /** The work item's number in its factory, as `C-37`; null when no work item matches. */
+  /** The work item's floor number, as `C-37`; null when the work item is gone. */
   ref: string | null;
   /** The squash commit's subject: untrusted text. */
   title: string;
-  /** The key of the work item's factory; null when no work item matches. */
-  factory: string | null;
+  /** The key of the work item's floor; null when the work item is gone. */
+  floor: string | null;
   /** Epoch milliseconds. */
   mergedAt: number;
   /** Lines added or deleted, moved code, whitespace and generated files left out. */
   changedLines: number;
   /** Weighted tokens the work item spent, by station name. */
   tokens: Record<string, number>;
-}
-
-/** A factory of `GET /api/usage`, with its station names in route order. */
-export interface UsageFactory {
-  key: string;
-  name: string;
-  letter: string;
-  stations: string[];
-}
-
-/** A station as the Station menu names it. */
-export interface Station {
-  name: string;
-  title: string;
 }
 
 /** A PR under this many changed lines is drawn but left out of the median, the change and the trend line. */
@@ -248,14 +247,14 @@ export function calendarMonths(range: UsageRange, month: string | null, now: num
   return { left, right, canPrev: oldest !== null && left > oldest, canNext: right < latest };
 }
 
-/** What the page narrows the PRs to: a factory key and a station name, null for all. */
+/** What the page narrows the PRs to: a floor key and a station name, null for all. */
 export interface UsageFilter {
-  factory: string | null;
+  floor: string | null;
   station: string | null;
 }
 
 /**
- * The PRs merged from `from` up to the end of `last`, on the filter's factory and with a value for its station, placed
+ * The PRs merged from `from` up to the end of `last`, on the filter's floor and with a value for its station, placed
  * across their day in merge order. The place counts every PR merged that day, so a filter never moves a dot.
  */
 export function usagePoints(prs: MergedPullRequest[], filter: UsageFilter, first: number, last: number, origin = first): UsagePoint[] {
@@ -269,7 +268,7 @@ export function usagePoints(prs: MergedPullRequest[], filter: UsageFilter, first
   for (const [day, merged] of byDay) {
     if (day < first || day >= end) continue;
     merged.forEach((pr, i) => {
-      if (filter.factory !== null && pr.factory !== filter.factory) return;
+      if (filter.floor !== null && pr.floor !== filter.floor) return;
       const value = prValue(pr, filter.station);
       if (value !== null) points.push({ pr, value, x: daysBetween(origin, day) + (i + 0.5) / merged.length });
     });
@@ -314,24 +313,24 @@ export function usageSummary(
   return { range, points, median, before, change, trend };
 }
 
-/** Per factory key, and `""` for all factories, the period's PRs that have a value for the station. */
-export function factoryCounts(prs: MergedPullRequest[], station: string | null, range: UsageRange, factories: string[]): Record<string, number> {
-  const counts: Record<string, number> = { "": usagePoints(prs, { factory: null, station }, range.first, range.last).length };
-  for (const key of factories) counts[key] = usagePoints(prs, { factory: key, station }, range.first, range.last).length;
+/** Per floor key, and `""` for all floors, the period's PRs that have a value for the station. */
+export function floorCounts(prs: MergedPullRequest[], station: string | null, range: UsageRange, floors: string[]): Record<string, number> {
+  const counts: Record<string, number> = { "": usagePoints(prs, { floor: null, station }, range.first, range.last).length };
+  for (const key of floors) counts[key] = usagePoints(prs, { floor: key, station }, range.first, range.last).length;
   return counts;
 }
 
 /**
- * The stations that spent tokens on any PR, in route order: the stations of the factory with the longest route first,
- * then those only other factories have, in theirs.
+ * The stations that spent tokens on any PR, in route order: the stations of the floor with the longest route first,
+ * then those only other floors have, in theirs.
  */
-export function spendingStations(prs: MergedPullRequest[], factories: { stations: string[] }[]): Station[] {
+export function spendingStations(prs: MergedPullRequest[], floors: { stations: StationInfo[] }[]): StationInfo[] {
   const spent = new Set(prs.flatMap((pr) => Object.keys(pr.tokens).filter((name) => (pr.tokens[name] ?? 0) > 0)));
-  const ordered = [...factories].sort((a, b) => b.stations.length - a.stations.length);
-  const menu: Station[] = [];
-  for (const factory of ordered) {
-    for (const name of factory.stations) {
-      if (spent.has(name) && !menu.some((s) => s.name === name)) menu.push({ name, title: stationTitle(name) });
+  const ordered = [...floors].sort((a, b) => b.stations.length - a.stations.length);
+  const menu: StationInfo[] = [];
+  for (const floor of ordered) {
+    for (const station of floor.stations) {
+      if (spent.has(station.name) && !menu.some((s) => s.name === station.name)) menu.push(station);
     }
   }
   return menu;
@@ -389,7 +388,7 @@ export function axisDays(days: number): number[] {
   return out;
 }
 
-export type MetricsMenu = "factory" | "station" | "period" | "line" | "window";
+export type MetricsMenu = "floor" | "station" | "period" | "line" | "window";
 
 export type MetricsScale = "linear" | "log";
 
@@ -399,11 +398,11 @@ export type MetricsSmall = "show" | "hide";
 export type MetricsLine = "ratio" | "weighted-median" | "median" | "off";
 
 /**
- * The state of `#metrics[/factory=key][/station=name][/period=7d|14d|30d|YYYY-MM-DD..YYYY-MM-DD][/scale=log][/small=hide]`
+ * The state of `#metrics[/floor=key][/station=name][/period=7d|14d|30d|YYYY-MM-DD..YYYY-MM-DD][/scale=log][/small=hide]`
  * `[/line=weighted-median|median|off][/window=1|7][/<menu>-menu][/month=YYYY-MM][/start=YYYY-MM-DD][/hover=<n>]`.
  */
 export interface MetricsRoute {
-  factory: string | null;
+  floor: string | null;
   station: string | null;
   /** A preset's key or a range; `usageRange` decides what it shows. */
   period: string;
@@ -421,7 +420,7 @@ export interface MetricsRoute {
   hover: number | null;
 }
 
-export const METRICS_START: MetricsRoute = { factory: null, station: null, period: DEFAULT_PERIOD, menu: null, scale: "linear", small: "show", line: "ratio", window: DEFAULT_WINDOW, month: null, start: null, hover: null };
+export const METRICS_START: MetricsRoute = { floor: null, station: null, period: DEFAULT_PERIOD, menu: null, scale: "linear", small: "show", line: "ratio", window: DEFAULT_WINDOW, month: null, start: null, hover: null };
 
 function decoded(value: string): string {
   try {
@@ -436,13 +435,13 @@ export function metricsRouteFromHash(hash: string): MetricsRoute | null {
   const segments = hash.split(/[/?]/);
   if (segments[0] !== "#metrics") return null;
   const value = (name: string) => segments.find((part) => part.startsWith(`${name}=`))?.slice(name.length + 1);
-  const factory = value("factory");
+  const floor = value("floor");
   const station = value("station");
   const month = value("month");
   const start = value("start");
   const hover = value("hover");
   let menu: MetricsMenu | null = null;
-  if (segments.includes("factory-menu")) menu = "factory";
+  if (segments.includes("floor-menu")) menu = "floor";
   else if (segments.includes("station-menu")) menu = "station";
   else if (segments.includes("period-menu")) menu = "period";
   else if (segments.includes("line-menu")) menu = "line";
@@ -450,7 +449,7 @@ export function metricsRouteFromHash(hash: string): MetricsRoute | null {
   const line = value("line");
   const days = value("window");
   return {
-    factory: factory ? decoded(factory) : null,
+    floor: floor ? decoded(floor) : null,
     station: station ? decoded(station) : null,
     period: value("period") ?? DEFAULT_PERIOD,
     menu,
@@ -470,7 +469,7 @@ export function metricsRouteFromHash(hash: string): MetricsRoute | null {
  */
 export function metricsHash(route: MetricsRoute): string {
   const segments = ["#metrics"];
-  if (route.factory !== null) segments.push(`factory=${encodeURIComponent(route.factory)}`);
+  if (route.floor !== null) segments.push(`floor=${encodeURIComponent(route.floor)}`);
   if (route.station !== null) segments.push(`station=${encodeURIComponent(route.station)}`);
   if (route.period !== DEFAULT_PERIOD) segments.push(`period=${route.period}`);
   if (route.scale === "log") segments.push("scale=log");
@@ -484,29 +483,22 @@ export function metricsHash(route: MetricsRoute): string {
   return segments.join("/");
 }
 
-/** The factories and every merged PR, oldest first; both empty until they have loaded. */
+/** The factories with their station names in route order, and every merged PR, oldest first. */
 export interface Usage {
-  factories: UsageFactory[];
+  factories: UsageFactoryWire[];
   pullRequests: MergedPullRequest[];
 }
 
+/** The usage until it has loaded. */
 export const NO_USAGE: Usage = { factories: [], pullRequests: [] };
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
-
 const isString = (value: unknown): value is string => typeof value === "string";
 const isNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const isNullOr = (value: unknown, is: (v: unknown) => boolean) => value === null || is(value);
 
 function isFactoryWire(value: unknown): boolean {
-  return (
-    isObject(value) &&
-    isString(value.key) &&
-    isString(value.name) &&
-    isString(value.letter) &&
-    Array.isArray(value.stations) &&
-    value.stations.every(isString)
-  );
+  return isObject(value) && isString(value.key) && isString(value.name) && isString(value.letter) && Array.isArray(value.stations) && value.stations.every(isString);
 }
 
 function isPullRequestWire(value: unknown): boolean {
@@ -525,17 +517,17 @@ function isPullRequestWire(value: unknown): boolean {
   );
 }
 
-/** The answer of `GET /api/usage` with `mergedAt` as epoch milliseconds; null when any part is not of that shape. */
+/** The answer of `GET /api/usage` with each PR's `factory` as `floor` and `mergedAt` as epoch milliseconds; null when any part is not of that shape. */
 export function toUsage(body: unknown): Usage | null {
   if (!isObject(body) || !Array.isArray(body.factories) || !Array.isArray(body.pullRequests)) return null;
   if (!body.factories.every(isFactoryWire) || !body.pullRequests.every(isPullRequestWire)) return null;
   const wire = body as unknown as UsageResponse;
-  const pullRequests = wire.pullRequests.map((pr) => ({ ...pr, mergedAt: Date.parse(pr.mergedAt) }));
+  const pullRequests = wire.pullRequests.map(({ factory, mergedAt, ...pr }) => ({ ...pr, floor: factory, mergedAt: Date.parse(mergedAt) }));
   if (pullRequests.some((pr) => Number.isNaN(pr.mergedAt))) return null;
   return { factories: wire.factories, pullRequests };
 }
 
-/** Loads the usage each time `active` turns true (the page opens); a refused or unreadable answer keeps what was there. */
+// Loads the usage each time `active` turns true (the page is opened); a refused or unreadable answer keeps what was there.
 export function useUsage(active: boolean, api: Api): Usage {
   const [usage, setUsage] = useState<Usage>(NO_USAGE);
 
