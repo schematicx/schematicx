@@ -68,6 +68,17 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
     setView({ zoom: next, x: pan.x, y: pan.y });
     writeHash(next, selected);
   };
+  // Zooming and selecting write the hash without a hashchange, so a hashchange is a navigation the floor follows.
+  useEffect(() => {
+    const follow = () => {
+      const route = overviewRouteFromHash(window.location.hash);
+      if (route === null || route.factory !== factoryKey) return;
+      setSelected(route.station);
+      setView({ zoom: route.zoom ?? 100, x: 0, y: 0 });
+    };
+    window.addEventListener("hashchange", follow);
+    return () => window.removeEventListener("hashchange", follow);
+  }, [factoryKey]);
   const liveNames = useMemo(() => new Set([...stations.map((s) => s.name), final.name]), [stations, final]);
   const { shownLayout } = useFactoryLayout(factoryKey, api, liveNames, false);
 

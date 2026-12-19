@@ -620,7 +620,7 @@ function useEditorOpen(): boolean {
 
 // One floor's map: its stations and lines from GET /api/factories/{key}/map, its work items from the work items stream.
 function Floor({ api, lists, factoryKey, buildingBack }: { api: Api; lists: Lists; factoryKey: string; buildingBack: string }) {
-  const { answer, offline } = useAnswer(useCallback(() => api.getFactoryMap(factoryKey), [api, factoryKey]));
+  const { answer, offline } = useAnswer(useCallback(() => api.getFactoryMap(factoryKey), [api, factoryKey]), { poll: true });
   const items = lists.workItems.answer?.list.wire;
   const factories = lists.factories.answer?.factories;
   const map = answer?.kind === "ok" ? answer.map : undefined;
