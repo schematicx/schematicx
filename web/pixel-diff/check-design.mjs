@@ -43,6 +43,8 @@ const limits = process.env.CI ? { maxMismatch: MAX_MISMATCH, perState: KNOWN_DRI
 
 // Names of states in states/old-client.mjs whose screen has been ported from the old client.
 const PORTED = [
+  "signin",
+  "signin-refused",
   "frame-issues",
   "frame-overview",
   "frame-metrics",

@@ -156,6 +156,11 @@ const spawnerState = (name, scene) => ({
   steps: [{ click: "issuesButton" }, runPill, { click: "issuesRow", arg: "12" }],
 });
 
+// The sign-in screen: no route, no click; each scene's server has no session, and `signed-out-token` refuses its link.
+const signinState = (name, scene, text) => ({ name, scene: [scene], route: "#signin", expect: "[class~=gate-card]", steps: [{ wait: "text", arg: text }] });
+const NO_PASSWORD = "No password is set yet. Open the sign-in link the server printed when it started.";
+const TOKEN_REFUSED = "That sign-in link did not work. Open the newest link the server printed when it started.";
+
 // The prs-only scene gives core the design's four PRs with its diffs and ages; bugs and minimal match it as they are.
 const prsState = (name, route, steps) => ({ name, scene: ["prs-only"], route, expect: "page-prs", steps: [{ click: "prsButton" }, ...steps] });
 const prsStatus = (key) => [{ click: "prsStatusButton" }, { click: "prsStatusItem", arg: key }];
@@ -245,6 +250,8 @@ const states = [
     steps: openFloor("core"),
   },
   { name: "held-overview", scene: ["held"], route: "#overview/factory=core", expect: "page-overview", steps: openFloor("core") },
+  signinState("signin", "signed-out", NO_PASSWORD),
+  signinState("signin-refused", "signed-out-token", TOKEN_REFUSED),
   prsState("prs", "#prs", []),
   prsState("prs-merged", "#prs/state=merged", prsStatus("merged")),
   prsState("prs-status-menu", "#prs/state=all/status-menu", [...prsStatus("all"), { click: "prsStatusButton" }]),

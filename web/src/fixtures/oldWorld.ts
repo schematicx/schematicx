@@ -149,8 +149,8 @@ const OLD_WORK_ITEMS: WorkItemWire[] = [
 ];
 
 /** The old world's scenes that change what Go's API sends; the old page's other scenes change nothing here. */
-export type OldScene = "agents" | "prs-only" | "spawns-back" | "overview" | "layout" | "held";
-const OLD_SCENES: readonly OldScene[] = ["agents", "prs-only", "spawns-back", "overview", "layout", "held"];
+export type OldScene = "agents" | "prs-only" | "spawns-back" | "overview" | "layout" | "held" | "signed-out" | "signed-out-token";
+const OLD_SCENES: readonly OldScene[] = ["agents", "prs-only", "spawns-back", "overview", "layout", "held", "signed-out", "signed-out-token"];
 
 /** The old page's `?scene=a,b` read as OldScenes; a name it does not know is dropped, as the old page drops it. */
 export function oldScenes(search: string): OldScene[] {
@@ -183,6 +183,7 @@ const asDesigned = (wire: WorkItemWire, startedAt: string): WorkItemWire => ({
 // `overview`: of core's work items only the five open ones of design 04, as the old world's OVERVIEW_OPEN keeps them.
 // `layout`: no work item changes; core's stored layout is SHAPED_LAYOUT (see oldFactoryAnswers).
 // `held`: HELD join core's work items.
+// `signed-out`, `signed-out-token`: no work item changes; there is no session (see fakeApi).
 const withScene = (items: WorkItemWire[], scene: OldScene): WorkItemWire[] => {
   switch (scene) {
     case "agents":
@@ -198,6 +199,8 @@ const withScene = (items: WorkItemWire[], scene: OldScene): WorkItemWire[] => {
     case "overview":
       return items.filter((wire) => wire.factory !== "core" || OVERVIEW_OPEN.includes(wire.id));
     case "layout":
+    case "signed-out":
+    case "signed-out-token":
       return items;
     case "held":
       return [...items, ...HELD];

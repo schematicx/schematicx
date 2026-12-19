@@ -10,6 +10,7 @@ import { writeKeptDraft } from "../lib/draftStore";
 import type { Route } from "../router";
 import { KEPT_DRAFTS } from "./sample";
 import { oldScenes } from "./oldWorld";
+import { tokenFrom } from "../lib/session";
 
 pageTheme().start();
 
@@ -44,6 +45,10 @@ function keepDraft(route: Route) {
 
 // `?scene=a,b` varies the old world on #issues, #inbox and #prs, as the old fixture page's scenes vary its world.
 const scenes = oldScenes(window.location.search);
+// `signed-out-token` opens the page on a sign-in link, which Gate reads only when it mounts, and the server refuses.
+if (scenes.includes("signed-out-token")) {
+  window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}#t=sample-token`);
+}
 // `?world=old` puts the building and floors in the old world too, as the ported compare asks.
 const overviewWorld = new URLSearchParams(window.location.search).get("world") === "old" ? "old" : "go";
 // As on the old fixture page, a run the old world starts with the page starts when the page loaded.
@@ -54,7 +59,8 @@ let shown: Route | undefined;
 
 // A hash the same server answers is left to the App, which follows it and keeps the focus, as in a search field.
 function show() {
-  const route = parseRoute(window.location.hash);
+  // A sign-in link's `#t=<token>` is Gate's to read, not a page.
+  const route = parseRoute(tokenFrom(window.location.hash) === null ? window.location.hash : "");
   if (shown !== undefined && sameServer(shown, route)) {
     shown = route;
     return;
