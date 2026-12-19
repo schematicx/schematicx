@@ -39,6 +39,11 @@ export const OLD_FACTORIES: FactoryWire[] = [
   { key: "minimal", name: "minimal", letter: "M", color: "oklch(0.66 0.08 160)", stations: MINIMAL_FACTORY_STATIONS, pendingEdits: [] },
 ];
 
+/** GET /api/factories of the old world on the given scenes: OLD_FACTORIES, or only core in `one-floor`. */
+export function oldFactories(scenes: readonly OldScene[]): FactoryWire[] {
+  return scenes.includes("one-floor") ? OLD_FACTORIES.filter((factory) => factory.key === "core") : OLD_FACTORIES;
+}
+
 // The old world's `since`: 9:00 unless a wait began some minutes before the clock.
 const NINE = "2026-11-02T09:00:00Z";
 const waitedSince = (minutes: number) => new Date(Date.UTC(2026, 10, 2, 14, 0) - minutes * 60_000).toISOString();
@@ -154,8 +159,8 @@ const OLD_WORK_ITEMS: WorkItemWire[] = [
 ];
 
 /** The old world's scenes that change what Go's API sends; the old page's other scenes change nothing here. */
-export type OldScene = "agents" | "prs-only" | "spawns-back" | "overview" | "layout" | "layout-moved" | "held" | "empty";
-const OLD_SCENES: readonly OldScene[] = ["agents", "prs-only", "spawns-back", "overview", "layout", "layout-moved", "held", "empty"];
+export type OldScene = "agents" | "prs-only" | "spawns-back" | "overview" | "layout" | "layout-moved" | "held" | "empty" | "one-floor";
+const OLD_SCENES: readonly OldScene[] = ["agents", "prs-only", "spawns-back", "overview", "layout", "layout-moved", "held", "empty", "one-floor"];
 
 /** The old page's `?scene=a,b` read as OldScenes; a name it does not know is dropped, as the old page drops it. */
 export function oldScenes(search: string): OldScene[] {
@@ -190,6 +195,7 @@ const asDesigned = (wire: WorkItemWire, startedAt: string): WorkItemWire => ({
 // `layout-moved`: no work item changes; core's stored layout is MOVED_LAYOUT.
 // `held`: HELD join core's work items.
 // `empty`: no work item on any floor.
+// `one-floor`: no work item changes; GET /api/factories lists only core (oldFactories).
 const withScene = (items: WorkItemWire[], scene: OldScene): WorkItemWire[] => {
   switch (scene) {
     case "agents":
@@ -206,6 +212,7 @@ const withScene = (items: WorkItemWire[], scene: OldScene): WorkItemWire[] => {
       return items.filter((wire) => wire.factory !== "core" || OVERVIEW_OPEN.includes(wire.id));
     case "layout":
     case "layout-moved":
+    case "one-floor":
       return items;
     case "held":
       return [...items, ...HELD];
