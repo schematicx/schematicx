@@ -2,10 +2,39 @@
 const UNSAFE = /(?!‍)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
 export function cleanText(text: string): string {
-  return text.replace(UNSAFE, ' ').replace(/ {2,}/g, ' ').trim();
+  return text.replace(UNSAFE, " ").replace(/ {2,}/g, " ").trim();
 }
 
-/** Time of day as "14:05". */
+const REPO = /^[\w.-]+\/[\w.-]+$/;
+
+export function pullUrl(repo: string, pr: number): string | null {
+  return REPO.test(repo) && Number.isInteger(pr) && pr > 0 ? `https://github.com/${repo}/pull/${pr}` : null;
+}
+
+// A link from the server is opened only if it is a pull request on github.com.
+const PULL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
+
+export function safePullUrl(url: unknown): string | null {
+  return typeof url === "string" && PULL.test(url) ? url : null;
+}
+
+// A link from the server is opened only if it is an issue on github.com.
+const ISSUE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+$/;
+
+export function safeIssueUrl(url: unknown): string | null {
+  return typeof url === "string" && ISSUE.test(url) ? url : null;
+}
+
+export function issueUrl(workItem: { repo: string; number?: number }): string | null {
+  return workItem.number === undefined ? null : safeIssueUrl(`https://github.com/${workItem.repo}/issues/${workItem.number}`);
+}
+
+/** Time of day as the page shows it in run dividers and event lines. */
 export function clockTime(at: number): string {
-  return at > 0 ? new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+  return at > 0 ? new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : "";
+}
+
+export function elapsed(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }

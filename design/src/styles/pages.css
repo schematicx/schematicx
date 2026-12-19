@@ -1,0 +1,739 @@
+/* Pages and lists on the main area, as in the design */
+.main {
+  position: relative;
+}
+.ticket-page {
+  display: contents;
+}
+/* The Expand button sits inside the page's 48px top bar, so the bar keeps its place when the sidebar is hidden. */
+.main > .ticket-header:has(+ .page) {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  width: auto;
+  max-width: none;
+  height: 48px;
+  margin: 0;
+  padding: 0 0 0 16px;
+  pointer-events: none;
+}
+/* The bar keeps its box; only its text moves right of the 16px + 28px Expand button. */
+.main:has(> .ticket-header .sidebar-toggle.in-header) .page > .top-bar {
+  padding-left: 52px;
+}
+.main > .ticket-header:has(+ .page) button {
+  pointer-events: auto;
+}
+.page {
+  position: absolute;
+  inset: 0;
+  background: var(--bg-page);
+  overflow-x: auto;
+  overflow-y: auto;
+}
+.page * {
+  box-sizing: border-box;
+}
+/* Today's 880px box at 128px from a 1136px page up; narrower, margins shrink before the width. */
+.list-page {
+  width: auto;
+  max-width: 880px;
+  min-width: 280px;
+  margin: 0 clamp(0px, (100% - 880px) / 2, 128px);
+  padding: 30px 36px;
+}
+/* The Expand button ends 44px into main; a 24px margin starts the content at 60px, right of it. */
+.main:has(> .ticket-header .sidebar-toggle.in-header) .list-page {
+  margin-left: max(24px, clamp(0px, (100% - 880px) / 2, 128px));
+}
+/* Ref-0029's tab page column: 700px, centred in main; narrower, the 16px side margins shrink before the width. */
+.list-page.pr-page,
+.list-page.is-page,
+.list-page.ac-page,
+.list-page.us-page,
+.list-page.ib-page {
+  max-width: 700px;
+  margin: 0 max(clamp(0px, (100% - 280px) / 2, 16px), (100% - 700px) / 2);
+  padding: 18px 0 30px;
+}
+.list-page.is-page {
+  --font-ui: "Geist List", "Geist", "Geist Variable", system-ui, sans-serif;
+  --mono: "Geist Mono List", "Geist Mono", "Geist Mono Variable", ui-monospace, monospace;
+  font-family: var(--font-ui);
+}
+.main:has(> .ticket-header .sidebar-toggle.in-header) .list-page.pr-page,
+.main:has(> .ticket-header .sidebar-toggle.in-header) .list-page.is-page,
+.main:has(> .ticket-header .sidebar-toggle.in-header) .list-page.ac-page,
+.main:has(> .ticket-header .sidebar-toggle.in-header) .list-page.us-page,
+.main:has(> .ticket-header .sidebar-toggle.in-header) .list-page.ib-page {
+  margin-left: max(60px, (100% - 700px) / 2);
+}
+.page-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+/* Ref-0028: one top bar on every page; drilling down from a tab must never move it or its divider. */
+.top-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  box-sizing: border-box;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--bg-page);
+  /* The design sets its bars in its static Geist build, which is narrower than the page's own Geist. */
+  font-family: "Geist List", "Geist", system-ui, sans-serif;
+  font-size: 13.5px;
+  line-height: normal;
+  white-space: nowrap;
+  overflow: hidden;
+}
+/* An invisible line where the design draws its 22px page title with no bar, so the content starts at the same y. */
+.list-page.nf::before {
+  content: "\a0";
+  display: block;
+  margin-top: -48px;
+  font: 600 22px "Geist List", "Geist", system-ui, sans-serif;
+  visibility: hidden;
+}
+.page > .top-bar {
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 2;
+}
+.top-bar-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--t1);
+  font-weight: 600;
+}
+.empty {
+  padding: 14px 0;
+  font-size: 13px;
+  color: var(--t3);
+  overflow-wrap: anywhere;
+  /* Chromium breaks a kerned run of one letter 1px wider than the box; unkerned it fits. */
+  font-kerning: none;
+}
+.list-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: calc(100% + 24px);
+  margin: 0 -12px;
+  padding: 11px 12px;
+  border-radius: 9px;
+  box-shadow: 0 1px 0 var(--hair);
+}
+.list-row .ficon {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  font-size: 8px;
+}
+.list-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+}
+.list-title {
+  font-size: 13px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.list-title .id {
+  color: var(--t3);
+}
+.list-sub {
+  font-size: 12px;
+  line-height: 15px;
+  color: var(--t3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.list-age {
+  font-size: 11px;
+  color: var(--done-fill);
+  white-space: nowrap;
+}
+.list-chev {
+  font-size: 14px;
+  color: var(--done-fill);
+}
+.is-search {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 1 220px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px 0 10px;
+  border-radius: 7px;
+  color: var(--t3);
+  box-shadow: inset 0 0 0 1px var(--hair2);
+}
+.is-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--t1, inherit);
+}
+.is-search-input::placeholder {
+  color: var(--t3);
+}
+.is-search-hint {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+  box-shadow: inset 0 0 0 1px var(--hair2);
+}
+/* Ref-0029: search, pickers and the ⇅ sort at the right end, on one row that wraps when the column is narrow. */
+/* The design sets the row in its static Geist build, so the buttons and menus take its widths and line heights. */
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 22px;
+  font-family: "Geist List", "Geist", system-ui, sans-serif;
+}
+.filter-row .fr-search {
+  margin-left: 0;
+  flex: 0 1 240px;
+  gap: 8px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 8px;
+  background: var(--filter-field);
+  box-shadow: inset 0 0 0 1px var(--filter-line);
+}
+.filter-row .fr-search:focus-within {
+  box-shadow: inset 0 0 0 1px var(--t3);
+}
+.filter-row .is-search-hint {
+  min-width: 0;
+  height: auto;
+  padding: 0 5px;
+  font: 10.5px var(--mono);
+  line-height: normal;
+  color: var(--t4);
+  box-shadow: inset 0 0 0 1px var(--hair);
+}
+.fr-wrap {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+.fr-wrap.fr-end {
+  margin-left: auto;
+}
+.fr-controls {
+  display: flex;
+  flex: none;
+  margin-left: auto;
+}
+.fr-controls + .fr-wrap.fr-end {
+  margin-left: 0;
+}
+.fr-pick,
+.fr-sort {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--filter-line);
+  font-size: 12px;
+  color: var(--t2);
+  white-space: nowrap;
+}
+.fr-pick {
+  gap: 6px;
+  padding: 0 11px;
+}
+.fr-sort {
+  justify-content: center;
+  width: 32px;
+  font-size: 14px;
+}
+.fr-pick:hover,
+.fr-pick.open,
+.fr-sort:hover,
+.fr-sort.open {
+  background: var(--pop);
+}
+.fr-l,
+.fr-vn,
+.fr-caret {
+  color: var(--t4);
+}
+.fr-vn {
+  margin-left: 2px;
+}
+.fr-caret {
+  font-size: 10px;
+}
+.fr-menu {
+  position: absolute;
+  top: 36px;
+  left: 0;
+  z-index: 21;
+  width: 210px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--filter-menu);
+  box-shadow: 0 0 0 1px var(--hair), 0 12px 32px var(--filter-menu-shadow);
+}
+.fr-menu.right {
+  left: auto;
+  right: 0;
+}
+/* Options in a column at the left, something wider (such as a calendar) at the right. */
+.fr-menu.fr-split {
+  width: auto;
+  display: flex;
+  padding: 6px;
+}
+.fr-opts {
+  width: 150px;
+  flex: none;
+  padding-right: 6px;
+  border-right: 1px solid var(--hair);
+}
+.fr-item.fr-label {
+  box-sizing: border-box;
+  cursor: default;
+}
+/* A fixed line height keeps the design's 30px item pitch whatever font the ✓ falls back to. */
+.fr-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  line-height: 16px;
+  color: var(--t1);
+}
+.fr-item:hover {
+  background: var(--sel);
+}
+.fr-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+}
+.fr-name {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fr-n {
+  font-size: 12px;
+  color: var(--done-fill);
+}
+.fr-ck {
+  width: 12px;
+  flex: none;
+  font-size: 11px;
+  color: var(--t2);
+  text-align: right;
+}
+.fr-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1.2px var(--t4);
+  font-size: 10px;
+  color: var(--bg-page);
+}
+.fr-box.on {
+  background: var(--t1);
+  box-shadow: none;
+}
+.is-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 4px;
+  box-shadow: 0 1px 0 var(--hair);
+}
+.is-row .dot {
+  flex: none;
+  outline: 1px solid rgba(0, 0, 0, 0.32);
+  outline-offset: -1px;
+}
+.is-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  text-align: left;
+}
+.is-title {
+  font-size: 13.5px;
+  color: var(--t1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.is-title .id {
+  color: var(--t3);
+}
+.is-sub {
+  font-size: 12px;
+  color: var(--t3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.is-pr {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--t3);
+}
+.is-pr svg {
+  display: block;
+  color: var(--pr-open);
+}
+.is-pr.merged svg {
+  color: var(--pr-merged);
+}
+.is-check {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 1.5px solid var(--pr-merged);
+  color: var(--pr-merged);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.is-check svg {
+  display: block;
+}
+.is-row.done .is-title {
+  color: var(--t2);
+}
+.is-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 80px 0 0;
+  text-align: center;
+}
+.is-empty-title {
+  max-width: 100%;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--t1);
+  overflow-wrap: anywhere;
+}
+.is-empty-sub {
+  font-size: 12.5px;
+  color: var(--t3);
+}
+.list-glyph {
+  display: flex;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+.list-glyph svg {
+  display: block;
+}
+.list-glyph.pr-needs-you {
+  color: var(--pr-open);
+}
+.list-glyph.pr-in-review {
+  color: var(--pr-open);
+}
+.list-glyph.pr-merged {
+  color: var(--pr-merged);
+}
+.list-diff {
+  font-size: 11px;
+  font-family: var(--mono);
+  color: var(--done-fill);
+  white-space: nowrap;
+}
+.list-age.fixed {
+  width: 30px;
+  text-align: right;
+}
+.page-sub {
+  font-size: 13px;
+  line-height: 16px;
+  color: var(--t3);
+}
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: -10px 0 12px;
+}
+.sb-search + .nav {
+  margin-top: 0;
+}
+.nav-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  color: var(--t2);
+}
+.nav-row:hover {
+  background: var(--bg-hover);
+}
+.nav-row.on {
+  background: var(--sel);
+  color: var(--t1);
+}
+.nav-icon {
+  display: flex;
+  flex: none;
+  color: var(--t3);
+}
+.nav-row.on .nav-icon {
+  color: var(--t1);
+}
+.nav-icon svg {
+  display: block;
+}
+.nav-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sb-search {
+  position: relative;
+  margin: -10px 2px 12px;
+}
+.sb-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--bg-page);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  color: var(--t3);
+  cursor: text;
+}
+.sb-search.active .sb-field,
+.sb-field:focus-within {
+  box-shadow: inset 0 0 0 1px var(--hair2);
+}
+.sb-mag {
+  display: flex;
+}
+.sb-field input {
+  all: unset;
+  flex: 1;
+  min-width: 0;
+  font: 12.5px var(--font-ui);
+  color: var(--t1);
+}
+.sb-field input::placeholder {
+  color: var(--t3);
+}
+.sb-kbd {
+  font: 11px var(--mono);
+  color: var(--t4);
+}
+.sb-results {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 36px;
+  z-index: 30;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--pop);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45), inset 0 0 0 1px var(--hair);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.sb-result {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--t1);
+  text-align: left;
+}
+.sb-result.first,
+.sb-result:hover {
+  background: var(--sel);
+}
+.sb-rk {
+  width: 46px;
+  flex: none;
+  white-space: nowrap;
+  font: 600 10.5px var(--mono);
+  color: var(--t4);
+}
+.sb-rt {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sb-rs {
+  font-size: 11px;
+  color: var(--t4);
+  white-space: nowrap;
+}
+.sb-none {
+  padding: 8px;
+  font-size: 12px;
+  color: var(--t4);
+}
+.sidebar-toggle {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  color: var(--t3);
+}
+.sidebar-toggle:hover {
+  background: var(--bg-chip);
+  color: var(--t1);
+}
+.sidebar-toggle.in-header {
+  margin-right: -6px;
+}
+.sidebar-toggle-icon {
+  position: relative;
+  box-sizing: border-box;
+  width: 14px;
+  height: 12px;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+}
+.sidebar-toggle-icon::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  box-sizing: border-box;
+  width: 4px;
+  border-right: 1.5px solid currentColor;
+}
+.sidebar-foot {
+  margin: 0 -12px 0 -14px;
+  padding: 12px 12px 0 14px;
+  border-top: 1px solid var(--hair);
+}
+.sidebar-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -3px;
+  width: 6px;
+  z-index: 5;
+  cursor: col-resize;
+}
+.sidebar-resize:hover {
+  background: var(--resize-hover);
+}
+/* The drawer floats over the page so nothing under it moves; it stacks above the header overlay (3) and menus (41). */
+@media (max-width: 767.98px) {
+  .sidebar.drawer {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 61;
+    max-width: calc(100vw - 48px);
+  }
+  .sidebar-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    background: rgb(0 0 0 / 0.45);
+  }
+}
+.ticket-num {
+  color: var(--t3);
+}
+.main {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: var(--main-pad);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.row-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.row-item > button {
+  flex: 1;
+  min-width: 0;
+}
+.row-item > .list-row {
+  margin-right: 0;
+}
+/* Wide enough for the mark and #<4 digits>, so rows with shorter or longer issue numbers keep one right edge. */
+.row-links {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  font: 500 11px var(--mono);
+  min-width: calc(16px + 5ch);
+}
