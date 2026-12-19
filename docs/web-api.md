@@ -31,6 +31,18 @@ A work item in `GET /api/work-items`, `GET /api/work-items/{id}` and a factory m
 factory's key, and `pr: { number, url, merged? }` once its PR is stored; `merged` is `true` only when the PR's merge is
 recorded in the PR sizes (see Usage in [engine.md](engine.md)), and `pr` is left out for a work item without one.
 
+## The work items stream
+
+`GET /api/work-items/stream` is server-sent events of `GET /api/work-items`'s body, so the client need not poll it. With
+`?factory=<key>`, each snapshot keeps only the items whose `factory` is that key; without it, every item.
+
+- `event: work-items` carries the snapshot as its data. One is sent on connect, and a fresh one about 150 ms after any
+  work item's run changes (a new entry, a move to the next station, a new status); a burst of changes gives one
+  snapshot. A new work item or a pull request change that publishes no run event sends none.
+- `event: ping` with the data `{}` is sent after 5 seconds without another event, so a quiet stream is still heard.
+
+Without a valid session it answers 401, not an event stream. The stream ends when the request ends, and at shutdown.
+
 ## The overview map
 
 `GET /api/factories` answers every factory of the definition, ordered by key:
