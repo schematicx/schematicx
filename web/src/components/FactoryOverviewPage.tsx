@@ -133,6 +133,8 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   const [askDiscard, setAskDiscard] = useState(false);
   const draftsRef = useRef(drafts);
   draftsRef.current = drafts;
+  const loadedRef = useRef(loaded);
+  loadedRef.current = loaded;
   // The page stays mounted when the address names another floor, so that floor's route is read here.
   if (boot.key !== factoryKey) {
     const next = bootRoute(factoryKey);
@@ -182,10 +184,21 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
     fetchStationFiles(factoryKey, api).then(
       ({ files, saveBy: by }) => {
         if (!live) return;
+        const held = draftsRef.current[factoryKey];
+        const heldBase = loadedRef.current[factoryKey];
+        // A draft built on older files, held or kept, would quietly undo the upstream changes in the next pull request.
+        const heldStale = held !== undefined && heldBase !== undefined && !sameFiles(heldBase, files);
         setLoaded((all) => ({ ...all, [factoryKey]: files }));
         setSaveBy((all) => ({ ...all, [factoryKey]: by }));
-        const kept = draftsRef.current[factoryKey] ? null : readKeptDraft(factoryKey);
-        // Restoring a draft built on older files would quietly undo the upstream changes in the next pull request.
+        if (heldStale) {
+          if (changedStationCount(held, heldBase) > 0) setDroppedNotice(factoryKey);
+          clearKeptDraft(factoryKey);
+          setDraftPos((all) => ({ ...all, [factoryKey]: {} }));
+          setDrafts((all) => ({ ...all, [factoryKey]: copyOf(files) }));
+          setLoadError(null);
+          return;
+        }
+        const kept = held ? null : readKeptDraft(factoryKey);
         const stale = kept !== null && !sameFiles(kept.base, files);
         if (stale) {
           clearKeptDraft(factoryKey);

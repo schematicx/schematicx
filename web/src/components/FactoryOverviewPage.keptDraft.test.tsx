@@ -42,6 +42,49 @@ describe("Factory overview edit mode", () => {
       expect((screen.getByTestId("fe-prompt-text") as HTMLTextAreaElement).value).toBe(EDITED_PROMPT);
     });
 
+    const upstreamFetcher = () => {
+      let upstream = false;
+      const fetcher = vi.fn(() => respond(upstream ? updatePrompt(files(), "triage", EDITED_PROMPT) : files())) as unknown as typeof fetch;
+      return { fetcher, changeUpstream: () => (upstream = true) };
+    };
+
+    it("Given an untouched draft left by Done editing and triage's prompt changed upstream When Edit floor is clicked again Then 0 stations changed shows", async () => {
+      // Given
+      const { fetcher, changeUpstream } = upstreamFetcher();
+      mountEditable(fetcher);
+      fireEvent.click(screen.getByTestId("edit-floor"));
+      await waitFor(() => expect(changes()).toBe("0 stations changed"));
+      fireEvent.click(screen.getByTestId("crumb-floor"));
+      changeUpstream();
+
+      // When
+      fireEvent.click(screen.getByTestId("edit-floor"));
+
+      // Then
+      await waitFor(() => expect((fetcher as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThanOrEqual(2));
+      await waitFor(() => expect(changes()).toBe("0 stations changed"));
+      expect(screen.queryByTestId("fe-draft-dropped")).toBeNull();
+    });
+
+    it("Given a changed draft left by Done editing and triage's prompt changed upstream When Edit floor is clicked again Then the draft is dropped with its note", async () => {
+      // Given
+      const { fetcher, changeUpstream } = upstreamFetcher();
+      mountEditable(fetcher);
+      fireEvent.click(screen.getByTestId("edit-floor"));
+      fireEvent.click(screen.getByTestId("station-triage"));
+      await screen.findByTestId("fe-properties");
+      fireEvent.change(limitField(), { target: { value: "25m" } });
+      fireEvent.click(screen.getByTestId("crumb-floor"));
+      changeUpstream();
+
+      // When
+      fireEvent.click(screen.getByTestId("edit-floor"));
+
+      // Then
+      await screen.findByTestId("fe-draft-dropped");
+      expect(changes()).toBe("0 stations changed");
+    });
+
     it("Given a kept draft for core and the read-only floor When Edit floor is clicked Then the kept edit shows and is counted", async () => {
       // Given
       keepCoreTriageAt25();
