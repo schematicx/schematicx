@@ -25,14 +25,25 @@ test("Given the frame exemptions When their targets are looked up Then each name
 });
 
 test("Given the states the definition editor's port replaced When the app.html state set is read Then none of them is in it", () => {
-  // Given
-  const isEdit = (name) => name === "edit" || name.startsWith("edit-");
+  // Given every edit state but edit-saved, which saves against Go's server and stays on app.html
+  const isEdit = (name) => (name === "edit" || name.startsWith("edit-")) && name !== "edit-saved";
 
   // When
   const kept = states.filter((state) => isEdit(state.name)).map((state) => state.name);
 
   // Then
   assert.deepEqual(kept, []);
+});
+
+test("Given the editor saving on Go When the app.html state set is read Then edit-saved is compared there", () => {
+  // Given
+  const name = "edit-saved";
+
+  // When
+  const kept = states.filter((state) => state.name === name).map((state) => state.name);
+
+  // Then
+  assert.deepEqual(kept, [name]);
 });
 
 test("Given the states the Issues page's port replaced When the app.html state set is read Then none of them is in it", () => {

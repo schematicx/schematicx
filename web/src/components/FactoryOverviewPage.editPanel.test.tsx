@@ -18,7 +18,7 @@ describe("Factory overview edit mode", () => {
     await waitFor(() => expect(station("spec_review").textContent).toContain("waits for pr_merged"));
   };
 
-  it("Given the core draft When edit mode loads Then spec_review reads waits for pr_merged and the end card reads terminal", async () => {
+  it("Given the core draft When edit mode loads Then spec_review reads waits for pr_merged and the Done card reads terminal", async () => {
     // Given
     const served = files();
 
@@ -27,7 +27,21 @@ describe("Factory overview edit mode", () => {
 
     // Then
     expect(station("spec_review").querySelector(".station-meta")!.textContent).toBe("waits for pr_merged");
-    expect(station("end").querySelector(".station-meta")!.textContent).toBe("terminal");
+    expect(station("done").querySelector(".station-meta")!.textContent).toBe("terminal");
+  });
+
+  it("Given the core draft in edit mode When the Done card is clicked Then the panel opens on Done with no properties and no delete", async () => {
+    // Given
+    await loadedEdit(files());
+
+    // When
+    fireEvent.click(station("done"));
+
+    // Then
+    const panel = screen.getByTestId("station-panel");
+    expect(panel.querySelector(".panel-name")!.textContent).toBe("Done");
+    expect(screen.queryByTestId("fe-properties")).toBeNull();
+    expect(screen.queryByTestId("fe-delete")).toBeNull();
   });
 
   it("Given the core draft When edit mode loads Then the entry and review cards list their settings", async () => {
@@ -130,13 +144,13 @@ describe("Factory overview edit mode", () => {
     // Given
     await loadedEdit(files());
     const position = (name: string) => (station(name) as HTMLElement).style.cssText;
-    const before = ["triage", "build", "end"].map(position);
+    const before = ["triage", "build", "done"].map(position);
 
     // When
     fireEvent.click(screen.getByTestId("fe-add"));
 
     // Then
-    expect(["triage", "build", "end"].map(position)).toEqual(before);
+    expect(["triage", "build", "done"].map(position)).toEqual(before);
   });
 
   it("Given a draft whose plan next is review When edit mode loads Then the plan edge goes to review instead of build", async () => {
@@ -620,7 +634,7 @@ describe("Factory overview edit mode", () => {
 
     // Then
     expect(screen.queryByTestId("station-build")).toBeNull();
-    for (const name of ["triage", "spec", "plan", "review", "fix", "merge", "end"]) expect(station(name)).toBeTruthy();
+    for (const name of ["triage", "spec", "plan", "review", "fix", "merge", "done"]) expect(station(name)).toBeTruthy();
     const after = edgesDrawn();
     expect(after).toContain("plan>build");
     expect(after).toContain("merge>build");

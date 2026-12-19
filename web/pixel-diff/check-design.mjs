@@ -48,6 +48,22 @@ const KNOWN_DRIFT = {
   // As edit-connect, and Go's loader finds only the added station's missing next ("required key is missing"), with no
   // unreachable or time_limit_minutes rule, so 1 error shows instead of 3 (0.754% on the build agents' machine).
   "edit-added": 1.14,
+  // Go's format has no label, role or workspace key and its wait is pr_merged, not spec_pr_merged: the spec_review
+  // panel lacks the label row and the cards their role (0.135% on the build agents' machine).
+  "edit-wait": 0.21,
+  // Go's end is no station file: its panel has no path, label or terminal row and no Delete station (0.168% on the
+  // build agents' machine).
+  "edit-terminal": 0.26,
+  // As edit-wait, and an agent's panel shows model and provider for role and workspace, and time_limit for
+  // time_limit_minutes (review 0.549%, triage 0.401%, prompt 0.609%, all tools 0.525% on the build agents' machine).
+  "edit-station": 0.83,
+  // Its starts_on also has one issue label, with no add-label field or "+ issue label" link.
+  "edit-triage": 0.61,
+  "edit-prompt": 0.92,
+  "edit-all-tools": 0.79,
+  // The raw text has no role, workspace or time_limit_minutes and lists tools first (0.288% on the build agents'
+  // machine).
+  "edit-raw": 0.44,
 };
 
 const limits = process.env.CI ? { maxMismatch: MAX_MISMATCH, perState: KNOWN_DRIFT } : localLimits(MAX_MISMATCH, KNOWN_DRIFT);
@@ -128,6 +144,13 @@ const PORTED = [
   "edit-line-shaped",
   "edit-connect",
   "edit-added",
+  "edit-wait",
+  "edit-terminal",
+  "edit-station",
+  "edit-triage",
+  "edit-prompt",
+  "edit-raw",
+  "edit-all-tools",
 ];
 
 const { values } = parseArgs({ options: { reference: { type: "string" }, ported: { type: "string" }, "old-states": { type: "string" }, out: { type: "string" } } });
