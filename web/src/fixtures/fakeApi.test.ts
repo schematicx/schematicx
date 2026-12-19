@@ -324,6 +324,33 @@ describe("fakeApi overview world", () => {
   });
 });
 
+describe("fakeApi old world layout scene", () => {
+  it("Given the layout scene When the old overview reads core's layout Then it answers the shaped layout", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview/factory=core"), ["overview", "layout"], { overviewWorld: "old" });
+
+    // When
+    const layout = await api.getFactoryLayout("core");
+
+    // Then
+    expect(layout).toEqual({
+      pos: { fix: [640, 372] },
+      lines: { "merge>build": { a0: { side: "b", t: 0.5 }, a1: { side: "b", t: 0.5 }, c: [[355, 520], [835, 520]] } },
+    });
+  });
+
+  it("Given no scene When the old overview reads core's layout Then nothing is stored", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview/factory=core"), [], { overviewWorld: "old" });
+
+    // When
+    const layout = await api.getFactoryLayout("core");
+
+    // Then
+    expect(layout).toEqual({ pos: {}, lines: {} });
+  });
+});
+
 describe("oldScenes", () => {
   it.each([
     ["?scene=agents", ["agents"]],
