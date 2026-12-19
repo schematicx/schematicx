@@ -1,18 +1,26 @@
 import { useState } from "react";
-import { parseStartsOn, type DraftProblem } from "../lib/draftProblems";
+import { startsOnOf, type DraftProblem, type StartsOn } from "../lib/draftProblems";
 import { cleanText } from "../lib/text";
 import type { StationPatch } from "./StationEditPanel";
 
 const NEW_SCHEDULE = "0 6 * * 1";
 
-const issueItem = (labels: string[]) => ({ issue: { labels } });
+// The starts_on map as the file writes it: only the parts that are set, and no key at all when none is.
+function written(on: StartsOn): Record<string, unknown> | undefined {
+  const map: Record<string, unknown> = {};
+  if (on.label !== "") map.label = on.label;
+  if (on.schedule !== "") map.schedule = on.schedule;
+  if (on.schedule !== "" && on.repos.length > 0) map.repos = on.repos;
+  if (on.manual) map.manual = true;
+  return Object.keys(map).length === 0 ? undefined : map;
+}
 
-/** The field that adds a label to an issue trigger; it adds on Enter or blur, and never a label the trigger has. */
-function LabelAdd({ index, labels, onAdd }: { index: number; labels: string[]; onAdd: (label: string) => void }) {
+/** The field that sets the issue label; it sets it on Enter or blur, and never to a blank one. */
+function LabelAdd({ index, onAdd }: { index: number; onAdd: (label: string) => void }) {
   const [text, setText] = useState("");
   const commit = () => {
     const label = text.trim();
-    if (label !== "" && !labels.includes(label)) onAdd(label);
+    if (label !== "") onAdd(label);
     setText("");
   };
   return (
@@ -33,6 +41,8 @@ function LabelAdd({ index, labels, onAdd }: { index: number; labels: string[]; o
   );
 }
 
+type Row = "issue" | "schedule" | "manual";
+
 interface Props {
   startsOn: unknown;
   /** The station's starts_on problems; one with a label flags that label's chip. */
@@ -40,88 +50,86 @@ interface Props {
   onChange: (patch: StationPatch) => void;
 }
 
-/** The STARTS ON list of a station: one row per starts_on item, then buttons to add an issue, schedule or manual trigger. */
+/** The STARTS ON list of a station: a row each for its label, its schedule and manual, then buttons to add the others. */
 export function StationStartsOn({ startsOn, problems, onChange }: Props) {
-  const items: unknown[] = Array.isArray(startsOn) ? startsOn : [];
-  const triggers = parseStartsOn(startsOn);
-  const write = (next: unknown[]) => onChange({ starts_on: next.length === 0 ? undefined : next });
-  const replace = (index: number, item: unknown) => write(items.map((old, i) => (i === index ? item : old)));
-  const flagsOf = (label: string) => problems.filter((p) => p.label === label);
-  const hasManual = triggers.some((t) => t.kind === "manual");
+  const on = startsOnOf({ starts_on: startsOn });
+  // An issue row waits here for its label, since starts_on cannot hold an empty one.
+  const [labelPending, setLabelPending] = useState(false);
+  const set = (patch: Partial<StartsOn>) => onChange({ starts_on: written({ ...on, ...patch }) });
+  const rows: Row[] = [
+    ...(on.label !== "" || labelPending ? ["issue" as const] : []),
+    ...(on.schedule !== "" ? ["schedule" as const] : []),
+    ...(on.manual ? ["manual" as const] : []),
+  ];
+  const remove: Record<Row, () => void> = {
+    issue: () => {
+      setLabelPending(false);
+      if (on.label !== "") set({ label: "" });
+    },
+    schedule: () => set({ schedule: "", repos: [] }),
+    manual: () => set({ manual: false }),
+  };
+  const flags = problems.filter((p) => p.label !== undefined && p.label === on.label);
   return (
     <div className="fe-starts" data-testid="fe-starts-on">
       <div className="fe-key">starts_on</div>
-      {triggers.length === 0 && <div className="fe-tnote none">Nothing starts work here; work comes from other stations.</div>}
-      {triggers.map((trigger, index) => {
-        const labels = trigger.kind === "issue" ? trigger.labels : [];
-        const flagged = labels.filter((l) => flagsOf(l).length > 0);
-        return (
-          <div key={index}>
-            <div className="fe-trig" data-testid={`fe-trigger-${index}`}>
-              <span className="fe-tk">{trigger.kind === "other" ? "?" : trigger.kind}</span>
-              {trigger.kind === "issue" && (
-                <>
-                  {labels.map((label) => (
-                    <span
-                      key={label}
-                      className={flagged.includes(label) ? "fe-chip bad" : "fe-chip"}
-                      data-testid={`fe-label-${index}-${label}`}
-                      title={flagsOf(label)[0]?.message}
-                    >
-                      {cleanText(label)}
-                      <button
-                        type="button"
-                        className="fe-chip-x"
-                        data-testid={`fe-label-remove-${index}-${label}`}
-                        title="Remove"
-                        onClick={() => replace(index, issueItem(labels.filter((l) => l !== label)))}
-                      >
-                        ×
-                      </button>
-                    </span>
-                  ))}
-                  <LabelAdd index={index} labels={labels} onAdd={(label) => replace(index, issueItem([...labels, label]))} />
-                </>
-              )}
-              {trigger.kind === "schedule" && (
-                <input
-                  className="fe-input fe-cron"
-                  data-testid={`fe-cron-${index}`}
-                  value={trigger.schedule}
-                  spellCheck={false}
-                  autoComplete="off"
-                  onChange={(e) => replace(index, { schedule: e.target.value })}
+      {rows.length === 0 && <div className="fe-tnote none">Nothing starts work here; work comes from other stations.</div>}
+      {rows.map((row, index) => (
+        <div key={row}>
+          <div className="fe-trig" data-testid={`fe-trigger-${index}`}>
+            <span className="fe-tk">{row}</span>
+            {row === "issue" &&
+              (on.label === "" ? (
+                <LabelAdd
+                  index={index}
+                  onAdd={(label) => {
+                    setLabelPending(false);
+                    set({ label });
+                  }}
                 />
-              )}
-              {trigger.kind === "manual" && <span className="fe-tnote">Run on the floor</span>}
-              {trigger.kind === "other" && <span className="fe-tnote">{cleanText(trigger.text)}</span>}
-              <button
-                type="button"
-                className="fe-x"
-                data-testid={`fe-trigger-remove-${index}`}
-                title="Remove"
-                onClick={() => write(items.filter((_, i) => i !== index))}
-              >
-                ×
-              </button>
-            </div>
-            {flagged.map((label) => (
-              <div key={label} className="fe-trig-msg error" data-testid={`fe-msg-label-${label}`}>
-                {flagsOf(label)[0]!.message}
-              </div>
-            ))}
+              ) : (
+                <span className={flags.length > 0 ? "fe-chip bad" : "fe-chip"} data-testid={`fe-label-${index}-${on.label}`} title={flags[0]?.message}>
+                  {cleanText(on.label)}
+                  <button type="button" className="fe-chip-x" data-testid={`fe-label-remove-${index}-${on.label}`} title="Remove" onClick={remove.issue}>
+                    ×
+                  </button>
+                </span>
+              ))}
+            {row === "schedule" && (
+              <input
+                className="fe-input fe-cron"
+                data-testid={`fe-cron-${index}`}
+                value={on.schedule}
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(e) => set({ schedule: e.target.value })}
+              />
+            )}
+            {row === "manual" && <span className="fe-tnote">Run on the floor</span>}
+            <button type="button" className="fe-x" data-testid={`fe-trigger-remove-${index}`} title="Remove" onClick={remove[row]}>
+              ×
+            </button>
           </div>
-        );
-      })}
+          {row === "issue" && flags.length > 0 && (
+            <div className="fe-trig-msg error" data-testid={`fe-msg-label-${on.label}`}>
+              {flags[0]!.message}
+            </div>
+          )}
+        </div>
+      ))}
       <div className="fe-trig-adds">
-        <button type="button" className="fe-link" data-testid="fe-add-issue" onClick={() => write([...items, issueItem([])])}>
-          + issue label
-        </button>
-        <button type="button" className="fe-link" data-testid="fe-add-schedule" onClick={() => write([...items, { schedule: NEW_SCHEDULE }])}>
-          + schedule
-        </button>
-        {!hasManual && (
-          <button type="button" className="fe-link" data-testid="fe-add-manual" onClick={() => write([...items, "manual"])}>
+        {!rows.includes("issue") && (
+          <button type="button" className="fe-link" data-testid="fe-add-issue" onClick={() => setLabelPending(true)}>
+            + issue label
+          </button>
+        )}
+        {!rows.includes("schedule") && (
+          <button type="button" className="fe-link" data-testid="fe-add-schedule" onClick={() => set({ schedule: NEW_SCHEDULE })}>
+            + schedule
+          </button>
+        )}
+        {!rows.includes("manual") && (
+          <button type="button" className="fe-link" data-testid="fe-add-manual" onClick={() => set({ manual: true })}>
             + manual
           </button>
         )}

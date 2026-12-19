@@ -375,6 +375,29 @@ describe("fakeApi old world layout scene", () => {
     });
   });
 
+  it("Given the layout-moved scene When the old overview reads core's layout Then only Fix is moved", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview/factory=core"), ["overview", "layout-moved"], { overviewWorld: "old" });
+
+    // When
+    const layout = await api.getFactoryLayout("core");
+
+    // Then
+    expect(layout).toEqual({ pos: { fix: [640, 372] }, lines: {} });
+  });
+
+  it("Given Fix's position PUT on the old overview When core's layout is read again Then it answers what was stored", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview/factory=core"), ["overview"], { overviewWorld: "old" });
+    await api.saveStationPosition("core", "fix", 100, 200);
+
+    // When
+    const layout = await api.getFactoryLayout("core");
+
+    // Then
+    expect(layout).toEqual({ pos: { fix: [100, 200] }, lines: {} });
+  });
+
   it("Given no scene When the old overview reads core's layout Then nothing is stored", async () => {
     // Given
     const api = fakeApi(parseRoute("#overview/factory=core"), [], { overviewWorld: "old" });
@@ -384,6 +407,36 @@ describe("fakeApi old world layout scene", () => {
 
     // Then
     expect(layout).toBeNull();
+  });
+});
+
+describe("fakeApi old world definition", () => {
+  it("Given the old overview When core's station files are read Then they come in Go's format, saved by pull request", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview/factory=core"), ["overview"], { overviewWorld: "old" });
+
+    // When
+    const result = await api.getStations("core");
+
+    // Then
+    if (result.kind !== "ok") throw new Error(`stations answered ${result.kind}`);
+    expect(result.files.saveBy).toBe("pull_request");
+    expect(result.files.stations.find((f) => f.name === "triage")?.frontMatter).toEqual({
+      starts_on: { label: "factory:triage", manual: true },
+      time_limit: "10m",
+      next: { xs: "build", s: "build", m: "plan", l: "spec", xl: "spec" },
+    });
+  });
+
+  it("Given the old overview When an edit of core is checked Then the engine finds no problems", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview/factory=core"), ["overview"], { overviewWorld: "old" });
+
+    // When
+    const result = await api.checkEdit("core", { changes: [{ path: "factories/core/stations/fix.md", content: "---\nnext: end\n---\n" }], deletes: [] });
+
+    // Then
+    expect(result).toEqual({ kind: "ok", problems: [] });
   });
 });
 

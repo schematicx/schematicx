@@ -103,7 +103,7 @@ export const REPLACED = [
   "edit-change",
   "edit-pending",
   "edit-minimal",
-  // The old editor's local checks read the old definition format, so they flag Go's Full and its Save stays disabled.
+  // Reached by its route alone, so the ported map draws its own layout without the Saved banner: 1.3% off Go's design.
   "edit-saved",
 ];
 

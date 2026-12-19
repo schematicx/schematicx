@@ -25,7 +25,7 @@ describe("Factory overview edit mode", () => {
       fireEvent.click(screen.getByTestId("edit-floor"));
       fireEvent.click(screen.getByTestId("station-review"));
       await screen.findByTestId("fe-properties");
-      fireEvent.change(screen.getByTestId("fe-time_limit_minutes"), { target: { value: "45" } });
+      fireEvent.change(screen.getByTestId("fe-time_limit"), { target: { value: "45m" } });
     };
     const openButton = () => screen.getByTestId("fe-open-pr") as HTMLButtonElement;
 
@@ -109,7 +109,7 @@ describe("Factory overview edit mode", () => {
       fireEvent.click(screen.getByTestId("edit-floor"));
       fireEvent.click(screen.getByTestId("station-review"));
       await screen.findByTestId("fe-properties");
-      fireEvent.change(screen.getByTestId("fe-time_limit_minutes"), { target: { value: "45" } });
+      fireEvent.change(screen.getByTestId("fe-time_limit"), { target: { value: "45m" } });
 
       // When
       fireEvent.click(openButton());
@@ -118,7 +118,7 @@ describe("Factory overview edit mode", () => {
       await waitFor(() => expect(onOpened).toHaveBeenCalled());
       const [sent] = submitted(fetcher);
       expect(sent!.changes.map((c) => c.path)).toEqual(["factories/core/stations/review.md"]);
-      expect(sent!.changes[0]!.content).toContain("time_limit_minutes: 45");
+      expect(sent!.changes[0]!.content).toContain("time_limit: 45m");
       expect(sent!.deletes).toEqual([]);
       expect(onOpened).toHaveBeenCalledWith("core", 12);
     });
@@ -136,7 +136,7 @@ describe("Factory overview edit mode", () => {
       await waitFor(() => expect(screen.getByTestId("fe-refusal-problem-0").textContent).toContain("bad-limit: too long"));
       expect(screen.getByTestId("fe-refusal-message")).toBeTruthy();
       expect(screen.getByTestId("fe-changes").textContent).toBe("1 station changed");
-      expect((screen.getByTestId("fe-time_limit_minutes") as HTMLInputElement).value).toBe("45");
+      expect((screen.getByTestId("fe-time_limit") as HTMLInputElement).value).toBe("45m");
       expect(screen.queryByTestId("fe-pending")).toBeNull();
     });
 

@@ -2,7 +2,6 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi, type Mock } from "vitest";
 import { CORE_LAYOUT } from "../fixtures/oldFloors";
 import { stationMap } from "../lib/stationMap";
-import { updatePrompt } from "../lib/draftMap";
 import type { StationFiles } from "../issueTypes";
 import { FactoryOverviewPage } from "./FactoryOverviewPage";
 import { apiOf, files, mountEditable, nothingStored, respond, setupEditable, setupOverview, station, worldSnapshot } from "./FactoryOverviewPage.testkit";
@@ -374,47 +373,34 @@ describe("Factory overview edit mode", () => {
     mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
 
     // Then
-    await waitFor(() => expect(screen.getByTestId("fe-problems").textContent).toBe("3 errors ⌄"));
+    await waitFor(() => expect(screen.getByTestId("fe-problems").textContent).toBe("1 error ⌄"));
     expect(screen.getByTestId("fe-badge-station-1").className).toContain("error");
     expect(screen.getByTestId("station-station-1").className).toContain("bad");
   });
 
-  it("Given review pass is retargeted away from merge When merge loses its only route Then merge is flagged unreachable, and clears once pass points back", async () => {
+  it("Given build is moved to provider codex When its tools write Then Edit and Bash are flagged, and clear once the provider is unset", async () => {
     // Given
     mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
     fireEvent.click(screen.getByTestId("edit-floor"));
-    fireEvent.click(await screen.findByTestId("station-review"));
+    fireEvent.click(await screen.findByTestId("station-build"));
     await screen.findByTestId("fe-properties");
 
     // When
-    fireEvent.change(screen.getByTestId("fe-next-pass"), { target: { value: "build" } });
+    fireEvent.change(screen.getByTestId("fe-provider"), { target: { value: "codex" } });
 
     // Then
     expect(screen.getByTestId("fe-problems").textContent).toBe("2 errors ⌄");
-    expect(screen.getByTestId("fe-badge-merge").className).toContain("error");
+    expect(screen.getByTestId("fe-badge-build").className).toContain("error");
     fireEvent.click(screen.getByTestId("fe-problems"));
-    expect(screen.getByTestId("fe-problem-0").textContent).toContain("unreachable");
-    expect(screen.getByTestId("fe-problem-1").textContent).toContain("unreachable");
+    expect(screen.getByTestId("fe-problem-0").textContent).toContain("provider codex runs read-only, so tools cannot list Edit");
+    expect(screen.getByTestId("fe-problem-1").textContent).toContain("provider codex runs read-only, so tools cannot list Bash");
 
     // When
-    fireEvent.change(screen.getByTestId("fe-next-pass"), { target: { value: "merge" } });
+    fireEvent.change(screen.getByTestId("fe-provider"), { target: { value: "" } });
 
     // Then
     expect(screen.queryByTestId("fe-problems")).toBeNull();
-    expect(screen.queryByTestId("fe-badge-merge")).toBeNull();
-  });
-
-  it("Given a prompt naming an outcome its station lacks When edit mode loads Then the problems button counts a warning and the card has an amber badge", async () => {
-    // Given
-    const draft = updatePrompt(files(), "review", "Finish with outcome `approved`.\n");
-    mountEditable(vi.fn(() => respond(draft)) as unknown as typeof fetch);
-
-    // When
-    fireEvent.click(screen.getByTestId("edit-floor"));
-
-    // Then
-    await waitFor(() => expect(screen.getByTestId("fe-problems").textContent).toBe("1 warning ⌄"));
-    expect(screen.getByTestId("fe-badge-review").className).toContain("warn");
+    expect(screen.queryByTestId("fe-badge-build")).toBeNull();
   });
 
   it("Given a draft with no problems When edit mode has loaded Then there is no problems button", async () => {
@@ -441,7 +427,7 @@ describe("Factory overview edit mode", () => {
 
     // Then
     expect(screen.getByTestId("fe-path").textContent).toBe("factories/core/stations/station-1.md");
-    expect(screen.getByTestId("fe-msg-next").textContent).toBe("Needs next: a station, or outcomes");
+    expect(screen.getByTestId("fe-msg-next").textContent).toBe("required key is missing");
     expect(screen.queryByTestId("fe-problems-menu")).toBeNull();
   });
 

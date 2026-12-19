@@ -1,9 +1,12 @@
-import type { FinalStation, StationEdge, StationFiles, StationInfo } from "../issueTypes";
-import { startsOnTriggers, startsWork } from "./draftProblems";
+import type { FinalStation, StationEdge, StationFile, StationFiles, StationInfo } from "../issueTypes";
+import { isWaitStation, startsOnTriggers, startsWork } from "./draftProblems";
 import { serializeStation } from "./stationText";
 
-const WORKSPACE_WORDS: Record<string, string> = { "clone-readonly": "read-only", worktree: "worktree" };
-const ROLES = ["spec", "review", "merge"] as const;
+/** Where every route of a Go factory ends: `next: end`, drawn as the Done card. */
+export const END: FinalStation = { name: "end", title: "Done" };
+
+// internal/run's writesCode: a station listing one of these works in a worktree, any other reads a clone.
+const WRITE_TOOLS = ["Edit", "Write", "Bash"];
 
 const text = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined);
 
@@ -15,33 +18,22 @@ export function draftTitle(name: string): string {
 
 /** The stations, edges and final station a draft describes, in the shape `stationMap` takes. */
 export function draftGraph(files: StationFiles): { stations: StationInfo[]; edges: StationEdge[]; final: FinalStation } {
-  const terminal = files.stations.find((f) => f.frontMatter.terminal === true);
-  const finalName = terminal?.name ?? "done";
   const stations: StationInfo[] = [];
   const edges: StationEdge[] = [];
   for (const file of files.stations) {
-    if (file.frontMatter.terminal === true) continue;
-    const { role: rawRole, waits_for: rawWaits, next } = file.frontMatter;
-    const role = ROLES.find((r) => r === rawRole);
+    const { waits_for: rawWaits, next } = file.frontMatter;
     const waitsFor = text(rawWaits);
     const triggers = startsOnTriggers(file.frontMatter);
     stations.push({
       name: file.name,
       title: draftTitle(file.name),
-      agent: waitsFor === undefined,
-      ...(role ? { role } : {}),
+      agent: !isWaitStation(file),
       ...(waitsFor ? { waitsFor } : {}),
       ...(triggers.length > 0 ? { entry: true, triggers } : {}),
     });
-    if (typeof next === "string") {
-      edges.push({ from: file.name, to: next });
-    } else if (next !== null && typeof next === "object") {
-      for (const [outcome, to] of Object.entries(next)) {
-        if (typeof to === "string") edges.push({ from: file.name, to, outcome });
-      }
-    }
+    for (const { outcome, target } of outcomesOf(next)) edges.push({ from: file.name, to: target, ...(outcome === "" ? {} : { outcome }) });
   }
-  return { stations, edges, final: { name: finalName, title: draftTitle(finalName) } };
+  return { stations, edges, final: END };
 }
 
 /** The files plus a new agent station named after the first free `station-N`, with an empty prompt. */
@@ -51,7 +43,7 @@ export function addStation(files: StationFiles, factoryKey: string): StationFile
   while (used.has(`station-${n}`)) n += 1;
   const name = `station-${n}`;
   const directory = `factories/${factoryKey}/stations/`;
-  const frontMatter = { label: `factory:${name}`, tools: ["Read", "Grep", "Glob"] };
+  const frontMatter = { tools: ["Read", "Grep", "Glob"] };
   const prompt = "";
   const file = { name, path: `${directory}${name}.md`, frontMatter, prompt, raw: serializeStation({ frontMatter, prompt }) };
   return { ...files, stations: [...files.stations, file] };
@@ -135,17 +127,17 @@ export function removeOutcome(next: unknown, outcome: string): unknown {
   return left.length === 0 ? undefined : Object.fromEntries(left);
 }
 
-/** The settings line of a station card in edit mode, read from the file's front matter. */
-export function draftMeta(frontMatter: Record<string, unknown>): string {
-  if (frontMatter.terminal === true) return "terminal";
-  const workspace = text(frontMatter.workspace);
-  const minutes = frontMatter.time_limit_minutes;
+/** The settings line of a station card in edit mode, read from its file; the end, which has none, is terminal. */
+export function draftMeta(file: Pick<StationFile, "frontMatter" | "prompt"> | undefined): string {
+  if (file === undefined) return "terminal";
+  const { frontMatter } = file;
   const waitsFor = text(frontMatter.waits_for);
+  const timeLimit = frontMatter.time_limit;
+  const tools = Array.isArray(frontMatter.tools) ? frontMatter.tools : [];
   const parts = [
     startsWork(frontMatter) ? "entry" : undefined,
-    text(frontMatter.role),
-    workspace === undefined ? undefined : (WORKSPACE_WORDS[workspace] ?? workspace),
-    typeof minutes === "number" ? `${minutes}m` : undefined,
+    isWaitStation(file) ? undefined : tools.some((t) => WRITE_TOOLS.includes(t)) ? "worktree" : "read-only",
+    typeof timeLimit === "string" || typeof timeLimit === "number" ? String(timeLimit) : undefined,
     waitsFor === undefined ? undefined : `waits for ${waitsFor}`,
   ];
   return parts.filter(Boolean).join(" · ");

@@ -24,7 +24,7 @@ describe("Factory overview edit mode", () => {
     });
     const editCalls = (fetcher: typeof fetch) => (fetcher as unknown as ReturnType<typeof vi.fn>).mock.calls.filter(([url]) => url === EDITS);
     const slow = { timeout: 3000 };
-    const addedLocal = () => draftProblems(addStation(files(), "core"));
+    const addedLocal = () => draftProblems(addStation(files(), "core"), "core");
 
     afterEach(() => vi.useRealTimers());
 
@@ -35,7 +35,7 @@ describe("Factory overview edit mode", () => {
       mountEditable(engineFetcher(answer([extra])));
 
       // When
-      await waitFor(() => expect(screen.getByTestId("fe-problems").textContent).toBe("4 errors ⌄"), slow);
+      await waitFor(() => expect(screen.getByTestId("fe-problems").textContent).toBe("2 errors ⌄"), slow);
       fireEvent.click(screen.getByTestId("fe-problems"));
 
       // Then
@@ -50,7 +50,7 @@ describe("Factory overview edit mode", () => {
       // Given
       window.location.hash = "#overview/factory=core/edit/draft=add";
       mountEditable(engineFetcher(answer([factoryWide])));
-      await waitFor(() => expect(screen.getByTestId("fe-problems").textContent).toBe("4 errors ⌄"), slow);
+      await waitFor(() => expect(screen.getByTestId("fe-problems").textContent).toBe("2 errors ⌄"), slow);
 
       // When
       fireEvent.click(screen.getByTestId("fe-problems"));
@@ -65,7 +65,7 @@ describe("Factory overview edit mode", () => {
       // Given
       window.location.hash = "#overview/factory=core/edit/draft=add";
       mountEditable(engineFetcher(answer([factoryWide])));
-      await waitFor(() => expect(screen.getByTestId("fe-problems").textContent).toBe("4 errors ⌄"), slow);
+      await waitFor(() => expect(screen.getByTestId("fe-problems").textContent).toBe("2 errors ⌄"), slow);
       fireEvent.click(screen.getByTestId("fe-problems"));
 
       // When
@@ -82,7 +82,7 @@ describe("Factory overview edit mode", () => {
       window.location.hash = "#overview/factory=core/edit/draft=add";
       const atBuild = fault("build", "engine-only", "only the engine sees this");
       mountEditable(engineFetcher(answer([factoryWide, atBuild])));
-      await waitFor(() => expect(screen.getByTestId("fe-problems").textContent).toBe("5 errors ⌄"), slow);
+      await waitFor(() => expect(screen.getByTestId("fe-problems").textContent).toBe("3 errors ⌄"), slow);
       fireEvent.click(screen.getByTestId("fe-problems"));
 
       // When
@@ -94,19 +94,19 @@ describe("Factory overview edit mode", () => {
       expect(screen.queryByTestId("fe-problems-menu")).toBeNull();
     });
 
-    it("Given a dry-run response repeating a local problem When it arrives Then that problem is listed once", async () => {
+    it("Given a dry-run response repeating a local problem under its key When it arrives Then that problem is listed once", async () => {
       // Given
       window.location.hash = "#overview/factory=core/edit/draft=add";
       const [first] = addedLocal();
       const extra = fault("build", "engine-only", "m");
-      mountEditable(engineFetcher(answer([fault(first!.station, first!.rule, first!.message), extra])));
+      mountEditable(engineFetcher(answer([fault(first!.station, first!.key!, first!.message), extra])));
 
       // When
-      await waitFor(() => expect(screen.getByTestId("fe-problems").textContent).toBe("4 errors ⌄"), slow);
+      await waitFor(() => expect(screen.getByTestId("fe-problems").textContent).toBe("2 errors ⌄"), slow);
       fireEvent.click(screen.getByTestId("fe-problems"));
 
       // Then
-      const rows = screen.getAllByTestId(/^fe-problem-/).filter((row) => row.textContent!.includes(`${first!.rule}: ${first!.message}`));
+      const rows = screen.getAllByTestId(/^fe-problem-/).filter((row) => row.textContent!.includes(first!.message));
       expect(rows).toHaveLength(1);
     });
 
@@ -122,7 +122,7 @@ describe("Factory overview edit mode", () => {
 
       // Then
       await waitFor(() => expect(screen.getByTestId("fe-engine-note").textContent).toBe("The engine check did not run"), slow);
-      expect(screen.getByTestId("fe-problems").textContent).toBe("3 errors ⌄");
+      expect(screen.getByTestId("fe-problems").textContent).toBe("1 error ⌄");
       expect(screen.getByTestId("fe-problem-0")).toBeTruthy();
     });
 
@@ -135,7 +135,7 @@ describe("Factory overview edit mode", () => {
       await screen.findByTestId("fe-properties");
 
       // When
-      fireEvent.change(screen.getByTestId("fe-time_limit_minutes"), { target: { value: "45" } });
+      fireEvent.change(screen.getByTestId("fe-time_limit"), { target: { value: "45m" } });
 
       // Then
       await waitFor(() => expect(screen.getByTestId("fe-engine-note").textContent).toBe("The engine check did not run"), slow);
