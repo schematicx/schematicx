@@ -55,6 +55,13 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   const floorName = factoryName ?? factoryKey;
   const [boot] = useState(bootRoute);
   const [selected, setSelected] = useState<string | null>(boot.station);
+  const [view, setView] = useState({ zoom: boot.zoom, x: 0, y: 0 });
+  const zoom = view.zoom;
+  // replaceState, so opening and closing panels leaves no trail of history entries for Back to walk through.
+  const select = (station: string | null) => {
+    setSelected(station);
+    window.history.replaceState(window.history.state, "", overviewHash(factoryKey, zoom === 100 ? null : zoom, station));
+  };
   const liveNames = useMemo(() => new Set([...stations.map((s) => s.name), final.name]), [stations, final]);
   const { shownLayout } = useFactoryLayout(factoryKey, api, liveNames, false);
 
@@ -64,13 +71,11 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
     const clearOnEscape = (event: KeyboardEvent) => {
       if (!isBackKey(event) || event.defaultPrevented || isTypingTarget(event.target) || isMenuOpen()) return;
       event.preventDefault();
-      if (event.key === "Escape") setSelected(null);
+      if (event.key === "Escape") select(null);
     };
     document.addEventListener("keydown", clearOnEscape);
     return () => document.removeEventListener("keydown", clearOnEscape);
   });
-  const [view, setView] = useState({ zoom: boot.zoom, x: 0, y: 0 });
-  const zoom = view.zoom;
   const setZoom = (next: number | ((z: number) => number)) =>
     setView((v) => ({ ...v, zoom: typeof next === "function" ? next(v.zoom) : next }));
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -193,15 +198,15 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
                 style={{ left: card.x, top: card.y }}
                 role="button"
                 tabIndex={0}
-                onClick={() => setSelected(card.name)}
+                onClick={() => select(card.name)}
                 onKeyDown={(e) => {
                   if (e.target !== e.currentTarget) return;
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    setSelected(card.name);
+                    select(card.name);
                   } else if (e.key === "Escape" && selected !== null) {
                     e.preventDefault();
-                    setSelected(null);
+                    select(null);
                   }
                 }}
               >
@@ -243,7 +248,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
             <div className="panel-head">
               <span className="panel-name">{cleanText(selectedCard.title)}</span>
               <span className="panel-count">{`${selectedWorkItems.length} ${selectedWorkItems.length === 1 ? "work item" : "work items"}`}</span>
-              <button type="button" className="panel-close" data-testid="station-panel-close" aria-label="Close panel" onClick={() => setSelected(null)}>
+              <button type="button" className="panel-close" data-testid="station-panel-close" aria-label="Close panel" onClick={() => select(null)}>
                 ✕
               </button>
             </div>
