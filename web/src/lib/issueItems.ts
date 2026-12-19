@@ -82,10 +82,11 @@ export function pullRequestLinks(wire: WorkItemWire): PullRequestLink[] {
   return wire.pr ? [{ number: wire.pr.number, title: "", url: wire.pr.url, merged: wire.pr.merged === true, spec: false }] : [];
 }
 
-// Go's id is the work item's floor ref (C-42). Go sends no sub-issues or held blockers in its list, so those stay empty.
+// Go's id is the work item's floor ref (C-42). Go sends no sub-issues in its list, so those stay empty.
 function toWorkItem(wire: WorkItemWire, factory: FactoryWire | undefined): WorkItem {
   const since = Date.parse(wire.startedAt);
   const status = statusOf(wire);
+  const held = wire.blockers !== undefined && wire.blockers.length > 0;
   const workItem: WorkItem = {
     id: wire.id,
     ref: wire.id,
@@ -95,7 +96,7 @@ function toWorkItem(wire: WorkItemWire, factory: FactoryWire | undefined): WorkI
     route: factory?.stations.map((s) => s.name) ?? [],
     currentStation: wire.station,
     currentTitle: stationTitle(wire.station),
-    status,
+    status: held ? "held" : status,
     since,
     stations: {},
     agents: currentStationAgents(wire, status, since),
@@ -109,6 +110,7 @@ function toWorkItem(wire: WorkItemWire, factory: FactoryWire | undefined): WorkI
   if (wire.waitingPr !== undefined) workItem.waitingPr = wire.waitingPr;
   if (wire.failReason !== undefined) workItem.failReason = wire.failReason;
   if (wire.spawnStations !== undefined) workItem.waitingOnSpawns = wire.spawnStations;
+  if (held) workItem.blockers = wire.blockers;
   return workItem;
 }
 

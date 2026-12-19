@@ -63,6 +63,8 @@ export interface WorkItemWire {
   agentNumber?: number;
   /** The station of each spawn of the current agent that has not ended, in start order; absent when none. */
   spawnStations?: string[];
+  /** The issue numbers of the open blockers holding the work item at its station, whatever its status; else absent. */
+  blockers?: number[];
 }
 
 /** GET /api/work-items's body with status 200. */
