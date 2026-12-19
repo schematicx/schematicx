@@ -4,18 +4,11 @@ Adds the Metrics page and its sidebar row. The page shows, for the merged PRs of
 
 **Source:** the old client at `723c29a5`: `web/src/components/MetricsPage.tsx`, `components/FilterRow.tsx`, `lib/usage.ts`, `lib/text.ts`, the `.us-*` rules of `styles/links-activity.css` and the `.filter-row`/`.fr-*` rules of `styles/pages.css`, and the sample PRs of `web/src/fixtures/usage.ts`. They are here as `src/components/MetricsPage.tsx`, `src/components/FilterRow.tsx`, `src/lib/usage.ts`, `src/lib/text.ts`, `src/styles/metrics.css` and `src/data/usage.ts`, with the changes listed under "Changed from the old client".
 
-**Build and check:**
-
-```
-npm ci
-npx playwright install chromium     # once per machine: npm ci doesn't fetch the browser
-npm run check                            # vite build into refs/app.html, then a screenshot per route
-node tools/compare.mjs main changes/metrics
-```
+**Build and check:** this brief is history; the design app is now built and compared as `design/README.md` says.
 
 ## Routes
 
-The 20 Metrics states are in `ROUTES` in `src/router.ts`. They render on a fixed today, `2026-11-23T14:40:00Z` (Monday 23 Nov), so the sample PRs and the chart don't move with the clock. They are in `routes.json` with that `clock`, so `web/pixel-diff/check-design.mjs` compares each against the client's Metrics page (`web/src/components/MetricsPage.tsx`, documented in `docs/web-api.md`).
+The 20 Metrics states render on a fixed today, `2026-11-23T14:40:00Z` (Monday 23 Nov), so the sample PRs and the chart don't move with the clock. They are the `metrics…` states of `web/pixel-diff/states/app.mjs`, with that `clock`, so `web/pixel-diff/check-design.mjs` compares each against the client's Metrics page (`web/src/components/MetricsPage.tsx`, documented in `docs/web-api.md`).
 
 | Name | Hash | Shows |
 | --- | --- | --- |
@@ -56,4 +49,4 @@ The `--usage-*`, `--filter-*` and `--card-pop*` tokens the page uses are already
 
 ## For the client issue
 
-Copy `src/components/MetricsPage.tsx`, `FilterRow.tsx`, `src/lib/usage.ts`, `src/lib/text.ts` (merging with the client's own), `src/styles/metrics.css` and the new types of `src/data/types.ts` into `web/src/` at the same paths; seed the fixtures from `src/data/usage.ts` with the fixed today. Route `#metrics…` to the page with `<Shell page="metrics">`, and add the 20 routes above to `routes.json` and `web/pixel-diff/states/app.mjs`.
+Copy `src/components/MetricsPage.tsx`, `FilterRow.tsx`, `src/lib/usage.ts`, `src/lib/text.ts` (merging with the client's own), `src/styles/metrics.css` and the new types of `src/data/types.ts` into `web/src/` at the same paths; seed the fixtures from `src/data/usage.ts` with the fixed today. Route `#metrics…` to the page with `<Shell page="metrics">`, and add the 20 states above to `web/pixel-diff/states/app.mjs`.

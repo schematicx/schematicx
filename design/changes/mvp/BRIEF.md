@@ -4,18 +4,11 @@ The first real design version. It replaces the sample page with the MVP's screen
 
 **Source:** the approved Claude Design export of the MVP prompt (TypeScript, React 19, plain CSS with custom properties, no UI library). Its `src/` is copied here as it was, apart from the changes listed under "Changed from the export".
 
-**Build and check:**
-
-```
-npm ci
-npx playwright install chromium     # once per machine: npm ci doesn't fetch the browser
-npm run check                            # vite build into refs/app.html, then a screenshot per route
-node tools/compare.mjs main changes/mvp  # report.html beside this file
-```
+**Build and check:** this brief is history; the design app is now built and compared as `design/README.md` says.
 
 ## Routes
 
-All 18 named states are in `routes.json`, with what each shows. The same list is `ROUTES` in `src/router.ts`. The router reads `#<page>[/<id>][/key=value...]`; a segment without `=` is the work item id or a flag (`empty`, `github-error`, `offline`). Every interactive element and every state's main element has a `data-testid`, so no test ids or states had to be added.
+The 18 named states were listed in a routes file and a hash router, both gone since; their states are now in `web/pixel-diff/states/app.mjs`, reached by scene and steps. The router read `#<page>[/<id>][/key=value...]`; a segment without `=` is the work item id or a flag (`empty`, `github-error`, `offline`). Every interactive element and every state's main element had a `data-testid`, so no test ids or states had to be added.
 
 ## Changed from the export
 

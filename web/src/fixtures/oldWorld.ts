@@ -23,7 +23,7 @@ import type {
 } from "../types";
 
 // The old client's fixture world (refs/old/clean:web/src/fixtures/world.ts) as Go's API sends it, so the Issues page
-// lists the same work items as design/refs/old-client.html: floors bugs, core and minimal, at its clock of 2 Nov 14:00.
+// lists the same work items as design/refs/app.html: floors bugs, core and minimal, at its clock of 2 Nov 14:00.
 
 const SCHEMATICX = "example-org/schematicx";
 const LAYOUT = "acme/layout-studio";

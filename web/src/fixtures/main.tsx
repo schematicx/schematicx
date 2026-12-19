@@ -58,7 +58,7 @@ function keepDraft(route: Route) {
 
 // `?scene=a,b` varies the old world on #issues, #inbox and #prs, as the old fixture page's scenes vary its world.
 const scenes = oldScenes(window.location.search);
-// `?world=old` puts the building and floors in the old world too, as the ported compare asks.
+// `?world=old` puts the building and floors in the old world too, as the compare asks.
 const overviewWorld = new URLSearchParams(window.location.search).get("world") === "old" ? "old" : "go";
 // As on the old fixture page, a run the old world starts with the page starts when the page loaded.
 const pageStart = new Date().toISOString();

@@ -10,7 +10,7 @@ afterEach(() => {
   window.location.hash = "";
 });
 
-// Core's floor of the old world in edit mode, as the ported compare opens it.
+// Core's floor of the old world in edit mode, as the compare opens it.
 async function editOldCore() {
   const hash = "#overview/factory=core";
   window.location.hash = hash;
