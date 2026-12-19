@@ -414,7 +414,7 @@ describe("design/refs/old-client.html state set", () => {
     const { states, targets } = await loadStateSet(file);
 
     // Then
-    assert.equal(states.length, 112);
+    assert.equal(states.length, 114);
     assert.deepEqual(
       baseTargets.filter((name) => typeof targets[name] !== "function"),
       [],
