@@ -1,8 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { WorkItemStatus, WorkItemSummary as WorkItem } from "../data/types";
-import type { FactoryWire as Factory } from "../types";
-import type { FactoryWorkItem } from "../lib/search";
+import type { Factory, WorkItem, WorkItemStatus } from "../issueTypes";
+import type { FactoryWorkItem } from "../lib/inbox";
 import { MAX_WIDTH } from "../lib/sidebarLayout";
 import { Sidebar } from "./Sidebar";
 
@@ -12,15 +11,13 @@ afterEach(() => {
   document.body.style.userSelect = "";
 });
 
-// The old client's statuses, as the Go client shows them: idle has no Go status, and an idle item is open as a running one is.
-const STATUS: Record<string, WorkItemStatus> = { done: "done", idle: "running", running: "running", failed: "failed", "needs-input": "waiting" };
-const ticket = (number: number, status: keyof typeof STATUS, title = `Ticket ${number}`): WorkItem => ({
-  id: `t${number}`, issue: number, factory: "core", title, repo: "o/r", station: "build", status: STATUS[status]!, started: "", startedAt: "2026-12-03T14:20:00Z",
+const ticket = (number: number, status: WorkItemStatus, title = `Ticket ${number}`): WorkItem => ({
+  id: `t${number}`, number, ref: `C-${number}`, links: [], title, repo: "o/r", route: [], currentStation: "build", currentTitle: "Build", open: "build", status, since: 0, agents: [], pullRequests: [], subIssues: [], stations: {},
 });
 
 const onFloor = (factory: string, workItems: WorkItem[]): FactoryWorkItem[] => workItems.map((t) => ({ factory, workItem: t }));
 const handlers = () => ({ onResize: vi.fn(), onResizeEnd: vi.fn(), onResetWidth: vi.fn(), onPage: vi.fn(), onOpenFloor: vi.fn(), onOpenWorkItem: vi.fn() });
-const CORE: Factory = { key: "core", name: "core", letter: "C", color: "red", stations: [], pendingEdits: [] };
+const CORE: Factory = { key: "core", name: "core", letter: "C", color: "red" };
 const mount = (workItems: WorkItem[], extra: Partial<Parameters<typeof Sidebar>[0]> = {}) => {
   const h = handlers();
   render(<Sidebar workItems={onFloor("core", workItems)} floors={[CORE]} width={304} collapsed={false} page={null} inboxCount={0} {...h} {...extra} />);
@@ -175,7 +172,7 @@ describe("search field", () => {
     const rows = [...screen.getByTestId("search-results").children];
     expect(rows.map((r) => r.getAttribute("data-testid"))).toEqual(["search-result-floor-core", "search-result-t3"]);
     expect(rows.map((r) => r.classList.contains("first"))).toEqual([true, false]);
-    expect(rows.map((r) => r.textContent)).toEqual(["Floor 1core2 open", "#3Configure corecore"]);
+    expect(rows.map((r) => r.textContent)).toEqual(["Floor 1core2 open", "C-3Configure corecore"]);
   });
 
   it("Given a field holding zzz When looked at Then the list shows only Nothing matches", () => {
