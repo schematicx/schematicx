@@ -17,7 +17,6 @@ import type {
   MapEdgeWire,
   MapStationWire,
   ReplyRequest,
-  SignInLocked,
   SignInRequest,
   WorkItemDetailResponse,
   WorkItemEventWire,
@@ -27,12 +26,6 @@ import type {
 
 /** The one way to reach the server: the browser's fetch, or a fake in tests and on the fixtures page. */
 export type Fetcher = (path: string, init?: RequestInit) => Promise<Response>;
-
-export type SignInResult =
-  | { kind: "ok" }
-  | { kind: "wrong" }
-  | { kind: "locked"; retryAfterMinutes: number }
-  | { kind: "offline" };
 
 export type SessionStatus = "signed-in" | "signed-out" | "offline";
 
@@ -112,7 +105,8 @@ export interface WorkItemStreamHandlers {
 }
 
 export interface Api {
-  signIn(token: string): Promise<SignInResult>;
+  /** Whether the server accepted the token; false for a refused one and for no answer. */
+  signIn(token: string): Promise<boolean>;
   getSession(): Promise<SessionStatus>;
   getWorkItems(): Promise<WorkItemsResult>;
   getWorkItem(id: string): Promise<WorkItemResult>;
@@ -143,10 +137,6 @@ export class UnexpectedResponseError extends Error {
     super(`${request}: unexpected status ${status}`);
     this.name = "UnexpectedResponseError";
   }
-}
-
-function isLockedBody(body: unknown): body is SignInLocked {
-  return typeof body === "object" && body !== null && typeof (body as SignInLocked).retryAfterMinutes === "number";
 }
 
 // fetch rejects with a TypeError only when the request never got an answer.
@@ -203,10 +193,7 @@ export function createApi(
   eventStreams: EventStreamFactory = browserEventStreams,
 ): Api {
   return {
-    /**
-     * POST /api/session `{ token }`.
-     * 204 signed in (the server sets the session cookie), 401 wrong token, 429 `{ retryAfterMinutes }` locked out.
-     */
+    /** POST /api/session `{ token }`: 204 signed in (the server sets the session cookie), anything else refused. */
     async signIn(token) {
       const request: SignInRequest = { token };
       const res = await send(fetcher, "/api/session", {
@@ -214,14 +201,7 @@ export function createApi(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(request),
       });
-      if (res === "offline") return { kind: "offline" };
-      if (res.status === 204) return { kind: "ok" };
-      if (res.status === 401) return { kind: "wrong" };
-      if (res.status === 429) {
-        const body: unknown = await res.json();
-        if (isLockedBody(body)) return { kind: "locked", retryAfterMinutes: body.retryAfterMinutes };
-      }
-      throw new UnexpectedResponseError("POST /api/session", res.status);
+      return res !== "offline" && res.status === 204;
     },
 
     /** GET /api/session: 204 signed in, 401 not. */

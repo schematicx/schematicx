@@ -47,7 +47,7 @@ import { Building, type Viewport } from "./components/Building";
 import "./styles.css";
 import "./styles/go-tokens.css";
 import "./styles/app.css";
-import "./styles/token.css";
+import "./styles/gate.css";
 import "./styles/work-item.css";
 import "./styles/go-map.css";
 import "./styles/edit.css";

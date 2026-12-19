@@ -47,12 +47,6 @@ import { snapshotStreams } from "./workItemsStreams";
 /** Which work items and factories the server lists: Go's sample, or the old client's fixture world. */
 export type World = "go" | "old";
 
-const SIGN_IN_ANSWERS: Record<string, Answer> = {
-  wrong: { status: 401 },
-  locked: { status: 429, body: { retryAfterMinutes: 12 } },
-  offline: "network down",
-};
-
 const SAMPLE_YEAR = 2026;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -369,7 +363,7 @@ function quietStreams(failing: boolean): StreamFactory {
 const OLD_WORLD_PAGES = ["issues", "inbox", "prs", "activity"];
 
 /**
- * The server as the fixtures page shows it: signed out on `#token…`, and signing in as `state=` says.
+ * The server as the fixtures page shows it, signed in.
  * On `#issues`, `#inbox`, `#prs` and `#activity` GET /api/work-items and GET /api/factories answer the old client's
  * fixture world (oldWorkItems on the floors OLD_FACTORIES), and GET /api/activity its sample history (oldActivity), so
  * the Issues, Inbox, Pull requests and Activity pages match design/refs/old-client.html. On `#activity` each work item
@@ -424,12 +418,8 @@ interface OldWorld {
 }
 
 function fakeServer(route: Route, world: World, old: OldWorld = { scenes: [] }): Api {
-  const state = route.params.state;
   const fetcher = strictFetch({
-      "GET /api/session": { status: route.page === "token" ? 401 : 204 },
-      "POST /api/session": (state !== undefined && Object.hasOwn(SIGN_IN_ANSWERS, state) && SIGN_IN_ANSWERS[state]) || {
-        status: 204,
-      },
+      "GET /api/session": { status: 204 },
       "GET /api/work-items": workItemsAnswer(route, world, old),
       "GET /api/usage": () => usageAnswer(),
       "GET /api/activity": activityAnswer(world),
@@ -457,6 +447,3 @@ export function sameServer(shown: Route, next: Route): boolean {
     LIST_SERVER_FLAGS.every((flag) => shown.flags.has(flag) === next.flags.has(flag))
   );
 }
-
-/** The states in which the fixtures page pastes the sample token and presses Continue. */
-export const SIGN_IN_STATES = Object.keys(SIGN_IN_ANSWERS);

@@ -20,13 +20,9 @@ function renderApp(routes: RouteTable, streams: StreamFactory = fakeStreams().fa
   render(<App api={createSnapshotApi(strictFetch(routes), streams)} />);
 }
 
-async function pasteAndContinue(token: string) {
-  const input = await screen.findByTestId("token-input");
-  fireEvent.change(input, { target: { value: token } });
-  fireEvent.click(screen.getByTestId("token-continue"));
-}
+const NO_PASSWORD = "No password is set yet. Open the sign-in link the server printed when it started.";
 
-test("Given no session When the app loads Then it shows the token card", async () => {
+test("Given no session When the app loads Then it shows the sign-in screen", async () => {
   // Given
   const routes: RouteTable = { "GET /api/session": { status: 401 } };
 
@@ -34,7 +30,7 @@ test("Given no session When the app loads Then it shows the token card", async (
   renderApp(routes);
 
   // Then
-  expect(await screen.findByTestId("token-card")).toBeTruthy();
+  expect(await screen.findByText(NO_PASSWORD)).toBeTruthy();
 });
 
 test("Given a session When the app loads Then it shows the app", async () => {
@@ -48,90 +44,18 @@ test("Given a session When the app loads Then it shows the app", async () => {
   expect(await screen.findByRole("navigation", { name: "Work items" })).toBeTruthy();
 });
 
-test("Given a server that accepts the token When Continue is pressed Then the app shows", async () => {
+test("Given a sign-in link the server accepts When the app loads Then the app shows", async () => {
   // Given
+  window.history.replaceState(null, "", `/#t=${TOKEN}`);
+
+  // When
   renderApp({
     "GET /api/session": { status: 401 },
     "POST /api/session": (request) => ({ status: (request.body as { token: string }).token === TOKEN ? 204 : 401 }),
   });
 
-  // When
-  await pasteAndContinue(TOKEN);
-
   // Then
   expect(await screen.findByRole("navigation", { name: "Work items" })).toBeTruthy();
-});
-
-test("Given a server that refuses the token When Continue is pressed Then it says the token is not valid", async () => {
-  // Given
-  renderApp({ "GET /api/session": { status: 401 }, "POST /api/session": { status: 401 } });
-
-  // When
-  await pasteAndContinue(TOKEN);
-
-  // Then
-  expect((await screen.findByTestId("token-error")).textContent).toBe("That token is not valid.");
-});
-
-test("Given a refused token When the error shows Then the pasted token stays in the field", async () => {
-  // Given
-  renderApp({ "GET /api/session": { status: 401 }, "POST /api/session": { status: 401 } });
-
-  // When
-  await pasteAndContinue(TOKEN);
-  await screen.findByTestId("token-error");
-
-  // Then
-  expect((screen.getByTestId("token-input") as HTMLInputElement).value).toBe(TOKEN);
-});
-
-test("Given a locked-out server When Continue is pressed Then it shows the server's minutes and disables Continue", async () => {
-  // Given
-  renderApp({
-    "GET /api/session": { status: 401 },
-    "POST /api/session": { status: 429, body: { retryAfterMinutes: 5 } },
-  });
-
-  // When
-  await pasteAndContinue(TOKEN);
-
-  // Then
-  expect((await screen.findByTestId("token-error")).textContent).toBe("Too many attempts. Try again in 5 minutes.");
-  expect((screen.getByTestId("token-continue") as HTMLButtonElement).disabled).toBe(true);
-});
-
-test("Given a lock-out of 5 minutes When the 5 minutes pass Then Continue signs in again", async () => {
-  // Given
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
-  let attempts = 0;
-  renderApp({
-    "GET /api/session": { status: 401 },
-    "POST /api/session": () => {
-      attempts += 1;
-      return attempts === 1 ? { status: 429, body: { retryAfterMinutes: 5 } } : { status: 204 };
-    },
-  });
-  await pasteAndContinue(TOKEN);
-  await screen.findByTestId("token-error");
-
-  // When
-  await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
-  vi.useRealTimers();
-  await pasteAndContinue(TOKEN);
-
-  // Then
-  expect(await screen.findByRole("navigation", { name: "Work items" })).toBeTruthy();
-});
-
-test("Given an unreachable server When Continue is pressed Then it says the server could not be reached", async () => {
-  // Given
-  renderApp({ "GET /api/session": { status: 401 }, "POST /api/session": "network down" });
-
-  // When
-  await pasteAndContinue(TOKEN);
-
-  // Then
-  expect((await screen.findByTestId("token-error")).textContent).toBe("The server could not be reached. Try again.");
 });
 
 const ITEMS: WorkItemWire[] = [
@@ -408,7 +332,7 @@ test("Given an open list whose work items stream errors and stays closed When an
   expect(screen.getByTestId("issue-row-full-w-1").textContent).not.toContain("Stopped");
 });
 
-test("Given an open list whose work items stream closed When the retry finds the session expired Then the token page shows", async () => {
+test("Given an open list whose work items stream closed When the retry finds the session expired Then the sign-in screen shows", async () => {
   // Given
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
   const { opened, send } = renderOnWorkItemsStream({ "GET /api/session": { status: 204 }, "GET /api/work-items": { status: 401 } });
@@ -421,19 +345,19 @@ test("Given an open list whose work items stream closed When the retry finds the
   await advance(3000);
 
   // Then
-  expect(await screen.findByTestId("token-card")).toBeTruthy();
+  expect(await screen.findByText(NO_PASSWORD)).toBeTruthy();
   expect(opened).toHaveLength(1);
 });
 
-test("Given a manual sign-in and an open list When the stream's retry finds the session expired Then the token field is empty", async () => {
+test("Given a sign-in link and an open list When the stream's retry finds the session expired Then the sign-in screen shows without the refused notice", async () => {
   // Given
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  window.history.replaceState(null, "", `/#t=${TOKEN}`);
   const { opened, send } = renderOnWorkItemsStream({
     "GET /api/session": { status: 401 },
     "POST /api/session": { status: 204 },
     "GET /api/work-items": { status: 401 },
   });
-  await pasteAndContinue(TOKEN);
   await waitFor(() => expect(opened).toHaveLength(1));
   send(listBody([ITEMS[1]!]));
   await screen.findByTestId("issue-row-full-w-1");
@@ -443,7 +367,8 @@ test("Given a manual sign-in and an open list When the stream's retry finds the 
   await advance(3000);
 
   // Then
-  expect(((await screen.findByTestId("token-input")) as HTMLInputElement).value).toBe("");
+  expect(await screen.findByText(NO_PASSWORD)).toBeTruthy();
+  expect(screen.queryByText(/sign-in link did not work/)).toBeNull();
 });
 
 test("Given the list was open When the hash moves to a work item page Then the sidebar keeps following the one work items stream", async () => {

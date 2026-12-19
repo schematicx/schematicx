@@ -1,32 +1,44 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { Api } from "./api";
-import { TokenCard } from "./components/TokenCard";
-import { useSession } from "./lib/session";
+import { NoPassword } from "./components/SignIn";
+import { readSession, signInWithToken, tokenFrom } from "./lib/session";
 
-/** Shows the token page until the server has a session, then its children, which are handed the way to sign out. */
+const TOKEN_REFUSED = "That sign-in link did not work. Open the newest link the server printed when it started.";
+
+type Screen = { kind: "loading" } | { kind: "page" } | { kind: "sign-in"; notice?: string };
+
+/**
+ * Shows the page once there is a session, redeeming the address's `#t=<token>` sign-in link first, and the sign-in
+ * screen otherwise. Its children are handed the way back to the sign-in screen, for a session the server ends.
+ */
 export function Gate({ api, children }: { api: Api; children: (signOut: () => void) => ReactNode }) {
-  const { session, signIn, signOut } = useSession(api);
-  const [token, setToken] = useState("");
+  const [screen, setScreen] = useState<Screen>({ kind: "loading" });
+  // A token is redeemed once: not again under StrictMode's second mount, nor for a new api.
+  const started = useRef(false);
 
-  if (session.status === "loading") return null;
-  if (session.status === "signed-in") return children(signOut);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    const token = tokenFrom(window.location.hash);
+    if (token !== null) window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    void (async () => {
+      const signedIn = await readSession(api);
+      if (signedIn !== false) return setScreen({ kind: "page" });
+      if (token === null) return setScreen({ kind: "sign-in" });
+      setScreen((await signInWithToken(token, api)) ? { kind: "page" } : { kind: "sign-in", notice: TOKEN_REFUSED });
+    })();
+  }, [api]);
 
-  async function submit(value: string) {
-    const state = await signIn(value);
-    // Only a wrong token stays in the field, so the user can see what was refused and fix it.
-    if (state !== "wrong") setToken("");
+  const signOut = useCallback(() => setScreen({ kind: "sign-in" }), []);
+
+  if (screen.kind === "loading") {
+    return (
+      <div className="app">
+        <p className="notice">Connecting…</p>
+      </div>
+    );
   }
-
-  return (
-    <main className="token-page">
-      <TokenCard
-        state={session.token}
-        lockedMinutes={session.lockedMinutes}
-        value={token}
-        onValueChange={setToken}
-        onSubmit={(value) => void submit(value)}
-      />
-    </main>
-  );
+  if (screen.kind === "sign-in") return <NoPassword notice={screen.notice} />;
+  return children(signOut);
 }

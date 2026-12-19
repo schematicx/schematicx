@@ -1,0 +1,26 @@
+/* Sign-in, as the old client's chat.css draws it. */
+.gate {
+  margin: auto;
+  padding: 24px 16px;
+  width: 100%;
+  max-width: 360px;
+  box-sizing: border-box;
+}
+.gate-card {
+  background: var(--bg-panel);
+  border: 1px solid var(--hair);
+  border-radius: var(--r-card);
+  padding: 24px;
+}
+.gate-title {
+  margin: 0 0 16px;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.gate-note {
+  margin: 4px 0 0;
+  line-height: 1.5;
+  font-size: 13.5px;
+  color: var(--t2);
+}

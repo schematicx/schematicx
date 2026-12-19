@@ -5,11 +5,6 @@ export interface SignInRequest {
   token: string;
 }
 
-/** POST /api/session's body with status 429. */
-export interface SignInLocked {
-  retryAfterMinutes: number;
-}
-
 /** One work item in GET /api/work-items. */
 /** A work item's pull request in the work items list; `spec` marks a spec PR, `additions` and `deletions` are absent until known. */
 export interface PullRequestWire {
