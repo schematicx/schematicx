@@ -237,6 +237,7 @@ const states = [
   tokenState("token-locked", "#token/state=locked", "tokenError"),
   tokenState("token-offline", "#token/state=offline", "tokenError"),
   { name: "overview-default", route: "#overview", expect: "building", steps: [{ click: "overviewButton" }] },
+  { name: "building-one-floor", scene: ["one-floor"], route: "#overview", expect: "building", steps: [{ click: "overviewButton" }] },
   {
     name: "overview-lift",
     route: "#overview/lift=core",

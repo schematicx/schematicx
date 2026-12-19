@@ -329,6 +329,48 @@ describe("fakeApi overview world", () => {
   });
 });
 
+describe("fakeApi old world one-floor scene", () => {
+  const factoryKeys = async (scenes: OldScene[]) => {
+    const factories = await fakeApi(parseRoute("#overview"), scenes, { overviewWorld: "old" }).getFactories();
+    if (factories.kind !== "ok") throw new Error("GET /api/factories answered offline");
+    return factories.factories.map((f) => f.key);
+  };
+
+  it("Given the one-floor scene When the old overview reads its factories Then only core is listed", async () => {
+    // Given
+    const scenes: OldScene[] = ["one-floor"];
+
+    // When
+    const keys = await factoryKeys(scenes);
+
+    // Then
+    expect(keys).toEqual(["core"]);
+  });
+
+  it("Given no scene When the old overview reads its factories Then all three floors are listed", async () => {
+    // Given
+    const scenes: OldScene[] = [];
+
+    // When
+    const keys = await factoryKeys(scenes);
+
+    // Then
+    expect(keys).toEqual(["bugs", "core", "minimal"]);
+  });
+
+  it("Given the one-floor scene When the old overview reads core's map Then it still answers core's work items", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview"), ["one-floor"], { overviewWorld: "old" });
+
+    // When
+    const map = await api.getFactoryMap("core");
+
+    // Then
+    if (map.kind !== "ok") throw new Error(`core's map answered ${map.kind}`);
+    expect(map.map.workItemWires.map((wire) => wire.id)).toContain("C-118");
+  });
+});
+
 describe("fakeApi old world held scene", () => {
   const heldOnCore = async (api: ReturnType<typeof fakeApi>) => {
     const map = await api.getFactoryMap("core");

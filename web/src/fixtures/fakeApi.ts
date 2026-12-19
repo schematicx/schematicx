@@ -41,7 +41,7 @@ import {
 } from "./sample";
 import { sampleUsage, USAGE_FACTORIES } from "./usage";
 import { sampleActivity } from "./activity";
-import { isOldWorkItemAddress, OLD_FACTORIES, oldFactoryAnswers, oldWorkItemAnswers, oldWorkItems, type OldScene } from "./oldWorld";
+import { isOldWorkItemAddress, oldFactories, oldFactoryAnswers, oldWorkItemAnswers, oldWorkItems, type OldScene } from "./oldWorld";
 import { oldActivity } from "./oldActivity";
 import { snapshotStreams } from "./workItemsStreams";
 
@@ -394,7 +394,7 @@ const OLD_WORLD_PAGES = ["issues", "inbox", "prs", "activity"];
 /**
  * The server as the fixtures page shows it: signed out on `#token…`, and signing in as `state=` says.
  * On `#issues`, `#inbox`, `#prs` and `#activity` GET /api/work-items and GET /api/factories answer the old client's
- * fixture world (oldWorkItems on the floors OLD_FACTORIES), and GET /api/activity its sample history (oldActivity), so
+ * fixture world (oldWorkItems on the floors oldFactories), and GET /api/activity its sample history (oldActivity), so
  * the Issues, Inbox, Pull requests and Activity pages match design/refs/app.html. On `#activity` each work item
  * of that history answers too, so a row opens its page, and `#work-item/<id>/back=activity` answers the same. A work item
  * addressed by its issue number or floor ref (`#work-item/118`, `#work-item/M-9`) answers from the old world too, its
@@ -403,6 +403,7 @@ const OLD_WORLD_PAGES = ["issues", "inbox", "prs", "activity"];
  * Activity link, and the page builds a new server on every hashchange unless sameServer holds, so the click gets it.
  * The old world's `scenes` vary it there as the old page's do: `agents` puts #118's second Review agent to work, and
  * `prs-only` keeps only #140's and #118's of core's PRs, and `spawns-back` gives #12 Review spawns, one of them still out.
+ * `one-floor` lists only core, so the building has a single floor.
  * With `overviewWorld` "old", `#overview` answers the old world too: the building and each floor's map of its floors
  * (oldFactoryAnswers), so their rows and chips open the old world's work items. The compare asks for it. So does
  * a work item page, where one of Go's sample work items (`#work-item/w-13`) still answers from Go's sample.
@@ -468,7 +469,7 @@ function fakeServer(route: Route, world: World, old: OldWorld = { scenes: [] }):
       "GET /api/work-items": workItemsAnswer(route, world, old),
       "GET /api/usage": () => usageAnswer(),
       "GET /api/activity": activityAnswer(world),
-      "GET /api/factories": world === "old" ? { status: 200, body: OLD_FACTORIES } : factoriesAnswer(route),
+      "GET /api/factories": world === "old" ? { status: 200, body: oldFactories(old.scenes) } : factoriesAnswer(route),
       ...(world === "old" ? oldFactoryAnswers(old.scenes) : { ...factoryMapAnswers(), ...definitionAnswers(route), ...layoutAnswers(route), ...unknownFactoryAnswer(route) }),
       ...(world === "old" && !goSampleWorkItemRoute(route) ? oldWorkItemAnswer(route, old) : workItemAnswer(route)),
       ...activityAnswers(route, world, old),
