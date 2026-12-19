@@ -103,8 +103,6 @@ export const REPLACED = [
   "edit-change",
   "edit-pending",
   "edit-minimal",
-  // Reached by its route alone, so the ported map draws its own layout without the Saved banner: 1.3% off Go's design.
-  "edit-saved",
 ];
 
 // A route's `clock` fixes both pages' time for its state, so date-bound samples such as the Metrics page's hold still.

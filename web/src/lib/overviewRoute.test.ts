@@ -102,7 +102,7 @@ describe("overviewRouteFromHash zoom", () => {
     const route = overviewRouteFromHash(hash);
 
     // Then
-    expect(route).toEqual({ factory: "full", zoom: 80, station: null, edit: false, promptEdit: false, raw: false, allTools: false, connect: false, line: null, problems: false, draft: null });
+    expect(route).toEqual({ factory: "full", zoom: 80, station: null, edit: false, promptEdit: false, raw: false, allTools: false, connect: false, line: null, problems: false, draft: null, saved: false });
   });
 
   it.each([
@@ -167,7 +167,7 @@ describe("overviewHash zoom", () => {
 
     // Then
     expect(hash).toBe("#overview/factory=core/zoom=130");
-    expect(route).toEqual({ factory: "core", zoom: 130, station: null, edit: false, promptEdit: false, raw: false, allTools: false, connect: false, line: null, problems: false, draft: null });
+    expect(route).toEqual({ factory: "core", zoom: 130, station: null, edit: false, promptEdit: false, raw: false, allTools: false, connect: false, line: null, problems: false, draft: null, saved: false });
   });
 
   it("Given no factory and a zoom of 80 When the hash is built Then it is #overview/zoom=80", () => {
@@ -202,7 +202,7 @@ describe("overviewRouteFromHash station", () => {
     const route = overviewRouteFromHash(hash);
 
     // Then
-    expect(route).toEqual({ factory: "full", zoom: null, station: "triage", edit: false, promptEdit: false, raw: false, allTools: false, connect: false, line: null, problems: false, draft: null });
+    expect(route).toEqual({ factory: "full", zoom: null, station: "triage", edit: false, promptEdit: false, raw: false, allTools: false, connect: false, line: null, problems: false, draft: null, saved: false });
   });
 
   it("Given an empty station value When parsed Then the station is null", () => {
@@ -227,7 +227,7 @@ describe("overviewHash station", () => {
 
     // Then
     expect(hash).toBe("#overview/factory=full/zoom=80/station=triage");
-    expect(route).toEqual({ factory: "full", zoom: 80, station: "triage", edit: false, promptEdit: false, raw: false, allTools: false, connect: false, line: null, problems: false, draft: null });
+    expect(route).toEqual({ factory: "full", zoom: 80, station: "triage", edit: false, promptEdit: false, raw: false, allTools: false, connect: false, line: null, problems: false, draft: null, saved: false });
   });
 
   it("Given a station with a slash When the hash is built and parsed Then it reads back the same station", () => {
@@ -253,7 +253,7 @@ describe("overviewHash edit", () => {
     // Then
     expect([hash, route]).toEqual([
       "#overview/factory=full/edit/station=build/prompt=edit",
-      { factory: "full", zoom: null, station: "build", edit: true, promptEdit: true, raw: false, allTools: false, connect: false, line: null, problems: false, draft: null },
+      { factory: "full", zoom: null, station: "build", edit: true, promptEdit: true, raw: false, allTools: false, connect: false, line: null, problems: false, draft: null, saved: false },
     ]);
   });
 

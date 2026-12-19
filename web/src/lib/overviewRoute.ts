@@ -24,6 +24,8 @@ export interface OverviewRoute {
   problems: boolean;
   /** In edit mode, the `draft=<name>` segment: `add` adds a station to the draft as it opens; null when absent. */
   draft: string | null;
+  /** Out of edit mode, the `saved` segment: the map shows that the factory's edits were saved. */
+  saved: boolean;
 }
 
 /** What edit mode shows; null for the map itself. */
@@ -46,7 +48,7 @@ const decode = (value: string): string => {
 
 /**
  * Reads `#overview[/factory=<key>][/edit][/zoom=<percent>][/station=<name>][/prompt=edit][/tab=raw][/tools=all][/connect]`
- * `[/line=<from>,<to>]` (or `<from>:<to>`)`[/menu=problems][/draft=<name>]`; null for any other hash.
+ * `[/line=<from>,<to>]` (or `<from>:<to>`)`[/menu=problems][/draft=<name>][/saved]`; null for any other hash.
  */
 export function overviewRouteFromHash(hash: string): OverviewRoute | null {
   const parts = hash.split(/[/?]/);
@@ -70,6 +72,7 @@ export function overviewRouteFromHash(hash: string): OverviewRoute | null {
     line: edit && ends.length === 2 && ends.every((e) => e !== "") ? ends.map(decode).join(">") : null,
     problems: edit && value("menu") === "problems",
     draft: edit && value("draft") !== "" ? decode(value("draft")) : null,
+    saved: !edit && parts.includes("saved"),
   };
 }
 

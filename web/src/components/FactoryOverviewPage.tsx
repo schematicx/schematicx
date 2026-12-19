@@ -52,6 +52,7 @@ function bootRoute(factoryKey: string): {
   promptEdit: boolean;
   draftAdd: boolean;
   problems: boolean;
+  saved: boolean;
 } {
   const route = overviewRouteFromHash(window.location.hash);
   const ours = route !== null && (route.factory ?? factoryKey) === factoryKey;
@@ -69,6 +70,7 @@ function bootRoute(factoryKey: string): {
     promptEdit: station !== null && !raw && route?.promptEdit === true,
     draftAdd: editing && route?.draft === "add",
     problems: editing && route?.problems === true,
+    saved: ours && route.saved,
   };
 }
 
@@ -120,7 +122,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   const [raw, setRaw] = useState(boot.raw);
   const [loaded, setLoaded] = useState<Record<string, StationFiles>>({});
   const [saveBy, setSaveBy] = useState<Record<string, SaveBy>>({});
-  const [saved, setSaved] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(boot.saved ? factoryKey : null);
   const [drafts, setDrafts] = useState<Record<string, StationFiles>>({});
   const [problemsOpen, setProblemsOpen] = useState(boot.problems);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -137,7 +139,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
     setBoot({ key: factoryKey, ...next });
     setDroppedNotice(null);
     setAskDiscard(false);
-    setSaved(null);
+    setSaved(next.saved ? factoryKey : null);
     setEditingKey(next.editing ? factoryKey : null);
     setSelected(next.station);
     setSelectedLine(next.line);

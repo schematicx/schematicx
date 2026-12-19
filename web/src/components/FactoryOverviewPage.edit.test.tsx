@@ -353,6 +353,18 @@ describe("Factory overview edit mode", () => {
     expect(screen.getByTestId("fe-changes").textContent).toBe("0 stations changed");
   });
 
+  it("Given the hash /saved When the map opens Then Saved shows and edit mode is closed", () => {
+    // Given
+    window.location.hash = "#overview/factory=core/saved";
+
+    // When
+    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+
+    // Then
+    expect(screen.getByTestId("fe-saved").textContent).toBe("Saved to the definition folder. New work items follow it.");
+    expect(screen.queryByTestId("fe-done")).toBeNull();
+  });
+
   it("Given the hash /edit/draft=add When the files load Then the added station is on the map and 1 station changed shows", async () => {
     // Given
     window.location.hash = "#overview/factory=core/edit/draft=add";
