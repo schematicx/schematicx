@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { FULL, mount, mountApp, setupMap, station } from "./FactoryMapPage.testkit";
+import { FULL, mount, mountMap, setupMap, station } from "./FactoryMapPage.testkit";
 
 setupMap();
 
@@ -29,7 +29,7 @@ const mapCommitted = () =>
     observer.observe(document.body, { childList: true, subtree: true });
   });
 const openMap = () =>
-  mountApp("#overview/factory=full", { "GET /api/factories/full/map": { status: 200, body: FULL } });
+  mountMap("#overview/factory=full", { "GET /api/factories/full/map": { status: 200, body: FULL } });
 
 describe("Factory map pan", () => {
   it("Given the map When the background is dragged Then the map pans by the drag distance", async () => {
@@ -177,7 +177,7 @@ describe("Factory map zoom route", () => {
     const routes = { "GET /api/factories/full/map": { status: 200, body: FULL } };
 
     // When #overview/factory=full/zoom=80 opens
-    mountApp("#overview/factory=full/zoom=80", routes);
+    mountMap("#overview/factory=full/zoom=80", routes);
     await screen.findByTestId("fe-map");
 
     // Then
@@ -190,7 +190,7 @@ describe("Factory map zoom route", () => {
     const routes = { "GET /api/factories/full/map": { status: 200, body: FULL } };
 
     // When #overview/factory=full/zoom=500 opens
-    mountApp("#overview/factory=full/zoom=500", routes);
+    mountMap("#overview/factory=full/zoom=500", routes);
     await screen.findByTestId("fe-map");
 
     // Then
@@ -199,7 +199,7 @@ describe("Factory map zoom route", () => {
 
   it("Given the map opened at zoom=80 When the hash navigates to the same factory without a zoom Then the map shows at 100%", async () => {
     // Given
-    mountApp("#overview/factory=full/zoom=80", { "GET /api/factories/full/map": { status: 200, body: FULL } });
+    mountMap("#overview/factory=full/zoom=80", { "GET /api/factories/full/map": { status: 200, body: FULL } });
     await screen.findByTestId("fe-map");
 
     // When

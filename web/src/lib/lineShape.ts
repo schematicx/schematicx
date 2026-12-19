@@ -1,5 +1,5 @@
 import type { LayoutEnd, LayoutSide, LineShape } from "../types";
-import { CARD_H, CARD_W, type Point } from "./stationMap";
+import { CARD_H, CARD_W, type Point } from "./editStationMap";
 
 /** A handle of a selected line: its ends, `a0` and `a1`, and one `s<n>` on each segment between its first and last. */
 export interface LineHandle {

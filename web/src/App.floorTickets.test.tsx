@@ -82,14 +82,7 @@ const navigate = async (hash: string) => {
   await shown();
 };
 
-// jsdom does not follow a clicked link, so the test follows its href as the browser would.
-const follow = async (testId: string) => {
-  const link = screen.getByTestId(testId);
-  fireEvent.click(link);
-  await navigate(link.getAttribute("href")!);
-};
-
-// A building card's row is a button that writes the work item's hash itself.
+// A building card's row and a floor's chip are buttons that write the work item's hash themselves.
 const openRow = async (testId: string) => {
   fireEvent.click(screen.getByTestId(testId));
   await shown();
@@ -126,7 +119,7 @@ describe("the floors", () => {
       await mountWorld();
 
       // Then
-      expect(screen.getByTestId("page-bar").textContent).toBe("core");
+      expect(screen.getByTestId("crumb-floor").textContent).toBe("core floor");
       expect(screen.queryByTestId("building")).toBeNull();
     });
   });
@@ -209,7 +202,7 @@ describe("the floors", () => {
       zoomBuildingTo150();
       dragBuilding(40, -25);
       await press("floor-core");
-      await follow("chip-C-118");
+      await openRow("chip-C-118");
 
       // When the Factory Overview crumb is clicked
       await click("crumb-overview");
@@ -271,7 +264,7 @@ describe("the floors", () => {
       await mountWorld();
 
       // When
-      await follow("chip-C-118");
+      await openRow("chip-C-118");
 
       // Then
       expect(window.location.hash).toBe("#work-item/C-118/back=floor");
@@ -285,7 +278,7 @@ describe("the floors", () => {
       await mountWorld();
 
       // When
-      await follow("chip-C-118");
+      await openRow("chip-C-118");
 
       // Then
       expect(crumbs()[0]?.textContent).toBe("Factory Overview");
@@ -342,7 +335,7 @@ describe("the floors", () => {
       // Given
       window.location.hash = "#overview/factory=core";
       await mountWorld();
-      await follow("chip-C-118");
+      await openRow("chip-C-118");
       await waitFor(() => expect(screen.getByTestId("crumb-factory").textContent).toBe("core floor"));
 
       // When
@@ -360,7 +353,7 @@ describe("the floors", () => {
       await mountWorld();
       zoomBuildingTo150();
       await click("floor-core");
-      await follow("chip-C-118");
+      await openRow("chip-C-118");
 
       // When
       await click("crumb-overview");
@@ -411,7 +404,7 @@ describe("the floors", () => {
     const open118FromFloor = async () => {
       window.location.hash = "#overview/factory=core";
       await mountWorld();
-      await follow("chip-C-118");
+      await openRow("chip-C-118");
     };
 
     it("Given #118 opened from core's chip When its breadcrumb shows Then no back chevron, Esc hint or back bar is drawn", async () => {
@@ -420,7 +413,7 @@ describe("the floors", () => {
       await mountWorld();
 
       // When
-      await follow("chip-C-118");
+      await openRow("chip-C-118");
 
       // Then
       const bar = screen.getByTestId("breadcrumb");

@@ -1,294 +1,234 @@
 import { describe, expect, it } from "vitest";
-import type { FactoryLayout, LineShape, MapEdgeWire, MapStationWire } from "../types";
-import { CARD_H, CARD_W, stationMap, type MapCard, type Point } from "./stationMap";
+import { EDGES, FINAL, STATIONS } from "../fixtures/oldFloors";
+import type { StationEdge, StationInfo } from "../issueTypes";
+import type { FactoryLayout } from "../types";
+import { CARD_H, CARD_W, stationMap } from "./stationMap";
 
-type Map = ReturnType<typeof stationMap>;
-
-const station = (name: string, patch: Partial<MapStationWire> = {}): MapStationWire => ({ name, title: name, kind: "agent", spawned: 0, ...patch });
-const next = (from: string, to: string, outcome?: string): MapEdgeWire => ({ from, to, kind: "next", ...(outcome ? { outcome } : {}) });
-const spawn = (from: string, to: string): MapEdgeWire => ({ from, to, kind: "spawn" });
-const namesInRow = (map: Map, row: number) =>
+const namesInRow = (map: ReturnType<typeof stationMap>, row: number) =>
   map.cards.filter((c) => c.row === row).sort((a, b) => a.col - b.col).map((c) => c.name);
-const card = (map: Map, name: string) => map.cards.find((c) => c.name === name)!;
-const arrow = (map: Map, from: string, to: string) => map.arrows.find((a) => a.from === from && a.to === to)!;
-// A point on the outline of a card, where an arrow leaves or enters it.
-const onEdge = (c: MapCard, p: Point) => {
-  const inside = p.x >= c.x && p.x <= c.x + CARD_W && p.y >= c.y && p.y <= c.y + CARD_H;
-  return inside && (p.x === c.x || p.x === c.x + CARD_W || p.y === c.y || p.y === c.y + CARD_H);
-};
-
-// The shape of a factory with a spec step: triage sends work by size, review loops through fix, a wait station holds.
-const STATIONS: MapStationWire[] = [
-  station("triage", { title: "Triage", startsOn: { label: "factory:triage" } }),
-  station("spec", { title: "Spec" }),
-  station("spec_review", { title: "Spec review", kind: "wait", waitsFor: "spec_pr_approved" }),
-  station("plan", { title: "Plan" }),
-  station("build", { title: "Build" }),
-  station("review", { title: "Review" }),
-  station("fix", { title: "Fix" }),
-  station("merge", { title: "Merge" }),
-];
-const EDGES: MapEdgeWire[] = [
-  next("triage", "build", "xs"),
-  next("triage", "build", "s"),
-  next("triage", "plan", "m"),
-  next("triage", "spec", "l"),
-  next("triage", "spec", "xl"),
-  next("spec", "spec_review"),
-  next("spec_review", "plan"),
-  next("plan", "build"),
-  next("build", "review"),
-  next("review", "merge", "pass"),
-  next("review", "fix", "changes"),
-  next("fix", "review"),
-  next("merge", "end", "merged"),
-  next("merge", "build", "conflict"),
-];
+const station = (name: string, patch: Partial<StationInfo> = {}): StationInfo => ({ name, title: name, agent: true, ...patch });
 
 describe("stationMap", () => {
-  it("Given the spec factory's graph When laid out Then row 1 runs triage to plan, row 2 runs end to build, and fix sits under review", () => {
+  it("Given the beltify-factory graph When laid out Then row 1 runs triage to plan, row 2 runs done to build, and fix sits under review", () => {
     // Given
     const stations = STATIONS;
 
     // When
-    const map = stationMap(stations, EDGES);
+    const map = stationMap(stations, EDGES, FINAL);
 
     // Then
     expect(namesInRow(map, 0)).toEqual(["triage", "spec", "spec_review", "plan"]);
-    expect(namesInRow(map, 1)).toEqual(["end", "merge", "review", "build"]);
-    expect([card(map, "fix").col, card(map, "fix").row]).toEqual([card(map, "review").col, card(map, "review").row + 1]);
+    expect(namesInRow(map, 1)).toEqual(["done", "merge", "review", "build"]);
+    const review = map.cards.find((c) => c.name === "review")!;
+    const fix = map.cards.find((c) => c.name === "fix")!;
+    expect(fix.col).toBe(review.col);
+    expect(fix.row).toBe(review.row + 1);
   });
 
   it("Given triage starts work and build does not When laid out Then only the triage card is an entry", () => {
     // Given
-    const stations = [station("triage", { startsOn: { label: "factory:ready" } }), station("build")];
+    const stations = [station("triage", { entry: true }), station("build")];
 
     // When
-    const map = stationMap(stations, [next("triage", "build"), next("build", "end")]);
+    const map = stationMap(stations, [{ from: "triage", to: "build" }, { from: "build", to: "done" }], { name: "done", title: "Done" });
 
     // Then
     expect(map.cards.filter((c) => c.entry === true).map((c) => c.name)).toEqual(["triage"]);
   });
 
-  it("Given an edge that leads to end When laid out Then an End card named end and titled End is drawn", () => {
-    // Given
-    const edges = [next("a", "b"), next("b", "end")];
-
-    // When
-    const map = stationMap([station("a"), station("b")], edges);
-
-    // Then
-    expect(card(map, "end")).toMatchObject({ name: "end", title: "End", kind: "end" });
-  });
-
-  it("Given no edge leads to end When laid out Then there is no End card", () => {
-    // Given
-    const edges = [next("a", "b")];
-
-    // When
-    const map = stationMap([station("a"), station("b")], edges);
-
-    // Then
-    expect(map.cards.map((c) => c.name)).toEqual(["a", "b"]);
-  });
-
-  it("Given the spec factory's graph When laid out Then there is one arrow per source and target pair", () => {
+  it("Given the beltify-factory graph When laid out Then there is one arrow per source and target pair", () => {
     // Given
     const pairs = new Set(EDGES.map((e) => `${e.from}>${e.to}`));
 
     // When
-    const map = stationMap(STATIONS, EDGES);
+    const map = stationMap(STATIONS, EDGES, FINAL);
 
     // Then
     expect(map.arrows.map((a) => `${a.from}>${a.to}`).sort()).toEqual([...pairs].sort());
   });
 
-  it("Given triage reaches build with outcomes xs and s When laid out Then that arrow is labelled xs · s and one without outcomes has no label", () => {
+  it("Given triage reaches build with outcomes xs and s When laid out Then that arrow is labelled xs · s", () => {
     // Given
     const edges = EDGES;
 
     // When
-    const map = stationMap(STATIONS, edges);
+    const map = stationMap(STATIONS, edges, FINAL);
 
     // Then
-    expect(arrow(map, "triage", "build").label).toBe("xs · s");
-    expect(arrow(map, "spec", "spec_review").label).toBeNull();
+    expect(map.arrows.find((a) => a.from === "triage" && a.to === "build")!.label).toBe("xs · s");
+    expect(map.arrows.find((a) => a.from === "spec" && a.to === "spec_review")!.label).toBeNull();
+  });
+
+  it("Given the draft graph equals the live graph When laid out with the live graph Then every arrow path equals the live path", () => {
+    // Given
+    const live = { stations: STATIONS, edges: EDGES, final: FINAL };
+    const plain = stationMap(STATIONS, EDGES, FINAL);
+
+    // When
+    const map = stationMap(STATIONS, EDGES, FINAL, live);
+
+    // Then
+    expect(map.arrows.map((a) => [a.from, a.to, a.d])).toEqual(plain.arrows.map((a) => [a.from, a.to, a.d]));
+  });
+
+  it("Given a new station connected from triage When laid out with the live graph Then the new edge is an elbow and live paths are unchanged", () => {
+    // Given
+    const live = { stations: STATIONS, edges: EDGES, final: FINAL };
+    const plain = stationMap(STATIONS, EDGES, FINAL);
+    const edges: StationEdge[] = [...EDGES, { from: "triage", to: "qa" }];
+
+    // When
+    const map = stationMap([...STATIONS, station("qa")], edges, FINAL, live);
+
+    // Then
+    const added = map.arrows.find((a) => a.from === "triage" && a.to === "qa")!;
+    expect(added.d.match(/L/g)).toHaveLength(3);
+    for (const arrow of plain.arrows) {
+      expect(map.arrows.find((a) => a.from === arrow.from && a.to === arrow.to)!.d).toBe(arrow.d);
+    }
+  });
+
+  it("Given a station on the longest path is deleted When laid out with the live graph Then every arrow with a target joins its two cards", () => {
+    // Given
+    const live = { stations: STATIONS, edges: EDGES, final: FINAL };
+    const stations = STATIONS.filter((s) => s.name !== "build");
+    const edges = EDGES.filter((e) => e.from !== "build");
+
+    // When
+    const map = stationMap(stations, edges, FINAL, live);
+
+    // Then
+    const card = (name: string) => map.cards.find((c) => c.name === name)!;
+    const targeted = map.arrows.filter((a) => map.cards.some((c) => c.name === a.to));
+    expect(targeted.length).toBeGreaterThan(0);
+    for (const arrow of targeted) {
+      const [start, end] = [...arrow.d.matchAll(/[ML](\d+),(\d+)/g)].map((m) => ({ x: Number(m[1]), y: Number(m[2]) }));
+      const last = [...arrow.d.matchAll(/[ML](\d+),(\d+)/g)].at(-1)!;
+      const from = card(arrow.from);
+      const to = card(arrow.to);
+      expect(start!.x).toBeGreaterThanOrEqual(from.x);
+      expect(start!.x).toBeLessThanOrEqual(from.x + CARD_W);
+      expect(start!.y).toBeGreaterThanOrEqual(from.y);
+      expect(start!.y).toBeLessThanOrEqual(from.y + CARD_H);
+      expect(end).toBeDefined();
+      const [ex, ey] = [Number(last[1]), Number(last[2])];
+      expect(ex).toBeGreaterThanOrEqual(to.x);
+      expect(ex).toBeLessThanOrEqual(to.x + CARD_W);
+      expect(ey).toBeGreaterThanOrEqual(to.y);
+      expect(ey).toBeLessThanOrEqual(to.y + CARD_H);
+    }
   });
 
   it("Given a graph with one more station on the path When laid out Then it draws one more card and its edges", () => {
     // Given
-    const base = stationMap(STATIONS, EDGES);
-    const edges = [...EDGES.filter((e) => !(e.from === "merge" && e.to === "end")), next("merge", "qa", "merged"), next("qa", "end")];
+    const base = stationMap(STATIONS, EDGES, FINAL);
+    const stations = [...STATIONS, station("qa")];
+    const edges: StationEdge[] = [...EDGES.filter((e) => !(e.from === "merge" && e.to === "done")), { from: "merge", to: "qa", outcome: "merged" }, { from: "qa", to: "done" }];
 
     // When
-    const map = stationMap([...STATIONS, station("qa")], edges);
+    const map = stationMap(stations, edges, FINAL);
 
     // Then
     expect(map.cards.length).toBe(base.cards.length + 1);
     expect(map.arrows.length).toBe(base.arrows.length + 1);
-    expect(map.arrows.some((a) => a.from === "qa" && a.to === "end")).toBe(true);
+    expect(map.arrows.some((a) => a.from === "qa" && a.to === "done")).toBe(true);
   });
 
-  it("Given a wait station with waitsFor and a plain station When laid out Then only the first card carries waitsFor", () => {
+  it("Given a station with a role or waitsFor When laid out Then the card carries them and a plain station carries neither", () => {
     // Given
     const stations = STATIONS;
 
     // When
-    const map = stationMap(stations, EDGES);
+    const map = stationMap(stations, EDGES, FINAL);
 
     // Then
-    expect(card(map, "spec_review").waitsFor).toBe("spec_pr_approved");
-    expect(card(map, "spec_review").kind).toBe("wait");
-    expect(card(map, "plan").waitsFor).toBeUndefined();
-  });
-
-  it("Given a station with two spawned agents When laid out Then its card carries the count", () => {
-    // Given
-    const stations = [station("build"), station("implement", { spawned: 2 })];
-
-    // When
-    const map = stationMap(stations, [spawn("build", "implement"), next("build", "end")]);
-
-    // Then
-    expect([card(map, "implement").spawned, card(map, "build").spawned]).toEqual([2, 0]);
+    const card = (name: string) => map.cards.find((c) => c.name === name)!;
+    expect(card("spec").role).toBe("spec");
+    expect(card("spec_review").waitsFor).toBe("spec_pr_approved");
+    expect(card("plan").role).toBeUndefined();
+    expect(card("plan").waitsFor).toBeUndefined();
   });
 
   it("Given a loop-only station branching from the first station When laid out Then it sits right under it", () => {
     // Given
     const stations = [station("a"), station("b"), station("side")];
-    const edges = [next("a", "b"), next("a", "side", "x"), next("side", "a"), next("b", "end")];
+    const edges: StationEdge[] = [{ from: "a", to: "b" }, { from: "a", to: "side", outcome: "x" }, { from: "side", to: "a" }, { from: "b", to: "end" }];
 
     // When
-    const map = stationMap(stations, edges);
+    const map = stationMap(stations, edges, { name: "end", title: "End" });
 
     // Then
-    expect([card(map, "side").col, card(map, "side").row]).toEqual([card(map, "a").col, card(map, "a").row + 1]);
+    const a = map.cards.find((c) => c.name === "a")!;
+    const side = map.cards.find((c) => c.name === "side")!;
+    expect([side.col, side.row]).toEqual([a.col, a.row + 1]);
   });
-
-  describe("spawn edges", () => {
-    // The full factory: build spawns implement, which only spawn edges reach.
-    const stations = ["triage", "build", "implement", "review", "merge"].map((n) => station(n));
-    const edges = [
-      next("triage", "build"),
-      next("build", "review"),
-      spawn("build", "implement"),
-      next("review", "merge", "pass"),
-      next("review", "build", "changes"),
-      next("merge", "end", "merged"),
-    ];
-
-    it("Given a station only a spawn edge reaches When laid out Then it sits under its spawner and not on the longest path", () => {
-      // Given the full factory, where build spawns implement
-      const factory = { stations, edges };
-
-      // When laid out
-      const map = stationMap(factory.stations, factory.edges);
-
-      // Then
-      expect(namesInRow(map, 0)).toEqual(["triage", "build", "review", "merge"]);
-      expect([card(map, "implement").col, card(map, "implement").row]).toEqual([card(map, "build").col, card(map, "build").row + 1]);
-    });
-
-    it("Given a spawn edge When laid out Then its arrow is a spawn arrow without a label", () => {
-      // Given the full factory, where build spawns implement
-      const factory = { stations, edges };
-
-      // When laid out
-      const map = stationMap(factory.stations, factory.edges);
-
-      // Then
-      expect(arrow(map, "build", "implement")).toMatchObject({ kind: "spawn", label: null, outcomes: [] });
-      expect(arrow(map, "build", "review").kind).toBe("next");
-    });
-
-    it.each([
-      ["side by side", [next("build", "fix"), spawn("build", "fix")]],
-      ["with fix below build", [next("build", "review"), next("review", "end"), next("build", "fix"), spawn("build", "fix")]],
-    ])("Given a next and a spawn edge from build to fix %s When laid out Then their lines share no point and both end on the cards", (_, pair) => {
-      // Given
-      const both = [station("build"), station("review"), station("fix")];
-
-      // When
-      const map = stationMap(both, pair);
-
-      // Then
-      const [solid, dashed] = ["next", "spawn"].map((kind) => map.arrows.find((a) => a.from === "build" && a.to === "fix" && a.kind === kind)!.points);
-      const [start, end] = [dashed!.at(0)!, dashed!.at(-1)!];
-      expect([onEdge(card(map, "build"), start), onEdge(card(map, "fix"), end)]).toEqual([true, true]);
-      expect([start, end]).not.toContainEqual(solid!.at(0));
-      expect([start, end]).not.toContainEqual(solid!.at(-1));
-      const solidPoints = new Set(solid!.map((p) => `${p.x},${p.y}`));
-      expect(dashed!.filter((p) => solidPoints.has(`${p.x},${p.y}`))).toEqual([]);
-    });
-
-    it("Given a spawn edge that would make a longer chain When laid out Then the longest path still follows next edges only", () => {
-      // Given
-      const chain = [station("a"), station("b"), station("c"), station("d")];
-      const withSpawn = [next("a", "b"), next("b", "end"), spawn("b", "c"), next("c", "d")];
-
-      // When
-      const map = stationMap(chain, withSpawn);
-
-      // Then
-      expect(namesInRow(map, 0)).toEqual(["a", "b", "end"]);
-      expect(card(map, "c").row).toBe(1);
-    });
-  });
-
-  describe("arrows in a six-card chain wrapping onto a second row", () => {
+  describe("arrows in a six-station chain wrapping onto a second row", () => {
     const chain = ["a", "b", "c", "d", "e"].map((n) => station(n));
-    const forwardEdges = [next("a", "b"), next("b", "c"), next("c", "d"), next("d", "e"), next("e", "end")];
+    const end = { name: "end", title: "End" };
+    const forwardEdges: StationEdge[] = [
+      { from: "a", to: "b" },
+      { from: "b", to: "c" },
+      { from: "c", to: "d" },
+      { from: "d", to: "e" },
+      { from: "e", to: "end" },
+    ];
+    const points = (d: string) => [...d.matchAll(/[ML](-?\d+),(-?\d+)/g)].map((m) => ({ x: Number(m[1]), y: Number(m[2]) }));
+    const card = (map: ReturnType<typeof stationMap>, name: string) => map.cards.find((c) => c.name === name)!;
+    const arrow = (map: ReturnType<typeof stationMap>, from: string, to: string) => map.arrows.find((a) => a.from === from && a.to === to)!;
 
     it("Given a return edge between neighbours on the right-to-left row When laid out Then it loops under the map and enters the target from its right", () => {
       // Given
-      const edges = [...forwardEdges, next("end", "e", "retry")];
+      const edges = [...forwardEdges, { from: "end", to: "e", outcome: "retry" }];
 
       // When
-      const map = stationMap(chain, edges);
+      const map = stationMap(chain, edges, end);
 
       // Then
-      const pts = arrow(map, "end", "e").points;
+      const pts = points(arrow(map, "end", "e").d);
       const lowest = Math.max(...map.cards.map((c) => c.y + CARD_H));
+      const target = card(map, "e");
       expect(Math.max(...pts.map((p) => p.y))).toBeGreaterThan(lowest);
-      expect(pts.at(-1)!.x).toBe(card(map, "e").x + CARD_W);
+      expect(pts.at(-1)!.x).toBe(target.x + CARD_W);
     });
 
     it("Given a station off the main path placed on the same row as a path station When it points at that station Then the arrow loops under the map", () => {
       // Given
       const stations = [...chain, station("side")];
-      const edges = [...forwardEdges, next("a", "side"), next("side", "end")];
+      const edges = [...forwardEdges, { from: "a", to: "side" }, { from: "side", to: "end" }];
 
       // When
-      const map = stationMap(stations, edges);
+      const map = stationMap(stations, edges, end);
 
       // Then
-      const pts = arrow(map, "side", "end").points;
+      const pts = points(arrow(map, "side", "end").d);
       expect(card(map, "side").row).toBe(card(map, "end").row);
       expect(Math.max(...pts.map((p) => p.y))).toBeGreaterThan(Math.max(...map.cards.map((c) => c.y + CARD_H)));
     });
 
     it("Given an edge from the first row to a station on the next row in another column When laid out Then the arrow leaves the source bottom and enters the target top", () => {
       // Given
-      const edges = [...forwardEdges, next("a", "e", "skip")];
+      const edges = [...forwardEdges, { from: "a", to: "e", outcome: "skip" }];
 
       // When
-      const map = stationMap(chain, edges);
+      const map = stationMap(chain, edges, end);
 
       // Then
-      const pts = arrow(map, "a", "e").points;
-      expect(pts[0]!.y).toBe(card(map, "a").y + CARD_H);
-      expect(pts.at(-1)!.y).toBe(card(map, "e").y);
+      const pts = points(arrow(map, "a", "e").d);
+      const source = card(map, "a");
+      const target = card(map, "e");
+      expect(pts[0]!.y).toBe(source.y + CARD_H);
+      expect(pts.at(-1)!.y).toBe(target.y);
     });
 
     it("Given a return edge pointing left on the same row When laid out Then it loops under the map and enters the target from its left", () => {
       // Given
-      const edges = [...forwardEdges, next("c", "a", "redo")];
+      const edges = [...forwardEdges, { from: "c", to: "a", outcome: "redo" }];
 
       // When
-      const map = stationMap(chain, edges);
+      const map = stationMap(chain, edges, end);
 
       // Then
-      const pts = arrow(map, "c", "a").points;
+      const pts = points(arrow(map, "c", "a").d);
       const lowest = Math.max(...map.cards.map((c) => c.y + CARD_H));
       const leftmost = Math.min(...map.cards.map((c) => c.x));
       expect(card(map, "c").row).toBe(card(map, "a").row);
@@ -299,114 +239,154 @@ describe("stationMap", () => {
 
     it("Given a return edge from the second row to another column on the first row When laid out Then it leaves the source top and enters the target bottom", () => {
       // Given
-      const edges = [...forwardEdges, next("end", "a", "restart")];
+      const edges = [...forwardEdges, { from: "end", to: "a", outcome: "restart" }];
 
       // When
-      const map = stationMap(chain, edges);
+      const map = stationMap(chain, edges, end);
 
       // Then
-      const pts = arrow(map, "end", "a").points;
-      expect(pts[0]!.y).toBe(card(map, "end").y);
-      expect(pts.at(-1)!.y).toBe(card(map, "a").y + CARD_H);
+      const pts = points(arrow(map, "end", "a").d);
+      const source = card(map, "end");
+      const target = card(map, "a");
+      expect(pts[0]!.y).toBe(source.y);
+      expect(pts.at(-1)!.y).toBe(target.y + CARD_H);
     });
 
     it("Given an edge from a station to itself and an edge to an unknown station When laid out Then the self edge is not drawn and the edge to the unknown station is drawn as an unconnected line", () => {
       // Given
-      const edges = [...forwardEdges, next("b", "b", "again"), next("c", "ghost"), next("ghost", "c")];
+      const edges = [...forwardEdges, { from: "b", to: "b", outcome: "again" }, { from: "c", to: "ghost" }, { from: "ghost", to: "c" }];
 
       // When
-      const map = stationMap(chain, edges);
+      const map = stationMap(chain, edges, end);
 
       // Then
       expect(map.arrows.map((a) => `${a.from}>${a.to}`).sort()).toEqual([...forwardEdges.map((e) => `${e.from}>${e.to}`), "c>ghost"].sort());
     });
   });
 
-  describe("a stored layout", () => {
-    const build0 = () => card(stationMap(STATIONS, EDGES), "build");
-    const lines = (key: string, shape: LineShape): FactoryLayout => ({ pos: {}, lines: { [key]: shape } });
+  describe("with a saved layout", () => {
+    const plain = stationMap(STATIONS, EDGES, FINAL);
+    const arrow = (map: ReturnType<typeof stationMap>, from: string, to: string) => map.arrows.find((a) => a.from === from && a.to === to)!;
+    const card = (map: ReturnType<typeof stationMap>, name: string) => map.cards.find((c) => c.name === name)!;
+    const points = (d: string) => d.replace(/^M/, "").split(" L").map((s) => s.split(",").map(Number) as [number, number]);
+    const moved: FactoryLayout = { pos: { fix: [640, 372] }, lines: {} };
 
-    it.each<[string, FactoryLayout, string, { x: number; y: number }]>([
-      ["fix at a stored position", { pos: { fix: [700, 410] }, lines: {} }, "fix", { x: 700, y: 410 }],
-      ["a position for a station the factory lacks", { pos: { ghost: [700, 410] }, lines: {} }, "fix", { x: 520, y: 380 }],
-      ["only a line shape", lines("merge>build", { c: [[355, 500]] }), "fix", { x: 520, y: 380 }],
-    ])("Given %s When laid out Then the card is drawn where the layout says, or where it is computed", (_name, layout, name, want) => {
+    it("Given an empty layout When laid out Then cards and arrows equal the map with no layout", () => {
       // Given
-      const stored = layout;
+      const layout: FactoryLayout = { pos: {}, lines: {} };
 
       // When
-      const map = stationMap(STATIONS, EDGES, stored);
+      const map = stationMap(STATIONS, EDGES, FINAL, undefined, layout);
 
       // Then
-      expect({ x: card(map, name).x, y: card(map, name).y }).toEqual(want);
+      expect(map).toEqual(plain);
     });
 
-    it.each<[string, LineShape, Point[]]>([
-      [
-        "corners under the map and both ends chosen",
-        { c: [[355, 500], [835, 500]], a0: { side: "b", t: 0.5 }, a1: { side: "r", t: 0.25 } },
-        [{ x: 355, y: 298 }, { x: 355, y: 500 }, { x: 835, y: 500 }, { x: 910, y: 239.5 }],
-      ],
-      [
-        "corners under the map and no ends chosen",
-        { c: [[355, 500], [835, 500]] },
-        [{ x: 355, y: 298 }, { x: 355, y: 500 }, { x: 835, y: 500 }, { x: 835, y: 298 }],
-      ],
-      ["no corners and no ends chosen", { c: [] }, [{ x: 430, y: 259 }, { x: 760, y: 259 }]],
-    ])("Given the merge to build line stored with %s When laid out Then its path runs from end to end through the corners", (_name, shape, want) => {
+    it("Given a position for fix When laid out Then fix sits there and a station without an entry keeps its automatic place", () => {
       // Given
-      const layout = lines("merge>build", shape);
+      const layout = moved;
 
       // When
-      const map = stationMap(STATIONS, EDGES, layout);
+      const map = stationMap(STATIONS, EDGES, FINAL, undefined, layout);
 
       // Then
-      expect(arrow(map, "merge", "build").points).toEqual(want);
+      expect([card(map, "fix").x, card(map, "fix").y]).toEqual([640, 372]);
+      expect([card(map, "triage").x, card(map, "triage").y]).toEqual([card(plain, "triage").x, card(plain, "triage").y]);
     });
 
-    it.each<[string, [number, number]]>([
-      ["a little lower", [build0().x, build0().y + 60]],
-      ["a little to the right", [build0().x + 37, build0().y]],
-      ["between rows and columns", [build0().x - 101, build0().y + 83]],
-    ])("Given build moved %s off its grid place When laid out Then each of its lines meets it on its edge at a right angle", (_name, at) => {
+    it("Given entries naming stations the factory does not have When laid out Then they are ignored", () => {
       // Given
-      const layout: FactoryLayout = { pos: { build: at }, lines: {} };
+      const layout: FactoryLayout = { pos: { ghost: [5, 5] }, lines: { "ghost>build": { c: [[1, 1]] }, "build>ghost": { c: [[2, 2]] } } };
 
       // When
-      const map = stationMap(STATIONS, EDGES, layout);
+      const map = stationMap(STATIONS, EDGES, FINAL, undefined, layout);
 
       // Then
-      const build = card(map, "build");
-      for (const a of map.arrows.filter((x) => x.from === "build" || x.to === "build")) {
-        const end = a.from === "build" ? a.points[0]! : a.points.at(-1)!;
-        expect(onEdge(build, end), `${a.from}>${a.to} ends at ${end.x},${end.y}`).toBe(true);
-        const square = a.points.slice(1).every((p, i) => p.x === a.points[i]!.x || p.y === a.points[i]!.y);
-        expect(square, `${a.from}>${a.to} is ${a.d}`).toBe(true);
-      }
+      expect(map).toEqual(plain);
     });
 
-    it("Given a stored line for one edge When laid out Then the other edges keep their computed paths", () => {
+    it("Given both stations of a line at their automatic places and no saved shape When laid out Then the line keeps its automatic route", () => {
       // Given
-      const layout = lines("merge>build", { c: [[355, 500], [835, 500]] });
+      const layout = moved;
 
       // When
-      const map = stationMap(STATIONS, EDGES, layout);
+      const map = stationMap(STATIONS, EDGES, FINAL, undefined, layout);
 
       // Then
-      const computed = stationMap(STATIONS, EDGES);
-      const others = (m: Map) => m.arrows.filter((a) => !(a.from === "merge" && a.to === "build")).map((a) => a.d);
-      expect(others(map)).toEqual(others(computed));
+      expect(arrow(map, "triage", "spec").d).toBe(arrow(plain, "triage", "spec").d);
+      expect(arrow(map, "review", "merge").d).toBe(arrow(plain, "review", "merge").d);
     });
 
-    it("Given a stored line whose corner lies below every card When laid out Then the map grows to hold it", () => {
+    it("Given a position equal to the automatic one When laid out Then its lines keep their automatic route", () => {
       // Given
-      const layout = lines("merge>build", { c: [[355, 900], [835, 900]] });
+      const layout: FactoryLayout = { pos: { fix: [card(plain, "fix").x, card(plain, "fix").y] }, lines: {} };
 
       // When
-      const map = stationMap(STATIONS, EDGES, layout);
+      const map = stationMap(STATIONS, EDGES, FINAL, undefined, layout);
 
       // Then
-      expect(map.height).toBe(900 + 150);
+      expect(map).toEqual(plain);
+    });
+
+    it("Given a station moved off its automatic place When laid out Then its lines are elbow lines ending at its card", () => {
+      // Given
+      const layout = moved;
+
+      // When
+      const map = stationMap(STATIONS, EDGES, FINAL, undefined, layout);
+
+      // Then
+      const pts = points(arrow(map, "review", "fix").d);
+      expect(arrow(map, "review", "fix").d).not.toBe(arrow(plain, "review", "fix").d);
+      pts.slice(1).forEach((p, i) => expect(p[0] === pts[i]![0] || p[1] === pts[i]![1]).toBe(true));
+      const end = pts.at(-1)!;
+      const onFix = end[0] >= 640 && end[0] <= 640 + CARD_W && end[1] >= 372 && end[1] <= 372 + CARD_H;
+      expect(onFix).toBe(true);
+    });
+
+    it("Given a saved shape for a line between stations at their automatic places When laid out Then the line follows the saved corners", () => {
+      // Given
+      const layout: FactoryLayout = {
+        pos: {},
+        lines: { "merge>build": { a0: { side: "b", t: 0.5 }, a1: { side: "b", t: 0.5 }, c: [[355, 470], [835, 470]] } },
+      };
+
+      // When
+      const map = stationMap(STATIONS, EDGES, FINAL, undefined, layout);
+
+      // Then
+      expect(arrow(map, "merge", "build").d).toBe("M355,282 L355,470 L835,470 L835,282");
+    });
+
+    it("Given two lines running both ways between a moved station and its neighbour When laid out Then they run 11px either side of one route", () => {
+      // Given
+      const layout = moved;
+
+      // When
+      const map = stationMap(STATIONS, EDGES, FINAL, undefined, layout);
+
+      // Then
+      const forward = points(arrow(map, "review", "fix").d);
+      const back = points(arrow(map, "fix", "review").d).reverse();
+      expect(back.length).toBe(forward.length);
+      forward.forEach((p, i) => {
+        const dx = Math.abs(p[0] - back[i]![0]);
+        const dy = Math.abs(p[1] - back[i]![1]);
+        expect(Math.max(dx, dy)).toBe(22);
+        expect(Math.min(dx, dy) === 0 || Math.min(dx, dy) === 22).toBe(true);
+      });
+    });
+
+    it("Given a moved station When laid out Then the map grows to hold it", () => {
+      // Given
+      const layout: FactoryLayout = { pos: { fix: [1200, 900] }, lines: {} };
+
+      // When
+      const map = stationMap(STATIONS, EDGES, FINAL, undefined, layout);
+
+      // Then
+      expect(map.width).toBe(1200 + CARD_W + 170);
+      expect(map.height).toBe(900 + CARD_H + 150);
     });
   });
 });

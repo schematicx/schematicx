@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { DRY_RUN_PAUSE_MS } from "../lib/dryRun";
 import { readKeptDraft } from "../lib/draftStore";
 import type { SaveBy } from "../types";
-import { editServer, FACTORIES, FULL, mountApp, mountEdit, setupMap, typePrompt } from "./FactoryMapPage.testkit";
+import { editServer, FACTORIES, FULL, mountMap, mountEdit, setupMap, typePrompt } from "./FactoryMapPage.testkit";
 
 setupMap();
 
@@ -136,7 +136,7 @@ describe("After a save", () => {
     const factories = FACTORIES.map((f) => (f.key === "full" ? { ...f, pendingEdits: [{ pullRequest: 7, url: "https://github.com/acme/defs/pull/7" }] } : f));
 
     // When opening Full's map
-    mountApp("#overview/factory=full", { "GET /api/factories/full/map": { status: 200, body: FULL }, "GET /api/factories": { status: 200, body: factories } });
+    mountMap("#overview/factory=full", { "GET /api/factories/full/map": { status: 200, body: FULL }, "GET /api/factories": { status: 200, body: factories } });
 
     // Then
     expect((await screen.findByTestId("fe-pr-link")).getAttribute("href")).toBe("https://github.com/acme/defs/pull/7");

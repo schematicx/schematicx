@@ -230,8 +230,13 @@ function listItems(route: Route): WorkItemSummary[] {
   return [...(route.flags.has("scheduled") ? [SCHEDULED_ITEM] : []), ...(route.page === "inbox" || route.page === "issues" ? [WAITING_ITEM] : []), ...WORK_ITEMS];
 }
 
+// On #overview the list names a work item's station by its name, as the server and the map answer do, so a floor places
+// it at its station; the list pages keep the titles their samples show.
+const byStationName = (wire: WorkItemWire): WorkItemWire => ({ ...wire, station: wire.station.toLowerCase() });
+
 function workItemsAnswer(route: Route, world: World, { scenes }: OldWorld): Answer {
-  const items = world === "old" ? oldWorkItems(scenes) : listItems(route).map(toListWire);
+  const goItems = listItems(route).map(toListWire);
+  const items = world === "old" ? oldWorkItems(scenes) : route.page === "overview" ? goItems.map(byStationName) : goItems;
   const body: WorkItemsResponse = {
     items: route.flags.has("empty") ? [] : items,
     repos: REPOSITORIES,

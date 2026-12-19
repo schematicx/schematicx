@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dragHandle, lineHandles } from "./lineShape";
-import type { Point } from "./stationMap";
+import type { Point } from "./editStationMap";
 
 const card = (x: number, y: number) => ({ x, y });
 const FROM = card(40, 60);

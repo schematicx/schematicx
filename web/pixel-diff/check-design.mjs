@@ -28,10 +28,12 @@ const KNOWN_DRIFT = {
   // The old client's Work item page opened from a floor's chip: its header, banner and Issue section differ from Go's
   // design (1.474% in CI).
   "work-item-from-overview": 2.21,
-  // Until the Overview page's port: the running station's w-11 and w-14 chips differ from the design's (0.023% in CI).
-  "overview": 0.035,
   // Until the factory editor's port: the same running-station chips on its map (0.023% in CI).
   "edit-saved": 0.035,
+  // The old floor page draws #overview/factory=minimal, with its breadcrumb and cards, unlike Go's design (0.213% locally).
+  "overview-empty": 0.32,
+  // The old floor page draws #overview/factory=minimal/pending without Go's pending-edit note (0.382% locally).
+  "edit-pending": 0.58,
   // A running agent's reply box says replies open once it asks, as Go queues none; the old client's "Write anytime"
   // promised a queue (0.083% in CI).
   "ticket-118-agent-review-2": 0.125,
@@ -39,8 +41,10 @@ const KNOWN_DRIFT = {
 
 // Limits for app.html's states only, for a name that is also on PORTED, whose old-client state keeps the normal limit.
 const APP_ONLY_DRIFT = {
-  // Until the Overview page's port: the running station's w-11 and w-14 chips differ from the design's (0.023% in CI).
-  "overview-station": 0.035,
+  // The old floor page draws Go's design's factory map with its own layout, cards and station panel (1.194% locally).
+  "overview-station": 1.8,
+  // The old floor page draws Go's design's factory map at 80% with its own layout and cards (0.601% locally).
+  "overview-zoom": 0.91,
 };
 
 const limits = process.env.CI ? { maxMismatch: MAX_MISMATCH, perState: KNOWN_DRIFT } : localLimits(MAX_MISMATCH, KNOWN_DRIFT);
@@ -59,6 +63,8 @@ const PORTED = [
   "search",
   "search-number",
   "search-empty",
+  "floor-bugs",
+  "overview-core",
   "issues",
   "issues-need",
   "issues-failed",
@@ -113,7 +119,7 @@ const PORTED = [
 ];
 
 // Names on PORTED whose app.html state of the same name is a different screen (the factory map), so it is still compared
-// against app.html until the map's port.
+// against app.html until the old floor's station panel and zoom are ported.
 const STILL_ON_APP = ["overview-station", "overview-zoom"];
 
 const { values } = parseArgs({ options: { reference: { type: "string" }, ported: { type: "string" }, "old-states": { type: "string" }, out: { type: "string" } } });

@@ -1,0 +1,72 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { App } from "./App";
+import { fakeApi, goSampleApi } from "./fixtures/fakeApi";
+import { parseRoute } from "./router";
+
+afterEach(() => {
+  cleanup();
+  window.location.hash = "";
+});
+
+// The old world's floors, as the ported compare opens them.
+function renderOldWorld(hash: string) {
+  window.location.hash = hash;
+  render(<App api={fakeApi(parseRoute(hash), ["overview"], { overviewWorld: "old" })} />);
+}
+
+describe("a floor's map in the app", () => {
+  it("Given #overview/factory=core on the old world's overview scene When the app opens Then the old page's cards show the stream's work items at their stations", async () => {
+    // Given
+    const hash = "#overview/factory=core";
+
+    // When
+    renderOldWorld(hash);
+
+    // Then
+    const spec = await screen.findByTestId("station-spec");
+    await waitFor(() => expect(within(spec).getByTestId("chip-C-42").textContent).toBe("C-42"));
+    expect([
+      screen.getByTestId("live-pill").textContent,
+      within(screen.getByTestId("station-review")).getByTestId("chip-C-118").textContent,
+      screen.getByTestId("breadcrumb").textContent,
+    ]).toEqual(["Live · 5 open", "C-118", "Factory Overview›core floor"]);
+  });
+
+  it("Given an unknown factory key When the app opens its floor Then no map shows and the page says No such factory", async () => {
+    // Given
+    const hash = "#overview/factory=nope";
+    window.location.hash = hash;
+
+    // When
+    render(<App api={goSampleApi(parseRoute(hash))} />);
+
+    // Then
+    expect((await screen.findByTestId("factory-not-found")).textContent).toContain("No such factory");
+    expect(screen.queryByTestId("fe-map")).toBeNull();
+  });
+
+  it("Given core's floor When a chip is clicked Then the work item opens with a way back to the floor", async () => {
+    // Given
+    renderOldWorld("#overview/factory=core");
+    const chip = await screen.findByTestId("chip-C-42");
+
+    // When
+    fireEvent.click(chip);
+
+    // Then
+    expect(window.location.hash).toBe("#work-item/C-42/back=floor");
+  });
+
+  it("Given core's floor When the Factory Overview crumb is clicked Then the building's hash is written", async () => {
+    // Given
+    renderOldWorld("#overview/factory=core");
+    const crumb = await screen.findByTestId("crumb-overview");
+
+    // When
+    fireEvent.click(crumb);
+
+    // Then
+    expect(window.location.hash).toBe("#overview");
+  });
+});

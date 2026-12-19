@@ -5,6 +5,7 @@ import { createSnapshotApi } from "../fixtures/workItemsStreams";
 import { App } from "../App";
 import { strictFetch, type Answer, type RouteTable } from "../lib/strictFetch";
 import type { EditProblemWire, EditRequest, FactoryMapResponse, FactoryWire, MapStationWire, SaveBy, StationFileWire, WorkItemWire } from "../types";
+import { overviewRouteFromHash } from "../lib/overviewRoute";
 import { FactoryMapPage } from "./FactoryMapPage";
 
 export const setupMap = () =>
@@ -78,10 +79,22 @@ export async function mount(body: FactoryMapResponse) {
   return screen.findByTestId("fe-map");
 }
 
-/** Renders the signed-in app at `hash` over a server that answers `routes`. */
+const NO_WORK_ITEMS: Answer = { status: 200, body: { items: [], repos: [], factoryLabel: "factory:full", triggerLabel: "ready", github: { ok: true } } };
+
+/** Renders the signed-in app at `hash` over a server that answers `routes`, with no work items unless they say so. */
 export function mountApp(hash: string, routes: RouteTable) {
   window.location.hash = hash;
-  render(<App api={createSnapshotApi(strictFetch({ "GET /api/session": { status: 204 }, ...routes }))} />);
+  render(<App api={createSnapshotApi(strictFetch({ "GET /api/session": { status: 204 }, "GET /api/work-items": NO_WORK_ITEMS, ...routes }))} />);
+}
+
+/**
+ * Renders Go's map page at `hash`, outside edit mode, over a server that answers `routes`: the view its editor returns to,
+ * which the app shows only after an edit since the old floor page took its route.
+ */
+export function mountMap(hash: string, routes: RouteTable) {
+  window.location.hash = hash;
+  const route = overviewRouteFromHash(hash);
+  render(<FactoryMapPage api={createApi(strictFetch(routes))} factoryKey={route?.factory ?? null} zoom={route?.zoom ?? null} station={route?.station ?? null} />);
 }
 
 export const station = (name: string) => screen.getByTestId(`station-${name}`);

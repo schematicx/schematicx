@@ -13,6 +13,26 @@ export interface StationInfo {
   role?: "spec" | "review" | "merge";
   /** What a wait station waits for, for example `spec_pr_approved` or `spec_pr_merged`. */
   waitsFor?: string;
+  /** True where a work item can start: the station lists any trigger under starts_on. */
+  entry?: boolean;
+  /** The station's starts_on, in file order. */
+  triggers?: StationTrigger[];
+}
+
+/** One starts_on item: an issue trigger with its labels, a schedule with its cron, or manual. */
+export type StationTrigger = { kind: "issue"; labels: string[] } | { kind: "schedule"; schedule: string } | { kind: "manual" };
+
+/** A move from one station to another; `outcome` names the result that takes it, when it is not the only way. */
+export interface StationEdge {
+  from: string;
+  to: string;
+  outcome?: string;
+}
+
+/** The end of every route; not one of the stations. */
+export interface FinalStation {
+  name: string;
+  title: string;
 }
 
 /** One station of one work item; a station that never ran has no entry. */
@@ -137,6 +157,12 @@ export interface Factory {
 export interface Snapshot {
   stations: StationInfo[];
   workItems: WorkItem[];
+}
+
+/** What a floor's map draws: its stations in definition order, the moves between them, the end and its work items. */
+export interface FloorSnapshot extends Snapshot {
+  edges: StationEdge[];
+  final: FinalStation;
 }
 
 /** A work item tagged with the key of the floor it belongs to, and that floor's stations when known. */
