@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type MouseEvent
 import type { Factory, Snapshot } from "../issueTypes";
 import { BUILDING, type BlockView, type DotState, fitBuilding, floorView, glowDelays, stationSlug, workItemDot } from "../lib/building";
 import { issueCounts } from "../lib/issues";
-import { overviewHash, overviewRouteFromHash } from "../lib/overviewRoute";
+import { buildingHash, overviewRouteFromHash } from "../lib/overviewRoute";
 import { findFromHash, hashWithFind } from "../lib/search";
 import { cleanText } from "../lib/text";
 import { testKey } from "../lib/workItemLabel";
@@ -64,7 +64,7 @@ const sameView = (a: Viewport, b: Viewport) => a.zoom === b.zoom && a.x === b.x 
 
 // Replaced, not pushed: zooming adds no history entry. Null writes the fitted building's plain #overview.
 function writeZoom(zoom: number | null) {
-  const hash = hashWithFind(overviewHash(null, zoom), findFromHash(window.location.hash));
+  const hash = hashWithFind(buildingHash(zoom), findFromHash(window.location.hash));
   window.history.replaceState(window.history.state, "", hash);
 }
 

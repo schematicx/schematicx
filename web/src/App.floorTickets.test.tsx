@@ -172,6 +172,69 @@ describe("the floors", () => {
       expect(screen.getByTestId("zoom-value").textContent).toBe("150%");
     });
 
+    const dragBuilding = (dx: number, dy: number) => {
+      fireEvent.mouseDown(screen.getByTestId("canvas"), { button: 0, clientX: 100, clientY: 100 });
+      fireEvent.mouseMove(window, { clientX: 100 + dx, clientY: 100 + dy });
+      fireEvent.mouseUp(window, { clientX: 100 + dx, clientY: 100 + dy });
+    };
+    // A real click: pressed and released in place, so it is not taken for the end of the drag before it.
+    const press = async (testId: string) => {
+      const target = screen.getByTestId(testId);
+      fireEvent.mouseDown(target, { button: 0 });
+      fireEvent.mouseUp(target);
+      await click(testId);
+    };
+
+    it("Given the building at 150% dragged by (40, -25) and #118 opened from it When the Factory Overview crumb is clicked Then the building is where it was dragged", async () => {
+      // Given the building zoomed to 150%, dragged, and #118 opened from its card
+      window.location.hash = "#overview";
+      await mountWorld();
+      zoomBuildingTo150();
+      dragBuilding(40, -25);
+      fireEvent.mouseEnter(screen.getByTestId("floor-station-core-review"));
+      await press("station-row-C-118");
+
+      // When the Factory Overview crumb is clicked
+      await click("crumb-overview");
+
+      // Then the building is at 150% and moved by the drag
+      expect(screen.getByTestId("zoom-value").textContent).toBe("150%");
+      expect(screen.getByTestId("building").style.transform).toContain("translate(40px, -25px)");
+    });
+
+    it("Given the building at 150% dragged, core opened from it and #118 from core When crumb-overview is clicked Then the building is where it was dragged", async () => {
+      // Given the building zoomed to 150% and dragged, core opened from it and #118 from core's map
+      window.location.hash = "#overview";
+      await mountWorld();
+      zoomBuildingTo150();
+      dragBuilding(40, -25);
+      await press("floor-core");
+      await follow("chip-C-118");
+
+      // When the Factory Overview crumb is clicked
+      await click("crumb-overview");
+
+      // Then the building is at 150% and moved by the drag
+      expect(screen.getByTestId("zoom-value").textContent).toBe("150%");
+      expect(screen.getByTestId("building").style.transform).toContain("translate(40px, -25px)");
+    });
+
+    it("Given the building at 150% dragged and the Issues page opened When the sidebar's Overview row is clicked Then the building starts fitted", async () => {
+      // Given the building zoomed and dragged, then left for the Issues page
+      window.location.hash = "#overview";
+      await mountWorld();
+      zoomBuildingTo150();
+      dragBuilding(40, -25);
+      await navigate("#issues");
+
+      // When the Overview is opened afresh
+      await navigate("#overview");
+
+      // Then the building is fitted, not where it was dragged
+      expect(screen.getByTestId("zoom-value").textContent).toBe("100%");
+      expect(screen.getByTestId("building").style.transform).not.toContain("translate(40px, -25px)");
+    });
+
     it("Given #39 opened from core's build card on the building and closed with Escape When history goes back to #work-item/39/back=building Then #39 opens with the breadcrumb Factory Overview › C-39", async () => {
       // Given
       window.location.hash = "#overview";
