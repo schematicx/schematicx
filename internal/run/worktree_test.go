@@ -282,3 +282,33 @@ func TestRetry_EndsDoneAfterAFailedAddIntoAnEmptyFolderAtTheWorktreePath(t *test
 		t.Errorf("latest run = %+v, want a new done run", d.Run)
 	}
 }
+
+func TestRunOnce_StopsABackgroundProcessTheAgentLeftBehind(t *testing.T) {
+	// Given a claude that starts a background sleep, then finishes and exits as usual
+	f := newFixture(t, "")
+	pidFile := filepath.Join(t.TempDir(), "child")
+	fakeClaude(t, "sleep 300 >/dev/null 2>&1 & echo $! > '"+pidFile+"'")
+	t.Cleanup(func() {
+		if pid, err := os.ReadFile(pidFile); err == nil {
+			_ = exec.CommandContext(context.Background(), "kill", "-9", strings.TrimSpace(string(pid))).Run()
+		}
+	})
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the background sleep is no longer running
+	pid, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("claude did not start its child: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for alive(t, strings.TrimSpace(string(pid))) {
+		if time.Now().After(deadline) {
+			t.Fatalf("claude's background sleep %s is still alive", pid)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

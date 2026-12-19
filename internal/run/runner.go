@@ -1213,6 +1213,10 @@ func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, to
 		kill(readErr)
 	}
 	<-exited
+	// Background children of claude, such as a dev server, would outlive the turn and write into a removed worktree.
+	if err := killGroup(cmd); err != nil {
+		r.Logger.Warn("kill claude's process group", "run", t.runID, "err", err)
+	}
 	<-stderrDone
 	if readErr != nil {
 		return turnEnd{}, readErr
