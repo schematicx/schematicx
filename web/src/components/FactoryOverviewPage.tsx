@@ -15,6 +15,7 @@ import { openEditPullRequest, pullRequestLabel, type EditPullRequest, type EditR
 import { CARD_H, CARD_W, stationMap, type MapCard } from "../lib/stationMap";
 import { lineHandles, type LineHandle, type Rect } from "../lib/mapLines";
 import { moveEnd, moveSegment, resetEnd, sideMiddles, type FullShape } from "../lib/lineDrag";
+import { useWindowDrag } from "../lib/useWindowDrag";
 import { fetchStationFiles } from "../lib/stationFiles";
 import { clearKeptDraft, readKeptDraft, sameFiles, writeKeptDraft } from "../lib/draftStore";
 import { cleanText } from "../lib/text";
@@ -414,47 +415,31 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   const draft = editing ? drafts[factoryKey] : undefined;
   const graph = useMemo(() => (draft ? draftGraph(draft) : { stations, edges, final }), [draft, stations, edges, final]);
   const [endDrag, setEndDrag] = useState<Rect | null>(null);
-  const stopDrag = useRef<(() => void) | null>(null);
-  const releaseDrag = useRef<(() => void) | null>(null);
+  const drag = useWindowDrag(DRAG_THRESHOLD);
   const justDragged = useRef(false);
-  useEffect(() => () => stopDrag.current?.(), []);
   // Leaving edit mode mid-drag releases the card where it is shown, so the read-only map matches what is saved.
   useEffect(() => {
-    if (!editing) releaseDrag.current?.();
+    if (!editing) drag.release();
   }, [editing]);
   const startDrag = (e: ReactMouseEvent, card: MapCard) => {
     if (!editing || e.button !== 0) return;
-    stopDrag.current?.();
     justDragged.current = false;
     const scale = zoom / 100;
-    const start = { x: e.clientX, y: e.clientY };
     let at: [number, number] | null = null;
-    const move = (ev: MouseEvent) => {
-      if (at === null && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < DRAG_THRESHOLD) return;
-      const next: [number, number] = [
-        Math.max(0, Math.round(card.x + (ev.clientX - start.x) / scale)),
-        Math.max(0, Math.round(card.y + (ev.clientY - start.y) / scale)),
-      ];
-      at = next;
-      if (liveNames.has(card.name)) setLayout((prev) => ({ pos: { ...(prev?.pos ?? {}), [card.name]: next }, lines: prev?.lines ?? {} }));
-      else setDraftPos((all) => ({ ...all, [factoryKey]: { ...(all[factoryKey] ?? {}), [card.name]: next } }));
-    };
-    const end = () => {
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
-      stopDrag.current = null;
-      releaseDrag.current = null;
-    };
-    const up = () => {
-      end();
-      if (at === null) return;
-      justDragged.current = true;
-      if (liveNames.has(card.name)) void savePosition(card.name, at[0], at[1]);
-    };
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
-    stopDrag.current = end;
-    releaseDrag.current = up;
+    drag.begin(
+      { x: e.clientX, y: e.clientY },
+      (dx, dy) => {
+        const next: [number, number] = [Math.max(0, Math.round(card.x + dx / scale)), Math.max(0, Math.round(card.y + dy / scale))];
+        at = next;
+        if (liveNames.has(card.name)) setLayout((prev) => ({ pos: { ...(prev?.pos ?? {}), [card.name]: next }, lines: prev?.lines ?? {} }));
+        else setDraftPos((all) => ({ ...all, [factoryKey]: { ...(all[factoryKey] ?? {}), [card.name]: next } }));
+      },
+      () => {
+        if (at === null) return;
+        justDragged.current = true;
+        if (liveNames.has(card.name)) void savePosition(card.name, at[0], at[1]);
+      },
+    );
   };
   const map = useMemo(
     () =>
@@ -533,41 +518,30 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
     if (!editing || e.button !== 0 || !lineArrow || !lineTarget || !source) return;
     e.stopPropagation();
     e.preventDefault();
-    stopDrag.current?.();
     const key = `${lineArrow.from}>${lineArrow.to}`;
     const d = lineArrow.d;
     const a: Rect = { x: source.x, y: source.y, w: CARD_W, h: CARD_H };
     const b: Rect = { x: lineTarget.x, y: lineTarget.y, w: CARD_W, h: CARD_H };
     const scale = zoom / 100;
-    const start = { x: e.clientX, y: e.clientY };
     let latest: FullShape | null = null;
-    const move = (ev: MouseEvent) => {
-      if (latest === null && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < DRAG_THRESHOLD) return;
-      const dx = Math.round((ev.clientX - start.x) / scale);
-      const dy = Math.round((ev.clientY - start.y) / scale);
-      const shape =
-        handle.kind === "seg"
-          ? moveSegment(d, a, b, { from: handle.from ?? 0, to: handle.to ?? 0, hz: handle.hz }, handle.hz ? dy : dx)
-          : moveEnd(d, a, b, handle.kind, dx, dy);
-      latest = shape;
-      if (handle.kind !== "seg") setEndDrag(handle.kind === "a0" ? a : b);
-      setLayout((prev) => ({ pos: prev?.pos ?? {}, lines: { ...(prev?.lines ?? {}), [key]: shape } }));
-    };
-    const end = () => {
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
-      stopDrag.current = null;
-      releaseDrag.current = null;
-      setEndDrag(null);
-    };
-    const up = () => {
-      end();
-      if (latest !== null) void saveLineShape(key, latest);
-    };
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
-    stopDrag.current = end;
-    releaseDrag.current = up;
+    drag.begin(
+      { x: e.clientX, y: e.clientY },
+      (rawDx, rawDy) => {
+        const dx = Math.round(rawDx / scale);
+        const dy = Math.round(rawDy / scale);
+        const shape =
+          handle.kind === "seg"
+            ? moveSegment(d, a, b, { from: handle.from ?? 0, to: handle.to ?? 0, hz: handle.hz }, handle.hz ? dy : dx)
+            : moveEnd(d, a, b, handle.kind, dx, dy);
+        latest = shape;
+        if (handle.kind !== "seg") setEndDrag(handle.kind === "a0" ? a : b);
+        setLayout((prev) => ({ pos: prev?.pos ?? {}, lines: { ...(prev?.lines ?? {}), [key]: shape } }));
+      },
+      () => {
+        setEndDrag(null);
+        if (latest !== null) void saveLineShape(key, latest);
+      },
+    );
   };
   const resetHandleEnd = (which: "a0" | "a1") => {
     const source = lineArrow ? map.cards.find((c) => c.name === lineArrow.from) : undefined;
