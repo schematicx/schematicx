@@ -243,7 +243,7 @@ function workItemsAnswer(route: Route, world: World, { scenes }: OldWorld): Answ
   const goItems = listItems(route).map(toListWire);
   const items = world === "old" ? oldWorkItems(scenes) : route.page === "overview" ? goItems.map(byStationName) : goItems;
   const body: WorkItemsResponse = {
-    items: route.flags.has("empty") ? [] : items,
+    items: route.flags.has("empty") || scenes.includes("empty") ? [] : items,
     repos: REPOSITORIES,
     factoryLabel: FACTORY_LABEL,
     triggerLabel: TRIGGER_LABEL,
@@ -412,17 +412,17 @@ const OLD_WORLD_PAGES = ["issues", "inbox", "prs", "activity"];
 export function fakeApi(route: Route, scenes: readonly OldScene[] = [], { overviewWorld = "go", pageStart }: FakeApiOptions = {}): Api {
   const oldAsked = overviewWorld === "old" && (route.page === "overview" || route.page === "work-item");
   const old = OLD_WORLD_PAGES.includes(route.page) || openedFromActivity(route) || oldWorkItemRoute(route) || oldAsked;
-  return old ? fakeServer(route, "old", { scenes, pageStart }) : fakeServer(route, "go");
+  return fakeServer(route, old ? "old" : "go", { scenes, pageStart });
 }
 
 /**
  * The world the building and floors answer for a fixtures page's query: `?world=old` asks for the old world, as the
- * compare does, but the `go-full` scene keeps Go's sample, whose Full floor the old world lacks.
+ * compare does, but the `go-floors` scene keeps Go's sample, as the old world has no Full and a different Minimal.
  */
 export function overviewWorldOf(search: string): World {
   const query = new URLSearchParams(search);
-  const goFull = (query.get("scene") ?? "").split(",").includes("go-full");
-  return query.get("world") === "old" && !goFull ? "old" : "go";
+  const goFloors = (query.get("scene") ?? "").split(",").includes("go-floors");
+  return query.get("world") === "old" && !goFloors ? "old" : "go";
 }
 
 /** How fakeApi's old world is asked for beyond its scenes. */

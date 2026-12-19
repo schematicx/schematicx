@@ -1,7 +1,7 @@
 import type { Factory, Snapshot } from "../types";
 
 // Go's own floors (web/src/fixtures/sample.ts), as the Go client's floorSnapshot draws them from its sample's map and
-// work items; the `go-full` scene shows them instead of the old world's, for Go's Full floor, which the old world lacks.
+// work items; the `go-floors` scene shows them instead of the old world's, which has no Full and a different Minimal.
 
 /** GET /api/factories of Go's sample. */
 export const GO_FACTORIES: Factory[] = [

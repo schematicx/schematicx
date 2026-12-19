@@ -121,6 +121,7 @@ export const targets = {
   savedBanner: (page) => page.getByTestId("fe-saved"),
   floorCrumb: (page) => page.getByTestId("crumb-factory"),
   fullFloorCrumb: (page) => page.locator(".top-bar").getByText("Full floor", { exact: true }),
+  noneOpen: (page) => page.getByText("Live · 0 open", { exact: true }),
   triageStartsOnReady: (page) => page.getByText("factory:ready", { exact: true }),
   // Exempt regions: both pages carry these classes and test ids.
   accountAvatar: (page) => page.locator(".account .avatar"),
@@ -212,20 +213,25 @@ const states = [
     { goto: "#work-item/w-13/agent=build/offline" },
     { wait: "workItemOutput" },
   ]),
-  goScreen("overview-empty", "#overview/factory=minimal", "page-overview", openFloor("minimal"), { scene: ["empty"] }),
+  // Go's own Minimal floor, Answer to End, with no work items; the old world's Minimal is a different chain.
+  goScreen("overview-empty", "#overview/factory=minimal", "page-overview", [
+    ...openFloor("minimal"),
+    { wait: "stationCard", arg: "answer" },
+    { wait: "noneOpen" },
+  ], { scene: ["go-floors", "empty"] }),
   // The old world's floors have no w-13, so the page is reached by its address rather than a floor chip.
   goScreen("work-item-from-overview", "#work-item/w-13/back=overview/factory=full", "crumb-factory", [
     { goto: "#work-item/w-13/back=overview/factory=full" },
     { wait: "floorCrumb" },
   ]),
-  // Go's own Full floor, which the old world lacks, so both pages show Go's floors for it.
+  // Go's own Full floor, which the old world lacks.
   goScreen("edit-saved", "#overview/factory=full/saved/station=triage", "fe-saved", [
     { goto: "#overview/factory=full/saved" },
     { wait: "fullFloorCrumb" },
     { click: "stationCard", arg: "triage" },
     { wait: "triageStartsOnReady" },
     { wait: "savedBanner" },
-  ], { scene: ["go-full"] }),
+  ], { scene: ["go-floors"] }),
   tokenState("token", "#token", "tokenCard"),
   tokenState("token-wrong", "#token/state=wrong", "tokenError"),
   tokenState("token-locked", "#token/state=locked", "tokenError"),

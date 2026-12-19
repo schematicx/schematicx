@@ -707,7 +707,7 @@ describe("fakeApi on one of Go's sample work items in the old world", () => {
 });
 
 describe("overviewWorldOf", () => {
-  it("Given the old world asked for When the go-full scene is not named Then the floors answer the old world", () => {
+  it("Given the old world asked for When the go-floors scene is not named Then the floors answer the old world", () => {
     // Given
     const search = "?scene=empty&world=old";
 
@@ -718,14 +718,25 @@ describe("overviewWorldOf", () => {
     expect(world).toBe("old");
   });
 
-  it("Given the old world asked for When the go-full scene is named Then the floors answer Go's sample with its Full floor", async () => {
+  it("Given the old world asked for When the go-floors scene is named Then the floors answer Go's sample with its Full floor", async () => {
     // Given
-    const server = fakeApi(parseRoute("#overview/factory=full/saved"), [], { overviewWorld: overviewWorldOf("?scene=go-full&world=old") });
+    const server = fakeApi(parseRoute("#overview/factory=full/saved"), [], { overviewWorld: overviewWorldOf("?scene=go-floors&world=old") });
 
     // When
     const map = await server.getFactoryMap("full");
 
     // Then
     expect(map.kind === "ok" && map.map.name).toBe("Full");
+  });
+
+  it("Given the go-floors and empty scenes When the floors read their work items Then Go's sample lists none", async () => {
+    // Given
+    const server = fakeApi(parseRoute("#overview/factory=minimal"), ["empty"], { overviewWorld: overviewWorldOf("?scene=go-floors,empty&world=old") });
+
+    // When
+    const items = await server.getWorkItems();
+
+    // Then
+    expect(items.kind === "ok" && items.list.wire).toEqual([]);
   });
 });
