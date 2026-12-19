@@ -152,6 +152,7 @@ func newHandler(logger *slog.Logger, s *store.Store, events *run.Events, listen 
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServerFS(client))
 	mux.HandleFunc("POST /api/session", a.signIn)
+	mux.HandleFunc("DELETE /api/session", a.signOut)
 	mux.Handle("/api/", a.requireSession(guarded))
 	mux.HandleFunc("POST /mcp/{token}", a.mcp)
 	mux.HandleFunc("/mcp/{token}", a.mcpMethodNotAllowed)
@@ -231,6 +232,25 @@ func (a *api) signIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.setSessionCookie(w, id)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// signOut handles DELETE /api/session: it ends the session the cookie names, if any, clears the cookie and answers
+// 204. It needs no live session, so signing out twice or after expiry still succeeds.
+func (a *api) signOut(w http.ResponseWriter, r *http.Request) {
+	if cookie, err := r.Cookie(SessionCookie); err == nil {
+		if err := a.guard.SignOut(r.Context(), cookie.Value); err != nil {
+			a.internalError(w, r, err)
+			return
+		}
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     SessionCookie,
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	})
 	w.WriteHeader(http.StatusNoContent)
 }
 

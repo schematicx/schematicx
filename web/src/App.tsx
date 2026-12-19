@@ -849,7 +849,7 @@ function Pages({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
         initialFind={initialFind}
         onFind={writeFind}
         organisation={list && organisationOf(list.repositories)}
-        account={<AccountMenu />}
+        account={<AccountMenu onSignOut={() => void api.signOut().then(onSignedOut)} />}
       />
       {drawer && <div className="sidebar-scrim" data-testid="sidebar-scrim" aria-hidden="true" onClick={closeDrawer} />}
       <main className="app-main" data-testid="main" inert={drawer}>

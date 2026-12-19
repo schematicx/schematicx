@@ -78,3 +78,11 @@ func (g *Guard) Check(ctx context.Context, id string) (bool, error) {
 	}
 	return true, nil
 }
+
+// SignOut ends the session id names; ending an absent or expired session is not an error.
+func (g *Guard) SignOut(ctx context.Context, id string) error {
+	if err := g.store.DeleteSession(ctx, Hash(id)); err != nil {
+		return fmt.Errorf("sign out: %w", err)
+	}
+	return nil
+}

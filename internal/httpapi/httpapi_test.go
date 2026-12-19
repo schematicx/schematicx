@@ -353,6 +353,62 @@ func TestSession_UseRenewsIt(t *testing.T) {
 	}
 }
 
+func deleteSession(t *testing.T, server *httptest.Server, cookie *http.Cookie) signInResult {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodDelete, server.URL+"/api/session", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cookie != nil {
+		req.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
+	}
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatalf("DELETE /api/session: %v", err)
+	}
+	_ = resp.Body.Close()
+	return signInResult{StatusCode: resp.StatusCode, Header: resp.Header, cookies: resp.Cookies()}
+}
+
+func TestSignOut_EndsTheSessionAndExpiresTheCookie(t *testing.T) {
+	// Given a session signed in with the token
+	f := newServer(t)
+	cookie := sessionCookie(t, f.server)
+
+	// When deleting /api/session with its cookie
+	resp := deleteSession(t, f.server, cookie)
+
+	// Then it answers 204, expires the cookie, and the old cookie no longer opens GET /api/session
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("DELETE /api/session = %d, want 204", resp.StatusCode)
+	}
+	var cleared *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == httpapi.SessionCookie {
+			cleared = c
+		}
+	}
+	if cleared == nil || cleared.MaxAge >= 0 || cleared.Value != "" || cleared.Path != "/" {
+		t.Errorf("Set-Cookie %q does not expire the %s cookie", resp.Header.Values("Set-Cookie"), httpapi.SessionCookie)
+	}
+	if code := getWithCookie(t, f.server, "/api/session", cookie); code != http.StatusUnauthorized {
+		t.Errorf("GET /api/session with the old cookie = %d, want 401", code)
+	}
+}
+
+func TestSignOut_AnswersNoContentWithoutACookie(t *testing.T) {
+	// Given the router with no session
+	f := newServer(t)
+
+	// When deleting /api/session without a cookie
+	resp := deleteSession(t, f.server, nil)
+
+	// Then it answers 204, not 401
+	if resp.StatusCode != http.StatusNoContent {
+		t.Errorf("DELETE /api/session = %d, want 204", resp.StatusCode)
+	}
+}
+
 func TestRouter_AnswersAPIPathsWith401WithoutASession(t *testing.T) {
 	for _, cookie := range []struct {
 		name   string

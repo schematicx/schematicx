@@ -1454,3 +1454,22 @@ test("Given the Activity server answers an event When the page opens Then its ro
   expect(row.querySelector(".ac-id")!.textContent).toBe("C-118");
   expect(screen.getByRole("link", { name: "#118" }).getAttribute("href")).toBe("https://github.com/o/r/issues/118");
 });
+
+test("Given the signed-in page When Sign out is chosen from the account menu Then DELETE /api/session is sent and the sign-in screen shows", async () => {
+  // Given
+  const sent: string[] = [];
+  const answer = strictFetch({ "GET /api/session": { status: 204 }, "DELETE /api/session": { status: 204 } });
+  const fetcher: Fetcher = (path, init) => {
+    sent.push(`${init?.method ?? "GET"} ${path}`);
+    return answer(path, init);
+  };
+  render(<App api={createSnapshotApi(fetcher, fakeStreams().factory)} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Account menu" }));
+
+  // When
+  fireEvent.click(screen.getByRole("menuitem", { name: "Sign out" }));
+
+  // Then
+  expect(await screen.findByText(NO_PASSWORD)).toBeTruthy();
+  expect(sent.filter((request) => request.startsWith("DELETE"))).toEqual(["DELETE /api/session"]);
+});

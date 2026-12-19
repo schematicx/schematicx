@@ -66,3 +66,43 @@ func TestCheck_DeletesAnExpiredSessionWhenItIsSeen(t *testing.T) {
 		t.Errorf("stored session after expiry: err = %v, want sql.ErrNoRows", err)
 	}
 }
+
+func TestSignOut_EndsTheSession(t *testing.T) {
+	// Given a signed-in session
+	s := openStore(t)
+	c := &clock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	if err := s.SetAccessTokenHash(t.Context(), access.Hash("token"), c.t); err != nil {
+		t.Fatalf("set token: %v", err)
+	}
+	guard := access.NewGuard(s, 90, c.now)
+	id, err := guard.SignIn(t.Context(), "token")
+	if err != nil {
+		t.Fatalf("sign in: %v", err)
+	}
+
+	// When signing it out
+	if err := guard.SignOut(t.Context(), id); err != nil {
+		t.Fatalf("sign out: %v", err)
+	}
+
+	// Then checking it no longer finds a live session
+	ok, err := guard.Check(t.Context(), id)
+	if err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	if ok {
+		t.Error("Check after SignOut = true, want false")
+	}
+}
+
+func TestSignOut_AcceptsAnUnknownSession(t *testing.T) {
+	// Given a store with no sessions
+	guard := access.NewGuard(openStore(t), 90, time.Now)
+
+	// When signing out an unknown id
+	err := guard.SignOut(t.Context(), "unknown")
+	// Then it is not an error
+	if err != nil {
+		t.Errorf("SignOut = %v, want nil", err)
+	}
+}
