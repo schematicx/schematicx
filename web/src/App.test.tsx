@@ -1403,6 +1403,61 @@ test("Given Metrics loaded once When it is reopened from Work items and the relo
   expect(await screen.findByTestId("metrics-pr-7")).toBeTruthy();
 });
 
+const METRICS_USAGE = {
+  factories: [
+    { key: "bugs", name: "bugs", letter: "B", stations: ["build"] },
+    { key: "core", name: "core", letter: "C", stations: ["build"] },
+  ],
+  pullRequests: [
+    {
+      repo: "acme/billing",
+      number: 7,
+      ref: "B-1",
+      title: "Fix x",
+      factory: "bugs",
+      mergedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+      changedLines: 120,
+      tokens: { build: 90_000 },
+    },
+  ],
+};
+
+test("Given a usage load that failed When Metrics is reopened and the reload answers Then the PR is shown", async () => {
+  // Given
+  const answers: Answer[] = [{ status: 500, body: { error: "boom" } }, { status: 200, body: METRICS_USAGE }];
+  let usageLoads = 0;
+  window.location.hash = "#metrics";
+  renderApp({ ...workItems(), "GET /api/usage": () => answers[usageLoads++]! });
+  await waitFor(() => expect(usageLoads).toBe(1));
+  expect(screen.queryByTestId("metrics-pr-7")).toBeNull();
+  act(() => {
+    window.location.hash = "#work-items";
+  });
+  await screen.findByTestId("issue-row-full-w-1");
+
+  // When
+  act(() => {
+    window.location.hash = "#metrics";
+  });
+
+  // Then
+  expect(await screen.findByTestId("metrics-pr-7")).toBeTruthy();
+});
+
+test.each([
+  ["#metrics/floor=bugs", "Floor: bugs"],
+  ["#metrics/floor=nope", "Floor: All"],
+])("Given the address %s When Metrics opens Then the floor menu reads %s", async (hash, label) => {
+  // Given
+  window.location.hash = hash;
+
+  // When
+  renderApp({ ...workItems(), "GET /api/usage": { status: 200, body: METRICS_USAGE } });
+
+  // Then
+  await waitFor(() => expect(screen.getByTestId("metrics-floor").getAttribute("aria-label")).toBe(label));
+});
+
 // Records the path of each GET /api/activity, answering no events.
 function activityServer() {
   const paths: string[] = [];

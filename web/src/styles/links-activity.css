@@ -432,6 +432,8 @@ a.link-row:hover {
   fill: none;
   stroke: var(--t1);
   stroke-width: 2;
+  /* The line is drawn over the dots it passes through; it must not keep their card from opening. */
+  pointer-events: none;
 }
 .us-legend {
   display: flex;
