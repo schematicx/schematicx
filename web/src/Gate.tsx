@@ -31,10 +31,10 @@ export function Gate({ api, children }: { api: Api; children: (signOut: () => vo
     })();
   }, [api]);
 
-  // A refused request alone does not end the page: the server is asked first, as the old Gate did.
+  // Only a server that says the session is gone ends the page: a live session would come back on the next reload.
   const signOut = useCallback(() => {
     void readSession(api).then((signedIn) => {
-      if (signedIn !== true) setScreen({ kind: "sign-in" });
+      if (signedIn === false) setScreen({ kind: "sign-in" });
     });
   }, [api]);
 

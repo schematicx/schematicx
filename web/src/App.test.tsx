@@ -1505,3 +1505,29 @@ test("Given the signed-in page and a server that fails DELETE /api/session When 
   expect(screen.getByRole("button", { name: "Account menu" })).toBeTruthy();
   expect(screen.queryByText(NO_PASSWORD)).toBeNull();
 });
+
+test("Given the signed-in page and a server that cannot be reached When Sign out is chosen Then the page stays", async () => {
+  // Given
+  let online = true;
+  const sent: string[] = [];
+  const answer = strictFetch({
+    "GET /api/session": () => (online ? { status: 204 } : "network down"),
+    "DELETE /api/session": "network down",
+  });
+  const fetcher: Fetcher = (path, init) => {
+    sent.push(`${init?.method ?? "GET"} ${path}`);
+    return answer(path, init);
+  };
+  render(<App api={createSnapshotApi(fetcher, fakeStreams().factory)} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Account menu" }));
+  online = false;
+
+  // When
+  fireEvent.click(screen.getByRole("menuitem", { name: "Sign out" }));
+
+  // Then
+  await waitFor(() => expect(sent.filter((request) => request === "GET /api/session")).toHaveLength(2));
+  await act(async () => {});
+  expect(screen.getByRole("button", { name: "Account menu" })).toBeTruthy();
+  expect(screen.queryByText(NO_PASSWORD)).toBeNull();
+});
