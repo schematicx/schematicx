@@ -1060,6 +1060,13 @@ func (r *Runner) addRunWorktree(ctx, runCtx context.Context, runID int64, w work
 	if err != nil {
 		branchExisted = true
 	}
+	if err := r.clearLeftoverFolder(runCtx, clone, worktree, log); err != nil {
+		log.Error("clear worktree path", "err", err)
+		if errors.Is(context.Cause(runCtx), errTimeLimit) {
+			return "stopped at the time limit of " + formatLimit(limit), nil
+		}
+		return fmt.Sprintf("Could not add a git worktree for %s: %s", w.Ref(), firstLine("", err)), nil
+	}
 	added := addition{
 		clone: clone, branch: branch, worktree: worktree, branchExisted: branchExisted,
 		worktreeExisted: occupied(worktree),
@@ -1509,6 +1516,38 @@ type addition struct {
 	clone, branch, worktree string
 	// Unknown counts as existing, so an undo never deletes what may not be the add's own.
 	branchExisted, worktreeExisted bool
+}
+
+// clearLeftoverFolder removes the folder at worktree when git in clone doesn't know it as a worktree, such as one a
+// leftover process recreated, since git worktree add refuses a non-empty path. A registered worktree is kept.
+func (r *Runner) clearLeftoverFolder(ctx context.Context, clone, worktree string, log *slog.Logger) error {
+	if _, err := os.Lstat(worktree); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	out, err := git(ctx, clone, "worktree", "list", "--porcelain")
+	if err != nil {
+		return fmt.Errorf("list worktrees: %s", firstLine(out, err))
+	}
+	want := resolvedPath(worktree)
+	for line := range strings.Lines(out) {
+		path, ok := strings.CutPrefix(strings.TrimRight(line, "\n"), "worktree ")
+		if ok && resolvedPath(path) == want {
+			return nil
+		}
+	}
+	if err := os.RemoveAll(worktree); err != nil {
+		return fmt.Errorf("remove leftover folder %s: %w", worktree, err)
+	}
+	log.Warn("removed a leftover folder at the worktree path", "path", worktree)
+	return nil
+}
+
+// resolvedPath is path with its symbolic links resolved, or path itself when that fails.
+func resolvedPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return filepath.Clean(path)
 }
 
 // occupied reports whether dir holds anything, or may: git worktree add checks out into an empty or missing dir only.

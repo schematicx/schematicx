@@ -274,6 +274,9 @@ func (r *Runner) addSpawnWorktree(ctx, runCtx context.Context, clone, ref, workt
 		commit, err = r.spawnSource(runCtx, clone, ref, r.worktreePath(ref, spawnerRun))
 	}
 	if err == nil {
+		err = r.clearLeftoverFolder(runCtx, clone, worktree, log)
+	}
+	if err == nil {
 		var out string
 		out, err = addSpawnCheckout(runCtx, clone, worktree, branch, commit)
 		if err != nil {
