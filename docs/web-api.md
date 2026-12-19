@@ -38,8 +38,10 @@ recorded in the PR sizes (see Usage in [engine.md](engine.md)), and `pr` is left
 
 - `event: work-items` carries the snapshot as its data. One is sent on connect, and a fresh one about 150 ms after any
   change to the list: a work item's run changes (a new entry, a move to the next station, a new status), a work item is
-  created from an issue or a schedule, or its pull request is recorded or updated. A burst of changes gives one snapshot.
-- `event: ping` with the data `{}` is sent after 5 seconds without another event, so a quiet stream is still heard.
+  created from an issue or a schedule, its pull request is recorded or updated, or reading GitHub fails or recovers. A
+  burst of changes gives one snapshot.
+- `event: ping` with the data `{}`, after a `: keep-alive` comment line, is sent after 5 seconds without another event,
+  so a quiet stream is still heard: EventSource listeners never see comment lines.
 
 Without a valid session it answers 401, not an event stream. The stream ends when the request ends, and at shutdown.
 

@@ -189,6 +189,22 @@ func TestWorkItemsStream_KeepsOnlyTheNamedFactorysItems(t *testing.T) {
 	}
 }
 
+func TestWorkItemsStream_SendsTheFilteredListsBodyForAFactory(t *testing.T) {
+	// Given a session and stored work items of factories gizmo and sprocket
+	f := newServer(t)
+	insertGizmoAndSprocketItems(t, f)
+
+	// When opening the work items stream of factory sprocket and getting the list of factory sprocket
+	_, _, stream := openEvents(t, f, "/api/work-items/stream?factory=sprocket")
+	snapshot := stream.nextSnapshot()
+	_, list := getWorkItemsAt(t, f, "/api/work-items?factory=sprocket")
+
+	// Then both hold the same snapshot
+	if diff := cmp.Diff(decodeWorkItems(t, list), snapshot); diff != "" {
+		t.Errorf("snapshot (-list +stream):\n%s", diff)
+	}
+}
+
 func TestWorkItemsStream_SendsPingsWhileIdle(t *testing.T) {
 	// Given a session on a server whose work items stream pings after 20ms of quiet
 	f := newServerPinging(t, testWorkItems, 20*time.Millisecond)

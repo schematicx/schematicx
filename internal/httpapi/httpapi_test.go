@@ -665,7 +665,13 @@ type workItemsResponse struct {
 
 func getWorkItems(t *testing.T, f fixture) (int, string) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.server.URL+"/api/work-items", nil)
+	return getWorkItemsAt(t, f, "/api/work-items")
+}
+
+// getWorkItemsAt gets path, a GET /api/work-items with its query, with a session.
+func getWorkItemsAt(t *testing.T, f fixture, path string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.server.URL+path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

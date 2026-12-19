@@ -773,6 +773,27 @@ func TestPollOnce_ASuccessfulPollClearsTheProblem(t *testing.T) {
 	}
 }
 
+func TestPollOnce_TellsProblemChangedWhenGitHubFailsAndRecoversOnly(t *testing.T) {
+	// Given a poller counting its problem changes
+	fake := &fakeGitHub{}
+	f := newPoller(t, fake)
+	changes := 0
+	f.poller.ProblemChanged = func() { changes++ }
+
+	// When GitHub answers 401 twice, then answers again twice
+	fake.answerWith(http.StatusUnauthorized)
+	_ = f.poller.PollOnce(t.Context())
+	_ = f.poller.PollOnce(t.Context())
+	fake.answerWith(0)
+	_ = f.poller.PollOnce(t.Context())
+	_ = f.poller.PollOnce(t.Context())
+
+	// Then it was told twice: on the failure and on the recovery
+	if changes != 2 {
+		t.Errorf("problem changes = %d, want 2", changes)
+	}
+}
+
 func TestPollOnce_AFailedPollAdmitsNothingFurtherThatRound(t *testing.T) {
 	// Given two repos where GitHub refuses the token
 	fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/gadgets": {{number: 3, labels: []string{"factory:g", "ready"}}}}}

@@ -16,7 +16,8 @@ const snapshotDelay = 150 * time.Millisecond
 // workItemsStream handles GET /api/work-items/stream: server-sent events named work-items, whose data is GET
 // /api/work-items's body, with only the items of factory <key> when ?factory=<key> is given. It sends one on connect
 // and a fresh one shortly after any work item's run changes, a work item is created or its PR is recorded, one for a
-// burst of changes. A stream quiet for 5 seconds sends an event named ping with the data {}. The stream ends when the request ends, at shutdown too.
+// burst of changes. A stream quiet for 5 seconds sends a comment line and an event named ping with the data {}. The
+// stream ends when the request ends, at shutdown too.
 func (a *api) workItemsStream(w http.ResponseWriter, r *http.Request) {
 	factory := r.URL.Query().Get("factory")
 	// Subscribing before reading the snapshot means no change falls between the two.
@@ -63,7 +64,7 @@ func (a *api) workItemsStream(w http.ResponseWriter, r *http.Request) {
 			}
 			ping.Reset(a.pingEvery)
 		case <-ping.C:
-			if err := stream.send("ping", struct{}{}); err != nil {
+			if err := stream.ping(); err != nil {
 				a.streamFailed(r, err)
 				return
 			}
@@ -75,6 +76,15 @@ func (a *api) workItemsStream(w http.ResponseWriter, r *http.Request) {
 type namedEventStream struct {
 	w  http.ResponseWriter
 	rc *http.ResponseController
+}
+
+// ping writes a comment line, which keeps proxies from timing out, and an event named ping, since EventSource listeners
+// never see comments and the client counts only events as heard.
+func (s *namedEventStream) ping() error {
+	if _, err := fmt.Fprint(s.w, ": keep-alive\n"); err != nil {
+		return err
+	}
+	return s.send("ping", struct{}{})
 }
 
 func (s *namedEventStream) send(event string, data any) error {

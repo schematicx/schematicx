@@ -66,6 +66,8 @@ type Poller struct {
 	AfterPass func(context.Context)
 	// Created, when set, is told the reference of each work item the poller stores, such as G-12.
 	Created func(workItem string)
+	// ProblemChanged, when set, is called each time Problem changes, from none to one, back, or to another problem.
+	ProblemChanged func()
 
 	mu      sync.Mutex
 	problem *GitHubProblem
@@ -92,8 +94,19 @@ func (p *Poller) Problem() *GitHubProblem {
 
 func (p *Poller) setProblem(problem *GitHubProblem) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	changed := !sameProblem(p.problem, problem)
 	p.problem = problem
+	p.mu.Unlock()
+	if changed && p.ProblemChanged != nil {
+		p.ProblemChanged()
+	}
+}
+
+func sameProblem(a, b *GitHubProblem) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // gitHubProblem names the tool and fix for an error from reading GitHub, or nil when err is not about reaching or

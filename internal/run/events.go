@@ -108,7 +108,7 @@ func (b *Events) sendAll(e Event) {
 }
 
 // Changed tells the subscribers of every work item that workItem changed outside its run, such as being created or
-// its PR being recorded, with an Event holding only WorkItem. The subscribers of workItem alone never see it, since it
+// its PR being recorded, with an Event holding only WorkItem; an empty workItem means the list changed as a whole. The subscribers of workItem alone never see it, since it
 // is no entry, move or status of a run.
 func (b *Events) Changed(workItem string) {
 	if b == nil {

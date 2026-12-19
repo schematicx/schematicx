@@ -358,7 +358,7 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, pr *store
 // second agent there) and spawnStations with the station of each spawn of that agent that has not ended; with the
 // repositories, the factory and trigger labels and whether GitHub can be read.
 func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
-	snapshot, err := a.workItemsSnapshot(r.Context(), "")
+	snapshot, err := a.workItemsSnapshot(r.Context(), r.URL.Query().Get("factory"))
 	if err != nil {
 		a.internalError(w, r, err)
 		return
