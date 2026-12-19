@@ -390,6 +390,8 @@ describe("oldScenes", () => {
     ["?scene=spawns,agents", ["agents"]],
     ["?scene=prs-only", ["prs-only"]],
     ["?scene=spawns-back", ["spawns-back"]],
+    ["?scene=signed-out", ["signed-out"]],
+    ["?scene=signed-out-token", ["signed-out-token"]],
     ["?scene=nosuch", []],
     ["", []],
   ])("Given the search %s When it is read Then the old world's scenes are %j", (search, expected) => {
@@ -401,6 +403,41 @@ describe("oldScenes", () => {
 
     // Then
     expect(scenes).toEqual(expected);
+  });
+});
+
+describe("fakeApi signed-out scenes", () => {
+  it.each(["#work-items", "#issues"])("Given the signed-out scene on %s When the session is read Then there is none", async (hash) => {
+    // Given
+    const api = fakeApi(parseRoute(hash), ["signed-out"]);
+
+    // When
+    const session = await api.getSession();
+
+    // Then
+    expect(session).toBe("signed-out");
+  });
+
+  it("Given the signed-out-token scene When a sign-in token is sent Then the server refuses it", async () => {
+    // Given
+    const api = fakeApi(parseRoute(""), ["signed-out-token"]);
+
+    // When
+    const signedIn = await api.signIn("sample-token");
+
+    // Then
+    expect(signedIn).toBe(false);
+  });
+
+  it("Given no scene When the session is read Then the page is signed in", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#work-items"));
+
+    // When
+    const session = await api.getSession();
+
+    // Then
+    expect(session).toBe("signed-in");
   });
 });
 

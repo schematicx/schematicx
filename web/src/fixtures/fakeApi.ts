@@ -377,11 +377,12 @@ const OLD_WORLD_PAGES = ["issues", "inbox", "prs", "activity"];
  * With `overviewWorld` "old", `#overview` answers the old world too: the building and each floor's map of its floors
  * (oldFactoryAnswers), so their rows and chips open the old world's work items. The ported compare asks for it.
  * A run the old world starts with the page starts at `pageStart` (UTC RFC 3339), by default the old world's clock.
+ * The scenes `signed-out` and `signed-out-token` have no session on any page: GET and POST /api/session answer 401.
  * Every other page answers the Go sample, as goSampleApi does.
  */
 export function fakeApi(route: Route, scenes: readonly OldScene[] = [], { overviewWorld = "go", pageStart }: FakeApiOptions = {}): Api {
   const old = OLD_WORLD_PAGES.includes(route.page) || openedFromActivity(route) || oldWorkItemRoute(route) || (overviewWorld === "old" && route.page === "overview");
-  return old ? fakeServer(route, "old", { scenes, pageStart }) : fakeServer(route, "go");
+  return fakeServer(route, old ? "old" : "go", { scenes, pageStart });
 }
 
 /** How fakeApi's old world is asked for beyond its scenes. */
@@ -417,9 +418,14 @@ interface OldWorld {
   pageStart?: string;
 }
 
+function sessionAnswers(scenes: readonly OldScene[]): RouteTable {
+  const signedOut = scenes.includes("signed-out") || scenes.includes("signed-out-token");
+  return signedOut ? { "GET /api/session": { status: 401 }, "POST /api/session": { status: 401 } } : { "GET /api/session": { status: 204 } };
+}
+
 function fakeServer(route: Route, world: World, old: OldWorld = { scenes: [] }): Api {
   const fetcher = strictFetch({
-      "GET /api/session": { status: 204 },
+      ...sessionAnswers(old.scenes),
       "GET /api/work-items": workItemsAnswer(route, world, old),
       "GET /api/usage": () => usageAnswer(),
       "GET /api/activity": activityAnswer(world),
