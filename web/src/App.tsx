@@ -41,7 +41,7 @@ import { ACTIVITY_START, activityHash, activityRouteFromHash, useActivity, type 
 import { inboxItems } from "./lib/inbox";
 import { findFromHash, hashWithFind } from "./lib/search";
 import { useNarrowViewport, useSidebarLayout } from "./lib/sidebarLayout";
-import { FactoryMapPage, NoFactory } from "./components/FactoryMapPage";
+import { NoFactory } from "./components/NoFactory";
 import { FactoryOverviewPage } from "./components/FactoryOverviewPage";
 import { Building, type Viewport } from "./components/Building";
 import "./styles.css";
@@ -50,7 +50,6 @@ import "./styles/app.css";
 import "./styles/token.css";
 import "./styles/work-item.css";
 import "./styles/go-map.css";
-import "./styles/edit.css";
 
 export { POLL_INTERVAL_MS } from "./lib/useAnswer";
 
@@ -560,7 +559,6 @@ interface PageProps {
 
 function Page({ api, lists, route, usage, activityBack, buildingBack, buildingViewport, activityEvents }: PageProps) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const editorOpen = useEditorOpen();
   if (route.page === "metrics") return <Metrics usage={usage} lists={lists} />;
   if (route.page === "issues") return <Issues lists={lists} />;
   if (route.page === "prs") return <PullRequests lists={lists} />;
@@ -572,20 +570,14 @@ function Page({ api, lists, route, usage, activityBack, buildingBack, buildingVi
       if (!factories.answer && !factories.offline) return null;
       if ((factories.answer?.factories.length ?? 0) >= 2) return <BuildingPage lists={lists} viewport={buildingViewport} />;
     }
-    const overview = overviewRouteFromHash(window.location.hash);
-    const factory = overview?.factory ?? null;
-    if (factory !== null && !editorOpen && !overview?.edit) return <Floor key={factory} api={api} lists={lists} factoryKey={factory} buildingBack={buildingBack} />;
-    const edit = overview?.edit ? { raw: overview.raw, promptEdit: overview.promptEdit, allTools: overview.allTools, connect: overview.connect, line: overview.line } : null;
-    return (
-      <FactoryMapPage
-        key={factory ?? ""}
-        api={api}
-        factoryKey={factory}
-        zoom={overview?.zoom ?? null}
-        station={overview?.station ?? null}
-        edit={edit}
-      />
-    );
+    const factory = overviewRouteFromHash(window.location.hash)?.factory ?? null;
+    if (factory !== null) return <Floor key={factory} api={api} lists={lists} factoryKey={factory} buildingBack={buildingBack} />;
+    // An address without a factory, with fewer than two of them or in edit mode, shows the first factory's floor.
+    const { answer, offline } = lists.factories;
+    if (!answer) return offline ? <OfflineBanner /> : null;
+    const first = answer.factories[0];
+    if (first === undefined) return <NoFactory title="No factories yet" text="Add a factory to the definition and it shows here." />;
+    return <Floor key={first.key} api={api} lists={lists} factoryKey={first.key} buildingBack={buildingBack} />;
   }
   if (route.page === "work-item") {
     if (!route.id) return <NotFound />;
@@ -611,20 +603,6 @@ function Page({ api, lists, route, usage, activityBack, buildingBack, buildingVi
 const openWorkItemFromFloor = (id: string) => {
   window.location.hash = workItemFromOverviewHash(id, "floor");
 };
-
-// Go's editor leaves edit mode by replaceState, which fires no hashchange, so it keeps the page with its saved or pending
-// note until the next navigation.
-const opensEditor = () => overviewRouteFromHash(window.location.hash)?.edit === true;
-
-function useEditorOpen(): boolean {
-  const [open, setOpen] = useState(opensEditor);
-  useEffect(() => {
-    const follow = () => setOpen(opensEditor());
-    window.addEventListener("hashchange", follow);
-    return () => window.removeEventListener("hashchange", follow);
-  }, []);
-  return open;
-}
 
 // One floor's map: its stations and lines from GET /api/factories/{key}/map, its work items from the work items stream.
 function Floor({ api, lists, factoryKey, buildingBack }: { api: Api; lists: Lists; factoryKey: string; buildingBack: string }) {

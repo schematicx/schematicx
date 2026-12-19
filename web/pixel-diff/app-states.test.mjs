@@ -24,15 +24,26 @@ test("Given the frame exemptions When their targets are looked up Then each name
   assert.deepEqual(unknown, []);
 });
 
-test("Given the edit states When their exemptions are read Then the edit tip stays exempt beside the frame", () => {
-  // Given
-  const edit = states.find((state) => state.name === "edit");
+test("Given the states the definition editor's port replaced When the app.html state set is read Then none of them is in it", () => {
+  // Given every edit state but edit-saved, which saves against Go's server and stays on app.html
+  const isEdit = (name) => (name === "edit" || name.startsWith("edit-")) && name !== "edit-saved";
 
   // When
-  const exempt = edit?.exempt;
+  const kept = states.filter((state) => isEdit(state.name)).map((state) => state.name);
 
   // Then
-  assert.deepEqual(exempt, ["sidebar", "top-bar", "tip"]);
+  assert.deepEqual(kept, []);
+});
+
+test("Given the editor saving on Go When the app.html state set is read Then edit-saved is compared there", () => {
+  // Given
+  const name = "edit-saved";
+
+  // When
+  const kept = states.filter((state) => state.name === name).map((state) => state.name);
+
+  // Then
+  assert.deepEqual(kept, [name]);
 });
 
 test("Given the states the Issues page's port replaced When the app.html state set is read Then none of them is in it", () => {

@@ -251,6 +251,126 @@ func TestDeleteLayoutLine_Answers204AndStoresNothingWhenNothingIsStored(t *testi
 	}
 }
 
+func TestPutLayoutPosition_ChangesOnlyThatPosition(t *testing.T) {
+	// Given a stored layout with the positions intake and review and the line intake>review
+	f := newFactoriesServer(t)
+	putLayout(t, f, "full", storedLayout)
+
+	// When putting [10, 20] as the position of review
+	code, answer := sendAuthed(t, f, http.MethodPut, "/api/factories/full/layout/pos/review", `[10, 20]`)
+
+	// Then it answers 200 with the whole layout, in which only review's position changed, and the get returns it
+	if code != http.StatusOK {
+		t.Fatalf("PUT = %d %s, want 200", code, answer)
+	}
+	want := decodeJSON(t, `{"pos":{"intake":[10,20.5],"review":[10,20]},"lines":{"intake>review":{"c":[[150,30]],`+
+		`"a0":{"side":"r","t":0.25},"a1":{"side":"l","t":0.75}}}}`)
+	if diff := cmp.Diff(want, decodeJSON(t, answer)); diff != "" {
+		t.Errorf("PUT answer (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(want, layoutOf(t, f, "full")); diff != "" {
+		t.Errorf("layout (-want +got):\n%s", diff)
+	}
+}
+
+func TestPutLayoutLine_ChangesOnlyThatLine(t *testing.T) {
+	// Given a stored layout with the line intake>review and the line a>b
+	f := newFactoriesServer(t)
+	two := `{"pos":{"intake":[10,20.5]},"lines":{"intake>review":` + otherLine + `,"a>b":` + otherLine + `}}`
+	putLayout(t, f, "full", two)
+	shaped := `{"c":[[1,2],[3,4]],"a0":{"side":"r","t":0.25},"a1":{"side":"l","t":1}}`
+
+	// When putting a new shape for the line a>b, sent as a%3Eb
+	code, answer := sendAuthed(t, f, http.MethodPut, "/api/factories/full/layout/lines/a%3Eb", shaped)
+
+	// Then it answers 200 with the whole layout, in which only the line a>b changed, and the get returns it
+	if code != http.StatusOK {
+		t.Fatalf("PUT = %d %s, want 200", code, answer)
+	}
+	want := decodeJSON(t, `{"pos":{"intake":[10,20.5]},"lines":{"intake>review":`+otherLine+`,"a>b":`+shaped+`}}`)
+	if diff := cmp.Diff(want, decodeJSON(t, answer)); diff != "" {
+		t.Errorf("PUT answer (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(want, layoutOf(t, f, "full")); diff != "" {
+		t.Errorf("layout (-want +got):\n%s", diff)
+	}
+}
+
+func TestPutLayoutItem_CreatesTheLayoutWithJustThatEntryWhenNothingIsStored(t *testing.T) {
+	cases := []struct {
+		name, path, body, want string
+	}{
+		{"position", "/api/factories/full/layout/pos/review", `[10,20]`, `{"pos":{"review":[10,20]},"lines":{}}`},
+		{"line", "/api/factories/full/layout/lines/a%3Eb", otherLine, `{"pos":{},"lines":{"a>b":` + otherLine + `}}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a factory with no stored layout
+			f := newFactoriesServer(t)
+
+			// When putting one <case>
+			code, answer := sendAuthed(t, f, http.MethodPut, tc.path, tc.body)
+
+			// Then it answers 200 and the stored layout holds just that entry
+			if code != http.StatusOK {
+				t.Fatalf("PUT = %d %s, want 200", code, answer)
+			}
+			if diff := cmp.Diff(decodeJSON(t, tc.want), layoutOf(t, f, "full")); diff != "" {
+				t.Errorf("layout (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestPutLayoutItem_RefusesABadBodyWith400AndKeepsTheStoredLayoutByteForByte(t *testing.T) {
+	anchor := `{"side":"t","t":0.5}`
+	line := func(c, a0, a1 string) string { return `{"c":` + c + `,"a0":` + a0 + `,"a1":` + a1 + `}` }
+	const pos, lines = "/api/factories/full/layout/pos/review", "/api/factories/full/layout/lines/a%3Eb"
+	const outOfRange = "coordinates must be finite numbers between -100000 and 100000"
+	cases := []struct {
+		name, path, body, reason string
+	}{
+		{"position with 3 numbers", pos, `[1,2,3]`, "a point must have exactly 2 numbers"},
+		{"position coordinate of 200000", pos, `[200000,2]`, outOfRange},
+		{"position as two JSON values", pos, `[1,2] [3,4]`, "malformed position: more than one JSON value"},
+		{"line point with 3 numbers", lines, line("[[1,2,3]]", anchor, anchor), "a point must have exactly 2 numbers"},
+		{"line coordinate of 200000", lines, line("[[0,200000]]", anchor, anchor), outOfRange},
+		{"side x", lines, line("[]", `{"side":"x","t":0.5}`, anchor), "a0 side must be one of l, r, t, b"},
+		{"t of 1.5", lines, line("[]", anchor, `{"side":"l","t":1.5}`), "a1 t must be between 0 and 1"},
+		{"missing a1", lines, `{"c":[],"a0":` + anchor + `}`, "line a>b must have c, a0 and a1"},
+		{
+			"unknown field", lines, `{"c":[],"a0":` + anchor + `,"a1":` + anchor + `,"color":"red"}`,
+			`malformed line: unknown field "color"`,
+		},
+		{
+			"line as two JSON values", lines, line("[]", anchor, anchor) + line("[]", anchor, anchor),
+			"malformed line: more than one JSON value",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a stored layout
+			f := newFactoriesServer(t)
+			putLayout(t, f, "full", storedLayout)
+			_, before := getAuthed(t, f, "/api/factories/full/layout")
+
+			// When putting one entry with a(n) <case>
+			code, answer := sendAuthed(t, f, http.MethodPut, tc.path, tc.body)
+
+			// Then it answers 400 with the reason, and the stored layout is byte for byte unchanged
+			if code != http.StatusBadRequest {
+				t.Errorf("PUT = %d, want 400", code)
+			}
+			if diff := cmp.Diff(map[string]any{"error": tc.reason}, decodeJSON(t, answer)); diff != "" {
+				t.Errorf("PUT answer (-want +got):\n%s", diff)
+			}
+			if _, after := getAuthed(t, f, "/api/factories/full/layout"); after != before {
+				t.Errorf("layout = %s, want %s", after, before)
+			}
+		})
+	}
+}
+
 func TestDeleteLayout_Answers204AndTheGetThenReturnsTheEmptyLayout(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -289,6 +409,8 @@ func TestLayout_AnswersAnUnknownKeyWith404(t *testing.T) {
 		{http.MethodPut, "/api/factories/nope/layout", storedLayout},
 		{http.MethodDelete, "/api/factories/nope/layout", ""},
 		{http.MethodDelete, "/api/factories/nope/layout/lines/a%3Eb", ""},
+		{http.MethodPut, "/api/factories/nope/layout/pos/review", `[1,2]`},
+		{http.MethodPut, "/api/factories/nope/layout/lines/a%3Eb", otherLine},
 		{http.MethodGet, "/api/factories/Not%20A%20Key/layout", ""},
 	}
 	for _, tc := range cases {

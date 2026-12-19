@@ -7,6 +7,7 @@ import type {
   EditRequest,
   FactoryLayout,
   FactoryMapResponse,
+  LineShape,
   RunEntryWire,
   RunWire,
   UsageResponse,
@@ -304,8 +305,8 @@ function factoriesAnswer(route: Route): Answer {
 }
 
 // Full's stored layout starts as the moved sample with `layout=moved` and the shaped one with `layout=shaped`; otherwise,
-// and for every other factory, nothing is stored. A PUT stores its body and a DELETE forgets it, for later GETs; a
-// DELETE of one of the factory's lines forgets that line's shape.
+// and for every other factory, nothing is stored. A PUT stores its body and a DELETE forgets it, for later GETs; a PUT
+// of one station's position or one line's shape sets that entry, and a DELETE of one line forgets that line's shape.
 function layoutAnswers(route: Route): RouteTable {
   const samples: Record<string, FactoryLayout> = { moved: MOVED_LAYOUT, shaped: SHAPED_LAYOUT };
   const chosen = route.params.layout;
@@ -330,6 +331,24 @@ function layoutAnswers(route: Route): RouteTable {
             return { status: 204 };
           },
         ],
+        ...FACTORY_GRAPHS[factory.key]!.stations.map(({ name }): [string, RouteTable[string]] => [
+          `PUT ${path}/pos/${encodeURIComponent(name)}`,
+          ({ body }) => {
+            const { pos, lines } = stored.get(factory.key)!;
+            const next = { pos: { ...pos, [name]: body as [number, number] }, lines };
+            stored.set(factory.key, next);
+            return { status: 200, body: next };
+          },
+        ]),
+        ...FACTORY_GRAPHS[factory.key]!.edges.map(({ from, to }): [string, RouteTable[string]] => [
+          `PUT ${path}/lines/${encodeURIComponent(`${from}>${to}`)}`,
+          ({ body }) => {
+            const { pos, lines } = stored.get(factory.key)!;
+            const next = { pos, lines: { ...lines, [`${from}>${to}`]: body as LineShape } };
+            stored.set(factory.key, next);
+            return { status: 200, body: next };
+          },
+        ]),
         ...FACTORY_GRAPHS[factory.key]!.edges.map(({ from, to }): [string, RouteTable[string]] => [
           `DELETE ${path}/lines/${encodeURIComponent(`${from}>${to}`)}`,
           () => {
@@ -445,11 +464,17 @@ function fakeServer(route: Route, world: World, old: OldWorld = { scenes: [] }):
 const LIST_SERVER_FLAGS = ["empty", "github-error", "offline"];
 const LIST_PAGES = ["issues", "prs", "activity"];
 
+// A floor writes its own hashes as it opens a station, zooms, or enters and leaves edit mode; they drop the segments that
+// set up the server (`draft=`, `layout=`, `refusal`), so the server a state loaded with stays.
+const floorOf = (route: Route) => (route.page === "overview" ? route.params.factory : undefined);
+
 /**
  * Whether fakeApi answers `next` as it does `shown`: for two routes on the same one of #issues, #prs and #activity, and
- * between #activity and a work item opened from it, with the same server flags.
+ * between #activity and a work item opened from it, with the same server flags; and for two routes on the same floor.
  */
 export function sameServer(shown: Route, next: Route): boolean {
+  const floor = floorOf(shown);
+  if (floor !== undefined && floorOf(next) === floor) return shown.flags.has("offline") === next.flags.has("offline");
   const page = (route: Route) => (openedFromActivity(route) ? "activity" : route.page);
   return (
     LIST_PAGES.includes(page(shown)) &&

@@ -1,5 +1,5 @@
 import type { WorkItemDetail, WorkItemSummary } from "./data/types";
-import { deleteLine, fetchFactoryLayout, resetFactoryLayout, saveLayout } from "./lib/factoryLayout";
+import { deleteLine, fetchFactoryLayout, resetFactoryLayout, saveLine, saveStationPosition } from "./lib/factoryLayout";
 import { browserEventStreams, browserStreams, followFactory, openFeed, type EventStreamFactory, type Follow, type StreamFactory } from "./lib/feed";
 import { retryItem, type RetryResult as ItemRetryResult } from "./lib/retry";
 import { toUsage, type Usage } from "./lib/usage";
@@ -11,6 +11,7 @@ import type {
   EditRequest,
   EditResponse,
   FactoryLayout,
+  LineShape,
   FactoryStationsResponse,
   FactoryMapResponse,
   FactoryWire,
@@ -119,7 +120,8 @@ export interface Api {
   getFactories(): Promise<FactoriesResult>;
   getFactoryMap(key: string): Promise<FactoryMapResult>;
   getFactoryLayout(key: string): Promise<FactoryLayout | null>;
-  saveFactoryLayout(key: string, layout: FactoryLayout): Promise<boolean>;
+  saveStationPosition(key: string, station: string, x: number, y: number): Promise<boolean>;
+  saveLayoutLine(key: string, edge: string, line: LineShape): Promise<boolean>;
   resetFactoryLayout(key: string): Promise<boolean>;
   deleteLayoutLine(key: string, edge: string): Promise<boolean>;
   getAgent(id: string, station: string, number: number): Promise<AgentResult>;
@@ -139,7 +141,10 @@ export interface Api {
 }
 
 export class UnexpectedResponseError extends Error {
-  constructor(request: string, status: number) {
+  constructor(
+    request: string,
+    readonly status: number,
+  ) {
     super(`${request}: unexpected status ${status}`);
     this.name = "UnexpectedResponseError";
   }
@@ -281,18 +286,26 @@ export function createApi(
 
     /**
      * GET /api/factories/{key}/layout: 200 `{ pos, lines }`, the stored card positions and line shapes (see
-     * FactoryLayout); nothing stored is empty. Any other answer or no answer at all is null, a failed read.
+     * FactoryLayout). Nothing stored, any other answer or no answer at all is null.
      */
     getFactoryLayout(key) {
       return fetchFactoryLayout(key, fetcher);
     },
 
     /**
-     * PUT /api/factories/{key}/layout with the whole `{ pos, lines }` document, which replaces what is stored. True on
-     * a 2xx; any other answer or no answer at all is false, and the server keeps what it had.
+     * PUT /api/factories/{key}/layout/pos/{station} with `[x, y]`, which sets that station's position and keeps the
+     * rest. True on a 2xx; any other answer or no answer at all is false, and the server keeps what it had.
      */
-    saveFactoryLayout(key, layout) {
-      return saveLayout(key, layout, fetcher);
+    saveStationPosition(key, station, x, y) {
+      return saveStationPosition(key, station, x, y, fetcher);
+    },
+
+    /**
+     * PUT /api/factories/{key}/layout/lines/{edge}, with `edge` as `<from>><to>` encoded and the body `{ c, a0, a1 }`,
+     * which sets that line's shape and keeps the rest. True on a 2xx; any other answer or no answer at all is false.
+     */
+    saveLayoutLine(key, edge, line) {
+      return saveLine(key, edge, line, fetcher);
     },
 
     /** DELETE /api/factories/{key}/layout: true on a 2xx (204), after which the map draws its computed layout. */

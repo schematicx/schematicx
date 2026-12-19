@@ -1,8 +1,7 @@
-import type { StationFileWire } from "../types";
-import type { StationFiles } from "./draftMap";
+import type { StationFile, StationFiles } from "../issueTypes";
 import { readStored, removeStored, writeStored } from "./storage";
 
-/** A factory's unsaved draft, kept with the files it was copied from and the positions of the cards it moved. */
+/** A floor's unsaved station draft, kept with the files it was copied from and the positions of added stations. */
 export interface KeptDraft {
   version: 1;
   base: StationFiles;
@@ -12,9 +11,10 @@ export interface KeptDraft {
 
 const keyOf = (factoryKey: string) => `factoryDraft.${factoryKey}`;
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
-const isStationFile = (value: unknown): value is StationFileWire =>
+const isStationFile = (value: unknown): value is StationFile =>
   isObject(value) &&
   typeof value.name === "string" &&
   typeof value.path === "string" &&
@@ -22,14 +22,17 @@ const isStationFile = (value: unknown): value is StationFileWire =>
   typeof value.prompt === "string" &&
   typeof value.raw === "string";
 
-const isStationFiles = (value: unknown): value is StationFiles => isObject(value) && Array.isArray(value.stations) && value.stations.every(isStationFile);
+// Fields beside stations are ignored, so a draft stored before a field was dropped (such as helpers) still loads.
+const isStationFiles = (value: unknown): value is StationFiles =>
+  isObject(value) && Array.isArray(value.stations) && value.stations.every(isStationFile);
 
 const isPoint = (value: unknown): value is [number, number] =>
   Array.isArray(value) && value.length === 2 && value.every((n) => typeof n === "number" && Number.isFinite(n));
 
-const isPositions = (value: unknown): value is Record<string, [number, number]> => isObject(value) && Object.values(value).every(isPoint);
+const isPositions = (value: unknown): value is Record<string, [number, number]> =>
+  isObject(value) && Object.values(value).every(isPoint);
 
-/** The factory's kept draft; null when there is none or the stored value is not a readable entry. */
+/** The floor's kept draft; null when there is none or the stored value is not a readable entry. */
 export function readKeptDraft(factoryKey: string): KeptDraft | null {
   const text = readStored(keyOf(factoryKey));
   if (text === null) return null;
@@ -52,11 +55,10 @@ export function clearKeptDraft(factoryKey: string): void {
   removeStored(keyOf(factoryKey));
 }
 
-/** True when both hold the same files in the same order, by name, path and text. */
+const stationKey = (s: StationFile) => JSON.stringify({ name: s.name, frontMatter: s.frontMatter, prompt: s.prompt });
+
+/** True when both hold the same stations in the same order, by name, front matter and prompt. */
 export function sameFiles(a: StationFiles, b: StationFiles): boolean {
   if (a.stations.length !== b.stations.length) return false;
-  return a.stations.every((s, i) => {
-    const t = b.stations[i]!;
-    return s.name === t.name && s.path === t.path && s.raw === t.raw;
-  });
+  return a.stations.every((s, i) => stationKey(s) === stationKey(b.stations[i]!));
 }

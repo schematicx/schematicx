@@ -1,6 +1,8 @@
 // The work item shapes of the old client's snapshot, which its pages read; lib/issueItems.ts builds them from Go's
 // GET /api/work-items and GET /api/factories, lib/workItemPage.ts from GET /api/work-items/{id}.
 
+import type { StationFileWire } from "./types";
+
 export type StationState = "running" | "waiting" | "failed" | "done";
 export type WorkItemStatus = "needs-input" | "failed" | "running" | "idle" | "held" | "done" | "closed";
 
@@ -178,4 +180,12 @@ export interface ChatEvent {
   type: string;
   payload: Record<string, unknown>;
   at: number;
+}
+
+/** A station's file as GET /api/factories/{key}/stations sends it, which the definition editor edits. */
+export type StationFile = StationFileWire;
+
+/** A factory's station files, as loaded or as a draft of them. */
+export interface StationFiles {
+  stations: StationFile[];
 }

@@ -1,3 +1,4 @@
+import type { StationFiles } from "../issueTypes";
 import { clampZoom } from "./zoom";
 
 export interface OverviewRoute {
@@ -19,6 +20,12 @@ export interface OverviewRoute {
   connect: boolean;
   /** In edit mode, the `line=<from>,<to>` segment: the selected line, as its layout key `<from>><to>`; null when none. */
   line: string | null;
+  /** In edit mode, the `menu=problems` segment: the problems menu is open. */
+  problems: boolean;
+  /** In edit mode, the `draft=<name>` segment: `add` adds a station to the draft as it opens; null when absent. */
+  draft: string | null;
+  /** Out of edit mode, the `saved` segment: the map shows that the factory's edits were saved. */
+  saved: boolean;
 }
 
 /** What edit mode shows; null for the map itself. */
@@ -41,7 +48,7 @@ const decode = (value: string): string => {
 
 /**
  * Reads `#overview[/factory=<key>][/edit][/zoom=<percent>][/station=<name>][/prompt=edit][/tab=raw][/tools=all][/connect]`
- * `[/line=<from>,<to>]` (or `<from>:<to>`); null for any other hash.
+ * `[/line=<from>,<to>]` (or `<from>:<to>`)`[/menu=problems][/draft=<name>][/saved]`; null for any other hash.
  */
 export function overviewRouteFromHash(hash: string): OverviewRoute | null {
   const parts = hash.split(/[/?]/);
@@ -63,6 +70,9 @@ export function overviewRouteFromHash(hash: string): OverviewRoute | null {
     allTools: edit && value("tools") === "all",
     connect: edit && parts.includes("connect"),
     line: edit && ends.length === 2 && ends.every((e) => e !== "") ? ends.map(decode).join(">") : null,
+    problems: edit && value("menu") === "problems",
+    draft: edit && value("draft") !== "" ? decode(value("draft")) : null,
+    saved: !edit && parts.includes("saved"),
   };
 }
 
@@ -95,4 +105,17 @@ export function overviewHash(factory: string | null, zoom: number | null = null,
  */
 export function workItemFromOverviewHash(id: string, from: "building" | "floor"): string {
   return `#work-item/${encodeURIComponent(id)}/back=${from}`;
+}
+
+/** How many stations differ between a draft and the files as loaded: changed, added or removed ones. */
+export function changedStationCount(draft: StationFiles | undefined, loaded: StationFiles | undefined): number {
+  if (!draft || !loaded) return 0;
+  const names = new Set([...draft.stations.map((s) => s.name), ...loaded.stations.map((s) => s.name)]);
+  let changed = 0;
+  for (const name of names) {
+    const a = draft.stations.find((s) => s.name === name);
+    const b = loaded.stations.find((s) => s.name === name);
+    if (JSON.stringify(a) !== JSON.stringify(b)) changed += 1;
+  }
+  return changed;
 }

@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
-import type { StationFileWire } from "../types";
-import type { StationFiles } from "./draftMap";
-import { draftProblems } from "./draftProblems";
+import { stationFiles } from "../fixtures/oldDefinitions";
+import { FACTORY_STATIONS } from "../fixtures/sample";
+import type { StationFile as StationFileWire, StationFiles } from "../issueTypes";
+import { draftProblems, startsOnTriggers } from "./draftProblems";
 
 const file = (name: string, frontMatter: Record<string, unknown>, prompt = `${name}.\n`): StationFileWire => ({
   name,
@@ -71,11 +72,11 @@ test("Given two stations with the same starts_on label When finding problems The
   // Then Triage, after Build, has the label problem
   expect(problems).toEqual([
     {
-      file: "factories/full/stations/triage.md",
       station: "triage",
       key: "starts_on",
       label: "factory:ready",
       rule: "label-used-twice",
+      severity: "error",
       message: "label factory:ready also starts station build",
     },
   ]);
@@ -128,4 +129,48 @@ test("Given a codex station with Edit and Bash When finding problems Then each w
     ["build", "tools", "provider codex runs read-only, so tools cannot list Edit"],
     ["build", "tools", "provider codex runs read-only, so tools cannot list Bash"],
   ]);
+});
+
+test("Given core and minimal as the old world serves them When finding their problems Then there are none", () => {
+  // Given each factory's station files in Go's format
+  const factories = ["core", "minimal"] as const;
+
+  // When finding their problems
+  const problems = factories.flatMap((key) => draftProblems(stationFiles(key)!, key));
+
+  // Then
+  expect(problems).toEqual([]);
+});
+
+test("Given starts_on with a label, a schedule and manual When reading its triggers Then each is a trigger in that order", () => {
+  // Given
+  const frontMatter = { starts_on: { manual: true, schedule: "@daily", label: "factory:ready" } };
+
+  // When
+  const triggers = startsOnTriggers(frontMatter);
+
+  // Then
+  expect(triggers).toEqual([{ kind: "issue", labels: ["factory:ready"] }, { kind: "schedule", schedule: "@daily" }, { kind: "manual" }]);
+});
+
+test("Given the old list form of starts_on When reading its triggers Then Go starts nothing on it", () => {
+  // Given
+  const frontMatter = { starts_on: [{ issue: { labels: ["factory:triage"] } }, "manual"] };
+
+  // When
+  const triggers = startsOnTriggers(frontMatter);
+
+  // Then
+  expect(triggers).toEqual([]);
+});
+
+test("Given Go's Full and minimal examples as the server answers them When finding their problems Then there are none", () => {
+  // Given each factory's station files from Go's sample
+  const factories = ["full", "minimal"];
+
+  // When finding their problems
+  const problems = factories.flatMap((key) => draftProblems(FACTORY_STATIONS[key]!, key));
+
+  // Then
+  expect(problems).toEqual([]);
 });

@@ -1,13 +1,18 @@
 // The rules of internal/definition's checkFactory, checkWaits, checkSpawns and checkProvider that a draft's front
 // matter shows without the server, with the loader's messages, so the engine's answer for the same draft repeats them.
-import type { EditProblemWire, StationFileWire } from "../types";
-import { outcomesOf, type StationFiles } from "./draftMap";
+import type { StationFile, StationFiles, StationTrigger } from "../issueTypes";
 
-/** A problem the page finds in a draft, under the key the panel shows it at. */
-export interface DraftProblem extends EditProblemWire {
-  /** The starts_on label the problem is about, so the label field shows it. */
+export interface DraftProblem {
+  /** The station file name; null for a problem of the whole factory. */
+  station: string | null;
+  /** The front matter key the problem sits under; absent for a problem of the whole station. */
+  key?: string;
+  /** The starts_on label the problem is about, so the panel can flag that label's chip. */
   label?: string;
-  rule: "no-next" | "unknown-target" | "no-entry" | "label-used-twice" | "spawn" | "wait-station" | "codex-writes";
+  rule: string;
+  /** Go's loader refuses every fault it finds, so each is an error; the page's own notes are warnings. */
+  severity: "error" | "warning";
+  message: string;
 }
 
 const isMap = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -16,13 +21,44 @@ const trimmed = (value: unknown): string => (typeof value === "string" ? value.t
 
 const names = (value: unknown): string[] => (Array.isArray(value) ? value.filter((t): t is string => typeof t === "string") : []);
 
-/** Whether the station only waits: it has waits_for and no prompt, so no agent runs there. */
-export const isWaitStation = (file: StationFileWire): boolean => trimmed(file.frontMatter.waits_for) !== "" && file.prompt.trim() === "";
+// The targets of a station's next: the one station of the string form, else each outcome's.
+function targetsOf(next: unknown): string[] {
+  if (typeof next === "string") return next === "" ? [] : [next];
+  return isMap(next) ? Object.values(next).filter((t): t is string => typeof t === "string") : [];
+}
 
-function startsOnOf(frontMatter: Record<string, unknown>) {
+/** A station's starts_on map as Go reads it: one label, a schedule with its repos, and the manual switch. */
+export interface StartsOn {
+  label: string;
+  schedule: string;
+  repos: string[];
+  manual: boolean;
+}
+
+/** The starts_on of a station's front matter; anything but a map starts nothing. */
+export function startsOnOf(frontMatter: Record<string, unknown>): StartsOn {
   const on = isMap(frontMatter.starts_on) ? frontMatter.starts_on : {};
   return { label: trimmed(on.label), schedule: trimmed(on.schedule), repos: names(on.repos), manual: on.manual === true };
 }
+
+/** The station's ways to start work as triggers: its label, its schedule, then manual. */
+export function startsOnTriggers(frontMatter: Record<string, unknown>): StationTrigger[] {
+  const on = startsOnOf(frontMatter);
+  return [
+    ...(on.label === "" ? [] : [{ kind: "issue" as const, labels: [on.label] }]),
+    ...(on.schedule === "" ? [] : [{ kind: "schedule" as const, schedule: on.schedule }]),
+    ...(on.manual ? [{ kind: "manual" as const }] : []),
+  ];
+}
+
+/** True when a label, a schedule or the manual switch starts work at the station. */
+export function startsWork(frontMatter: Record<string, unknown>): boolean {
+  return startsOnTriggers(frontMatter).length > 0;
+}
+
+/** Whether the station only waits: it has waits_for and no prompt, so no agent runs there. */
+export const isWaitStation = (file: Pick<StationFile, "frontMatter" | "prompt">): boolean =>
+  trimmed(file.frontMatter.waits_for) !== "" && file.prompt.trim() === "";
 
 /** The problems of a draft of factory `factoryKey` that its front matter shows, station by station in file order. */
 export function draftProblems(files: StationFiles, factoryKey: string): DraftProblem[] {
@@ -31,15 +67,15 @@ export function draftProblems(files: StationFiles, factoryKey: string): DraftPro
   const labels = new Map<string, string>();
   let started = false;
   for (const file of files.stations) {
-    const add = (rule: DraftProblem["rule"], key: string, message: string, label?: string) =>
-      problems.push({ file: file.path, station: file.name, key, rule, message, ...(label === undefined ? {} : { label }) });
+    const add = (rule: string, key: string, message: string, label?: string) =>
+      problems.push({ station: file.name, key, rule, severity: "error", message, ...(label === undefined ? {} : { label }) });
     const { frontMatter } = file;
     const wait = isWaitStation(file);
     const tools = names(frontMatter.tools);
-    const exits = outcomesOf(frontMatter.next);
-    if (exits.length === 0) add("no-next", "next", "required key is missing");
-    for (const exit of exits) {
-      if (exit.target !== "end" && !stations.has(exit.target)) add("unknown-target", "next", `no station ${exit.target} in factory ${factoryKey}`);
+    const targets = targetsOf(frontMatter.next);
+    if (targets.length === 0) add("no-next", "next", "required key is missing");
+    for (const target of targets) {
+      if (target !== "end" && !stations.has(target)) add("unknown-target", "next", `no station ${target} in factory ${factoryKey}`);
     }
     for (const tool of tools) {
       if (tool === "spawn" || tool === "wait") add("spawn", "tools", `${tool} comes with spawns: list the stations under spawns instead`);
@@ -77,7 +113,7 @@ export function draftProblems(files: StationFiles, factoryKey: string): DraftPro
     }
   }
   if (!started) {
-    problems.push({ file: `factories/${factoryKey}/factory.yaml`, key: "starts_on", rule: "no-entry", message: "no station has starts_on, so nothing can start the factory" });
+    problems.push({ station: null, key: "starts_on", rule: "no-entry", severity: "error", message: "no station has starts_on, so nothing can start the factory" });
   }
   return problems;
 }

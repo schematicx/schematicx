@@ -12,14 +12,15 @@ interface Sent {
 
 const fakeServer = (saved: FactoryLayout | null, refused: string[] = []) => {
   const sent: Sent[] = [];
-  const fetcher: Fetcher = (path, init) => {
+  const fetcher = ((input: string, init?: RequestInit) => {
+    const path = String(input);
     const method = init?.method ?? "GET";
     if (method === "GET") {
       return Promise.resolve(saved ? new Response(JSON.stringify(saved)) : new Response("", { status: 404 }));
     }
     sent.push({ method, path, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
     return Promise.resolve(new Response("", { status: refused.includes(method) ? 500 : 200 }));
-  };
+  }) as Fetcher;
   return { api: createApi(fetcher), sent };
 };
 
@@ -93,36 +94,33 @@ describe("useFactoryLayout resetLine", () => {
 });
 
 describe("useFactoryLayout resetLineEnd", () => {
-  it("Given a line with corners and both ends pinned When resetting its start Then keep the corners and the other end and save them", async () => {
+  it("Given a line with corners and both ends pinned When resetting its start Then show and save the reset shape", async () => {
     // Given
     const saved: FactoryLayout = { pos: {}, lines: { "fix>review": bent } };
     const hook = await renderLoaded(saved);
+    const reset: LineShape = { c: [[100, 200]], a0: { side: "r", t: 0.5 }, a1: { side: "l", t: 0.25 } };
 
     // When
-    act(() => hook.result.current.resetLineEnd("fix>review", "a0"));
+    act(() => hook.result.current.resetLineEnd("fix>review", "a0", () => reset));
 
     // Then
-    const kept: LineShape = { c: [[100, 200]], a1: { side: "l", t: 0.25 } };
-    expect(hook.result.current.layout?.lines["fix>review"]).toEqual(kept);
+    expect(hook.result.current.layout?.lines["fix>review"]).toEqual(reset);
     await waitFor(() =>
-      expect(hook.sent).toEqual([{ method: "PUT", path: "/api/factories/core/layout", body: { pos: {}, lines: { "fix>review": kept } } }]),
+      expect(hook.sent).toEqual([{ method: "PUT", path: "/api/factories/core/layout/lines/fix%3Ereview", body: reset }]),
     );
   });
 
-  it("Given a straight line with both ends pinned When resetting its end Then keep the start pinned and save it", async () => {
+  it("Given a straight line with only its end pinned When resetting its end Then forget the line and send a DELETE", async () => {
     // Given
-    const pinned: LineShape = { c: [], a0: { side: "b", t: 0.75 }, a1: { side: "t", t: 0.5 } };
+    const pinned: LineShape = { c: [], a1: { side: "t", t: 0.5 } };
     const hook = await renderLoaded({ pos: {}, lines: { "fix>review": pinned } });
 
     // When
-    act(() => hook.result.current.resetLineEnd("fix>review", "a1"));
+    act(() => hook.result.current.resetLineEnd("fix>review", "a1", (shape) => shape));
 
     // Then
-    const kept: LineShape = { c: [], a0: { side: "b", t: 0.75 } };
-    expect(hook.result.current.layout?.lines["fix>review"]).toEqual(kept);
-    await waitFor(() =>
-      expect(hook.sent).toEqual([{ method: "PUT", path: "/api/factories/core/layout", body: { pos: {}, lines: { "fix>review": kept } } }]),
-    );
+    expect(hook.result.current.layout).toBeNull();
+    await waitFor(() => expect(hook.sent).toEqual([{ method: "DELETE", path: "/api/factories/core/layout/lines/fix%3Ereview" }]));
   });
 
   it("Given no line selected When resetting a line end Then send no request and keep the layout", async () => {
@@ -131,7 +129,7 @@ describe("useFactoryLayout resetLineEnd", () => {
     const hook = await renderLoaded(saved);
 
     // When
-    act(() => hook.result.current.resetLineEnd(null, "a0"));
+    act(() => hook.result.current.resetLineEnd(null, "a0", (shape) => shape));
 
     // Then
     expect(hook.sent).toEqual([]);
@@ -166,8 +164,8 @@ describe("useFactoryLayout draft positions", () => {
     await waitFor(() => expect(hook.result.current.layout?.pos.fix).toEqual([30, 40]));
     await waitFor(() =>
       expect(hook.sent).toEqual([
-        { method: "PUT", path: "/api/factories/core/layout", body: { pos: { review: [0, 0], fix: [10, 20] }, lines: {} } },
-        { method: "PUT", path: "/api/factories/core/layout", body: { pos: { review: [0, 0], fix: [30, 40] }, lines: {} } },
+        { method: "PUT", path: "/api/factories/core/layout/pos/fix", body: [10, 20] },
+        { method: "PUT", path: "/api/factories/core/layout/pos/fix", body: [30, 40] },
       ]),
     );
   });
@@ -175,10 +173,10 @@ describe("useFactoryLayout draft positions", () => {
 
 const heldPuts = (saved: FactoryLayout) => {
   const answers: ((status: number) => void)[] = [];
-  const fetcher: Fetcher = (_path, init) => {
+  const fetcher = ((_input: string, init?: RequestInit) => {
     if ((init?.method ?? "GET") === "GET") return Promise.resolve(new Response(JSON.stringify(saved)));
     return new Promise<Response>((resolve) => answers.push((status) => resolve(new Response("", { status }))));
-  };
+  }) as Fetcher;
   return { api: createApi(fetcher), answer: (status: number) => answers.shift()!(status) };
 };
 

@@ -1,267 +1,464 @@
-import { expect, test } from "vitest";
-import type { StationFileWire } from "../types";
-import {
-  addStation,
-  changedStations,
-  connectNext,
-  deleteStation,
-  draftGraph,
-  draftMeta,
-  draftTitle,
-  outcomesOf,
-  removeOutcome,
-  renameOutcome,
-  replaceStation,
-  retargetOutcome,
-  updatePrompt,
-  updateStation,
-  type StationFiles,
-} from "./draftMap";
-import { parseStation } from "./stationText";
+import { describe, expect, it } from "vitest";
+import { stationFiles } from "../fixtures/oldDefinitions";
+import { EDGES, FINAL, STATIONS } from "../fixtures/oldFloors";
+import type { StationFile, StationFiles } from "../issueTypes";
+import { addStation, connectNext, draftGraph, draftMeta, draftTitle, outcomesOf, removeOutcome, renameOutcome, retargetOutcome, updatePrompt, updateStation } from "./draftMap";
 
-const file = (name: string, frontMatter: Record<string, unknown>, head: string, prompt = `${name}.\n`): StationFileWire => ({
-  name,
-  path: `factories/full/stations/${name}.md`,
-  frontMatter,
-  prompt,
-  raw: `---\n${head}\n---\n${prompt}`,
+const file = (name: string, frontMatter: Record<string, unknown>): StationFile => ({ name, path: `factories/x/stations/${name}.md`, frontMatter, prompt: "", raw: "" });
+const draftOf = (...stations: StationFile[]): StationFiles => ({ stations });
+
+const meta = (frontMatter: Record<string, unknown>, prompt = "Work.\n") => draftMeta({ frontMatter, prompt });
+
+describe("draftMeta", () => {
+  it("Given a station started by hand that only reads, with a time limit of 20m When read Then the card line lists them in order", () => {
+    // Given
+    const frontMatter = { starts_on: { manual: true }, tools: ["Read", "Grep"], time_limit: "20m" };
+
+    // When
+    const line = meta(frontMatter);
+
+    // Then
+    expect(line).toBe("entry · read-only · 20m");
+  });
+
+  it("Given a station listing Bash When read Then it works in a worktree", () => {
+    // Given
+    const frontMatter = { tools: ["Read", "Bash"], time_limit: "2h" };
+
+    // When
+    const line = meta(frontMatter);
+
+    // Then
+    expect(line).toBe("worktree · 2h");
+  });
+
+  it("Given a wait station When read Then the line is waits for its condition", () => {
+    // Given
+    const frontMatter = { waits_for: "pr_merged", next: "plan" };
+
+    // When
+    const line = meta(frontMatter, "");
+
+    // Then
+    expect(line).toBe("waits for pr_merged");
+  });
+
+  it("Given the end, which has no file When read Then the line is terminal", () => {
+    // Given
+    const file = undefined;
+
+    // When
+    const line = draftMeta(file);
+
+    // Then
+    expect(line).toBe("terminal");
+  });
+
+  it("Given the old role, workspace and time_limit_minutes When read Then Go reads none of them", () => {
+    // Given
+    const frontMatter = { role: "review", workspace: "worktree", time_limit_minutes: 20 };
+
+    // When
+    const line = meta(frontMatter);
+
+    // Then
+    expect(line).toBe("read-only");
+  });
 });
 
-const FULL: StationFiles = {
-  stations: [
-    file("build", { spawns: ["implement"], next: "review" }, "spawns: [implement]\nnext: review"),
-    file("implement", { next: "end" }, "next: end"),
-    file("review", { next: { pass: "sign-off", changes: "build" } }, "next: { pass: sign-off, changes: build }"),
-    file("sign-off", { waits_for: "person_approval", next: "end" }, "waits_for: person_approval\nnext: end", ""),
-    file("triage", { starts_on: { label: "factory:ready" }, next: "build" }, "starts_on: { label: factory:ready }\nnext: build"),
-  ],
-};
+describe("draftTitle", () => {
+  it("Given spec_review When titled Then it reads Spec review", () => {
+    // Given / When
+    const title = draftTitle("spec_review");
 
-test("Given station files When drawing their graph Then each file is a station in file order with its title and kind", () => {
-  // Given the files of a factory with a wait station and a starting station
-  // When drawing their graph
-  const { stations } = draftGraph(FULL);
-
-  // Then each is a station, the wait one a wait station, the one with starts_on a start
-  expect(stations).toEqual([
-    { name: "build", title: "Build", kind: "agent", spawned: 0 },
-    { name: "implement", title: "Implement", kind: "agent", spawned: 0 },
-    { name: "review", title: "Review", kind: "agent", spawned: 0 },
-    { name: "sign-off", title: "Sign off", kind: "wait", waitsFor: "person_approval", spawned: 0 },
-    { name: "triage", title: "Triage", kind: "agent", startsOn: { label: "factory:ready" }, spawned: 0 },
-  ]);
+    // Then
+    expect(title).toBe("Spec review");
+  });
 });
 
-test("Given station files When drawing their graph Then each exit and spawn is a line, outcomes named", () => {
-  // Given the same files
-  // When drawing their graph
-  const { edges } = draftGraph(FULL);
+describe("next editing", () => {
+  it("Given no next When connecting to build Then the single next is the string build", () => {
+    // Given / When
+    const next = connectNext(undefined, "build");
 
-  // Then there is a next line per exit and a spawn line per spawned station
-  expect(edges).toEqual([
-    { from: "build", to: "review", kind: "next" },
-    { from: "build", to: "implement", kind: "spawn" },
-    { from: "implement", to: "end", kind: "next" },
-    { from: "review", to: "sign-off", outcome: "pass", kind: "next" },
-    { from: "review", to: "build", outcome: "changes", kind: "next" },
-    { from: "sign-off", to: "end", kind: "next" },
-    { from: "triage", to: "build", kind: "next" },
-  ]);
+    // Then
+    expect(next).toBe("build");
+  });
+
+  it("Given an outcome named outcome When connecting again Then the new outcome is outcome-2", () => {
+    // Given
+    const next = { outcome: "build" };
+
+    // When
+    const connected = connectNext(next, "fix");
+
+    // Then
+    expect(connected).toStrictEqual({ outcome: "build", "outcome-2": "fix" });
+  });
+
+  it("Given two outcomes When one is renamed to the other Then next is unchanged", () => {
+    // Given
+    const next = { pass: "merge", changes: "fix" };
+
+    // When
+    const renamed = renameOutcome(next, "pass", "changes");
+
+    // Then
+    expect(renamed).toStrictEqual({ pass: "merge", changes: "fix" });
+  });
+
+  it("Given two outcomes When one is renamed Then its position and target stay", () => {
+    // Given
+    const next = { pass: "merge", changes: "fix" };
+
+    // When
+    const renamed = renameOutcome(next, "pass", "ok");
+
+    // Then
+    expect(Object.entries(renamed as object)).toStrictEqual([
+      ["ok", "merge"],
+      ["changes", "fix"],
+    ]);
+  });
+
+  it("Given the only outcome When removed Then no next is left", () => {
+    // Given / When
+    const next = removeOutcome({ pass: "merge" }, "pass");
+
+    // Then
+    expect(next).toBeUndefined();
+  });
 });
 
-test("Given a station's file When its prompt is replaced Then the front matter text stays and only that file changes", () => {
-  // Given the factory's files
-  // When replacing Build's prompt
-  const draft = updatePrompt(FULL, "build", "Build it.\n");
+describe("addStation", () => {
+  it("Given a draft without station-1 When a station is added Then it is station-1 with the agent defaults and its path", () => {
+    // Given
+    const files = draftOf(file("build", { next: "done" }));
 
-  // Then Build's text keeps its front matter with the new prompt, and the others are untouched
-  expect([draft.stations[0]?.raw, changedStations(draft, FULL)]).toEqual(["---\nspawns: [implement]\nnext: review\n---\nBuild it.\n", ["build"]]);
+    // When
+    const added = addStation(files, "x").stations.at(-1)!;
+
+    // Then
+    expect(added).toEqual({
+      name: "station-1",
+      path: "factories/x/stations/station-1.md",
+      frontMatter: { tools: ["Read", "Grep", "Glob"] },
+      prompt: "",
+      raw: "---\ntools:\n  - Read\n  - Grep\n  - Glob\n---\n",
+    });
+  });
+
+  it("Given a draft with no stations When a station is added Then its path is in the factory's stations folder", () => {
+    // Given
+    const files = draftOf();
+
+    // When
+    const added = addStation(files, "docs-site").stations[0]!;
+
+    // Then
+    expect(added.path).toBe("factories/docs-site/stations/station-1.md");
+  });
+
+  it("Given a draft with station-1 and station-3 When a station is added Then it takes the free name station-2", () => {
+    // Given
+    const files = draftOf(file("station-1", {}), file("station-3", {}));
+
+    // When
+    const names = addStation(files, "x").stations.map((s) => s.name);
+
+    // Then
+    expect(names).toEqual(["station-1", "station-3", "station-2"]);
+  });
+
+  it("Given a draft When a station is added Then the existing files are untouched", () => {
+    // Given
+    const files = draftOf(file("build", { next: "done" }));
+
+    // When
+    const added = addStation(files, "x");
+
+    // Then
+    expect(added.stations[0]).toBe(files.stations[0]);
+    expect(files.stations).toHaveLength(1);
+  });
 });
 
-test("Given a station's file When its whole text is replaced Then its front matter and prompt follow the text", () => {
-  // Given the factory's files
-  // When replacing Triage's text
-  const draft = replaceStation(FULL, "triage", "---\nnext: review\n---\nNew.\n");
+describe("updatePrompt", () => {
+  const withPrompt = (name: string, prompt: string): StationFile => ({ ...file(name, { label: name, next: "done" }), prompt });
 
-  // Then Triage's front matter and prompt are read from it
-  const triage = draft.stations[4];
-  expect([triage?.frontMatter, triage?.prompt]).toEqual([{ next: "review" }, "New.\n"]);
+  it("Given two stations When one prompt is updated Then only that prompt changes and the front matter stays", () => {
+    // Given
+    const files = draftOf(withPrompt("build", "old"), withPrompt("review", "other"));
+
+    // When
+    const updated = updatePrompt(files, "build", "new text");
+
+    // Then
+    expect(updated.stations[0]).toStrictEqual({ ...files.stations[0], prompt: "new text" });
+    expect(updated.stations[1]).toBe(files.stations[1]);
+  });
+
+  it("Given a station with a prompt When the prompt is emptied Then it is the empty string", () => {
+    // Given
+    const files = draftOf(withPrompt("build", "old"));
+
+    // When
+    const updated = updatePrompt(files, "build", "");
+
+    // Then
+    expect(updated.stations[0]!.prompt).toBe("");
+  });
+
+  it("Given a draft When a prompt is updated Then the given files are not mutated", () => {
+    // Given
+    const files = draftOf(withPrompt("build", "old"));
+
+    // When
+    updatePrompt(files, "build", "new");
+
+    // Then
+    expect(files.stations[0]!.prompt).toBe("old");
+  });
 });
 
-test("Given a station's file When its text is replaced by one that does not read Then the text is kept and the last front matter stays", () => {
-  // Given the factory's files
-  // When replacing Triage's text with front matter that is never closed
-  const draft = replaceStation(FULL, "triage", "---\nnext: review\n");
+describe("draftGraph", () => {
+  it("Given the unchanged core draft When turned into a graph Then its stations, lines and end are the old world's floor", () => {
+    // Given
+    const files = stationFiles("core")!;
 
-  // Then the text is kept and the front matter is the one before
-  const triage = draft.stations[4];
-  expect([triage?.raw, triage?.frontMatter]).toEqual(["---\nnext: review\n", { starts_on: { label: "factory:ready" }, next: "build" }]);
+    // When
+    const graph = draftGraph(files);
+
+    // Then
+    const live = STATIONS.map(({ role: _role, ...s }) => (s.name === "spec_review" ? { ...s, waitsFor: "pr_merged" } : s));
+    expect(graph.stations).toStrictEqual(live.map((s) => (s.name === "triage" ? { ...s, triggers: [{ kind: "issue", labels: ["factory:triage"] }, { kind: "manual" }] } : s)));
+    expect(graph.edges).toStrictEqual(EDGES.map((e) => (e.to === FINAL.name ? { ...e, to: "end" } : e)));
+    expect(graph.final).toStrictEqual({ name: "end", title: "Done" });
+  });
+
+  it("Given a draft whose build next changes When turned into a graph Then the edge from build changes", () => {
+    // Given
+    const draft = draftOf(file("build", { next: "fix" }), file("fix", { next: "end" }));
+
+    // When
+    const { edges } = draftGraph(draft);
+
+    // Then
+    expect(edges).toStrictEqual([
+      { from: "build", to: "fix" },
+      { from: "fix", to: "end" },
+    ]);
+  });
+
+  it("Given a station with an outcome map When turned into a graph Then each outcome is an edge in key order", () => {
+    // Given
+    const draft = draftOf(file("review", { next: { pass: "merge", changes: "fix" } }));
+
+    // When
+    const { edges, stations } = draftGraph(draft);
+
+    // Then
+    expect(edges).toStrictEqual([
+      { from: "review", to: "merge", outcome: "pass" },
+      { from: "review", to: "fix", outcome: "changes" },
+    ]);
+    expect(stations).toStrictEqual([{ name: "review", title: "Review", agent: true }]);
+  });
+
+  it("Given a station starting on a schedule and by hand When turned into a graph Then its triggers list both", () => {
+    // Given
+    const draft = draftOf(file("audit", { starts_on: { schedule: "0 6 * * 1", manual: true }, next: "end" }));
+
+    // When
+    const { stations } = draftGraph(draft);
+
+    // Then
+    expect(stations[0]!.triggers).toStrictEqual([{ kind: "schedule", schedule: "0 6 * * 1" }, { kind: "manual" }]);
+  });
+
+  it("Given a station whose starts_on is the old list form When turned into a graph Then it is no entry and has no triggers", () => {
+    // Given
+    const draft = draftOf(file("audit", { starts_on: ["manual"], next: "end" }));
+
+    // When
+    const { stations } = draftGraph(draft);
+
+    // Then
+    expect(stations).toStrictEqual([{ name: "audit", title: "Audit", agent: true }]);
+  });
+
+  it("Given a station with waits_for and no prompt When turned into a graph Then it is a wait station", () => {
+    // Given
+    const draft = draftOf(file("sign-off", { waits_for: "person_approval", next: "end" }));
+
+    // When
+    const { stations } = draftGraph(draft);
+
+    // Then
+    expect(stations).toStrictEqual([{ name: "sign-off", title: "Sign-off", agent: false, waitsFor: "person_approval" }]);
+  });
 });
 
-test("Given a prompt edited and then put back When counting changes Then no station is changed", () => {
-  // Given Build's prompt edited
-  const edited = updatePrompt(FULL, "build", "Other.\n");
+describe("draftGraph outcome targets", () => {
+  it("Given an outcome map with a non-string target When turned into a graph Then that outcome gives no edge", () => {
+    // Given
+    const draft = draftOf(file("review", { next: { pass: "merge", broken: 3 } }));
 
-  // When putting it back
-  const back = updatePrompt(edited, "build", "build.\n");
+    // When
+    const { edges } = draftGraph(draft);
 
-  // Then nothing is changed
-  expect(changedStations(back, FULL)).toEqual([]);
+    // Then
+    expect(edges).toStrictEqual([{ from: "review", to: "merge", outcome: "pass" }]);
+  });
 });
 
-test("Given front matter with waits_for When writing a card's settings line Then it says what the station waits for", () => {
-  // Given a wait station's front matter
-  // When writing its settings line
-  const meta = draftMeta({ waits_for: "person_approval", next: "end" });
+describe("updateStation", () => {
+  it("Given a station with a role When the role is patched to undefined Then the key is removed and others stay", () => {
+    // Given
+    const files = draftOf(file("build", { role: "review", next: "fix" }));
 
-  // Then it names the wait
-  expect(meta).toBe("waits for person_approval");
+    // When
+    const updated = updateStation(files, "build", { role: undefined });
+
+    // Then
+    expect(updated.stations[0]!.frontMatter).toStrictEqual({ next: "fix" });
+    expect(files.stations[0]!.frontMatter).toStrictEqual({ role: "review", next: "fix" });
+  });
+
+  it("Given a station When a key is patched to a value Then the key is set and other stations are untouched", () => {
+    // Given
+    const files = draftOf(file("build", { next: "fix" }), file("fix", { next: "done" }));
+
+    // When
+    const updated = updateStation(files, "build", { workspace: "worktree" });
+
+    // Then
+    expect(updated.stations[0]!.frontMatter).toStrictEqual({ next: "fix", workspace: "worktree" });
+    expect(updated.stations[1]).toBe(files.stations[1]);
+  });
 });
 
-test("Given a station file name with dashes and underscores When titling it Then they read as spaces", () => {
-  // Given two file names
-  // When titling them
-  const titles = ["sign-off", "spec_review"].map(draftTitle);
+describe("outcomesOf", () => {
+  it("Given an empty string next When read Then there are no exits", () => {
+    // Given / When
+    const outcomes = outcomesOf("");
 
-  // Then each reads as words
-  expect(titles).toEqual(["Sign off", "Spec review"]);
+    // Then
+    expect(outcomes).toEqual([]);
+  });
+
+  it("Given a string next When read Then there is one unnamed exit", () => {
+    // Given / When
+    const outcomes = outcomesOf("review");
+
+    // Then
+    expect(outcomes).toEqual([{ outcome: "", target: "review" }]);
+  });
+
+  it.each([[null], [undefined], [42], [true]])("Given a next of %s When read Then there are no exits", (next) => {
+    // Given / When
+    const outcomes = outcomesOf(next);
+
+    // Then
+    expect(outcomes).toEqual([]);
+  });
+
+  it("Given an outcome map with a non-string target When read Then that entry is skipped", () => {
+    // Given
+    const next = { pass: "merge", fail: 7, other: null };
+
+    // When
+    const outcomes = outcomesOf(next);
+
+    // Then
+    expect(outcomes).toEqual([{ outcome: "pass", target: "merge" }]);
+  });
 });
 
-test("Given a factory with station-1 already When adding a station Then station-2 is added, in file-name order", () => {
-  // Given Full with one added station
-  const withOne = addStation(FULL, "full").files;
+describe("retargetOutcome", () => {
+  it("Given a string next When the unnamed exit is retargeted Then the new target is returned", () => {
+    // Given / When
+    const next = retargetOutcome("review", "", "merge");
 
-  // When adding another
-  const { files, name } = addStation(withOne, "full");
+    // Then
+    expect(next).toEqual("merge");
+  });
 
-  // Then it is station-2, leading to end with no prompt, placed by name
-  expect([name, files.stations.map((f) => f.name), files.stations[5]]).toEqual([
-    "station-2",
-    ["build", "implement", "review", "sign-off", "station-1", "station-2", "triage"],
-    { name: "station-2", path: "factories/full/stations/station-2.md", frontMatter: { next: "end" }, prompt: "", raw: "---\nnext: end\n---\n" },
-  ]);
+  it("Given a string next When a named outcome is retargeted Then the string is unchanged", () => {
+    // Given / When
+    const next = retargetOutcome("review", "pass", "merge");
+
+    // Then
+    expect(next).toEqual("review");
+  });
+
+  it.each([[null], [undefined], [42]])("Given a next of %s When retargeted Then it is returned unchanged", (input) => {
+    // Given / When
+    const next = retargetOutcome(input, "pass", "merge");
+
+    // Then
+    expect(next).toEqual(input);
+  });
+
+  it("Given an outcome map When an outcome that does not exist is retargeted Then next is unchanged", () => {
+    // Given
+    const input = { pass: "merge", fail: "spec" };
+
+    // When
+    const next = retargetOutcome(input, "missing", "build");
+
+    // Then
+    expect(next).toEqual({ pass: "merge", fail: "spec" });
+    expect(input).toEqual({ pass: "merge", fail: "spec" });
+  });
+
+  it("Given an outcome map When an existing outcome is retargeted Then only its target changes and input is not mutated", () => {
+    // Given
+    const input = { pass: "merge", fail: "spec" };
+
+    // When
+    const next = retargetOutcome(input, "fail", "build");
+
+    // Then
+    expect(next).toEqual({ pass: "merge", fail: "build" });
+    expect(input).toEqual({ pass: "merge", fail: "spec" });
+  });
 });
 
-test("Given station-1 deleted and station-2 kept When adding a station Then the free station-1 is used again", () => {
-  // Given a draft with only station-2 added
-  const twice = addStation(addStation(FULL, "full").files, "full").files;
-  const gap = deleteStation(twice, "station-1");
+describe("removeOutcome", () => {
+  it("Given a string next When the unnamed exit is removed Then no next is left", () => {
+    // Given / When
+    const next = removeOutcome("review", "");
 
-  // When adding a station
-  const { name } = addStation(gap, "full");
+    // Then
+    expect(next).toBeUndefined();
+  });
 
-  // Then
-  expect(name).toBe("station-1");
-});
+  it("Given a string next When a named outcome is removed Then the string stays", () => {
+    // Given / When
+    const next = removeOutcome("review", "pass");
 
-test("Given a factory When deleting a station Then its file is gone and the change counts it", () => {
-  // Given Full's files
-  // When deleting Implement
-  const draft = deleteStation(FULL, "implement");
+    // Then
+    expect(next).toEqual("review");
+  });
 
-  // Then Implement is no longer a file, and it counts as changed
-  expect([draft.stations.map((f) => f.name), changedStations(draft, FULL)]).toEqual([["build", "review", "sign-off", "triage"], ["implement"]]);
-});
+  it.each([[null], [undefined], [42]])("Given a next of %s When an outcome is removed Then it is returned unchanged", (input) => {
+    // Given / When
+    const next = removeOutcome(input, "pass");
 
-test("Given Build's file When updating its provider to codex Then its front matter and text carry provider codex", () => {
-  // Given Full's files
-  // When setting Build's provider
-  const build = updateStation(FULL, "build", { provider: "codex" }).stations[0]!;
+    // Then
+    expect(next).toEqual(input);
+  });
 
-  // Then the front matter and the text that is written agree
-  expect([build.frontMatter.provider, parseStation(build.raw)]).toEqual(["codex", { frontMatter: { spawns: ["implement"], next: "review", provider: "codex" }, prompt: "build.\n" }]);
-});
+  it("Given two outcomes When one is removed Then the other remains and input is not mutated", () => {
+    // Given
+    const input = { pass: "merge", fail: "spec" };
 
-test("Given Triage's starts_on When updating it to undefined Then its text has no starts_on key", () => {
-  // Given Full's files
-  // When removing Triage's starts_on
-  const triage = updateStation(FULL, "triage", { starts_on: undefined }).stations[4]!;
+    // When
+    const next = removeOutcome(input, "fail");
 
-  // Then the text names next only
-  expect(triage.raw).toBe("---\nnext: build\n---\ntriage.\n");
-});
-
-test("Given a station with no next When reading its exits Then it has none", () => {
-  // Given no next
-  // When reading the exits
-  // Then there are none
-  expect(outcomesOf(undefined)).toEqual([]);
-});
-
-test("Given next as one station When reading its exits Then it is one unnamed exit", () => {
-  // Given next: review
-  // When reading the exits
-  // Then one exit without a name
-  expect(outcomesOf("review")).toEqual([{ outcome: "", target: "review" }]);
-});
-
-test("Given no next When connecting to Review Then next is Review", () => {
-  // Given no next
-  // When connecting to Review
-  // Then next is the station
-  expect(connectNext(undefined, "review")).toBe("review");
-});
-
-test("Given next as one station When connecting a second Then both become named outcomes", () => {
-  // Given next: review
-  // When connecting to Merge
-  // Then the old exit is outcome next and the new one outcome
-  expect(connectNext("review", "merge")).toEqual({ next: "review", outcome: "merge" });
-});
-
-test("Given outcomes with one named outcome When connecting another Then it is named outcome-2", () => {
-  // Given an outcome named outcome
-  // When connecting to End
-  // Then the new one takes the next free name
-  expect(connectNext({ pass: "merge", outcome: "build" }, "end")).toEqual({ pass: "merge", outcome: "build", "outcome-2": "end" });
-});
-
-test("Given outcomes pass and changes When renaming pass to ok Then ok leads where pass did, first still", () => {
-  // Given pass and changes
-  // When renaming pass to ok
-  const next = renameOutcome({ pass: "merge", changes: "build" }, "pass", "ok");
-
-  // Then the order and targets stay
-  expect(Object.entries(next as object)).toEqual([["ok", "merge"], ["changes", "build"]]);
-});
-
-test.each([
-  ["already an outcome", "changes"],
-  ["not a name", "a b"],
-  ["empty", " "],
-])("Given outcomes pass and changes When renaming pass to a name that is %s Then next stays", (_, to) => {
-  // Given pass and changes
-  const next = { pass: "merge", changes: "build" };
-
-  // When renaming pass
-  // Then nothing changes
-  expect(renameOutcome(next, "pass", to)).toBe(next);
-});
-
-test("Given outcome pass to Merge When retargeting it to End Then pass leads to End", () => {
-  // Given pass to merge
-  // When retargeting pass
-  // Then
-  expect(retargetOutcome({ pass: "merge", changes: "build" }, "pass", "end")).toEqual({ pass: "end", changes: "build" });
-});
-
-test("Given next as one station When retargeting the unnamed exit Then next is the new station", () => {
-  // Given next: review
-  // When retargeting it to End
-  // Then
-  expect(retargetOutcome("review", "", "end")).toBe("end");
-});
-
-test("Given outcomes pass and changes When removing pass Then changes is left", () => {
-  // Given pass and changes
-  // When removing pass
-  // Then
-  expect(removeOutcome({ pass: "merge", changes: "build" }, "pass")).toEqual({ changes: "build" });
-});
-
-test("Given next as one station When removing its exit Then there is no next", () => {
-  // Given next: review
-  // When removing the exit
-  // Then next is gone
-  expect(removeOutcome("review", "")).toBeUndefined();
+    // Then
+    expect(next).toEqual({ pass: "merge" });
+    expect(input).toEqual({ pass: "merge", fail: "spec" });
+  });
 });

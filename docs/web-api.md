@@ -173,6 +173,18 @@ An unknown key answers 404 `{ "error": "no such factory" }` on each of these.
 - `DELETE /api/factories/{key}/layout` forgets the layout and answers 204, also when none is stored.
 - `DELETE /api/factories/{key}/layout/lines/{edge}`, with `{edge}` as `from>to` sent as `from%3Eto`, removes that line,
   keeps the rest and answers 204, also when the line or the layout is not stored.
+- `PUT /api/factories/{key}/layout/pos/{station}` with the body `[x, y]` sets that station's position, keeps the rest,
+  creates the layout when none is stored, and answers 200 with the whole stored layout. It answers 400
+  `{ "error": "<reason>" }` and keeps what is stored for a body over 262144 bytes, one that is not a single JSON value,
+  a point without exactly 2 numbers, or a null coordinate or one outside -100000..100000.
+- `PUT /api/factories/{key}/layout/lines/{edge}`, with `{edge}` as `from>to` sent as `from%3Eto` and the body
+  `{ "c": [[x, y]], "a0": { "side": "r", "t": 0.5 }, "a1": { "side": "l", "t": 0.5 } }`, sets that line, keeps the
+  rest, creates the layout when none is stored, and answers 200 with the whole stored layout. It answers 400
+  `{ "error": "<reason>" }` and keeps what is stored for a body over 262144 bytes, one that is not a single JSON value,
+  an unknown field, a line without `c`, `a0` or `a1`, a point without exactly 2 numbers, a null coordinate or one
+  outside -100000..100000, a `side` other than `l`, `r`, `t` or `b`, or an anchor `t` outside 0..1.
+
+These per-item saves change one entry at a time, so two tabs moving different stations do not overwrite each other.
 
 ## The page
 

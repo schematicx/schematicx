@@ -5,15 +5,17 @@ import { fakeApi, goSampleApi, sameServer } from "./fakeApi";
 import { WORK_ITEMS } from "./sample";
 import { issueWorkItems } from "../lib/issueItems";
 import { floorPullRequestRows } from "../lib/pullRequests";
+import { addStation } from "../lib/draftMap";
+import { editBody } from "../lib/dryRun";
 import { OLD_FACTORIES, oldScenes, oldWorkItems, type OldScene } from "./oldWorld";
 
 const MOVED: FactoryLayout = { pos: { review: [40, 220] }, lines: {} };
 
 describe("fakeApi factory layout", () => {
-  it("Given a layout PUT for Full When the layout is read again Then it answers what was stored", async () => {
+  it("Given Review's position PUT for Full When the layout is read again Then it answers what was stored", async () => {
     // Given
     const api = fakeApi(parseRoute("#overview/factory=full"));
-    await api.saveFactoryLayout("full", MOVED);
+    await api.saveStationPosition("full", "review", 40, 220);
 
     // When
     const layout = await api.getFactoryLayout("full");
@@ -31,7 +33,7 @@ describe("fakeApi factory layout", () => {
     const layout = await api.getFactoryLayout("full");
 
     // Then
-    expect(layout).toEqual({ pos: {}, lines: {} });
+    expect(layout).toBeNull();
   });
 
   it("Given Full's shaped sample When its Merge to Build line is deleted Then later reads hold no shape for that line", async () => {
@@ -43,7 +45,7 @@ describe("fakeApi factory layout", () => {
 
     // Then
     expect(ok).toBe(true);
-    expect((await api.getFactoryLayout("full"))?.lines).not.toHaveProperty(["merge>build"]);
+    expect((await api.getFactoryLayout("full"))?.lines ?? {}).not.toHaveProperty(["merge>build"]);
   });
 });
 
@@ -119,6 +121,9 @@ describe("sameServer", () => {
     ["#prs", "#prs/state=all/sort=biggest/sort-menu", true],
     ["#prs", "#issues", false],
     ["#overview", "#overview/factory=full", false],
+    ["#overview/factory=full/saved/station=triage", "#overview/factory=full/edit/station=triage", true],
+    ["#overview/factory=full/edit/draft=problems", "#overview/factory=full/edit/station=build", true],
+    ["#overview/factory=full", "#overview/factory=minimal", false],
     ["#activity", "#activity/floor=bugs/event=fail,need/period=30d/q=inv", true],
     ["#activity", "#work-item/C-118", false],
     ["#activity/floor=bugs", "#work-item/C-118/back=activity", true],
@@ -372,6 +377,29 @@ describe("fakeApi old world layout scene", () => {
     });
   });
 
+  it("Given the layout-moved scene When the old overview reads core's layout Then only Fix is moved", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview/factory=core"), ["overview", "layout-moved"], { overviewWorld: "old" });
+
+    // When
+    const layout = await api.getFactoryLayout("core");
+
+    // Then
+    expect(layout).toEqual({ pos: { fix: [640, 372] }, lines: {} });
+  });
+
+  it("Given Fix's position PUT on the old overview When core's layout is read again Then it answers what was stored", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview/factory=core"), ["overview"], { overviewWorld: "old" });
+    await api.saveStationPosition("core", "fix", 100, 200);
+
+    // When
+    const layout = await api.getFactoryLayout("core");
+
+    // Then
+    expect(layout).toEqual({ pos: { fix: [100, 200] }, lines: {} });
+  });
+
   it("Given no scene When the old overview reads core's layout Then nothing is stored", async () => {
     // Given
     const api = fakeApi(parseRoute("#overview/factory=core"), [], { overviewWorld: "old" });
@@ -380,7 +408,55 @@ describe("fakeApi old world layout scene", () => {
     const layout = await api.getFactoryLayout("core");
 
     // Then
-    expect(layout).toEqual({ pos: {}, lines: {} });
+    expect(layout).toBeNull();
+  });
+});
+
+describe("fakeApi old world definition", () => {
+  it("Given the old overview When core's station files are read Then they come in Go's format, saved by pull request", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview/factory=core"), ["overview"], { overviewWorld: "old" });
+
+    // When
+    const result = await api.getStations("core");
+
+    // Then
+    if (result.kind !== "ok") throw new Error(`stations answered ${result.kind}`);
+    expect(result.files.saveBy).toBe("pull_request");
+    expect(result.files.stations.find((f) => f.name === "triage")?.frontMatter).toEqual({
+      starts_on: { label: "factory:triage", manual: true },
+      time_limit: "10m",
+      next: { xs: "build", s: "build", m: "plan", l: "spec", xl: "spec" },
+    });
+  });
+
+  it("Given the old overview When an edit of core is checked Then the engine finds no problems", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview/factory=core"), ["overview"], { overviewWorld: "old" });
+
+    // When
+    const result = await api.checkEdit("core", { changes: [{ path: "factories/core/stations/fix.md", content: "---\nnext: end\n---\n" }], deletes: [] });
+
+    // Then
+    expect(result).toEqual({ kind: "ok", problems: [] });
+  });
+
+  it("Given core with a station added When the draft is checked Then the engine finds the added station's missing next", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview/factory=core"), ["overview"], { overviewWorld: "old" });
+    const loaded = await api.getStations("core");
+    if (loaded.kind !== "ok") throw new Error(`stations answered ${loaded.kind}`);
+    const edit = editBody(addStation(loaded.files, "core"), loaded.files);
+    if (edit === null) throw new Error("adding a station changed nothing");
+
+    // When
+    const result = await api.checkEdit("core", edit);
+
+    // Then
+    expect(result).toEqual({
+      kind: "ok",
+      problems: [{ file: "factories/core/stations/station-1.md", station: "station-1", key: "next", message: "required key is missing" }],
+    });
   });
 });
 

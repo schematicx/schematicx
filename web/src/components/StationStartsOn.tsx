@@ -1,62 +1,35 @@
 import { useState } from "react";
-import type { ShownProblem } from "../lib/dryRun";
+import { startsOnOf, type DraftProblem, type StartsOn } from "../lib/draftProblems";
+import { cleanText } from "../lib/text";
+import type { StationPatch } from "./StationEditPanel";
 
-export type StationPatch = Record<string, unknown>;
-
-const isMap = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-
-interface StartsOn {
-  label: string;
-  schedule: string;
-  repos: string[];
-  manual: boolean;
-}
-
-function startsOnOf(value: unknown): StartsOn {
-  const on = isMap(value) ? value : {};
-  return {
-    label: typeof on.label === "string" ? on.label : "",
-    schedule: typeof on.schedule === "string" ? on.schedule : "",
-    repos: Array.isArray(on.repos) ? on.repos.filter((r): r is string => typeof r === "string") : [],
-    manual: on.manual === true,
-  };
-}
+const NEW_SCHEDULE = "0 6 * * 1";
 
 // The starts_on map as the file writes it: only the parts that are set, and no key at all when none is.
 function written(on: StartsOn): Record<string, unknown> | undefined {
   const map: Record<string, unknown> = {};
   if (on.label !== "") map.label = on.label;
   if (on.schedule !== "") map.schedule = on.schedule;
-  if (on.repos.length > 0) map.repos = on.repos;
+  if (on.schedule !== "" && on.repos.length > 0) map.repos = on.repos;
   if (on.manual) map.manual = true;
   return Object.keys(map).length === 0 ? undefined : map;
 }
 
-interface ChipAddProps {
-  id: string;
-  items: string[];
-  placeholder: string;
-  /** The only names it adds, offered as suggestions; any name when absent. */
-  allowed?: string[];
-  onAdd: (item: string) => void;
-}
-
-/** The field that adds a name to a list; it adds on Enter or blur, and never a name the list has. */
-function ChipAdd({ id, items, placeholder, allowed, onAdd }: ChipAddProps) {
+/** The field that sets the issue label; it sets it on Enter or blur, and never to a blank one. */
+function LabelAdd({ index, onAdd }: { index: number; onAdd: (label: string) => void }) {
   const [text, setText] = useState("");
   const commit = () => {
-    const item = text.trim();
-    if (item !== "" && !items.includes(item) && (allowed === undefined || allowed.includes(item))) onAdd(item);
+    const label = text.trim();
+    if (label !== "") onAdd(label);
     setText("");
   };
   return (
-    <>
     <input
       className="fe-chip-add"
-      data-testid={`${id}-add`}
+      data-testid={`fe-label-add-${index}`}
       value={text}
-      placeholder={placeholder}
-      size={8}
+      placeholder="+ label"
+      size={6}
       spellCheck={false}
       autoComplete="off"
       onChange={(e) => setText(e.target.value)}
@@ -64,101 +37,102 @@ function ChipAdd({ id, items, placeholder, allowed, onAdd }: ChipAddProps) {
         if (e.key === "Enter") commit();
       }}
       onBlur={commit}
-      list={allowed === undefined ? undefined : `${id}-options`}
     />
-    {allowed !== undefined && (
-      <datalist id={`${id}-options`}>
-        {allowed.filter((a) => !items.includes(a)).map((a) => (
-          <option key={a} value={a} />
-        ))}
-      </datalist>
-    )}
-    </>
   );
 }
 
-/** A list of names as removable chips, then a field that adds one, of `allowed` when it is given. */
-export function Chips({ id, items, add, allowed, onChange }: { id: string; items: string[]; add: string; allowed?: string[]; onChange: (items: string[]) => void }) {
-  return (
-    <span className="fe-chips" data-testid={id}>
-      {items.map((item) => (
-        <span key={item} className="fe-chip" data-testid={`${id}-${item}`}>
-          {item}
-          <button type="button" className="fe-chip-x" data-testid={`${id}-remove-${item}`} title="Remove" onClick={() => onChange(items.filter((i) => i !== item))}>
-            ×
-          </button>
-        </span>
-      ))}
-      <ChipAdd id={id} items={items} placeholder={add} allowed={allowed} onAdd={(item) => onChange([...items, item])} />
-    </span>
-  );
-}
+type Row = "issue" | "schedule" | "manual";
 
 interface Props {
   startsOn: unknown;
-  /** The station's starts_on problems; one with a label flags the label field. */
-  problems: ShownProblem[];
+  /** The station's starts_on problems; one with a label flags that label's chip. */
+  problems: DraftProblem[];
   onChange: (patch: StationPatch) => void;
 }
 
-/** The station's starts_on: one label, a schedule with its repos, and the manual switch, the three ways work starts here. */
+/** The STARTS ON list of a station: a row each for its label, its schedule and manual, then buttons to add the others. */
 export function StationStartsOn({ startsOn, problems, onChange }: Props) {
-  const on = startsOnOf(startsOn);
+  const on = startsOnOf({ starts_on: startsOn });
+  // An issue row waits here for its label, since starts_on cannot hold an empty one.
+  const [labelPending, setLabelPending] = useState(false);
   const set = (patch: Partial<StartsOn>) => onChange({ starts_on: written({ ...on, ...patch }) });
-  const labelProblems = problems.filter((p) => p.label !== undefined);
-  const flagged = labelProblems.some((p) => p.label === on.label.trim());
+  const rows: Row[] = [
+    ...(on.label !== "" || labelPending ? ["issue" as const] : []),
+    ...(on.schedule !== "" ? ["schedule" as const] : []),
+    ...(on.manual ? ["manual" as const] : []),
+  ];
+  const remove: Record<Row, () => void> = {
+    issue: () => {
+      setLabelPending(false);
+      if (on.label !== "") set({ label: "" });
+    },
+    schedule: () => set({ schedule: "", repos: [] }),
+    manual: () => set({ manual: false }),
+  };
+  const flags = problems.filter((p) => p.label !== undefined && p.label === on.label);
   return (
     <div className="fe-starts" data-testid="fe-starts-on">
       <div className="fe-key">starts_on</div>
-      <div className="fe-row">
-        <span className="fe-key">label</span>
-        <span className="fe-val">
-          <input
-            className={flagged ? "fe-input bad" : "fe-input"}
-            data-testid="fe-starts-label"
-            value={on.label}
-            placeholder="—"
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(e) => set({ label: e.target.value })}
-          />
-        </span>
-      </div>
-      {labelProblems.map((p) => (
-        <div key={p.label} className="fe-trig-msg error" data-testid={`fe-msg-label-${p.label}`}>
-          {p.message}
+      {rows.length === 0 && <div className="fe-tnote none">Nothing starts work here; work comes from other stations.</div>}
+      {rows.map((row, index) => (
+        <div key={row}>
+          <div className="fe-trig" data-testid={`fe-trigger-${index}`}>
+            <span className="fe-tk">{row}</span>
+            {row === "issue" &&
+              (on.label === "" ? (
+                <LabelAdd
+                  index={index}
+                  onAdd={(label) => {
+                    setLabelPending(false);
+                    set({ label });
+                  }}
+                />
+              ) : (
+                <span className={flags.length > 0 ? "fe-chip bad" : "fe-chip"} data-testid={`fe-label-${index}-${on.label}`} title={flags[0]?.message}>
+                  {cleanText(on.label)}
+                  <button type="button" className="fe-chip-x" data-testid={`fe-label-remove-${index}-${on.label}`} title="Remove" onClick={remove.issue}>
+                    ×
+                  </button>
+                </span>
+              ))}
+            {row === "schedule" && (
+              <input
+                className="fe-input fe-cron"
+                data-testid={`fe-cron-${index}`}
+                value={on.schedule}
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(e) => set({ schedule: e.target.value })}
+              />
+            )}
+            {row === "manual" && <span className="fe-tnote">Run on the floor</span>}
+            <button type="button" className="fe-x" data-testid={`fe-trigger-remove-${index}`} title="Remove" onClick={remove[row]}>
+              ×
+            </button>
+          </div>
+          {row === "issue" && flags.length > 0 && (
+            <div className="fe-trig-msg error" data-testid={`fe-msg-label-${on.label}`}>
+              {flags[0]!.message}
+            </div>
+          )}
         </div>
       ))}
-      <div className="fe-row">
-        <span className="fe-key">schedule</span>
-        <span className="fe-val">
-          <input
-            className="fe-input"
-            data-testid="fe-starts-schedule"
-            value={on.schedule}
-            placeholder="cron or @daily"
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(e) => set({ schedule: e.target.value })}
-          />
-        </span>
-      </div>
-      <div className="fe-row">
-        <span className="fe-key">repos</span>
-        <span className="fe-val">
-          <Chips id="fe-starts-repos" items={on.repos} add="+ repo" onChange={(repos) => set({ repos })} />
-        </span>
-      </div>
-      {on.repos.length === 0 && <div className="fe-tnote none">Every repo, when there is a schedule.</div>}
-      <div className="fe-row">
-        <span className="fe-key">manual</span>
-        <span className="fe-val">
-          <label className={on.manual ? "fe-switch on" : "fe-switch"}>
-            <input type="checkbox" className="fe-native" data-testid="fe-starts-manual" checked={on.manual} onChange={(e) => set({ manual: e.target.checked })} />
-            <span className="fe-switch-track" />
-            Run on the page
-          </label>
-        </span>
+      <div className="fe-trig-adds">
+        {!rows.includes("issue") && (
+          <button type="button" className="fe-link" data-testid="fe-add-issue" onClick={() => setLabelPending(true)}>
+            + issue label
+          </button>
+        )}
+        {!rows.includes("schedule") && (
+          <button type="button" className="fe-link" data-testid="fe-add-schedule" onClick={() => set({ schedule: NEW_SCHEDULE })}>
+            + schedule
+          </button>
+        )}
+        {!rows.includes("manual") && (
+          <button type="button" className="fe-link" data-testid="fe-add-manual" onClick={() => set({ manual: true })}>
+            + manual
+          </button>
+        )}
       </div>
     </div>
   );

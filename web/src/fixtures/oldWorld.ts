@@ -1,12 +1,17 @@
-import type { Answer } from "../lib/strictFetch";
+import type { Answer, RouteTable } from "../lib/strictFetch";
+import { parseStation } from "../lib/stationText";
+import { stationFiles } from "./oldDefinitions";
 import type { StationEdge, StationInfo, StationTrigger } from "../issueTypes";
-import { EDGES, FINAL, MINIMAL_EDGES, MINIMAL_STATIONS, SHAPED_LAYOUT, STATIONS } from "./oldFloors";
+import { EDGES, FINAL, MINIMAL_EDGES, MINIMAL_STATIONS, MOVED_LAYOUT, SHAPED_LAYOUT, STATIONS } from "./oldFloors";
 import type {
   AgentWire,
+  EditProblemWire,
+  EditRequest,
   FactoryLayout,
   FactoryMapResponse,
   FactoryStationWire,
   FactoryWire,
+  LineShape,
   MapEdgeWire,
   MapStationWire,
   PullRequestWire,
@@ -149,8 +154,8 @@ const OLD_WORK_ITEMS: WorkItemWire[] = [
 ];
 
 /** The old world's scenes that change what Go's API sends; the old page's other scenes change nothing here. */
-export type OldScene = "agents" | "prs-only" | "spawns-back" | "overview" | "layout" | "held";
-const OLD_SCENES: readonly OldScene[] = ["agents", "prs-only", "spawns-back", "overview", "layout", "held"];
+export type OldScene = "agents" | "prs-only" | "spawns-back" | "overview" | "layout" | "layout-moved" | "held";
+const OLD_SCENES: readonly OldScene[] = ["agents", "prs-only", "spawns-back", "overview", "layout", "layout-moved", "held"];
 
 /** The old page's `?scene=a,b` read as OldScenes; a name it does not know is dropped, as the old page drops it. */
 export function oldScenes(search: string): OldScene[] {
@@ -182,6 +187,7 @@ const asDesigned = (wire: WorkItemWire, startedAt: string): WorkItemWire => ({
 // `spawns-back`: minimal's #12 at Build waits on one Review spawn, two others back (SPAWNS_BACK_12).
 // `overview`: of core's work items only the five open ones of design 04, as the old world's OVERVIEW_OPEN keeps them.
 // `layout`: no work item changes; core's stored layout is SHAPED_LAYOUT (see oldFactoryAnswers).
+// `layout-moved`: no work item changes; core's stored layout is MOVED_LAYOUT.
 // `held`: HELD join core's work items.
 const withScene = (items: WorkItemWire[], scene: OldScene): WorkItemWire[] => {
   switch (scene) {
@@ -198,6 +204,7 @@ const withScene = (items: WorkItemWire[], scene: OldScene): WorkItemWire[] => {
     case "overview":
       return items.filter((wire) => wire.factory !== "core" || OVERVIEW_OPEN.includes(wire.id));
     case "layout":
+    case "layout-moved":
       return items;
     case "held":
       return [...items, ...HELD];
@@ -435,18 +442,99 @@ const mapStation = (station: StationInfo, spawned: number): MapStationWire => ({
   spawned,
 });
 
-const layoutOf = (key: string, scenes: readonly OldScene[]): FactoryLayout =>
-  key === "core" && scenes.includes("layout") ? SHAPED_LAYOUT : { pos: {}, lines: {} };
+// The old page tests for the `layout` scene before `layout-moved`, so with both core's layout is the shaped one.
+function layoutOf(key: string, scenes: readonly OldScene[]): FactoryLayout {
+  if (key !== "core") return { pos: {}, lines: {} };
+  if (scenes.includes("layout")) return SHAPED_LAYOUT;
+  return scenes.includes("layout-moved") ? MOVED_LAYOUT : { pos: {}, lines: {} };
+}
+
+// The old world's definition repo, where an edit opens its pull request.
+const DEFINITIONS_REPO = "https://github.com/acmecorp/factory-definitions";
+
+// A factory's stored layout as the layout routes answer it: a PUT of the whole, of one position or of one line's shape
+// stores it for later GETs, and a DELETE of the whole or of one line forgets it.
+function layoutRoutes(key: string, start: FactoryLayout): RouteTable {
+  let stored = start;
+  const path = `/api/factories/${key}/layout`;
+  const prefix = (method: string, under: string) => `${method} ${path}/${under}/`;
+  const entry = (request: { path: string }, under: string) => decodeURIComponent(request.path.slice(`${path}/${under}/`.length));
+  const routes: RouteTable = {
+    [`GET ${path}`]: () => ({ status: 200, body: stored }),
+    [`PUT ${path}`]: ({ body }) => {
+      stored = body as FactoryLayout;
+      return { status: 200, body: stored };
+    },
+    [`DELETE ${path}`]: () => {
+      stored = { pos: {}, lines: {} };
+      return { status: 204 };
+    },
+  };
+  const stations = FLOORS[key]!.stations.map((s) => s.name);
+  const lines = FLOORS[key]!.edges.map((e) => `${e.from}>${e.to === FINAL.name ? "end" : e.to}`);
+  for (const name of stations) {
+    routes[`${prefix("PUT", "pos")}${encodeURIComponent(name)}`] = (request) => {
+      stored = { ...stored, pos: { ...stored.pos, [entry(request, "pos")]: request.body as [number, number] } };
+      return { status: 200, body: stored };
+    };
+  }
+  for (const line of lines) {
+    routes[`${prefix("PUT", "lines")}${encodeURIComponent(line)}`] = (request) => {
+      stored = { ...stored, lines: { ...stored.lines, [entry(request, "lines")]: request.body as LineShape } };
+      return { status: 200, body: stored };
+    };
+    routes[`${prefix("DELETE", "lines")}${encodeURIComponent(line)}`] = (request) => {
+      const rest = { ...stored.lines };
+      delete rest[entry(request, "lines")];
+      stored = { ...stored, lines: rest };
+      return { status: 204 };
+    };
+  }
+  return routes;
+}
+
+// The fault Go's loader finds in the changed station files that the old floors' edits can make: a missing next.
+function loaderProblems({ changes }: EditRequest): EditProblemWire[] {
+  return changes.flatMap(({ path, content }): EditProblemWire[] => {
+    const parsed = parseStation(content);
+    if ("error" in parsed || parsed.frontMatter.next !== undefined) return [];
+    const station = path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, "");
+    return [{ file: path, station, key: "next", message: "required key is missing" }];
+  });
+}
+
+// A factory's station files in Go's format and its edits as Go answers them: a dry run finds the loader's problems, a
+// save with problems is refused with 422, and a clean save opens a pull request, then 409 while that one is open.
+function definitionRoutes(key: string): RouteTable {
+  const files = stationFiles(key);
+  if (files === null) return {};
+  const url = `${DEFINITIONS_REPO}/pull/13`;
+  let opened = false;
+  return {
+    [`GET /api/factories/${key}/stations`]: { status: 200, body: files },
+    [`POST /api/factories/${key}/edits`]: ({ body }) => {
+      const edit = body as EditRequest;
+      const problems = loaderProblems(edit);
+      if (edit.dryRun) return { status: 200, body: { key, problems } };
+      if (problems.length > 0) return { status: 422, body: { key, problems } };
+      if (opened) return { status: 409, body: { error: `the factory '${key}' has an open edit pull request: #13 ${url}; merge or close it first` } };
+      opened = true;
+      return { status: 201, body: { key, problems: [], pullRequest: 13, url } };
+    },
+  };
+}
 
 /**
  * GET /api/factories/{key}/map of the old world on the given scenes for each of OLD_FACTORIES: its stations, lines and
  * open work items, so the building and each floor show the old world's work items at their stations. Each layout is
- * empty, so the maps draw their computed layout, but core's, which is SHAPED_LAYOUT in the `layout` scene.
+ * empty, so the maps draw their computed layout, but core's, which is SHAPED_LAYOUT in the `layout` scene and
+ * MOVED_LAYOUT in `layout-moved`; the layout routes store what is saved. Core and minimal answer their station files in
+ * Go's format (oldDefinitions), and their edits answer as definitionRoutes says.
  */
-export function oldFactoryAnswers(scenes: readonly OldScene[]): Record<string, Answer> {
+export function oldFactoryAnswers(scenes: readonly OldScene[]): RouteTable {
   const items = oldWorkItems(scenes);
   return Object.fromEntries(
-    OLD_FACTORIES.flatMap((factory): [string, Answer][] => {
+    OLD_FACTORIES.flatMap((factory): [string, RouteTable[string]][] => {
       const open = items.filter((wire) => wire.factory === factory.key && wire.status !== "done");
       const live = open.flatMap((wire) => spawnsOf(wire.id, scenes)).filter((agent) => agent.status === "running" || agent.status === "queued");
       const body: FactoryMapResponse = {
@@ -457,7 +545,8 @@ export function oldFactoryAnswers(scenes: readonly OldScene[]): Record<string, A
       };
       return [
         [`GET /api/factories/${factory.key}/map`, { status: 200, body }],
-        [`GET /api/factories/${factory.key}/layout`, { status: 200, body: layoutOf(factory.key, scenes) }],
+        ...Object.entries(layoutRoutes(factory.key, layoutOf(factory.key, scenes))),
+        ...Object.entries(definitionRoutes(factory.key)),
       ];
     }),
   );

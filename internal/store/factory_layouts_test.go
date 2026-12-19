@@ -108,13 +108,36 @@ func TestUpdateFactoryLayout_StoresWhatTheChangeMakesOfTheDocument(t *testing.T)
 	}
 }
 
-func TestUpdateFactoryLayout_StoresNothingWhenNothingIsStored(t *testing.T) {
+func TestUpdateFactoryLayout_StoresWhatTheChangeMakesOfNothingWhenNothingIsStored(t *testing.T) {
 	// Given a freshly migrated database
 	s := openLayoutStore(t)
 
-	// When updating the layout of core
-	err := s.UpdateFactoryLayout(t.Context(), "core", layoutTime, func(string) (string, error) {
-		return `{"pos":{},"lines":{}}`, nil
+	// When updating the layout of core with a change that makes a layout of the empty document
+	var given string
+	err := s.UpdateFactoryLayout(t.Context(), "core", layoutTime, func(doc string) (string, error) {
+		given = doc
+		return `{"pos":{"a":[1,2]},"lines":{}}`, nil
+	})
+	if err != nil {
+		t.Fatalf("update layout: %v", err)
+	}
+
+	// Then the change got "" and core has the layout it made
+	if given != "" {
+		t.Errorf("change got %q, want \"\"", given)
+	}
+	if got, want := readLayout(t, s, "core"), `{"pos":{"a":[1,2]},"lines":{}}`; got != want {
+		t.Errorf("layout = %s, want %s", got, want)
+	}
+}
+
+func TestUpdateFactoryLayout_StoresNothingWhenTheChangeKeepsNothing(t *testing.T) {
+	// Given a freshly migrated database
+	s := openLayoutStore(t)
+
+	// When updating the layout of core with a change that answers its input
+	err := s.UpdateFactoryLayout(t.Context(), "core", layoutTime, func(doc string) (string, error) {
+		return doc, nil
 	})
 	if err != nil {
 		t.Fatalf("update layout: %v", err)

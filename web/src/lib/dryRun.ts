@@ -1,83 +1,39 @@
-import { useEffect, useRef, useState } from "react";
-import type { DryRunResult, Edit } from "../api";
+import type { Api } from "../api";
+import type { StationFiles } from "../issueTypes";
 import type { EditProblemWire } from "../types";
-import type { StationFiles } from "./draftMap";
-import { draftProblems } from "./draftProblems";
-import { parseStation } from "./stationText";
+import type { DraftProblem } from "./draftProblems";
+import { serializeStation } from "./stationText";
 
-/** How long typing must pause before the draft is checked again. */
-export const DRY_RUN_PAUSE_MS = 600;
+interface EditBody {
+  changes: { path: string; content: string }[];
+  deletes: string[];
+}
 
-/** The files whose text differs from the loaded ones and the paths of the files removed; null when nothing changed. */
-export function editOf(draft: StationFiles, base: StationFiles): Edit | null {
-  const before = new Map(base.stations.map((f) => [f.name, f.raw]));
+/** The files that differ from the loaded ones and the paths of the stations removed; null when nothing changed. */
+export function editBody(draft: StationFiles, loaded: StationFiles): EditBody | null {
+  const before = new Map(loaded.stations.map((f) => [f.name, f]));
   const kept = new Set(draft.stations.map((f) => f.name));
-  const changes = draft.stations.filter((f) => before.get(f.name) !== f.raw).map((f) => ({ path: f.path, content: f.raw }));
-  const deletes = base.stations.filter((f) => !kept.has(f.name)).map((f) => f.path);
+  const changes = draft.stations
+    .filter((f) => JSON.stringify({ ...f, raw: "" }) !== JSON.stringify({ ...before.get(f.name), raw: "" }))
+    .map((f) => ({ path: f.path, content: serializeStation({ frontMatter: f.frontMatter, prompt: f.prompt }) }));
+  const deletes = loaded.stations.filter((f) => !kept.has(f.name)).map((f) => f.path);
   return changes.length === 0 && deletes.length === 0 ? null : { changes, deletes };
 }
 
-/** The problems the page finds without the server: each station file whose text does not read as front matter and a prompt. */
-export function localProblems(draft: StationFiles): EditProblemWire[] {
-  return draft.stations.flatMap((file) => {
-    const parsed = parseStation(file.raw);
-    return "error" in parsed ? [{ file: file.path, station: file.name, message: `line ${parsed.error.line}: ${parsed.error.message}` }] : [];
-  });
+// Go's loader names no rule or severity: each fault refuses the edit, and its front-matter key stands for the rule.
+export function engineProblem(wire: EditProblemWire): DraftProblem {
+  return { station: wire.station ?? null, ...(wire.key ? { key: wire.key } : {}), rule: wire.key ?? "check", severity: "error", message: wire.message };
 }
 
-/** A problem as the page shows it; one about a starts_on label names that label. */
-export type ShownProblem = EditProblemWire & { label?: string };
-
-const sameProblem = (a: EditProblemWire, b: EditProblemWire) => a.station === b.station && a.message === b.message;
-
-/**
- * The unreadable files' problems, then the engine's for the other stations, then the ones `found` in the draft's front
- * matter that the engine did not name. An engine problem found in the draft too shows as found, so it keeps its label.
- */
-export function mergeProblems(local: EditProblemWire[], engine: EditProblemWire[], found: ShownProblem[] = []): ShownProblem[] {
-  const unreadable = new Set(local.map((p) => p.station));
-  const readable = (p: EditProblemWire) => p.station === undefined || !unreadable.has(p.station);
-  const named = engine.filter(readable).map((p) => found.find((f) => sameProblem(f, p)) ?? p);
-  const unnamed = found.filter((f) => readable(f) && !engine.some((p) => sameProblem(f, p)));
-  return [...local, ...named, ...unnamed];
+/** Asks the engine to check an edit without writing it (`POST /api/factories/{key}/edits` with `dryRun`). */
+export async function fetchDryRunProblems(key: string, body: EditBody, api: Pick<Api, "checkEdit">): Promise<DraftProblem[]> {
+  const result = await api.checkEdit(key, body);
+  if (result.kind === "offline") throw new Error(`engine check of factory '${key}' got no answer`);
+  return result.problems.map(engineProblem);
 }
 
-/**
- * The problems of `draft` of factory `factoryKey` against `base`: the local ones at once, and the engine's from a dry run sent once typing pauses
- * for DRY_RUN_PAUSE_MS. A draft that already differs when it first arrives, a kept one, is checked without a pause, and an answer for an older draft is dropped.
- */
-export function useDryRun(
-  check: (edit: Edit) => Promise<DryRunResult>,
-  draft: StationFiles | null,
-  base: StationFiles | null,
-  factoryKey: string,
-): ShownProblem[] {
-  const [engine, setEngine] = useState<EditProblemWire[]>([]);
-  const latest = useRef(0);
-  const checked = useRef(false);
-  useEffect(() => {
-    const seq = ++latest.current;
-    if (draft === null || base === null) return;
-    const first = !checked.current;
-    checked.current = true;
-    const edit = editOf(draft, base);
-    if (edit === null) {
-      setEngine([]);
-      return;
-    }
-    const send = () =>
-      void check(edit).then(
-        (result) => {
-          if (seq === latest.current && result.kind === "ok") setEngine(result.problems);
-        },
-        () => undefined,
-      );
-    if (first) {
-      send();
-      return;
-    }
-    const timer = setTimeout(send, DRY_RUN_PAUSE_MS);
-    return () => clearTimeout(timer);
-  }, [check, draft, base]);
-  return draft ? mergeProblems(localProblems(draft), engine, draftProblems(draft, factoryKey)) : [];
+/** The local problems followed by the engine's that match no local one on station and message, as the local rules repeat the loader's messages. */
+export function mergeProblems(local: DraftProblem[], engine: DraftProblem[]): DraftProblem[] {
+  const known = new Set(local.map((p) => `${p.station}\u0000${p.message}`));
+  return [...local, ...engine.filter((p) => !known.has(`${p.station}\u0000${p.message}`))];
 }
