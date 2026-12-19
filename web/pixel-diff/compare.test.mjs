@@ -356,7 +356,7 @@ describe("design/refs/app.html state set", () => {
     const { states, targets } = await loadStateSet(file);
 
     // Then
-    assert.equal(states.length, 117);
+    assert.equal(states.length, 118);
     assert.deepEqual(
       baseTargets.filter((name) => typeof targets[name] !== "function"),
       [],
