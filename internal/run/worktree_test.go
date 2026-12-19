@@ -216,6 +216,34 @@ func TestRunOnce_KeepsAWorktreeThatWasAtItsPathBeforeAFailedAdd(t *testing.T) {
 	}
 }
 
+func TestRunOnce_RemovesALeftoverFolderAtTheWorktreePathAndAddsTheWorktree(t *testing.T) {
+	// Given a folder git doesn't know as a worktree at G-1's worktree path, with a file in it
+	f := newFixture(t, "")
+	leftover := filepath.Join(f.home, "worktrees", "G-1", "web", ".vite")
+	if err := os.MkdirAll(leftover, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(leftover, "deps.json")
+	if err := os.WriteFile(stale, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fakeClaude(t, "")
+
+	// When the runner runs G-1
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run is done and the leftover file is gone
+	d := detail(t, f.store)
+	if d.Run.Status != run.Done {
+		t.Errorf("run = %+v, want done", d.Run)
+	}
+	if _, err := os.Stat(stale); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stat leftover file = %v, want it gone", err)
+	}
+}
+
 func TestRetry_EndsDoneAfterRecordingTheNewBranchFailedOnce(t *testing.T) {
 	// Given a store whose first record of a made branch fails, and a claude that succeeds
 	var calls atomic.Int32
