@@ -171,3 +171,122 @@ func TestWithoutLine_KeepsTheDocumentWhenTheLineIsNotInIt(t *testing.T) {
 		t.Errorf("doc = %s, want %s", got, doc)
 	}
 }
+
+func TestWithPosition_SetsThatPositionAndKeepsTheRest(t *testing.T) {
+	// Given a document with the positions a and b and the line a>b
+	doc := `{"pos":{"a":[1,2],"b":[3,4]},"lines":{"a>b":` + line + `}}`
+
+	// When setting the position of b to [10, 20]
+	got, err := layout.WithPosition(doc, "b", []byte(`[10, 20]`))
+	if err != nil {
+		t.Fatalf("with position: %v", err)
+	}
+
+	// Then only b's position changed
+	if want := `{"pos":{"a":[1,2],"b":[10,20]},"lines":{"a>b":` + line + `}}`; got != want {
+		t.Errorf("doc = %s, want %s", got, want)
+	}
+}
+
+func TestWithPosition_StartsFromTheEmptyLayoutWhenNothingIsStored(t *testing.T) {
+	// Given no stored document
+	doc := ""
+
+	// When setting the position of a
+	got, err := layout.WithPosition(doc, "a", []byte(`[1,2]`))
+	if err != nil {
+		t.Fatalf("with position: %v", err)
+	}
+
+	// Then the document holds just that position
+	if want := `{"pos":{"a":[1,2]},"lines":{}}`; got != want {
+		t.Errorf("doc = %s, want %s", got, want)
+	}
+}
+
+func TestWithPosition_RefusesAnInvalidPointWithItsReason(t *testing.T) {
+	cases := []struct {
+		name, body, reason string
+	}{
+		{"point with 3 numbers", `[1,2,3]`, "a point must have exactly 2 numbers"},
+		{"coordinate of 200000", `[200000,2]`, "coordinates must be finite numbers between -100000 and 100000"},
+		{"null coordinate", `[null,2]`, "coordinates must be finite numbers between -100000 and 100000"},
+		{"null", `null`, "a point must have exactly 2 numbers"},
+		{"two JSON values", `[1,2][3,4]`, "malformed position: more than one JSON value"},
+		{"an object", `{"x":1}`, "malformed position: cannot unmarshal object into Go value of type []*float64"},
+		{"body over 256 KB", `[1,2]` + strings.Repeat(" ", 262144), "position is larger than 256 KB"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a stored document
+			doc := `{"pos":{"a":[1,2]},"lines":{}}`
+
+			// When setting a position with a(n) <case>
+			_, err := layout.WithPosition(doc, "a", []byte(tc.body))
+
+			// Then it is refused with the reason
+			var refusal *layout.Refusal
+			if !errors.As(err, &refusal) {
+				t.Fatalf("err = %v, want a refusal", err)
+			}
+			if refusal.Reason != tc.reason {
+				t.Errorf("reason = %q, want %q", refusal.Reason, tc.reason)
+			}
+		})
+	}
+}
+
+func TestWithLine_SetsThatLineAndKeepsTheRest(t *testing.T) {
+	// Given a document with a position and the lines a>b and b>c
+	doc := `{"pos":{"a":[1,2]},"lines":{"a>b":` + line + `,"b>c":` + line + `}}`
+	shaped := `{"c":[[5,6]],"a0":{"side":"r","t":0.25},"a1":{"side":"b","t":1}}`
+
+	// When setting the line a>b
+	got, err := layout.WithLine(doc, "a>b", []byte(shaped))
+	if err != nil {
+		t.Fatalf("with line: %v", err)
+	}
+
+	// Then only the line a>b changed
+	if want := `{"pos":{"a":[1,2]},"lines":{"a>b":` + shaped + `,"b>c":` + line + `}}`; got != want {
+		t.Errorf("doc = %s, want %s", got, want)
+	}
+}
+
+func TestWithLine_RefusesAnInvalidLineWithItsReason(t *testing.T) {
+	anchor := `{"side":"t","t":0.5}`
+	body := func(c, a0, a1 string) string { return `{"c":` + c + `,"a0":` + a0 + `,"a1":` + a1 + `}` }
+	cases := []struct {
+		name, body, reason string
+	}{
+		{"point with 3 numbers", body("[[1,2,3]]", anchor, anchor), "a point must have exactly 2 numbers"},
+		{
+			"coordinate of 200000", body("[[200000,0]]", anchor, anchor),
+			"coordinates must be finite numbers between -100000 and 100000",
+		},
+		{"side x", body("[]", `{"side":"x","t":0.5}`, anchor), "a0 side must be one of l, r, t, b"},
+		{"t of 1.5", body("[]", anchor, `{"side":"l","t":1.5}`), "a1 t must be between 0 and 1"},
+		{"missing a1", `{"c":[],"a0":` + anchor + `}`, "line a>b must have c, a0 and a1"},
+		{"unknown field", `{"c":[],"a0":` + anchor + `,"a1":` + anchor + `,"color":"red"}`, `malformed line: unknown field "color"`},
+		{"two JSON values", body("[]", anchor, anchor) + body("[]", anchor, anchor), "malformed line: more than one JSON value"},
+		{"null", `null`, "line a>b must have c, a0 and a1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a stored document
+			doc := `{"pos":{},"lines":{"a>b":` + line + `}}`
+
+			// When setting the line a>b with a(n) <case>
+			_, err := layout.WithLine(doc, "a>b", []byte(tc.body))
+
+			// Then it is refused with the reason
+			var refusal *layout.Refusal
+			if !errors.As(err, &refusal) {
+				t.Fatalf("err = %v, want a refusal", err)
+			}
+			if refusal.Reason != tc.reason {
+				t.Errorf("reason = %q, want %q", refusal.Reason, tc.reason)
+			}
+		})
+	}
+}
