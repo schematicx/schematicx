@@ -54,6 +54,29 @@ func (s *Store) QueueRun(ctx context.Context, letter string, number int, after r
 	return seq, nil
 }
 
+// QueueRetry is QueueRun after a failed run that, when text is not nil, also stores text as the work item's issue title
+// and body and marks the queued run as starting from updated issue text, in one transaction. The branch keeps its name.
+func (s *Store) QueueRetry(ctx context.Context, letter string, number int, at time.Time, text *run.IssueText) (int64,
+	error,
+) {
+	ref := workitem.Ref(letter, number)
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("queue retry of %s: %w", ref, err)
+	}
+	seq, err := queueRun(ctx, New(tx), letter, number, run.Failed, at)
+	if err == nil && text != nil {
+		err = updateIssueText(ctx, New(tx), workitem.NormalLetter(letter), number, text.Title, text.Body)
+	}
+	if err != nil {
+		return 0, errors.Join(fmt.Errorf("queue retry of %s: %w", ref, err), tx.Rollback())
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("queue retry of %s: commit: %w", ref, err)
+	}
+	return seq, nil
+}
+
 func queueRun(ctx context.Context, q *Queries, letter string, number int, after run.Status, at time.Time) (int64,
 	error,
 ) {

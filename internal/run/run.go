@@ -315,6 +315,12 @@ type QueuedResume struct {
 	IssueUpdated bool
 }
 
+// IssueText is an issue's title and body.
+type IssueText struct {
+	Title string
+	Body  string
+}
+
 // SpawnedBy is the agent that spawned a run: its run, station and number.
 type SpawnedBy struct {
 	RunID   int64

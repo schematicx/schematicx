@@ -1,6 +1,7 @@
 package run_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -19,12 +20,17 @@ type issueGitHub struct {
 	body    string
 	failing bool
 	asked   int
+	// onAsk, when set, runs while a request is being answered.
+	onAsk func()
 }
 
 func (g *issueGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.asked++
+	if g.onAsk != nil {
+		g.onAsk()
+	}
 	if g.failing || r.Method != http.MethodGet || r.URL.Path != "/repos/acme/widgets/issues/7" {
 		http.Error(w, "boom", http.StatusInternalServerError)
 		return
@@ -105,6 +111,35 @@ func TestRetry_KeepsTheStoredBodyAndStartsWhenGitHubFails(t *testing.T) {
 	want := run.IssueData{Title: "Label the button", Body: "The save button has no label."}
 	if diff := cmp.Diff(want, latestIssueText(t, f)); diff != "" {
 		t.Errorf("second run's issue (-want +got):\n%s", diff)
+	}
+}
+
+func TestRetry_LeavesNoRunToStartWhileGitHubIsAsked(t *testing.T) {
+	// Given G-1 whose first run failed, and a GitHub that notes the waiting work items while it answers
+	f := newFixtureWithBody(t, "", "The save button has no label.")
+	waiting := -1
+	gh := &issueGitHub{title: "Label the save button", body: "Use the label Save, as decided."}
+	gh.onAsk = func() {
+		items, err := f.store.ListWaitingWorkItems(context.Background())
+		if err != nil {
+			t.Errorf("ListWaitingWorkItems: %v", err)
+		}
+		waiting = len(items)
+	}
+	f.runner.IssueReader = githubClient(t, gh)
+	fakeClaudeScript(t, "exit 1")
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// When G-1 is retried
+	if err := f.runner.Retry(t.Context(), "G", 1); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+
+	// Then no work item was waiting to start while GitHub was asked, so no run could start from the old text
+	if waiting != 0 {
+		t.Errorf("waiting work items while GitHub was asked = %d, want 0", waiting)
 	}
 }
 
