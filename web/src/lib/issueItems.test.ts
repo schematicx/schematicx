@@ -2,9 +2,9 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { PullRequestsPage } from "../components/PullRequestsPage";
-import type { FactoryWire, WorkItemWire } from "../types";
+import type { FactoryWire, MapEdgeWire, MapStationWire, WorkItemWire } from "../types";
 import { inboxItems } from "./inbox";
-import { buildingFloors, issueFloors, issueWorkItems } from "./issueItems";
+import { buildingFloors, floorSnapshot, issueFloors, issueWorkItems } from "./issueItems";
 import { floorIssueRows, mergedPullRequest, openPullRequest, pillOf } from "./issues";
 import { PRS_START } from "./pullRequests";
 
@@ -295,5 +295,61 @@ describe("buildingFloors", () => {
     expect(snapshots.bugs).toEqual({ stations: [{ name: "triage", title: "Triage", agent: true }], workItems: [] });
     expect(snapshots.core?.stations.map((s) => [s.name, s.agent])).toEqual([["build", true], ["merged", false]]);
     expect(snapshots.core?.workItems.map((w) => w.id)).toEqual(["1"]);
+  });
+});
+
+describe("floorSnapshot", () => {
+  const mapStation = (name: string, patch: Partial<MapStationWire> = {}): MapStationWire => ({ name, title: name, kind: "agent", spawned: 0, ...patch });
+  const next = (from: string, to: string, outcome?: string): MapEdgeWire => ({ from, to, kind: "next", ...(outcome ? { outcome } : {}) });
+
+  it("Given a station that starts on a label, a schedule and by hand When adapted Then it is an entry with those three triggers", () => {
+    // Given
+    const map = { stations: [mapStation("triage", { startsOn: { label: "factory:triage", schedule: "0 9 * * 1", manual: true } })], edges: [] };
+
+    // When
+    const snapshot = floorSnapshot("core", map, [], [factory("core")]);
+
+    // Then
+    expect(snapshot.stations[0]).toEqual({
+      name: "triage",
+      title: "triage",
+      agent: true,
+      entry: true,
+      triggers: [{ kind: "issue", labels: ["factory:triage"] }, { kind: "schedule", schedule: "0 9 * * 1" }, { kind: "manual" }],
+    });
+  });
+
+  it("Given a wait station When adapted Then it has no chat and keeps what it waits for", () => {
+    // Given
+    const map = { stations: [mapStation("spec_review", { kind: "wait", waitsFor: "spec_pr_approved" })], edges: [] };
+
+    // When
+    const snapshot = floorSnapshot("core", map, [], [factory("core")]);
+
+    // Then
+    expect(snapshot.stations[0]).toEqual({ name: "spec_review", title: "spec_review", agent: false, waitsFor: "spec_pr_approved" });
+  });
+
+  it("Given a next line to the end and a spawn line When adapted Then the end is the Done card and the spawn line is left out", () => {
+    // Given
+    const map = { stations: [mapStation("build"), mapStation("review")], edges: [next("build", "end", "merged"), { from: "build", to: "review", kind: "spawn" as const }] };
+
+    // When
+    const snapshot = floorSnapshot("core", map, [], [factory("core")]);
+
+    // Then
+    expect(snapshot.edges).toEqual([{ from: "build", to: "end", outcome: "merged" }]);
+    expect(snapshot.final).toEqual({ name: "end", title: "Done" });
+  });
+
+  it("Given work items on core and on bugs When core is adapted Then only core's are its work items", () => {
+    // Given
+    const items = [wire("1", { factory: "core" }), wire("2", { factory: "bugs" })];
+
+    // When
+    const snapshot = floorSnapshot("core", { stations: [], edges: [] }, items, [factory("core"), factory("bugs")]);
+
+    // Then
+    expect(snapshot.workItems.map((t) => t.id)).toEqual(["1"]);
   });
 });

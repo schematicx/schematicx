@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { FactoryMapResponse } from "../types";
-import { FULL, mountApp, setupMap, station, withWorkItems, workItem } from "./FactoryMapPage.testkit";
+import { FULL, mountMap, setupMap, station, withWorkItems, workItem } from "./FactoryMapPage.testkit";
 
 setupMap();
 
@@ -18,7 +18,7 @@ describe("Station panel", () => {
     const served = withWorkItems(workItem("w-14", "triage", "running", 14));
 
     // When
-    mountApp("#overview/factory=full/station=triage", serve(served));
+    mountMap("#overview/factory=full/station=triage", serve(served));
     await screen.findByTestId("station-panel");
 
     // Then
@@ -29,7 +29,7 @@ describe("Station panel", () => {
 
   it("Given the open map When the Review card is clicked Then Review's panel opens and the hash names it", async () => {
     // Given
-    mountApp("#overview/factory=full", serve(FULL));
+    mountMap("#overview/factory=full", serve(FULL));
     await screen.findByTestId("fe-map");
 
     // When
@@ -42,7 +42,7 @@ describe("Station panel", () => {
 
   it("Given the map zoomed to 80 When the Review card is clicked Then the hash keeps the zoom and names the station", async () => {
     // Given
-    mountApp("#overview/factory=full/zoom=80", serve(FULL));
+    mountMap("#overview/factory=full/zoom=80", serve(FULL));
     await screen.findByTestId("fe-map");
 
     // When
@@ -57,7 +57,7 @@ describe("Station panel", () => {
     const served = withWorkItems(workItem("w-14", "triage", "running", 14));
 
     // When
-    mountApp("#overview/factory=full/station=merge", serve(served));
+    mountMap("#overview/factory=full/station=merge", serve(served));
     await screen.findByTestId("station-panel");
 
     // Then
@@ -67,7 +67,7 @@ describe("Station panel", () => {
 
   it("Given Review's open panel When its close button is clicked Then the panel closes and the hash drops station=", async () => {
     // Given
-    mountApp("#overview/factory=full/station=review", serve(FULL));
+    mountMap("#overview/factory=full/station=review", serve(FULL));
     await screen.findByTestId("station-panel");
 
     // When
@@ -80,7 +80,7 @@ describe("Station panel", () => {
 
   it("Given Review's panel opened by a click When the hash navigates to the same factory's map Then the panel closes", async () => {
     // Given
-    mountApp("#overview/factory=full", serve(FULL));
+    mountMap("#overview/factory=full", serve(FULL));
     await screen.findByTestId("fe-map");
     fireEvent.click(station("review"));
 
@@ -93,7 +93,7 @@ describe("Station panel", () => {
 
   it("Given Triage's open panel When Escape is pressed Then the panel closes and the hash drops station=", async () => {
     // Given
-    mountApp("#overview/factory=full/station=triage", serve(FULL));
+    mountMap("#overview/factory=full/station=triage", serve(FULL));
     await screen.findByTestId("station-panel");
 
     // When
@@ -109,7 +109,7 @@ describe("Station panel", () => {
     const served = FULL;
 
     // When
-    mountApp("#overview/factory=full/station=build", serve(served));
+    mountMap("#overview/factory=full/station=build", serve(served));
     await screen.findByTestId("station-panel");
 
     // Then
@@ -123,7 +123,7 @@ describe("Station panel starts on", () => {
     const served = withTriageStartsOn({ label: "factory:triage" });
 
     // When
-    mountApp("#overview/factory=full/station=triage", serve(served));
+    mountMap("#overview/factory=full/station=triage", serve(served));
     await screen.findByTestId("station-panel");
 
     // Then
@@ -137,7 +137,7 @@ describe("Station panel starts on", () => {
     const served = withTriageStartsOn({ label: "factory:ready", schedule: "0 9 * * 1", manual: true });
 
     // When
-    mountApp("#overview/factory=full/station=triage", serve(served));
+    mountMap("#overview/factory=full/station=triage", serve(served));
     await screen.findByTestId("station-panel");
 
     // Then
@@ -151,7 +151,7 @@ describe("Station panel starts on", () => {
     const served = withTriageStartsOn({ manual: true });
 
     // When
-    mountApp("#overview/factory=full/station=triage", serve(served));
+    mountMap("#overview/factory=full/station=triage", serve(served));
     await screen.findByTestId("station-panel");
 
     // Then
@@ -166,7 +166,7 @@ describe("Links to work items", () => {
     const served = withWorkItems(workItem("w-14", "triage", "running", 14));
 
     // When
-    mountApp("#overview/factory=full", serve(served));
+    mountMap("#overview/factory=full", serve(served));
     await screen.findByTestId("fe-map");
 
     // Then
@@ -178,7 +178,7 @@ describe("Links to work items", () => {
     const served = withWorkItems(workItem("w-14", "triage", "running", 14));
 
     // When
-    mountApp("#overview/factory=full/station=triage", serve(served));
+    mountMap("#overview/factory=full/station=triage", serve(served));
     await screen.findByTestId("station-panel");
 
     // Then

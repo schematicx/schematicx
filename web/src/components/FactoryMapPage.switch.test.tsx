@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { App } from "../App";
+import { FactoryMapPage } from "./FactoryMapPage";
 import { fakeApi } from "../fixtures/fakeApi";
 import { parseRoute } from "../router";
 import { FULL, mountApp, setupMap } from "./FactoryMapPage.testkit";
@@ -8,19 +8,17 @@ import { FULL, mountApp, setupMap } from "./FactoryMapPage.testkit";
 setupMap();
 
 describe("factory menu", () => {
-  it("Given the fixtures' full and minimal factories with a station open When choosing overview-factory-minimal Then the minimal map shows at #overview/factory=minimal", async () => {
+  it("Given Go's map of the fixtures' full factory with a station open When choosing overview-factory-minimal Then the hash names minimal's map", async () => {
     // Given
     const hash = "#overview/factory=full/station=triage";
     window.location.hash = hash;
-    render(<App api={fakeApi(parseRoute(hash))} />);
+    render(<FactoryMapPage api={fakeApi(parseRoute(hash))} factoryKey="full" station="triage" />);
     fireEvent.click(await screen.findByTestId("overview-factory"));
 
     // When
     fireEvent.click(await screen.findByTestId("overview-factory-minimal"));
 
     // Then
-    expect(await screen.findByTestId("station-answer")).toBeTruthy();
-    expect(screen.getByTestId("page-bar").textContent).toContain("Minimal");
     expect(window.location.hash).toBe("#overview/factory=minimal");
   });
 

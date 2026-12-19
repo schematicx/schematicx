@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { createApi } from "../api";
-import { stationMap } from "../lib/stationMap";
+import { stationMap } from "../lib/editStationMap";
 import { strictFetch, type Answer } from "../lib/strictFetch";
 import type { FactoryLayout } from "../types";
 import { FactoryMapPage } from "./FactoryMapPage";

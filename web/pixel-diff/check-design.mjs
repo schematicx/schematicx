@@ -28,23 +28,18 @@ const KNOWN_DRIFT = {
   // The old client's Work item page opened from a floor's chip: its header, banner and Issue section differ from Go's
   // design (1.474% in CI).
   "work-item-from-overview": 2.21,
-  // Until the Overview page's port: the running station's w-11 and w-14 chips differ from the design's (0.023% in CI).
-  "overview": 0.035,
   // Until the factory editor's port: the same running-station chips on its map (0.023% in CI).
   "edit-saved": 0.035,
+  // The old floor page draws #overview/factory=minimal, with its breadcrumb and cards, unlike Go's design (0.213% locally).
+  "overview-empty": 0.32,
+  // The old floor page draws #overview/factory=minimal/pending without Go's pending-edit note (0.382% locally).
+  "edit-pending": 0.58,
   // A running agent's reply box says replies open once it asks, as Go queues none; the old client's "Write anytime"
   // promised a queue (0.083% in CI).
   "ticket-118-agent-review-2": 0.125,
 };
 
-// Limits for app.html's states only, for a name that is also on PORTED, whose old-client state keeps the normal limit.
-const APP_ONLY_DRIFT = {
-  // Until the Overview page's port: the running station's w-11 and w-14 chips differ from the design's (0.023% in CI).
-  "overview-station": 0.035,
-};
-
 const limits = process.env.CI ? { maxMismatch: MAX_MISMATCH, perState: KNOWN_DRIFT } : localLimits(MAX_MISMATCH, KNOWN_DRIFT);
-const appOnly = process.env.CI ? APP_ONLY_DRIFT : localLimits(MAX_MISMATCH, APP_ONLY_DRIFT).perState;
 
 // Names of states in states/old-client.mjs whose screen has been ported from the old client.
 const PORTED = [
@@ -59,6 +54,12 @@ const PORTED = [
   "search",
   "search-number",
   "search-empty",
+  "floor-bugs",
+  "overview-core",
+  "overview-core-station",
+  "overview-core-zoom",
+  "overview-layout",
+  "held-overview",
   "issues",
   "issues-need",
   "issues-failed",
@@ -112,10 +113,6 @@ const PORTED = [
   "ticket-118-agents-banner",
 ];
 
-// Names on PORTED whose app.html state of the same name is a different screen (the factory map), so it is still compared
-// against app.html until the map's port.
-const STILL_ON_APP = ["overview-station", "overview-zoom"];
-
 const { values } = parseArgs({ options: { reference: { type: "string" }, ported: { type: "string" }, "old-states": { type: "string" }, out: { type: "string" } } });
 const comparePath = path.join(here, "compare.mjs");
 const refsDir = path.join(here, "..", "..", "design", "refs");
@@ -161,8 +158,7 @@ async function check() {
   if (values.out !== undefined) mkdirSync(values.out, { recursive: true });
   const out = values.out ?? mkdtempSync(path.join(tmpdir(), "pixel-diff-check-design-"));
   try {
-    const replaced = ported.filter((name) => !STILL_ON_APP.includes(name));
-    const skip = replaced.length > 0 ? ["--skip", replaced.join(",")] : [];
+    const skip = ported.length > 0 ? ["--skip", ported.join(",")] : [];
     const design = await compare(["--reference", reference, ...skip], path.join(out, "design"));
     if (design.code !== undefined) return design.code;
     const results = [...design.results];
@@ -175,7 +171,7 @@ async function check() {
       results.push(...portedResults);
     }
     writeFileSync(path.join(out, "results.json"), JSON.stringify(results, null, 1));
-    const decision = combinedDecision(design.results, portedResults, limits.maxMismatch, limits.perState, appOnly);
+    const decision = combinedDecision(design.results, portedResults, limits.maxMismatch, limits.perState);
     for (const line of decision.failures) console.error(line);
     return decision.code;
   } finally {

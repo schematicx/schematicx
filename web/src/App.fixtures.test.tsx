@@ -175,7 +175,7 @@ test("Given the fixtures' scheduled w-16 When its page opens Then the header say
   expect(header.querySelector("a")).toBeNull();
 });
 
-test("Given the fixtures' full factory When #overview/factory=full opens Then its map shows w-14 at Triage, +1 at Build and Implement's spawned agents, with Overview selected", async () => {
+test("Given the fixtures' full factory When #overview/factory=full opens Then its map shows w-14 at Triage and +1 at Build, with no nav row selected", async () => {
   // Given
   const hash = "#overview/factory=full";
 
@@ -187,8 +187,7 @@ test("Given the fixtures' full factory When #overview/factory=full opens Then it
   expect(screen.getByTestId("live-pill").textContent).toBe("Live · 4 open");
   expect(within(screen.getByTestId("station-triage")).getByTestId("chip-w-14")).toBeTruthy();
   expect(screen.getByTestId("chip-more-build").textContent).toBe("+1");
-  expect(screen.getByTestId("station-implement").textContent).toContain("2 spawned");
-  expect(screen.getByTestId("nav-overview").getAttribute("aria-current")).toBe("true");
+  expect(screen.getByTestId("nav-overview").getAttribute("aria-current")).toBe("false");
 });
 
 test("Given the fixtures' minimal factory When its map opens Then it reads Live · 0 open with its one station drawn", async () => {

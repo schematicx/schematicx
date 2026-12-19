@@ -1,14 +1,18 @@
 import type { Answer } from "../lib/strictFetch";
-import { stationTitle } from "../lib/agents";
+import type { StationEdge, StationInfo, StationTrigger } from "../issueTypes";
+import { EDGES, FINAL, MINIMAL_EDGES, MINIMAL_STATIONS, SHAPED_LAYOUT, STATIONS } from "./oldFloors";
 import type {
   AgentWire,
+  FactoryLayout,
   FactoryMapResponse,
   FactoryStationWire,
   FactoryWire,
   MapEdgeWire,
+  MapStationWire,
   PullRequestWire,
   RunEntryWire,
   RunWire,
+  StartsOnWire,
   WorkItemDetailResponse,
   WorkItemWire,
 } from "../types";
@@ -19,24 +23,15 @@ import type {
 const SCHEMATICX = "example-org/schematicx";
 const LAYOUT = "acme/layout-studio";
 
-const agent = (name: string): FactoryStationWire => ({ name, kind: "agent" });
-const MINIMAL_STATIONS = [agent("triage"), agent("build"), agent("review"), agent("merge")];
-const CORE_STATIONS = [
-  agent("triage"),
-  agent("spec"),
-  { name: "spec_review", kind: "wait" },
-  agent("plan"),
-  agent("build"),
-  agent("review"),
-  agent("fix"),
-  agent("merge"),
-] satisfies FactoryStationWire[];
+const factoryStations = (stations: StationInfo[]): FactoryStationWire[] => stations.map((s) => ({ name: s.name, kind: s.agent ? "agent" : "wait" }));
+const MINIMAL_FACTORY_STATIONS = factoryStations(MINIMAL_STATIONS);
+const CORE_FACTORY_STATIONS = factoryStations(STATIONS);
 
 /** GET /api/factories of the old world, ordered by key. */
 export const OLD_FACTORIES: FactoryWire[] = [
-  { key: "bugs", name: "bugs", letter: "B", color: "oklch(0.66 0.15 30)", stations: MINIMAL_STATIONS, pendingEdits: [] },
-  { key: "core", name: "core", letter: "C", color: "oklch(0.68 0.12 230)", stations: CORE_STATIONS, pendingEdits: [] },
-  { key: "minimal", name: "minimal", letter: "M", color: "oklch(0.66 0.08 160)", stations: MINIMAL_STATIONS, pendingEdits: [] },
+  { key: "bugs", name: "bugs", letter: "B", color: "oklch(0.66 0.15 30)", stations: MINIMAL_FACTORY_STATIONS, pendingEdits: [] },
+  { key: "core", name: "core", letter: "C", color: "oklch(0.68 0.12 230)", stations: CORE_FACTORY_STATIONS, pendingEdits: [] },
+  { key: "minimal", name: "minimal", letter: "M", color: "oklch(0.66 0.08 160)", stations: MINIMAL_FACTORY_STATIONS, pendingEdits: [] },
 ];
 
 // The old world's `since`: 9:00 unless a wait began some minutes before the clock.
@@ -153,15 +148,24 @@ const OLD_WORK_ITEMS: WorkItemWire[] = [
   smallDone("minimal", 9, "Split the largest test files, styles.css and CLAUDE.md so agents read less context per change", 10, 12, 4),
 ];
 
-/** The old world's scenes that change what Go's work items list sends; the old page's other scenes change nothing here. */
-export type OldScene = "agents" | "prs-only" | "spawns-back";
-const OLD_SCENES: readonly OldScene[] = ["agents", "prs-only", "spawns-back"];
+/** The old world's scenes that change what Go's API sends; the old page's other scenes change nothing here. */
+export type OldScene = "agents" | "prs-only" | "spawns-back" | "overview" | "layout" | "held";
+const OLD_SCENES: readonly OldScene[] = ["agents", "prs-only", "spawns-back", "overview", "layout", "held"];
 
 /** The old page's `?scene=a,b` read as OldScenes; a name it does not know is dropped, as the old page drops it. */
 export function oldScenes(search: string): OldScene[] {
   const asked = (new URLSearchParams(search).get("scene") ?? "").split(",");
   return OLD_SCENES.filter((scene) => asked.includes(scene));
 }
+
+const OVERVIEW_OPEN = ["C-42", "C-140", "C-39", "C-118", "C-135"];
+
+// The old world's HELD: two work items held at core's Triage by open blockers, before any agent ran there.
+const held = (issue: number, title: string, blockers: number[]): WorkItemWire => {
+  const { agentNumber: _none, ...wire } = item("core", issue, { title, station: "triage", status: "running", blockers });
+  return wire;
+};
+const HELD: WorkItemWire[] = [held(61, "Show seat usage per team", [12]), held(62, "Bill seats per team", [12, 14])];
 
 const DESIGN_DIFFS: Record<number, readonly [number, number]> = { 141: [214, 38], 130: [214, 38], 22: [96, 0], 18: [96, 0] };
 const asDesigned = (wire: WorkItemWire, startedAt: string): WorkItemWire => ({
@@ -176,6 +180,9 @@ const asDesigned = (wire: WorkItemWire, startedAt: string): WorkItemWire => ({
 // `agents`: #118 at Review for the second time, after a Fix, as the old world's AGENTS_118 has it.
 // `prs-only`: of core's PRs only those of #140 and #118, the design's four, with its diffs and ages (#118 now, #140 8m).
 // `spawns-back`: minimal's #12 at Build waits on one Review spawn, two others back (SPAWNS_BACK_12).
+// `overview`: of core's work items only the five open ones of design 04, as the old world's OVERVIEW_OPEN keeps them.
+// `layout`: no work item changes; core's stored layout is SHAPED_LAYOUT (see oldFactoryAnswers).
+// `held`: HELD join core's work items.
 const withScene = (items: WorkItemWire[], scene: OldScene): WorkItemWire[] => {
   switch (scene) {
     case "agents":
@@ -188,6 +195,12 @@ const withScene = (items: WorkItemWire[], scene: OldScene): WorkItemWire[] => {
       });
     case "spawns-back":
       return items.map((wire) => (wire.id === "M-12" ? { ...wire, spawnStations: ["review"] } : wire));
+    case "overview":
+      return items.filter((wire) => wire.factory !== "core" || OVERVIEW_OPEN.includes(wire.id));
+    case "layout":
+      return items;
+    case "held":
+      return [...items, ...HELD];
   }
 };
 
@@ -393,25 +406,42 @@ export function oldWorkItemAnswers(ids: Iterable<string>, scenes: readonly OldSc
   );
 }
 
-const line = (from: string, to: string, outcome?: string): MapEdgeWire => ({ from, to, kind: "next", ...(outcome === undefined ? {} : { outcome }) });
-const chain = (stations: string[]): MapEdgeWire[] => stations.map((from, i) => line(from, stations[i + 1] ?? "end"));
-// Core's Review sends changes to Fix, which hands back to Review; every other station has one way on.
-const OLD_EDGES: Record<string, MapEdgeWire[]> = {
-  bugs: chain(["triage", "build", "review", "merge"]),
-  core: [
-    ...chain(["triage", "spec", "spec_review", "plan", "build", "review"]).slice(0, -1),
-    line("review", "merge", "approved"),
-    line("review", "fix", "changes"),
-    line("fix", "review"),
-    line("merge", "end"),
-  ],
-  minimal: chain(["triage", "build", "review", "merge"]),
+// The old world's floors as Go's map sends them: its end station is Go's "end", and its triggers Go's starts_on.
+const FLOORS: Record<string, { stations: StationInfo[]; edges: StationEdge[] }> = {
+  bugs: { stations: MINIMAL_STATIONS, edges: MINIMAL_EDGES },
+  core: { stations: STATIONS, edges: EDGES },
+  minimal: { stations: MINIMAL_STATIONS, edges: MINIMAL_EDGES },
 };
+
+const mapEdge = ({ from, to, outcome }: StationEdge): MapEdgeWire => ({ from, to: to === FINAL.name ? "end" : to, kind: "next", ...(outcome === undefined ? {} : { outcome }) });
+
+function startsOnOf(triggers: StationTrigger[] = []): Pick<MapStationWire, "startsOn"> {
+  if (triggers.length === 0) return {};
+  const startsOn: StartsOnWire = {};
+  for (const trigger of triggers) {
+    if (trigger.kind === "issue") startsOn.label = trigger.labels[0];
+    else if (trigger.kind === "schedule") startsOn.schedule = trigger.schedule;
+    else startsOn.manual = true;
+  }
+  return { startsOn };
+}
+
+const mapStation = (station: StationInfo, spawned: number): MapStationWire => ({
+  name: station.name,
+  title: station.title,
+  kind: station.agent ? "agent" : "wait",
+  ...(station.waitsFor === undefined ? {} : { waitsFor: station.waitsFor }),
+  ...startsOnOf(station.triggers),
+  spawned,
+});
+
+const layoutOf = (key: string, scenes: readonly OldScene[]): FactoryLayout =>
+  key === "core" && scenes.includes("layout") ? SHAPED_LAYOUT : { pos: {}, lines: {} };
 
 /**
  * GET /api/factories/{key}/map of the old world on the given scenes for each of OLD_FACTORIES: its stations, lines and
  * open work items, so the building and each floor show the old world's work items at their stations. Each layout is
- * empty, so the maps draw their computed layout.
+ * empty, so the maps draw their computed layout, but core's, which is SHAPED_LAYOUT in the `layout` scene.
  */
 export function oldFactoryAnswers(scenes: readonly OldScene[]): Record<string, Answer> {
   const items = oldWorkItems(scenes);
@@ -421,17 +451,13 @@ export function oldFactoryAnswers(scenes: readonly OldScene[]): Record<string, A
       const live = open.flatMap((wire) => spawnsOf(wire.id, scenes)).filter((agent) => agent.status === "running" || agent.status === "queued");
       const body: FactoryMapResponse = {
         ...factory,
-        stations: factory.stations.map((station) => ({
-          ...station,
-          title: stationTitle(station.name),
-          spawned: live.filter((agent) => agent.station === station.name).length,
-        })),
-        edges: OLD_EDGES[factory.key]!,
+        stations: FLOORS[factory.key]!.stations.map((station) => mapStation(station, live.filter((agent) => agent.station === station.name).length)),
+        edges: FLOORS[factory.key]!.edges.map(mapEdge),
         workItems: open,
       };
       return [
         [`GET /api/factories/${factory.key}/map`, { status: 200, body }],
-        [`GET /api/factories/${factory.key}/layout`, { status: 200, body: { pos: {}, lines: {} } }],
+        [`GET /api/factories/${factory.key}/layout`, { status: 200, body: layoutOf(factory.key, scenes) }],
       ];
     }),
   );

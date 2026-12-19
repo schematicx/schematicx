@@ -324,6 +324,66 @@ describe("fakeApi overview world", () => {
   });
 });
 
+describe("fakeApi old world held scene", () => {
+  const heldOnCore = async (api: ReturnType<typeof fakeApi>) => {
+    const map = await api.getFactoryMap("core");
+    if (map.kind !== "ok") throw new Error(`core's map answered ${map.kind}`);
+    return map.map.workItemWires.filter((wire) => wire.blockers !== undefined).map((wire) => ({ id: wire.id, blockers: wire.blockers }));
+  };
+
+  it("Given the held scene When the old overview reads core's map Then it lists #61 and #62 with their blockers", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview/factory=core"), ["held"], { overviewWorld: "old" });
+
+    // When
+    const held = await heldOnCore(api);
+
+    // Then
+    expect(held).toEqual([
+      { id: "C-61", blockers: [12] },
+      { id: "C-62", blockers: [12, 14] },
+    ]);
+  });
+
+  it("Given no scene When the old overview reads core's map Then it lists no held work items", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview/factory=core"), [], { overviewWorld: "old" });
+
+    // When
+    const held = await heldOnCore(api);
+
+    // Then
+    expect(held).toEqual([]);
+  });
+});
+
+describe("fakeApi old world layout scene", () => {
+  it("Given the layout scene When the old overview reads core's layout Then it answers the shaped layout", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview/factory=core"), ["overview", "layout"], { overviewWorld: "old" });
+
+    // When
+    const layout = await api.getFactoryLayout("core");
+
+    // Then
+    expect(layout).toEqual({
+      pos: { fix: [640, 372] },
+      lines: { "merge>build": { a0: { side: "b", t: 0.5 }, a1: { side: "b", t: 0.5 }, c: [[355, 520], [835, 520]] } },
+    });
+  });
+
+  it("Given no scene When the old overview reads core's layout Then nothing is stored", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview/factory=core"), [], { overviewWorld: "old" });
+
+    // When
+    const layout = await api.getFactoryLayout("core");
+
+    // Then
+    expect(layout).toEqual({ pos: {}, lines: {} });
+  });
+});
+
 describe("oldScenes", () => {
   it.each([
     ["?scene=agents", ["agents"]],

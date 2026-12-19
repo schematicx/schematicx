@@ -1,6 +1,6 @@
 import type { WorkItemSummary } from "../data/types";
 import { workItemFromOverviewHash } from "../lib/overviewRoute";
-import type { MapCard, StationMap } from "../lib/stationMap";
+import type { MapCard, StationMap } from "../lib/editStationMap";
 
 export interface StationMapViewProps {
   map: StationMap;

@@ -1,5 +1,17 @@
-import type { AgentState, AgentView, Factory, FactoryWorkItem, PullRequestLink, Snapshot, StationInfo, WorkItem, WorkItemLink } from "../issueTypes";
-import type { FactoryWire, WorkItemWire } from "../types";
+import type {
+  AgentState,
+  AgentView,
+  Factory,
+  FactoryWorkItem,
+  FloorSnapshot,
+  PullRequestLink,
+  Snapshot,
+  StationInfo,
+  StationTrigger,
+  WorkItem,
+  WorkItemLink,
+} from "../issueTypes";
+import type { FactoryWire, MapEdgeWire, MapStationWire, StartsOnWire, WorkItemWire } from "../types";
 import { stationTitle } from "./agents";
 import type { IssueFloor } from "./issues";
 
@@ -70,10 +82,11 @@ export function pullRequestLinks(wire: WorkItemWire): PullRequestLink[] {
   return wire.pr ? [{ number: wire.pr.number, title: "", url: wire.pr.url, merged: wire.pr.merged === true, spec: false }] : [];
 }
 
-// Go's id is the work item's floor ref (C-42). Go sends no sub-issues or held blockers in its list, so those stay empty.
+// Go's id is the work item's floor ref (C-42). Go sends no sub-issues in its list, so those stay empty.
 function toWorkItem(wire: WorkItemWire, factory: FactoryWire | undefined): WorkItem {
   const since = Date.parse(wire.startedAt);
   const status = statusOf(wire);
+  const held = wire.blockers !== undefined && wire.blockers.length > 0;
   const workItem: WorkItem = {
     id: wire.id,
     ref: wire.id,
@@ -83,7 +96,7 @@ function toWorkItem(wire: WorkItemWire, factory: FactoryWire | undefined): WorkI
     route: factory?.stations.map((s) => s.name) ?? [],
     currentStation: wire.station,
     currentTitle: stationTitle(wire.station),
-    status,
+    status: held ? "held" : status,
     since,
     stations: {},
     agents: currentStationAgents(wire, status, since),
@@ -97,6 +110,7 @@ function toWorkItem(wire: WorkItemWire, factory: FactoryWire | undefined): WorkI
   if (wire.waitingPr !== undefined) workItem.waitingPr = wire.waitingPr;
   if (wire.failReason !== undefined) workItem.failReason = wire.failReason;
   if (wire.spawnStations !== undefined) workItem.waitingOnSpawns = wire.spawnStations;
+  if (held) workItem.blockers = wire.blockers;
   return workItem;
 }
 
@@ -122,4 +136,48 @@ export function buildingFloors(factories: FactoryWire[], items: WorkItemWire[]):
   const snapshots: Record<string, Snapshot> = Object.fromEntries(factories.map((f) => [f.key, { stations: stationsOf(f), workItems: [] as WorkItem[] }]));
   for (const row of issueWorkItems(items, factories)) snapshots[row.factory]?.workItems.push(row.workItem);
   return { floors: factories, snapshots };
+}
+
+function triggersOf(startsOn: StartsOnWire | undefined): StationTrigger[] {
+  if (!startsOn) return [];
+  const triggers: StationTrigger[] = [];
+  if (startsOn.label) triggers.push({ kind: "issue", labels: [startsOn.label] });
+  if (startsOn.schedule) triggers.push({ kind: "schedule", schedule: startsOn.schedule });
+  if (startsOn.manual) triggers.push({ kind: "manual" });
+  return triggers;
+}
+
+function mapStationInfo(station: MapStationWire): StationInfo {
+  const triggers = triggersOf(station.startsOn);
+  return {
+    name: station.name,
+    title: station.title,
+    agent: station.kind === "agent",
+    ...(station.waitsFor ? { waitsFor: station.waitsFor } : {}),
+    ...(triggers.length > 0 ? { entry: true, triggers } : {}),
+  };
+}
+
+// Go's map ends every route at a station named "end"; the old map drew that end as a Done card.
+const MAP_END = { name: "end", title: "Done" };
+
+/**
+ * One floor in the old map's shape: the stations and next lines of Go's map of factory `key`, and the work items of
+ * Go's list on that floor. Spawn lines are left out, as the old map had none.
+ */
+export function floorSnapshot(
+  key: string,
+  map: { stations: MapStationWire[]; edges: MapEdgeWire[] },
+  items: WorkItemWire[],
+  factories: FactoryWire[],
+): FloorSnapshot {
+  return {
+    stations: map.stations.map(mapStationInfo),
+    edges: map.edges.filter((e) => e.kind === "next").map((e) => ({ from: e.from, to: e.to, ...(e.outcome ? { outcome: e.outcome } : {}) })),
+    final: MAP_END,
+    workItems: issueWorkItems(
+      items.filter((wire) => wire.factory === key),
+      factories,
+    ).map((row) => row.workItem),
+  };
 }

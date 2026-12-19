@@ -31,7 +31,7 @@ import type { AgentView, WorkItem as PageItem } from "./issueTypes";
 import type { AgentSummary, WorkItemDetail } from "./data/types";
 import { METRICS_START, NO_USAGE, type Usage, metricsHash, metricsRouteFromHash, useUsage } from "./lib/usage";
 import { useRoute, type Route } from "./router";
-import { buildingFloors, issueFloors, issueWorkItems } from "./lib/issueItems";
+import { buildingFloors, floorSnapshot, issueFloors, issueWorkItems } from "./lib/issueItems";
 import { ISSUES_START, issuesHash, issuesRouteFromHash, type IssuesRoute } from "./lib/issues";
 import { POLL_INTERVAL_MS, useAnswer } from "./lib/useAnswer";
 import { useFeed } from "./lib/feed";
@@ -41,7 +41,8 @@ import { ACTIVITY_START, activityHash, activityRouteFromHash, useActivity, type 
 import { inboxItems } from "./lib/inbox";
 import { findFromHash, hashWithFind } from "./lib/search";
 import { useNarrowViewport, useSidebarLayout } from "./lib/sidebarLayout";
-import { FactoryMapPage } from "./components/FactoryMapPage";
+import { FactoryMapPage, NoFactory } from "./components/FactoryMapPage";
+import { FactoryOverviewPage } from "./components/FactoryOverviewPage";
 import { Building, type Viewport } from "./components/Building";
 import "./styles.css";
 import "./styles/go-tokens.css";
@@ -551,6 +552,7 @@ interface PageProps {
 
 function Page({ api, lists, route, usage, activityBack, buildingBack, buildingViewport, activityEvents }: PageProps) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const editorOpen = useEditorOpen();
   if (route.page === "metrics") return <Metrics usage={usage} />;
   if (route.page === "issues") return <Issues lists={lists} />;
   if (route.page === "prs") return <PullRequests lists={lists} />;
@@ -564,6 +566,7 @@ function Page({ api, lists, route, usage, activityBack, buildingBack, buildingVi
     }
     const overview = overviewRouteFromHash(window.location.hash);
     const factory = overview?.factory ?? null;
+    if (factory !== null && !editorOpen && !overview?.edit) return <Floor key={factory} api={api} lists={lists} factoryKey={factory} buildingBack={buildingBack} />;
     const edit = overview?.edit ? { raw: overview.raw, promptEdit: overview.promptEdit, allTools: overview.allTools, connect: overview.connect, line: overview.line } : null;
     return (
       <FactoryMapPage
@@ -595,6 +598,39 @@ function Page({ api, lists, route, usage, activityBack, buildingBack, buildingVi
   // #work-items and unknown pages show the Issues page, which replaced Go's Work items page. Returning the same element
   // type as the #issues branch keeps the page mounted when its first keystroke moves the hash to #issues.
   return <Issues lists={lists} fixed={{ ...ISSUES_START, q: route.params.q ?? "" }} />;
+}
+
+const openWorkItemFromFloor = (id: string) => {
+  window.location.hash = workItemFromOverviewHash(id, "floor");
+};
+
+// Go's editor leaves edit mode by replaceState, which fires no hashchange, so it keeps the page with its saved or pending
+// note until the next navigation.
+const opensEditor = () => overviewRouteFromHash(window.location.hash)?.edit === true;
+
+function useEditorOpen(): boolean {
+  const [open, setOpen] = useState(opensEditor);
+  useEffect(() => {
+    const follow = () => setOpen(opensEditor());
+    window.addEventListener("hashchange", follow);
+    return () => window.removeEventListener("hashchange", follow);
+  }, []);
+  return open;
+}
+
+// One floor's map: its stations and lines from GET /api/factories/{key}/map, its work items from the work items stream.
+function Floor({ api, lists, factoryKey, buildingBack }: { api: Api; lists: Lists; factoryKey: string; buildingBack: string }) {
+  const { answer, offline } = useAnswer(useCallback(() => api.getFactoryMap(factoryKey), [api, factoryKey]), { poll: true });
+  const items = lists.workItems.answer?.list.wire;
+  const factories = lists.factories.answer?.factories;
+  const map = answer?.kind === "ok" ? answer.map : undefined;
+  const snapshot = useMemo(() => (map && items ? floorSnapshot(factoryKey, map, items, factories ?? []) : undefined), [factoryKey, map, items, factories]);
+  const onBuilding = useCallback(() => {
+    window.location.hash = buildingBack;
+  }, [buildingBack]);
+  if (answer?.kind === "not-found") return <NoFactory title="No such factory" text="Check the link, or open the first factory." back />;
+  if (!map || !snapshot) return offline || lists.workItems.offline ? <OfflineBanner /> : null;
+  return <FactoryOverviewPage snapshot={snapshot} onSelect={openWorkItemFromFloor} factoryKey={factoryKey} factoryName={map.name} api={api} onBuilding={onBuilding} />;
 }
 
 const openFloor = (key: string) => {
@@ -652,10 +688,12 @@ const PAGE_HASHES: Record<FactoryPageId, string | null> = {
   new: null,
 };
 
-// The sidebar's Work items row stands for the Go client's Work items and Issues pages; a work item selects no row.
+// The sidebar's Work items row stands for the Go client's Work items and Issues pages; a work item and a floor's map, as
+// in the old client, select no row.
 function sidebarPage(route: Route): FactoryPageId | null {
   switch (route.page) {
     case "overview":
+      return route.params.factory === undefined ? "overview" : null;
     case "prs":
     case "activity":
     case "metrics":
