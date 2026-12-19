@@ -5,10 +5,11 @@ import { App } from "../App";
 import { AccountMenu } from "../components/AccountMenu";
 import { TOKEN_STATES, TokenCard, type TokenState } from "../components/TokenCard";
 import { GoChatPage } from "../goChat/GoChatPage";
+import { GoWorkItemPage } from "../goChat/GoWorkItemPage";
 import { pageTheme } from "../lib/theme";
 import "../styles.css";
 import { FIXTURE_REPOS, fixtureFetcher, fixtureStream } from "./stream";
-import { GO_WORK_ITEMS } from "./goChats";
+import { GO_PAGE_WORK_ITEMS, GO_WORK_ITEMS } from "./goChats";
 import { SCENES, StartedWorkItems } from "./world";
 
 // The demo page (`web/fixtures.html`, built; the engine serves it at `/fixtures.html`): the App over the fixture world.
@@ -48,11 +49,19 @@ const githubError = hashFlag("github-error") ? { tool: "gh", fix: "gh auth login
 const SCROLL_MID = 509;
 
 // `#work-item/<id>/agent=<station>[/offline][/scroll=mid]` of one of Go's sample work items: Go's own chat page of its
-// current agent, polling with `offline` and scrolled to the middle with `scroll=mid`.
-function goChatPage() {
+// current agent, polling with `offline` and scrolled to the middle with `scroll=mid`. Without `agent=`, Go's work item
+// page of it, under the floor of `back=overview/factory=<key>` when the hash names one.
+function goWorkItemPage() {
   const [page, id] = location.hash.split(/[/?]/);
-  const item = id === undefined ? undefined : GO_WORK_ITEMS[id];
-  if (page !== "#work-item" || item === undefined || hashSegment("agent") === undefined) return undefined;
+  if (page !== "#work-item" || id === undefined) return undefined;
+  const pageItem = GO_PAGE_WORK_ITEMS[id];
+  if (hashSegment("agent") === undefined) {
+    if (pageItem === undefined) return undefined;
+    const fromFloor = hashSegment("back") === "overview" ? (hashSegment("factory") ?? null) : null;
+    return <GoWorkItemPage workItem={pageItem} fromFloor={fromFloor} />;
+  }
+  const item = GO_WORK_ITEMS[id];
+  if (item === undefined) return undefined;
   return <GoChatPage item={item} offline={hashFlag("offline")} scrollTo={hashSegment("scroll") === "mid" ? SCROLL_MID : undefined} />;
 }
 
@@ -69,7 +78,7 @@ createRoot(root).render(
       repos={FIXTURE_REPOS}
       issuesStart={ISSUES_START}
       githubError={githubError}
-      routedPage={goChatPage()}
+      routedPage={goWorkItemPage()}
       account={<AccountMenu onChangePassword={() => undefined} onSignOut={() => undefined} />}
     />
   ),

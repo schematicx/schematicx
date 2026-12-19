@@ -1,4 +1,5 @@
 import type { ToolCall, WorkItemDetail } from "../goChat/types";
+import type { WorkItem } from "../types";
 
 // Go's sample work items whose agent chat Go draws itself (web/src/fixtures/sample.ts), as its fixtures page shows them.
 
@@ -57,3 +58,28 @@ const LONG: WorkItemDetail = {
 
 /** Go's sample work items by id, each with its one Build agent. */
 export const GO_WORK_ITEMS: Record<string, WorkItemDetail> = { "w-13": RUNNING, "w-6": LONG };
+
+const BUILD_STARTED = Date.parse("2026-12-03T14:20:00Z");
+
+// Go's running w-13 as its work item page draws it: its GET /api/work-items/w-13 answer through toPageWorkItem, with no
+// floor of the old world to name its stations.
+export const GO_PAGE_WORK_ITEMS: Record<string, WorkItem> = {
+  "w-13": {
+    id: "w-13",
+    ref: "w-13",
+    number: 142,
+    links: [{ tracker: "github", key: "acme/layout-studio#142", url: "https://github.com/acme/layout-studio/issues/142" }],
+    title: "Snap guides between frames",
+    repo: "acme/layout-studio",
+    route: [],
+    currentStation: "Build",
+    currentTitle: "Build",
+    open: "Build",
+    status: "running",
+    since: BUILD_STARTED,
+    stations: { Build: { state: "running", session: "Build/1", startedAt: BUILD_STARTED } },
+    agents: [{ station: "Build", number: 1, session: "Build/1", state: "running", startedAt: BUILD_STARTED, provider: "claude" }],
+    pullRequests: [],
+    subIssues: [],
+  },
+};

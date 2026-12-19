@@ -119,6 +119,7 @@ export const targets = {
   workItemNotFound: (page) => page.getByTestId("work-item-not-found"),
   workItemOutput: (page) => page.getByTestId("work-item-output"),
   savedBanner: (page) => page.getByTestId("fe-saved"),
+  floorCrumb: (page) => page.getByTestId("crumb-factory"),
   // Exempt regions: both pages carry these classes and test ids.
   accountAvatar: (page) => page.locator(".account .avatar"),
   accountName: (page) => page.locator(".account .account-name"),
@@ -210,14 +211,15 @@ const states = [
     { wait: "workItemOutput" },
   ]),
   goScreen("overview-empty", "#overview/factory=minimal", "page-overview", openFloor("minimal"), { scene: ["empty"] }),
+  // The old world's floors have no w-13, so the page is reached by its address rather than a floor chip.
   goScreen("work-item-from-overview", "#work-item/w-13/back=overview/factory=full", "crumb-factory", [
-    ...openFloor("core"),
-    { click: "ticketChip", arg: "140" },
+    { goto: "#work-item/w-13/back=overview/factory=full" },
+    { wait: "floorCrumb" },
   ]),
-  // Review's panel, as the design's Triage panel also offers a manual Run that Go's does not.
-  goScreen("edit-saved", "#overview/factory=full/saved/station=triage", "fe-saved", [
+  // The old world has no Full floor, so core's Triage stands in for Full's.
+  goScreen("edit-saved", "#overview/factory=core/saved/station=triage", "fe-saved", [
     { goto: "#overview/factory=core/saved" },
-    { click: "stationCard", arg: "review" },
+    { click: "stationCard", arg: "triage" },
     { wait: "savedBanner" },
   ]),
   tokenState("token", "#token", "tokenCard"),

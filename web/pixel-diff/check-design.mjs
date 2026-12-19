@@ -20,6 +20,8 @@ export const KNOWN_DRIFT = {
   // A running agent's reply box says replies open once it asks, as Go queues none; the old client's "Write anytime"
   // promised a queue (0.083% in CI).
   "ticket-118-agent-review-2": 0.125,
+  // The design's Triage panel offers a manual Run beside "manual"; Go's panel has no Run (0.085% locally).
+  "edit-saved": 0.13,
   // Go's definition format has no role key and no spec_pr_merged wait, so the edit map's card lines lack "spec",
   // "review" and "merge" and Spec review waits for pr_merged (0.069% locally).
   edit: 0.11,
