@@ -114,13 +114,35 @@ func (s *Store) SetLastTick(ctx context.Context, factory, station, repo string, 
 	return nil
 }
 
-// SetWorkItemIssueText replaces the stored issue title and body of work item letter-number; the branch keeps its name.
-func (s *Store) SetWorkItemIssueText(ctx context.Context, letter string, number int, title, body string) error {
-	err := New(s.writer).SetWorkItemIssueText(ctx, SetWorkItemIssueTextParams{
+// UpdateIssueText replaces the stored issue title and body of work item letter-number and marks its queued run as
+// starting from updated issue text, in one transaction; the branch keeps its name.
+func (s *Store) UpdateIssueText(ctx context.Context, letter string, number int, title, body string) error {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err == nil {
+		err = updateIssueText(ctx, New(tx), workitem.NormalLetter(letter), number, title, body)
+		if err != nil {
+			err = errors.Join(err, tx.Rollback())
+		} else {
+			err = tx.Commit()
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("update issue text of %s: %w", workitem.Ref(letter, number), err)
+	}
+	return nil
+}
+
+func updateIssueText(ctx context.Context, q *Queries, letter string, number int, title, body string) error {
+	err := q.SetWorkItemIssueText(ctx, SetWorkItemIssueTextParams{
 		Title: title, Body: body, Letter: letter, Number: int64(number),
 	})
 	if err != nil {
-		return fmt.Errorf("set issue text of %s-%d: %w", letter, number, err)
+		return fmt.Errorf("set text: %w", err)
+	}
+	if _, err := q.MarkQueuedRunIssueUpdated(ctx, MarkQueuedRunIssueUpdatedParams{
+		Letter: letter, Number: int64(number),
+	}); err != nil {
+		return fmt.Errorf("mark queued run: %w", err)
 	}
 	return nil
 }

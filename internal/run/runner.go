@@ -56,9 +56,9 @@ const maxLineBytes = 10 << 20
 type Store interface {
 	// WorkItem returns the work item letter-number.
 	WorkItem(ctx context.Context, letter string, number int) (workitem.WorkItem, error)
-	// SetWorkItemIssueText replaces the stored issue title and body of the work item letter-number; the branch keeps
-	// its name.
-	SetWorkItemIssueText(ctx context.Context, letter string, number int, title, body string) error
+	// UpdateIssueText replaces the stored issue title and body of the work item letter-number and marks its queued run
+	// as starting from updated issue text, in one change; the branch keeps its name.
+	UpdateIssueText(ctx context.Context, letter string, number int, title, body string) error
 	// ListWaitingWorkItems returns the work items that have no run or whose latest run is queued, oldest first.
 	ListWaitingWorkItems(ctx context.Context) ([]workitem.WorkItem, error)
 	// QueueRun adds a queued run to the work item letter-number when its latest run has status after, else answers
@@ -485,8 +485,9 @@ func (r *Runner) Retry(ctx context.Context, letter string, number int) error {
 	return nil
 }
 
-// rereadIssue stores the work item's issue title and body as GitHub has them now. GitHub failing keeps the stored
-// text, so a retry never waits on GitHub; only a failing store is an error.
+// rereadIssue stores the work item's issue title and body as GitHub has them now when they changed, marking the queued
+// run to say so. GitHub failing keeps the stored text, so a retry never waits on GitHub; only a failing store is an
+// error.
 func (r *Runner) rereadIssue(ctx context.Context, letter string, number int, ref string) error {
 	if r.IssueReader == nil {
 		return nil
@@ -503,7 +504,10 @@ func (r *Runner) rereadIssue(ctx context.Context, letter string, number int, ref
 		r.Logger.Warn("reread issue on retry", "workItem", ref, "err", err)
 		return nil
 	}
-	if err := r.Store.SetWorkItemIssueText(ctx, letter, number, issue.Title, issue.Body); err != nil {
+	if issue.Title == w.Title && issue.Body == w.Body {
+		return nil
+	}
+	if err := r.Store.UpdateIssueText(ctx, letter, number, issue.Title, issue.Body); err != nil {
 		return fmt.Errorf("retry %s: %w", ref, err)
 	}
 	return nil
@@ -669,6 +673,13 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agen
 		return 0, agentStart{}, fmt.Errorf("start run of %s: %w", w.Ref(), err)
 	}
 	entries := []Entry{issue}
+	if resume.IssueUpdated {
+		updated, err := NewEntry(KindEvent, EventData{Event: EventIssueUpdated, At: formatTime(started)}, started)
+		if err != nil {
+			return 0, agentStart{}, fmt.Errorf("start run of %s: %w", w.Ref(), err)
+		}
+		entries = append(entries, updated)
+	}
 	data, hasHandoff := newHandoff(earlier)
 	// A resumed session already holds its earlier agents' handoff.
 	hasHandoff = hasHandoff && resume.Prompt == ""

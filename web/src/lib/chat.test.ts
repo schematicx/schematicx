@@ -540,6 +540,18 @@ describe("event lines", () => {
     expect(lineTexts(entries)).toEqual(["You retried Merge"]);
   });
 
+  it("Given an issue_updated event When building Then it reads that the issue text was updated", () => {
+    // Given
+    seq = 0;
+    const at = new Date(2026, 10, 2, 9, 5).getTime();
+
+    // When
+    const { entries } = transcriptOf([event("event", { kind: "issue_updated" }, at)]);
+
+    // Then
+    expect(lineTexts(entries)).toEqual([`Issue text updated from GitHub · ${clockTime(at)}`]);
+  });
+
   it("Given an event line with a time When building Then the time follows the text", () => {
     // Given
     seq = 0;

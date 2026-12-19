@@ -106,7 +106,7 @@ export type RunEntryWire =
   | { kind: "done"; at: string; text: string; outcome?: string; next: string }
   | { kind: "failed"; at: string; text: string }
   /** What a held work item waited for happened, and when the engine saw it; `pr` is the PR's number for a PR event. */
-  | { kind: "event"; event: "merged" | "approved" | "replied"; pr?: number; at: string }
+  | { kind: "event"; event: "merged" | "approved" | "replied" | "issue_updated"; pr?: number; at: string }
   /** What happened to sub-issue `number` of the work item's issue, and when. */
   | { kind: "subissue"; action: SubissueActionWire; number: number; title: string; at: string };
 
