@@ -71,16 +71,22 @@ func isLoopbackListen(addr string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// browserURL is the address to open for a listener; a wildcard host is not openable, so it becomes localhost.
+// browserURL is the address to open for a listener.
 func browserURL(addr net.Addr) string {
-	host, port, err := net.SplitHostPort(addr.String())
+	return listenURL(addr.String())
+}
+
+// listenURL is the address to open for a listen address (host:port); a wildcard host is not openable, so it becomes
+// localhost.
+func listenURL(listen string) string {
+	host, port, err := net.SplitHostPort(listen)
 	if err != nil {
-		return fmt.Sprintf("http://%s/", addr)
+		return fmt.Sprintf("http://%s/", listen)
 	}
 	if host == "" || net.ParseIP(host).IsUnspecified() {
 		return "http://" + net.JoinHostPort("localhost", port) + "/"
 	}
-	return fmt.Sprintf("http://%s/", addr)
+	return fmt.Sprintf("http://%s/", listen)
 }
 
 // start serves the home's client and API on the config's listen address until SIGINT or SIGTERM, printing only the

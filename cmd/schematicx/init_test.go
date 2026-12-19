@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"io/fs"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -286,6 +287,36 @@ func TestInit_SetsUpTheHomeOnARetryAfterAFailedRun(t *testing.T) {
 	}
 	if tokenLine.FindString(stdout) == "" {
 		t.Errorf("stdout %q holds no token line", stdout)
+	}
+}
+
+var signInLink = regexp.MustCompile(`(?m)^http://\S+#t=\S+$`)
+
+func TestInit_PrintsASignInLinkOnTheDefaultListenAddressCarryingTheStoredToken(t *testing.T) {
+	// Given an empty home
+	home := t.TempDir()
+
+	// When running init
+	stdout := mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+
+	// Then stdout holds a sign-in link to the default listen address whose t value hashes to the stored hash
+	line := signInLink.FindString(stdout)
+	if line == "" {
+		t.Fatalf("stdout %q holds no sign-in link", stdout)
+	}
+	link, err := url.Parse(line)
+	if err != nil {
+		t.Fatalf("parse sign-in link %q: %v", line, err)
+	}
+	if link.Host != config.DefaultListen || link.Path != "/" {
+		t.Errorf("sign-in link %q, want http://%s/#t=…", line, config.DefaultListen)
+	}
+	fragment, err := url.ParseQuery(link.Fragment)
+	if err != nil {
+		t.Fatalf("parse fragment of %q: %v", line, err)
+	}
+	if got := access.Hash(fragment.Get("t")); got != storedTokenHash(t, home) {
+		t.Errorf("hash of the link's token %s, want the stored %s", got, storedTokenHash(t, home))
 	}
 }
 

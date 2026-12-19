@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,6 +50,30 @@ func TestTokenReset_StoresTheHashOfTheNewlyPrintedToken(t *testing.T) {
 	}
 	if got == hashBefore {
 		t.Errorf("stored hash unchanged from init's")
+	}
+}
+
+func TestTokenReset_PrintsALocalhostSignInLinkWhenTheConfigListensOnAWildcard(t *testing.T) {
+	for _, listen := range []string{"0.0.0.0:8080", ":8080"} {
+		t.Run(listen, func(t *testing.T) {
+			// Given an init home whose config listens on a wildcard host
+			home := t.TempDir()
+			mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+			rewriteConfig(t, home, func(c *config.Config) { c.Listen = listen })
+
+			// When resetting the token
+			code, stdout, stderr := runCommand("token", "reset", "--home", home)
+
+			// Then stdout holds the sign-in link on localhost with the new token
+			if code != 0 {
+				t.Fatalf("token reset = %d, stderr %q; want 0", code, stderr)
+			}
+			token := tokenLine.FindString(stdout)
+			want := "\nhttp://localhost:8080/#t=" + url.QueryEscape(token) + "\n"
+			if token == "" || !strings.Contains(stdout, want) {
+				t.Errorf("stdout %q does not hold the line %q", stdout, strings.TrimSpace(want))
+			}
+		})
 	}
 }
 

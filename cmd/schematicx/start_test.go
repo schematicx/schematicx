@@ -150,7 +150,7 @@ func TestStart_PrintsOnlyTheAddressAndNeverTheToken(t *testing.T) {
 	httpGet(t, base+"/")
 	result := stop()
 
-	// Then it exits 0, stdout is exactly the address line, and neither stream holds the token
+	// Then it exits 0, stdout is exactly the address line, and neither stream holds the token or a sign-in link
 	if result.code != 0 {
 		t.Errorf("start = %d, stderr %q; want 0", result.code, result.stderr)
 	}
@@ -159,6 +159,9 @@ func TestStart_PrintsOnlyTheAddressAndNeverTheToken(t *testing.T) {
 	}
 	if strings.Contains(result.stdout, token) || strings.Contains(result.stderr, token) {
 		t.Errorf("start printed the access token")
+	}
+	if strings.Contains(result.stdout, "#t=") || strings.Contains(result.stderr, "#t=") {
+		t.Errorf("start printed a sign-in link")
 	}
 }
 
