@@ -30,10 +30,10 @@ const KNOWN_DRIFT = {
   "work-item-from-overview": 2.21,
   // Until the factory editor's port: the same running-station chips on its map (0.023% in CI).
   "edit-saved": 0.035,
-  // The old floor page draws #overview/factory=minimal, with its breadcrumb and cards, unlike Go's design (0.213% locally).
-  "overview-empty": 0.32,
-  // The old floor page draws #overview/factory=minimal/pending without Go's pending-edit note (0.382% locally).
-  "edit-pending": 0.58,
+  // The old floor page draws #overview/factory=minimal, with its breadcrumb and cards, unlike Go's design (0.234% in CI).
+  "overview-empty": 0.35,
+  // The old floor page draws #overview/factory=minimal/pending without Go's pending-edit note (0.456% in CI).
+  "edit-pending": 0.68,
   // A running agent's reply box says replies open once it asks, as Go queues none; the old client's "Write anytime"
   // promised a queue (0.083% in CI).
   "ticket-118-agent-review-2": 0.125,
