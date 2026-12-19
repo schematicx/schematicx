@@ -261,7 +261,7 @@ export function StationEditPanel({ file, title, terminal, targets, connectOpen, 
           ✕
         </button>
       </div>
-      <div className="fe-path" data-testid="fe-path">{file?.path ?? ""}</div>
+      <div className="fe-path" data-testid="fe-path">{file?.path ?? "\u00a0"}</div>
       {messages(undefined)}
       <div className="fe-tabs" role="tablist">
         <button type="button" role="tab" aria-selected={!raw} className={raw ? "fe-tab" : "fe-tab on"} data-testid="fe-tab-properties" onClick={() => onTab(false)}>
@@ -407,11 +407,14 @@ export function StationEditPanel({ file, title, terminal, targets, connectOpen, 
           )}
         </div>
       )}
-      <div className="panel-foot">
-        <button type="button" className="panel-edit" data-testid="fe-delete" onClick={onDelete}>
-          Delete station
-        </button>
-      </div>
+      {!file && <div className="fe-scroll" />}
+      {!terminal && (
+        <div className="panel-foot">
+          <button type="button" className="panel-edit" data-testid="fe-delete" onClick={onDelete}>
+            Delete station
+          </button>
+        </div>
+      )}
     </div>
   );
 }

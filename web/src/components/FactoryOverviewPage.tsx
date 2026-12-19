@@ -882,7 +882,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
               <div
                 key={card.name}
                 className={className}
-                data-testid={`station-${card.name}`}
+                data-testid={card.terminal ? "station-done" : `station-${card.name}`}
                 style={{ left: card.x, top: card.y, ...(editing ? { cursor: "grab" } : {}) }}
                 role="button"
                 tabIndex={0}
