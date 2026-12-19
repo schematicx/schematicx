@@ -391,6 +391,19 @@ test.each([
   expect(chat).toEqual([{ kind: "event", event, pr: 12, text, label: "14:30" }]);
 });
 
+test("Given a run's issue_updated event entry When shown as a chat Then it reads that the issue text was updated", () => {
+  // Given
+  const run = { ...DETAIL.run, entries: [{ kind: "event", event: "issue_updated", at: "2026-12-03T14:30:00Z" } as const] };
+
+  // When
+  const chat = toAgentChat(WIRE.issue, run, "UTC");
+
+  // Then
+  expect(chat).toEqual([
+    { kind: "event", event: "issue_updated", text: "Issue text updated from GitHub", label: "14:30" },
+  ]);
+});
+
 test("Given a run's planned subissue entry When shown as a chat Then it reads as one event line naming the sub-issue", () => {
   // Given
   const entry = { kind: "subissue", action: "planned", number: 12, title: "Add the label", at: "2026-12-03T14:30:00Z" } as const;

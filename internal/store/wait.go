@@ -198,7 +198,7 @@ func (s *Store) QueuedResume(ctx context.Context, letter string, number int) (ru
 	if err != nil {
 		return run.QueuedResume{}, fmt.Errorf("read queued run of %s: %w", workitem.Ref(letter, number), err)
 	}
-	return run.QueuedResume{Session: row.SessionID, Prompt: row.ResumePrompt}, nil
+	return run.QueuedResume{Session: row.SessionID, Prompt: row.ResumePrompt, IssueUpdated: row.IssueUpdated != 0}, nil
 }
 
 func moveToWaitStation(ctx context.Context, q *Queries, runID int64, station string, wait run.WaitStation) (

@@ -131,3 +131,72 @@ func TestRetry_AsksGitHubNothingWhenTheWorkItemIsNotRetryable(t *testing.T) {
 		t.Errorf("GitHub was asked %d times, want 0", gh.asked)
 	}
 }
+
+// latestEvents is the event names of G-1's latest run's event entries, each with the kind of the entry before it.
+func latestEvents(t *testing.T, f fixture) []string {
+	t.Helper()
+	d := detail(t, f.store)
+	var events []string
+	for i, e := range d.Entries {
+		if e.Kind != run.KindEvent {
+			continue
+		}
+		var data run.EventData
+		if err := json.Unmarshal(e.Data, &data); err != nil {
+			t.Fatalf("event entry %s: %v", e.Data, err)
+		}
+		before := "none"
+		if i > 0 {
+			before = string(d.Entries[i-1].Kind)
+		}
+		events = append(events, before+" -> "+data.Event)
+	}
+	return events
+}
+
+func TestRetry_OpensTheNextRunWithIssueUpdatedAfterItsIssueWhenGitHubChangedTheBody(t *testing.T) {
+	// Given G-1 whose first run failed, and whose issue body on GitHub was then edited
+	f := newFixtureWithBody(t, "", "The save button has no label.")
+	gh := &issueGitHub{title: "Label the button", body: "The save button has no label."}
+	f.runner.IssueReader = githubClient(t, gh)
+
+	// When G-1 is retried and the runner runs once more
+	failFirstRunThenRetry(t, f, func() { gh.edit("Label the button", "Use the label Save, as decided.") })
+
+	// Then the second run's first entries are its issue, then an issue_updated event
+	d := detail(t, f.store)
+	if len(d.Entries) < 2 || d.Entries[0].Kind != run.KindIssue {
+		t.Fatalf("second run's entries = %+v, want the issue first", d.Entries)
+	}
+	if diff := cmp.Diff([]string{"issue -> issue_updated"}, latestEvents(t, f)); diff != "" {
+		t.Errorf("second run's events (-want +got):\n%s", diff)
+	}
+}
+
+func TestRetry_AddsNoIssueUpdatedEventWhenTheIssueIsUnchanged(t *testing.T) {
+	// Given G-1 whose first run failed, and whose issue on GitHub has the text stored at pickup
+	f := newFixtureWithBody(t, "", "The save button has no label.")
+	f.runner.IssueReader = githubClient(t, &issueGitHub{title: "Label the button", body: "The save button has no label."})
+
+	// When G-1 is retried and the runner runs once more
+	failFirstRunThenRetry(t, f, func() {})
+
+	// Then the second run has no event entry
+	if events := latestEvents(t, f); len(events) != 0 {
+		t.Errorf("second run's events = %v, want none", events)
+	}
+}
+
+func TestRetry_AddsNoIssueUpdatedEventWhenGitHubFails(t *testing.T) {
+	// Given G-1 whose first run failed, and a GitHub answering 500
+	f := newFixtureWithBody(t, "", "The save button has no label.")
+	f.runner.IssueReader = githubClient(t, &issueGitHub{failing: true})
+
+	// When G-1 is retried and the runner runs once more
+	failFirstRunThenRetry(t, f, func() {})
+
+	// Then the second run has no event entry
+	if events := latestEvents(t, f); len(events) != 0 {
+		t.Errorf("second run's events = %v, want none", events)
+	}
+}
