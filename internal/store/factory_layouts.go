@@ -41,8 +41,8 @@ func (s *Store) DeleteFactoryLayout(ctx context.Context, factory string) error {
 }
 
 // UpdateFactoryLayout replaces the stored layout document of the factory with what change makes of it, in one
-// transaction, so no other write lands between the read and the write. It does nothing when none is stored, and
-// stores nothing when change fails.
+// transaction, so no other write lands between the read and the write. When none is stored change gets "". It stores
+// nothing when change fails or answers its input unchanged.
 func (s *Store) UpdateFactoryLayout(ctx context.Context, factory string, now time.Time,
 	change func(layout string) (string, error),
 ) error {
@@ -53,14 +53,16 @@ func (s *Store) UpdateFactoryLayout(ctx context.Context, factory string, now tim
 	q := New(tx)
 	current, err := q.FactoryLayout(ctx, factory)
 	if errors.Is(err, sql.ErrNoRows) {
-		return tx.Rollback()
-	}
-	if err != nil {
+		current = ""
+	} else if err != nil {
 		return errors.Join(fmt.Errorf("update layout of factory %s: read: %w", factory, err), tx.Rollback())
 	}
 	changed, err := change(current)
 	if err != nil {
 		return errors.Join(fmt.Errorf("update layout of factory %s: %w", factory, err), tx.Rollback())
+	}
+	if changed == current {
+		return tx.Rollback()
 	}
 	err = q.SaveFactoryLayout(ctx, SaveFactoryLayoutParams{
 		Factory: factory, Layout: changed, UpdatedAt: now.UTC().Format(time.RFC3339),

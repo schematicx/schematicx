@@ -81,13 +81,8 @@ func Parse(body []byte) (Layout, error) {
 
 func parse(body []byte) (Layout, error) {
 	var wire layoutWire
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&wire); err != nil {
-		return Layout{}, &Refusal{Reason: "malformed layout: " + strings.TrimPrefix(err.Error(), "json: ")}
-	}
-	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return Layout{}, &Refusal{Reason: "malformed layout: more than one JSON value"}
+	if err := decodeOne(body, "layout", &wire); err != nil {
+		return Layout{}, err
 	}
 	l := Layout{Pos: map[string]Point{}, Lines: map[string]Line{}}
 	for _, station := range slices.Sorted(maps.Keys(wire.Pos)) {
@@ -105,6 +100,19 @@ func parse(body []byte) (Layout, error) {
 		l.Lines[edge] = line
 	}
 	return l, nil
+}
+
+// decodeOne decodes body, a single JSON value with no unknown fields, into v, or answers a *Refusal naming what.
+func decodeOne(body []byte, what string, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return &Refusal{Reason: "malformed " + what + ": " + strings.TrimPrefix(err.Error(), "json: ")}
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return &Refusal{Reason: "malformed " + what + ": more than one JSON value"}
+	}
+	return nil
 }
 
 func lineOf(edge string, w *lineWire) (Line, error) {
@@ -174,8 +182,11 @@ func (l Layout) JSON() (string, error) {
 }
 
 // WithoutLine is the stored document doc with the line along edge (from>to) removed and everything else kept; it is
-// doc unchanged when that line is not in it.
+// doc unchanged when that line is not in it, also when doc is "".
 func WithoutLine(doc, edge string) (string, error) {
+	if doc == "" {
+		return doc, nil
+	}
 	l, err := parse([]byte(doc))
 	if err != nil {
 		return "", fmt.Errorf("read stored layout: %w", err)
@@ -185,4 +196,62 @@ func WithoutLine(doc, edge string) (string, error) {
 	}
 	delete(l.Lines, edge)
 	return l.JSON()
+}
+
+// WithPosition is the stored document doc, or the empty layout when doc is "", with the position of station set to
+// body, [x, y], and everything else kept. A body over MaxBytes, not a single JSON value or not a valid point answers a
+// *Refusal, as Parse does.
+func WithPosition(doc, station string, body []byte) (string, error) {
+	if len(body) > MaxBytes {
+		return "", &Refusal{Reason: "position is larger than 256 KB"}
+	}
+	var wire []*float64
+	if err := decodeOne(body, "position", &wire); err != nil {
+		return "", err
+	}
+	p, err := point(wire)
+	if err != nil {
+		return "", err
+	}
+	l, err := stored(doc)
+	if err != nil {
+		return "", err
+	}
+	l.Pos[station] = p
+	return l.JSON()
+}
+
+// WithLine is the stored document doc, or the empty layout when doc is "", with the line along edge (from>to) set to
+// body, {"c": [[x, y]], "a0": {"side", "t"}, "a1": {"side", "t"}}, and everything else kept. A body over MaxBytes,
+// not a single JSON value, with an unknown field or not a valid line answers a *Refusal, as Parse does.
+func WithLine(doc, edge string, body []byte) (string, error) {
+	if len(body) > MaxBytes {
+		return "", &Refusal{Reason: "line is larger than 256 KB"}
+	}
+	var wire *lineWire
+	if err := decodeOne(body, "line", &wire); err != nil {
+		return "", err
+	}
+	line, err := lineOf(edge, wire)
+	if err != nil {
+		return "", err
+	}
+	l, err := stored(doc)
+	if err != nil {
+		return "", err
+	}
+	l.Lines[edge] = line
+	return l.JSON()
+}
+
+func stored(doc string) (Layout, error) {
+	if doc == "" {
+		doc = Empty
+	}
+	l, err := parse([]byte(doc))
+	if err != nil {
+		// Not wrapped: a broken stored document is the server's fault, not a *Refusal of the body.
+		return Layout{}, errors.New("read stored layout: " + err.Error())
+	}
+	return l, nil
 }

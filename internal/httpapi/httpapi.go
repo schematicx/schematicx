@@ -138,6 +138,8 @@ func newHandler(logger *slog.Logger, s *store.Store, events *run.Events, listen 
 	guarded.HandleFunc("PUT /api/factories/{key}/layout", a.putLayout)
 	guarded.HandleFunc("DELETE /api/factories/{key}/layout", a.deleteLayout)
 	guarded.HandleFunc("DELETE /api/factories/{key}/layout/lines/{edge}", a.deleteLayoutLine)
+	guarded.HandleFunc("PUT /api/factories/{key}/layout/pos/{station}", a.putLayoutPosition)
+	guarded.HandleFunc("PUT /api/factories/{key}/layout/lines/{edge}", a.putLayoutLine)
 	guarded.HandleFunc("GET /api/work-items", a.listWorkItems)
 	guarded.HandleFunc("GET /api/work-items/stream", a.workItemsStream)
 	guarded.HandleFunc("GET /api/work-items/{id}", a.getWorkItem)
