@@ -143,6 +143,73 @@ func TestRetry_LeavesNoRunToStartWhileGitHubIsAsked(t *testing.T) {
 	}
 }
 
+// heldIssueGitHub answers acme/widgets#7 with the title and body it has when asked; it holds its first answer until
+// release is closed, after saying on asked that the request came in.
+type heldIssueGitHub struct {
+	mu      sync.Mutex
+	body    string
+	served  int
+	asked   chan struct{}
+	release chan struct{}
+}
+
+func (g *heldIssueGitHub) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+	g.mu.Lock()
+	first := g.served == 0
+	g.served++
+	body := g.body
+	g.mu.Unlock()
+	if first {
+		close(g.asked)
+		<-g.release
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"number": 7, "title": "Label the button", "body": body, "state": "open"})
+}
+
+func (g *heldIssueGitHub) edit(body string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.body = body
+}
+
+func TestRetry_RefusesAnOverlappingRetryWhoseFailedRunWasRetriedMeanwhile(t *testing.T) {
+	// Given G-1 whose first run failed, a first Retry whose GitHub answer with the first edit is held back, and a
+	// second Retry with a later edit whose run then failed too
+	f := newFixtureWithBody(t, "", "The save button has no label.")
+	gh := &heldIssueGitHub{body: "First edit.", asked: make(chan struct{}), release: make(chan struct{})}
+	f.runner.IssueReader = githubClient(t, gh)
+	fakeClaudeScript(t, "exit 1")
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("first RunOnce: %v", err)
+	}
+	firstRetry := make(chan error, 1)
+	go func() { firstRetry <- f.runner.Retry(context.Background(), "G", 1) }()
+	<-gh.asked
+	gh.edit("Second edit.")
+	if err := f.runner.Retry(t.Context(), "G", 1); err != nil {
+		t.Fatalf("second Retry: %v", err)
+	}
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("second RunOnce: %v", err)
+	}
+
+	// When the first Retry's GitHub answer arrives
+	close(gh.release)
+	err := <-firstRetry
+
+	// Then the first Retry answers ErrNotRetryable and the work item keeps the later edit
+	if !errors.Is(err, run.ErrNotRetryable) {
+		t.Errorf("first Retry = %v, want ErrNotRetryable", err)
+	}
+	w, err := f.store.WorkItem(t.Context(), "G", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.Body != "Second edit." {
+		t.Errorf("body = %q, want %q", w.Body, "Second edit.")
+	}
+}
+
 func TestRetry_AsksGitHubNothingWhenTheWorkItemIsNotRetryable(t *testing.T) {
 	// Given G-1 whose run ended done, and a GitHub that counts its requests
 	f := newFixture(t, "")

@@ -61,10 +61,12 @@ type Store interface {
 	// QueueRun adds a queued run to the work item letter-number when its latest run has status after, else answers
 	// ErrStatusDiffers. QueueRun, StartRun, AddRunEntry and EndRun return the work item's seq after their change.
 	QueueRun(ctx context.Context, letter string, number int, after Status, at time.Time) (int64, error)
-	// QueueRetry is QueueRun after a failed run that, when text is not nil, also stores text as the work item's issue
+	// QueueRetry adds a queued run to the work item letter-number when its latest main-line run is still the failed run
+	// failedRunID, else answers ErrStatusDiffers. When text is not nil it also stores text as the work item's issue
 	// title and body and marks the queued run as starting from updated issue text, in one change. The branch keeps its
 	// name.
-	QueueRetry(ctx context.Context, letter string, number int, at time.Time, text *IssueText) (int64, error)
+	QueueRetry(ctx context.Context, letter string, number int, failedRunID int64, at time.Time, text *IssueText) (int64,
+		error)
 	// StartRun starts the work item's queued run, or a new one when it has none, with first and more as its first
 	// entries, each one seq above the one before; seq is the work item's seq after the last.
 	StartRun(ctx context.Context, letter string, number int, at time.Time, first Entry, more ...Entry) (runID,
@@ -477,29 +479,44 @@ func (r *Runner) resumeRun(ctx context.Context, runID int64, ref string, agent *
 // GitHub and stored with the queued run, so the run never starts from the text they replace.
 func (r *Runner) Retry(ctx context.Context, letter string, number int) error {
 	ref := workitem.Ref(letter, number)
+	failedRunID, err := r.latestFailedRun(ctx, letter, number)
+	if err != nil {
+		return fmt.Errorf("retry %s: %w", ref, err)
+	}
 	text, err := r.changedIssueText(ctx, letter, number, ref)
 	if err != nil {
 		return err
 	}
-	if err := r.queueRetry(ctx, letter, number, ref, text); err != nil {
+	if err := r.queueRetry(ctx, letter, number, ref, failedRunID, text); err != nil {
 		return err
 	}
 	r.Wake()
 	return nil
 }
 
+// latestFailedRun returns the ID of the work item's latest main-line run when it failed, else ErrNotRetryable.
+func (r *Runner) latestFailedRun(ctx context.Context, letter string, number int) (int64, error) {
+	runs, err := r.Store.Runs(ctx, letter, number)
+	if err != nil {
+		return 0, err
+	}
+	for i := len(runs) - 1; i >= 0; i-- {
+		if runs[i].SpawnedBy != nil {
+			continue
+		}
+		if runs[i].Status != Failed {
+			return 0, ErrNotRetryable
+		}
+		return runs[i].ID, nil
+	}
+	return 0, ErrNotRetryable
+}
+
 // changedIssueText returns the work item's issue title and body as GitHub has them now when they differ from the
 // stored ones, else nil. GitHub failing keeps the stored text, so a retry never waits on GitHub; only a failing store
-// is an error. A work item whose latest run has not failed asks GitHub nothing.
+// is an error.
 func (r *Runner) changedIssueText(ctx context.Context, letter string, number int, ref string) (*IssueText, error) {
 	if r.IssueReader == nil {
-		return nil, nil
-	}
-	retryable, err := r.latestRunFailed(ctx, letter, number)
-	if err != nil {
-		return nil, fmt.Errorf("retry %s: %w", ref, err)
-	}
-	if !retryable {
 		return nil, nil
 	}
 	w, err := r.Store.WorkItem(ctx, letter, number)
@@ -520,23 +537,12 @@ func (r *Runner) changedIssueText(ctx context.Context, letter string, number int
 	return &IssueText{Title: issue.Title, Body: issue.Body}, nil
 }
 
-func (r *Runner) latestRunFailed(ctx context.Context, letter string, number int) (bool, error) {
-	runs, err := r.Store.Runs(ctx, letter, number)
-	if err != nil {
-		return false, err
-	}
-	for i := len(runs) - 1; i >= 0; i-- {
-		if runs[i].SpawnedBy == nil {
-			return runs[i].Status == Failed, nil
-		}
-	}
-	return false, nil
-}
-
-func (r *Runner) queueRetry(ctx context.Context, letter string, number int, ref string, text *IssueText) error {
+func (r *Runner) queueRetry(ctx context.Context, letter string, number int, ref string, failedRunID int64,
+	text *IssueText,
+) error {
 	unlock := r.lockRef(ref)
 	defer unlock()
-	seq, err := r.Store.QueueRetry(ctx, letter, number, r.now(), text)
+	seq, err := r.Store.QueueRetry(ctx, letter, number, failedRunID, r.now(), text)
 	if errors.Is(err, ErrStatusDiffers) {
 		return fmt.Errorf("retry %s: %w", ref, ErrNotRetryable)
 	}
