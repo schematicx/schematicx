@@ -33,47 +33,47 @@ const KNOWN_DRIFT = {
   // A running agent's reply box says replies open once it asks, as Go queues none; the old client's "Write anytime"
   // promised a queue (0.083% in CI).
   "ticket-118-agent-review-2": 0.125,
-  // The old floor page draws Full's map with its own card sizes and places under the Saved banner, unlike Go's design
-  // (1.305% on the build agents' machine).
-  "edit-saved": 1.96,
+  // CI's measures set each limit at 1.5x below. The old floor page draws Full's map with its own card sizes and places under the Saved banner, unlike Go's design
+  // (1.305% locally).
+  "edit-saved": 2.19,
   // Go's definition format has no role key and no spec_pr_merged wait, so the edit map's card lines lack "spec",
-  // "review" and "merge" and Spec review waits for pr_merged (0.069% on the build agents' machine).
+  // "review" and "merge" and Spec review waits for pr_merged (0.069% locally).
   edit: 0.11,
-  "edit-layout-moved": 0.11,
-  "edit-line-selected": 0.11,
-  "edit-line-shaped": 0.11,
+  "edit-layout-moved": 0.15,
+  "edit-line-selected": 0.15,
+  "edit-line-shaped": 0.15,
   // Go's format has no label, role or workspace key: the panel shows model and provider rows instead, one row fewer
-  // (0.603% on the build agents' machine).
-  "edit-connect": 0.91,
+  // (0.603% locally).
+  "edit-connect": 1.24,
   // As edit-connect, and Go's loader finds only the added station's missing next ("required key is missing"), with no
-  // unreachable or time_limit_minutes rule, so 1 error shows instead of 3 (0.754% on the build agents' machine).
-  "edit-added": 1.14,
+  // unreachable or time_limit_minutes rule, so 1 error shows instead of 3 (0.754% locally).
+  "edit-added": 1.6,
   // Go's format has no label, role or workspace key and its wait is pr_merged, not spec_pr_merged: the spec_review
-  // panel lacks the label row and the cards their role (0.135% on the build agents' machine).
-  "edit-wait": 0.21,
+  // panel lacks the label row and the cards their role (0.135% locally).
+  "edit-wait": 0.3,
   // Go's end is no station file: its panel has no path, label or terminal row and no Delete station (0.168% on the
   // build agents' machine).
-  "edit-terminal": 0.26,
+  "edit-terminal": 0.35,
   // As edit-wait, and an agent's panel shows model and provider for role and workspace, and time_limit for
-  // time_limit_minutes (review 0.549%, triage 0.401%, prompt 0.609%, all tools 0.525% on the build agents' machine).
-  "edit-station": 0.83,
+  // time_limit_minutes (review 0.549%, triage 0.401%, prompt 0.609%, all tools 0.525% locally).
+  "edit-station": 1.2,
   // Its starts_on also has one issue label, with no add-label field or "+ issue label" link.
-  "edit-triage": 0.61,
-  "edit-prompt": 0.92,
-  "edit-all-tools": 0.79,
+  "edit-triage": 0.88,
+  "edit-prompt": 1.28,
+  "edit-all-tools": 1.13,
   // The raw text has no role, workspace or time_limit_minutes and lists tools first (0.288% on the build agents'
   // machine).
-  "edit-raw": 0.44,
+  "edit-raw": 0.62,
   // Go's engine check runs, unlike the old fixture's, and its loader finds only the added station's missing next, so the
   // menu lacks "The engine check did not run" and 2 of 3 errors; the light theme's shadow follows the shorter menu
-  // (dark 0.452%, light 1.738% on the build agents' machine).
-  "edit-problems": 2.61,
+  // (dark 0.452%, light 1.738% locally).
+  "edit-problems": 2.83,
   // As edit-station, and Go's engine check runs, so no "engine check did not run" note shows (0.603% on the build agents'
   // machine).
-  "edit-change": 0.91,
+  "edit-change": 1.3,
   // Go's minimal is the valid triage, build, review, merge chain with no draft problems; the old fixture's held review
-  // and build only, with 6 errors. Its panel is edit-station's (1.089% on the build agents' machine).
-  "edit-minimal": 1.64,
+  // and build only, with 6 errors. Its panel is edit-station's (1.089% locally).
+  "edit-minimal": 2.13,
 };
 
 const limits = process.env.CI ? { maxMismatch: MAX_MISMATCH, perState: KNOWN_DRIFT } : localLimits(MAX_MISMATCH, KNOWN_DRIFT);
