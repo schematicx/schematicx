@@ -87,8 +87,9 @@ export function followFactory(factoryKey: string | undefined, open: EventStreamF
   let poller: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   let lastEvent = Date.now();
-  // Bumped by every stream snapshot and every poll, so a poll answers only while nothing newer has come since it began.
-  let latest = 0;
+  // Polls are numbered as they start; an answer counts only when no later poll and no stream snapshot has counted yet.
+  let issued = 0;
+  let applied = 0;
   const heard = () => {
     lastEvent = Date.now();
   };
@@ -97,15 +98,17 @@ export function followFactory(factoryKey: string | undefined, open: EventStreamF
   const poll = () => {
     poller = setTimeout(poll, POLL_MS);
     if (Date.now() - lastEvent < QUIET_MS) return;
-    const mine = ++latest;
-    const current = () => !stopped && latest === mine;
+    const mine = ++issued;
+    const current = () => !stopped && mine > applied;
     probe(`/api/work-items${query}`)
       .then(async (response) => {
         if (!current()) return;
         if (response.status === 401) return onSignedOut();
         if (!response.ok) return;
         const snapshot = (await response.json()) as WorkItemsResponse;
-        if (current()) onSnapshot(snapshot);
+        if (!current()) return;
+        applied = mine;
+        onSnapshot(snapshot);
       })
       .catch(() => {
         if (current()) onOffline();
@@ -119,7 +122,7 @@ export function followFactory(factoryKey: string | undefined, open: EventStreamF
     stream = current;
     current.addEventListener("work-items", (event) => {
       heard();
-      latest++;
+      applied = issued;
       onSnapshot(JSON.parse(event.data ?? "null") as WorkItemsResponse);
     });
     current.addEventListener("ping", heard);

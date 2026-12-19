@@ -363,6 +363,25 @@ describe("useFeed", () => {
     expect(result.current).toEqual({ snapshot: snapshot("later poll"), signedOut: false, offline: false });
   });
 
+  it("Given a silent stream and polls that each take 4 seconds When time passes Then each answer updates the snapshot", async () => {
+    // Given
+    let served = 0;
+    const slow = () => {
+      const title = `poll ${++served}`;
+      return new Promise<Response>((resolve) => setTimeout(() => resolve(new Response(JSON.stringify(snapshot(title)), { status: 200 })), 4000));
+    };
+    const { follow } = probing(slow);
+    const { result } = renderHook(() => useFeed("core", follow));
+
+    // When
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10_000)));
+    const first = result.current.snapshot?.items[0]?.title;
+    await act(async () => void (await vi.advanceTimersByTimeAsync(3000)));
+
+    // Then
+    expect([first, result.current.snapshot?.items[0]?.title]).toEqual(["poll 1", "poll 2"]);
+  });
+
   it("Given a stream that closed When the retry probe gets no answer Then the feed reads as offline", async () => {
     // Given
     const { follow } = probing(() => Promise.reject(new TypeError("Failed to fetch")));
