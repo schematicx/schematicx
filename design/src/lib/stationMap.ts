@@ -1,28 +1,22 @@
-// The map layout of web/src/lib/stationMap.ts, so the design draws the cards and lines where the client does.
-import type { MapEdge, MapStation } from "../data/types";
+import type { FactoryLayout, FinalStation, LineShape, StationEdge, StationInfo } from "../types";
+import { elbowLine, type Rect } from "./mapLines";
 
 export const CARD_W = 150;
-export const CARD_H = 78;
+export const CARD_H = 62;
 const PITCH_X = 240;
 const PITCH_Y = 160;
 const ORIGIN_X = 40;
-// How far a spawn line runs beside a next line between the same two cards, so its dashes stay visible.
-const SPAWN_BESIDE = 14;
 const ORIGIN_Y = 60;
 const PER_ROW = 4;
-/** The name a `next` edge gives the end of every route; the End card is drawn only when an edge leads there. */
-export const END = "end";
 
 export interface MapCard {
   name: string;
   title: string;
-  /** `end` for the End card. */
-  kind: MapStation["kind"] | "end";
+  terminal: boolean;
+  role?: StationInfo["role"];
   waitsFor?: string;
-  /** True where work starts: the station has a starts_on, so the map draws a START marker above it. */
+  /** True where work starts: the station lists a trigger under starts_on, so the map draws a START marker above it. */
   entry?: boolean;
-  /** The running and queued agents spawned at the station. */
-  spawned: number;
   col: number;
   row: number;
   x: number;
@@ -32,12 +26,8 @@ export interface MapCard {
 export interface MapArrow {
   from: string;
   to: string;
-  kind: MapEdge["kind"];
   outcomes: string[];
   label: string | null;
-  /** The corners of the arrow's path, from its source's edge to its target's. */
-  points: Point[];
-  /** The SVG path data of `points`. */
   d: string;
   labelX: number;
   labelY: number;
@@ -59,10 +49,9 @@ function pairKey(from: string, to: string): string {
   return `${from}\u0000${to}`;
 }
 
-function forwardGraph(nodes: string[], edges: MapEdge[]): Map<string, string[]> {
+function forwardGraph(nodes: string[], edges: StationEdge[]): Map<string, string[]> {
   const all = new Map<string, string[]>(nodes.map((n) => [n, []]));
   for (const e of edges) {
-    if (e.kind === "spawn") continue;
     const list = all.get(e.from);
     if (list && all.has(e.to) && !list.includes(e.to)) list.push(e.to);
   }
@@ -109,16 +98,15 @@ function snake(index: number): Place {
   return { row, col: row % 2 === 0 ? slot : PER_ROW - 1 - slot };
 }
 
-function placeAll(nodes: string[], edges: MapEdge[], path: string[]): Map<string, Place> {
+function placeAll(nodes: string[], edges: StationEdge[], path: string[]): Map<string, Place> {
   const places = new Map<string, Place>(path.map((name, i) => [name, snake(i)]));
   const taken = new Set([...places.values()].map((p) => `${p.col}:${p.row}`));
   const rest = nodes.filter((n) => !places.has(n));
   let progress = true;
   while (rest.length > 0 && progress) {
     progress = false;
-    for (const name of rest.slice()) {
-      const placedParent = (kind: MapEdge["kind"]) => edges.find((e) => e.kind === kind && e.to === name && places.has(e.from));
-      const parent = placedParent("next") ?? placedParent("spawn");
+    for (const name of [...rest]) {
+      const parent = edges.find((e) => e.to === name && places.has(e.from));
       if (!parent) continue;
       const above = places.get(parent.from)!;
       let row = above.row + 1;
@@ -142,14 +130,8 @@ function placeAll(nodes: string[], edges: MapEdge[], path: string[]): Map<string
 
 const at = (card: MapCard) => ({ cx: card.x + CARD_W / 2, cy: card.y + CARD_H / 2 });
 
-/** A point of an arrow's path, in map pixels. */
-export interface Point {
-  x: number;
-  y: number;
-}
-
 interface Route {
-  points: Point[];
+  d: string;
   labelX: number;
   labelY: number;
 }
@@ -169,7 +151,7 @@ function route(a: MapCard, b: MapCard, order: (name: string) => number, hasRever
     const x = ax + (hasReverse ? (down ? -15 : 15) : 0);
     const y1 = down ? a.y + CARD_H : a.y;
     const y2 = down ? b.y : b.y + CARD_H;
-    return { points: [{ x, y: y1 }, { x, y: y2 }], labelX: x, labelY: mid(y1, y2) };
+    return { d: `M${x},${y1} L${x},${y2}`, labelX: x, labelY: mid(y1, y2) };
   }
   if (a.row === b.row) {
     const forward = order(b.name) > order(a.name);
@@ -179,18 +161,18 @@ function route(a: MapCard, b: MapCard, order: (name: string) => number, hasRever
       const right = b.col > a.col;
       const x1 = right ? a.x + CARD_W : a.x;
       const x2 = right ? b.x : b.x + CARD_W;
-      return { points: [{ x: x1, y }, { x: x2, y }], labelX: mid(x1, x2), labelY: y };
+      return { d: `M${x1},${y} L${x2},${y}`, labelX: mid(x1, x2), labelY: y };
     }
     if (forward) {
       const top = a.y - 40;
-      return { points: [{ x: ax, y: a.y }, { x: ax, y: top }, { x: bx, y: top }, { x: bx, y: b.y }], labelX: mid(ax, bx), labelY: top };
+      return { d: `M${ax},${a.y} L${ax},${top} L${bx},${top} L${bx},${b.y}`, labelX: mid(ax, bx), labelY: top };
     }
     const bottom = bounds.bottom + 28;
     const right = b.col > a.col;
     const side = right ? bounds.right + 40 : bounds.left - 40;
     const entry = right ? b.x + CARD_W : b.x;
     return {
-      points: [{ x: ax, y: a.y + CARD_H }, { x: ax, y: bottom }, { x: side, y: bottom }, { x: side, y }, { x: entry, y }],
+      d: `M${ax},${a.y + CARD_H} L${ax},${bottom} L${side},${bottom} L${side},${y} L${entry},${y}`,
       labelX: mid(ax, side),
       labelY: bottom,
     };
@@ -198,116 +180,123 @@ function route(a: MapCard, b: MapCard, order: (name: string) => number, hasRever
   if (b.row > a.row) {
     const turn = a.y + CARD_H + 44;
     const enter = b.x + 40;
-    return { points: [{ x: ax, y: a.y + CARD_H }, { x: ax, y: turn }, { x: enter, y: turn }, { x: enter, y: b.y }], labelX: mid(ax, bx), labelY: turn };
+    return { d: `M${ax},${a.y + CARD_H} L${ax},${turn} L${enter},${turn} L${enter},${b.y}`, labelX: mid(ax, bx), labelY: turn };
   }
   const turn = Math.round(b.y + CARD_H + (a.y - b.y - CARD_H) / 2);
   const enter = b.x + 110;
-  return { points: [{ x: ax, y: a.y }, { x: ax, y: turn }, { x: enter, y: turn }, { x: enter, y: b.y + CARD_H }], labelX: mid(ax, bx), labelY: turn };
+  return { d: `M${ax},${a.y} L${ax},${turn} L${enter},${turn} L${enter},${b.y + CARD_H}`, labelX: mid(ax, bx), labelY: turn };
 }
 
-// Shifts a route sideways so it runs beside another between the same cards: its ends slide along the card edges they
-// touch, and its corners move both ways.
-function besideRoute({ points, labelX, labelY }: Route, by: number): Route {
-  const last = points.length - 1;
-  const moved = points.map((p, i) => {
-    if (i !== 0 && i !== last) return { x: p.x + by, y: p.y + by };
-    const other = points[i === 0 ? 1 : last - 1]!;
-    return p.x === other.x ? { x: p.x + by, y: p.y } : { x: p.x, y: p.y + by };
-  });
-  return { points: moved, labelX: labelX + by, labelY: labelY + by };
+export interface LiveGraph {
+  stations: StationInfo[];
+  edges: StationEdge[];
+  final: FinalStation;
 }
 
-export const pathOf = (points: Point[]) => points.map((p, i) => `${i === 0 ? "M" : "L"}${p.x},${p.y}`).join(" ");
+function elbow(a: MapCard, b: MapCard): Route {
+  const { cx: ax } = at(a);
+  const { cx: bx } = at(b);
+  const down = b.y > a.y;
+  const y1 = down ? a.y + CARD_H : a.y;
+  const y2 = down ? b.y : b.y + CARD_H;
+  const turn = a.y === b.y ? a.y - 40 : Math.round((y1 + y2) / 2);
+  const end = a.y === b.y ? b.y : y2;
+  return { d: `M${ax},${y1} L${ax},${turn} L${bx},${turn} L${bx},${end}`, labelX: Math.round((ax + bx) / 2), labelY: turn };
+}
+
+const sameSpot = (card: MapCard, liveCard: MapCard | undefined) => liveCard !== undefined && card.x === liveCard.x && card.y === liveCard.y;
+
+interface ArrowContext {
+  byName: Map<string, MapCard>; rects: Rect[]; rectOf: (name: string) => Rect; moved: Set<string>; savedShape: (from: string, to: string) => LineShape | undefined;
+  liveArrows: Map<string, MapArrow> | null; liveCards: Map<string, MapCard> | null; grouped: Map<string, unknown>; order: (name: string) => number; bounds: Bounds; openCount: Map<string, number>;
+}
 
 function openEndRoute(source: MapCard, index: number): Route {
   const x = source.x + 25 + (index % 4) * 33;
-  return { points: [{ x, y: source.y + CARD_H }, { x, y: source.y + CARD_H + 40 }], labelX: x, labelY: source.y + CARD_H + 50 };
+  return { d: `M${x},${source.y + CARD_H} L${x},${source.y + CARD_H + 40}`, labelX: x, labelY: source.y + CARD_H + 50 };
 }
 
-function toCard(name: string, station: MapStation | undefined, { col, row }: Place): MapCard {
-  return {
-    name,
-    title: station?.title ?? "End",
-    kind: station?.kind ?? "end",
-    ...(station?.waitsFor ? { waitsFor: station.waitsFor } : {}),
-    ...(station?.startsOn ? { entry: true } : {}),
-    spawned: station?.spawned ?? 0,
-    col,
-    row,
-    x: ORIGIN_X + col * PITCH_X,
-    y: ORIGIN_Y + row * PITCH_Y,
-  };
+function arrowRoute(from: string, to: string, ctx: ArrowContext): Route {
+  const target = ctx.byName.get(to);
+  if (!target) {
+    const index = ctx.openCount.get(from) ?? 0;
+    ctx.openCount.set(from, index + 1);
+    return openEndRoute(ctx.byName.get(from)!, index);
+  }
+  const kept = ctx.liveArrows?.get(pairKey(from, to));
+  const shape = ctx.savedShape(from, to);
+  const shaped = shape || ctx.moved.has(from) || ctx.moved.has(to);
+  if (kept && !shaped && sameSpot(ctx.byName.get(from)!, ctx.liveCards!.get(from)) && sameSpot(target, ctx.liveCards!.get(to))) return { d: kept.d, labelX: kept.labelX, labelY: kept.labelY };
+  if (shaped) return elbowLine(from, to, ctx.rectOf(from), ctx.rectOf(to), ctx.rects, shape, ctx.grouped.has(pairKey(to, from)));
+  if (ctx.liveArrows) return elbow(ctx.byName.get(from)!, target);
+  return route(ctx.byName.get(from)!, target, ctx.order, ctx.grouped.has(pairKey(to, from)), ctx.bounds);
 }
 
 /**
- * The map of a factory: one card per station, plus the End card when an edge leads to `end`, laid out along the longest
- * route of `next` edges, and one arrow per source, target and kind. A station only `spawn` edges reach sits under the
- * station that spawns it. An edge to a station the factory does not have is drawn as a short unconnected line.
- * A card in `moved` sits at the given map position instead, as a layout saved in the editor places it.
+ * The map of a graph. With `live`, an edge that the live graph also has keeps the path the live layout gives it, while both its cards stay where they are live, and
+ * any other edge between two cards gets an elbow path, so editing never reroutes the lines that already exist.
  */
-export function stationMap(stations: MapStation[], edges: MapEdge[], moved: Record<string, Point> = {}): StationMap {
-  const info = new Map(stations.map((s) => [s.name, s]));
-  const reachesEnd = !info.has(END) && edges.some((e) => e.to === END);
-  const nodes = [...stations.map((s) => s.name), ...(reachesEnd ? [END] : [])];
-  const path = longestPath(nodes, forwardGraph(nodes, edges));
+export function stationMap(stations: StationInfo[], edges: StationEdge[], final: FinalStation, live?: LiveGraph, layout?: FactoryLayout): StationMap {
+  const liveMap = live ? stationMap(live.stations, live.edges, live.final) : null;
+  const liveArrows = liveMap ? new Map(liveMap.arrows.map((a) => [pairKey(a.from, a.to), a])) : null;
+  const liveCards = liveMap ? new Map(liveMap.cards.map((c) => [c.name, c])) : null;
+  const nodes = [...stations.map((s) => s.name), final.name];
+  const forward = forwardGraph(nodes, edges);
+  const path = longestPath(nodes, forward);
   const places = placeAll(nodes, edges, path);
-  const cards = nodes.map((name) => {
-    const card = toCard(name, info.get(name), places.get(name)!);
-    const to = Object.hasOwn(moved, name) ? moved[name] : undefined;
-    return to ? { ...card, x: to.x, y: to.y, col: Math.round((to.x - ORIGIN_X) / PITCH_X), row: Math.round((to.y - ORIGIN_Y) / PITCH_Y) } : card;
+  const info = new Map<string, StationInfo>(stations.map((s) => [s.name, s]));
+
+  const autoCards: MapCard[] = nodes.map((name) => {
+    const { col, row } = places.get(name)!;
+    const station = info.get(name);
+    return {
+      name,
+      title: station?.title ?? final.title,
+      terminal: !station,
+      ...(station?.role ? { role: station.role } : {}),
+      ...(station?.waitsFor ? { waitsFor: station.waitsFor } : {}),
+      ...(station?.entry ? { entry: true } : {}),
+      col,
+      row,
+      x: ORIGIN_X + col * PITCH_X,
+      y: ORIGIN_Y + row * PITCH_Y,
+    };
+  });
+  const boundsOf = (list: MapCard[]): Bounds => ({
+    bottom: Math.max(...list.map((c) => c.y + CARD_H)),
+    right: Math.max(...list.map((c) => c.x + CARD_W)),
+    left: Math.min(...list.map((c) => c.x)),
+  });
+  const bounds = boundsOf(autoCards);
+  const saved = layout;
+  const moved = new Set<string>();
+  const cards = autoCards.map((card) => {
+    const p = saved && Object.prototype.hasOwnProperty.call(saved.pos, card.name) ? saved.pos[card.name] : undefined;
+    if (!p || p.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) return card;
+    if (p[0] !== card.x || p[1] !== card.y) moved.add(card.name);
+    return { ...card, x: p[0], y: p[1] };
   });
   const byName = new Map(cards.map((c) => [c.name, c]));
-  const bounds: Bounds = {
-    bottom: Math.max(...cards.map((c) => c.y + CARD_H)),
-    right: Math.max(...cards.map((c) => c.x + CARD_W)),
-    left: Math.min(...cards.map((c) => c.x)),
+  const rects = cards.map((c) => ({ x: c.x, y: c.y, w: CARD_W, h: CARD_H }));
+  const savedShape = (from: string, to: string) => {
+    const key = `${from}>${to}`;
+    return saved && Object.prototype.hasOwnProperty.call(saved.lines, key) ? saved.lines[key] : undefined;
   };
+
   const pathIndex = new Map(path.map((name, i) => [name, i]));
   const order = (name: string) => pathIndex.get(name) ?? Number.MAX_SAFE_INTEGER;
+  const finalBounds = boundsOf(cards);
 
-  const grouped = new Map<string, { from: string; to: string; kind: MapEdge["kind"]; outcomes: string[] }>();
+  const grouped = new Map<string, { from: string; to: string; outcomes: string[] }>();
   for (const e of edges) {
     if (e.from === e.to || !byName.has(e.from)) continue;
-    const key = `${pairKey(e.from, e.to)}\u0000${e.kind}`;
-    const entry = grouped.get(key) ?? { from: e.from, to: e.to, kind: e.kind, outcomes: [] };
+    const key = pairKey(e.from, e.to);
+    const entry = grouped.get(key) ?? { from: e.from, to: e.to, outcomes: [] };
     if (e.outcome && !entry.outcomes.includes(e.outcome)) entry.outcomes.push(e.outcome);
     grouped.set(key, entry);
   }
-  const reversed = new Set([...grouped.values()].map((g) => pairKey(g.to, g.from)));
-  const openCount = new Map<string, number>();
-  const arrowRoute = (from: string, to: string): Route => {
-    const source = byName.get(from)!;
-    const target = byName.get(to);
-    if (target) return route(source, target, order, reversed.has(pairKey(from, to)), bounds);
-    const index = openCount.get(from) ?? 0;
-    openCount.set(from, index + 1);
-    return openEndRoute(source, index);
-  };
-  const nextPairs = new Set([...grouped.values()].filter((g) => g.kind === "next").map((g) => `${g.from}\u0000${g.to}`));
-  const arrows: MapArrow[] = [...grouped.values()].map(({ from, to, kind, outcomes }) => {
-    const plain = arrowRoute(from, to);
-    const shared = kind === "spawn" && nextPairs.has(`${from}\u0000${to}`);
-    const { points, labelX, labelY } = shared ? besideRoute(plain, SPAWN_BESIDE) : plain;
-    return {
-      from,
-      to,
-      kind,
-      outcomes,
-      label: outcomes.length > 0 ? outcomes.join(" · ") : null,
-      points,
-      d: pathOf(points),
-      labelX,
-      labelY,
-    };
-  });
+  const ctx: ArrowContext = { byName, rects, rectOf: (name) => rects[cards.findIndex((c) => c.name === name)]!, moved, savedShape, liveArrows, liveCards, grouped, order, bounds, openCount: new Map() };
+  const arrows: MapArrow[] = [...grouped.values()].map(({ from, to, outcomes }) => ({ from, to, outcomes, label: outcomes.length > 0 ? outcomes.join(" · ") : null, ...arrowRoute(from, to, ctx) }));
 
-  return { cards, arrows, width: bounds.right + 170, height: bounds.bottom + 150 };
+  return { cards, arrows, width: finalBounds.right + 170, height: finalBounds.bottom + 150 };
 }
-
-/** A map station of a definition's station: a wait station has no prompt. */
-export const mapStation = (name: string, title: string, wait: boolean, more: Pick<MapStation, "waitsFor" | "startsOn">): MapStation =>
-  ({ name, title, kind: wait ? "wait" : "agent", ...more, spawned: 0 });
-export const nextLine = (from: string, to: string, outcome?: string): MapEdge => ({ from, to, kind: "next", ...(outcome ? { outcome } : {}) });
-export const spawnLine = (from: string, to: string): MapEdge => ({ from, to, kind: "spawn" });
-export const isSpawnLine = (a: MapArrow) => a.kind === "spawn";
-export const isEndCard = (c: MapCard) => c.kind === "end";

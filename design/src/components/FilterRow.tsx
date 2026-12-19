@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from "react";
 
 export interface FilterOption {
   key: string;
@@ -17,7 +17,7 @@ export interface FilterOption {
 export interface FilterPicker {
   /** Test id of the button; the menu is `<id>-menu`, each item `<id>-<key>` and its count `<id>-count-<key>`. */
   id: string;
-  /** The dim key, such as 'Status'; the button is named `<label>: <value>`. */
+  /** The dim key, such as "Status"; the button is named `<label>: <value>`. */
   label: string;
   /** The current choice, drawn bright after the label. */
   value: string;
@@ -44,13 +44,35 @@ export interface FilterSort {
   side?: ReactNode;
 }
 
-interface Props {
+interface Search {
+  searchId: string;
+  query: string;
+  onQuery: (query: string) => void;
+  placeholder: string;
+}
+
+type Props = {
   pickers: FilterPicker[];
   /** The ⇅ menu; without it the row has no sort button. */
   sort?: FilterSort;
   /** Drawn at the right end of the row, before the sort button, such as a segmented switch. */
   controls?: ReactNode;
   className?: string;
+} & (Search | { searchId?: undefined });
+
+export function SearchGlyph() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="M10.5 10.5L14 14" />
+    </svg>
+  );
+}
+
+function typingElementFocused(): boolean {
+  const el = document.activeElement;
+  if (!(el instanceof HTMLElement)) return false;
+  return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable || el.getAttribute("contenteditable") === "true";
 }
 
 interface MenuProps {
@@ -74,17 +96,17 @@ function Menu({ id, open, onOpen, options, buttonClass, ariaLabel, right = false
     const away = (event: MouseEvent) => {
       if (!root.current?.contains(event.target as Node)) onOpen(false);
     };
-    // On the document, so Escape also closes a menu opened from the URL with focus on the body.
+    // On the document, so Escape also closes a menu opened from the URL with focus on the body or in the search field.
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== "Escape") return;
       event.preventDefault();
       onOpen(false);
     };
-    document.addEventListener('mousedown', away);
-    document.addEventListener('keydown', escape);
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", escape);
     return () => {
-      document.removeEventListener('mousedown', away);
-      document.removeEventListener('keydown', escape);
+      document.removeEventListener("mousedown", away);
+      document.removeEventListener("keydown", escape);
     };
   }, [open, onOpen]);
 
@@ -92,8 +114,8 @@ function Menu({ id, open, onOpen, options, buttonClass, ariaLabel, right = false
     const parts = (
       <>
         {multi && (
-          <span className={checked ? 'fr-box on' : 'fr-box'} aria-hidden="true">
-            {checked ? '✓' : ''}
+          <span className={checked ? "fr-box on" : "fr-box"} aria-hidden="true">
+            {checked ? "✓" : ""}
           </span>
         )}
         {dot !== undefined && <span className="fr-dot" aria-hidden="true" style={{ backgroundColor: dot }} />}
@@ -105,12 +127,12 @@ function Menu({ id, open, onOpen, options, buttonClass, ariaLabel, right = false
         )}
         {!multi && (
           <span className="fr-ck" aria-hidden="true">
-            {checked ? '✓' : ''}
+            {checked ? "✓" : ""}
           </span>
         )}
       </>
     );
-    const role = multi ? 'menuitemcheckbox' : 'menuitemradio';
+    const role = multi ? "menuitemcheckbox" : "menuitemradio";
     return onChoose === undefined ? (
       <div key={key} role={role} aria-checked={checked} aria-disabled="true" className="fr-item fr-label" data-testid={`${id}-${key}`}>
         {parts}
@@ -125,10 +147,10 @@ function Menu({ id, open, onOpen, options, buttonClass, ariaLabel, right = false
   return (
     <div
       role="presentation"
-      className={right ? 'fr-wrap fr-end' : 'fr-wrap'}
+      className={right ? "fr-wrap fr-end" : "fr-wrap"}
       ref={root}
       onKeyDown={(event) => {
-        if (event.key !== 'Escape' || !open) return;
+        if (event.key !== "Escape" || !open) return;
         event.stopPropagation();
         onOpen(false);
       }}
@@ -150,7 +172,7 @@ function Menu({ id, open, onOpen, options, buttonClass, ariaLabel, right = false
         {children}
       </button>
       {open && (
-        <div className={`fr-menu${right ? ' right' : ''}${side !== undefined ? ' fr-split' : ''}`} role="menu" data-testid={`${id}-menu`}>
+        <div className={`fr-menu${right ? " right" : ""}${side !== undefined ? " fr-split" : ""}`} role="menu" data-testid={`${id}-menu`}>
           {side !== undefined ? (
             <>
               <div className="fr-opts">{items}</div>
@@ -182,7 +204,7 @@ export function PickerMenu({ picker }: { picker: FilterPicker }) {
         {picker.value}
         {picker.valueCount !== undefined && (
           <>
-            {' '}
+            {" "}
             <span className="fr-vn">{picker.valueCount}</span>
           </>
         )}
@@ -192,10 +214,12 @@ export function PickerMenu({ picker }: { picker: FilterPicker }) {
   );
 }
 
-/** One row of list filters: single- or multi-choice picker menus and an optional ⇅ sort menu at the end. */
-export function FilterRow({ pickers, sort, controls, className }: Props) {
+/** One row of list filters: an optional search field ("/" focuses it), single- or multi-choice picker menus and an optional ⇅ sort menu at the end. */
+export function FilterRow(props: Props) {
+  const { pickers, sort, controls, className } = props;
   return (
-    <div className={className ? `filter-row ${className}` : 'filter-row'} data-testid="filter-row">
+    <div className={className ? `filter-row ${className}` : "filter-row"} data-testid="filter-row">
+      {props.searchId !== undefined && <SearchField {...props} />}
       {pickers.map((picker) => (
         <PickerMenu key={picker.id} picker={picker} />
       ))}
@@ -212,5 +236,35 @@ export function FilterRow({ pickers, sort, controls, className }: Props) {
         </Menu>
       )}
     </div>
+  );
+}
+
+function SearchField({ searchId, query, onQuery, placeholder }: Search) {
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || typingElementFocused()) return;
+      event.preventDefault();
+      input.current?.focus();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
+  return (
+    <label className="is-search fr-search">
+      <SearchGlyph />
+      <input
+        ref={input}
+        type="text"
+        className="is-search-input"
+        placeholder={placeholder}
+        value={query}
+        data-testid={searchId}
+        onChange={(event) => onQuery(event.target.value)}
+      />
+      <span className="is-search-hint" aria-hidden="true">/</span>
+    </label>
   );
 }
