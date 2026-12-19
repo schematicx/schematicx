@@ -30,7 +30,6 @@ const KNOWN_DRIFT = {
   "work-item-from-overview": 2.21,
   // Until the Overview page's port: the running station's w-11 and w-14 chips differ from the design's (0.023% in CI).
   "overview": 0.035,
-  "overview-station": 0.035,
   // Until the factory editor's port: the same running-station chips on its map (0.023% in CI).
   "edit-saved": 0.035,
   // A running agent's reply box says replies open once it asks, as Go queues none; the old client's "Write anytime"
@@ -46,6 +45,9 @@ const PORTED = [
   "frame-overview",
   "frame-metrics",
   "overview-default",
+  "overview-lift",
+  "overview-station",
+  "overview-station-bottom",
   "issues",
   "issues-need",
   "issues-failed",
