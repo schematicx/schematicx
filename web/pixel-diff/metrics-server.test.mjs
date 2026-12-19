@@ -169,10 +169,7 @@ describe("the Metrics page served by the Go server", { skip: reason ? `Metrics s
     // When
     await page.goto(`${base}#metrics`);
     await watcher.waitFor(page.getByTestId("metrics-pr-7"), { timeout: 10_000 });
-    const dot = page.getByTestId("metrics-pr-7");
-    const box = await dot.boundingBox();
-    // The trend line is drawn over the dots and crosses this one's centre, so the pointer enters it above the line.
-    await dot.hover({ position: { x: box.width / 2, y: box.height * 0.2 } });
+    await page.getByTestId("metrics-pr-7").hover();
     await watcher.waitFor(page.getByTestId("metrics-card"), { timeout: 5_000 });
 
     // Then
