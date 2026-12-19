@@ -117,6 +117,20 @@ describe("Factory overview edit mode", () => {
       await waitFor(() => expect(openButton().disabled).toBe(false));
     });
 
+    it("Given Open pull request waiting for the server When the Raw tab is shown Then its text cannot be edited", async () => {
+      // Given
+      const fetcher = prFetcher(() => new Promise<Response>(() => {}));
+      await editReview(fetcher);
+      fireEvent.click(openButton());
+      await waitFor(() => expect(submitted(fetcher)).toHaveLength(1));
+
+      // When
+      fireEvent.click(screen.getByTestId("fe-tab-raw"));
+
+      // Then
+      expect(screen.getByTestId("fe-raw").matches(":disabled")).toBe(true);
+    });
+
     it("Given one changed station When Open pull request is clicked Then the changed file is sent and the pull request is reported", async () => {
       // Given
       const onOpened = vi.fn();

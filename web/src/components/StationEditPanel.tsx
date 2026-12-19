@@ -153,6 +153,8 @@ interface Props {
   onDelete: () => void;
   /** The problems of this station; the ones with a key show under that key's control. */
   problems?: DraftProblem[];
+  /** The draft takes no changes: its controls are disabled. */
+  locked?: boolean;
 }
 
 function Row({ name, children }: { name: ReactNode; children: ReactNode }) {
@@ -164,7 +166,7 @@ function Row({ name, children }: { name: ReactNode; children: ReactNode }) {
   );
 }
 
-export function StationEditPanel({ file, title, terminal, targets, connectOpen, onToggleConnect, allTools, onShowAllTools, onChange, raw, onTab, onRawCommit, promptEdit, onPromptEdit, onPromptChange, onClose, onDelete, problems = [] }: Props) {
+export function StationEditPanel({ file, title, terminal, targets, connectOpen, onToggleConnect, allTools, onShowAllTools, onChange, raw, onTab, onRawCommit, promptEdit, onPromptEdit, onPromptChange, onClose, onDelete, problems = [], locked = false }: Props) {
   const messages = (key: string | undefined) =>
     problems
       .filter((p) => p.key === key && p.label === undefined)
@@ -271,6 +273,7 @@ export function StationEditPanel({ file, title, terminal, targets, connectOpen, 
           Raw
         </button>
       </div>
+      <fieldset className="fe-lock" disabled={locked}>
       {file && raw && (
         <div className="fe-scroll">
           <RawEditor source={source} failed={failed} onCommit={commitRaw} />
@@ -415,6 +418,7 @@ export function StationEditPanel({ file, title, terminal, targets, connectOpen, 
           </button>
         </div>
       )}
+      </fieldset>
     </div>
   );
 }

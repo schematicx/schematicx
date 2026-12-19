@@ -304,6 +304,11 @@
   background: var(--sel);
   color: var(--t1);
 }
+/* Only disables the panel's controls while the draft is locked; it draws no box of its own. */
+.fe-lock {
+  display: contents;
+}
+
 .fe-scroll {
   flex: 1;
   min-height: 0;

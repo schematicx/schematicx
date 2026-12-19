@@ -85,6 +85,26 @@ describe("Factory overview edit mode", () => {
       expect(changes()).toBe("0 stations changed");
     });
 
+    it("Given a changed draft left by Done editing When Edit floor is clicked again and the files are still loading Then Open pull request is disabled", async () => {
+      // Given
+      let hold = false;
+      const fetcher = vi.fn(() => (hold ? new Promise<Response>(() => {}) : respond(files()))) as unknown as typeof fetch;
+      mountEditable(fetcher);
+      fireEvent.click(screen.getByTestId("edit-floor"));
+      fireEvent.click(screen.getByTestId("station-triage"));
+      await screen.findByTestId("fe-properties");
+      fireEvent.change(limitField(), { target: { value: "25m" } });
+      await waitFor(() => expect((screen.getByTestId("fe-open-pr") as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(screen.getByTestId("crumb-floor"));
+      hold = true;
+
+      // When
+      fireEvent.click(screen.getByTestId("edit-floor"));
+
+      // Then
+      expect((screen.getByTestId("fe-open-pr") as HTMLButtonElement).disabled).toBe(true);
+    });
+
     it("Given a kept draft for core and the read-only floor When Edit floor is clicked Then the kept edit shows and is counted", async () => {
       // Given
       keepCoreTriageAt25();

@@ -138,8 +138,12 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   loadedRef.current = loaded;
   // Set at once, unlike state, so a change made while the edit is being sent is refused and never silently dropped.
   const sendingRef = useRef(false);
+  // The floor whose files this edit mode has loaded; until then a held draft may rest on files changed upstream.
+  const [checked, setChecked] = useState<string | null>(null);
+  const checkedRef = useRef<string | null>(null);
+  const draftLocked = () => sendingRef.current || checkedRef.current !== factoryKey;
   const editDraft = (change: (files: StationFiles) => StationFiles) => {
-    if (sendingRef.current) return;
+    if (draftLocked()) return;
     setDrafts((all) => (all[factoryKey] ? { ...all, [factoryKey]: change(all[factoryKey]) } : all));
   };
   // The page stays mounted when the address names another floor, so that floor's route is read here.
@@ -188,9 +192,13 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   useEffect(() => {
     if (!editing) return;
     let live = true;
+    checkedRef.current = null;
+    setChecked(null);
     fetchStationFiles(factoryKey, api).then(
       ({ files, saveBy: by }) => {
         if (!live) return;
+        checkedRef.current = factoryKey;
+        setChecked(factoryKey);
         const held = draftsRef.current[factoryKey];
         const heldBase = loadedRef.current[factoryKey];
         // A draft built on older files, held or kept, would quietly undo the upstream changes in the next pull request.
@@ -350,6 +358,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
     return null;
   };
   const changed = changedStationCount(drafts[factoryKey], loaded[factoryKey]);
+  const locked = sending || checked !== factoryKey;
   const floorDraft = drafts[factoryKey];
   const floorBase = loaded[factoryKey];
   // Waits for both, or the kept entry would be cleared before the load effect restored it.
@@ -552,7 +561,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   };
   const selectedWorkItems = selectedCard ? (openAt.get(selectedCard.name) ?? []) : [];
   const addNewStation = () => {
-    if (!draft || sendingRef.current) return;
+    if (!draft || draftLocked()) return;
     const added = addStation(draft, factoryKey);
     setDrafts((all) => ({ ...all, [factoryKey]: added }));
     choose(added.stations[added.stations.length - 1]!.name);
@@ -586,7 +595,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   };
   const discardDraft = () => {
     setAskDiscard(false);
-    if (!loadedFiles || sendingRef.current) return;
+    if (!loadedFiles || draftLocked()) return;
     setDrafts((all) => ({ ...all, [factoryKey]: copyOf(loadedFiles) }));
     setDraftPos((all) => ({ ...all, [factoryKey]: {} }));
     clearKeptDraft(factoryKey);
@@ -769,7 +778,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
               type="button"
               className="ov-btn fe-open"
               data-testid={saveBy[factoryKey] === "folder" ? "fe-save" : "fe-open-pr"}
-              disabled={changed === 0 || errorCount > 0 || sending}
+              disabled={changed === 0 || errorCount > 0 || locked}
               onClick={() => void openPullRequest()}
             >
               {saveBy[factoryKey] === "folder" ? "Save" : "Open pull request"}
@@ -979,9 +988,10 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
             onPromptEdit={changePromptEdit}
             onPromptChange={(prompt) => editDraft((files) => updatePrompt(files, selectedCard.name, prompt))}
             problems={problemsAt(selectedCard.name)}
+            locked={locked}
             onClose={() => choose(null)}
             onDelete={() => {
-              if (sendingRef.current) return;
+              if (draftLocked()) return;
               editDraft((files) => deleteStation(files, selectedCard.name));
               dropDraftPosition(selectedCard.name);
               choose(null);
