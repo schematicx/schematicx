@@ -18,9 +18,8 @@ import { useEffect, useState } from 'react';
  *
  * `#inbox` lists the work items of every factory waiting for the person: a question, a failure or a hold.
  *
- * `#overview` shows the building of every factory, one floor each (with a single factory, that factory's map),
- * `#overview/factory=<key>` that factory's map, and an unknown
- * key "No such factory". `station=<name>` opens that station's panel. `edit` opens the factory's draft to edit, where
+ * `#overview` shows the building of every factory, one floor each, `#overview/factory=<key>` that factory's map, and an
+ * unknown key "No such factory". `station=<name>` opens that station's panel. `edit` opens the factory's draft to edit, where
  * `prompt=edit` opens the station's prompt as text and `tab=raw` its file's whole text.
  *
  * `agent=` opens one agent's chat: `<station>` for the newest agent at that station, `<station>-<k>` for its agent k.
