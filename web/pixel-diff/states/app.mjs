@@ -39,26 +39,6 @@ export const EXPECT = {
   "edit-minimal": "fe-draft-dropped",
   "edit-saved": "fe-saved",
   "edit-added": "fe-discard-ask",
-  metrics: "page-metrics",
-  "metrics-7d": "page-metrics",
-  "metrics-30d": "page-metrics",
-  "metrics-period-menu": "page-metrics",
-  "metrics-range-menu": "page-metrics",
-  "metrics-calendar-month": "page-metrics",
-  "metrics-calendar-start": "page-metrics",
-  "metrics-factory-menu": "page-metrics",
-  "metrics-station-menu": "page-metrics",
-  "metrics-station": "page-metrics",
-  "metrics-log": "page-metrics",
-  "metrics-small-hidden": "page-metrics",
-  "metrics-hover": "page-metrics",
-  "metrics-hover-small": "page-metrics",
-  "metrics-line-weighted-median": "page-metrics",
-  "metrics-line-off": "page-metrics",
-  "metrics-window-7": "page-metrics",
-  "metrics-line-menu": "page-metrics",
-  "metrics-filtered": "page-metrics",
-  "metrics-empty": "page-metrics",
 };
 
 export const targets = {
@@ -98,8 +78,8 @@ const LIVE = {
   },
 };
 
-// The ports of the Issues page, the work item page and its chat, and of a floor's map, replaced Go's Work items, work item
-// and chat pages and its factory map, so these states of the design no longer describe the client.
+// The ports of the Issues page, the work item page and its chat, a floor's map and the Metrics page replaced Go's Work
+// items, work item and chat pages, its factory map and its Metrics page, so these states no longer describe the client.
 export const REPLACED = [
   "overview",
   "overview-station",
@@ -113,6 +93,26 @@ export const REPLACED = [
   "work-item-running-chat",
   "work-item-done-chat",
   "work-item-failed-chat",
+  "metrics",
+  "metrics-7d",
+  "metrics-30d",
+  "metrics-period-menu",
+  "metrics-range-menu",
+  "metrics-calendar-month",
+  "metrics-calendar-start",
+  "metrics-factory-menu",
+  "metrics-station-menu",
+  "metrics-station",
+  "metrics-log",
+  "metrics-small-hidden",
+  "metrics-hover",
+  "metrics-hover-small",
+  "metrics-line-weighted-median",
+  "metrics-line-off",
+  "metrics-window-7",
+  "metrics-line-menu",
+  "metrics-filtered",
+  "metrics-empty",
 ];
 
 // A route's `clock` fixes both pages' time for its state, so date-bound samples such as the Metrics page's hold still.

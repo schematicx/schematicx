@@ -391,16 +391,16 @@ describe("design/refs/app.html state set", () => {
     );
   });
 
-  test("Given the app state set When looking at its Metrics states Then each expects the Metrics page", async () => {
+  test("Given the Metrics page's port When loading the app state set Then none of the design's Metrics states is in it", async () => {
     // Given
-    const { states } = await loadStateSet(path.join(here, "states", "app.mjs"));
+    const metricsRoutes = routes.filter((r) => r.name.startsWith("metrics"));
 
     // When
-    const metrics = states.filter((s) => s.name.startsWith("metrics"));
+    const { states } = await loadStateSet(path.join(here, "states", "app.mjs"));
 
     // Then
-    assert.equal(metrics.length, 20);
-    assert.deepEqual([...new Set(metrics.map((s) => s.expect))], ["page-metrics"]);
+    assert.equal(metricsRoutes.length, 20);
+    assert.deepEqual(states.filter((s) => s.name.startsWith("metrics")).map((s) => s.name), []);
   });
 });
 
