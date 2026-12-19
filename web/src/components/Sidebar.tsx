@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { FactoryWire as Factory } from "../types";
-import { searchResults, type FactoryWorkItem, type SearchResult } from "../lib/search";
+import type { Factory } from "../issueTypes";
+import type { FactoryWorkItem } from "../lib/inbox";
+import { searchResults, type SearchResult } from "../lib/search";
 import { cleanText } from "../lib/text";
 import { clampWidth, MAX_WIDTH, MIN_WIDTH } from "../lib/sidebarLayout";
 import { LayersIcon } from "./LayersIcon";

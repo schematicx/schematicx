@@ -749,7 +749,7 @@ function Pages({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
   const writeFind = (text: string) => {
     find.current = text;
     const next = hashWithFind(window.location.hash, text);
-    window.history.replaceState(window.history.state, "", next === "#" ? window.location.pathname + window.location.search : next);
+    window.history.replaceState(window.history.state, "", next === "" ? window.location.pathname + window.location.search : next);
   };
 
   // Leaving narrow mode drops the drawer, so narrowing again starts with it closed.
@@ -785,7 +785,7 @@ function Pages({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
   return (
     <div className="app">
       <Sidebar
-        workItems={list?.items.map((workItem) => ({ factory: workItem.factory, workItem })) ?? []}
+        workItems={list ? issueWorkItems(list.wire, lists.factories.answer?.factories ?? []) : []}
         inboxCount={inboxCount}
         width={layout.width}
         collapsed={sidebarHidden && !drawer}

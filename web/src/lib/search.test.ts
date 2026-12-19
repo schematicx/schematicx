@@ -1,103 +1,17 @@
 import { describe, expect, it } from "vitest";
-import type { WorkItemStatus, WorkItemSummary } from "../data/types";
-import type { FactoryWire, WorkItemWire } from "../types";
-import type { FactoryWorkItem } from "./search";
-import { findFromHash, hashWithFind, matchesFind, searchResults } from "./search";
+import type { Factory, WorkItem, WorkItemStatus } from "../issueTypes";
+import type { FactoryWorkItem } from "./inbox";
+import { findFromHash, hashWithFind, searchResults } from "./search";
 
-const item = (issue: number, title: string, more: Partial<WorkItemWire> = {}): WorkItemWire => ({
-  id: `w-${issue}`,
-  factory: "full",
-  issue,
-  title,
-  repo: "acme/layout-studio",
-  station: "build",
-  status: "running",
-  startedAt: "2026-12-03T14:20:00Z",
-  ...more,
+const ticket = (number: number, title: string, status: WorkItemStatus = "running"): WorkItem => ({
+  id: `t${number}`, number, ref: `C-${number}`, links: [], title, repo: "o/r", route: [], currentStation: "build", currentTitle: "Build", status, since: 0, agents: [], pullRequests: [], subIssues: [], stations: {},
 });
 
-const SNAP = item(142, "Snap guides between frames");
-const SWEEP = item(0, "Sweep 0 · Wed 09:00", { scheduledBy: "sweep" });
-
-describe("matchesFind", () => {
-  it.each([
-    { name: "an empty text matches nothing", workItem: SNAP, text: "", want: false },
-    { name: "a text of spaces matches nothing", workItem: SNAP, text: "   ", want: false },
-    { name: "a # number matches the issue number", workItem: SNAP, text: "#142", want: true },
-    { name: "a bare number matches the issue number", workItem: SNAP, text: "142", want: true },
-    { name: "part of the number matches", workItem: SNAP, text: "#14", want: true },
-    { name: "another number does not match", workItem: SNAP, text: "#143", want: false },
-    { name: "a number does not match digits in the title", workItem: item(7, "Retry 142 uploads"), text: "142", want: false },
-    { name: "a scheduled item, issue 0, never matches a number", workItem: SWEEP, text: "0", want: false },
-    { name: "a scheduled item matches by its title", workItem: SWEEP, text: "sweep", want: true },
-    { name: "part of the title matches ignoring case and spaces", workItem: SNAP, text: "  SNAP guides ", want: true },
-    { name: "a text the title lacks does not match", workItem: SNAP, text: "zzz", want: false },
-  ])("Given $name", ({ workItem, text, want }) => {
-    // Given the work item and the text of the case
-
-    // When matched
-    const got = matchesFind(workItem, text);
-
-    // Then
-    expect(got).toBe(want);
-  });
-});
-
-describe("findFromHash", () => {
-  it.each([
-    { name: "a hash without find=", hash: "#overview/zoom=80", want: "" },
-    { name: "an encoded find=", hash: "#overview/find=%23142", want: "#142" },
-    { name: "find= beside zoom=", hash: "#overview/find=snap%20guides/zoom=80", want: "snap guides" },
-    { name: "a malformed escape", hash: "#overview/find=100%", want: "100%" },
-  ])("Given $name When read Then the text is the decoded value", ({ hash, want }) => {
-    // Given the hash of the case
-
-    // When read
-    const text = findFromHash(hash);
-
-    // Then
-    expect(text).toBe(want);
-  });
-});
-
-describe("hashWithFind", () => {
-  it.each([
-    { name: "a text is added after the other segments", hash: "#overview/zoom=80", text: "#142", want: "#overview/zoom=80/find=%23142" },
-    { name: "a text replaces the earlier one", hash: "#overview/find=snap/zoom=80", text: "sn", want: "#overview/zoom=80/find=sn" },
-    { name: "an empty text removes the segment", hash: "#overview/find=snap", text: "", want: "#overview" },
-    { name: "a query stays last", hash: "#overview?x=1", text: "a", want: "#overview/find=a?x=1" },
-  ])("Given $name", ({ hash, text, want }) => {
-    // Given the hash and text of the case
-
-    // When the find is set
-    const got = hashWithFind(hash, text);
-
-    // Then
-    expect(got).toBe(want);
-  });
-
-  it("Given a text with a malformed escape When written and read back Then it is the text as typed", () => {
-    // Given
-    const text = "50%";
-
-    // When
-    const read = findFromHash(hashWithFind("#overview", text));
-
-    // Then
-    expect(read).toBe(text);
-  });
-});
-
-
-const ticket = (number: number, title: string, status: WorkItemStatus = "running"): WorkItemSummary => ({
-  id: `t${number}`, issue: number, factory: "", title, repo: "o/r", station: "build", status, started: "", startedAt: "2026-12-03T14:20:00Z",
-});
-
-const floor = (key: string, name = key): FactoryWire => ({ key, name, letter: key.charAt(0).toUpperCase(), color: "red", stations: [], pendingEdits: [] });
-const onFloor = (factory: string, workItems: WorkItemSummary[]): FactoryWorkItem[] => workItems.map((t) => ({ factory, workItem: { ...t, factory } }));
+const floor = (key: string, name = key): Factory => ({ key, name, letter: key.charAt(0).toUpperCase(), color: "red" });
+const onFloor = (factory: string, workItems: WorkItem[]): FactoryWorkItem[] => workItems.map((t) => ({ factory, workItem: t }));
 
 const FLOORS = [floor("bugs", "Bugs"), floor("core", "Core")];
-const keysOf = (text: string, workItems: FactoryWorkItem[], floors: FactoryWire[] = FLOORS) =>
+const keysOf = (text: string, workItems: FactoryWorkItem[], floors: Factory[] = FLOORS) =>
   searchResults(text, floors, workItems).map((r) => (r.kind === "floor" ? `floor:${r.key}` : r.shortKey));
 
 describe("searchResults", () => {
@@ -120,26 +34,37 @@ describe("searchResults", () => {
     const results = searchResults("invoice", FLOORS, tickets);
 
     // Then
-    expect(results).toEqual([{ kind: "workItem", floor: "core", id: "t140", shortKey: "#140", title: "Export invoices", floorName: "Core" }]);
+    expect(results).toEqual([{ kind: "workItem", floor: "core", id: "t140", shortKey: "C-140", title: "Export invoices", floorName: "Core" }]);
   });
 
-  it("Given a scheduled work item titled Tidy invoices When searching invoice Then it is found with an empty short key", () => {
+  it("Given a work item C-70 without an issue titled Tidy invoices When searching invoice Then it is found with C-70 as its short key", () => {
     // Given
-    const tickets = onFloor("core", [{ ...ticket(0, "Tidy invoices"), id: "w1", scheduledBy: "tidy" }]);
+    const tickets = onFloor("core", [{ ...ticket(0, "Tidy invoices"), id: "w1", ref: "C-70", number: undefined }]);
 
     // When
     const results = searchResults("invoice", FLOORS, tickets);
 
     // Then
-    expect(results).toEqual([{ kind: "workItem", floor: "core", id: "w1", shortKey: "", title: "Tidy invoices", floorName: "Core" }]);
+    expect(results).toEqual([{ kind: "workItem", floor: "core", id: "w1", shortKey: "C-70", title: "Tidy invoices", floorName: "Core" }]);
+  });
+
+  it("Given work items C-3 from issue 57 and C-4 When searching c-3 Then only C-3 is found", () => {
+    // Given
+    const tickets = onFloor("core", [{ ...ticket(57, "Alpha"), ref: "C-3" }, { ...ticket(58, "Beta"), ref: "C-4" }]);
+
+    // When
+    const keys = keysOf("c-3", tickets);
+
+    // Then
+    expect(keys).toEqual(["C-3"]);
   });
 
   it("Given a work item without an issue When searching a number Then it is not found", () => {
     // Given
-    const tickets = onFloor("core", [{ ...ticket(0, "Tidy invoices"), id: "w1", scheduledBy: "tidy" }]);
+    const tickets = onFloor("core", [{ ...ticket(0, "Tidy invoices"), id: "w1", number: undefined }]);
 
     // When
-    const results = searchResults("0", FLOORS, tickets);
+    const results = searchResults("1", FLOORS, tickets);
 
     // Then
     expect(results).toEqual([]);
@@ -153,7 +78,7 @@ describe("searchResults", () => {
     const keys = keysOf(text, tickets);
 
     // Then
-    expect(keys).toEqual(["#14", "#140"]);
+    expect(keys).toEqual(["C-14", "C-140"]);
   });
 
   it("Given a floor Core and a ticket titled Core layout When searching cORE Then both are found", () => {
@@ -164,7 +89,7 @@ describe("searchResults", () => {
     const keys = keysOf("cORE", tickets);
 
     // Then
-    expect(keys).toEqual(["floor:core", "#5"]);
+    expect(keys).toEqual(["floor:core", "C-5"]);
   });
 
   it("Given a done ticket When searching its title Then it is found", () => {
@@ -175,7 +100,7 @@ describe("searchResults", () => {
     const keys = keysOf("footer", tickets);
 
     // Then
-    expect(keys).toEqual(["#5"]);
+    expect(keys).toEqual(["C-5"]);
   });
 
   it("Given floors Bugs and Core and core tickets listed before bugs tickets When searching a text all match Then the floors come first, then bugs' tickets, then core's", () => {
@@ -187,7 +112,7 @@ describe("searchResults", () => {
     const keys = keysOf("o", tickets, floors);
 
     // Then
-    expect(keys).toEqual(["floor:bugs", "floor:core", "#2", "#1"]);
+    expect(keys).toEqual(["floor:bugs", "floor:core", "C-2", "C-1"]);
   });
 
   it("Given ten tickets matching When searching Then only the first 8 are found", () => {
@@ -198,7 +123,7 @@ describe("searchResults", () => {
     const keys = keysOf("seat", tickets);
 
     // Then
-    expect(keys).toEqual(["#1", "#2", "#3", "#4", "#5", "#6", "#7", "#8"]);
+    expect(keys).toEqual(["C-1", "C-2", "C-3", "C-4", "C-5", "C-6", "C-7", "C-8"]);
   });
 
   it("Given floors and tickets When searching a text nothing contains Then nothing is found", () => {
@@ -221,5 +146,86 @@ describe("searchResults", () => {
 
     // Then
     expect(results).toEqual([]);
+  });
+});
+
+describe("findFromHash", () => {
+  it.each([
+    ["#overview/find=co", "co"],
+    ["#overview/find=%2314", "#14"],
+    ["#work-item/118/find=Snap%20guides", "Snap guides"],
+    ["#issues/state=run/q=seat/find=co", "co"],
+    ["#find=co", "co"],
+  ])("Given the hash %s When reading its find segment Then the text is %s", (hash, text) => {
+    // When
+    const found = findFromHash(hash);
+
+    // Then
+    expect(found).toBe(text);
+  });
+
+  it.each(["", "#overview", "#issues/q=seat", "#overview/find="])("Given the hash '%s' with no find text When reading its find segment Then the text is empty", (hash) => {
+    // When
+    const found = findFromHash(hash);
+
+    // Then
+    expect(found).toBe("");
+  });
+
+  it("Given a find segment that is not valid URL encoding When reading it Then the raw text is kept", () => {
+    // When
+    const found = findFromHash("#overview/find=%E0%A4");
+
+    // Then
+    expect(found).toBe("%E0%A4");
+  });
+});
+
+describe("hashWithFind", () => {
+  it.each([
+    ["#overview", "co", "#overview/find=co"],
+    ["#overview/factory=core", "#14", "#overview/factory=core/find=%2314"],
+    ["#work-item/118", "Snap guides", "#work-item/118/find=Snap%20guides"],
+    ["#overview/find=c", "co", "#overview/find=co"],
+    ["#issues/find=c/state=run", "co", "#issues/state=run/find=co"],
+    ["", "co", "#find=co"],
+  ])("Given the hash '%s' When setting the find text %s Then the hash is %s", (hash, text, expected) => {
+    // When
+    const next = hashWithFind(hash, text);
+
+    // Then
+    expect(next).toBe(expected);
+  });
+
+  it.each([
+    ["#overview/find=co", "#overview"],
+    ["#issues/state=run/find=co/q=seat", "#issues/state=run/q=seat"],
+    ["#find=co", ""],
+    ["#overview", "#overview"],
+  ])("Given the hash %s When the find text is emptied Then the hash is '%s'", (hash, expected) => {
+    // When
+    const next = hashWithFind(hash, "");
+
+    // Then
+    expect(next).toBe(expected);
+  });
+
+  it("Given a hash with a ?from=inbox query When setting the find text Then the segment goes before the query", () => {
+    // When
+    const next = hashWithFind("#work-item/57?from=inbox", "co");
+
+    // Then
+    expect(next).toBe("#work-item/57/find=co?from=inbox");
+  });
+
+  it("Given a hash written with a find text When it is read back Then the same text comes out", () => {
+    // Given
+    const text = "a/b?c d#e";
+
+    // When
+    const read = findFromHash(hashWithFind("#overview", text));
+
+    // Then
+    expect(read).toBe(text);
   });
 });
