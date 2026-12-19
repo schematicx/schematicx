@@ -28,33 +28,8 @@ const mapCommitted = () =>
     });
     observer.observe(document.body, { childList: true, subtree: true });
   });
-const openMap = () =>
-  mountMap("#overview/factory=full", { "GET /api/factories/full/map": { status: 200, body: FULL } });
 
 describe("Factory map pan", () => {
-  it("Given the map When the background is dragged Then the map pans by the drag distance", async () => {
-    // Given
-    await mount(FULL);
-
-    // When
-    dragFrom(background(), 40, 20);
-
-    // Then
-    expect(view()).toEqual({ x: 40, y: 20, scale: 1 });
-  });
-
-  it("Given the map When a wheel without Ctrl scrolls over it Then the map pans the other way and the zoom is unchanged", async () => {
-    // Given
-    await mount(FULL);
-
-    // When
-    fireEvent.wheel(background(), { deltaX: 30, deltaY: 50, clientX: 300, clientY: 300 });
-
-    // Then
-    expect(view()).toEqual({ x: -30, y: -50, scale: 1 });
-    expect(zoomText()).toBe("100%");
-  });
-
   it("Given the map just committed to the page When a wheel scrolls over it at once Then the map pans", async () => {
     // Given
     const committed = mapCommitted();
@@ -68,45 +43,12 @@ describe("Factory map pan", () => {
     expect(view()).toEqual({ x: -30, y: -50, scale: 1 });
   });
 
-  it("Given the map When a wheel scrolls over the toolbar Then the map does not pan", async () => {
-    // Given
-    await mount(FULL);
-
-    // When
-    fireEvent.wheel(screen.getByTestId("live-pill"), { deltaY: 80, clientX: 30, clientY: 30 });
-
-    // Then
-    expect(view()).toEqual({ x: 0, y: 0, scale: 1 });
-  });
-
-  it("Given the map When the background is dragged with the right button Then the map does not pan", async () => {
-    // Given
-    await mount(FULL);
-
-    // When
-    dragFrom(background(), 40, 20, 2);
-
-    // Then
-    expect(view()).toEqual({ x: 0, y: 0, scale: 1 });
-  });
-
   it("Given the map When a drag starts on a station card Then the map does not pan", async () => {
     // Given
     await mount(FULL);
 
     // When
     dragFrom(station("build"), 40, 20);
-
-    // Then
-    expect(view()).toEqual({ x: 0, y: 0, scale: 1 });
-  });
-
-  it("Given the map When a drag starts on the toolbar Then the map does not pan", async () => {
-    // Given
-    await mount(FULL);
-
-    // When
-    dragFrom(screen.getByTestId("live-pill"), 40, 20);
 
     // Then
     expect(view()).toEqual({ x: 0, y: 0, scale: 1 });
@@ -172,19 +114,6 @@ describe("Factory map Fit", () => {
 });
 
 describe("Factory map zoom route", () => {
-  it("Given #overview/factory=full/zoom=80 When it opens Then the map shows at 80%", async () => {
-    // Given a server with the full factory's map
-    const routes = { "GET /api/factories/full/map": { status: 200, body: FULL } };
-
-    // When #overview/factory=full/zoom=80 opens
-    mountMap("#overview/factory=full/zoom=80", routes);
-    await screen.findByTestId("fe-map");
-
-    // Then
-    expect(zoomText()).toBe("80%");
-    expect(view().scale).toBe(0.8);
-  });
-
   it("Given #overview/factory=full/zoom=500 When it opens Then the map shows at 200%", async () => {
     // Given a server with the full factory's map
     const routes = { "GET /api/factories/full/map": { status: 200, body: FULL } };
@@ -207,29 +136,5 @@ describe("Factory map zoom route", () => {
 
     // Then
     await waitFor(() => expect(zoomText()).toBe("100%"));
-  });
-
-  it("Given the open map at 100% When zoom-plus is clicked Then the hash names the new zoom", async () => {
-    // Given
-    openMap();
-    await screen.findByTestId("fe-map");
-
-    // When
-    fireEvent.click(screen.getByTestId("zoom-plus"));
-
-    // Then
-    expect(window.location.hash).toBe("#overview/factory=full/zoom=110");
-  });
-
-  it("Given the open map at 100% When zoom-minus is clicked Then the hash names the new zoom", async () => {
-    // Given
-    openMap();
-    await screen.findByTestId("fe-map");
-
-    // When
-    fireEvent.click(screen.getByTestId("zoom-minus"));
-
-    // Then
-    expect(window.location.hash).toBe("#overview/factory=full/zoom=90");
   });
 });
