@@ -59,3 +59,9 @@ export const CORE_LAYOUT: FactoryLayout = {
   pos: { fix: [640, 372] },
   lines: { "merge>build": { ...MERGE_BUILD_SIDES, c: [[355, 470], [835, 470]] } },
 };
+
+/** The `layout` scene's saved layout of core: the design's `layout=shaped` sample, with the shaped line lower. */
+export const SHAPED_LAYOUT: FactoryLayout = {
+  ...CORE_LAYOUT,
+  lines: { "merge>build": { ...MERGE_BUILD_SIDES, c: [[355, 520], [835, 520]] } },
+};

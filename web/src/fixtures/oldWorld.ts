@@ -1,8 +1,9 @@
 import type { Answer } from "../lib/strictFetch";
 import type { StationEdge, StationInfo, StationTrigger } from "../issueTypes";
-import { EDGES, FINAL, MINIMAL_EDGES, MINIMAL_STATIONS, STATIONS } from "./oldFloors";
+import { EDGES, FINAL, MINIMAL_EDGES, MINIMAL_STATIONS, SHAPED_LAYOUT, STATIONS } from "./oldFloors";
 import type {
   AgentWire,
+  FactoryLayout,
   FactoryMapResponse,
   FactoryStationWire,
   FactoryWire,
@@ -147,9 +148,9 @@ const OLD_WORK_ITEMS: WorkItemWire[] = [
   smallDone("minimal", 9, "Split the largest test files, styles.css and CLAUDE.md so agents read less context per change", 10, 12, 4),
 ];
 
-/** The old world's scenes that change what Go's work items list sends; the old page's other scenes change nothing here. */
-export type OldScene = "agents" | "prs-only" | "spawns-back" | "overview";
-const OLD_SCENES: readonly OldScene[] = ["agents", "prs-only", "spawns-back", "overview"];
+/** The old world's scenes that change what Go's API sends; the old page's other scenes change nothing here. */
+export type OldScene = "agents" | "prs-only" | "spawns-back" | "overview" | "layout";
+const OLD_SCENES: readonly OldScene[] = ["agents", "prs-only", "spawns-back", "overview", "layout"];
 
 /** The old page's `?scene=a,b` read as OldScenes; a name it does not know is dropped, as the old page drops it. */
 export function oldScenes(search: string): OldScene[] {
@@ -173,6 +174,7 @@ const asDesigned = (wire: WorkItemWire, startedAt: string): WorkItemWire => ({
 // `prs-only`: of core's PRs only those of #140 and #118, the design's four, with its diffs and ages (#118 now, #140 8m).
 // `spawns-back`: minimal's #12 at Build waits on one Review spawn, two others back (SPAWNS_BACK_12).
 // `overview`: of core's work items only the five open ones of design 04, as the old world's OVERVIEW_OPEN keeps them.
+// `layout`: no work item changes; core's stored layout is SHAPED_LAYOUT (see oldFactoryAnswers).
 const withScene = (items: WorkItemWire[], scene: OldScene): WorkItemWire[] => {
   switch (scene) {
     case "agents":
@@ -187,6 +189,8 @@ const withScene = (items: WorkItemWire[], scene: OldScene): WorkItemWire[] => {
       return items.map((wire) => (wire.id === "M-12" ? { ...wire, spawnStations: ["review"] } : wire));
     case "overview":
       return items.filter((wire) => wire.factory !== "core" || OVERVIEW_OPEN.includes(wire.id));
+    case "layout":
+      return items;
   }
 };
 
@@ -421,10 +425,13 @@ const mapStation = (station: StationInfo, spawned: number): MapStationWire => ({
   spawned,
 });
 
+const layoutOf = (key: string, scenes: readonly OldScene[]): FactoryLayout =>
+  key === "core" && scenes.includes("layout") ? SHAPED_LAYOUT : { pos: {}, lines: {} };
+
 /**
  * GET /api/factories/{key}/map of the old world on the given scenes for each of OLD_FACTORIES: its stations, lines and
  * open work items, so the building and each floor show the old world's work items at their stations. Each layout is
- * empty, so the maps draw their computed layout.
+ * empty, so the maps draw their computed layout, but core's, which is SHAPED_LAYOUT in the `layout` scene.
  */
 export function oldFactoryAnswers(scenes: readonly OldScene[]): Record<string, Answer> {
   const items = oldWorkItems(scenes);
@@ -440,7 +447,7 @@ export function oldFactoryAnswers(scenes: readonly OldScene[]): Record<string, A
       };
       return [
         [`GET /api/factories/${factory.key}/map`, { status: 200, body }],
-        [`GET /api/factories/${factory.key}/layout`, { status: 200, body: { pos: {}, lines: {} } }],
+        [`GET /api/factories/${factory.key}/layout`, { status: 200, body: layoutOf(factory.key, scenes) }],
       ];
     }),
   );
