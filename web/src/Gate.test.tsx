@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApi, type Api } from "./api";
@@ -148,9 +148,10 @@ describe("without a sign-in link", () => {
 });
 
 describe("a session that ends while the page is open", () => {
-  it("Given the page When it signs out for a refused session Then the printed-link note replaces the page", async () => {
+  it("Given the page and a session the server has since ended When it signs out Then the printed-link note replaces the page", async () => {
     // Given
-    const { api } = server({ "GET /api/session": { status: 204 } });
+    let sessionChecks = 0;
+    const { api } = server({ "GET /api/session": () => ({ status: sessionChecks++ === 0 ? 204 : 401 }) });
     renderGate(api);
     const page = await screen.findByRole("button", { name: "The page" });
 
@@ -160,5 +161,21 @@ describe("a session that ends while the page is open", () => {
     // Then
     expect(await screen.findByText(NO_PASSWORD)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "The page" })).toBeNull();
+  });
+
+  it("Given the page and a session the server still holds When it signs out Then the page stays", async () => {
+    // Given
+    const { api, sent } = server({ "GET /api/session": { status: 204 } });
+    renderGate(api);
+    const page = await screen.findByRole("button", { name: "The page" });
+
+    // When
+    fireEvent.click(page);
+
+    // Then
+    await waitFor(() => expect(sent.filter((request) => request.path === "/api/session")).toHaveLength(2));
+    await act(async () => {});
+    expect(screen.getByRole("button", { name: "The page" })).toBeTruthy();
+    expect(screen.queryByText(NO_PASSWORD)).toBeNull();
   });
 });

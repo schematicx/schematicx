@@ -77,6 +77,26 @@ func TestTokenReset_PrintsALocalhostSignInLinkWhenTheConfigListensOnAWildcard(t 
 	}
 }
 
+func TestTokenReset_PrintsTheSignInLinkOnTheAddressTheHostNameResolvesTo(t *testing.T) {
+	// Given an init home whose config listens on a host name, which the server's host check knows only as its address
+	home := t.TempDir()
+	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+	rewriteConfig(t, home, func(c *config.Config) { c.Listen = "localhost:8080" })
+
+	// When resetting the token
+	code, stdout, stderr := runCommand("token", "reset", "--home", home)
+
+	// Then the sign-in link is on the resolved loopback address, as the server listens
+	if code != 0 {
+		t.Fatalf("token reset = %d, stderr %q; want 0", code, stderr)
+	}
+	token := tokenLine.FindString(stdout)
+	want := "\nhttp://127.0.0.1:8080/#t=" + url.QueryEscape(token) + "\n"
+	if token == "" || !strings.Contains(stdout, want) {
+		t.Errorf("stdout %q does not hold the line %q", stdout, strings.TrimSpace(want))
+	}
+}
+
 func postSignIn(t *testing.T, base, token string) (int, []*http.Cookie) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)

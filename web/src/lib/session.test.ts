@@ -6,15 +6,37 @@ import { strictFetch, type RouteTable, type SentRequest } from "./strictFetch";
 const apiOver = (routes: RouteTable) => createApi(strictFetch(routes));
 
 describe("tokenFrom", () => {
-  it("Given other fragment keys When reading Then only t counts", () => {
+  it("Given a t key after another fragment key When reading Then the t value is the token", () => {
+    // Given
+    const hash = "#x=1&t=tok";
+
+    // When
+    const token = tokenFrom(hash);
+
     // Then
-    expect(tokenFrom("#x=1&t=tok")).toBe("tok");
-    expect(tokenFrom("#x=1")).toBeNull();
+    expect(token).toBe("tok");
+  });
+
+  it("Given only another fragment key When reading Then there is no token", () => {
+    // Given
+    const hash = "#x=1";
+
+    // When
+    const token = tokenFrom(hash);
+
+    // Then
+    expect(token).toBeNull();
   });
 
   it("Given an empty hash When reading Then there is no token", () => {
+    // Given
+    const hash = "";
+
+    // When
+    const token = tokenFrom(hash);
+
     // Then
-    expect(tokenFrom("")).toBeNull();
+    expect(token).toBeNull();
   });
 });
 

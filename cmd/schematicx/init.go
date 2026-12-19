@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -348,8 +349,22 @@ func replaceToken(ctx context.Context, database string, logger *slog.Logger) (st
 // it never reaches a server log.
 func printToken(stdout io.Writer, token, listen string) {
 	fmt.Fprintf(stdout, "\naccess token:\n%s\n", token)
-	fmt.Fprintf(stdout, "sign-in link:\n%s#t=%s\n", listenURL(listen), url.QueryEscape(token))
+	fmt.Fprintf(stdout, "sign-in link:\n%s#t=%s\n", listenURL(resolvedListen(listen)), url.QueryEscape(token))
 	fmt.Fprintln(stdout, "This token isn't shown again; `schematicx token reset` makes a new one.")
+}
+
+// resolvedListen is the address a listener on listen binds, as start prints it: the server accepts a Host of that
+// address and not the host name it was resolved from.
+func resolvedListen(listen string) string {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil || host == "" || net.ParseIP(host) != nil {
+		return listen
+	}
+	addr, err := net.ResolveTCPAddr("tcp", listen)
+	if err != nil {
+		return listen
+	}
+	return addr.String()
 }
 
 func storeNewToken(ctx context.Context, s *store.Store) (string, error) {

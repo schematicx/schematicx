@@ -10,7 +10,8 @@ type Screen = { kind: "loading" } | { kind: "page" } | { kind: "sign-in"; notice
 
 /**
  * Shows the page once there is a session, redeeming the address's `#t=<token>` sign-in link first, and the sign-in
- * screen otherwise. Its children are handed the way back to the sign-in screen, for a session the server ends.
+ * screen otherwise. Its children are handed the way back to the sign-in screen, taken only once the server says the
+ * session is gone.
  */
 export function Gate({ api, children }: { api: Api; children: (signOut: () => void) => ReactNode }) {
   const [screen, setScreen] = useState<Screen>({ kind: "loading" });
@@ -30,7 +31,12 @@ export function Gate({ api, children }: { api: Api; children: (signOut: () => vo
     })();
   }, [api]);
 
-  const signOut = useCallback(() => setScreen({ kind: "sign-in" }), []);
+  // A refused request alone does not end the page: the server is asked first, as the old Gate did.
+  const signOut = useCallback(() => {
+    void readSession(api).then((signedIn) => {
+      if (signedIn !== true) setScreen({ kind: "sign-in" });
+    });
+  }, [api]);
 
   if (screen.kind === "loading") {
     return (

@@ -335,7 +335,11 @@ test("Given an open list whose work items stream errors and stays closed When an
 test("Given an open list whose work items stream closed When the retry finds the session expired Then the sign-in screen shows", async () => {
   // Given
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
-  const { opened, send } = renderOnWorkItemsStream({ "GET /api/session": { status: 204 }, "GET /api/work-items": { status: 401 } });
+  let sessionChecks = 0;
+  const { opened, send } = renderOnWorkItemsStream({
+    "GET /api/session": () => ({ status: sessionChecks++ === 0 ? 204 : 401 }),
+    "GET /api/work-items": { status: 401 },
+  });
   await waitFor(() => expect(opened).toHaveLength(1));
   send(listBody([ITEMS[1]!]));
   await screen.findByTestId("issue-row-full-w-1");
@@ -1458,7 +1462,14 @@ test("Given the Activity server answers an event When the page opens Then its ro
 test("Given the signed-in page When Sign out is chosen from the account menu Then DELETE /api/session is sent and the sign-in screen shows", async () => {
   // Given
   const sent: string[] = [];
-  const answer = strictFetch({ "GET /api/session": { status: 204 }, "DELETE /api/session": { status: 204 } });
+  let signedIn = true;
+  const answer = strictFetch({
+    "GET /api/session": () => ({ status: signedIn ? 204 : 401 }),
+    "DELETE /api/session": () => {
+      signedIn = false;
+      return { status: 204 };
+    },
+  });
   const fetcher: Fetcher = (path, init) => {
     sent.push(`${init?.method ?? "GET"} ${path}`);
     return answer(path, init);
@@ -1472,4 +1483,25 @@ test("Given the signed-in page When Sign out is chosen from the account menu The
   // Then
   expect(await screen.findByText(NO_PASSWORD)).toBeTruthy();
   expect(sent.filter((request) => request.startsWith("DELETE"))).toEqual(["DELETE /api/session"]);
+});
+
+test("Given the signed-in page and a server that fails DELETE /api/session When Sign out is chosen Then the page stays", async () => {
+  // Given
+  const sent: string[] = [];
+  const answer = strictFetch({ "GET /api/session": { status: 204 }, "DELETE /api/session": { status: 500 } });
+  const fetcher: Fetcher = (path, init) => {
+    sent.push(`${init?.method ?? "GET"} ${path}`);
+    return answer(path, init);
+  };
+  render(<App api={createSnapshotApi(fetcher, fakeStreams().factory)} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Account menu" }));
+
+  // When
+  fireEvent.click(screen.getByRole("menuitem", { name: "Sign out" }));
+
+  // Then
+  await waitFor(() => expect(sent.filter((request) => request === "GET /api/session")).toHaveLength(2));
+  await act(async () => {});
+  expect(screen.getByRole("button", { name: "Account menu" })).toBeTruthy();
+  expect(screen.queryByText(NO_PASSWORD)).toBeNull();
 });
