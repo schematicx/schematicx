@@ -19,6 +19,7 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
+	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 type prRequest struct {
@@ -79,7 +80,12 @@ func ghPull(number int, state string, merged bool) map[string]any {
 
 // commitScript is a claude script line that commits a new file and notes the commit in the file head.
 func commitScript(head string) string {
-	return "echo made > made.txt && git add made.txt && git -c user.name=t -c user.email=t commit -q -m made && " +
+	return commitFilesScript(head, "echo made > made.txt")
+}
+
+// commitFilesScript is a claude script line that runs write, commits every file it made, and notes the commit in head.
+func commitFilesScript(head, write string) string {
+	return write + " && git add -A && git -c user.name=t -c user.email=t commit -q -m made && " +
 		"git rev-parse HEAD > '" + head + "'"
 }
 
@@ -439,6 +445,52 @@ func TestOpenPR_SummaryPromptIsTheFactorysPRSummaryFollowedByTheIssueAndTheDiff(
 	}
 }
 
+func TestOpenPR_SummaryPromptHoldsTheWholeDiffAndItsStatWhenTheDiffIsSmall(t *testing.T) {
+	// Given a claude that saves the summary prompt it gets
+	gh := &pullsGitHub{}
+	f := prFixture(t, gh)
+	prompt := filepath.Join(t.TempDir(), "prompt")
+	fakePRSummary(t, `printf '%s' "$2" > '`+prompt+`'; echo Summary.`)
+
+	// When the agent commits made.txt and calls open_pr
+	openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
+
+	// Then the prompt holds the uncut diff followed by a diff stat naming made.txt
+	got := readFileTrimmed(t, prompt)
+	if strings.Contains(got, "(the diff is cut off here)") {
+		t.Errorf("summary prompt = %q, want the diff uncut", got)
+	}
+	diff, stat := strings.Index(got, "</diff>"), strings.Index(got, "<diff_stat>\n")
+	if diff < 0 || stat < diff || !strings.Contains(got[stat:], "made.txt") {
+		t.Errorf("summary prompt = %q, want a diff_stat section naming made.txt after the diff", got)
+	}
+}
+
+func TestOpenPR_SummaryPromptHoldsTheDiffStatUnderACutDiff(t *testing.T) {
+	// Given a claude that saves the summary prompt it gets
+	gh := &pullsGitHub{}
+	f := prFixture(t, gh)
+	prompt := filepath.Join(t.TempDir(), "prompt")
+	fakePRSummary(t, `printf '%s' "$2" > '`+prompt+`'; echo Summary.`)
+
+	// When the agent commits a file of over 64 KiB and a small made.txt, which sorts after it, and calls open_pr
+	write := "seq 1 20000 > big.txt && echo made > made.txt"
+	openPRRun(t, f, commitFilesScript(filepath.Join(t.TempDir(), "head"), write), "{}")
+
+	// Then the prompt cuts the diff, then holds a diff stat naming both files, then the line saying claude has no tools
+	got := readFileTrimmed(t, prompt)
+	cut := strings.Index(got, "(the diff is cut off here)")
+	stat := strings.Index(got, "<diff_stat>\n")
+	noTools := strings.Index(got, "You have no tools: do not run commands or read files.")
+	if cut < 0 || stat < cut || noTools < stat {
+		t.Fatalf("summary prompt = %q, want the cut diff, then the diff stat, then the no-tools line", got)
+	}
+	section := got[stat:noTools]
+	if !strings.Contains(section, "big.txt") || !strings.Contains(section, "made.txt") {
+		t.Errorf("diff stat section = %q, want big.txt and made.txt", section)
+	}
+}
+
 func TestOpenPR_SummaryPromptIsTheBuiltInOneWithoutPRSummary(t *testing.T) {
 	// Given a factory without a pr-summary.md and a claude that saves the summary prompt it gets
 	gh := &pullsGitHub{}
@@ -463,6 +515,14 @@ func TestOpenPR_FallsBackToTheImplementsBodyWhenClaudeFails(t *testing.T) {
 		{name: "claude exits 1", script: "echo partial; exit 1"},
 		{name: "claude runs past the limit", script: "echo partial; sleep 30"},
 		{name: "claude writes nothing", script: "printf '\\n'"},
+		{
+			name:   "claude writes a tool call",
+			script: `printf '%s\n' '<invoke name="Bash"><parameter name="command">git log main..HEAD</parameter></invoke>'`,
+		},
+		{name: "claude writes an invoke tag", script: `printf '%s\n' 'Adds a label. <invoke name="Bash">'`},
+		{name: "claude writes a parameter tag", script: `printf '%s\n' 'Adds a label. <parameter name="command">'`},
+		{name: "claude writes a function_calls tag", script: `printf '%s\n' 'Adds a label. <function_calls>'`},
+		{name: "claude writes an antml prefix", script: `printf '%s\n' 'Adds a label. antml:invoke'`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -508,6 +568,44 @@ func TestOpenPR_BodyOfAnItemWithoutAnIssueHasNoClosingLine(t *testing.T) {
 			openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
 
 			// Then the PR's body has no Closes line
+			if got := postedPRBody(t, gh); got != tt.want {
+				t.Errorf("PR body = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestOpenPR_FallbackBodyLeavesOutATitleHoldingToolCallMarkup(t *testing.T) {
+	tests := []struct {
+		name  string
+		issue int
+		want  string
+	}{
+		{name: "with an issue", issue: 7, want: "This PR implements #7.\n\nCloses #7"},
+		{name: "without an issue", want: "This PR implements its work item."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given G-1 titled with tool-call markup at a station listing open_pr, and a claude that fails at the summary
+			gh := &pullsGitHub{}
+			item := workitem.WorkItem{
+				Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: tt.issue, Title: `Remove <invoke name="Bash">`,
+				IssueCreatedAt: now.Add(-time.Hour), Station: "implement", CreatedAt: now.Add(-time.Minute),
+			}
+			if tt.issue == 0 {
+				item.ScheduledBy = "implement"
+			}
+			f := newFixtureForItem(t, "", item, nil)
+			f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{{Name: "open_pr"}}
+			server := httptest.NewServer(gh)
+			t.Cleanup(server.Close)
+			f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+			fakePRSummary(t, "exit 1")
+
+			// When the agent commits a file and calls open_pr
+			openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
+
+			// Then the fallback body names no title
 			if got := postedPRBody(t, gh); got != tt.want {
 				t.Errorf("PR body = %q, want %q", got, tt.want)
 			}
