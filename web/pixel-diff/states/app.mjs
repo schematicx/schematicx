@@ -103,6 +103,7 @@ const LIVE = {
 export const REPLACED = [
   "overview",
   "overview-station",
+  "overview-zoom",
   "work-items",
   "work-items-search",
   "work-items-search-empty",

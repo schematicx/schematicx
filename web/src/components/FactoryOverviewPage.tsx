@@ -57,10 +57,16 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   const [selected, setSelected] = useState<string | null>(boot.station);
   const [view, setView] = useState({ zoom: boot.zoom, x: 0, y: 0 });
   const zoom = view.zoom;
-  // replaceState, so opening and closing panels leaves no trail of history entries for Back to walk through.
+  // replaceState, so zooming and opening and closing panels leave no trail of history entries for Back to walk through.
+  const writeHash = (z: number, station: string | null) =>
+    window.history.replaceState(window.history.state, "", overviewHash(factoryKey, z === 100 ? null : z, station));
   const select = (station: string | null) => {
     setSelected(station);
-    window.history.replaceState(window.history.state, "", overviewHash(factoryKey, zoom === 100 ? null : zoom, station));
+    writeHash(zoom, station);
+  };
+  const setZoom = (next: number, pan: { x: number; y: number } = view) => {
+    setView({ zoom: next, x: pan.x, y: pan.y });
+    writeHash(next, selected);
   };
   const liveNames = useMemo(() => new Set([...stations.map((s) => s.name), final.name]), [stations, final]);
   const { shownLayout } = useFactoryLayout(factoryKey, api, liveNames, false);
@@ -76,8 +82,6 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
     document.addEventListener("keydown", clearOnEscape);
     return () => document.removeEventListener("keydown", clearOnEscape);
   });
-  const setZoom = (next: number | ((z: number) => number)) =>
-    setView((v) => ({ ...v, zoom: typeof next === "function" ? next(v.zoom) : next }));
   const canvasRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -134,7 +138,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   const fit = () => {
     const width = canvasRef.current?.clientWidth ?? 0;
     const fitted = width <= 0 ? 100 : clampZoom(Math.min(100, Math.floor(((width - MAP_LEFT * 2) / map.width) * 100)));
-    setView({ zoom: fitted, x: 0, y: 0 });
+    setZoom(fitted, { x: 0, y: 0 });
   };
   return (
     <div className="page" data-testid="page-overview">
@@ -273,9 +277,9 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
         <ZoomControl
           zoom={zoom}
           className={selectedCard ? "with-panel" : undefined}
-          onMinus={() => setZoom((z) => clampZoom(z - ZOOM_STEP))}
+          onMinus={() => setZoom(clampZoom(zoom - ZOOM_STEP))}
           onReset={() => setZoom(100)}
-          onPlus={() => setZoom((z) => clampZoom(z + ZOOM_STEP))}
+          onPlus={() => setZoom(clampZoom(zoom + ZOOM_STEP))}
           onFit={fit}
         />
       </div>
