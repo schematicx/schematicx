@@ -286,14 +286,14 @@ const CLOSED: WorkItem = workItem({
 });
 
 // A variation of the world that the prototype reaches only by simulation; each but `held-running`, `run-started` and
-// `spawns` has a pixel-diff state. The three `spawns-*` scenes vary minimal's #12, `empty` empties every floor, the
-// others core.
+// `spawns` has a pixel-diff state. The three `spawns-*` scenes vary minimal's #12, `empty` empties every floor,
+// `one-floor` lists only core, the others core.
 export type Scene =
   | "every" | "spec-pr" | "done" | "between" | "long" | "prs-only" | "overview" | "held" | "held-running" | "closed" | "layout" | "layout-moved" | "agents" | "run-started" | "spawns"
-  | "spawns-running" | "spawns-queued" | "spawns-back" | "empty" | "go-floors";
+  | "spawns-running" | "spawns-queued" | "spawns-back" | "empty" | "go-floors" | "one-floor";
 export const SCENES: readonly Scene[] = [
   "every", "spec-pr", "done", "between", "long", "prs-only", "overview", "held", "held-running", "closed", "layout", "layout-moved", "agents", "run-started", "spawns",
-  "spawns-running", "spawns-queued", "spawns-back", "empty", "go-floors",
+  "spawns-running", "spawns-queued", "spawns-back", "empty", "go-floors", "one-floor",
 ];
 
 // The five open work items of design 04: #42, #140, #39, #118 and #135.
@@ -343,6 +343,7 @@ function withScene(workItems: WorkItem[], scene: Scene): WorkItem[] {
     case "spawns-queued":
     case "spawns-back":
     case "go-floors":
+    case "one-floor":
       return workItems;
     case "overview":
       return workItems.filter((t) => OVERVIEW_OPEN.includes(t.id));
@@ -541,7 +542,10 @@ export function snapshot(scenes: readonly Scene[], pageStart: number, factory = 
 }
 
 /** The factories `GET /api/factories` lists in a world varied by `scenes`. */
-export const factoriesOf = (scenes: readonly Scene[]): Factory[] => (scenes.includes("go-floors") ? GO_FACTORIES : FACTORIES);
+export function factoriesOf(scenes: readonly Scene[]): Factory[] {
+  if (scenes.includes("go-floors")) return GO_FACTORIES;
+  return scenes.includes("one-floor") ? FACTORIES.filter((f) => f.key === "core") : FACTORIES;
+}
 
 /** The fields of `POST /api/factories/{key}/work-items`. */
 export interface StartRequest {

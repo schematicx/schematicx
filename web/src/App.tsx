@@ -568,11 +568,11 @@ function Page({ api, lists, route, usage, activityBack, buildingBack, buildingVi
     if (isBuilding(window.location.hash)) {
       const factories = lists.factories;
       if (!factories.answer && !factories.offline) return null;
-      if ((factories.answer?.factories.length ?? 0) >= 2) return <BuildingPage lists={lists} viewport={buildingViewport} />;
+      if ((factories.answer?.factories.length ?? 0) > 0) return <BuildingPage lists={lists} viewport={buildingViewport} />;
     }
     const factory = overviewRouteFromHash(window.location.hash)?.factory ?? null;
     if (factory !== null) return <Floor key={factory} api={api} lists={lists} factoryKey={factory} buildingBack={buildingBack} />;
-    // An address without a factory, with fewer than two of them or in edit mode, shows the first factory's floor.
+    // Edit mode without a factory edits the first factory's floor; with no factories, or offline, there is no floor.
     const { answer, offline } = lists.factories;
     if (!answer) return offline ? <OfflineBanner /> : null;
     const first = answer.factories[0];
@@ -627,7 +627,6 @@ const openWorkItemFromBuilding = (_floor: string, id: string) => {
   window.location.hash = workItemFromOverviewHash(id, "building");
 };
 
-// Shown for two or more factories; with one, #overview is that factory's map.
 function BuildingPage({ lists, viewport }: { lists: Lists; viewport: RefObject<Viewport | null> }) {
   const { answer, offline } = lists.workItems;
   const known = lists.factories.answer;
