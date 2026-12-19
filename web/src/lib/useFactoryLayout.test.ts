@@ -94,36 +94,33 @@ describe("useFactoryLayout resetLine", () => {
 });
 
 describe("useFactoryLayout resetLineEnd", () => {
-  it("Given a line with corners and both ends pinned When resetting its start Then keep the corners and the other end and save them", async () => {
+  it("Given a line with corners and both ends pinned When resetting its start Then show and save the reset shape", async () => {
     // Given
     const saved: FactoryLayout = { pos: {}, lines: { "fix>review": bent } };
     const hook = await renderLoaded(saved);
+    const reset: LineShape = { c: [[100, 200]], a0: { side: "r", t: 0.5 }, a1: { side: "l", t: 0.25 } };
 
     // When
-    act(() => hook.result.current.resetLineEnd("fix>review", "a0"));
+    act(() => hook.result.current.resetLineEnd("fix>review", "a0", () => reset));
 
     // Then
-    const kept: LineShape = { c: [[100, 200]], a1: { side: "l", t: 0.25 } };
-    expect(hook.result.current.layout?.lines["fix>review"]).toEqual(kept);
+    expect(hook.result.current.layout?.lines["fix>review"]).toEqual(reset);
     await waitFor(() =>
-      expect(hook.sent).toEqual([{ method: "PUT", path: "/api/factories/core/layout/lines/fix%3Ereview", body: kept }]),
+      expect(hook.sent).toEqual([{ method: "PUT", path: "/api/factories/core/layout/lines/fix%3Ereview", body: reset }]),
     );
   });
 
-  it("Given a straight line with both ends pinned When resetting its end Then keep the start pinned and save it", async () => {
+  it("Given a straight line with only its end pinned When resetting its end Then forget the line and send a DELETE", async () => {
     // Given
-    const pinned: LineShape = { c: [], a0: { side: "b", t: 0.75 }, a1: { side: "t", t: 0.5 } };
+    const pinned: LineShape = { c: [], a1: { side: "t", t: 0.5 } };
     const hook = await renderLoaded({ pos: {}, lines: { "fix>review": pinned } });
 
     // When
-    act(() => hook.result.current.resetLineEnd("fix>review", "a1"));
+    act(() => hook.result.current.resetLineEnd("fix>review", "a1", (shape) => shape));
 
     // Then
-    const kept: LineShape = { c: [], a0: { side: "b", t: 0.75 } };
-    expect(hook.result.current.layout?.lines["fix>review"]).toEqual(kept);
-    await waitFor(() =>
-      expect(hook.sent).toEqual([{ method: "PUT", path: "/api/factories/core/layout/lines/fix%3Ereview", body: kept }]),
-    );
+    expect(hook.result.current.layout).toBeNull();
+    await waitFor(() => expect(hook.sent).toEqual([{ method: "DELETE", path: "/api/factories/core/layout/lines/fix%3Ereview" }]));
   });
 
   it("Given no line selected When resetting a line end Then send no request and keep the layout", async () => {
@@ -132,7 +129,7 @@ describe("useFactoryLayout resetLineEnd", () => {
     const hook = await renderLoaded(saved);
 
     // When
-    act(() => hook.result.current.resetLineEnd(null, "a0"));
+    act(() => hook.result.current.resetLineEnd(null, "a0", (shape) => shape));
 
     // Then
     expect(hook.sent).toEqual([]);

@@ -14,7 +14,7 @@ import { clampZoom, DRAG_THRESHOLD, ZOOM_STEP } from "../lib/zoom";
 import { openEditPullRequest, pullRequestLabel, type EditPullRequest, type EditRefusal } from "../lib/openPullRequest";
 import { CARD_H, CARD_W, stationMap, type MapCard } from "../lib/stationMap";
 import { lineHandles, type LineHandle, type Rect } from "../lib/mapLines";
-import { moveEnd, moveSegment, sideMiddles, type FullShape } from "../lib/lineDrag";
+import { moveEnd, moveSegment, resetEnd, sideMiddles, type FullShape } from "../lib/lineDrag";
 import { fetchStationFiles } from "../lib/stationFiles";
 import { clearKeptDraft, readKeptDraft, sameFiles, writeKeptDraft } from "../lib/draftStore";
 import { cleanText } from "../lib/text";
@@ -550,6 +550,13 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
     stopDrag.current = end;
     releaseDrag.current = up;
   };
+  const resetHandleEnd = (which: "a0" | "a1") => {
+    const source = lineArrow ? map.cards.find((c) => c.name === lineArrow.from) : undefined;
+    if (!lineArrow || !lineTarget || !source) return;
+    const a: Rect = { x: source.x, y: source.y, w: CARD_W, h: CARD_H };
+    const b: Rect = { x: lineTarget.x, y: lineTarget.y, w: CARD_W, h: CARD_H };
+    resetLineEnd(selectedLine, which, (shape) => resetEnd(lineArrow.d, a, b, shape, which));
+  };
   const selectedWorkItems = selectedCard ? (openAt.get(selectedCard.name) ?? []) : [];
   const addNewStation = () => {
     if (!draft) return;
@@ -955,7 +962,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
               title={h.kind === "seg" ? HANDLE_TITLE_SEG : HANDLE_TITLE_END}
               style={{ left: h.x, top: h.y }}
               onMouseDown={(e) => startHandleDrag(e, h)}
-              onDoubleClick={h.kind === "seg" ? undefined : () => resetLineEnd(selectedLine, h.kind as "a0" | "a1")}
+              onDoubleClick={h.kind === "seg" ? undefined : () => resetHandleEnd(h.kind as "a0" | "a1")}
             />
           ))}
         </div>

@@ -324,7 +324,7 @@ describe("Factory overview line resetting", () => {
     window.location.hash = "";
   });
 
-  it("Given a line shaped at both ends When one end handle is double-clicked Then a PUT keeps the other end and the bends", async () => {
+  it("Given a line shaped at both ends When one end handle is double-clicked Then a PUT keeps the other end and the bends and sends the automatic start", async () => {
     // Given
     const fetcher = server({ "merge>build": SHAPED });
     await mountSelected(fetcher);
@@ -336,7 +336,8 @@ describe("Factory overview line resetting", () => {
     // Then
     await waitFor(() => expect(calls(fetcher, "PUT")).toHaveLength(1));
     expect(calls(fetcher, "PUT")[0]![0]).toBe("/api/factories/core/layout/lines/merge%3Ebuild");
-    expect(sent(fetcher)).toEqual({ c: SHAPED.c, a1: SHAPED.a1 });
+    // The automatic start of merge for a first bend at (355,500) is its bottom side at 0.5.
+    expect(sent(fetcher)).toEqual({ c: SHAPED.c, a0: { side: "b", t: 0.5 }, a1: SHAPED.a1 });
     expect(calls(fetcher, "DELETE")).toHaveLength(0);
     expect(resetLine().disabled).toBe(false);
   });
@@ -417,7 +418,7 @@ describe("Factory overview line resetting", () => {
     await waitFor(() => expect(screen.queryByTestId("fe-line-reset-error")).toBeNull());
   });
 
-  it("Given a line shaped at both ends with bends When the a1 end handle is double-clicked Then a PUT keeps a0 and the bends and the line stays shaped", async () => {
+  it("Given a line shaped at both ends with bends When the a1 end handle is double-clicked Then a PUT keeps a0 and the bends with the automatic end and the line stays shaped", async () => {
     // Given
     const fetcher = server({ "merge>build": SHAPED });
     await mountSelected(fetcher);
@@ -429,7 +430,7 @@ describe("Factory overview line resetting", () => {
     // Then
     await waitFor(() => expect(calls(fetcher, "PUT")).toHaveLength(1));
     expect(calls(fetcher, "PUT")[0]![0]).toBe("/api/factories/core/layout/lines/merge%3Ebuild");
-    expect(sent(fetcher)).toEqual({ c: SHAPED.c, a0: SHAPED.a0 });
+    expect(sent(fetcher)).toEqual({ c: SHAPED.c, a0: SHAPED.a0, a1: { side: "r", t: 0.5 } });
     expect(calls(fetcher, "DELETE")).toHaveLength(0);
     // The automatic end of build for a last bend at (950,251) is its right side at 0.5, the end that was saved.
     expect(edgeD()).toBe(SHAPED_D);
@@ -438,7 +439,7 @@ describe("Factory overview line resetting", () => {
     expect(resetLine().disabled).toBe(false);
   });
 
-  it("Given a line with bends and only its end shaped When that end handle is double-clicked Then a PUT carries only the bends and no DELETE is sent", async () => {
+  it("Given a line with bends and only its end shaped When that end handle is double-clicked Then a PUT carries the bends with both automatic ends and no DELETE is sent", async () => {
     // Given
     const fetcher = server({ "merge>build": { c: SHAPED.c, a1: SHAPED.a1 } });
     await mountSelected(fetcher);
@@ -449,7 +450,7 @@ describe("Factory overview line resetting", () => {
 
     // Then
     await waitFor(() => expect(calls(fetcher, "PUT")).toHaveLength(1));
-    expect(sent(fetcher)).toEqual({ c: SHAPED.c });
+    expect(sent(fetcher)).toEqual({ c: SHAPED.c, a0: { side: "b", t: 0.5 }, a1: { side: "r", t: 0.5 } });
     expect(calls(fetcher, "DELETE")).toHaveLength(0);
   });
 

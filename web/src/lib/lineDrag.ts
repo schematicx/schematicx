@@ -1,5 +1,5 @@
-import type { LayoutEnd, LayoutSide } from "../types";
-import { anchor, build, corners, dedupe, pointsOf, score, sideOf, type Pt, type Rect } from "./mapLines";
+import type { LayoutEnd, LayoutSide, LineShape } from "../types";
+import { anchor, autoEnd, build, corners, dedupe, pointsOf, score, sideOf, type Pt, type Rect } from "./mapLines";
 
 /** A line with both ends chosen: what the server stores for a shaped line. */
 export interface FullShape {
@@ -112,4 +112,19 @@ export function moveEnd(d: string, a: Rect, b: Rect, which: "a0" | "a1", dx: num
   const moved: FullShape = which === "a0" ? { ...shape, a0: end } : { ...shape, a1: end };
   if (score(build(a, b, moved.c, moved.a0, moved.a1), a, b) < BLOCKED) return moved;
   return { ...moved, c: corners(a, b, moved.a0, moved.a1) };
+}
+
+/**
+ * The line drawn as `d` with its `which` end back where an automatic line meets the station, keeping its bends and other end.
+ * A missing other end is filled the same way, as a stored line has both ends.
+ */
+export function resetEnd(d: string, a: Rect, b: Rect, shape: LineShape, which: "a0" | "a1"): FullShape {
+  const bends = shape.c.length > 0 ? shape.c.map(([x, y]) => ({ x, y })) : pathPoints(d).pts.slice(1, -1);
+  const start = autoEnd(a, bends[0]!, bends[1] ?? null);
+  const end = autoEnd(b, bends[bends.length - 1]!, bends[bends.length - 2] ?? null);
+  return {
+    c: shape.c,
+    a0: which === "a0" || !shape.a0 ? start : shape.a0,
+    a1: which === "a1" || !shape.a1 ? end : shape.a1,
+  };
 }

@@ -55,7 +55,7 @@ describe("a floor's editor in the app", () => {
     // Then
     const message = await screen.findByTestId("fe-refusal-message");
     expect(message.textContent).toBe(
-      "the factory 'core' has an open edit pull request: #13 https://github.com/acathorp/factory-definitions/pull/13; merge or close it first",
+      "the factory 'core' has an open edit pull request: #13 https://github.com/acme/factory-definitions/pull/13; merge or close it first",
     );
   });
 });

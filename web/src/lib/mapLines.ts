@@ -113,7 +113,8 @@ function exitPoints(n: Rect, a: LayoutEnd, c: Pt): Pt[] {
 }
 
 /** The side an end uses when nobody chose one: the shortest clean way to the first corner. */
-function autoEnd(n: Rect, c: Pt, prev: Pt | null): LayoutEnd {
+/** Where an automatic line meets station `n` when its nearest bend is `c` and the bend before that `prev`. */
+export function autoEnd(n: Rect, c: Pt, prev: Pt | null): LayoutEnd {
   const clamp = (v: number) => Math.max(0.14, Math.min(0.86, v));
   const ty = clamp((c.y - n.y) / n.h);
   const tx = clamp((c.x - n.x) / n.w);

@@ -450,7 +450,7 @@ function layoutOf(key: string, scenes: readonly OldScene[]): FactoryLayout {
 }
 
 // The old world's definition repo, where an edit opens its pull request.
-const DEFINITIONS_REPO = "https://github.com/acathorp/factory-definitions";
+const DEFINITIONS_REPO = "https://github.com/acme/factory-definitions";
 
 // A factory's stored layout as the layout routes answer it: a PUT of the whole, of one position or of one line's shape
 // stores it for later GETs, and a DELETE of the whole or of one line forgets it.

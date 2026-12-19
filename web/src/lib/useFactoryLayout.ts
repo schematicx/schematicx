@@ -112,16 +112,19 @@ export function useFactoryLayout(factoryKey: string, api: LayoutApi, liveNames: 
     setLineError((current) => (current?.key === selectedLine ? null : current));
     withoutLine(selectedLine);
   };
-  const resetLineEnd = (selectedLine: string | null, which: "a0" | "a1") => {
+  const resetLineEnd = (selectedLine: string | null, which: "a0" | "a1", reset: (shape: LineShape) => LineShape) => {
     if (selectedLine === null) return;
     const current = layout?.lines[selectedLine];
     if (!current || !current[which]) return;
-    const next: LineShape = { c: current.c };
     const other = which === "a0" ? "a1" : "a0";
-    if (current[other]) next[other] = current[other];
     setLineResetFailed(false);
-    if (next.c.length === 0 && !next.a0 && !next.a1) withoutLine(selectedLine);
-    else setLayout((prev) => (prev ? { pos: prev.pos, lines: { ...prev.lines, [selectedLine]: next } } : prev));
+    if (current.c.length === 0 && !current[other]) {
+      withoutLine(selectedLine);
+      void saveLineShape(selectedLine, { c: [] });
+      return;
+    }
+    const next = reset(current);
+    setLayout((prev) => (prev ? { pos: prev.pos, lines: { ...prev.lines, [selectedLine]: next } } : prev));
     void saveLineShape(selectedLine, next);
   };
   const flushed = useRef(new Set<string>());
