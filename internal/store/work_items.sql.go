@@ -199,3 +199,24 @@ func (q *Queries) SetLastTick(ctx context.Context, arg SetLastTickParams) error 
 	)
 	return err
 }
+
+const setWorkItemIssueText = `-- name: SetWorkItemIssueText :exec
+UPDATE work_items SET title = ?, body = ? WHERE letter = ? AND number = ?
+`
+
+type SetWorkItemIssueTextParams struct {
+	Title  string
+	Body   string
+	Letter string
+	Number int64
+}
+
+func (q *Queries) SetWorkItemIssueText(ctx context.Context, arg SetWorkItemIssueTextParams) error {
+	_, err := q.db.ExecContext(ctx, setWorkItemIssueText,
+		arg.Title,
+		arg.Body,
+		arg.Letter,
+		arg.Number,
+	)
+	return err
+}

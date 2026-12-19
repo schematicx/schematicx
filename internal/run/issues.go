@@ -24,6 +24,12 @@ type IssueLister interface {
 	ListIssues(ctx context.Context, repo, state, label string, limit int) ([]github.Issue, error)
 }
 
+// IssueReader reads one GitHub issue; *github.Client is one.
+type IssueReader interface {
+	// Issue returns issue number of repo (owner/repo) as GitHub has it now.
+	Issue(ctx context.Context, repo string, number int) (github.Issue, error)
+}
+
 var issueStates = []string{"open", "closed", "all"}
 
 var listIssuesTool = mcpTool{

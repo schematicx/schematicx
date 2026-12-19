@@ -114,6 +114,17 @@ func (s *Store) SetLastTick(ctx context.Context, factory, station, repo string, 
 	return nil
 }
 
+// SetWorkItemIssueText replaces the stored issue title and body of work item letter-number; the branch keeps its name.
+func (s *Store) SetWorkItemIssueText(ctx context.Context, letter string, number int, title, body string) error {
+	err := New(s.writer).SetWorkItemIssueText(ctx, SetWorkItemIssueTextParams{
+		Title: title, Body: body, Letter: letter, Number: int64(number),
+	})
+	if err != nil {
+		return fmt.Errorf("set issue text of %s-%d: %w", letter, number, err)
+	}
+	return nil
+}
+
 // ListWorkItems returns every work item, newest admission first.
 func (s *Store) ListWorkItems(ctx context.Context) ([]workitem.WorkItem, error) {
 	rows, err := New(s.reader).ListWorkItems(ctx)
