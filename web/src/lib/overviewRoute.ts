@@ -66,6 +66,11 @@ export function overviewRouteFromHash(hash: string): OverviewRoute | null {
   };
 }
 
+/** The hash of the building: `#overview` when fitted (`zoom` null), else `#overview/zoom=<percent>`, also at 100. */
+export function buildingHash(zoom: number | null): string {
+  return zoom === null ? "#overview" : `#overview/zoom=${zoom}`;
+}
+
 /**
  * The hash of the map of a factory, or of the first factory when `factory` is null, at `zoom` when it is set, with the
  * panel of `station` open when it is set, and in edit mode when `edit` is set.

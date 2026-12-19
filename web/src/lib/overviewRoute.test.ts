@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { overviewHash, overviewRouteFromHash } from "./overviewRoute";
+import { buildingHash, overviewHash, overviewRouteFromHash } from "./overviewRoute";
 
 describe("overviewRouteFromHash", () => {
   it("Given a hash without a factory segment When parsed Then the factory is null", () => {
@@ -128,6 +128,32 @@ describe("overviewRouteFromHash zoom", () => {
 
     // Then
     expect(route?.zoom).toBeNull();
+  });
+});
+
+describe("buildingHash", () => {
+  it("Given a fitted building When the hash is built Then it is #overview without a zoom segment", () => {
+    // Given a fitted building, which has no zoom
+    const zoom = null;
+
+    // When the hash is built
+    const hash = buildingHash(zoom);
+
+    // Then it is #overview
+    expect(hash).toBe("#overview");
+  });
+
+  it.each([100, 130])("Given a zoom of %i When the hash is built and parsed Then it is #overview/zoom=%i and reads back the zoom", (zoom) => {
+    // Given the hash of the building at the zoom
+    const hash = buildingHash(zoom);
+
+    // When it is parsed
+    const route = overviewRouteFromHash(hash);
+
+    // Then it names the zoom and no factory
+    expect(hash).toBe(`#overview/zoom=${zoom}`);
+    expect(route?.factory).toBeNull();
+    expect(route?.zoom).toBe(zoom);
   });
 });
 

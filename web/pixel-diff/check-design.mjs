@@ -48,6 +48,7 @@ const PORTED = [
   "overview-lift",
   "overview-station",
   "overview-station-bottom",
+  "overview-zoom",
   "issues",
   "issues-need",
   "issues-failed",
