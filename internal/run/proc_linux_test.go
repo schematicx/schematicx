@@ -105,3 +105,29 @@ func TestRunOnce_LeavesAProcessInAFolderThatOnlySharesTheWorktreesNamePrefix(t *
 		t.Errorf("process %d in %s was stopped, want it running", pid, sibling)
 	}
 }
+
+func TestRunOnce_StopsAProcessInAWritingSpawnsCheckoutThatKeepsItsEdits(t *testing.T) {
+	// Given G-1 at build, which spawns an implement agent that leaves label.txt uncommitted and starts a sleep in its
+	// own session working in its checkout
+	f := newFixture(t, "")
+	withWritingSpawns(t, f)
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "pid")
+	writingSpawnClaude(t, dir, "echo Save > label.txt\npwd > '"+dir+"/checkout'\n"+
+		startDetachedSleepScript(".", pidFile)+"\nfinish_ok")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the sleep is gone and the checkout still holds label.txt
+	pid := readPid(t, pidFile)
+	if !waitUntilGone(t, pid) {
+		t.Errorf("process %d in the spawn's checkout is still running after the run", pid)
+	}
+	if content, err := os.ReadFile(filepath.Join(readNote(t, dir, "checkout"), "label.txt")); err != nil ||
+		string(content) != "Save\n" {
+		t.Errorf("label.txt in the spawn's checkout = %q, %v; want Save kept", content, err)
+	}
+}

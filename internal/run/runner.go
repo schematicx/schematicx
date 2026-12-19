@@ -928,6 +928,8 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		}
 		if !box.hasAsked() && !keepsWork {
 			r.gitRemoveWorktree(ctx, repo.Path, worktree, log)
+		} else {
+			killProcessesIn(worktree, log)
 		}
 	}()
 
@@ -1519,9 +1521,17 @@ type addition struct {
 }
 
 // clearLeftoverFolder removes the folder at worktree when git in clone doesn't know it as a worktree, such as one a
-// leftover process recreated, since git worktree add refuses a non-empty path. A registered worktree is kept.
+// leftover process recreated, since git worktree add refuses a non-empty path. A registered worktree, and anything
+// at the path that is not a folder, is kept.
 func (r *Runner) clearLeftoverFolder(ctx context.Context, clone, worktree string, log *slog.Logger) error {
-	if _, err := os.Lstat(worktree); errors.Is(err, fs.ErrNotExist) {
+	info, err := os.Lstat(worktree)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("stat worktree path: %w", err)
+	}
+	if !info.IsDir() {
 		return nil
 	}
 	out, err := git(ctx, clone, "worktree", "list", "--porcelain")

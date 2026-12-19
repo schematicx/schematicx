@@ -244,6 +244,33 @@ func TestRunOnce_RemovesALeftoverFolderAtTheWorktreePathAndAddsTheWorktree(t *te
 	}
 }
 
+func TestRunOnce_KeepsAFileThatIsAtTheWorktreePath(t *testing.T) {
+	// Given a regular file, not a folder, at G-1's worktree path
+	f := newFixture(t, "")
+	file := filepath.Join(f.home, "worktrees", "G-1")
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("notes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fakeClaude(t, "true")
+
+	// When the runner runs G-1
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run failed adding the worktree and the file is still there
+	d := detail(t, f.store)
+	if d.Run.Status != run.Failed || !strings.HasPrefix(d.Run.FailureReason, "Could not add a git worktree for G-1") {
+		t.Errorf("run = %+v, want failed adding the worktree", d.Run)
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "notes" {
+		t.Errorf("file = %q, %v, want it kept", data, err)
+	}
+}
+
 func TestRetry_EndsDoneAfterRecordingTheNewBranchFailedOnce(t *testing.T) {
 	// Given a store whose first record of a made branch fails, and a claude that succeeds
 	var calls atomic.Int32
@@ -312,10 +339,11 @@ func TestRetry_EndsDoneAfterAFailedAddIntoAnEmptyFolderAtTheWorktreePath(t *test
 }
 
 func TestRunOnce_StopsABackgroundProcessTheAgentLeftBehind(t *testing.T) {
-	// Given a claude that starts a background sleep, then finishes and exits as usual
+	// Given a claude that starts a background sleep working outside its worktree, then finishes and exits as usual
 	f := newFixture(t, "")
-	pidFile := filepath.Join(t.TempDir(), "child")
-	fakeClaude(t, "sleep 300 >/dev/null 2>&1 & echo $! > '"+pidFile+"'")
+	outside := t.TempDir()
+	pidFile := filepath.Join(outside, "child")
+	fakeClaude(t, "(cd '"+outside+"' && exec sleep 300 >/dev/null 2>&1) & echo $! > '"+pidFile+"'")
 	t.Cleanup(func() {
 		if pid, err := os.ReadFile(pidFile); err == nil {
 			_ = exec.CommandContext(context.Background(), "kill", "-9", strings.TrimSpace(string(pid))).Run()

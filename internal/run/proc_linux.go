@@ -13,12 +13,14 @@ import (
 )
 
 // killProcessesIn SIGKILLs every process other than this one whose working directory is dir or below it. Tools an
-// agent runs may leave its process group, and would otherwise go on writing into dir after it is removed.
+// agent runs may leave its process group, and would otherwise go on writing into dir after it is removed. A symbolic
+// link at dir is not followed, so the processes of the folder it points to are left alone.
 func killProcessesIn(dir string, log *slog.Logger) {
-	root, err := filepath.EvalSymlinks(dir)
+	parent, err := filepath.EvalSymlinks(filepath.Dir(dir))
 	if err != nil {
-		root = filepath.Clean(dir)
+		parent = filepath.Dir(dir)
 	}
+	root := filepath.Join(parent, filepath.Base(dir))
 	prefix := strings.TrimSuffix(root, string(filepath.Separator)) + string(filepath.Separator)
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
