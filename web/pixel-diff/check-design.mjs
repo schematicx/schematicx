@@ -41,8 +41,6 @@ const KNOWN_DRIFT = {
 
 // Limits for app.html's states only, for a name that is also on PORTED, whose old-client state keeps the normal limit.
 const APP_ONLY_DRIFT = {
-  // The old floor page draws Go's design's factory map with its own layout, cards and station panel (1.194% locally).
-  "overview-station": 1.8,
   // The old floor page draws Go's design's factory map at 80% with its own layout and cards (0.601% locally).
   "overview-zoom": 0.91,
 };
@@ -65,6 +63,7 @@ const PORTED = [
   "search-empty",
   "floor-bugs",
   "overview-core",
+  "overview-core-station",
   "issues",
   "issues-need",
   "issues-failed",
@@ -119,8 +118,8 @@ const PORTED = [
 ];
 
 // Names on PORTED whose app.html state of the same name is a different screen (the factory map), so it is still compared
-// against app.html until the old floor's station panel and zoom are ported.
-const STILL_ON_APP = ["overview-station", "overview-zoom"];
+// against app.html until the old floor's zoom is ported.
+const STILL_ON_APP = ["overview-zoom"];
 
 const { values } = parseArgs({ options: { reference: { type: "string" }, ported: { type: "string" }, "old-states": { type: "string" }, out: { type: "string" } } });
 const comparePath = path.join(here, "compare.mjs");

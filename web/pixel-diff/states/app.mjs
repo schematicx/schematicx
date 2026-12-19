@@ -19,7 +19,6 @@ export const EXPECT = {
   "work-item-long-output": "work-item-output",
   "offline-banner": "offline-banner",
   overview: "page-overview",
-  "overview-station": "station-panel",
   "overview-zoom": "page-overview",
   "overview-empty": "page-overview",
   "work-item-from-overview": "crumb-factory",
@@ -103,6 +102,7 @@ const LIVE = {
 // and chat pages and its factory map, so these states of the design no longer describe the client.
 export const REPLACED = [
   "overview",
+  "overview-station",
   "work-items",
   "work-items-search",
   "work-items-search-empty",

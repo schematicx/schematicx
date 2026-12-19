@@ -69,4 +69,41 @@ describe("a floor's map in the app", () => {
     // Then
     expect(window.location.hash).toBe("#overview");
   });
+  it("Given #overview/factory=core/station=review When the app opens Then Review's panel shows its title and its work items", async () => {
+    // Given
+    const hash = "#overview/factory=core/station=review";
+
+    // When
+    renderOldWorld(hash);
+
+    // Then
+    const panel = await screen.findByTestId("station-panel");
+    await waitFor(() => expect(within(panel).getByTestId("station-panel-row-C-118").textContent).toContain("C-118"));
+    expect(panel.querySelector(".panel-name")?.textContent).toBe("Review");
+  });
+
+  it("Given #overview/factory=core/station=nosuch When the app opens Then no panel opens and the map still renders", async () => {
+    // Given
+    const hash = "#overview/factory=core/station=nosuch";
+
+    // When
+    renderOldWorld(hash);
+
+    // Then
+    await screen.findByTestId("station-review");
+    expect(screen.queryByTestId("station-panel")).toBeNull();
+    expect(screen.getByTestId("fe-map")).toBeTruthy();
+  });
+
+  it("Given core's floor When Review's card is clicked Then its panel's hash is written", async () => {
+    // Given
+    renderOldWorld("#overview/factory=core");
+    const review = await screen.findByTestId("station-review");
+
+    // When
+    fireEvent.click(review);
+
+    // Then
+    expect(window.location.hash).toBe("#overview/factory=core/station=review");
+  });
 });

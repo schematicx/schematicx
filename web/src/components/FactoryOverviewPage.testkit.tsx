@@ -10,7 +10,10 @@ import { FactoryOverviewPage } from "./FactoryOverviewPage";
 
 export const setupOverview = () => {
   beforeEach(() => localStorage.clear());
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    window.location.hash = "";
+  });
 };
 
 /** Core's floor of the old world on `scenes`: its graph and its work items as Go's list sends them. */

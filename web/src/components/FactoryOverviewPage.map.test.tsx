@@ -384,6 +384,34 @@ describe("Factory overview page", () => {
     expect(screen.queryByTestId("station-panel")).toBeNull();
   });
 
+  it("Given Triage starting on an issue label and by hand When its card is clicked Then the panel lists both under Starts on", () => {
+    // Given
+    mount(worldSnapshot(["overview"]));
+
+    // When
+    fireEvent.click(station("triage"));
+
+    // Then
+    expect([screen.getByTestId("station-panel-trigger-0").textContent, screen.getByTestId("station-panel-trigger-1").textContent]).toEqual([
+      "issuefactory:triage",
+      "manual",
+    ]);
+  });
+
+  it("Given core's map zoomed to 80% When Review's card is clicked and then closed Then the hash keeps the zoom and drops the station", () => {
+    // Given
+    window.location.hash = "#overview/factory=core/zoom=80";
+    mount(worldSnapshot(["overview"]));
+
+    // When
+    fireEvent.click(station("review"));
+    const opened = window.location.hash;
+    fireEvent.click(screen.getByTestId("station-panel-close"));
+
+    // Then
+    expect([opened, window.location.hash]).toEqual(["#overview/factory=core/zoom=80/station=review", "#overview/factory=core/zoom=80"]);
+  });
+
   it("Given a station with no tickets When its card is clicked Then the panel shows an empty message", () => {
     // Given
     const snapshot = withTickets(at("spec", 1, "idle"));
