@@ -100,6 +100,23 @@ describe("Factory overview edit mode", () => {
       expect(screen.getByTestId("fe-done")).toBeTruthy();
     });
 
+    it("Given Open pull request waiting for the server When the time limit is changed again Then the draft keeps the sent value", async () => {
+      // Given
+      let answer: (r: Response) => void = () => {};
+      const fetcher = prFetcher(() => new Promise<Response>((resolve) => (answer = resolve)));
+      await editReview(fetcher);
+      fireEvent.click(openButton());
+      await waitFor(() => expect(submitted(fetcher)).toHaveLength(1));
+
+      // When
+      fireEvent.change(screen.getByTestId("fe-time_limit"), { target: { value: "90m" } });
+
+      // Then
+      expect((screen.getByTestId("fe-time_limit") as HTMLInputElement).value).toBe("45m");
+      answer({ ok: false, status: 500, json: async () => ({ error: "down" }) } as Response);
+      await waitFor(() => expect(openButton().disabled).toBe(false));
+    });
+
     it("Given one changed station When Open pull request is clicked Then the changed file is sent and the pull request is reported", async () => {
       // Given
       const onOpened = vi.fn();

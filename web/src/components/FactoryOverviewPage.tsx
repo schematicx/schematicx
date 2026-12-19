@@ -135,6 +135,12 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   draftsRef.current = drafts;
   const loadedRef = useRef(loaded);
   loadedRef.current = loaded;
+  // Set at once, unlike state, so a change made while the edit is being sent is refused and never silently dropped.
+  const sendingRef = useRef(false);
+  const editDraft = (change: (files: StationFiles) => StationFiles) => {
+    if (sendingRef.current) return;
+    setDrafts((all) => (all[factoryKey] ? { ...all, [factoryKey]: change(all[factoryKey]) } : all));
+  };
   // The page stays mounted when the address names another floor, so that floor's route is read here.
   if (boot.key !== factoryKey) {
     const next = bootRoute(factoryKey);
@@ -339,7 +345,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   const commitRaw = (name: string, text: string): StationTextError | null => {
     const parsed = parseStation(text);
     if ("error" in parsed) return parsed.error;
-    setDrafts((all) => (all[factoryKey] ? { ...all, [factoryKey]: replaceStation(all[factoryKey], name, parsed.frontMatter, parsed.prompt) } : all));
+    editDraft((files) => replaceStation(files, name, parsed.frontMatter, parsed.prompt));
     return null;
   };
   const changed = changedStationCount(drafts[factoryKey], loaded[factoryKey]);
@@ -572,7 +578,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   };
   const selectedWorkItems = selectedCard ? (openAt.get(selectedCard.name) ?? []) : [];
   const addNewStation = () => {
-    if (!draft) return;
+    if (!draft || sendingRef.current) return;
     const added = addStation(draft, factoryKey);
     setDrafts((all) => ({ ...all, [factoryKey]: added }));
     choose(added.stations[added.stations.length - 1]!.name);
@@ -580,9 +586,11 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   const openPullRequest = async () => {
     const body = draft && loadedFiles ? editBody(draft, loadedFiles) : null;
     if (!body) return;
+    sendingRef.current = true;
     setSending(true);
     setRefusal(null);
     const result = await openEditPullRequest(factoryKey, body, api);
+    sendingRef.current = false;
     setSending(false);
     if (!result.ok) {
       setRefusal(result.refusal);
@@ -604,7 +612,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   };
   const discardDraft = () => {
     setAskDiscard(false);
-    if (!loadedFiles) return;
+    if (!loadedFiles || sendingRef.current) return;
     setDrafts((all) => ({ ...all, [factoryKey]: copyOf(loadedFiles) }));
     setDraftPos((all) => ({ ...all, [factoryKey]: {} }));
     clearKeptDraft(factoryKey);
@@ -989,17 +997,18 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
             onToggleConnect={toggleConnect}
             allTools={allTools}
             onShowAllTools={showAllTools}
-            onChange={(patch) => setDrafts((all) => (all[factoryKey] ? { ...all, [factoryKey]: updateStation(all[factoryKey], selectedCard.name, patch) } : all))}
+            onChange={(patch) => editDraft((files) => updateStation(files, selectedCard.name, patch))}
             raw={raw}
             onTab={changeTab}
             onRawCommit={(text) => commitRaw(selectedCard.name, text)}
             promptEdit={promptEdit}
             onPromptEdit={changePromptEdit}
-            onPromptChange={(prompt) => setDrafts((all) => (all[factoryKey] ? { ...all, [factoryKey]: updatePrompt(all[factoryKey], selectedCard.name, prompt) } : all))}
+            onPromptChange={(prompt) => editDraft((files) => updatePrompt(files, selectedCard.name, prompt))}
             problems={problemsAt(selectedCard.name)}
             onClose={() => choose(null)}
             onDelete={() => {
-              setDrafts((all) => (all[factoryKey] ? { ...all, [factoryKey]: deleteStation(all[factoryKey], selectedCard.name) } : all));
+              if (sendingRef.current) return;
+              editDraft((files) => deleteStation(files, selectedCard.name));
               dropDraftPosition(selectedCard.name);
               choose(null);
             }}
