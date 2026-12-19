@@ -1,9 +1,12 @@
 import type { Answer, RouteTable } from "../lib/strictFetch";
+import { parseStation } from "../lib/stationText";
 import { stationFiles } from "./oldDefinitions";
 import type { StationEdge, StationInfo, StationTrigger } from "../issueTypes";
 import { EDGES, FINAL, MINIMAL_EDGES, MINIMAL_STATIONS, MOVED_LAYOUT, SHAPED_LAYOUT, STATIONS } from "./oldFloors";
 import type {
   AgentWire,
+  EditProblemWire,
+  EditRequest,
   FactoryLayout,
   FactoryMapResponse,
   FactoryStationWire,
@@ -490,16 +493,33 @@ function layoutRoutes(key: string, start: FactoryLayout): RouteTable {
   return routes;
 }
 
-// A factory's station files in Go's format, a dry run that finds nothing, and a save that opens a pull request.
+// The fault Go's loader finds in the changed station files that the old floors' edits can make: a missing next.
+function loaderProblems({ changes }: EditRequest): EditProblemWire[] {
+  return changes.flatMap(({ path, content }): EditProblemWire[] => {
+    const parsed = parseStation(content);
+    if ("error" in parsed || parsed.frontMatter.next !== undefined) return [];
+    const station = path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, "");
+    return [{ file: path, station, key: "next", message: "required key is missing" }];
+  });
+}
+
+// A factory's station files in Go's format and its edits as Go answers them: a dry run finds the loader's problems, a
+// save with problems is refused with 422, and a clean save opens a pull request, then 409 while that one is open.
 function definitionRoutes(key: string): RouteTable {
   const files = stationFiles(key);
   if (files === null) return {};
+  const url = `${DEFINITIONS_REPO}/pull/13`;
+  let opened = false;
   return {
     [`GET /api/factories/${key}/stations`]: { status: 200, body: files },
     [`POST /api/factories/${key}/edits`]: ({ body }) => {
-      const { dryRun } = body as { dryRun: boolean };
-      if (dryRun) return { status: 200, body: { key, problems: [] } };
-      return { status: 201, body: { key, problems: [], pullRequest: 13, url: `${DEFINITIONS_REPO}/pull/13` } };
+      const edit = body as EditRequest;
+      const problems = loaderProblems(edit);
+      if (edit.dryRun) return { status: 200, body: { key, problems } };
+      if (problems.length > 0) return { status: 422, body: { key, problems } };
+      if (opened) return { status: 409, body: { error: `the factory '${key}' has an open edit pull request: #13 ${url}; merge or close it first` } };
+      opened = true;
+      return { status: 201, body: { key, problems: [], pullRequest: 13, url } };
     },
   };
 }
@@ -509,7 +529,7 @@ function definitionRoutes(key: string): RouteTable {
  * open work items, so the building and each floor show the old world's work items at their stations. Each layout is
  * empty, so the maps draw their computed layout, but core's, which is SHAPED_LAYOUT in the `layout` scene and
  * MOVED_LAYOUT in `layout-moved`; the layout routes store what is saved. Core and minimal answer their station files in
- * Go's format (oldDefinitions), their dry runs find nothing and a save opens a pull request.
+ * Go's format (oldDefinitions), and their edits answer as definitionRoutes says.
  */
 export function oldFactoryAnswers(scenes: readonly OldScene[]): RouteTable {
   const items = oldWorkItems(scenes);

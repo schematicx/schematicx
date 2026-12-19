@@ -64,6 +64,16 @@ const KNOWN_DRIFT = {
   // The raw text has no role, workspace or time_limit_minutes and lists tools first (0.288% on the build agents'
   // machine).
   "edit-raw": 0.44,
+  // Go's engine check runs, unlike the old fixture's, and its loader finds only the added station's missing next, so the
+  // menu lacks "The engine check did not run" and 2 of 3 errors; the light theme's shadow follows the shorter menu
+  // (dark 0.452%, light 1.738% on the build agents' machine).
+  "edit-problems": 2.61,
+  // As edit-station, and Go's engine check runs, so no "engine check did not run" note shows (0.603% on the build agents'
+  // machine).
+  "edit-change": 0.91,
+  // Go's minimal is the valid triage, build, review, merge chain with no draft problems; the old fixture's held review
+  // and build only, with 6 errors. Its panel is edit-station's (1.089% on the build agents' machine).
+  "edit-minimal": 1.64,
 };
 
 const limits = process.env.CI ? { maxMismatch: MAX_MISMATCH, perState: KNOWN_DRIFT } : localLimits(MAX_MISMATCH, KNOWN_DRIFT);
@@ -151,6 +161,10 @@ const PORTED = [
   "edit-prompt",
   "edit-raw",
   "edit-all-tools",
+  "edit-problems",
+  "edit-change",
+  "edit-pending",
+  "edit-minimal",
 ];
 
 const { values } = parseArgs({ options: { reference: { type: "string" }, ported: { type: "string" }, "old-states": { type: "string" }, out: { type: "string" } } });
