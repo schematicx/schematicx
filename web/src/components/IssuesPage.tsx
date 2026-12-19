@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { heldDot } from "../lib/building";
+import { workItemDot } from "../lib/building";
 import {
   closedLine,
   floorCounts,
@@ -141,7 +141,7 @@ function IssueRow({ floor, workItem, stations, onOpen }: RowProps) {
             <CheckGlyph />
           </span>
         ) : (
-          <span className={`dot dot-${workItem.status === "held" ? heldDot(workItem) : (pill ?? "idle")}`} aria-hidden="true" />
+          <span className={`dot dot-${workItem.status === "held" ? workItemDot(workItem) : (pill ?? "idle")}`} aria-hidden="true" />
         )}
         <span className="is-text">
           <span className="is-title">

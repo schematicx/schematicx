@@ -215,6 +215,7 @@ describe("Overview route", () => {
     "GET /api/factories/full/map": { status: 200, body: FULL },
     "GET /api/factories/minimal/map": { status: 200, body: MINIMAL },
     "GET /api/factories/nope/map": { status: 404, body: { error: "no such factory" } },
+    "GET /api/work-items": { status: 200, body: { items: [], repos: [], factoryLabel: "factory:core", triggerLabel: "ready", github: { ok: true } } },
   };
 
   it("Given factories full and minimal When #overview/factory=full opens Then full's map shows", async () => {

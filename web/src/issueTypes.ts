@@ -124,6 +124,21 @@ export interface WorkItem {
   waitingOnSpawns?: string[];
 }
 
+/** A floor of the building: one factory of GET /api/factories. */
+export interface Factory {
+  key: string;
+  name: string;
+  letter: string;
+  color: string;
+  description?: string | null;
+}
+
+/** What the building draws of one floor: its stations in definition order and its work items. */
+export interface Snapshot {
+  stations: StationInfo[];
+  workItems: WorkItem[];
+}
+
 /** A work item tagged with the key of the floor it belongs to, and that floor's stations when known. */
 export interface FactoryWorkItem {
   factory: string;

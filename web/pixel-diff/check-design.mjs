@@ -45,6 +45,7 @@ const PORTED = [
   "frame-issues",
   "frame-overview",
   "frame-metrics",
+  "overview-default",
   "issues",
   "issues-need",
   "issues-failed",

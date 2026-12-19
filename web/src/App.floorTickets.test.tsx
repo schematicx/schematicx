@@ -89,6 +89,12 @@ const follow = async (testId: string) => {
   await navigate(link.getAttribute("href")!);
 };
 
+// A building card's row is a button that writes the work item's hash itself.
+const openRow = async (testId: string) => {
+  fireEvent.click(screen.getByTestId(testId));
+  await shown();
+};
+
 const click = async (testId: string) => {
   fireEvent.click(screen.getByTestId(testId));
   await shown();
@@ -100,13 +106,38 @@ const barText = () => crumbs().map((crumb) => crumb.textContent).join(" › ");
 const currentNavRows = () => document.querySelectorAll('.nav-row[aria-current="true"], .inbox-tile[aria-current="true"]').length;
 
 describe("the floors", () => {
+  describe("the building on #overview", () => {
+    it("Given two factories from the API When #overview opens Then the building draws a floor group for each", async () => {
+      // Given
+      window.location.hash = "#overview";
+
+      // When
+      await mountWorld();
+
+      // Then
+      expect([screen.queryByTestId("floor-core"), screen.queryByTestId("floor-minimal")].map((g) => g !== null)).toEqual([true, true]);
+    });
+
+    it("Given two factories from the API When #overview/factory=core opens Then core's map shows and no building does", async () => {
+      // Given
+      window.location.hash = "#overview/factory=core";
+
+      // When
+      await mountWorld();
+
+      // Then
+      expect(screen.getByTestId("page-bar").textContent).toBe("core");
+      expect(screen.queryByTestId("building")).toBeNull();
+    });
+  });
+
   describe("tickets opened from the building and floors", () => {
     const zoomBuildingTo150 = () => {
       for (let i = 0; i < 5; i++) fireEvent.click(screen.getByTestId("zoom-plus"));
     };
     const open118FromBuilding = async () => {
       fireEvent.mouseEnter(screen.getByTestId("floor-station-core-review"));
-      await follow("station-row-C-118");
+      await openRow("station-row-C-118");
     };
 
     it("Given the building with the pointer on core's review When station-row-C-118 is clicked Then the hash names the building, no nav row is current and the breadcrumb reads Factory Overview › C-118", async () => {
@@ -116,7 +147,7 @@ describe("the floors", () => {
       fireEvent.mouseEnter(screen.getByTestId("floor-station-core-review"));
 
       // When
-      await follow("station-row-C-118");
+      await openRow("station-row-C-118");
 
       // Then
       expect(window.location.hash).toBe("#work-item/C-118/back=building");
@@ -146,7 +177,7 @@ describe("the floors", () => {
       window.location.hash = "#overview";
       await mountWorld();
       fireEvent.mouseEnter(screen.getByTestId("floor-station-core-build"));
-      await follow("station-row-C-39");
+      await openRow("station-row-C-39");
       fireEvent.keyDown(document.body, { key: "Escape" });
       await shown();
       expect(window.location.hash).toBe("#overview");
