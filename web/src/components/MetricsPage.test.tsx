@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { METRICS_START, metricsHash, type MergedPullRequest, type MetricsRoute, type UsageFactory } from "../lib/usage";
+import { METRICS_START, metricsHash, type MergedPullRequest, type MetricsRoute, type StationInfo } from "../lib/usage";
 import { MetricsPage } from "./MetricsPage";
 
 afterEach(cleanup);
@@ -10,14 +10,15 @@ afterEach(cleanup);
 const NOW = new Date(2026, 10, 23, 14, 40).getTime();
 const at = (day: number, hour = 12, month = 10) => new Date(2026, month, day, hour).getTime();
 
-const FACTORIES: UsageFactory[] = [
-  { key: "bugs", name: "bugs", letter: "B", stations: ["triage", "build"] },
-  { key: "core", name: "core", letter: "C", stations: ["triage", "spec", "build"] },
+const station = (name: string, title: string): StationInfo => ({ name, title });
+const FLOORS = [
+  { key: "bugs", name: "bugs", letter: "B", color: "red", stations: [station("triage", "Triage"), station("build", "Build")] },
+  { key: "core", name: "core", letter: "C", color: "blue", stations: [station("triage", "Triage"), station("spec", "Spec"), station("build", "Build")] },
 ];
 
 let next = 400;
 const pr = (mergedAt: number, tokens: Record<string, number>, patch: Partial<MergedPullRequest> = {}): MergedPullRequest => ({
-  repo: "o/r", number: ++next, ref: `C-${next - 400}`, title: "A change", factory: "core", mergedAt, changedLines: 100, tokens, ...patch,
+  repo: "o/r", number: ++next, ref: `C-${next - 400}`, title: "A change", floor: "core", mergedAt, changedLines: 100, tokens, ...patch,
 });
 
 function Routed({ prs, start }: { prs: MergedPullRequest[]; start: Partial<MetricsRoute> }) {
@@ -25,7 +26,7 @@ function Routed({ prs, start }: { prs: MergedPullRequest[]; start: Partial<Metri
   return (
     <>
       <span data-testid="route">{JSON.stringify(route)}</span>
-      <MetricsPage prs={prs} factories={FACTORIES} route={route} onRoute={setRoute} now={NOW} />
+      <MetricsPage prs={prs} floors={FLOORS} route={route} onRoute={setRoute} now={NOW} />
     </>
   );
 }
@@ -44,7 +45,7 @@ function spyRoutes(start: Partial<MetricsRoute>) {
       routes.push(next);
       setCurrent(next);
     };
-    return <MetricsPage prs={prs} factories={FACTORIES} route={current} onRoute={write} now={NOW} />;
+    return <MetricsPage prs={prs} floors={FLOORS} route={current} onRoute={write} now={NOW} />;
   }
   render(<Spied />);
   return routes;
@@ -139,7 +140,7 @@ describe("Metrics page", () => {
 
   it("Given a merged PR whose work item is gone When its dot is hovered Then the card names it by its PR number", () => {
     // Given
-    mount([pr(at(23), { build: 90_000 }, { number: 402, ref: null, factory: null, title: "Add the thing" })]);
+    mount([pr(at(23), { build: 90_000 }, { number: 402, ref: null, floor: null, title: "Add the thing" })]);
 
     // When
     fireEvent.pointerEnter(screen.getByTestId("metrics-pr-402"));
@@ -262,14 +263,14 @@ describe("Metrics page", () => {
     expect(routes.map((r) => r.hover)).toEqual([null]);
   });
 
-  it("Given a factory with no PR spending at the station When both are picked Then the page says so and shows no change", () => {
+  it("Given a floor with no PR spending at the station When both are picked Then the page says so and shows no change", () => {
     // Given
-    const prs = [pr(at(22), { build: 60_000 }, { factory: "bugs" })];
-    mount(prs, { factory: "bugs", station: "build" });
+    const prs = [pr(at(22), { build: 60_000 }, { floor: "bugs" })];
 
     // When
-    fireEvent.click(screen.getByTestId("metrics-factory"));
-    fireEvent.click(screen.getByTestId("metrics-factory-core"));
+    mount(prs, { floor: "bugs", station: "build" });
+    fireEvent.click(screen.getByTestId("metrics-floor"));
+    fireEvent.click(screen.getByTestId("metrics-floor-core"));
 
     // Then
     expect(text("metrics-empty")).toBe("No merged PRs in this period.");
@@ -289,11 +290,8 @@ describe("Metrics page", () => {
   });
 
   it("Given the menu open on the last 2 weeks When drawn Then 10 and 23 Nov end the range, the line reads its 14 days and Custom is unchecked", () => {
-    // Given
-    const prs = [pr(at(1, 12, 8), { build: 1 })];
-
     // When
-    mount(prs, { menu: "period" });
+    mount([pr(at(1, 12, 8), { build: 1 })], { menu: "period" });
 
     // Then
     const ends = ["metrics-day-2026-11-10", "metrics-day-2026-11-23"].map((id) => screen.getByTestId(id).classList.contains("end"));
@@ -304,11 +302,8 @@ describe("Metrics page", () => {
   });
 
   it("Given the menu open on a range When drawn Then Custom is checked and no preset is", () => {
-    // Given
-    const prs = [pr(at(1), { build: 1 })];
-
     // When
-    mount(prs, { period: "2026-11-12..2026-11-16", menu: "period" });
+    mount([pr(at(1), { build: 1 })], { period: "2026-11-12..2026-11-16", menu: "period" });
 
     // Then
     const checked = ["7d", "14d", "30d", "custom"].map((key) => screen.getByTestId(`metrics-period-${key}`).getAttribute("aria-checked"));
@@ -316,11 +311,8 @@ describe("Metrics page", () => {
   });
 
   it("Given a backwards range, shown as the last 2 weeks When the menu is open Then Last 2 weeks is checked and Custom is not", () => {
-    // Given
-    const prs = [pr(at(1), { build: 1 })];
-
     // When
-    mount(prs, { period: "2026-11-16..2026-11-12", menu: "period" });
+    mount([pr(at(1), { build: 1 })], { period: "2026-11-16..2026-11-12", menu: "period" });
 
     // Then
     const checked = ["7d", "14d", "30d", "custom"].map((key) => screen.getByTestId(`metrics-period-${key}`).getAttribute("aria-checked"));
@@ -328,33 +320,24 @@ describe("Metrics page", () => {
   });
 
   it("Given a one-day range When the menu is open Then the line under the months says 1 day", () => {
-    // Given
-    const prs = [pr(at(1), { build: 1 })];
-
     // When
-    mount(prs, { period: "2026-11-12..2026-11-12", menu: "period" });
+    mount([pr(at(1), { build: 1 })], { period: "2026-11-12..2026-11-12", menu: "period" });
 
     // Then
     expect(text("metrics-calendar-range")).toBe("12 Nov – 12 Nov · 1 day");
   });
 
   it("Given the menu open on the default months When drawn Then › is disabled because November holds today", () => {
-    // Given
-    const prs = [pr(at(25, 12, 8), { build: 1 })];
-
     // When
-    mount(prs, { menu: "period" });
+    mount([pr(at(25, 12, 8), { build: 1 })], { menu: "period" });
 
     // Then
     expect([screen.getByTestId("metrics-month-prev").hasAttribute("disabled"), screen.getByTestId("metrics-month-next").hasAttribute("disabled")]).toEqual([false, true]);
   });
 
   it("Given a history from 25 Sep and the menu on September and October When drawn Then ‹ is disabled and › is not", () => {
-    // Given
-    const prs = [pr(at(25, 12, 8), { build: 1 })];
-
     // When
-    mount(prs, { menu: "period", month: "2026-10" });
+    mount([pr(at(25, 12, 8), { build: 1 })], { menu: "period", month: "2026-10" });
 
     // Then
     expect([screen.getByTestId("metrics-month-prev").hasAttribute("disabled"), screen.getByTestId("metrics-month-next").hasAttribute("disabled")]).toEqual([true, false]);
@@ -508,11 +491,8 @@ describe("Metrics page", () => {
   });
 
   it("Given the period menu When open Then it has no From or To field", () => {
-    // Given
-    const prs = [pr(at(1), { build: 1 })];
-
     // When
-    mount(prs, { menu: "period" });
+    mount([pr(at(1), { build: 1 })], { menu: "period" });
 
     // Then
     expect([screen.queryByTestId("metrics-from"), screen.queryByTestId("metrics-to")]).toEqual([null, null]);
@@ -595,15 +575,15 @@ describe("Metrics page", () => {
     expect(route()).toEqual({ ...METRICS_START, period: "30d", menu: null });
   });
 
-  it("Given the Factory menu open When a factory is chosen Then the menu closes", () => {
+  it("Given the Floor menu open When a floor is chosen Then the menu closes", () => {
     // Given
-    mount([pr(at(22), { build: 60_000 })], { menu: "factory" });
+    mount([pr(at(22), { build: 60_000 })], { menu: "floor" });
 
     // When
-    fireEvent.click(screen.getByTestId("metrics-factory-core"));
+    fireEvent.click(screen.getByTestId("metrics-floor-core"));
 
     // Then
-    expect(route()).toEqual({ ...METRICS_START, factory: "core", menu: null });
+    expect(route()).toEqual({ ...METRICS_START, floor: "core", menu: null });
   });
 
   it("Given PRs up to 92k When opened Then Linear is pressed and the chart has a gridline labelled 0k at the bottom of the plot", () => {
@@ -643,15 +623,15 @@ describe("Metrics page", () => {
     expect(metricsHash(route())).toBe("#metrics");
   });
 
-  it("Given the page on the log scale When a factory is chosen Then the scale stays log", () => {
+  it("Given the page on the log scale When a floor is chosen Then the scale stays log", () => {
     // Given
-    mount([pr(at(22), { build: 60_000 })], { scale: "log", menu: "factory" });
+    mount([pr(at(22), { build: 60_000 })], { scale: "log", menu: "floor" });
 
     // When
-    fireEvent.click(screen.getByTestId("metrics-factory-bugs"));
+    fireEvent.click(screen.getByTestId("metrics-floor-bugs"));
 
     // Then
-    expect(route()).toEqual({ ...METRICS_START, factory: "bugs", scale: "log" });
+    expect(route()).toEqual({ ...METRICS_START, floor: "bugs", scale: "log" });
   });
   it("Given a 19-line PR and a 20-line PR When opened Then the 19-line one is an open ring and the 20-line one a filled dot", () => {
     // Given
@@ -727,33 +707,24 @@ describe("Metrics page", () => {
   });
 
   it("Given the weighted median line When opened Then the legend names the weighted median", () => {
-    // Given
-    const prs = [pr(at(22), { build: 60_000 })];
-
     // When
-    mount(prs, { line: "weighted-median" });
+    mount([pr(at(22), { build: 60_000 })], { line: "weighted-median" });
 
     // Then
     expect(text("metrics-legend")).toContain("3-day median, weighted by lines");
   });
 
   it("Given the median line When opened Then the legend names the plain median", () => {
-    // Given
-    const prs = [pr(at(22), { build: 60_000 })];
-
     // When
-    mount(prs, { line: "median" });
+    mount([pr(at(22), { build: 60_000 })], { line: "median" });
 
     // Then
     expect(text("metrics-legend")).toMatch(/3-day median$/);
   });
 
   it("Given the line off When opened Then the chart has no trend and the legend no line entry", () => {
-    // Given
-    const prs = [pr(at(21), { build: 60_000 }), pr(at(22), { build: 90_000 })];
-
     // When
-    const { container } = mount(prs, { line: "off" });
+    const { container } = mount([pr(at(21), { build: 60_000 }), pr(at(22), { build: 90_000 })], { line: "off" });
 
     // Then
     expect(screen.queryByTestId("metrics-trend")).toBeNull();
@@ -761,11 +732,8 @@ describe("Metrics page", () => {
   });
 
   it("Given the page When opened Then the Line button sits in the options row and reads Ratio", () => {
-    // Given
-    const prs = [pr(at(22), { build: 60_000 })];
-
     // When
-    mount(prs);
+    mount([pr(at(22), { build: 60_000 })]);
 
     // Then
     expect(screen.getByTestId("metrics-options").contains(screen.getByTestId("metrics-line"))).toBe(true);
@@ -849,11 +817,8 @@ describe("Metrics page", () => {
   });
 
   it("Given the page When opened Then Linear / Log and Small PRs sit in the options row, not the filter row", () => {
-    // Given
-    const prs = [pr(at(22), { build: 60_000 })];
-
     // When
-    const { container } = mount(prs);
+    const { container } = mount([pr(at(22), { build: 60_000 })]);
 
     // Then
     const options = screen.getByTestId("metrics-options");

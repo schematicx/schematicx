@@ -249,7 +249,7 @@ function workItemsAnswer(route: Route, world: World, { scenes }: OldWorld): Answ
 
 // The design's sample merged PRs, ending on the page's own day.
 function usageAnswer(): Answer {
-  const pullRequests = sampleUsage(Date.now(), REPOSITORIES[0]!).map((pr) => ({ ...pr, mergedAt: new Date(pr.mergedAt).toISOString() }));
+  const pullRequests = sampleUsage(Date.now(), REPOSITORIES[0]!).map(({ floor, mergedAt, ...pr }) => ({ ...pr, factory: floor, mergedAt: new Date(mergedAt).toISOString() }));
   const body: UsageResponse = { factories: USAGE_FACTORIES, pullRequests };
   return { status: 200, body };
 }

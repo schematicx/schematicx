@@ -1,7 +1,8 @@
-import type { MergedPullRequest, UsageFactory } from "../lib/usage";
+import type { MergedPullRequest } from "../lib/usage";
+import type { UsageFactoryWire } from "../types";
 
-// The design's sample merged PRs (its reference 0047: 0039's draws plus B-14, C-31 and nine cheaper core PRs):
-// 5 to 15 a day for 60 days, the last of them today, so the chart holds on any clock.
+// The design's sample merged PRs (reference 0047, which adds B-14, C-31 and nine cheaper core PRs to 0039's): 5 to 15 a day for 60 days whose last is today, which the design fixes
+// to Mon 23 Nov. The same days on the page's own day, so the chart holds on any clock.
 const DAYS = 60;
 const TODAY = DAYS - 1;
 const DAY_MS = 86_400_000;
@@ -26,7 +27,7 @@ interface Sample {
   /** The merge's place in its day, from 0 to 1. */
   at: number;
   number: number;
-  factory: string;
+  floor: string;
   lines: number;
   /** Tokens per 100 changed lines, in thousands. */
   value: number;
@@ -56,22 +57,22 @@ function designSamples(): Sample[] {
     const base = 108 - day * 0.6;
     for (let i = 0; i < count; i++) {
       const r = random();
-      const factory = r < 0.6 ? "core" : r < 0.85 ? "bugs" : "minimal";
+      const floor = r < 0.6 ? "core" : r < 0.85 ? "bugs" : "minimal";
       const value = Math.max(16, base * Math.exp(gauss() * 0.42) * (random() < 0.03 ? 3 + random() * 2 : 1));
       const shares: Record<string, number> = {};
-      const stations = factory === "core" ? CORE_STATIONS : MINIMAL_STATIONS;
+      const stations = floor === "core" ? CORE_STATIONS : MINIMAL_STATIONS;
       for (const [name, share] of SHARE) if (stations.includes(name)) shares[name] = share * (0.6 + random() * 0.8);
       const tiny = random() < 0.08;
       const lines = tiny ? 1 + Math.floor(random() * 19) : Math.round(Math.exp(3 + random() * 3.8));
       // A small PR still pays the fixed stations (triage, spec, review), so its cost per line is higher.
       const cost = tiny ? value * (1.5 + random() * 1.5) : value;
-      out.push({ day, at: (i + 0.5) / count, number: ++number, factory, lines, value: cost, shares });
+      out.push({ day, at: (i + 0.5) / count, number: ++number, floor, lines, value: cost, shares });
     }
   }
   return out;
 }
 
-const FACTORY_LETTERS: Record<string, string> = { bugs: "B", core: "C", minimal: "M" };
+const FLOOR_LETTERS: Record<string, string> = { bugs: "B", core: "C", minimal: "M" };
 
 const TITLES = [
   "Prorate seat changes mid-cycle",
@@ -88,8 +89,8 @@ const TITLES = [
   "Group seats by cost centre",
 ];
 
-function usualShares(factory: string): Record<string, number> {
-  const stations = factory === "core" ? CORE_STATIONS : MINIMAL_STATIONS;
+function usualShares(floor: string): Record<string, number> {
+  const stations = floor === "core" ? CORE_STATIONS : MINIMAL_STATIONS;
   return Object.fromEntries(SHARE.filter(([name]) => stations.includes(name)));
 }
 
@@ -97,11 +98,11 @@ function usualShares(factory: string): Record<string, number> {
 // sticks to the big one while the ratio falls.
 function designAdditions(): Sample[] {
   const out: Sample[] = [
-    { day: TODAY - 5, at: 0.55, number: 2001, factory: "bugs", lines: 1, value: 70_700, shares: usualShares("bugs"), ref: "B-14", title: "Fix a typo in the retry log" },
-    { day: TODAY - 3, at: 0.3, number: 2002, factory: "core", lines: 7000, value: 150, shares: usualShares("core"), ref: "C-31", title: "Rewrite the invoice engine" },
+    { day: TODAY - 5, at: 0.55, number: 2001, floor: "bugs", lines: 1, value: 70_700, shares: usualShares("bugs"), ref: "B-14", title: "Fix a typo in the retry log" },
+    { day: TODAY - 3, at: 0.3, number: 2002, floor: "core", lines: 7000, value: 150, shares: usualShares("core"), ref: "C-31", title: "Rewrite the invoice engine" },
   ];
   for (let j = 0; j < 9; j++) {
-    out.push({ day: TODAY - 2 + Math.floor(j / 3), at: 0.2 + (j % 3) * 0.3, number: 2003 + j, factory: "core", lines: 90 + j * 17, value: 38 + ((j * 7) % 15), shares: usualShares("core") });
+    out.push({ day: TODAY - 2 + Math.floor(j / 3), at: 0.2 + (j % 3) * 0.3, number: 2003 + j, floor: "core", lines: 90 + j * 17, value: 38 + ((j * 7) % 15), shares: usualShares("core") });
   }
   return out;
 }
@@ -111,16 +112,16 @@ const SAMPLES = [...designSamples(), ...designAdditions()].sort((a, b) => a.day 
 /** The design's sample merged PRs of `repo`, oldest first, with the last day on the local day of `now`. */
 export function sampleUsage(now: number, repo: string): MergedPullRequest[] {
   const today = new Date(now);
-  return SAMPLES.map(({ day, at, number, factory, lines, value, shares, ref, title }) => {
+  return SAMPLES.map(({ day, at, number, floor, lines, value, shares, ref, title }) => {
     const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (TODAY - day)).getTime();
     const total = Object.values(shares).reduce((sum, n) => sum + n, 0);
     const tokens = (value * 1000 * lines) / 100;
     return {
       repo,
       number,
-      ref: ref ?? `${FACTORY_LETTERS[factory]}-${number - 360}`,
+      ref: ref ?? `${FLOOR_LETTERS[floor]}-${number - 360}`,
       title: title ?? TITLES[number % TITLES.length]!,
-      factory,
+      floor,
       mergedAt: start + Math.floor(at * DAY_MS),
       changedLines: lines,
       tokens: Object.fromEntries(Object.entries(shares).map(([name, share]) => [name, (tokens * share) / total])),
@@ -129,7 +130,7 @@ export function sampleUsage(now: number, repo: string): MergedPullRequest[] {
 }
 
 /** The factories ordered by key, as the server lists them; bugs runs the minimal chain. */
-export const USAGE_FACTORIES: UsageFactory[] = [
+export const USAGE_FACTORIES: UsageFactoryWire[] = [
   { key: "bugs", name: "bugs", letter: "B", stations: MINIMAL_STATIONS },
   { key: "core", name: "core", letter: "C", stations: CORE_STATIONS },
   { key: "minimal", name: "minimal", letter: "M", stations: MINIMAL_STATIONS },
