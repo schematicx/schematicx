@@ -9,7 +9,6 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
   choosePort,
-  combinedDecision,
   exitDecision,
   findStateSet,
   joinMaxMismatchValue,
@@ -348,82 +347,44 @@ describe("playing steps", () => {
 });
 
 describe("design/refs/app.html state set", () => {
-  const routes = JSON.parse(readFileSync(path.join(repoRoot, "design", "routes.json"), "utf8")).routes;
-
-  test("Given the design's routes When loading the app state set Then it has one state per route not replaced by a port or waiting for the old design, at the route's hash", async () => {
+  test("Given the design app's state set When loading it Then every state and every step target is accepted, the old harness's base targets included", async () => {
     // Given
-    const { REPLACED } = await import(path.join(here, "states", "app.mjs"));
-    const expected = routes.filter((r) => !REPLACED.includes(r.name)).map((r) => ({ name: r.name, route: r.hash }));
-
-    // When
-    const { states } = await loadStateSet(path.join(here, "states", "app.mjs"));
-
-    // Then
-    assert.deepEqual(
-      states.map((s) => ({ name: s.name, route: s.route })),
-      expected,
-    );
-  });
-
-  test("Given the app state set When looking at its expects Then none names a route the design does not have", async () => {
-    // Given
-    const { EXPECT } = await import(path.join(here, "states", "app.mjs"));
-
-    // When
-    const unknown = Object.keys(EXPECT).filter((name) => !routes.some((r) => r.name === name));
-
-    // Then
-    assert.deepEqual(unknown, []);
-  });
-
-  test("Given the design's routes When loading the app state set Then each state runs on its route's clock, if any", async () => {
-    // Given
-    const { REPLACED } = await import(path.join(here, "states", "app.mjs"));
-    const expected = routes.filter((r) => !REPLACED.includes(r.name)).map((r) => ({ name: r.name, clock: r.clock }));
-
-    // When
-    const { states } = await loadStateSet(path.join(here, "states", "app.mjs"));
-
-    // Then
-    assert.deepEqual(
-      states.map((s) => ({ name: s.name, clock: s.clock })),
-      expected,
-    );
-  });
-
-  test("Given the Metrics page's port When loading the app state set Then none of the design's Metrics states is in it", async () => {
-    // Given
-    const metricsRoutes = routes.filter((r) => r.name.startsWith("metrics"));
-
-    // When
-    const { states } = await loadStateSet(path.join(here, "states", "app.mjs"));
-
-    // Then
-    assert.equal(metricsRoutes.length, 20);
-    assert.deepEqual(states.filter((s) => s.name.startsWith("metrics")).map((s) => s.name), []);
-  });
-});
-
-describe("design/refs/old-client.html state set", () => {
-  test("Given the old client's state set When loading it Then every state and every step target is accepted, the old harness's base targets included", async () => {
-    // Given
-    const file = path.join(here, "states", "old-client.mjs");
+    const file = path.join(here, "states", "app.mjs");
     const baseTargets = ["account", "collapse", "row", "text", "section", "moreVisits"];
 
     // When
     const { states, targets } = await loadStateSet(file);
 
     // Then
-    assert.equal(states.length, 112);
+    assert.equal(states.length, 117);
     assert.deepEqual(
       baseTargets.filter((name) => typeof targets[name] !== "function"),
       [],
     );
   });
 
-  test("Given the old client's states that type into a page's search When looking at their steps Then each waits on its result after the typing", async () => {
+  test("Given the token page's states in the design app's state set When looking at their steps Then each opens its hash and waits on what the state shows", async () => {
     // Given
-    const { states } = await loadStateSet(path.join(here, "states", "old-client.mjs"));
+    const { states } = await loadStateSet(path.join(here, "states", "app.mjs"));
+
+    // When
+    const tokens = states.filter((state) => state.name === "token" || state.name.startsWith("token-"));
+
+    // Then
+    assert.deepEqual(
+      tokens.map((state) => ({ name: state.name, steps: state.steps })),
+      [
+        { name: "token", steps: [{ goto: "#token" }, { wait: "tokenCard" }] },
+        { name: "token-wrong", steps: [{ goto: "#token/state=wrong" }, { wait: "tokenError" }] },
+        { name: "token-locked", steps: [{ goto: "#token/state=locked" }, { wait: "tokenError" }] },
+        { name: "token-offline", steps: [{ goto: "#token/state=offline" }, { wait: "tokenError" }] },
+      ],
+    );
+  });
+
+  test("Given the design app's states that type into a page's search When looking at their steps Then each waits on its result after the typing", async () => {
+    // Given
+    const { states } = await loadStateSet(path.join(here, "states", "app.mjs"));
     const searching = states.filter((state) => state.steps.some((step) => step.into?.endsWith("Search")));
 
     // When
@@ -447,26 +408,23 @@ describe("design reference run", { skip: reason ? `pixel-diff tests did NOT run:
   let out;
   let results;
 
+  // The page counts as rendered once #root has a child, so the marker goes in only after the image has loaded.
   const stubPage = (matchImage) => `<!doctype html>
 <body style="margin:0;background:#336699">
+<div id="root"></div>
 <script>
-  const mark = (id) => {
+  const mark = () => {
     const marker = document.createElement("i");
-    marker.dataset.testid = id;
     marker.style.display = "none";
-    document.body.append(marker);
+    document.getElementById("root").append(marker);
   };
-  if (location.search === "?static=1" && location.hash === "#match") {
-    if (${JSON.stringify(matchImage)} === null) mark("stub-match");
-    else {
-      const img = new Image();
-      img.style.cssText = "position:fixed;top:0;left:0;width:1440px;height:900px";
-      img.onload = () => mark("stub-match");
-      img.src = ${JSON.stringify(matchImage)};
-      document.body.append(img);
-    }
-  }
-  if (location.search === "?static=1" && location.hash === "#other") mark("stub-other");
+  if (location.hash === "#match" && ${JSON.stringify(matchImage)} !== null) {
+    const img = new Image();
+    img.style.cssText = "position:fixed;top:0;left:0;width:1440px;height:900px";
+    img.onload = mark;
+    img.src = ${JSON.stringify(matchImage)};
+    document.body.append(img);
+  } else mark();
 </script>`;
 
   const compare = async (extra = []) => {
@@ -483,8 +441,8 @@ describe("design reference run", { skip: reason ? `pixel-diff tests did NOT run:
     writeFileSync(
       stateSetFile,
       `export default [
-  { name: "match", route: "#match", expect: "stub-match", steps: [] },
-  { name: "other", route: "#other", expect: "stub-other", steps: [] },
+  { name: "match", route: "#match", expect: "stub-match", steps: [{ goto: "#match" }] },
+  { name: "other", route: "#other", expect: "stub-other", steps: [{ goto: "#other" }] },
 ];`,
     );
     writeFileSync(designFile, stubPage(null));
@@ -500,7 +458,7 @@ describe("design reference run", { skip: reason ? `pixel-diff tests did NOT run:
     rmSync(out, { recursive: true, force: true });
   });
 
-  test("Given a stub page whose match route shows the live render When comparing Then the matching state has no mismatch", () => {
+  test("Given a stub page whose match hash shows the live render When comparing Then the matching state has no mismatch", () => {
     // Given
     const state = results.find((r) => r.state === "match");
 
@@ -511,7 +469,7 @@ describe("design reference run", { skip: reason ? `pixel-diff tests did NOT run:
     assert.equal(mismatch, 0);
   });
 
-  test("Given a stub page whose other route differs from the live render When comparing Then that state reports a mismatch above zero", () => {
+  test("Given a stub page whose other hash differs from the live render When comparing Then that state reports a mismatch above zero", () => {
     // Given
     const state = results.find((r) => r.state === "other");
 
@@ -572,10 +530,9 @@ describe("design reference run", { skip: reason ? `pixel-diff tests did NOT run:
     assert.equal(result.code, 0);
   });
 
-  test("Given a state far above the design check's limit When running check-design on that reference Then it exits 1 with the state's FAIL line last", async () => {
+  test("Given a state far above the design check's limit When running check-design on that reference Then it exits 1 with the state's FAIL line in each theme", async () => {
     // Given
-    // An empty ported list keeps the old client's states, and their flakes, out of a test about one failing state.
-    const args = [path.join(here, "check-design.mjs"), "--reference", designFile, "--ported", ""];
+    const args = [path.join(here, "check-design.mjs"), "--reference", designFile];
 
     // When
     // Keep temporary output inside this run's directory to leave the default untouched.
@@ -587,7 +544,24 @@ describe("design reference run", { skip: reason ? `pixel-diff tests did NOT run:
 
     // Then
     assert.equal(result.code, 1, result.stderr);
-    assert.match(result.stderr.trimEnd().split("\n").at(-1), /^FAIL dark other \d+(?:\.\d+)?% against design\/00-stub-\d+\.html$/, result.stderr);
+    const failed = result.stderr.split("\n").filter((line) => /^FAIL \w+ other \d+(?:\.\d+)?% against design\/00-stub-\d+\.html$/.test(line));
+    assert.deepEqual(failed.map((line) => line.split(" ")[1]), ["dark", "light"], result.stderr);
+  });
+
+  test("Given a --port another server already listens on When comparing Then exit code 2 and the message asks for another port", async () => {
+    // Given
+    const taken = createServer();
+    await new Promise((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    const { port } = taken.address();
+
+    // When
+    const result = await compareExit(["--port", String(port)]);
+    await new Promise((resolve) => taken.close(resolve));
+
+    // Then
+    assert.equal(result.code, 2);
+    assert.equal(result.lines.length, 1, result.lines.join("\n"));
+    assert.ok(result.lines[0].includes("Pick another --port"), result.lines[0]);
   });
 });
 
@@ -706,57 +680,6 @@ describe("setup errors", { skip: modulesMissing }, () => {
   });
 });
 
-describe("unknown route", { skip: reason ? `pixel-diff tests did NOT run: ${reason}` : false }, () => {
-  const name = `00-stub-route-${process.pid}`;
-  const designFile = path.join(repoRoot, "design", `${name}.html`);
-  const stateSetFile = path.join(here, "states", `${name}.mjs`);
-  let out;
-
-  before(() => {
-    out = mkdtempSync(path.join(tmpdir(), "pixel-diff-route-"));
-    mkdirSync(path.dirname(designFile), { recursive: true });
-    mkdirSync(path.dirname(stateSetFile), { recursive: true });
-    writeFileSync(stateSetFile, `export default [{ name: "gone", route: "#x", expect: "stub-gone", steps: [] }];`);
-    writeFileSync(designFile, "<!doctype html><body></body>");
-  });
-
-  after(() => {
-    rmSync(designFile, { force: true });
-    rmSync(stateSetFile, { force: true });
-    rmSync(out, { recursive: true, force: true });
-  });
-
-  test("Given a state whose expect is absent from the design page When comparing Then exit code 2 and the message names the route and file", async () => {
-    // Given
-    const args = ["--reference", designFile, "--theme", "dark", "--out", out];
-
-    // When
-    const result = await runCompare(args);
-
-    // Then
-    assert.equal(result.code, 2);
-    assertOneSentence(result.stderr);
-    assert.equal(result.stderr.trim(), `Route #x is not in ${designFile}`);
-    assert.equal(result.stdout, "");
-  });
-
-  test("Given a --port another server already listens on When comparing Then exit code 2 and the message asks for another port", async () => {
-    // Given
-    const taken = createServer();
-    await new Promise((resolve) => taken.listen(0, "127.0.0.1", resolve));
-    const { port } = taken.address();
-
-    // When
-    const result = await runCompare(["--reference", designFile, "--theme", "dark", "--out", out, "--port", String(port)]);
-    await new Promise((resolve) => taken.close(resolve));
-
-    // Then
-    assert.equal(result.code, 2);
-    assertOneSentence(result.stderr);
-    assert.ok(result.stderr.includes("Pick another --port"), result.stderr);
-  });
-});
-
 describe("port choice", () => {
   test("Given --port 5123 When choosing the port Then it is 5123 and no free port is picked", async () => {
     // Given
@@ -811,7 +734,7 @@ describe("live address", () => {
     assert.equal(address, url);
   });
 
-  test("Given a ported state with scenes on the old world When building the live address Then the query names the scenes and the world", () => {
+  test("Given a state with scenes on the old world When building the live address Then the query names the scenes and the world", () => {
     // Given
     const state = { scene: ["spawns-back"], route: "", world: "old" };
 
@@ -864,32 +787,6 @@ describe("local limits", () => {
   });
 });
 
-describe("decision over both references", () => {
-  const station = (reference) => ({ state: "overview-station", theme: "dark", mismatch: 0.03, reference });
-
-  test("Given overview-station at 0.03% against app.html and a 0.035% limit for app.html only When deciding the exit Then the run passes", () => {
-    // Given
-    const design = [station("design/refs/app.html")];
-
-    // When
-    const decision = combinedDecision(design, [], 0.02, {}, { "overview-station": 0.035 });
-
-    // Then
-    assert.equal(decision.code, 0, decision.failures.join("\n"));
-  });
-
-  test("Given overview-station at 0.03% against old-client.html and a 0.035% limit for app.html only When deciding the exit Then it fails at the normal limit", () => {
-    // Given
-    const ported = [station("design/refs/old-client.html")];
-
-    // When
-    const decision = combinedDecision([], ported, 0.02, {}, { "overview-station": 0.035 });
-
-    // Then
-    assert.deepEqual(decision.failures, ["FAIL dark overview-station 0.03% against design/refs/old-client.html"]);
-  });
-});
-
 describe("exit decision", () => {
   const state = (mismatch) => ({ state: "inbox", theme: "dark", mismatch });
 
@@ -927,15 +824,15 @@ describe("exit decision", () => {
     assert.deepEqual(decision.failures, ["FAIL dark inbox 1.001%"]);
   });
 
-  test("Given a failing result compared against the old client's page When deciding the exit Then its FAIL line names that reference", () => {
+  test("Given a failing result compared against the design app When deciding the exit Then its FAIL line names that reference", () => {
     // Given
-    const results = [{ ...state(2), reference: "design/refs/old-client.html" }];
+    const results = [{ ...state(2), reference: "design/refs/app.html" }];
 
     // When
     const decision = exitDecision(results, 1);
 
     // Then
-    assert.deepEqual(decision.failures, ["FAIL dark inbox 2% against design/refs/old-client.html"]);
+    assert.deepEqual(decision.failures, ["FAIL dark inbox 2% against design/refs/app.html"]);
   });
 
   test("Given a state with its own limit When deciding the exit Then that state is held to its limit and the others to the run's", () => {

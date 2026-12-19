@@ -1,12 +1,25 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=1440">
-<title>Schematicx MVP</title>
-</head>
-<body>
-<div id="app"></div>
-<script type="module" src="/src/main.tsx"></script>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Factory fixtures</title>
+    <script>
+      // Sets data-theme before first paint; mirrors src/lib/theme.ts.
+      (function () {
+        var stored = null;
+        try {
+          stored = localStorage.getItem("factoryAppearance");
+        } catch {
+          // blocked storage leaves the default
+        }
+        var light = stored === "light" || (stored === "system" && matchMedia("(prefers-color-scheme: light)").matches);
+        document.documentElement.dataset.theme = light ? "light" : "dark";
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/fixtures/main.tsx"></script>
+  </body>
 </html>

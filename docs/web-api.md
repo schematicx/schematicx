@@ -335,5 +335,5 @@ under 20 lines (left out of the median, the line and the scale), a ▲ for one a
 dot's card names its ref, title, tokens per 100 lines, lines and merge time. `#usage` is not this page: it opens Work
 items, as any unknown page does.
 
-The 20 `metrics…` routes of `design/routes.json` are its pixel-diff states. Each has `"clock": "2026-11-23T14:40:00Z"`,
-which `web/pixel-diff/states/app.mjs` passes on so both pages draw the sample PRs on the same day.
+Its pixel-diff states are the `metrics…` states of `web/pixel-diff/states/app.mjs`, compared against
+`design/refs/app.html`. Each has `clock: "2026-11-23T14:40:00Z"`, so both pages draw the sample PRs on the same day.

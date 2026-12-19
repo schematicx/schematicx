@@ -5,7 +5,7 @@ import {
   dayOfIso,
   dayStart,
   daysBetween,
-  factoryCounts,
+  floorCounts,
   inHistory,
   monthTitle,
   monthWeeks,
@@ -21,6 +21,7 @@ import {
   MIN_LINES,
   scaleValues,
   usageSummary,
+  type MergedPullRequest,
   type MetricsLine,
   type MetricsMenu,
   type MetricsRoute,
@@ -29,21 +30,22 @@ import {
   type MetricsWindow,
   type UsageRange,
   type UsageSummary,
-} from '../lib/usage';
-import type { MergedPullRequest, UsageFactory } from '../data/types';
-import { useState, type ReactNode } from 'react';
-import { cleanText, clockTime } from '../lib/text';
-import { FilterRow, PickerMenu, type FilterPicker, type FilterSort } from './FilterRow';
+} from "../lib/usage";
+import { useState, type ReactNode } from "react";
+import type { Factory, StationInfo } from "../types";
+import { cleanText, clockTime } from "../lib/text";
+import { FilterRow, PickerMenu, type FilterPicker, type FilterSort } from "./FilterRow";
+import { TopBar } from "./TopBar";
 
 interface Props {
   /** Every merged PR, in any order. */
   prs: MergedPullRequest[];
-  /** Every factory in order, with its stations in route order. */
-  factories: UsageFactory[];
-  /** The factory, station, period and open menu the page shows. */
+  /** Every floor in floor order, with its stations in route order. */
+  floors: (Factory & { stations: StationInfo[] })[];
+  /** The floor, station, period and open menu the page shows. */
   route: MetricsRoute;
   onRoute: (route: MetricsRoute) => void;
-  now: number;
+  now?: number;
 }
 
 // The chart's box, as the design draws it: 700 x 300 with room for the axis labels left and under.
@@ -56,7 +58,7 @@ const BOTTOM = 26;
 
 function yAxis(kind: MetricsScale, values: number[]) {
   const plot = H - TOP - BOTTOM;
-  if (kind === 'linear') {
+  if (kind === "linear") {
     const scale = linearScale(values);
     return { ticks: scale.ticks, y: (value: number) => TOP + plot * (1 - value / scale.max) };
   }
@@ -74,7 +76,7 @@ const prKey = (pr: MergedPullRequest) => `${pr.repo}#${pr.number}`;
 
 const prName = (pr: MergedPullRequest) => pr.ref ?? `#${pr.number}`;
 
-const linesLabel = (lines: number) => (lines === 1 ? '1 line' : `${lines} lines`);
+const linesLabel = (lines: number) => (lines === 1 ? "1 line" : `${lines} lines`);
 
 const dotLabel = (pr: MergedPullRequest, value: number) =>
   `${prName(pr)} · ${cleanText(pr.title)} · ${tokensLabel(value)} per 100 lines · ${linesLabel(pr.changedLines)}`;
@@ -112,7 +114,7 @@ interface ChartProps {
 function Chart({ summary, scale, small, hover, onMove }: ChartProps) {
   const [active, setActive] = useState<string | null>(null);
   const { trend, range } = summary;
-  const points = small === 'hide' ? summary.points.filter(({ pr }) => pr.changedLines >= MIN_LINES) : summary.points;
+  const points = small === "hide" ? summary.points.filter(({ pr }) => pr.changedLines >= MIN_LINES) : summary.points;
   const { ticks, y } = yAxis(scale, scaleValues(summary.points));
   const x = (days: number) => LEFT + ((W - LEFT - RIGHT) * days) / range.days;
   const dotY = (value: number) => Math.max(y(value), TOP);
@@ -135,7 +137,7 @@ function Chart({ summary, scale, small, hover, onMove }: ChartProps) {
           const centre = x(day + 0.5);
           const end = centre + 24 > W;
           return (
-            <text key={day} className="us-ax" x={(end ? W : centre).toFixed(1)} y={H - 6} textAnchor={end ? 'end' : 'middle'}>
+            <text key={day} className="us-ax" x={(end ? W : centre).toFixed(1)} y={H - 6} textAnchor={end ? "end" : "middle"}>
               {shortDay(dayStart(range.first, day))}
             </text>
           );
@@ -158,12 +160,12 @@ function Chart({ summary, scale, small, hover, onMove }: ChartProps) {
               {y(value) < TOP && (
                 <path className="us-over" data-testid={`metrics-over-${pr.number}`} d={`M${x(at) - 3.5} ${TOP - 6}L${x(at)} ${TOP - 11}L${x(at) + 3.5} ${TOP - 6}Z`} />
               )}
-              <circle className={`${pr.changedLines < MIN_LINES ? 'us-ring' : 'us-dot'}${on ? ' on' : ''}`} cx={cx} cy={cy} r={on ? '4.5' : '3.2'} />
+              <circle className={`${pr.changedLines < MIN_LINES ? "us-ring" : "us-dot"}${on ? " on" : ""}`} cx={cx} cy={cy} r={on ? "4.5" : "3.2"} />
               <circle className="us-hit" cx={cx} cy={cy} r="9" />
             </g>
           );
         })}
-        {trend.length > 1 && <polyline className="us-trend" data-testid="metrics-trend" points={trend.map(([at, value]) => `${x(at).toFixed(1)},${y(value).toFixed(1)}`).join(' ')} />}
+        {trend.length > 1 && <polyline className="us-trend" data-testid="metrics-trend" points={trend.map(([at, value]) => `${x(at).toFixed(1)},${y(value).toFixed(1)}`).join(" ")} />}
       </svg>
       {shown && <Card pr={shown.pr} value={shown.value} cx={x(shown.x)} cy={dotY(shown.value)} />}
     </div>
@@ -171,27 +173,27 @@ function Chart({ summary, scale, small, hover, onMove }: ChartProps) {
 }
 
 const SCALES: { key: MetricsScale; words: string }[] = [
-  { key: 'linear', words: 'Linear' },
-  { key: 'log', words: 'Log' },
+  { key: "linear", words: "Linear" },
+  { key: "log", words: "Log" },
 ];
 
 const SMALLS: { key: MetricsSmall; words: string }[] = [
-  { key: 'show', words: 'Show' },
-  { key: 'hide', words: 'Hide' },
+  { key: "show", words: "Show" },
+  { key: "hide", words: "Hide" },
 ];
 
 const LINES: { key: MetricsLine; words: string; legend: string | null }[] = [
-  { key: 'ratio', words: 'Ratio', legend: 'ratio: tokens per 100 lines' },
-  { key: 'weighted-median', words: 'Weighted median', legend: 'median, weighted by lines' },
-  { key: 'median', words: 'Median', legend: 'median' },
-  { key: 'off', words: 'Off', legend: null },
+  { key: "ratio", words: "Ratio", legend: "ratio: tokens per 100 lines" },
+  { key: "weighted-median", words: "Weighted median", legend: "median, weighted by lines" },
+  { key: "median", words: "Median", legend: "median" },
+  { key: "off", words: "Off", legend: null },
 ];
 
 const WINDOWS: MetricsWindow[] = [1, 3, 7];
 
-const windowWords = (days: MetricsWindow) => (days === 1 ? '1 day' : `${days} days`);
+const windowWords = (days: MetricsWindow) => (days === 1 ? "1 day" : `${days} days`);
 
-const WEEKDAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+const WEEKDAYS = ["M", "T", "W", "T", "F", "S", "S"];
 
 interface CalendarProps {
   range: UsageRange;
@@ -218,14 +220,14 @@ interface MonthGridProps {
 function MonthGrid({ month, band, prs, now, nav, onDay, onHover }: MonthGridProps) {
   const today = dayStart(now);
   const dayClass = (day: number) => {
-    const names = ['us-day'];
-    if (!inHistory(day, now, prs)) names.push('off');
-    if (day === today) names.push('today');
-    if (day === band.first || day === band.last) names.push('end');
-    else if (day > band.first && day < band.last) names.push('in');
-    if (band.first !== band.last && day === band.first) names.push('a');
-    if (band.first !== band.last && day === band.last) names.push('b');
-    return names.join(' ');
+    const names = ["us-day"];
+    if (!inHistory(day, now, prs)) names.push("off");
+    if (day === today) names.push("today");
+    if (day === band.first || day === band.last) names.push("end");
+    else if (day > band.first && day < band.last) names.push("in");
+    if (band.first !== band.last && day === band.first) names.push("a");
+    if (band.first !== band.last && day === band.last) names.push("b");
+    return names.join(" ");
   };
   return (
     <div className="us-mon">
@@ -282,7 +284,7 @@ function Calendar({ range, month, start, prs, now, onMonth, onDay }: CalendarPro
     <MonthGrid month={side} band={band} prs={prs} now={now} nav={nav} onDay={onDay} onHover={setHovered} />
   );
   const navButton = (id: string, glyph: string, enabled: boolean, to: string) => (
-    <button type="button" className={enabled ? 'us-nav' : 'us-nav off'} disabled={!enabled} data-testid={id} onClick={() => onMonth(to)}>
+    <button type="button" className={enabled ? "us-nav" : "us-nav off"} disabled={!enabled} data-testid={id} onClick={() => onMonth(to)}>
       {glyph}
     </button>
   );
@@ -290,8 +292,8 @@ function Calendar({ range, month, start, prs, now, onMonth, onDay }: CalendarPro
   return (
     <div className="us-cal" data-testid="metrics-calendar">
       <div className="us-mons">
-        {grid(months.left, [navButton('metrics-month-prev', '‹', months.canPrev, months.left), blank])}
-        {grid(months.right, [blank, navButton('metrics-month-next', '›', months.canNext, shiftMonth(months.right, 1))])}
+        {grid(months.left, [navButton("metrics-month-prev", "‹", months.canPrev, months.left), blank])}
+        {grid(months.right, [blank, navButton("metrics-month-next", "›", months.canNext, shiftMonth(months.right, 1))])}
       </div>
       <div className="us-foot" data-testid="metrics-calendar-range">
         {start !== null && pointed === null ? (
@@ -300,7 +302,7 @@ function Calendar({ range, month, start, prs, now, onMonth, onDay }: CalendarPro
           </>
         ) : (
           <>
-            {rangeLabel(band)} <span className="us-ask">· {band.days === 1 ? '1 day' : `${band.days} days`}</span>
+            {rangeLabel(band)} <span className="us-ask">· {band.days === 1 ? "1 day" : `${band.days} days`}</span>
           </>
         )}
       </div>
@@ -308,20 +310,20 @@ function Calendar({ range, month, start, prs, now, onMonth, onDay }: CalendarPro
   );
 }
 
-export function MetricsPage({ prs, factories, route: given, onRoute, now }: Props) {
+export function MetricsPage({ prs, floors, route: given, onRoute, now = Date.now() }: Props) {
   // The loaded hover=<n> whose card the pointer or focus has moved on from; the page then writes the hash without it.
   const [dropped, setDropped] = useState<number | null>(null);
   if (given.hover === null && dropped !== null) setDropped(null);
   const route = given.hover !== null && given.hover === dropped ? { ...given, hover: null } : given;
-  const factory = factories.some((f) => f.key === route.factory) ? route.factory : null;
-  const stations = spendingStations(prs, factories);
+  const floor = floors.some((f) => f.key === route.floor) ? route.floor : null;
+  const stations = spendingStations(prs, floors);
   const station = stations.find((s) => s.name === route.station) ?? null;
-  const filter = { factory, station: station?.name ?? null };
+  const filter = { floor, station: station?.name ?? null };
   const summary = usageSummary(prs, filter, route.period, now, route.line, route.window);
   const line = LINES.find((l) => l.key === route.line) ?? LINES[0]!;
   const { range } = summary;
   const label = rangeLabel(range);
-  const counts = factoryCounts(prs, filter.station, range, factories.map((f) => f.key));
+  const counts = floorCounts(prs, filter.station, range, floors.map((f) => f.key));
   const startDay = route.start === null ? null : dayOfIso(route.start);
   const start = startDay !== null && inHistory(startDay, now, prs) ? startDay : null;
   const pickDay = (day: number) => {
@@ -333,61 +335,61 @@ export function MetricsPage({ prs, factories, route: given, onRoute, now }: Prop
     const next = open ? menu : null;
     if (next !== route.menu) onRoute({ ...route, menu: next, month: null, start: null });
   };
-  const factoryPicker: FilterPicker = {
-    id: 'metrics-factory',
-    label: 'Factory',
-    value: factories.find((f) => f.key === factory)?.name ?? 'All',
-    open: route.menu === 'factory',
-    onOpen: menuOpener('factory'),
+  const floorPicker: FilterPicker = {
+    id: "metrics-floor",
+    label: "Floor",
+    value: floors.find((f) => f.key === floor)?.name ?? "All",
+    open: route.menu === "floor",
+    onOpen: menuOpener("floor"),
     options: [
-      { key: 'all', label: 'All factories', checked: factory === null, count: counts[''], onChoose: () => onRoute({ ...route, factory: null, menu: null }) },
-      ...factories.map((f) => ({
+      { key: "all", label: "All floors", checked: floor === null, count: counts[""], onChoose: () => onRoute({ ...route, floor: null, menu: null }) },
+      ...floors.map((f) => ({
         key: f.key,
         label: f.name,
-        checked: factory === f.key,
+        checked: floor === f.key,
         count: counts[f.key] ?? 0,
         dot: f.color,
-        onChoose: () => onRoute({ ...route, factory: f.key, menu: null }),
+        onChoose: () => onRoute({ ...route, floor: f.key, menu: null }),
       })),
     ],
   };
   const stationPicker: FilterPicker = {
-    id: 'metrics-station',
-    label: 'Station',
-    value: station?.title ?? 'All',
-    open: route.menu === 'station',
-    onOpen: menuOpener('station'),
+    id: "metrics-station",
+    label: "Station",
+    value: station?.title ?? "All",
+    open: route.menu === "station",
+    onOpen: menuOpener("station"),
     options: [
-      { key: 'all', label: 'All stations', checked: station === null, onChoose: () => onRoute({ ...route, station: null, menu: null }) },
+      { key: "all", label: "All stations", checked: station === null, onChoose: () => onRoute({ ...route, station: null, menu: null }) },
       ...stations.map((s) => ({ key: s.name, label: s.title, checked: station?.name === s.name, onChoose: () => onRoute({ ...route, station: s.name, menu: null }) })),
     ],
   };
   const periodPicker: FilterSort = {
-    id: 'metrics-period',
-    label: 'Period',
+    id: "metrics-period",
+    label: "Period",
     text: label,
-    open: route.menu === 'period',
-    onOpen: menuOpener('period'),
+    open: route.menu === "period",
+    onOpen: menuOpener("period"),
     options: [
       ...PRESETS.map((p) => ({ key: p.key, label: p.words, checked: range.period === p.key, onChoose: () => onRoute({ ...route, period: p.key, month: null, start: null }) })),
-      { key: 'custom', label: 'Custom', checked: !PRESETS.some((p) => p.key === range.period) },
+      { key: "custom", label: "Custom", checked: !PRESETS.some((p) => p.key === range.period) },
     ],
     side: <Calendar range={range} month={route.month} start={start} prs={prs} now={now} onMonth={(month) => onRoute({ ...route, month })} onDay={pickDay} />,
   };
   const linePicker: FilterPicker = {
-    id: 'metrics-line',
-    label: 'Line',
+    id: "metrics-line",
+    label: "Line",
     value: line.words,
-    open: route.menu === 'line',
-    onOpen: menuOpener('line'),
+    open: route.menu === "line",
+    onOpen: menuOpener("line"),
     options: LINES.map((l) => ({ key: l.key, label: l.words, checked: l.key === line.key, onChoose: () => onRoute({ ...route, line: l.key, menu: null }) })),
   };
   const windowPicker: FilterPicker = {
-    id: 'metrics-window',
-    label: 'Window',
+    id: "metrics-window",
+    label: "Window",
     value: windowWords(route.window),
-    open: route.menu === 'window',
-    onOpen: menuOpener('window'),
+    open: route.menu === "window",
+    onOpen: menuOpener("window"),
     options: WINDOWS.map((days) => ({
       key: String(days),
       label: windowWords(days),
@@ -401,7 +403,7 @@ export function MetricsPage({ prs, factories, route: given, onRoute, now }: Prop
         <button
           key={key}
           type="button"
-          className={route.scale === key ? 'us-sc on' : 'us-sc'}
+          className={route.scale === key ? "us-sc on" : "us-sc"}
           aria-pressed={route.scale === key}
           data-testid={`metrics-scale-${key}`}
           onClick={() => {
@@ -421,7 +423,7 @@ export function MetricsPage({ prs, factories, route: given, onRoute, now }: Prop
           <button
             key={key}
             type="button"
-            className={route.small === key ? 'us-sc on' : 'us-sc'}
+            className={route.small === key ? "us-sc on" : "us-sc"}
             aria-pressed={route.small === key}
             data-testid={`metrics-small-${key}`}
             onClick={() => {
@@ -434,86 +436,82 @@ export function MetricsPage({ prs, factories, route: given, onRoute, now }: Prop
       </span>
     </span>
   );
-  const days = range.days === 1 ? 'day' : `${range.days} days`;
+  const days = range.days === 1 ? "day" : `${range.days} days`;
   return (
-    <div className="us-root" data-testid="page-metrics">
-      <div className="bar" data-testid="page-bar">
-        <h1 className="bar-title">Metrics</h1>
-      </div>
-      <div className="us-scroll">
-        <div className="us-page">
-          <FilterRow pickers={[factoryPicker, stationPicker]} sort={periodPicker} />
-          <div className="us-head" data-testid="metrics-head">
-            <div className="us-stat">
-              <div className="us-big" data-testid="metrics-median">
-                {summary.median === null ? '–' : tokensLabel(summary.median)}
-              </div>
-              <div className="us-l">tokens per 100 changed lines</div>
-              <div className="us-s">median by lines, {label}</div>
+    <div className="page" data-testid="page-metrics">
+      <TopBar title="Metrics" />
+      <div className="list-page us-page">
+        <FilterRow pickers={[floorPicker, stationPicker]} sort={periodPicker} />
+        <div className="us-head" data-testid="metrics-head">
+          <div className="us-stat">
+            <div className="us-big" data-testid="metrics-median">
+              {summary.median === null ? "–" : tokensLabel(summary.median)}
             </div>
-            {summary.change !== null && summary.before !== null && (
-              <div className="us-stat">
-                <div className={`us-big${summary.change < 0 ? ' down' : summary.change > 0 ? ' up' : ''}`} data-testid="metrics-change">
-                  {summary.change < 0 ? '↓ ' : summary.change > 0 ? '↑ ' : ''}
-                  {Math.abs(summary.change)}%
-                </div>
-                <div className="us-l">vs the {days} before</div>
-                <div className="us-s">was {tokensLabel(summary.before)}</div>
-              </div>
-            )}
-            <div className="us-stat">
-              <div className="us-big" data-testid="metrics-count">
-                {summary.points.length}
-              </div>
-              <div className="us-l">merged PRs</div>
-              <div className="us-s">{label}</div>
-            </div>
+            <div className="us-l">tokens per 100 changed lines</div>
+            <div className="us-s">median by lines, {label}</div>
           </div>
-          <div className="us-options" data-testid="metrics-options">
-            <div className="us-opts">
-              <PickerMenu picker={linePicker} />
-              <PickerMenu picker={windowPicker} />
-            </div>
-            <div className="us-opts">
-              {smallSwitch}
-              {scaleSwitch}
-            </div>
-          </div>
-          {summary.points.length > 0 ? (
-            <>
-              <Chart
-                summary={summary}
-                scale={route.scale}
-                small={route.small}
-                hover={route.hover}
-                onMove={() => {
-                  if (route.hover !== null) setDropped(route.hover);
-                }}
-              />
-              <div className="us-legend" data-testid="metrics-legend">
-                <span>
-                  <i className="us-ldot" />a merged PR
-                </span>
-                {route.small === 'show' && (
-                  <span>
-                    <i className="us-lring" />
-                    under 20 lines, not in the median
-                  </span>
-                )}
-                {line.legend !== null && (
-                  <span>
-                    <i className="us-lline" />
-                    {route.window}-day {line.legend}
-                  </span>
-                )}
+          {summary.change !== null && summary.before !== null && (
+            <div className="us-stat">
+              <div className={`us-big${summary.change < 0 ? " down" : summary.change > 0 ? " up" : ""}`} data-testid="metrics-change">
+                {summary.change < 0 ? "↓ " : summary.change > 0 ? "↑ " : ""}
+                {Math.abs(summary.change)}%
               </div>
-            </>
-          ) : (
-            <div className="us-none" data-testid="metrics-empty">
-              No merged PRs in this period.
+              <div className="us-l">vs the {days} before</div>
+              <div className="us-s">was {tokensLabel(summary.before)}</div>
             </div>
           )}
+          <div className="us-stat">
+            <div className="us-big" data-testid="metrics-count">
+              {summary.points.length}
+            </div>
+            <div className="us-l">merged PRs</div>
+            <div className="us-s">{label}</div>
+          </div>
         </div>
+        <div className="us-options" data-testid="metrics-options">
+          <div className="us-opts">
+            <PickerMenu picker={linePicker} />
+            <PickerMenu picker={windowPicker} />
+          </div>
+          <div className="us-opts">
+            {smallSwitch}
+            {scaleSwitch}
+          </div>
+        </div>
+        {summary.points.length > 0 ? (
+          <>
+            <Chart
+              summary={summary}
+              scale={route.scale}
+              small={route.small}
+              hover={route.hover}
+              onMove={() => {
+                if (route.hover !== null) setDropped(route.hover);
+              }}
+            />
+            <div className="us-legend" data-testid="metrics-legend">
+              <span>
+                <i className="us-ldot" />a merged PR
+              </span>
+              {route.small === "show" && (
+                <span>
+                  <i className="us-lring" />
+                  under 20 lines, not in the median
+                </span>
+              )}
+              {line.legend !== null && (
+                <span>
+                  <i className="us-lline" />
+                  {route.window}-day {line.legend}
+                </span>
+              )}
+            </div>
+          </>
+        ) : (
+          <div className="us-none" data-testid="metrics-empty">
+            No merged PRs in this period.
+          </div>
+        )}
       </div>
     </div>
   );

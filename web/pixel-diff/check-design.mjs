@@ -1,41 +1,25 @@
 // Compares the client against the design and fails when a state is above its limit. Without Chromium it fails, unless
 // PIXEL_DIFF_ALLOW_SKIP=1 (a person's own machine only, never CI or the factory) lets it skip loudly.
-// States on PORTED are compared against the old client's fixture page instead, by their scene and steps.
-// Usage: node check-design.mjs [--reference <design html>] [--ported <old state,...>] [--old-states <state set .mjs>]
-//   [--out <dir>]   (keeps the screenshots and the merged results.json there)
+// Every state of the reference's state set is compared in dark and in light.
+// Usage: node check-design.mjs [--reference <design html>] [--out <dir>]   (keeps the screenshots and results.json there)
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import { browserUnavailable, combinedDecision, loadStateSet, localLimits } from "./lib.mjs";
+import { browserUnavailable, exitDecision, localLimits } from "./lib.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 // Matching states measure ≤0.0013%, a missing sidebar row 0.038%; off CI, localLimits adds the margin to CI's limit.
-const MAX_MISMATCH = 0.02;
+export const MAX_MISMATCH = 0.02;
 
 // Each limit is 1.5 (CI_MISMATCH_FACTOR) times the state's measure in CI, which reads higher than the build agents' machine.
-const KNOWN_DRIFT = {
-  // Its design also lacks the poller's second label (#93) until #151: 0.18% on arm64, 0.25% on x86_64.
-  "work-items-empty": 0.5,
-  // Until the old client becomes the design: the old Issues page's rows and filter row differ from Go's design (2.873%
-  // in CI).
-  "work-items-github-error": 4.31,
-  // The old client's Work item page has its own not-found title, unlike Go's design (0.061% in CI).
-  "work-item-not-found": 0.09,
-  // The old client's Work item page opened from a floor's chip: its header, banner and Issue section differ from Go's
-  // design (1.474% in CI).
-  "work-item-from-overview": 2.21,
-  // The old floor page draws #overview/factory=minimal, with its breadcrumb and cards, unlike Go's design (0.234% in CI).
-  "overview-empty": 0.35,
+export const KNOWN_DRIFT = {
   // A running agent's reply box says replies open once it asks, as Go queues none; the old client's "Write anytime"
   // promised a queue (0.083% in CI).
   "ticket-118-agent-review-2": 0.125,
-  // CI's measures set each limit at 1.5x below. The old floor page draws Full's map with its own card sizes and places under the Saved banner, unlike Go's design
-  // (1.305% locally).
-  "edit-saved": 2.19,
   // Go's definition format has no role key and no spec_pr_merged wait, so the edit map's card lines lack "spec",
   // "review" and "merge" and Spec review waits for pr_merged (0.069% locally).
   edit: 0.11,
@@ -76,124 +60,13 @@ const KNOWN_DRIFT = {
   "edit-minimal": 2.13,
 };
 
-const limits = process.env.CI ? { maxMismatch: MAX_MISMATCH, perState: KNOWN_DRIFT } : localLimits(MAX_MISMATCH, KNOWN_DRIFT);
+// The run's exit code and FAIL lines: CI's limits on CI, and off CI the local ones, which are lower by its margin.
+export function designDecision(results, { ci = Boolean(process.env.CI) } = {}) {
+  const limits = ci ? { maxMismatch: MAX_MISMATCH, perState: KNOWN_DRIFT } : localLimits(MAX_MISMATCH, KNOWN_DRIFT);
+  return exitDecision(results, limits.maxMismatch, limits.perState);
+}
 
-// Names of states in states/old-client.mjs whose screen has been ported from the old client.
-const PORTED = [
-  "frame-issues",
-  "frame-overview",
-  "frame-metrics",
-  "overview-default",
-  "overview-lift",
-  "overview-station",
-  "overview-station-bottom",
-  "overview-zoom",
-  "search",
-  "search-number",
-  "search-empty",
-  "floor-bugs",
-  "overview-core",
-  "overview-core-station",
-  "overview-core-zoom",
-  "overview-layout",
-  "held-overview",
-  "issues",
-  "issues-need",
-  "issues-failed",
-  "issues-running",
-  "issues-done",
-  "issues-search",
-  "issues-search-empty",
-  "issues-status-menu",
-  "issues-sort-menu",
-  "issues-sort-number",
-  "issues-running-agents",
-  "issues-floor-menu",
-  "issues-floor",
-  "issues-station-menu",
-  "issues-station",
-  "inbox",
-  "inbox-empty",
-  "prs",
-  "prs-merged",
-  "prs-status-menu",
-  "prs-floor-menu",
-  "prs-sort-biggest",
-  "prs-search-empty",
-  "activity",
-  "activity-24h",
-  "activity-30d",
-  "activity-90d",
-  "activity-max",
-  "activity-floor-menu",
-  "activity-event-menu",
-  "activity-period-menu",
-  "activity-filtered",
-  "activity-search",
-  "activity-empty",
-  "ticket-118",
-  "ticket-140",
-  "ticket-42",
-  "ticket-39",
-  "ticket-9-long-title",
-  "ticket-51-long-title-cut",
-  "ticket-127-done",
-  "ticket-12-spawns-back",
-  "ticket-118-back-building",
-  "ticket-118-back-floor",
-  "ticket-118-back-activity",
-  "ticket-140-back-issues",
-  "ticket-57-from-inbox",
-  "ticket-118-agent-review-2",
-  "ticket-118-agent-review-1",
-  "ticket-118-agents",
-  "ticket-118-agents-banner",
-  "edit",
-  "edit-layout-moved",
-  "edit-line-selected",
-  "edit-line-shaped",
-  "edit-connect",
-  "edit-added",
-  "edit-wait",
-  "edit-terminal",
-  "edit-station",
-  "edit-triage",
-  "edit-prompt",
-  "edit-raw",
-  "edit-all-tools",
-  "edit-problems",
-  "edit-change",
-  "edit-pending",
-  "edit-minimal",
-  "metrics",
-  "metrics-7d",
-  "metrics-30d",
-  "metrics-period-menu",
-  "metrics-range-menu",
-  "metrics-calendar-month",
-  "metrics-calendar-start",
-  "metrics-floor-menu",
-  "metrics-station-menu",
-  "metrics-station",
-  "metrics-log",
-  "metrics-small-hidden",
-  "metrics-hover",
-  "metrics-hover-small",
-  "metrics-line-weighted-median",
-  "metrics-line-off",
-  "metrics-window-7",
-  "metrics-line-menu",
-  "metrics-filtered",
-  "metrics-empty",
-];
-
-const { values } = parseArgs({ options: { reference: { type: "string" }, ported: { type: "string" }, "old-states": { type: "string" }, out: { type: "string" } } });
 const comparePath = path.join(here, "compare.mjs");
-const refsDir = path.join(here, "..", "..", "design", "refs");
-const reference = values.reference ?? path.join(refsDir, "app.html");
-const oldClient = path.join(refsDir, "old-client.html");
-const oldStates = values["old-states"] ?? path.join(here, "states", "old-client.mjs");
-const ported = values.ported === undefined ? PORTED : values.ported.split(",").filter((name) => name !== "");
 
 // Returns the exit code, or the parsed results.json when compare.mjs exited 0.
 async function compare(args, out) {
@@ -210,18 +83,15 @@ async function compare(args, out) {
   return { results: JSON.parse(readFileSync(path.join(out, "results.json"), "utf8")) };
 }
 
-async function missingPorted() {
-  if (ported.length === 0) return [];
-  const { states } = await loadStateSet(oldStates);
-  return ported.filter((name) => !states.some((state) => state.name === name));
-}
-
-async function check() {
-  const missing = await missingPorted();
-  if (missing.length > 0) {
-    console.error(`The ported list names states the old client's state set ${path.basename(oldStates)} lacks: ${missing.join(", ")}.`);
-    return 1;
+async function check(argv) {
+  let values;
+  try {
+    ({ values } = parseArgs({ args: argv, options: { reference: { type: "string" }, out: { type: "string" } } }));
+  } catch (error) {
+    console.error(error.message.split("\n")[0]);
+    return 2;
   }
+  const reference = values.reference ?? path.join(here, "..", "..", "design", "refs", "app.html");
   const reason = await browserUnavailable(here);
   if (reason) {
     console.error(`\n!!! The pixel-diff design compare did NOT run: ${reason}. !!!\n`);
@@ -232,20 +102,9 @@ async function check() {
   if (values.out !== undefined) mkdirSync(values.out, { recursive: true });
   const out = values.out ?? mkdtempSync(path.join(tmpdir(), "pixel-diff-check-design-"));
   try {
-    const skip = ported.length > 0 ? ["--skip", ported.join(",")] : [];
-    const design = await compare(["--reference", reference, ...skip], path.join(out, "design"));
-    if (design.code !== undefined) return design.code;
-    const results = [...design.results];
-    let portedResults = [];
-    if (ported.length > 0) {
-      // The old client has a light theme too, so a ported state is compared in both; app.html is dark only.
-      const old = await compare(["--reference", oldClient, "--states", oldStates, "--only", ported.join(","), "--theme", "both"], path.join(out, "ported"));
-      if (old.code !== undefined) return old.code;
-      portedResults = old.results;
-      results.push(...portedResults);
-    }
-    writeFileSync(path.join(out, "results.json"), JSON.stringify(results, null, 1));
-    const decision = combinedDecision(design.results, portedResults, limits.maxMismatch, limits.perState);
+    const run = await compare(["--reference", reference, "--theme", "both"], out);
+    if (run.code !== undefined) return run.code;
+    const decision = designDecision(run.results);
     for (const line of decision.failures) console.error(line);
     return decision.code;
   } finally {
@@ -253,4 +112,4 @@ async function check() {
   }
 }
 
-process.exitCode = await check();
+if (import.meta.main) process.exitCode = await check(process.argv.slice(2));

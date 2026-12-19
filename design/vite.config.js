@@ -1,12 +1,12 @@
-// Builds the design into refs/app.html: one self-contained file, with its JS, CSS, fonts and images inlined,
-// so a ref opens from disk and can be attached to an issue as it is.
+// Builds the design app into refs/app.html: one self-contained file, with its JS, CSS and fonts inlined, so it opens
+// from disk and can be attached to an issue as it is.
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 
 // The page is app.html, so the preview's root sends you there.
-const rootToApp = {
-  name: 'root-to-app',
+const rootToPage = {
+  name: 'root-to-page',
   configureServer(server) {
     server.middlewares.use((req, res, next) => {
       if (req.url !== '/') return next();
@@ -16,8 +16,15 @@ const rootToApp = {
 };
 
 export default defineConfig({
-  plugins: [react(), viteSingleFile(), rootToApp],
+  plugins: [react(), viteSingleFile(), rootToPage],
+  publicDir: false,
   server: { open: '/app.html' },
-  // refs/ also holds old-client.html, built by tools/build-old-client.mjs, so the build must not empty it.
-  build: { outDir: 'refs', emptyOutDir: false, rollupOptions: { input: 'app.html' } },
+  build: {
+    outDir: 'refs',
+    emptyOutDir: true,
+    sourcemap: false,
+    // Every font must become a data URL.
+    assetsInlineLimit: Number.MAX_SAFE_INTEGER,
+    rollupOptions: { input: 'app.html' },
+  },
 });

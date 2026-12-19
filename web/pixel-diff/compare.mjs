@@ -2,8 +2,7 @@
 // Usage: npm install && node compare.mjs --reference <design html> [--theme dark|light|both] [--out <dir>]
 //   [--only <state,...>] [--skip <state,...>] [--states <state set .mjs>] [--port <n>]
 //   [--max-mismatch <percent>]   (exit 1 when a state is above the percent)
-// Against design/refs/old-client.html (the old client's fixture page) the compare is ported: both pages open with the
-// state's scene and no route and are driven by its steps, as the old client's harness did.
+// Both pages open with the state's scene and no route and are driven by its steps.
 // Without --port, vite gets a free port on 127.0.0.1.
 // Needs a Chromium that playwright-core can launch (PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright).
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -17,9 +16,7 @@ import { PNG } from "pngjs";
 import { freePort, startFixturesServer } from "../explore/lib.mjs";
 import {
   choosePort,
-  designUrl,
   exitDecision,
-  expectSelector,
   findStateSet,
   joinMaxMismatchValue,
   liveAddress,
@@ -61,7 +58,6 @@ const REFERENCE_PATH = resolveReference(REFERENCE_ARG, process.cwd(), repoRoot);
 if (!existsSync(REFERENCE_PATH)) fail(`The reference file ${REFERENCE_PATH} does not exist.`);
 const REFERENCE = REFERENCE_PATH;
 const REFERENCE_NAME = path.relative(repoRoot, REFERENCE).split(path.sep).join("/");
-const PORTED = REFERENCE === path.join(repoRoot, "design", "refs", "old-client.html");
 const stateSetPath = values.states === undefined ? findStateSet(REFERENCE, { repoRoot, statesDir: path.join(here, "states") }) : path.resolve(values.states);
 if (values.states !== undefined && !existsSync(stateSetPath)) fail(`The state set ${stateSetPath} does not exist.`);
 if (!stateSetPath) fail(`${REFERENCE} has no state set: it must be an .html file under design/ with web/pixel-diff/states/<its name>.mjs.`);
@@ -78,7 +74,7 @@ const unknownOnly = ONLY?.filter((name) => !STATES.some((s) => s.name === name))
 if (unknownOnly.length > 0) fail(`--only names states the state set lacks: ${unknownOnly.join(", ")}.`);
 const SKIP = values.skip?.split(",") ?? [];
 const PORT = await choosePort(values.port, freePort);
-// The design is dark only for now, so dark is the default.
+// A single theme by default; check-design asks for both.
 const THEMES = values.theme === undefined ? ["dark"] : values.theme === "both" ? ["dark", "light"] : [values.theme];
 if (THEMES.some((theme) => theme !== "dark" && theme !== "light")) fail("--theme is dark, light or both.");
 const VIEWPORT = { width: 1440, height: 900 };
@@ -93,7 +89,7 @@ const TARGETS = stateSet.targets;
 
 const FREEZE = `*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}`;
 
-// The live client and the old one share the old theme module's key; the design page has no theme switch.
+// The live client and the design app share the old theme module's key.
 function initScript({ theme }) {
   return `try {
     localStorage.setItem("factoryAppearance", ${JSON.stringify(theme)});
@@ -104,27 +100,19 @@ function initScript({ theme }) {
 const liveWatchers = new WeakMap();
 const waitOn = (page, locator, options) => liveWatchers.get(page)?.waitFor(locator, options) ?? locator.waitFor(options);
 
-// The live page is there once #root has rendered something.
+// A page is there once #root has rendered something.
 const liveReady = (page) => page.locator("#root > *").first();
 
-async function prepare(browser, url, { side, theme, scene, expect, route, start = START }) {
+async function prepare(browser, url, { side, theme, scene, start = START }) {
   const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1, timezoneId: "UTC", locale: "en-US", reducedMotion: "no-preference" });
   await context.addInitScript(initScript({ theme }));
   await context.clock.install({ time: start });
   await context.clock.pauseAt(start + 1000);
   const page = await context.newPage();
   if (side === "live") liveWatchers.set(page, watchPageErrors(page));
-  // The ported live page asks for the old world on the building and floors too, as the old fixture page has it.
-  const world = PORTED && side === "live" ? "old" : undefined;
-  await page.goto(side === "live" || PORTED ? liveAddress(url, { scene, route, world }) : url);
-  if (side === "ref" && !PORTED) {
-    try {
-      await page.locator(expectSelector(expect)).first().waitFor({ state: "attached", timeout: 10_000 });
-    } catch {
-      throw new UsageError(`Route ${route} is not in ${REFERENCE}`);
-    }
-    return { context, page };
-  }
+  // The live page asks for the old world on the building and floors too, as the design app has it.
+  const world = side === "live" ? "old" : undefined;
+  await page.goto(liveAddress(url, { scene, world }));
   await waitOn(page, liveReady(page), { state: "attached" });
   await page.addStyleTag({ content: FREEZE });
   return { context, page };
@@ -167,16 +155,13 @@ async function gotoHash(page, hash) {
   await page.addStyleTag({ content: FREEZE });
 }
 
-async function drive(page, side, state) {
+// Both pages are fixture pages of the same shape, so both take the live side's selectors.
+async function drive(page, state) {
   await page.evaluate(() => document.fonts.ready);
-  // A design page is reached by its route alone, so its steps run on the live page only; a ported page needs them too.
-  const steps = side === "ref" && !PORTED ? [] : state.steps;
-  // Both ported pages are old-style fixture pages, so both take the live side's selectors.
-  const targetSide = PORTED ? "live" : side;
-  await playSteps(steps, (name, arg) => TARGETS[name](page, targetSide, arg), (hash) => gotoHash(page, hash));
+  await playSteps(state.steps, (name, arg) => TARGETS[name](page, "live", arg), (hash) => gotoHash(page, hash));
   await page.clock.runFor(state.settle ?? SETTLE);
   await page.evaluate(() => document.fonts.ready);
-  await restPointer(page, steps, VIEWPORT);
+  await restPointer(page, state.steps, VIEWPORT);
 }
 
 const shoot = async (page) => PNG.sync.read(await page.screenshot());
@@ -287,15 +272,12 @@ try {
     for (const state of STATES.filter((s) => (!ONLY || ONLY.includes(s.name)) && !SKIP.includes(s.name))) {
       const label = `${state.name}.${theme}`;
       const start = stateStart(state, START);
-      // A ported state opens on its scene and reaches its screen by its steps, so neither page gets its route.
-      const ref = PORTED
-        ? await prepare(browser, pathToFileURL(REFERENCE).href, { side: "ref", theme, scene: state.scene, start })
-        : await prepare(browser, designUrl(REFERENCE, state.route), { side: "ref", theme, expect: state.expect, route: state.route, start });
-      const cur = await prepare(browser, live, { side: "live", theme, scene: state.scene, route: PORTED ? "" : state.route, start });
-      await drive(ref.page, "ref", state);
-      await drive(cur.page, "live", state);
+      const ref = await prepare(browser, pathToFileURL(REFERENCE).href, { side: "ref", theme, scene: state.scene, start });
+      const cur = await prepare(browser, live, { side: "live", theme, scene: state.scene, start });
+      await drive(ref.page, state);
+      await drive(cur.page, state);
       const pages = { reference: ref.page.url(), live: cur.page.url() };
-      const sides = [{ page: ref.page, side: PORTED ? "live" : "ref" }, { page: cur.page, side: "live" }];
+      const sides = [{ page: ref.page, side: "live" }, { page: cur.page, side: "live" }];
       await blankExempt(sides, state.exempt);
       const a = await shoot(ref.page);
       const b = await shoot(cur.page);

@@ -10,20 +10,29 @@ export interface TokenCardProps {
   value?: string;
   onValueChange?: (value: string) => void;
   onSubmit?: (value: string) => void;
+  /** Minutes until the next attempt is allowed, shown in the locked message. */
+  lockedMinutes?: number;
 }
 
-const MESSAGES: Partial<Record<TokenState, string>> = {
-  wrong: 'That token is not valid.',
-  locked: 'Too many attempts. Try again in 12 minutes.',
-  offline: 'The server could not be reached. Try again.',
-};
+function message(state: TokenState, lockedMinutes: number): string | undefined {
+  switch (state) {
+    case 'wrong':
+      return 'That token is not valid.';
+    case 'locked':
+      return `Too many attempts. Try again in ${lockedMinutes} ${lockedMinutes === 1 ? 'minute' : 'minutes'}.`;
+    case 'offline':
+      return 'The server could not be reached. Try again.';
+    default:
+      return undefined;
+  }
+}
 
 /** The approved token page's card (direction 8.9), carried over unchanged. */
-export function TokenCard({ state = 'empty', value, onValueChange, onSubmit }: TokenCardProps) {
+export function TokenCard({ state = 'empty', value, onValueChange, onSubmit, lockedMinutes = 12 }: TokenCardProps) {
   const [own, setOwn] = useState('');
   const token = value ?? own;
   const errorId = useId();
-  const message = MESSAGES[state];
+  const error = message(state, lockedMinutes);
   const locked = state === 'locked';
   const invalid = state === 'wrong';
 
@@ -60,11 +69,11 @@ export function TokenCard({ state = 'empty', value, onValueChange, onSubmit }: T
             value={token}
             onChange={change}
             aria-invalid={invalid || undefined}
-            aria-describedby={message ? errorId : undefined}
+            aria-describedby={error ? errorId : undefined}
           />
-          {message && (
+          {error && (
             <div className="token-error" id={errorId} data-testid="token-error" role="alert">
-              {message}
+              {error}
             </div>
           )}
         </div>
