@@ -277,6 +277,7 @@ func (r *Runner) addSpawnWorktree(ctx, runCtx context.Context, clone, ref, workt
 		err = r.clearLeftoverFolder(runCtx, clone, worktree, log)
 	}
 	if err == nil {
+		worktreeExisted := occupied(worktree)
 		var out string
 		out, err = addSpawnCheckout(runCtx, clone, worktree, branch, commit)
 		if err != nil {
@@ -284,6 +285,7 @@ func (r *Runner) addSpawnWorktree(ctx, runCtx context.Context, clone, ref, workt
 			if !errors.Is(err, errCloneBusy) {
 				r.undoAdd(ctx, addition{
 					clone: clone, branch: branch, worktree: worktree, branchExisted: branch == "" || branchExisted,
+					worktreeExisted: worktreeExisted,
 				}, log)
 			}
 			err = errors.New(firstLine(out, err))

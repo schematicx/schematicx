@@ -3,6 +3,7 @@ package run_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -210,6 +211,36 @@ func TestRunOnce_KeepsAWorktreeThatWasAtItsPathBeforeAFailedAdd(t *testing.T) {
 	d := detail(t, f.store)
 	if d.Run.Status != run.Failed || !strings.HasPrefix(d.Run.FailureReason, "Could not add a git worktree for G-1") {
 		t.Errorf("run = %+v, want failed adding the worktree", d.Run)
+	}
+	if data, err := os.ReadFile(edit); err != nil || string(data) != "work in progress" {
+		t.Errorf("edit = %q, %v, want it kept", data, err)
+	}
+}
+
+func TestRunOnce_KeepsACheckoutThatWasAtASpawnsPathBeforeAFailedAdd(t *testing.T) {
+	// Given G-1 at build waiting on a queued review, and a checkout someone else added at the review's path, holding an
+	// edit not yet committed
+	f := newFixture(t, "")
+	withSpawns(t, f)
+	review := spawnerWaitingOn(t, f, false)
+	checkout := filepath.Join(f.home, "worktrees", fmt.Sprintf("G-1-spawn-%d", review))
+	gitIn(t, f.clone, "worktree", "add", "--quiet", "--detach", checkout)
+	edit := filepath.Join(checkout, "edit.txt")
+	if err := os.WriteFile(edit, []byte("work in progress"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitingSpawner(t, "finish_ok")
+
+	// When the runner runs the review, whose checkout add refuses the occupied path
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the review failed adding its checkout and the edit is still there
+	runs := runsOfG1(t, f)
+	if len(runs) < 2 || runs[1].Status != run.Failed ||
+		!strings.HasPrefix(runs[1].FailureReason, "Could not add a git worktree for G-1's spawned agent") {
+		t.Errorf("runs = %+v, want the review failed adding its checkout", runs)
 	}
 	if data, err := os.ReadFile(edit); err != nil || string(data) != "work in progress" {
 		t.Errorf("edit = %q, %v, want it kept", data, err)
