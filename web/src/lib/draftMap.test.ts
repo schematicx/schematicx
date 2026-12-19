@@ -7,49 +7,62 @@ import { addStation, connectNext, draftGraph, draftMeta, draftTitle, outcomesOf,
 const file = (name: string, frontMatter: Record<string, unknown>): StationFile => ({ name, path: `factories/x/stations/${name}.md`, frontMatter, prompt: "", raw: "" });
 const draftOf = (...stations: StationFile[]): StationFiles => ({ stations });
 
+const meta = (frontMatter: Record<string, unknown>, prompt = "Work.\n") => draftMeta({ frontMatter, prompt });
+
 describe("draftMeta", () => {
-  it("Given a review station with starts_on, a read-only workspace and 20 minutes When read Then the card line lists them in order", () => {
+  it("Given a station started by hand that only reads, with a time limit of 20m When read Then the card line lists them in order", () => {
     // Given
-    const frontMatter = { starts_on: ["manual"], role: "review", workspace: "clone-readonly", time_limit_minutes: 20 };
+    const frontMatter = { starts_on: { manual: true }, tools: ["Read", "Grep"], time_limit: "20m" };
 
     // When
-    const meta = draftMeta(frontMatter);
+    const line = meta(frontMatter);
 
     // Then
-    expect(meta).toBe("entry · review · read-only · 20m");
+    expect(line).toBe("entry · read-only · 20m");
+  });
+
+  it("Given a station listing Bash When read Then it works in a worktree", () => {
+    // Given
+    const frontMatter = { tools: ["Read", "Bash"], time_limit: "2h" };
+
+    // When
+    const line = meta(frontMatter);
+
+    // Then
+    expect(line).toBe("worktree · 2h");
   });
 
   it("Given a wait station When read Then the line is waits for its condition", () => {
     // Given
-    const frontMatter = { waits_for: "spec_pr_merged", next: "plan" };
+    const frontMatter = { waits_for: "pr_merged", next: "plan" };
 
     // When
-    const meta = draftMeta(frontMatter);
+    const line = meta(frontMatter, "");
 
     // Then
-    expect(meta).toBe("waits for spec_pr_merged");
+    expect(line).toBe("waits for pr_merged");
   });
 
-  it("Given a terminal station When read Then the line is terminal", () => {
+  it("Given the end, which has no file When read Then the line is terminal", () => {
     // Given
-    const frontMatter = { terminal: true, label: "done" };
+    const file = undefined;
 
     // When
-    const meta = draftMeta(frontMatter);
+    const line = draftMeta(file);
 
     // Then
-    expect(meta).toBe("terminal");
+    expect(line).toBe("terminal");
   });
 
-  it("Given a station with kind, retries, max_open and a worktree When read Then only the worktree shows", () => {
+  it("Given the old role, workspace and time_limit_minutes When read Then Go reads none of them", () => {
     // Given
-    const frontMatter = { kind: "agent", retries: 3, max_open: 2, max_awaiting_approval: 1, workspace: "worktree", schedule: "@daily" };
+    const frontMatter = { role: "review", workspace: "worktree", time_limit_minutes: 20 };
 
     // When
-    const meta = draftMeta(frontMatter);
+    const line = meta(frontMatter);
 
     // Then
-    expect(meta).toBe("worktree");
+    expect(line).toBe("read-only");
   });
 });
 
@@ -129,9 +142,9 @@ describe("addStation", () => {
     expect(added).toEqual({
       name: "station-1",
       path: "factories/x/stations/station-1.md",
-      frontMatter: { label: "factory:station-1", tools: ["Read", "Grep", "Glob"] },
+      frontMatter: { tools: ["Read", "Grep", "Glob"] },
       prompt: "",
-      raw: "---\nlabel: factory:station-1\ntools:\n  - Read\n  - Grep\n  - Glob\n---\n",
+      raw: "---\ntools:\n  - Read\n  - Grep\n  - Glob\n---\n",
     });
   });
 
@@ -209,7 +222,7 @@ describe("updatePrompt", () => {
 });
 
 describe("draftGraph", () => {
-  it("Given the unchanged core draft When turned into a graph Then stations, edges and final equal the live ones", () => {
+  it("Given the unchanged core draft When turned into a graph Then its stations, lines and end are the old world's floor", () => {
     // Given
     const files = stationFiles("core")!;
 
@@ -217,14 +230,15 @@ describe("draftGraph", () => {
     const graph = draftGraph(files);
 
     // Then
-    expect(graph.stations).toStrictEqual(STATIONS.map((s) => (s.name === "spec_review" ? { ...s, waitsFor: "spec_pr_merged" } : s)));
-    expect(graph.edges).toStrictEqual(EDGES);
-    expect(graph.final).toStrictEqual(FINAL);
+    const live = STATIONS.map(({ role: _role, ...s }) => (s.name === "spec_review" ? { ...s, waitsFor: "pr_merged" } : s));
+    expect(graph.stations).toStrictEqual(live.map((s) => (s.name === "triage" ? { ...s, triggers: [{ kind: "issue", labels: ["factory:triage"] }, { kind: "manual" }] } : s)));
+    expect(graph.edges).toStrictEqual(EDGES.map((e) => (e.to === FINAL.name ? { ...e, to: "end" } : e)));
+    expect(graph.final).toStrictEqual({ name: "end", title: "Done" });
   });
 
   it("Given a draft whose build next changes When turned into a graph Then the edge from build changes", () => {
     // Given
-    const draft = draftOf(file("build", { next: "fix" }), file("fix", { next: "done" }), file("done", { terminal: true }));
+    const draft = draftOf(file("build", { next: "fix" }), file("fix", { next: "end" }));
 
     // When
     const { edges } = draftGraph(draft);
@@ -232,13 +246,13 @@ describe("draftGraph", () => {
     // Then
     expect(edges).toStrictEqual([
       { from: "build", to: "fix" },
-      { from: "fix", to: "done" },
+      { from: "fix", to: "end" },
     ]);
   });
 
   it("Given a station with an outcome map When turned into a graph Then each outcome is an edge in key order", () => {
     // Given
-    const draft = draftOf(file("review", { role: "review", next: { pass: "merge", changes: "fix" } }));
+    const draft = draftOf(file("review", { next: { pass: "merge", changes: "fix" } }));
 
     // When
     const { edges, stations } = draftGraph(draft);
@@ -248,12 +262,12 @@ describe("draftGraph", () => {
       { from: "review", to: "merge", outcome: "pass" },
       { from: "review", to: "fix", outcome: "changes" },
     ]);
-    expect(stations).toStrictEqual([{ name: "review", title: "Review", agent: true, role: "review" }]);
+    expect(stations).toStrictEqual([{ name: "review", title: "Review", agent: true }]);
   });
 
-  it("Given a station starting on a schedule then manual When turned into a graph Then its triggers list both in file order", () => {
+  it("Given a station starting on a schedule and by hand When turned into a graph Then its triggers list both", () => {
     // Given
-    const draft = draftOf(file("audit", { starts_on: [{ schedule: "0 6 * * 1" }, "manual"], next: "done" }));
+    const draft = draftOf(file("audit", { starts_on: { schedule: "0 6 * * 1", manual: true }, next: "end" }));
 
     // When
     const { stations } = draftGraph(draft);
@@ -262,15 +276,26 @@ describe("draftGraph", () => {
     expect(stations[0]!.triggers).toStrictEqual([{ kind: "schedule", schedule: "0 6 * * 1" }, { kind: "manual" }]);
   });
 
-  it("Given a station whose starts_on lists only an item of no known kind When turned into a graph Then it is no entry and has no triggers", () => {
+  it("Given a station whose starts_on is the old list form When turned into a graph Then it is no entry and has no triggers", () => {
     // Given
-    const draft = draftOf(file("audit", { starts_on: [{ webhook: true }], next: "done" }));
+    const draft = draftOf(file("audit", { starts_on: ["manual"], next: "end" }));
 
     // When
     const { stations } = draftGraph(draft);
 
     // Then
     expect(stations).toStrictEqual([{ name: "audit", title: "Audit", agent: true }]);
+  });
+
+  it("Given a station with waits_for and no prompt When turned into a graph Then it is a wait station", () => {
+    // Given
+    const draft = draftOf(file("sign-off", { waits_for: "person_approval", next: "end" }));
+
+    // When
+    const { stations } = draftGraph(draft);
+
+    // Then
+    expect(stations).toStrictEqual([{ name: "sign-off", title: "Sign-off", agent: false, waitsFor: "person_approval" }]);
   });
 });
 
@@ -435,29 +460,5 @@ describe("removeOutcome", () => {
     // Then
     expect(next).toEqual({ pass: "merge" });
     expect(input).toEqual({ pass: "merge", fail: "spec" });
-  });
-});
-
-describe("draftMeta workspace", () => {
-  it.each([[42], [""], [null]])("Given a workspace of %s When read Then the line has no workspace", (workspace) => {
-    // Given
-    const frontMatter = { role: "spec", workspace };
-
-    // When
-    const meta = draftMeta(frontMatter);
-
-    // Then
-    expect(meta).toBe("spec");
-  });
-
-  it("Given a workspace with no word When read Then it is shown as written", () => {
-    // Given
-    const frontMatter = { workspace: "sandbox" };
-
-    // When
-    const meta = draftMeta(frontMatter);
-
-    // Then
-    expect(meta).toBe("sandbox");
   });
 });

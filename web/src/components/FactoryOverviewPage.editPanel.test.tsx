@@ -15,10 +15,10 @@ describe("Factory overview edit mode", () => {
   const loadedEdit = async (served: StationFiles) => {
     mountEditable(vi.fn(() => respond(served)) as unknown as typeof fetch);
     fireEvent.click(screen.getByTestId("edit-floor"));
-    await waitFor(() => expect(station("spec_review").textContent).toContain("waits for spec_pr_merged"));
+    await waitFor(() => expect(station("spec_review").textContent).toContain("waits for pr_merged"));
   };
 
-  it("Given the core draft When edit mode loads Then spec_review reads waits for spec_pr_merged and the terminal card reads terminal", async () => {
+  it("Given the core draft When edit mode loads Then spec_review reads waits for pr_merged and the end card reads terminal", async () => {
     // Given
     const served = files();
 
@@ -26,8 +26,8 @@ describe("Factory overview edit mode", () => {
     await loadedEdit(served);
 
     // Then
-    expect(station("spec_review").querySelector(".station-meta")!.textContent).toBe("waits for spec_pr_merged");
-    expect(station("done").querySelector(".station-meta")!.textContent).toBe("terminal");
+    expect(station("spec_review").querySelector(".station-meta")!.textContent).toBe("waits for pr_merged");
+    expect(station("end").querySelector(".station-meta")!.textContent).toBe("terminal");
   });
 
   it("Given the core draft When edit mode loads Then the entry and review cards list their settings", async () => {
@@ -39,7 +39,7 @@ describe("Factory overview edit mode", () => {
 
     // Then
     expect(station("triage").querySelector(".station-meta")!.textContent).toBe("entry · read-only · 10m");
-    expect(station("review").querySelector(".station-meta")!.textContent).toBe("review · read-only · 20m");
+    expect(station("review").querySelector(".station-meta")!.textContent).toBe("read-only · 20m");
   });
 
   it("Given the unchanged draft When edit mode loads Then the edges equal the live ones and no ticket chips show", async () => {
@@ -52,8 +52,8 @@ describe("Factory overview edit mode", () => {
     // When
     await loadedEdit(files());
 
-    // Then
-    expect(edgesDrawn()).toEqual(liveEdges);
+    // Then the old world's done is Go's end
+    expect(edgesDrawn()).toEqual(liveEdges.map((e) => e!.replace(">done", ">end")).sort());
     expect(document.querySelectorAll("[data-testid^='chip-']").length).toBe(0);
   });
 
@@ -73,19 +73,19 @@ describe("Factory overview edit mode", () => {
     expect(screen.getByTestId("fe-changes").textContent).toBe("1 station changed");
   });
 
-  it("Given a station just added When its label is edited Then the field shows the new label", async () => {
+  it("Given a station just added When its model is edited Then the field shows the new model", async () => {
     // Given
     await loadedEdit(files());
     fireEvent.click(screen.getByTestId("fe-add"));
 
     // When
-    fireEvent.change(screen.getByTestId("fe-label"), { target: { value: "Lint" } });
+    fireEvent.change(screen.getByTestId("fe-model"), { target: { value: "claude-opus-5-5" } });
 
     // Then
-    expect((screen.getByTestId("fe-label") as HTMLInputElement).value).toBe("Lint");
+    expect((screen.getByTestId("fe-model") as HTMLInputElement).value).toBe("claude-opus-5-5");
   });
 
-  it("Given a station just added When the Raw tab is opened Then the file shows the label and the three tools", async () => {
+  it("Given a station just added When the Raw tab is opened Then the file shows the three tools", async () => {
     // Given
     await loadedEdit(files());
     fireEvent.click(screen.getByTestId("fe-add"));
@@ -95,7 +95,7 @@ describe("Factory overview edit mode", () => {
 
     // Then
     expect((screen.getByTestId("fe-raw") as HTMLTextAreaElement).value).toBe(
-      "---\nlabel: factory:station-1\ntools:\n  - Read\n  - Grep\n  - Glob\n---\n",
+      "---\ntools:\n  - Read\n  - Grep\n  - Glob\n---\n",
     );
   });
 
@@ -130,13 +130,13 @@ describe("Factory overview edit mode", () => {
     // Given
     await loadedEdit(files());
     const position = (name: string) => (station(name) as HTMLElement).style.cssText;
-    const before = ["triage", "build", "done"].map(position);
+    const before = ["triage", "build", "end"].map(position);
 
     // When
     fireEvent.click(screen.getByTestId("fe-add"));
 
     // Then
-    expect(["triage", "build", "done"].map(position)).toEqual(before);
+    expect(["triage", "build", "end"].map(position)).toEqual(before);
   });
 
   it("Given a draft whose plan next is review When edit mode loads Then the plan edge goes to review instead of build", async () => {
@@ -163,51 +163,50 @@ describe("Factory overview edit mode", () => {
     await screen.findByTestId("fe-properties");
   };
 
-  it("Given the review panel in edit mode When the role is changed to merge Then the field, the card and the count follow", async () => {
+  it("Given the review panel in edit mode When the provider is changed to codex Then the field and the count follow", async () => {
     // Given
     await openReviewPanel();
 
     // When
-    fireEvent.change(screen.getByTestId("fe-role"), { target: { value: "merge" } });
+    fireEvent.change(screen.getByTestId("fe-provider"), { target: { value: "codex" } });
 
     // Then
-    expect((screen.getByTestId("fe-role") as HTMLSelectElement).value).toBe("merge");
-    expect(station("review").querySelector(".station-meta")!.textContent).toBe("merge · read-only · 20m");
+    expect((screen.getByTestId("fe-provider") as HTMLSelectElement).value).toBe("codex");
     expect(screen.getByTestId("fe-changes").textContent).toBe("1 station changed");
   });
 
-  it("Given a role changed to merge When it is set back to review Then the count returns to 0 stations changed", async () => {
+  it("Given a provider changed to codex When it is set back to none Then the count returns to 0 stations changed", async () => {
     // Given
     await openReviewPanel();
-    fireEvent.change(screen.getByTestId("fe-role"), { target: { value: "merge" } });
+    fireEvent.change(screen.getByTestId("fe-provider"), { target: { value: "codex" } });
 
     // When
-    fireEvent.change(screen.getByTestId("fe-role"), { target: { value: "review" } });
+    fireEvent.change(screen.getByTestId("fe-provider"), { target: { value: "" } });
 
     // Then
     expect(screen.getByTestId("fe-changes").textContent).toBe("0 stations changed");
   });
 
-  it("Given the review panel When the role is set to the value it has Then the count stays at 0 stations changed", async () => {
+  it("Given the review panel When the time limit is set to the value it has Then the count stays at 0 stations changed", async () => {
     // Given
     await openReviewPanel();
 
     // When
-    fireEvent.change(screen.getByTestId("fe-role"), { target: { value: "review" } });
+    fireEvent.change(screen.getByTestId("fe-time_limit"), { target: { value: "20m" } });
 
     // Then
     expect(screen.getByTestId("fe-changes").textContent).toBe("0 stations changed");
   });
 
-  it("Given the review panel When the time limit is changed to 45 Then the card meta reads 45m", async () => {
+  it("Given the review panel When the time limit is changed to 45m Then the card meta reads 45m", async () => {
     // Given
     await openReviewPanel();
 
     // When
-    fireEvent.change(screen.getByTestId("fe-time_limit_minutes"), { target: { value: "45" } });
+    fireEvent.change(screen.getByTestId("fe-time_limit"), { target: { value: "45m" } });
 
     // Then
-    expect(station("review").querySelector(".station-meta")!.textContent).toBe("review · read-only · 45m");
+    expect(station("review").querySelector(".station-meta")!.textContent).toBe("read-only · 45m");
   });
 
   const toolBoxes = () => screen.queryAllByTestId(/^fe-tool-/) as HTMLInputElement[];
@@ -351,8 +350,8 @@ describe("Factory overview edit mode", () => {
     // Then
     expect(screen.getByTestId("fe-prompt").textContent).toBe(buildPrompt.trim());
     fireEvent.click(screen.getByTestId("station-review"));
-    expect((screen.getByTestId("fe-role") as HTMLSelectElement).value).toBe("review");
-    expect((screen.getByTestId("fe-time_limit_minutes") as HTMLInputElement).value).toBe("20");
+    expect((screen.getByTestId("fe-tool-Grep") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByTestId("fe-time_limit") as HTMLInputElement).value).toBe("20m");
     expect(screen.getByTestId("fe-changes").textContent).toBe("1 station changed");
   });
 
@@ -381,21 +380,21 @@ describe("Factory overview edit mode", () => {
     expect(toolBoxes()).toHaveLength(20);
   });
 
-  it("Given an agent station panel Then it draws its applicable controls and none for kind, retries, max_open or max_awaiting_approval", async () => {
+  it("Given an agent station panel Then it draws Go's keys and none of the old ones or kind, retries, max_open or max_awaiting_approval", async () => {
     // Given / When
     await openReviewPanel();
 
     // Then
-    for (const key of ["label", "role", "workspace", "time_limit_minutes", "max_visits"]) {
+    for (const key of ["starts-on", "model", "provider", "time_limit", "max_visits"]) {
       expect(screen.getByTestId(`fe-${key}`)).toBeTruthy();
     }
-    for (const key of ["kind", "entry", "retries", "max_open", "max_awaiting_approval", "waits_for"]) {
+    for (const key of ["label", "role", "workspace", "time_limit_minutes", "kind", "entry", "retries", "max_open", "max_awaiting_approval", "waits_for"]) {
       expect(screen.queryByTestId(`fe-${key}`)).toBeNull();
     }
     expect(screen.getByTestId("fe-path").textContent).toBe("factories/core/stations/review.md");
   });
 
-  it("Given a wait station panel Then it offers the waits_for menu and no workspace", async () => {
+  it("Given a wait station panel Then it offers the waits_for menu and no time limit", async () => {
     // Given
     mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
     fireEvent.click(screen.getByTestId("edit-floor"));
@@ -405,8 +404,8 @@ describe("Factory overview edit mode", () => {
     await screen.findByTestId("fe-properties");
 
     // Then
-    expect((screen.getByTestId("fe-waits_for") as HTMLSelectElement).value).toBe("spec_pr_merged");
-    expect(screen.queryByTestId("fe-workspace")).toBeNull();
+    expect((screen.getByTestId("fe-waits_for") as HTMLSelectElement).value).toBe("pr_merged");
+    expect(screen.queryByTestId("fe-time_limit")).toBeNull();
   });
 
   it("Given a station panel open When it renders Then the edit control is a button and not a plain label", () => {
@@ -621,7 +620,7 @@ describe("Factory overview edit mode", () => {
 
     // Then
     expect(screen.queryByTestId("station-build")).toBeNull();
-    for (const name of ["triage", "spec", "plan", "review", "fix", "merge", "done"]) expect(station(name)).toBeTruthy();
+    for (const name of ["triage", "spec", "plan", "review", "fix", "merge", "end"]) expect(station(name)).toBeTruthy();
     const after = edgesDrawn();
     expect(after).toContain("plan>build");
     expect(after).toContain("merge>build");
@@ -717,7 +716,7 @@ describe("Factory overview edit mode", () => {
 
     // Then
     expect(rawText().value).toBe(
-      "---\nrole: review\nworkspace: clone-readonly\ntime_limit_minutes: 20\ntools:\n  - Read\n  - Grep\nnext:\n  pass: merge\n  changes: fix\n---\nReview the pull request against the spec.\n",
+      "---\ntools:\n  - Read\n  - Grep\ntime_limit: 20m\nnext:\n  pass: merge\n  changes: fix\n---\nReview the pull request against the spec.\n",
     );
     expect(screen.queryByTestId("fe-properties")).toBeNull();
     expect(window.location.hash).toBe("#overview/factory=core/edit/station=review/tab=raw");
@@ -765,13 +764,13 @@ describe("Factory overview edit mode", () => {
   it("Given a changed Properties field When the Raw tab is opened Then the file text has the new value", async () => {
     // Given
     await openPanel("review");
-    fireEvent.change(screen.getByTestId("fe-time_limit_minutes"), { target: { value: "45" } });
+    fireEvent.change(screen.getByTestId("fe-time_limit"), { target: { value: "45m" } });
 
     // When
     fireEvent.click(screen.getByTestId("fe-tab-raw"));
 
     // Then
-    expect(rawText().value).toContain("time_limit_minutes: 45\n");
+    expect(rawText().value).toContain("time_limit: 45m\n");
   });
 
   it("Given a valid new max_visits typed in Raw When the field loses focus and Properties opens Then fe-max_visits shows it", async () => {
@@ -780,7 +779,7 @@ describe("Factory overview edit mode", () => {
     fireEvent.click(screen.getByTestId("fe-tab-raw"));
 
     // When
-    typeRaw(rawText().value.replace("role: review\n", "role: review\nmax_visits: 4\n"));
+    typeRaw(rawText().value.replace("time_limit: 20m\n", "time_limit: 20m\nmax_visits: 4\n"));
     fireEvent.click(screen.getByTestId("fe-tab-properties"));
 
     // Then
@@ -821,12 +820,12 @@ describe("Factory overview edit mode", () => {
     fireEvent.click(screen.getByTestId("fe-tab-raw"));
 
     // When
-    typeRaw("---\nrole: review\ntools: [Read, Grep\n---\nBody\n");
+    typeRaw("---\ntime_limit: 20m\ntools: [Read, Grep\n---\nBody\n");
 
     // Then
     expect(screen.getByTestId("fe-raw-error").textContent).toContain("Line 3");
     fireEvent.click(screen.getByTestId("fe-tab-properties"));
-    expect((screen.getByTestId("fe-time_limit_minutes") as HTMLInputElement).value).toBe("20");
+    expect((screen.getByTestId("fe-time_limit") as HTMLInputElement).value).toBe("20m");
     expect(screen.getByTestId("fe-changes").textContent).toBe("0 stations changed");
     expect(screen.getByTestId("fe-prompt").textContent).toBe("Review the pull request against the spec.");
   });

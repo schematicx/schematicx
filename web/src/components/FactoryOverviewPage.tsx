@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { changedStationCount, overviewHash, overviewRouteFromHash, type EditView } from "../lib/overviewRoute";
-import { addStation, deleteStation, draftGraph, draftMeta, replaceStation, updatePrompt, updateStation } from "../lib/draftMap";
+import { END, addStation, deleteStation, draftGraph, draftMeta, replaceStation, updatePrompt, updateStation } from "../lib/draftMap";
 import { draftProblems, type DraftProblem } from "../lib/draftProblems";
 import { editBody, fetchDryRunProblems, mergeProblems } from "../lib/dryRun";
 import { parseStation, type StationTextError } from "../lib/stationText";
@@ -472,7 +472,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
       clearTimeout(timer);
     };
   }, [draft, loadedFiles, factoryKey, api]);
-  const problems = useMemo(() => (draft ? mergeProblems(draftProblems(draft), engineProblems) : []), [draft, engineProblems]);
+  const problems = useMemo(() => (draft ? mergeProblems(draftProblems(draft, factoryKey), engineProblems) : []), [draft, engineProblems, factoryKey]);
   const problemsAt = (name: string) => problems.filter((p) => p.station === name);
   const errorCount = problems.filter((p) => p.severity === "error").length;
   const warningCount = problems.length - errorCount;
@@ -861,7 +861,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
               </span>
             ))}
           {map.cards.map((card) => {
-            const meta = draft ? draftMeta(draftFiles.get(card.name)?.frontMatter ?? {}) : metaOf(card);
+            const meta = draft ? draftMeta(draftFiles.get(card.name)) : metaOf(card);
             const here = openAt.get(card.name) ?? [];
             const state = stateOf(here);
             const cardProblems = draft ? problemsAt(card.name) : [];
@@ -962,7 +962,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
             file={draftFiles.get(selectedCard.name)}
             title={selectedCard.title}
             terminal={selectedCard.terminal === true}
-            targets={(draft?.stations ?? []).map((f) => f.name).filter((n) => n !== selectedCard.name)}
+            targets={[...(draft?.stations ?? []).map((f) => f.name).filter((n) => n !== selectedCard.name), END.name]}
             connectOpen={connectOpen}
             onToggleConnect={toggleConnect}
             allTools={allTools}

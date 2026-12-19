@@ -26,7 +26,7 @@ describe("START marker", () => {
     // Given
     mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
     fireEvent.click(screen.getByTestId("edit-floor"));
-    await waitFor(() => expect(station("spec_review").textContent).toContain("waits for spec_pr_merged"));
+    await waitFor(() => expect(station("spec_review").textContent).toContain("waits for pr_merged"));
 
     // When
     fireEvent.click(station("triage"));
@@ -44,18 +44,18 @@ describe("START marker", () => {
 describe("label used twice", () => {
   setupEditable();
 
-  const withBuildOnTriageLabel = (): StationFiles => updateStation(files(), "build", { starts_on: [{ issue: { labels: ["factory:triage"] } }] });
+  const withBuildOnTriageLabel = (): StationFiles => updateStation(files(), "build", { starts_on: { label: "factory:triage" } });
   const loadedEdit = async (served: StationFiles) => {
     mountEditable(vi.fn(() => respond(served)) as unknown as typeof fetch);
     fireEvent.click(screen.getByTestId("edit-floor"));
-    await waitFor(() => expect(station("spec_review").textContent).toContain("waits for spec_pr_merged"));
+    await waitFor(() => expect(station("spec_review").textContent).toContain("waits for pr_merged"));
   };
   const flagShownOn = (name: string) => {
     fireEvent.click(station(name));
     return screen.queryByTestId("fe-msg-label-factory:triage") !== null;
   };
 
-  it("Given a draft where triage and build both start on factory:triage When each station is opened Then both flag the label as used twice", async () => {
+  it("Given a draft where triage and build both start on factory:triage When each station is opened Then build, the later file, flags the label naming triage", async () => {
     // Given
     await loadedEdit(withBuildOnTriageLabel());
 
@@ -63,8 +63,9 @@ describe("label used twice", () => {
     const flags = [flagShownOn("triage"), flagShownOn("build")];
 
     // Then
-    expect(flags).toEqual([true, true]);
+    expect(flags).toEqual([false, true]);
     expect(screen.getByTestId("fe-label-0-factory:triage").classList.contains("bad")).toBe(true);
+    expect(screen.getByTestId("fe-msg-label-factory:triage").textContent).toBe("label factory:triage also starts station triage");
   });
 
   it("Given a draft where triage and build both start on factory:triage When build's label is renamed to factory:build Then neither station flags it", async () => {
@@ -74,6 +75,7 @@ describe("label used twice", () => {
 
     // When
     fireEvent.click(screen.getByTestId("fe-label-remove-0-factory:triage"));
+    fireEvent.click(screen.getByTestId("fe-add-issue"));
     fireEvent.change(screen.getByTestId("fe-label-add-0"), { target: { value: "factory:build" } });
     fireEvent.keyDown(screen.getByTestId("fe-label-add-0"), { key: "Enter" });
 

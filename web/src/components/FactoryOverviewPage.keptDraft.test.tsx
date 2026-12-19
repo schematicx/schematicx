@@ -15,19 +15,19 @@ describe("Factory overview edit mode", () => {
     const EDITED_PROMPT = "Size the issue twice before picking the route.\n";
     const keepCoreTriageAt25 = () => {
       const base = files();
-      writeKeptDraft("core", { version: 1, base, draft: updateStation(base, "triage", { time_limit_minutes: 25 }), positions: {} });
+      writeKeptDraft("core", { version: 1, base, draft: updateStation(base, "triage", { time_limit: "25m" }), positions: {} });
     };
-    const limitField = () => screen.getByTestId("fe-time_limit_minutes") as HTMLInputElement;
+    const limitField = () => screen.getByTestId("fe-time_limit") as HTMLInputElement;
     const changes = () => screen.getByTestId("fe-changes").textContent;
     const filesFetcher = () => vi.fn((url: string) => respond(url.includes("/minimal/") ? stationFiles("minimal")! : files())) as unknown as typeof fetch;
 
-    it("Given triage's time limit set to 25 and its prompt edited When the page is mounted again at triage's prompt-edit route Then 25, the edited prompt and 1 station changed show", async () => {
+    it("Given triage's time limit set to 25m and its prompt edited When the page is mounted again at triage's prompt-edit route Then 25m, the edited prompt and 1 station changed show", async () => {
       // Given
       const { unmount } = mountEditable(filesFetcher());
       fireEvent.click(screen.getByTestId("edit-floor"));
       fireEvent.click(screen.getByTestId("station-triage"));
       await screen.findByTestId("fe-properties");
-      fireEvent.change(limitField(), { target: { value: "25" } });
+      fireEvent.change(limitField(), { target: { value: "25m" } });
       fireEvent.click(screen.getByTestId("fe-prompt-edit"));
       fireEvent.change(screen.getByTestId("fe-prompt-text"), { target: { value: EDITED_PROMPT } });
       unmount();
@@ -38,7 +38,7 @@ describe("Factory overview edit mode", () => {
 
       // Then
       await waitFor(() => expect(changes()).toBe("1 station changed"));
-      expect(limitField().value).toBe("25");
+      expect(limitField().value).toBe("25m");
       expect((screen.getByTestId("fe-prompt-text") as HTMLTextAreaElement).value).toBe(EDITED_PROMPT);
     });
 
@@ -54,7 +54,7 @@ describe("Factory overview edit mode", () => {
       // Then
       await waitFor(() => expect(changes()).toBe("1 station changed"));
       fireEvent.click(screen.getByTestId("station-triage"));
-      expect(limitField().value).toBe("25");
+      expect(limitField().value).toBe("25m");
     });
 
     it("Given a kept draft with its only change When that change is undone Then no kept entry is left for core", async () => {
@@ -65,7 +65,7 @@ describe("Factory overview edit mode", () => {
       await waitFor(() => expect(changes()).toBe("1 station changed"));
 
       // When
-      fireEvent.change(limitField(), { target: { value: "10" } });
+      fireEvent.change(limitField(), { target: { value: "10m" } });
 
       // Then
       expect(changes()).toBe("0 stations changed");
@@ -80,7 +80,7 @@ describe("Factory overview edit mode", () => {
       window.location.hash = "#overview/factory=core/edit/station=triage";
       const { unmount } = mountEditable(filesFetcher());
       await waitFor(() => expect(changes()).toBe("1 station changed"));
-      fireEvent.change(limitField(), { target: { value: "10" } });
+      fireEvent.change(limitField(), { target: { value: "10m" } });
       unmount();
       window.location.hash = "#overview/factory=minimal/edit/station=build/prompt=edit";
 
@@ -119,7 +119,7 @@ describe("Factory overview edit mode", () => {
       await waitFor(() => expect(changes()).toBe("2 stations changed"));
       expect(screen.getByTestId("station-station-1")).toBeTruthy();
       fireEvent.click(screen.getByTestId("station-triage"));
-      expect(limitField().value).toBe("25");
+      expect(limitField().value).toBe("25m");
     });
 
     describe("Discard changes", () => {
@@ -144,7 +144,7 @@ describe("Factory overview edit mode", () => {
         expect(discardButton().disabled).toBe(true);
       });
 
-      it("Given triage's time limit changed to 25 When Discard changes is clicked Then it asks to confirm with Discard and Keep editing", async () => {
+      it("Given triage's time limit changed to 25m When Discard changes is clicked Then it asks to confirm with Discard and Keep editing", async () => {
         // Given
         await editTriageAt25();
 
@@ -158,7 +158,7 @@ describe("Factory overview edit mode", () => {
         expect(screen.queryByTestId("fe-discard")).toBeNull();
       });
 
-      it("Given triage's time limit changed to 25 When Discard changes is confirmed Then 0 stations changed shows, triage's limit is back to 10 and no kept entry is left", async () => {
+      it("Given triage's time limit changed to 25m When Discard changes is confirmed Then 0 stations changed shows, triage's limit is back to 10m and no kept entry is left", async () => {
         // Given
         await editTriageAt25();
         fireEvent.click(discardButton());
@@ -168,11 +168,11 @@ describe("Factory overview edit mode", () => {
 
         // Then
         expect(changes()).toBe("0 stations changed");
-        expect(limitField().value).toBe("10");
+        expect(limitField().value).toBe("10m");
         expect(localStorage.getItem("factoryDraft.core")).toBeNull();
       });
 
-      it("Given triage's time limit changed to 25 When Discard changes is cancelled Then the count, triage's limit and the kept entry are unchanged", async () => {
+      it("Given triage's time limit changed to 25m When Discard changes is cancelled Then the count, triage's limit and the kept entry are unchanged", async () => {
         // Given
         await editTriageAt25();
         const kept = localStorage.getItem("factoryDraft.core");
@@ -183,7 +183,7 @@ describe("Factory overview edit mode", () => {
 
         // Then
         expect(changes()).toBe("1 station changed");
-        expect(limitField().value).toBe("25");
+        expect(limitField().value).toBe("25m");
         expect(localStorage.getItem("factoryDraft.core")).toBe(kept);
         expect(screen.queryByTestId("fe-discard-ask")).toBeNull();
       });
@@ -208,7 +208,7 @@ describe("Factory overview edit mode", () => {
       const DROPPED = "Your unsaved draft was dropped because the floor changed.";
       const keepStaleCoreDraft = () => {
         const olderBase = updatePrompt(files(), "triage", "An older triage prompt.\n");
-        writeKeptDraft("core", { version: 1, base: olderBase, draft: updateStation(olderBase, "triage", { time_limit_minutes: 25 }), positions: {} });
+        writeKeptDraft("core", { version: 1, base: olderBase, draft: updateStation(olderBase, "triage", { time_limit: "25m" }), positions: {} });
       };
 
       it("Given a kept core draft whose base differs from the loaded files When edit mode opens Then the draft is fresh, the notice shows and no kept entry is left", async () => {
@@ -236,7 +236,7 @@ describe("Factory overview edit mode", () => {
 
         // Then
         await waitFor(() => expect(changes()).toBe("1 station changed"));
-        expect(limitField().value).toBe("25");
+        expect(limitField().value).toBe("25m");
         expect(screen.queryByTestId("fe-draft-dropped")).toBeNull();
       });
 

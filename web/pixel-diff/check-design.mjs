@@ -33,6 +33,18 @@ const KNOWN_DRIFT = {
   // A running agent's reply box says replies open once it asks, as Go queues none; the old client's "Write anytime"
   // promised a queue (0.083% in CI).
   "ticket-118-agent-review-2": 0.125,
+  // Go's definition format has no role key and no spec_pr_merged wait, so the edit map's card lines lack "spec",
+  // "review" and "merge" and Spec review waits for pr_merged (0.069% on the build agents' machine).
+  edit: 0.11,
+  "edit-layout-moved": 0.11,
+  "edit-line-selected": 0.11,
+  "edit-line-shaped": 0.11,
+  // Go's format has no label, role or workspace key: the panel shows model and provider rows instead, one row fewer
+  // (0.603% on the build agents' machine).
+  "edit-connect": 0.91,
+  // As edit-connect, and Go's loader finds only the added station's missing next ("required key is missing"), with no
+  // unreachable or time_limit_minutes rule, so 1 error shows instead of 3 (0.754% on the build agents' machine).
+  "edit-added": 1.14,
 };
 
 const limits = process.env.CI ? { maxMismatch: MAX_MISMATCH, perState: KNOWN_DRIFT } : localLimits(MAX_MISMATCH, KNOWN_DRIFT);
@@ -107,6 +119,12 @@ const PORTED = [
   "ticket-118-agent-review-1",
   "ticket-118-agents",
   "ticket-118-agents-banner",
+  "edit",
+  "edit-layout-moved",
+  "edit-line-selected",
+  "edit-line-shaped",
+  "edit-connect",
+  "edit-added",
 ];
 
 const { values } = parseArgs({ options: { reference: { type: "string" }, ported: { type: "string" }, "old-states": { type: "string" }, out: { type: "string" } } });

@@ -23,7 +23,7 @@ describe("fetchStationFiles", () => {
     const { files, saveBy } = await fetchStationFiles("core", api);
 
     // Then
-    expect(files.stations.map((f) => f.name)).toEqual(["triage", "spec", "spec_review", "plan", "build", "review", "fix", "merge", "done"]);
+    expect(files.stations.map((f) => f.name)).toEqual(["triage", "spec", "spec_review", "plan", "build", "review", "fix", "merge"]);
     expect([files.stations[0]!.path, saveBy]).toEqual(["factories/core/stations/triage.md", "pull_request"]);
   });
 
@@ -35,7 +35,7 @@ describe("fetchStationFiles", () => {
     const { files, saveBy } = await fetchStationFiles("minimal", api);
 
     // Then
-    expect([files.stations.map((f) => f.path), saveBy]).toEqual([["factories/minimal/stations/build.md", "factories/minimal/stations/review.md"], "folder"]);
+    expect([files.stations.map((f) => f.name), files.stations[0]!.path, saveBy]).toEqual([["triage", "build", "review", "merge"], "factories/minimal/stations/triage.md", "folder"]);
   });
 
   it("Given a server without docs When fetching an unknown factory Then it rejects naming it", async () => {

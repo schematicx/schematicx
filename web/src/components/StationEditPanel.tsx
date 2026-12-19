@@ -3,46 +3,32 @@ import { connectNext, outcomesOf, removeOutcome, renameOutcome, retargetOutcome 
 import { Markdown } from "../lib/markdown";
 import { serializeStation, type StationTextError } from "../lib/stationText";
 import { cleanText } from "../lib/text";
-import type { DraftProblem } from "../lib/draftProblems";
+import { isWaitStation, type DraftProblem } from "../lib/draftProblems";
 import { StationStartsOn } from "./StationStartsOn";
 import type { StationFile } from "../issueTypes";
 
 export type StationPatch = Record<string, unknown>;
 
-type Kind = "agent" | "wait" | "terminal";
+type Kind = "agent" | "wait";
 type Field =
   | { key: string; label: string; type: "text" | "number" }
   | { key: string; label: string; type: "menu"; options: { value: string; label: string }[] };
 
 const option = (value: string, label = value) => ({ value, label });
-const FLAG = [option("true"), option("false")];
 
-const LABEL: Field = { key: "label", label: "label", type: "text" };
-const ROLE: Field = { key: "role", label: "role", type: "menu", options: [option("", "—"), option("spec"), option("review"), option("merge")] };
-const WORKSPACE: Field = { key: "workspace", label: "workspace", type: "menu", options: [option("", "—"), option("clone-readonly"), option("worktree")] };
+// internal/definition's implementedWaits, the only waits_for values Go's loader takes.
 const WAITS_FOR: Field = {
   key: "waits_for",
   label: "waits_for",
   type: "menu",
-  options: ["spec_pr_merged", "spec_pr_approved", "pr_merged", "person_approval", "person_reply"].map((v) => option(v)),
+  options: ["pr_merged", "person_approval", "person_reply"].map((v) => option(v)),
 };
-const TERMINAL: Field = { key: "terminal", label: "terminal", type: "menu", options: FLAG };
-const TIME_LIMIT: Field = { key: "time_limit_minutes", label: "time_limit_minutes", type: "number" };
+const MODEL: Field = { key: "model", label: "model", type: "text" };
+const PROVIDER: Field = { key: "provider", label: "provider", type: "menu", options: [option("", "—"), option("claude"), option("codex")] };
+const TIME_LIMIT: Field = { key: "time_limit", label: "time_limit", type: "text" };
 const MAX_VISITS: Field = { key: "max_visits", label: "max_visits", type: "number" };
 
-const FIELDS: Record<Kind, Field[]> = {
-  agent: [LABEL, ROLE, WORKSPACE, TIME_LIMIT, MAX_VISITS],
-  wait: [LABEL, WAITS_FOR],
-  terminal: [LABEL, TERMINAL],
-};
-
-function kindOf(frontMatter: Record<string, unknown>): Kind {
-  if (frontMatter.terminal === true) return "terminal";
-  return typeof frontMatter.waits_for === "string" && frontMatter.waits_for !== "" ? "wait" : "agent";
-}
-
-function shown(field: Field, value: unknown): string {
-  if (field.type === "menu" && field.key === "terminal") return value === true ? "true" : "false";
+function shown(value: unknown): string {
   if (typeof value === "string") return value;
   return typeof value === "number" ? String(value) : "";
 }
@@ -52,9 +38,8 @@ function patchFor(field: Field, raw: string): StationPatch {
     const n = Number(raw);
     return { [field.key]: raw.trim() === "" || !Number.isFinite(n) ? undefined : n };
   }
-  if (field.key === "terminal") return { [field.key]: raw === "true" ? true : undefined };
   if (field.type === "menu") return { [field.key]: raw === "" ? undefined : raw };
-  return { [field.key]: raw };
+  return { [field.key]: raw.trim() === "" ? undefined : raw };
 }
 
 /** The tools a station may list: the built-in ones and the factory's MCP tools, without `report` and `finish`. */
@@ -200,13 +185,13 @@ export function StationEditPanel({ file, title, terminal, targets, connectOpen, 
   };
   const frontMatter = file?.frontMatter ?? {};
   const outcomes = outcomesOf(frontMatter.next);
-  const kind = kindOf(frontMatter);
+  const kind: Kind = file && isWaitStation(file) ? "wait" : "agent";
   const tools = toolsOf(frontMatter);
   const listed = allTools ? STATION_TOOLS : STATION_TOOLS.slice(0, TOOLS_SHOWN);
   const visibleTools = [...listed, ...tools.filter((t) => !listed.includes(t))];
   const hiddenCount = STATION_TOOLS.filter((t) => !visibleTools.includes(t)).length;
   const fieldRow = (field: Field) => {
-    const value = shown(field, frontMatter[field.key]);
+    const value = shown(frontMatter[field.key]);
     const id = `fe-${field.key}`;
     return (
       <Fragment key={field.key}>
@@ -226,7 +211,7 @@ export function StationEditPanel({ file, title, terminal, targets, connectOpen, 
             data-testid={id}
             type={field.type}
             value={value}
-            placeholder={field.key === "time_limit_minutes" ? "60" : "—"}
+            placeholder={field.key === "time_limit" ? "60m" : "—"}
             spellCheck={false}
             autoComplete="off"
             onChange={(e) => onChange(patchFor(field, e.target.value))}
@@ -267,9 +252,6 @@ export function StationEditPanel({ file, title, terminal, targets, connectOpen, 
       )}
     </>
   );
-  const fields = FIELDS[kind];
-  const beforeTools = kind === "agent" ? fields.filter((f) => f.key !== "time_limit_minutes" && f.key !== "max_visits") : fields;
-  const afterTools = kind === "agent" ? fields.filter((f) => f.key === "time_limit_minutes" || f.key === "max_visits") : [];
   return (
     <div className="panel fe-panel" data-testid="station-panel">
       <div className="panel-head">
@@ -300,20 +282,19 @@ export function StationEditPanel({ file, title, terminal, targets, connectOpen, 
             <div className="fe-raw-error" data-testid="fe-raw-error">{`Raw text not applied. ${rawErrorText(failed.error)}`}</div>
           )}
           <div className="fe-rows" data-testid="fe-properties">
-            {beforeTools.map((field) =>
-              field.key === "label" && kind === "agent" ? (
-                <Fragment key={field.key}>
-                  {fieldRow(field)}
-                  <StationStartsOn startsOn={frontMatter.starts_on} problems={problems.filter((p) => p.key === "starts_on")} onChange={onChange} />
-                  {messages("starts_on")}
-                </Fragment>
-              ) : (
-                fieldRow(field)
-              ),
+            {kind === "agent" && (
+              <>
+                <StationStartsOn startsOn={frontMatter.starts_on} problems={problems.filter((p) => p.key === "starts_on")} onChange={onChange} />
+                {messages("starts_on")}
+                {fieldRow(MODEL)}
+                {fieldRow(PROVIDER)}
+                {toolRows}
+                {fieldRow(TIME_LIMIT)}
+                {fieldRow(MAX_VISITS)}
+              </>
             )}
-            {kind === "agent" && toolRows}
-            {afterTools.map(fieldRow)}
-            {kind !== "terminal" && (
+            {kind === "wait" && fieldRow(WAITS_FOR)}
+            {!terminal && (
               <>
                 {outcomes.map((o, index) => {
                   const name = o.outcome === "" ? "next" : o.outcome;

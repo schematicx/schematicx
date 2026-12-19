@@ -32,8 +32,8 @@ export async function fetchDryRunProblems(key: string, body: EditBody, api: Pick
   return result.problems.map(engineProblem);
 }
 
-/** The local problems followed by the engine's that match no local one on station and rule. */
+/** The local problems followed by the engine's that match no local one on station and message, as the local rules repeat the loader's messages. */
 export function mergeProblems(local: DraftProblem[], engine: DraftProblem[]): DraftProblem[] {
-  const known = new Set(local.map((p) => `${p.station}\u0000${p.rule}`));
-  return [...local, ...engine.filter((p) => !known.has(`${p.station}\u0000${p.rule}`))];
+  const known = new Set(local.map((p) => `${p.station}\u0000${p.message}`));
+  return [...local, ...engine.filter((p) => !known.has(`${p.station}\u0000${p.message}`))];
 }

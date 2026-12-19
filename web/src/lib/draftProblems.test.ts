@@ -1,479 +1,176 @@
-import { describe, expect, it } from "vitest";
+import { expect, test } from "vitest";
 import { stationFiles } from "../fixtures/oldDefinitions";
-import type { StationFile, StationFiles } from "../issueTypes";
-import { updateStation } from "./draftMap";
-import { draftProblems, issueTriggerLabels, parseStartsOn } from "./draftProblems";
-
-const file = (name: string, frontMatter: Record<string, unknown>): StationFile => ({ name, path: `factories/x/stations/${name}.md`, frontMatter, prompt: "", raw: "" });
-const draftOf = (...stations: StationFile[]): StationFiles => ({ stations });
-const START = [{ issue: { labels: ["build"] } }];
-const valid = (): StationFiles =>
-  draftOf(file("build", { starts_on: START, time_limit_minutes: 10, next: "done" }), file("done", { terminal: true }));
-const rulesOf = (files: StationFiles, station: string | null) => draftProblems(files).filter((p) => p.station === station).map((p) => p.rule);
-
-describe("draftProblems", () => {
-  it("Given the core factory as it is served When checked Then there are no problems", () => {
-    // Given
-    const files = stationFiles("core")!;
-
-    // When
-    const problems = draftProblems(files);
-
-    // Then
-    expect(problems).toEqual([]);
-  });
-
-  it("Given no station has starts_on When checked Then the factory has a no-entry error, and none once a station starts on manual", () => {
-    // Given
-    const broken = updateStation(valid(), "build", { starts_on: undefined });
-
-    // When
-    const before = draftProblems(broken);
-    const after = draftProblems(updateStation(broken, "build", { starts_on: ["manual"] }));
-
-    // Then
-    expect(before).toEqual([expect.objectContaining({ station: null, rule: "no-entry", severity: "error" })]);
-    expect(after).toEqual([]);
-  });
-
-  it("Given the only starts_on lists an item of no known kind When checked Then the factory has a no-entry error", () => {
-    // Given
-    const files = updateStation(valid(), "build", { starts_on: ["foo"] });
-
-    // When
-    const problems = draftProblems(files);
-
-    // Then
-    expect(problems).toEqual([expect.objectContaining({ station: null, rule: "no-entry", severity: "error" })]);
-  });
-
-  it("Given the only starting station uses starts_on with an issue trigger When checked Then there is no no-entry error", () => {
-    // Given
-    const files = valid();
-
-    // When
-    const rules = draftProblems(files).map((p) => p.rule);
-
-    // Then
-    expect(rules).not.toContain("no-entry");
-  });
-
-  it("Given a station with the old entry true and no starts_on When checked Then the factory has a no-entry error", () => {
-    // Given
-    const files = draftOf(file("build", { entry: true, time_limit_minutes: 10, next: "done" }), file("done", { terminal: true }));
-
-    // When
-    const rules = rulesOf(files, null);
-
-    // Then
-    expect(rules).toEqual(["no-entry"]);
-  });
-
-  it("Given two stations listing one issue trigger label When checked Then each has a label-used-twice error on that label naming both, and none once one label changes", () => {
-    // Given
-    const broken = draftOf(
-      file("build", { starts_on: [{ issue: { labels: ["intake"] } }], time_limit_minutes: 10, next: "done" }),
-      file("fix", { starts_on: [{ issue: { labels: ["intake"] } }, "manual"], time_limit_minutes: 10, next: "done" }),
-      file("done", { terminal: true }),
-    );
-
-    // When
-    const before = draftProblems(broken);
-    const after = draftProblems(updateStation(broken, "fix", { starts_on: [{ issue: { labels: ["bugfix"] } }] }));
-
-    // Then
-    expect(before).toEqual([
-      expect.objectContaining({ station: "build", rule: "label-used-twice", severity: "error", message: expect.stringContaining("build and fix") }),
-      expect.objectContaining({ station: "fix", rule: "label-used-twice", severity: "error", message: expect.stringContaining("intake") }),
-    ]);
-    expect(before.map((p) => [p.key, p.label])).toEqual([["starts_on", "intake"], ["starts_on", "intake"]]);
-    expect(after).toEqual([]);
-  });
-
-  it("Given a next with an empty target When checked Then that station has a no-target error, and none once a target is set", () => {
-    // Given
-    const broken = updateStation(valid(), "build", { next: "" });
-
-    // When
-    const before = rulesOf(broken, "build");
-    const after = rulesOf(updateStation(broken, "build", { next: "done" }), "build");
-
-    // Then
-    expect(before).toEqual(["no-target"]);
-    expect(after).toEqual([]);
-  });
-
-  it("Given an outcome with an empty target When checked Then that station has a no-target error under next", () => {
-    // Given
-    const files = updateStation(valid(), "build", { next: { pass: "done", fail: "" } });
-
-    // When
-    const problems = draftProblems(files);
-
-    // Then
-    expect(problems).toEqual([expect.objectContaining({ station: "build", key: "next", rule: "no-target", message: "next fail has no target" })]);
-  });
-
-  it("Given a next naming a missing station When checked Then that station has an unknown-target error, and none once the station exists", () => {
-    // Given
-    const broken = draftOf(
-      file("build", { starts_on: START, time_limit_minutes: 10, next: { pass: "done", fail: "review" } }),
-      file("done", { terminal: true }),
-    );
-
-    // When
-    const before = draftProblems(broken);
-    const after = draftProblems({ ...broken, stations: [...broken.stations, file("review", { time_limit_minutes: 10, next: "done" })] });
-
-    // Then
-    expect(before).toEqual([expect.objectContaining({ station: "build", key: "next", rule: "unknown-target", severity: "error" })]);
-    expect(after).toEqual([]);
-  });
-
-  it("Given an outcome without a name When checked Then that station has an outcome-name error, and none once it is named", () => {
-    // Given
-    const broken = updateStation(valid(), "build", { next: { pass: "done", " ": "done" } });
-
-    // When
-    const before = rulesOf(broken, "build");
-    const after = rulesOf(updateStation(broken, "build", { next: { pass: "done", fail: "done" } }), "build");
-
-    // Then
-    expect(before).toEqual(["outcome-name"]);
-    expect(after).toEqual([]);
-  });
-
-  it("Given a terminal station with a next When checked Then it has a terminal-next error, and none once the next is removed", () => {
-    // Given
-    const broken = updateStation(valid(), "done", { next: "build" });
-
-    // When
-    const before = draftProblems(broken);
-    const after = draftProblems(updateStation(broken, "done", { next: undefined }));
-
-    // Then
-    expect(before).toEqual([expect.objectContaining({ station: "done", rule: "terminal-next", severity: "error" })]);
-    expect(before[0]!.key).toBeUndefined();
-    expect(after).toEqual([]);
-  });
-
-  it("Given a non-terminal station without a next When checked Then it has a no-next error, and none once a next is set", () => {
-    // Given
-    const broken = draftOf(
-      file("build", { starts_on: START, time_limit_minutes: 10, next: { pass: "done", fail: "review" } }),
-      file("review", { time_limit_minutes: 10 }),
-      file("done", { terminal: true }),
-    );
-
-    // When
-    const before = draftProblems(broken);
-    const after = draftProblems(updateStation(broken, "review", { next: "done" }));
-
-    // Then
-    expect(before).toEqual([expect.objectContaining({ station: "review", key: "next", rule: "no-next", severity: "error" })]);
-    expect(after).toEqual([]);
-  });
-
-  it("Given a non-terminal station whose next is a number When checked Then it has a no-next error and no target error", () => {
-    // Given
-    const files = updateStation(valid(), "build", { next: 5 });
-
-    // When
-    const problems = draftProblems(files).filter((p) => p.station === "build");
-
-    // Then
-    expect(problems).toEqual([
-      expect.objectContaining({ station: "build", key: "next", rule: "no-next", severity: "error", message: "Needs next: a station, or outcomes" }),
-    ]);
-  });
-
-  it("Given a non-terminal station whose next is a boolean When checked Then it has a no-next error", () => {
-    // Given
-    const files = updateStation(valid(), "build", { next: true });
-
-    // When
-    const rules = rulesOf(files, "build");
-
-    // Then
-    expect(rules).toEqual(["no-next"]);
-  });
-
-  it("Given a non-terminal station whose next is an empty map When checked Then it has a no-next error", () => {
-    // Given
-    const files = updateStation(valid(), "build", { next: {} });
-
-    // When
-    const problems = draftProblems(files).filter((p) => p.station === "build");
-
-    // Then
-    expect(problems).toEqual([expect.objectContaining({ station: "build", key: "next", rule: "no-next", message: "Needs next: a station, or outcomes" })]);
-  });
-
-  it("Given a terminal station whose next is an empty map When checked Then it has no terminal-next error", () => {
-    // Given
-    const files = updateStation(valid(), "done", { next: {} });
-
-    // When
-    const problems = draftProblems(files);
-
-    // Then
-    expect(problems).toEqual([]);
-  });
-
-  it("Given a starting station whose next is an empty map and a second station When checked Then the second station is unreachable", () => {
-    // Given
-    const files = draftOf(file("build", { starts_on: START, time_limit_minutes: 10, next: {} }), file("done", { terminal: true }));
-
-    // When
-    const rules = rulesOf(files, "done");
-
-    // Then
-    expect(rules).toEqual(["unreachable"]);
-  });
-
-  it("Given the only starts_on is an issue trigger whose labels is not a list When checked Then there is no no-entry error", () => {
-    // Given
-    const files = updateStation(valid(), "build", { starts_on: [{ issue: { labels: "intake" } }] });
-
-    // When
-    const problems = draftProblems(files);
-
-    // Then
-    expect(problems).toEqual([]);
-  });
-
-  it("Given two stations with issue triggers whose labels is the same string, not a list When checked Then there is no label-used-twice error", () => {
-    // Given
-    const files = draftOf(
-      file("build", { starts_on: [{ issue: { labels: "intake" } }], time_limit_minutes: 10, next: "done" }),
-      file("fix", { starts_on: [{ issue: { labels: "intake" } }], time_limit_minutes: 10, next: "done" }),
-      file("done", { terminal: true }),
-    );
-
-    // When
-    const problems = draftProblems(files);
-
-    // Then
-    expect(problems).toEqual([]);
-  });
-
-  it("Given an Edit tool without a worktree workspace When checked Then the station has a workspace error, and none once it is a worktree", () => {
-    // Given
-    const broken = updateStation(valid(), "build", { workspace: "clone-readonly", tools: ["Read", "Edit"] });
-
-    // When
-    const before = draftProblems(broken);
-    const after = draftProblems(updateStation(broken, "build", { workspace: "worktree" }));
-
-    // Then
-    expect(before).toEqual([expect.objectContaining({ station: "build", key: "workspace", rule: "tools-need-worktree", severity: "error" })]);
-    expect(after).toEqual([]);
-  });
-
-  it("Given an open_pr tool and no workspace When checked Then the station has a workspace error", () => {
-    // Given
-    const files = updateStation(valid(), "build", { tools: ["open_pr"] });
-
-    // When
-    const rules = rulesOf(files, "build");
-
-    // Then
-    expect(rules).toEqual(["tools-need-worktree"]);
-  });
-
-  it("Given only read tools and a read-only workspace When checked Then there is no workspace error", () => {
-    // Given
-    const files = updateStation(valid(), "build", { workspace: "clone-readonly", tools: ["Read", "Grep"] });
-
-    // When
-    const problems = draftProblems(files);
-
-    // Then
-    expect(problems).toEqual([]);
-  });
-
-  it("Given a merge role without merge_pr When checked Then the station has a tools error, and none once merge_pr is added", () => {
-    // Given
-    const broken = updateStation(valid(), "build", { role: "merge", tools: ["Read"] });
-
-    // When
-    const before = draftProblems(broken);
-    const after = draftProblems(updateStation(broken, "build", { tools: ["Read", "merge_pr"] }));
-
-    // Then
-    expect(before).toEqual([expect.objectContaining({ station: "build", key: "tools", rule: "merge-needs-merge-pr", severity: "error" })]);
-    expect(after).toEqual([]);
-  });
-
-  it("Given a station no entry leads to When checked Then it has an unreachable error, and none once a next leads to it", () => {
-    // Given
-    const broken = { ...valid(), stations: [...valid().stations, file("island", { time_limit_minutes: 5, next: "done" })] };
-
-    // When
-    const before = draftProblems(broken);
-    const after = draftProblems(updateStation(broken, "build", { next: { a: "done", b: "island" } }));
-
-    // Then
-    expect(before).toEqual([expect.objectContaining({ station: "island", rule: "unreachable", severity: "error" })]);
-    expect(before[0]!.key).toBeUndefined();
-    expect(after).toEqual([]);
-  });
-
-  it("Given a station reachable only through another station When checked Then it is not unreachable", () => {
-    // Given
-    const files = draftOf(
-      file("a", { starts_on: START, time_limit_minutes: 5, next: "b" }),
-      file("b", { time_limit_minutes: 5, next: "done" }),
-      file("done", { terminal: true }),
-    );
-
-    // When
-    const problems = draftProblems(files);
-
-    // Then
-    expect(problems).toEqual([]);
-  });
-
-  it("Given an agent station without a time limit When checked Then it has a time-limit error, and none once it is set", () => {
-    // Given
-    const broken = updateStation(valid(), "build", { time_limit_minutes: undefined });
-
-    // When
-    const before = draftProblems(broken);
-    const after = draftProblems(updateStation(broken, "build", { time_limit_minutes: 30 }));
-
-    // Then
-    expect(before).toEqual([expect.objectContaining({ station: "build", key: "time_limit_minutes", rule: "no-time-limit", severity: "error" })]);
-    expect(after).toEqual([]);
-  });
-
-  it("Given a waiting station and a terminal station without time limits When checked Then neither needs one", () => {
-    // Given
-    const files = draftOf(
-      file("build", { starts_on: START, time_limit_minutes: 5, next: "wait" }),
-      file("wait", { waits_for: "spec_pr_merged", next: "done" }),
-      file("done", { terminal: true }),
-    );
-
-    // When
-    const problems = draftProblems(files);
-
-    // Then
-    expect(problems).toEqual([]);
-  });
-
-  it("Given a prompt naming an outcome next lacks When checked Then the station has a prompt warning, and none once next has it", () => {
-    // Given
-    const broken = {
-      ...valid(),
-      stations: valid().stations.map((f) =>
-        f.name === "build" ? { ...f, frontMatter: { ...f.frontMatter, next: { pass: "done", fail: "done" } }, prompt: "Finish with outcome `approved`.\n" } : f,
-      ),
-    };
-
-    // When
-    const before = draftProblems(broken);
-    const after = draftProblems(updateStation(broken, "build", { next: { pass: "done", approved: "done" } }));
-
-    // Then
-    expect(before).toEqual([expect.objectContaining({ station: "build", rule: "prompt-outcome", severity: "warning" })]);
-    expect(before[0]!.key).toBeUndefined();
-    expect(after).toEqual([]);
-  });
-
-  it("Given a prompt naming an outcome next has When checked Then there is no prompt warning", () => {
-    // Given
-    const files = {
-      ...valid(),
-      stations: valid().stations.map((f) =>
-        f.name === "build" ? { ...f, frontMatter: { ...f.frontMatter, next: { pass: "done", fail: "done" } }, prompt: "Finish with outcome `pass`.\n" } : f,
-      ),
-    };
-
-    // When
-    const problems = draftProblems(files);
-
-    // Then
-    expect(problems).toEqual([]);
-  });
+import { FACTORY_STATIONS } from "../fixtures/sample";
+import type { StationFile as StationFileWire, StationFiles } from "../issueTypes";
+import { draftProblems, startsOnTriggers } from "./draftProblems";
+
+const file = (name: string, frontMatter: Record<string, unknown>, prompt = `${name}.\n`): StationFileWire => ({
+  name,
+  path: `factories/full/stations/${name}.md`,
+  frontMatter,
+  prompt,
+  raw: "",
 });
 
-describe("parseStartsOn", () => {
-  it("Given starts_on with an issue, a schedule, manual and an unknown item When parsed Then each keeps its kind in file order and the unknown one is other", () => {
-    // Given
-    const startsOn = [{ issue: { labels: ["intake"] } }, { schedule: "0 6 * * 1" }, "manual", { webhook: true }];
+const TRIAGE = file("triage", { starts_on: { label: "factory:ready" }, next: "build" });
 
-    // When
-    const triggers = parseStartsOn(startsOn);
+/** Triage starts work and leads to `build`, whose front matter is `frontMatter`; Review and a wait station Sign off follow. */
+const withBuild = (frontMatter: Record<string, unknown>, ...more: StationFileWire[]): StationFiles => ({
+  stations: [file("build", frontMatter), file("review", { next: "end" }), file("sign-off", { waits_for: "person_approval", next: "end" }, ""), TRIAGE, ...more],
+});
 
-    // Then
-    expect(triggers).toEqual([
-      { kind: "issue", labels: ["intake"] },
-      { kind: "schedule", schedule: "0 6 * * 1" },
-      { kind: "manual" },
-      { kind: "other", text: '{"webhook":true}' },
-    ]);
-  });
+const found = (files: StationFiles) => draftProblems(files, "full").map((p) => [p.station ?? null, p.key, p.message]);
 
-  it("Given an issue trigger whose labels is a string, not a list When parsed Then it is an issue trigger with no labels", () => {
-    // Given
-    const startsOn = [{ issue: { labels: "intake" } }];
+test("Given a factory the loader takes When finding its problems Then there are none", () => {
+  // Given Build leading to Review, which spawns nothing
+  const files = withBuild({ next: "review", spawns: ["review"], tools: ["Edit"] });
 
-    // When
-    const triggers = parseStartsOn(startsOn);
+  // When finding its problems
+  // Then
+  expect(found(files)).toEqual([]);
+});
 
-    // Then
-    expect(triggers).toEqual([{ kind: "issue", labels: [] }]);
-  });
+test("Given a station without next When finding problems Then next is missing", () => {
+  // Given Build without next
+  // When finding problems
+  // Then
+  expect(found(withBuild({}))).toEqual([["build", "next", "required key is missing"]]);
+});
 
-  it("Given an issue trigger whose labels is a string, not a list When the issue trigger labels are read Then there are none", () => {
-    // Given
-    const frontMatter = { starts_on: [{ issue: { labels: "intake" } }] };
+test("Given an outcome to a station that does not exist When finding problems Then next names it", () => {
+  // Given Build's conflict outcome to buld
+  // When finding problems
+  // Then
+  expect(found(withBuild({ next: { merged: "end", conflict: "buld" } }))).toEqual([["build", "next", "no station buld in factory full"]]);
+});
 
-    // When
-    const labels = issueTriggerLabels(frontMatter);
+test("Given no station with starts_on When finding problems Then the factory has nothing to start it", () => {
+  // Given one station leading to end
+  const files = { stations: [file("answer", { next: "end" })] };
 
-    // Then
-    expect(labels).toEqual([]);
-  });
+  // When finding problems
+  // Then the problem is the factory's
+  expect(found(files)).toEqual([[null, "starts_on", "no station has starts_on, so nothing can start the factory"]]);
+});
 
-  it("Given an issue trigger whose labels mixes strings and non-strings When parsed Then only the strings are its labels", () => {
-    // Given
-    const startsOn = [{ issue: { labels: ["intake", 5, null, { name: "x" }, "hotfix"] } }];
+test("Given only a manual start When finding problems Then the factory can start", () => {
+  // Given a station started on the page
+  const files = { stations: [file("answer", { starts_on: { manual: true }, next: "end" })] };
 
-    // When
-    const triggers = parseStartsOn(startsOn);
+  // When finding problems
+  // Then
+  expect(found(files)).toEqual([]);
+});
 
-    // Then
-    expect(triggers).toEqual([{ kind: "issue", labels: ["intake", "hotfix"] }]);
-  });
+test("Given two stations with the same starts_on label When finding problems Then the later one names the label and the first", () => {
+  // Given Build and Triage both on factory:ready
+  const files = withBuild({ starts_on: { label: "factory:ready" }, next: "review" });
 
-  it("Given two stations whose issue labels mix strings and non-strings sharing one string When checked Then only that string is used twice", () => {
-    // Given
-    const files = draftOf(
-      file("build", { starts_on: [{ issue: { labels: ["intake", 5] } }], time_limit_minutes: 10, next: "done" }),
-      file("fix", { starts_on: [{ issue: { labels: [5, "intake"] } }], time_limit_minutes: 10, next: "done" }),
-      file("done", { terminal: true }),
-    );
+  // When finding problems
+  const problems = draftProblems(files, "full");
 
-    // When
-    const problems = draftProblems(files);
+  // Then Triage, after Build, has the label problem
+  expect(problems).toEqual([
+    {
+      station: "triage",
+      key: "starts_on",
+      label: "factory:ready",
+      rule: "label-used-twice",
+      severity: "error",
+      message: "label factory:ready also starts station build",
+    },
+  ]);
+});
 
-    // Then
-    expect(problems.map((p) => [p.station, p.rule, p.label])).toEqual([
-      ["build", "label-used-twice", "intake"],
-      ["fix", "label-used-twice", "intake"],
-    ]);
-  });
+test.each([
+  ["spawn listed as a tool", { next: "review", tools: ["spawn"] }, "tools", "spawn comes with spawns: list the stations under spawns instead"],
+  ["a station spawned twice", { next: "review", spawns: ["review", "review"] }, "spawns", "review is listed more than once"],
+  ["itself spawned", { next: "review", spawns: ["build"] }, "spawns", "build spawns itself: list other stations"],
+  ["an unknown station spawned", { next: "review", spawns: ["implement"] }, "spawns", "no station implement in factory full"],
+  ["a wait station spawned", { next: "review", spawns: ["sign-off"] }, "spawns", "sign-off is a wait station: it has no agent to spawn"],
+])("Given %s When finding problems Then the spawn rule names it", (_, frontMatter, key, message) => {
+  // Given Build with the spawn setting
+  // When finding problems
+  // Then
+  expect(found(withBuild(frontMatter))).toEqual([["build", key, message]]);
+});
 
-  it("Given two issue triggers sharing a label and a blank label When the issue trigger labels are read Then each label is listed once without the blank", () => {
-    // Given
-    const frontMatter = { starts_on: [{ issue: { labels: ["intake", " "] } }, { issue: { labels: ["intake", "hotfix"] } }] };
+test("Given a wait station with outcomes, tools, starts_on, a model, a provider and spawns When finding problems Then each is refused", () => {
+  // Given Hold, a wait station with agent settings
+  const hold = file("hold", {
+    waits_for: "pr_merged",
+    next: { merged: "end" },
+    tools: ["Bash"],
+    starts_on: { schedule: "@daily" },
+    model: "claude-opus-5-5",
+    provider: "claude",
+    spawns: ["review"],
+  }, "");
 
-    // When
-    const labels = issueTriggerLabels(frontMatter);
+  // When finding problems
+  // Then each agent setting is refused
+  expect(found(withBuild({ next: "review" }, hold))).toEqual([
+    ["hold", "spawns", "a wait station has no agent to spawn helpers"],
+    ["hold", "next", "a wait station has no agent to name an outcome: next is one station or end"],
+    ["hold", "tools", "a wait station has no agent to use tools"],
+    ["hold", "starts_on", "a wait station has no agent to start: a work item only waits there"],
+    ["hold", "model", "a wait station has no agent to run a model"],
+    ["hold", "provider", "a wait station runs no agent, so provider does nothing"],
+  ]);
+});
 
-    // Then
-    expect(labels).toEqual(["intake", "hotfix"]);
-  });
+test("Given a codex station with Edit and Bash When finding problems Then each writing tool is refused", () => {
+  // Given Build on codex with Edit, Bash and read_pr
+  const files = withBuild({ next: "review", provider: "codex", tools: ["Edit", "Bash", "read_pr"] });
+
+  // When finding problems
+  // Then Edit and Bash are named
+  expect(found(files)).toEqual([
+    ["build", "tools", "provider codex runs read-only, so tools cannot list Edit"],
+    ["build", "tools", "provider codex runs read-only, so tools cannot list Bash"],
+  ]);
+});
+
+test("Given core and minimal as the old world serves them When finding their problems Then there are none", () => {
+  // Given each factory's station files in Go's format
+  const factories = ["core", "minimal"] as const;
+
+  // When finding their problems
+  const problems = factories.flatMap((key) => draftProblems(stationFiles(key)!, key));
+
+  // Then
+  expect(problems).toEqual([]);
+});
+
+test("Given starts_on with a label, a schedule and manual When reading its triggers Then each is a trigger in that order", () => {
+  // Given
+  const frontMatter = { starts_on: { manual: true, schedule: "@daily", label: "factory:ready" } };
+
+  // When
+  const triggers = startsOnTriggers(frontMatter);
+
+  // Then
+  expect(triggers).toEqual([{ kind: "issue", labels: ["factory:ready"] }, { kind: "schedule", schedule: "@daily" }, { kind: "manual" }]);
+});
+
+test("Given the old list form of starts_on When reading its triggers Then Go starts nothing on it", () => {
+  // Given
+  const frontMatter = { starts_on: [{ issue: { labels: ["factory:triage"] } }, "manual"] };
+
+  // When
+  const triggers = startsOnTriggers(frontMatter);
+
+  // Then
+  expect(triggers).toEqual([]);
+});
+
+test("Given Go's Full and minimal examples as the server answers them When finding their problems Then there are none", () => {
+  // Given each factory's station files from Go's sample
+  const factories = ["full", "minimal"];
+
+  // When finding their problems
+  const problems = factories.flatMap((key) => draftProblems(FACTORY_STATIONS[key]!, key));
+
+  // Then
+  expect(problems).toEqual([]);
 });

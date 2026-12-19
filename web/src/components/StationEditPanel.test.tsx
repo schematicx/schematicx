@@ -28,97 +28,121 @@ const control = (id: string) => screen.getByTestId(id) as HTMLInputElement & HTM
 const optionValues = (id: string) => Array.from(control(id).options).map((o) => o.value);
 
 describe("station kind", () => {
-  it("Given a station with terminal true When the panel renders Then it offers the terminal menu and no role field", () => {
-    mount({ terminal: true });
-
-    expect(control("fe-terminal").value).toBe("true");
-    expect(screen.queryByTestId("fe-role")).toBeNull();
-  });
-});
-
-describe("terminal menu", () => {
-  it("Given an agent that starts on manual When the panel renders Then it draws no entry field", () => {
+  it("Given a station with waits_for and no prompt When the panel renders Then it offers Go's waits and no agent fields", () => {
     // Given / When
-    mount({ starts_on: ["manual"] });
+    render(
+      <StationEditPanel
+        file={{ ...file({ waits_for: "pr_merged", next: "end" }), prompt: "" }} title="Hold" terminal={false} targets={["end"]} connectOpen={false}
+        onToggleConnect={vi.fn()} allTools={false} onShowAllTools={vi.fn()} onChange={vi.fn()} raw={false} onTab={vi.fn()}
+        onRawCommit={() => null} promptEdit={false} onPromptEdit={vi.fn()} onPromptChange={vi.fn()} onClose={vi.fn()} onDelete={vi.fn()}
+      />,
+    );
 
     // Then
-    expect(screen.getByTestId("fe-label")).toBeTruthy();
-    expect(screen.queryByTestId("fe-entry")).toBeNull();
+    expect(optionValues("fe-waits_for")).toEqual(["pr_merged", "person_approval", "person_reply"]);
+    expect(screen.queryByTestId("fe-time_limit")).toBeNull();
+    expect(screen.queryByTestId("fe-starts-on")).toBeNull();
   });
 
-  it("Given a terminal station When the user picks false for terminal Then onChange receives terminal undefined", () => {
-    const onChange = mount({ terminal: true });
+  it("Given an agent station When the panel renders Then it draws Go's keys and none of the old label, role, workspace or terminal", () => {
+    // Given / When
+    mount({ starts_on: { manual: true } });
 
-    fireEvent.change(control("fe-terminal"), { target: { value: "false" } });
-
-    expect(onChange).toHaveBeenCalledWith({ terminal: undefined });
+    // Then
+    expect(["fe-starts-on", "fe-model", "fe-provider", "fe-time_limit", "fe-max_visits"].map((id) => screen.queryByTestId(id) !== null)).toEqual([true, true, true, true, true]);
+    expect(["fe-label", "fe-role", "fe-workspace", "fe-terminal", "fe-time_limit_minutes"].map((id) => screen.queryByTestId(id))).toEqual([null, null, null, null, null]);
   });
 });
 
-describe("number fields", () => {
-  it("Given a time limit of 30 When the user clears the input Then onChange receives undefined", () => {
-    const onChange = mount({ time_limit_minutes: 30 });
+describe("time_limit", () => {
+  it("Given a time limit of 30m When the user clears the input Then onChange receives undefined", () => {
+    // Given
+    const onChange = mount({ time_limit: "30m" });
 
-    fireEvent.change(control("fe-time_limit_minutes"), { target: { value: "" } });
+    // When
+    fireEvent.change(control("fe-time_limit"), { target: { value: "" } });
 
-    expect(onChange).toHaveBeenCalledWith({ time_limit_minutes: undefined });
+    // Then
+    expect(onChange).toHaveBeenCalledWith({ time_limit: undefined });
   });
 
   it("Given a time limit When the user types whitespace only Then onChange receives undefined", () => {
-    const onChange = mount({ time_limit_minutes: 30 });
+    // Given
+    const onChange = mount({ time_limit: "30m" });
 
-    fireEvent.change(control("fe-time_limit_minutes"), { target: { value: "   " } });
+    // When
+    fireEvent.change(control("fe-time_limit"), { target: { value: "   " } });
 
-    expect(onChange).toHaveBeenCalledWith({ time_limit_minutes: undefined });
+    // Then
+    expect(onChange).toHaveBeenCalledWith({ time_limit: undefined });
   });
 
-  it("Given a time limit When the user types text that is not a number Then onChange receives undefined", () => {
-    const onChange = mount({ time_limit_minutes: 30 });
-
-    fireEvent.change(control("fe-time_limit_minutes"), { target: { value: "abc" } });
-
-    expect(onChange).toHaveBeenCalledWith({ time_limit_minutes: undefined });
-  });
-
-  it("Given a time limit When the user types a number too large to be finite Then onChange receives undefined", () => {
-    const onChange = mount({ time_limit_minutes: 30 });
-
-    fireEvent.change(control("fe-time_limit_minutes"), { target: { value: "1e999" } });
-
-    expect(onChange).toHaveBeenCalledWith({ time_limit_minutes: undefined });
-  });
-
-  it("Given a time limit When the user types 45 Then onChange receives the number 45", () => {
+  it("Given no time limit When the user types 2h Then onChange receives the duration as written", () => {
+    // Given
     const onChange = mount({});
 
-    fireEvent.change(control("fe-time_limit_minutes"), { target: { value: "45" } });
+    // When
+    fireEvent.change(control("fe-time_limit"), { target: { value: "2h" } });
 
-    expect(onChange).toHaveBeenCalledWith({ time_limit_minutes: 45 });
+    // Then
+    expect(onChange).toHaveBeenCalledWith({ time_limit: "2h" });
   });
 });
 
-describe("generic menu fields", () => {
-  it("Given a role of review When the user picks the empty choice Then onChange receives role undefined", () => {
-    const onChange = mount({ role: "review" });
+describe("max_visits", () => {
+  it("Given max_visits 3 When the user types text that is not a number Then onChange receives undefined", () => {
+    // Given
+    const onChange = mount({ max_visits: 3 });
 
-    fireEvent.change(control("fe-role"), { target: { value: "" } });
+    // When
+    fireEvent.change(control("fe-max_visits"), { target: { value: "abc" } });
 
-    expect(onChange).toHaveBeenCalledWith({ role: undefined });
+    // Then
+    expect(onChange).toHaveBeenCalledWith({ max_visits: undefined });
   });
 
-  it("Given an agent without a role When the user picks merge Then onChange receives role merge", () => {
+  it("Given no max_visits When the user types 4 Then onChange receives the number 4", () => {
+    // Given
     const onChange = mount({});
 
-    fireEvent.change(control("fe-role"), { target: { value: "merge" } });
+    // When
+    fireEvent.change(control("fe-max_visits"), { target: { value: "4" } });
 
-    expect(onChange).toHaveBeenCalledWith({ role: "merge" });
+    // Then
+    expect(onChange).toHaveBeenCalledWith({ max_visits: 4 });
+  });
+});
+
+describe("provider and model", () => {
+  it("Given provider codex When the user picks the empty choice Then onChange receives provider undefined", () => {
+    // Given
+    const onChange = mount({ provider: "codex" });
+
+    // When
+    fireEvent.change(control("fe-provider"), { target: { value: "" } });
+
+    // Then
+    expect(onChange).toHaveBeenCalledWith({ provider: undefined });
   });
 
-  it("Given a role that is not among the options When the panel renders Then the menu still shows it as an option", () => {
-    mount({ role: "custom" });
+  it("Given a provider that is not among the options When the panel renders Then the menu still shows it as an option", () => {
+    // Given / When
+    mount({ provider: "custom" });
 
-    expect(control("fe-role").value).toBe("custom");
-    expect(optionValues("fe-role")).toContain("custom");
+    // Then
+    expect(control("fe-provider").value).toBe("custom");
+    expect(optionValues("fe-provider")).toContain("custom");
+  });
+
+  it("Given no model When the user types one Then onChange receives it", () => {
+    // Given
+    const onChange = mount({});
+
+    // When
+    fireEvent.change(control("fe-model"), { target: { value: "claude-opus-5-5" } });
+
+    // Then
+    expect(onChange).toHaveBeenCalledWith({ model: "claude-opus-5-5" });
   });
 });
 
@@ -149,8 +173,8 @@ describe("tools", () => {
 });
 
 describe("header glyph", () => {
-  it("Given a terminal station When the panel renders Then the glyph is ■", () => {
-    mount({ terminal: true }, { terminal: true });
+  it("Given the end When the panel renders Then the glyph is ■", () => {
+    mount({}, { terminal: true });
 
     expect(document.querySelector(".fe-glyph")?.textContent).toBe("■");
   });
@@ -180,9 +204,9 @@ const rawText = () => {
 };
 
 describe("starts_on", () => {
-  it("Given an agent with no triggers When an issue trigger with label bugs is added Then the station text starts on issue label bugs", () => {
+  it("Given an agent with no triggers When an issue label bugs is added Then the station text starts on label bugs", () => {
     // Given
-    render(<EditableStation start={{ time_limit_minutes: 10 }} />);
+    render(<EditableStation start={{ time_limit: "10m" }} />);
 
     // When
     fireEvent.click(screen.getByTestId("fe-add-issue"));
@@ -190,14 +214,12 @@ describe("starts_on", () => {
     fireEvent.keyDown(screen.getByTestId("fe-label-add-0"), { key: "Enter" });
 
     // Then
-    const text = rawText();
-    expect(text).toContain("starts_on:\n  - {issue: {labels: [bugs]}}\n");
-    expect(parseStation(text)).toEqual({ frontMatter: { time_limit_minutes: 10, starts_on: [{ issue: { labels: ["bugs"] } }] }, prompt: "Do it." });
+    expect(parseStation(rawText())).toEqual({ frontMatter: { time_limit: "10m", starts_on: { label: "bugs" } }, prompt: "Do it." });
   });
 
   it("Given an agent that starts on manual only When that trigger is removed Then the station text has no starts_on", () => {
     // Given
-    render(<EditableStation start={{ starts_on: ["manual"], time_limit_minutes: 10 }} />);
+    render(<EditableStation start={{ starts_on: { manual: true }, time_limit: "10m" }} />);
 
     // When
     fireEvent.click(screen.getByTestId("fe-trigger-remove-0"));
@@ -206,20 +228,20 @@ describe("starts_on", () => {
     expect(rawText()).not.toContain("starts_on");
   });
 
-  it("Given an agent on a schedule When the cron is edited Then onChange receives the new schedule in place", () => {
+  it("Given an agent on a schedule When the cron is edited Then onChange receives the new schedule with manual kept", () => {
     // Given
-    const onChange = mount({ starts_on: [{ schedule: "0 6 * * 1" }, "manual"] });
+    const onChange = mount({ starts_on: { schedule: "0 6 * * 1", manual: true } });
 
     // When
     fireEvent.change(control("fe-cron-0"), { target: { value: "0 9 * * *" } });
 
     // Then
-    expect(onChange).toHaveBeenCalledWith({ starts_on: [{ schedule: "0 9 * * *" }, "manual"] });
+    expect(onChange).toHaveBeenCalledWith({ starts_on: { schedule: "0 9 * * *", manual: true } });
   });
 
-  it("Given an agent that starts on manual When the panel renders Then it offers issue and schedule triggers but not a second manual", () => {
+  it("Given an agent that starts on manual When the panel renders Then it offers a label and a schedule but not a second manual", () => {
     // Given / When
-    mount({ starts_on: ["manual"] });
+    mount({ starts_on: { manual: true } });
 
     // Then
     expect(screen.getByTestId("fe-add-issue")).toBeTruthy();
@@ -227,17 +249,16 @@ describe("starts_on", () => {
     expect(screen.queryByTestId("fe-add-manual")).toBeNull();
   });
 
-  it("Given a label-used-twice problem on label intake When the panel renders Then the intake chip is flagged with the message and the other chip is not", () => {
+  it("Given a label-used-twice problem on label intake When the panel renders Then the intake chip is flagged with the message", () => {
     // Given
-    const problem = { station: "build", key: "starts_on", label: "intake", rule: "label-used-twice", severity: "error" as const, message: "Label intake is used twice" };
+    const problem = { station: "build", key: "starts_on", label: "intake", rule: "label-used-twice", severity: "error" as const, message: "label intake also starts station triage" };
 
     // When
-    mount({ starts_on: [{ issue: { labels: ["intake", "bugs"] } }] }, { problems: [problem] });
+    mount({ starts_on: { label: "intake" } }, { problems: [problem] });
 
     // Then
     expect(screen.getByTestId("fe-label-0-intake").classList.contains("bad")).toBe(true);
-    expect(screen.getByTestId("fe-label-0-bugs").classList.contains("bad")).toBe(false);
-    expect(screen.getByTestId("fe-msg-label-intake").textContent).toBe("Label intake is used twice");
+    expect(screen.getByTestId("fe-msg-label-intake").textContent).toBe("label intake also starts station triage");
     expect(screen.queryByTestId("fe-msg-starts_on")).toBeNull();
   });
 });
