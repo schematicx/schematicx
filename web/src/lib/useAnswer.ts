@@ -1,9 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
-/**
- * How often a page asks the server again while its live stream is down or the server can't be reached, and how often
- * the work items list asks again while it is open.
- */
+/** How often a page asks the server again while its live stream is down or the server can't be reached. */
 export const POLL_INTERVAL_MS = 5000;
 
 // Answers `load`, asking again every POLL_INTERVAL_MS while the server can't be reached or gives no usable answer, and

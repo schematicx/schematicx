@@ -65,6 +65,7 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 	if err := s.runner.Store.SetPullRequestDetails(ctx, s.run.ID, pr.Title, pr.Additions, pr.Deletions); err != nil {
 		return ToolResult{}, err
 	}
+	s.runner.Events.Changed(workitem.Ref(s.run.Letter, s.run.Number))
 	if pr.Merged {
 		return ToolResult{Text: fmt.Sprintf("Pull request #%d is already merged. Now call finish.", number)}, nil
 	}

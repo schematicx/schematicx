@@ -42,6 +42,8 @@ type api struct {
 	retrier   Retrier
 	replier   Replier
 	mcpTools  MCPTools
+	// pingEvery is how long GET /api/work-items/stream stays quiet before it sends a ping.
+	pingEvery time.Duration
 }
 
 // Retrier runs a failed work item again; *run.Runner is one.
@@ -102,6 +104,12 @@ func GitHubStatusOf(problem *workitem.GitHubProblem) GitHubStatus {
 func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string, idleDays int, now func() time.Time,
 	workItems WorkItems, retrier Retrier, replier Replier, mcpTools MCPTools,
 ) http.Handler {
+	return newHandler(logger, s, events, listen, idleDays, now, workItems, retrier, replier, mcpTools, defaultPingEvery)
+}
+
+func newHandler(logger *slog.Logger, s *store.Store, events *run.Events, listen string, idleDays int, now func() time.Time,
+	workItems WorkItems, retrier Retrier, replier Replier, mcpTools MCPTools, pingEvery time.Duration,
+) http.Handler {
 	client, err := fs.Sub(web.FS, "dist")
 	if err != nil {
 		panic(fmt.Sprintf("the embedded client has no dist folder: %v", err))
@@ -118,6 +126,7 @@ func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string,
 		retrier:   retrier,
 		replier:   replier,
 		mcpTools:  mcpTools,
+		pingEvery: pingEvery,
 	}
 	guarded := http.NewServeMux()
 	guarded.HandleFunc("GET /api/session", a.session)
@@ -130,6 +139,7 @@ func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string,
 	guarded.HandleFunc("DELETE /api/factories/{key}/layout", a.deleteLayout)
 	guarded.HandleFunc("DELETE /api/factories/{key}/layout/lines/{edge}", a.deleteLayoutLine)
 	guarded.HandleFunc("GET /api/work-items", a.listWorkItems)
+	guarded.HandleFunc("GET /api/work-items/stream", a.workItemsStream)
 	guarded.HandleFunc("GET /api/work-items/{id}", a.getWorkItem)
 	guarded.HandleFunc("GET /api/work-items/{id}/agents/{station}/{number}", a.getAgent)
 	guarded.HandleFunc("GET /api/work-items/{id}/events", a.workItemEvents)
@@ -348,14 +358,26 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, pr *store
 // second agent there) and spawnStations with the station of each spawn of that agent that has not ended; with the
 // repositories, the factory and trigger labels and whether GitHub can be read.
 func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
-	stored, err := a.store.ListWorkItemsWithRuns(r.Context())
+	snapshot, err := a.workItemsSnapshot(r.Context(), r.URL.Query().Get("factory"))
 	if err != nil {
 		a.internalError(w, r, err)
 		return
 	}
+	a.writeJSON(w, r, http.StatusOK, snapshot)
+}
+
+// workItemsSnapshot is GET /api/work-items's body, with only the items of factory when factory is not empty.
+func (a *api) workItemsSnapshot(ctx context.Context, factory string) (workItemsResponse, error) {
+	stored, err := a.store.ListWorkItemsWithRuns(ctx)
+	if err != nil {
+		return workItemsResponse{}, fmt.Errorf("list work items: %w", err)
+	}
 	now := a.now()
 	items := make([]workItemWire, 0, len(stored))
 	for _, item := range stored {
+		if factory != "" && item.Item.Factory != factory {
+			continue
+		}
 		wire := toWorkItemWire(item.Item, item.Run, heldWait{For: item.WaitFor, PR: item.WaitPR}, item.PR, now)
 		wire.AskingStation, wire.Replied, wire.SpawnStations = item.AskingStation, item.Replied, item.SpawnStations
 		wire.PullRequests = toPullRequestsWire(item.PR)
@@ -366,13 +388,13 @@ func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
 		repos = []string{}
 	}
 	factoryLabel, trigger := a.workItems.TriggerLabels()
-	a.writeJSON(w, r, http.StatusOK, workItemsResponse{
+	return workItemsResponse{
 		Items:        items,
 		Repos:        repos,
 		FactoryLabel: factoryLabel,
 		TriggerLabel: trigger,
 		GitHub:       a.workItems.GitHub(),
-	})
+	}, nil
 }
 
 type runWire struct {

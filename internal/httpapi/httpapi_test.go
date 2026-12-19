@@ -76,6 +76,13 @@ func newRouter(t *testing.T, listen string) fixture {
 
 func newRouterWith(t *testing.T, listen string, workItems httpapi.WorkItems) fixture {
 	t.Helper()
+	return newRouterPinging(t, listen, workItems, 0)
+}
+
+// newRouterPinging is newRouterWith whose work items stream pings after pingEvery of quiet, or after New's default
+// when pingEvery is 0.
+func newRouterPinging(t *testing.T, listen string, workItems httpapi.WorkItems, pingEvery time.Duration) fixture {
+	t.Helper()
 	s, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -90,6 +97,9 @@ func newRouterWith(t *testing.T, listen string, workItems httpapi.WorkItems) fix
 	events := &run.Events{}
 	runner := &run.Runner{Store: s, Logger: logger, Now: c.now, Events: events, Listen: listen}
 	h := httpapi.New(logger, s, events, listen, 90, c.now, workItems, runner, runner, runner)
+	if pingEvery != 0 {
+		h = httpapi.NewWithPingEvery(logger, s, events, listen, 90, c.now, workItems, runner, runner, runner, pingEvery)
+	}
 	return fixture{handler: h, listen: listen, store: s, clock: c, events: events, runner: runner}
 }
 
@@ -101,8 +111,14 @@ func newServer(t *testing.T) fixture {
 
 func newServerWith(t *testing.T, workItems httpapi.WorkItems) fixture {
 	t.Helper()
+	return newServerPinging(t, workItems, 0)
+}
+
+// newServerPinging serves the real router through newRouterPinging.
+func newServerPinging(t *testing.T, workItems httpapi.WorkItems, pingEvery time.Duration) fixture {
+	t.Helper()
 	server := httptest.NewUnstartedServer(nil)
-	f := newRouterWith(t, server.Listener.Addr().String(), workItems)
+	f := newRouterPinging(t, server.Listener.Addr().String(), workItems, pingEvery)
 	server.Config.Handler = f.handler
 	server.Start()
 	t.Cleanup(server.Close)
@@ -649,7 +665,13 @@ type workItemsResponse struct {
 
 func getWorkItems(t *testing.T, f fixture) (int, string) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.server.URL+"/api/work-items", nil)
+	return getWorkItemsAt(t, f, "/api/work-items")
+}
+
+// getWorkItemsAt gets path, a GET /api/work-items with its query, with a session.
+func getWorkItemsAt(t *testing.T, f fixture, path string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.server.URL+path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createApi, type Fetcher } from "./api";
-import { App, POLL_INTERVAL_MS } from "./App";
+import type { Fetcher } from "./api";
+import { createSnapshotApi, type FakeEventStream } from "./fixtures/workItemsStreams";
+import { App } from "./App";
 import type { StreamFactory } from "./lib/feed";
 import { strictFetch, type RouteTable } from "./lib/strictFetch";
 import type { FactoryWire, WorkItemDetailResponse, WorkItemsResponse, WorkItemWire } from "./types";
@@ -48,12 +49,17 @@ const BUGS: FactoryWire = {
 
 type Items = WorkItemWire[] | (() => WorkItemWire[]);
 
-// Renders App on `hash` over a server whose work items list answers `items` on each poll; every work item listed at
+let streams: FakeEventStream[] = [];
+let snapshot: () => WorkItemsResponse;
+
+// Renders App on `hash` over a server whose work items list and stream answer `items`; every work item listed at
 // first can be opened. Waits for the sidebar's Inbox tile and the first list; `sent` holds each request as `METHOD path`.
 async function open(hash: string, items: Items, factories: FactoryWire[] = [CORE]) {
   window.location.hash = hash;
   const current = typeof items === "function" ? items : () => items;
   const list = (): WorkItemsResponse => ({ items: current(), repos: ["acme/app"], factoryLabel: "factory:core", triggerLabel: "ready", github: { ok: true } });
+  snapshot = list;
+  streams = [];
   const routes: RouteTable = {
     "GET /api/session": { status: 204 },
     "GET /api/work-items": () => ({ status: 200, body: list() }),
@@ -67,14 +73,15 @@ async function open(hash: string, items: Items, factories: FactoryWire[] = [CORE
     sent.push(`${(init?.method ?? "GET").toUpperCase()} ${path}`);
     return answer(path, init);
   };
-  render(<App api={createApi(fetcher, silentStreams)} />);
+  render(<App api={createSnapshotApi(fetcher, silentStreams, streams)} />);
   await screen.findByTestId("inbox-tile");
   await waitFor(() => expect(screen.getByTestId("main").childElementCount).toBeGreaterThan(0));
   return { sent };
 }
 
-async function poll() {
-  await act(() => vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS));
+// The work items stream sends the server's current list, as it does after a change.
+function sendSnapshot() {
+  act(() => streams.at(-1)!.emit("work-items", snapshot()));
 }
 
 const listedInboxRows = () => within(screen.getByTestId("page-inbox")).queryAllByTestId(/^inbox-row-/).map((row) => row.dataset.testid);
@@ -257,7 +264,7 @@ describe("the Inbox", () => {
 
     // When
     items = [waiting(1, "running"), waiting(2, "failed")];
-    await poll();
+    sendSnapshot();
 
     // Then
     await waitFor(() => expect(listedInboxRows()).toEqual(["inbox-row-C-2"]));
@@ -272,7 +279,7 @@ describe("the Inbox", () => {
 
     // When
     items = [waiting(1, "needs-input"), waiting(2, "done")];
-    await poll();
+    sendSnapshot();
 
     // Then
     await waitFor(() => expect(listedInboxRows()).toEqual(["inbox-row-C-1"]));

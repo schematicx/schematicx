@@ -64,6 +64,10 @@ type Poller struct {
 	Zone *time.Location
 	// AfterPass, when set, runs at the end of every PollOnce, whatever its result.
 	AfterPass func(context.Context)
+	// Created, when set, is told the reference of each work item the poller stores, such as G-12.
+	Created func(workItem string)
+	// ProblemChanged, when set, is called each time Problem changes, from none to one, back, or to another problem.
+	ProblemChanged func()
 
 	mu      sync.Mutex
 	problem *GitHubProblem
@@ -90,8 +94,19 @@ func (p *Poller) Problem() *GitHubProblem {
 
 func (p *Poller) setProblem(problem *GitHubProblem) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	changed := !sameProblem(p.problem, problem)
 	p.problem = problem
+	p.mu.Unlock()
+	if changed && p.ProblemChanged != nil {
+		p.ProblemChanged()
+	}
+}
+
+func sameProblem(a, b *GitHubProblem) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // gitHubProblem names the tool and fix for an error from reading GitHub, or nil when err is not about reaching or
@@ -236,6 +251,7 @@ func (p *Poller) pollFactory(ctx context.Context, def *definition.Definition, re
 		if err != nil {
 			return fmt.Errorf("admit %s#%d into %s: %w", repo, issue.Number, f.Key, err)
 		}
+		p.created(w)
 		MoveLabels(ctx, p.Labels, p.Logger, w, "", station)
 	}
 	return nil
@@ -369,6 +385,12 @@ func startingStations(f definition.Factory) []definition.Station {
 		}
 	}
 	return starting
+}
+
+func (p *Poller) created(w WorkItem) {
+	if p.Created != nil {
+		p.Created(w.Ref())
+	}
 }
 
 func (p *Poller) now() time.Time {

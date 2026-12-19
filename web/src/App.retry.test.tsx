@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { createApi, type Fetcher } from "./api";
+import type { Fetcher } from "./api";
+import { createSnapshotApi } from "./fixtures/workItemsStreams";
 import { App } from "./App";
 import type { StreamFactory } from "./lib/feed";
 import { strictFetch, type Answer, type RouteTable } from "./lib/strictFetch";
@@ -53,7 +54,7 @@ async function openFailed(retryAnswer: Exclude<Answer, "network down">) {
     return answer(path, init);
   };
   window.location.hash = "#work-item/C-7";
-  render(<App api={createApi(fetcher, silentStreams)} />);
+  render(<App api={createSnapshotApi(fetcher, silentStreams)} />);
   await screen.findByText("Build stopped");
   return { sent };
 }

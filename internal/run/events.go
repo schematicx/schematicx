@@ -33,11 +33,12 @@ func spawnAgent(spawn *QueuedSpawn) *AgentRef {
 	return &AgentRef{Station: spawn.Station, Number: spawn.Number}
 }
 
-// Events hands each published event to the subscribers of its work item. The zero value is ready to use, and a nil
-// *Events drops what is published.
+// Events hands each published event to the subscribers of its work item and to the subscribers of every work item. The
+// zero value is ready to use, and a nil *Events drops what is published.
 type Events struct {
 	mu   sync.Mutex
 	subs map[string]map[chan Event]struct{}
+	all  map[chan Event]struct{}
 }
 
 // Subscribe returns a channel of the events of workItem and a func that ends the subscription and closes the channel.
@@ -61,7 +62,24 @@ func (b *Events) Subscribe(workItem string) (<-chan Event, func()) {
 	}
 }
 
-// Publish hands e to the subscribers of its work item without waiting on any of them.
+// SubscribeAll returns a channel of the events of every work item and a func that ends the subscription and closes the
+// channel. A subscriber more than EventBuffer events behind has its channel closed, as with Subscribe.
+func (b *Events) SubscribeAll() (<-chan Event, func()) {
+	ch := make(chan Event, EventBuffer)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.all == nil {
+		b.all = make(map[chan Event]struct{})
+	}
+	b.all[ch] = struct{}{}
+	return ch, func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.dropAll(ch)
+	}
+}
+
+// Publish hands e to the subscribers of its work item and of every work item without waiting on any of them.
 func (b *Events) Publish(e Event) {
 	if b == nil {
 		return
@@ -75,6 +93,40 @@ func (b *Events) Publish(e Event) {
 			b.drop(e.WorkItem, ch)
 		}
 	}
+	b.sendAll(e)
+}
+
+// sendAll hands e to the subscribers of every work item, dropping any that is full. b.mu must be held.
+func (b *Events) sendAll(e Event) {
+	for ch := range b.all {
+		select {
+		case ch <- e:
+		default:
+			b.dropAll(ch)
+		}
+	}
+}
+
+// Changed tells the subscribers of every work item that workItem changed outside its run, such as being created or
+// its PR being recorded, with an Event holding only WorkItem; an empty workItem means the list changed as a whole. The subscribers of workItem alone never see it, since it
+// is no entry, move or status of a run.
+func (b *Events) Changed(workItem string) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sendAll(Event{WorkItem: workItem})
+}
+
+// dropAll closes ch and removes it from the subscribers of every work item, unless it is already gone. b.mu must be
+// held.
+func (b *Events) dropAll(ch chan Event) {
+	if _, ok := b.all[ch]; !ok {
+		return
+	}
+	delete(b.all, ch)
+	close(ch)
 }
 
 // drop closes ch and removes it from workItem's subscribers, unless it is already gone. b.mu must be held.
