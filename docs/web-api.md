@@ -37,8 +37,8 @@ recorded in the PR sizes (see Usage in [engine.md](engine.md)), and `pr` is left
 `?factory=<key>`, each snapshot keeps only the items whose `factory` is that key; without it, every item.
 
 - `event: work-items` carries the snapshot as its data. One is sent on connect, and a fresh one about 150 ms after any
-  work item's run changes (a new entry, a move to the next station, a new status); a burst of changes gives one
-  snapshot. A new work item or a pull request change that publishes no run event sends none.
+  change to the list: a work item's run changes (a new entry, a move to the next station, a new status), a work item is
+  created from an issue or a schedule, or its pull request is recorded or updated. A burst of changes gives one snapshot.
 - `event: ping` with the data `{}` is sent after 5 seconds without another event, so a quiet stream is still heard.
 
 Without a valid session it answers 401, not an event stream. The stream ends when the request ends, and at shutdown.
