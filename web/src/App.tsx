@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { toWorkItemList, type Api, type FactoriesResult, type WorkItemsResult } from "./api";
 import { Gate } from "./Gate";
@@ -31,24 +31,24 @@ import type { AgentView, WorkItem as PageItem } from "./issueTypes";
 import type { AgentSummary, WorkItemDetail } from "./data/types";
 import { METRICS_START, NO_USAGE, type Usage, metricsHash, metricsRouteFromHash, useUsage } from "./lib/usage";
 import { useRoute, type Route } from "./router";
-import { issueFloors, issueWorkItems } from "./lib/issueItems";
+import { buildingFloors, issueFloors, issueWorkItems } from "./lib/issueItems";
 import { ISSUES_START, issuesHash, issuesRouteFromHash, type IssuesRoute } from "./lib/issues";
 import { POLL_INTERVAL_MS, useAnswer } from "./lib/useAnswer";
 import { useFeed } from "./lib/feed";
-import { overviewHash, overviewRouteFromHash } from "./lib/overviewRoute";
+import { buildingHash, overviewHash, overviewRouteFromHash, workItemFromOverviewHash } from "./lib/overviewRoute";
 import { PRS_START, prsHash, prsRouteFromHash } from "./lib/pullRequests";
 import { ACTIVITY_START, activityHash, activityRouteFromHash, useActivity, type ActivityEvent } from "./lib/activity";
 import { inboxItems } from "./lib/inbox";
 import { findFromHash, hashWithFind } from "./lib/search";
 import { useNarrowViewport, useSidebarLayout } from "./lib/sidebarLayout";
 import { FactoryMapPage } from "./components/FactoryMapPage";
+import { Building, type Viewport } from "./components/Building";
 import "./styles.css";
 import "./styles/go-tokens.css";
 import "./styles/app.css";
 import "./styles/token.css";
 import "./styles/work-item.css";
 import "./styles/go-map.css";
-import "./styles/building.css";
 import "./styles/edit.css";
 import "./styles/metrics.css";
 
@@ -544,10 +544,12 @@ interface PageProps {
   activityBack: string;
   /** The building as last shown, at its zoom, where a work item opened from it or a floor goes back. */
   buildingBack: string;
+  /** The building's zoom and offset as last shown, which it starts at again when its hash comes back. */
+  buildingViewport: RefObject<Viewport | null>;
   activityEvents: ActivityEvent[];
 }
 
-function Page({ api, lists, route, usage, activityBack, buildingBack, activityEvents }: PageProps) {
+function Page({ api, lists, route, usage, activityBack, buildingBack, buildingViewport, activityEvents }: PageProps) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   if (route.page === "metrics") return <Metrics usage={usage} />;
   if (route.page === "issues") return <Issues lists={lists} />;
@@ -555,6 +557,11 @@ function Page({ api, lists, route, usage, activityBack, buildingBack, activityEv
   if (route.page === "activity") return <Activity events={activityEvents} lists={lists} />;
   if (route.page === "inbox") return <Inbox lists={lists} query={route.params.q ?? ""} />;
   if (route.page === "overview") {
+    if (isBuilding(window.location.hash)) {
+      const factories = lists.factories;
+      if (!factories.answer && !factories.offline) return null;
+      if ((factories.answer?.factories.length ?? 0) >= 2) return <BuildingPage lists={lists} viewport={buildingViewport} />;
+    }
     const overview = overviewRouteFromHash(window.location.hash);
     const factory = overview?.factory ?? null;
     const edit = overview?.edit ? { raw: overview.raw, promptEdit: overview.promptEdit, allTools: overview.allTools, connect: overview.connect, line: overview.line } : null;
@@ -566,7 +573,6 @@ function Page({ api, lists, route, usage, activityBack, buildingBack, activityEv
         zoom={overview?.zoom ?? null}
         station={overview?.station ?? null}
         edit={edit}
-        find={findFromHash(window.location.hash)}
       />
     );
   }
@@ -589,6 +595,31 @@ function Page({ api, lists, route, usage, activityBack, buildingBack, activityEv
   // #work-items and unknown pages show the Issues page, which replaced Go's Work items page. Returning the same element
   // type as the #issues branch keeps the page mounted when its first keystroke moves the hash to #issues.
   return <Issues lists={lists} fixed={{ ...ISSUES_START, q: route.params.q ?? "" }} />;
+}
+
+const openFloor = (key: string) => {
+  window.location.hash = overviewHash(key);
+};
+
+const openWorkItemFromBuilding = (_floor: string, id: string) => {
+  window.location.hash = workItemFromOverviewHash(id, "building");
+};
+
+// Shown for two or more factories; with one, #overview is that factory's map.
+function BuildingPage({ lists, viewport }: { lists: Lists; viewport: RefObject<Viewport | null> }) {
+  const { answer, offline } = lists.workItems;
+  const known = lists.factories.answer;
+  const { floors, snapshots } = useMemo(() => buildingFloors(known?.factories ?? [], answer?.list.wire ?? []), [known, answer]);
+  // Coming back on the hash the building was left at keeps its offset too; any other hash, as the sidebar's, starts afresh.
+  const [initial] = useState(() => {
+    const left = viewport.current;
+    return left !== null && buildingHash(left.fitted ? null : left.zoom) === hashWithFind(window.location.hash, "") ? left : undefined;
+  });
+  const onViewport = useCallback((next: Viewport) => {
+    viewport.current = next;
+  }, [viewport]);
+  if (!answer) return offline ? <OfflineBanner /> : null;
+  return <Building floors={floors} snapshots={snapshots} onOpen={openFloor} onWorkItem={openWorkItemFromBuilding} initial={initial} onViewport={onViewport} />;
 }
 
 // The pages whose top bar holds their title alone; the others draw their own bar or a breadcrumb.
@@ -703,6 +734,7 @@ function Pages({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
   const activityRoute = activityRouteFromHash(window.location.hash);
   if (route.page === "activity" && activityRoute !== null) activityBack.current = activityHash({ ...activityRoute, menu: null });
   const buildingBack = useBuildingBack();
+  const buildingViewport = useRef<Viewport | null>(null);
   const layout = useSidebarLayout();
   const narrow = useNarrowViewport();
   const sidebarHidden = layout.collapsed || narrow;
@@ -717,7 +749,7 @@ function Pages({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
   const writeFind = (text: string) => {
     find.current = text;
     const next = hashWithFind(window.location.hash, text);
-    window.history.replaceState(window.history.state, "", next === "#" ? window.location.pathname + window.location.search : next);
+    window.history.replaceState(window.history.state, "", next === "" ? window.location.pathname + window.location.search : next);
   };
 
   // Leaving narrow mode drops the drawer, so narrowing again starts with it closed.
@@ -753,7 +785,7 @@ function Pages({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
   return (
     <div className="app">
       <Sidebar
-        workItems={list?.items.map((workItem) => ({ factory: workItem.factory, workItem })) ?? []}
+        workItems={list ? issueWorkItems(list.wire, lists.factories.answer?.factories ?? []) : []}
         inboxCount={inboxCount}
         width={layout.width}
         collapsed={sidebarHidden && !drawer}
@@ -782,7 +814,7 @@ function Pages({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
           </header>
         )}
         {title !== null && <TopBar title={title} />}
-        <Page api={api} lists={lists} route={route} usage={usage} activityBack={activityBack.current} buildingBack={buildingBack} activityEvents={activity.events} />
+        <Page api={api} lists={lists} route={route} usage={usage} activityBack={activityBack.current} buildingBack={buildingBack} buildingViewport={buildingViewport} activityEvents={activity.events} />
       </main>
     </div>
   );

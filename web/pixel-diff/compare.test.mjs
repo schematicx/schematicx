@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
   choosePort,
+  combinedDecision,
   exitDecision,
   findStateSet,
   joinMaxMismatchValue,
@@ -860,6 +861,32 @@ describe("local limits", () => {
 
     // Then
     assert.equal(decision.code, 0, decision.failures.join("\n"));
+  });
+});
+
+describe("decision over both references", () => {
+  const station = (reference) => ({ state: "overview-station", theme: "dark", mismatch: 0.03, reference });
+
+  test("Given overview-station at 0.03% against app.html and a 0.035% limit for app.html only When deciding the exit Then the run passes", () => {
+    // Given
+    const design = [station("design/refs/app.html")];
+
+    // When
+    const decision = combinedDecision(design, [], 0.02, {}, { "overview-station": 0.035 });
+
+    // Then
+    assert.equal(decision.code, 0, decision.failures.join("\n"));
+  });
+
+  test("Given overview-station at 0.03% against old-client.html and a 0.035% limit for app.html only When deciding the exit Then it fails at the normal limit", () => {
+    // Given
+    const ported = [station("design/refs/old-client.html")];
+
+    // When
+    const decision = combinedDecision([], ported, 0.02, {}, { "overview-station": 0.035 });
+
+    // Then
+    assert.deepEqual(decision.failures, ["FAIL dark overview-station 0.03% against design/refs/old-client.html"]);
   });
 });
 

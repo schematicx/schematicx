@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { PullRequestsPage } from "../components/PullRequestsPage";
 import type { FactoryWire, WorkItemWire } from "../types";
 import { inboxItems } from "./inbox";
-import { issueFloors, issueWorkItems } from "./issueItems";
+import { buildingFloors, issueFloors, issueWorkItems } from "./issueItems";
 import { floorIssueRows, mergedPullRequest, openPullRequest, pillOf } from "./issues";
 import { PRS_START } from "./pullRequests";
 
@@ -278,5 +278,22 @@ describe("issueFloors", () => {
         ],
       },
     ]);
+  });
+});
+
+describe("buildingFloors", () => {
+  it("Given two factories and work items on core and on a removed factory When adapted Then each floor holds its stations and only its own work items", () => {
+    // Given
+    const factories = [factory("bugs", { stations: [{ name: "triage", kind: "agent" }] }), factory("core", { stations: [{ name: "build", kind: "agent" }, { name: "merged", kind: "wait" }] })];
+    const items = [wire("1"), wire("2", { factory: "gone" })];
+
+    // When
+    const { floors, snapshots } = buildingFloors(factories, items);
+
+    // Then
+    expect(floors.map((f) => f.key)).toEqual(["bugs", "core"]);
+    expect(snapshots.bugs).toEqual({ stations: [{ name: "triage", title: "Triage", agent: true }], workItems: [] });
+    expect(snapshots.core?.stations.map((s) => [s.name, s.agent])).toEqual([["build", true], ["merged", false]]);
+    expect(snapshots.core?.workItems.map((w) => w.id)).toEqual(["1"]);
   });
 });
