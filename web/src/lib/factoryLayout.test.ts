@@ -1,14 +1,189 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Fetcher } from "../api";
-import type { FactoryLayout } from "../types";
-import { deleteLine, fetchFactoryLayout, layoutFrom, resetFactoryLayout, saveLayout } from "./factoryLayout";
+import { createApi } from "../api";
+import { CORE_LAYOUT } from "../fixtures/oldFloors";
+import { deleteLine, fetchFactoryLayout, layoutFrom, resetFactoryLayout, saveLine, saveStationPosition } from "./factoryLayout";
 
-const answer = (body: unknown, status = 200) => vi.fn<Fetcher>(() => Promise.resolve(new Response(JSON.stringify(body), { status })));
+const answer = (body: unknown, status = 200) => vi.fn(() => Promise.resolve(new Response(JSON.stringify(body), { status }))) as unknown as typeof fetch;
 
-const CORE_LAYOUT: FactoryLayout = {
-  pos: { fix: [640, 372] },
-  lines: { "merge>build": { a0: { side: "b", t: 0.5 }, a1: { side: "b", t: 0.5 }, c: [[355, 470], [835, 470]] } },
-};
+describe("saveStationPosition", () => {
+  it("Given a position When saved Then a PUT with [x, y] goes to the station's layout path", async () => {
+    // Given
+    const fetcher = answer({}, 200);
+
+    // When
+    const ok = await saveStationPosition("a b", "fix", 640, 372, fetcher);
+
+    // Then
+    expect(ok).toBe(true);
+    const [url, init] = (fetcher as unknown as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    expect(url).toBe("/api/factories/a%20b/layout/pos/fix");
+    expect(init.method).toBe("PUT");
+    expect(init.body).toBe("[640,372]");
+  });
+
+  it("Given a server refusal When saved Then it reports failure", async () => {
+    // Given
+    const fetcher = answer({ message: "no" }, 500);
+
+    // When
+    const ok = await saveStationPosition("core", "fix", 1, 2, fetcher);
+
+    // Then
+    expect(ok).toBe(false);
+  });
+
+  it("Given a request that throws When saved Then it reports failure without throwing", async () => {
+    // Given
+    const fetcher = vi.fn(() => Promise.reject(new Error("offline"))) as unknown as typeof fetch;
+
+    // When
+    const ok = await saveStationPosition("core", "fix", 1, 2, fetcher);
+
+    // Then
+    expect(ok).toBe(false);
+  });
+
+  it("Given Go's client When Review of core is moved to 320, 140 Then PUT /api/factories/core/layout/pos/review carries [320, 140]", async () => {
+    // Given
+    const fetcher = answer({ pos: { review: [320, 140] }, lines: {} }, 200);
+    const api = createApi(fetcher);
+
+    // When
+    const ok = await api.saveStationPosition("core", "review", 320, 140);
+
+    // Then
+    const [url, init] = (fetcher as unknown as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    expect([ok, url, init.method, JSON.parse(init.body)]).toEqual([true, "/api/factories/core/layout/pos/review", "PUT", [320, 140]]);
+  });
+
+  it("Given Go's client and a server that answers 400 When Review of core is moved Then the save gives false", async () => {
+    // Given
+    const api = createApi(answer({ error: "a point needs exactly 2 numbers" }, 400));
+
+    // When
+    const ok = await api.saveStationPosition("core", "review", 320, 140);
+
+    // Then
+    expect(ok).toBe(false);
+  });
+});
+
+describe("saveLine", () => {
+  const line = { c: [[355, 500], [835, 500]] as [number, number][], a0: { side: "b" as const, t: 0.5 }, a1: { side: "r" as const, t: 0.25 } };
+
+  it("Given a shaped line When saved Then a PUT with c, a0 and a1 goes to the URL-encoded edge path", async () => {
+    // Given
+    const fetcher = answer({}, 200);
+
+    // When
+    const ok = await saveLine("a b", "merge>build", line, fetcher);
+
+    // Then
+    expect(ok).toBe(true);
+    const [url, init] = (fetcher as unknown as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    expect(url).toBe("/api/factories/a%20b/layout/lines/merge%3Ebuild");
+    expect(init.method).toBe("PUT");
+    expect(JSON.parse(init.body)).toEqual(line);
+  });
+
+  it("Given a server refusal When a line is saved Then it reports failure", async () => {
+    // Given
+    const fetcher = answer({ message: "no" }, 400);
+
+    // When
+    const ok = await saveLine("core", "merge>build", line, fetcher);
+
+    // Then
+    expect(ok).toBe(false);
+  });
+
+  it("Given a request that throws When a line is saved Then it reports failure without throwing", async () => {
+    // Given
+    const fetcher = vi.fn(() => Promise.reject(new Error("offline"))) as unknown as typeof fetch;
+
+    // When
+    const ok = await saveLine("core", "merge>build", line, fetcher);
+
+    // Then
+    expect(ok).toBe(false);
+  });
+});
+
+describe("deleteLine", () => {
+  it("Given an edge key When deleted Then a DELETE goes to the URL-encoded edge path", async () => {
+    // Given
+    const fetcher = answer({}, 200);
+
+    // When
+    const ok = await deleteLine("a b", "merge>build", fetcher);
+
+    // Then
+    expect(ok).toBe(true);
+    const [url, init] = (fetcher as unknown as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    expect(url).toBe("/api/factories/a%20b/layout/lines/merge%3Ebuild");
+    expect(init.method).toBe("DELETE");
+  });
+
+  it("Given a server refusal When a line is deleted Then it reports failure", async () => {
+    // Given
+    const fetcher = answer({ message: "no" }, 500);
+
+    // When
+    const ok = await deleteLine("core", "merge>build", fetcher);
+
+    // Then
+    expect(ok).toBe(false);
+  });
+
+  it("Given a request that throws When a line is deleted Then it reports failure without throwing", async () => {
+    // Given
+    const fetcher = vi.fn(() => Promise.reject(new Error("offline"))) as unknown as typeof fetch;
+
+    // When
+    const ok = await deleteLine("core", "merge>build", fetcher);
+
+    // Then
+    expect(ok).toBe(false);
+  });
+});
+
+describe("resetFactoryLayout", () => {
+  it("Given a factory key When reset Then a DELETE goes to the layout path", async () => {
+    // Given
+    const fetcher = answer({}, 200);
+
+    // When
+    const ok = await resetFactoryLayout("a b", fetcher);
+
+    // Then
+    expect(ok).toBe(true);
+    const [url, init] = (fetcher as unknown as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    expect(url).toBe("/api/factories/a%20b/layout");
+    expect(init.method).toBe("DELETE");
+  });
+
+  it("Given a server refusal When reset Then it reports failure", async () => {
+    // Given
+    const fetcher = answer({ message: "no" }, 500);
+
+    // When
+    const ok = await resetFactoryLayout("core", fetcher);
+
+    // Then
+    expect(ok).toBe(false);
+  });
+
+  it("Given a request that throws When reset Then it reports failure without throwing", async () => {
+    // Given
+    const fetcher = vi.fn(() => Promise.reject(new Error("offline"))) as unknown as typeof fetch;
+
+    // When
+    const ok = await resetFactoryLayout("core", fetcher);
+
+    // Then
+    expect(ok).toBe(false);
+  });
+});
 
 describe("fetchFactoryLayout", () => {
   it("Given a saved layout When fetched Then it returns the positions and line shapes", async () => {
@@ -33,7 +208,7 @@ describe("fetchFactoryLayout", () => {
     expect(fetcher).toHaveBeenCalledWith("/api/factories/a%20b/layout");
   });
 
-  it("Given nothing is saved When fetched Then the layout is empty", async () => {
+  it("Given nothing is saved When fetched Then there is no layout", async () => {
     // Given
     const fetcher = answer({ pos: {}, lines: {} });
 
@@ -41,7 +216,7 @@ describe("fetchFactoryLayout", () => {
     const layout = await fetchFactoryLayout("core", fetcher);
 
     // Then
-    expect(layout).toEqual({ pos: {}, lines: {} });
+    expect(layout).toBeNull();
   });
 
   it("Given a 404 When fetched Then there is no layout", async () => {
@@ -57,7 +232,7 @@ describe("fetchFactoryLayout", () => {
 
   it("Given a request that fails When fetched Then there is no layout and nothing is thrown", async () => {
     // Given
-    const fetcher = vi.fn<Fetcher>(() => Promise.reject(new Error("offline")));
+    const fetcher = vi.fn(() => Promise.reject(new Error("offline"))) as unknown as typeof fetch;
 
     // When
     const layout = await fetchFactoryLayout("core", fetcher);
@@ -156,11 +331,8 @@ describe("layoutFrom input shapes", () => {
     ["an array", [1, 2]],
     ["pos and lines that are not objects", { pos: [[1, 2]], lines: "x" }],
   ])("Given %s as the body When read Then the layout is empty", (_name, body) => {
-    // Given the body from the table
-    const input = body;
-
-    // When it is read
-    const layout = layoutFrom(input);
+    // Given / When
+    const layout = layoutFrom(body);
 
     // Then
     expect(layout).toEqual({ pos: {}, lines: {} });
@@ -178,10 +350,34 @@ describe("layoutFrom input shapes", () => {
   });
 });
 
+describe("request encoding", () => {
+  it("Given a station name with a slash and a space When saved Then the path segment is encoded", async () => {
+    // Given
+    const fetcher = answer({});
+
+    // When
+    await saveStationPosition("core", "a/b c", 1, 2, fetcher);
+
+    // Then
+    expect(fetcher).toHaveBeenCalledWith("/api/factories/core/layout/pos/a%2Fb%20c", expect.anything());
+  });
+
+  it("Given an edge with a slash in a station name When a line is deleted Then the edge is one encoded segment", async () => {
+    // Given
+    const fetcher = answer({});
+
+    // When
+    await deleteLine("core", "a/b>c d", fetcher);
+
+    // Then
+    expect(fetcher).toHaveBeenCalledWith("/api/factories/core/layout/lines/a%2Fb%3Ec%20d", expect.anything());
+  });
+});
+
 describe("fetchFactoryLayout failures", () => {
   it("Given a body that is not JSON When fetched Then there is no layout", async () => {
     // Given
-    const fetcher = vi.fn<Fetcher>(() => Promise.resolve(new Response("not json", { status: 200 })));
+    const fetcher = vi.fn(() => Promise.resolve(new Response("not json", { status: 200 }))) as unknown as typeof fetch;
 
     // When
     const layout = await fetchFactoryLayout("core", fetcher);
@@ -190,7 +386,7 @@ describe("fetchFactoryLayout failures", () => {
     expect(layout).toBeNull();
   });
 
-  it("Given a layout with only malformed entries When fetched Then the layout is empty", async () => {
+  it("Given a layout with only malformed entries When fetched Then there is no layout", async () => {
     // Given
     const fetcher = answer({ pos: { fix: "x" }, lines: { "a>b": { c: "x" } } });
 
@@ -198,104 +394,6 @@ describe("fetchFactoryLayout failures", () => {
     const layout = await fetchFactoryLayout("core", fetcher);
 
     // Then
-    expect(layout).toEqual({ pos: {}, lines: {} });
-  });
-});
-
-describe("saveLayout", () => {
-  it("Given a layout When saved Then the whole document is PUT to the factory's layout path", async () => {
-    // Given
-    const fetcher = answer(CORE_LAYOUT);
-
-    // When
-    const ok = await saveLayout("a b", CORE_LAYOUT, fetcher);
-
-    // Then
-    expect(ok).toBe(true);
-    const [path, init] = fetcher.mock.calls[0]!;
-    expect([path, init?.method, JSON.parse(String(init?.body))]).toEqual(["/api/factories/a%20b/layout", "PUT", CORE_LAYOUT]);
-  });
-
-  it("Given a server refusal When saved Then it reports failure", async () => {
-    // Given
-    const fetcher = answer({ error: "bad point" }, 400);
-
-    // When
-    const ok = await saveLayout("core", CORE_LAYOUT, fetcher);
-
-    // Then
-    expect(ok).toBe(false);
-  });
-
-  it("Given a request that throws When saved Then it reports failure without throwing", async () => {
-    // Given
-    const fetcher = vi.fn<Fetcher>(() => Promise.reject(new Error("offline")));
-
-    // When
-    const ok = await saveLayout("core", CORE_LAYOUT, fetcher);
-
-    // Then
-    expect(ok).toBe(false);
-  });
-});
-
-describe("resetFactoryLayout", () => {
-  it("Given a factory key When reset Then a DELETE goes to the layout path", async () => {
-    // Given
-    const fetcher = vi.fn<Fetcher>(() => Promise.resolve(new Response(null, { status: 204 })));
-
-    // When
-    const ok = await resetFactoryLayout("core", fetcher);
-
-    // Then
-    expect(ok).toBe(true);
-    expect(fetcher).toHaveBeenCalledWith("/api/factories/core/layout", { method: "DELETE" });
-  });
-
-  it("Given a server refusal When reset Then it reports failure", async () => {
-    // Given
-    const fetcher = answer({ error: "disk full" }, 500);
-
-    // When
-    const ok = await resetFactoryLayout("core", fetcher);
-
-    // Then
-    expect(ok).toBe(false);
-  });
-
-  it("Given a request that throws When reset Then it reports failure without throwing", async () => {
-    // Given
-    const fetcher = vi.fn<Fetcher>(() => Promise.reject(new Error("offline")));
-
-    // When
-    const ok = await resetFactoryLayout("core", fetcher);
-
-    // Then
-    expect(ok).toBe(false);
-  });
-});
-
-describe("deleteLine", () => {
-  it("Given a line from merge to build When it is deleted Then a DELETE goes to the line's encoded edge", async () => {
-    // Given
-    const fetcher = vi.fn<Fetcher>(() => Promise.resolve(new Response(null, { status: 204 })));
-
-    // When
-    const ok = await deleteLine("core", "merge>build", fetcher);
-
-    // Then
-    expect(ok).toBe(true);
-    expect(fetcher).toHaveBeenCalledWith("/api/factories/core/layout/lines/merge%3Ebuild", { method: "DELETE" });
-  });
-
-  it("Given a server refusal When a line is deleted Then it reports failure", async () => {
-    // Given
-    const fetcher = answer({ error: "disk full" }, 500);
-
-    // When
-    const ok = await deleteLine("core", "merge>build", fetcher);
-
-    // Then
-    expect(ok).toBe(false);
+    expect(layout).toBeNull();
   });
 });

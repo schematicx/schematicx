@@ -10,10 +10,10 @@ import { OLD_FACTORIES, oldScenes, oldWorkItems, type OldScene } from "./oldWorl
 const MOVED: FactoryLayout = { pos: { review: [40, 220] }, lines: {} };
 
 describe("fakeApi factory layout", () => {
-  it("Given a layout PUT for Full When the layout is read again Then it answers what was stored", async () => {
+  it("Given Review's position PUT for Full When the layout is read again Then it answers what was stored", async () => {
     // Given
     const api = fakeApi(parseRoute("#overview/factory=full"));
-    await api.saveFactoryLayout("full", MOVED);
+    await api.saveStationPosition("full", "review", 40, 220);
 
     // When
     const layout = await api.getFactoryLayout("full");
@@ -31,7 +31,7 @@ describe("fakeApi factory layout", () => {
     const layout = await api.getFactoryLayout("full");
 
     // Then
-    expect(layout).toEqual({ pos: {}, lines: {} });
+    expect(layout).toBeNull();
   });
 
   it("Given Full's shaped sample When its Merge to Build line is deleted Then later reads hold no shape for that line", async () => {
@@ -43,7 +43,7 @@ describe("fakeApi factory layout", () => {
 
     // Then
     expect(ok).toBe(true);
-    expect((await api.getFactoryLayout("full"))?.lines).not.toHaveProperty(["merge>build"]);
+    expect((await api.getFactoryLayout("full"))?.lines ?? {}).not.toHaveProperty(["merge>build"]);
   });
 });
 
@@ -119,6 +119,9 @@ describe("sameServer", () => {
     ["#prs", "#prs/state=all/sort=biggest/sort-menu", true],
     ["#prs", "#issues", false],
     ["#overview", "#overview/factory=full", false],
+    ["#overview/factory=full/saved/station=triage", "#overview/factory=full/edit/station=triage", true],
+    ["#overview/factory=full/edit/draft=problems", "#overview/factory=full/edit/station=build", true],
+    ["#overview/factory=full", "#overview/factory=minimal", false],
     ["#activity", "#activity/floor=bugs/event=fail,need/period=30d/q=inv", true],
     ["#activity", "#work-item/C-118", false],
     ["#activity/floor=bugs", "#work-item/C-118/back=activity", true],
@@ -380,7 +383,7 @@ describe("fakeApi old world layout scene", () => {
     const layout = await api.getFactoryLayout("core");
 
     // Then
-    expect(layout).toEqual({ pos: {}, lines: {} });
+    expect(layout).toBeNull();
   });
 });
 

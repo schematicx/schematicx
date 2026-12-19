@@ -3,42 +3,24 @@ import type { Api } from "../api";
 import type { FactoryLayout, LineShape } from "../types";
 
 /** The calls of Go's API that read and write a factory's stored layout. */
-export type LayoutApi = Pick<Api, "getFactoryLayout" | "saveFactoryLayout" | "resetFactoryLayout" | "deleteLayoutLine">;
+export type LayoutApi = Pick<Api, "getFactoryLayout" | "saveStationPosition" | "saveLayoutLine" | "resetFactoryLayout" | "deleteLayoutLine">;
 
-const NOTHING_STORED: FactoryLayout = { pos: {}, lines: {} };
-const isEmpty = (layout: FactoryLayout) => Object.keys(layout.pos).length + Object.keys(layout.lines).length === 0;
-
-// Go stores the layout as one document, so each change is saved as the whole layout the server last accepted plus it.
 export function useFactoryLayout(factoryKey: string, api: LayoutApi, liveNames: Set<string>, editing: boolean) {
   const [layout, setLayout] = useState<FactoryLayout | null>(null);
-  const confirmed = useRef<FactoryLayout>(NOTHING_STORED);
+  const confirmedPos = useRef<Record<string, [number, number]>>({});
   useEffect(() => {
     let live = true;
     setLayout(null);
-    confirmed.current = NOTHING_STORED;
+    confirmedPos.current = {};
     void api.getFactoryLayout(factoryKey).then((found) => {
-      if (!live || !found || isEmpty(found)) return;
-      confirmed.current = found;
+      if (!live || !found) return;
+      confirmedPos.current = { ...found.pos };
       setLayout(found);
     });
     return () => {
       live = false;
     };
   }, [factoryKey, api]);
-  const saveConfirmed = async (next: FactoryLayout) => {
-    const ok = await api.saveFactoryLayout(factoryKey, next);
-    if (ok) confirmed.current = next;
-    return ok;
-  };
-  const deleteConfirmedLine = async (key: string) => {
-    const ok = await api.deleteLayoutLine(factoryKey, key);
-    if (ok) {
-      const lines = { ...confirmed.current.lines };
-      delete lines[key];
-      confirmed.current = { pos: confirmed.current.pos, lines };
-    }
-    return ok;
-  };
   const layoutSaved = layout !== null;
   const [saveErrors, setSaveErrors] = useState<Record<string, [number, number]>>({});
   const [resetFailed, setResetFailed] = useState(false);
@@ -65,7 +47,7 @@ export function useFactoryLayout(factoryKey: string, api: LayoutApi, liveNames: 
     setResetFailed(!ok);
     if (!ok) return;
     setLayout(null);
-    confirmed.current = NOTHING_STORED;
+    confirmedPos.current = {};
     setSaveErrors({});
     setLineError(null);
     setDraftPos((all) => ({ ...all, [factoryKey]: {} }));
@@ -76,14 +58,15 @@ export function useFactoryLayout(factoryKey: string, api: LayoutApi, liveNames: 
       if (!prev) return prev;
       const pos = { ...prev.pos };
       for (const name of names) {
-        const saved = confirmed.current.pos[name];
+        const saved = confirmedPos.current[name];
         if (saved) pos[name] = saved;
         else delete pos[name];
       }
       return Object.keys(pos).length + Object.keys(prev.lines).length > 0 ? { pos, lines: prev.lines } : null;
     });
   const savePosition = async (name: string, x: number, y: number) => {
-    const ok = await saveConfirmed({ pos: { ...confirmed.current.pos, [name]: [x, y] }, lines: confirmed.current.lines });
+    const ok = await api.saveStationPosition(factoryKey, name, x, y);
+    if (ok) confirmedPos.current = { ...confirmedPos.current, [name]: [x, y] };
     // Out of edit mode no error banner is drawn, so the map itself must show what the server holds.
     if (!editingNow.current) {
       if (ok) setLayout((prev) => ({ pos: { ...(prev?.pos ?? {}), [name]: [x, y] }, lines: prev?.lines ?? {} }));
@@ -111,7 +94,7 @@ export function useFactoryLayout(factoryKey: string, api: LayoutApi, liveNames: 
   }, [editing]);
   const saveLineShape = async (key: string, shape: LineShape) => {
     const automatic = shape.c.length === 0 && !shape.a0 && !shape.a1;
-    const ok = automatic ? await deleteConfirmedLine(key) : await saveConfirmed({ pos: confirmed.current.pos, lines: { ...confirmed.current.lines, [key]: shape } });
+    const ok = automatic ? await api.deleteLayoutLine(factoryKey, key) : await api.saveLayoutLine(factoryKey, key, shape);
     setLineError((current) => (ok ? (current?.key === key ? null : current) : { key, shape }));
   };
   const withoutLine = (key: string) =>
@@ -123,7 +106,7 @@ export function useFactoryLayout(factoryKey: string, api: LayoutApi, liveNames: 
     });
   const resetLine = async (selectedLine: string | null) => {
     if (selectedLine === null) return;
-    const ok = await deleteConfirmedLine(selectedLine);
+    const ok = await api.deleteLayoutLine(factoryKey, selectedLine);
     setLineResetFailed(!ok);
     if (!ok) return;
     setLineError((current) => (current?.key === selectedLine ? null : current));

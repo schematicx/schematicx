@@ -24,16 +24,13 @@ const FENCE = "---";
 const NUMBER = /^-?\d+(\.\d+)?$/;
 const KEYWORD = /^(true|false|null|~)$/i;
 
-// The keys of docs/definition.md, in the order it lists them; a file's other keys follow in their own order.
-const KEY_ORDER = ["starts_on", "tools", "next", "waits_for", "spawns", "context", "model", "provider", "time_limit", "max_visits"];
-
-function flowText(value: unknown): string {
+function scalarText(value: unknown): string {
   if (typeof value === "string") return needsQuotes(value) ? JSON.stringify(value) : value;
   if (value === null || value === undefined) return "null";
-  if (Array.isArray(value)) return `[${value.map(flowText).join(", ")}]`;
+  if (Array.isArray(value)) return `[${value.map(scalarText).join(", ")}]`;
   if (typeof value === "object") {
-    const pairs = Object.entries(value).map(([k, v]) => `${keyText(k)}: ${flowText(v)}`);
-    return pairs.length === 0 ? "{}" : `{ ${pairs.join(", ")} }`;
+    const pairs = Object.entries(value).map(([k, v]) => `${keyText(k)}: ${scalarText(v)}`);
+    return `{${pairs.join(", ")}}`;
   }
   return String(value);
 }
@@ -43,39 +40,32 @@ function keyText(key: string): string {
 }
 
 function needsQuotes(s: string): boolean {
-  return (
-    s === "" ||
-    s !== s.trim() ||
-    KEYWORD.test(s) ||
-    NUMBER.test(s) ||
-    /^[-?:,[\]{}#&*!|>'"%@`]/.test(s) ||
-    /: |\s#|:$|[\n\r\t,[\]{}]/.test(s)
-  );
+  return s === "" || s !== s.trim() || KEYWORD.test(s) || NUMBER.test(s) || /^[-?:,[\]{}#&*!|>'"%@`]/.test(s) || /: |\s#|:$|[\n\r\t]/.test(s);
 }
 
-function orderedKeys(frontMatter: Record<string, unknown>): string[] {
-  const keys = Object.keys(frontMatter);
-  return [...KEY_ORDER.filter((k) => keys.includes(k)), ...keys.filter((k) => !KEY_ORDER.includes(k))];
-}
-
-/**
- * The text of a station file: the front matter block in the key order of docs/definition.md, then the prompt. Lists
- * and maps are written in flow style, as the examples' files are.
- */
+/** The text of a station file: the front matter block, then the prompt. Lists and maps are written in block style. */
 export function serializeStation(file: StationText): string {
-  const lines = [FENCE, ...orderedKeys(file.frontMatter).map((key) => `${key}: ${flowText(file.frontMatter[key])}`), FENCE];
+  const lines: string[] = [FENCE];
+  for (const [key, value] of Object.entries(file.frontMatter)) {
+    if (Array.isArray(value)) {
+      if (value.length === 0) lines.push(`${key}: []`);
+      else {
+        lines.push(`${key}:`);
+        for (const item of value) lines.push(`  - ${scalarText(item)}`);
+      }
+    } else if (value !== null && typeof value === "object") {
+      const entries = Object.entries(value);
+      if (entries.length === 0) lines.push(`${key}: {}`);
+      else {
+        lines.push(`${key}:`);
+        for (const [k, v] of entries) lines.push(`  ${k}: ${scalarText(v)}`);
+      }
+    } else {
+      lines.push(`${key}: ${scalarText(value)}`);
+    }
+  }
+  lines.push(FENCE);
   return `${lines.join("\n")}\n${file.prompt}`;
-}
-
-/**
- * `raw` with the text after its closing fence replaced by `prompt`, so the front matter keeps its own wording; a text
- * without front matter is written anew from `frontMatter`.
- */
-export function withPrompt(raw: string, frontMatter: Record<string, unknown>, prompt: string): string {
-  const lines = raw.split("\n");
-  const close = lines[0]?.trim() === FENCE ? lines.findIndex((line, i) => i > 0 && line.trim() === FENCE) : -1;
-  if (close < 0) return serializeStation({ frontMatter, prompt });
-  return `${lines.slice(0, close + 1).join("\n")}\n${prompt}`;
 }
 
 function splitTop(source: string, line: number): string[] {

@@ -102,7 +102,7 @@ describe("overviewRouteFromHash zoom", () => {
     const route = overviewRouteFromHash(hash);
 
     // Then
-    expect(route).toEqual({ factory: "full", zoom: 80, station: null, edit: false, promptEdit: false, raw: false, allTools: false, connect: false, line: null });
+    expect(route).toEqual({ factory: "full", zoom: 80, station: null, edit: false, promptEdit: false, raw: false, allTools: false, connect: false, line: null, problems: false, draft: null });
   });
 
   it.each([
@@ -167,7 +167,7 @@ describe("overviewHash zoom", () => {
 
     // Then
     expect(hash).toBe("#overview/factory=core/zoom=130");
-    expect(route).toEqual({ factory: "core", zoom: 130, station: null, edit: false, promptEdit: false, raw: false, allTools: false, connect: false, line: null });
+    expect(route).toEqual({ factory: "core", zoom: 130, station: null, edit: false, promptEdit: false, raw: false, allTools: false, connect: false, line: null, problems: false, draft: null });
   });
 
   it("Given no factory and a zoom of 80 When the hash is built Then it is #overview/zoom=80", () => {
@@ -202,7 +202,7 @@ describe("overviewRouteFromHash station", () => {
     const route = overviewRouteFromHash(hash);
 
     // Then
-    expect(route).toEqual({ factory: "full", zoom: null, station: "triage", edit: false, promptEdit: false, raw: false, allTools: false, connect: false, line: null });
+    expect(route).toEqual({ factory: "full", zoom: null, station: "triage", edit: false, promptEdit: false, raw: false, allTools: false, connect: false, line: null, problems: false, draft: null });
   });
 
   it("Given an empty station value When parsed Then the station is null", () => {
@@ -227,7 +227,7 @@ describe("overviewHash station", () => {
 
     // Then
     expect(hash).toBe("#overview/factory=full/zoom=80/station=triage");
-    expect(route).toEqual({ factory: "full", zoom: 80, station: "triage", edit: false, promptEdit: false, raw: false, allTools: false, connect: false, line: null });
+    expect(route).toEqual({ factory: "full", zoom: 80, station: "triage", edit: false, promptEdit: false, raw: false, allTools: false, connect: false, line: null, problems: false, draft: null });
   });
 
   it("Given a station with a slash When the hash is built and parsed Then it reads back the same station", () => {
@@ -253,7 +253,7 @@ describe("overviewHash edit", () => {
     // Then
     expect([hash, route]).toEqual([
       "#overview/factory=full/edit/station=build/prompt=edit",
-      { factory: "full", zoom: null, station: "build", edit: true, promptEdit: true, raw: false, allTools: false, connect: false, line: null },
+      { factory: "full", zoom: null, station: "build", edit: true, promptEdit: true, raw: false, allTools: false, connect: false, line: null, problems: false, draft: null },
     ]);
   });
 
@@ -361,5 +361,29 @@ describe("overviewRouteFromHash with a find", () => {
     // Then
     expect(route?.factory).toBeNull();
     expect(route?.zoom).toBe(80);
+  });
+});
+
+describe("overviewRouteFromHash editor menus and drafts", () => {
+  it("Given an edit hash with the problems menu and draft=add When read Then it names the open menu and the draft", () => {
+    // Given
+    const hash = "#overview/factory=core/edit/draft=add/menu=problems";
+
+    // When
+    const route = overviewRouteFromHash(hash);
+
+    // Then
+    expect([route?.problems, route?.draft]).toEqual([true, "add"]);
+  });
+
+  it("Given the same segments outside edit mode When read Then neither the menu nor the draft is named", () => {
+    // Given
+    const hash = "#overview/factory=core/draft=add/menu=problems";
+
+    // When
+    const route = overviewRouteFromHash(hash);
+
+    // Then
+    expect([route?.problems, route?.draft]).toEqual([false, null]);
   });
 });

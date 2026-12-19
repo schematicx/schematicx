@@ -1,15 +1,15 @@
-import { beforeEach, expect, test } from "vitest";
-import type { StationFiles } from "./draftMap";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { StationFiles } from "../issueTypes";
 import { clearKeptDraft, readKeptDraft, sameFiles, writeKeptDraft, type KeptDraft } from "./draftStore";
 
-const files = (prompt = "Sort the issue.\n", limit = "1h"): StationFiles => ({
+const files = (prompt = "Sort the issue.\n", limit = 10): StationFiles => ({
   stations: [
     {
       name: "triage",
-      path: "factories/full/stations/triage.md",
-      frontMatter: { next: "build", time_limit: limit },
+      path: "factories/core/stations/triage.md",
+      frontMatter: { label: "triage", time_limit_minutes: limit },
       prompt,
-      raw: `---\nnext: build\ntime_limit: ${limit}\n---\n${prompt}`,
+      raw: `---\nlabel: triage\ntime_limit_minutes: ${limit}\n---\n${prompt}`,
     },
   ],
 });
@@ -18,71 +18,148 @@ const entry = (draft: StationFiles): KeptDraft => ({ version: 1, base: files(), 
 
 beforeEach(() => localStorage.clear());
 
-test("Given a written entry for full When it is read Then the same entry comes back", () => {
-  // Given an entry kept for full
-  const kept = entry(files("Edited.\n", "2h"));
-  writeKeptDraft("full", kept);
+describe("kept drafts", () => {
+  it("Given a written entry for core When it is read Then the same entry comes back", () => {
+    // Given
+    const kept = entry(files("Edited.\n", 25));
+    writeKeptDraft("core", kept);
 
-  // When reading it
-  const read = readKeptDraft("full");
+    // When
+    const read = readKeptDraft("core");
 
-  // Then it is the entry written
-  expect(read).toEqual(kept);
+    // Then
+    expect(read).toEqual(kept);
+  });
+
+  it("Given nothing stored When core's entry is read Then it is null", () => {
+    // Given
+    localStorage.clear();
+
+    // When
+    const read = readKeptDraft("core");
+
+    // Then
+    expect(read).toBeNull();
+  });
+
+  it("Given entries written for two floors When each is read Then each floor gets its own draft", () => {
+    // Given
+    writeKeptDraft("core", entry(files("Core edit.\n")));
+    writeKeptDraft("bugs", entry(files("Bugs edit.\n")));
+
+    // When
+    const both = [readKeptDraft("core"), readKeptDraft("bugs")];
+
+    // Then
+    expect(both.map((e) => e?.draft.stations[0]!.prompt)).toEqual(["Core edit.\n", "Bugs edit.\n"]);
+  });
+
+  it("Given entries for two floors When core's entry is cleared Then core reads null and bugs keeps its entry", () => {
+    // Given
+    writeKeptDraft("core", entry(files("Core edit.\n")));
+    writeKeptDraft("bugs", entry(files("Bugs edit.\n")));
+
+    // When
+    clearKeptDraft("core");
+
+    // Then
+    expect(readKeptDraft("core")).toBeNull();
+    expect(readKeptDraft("bugs")?.draft.stations[0]!.prompt).toBe("Bugs edit.\n");
+  });
+
+  it("Given a stored value that is not JSON When core's entry is read Then it is null", () => {
+    // Given
+    localStorage.setItem("factoryDraft.core", "{not json");
+
+    // When
+    const read = readKeptDraft("core");
+
+    // Then
+    expect(read).toBeNull();
+  });
+
+  it("Given a stored value with another version When core's entry is read Then it is null", () => {
+    // Given
+    localStorage.setItem("factoryDraft.core", JSON.stringify({ ...entry(files()), version: 2 }));
+
+    // When
+    const read = readKeptDraft("core");
+
+    // Then
+    expect(read).toBeNull();
+  });
+
+  it("Given a stored entry whose draft has no stations list When core's entry is read Then it is null", () => {
+    // Given
+    localStorage.setItem("factoryDraft.core", JSON.stringify({ version: 1, base: files(), draft: {}, positions: {} }));
+
+    // When
+    const read = readKeptDraft("core");
+
+    // Then
+    expect(read).toBeNull();
+  });
+
+  it("Given a draft stored when the files still listed helpers When core's entry is read Then it loads with its stations", () => {
+    // Given
+    const withHelpers = (f: StationFiles) => ({ ...f, helpers: ["implementer"] });
+    const stored = { version: 1, base: withHelpers(files()), draft: withHelpers(files("Edited.\n")), positions: { spec: [1, 2] } };
+    localStorage.setItem("factoryDraft.core", JSON.stringify(stored));
+
+    // When
+    const read = readKeptDraft("core");
+
+    // Then
+    expect(read).toStrictEqual({ version: 1, base: files(), draft: files("Edited.\n"), positions: { spec: [1, 2] } });
+  });
 });
 
-test("Given nothing stored When full's entry is read Then it is null", () => {
-  // Given an empty store
-  // When reading full's entry
-  const read = readKeptDraft("full");
+describe("sameFiles", () => {
+  it("Given two copies of the same files When compared Then they are the same", () => {
+    // Given
+    const a = files();
+    const b = files();
 
-  // Then there is none
-  expect(read).toBeNull();
-});
+    // When
+    const same = sameFiles(a, b);
 
-test("Given entries for two factories When full's is cleared Then minimal keeps its own", () => {
-  // Given entries for full and minimal
-  writeKeptDraft("full", entry(files("Full edit.\n")));
-  writeKeptDraft("minimal", entry(files("Minimal edit.\n")));
+    // Then
+    expect(same).toBe(true);
+  });
 
-  // When clearing full's
-  clearKeptDraft("full");
+  it("Given files whose prompt differs When compared Then they are not the same", () => {
+    // Given
+    const a = files("One.\n");
+    const b = files("Two.\n");
 
-  // Then only minimal's is left
-  expect([readKeptDraft("full"), readKeptDraft("minimal")?.draft.stations[0]?.prompt]).toEqual([null, "Minimal edit.\n"]);
-});
+    // When
+    const same = sameFiles(a, b);
 
-test.each([
-  ["not JSON", "{not json"],
-  ["another version", JSON.stringify({ ...entry(files()), version: 2 })],
-  ["a station without raw text", JSON.stringify({ ...entry(files()), draft: { stations: [{ name: "triage", path: "p", frontMatter: {}, prompt: "" }] } })],
-  ["a position that is not a point", JSON.stringify({ ...entry(files()), positions: { triage: [1] } })],
-])("Given a stored value that is %s When full's entry is read Then it is null", (_name, stored) => {
-  // Given the stored value
-  localStorage.setItem("factoryDraft.full", stored);
+    // Then
+    expect(same).toBe(false);
+  });
 
-  // When reading full's entry
-  const read = readKeptDraft("full");
+  it("Given files whose front matter differs When compared Then they are not the same", () => {
+    // Given
+    const a = files("Same.\n", 10);
+    const b = files("Same.\n", 25);
 
-  // Then it is not taken as a draft
-  expect(read).toBeNull();
-});
+    // When
+    const same = sameFiles(a, b);
 
-test("Given the same files When comparing them Then they are the same", () => {
-  // Given two copies of the same files
-  // When comparing them
-  const same = sameFiles(files(), files());
+    // Then
+    expect(same).toBe(false);
+  });
 
-  // Then they are the same
-  expect(same).toBe(true);
-});
+  it("Given files where one has an extra station When compared Then they are not the same", () => {
+    // Given
+    const a = files();
+    const b = { ...files(), stations: [...files().stations, { ...files().stations[0]!, name: "spec" }] };
 
-test("Given files whose text changed on disk When comparing them with the kept base Then they differ", () => {
-  // Given the base kept with a draft and the files as they are now
-  const now = files("Sort the issue.\n", "2h");
+    // When
+    const same = sameFiles(a, b);
 
-  // When comparing them
-  const same = sameFiles(files(), now);
-
-  // Then they differ
-  expect(same).toBe(false);
+    // Then
+    expect(same).toBe(false);
+  });
 });
