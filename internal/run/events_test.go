@@ -123,3 +123,33 @@ func TestEventsSubscribeAll_UnsubscribeClosesTheChannelAndStopsDelivery(t *testi
 		t.Errorf("got %+v after unsubscribe, want a closed channel", e)
 	}
 }
+
+func TestEventsChanged_ReachesOnlyTheSubscribersOfEveryWorkItem(t *testing.T) {
+	// Given a subscriber to every work item and one to G-1
+	var events run.Events
+	all, unsubscribeAll := events.SubscribeAll()
+	defer unsubscribeAll()
+	one, unsubscribeOne := events.Subscribe("G-1")
+
+	// When G-1 changes outside its run, and then the subscriber to G-1 unsubscribes
+	events.Changed("G-1")
+	unsubscribeOne()
+
+	// Then the subscriber to every work item gets an event naming only G-1, and the one to G-1 gets nothing
+	if diff := cmp.Diff(run.Event{WorkItem: "G-1"}, <-all); diff != "" {
+		t.Errorf("event to every work item (-want +got):\n%s", diff)
+	}
+	if e, ok := <-one; ok {
+		t.Errorf("subscriber to G-1 got %+v, want nothing", e)
+	}
+}
+
+func TestEventsChanged_DropsTheChangeOnANilEvents(t *testing.T) {
+	// Given no Events
+	var events *run.Events
+
+	// When a work item changes
+	events.Changed("G-1")
+
+	// Then nothing panics
+}

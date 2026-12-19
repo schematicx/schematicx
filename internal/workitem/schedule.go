@@ -78,9 +78,12 @@ func (p *Poller) tick(ctx context.Context, f definition.Factory, st definition.S
 		Title:       StationTitle(st.Name) + " · " + due.In(p.zone()).Format("Mon 15:04"),
 		CreatedAt:   now,
 	}
-	if _, err := p.Store.InsertWorkItem(ctx, w); err != nil {
+	number, err := p.Store.InsertWorkItem(ctx, w)
+	if err != nil {
 		return fmt.Errorf("%s on %s: cannot start the work item: %w", st.Name, repo, err)
 	}
+	w.Number = number
+	p.created(w)
 	return nil
 }
 

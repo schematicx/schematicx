@@ -1,6 +1,9 @@
 package httpapi_test
 
 import (
+	"context"
+	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -10,6 +13,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -205,5 +209,121 @@ func TestWorkItemsStream_SendsPingsWhileIdle(t *testing.T) {
 	ping := namedEvent{Name: "ping", Data: "{}"}
 	if diff := cmp.Diff([]namedEvent{ping, ping, ping}, got); diff != "" {
 		t.Errorf("idle events (-want +got):\n%s", diff)
+	}
+}
+
+// labelledIssues lists one open issue, #7 labelled factory:gizmo and ready by octocat, on every repo and label.
+type labelledIssues struct{}
+
+func (labelledIssues) ListOpenIssues(context.Context, string, string) ([]github.Issue, error) {
+	return []github.Issue{{
+		Number: 7, Title: "Label the button", Body: "b", State: "open", Author: "octocat",
+		CreatedAt: start.Add(-time.Hour), Labels: []string{"factory:gizmo", "ready"},
+	}}, nil
+}
+
+func (labelledIssues) LabelAdders(context.Context, string, int) (map[string]string, error) {
+	return map[string]string{"factory:gizmo": "octocat", "ready": "octocat"}, nil
+}
+
+type trustEveryone struct{}
+
+func (trustEveryone) Trusted(string) bool { return true }
+
+func TestWorkItemsStream_SendsASnapshotWithinASecondOfThePollerAdmittingAnIssue(t *testing.T) {
+	// Given a stream open on no work items, and a poller wired to the events that sees issue #7 labelled for gizmo
+	f := newServer(t)
+	createdAt := make(chan time.Time, 1)
+	poller := &workitem.Poller{
+		Issues: labelledIssues{}, Trust: trustEveryone{}, Store: f.store, Repos: []string{"acme/widgets"},
+		Definition: definition.Fixed(definition.Definition{Factories: []definition.Factory{{
+			Key: "gizmo", Letter: "G", Stations: []definition.Station{{
+				Name: "implement", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: run.End},
+			}},
+		}}}),
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.clock.now,
+		Created: func(workItem string) {
+			createdAt <- time.Now()
+			f.events.Changed(workItem)
+		},
+	}
+	_, _, stream := openEvents(t, f, "/api/work-items/stream")
+	if got := stream.nextSnapshot().Items; len(got) != 0 {
+		t.Fatalf("items on connect = %+v, want none", got)
+	}
+
+	// When the poller admits the issue as G-1
+	if err := poller.PollOnce(t.Context()); err != nil {
+		t.Fatalf("PollOnce: %v", err)
+	}
+
+	// Then the next snapshot holds G-1, within a second of its creation
+	snapshot := stream.nextSnapshot()
+	if took := time.Since(<-createdAt); took > time.Second {
+		t.Errorf("snapshot came %v after G-1 was created, want within 1s", took)
+	}
+	var got []string
+	for _, item := range snapshot.Items {
+		got = append(got, item.ID)
+	}
+	if diff := cmp.Diff([]string{"G-1"}, got); diff != "" {
+		t.Errorf("item ids (-want +got):\n%s", diff)
+	}
+}
+
+func TestWorkItemsStream_SendsASnapshotShowingTheRecordedPRWithinASecond(t *testing.T) {
+	// Given G-1 with a running run and no PR, and a stream open on it
+	f := newServer(t)
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Body: "b",
+		Author: "octocat", IssueCreatedAt: start.Add(-time.Hour), Station: "implement", CreatedAt: start,
+	})
+	runID := startActivityRun(t, f, "G", start)
+	_, _, stream := openEvents(t, f, "/api/work-items/stream")
+	if got := stream.nextSnapshot().Items[0].PullRequests; len(got) != 0 {
+		t.Fatalf("pull requests on connect = %+v, want none", got)
+	}
+
+	// When PR #12 is recorded on G-1 and the change is told
+	if err := f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
+		t.Fatalf("set PR: %v", err)
+	}
+	changed := time.Now()
+	f.events.Changed("G-1")
+
+	// Then the next snapshot shows PR #12 on G-1, within a second
+	snapshot := stream.nextSnapshot()
+	if took := time.Since(changed); took > time.Second {
+		t.Errorf("snapshot came %v after the PR was recorded, want within 1s", took)
+	}
+	var got []int
+	for _, pr := range snapshot.Items[0].PullRequests {
+		got = append(got, pr.Number)
+	}
+	if diff := cmp.Diff([]int{12}, got); diff != "" {
+		t.Errorf("G-1's PR numbers (-want +got):\n%s", diff)
+	}
+}
+
+func TestWorkItemEvents_NeitherEndsNorSendsAnythingOnAChangeOutsideTheRun(t *testing.T) {
+	// Given G-1 without a run, and its events stream open
+	f := newServer(t)
+	insertWorkItem(t, f.store, workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Body: "b",
+		Author: "octocat", IssueCreatedAt: start.Add(-time.Hour), Station: "implement", CreatedAt: start,
+	})
+	_, _, stream := openEvents(t, f, "/api/work-items/G-1/events")
+
+	// When G-1 changes outside its run, and then its run publishes a waiting status
+	f.events.Changed("G-1")
+	f.events.Publish(run.Event{WorkItem: "G-1", Seq: 1000, Status: run.Waiting})
+
+	// Then the stream's first event is that waiting status
+	got, ok := stream.next()
+	if !ok {
+		t.Fatal("the stream ended, want it open")
+	}
+	if diff := cmp.Diff(streamEvent{Type: "status", Seq: 1000, Status: "waiting"}, got); diff != "" {
+		t.Errorf("first event (-want +got):\n%s", diff)
 	}
 }

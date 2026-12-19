@@ -133,6 +133,7 @@ func callOpenPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		existing.Deletions); err != nil {
 		return ToolResult{}, err
 	}
+	s.runner.Events.Changed(workitem.Ref(s.run.Letter, s.run.Number))
 	return ToolResult{Text: fmt.Sprintf("PR #%d is open: %s", existing.Number, existing.URL)}, nil
 }
 

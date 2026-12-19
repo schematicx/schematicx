@@ -93,6 +93,11 @@ func (b *Events) Publish(e Event) {
 			b.drop(e.WorkItem, ch)
 		}
 	}
+	b.sendAll(e)
+}
+
+// sendAll hands e to the subscribers of every work item, dropping any that is full. b.mu must be held.
+func (b *Events) sendAll(e Event) {
 	for ch := range b.all {
 		select {
 		case ch <- e:
@@ -100,6 +105,18 @@ func (b *Events) Publish(e Event) {
 			b.dropAll(ch)
 		}
 	}
+}
+
+// Changed tells the subscribers of every work item that workItem changed outside its run, such as being created or
+// its PR being recorded, with an Event holding only WorkItem. The subscribers of workItem alone never see it, since it
+// is no entry, move or status of a run.
+func (b *Events) Changed(workItem string) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sendAll(Event{WorkItem: workItem})
 }
 
 // dropAll closes ch and removes it from the subscribers of every work item, unless it is already gone. b.mu must be

@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
@@ -672,5 +674,48 @@ func TestFinish_IsRefusedWhenAnUnpushedCommitIsHiddenByADetachedHead(t *testing.
 	}
 	if answer := readToolAnswer(t, finished); !answer.IsError {
 		t.Errorf("finish answer = %+v, want a refusal", answer)
+	}
+}
+
+// watchChanges gives runner fresh Events and returns a func that ends the watch and answers the work items told as
+// changed outside their runs, in order.
+func watchChanges(runner *run.Runner) func() []string {
+	runner.Events = &run.Events{}
+	all, unsubscribe := runner.Events.SubscribeAll()
+	var changed []string
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for e := range all {
+			if e.Seq == 0 && e.Entry == nil && e.Moved == nil && e.Status == "" {
+				changed = append(changed, e.WorkItem)
+			}
+		}
+	}()
+	return func() []string {
+		unsubscribe()
+		<-done
+		return changed
+	}
+}
+
+func TestOpenPR_TellsTheSubscribersOfEveryWorkItemThatTheWorkItemChanged(t *testing.T) {
+	// Given a station listing open_pr, a claude that commits a file, calls open_pr and then finish, and a watch on
+	// every work item
+	f := prFixture(t, &pullsGitHub{})
+	dir := t.TempDir()
+	fakeClaudeStream(t, "success.jsonl", commitScript(filepath.Join(dir, "head"))+"\n"+
+		"tool open_pr '{}' '"+filepath.Join(dir, "pr")+"'\n"+
+		"finish '{\"summary\":\"Opened the PR.\",\"short\":\"pr opened\"}' '"+filepath.Join(dir, "finish")+"'")
+	changes := watchChanges(f.runner)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then G-1 was told as changed once, for its PR
+	if diff := cmp.Diff([]string{"G-1"}, changes()); diff != "" {
+		t.Errorf("changed work items (-want +got):\n%s", diff)
 	}
 }
