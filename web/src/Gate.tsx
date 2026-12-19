@@ -15,7 +15,7 @@ export function Gate({ api, children }: { api: Api; children: (signOut: () => vo
   async function submit(value: string) {
     const state = await signIn(value);
     // Only a wrong token stays in the field, so the user can see what was refused and fix it.
-    if (state === "locked" || state === "offline") setToken("");
+    if (state !== "wrong") setToken("");
   }
 
   return (

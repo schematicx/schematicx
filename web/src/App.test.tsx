@@ -425,6 +425,27 @@ test("Given an open list whose work items stream closed When the retry finds the
   expect(opened).toHaveLength(1);
 });
 
+test("Given a manual sign-in and an open list When the stream's retry finds the session expired Then the token field is empty", async () => {
+  // Given
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  const { opened, send } = renderOnWorkItemsStream({
+    "GET /api/session": { status: 401 },
+    "POST /api/session": { status: 204 },
+    "GET /api/work-items": { status: 401 },
+  });
+  await pasteAndContinue(TOKEN);
+  await waitFor(() => expect(opened).toHaveLength(1));
+  send(listBody([ITEMS[1]!]));
+  await screen.findByTestId("issue-row-full-w-1");
+
+  // When
+  act(() => opened[0]!.fail());
+  await advance(3000);
+
+  // Then
+  expect(((await screen.findByTestId("token-input")) as HTMLInputElement).value).toBe("");
+});
+
 test("Given the list was open When the hash moves to a work item page Then the sidebar keeps following the one work items stream", async () => {
   // Given
   const { opened, send } = renderOnWorkItemsStream({

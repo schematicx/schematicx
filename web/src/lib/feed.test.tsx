@@ -320,6 +320,49 @@ describe("useFeed", () => {
     expect([streams.map((s) => s.url), served]).toEqual([["/api/work-items/stream"], ["/api/work-items"]]);
   });
 
+  it("Given no factory key yet When rendered Then no stream is opened and nothing is polled", async () => {
+    // Given
+    const { follow, served } = probing(() => respond(200, snapshot("polled")));
+
+    // When
+    const { result } = renderHook(() => useFeed(null, follow));
+    await act(async () => void vi.advanceTimersByTime(9000));
+
+    // Then
+    expect([streams, served, result.current]).toEqual([[], [], { snapshot: null, signedOut: false, offline: false }]);
+  });
+
+  it("Given a poll in flight When a stream event arrives before the poll answers Then the stream's snapshot is kept", async () => {
+    // Given
+    let answer!: (response: Response) => void;
+    const { follow } = probing(() => new Promise<Response>((resolve) => (answer = resolve)));
+    const { result } = renderHook(() => useFeed("core", follow));
+    await act(async () => void vi.advanceTimersByTime(6000));
+
+    // When
+    streams[0]?.emit("work-items", snapshot("from the stream"));
+    await act(async () => answer(new Response(JSON.stringify(snapshot("stale poll")), { status: 200 })));
+
+    // Then
+    expect(result.current.snapshot?.items[0]?.title).toBe("from the stream");
+  });
+
+  it("Given two polls in flight When the later one answers first Then the earlier answer is ignored", async () => {
+    // Given
+    const answers: ((response: Response) => void)[] = [];
+    const { follow } = probing(() => new Promise<Response>((resolve) => answers.push(resolve)));
+    const { result } = renderHook(() => useFeed("core", follow));
+    await act(async () => void vi.advanceTimersByTime(9000));
+    expect(answers).toHaveLength(2);
+
+    // When
+    await act(async () => answers[1]!(new Response(JSON.stringify(snapshot("later poll")), { status: 200 })));
+    await act(async () => answers[0]!(new Response(null, { status: 401 })));
+
+    // Then
+    expect(result.current).toEqual({ snapshot: snapshot("later poll"), signedOut: false, offline: false });
+  });
+
   it("Given a stream that closed When the retry probe gets no answer Then the feed reads as offline", async () => {
     // Given
     const { follow } = probing(() => Promise.reject(new TypeError("Failed to fetch")));

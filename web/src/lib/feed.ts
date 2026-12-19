@@ -87,6 +87,8 @@ export function followFactory(factoryKey: string | undefined, open: EventStreamF
   let poller: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   let lastEvent = Date.now();
+  // Bumped by every stream snapshot and every poll, so a poll answers only while nothing newer has come since it began.
+  let latest = 0;
   const heard = () => {
     lastEvent = Date.now();
   };
@@ -95,16 +97,18 @@ export function followFactory(factoryKey: string | undefined, open: EventStreamF
   const poll = () => {
     poller = setTimeout(poll, POLL_MS);
     if (Date.now() - lastEvent < QUIET_MS) return;
+    const mine = ++latest;
+    const current = () => !stopped && latest === mine;
     probe(`/api/work-items${query}`)
       .then(async (response) => {
-        if (stopped) return;
+        if (!current()) return;
         if (response.status === 401) return onSignedOut();
         if (!response.ok) return;
         const snapshot = (await response.json()) as WorkItemsResponse;
-        if (!stopped) onSnapshot(snapshot);
+        if (current()) onSnapshot(snapshot);
       })
       .catch(() => {
-        if (!stopped) onOffline();
+        if (current()) onOffline();
       });
   };
   poller = setTimeout(poll, POLL_MS);
@@ -115,6 +119,7 @@ export function followFactory(factoryKey: string | undefined, open: EventStreamF
     stream = current;
     current.addEventListener("work-items", (event) => {
       heard();
+      latest++;
       onSnapshot(JSON.parse(event.data ?? "null") as WorkItemsResponse);
     });
     current.addEventListener("ping", heard);
@@ -156,14 +161,16 @@ export interface Feed {
 const NO_FEED: Feed = { snapshot: null, signedOut: false, offline: false };
 
 interface Held extends Feed {
-  key: string | undefined;
+  key: string | null | undefined;
 }
 
-// A new factory key reconnects and drops the snapshot of the previous one at once.
-export function useFeed(factoryKey: string | undefined, follow: Follow): Feed {
+// A new factory key reconnects and drops the snapshot of the previous one at once; a null key follows nothing, while
+// an undefined one follows every factory.
+export function useFeed(factoryKey: string | null | undefined, follow: Follow): Feed {
   const [held, setHeld] = useState<Held>({ key: factoryKey, ...NO_FEED });
 
   useEffect(() => {
+    if (factoryKey === null) return;
     const kept = (f: Held) => (f.key === factoryKey ? f : { key: factoryKey, ...NO_FEED });
     return follow(factoryKey, {
       onSnapshot: (snapshot) => setHeld({ key: factoryKey, snapshot, signedOut: false, offline: false }),
@@ -172,5 +179,5 @@ export function useFeed(factoryKey: string | undefined, follow: Follow): Feed {
     });
   }, [factoryKey, follow]);
 
-  return held.key === factoryKey ? { snapshot: held.snapshot, signedOut: held.signedOut, offline: held.offline } : NO_FEED;
+  return held.key === factoryKey && factoryKey !== null ? { snapshot: held.snapshot, signedOut: held.signedOut, offline: held.offline } : NO_FEED;
 }
