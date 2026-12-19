@@ -635,9 +635,10 @@ func (r *Runner) removeWorktree(ctx context.Context, repo, ref, worktree string)
 	r.gitRemoveWorktree(ctx, clone.Path, worktree, r.Logger.With("work_item", ref))
 }
 
-// gitRemoveWorktree force-removes worktree from clone within WorktreeRemoveLimit, even after ctx is done, logging a
-// failure.
+// gitRemoveWorktree kills the processes working inside worktree, then force-removes it from clone within
+// WorktreeRemoveLimit, even after ctx is done, logging a failure.
 func (r *Runner) gitRemoveWorktree(ctx context.Context, clone, worktree string, log *slog.Logger) {
+	killProcessesIn(worktree, log)
 	limit := r.worktreeRemoveLimit()
 	ctx, cancel := r.removeLimitContext(ctx)
 	defer cancel()
@@ -997,6 +998,8 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		}
 		if !box.hasAsked() && !keepsWork {
 			r.gitRemoveWorktree(ctx, repo.Path, worktree, log)
+		} else {
+			killProcessesIn(worktree, log)
 		}
 	}()
 
@@ -1128,6 +1131,13 @@ func (r *Runner) addRunWorktree(ctx, runCtx context.Context, runID int64, w work
 	branchExisted, err := hasBranch(runCtx, clone, branch)
 	if err != nil {
 		branchExisted = true
+	}
+	if err := r.clearLeftoverFolder(runCtx, clone, worktree, log); err != nil {
+		log.Error("clear worktree path", "err", err)
+		if errors.Is(context.Cause(runCtx), errTimeLimit) {
+			return "stopped at the time limit of " + formatLimit(limit), nil
+		}
+		return fmt.Sprintf("Could not add a git worktree for %s: %s", w.Ref(), firstLine("", err)), nil
 	}
 	added := addition{
 		clone: clone, branch: branch, worktree: worktree, branchExisted: branchExisted,
@@ -1283,6 +1293,10 @@ func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, to
 		kill(readErr)
 	}
 	<-exited
+	// Background children of claude, such as a dev server, would outlive the turn and write into a removed worktree.
+	if err := killGroup(cmd); err != nil {
+		r.Logger.Warn("kill claude's process group", "run", t.runID, "err", err)
+	}
 	<-stderrDone
 	if readErr != nil {
 		return turnEnd{}, readErr
@@ -1574,6 +1588,46 @@ type addition struct {
 	clone, branch, worktree string
 	// Unknown counts as existing, so an undo never deletes what may not be the add's own.
 	branchExisted, worktreeExisted bool
+}
+
+// clearLeftoverFolder removes the folder at worktree when git in clone doesn't know it as a worktree, such as one a
+// leftover process recreated, since git worktree add refuses a non-empty path. A registered worktree, and anything
+// at the path that is not a folder, is kept.
+func (r *Runner) clearLeftoverFolder(ctx context.Context, clone, worktree string, log *slog.Logger) error {
+	info, err := os.Lstat(worktree)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("stat worktree path: %w", err)
+	}
+	if !info.IsDir() {
+		return nil
+	}
+	out, err := git(ctx, clone, "worktree", "list", "--porcelain")
+	if err != nil {
+		return fmt.Errorf("list worktrees: %s", firstLine(out, err))
+	}
+	want := resolvedPath(worktree)
+	for line := range strings.Lines(out) {
+		path, ok := strings.CutPrefix(strings.TrimRight(line, "\n"), "worktree ")
+		if ok && resolvedPath(path) == want {
+			return nil
+		}
+	}
+	if err := os.RemoveAll(worktree); err != nil {
+		return fmt.Errorf("remove leftover folder %s: %w", worktree, err)
+	}
+	log.Warn("removed a leftover folder at the worktree path", "path", worktree)
+	return nil
+}
+
+// resolvedPath is path with its symbolic links resolved, or path itself when that fails.
+func resolvedPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return filepath.Clean(path)
 }
 
 // occupied reports whether dir holds anything, or may: git worktree add checks out into an empty or missing dir only.
