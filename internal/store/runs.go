@@ -44,7 +44,7 @@ func (s *Store) QueueRun(ctx context.Context, letter string, number int, after r
 	if err != nil {
 		return 0, fmt.Errorf("queue run of %s: %w", ref, err)
 	}
-	seq, err := queueRun(ctx, New(tx), letter, number, after, at)
+	seq, err := queueRun(ctx, New(tx), letter, number, after, 0, at)
 	if err != nil {
 		return 0, errors.Join(fmt.Errorf("queue run of %s: %w", ref, err), tx.Rollback())
 	}
@@ -79,35 +79,18 @@ func (s *Store) QueueRetry(ctx context.Context, letter string, number int, faile
 func queueRetry(ctx context.Context, q *Queries, letter string, number int, failedRunID int64, at time.Time,
 	text *run.IssueText,
 ) (int64, error) {
-	workItemID, err := q.WorkItemIDByRef(ctx, WorkItemIDByRefParams{
-		Letter: workitem.NormalLetter(letter), Number: int64(number),
-	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, ErrNotFound
-	}
-	if err != nil {
-		return 0, err
-	}
-	latest, err := q.LatestRunOfWorkItem(ctx, workItemID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, run.ErrStatusDiffers
-	}
-	if err != nil {
-		return 0, fmt.Errorf("latest run: %w", err)
-	}
-	if latest.ID != failedRunID {
-		return 0, run.ErrStatusDiffers
-	}
-	seq, err := queueRun(ctx, q, letter, number, run.Failed, at)
+	seq, err := queueRun(ctx, q, letter, number, run.Failed, failedRunID, at)
 	if err != nil || text == nil {
 		return seq, err
 	}
 	return seq, updateIssueText(ctx, q, workitem.NormalLetter(letter), number, text.Title, text.Body)
 }
 
-func queueRun(ctx context.Context, q *Queries, letter string, number int, after run.Status, at time.Time) (int64,
-	error,
-) {
+// queueRun queues a run after the latest main-line run when that run has status after and, unless latestID is 0, is
+// the run latestID.
+func queueRun(ctx context.Context, q *Queries, letter string, number int, after run.Status, latestID int64,
+	at time.Time,
+) (int64, error) {
 	workItemID, err := q.WorkItemIDByRef(ctx, WorkItemIDByRefParams{
 		Letter: workitem.NormalLetter(letter), Number: int64(number),
 	})
@@ -124,7 +107,7 @@ func queueRun(ctx context.Context, q *Queries, letter string, number int, after 
 	if err != nil {
 		return 0, fmt.Errorf("latest run: %w", err)
 	}
-	if run.Status(latest.Status) != after {
+	if run.Status(latest.Status) != after || (latestID != 0 && latest.ID != latestID) {
 		return 0, run.ErrStatusDiffers
 	}
 	runID, seq, err := queueAgent(ctx, q, workItemID, latest.Station, latest.AgentNumber, at)
