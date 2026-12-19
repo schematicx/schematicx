@@ -655,3 +655,53 @@ describe("fakeApi on a work item addressed as the old world does", () => {
     expect(factories.kind === "ok" && factories.factories.map((f) => f.key)).toEqual(OLD_FACTORIES.map((f) => f.key));
   });
 });
+
+describe("fakeApi old world empty scene", () => {
+  it("Given the empty scene When the old overview reads minimal's map Then it lists no work items", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#overview/factory=minimal"), ["empty"], { overviewWorld: "old" });
+
+    // When
+    const map = await api.getFactoryMap("minimal");
+
+    // Then
+    expect(map.kind === "ok" && map.map.workItemWires).toEqual([]);
+  });
+
+  it("Given the empty scene When #issues reads its work items Then there are none", async () => {
+    // Given
+    const api = fakeApi(parseRoute("#issues"), ["empty"]);
+
+    // When
+    const list = await api.getWorkItems();
+
+    // Then
+    expect(list.kind === "ok" && list.list.wire).toEqual([]);
+  });
+});
+
+describe("fakeApi on one of Go's sample work items in the old world", () => {
+  const api = () => fakeApi(parseRoute("#work-item/w-13/agent=build"), [], { overviewWorld: "old" });
+
+  it("Given the old world asked for When w-13 is read Then it answers Go's sample work item", async () => {
+    // Given
+    const server = api();
+
+    // When
+    const result = await server.getWorkItem("w-13");
+
+    // Then
+    expect(result.kind === "ok" && result.wire.title).toBe("Snap guides between frames");
+  });
+
+  it("Given the old world asked for When the factories of w-13's page are read Then they are the old world's floors", async () => {
+    // Given
+    const server = api();
+
+    // When
+    const factories = await server.getFactories();
+
+    // Then
+    expect(factories.kind === "ok" && factories.factories.map((f) => f.key)).toEqual(OLD_FACTORIES.map((f) => f.key));
+  });
+});

@@ -15,6 +15,8 @@ export interface OverviewRoute {
   draft: "add" | "change" | null;
   /** The building's zoom of `zoom=<percent>`, an integer clamped to the zoom range; null when absent or not an integer. */
   zoom: number | null;
+  /** Out of edit mode, the `saved` segment: the map shows that the factory's edits were saved. */
+  saved: boolean;
 }
 
 const decode = (value: string): string => {
@@ -27,7 +29,7 @@ const decode = (value: string): string => {
 
 /**
  * Reads `#overview[/factory=<key>][/edit[/station=<name>][/raw][/all-tools][/connect][/prompt-edit][/problems]
- * [/draft=add|change]][/zoom=<percent>]`; null for any other hash.
+ * [/draft=add|change]][/zoom=<percent>][/saved]`; null for any other hash.
  */
 export function overviewRouteFromHash(hash: string): OverviewRoute | null {
   const parts = hash.split(/[/?]/);
@@ -49,6 +51,7 @@ export function overviewRouteFromHash(hash: string): OverviewRoute | null {
     problems: parts.includes("problems"),
     draft: draft === "add" || draft === "change" ? draft : null,
     zoom: /^\d+$/.test(zoom) ? clampZoom(Number(zoom)) : null,
+    saved: !edit && parts.includes("saved"),
   };
 }
 

@@ -7,7 +7,8 @@ import { Building, type Viewport } from "./components/Building";
 import { ChatView } from "./components/ChatView";
 import { FactoryOverviewPage } from "./components/FactoryOverviewPage";
 import { InboxPage } from "./components/InboxPage";
-import { IssuesPage } from "./components/IssuesPage";
+import { IssuesPage, type IssuesStart } from "./components/IssuesPage";
+import { WorkItemNotFound } from "./components/WorkItemNotFound";
 import { NewFactoryPage } from "./components/NewFactoryPage";
 import { Overview } from "./components/Overview";
 import { PullRequestsPage } from "./components/PullRequestsPage";
@@ -40,6 +41,12 @@ interface Props {
   organisation?: string;
   /** The `OWNER/REPO` list a work item started with Run can go to. */
   repos?: readonly string[];
+  /** How to start a work item, which the Work items page shows when there are none. */
+  issuesStart?: IssuesStart;
+  /** GitHub can't be read: the tool and the command that fixes it, shown above the Work items list. */
+  githubError?: { tool: string; fix: string } | null;
+  /** A page the App does not route itself, shown in the main area in place of its own. */
+  routedPage?: ReactNode;
   onSignedOut?: () => void;
 }
 
@@ -147,7 +154,7 @@ function redirectToRef(workItem: WorkItem) {
   if (workItemSegmentFromHash(hash) !== workItem.ref) window.history.replaceState(window.history.state, "", withWorkItemSegment(hash, workItem.ref));
 }
 
-export function App({ stream = browserStream, fetcher, account, organisation, repos, onSignedOut }: Props) {
+export function App({ stream = browserStream, fetcher, account, organisation, repos, issuesStart, githubError, routedPage, onSignedOut }: Props) {
   // First, so every state below reads the redirected hash.
   useState(redirectOldHash);
   const factories = useFactories(fetcher);
@@ -534,136 +541,146 @@ export function App({ stream = browserStream, fetcher, account, organisation, re
       />
       {drawer && <div className="sidebar-scrim" data-testid="sidebar-scrim" aria-hidden="true" onClick={closeDrawer} />}
       <main className="main" inert={drawer}>
-        {!snapshot && <p className="notice">Connecting…</p>}
-        {snapshot && page && (
+        {routedPage ?? (
           <>
-            {expand && <header className="ticket-header">{expand}</header>}
-            {page === "new" && <NewFactoryPage fetcher={fetcher} existing={floorKeys} />}
-            {page === "overview" && floorMap && (
-              <FactoryOverviewPage
-                snapshot={floorMap.snapshot}
-                factoryKey={floorMap.key}
-                factoryName={factories.factories.find((f) => f.key === floorMap.key)?.name}
-                fetcher={fetcher}
-                onBuilding={backToBuilding}
-                onSelect={(id) => openWorkItem(floorMap.key, id, "floor", buildingMemory)}
-                repos={repos}
-                onStarted={openStarted}
-              />
+            {!snapshot && <p className="notice">Connecting…</p>}
+            {snapshot && page && (
+              <>
+                {expand && <header className="ticket-header">{expand}</header>}
+                {page === "new" && <NewFactoryPage fetcher={fetcher} existing={floorKeys} />}
+                {page === "overview" && floorMap && (
+                  <FactoryOverviewPage
+                    snapshot={floorMap.snapshot}
+                    factoryKey={floorMap.key}
+                    factoryName={factories.factories.find((f) => f.key === floorMap.key)?.name}
+                    fetcher={fetcher}
+                    onBuilding={backToBuilding}
+                    onSelect={(id) => openWorkItem(floorMap.key, id, "floor", buildingMemory)}
+                    repos={repos}
+                    onStarted={openStarted}
+                  />
+                )}
+                {page === "overview" && !floorMap && (
+                  <Building
+                    key={buildingVisit}
+                    floors={factories.factories}
+                    snapshots={snapshots}
+                    initial={buildingStart}
+                    onViewport={(viewport) => {
+                      buildingViewport.current = viewport;
+                    }}
+                    onOpen={openFloorFromBuilding}
+                    onWorkItem={(key, id) => openWorkItem(key, id, "building", buildingViewport.current)}
+                  />
+                )}
+                {page === "issues" && (
+                  <IssuesPage
+                    workItems={everyWorkItem}
+                    floors={factories.factories.map((f) => ({ key: f.key, name: f.name, color: f.color, stations: snapshots[f.key]?.stations ?? [] }))}
+                    route={issuesRoute}
+                    onRoute={changeIssues}
+                    onOpen={(key, id) => openWorkItem(key, id, "issues")}
+                    start={issuesStart}
+                    githubError={githubError}
+                  />
+                )}
+                {page === "prs" && (
+                  <PullRequestsPage workItems={everyWorkItem} floors={factories.factories} route={prsRoute} onRoute={changePrs} onSelect={(key, id) => openWorkItem(key, id, "prs")} />
+                )}
+                {page === "activity" && (
+                  <ActivityPage
+                    events={activityEvents}
+                    floors={factories.factories}
+                    route={activityRoute}
+                    onRoute={changeActivity}
+                    onOpen={openActivityEvent}
+                  />
+                )}
+                {page === "metrics" && (
+                  <MetricsPage
+                    prs={usagePrs}
+                    floors={factories.factories.map((f) => ({ ...f, stations: snapshots[f.key]?.stations ?? [] }))}
+                    route={metricsRoute}
+                    onRoute={changeMetrics}
+                  />
+                )}
+                {page === "inbox" && (
+                  <InboxPage
+                    items={inboxItems(everyWorkItem, inboxQuery)}
+                    factories={factories.factories}
+                    query={inboxQuery}
+                    onQuery={setInboxQuery}
+                    onOpen={jumpToWorkItem}
+                  />
+                )}
+              </>
             )}
-            {page === "overview" && !floorMap && (
-              <Building
-                key={buildingVisit}
-                floors={factories.factories}
-                snapshots={snapshots}
-                initial={buildingStart}
-                onViewport={(viewport) => {
-                  buildingViewport.current = viewport;
-                }}
-                onOpen={openFloorFromBuilding}
-                onWorkItem={(key, id) => openWorkItem(key, id, "building", buildingViewport.current)}
-              />
+            {notFound && (
+              <>
+                {expand && <header className="ticket-header">{expand}</header>}
+                <Breadcrumb
+                  crumbs={[
+                    { label: "Work items", open: () => openPage("issues", ISSUES_START), testId: "crumb-work-items" },
+                    { label: "Not found", open: null, testId: "crumb-current" },
+                  ]}
+                />
+                <WorkItemNotFound />
+              </>
             )}
-            {page === "issues" && (
-              <IssuesPage
-                workItems={everyWorkItem}
-                floors={factories.factories.map((f) => ({ key: f.key, name: f.name, color: f.color, stations: snapshots[f.key]?.stations ?? [] }))}
-                route={issuesRoute}
-                onRoute={changeIssues}
-                onOpen={(key, id) => openWorkItem(key, id, "issues")}
-              />
+            {snapshot && !page && !workItem && !notFound && (
+              <>
+                {expand && <header className="ticket-header">{expand}</header>}
+                <p className="notice">{snapshot.workItems.length === 0 ? "No work items yet." : "Pick a work item."}</p>
+              </>
             )}
-            {page === "prs" && (
-              <PullRequestsPage workItems={everyWorkItem} floors={factories.factories} route={prsRoute} onRoute={changePrs} onSelect={(key, id) => openWorkItem(key, id, "prs")} />
-            )}
-            {page === "activity" && (
-              <ActivityPage
-                events={activityEvents}
-                floors={factories.factories}
-                route={activityRoute}
-                onRoute={changeActivity}
-                onOpen={openActivityEvent}
-              />
-            )}
-            {page === "metrics" && (
-              <MetricsPage
-                prs={usagePrs}
-                floors={factories.factories.map((f) => ({ ...f, stations: snapshots[f.key]?.stations ?? [] }))}
-                route={metricsRoute}
-                onRoute={changeMetrics}
-              />
-            )}
-            {page === "inbox" && (
-              <InboxPage
-                items={inboxItems(everyWorkItem, inboxQuery)}
-                factories={factories.factories}
-                query={inboxQuery}
-                onQuery={setInboxQuery}
-                onOpen={jumpToWorkItem}
-              />
+            {!page && workItem && view && (
+              <div className="ticket-page" data-testid={agent && station ? "page-agent" : "page-ticket"}>
+                <Breadcrumb crumbs={crumbs} aside={otherCrumb} />
+                <WorkItemHeader
+                  leading={expand}
+                  workItem={workItem}
+                  stations={stations}
+                  agent={agent && station ? agent : undefined}
+                  focusTitle={closeFocus}
+                  floor={shownFloor === null ? undefined : { key: shownFloor, name: floorName(shownFloor) ?? shownFloor }}
+                  onFloor={(key) => {
+                    openFloor(key);
+                    setPage("overview");
+                  }}
+                />
+                {agent && station ? (
+                  <ChatView
+                    key={chatKey}
+                    workItem={workItem}
+                    station={station}
+                    agent={agent.number}
+                    view={{ state: agent.state, session: agent.session, startedAt: agent.startedAt }}
+                    stationTitle={titleOf}
+                    draft={drafts[draftKey(view)] ?? ""}
+                    onDraft={(text) => setDrafts((all) => ({ ...all, [draftKey(view)]: text }))}
+                    stream={stream}
+                    fetcher={fetcher}
+                    focusReply={composeOnOpen}
+                    onEscape={() => {
+                      overview(workItem);
+                      setCloseFocus((n) => n + 1);
+                    }}
+                  />
+                ) : (
+                  <Overview
+                    key={workItem.id}
+                    workItem={workItem}
+                    stations={stations}
+                    onOpenStation={(name, number) => openAgent(workItem, name, number)}
+                    onMessageStation={(name, number) => openAgent(workItem, name, number, true)}
+                    timelineExpanded={expandedTimelines.has(workItem.id)}
+                    onExpandTimeline={() => setExpandedTimelines((all) => new Set(all).add(workItem.id))}
+                    fetcher={fetcher}
+                  />
+                )}
+              </div>
             )}
           </>
-        )}
-        {notFound && (
-          <>
-            {expand && <header className="ticket-header">{expand}</header>}
-            <p className="notice" data-testid="work-item-not-found">
-              No work item {unknownWorkItem} was found.
-            </p>
-          </>
-        )}
-        {snapshot && !page && !workItem && !notFound && (
-          <>
-            {expand && <header className="ticket-header">{expand}</header>}
-            <p className="notice">{snapshot.workItems.length === 0 ? "No work items yet." : "Pick a work item."}</p>
-          </>
-        )}
-        {!page && workItem && view && (
-          <div className="ticket-page" data-testid={agent && station ? "page-agent" : "page-ticket"}>
-            <Breadcrumb crumbs={crumbs} aside={otherCrumb} />
-            <WorkItemHeader
-              leading={expand}
-              workItem={workItem}
-              stations={stations}
-              agent={agent && station ? agent : undefined}
-              focusTitle={closeFocus}
-              floor={shownFloor === null ? undefined : { key: shownFloor, name: floorName(shownFloor) ?? shownFloor }}
-              onFloor={(key) => {
-                openFloor(key);
-                setPage("overview");
-              }}
-            />
-            {agent && station ? (
-              <ChatView
-                key={chatKey}
-                workItem={workItem}
-                station={station}
-                agent={agent.number}
-                view={{ state: agent.state, session: agent.session, startedAt: agent.startedAt }}
-                stationTitle={titleOf}
-                draft={drafts[draftKey(view)] ?? ""}
-                onDraft={(text) => setDrafts((all) => ({ ...all, [draftKey(view)]: text }))}
-                stream={stream}
-                fetcher={fetcher}
-                focusReply={composeOnOpen}
-                onEscape={() => {
-                  overview(workItem);
-                  setCloseFocus((n) => n + 1);
-                }}
-              />
-            ) : (
-              <Overview
-                key={workItem.id}
-                workItem={workItem}
-                stations={stations}
-                onOpenStation={(name, number) => openAgent(workItem, name, number)}
-                onMessageStation={(name, number) => openAgent(workItem, name, number, true)}
-                timelineExpanded={expandedTimelines.has(workItem.id)}
-                onExpandTimeline={() => setExpandedTimelines((all) => new Set(all).add(workItem.id))}
-                fetcher={fetcher}
-              />
-            )}
-          </div>
         )}
       </main>
     </div>

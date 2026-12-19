@@ -53,6 +53,7 @@ function bootRoute(factoryKey: string): {
   promptEdit: boolean;
   draftAdd: boolean;
   problems: boolean;
+  saved: boolean;
 } {
   const route = overviewRouteFromHash(window.location.hash);
   const editing = route !== null && route.edit && (route.factory ?? factoryKey) === factoryKey;
@@ -67,6 +68,7 @@ function bootRoute(factoryKey: string): {
     promptEdit: station !== null && !raw && route?.promptEdit === true,
     draftAdd: editing && route?.draft === "add",
     problems: editing && route?.problems === true,
+    saved: route !== null && (route.factory ?? factoryKey) === factoryKey && route.saved,
   };
 }
 
@@ -122,6 +124,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   const [droppedNotice, setDroppedNotice] = useState<string | null>(null);
   const [askDiscard, setAskDiscard] = useState(false);
   const [runFrom, setRunFrom] = useState<string | null>(null);
+  const [saved, setSaved] = useState(boot.saved);
   const draftsRef = useRef(drafts);
   draftsRef.current = drafts;
   // The page stays mounted when the address names another floor, so that floor's route is read here.
@@ -131,6 +134,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
     setDroppedNotice(null);
     setAskDiscard(false);
     setRunFrom(null);
+    setSaved(next.saved);
     setEditingKey(next.editing ? factoryKey : null);
     setSelected(next.station);
     setSelectedLine(null);
@@ -217,6 +221,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   );
 
   const enterEdit = (station: string | null) => {
+    setSaved(false);
     setEditingKey(factoryKey);
     setSelected(station);
     setSelectedLine(null);
@@ -683,6 +688,15 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
             <a className="nf-link" data-testid="fe-pr-link" href={opened.url} target="_blank" rel="noopener noreferrer">
               {pullRequestLabel(opened.url, opened.pullRequest)}
             </a>
+          </div>
+        )}
+        {!editing && saved && (
+          <div className={selectedCard ? "fe-pending saved with-panel" : "fe-pending saved"} data-testid="fe-saved">
+            <span className="nf-dot" />
+            <span className="fe-pending-text">
+              <b>Saved</b>
+              {" to the definition folder. New work items follow it."}
+            </span>
           </div>
         )}
         {editing && (

@@ -4,9 +4,11 @@ import { createRoot } from "react-dom/client";
 import { App } from "../App";
 import { AccountMenu } from "../components/AccountMenu";
 import { TOKEN_STATES, TokenCard, type TokenState } from "../components/TokenCard";
+import { GoChatPage } from "../goChat/GoChatPage";
 import { pageTheme } from "../lib/theme";
 import "../styles.css";
 import { FIXTURE_REPOS, fixtureFetcher, fixtureStream } from "./stream";
+import { GO_WORK_ITEMS } from "./goChats";
 import { SCENES, StartedWorkItems } from "./world";
 
 // The demo page (`web/fixtures.html`, built; the engine serves it at `/fixtures.html`): the App over the fixture world.
@@ -34,6 +36,26 @@ function tokenState(): TokenState | null {
 }
 
 const token = tokenState();
+const hashFlag = (flag: string) => location.hash.split(/[/?]/).includes(flag);
+
+// What Go's fixtures page answers for every list, the empty one included: its sample's repositories and labels.
+const ISSUES_START = { repositories: ["acme/layout-studio", "acme/billing"], factoryLabel: "factory:minimal", triggerLabel: "ready" };
+
+// `#…/github-error`: GitHub can't be read, as Go's fixtures page answers with that flag.
+const githubError = hashFlag("github-error") ? { tool: "gh", fix: "gh auth login" } : null;
+
+// How far Go's `scroll=mid` scrolls the chat's output, in px.
+const SCROLL_MID = 509;
+
+// `#work-item/<id>/agent=<station>[/offline][/scroll=mid]` of one of Go's sample work items: Go's own chat page of its
+// current agent, polling with `offline` and scrolled to the middle with `scroll=mid`.
+function goChatPage() {
+  const [page, id] = location.hash.split(/[/?]/);
+  const item = id === undefined ? undefined : GO_WORK_ITEMS[id];
+  if (page !== "#work-item" || item === undefined || hashSegment("agent") === undefined) return undefined;
+  return <GoChatPage item={item} offline={hashFlag("offline")} scrollTo={hashSegment("scroll") === "mid" ? SCROLL_MID : undefined} />;
+}
+
 createRoot(root).render(
   token !== null ? (
     <main className="token-page">
@@ -45,6 +67,9 @@ createRoot(root).render(
       fetcher={fixtureFetcher(scenes, pending, started)}
       organisation="example-org"
       repos={FIXTURE_REPOS}
+      issuesStart={ISSUES_START}
+      githubError={githubError}
+      routedPage={goChatPage()}
       account={<AccountMenu onChangePassword={() => undefined} onSignOut={() => undefined} />}
     />
   ),

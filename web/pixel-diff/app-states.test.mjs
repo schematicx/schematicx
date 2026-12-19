@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import states, { FRAME, targets } from "./states/app.mjs";
+import oldStates from "./states/old-client.mjs";
 
 test("Given the app.html state set When each state's exemptions are read Then every state exempts the whole frame", () => {
   // Given
@@ -25,7 +26,7 @@ test("Given the frame exemptions When their targets are looked up Then each name
 });
 
 test("Given the states the definition editor's port replaced When the app.html state set is read Then none of them is in it", () => {
-  // Given every edit state but edit-saved, which saves against Go's server and stays on app.html
+  // Given every edit state but edit-saved, Go's Saved banner, which the design app draws as Go does
   const isEdit = (name) => (name === "edit" || name.startsWith("edit-")) && name !== "edit-saved";
 
   // When
@@ -33,17 +34,6 @@ test("Given the states the definition editor's port replaced When the app.html s
 
   // Then
   assert.deepEqual(kept, []);
-});
-
-test("Given the editor saving on Go When the app.html state set is read Then edit-saved is compared there", () => {
-  // Given
-  const name = "edit-saved";
-
-  // When
-  const kept = states.filter((state) => state.name === name).map((state) => state.name);
-
-  // Then
-  assert.deepEqual(kept, [name]);
 });
 
 test("Given the states the Issues page's port replaced When the app.html state set is read Then none of them is in it", () => {
@@ -57,28 +47,6 @@ test("Given the states the Issues page's port replaced When the app.html state s
   assert.deepEqual(kept, []);
 });
 
-test("Given Go's empty list When the app.html state set is read Then it is still compared, with the frame exempt", () => {
-  // Given
-  const name = "work-items-empty";
-
-  // When
-  const state = states.find((s) => s.name === name);
-
-  // Then
-  assert.deepEqual([state?.name, state?.expect, state?.exempt], ["work-items-empty", "work-items-empty", FRAME]);
-});
-
-test("Given the GitHub error line on the old Issues page When the app.html state set is read Then it is still compared, with the frame exempt", () => {
-  // Given
-  const name = "work-items-github-error";
-
-  // When
-  const state = states.find((s) => s.name === name);
-
-  // Then
-  assert.deepEqual([state?.name, state?.expect, state?.exempt], ["work-items-github-error", "work-items-github-error", FRAME]);
-});
-
 test("Given the token page drawn by the design app When the app.html state set is read Then no token state is compared there", () => {
   // Given
   const isToken = (name) => name === "token" || name.startsWith("token-");
@@ -88,4 +56,35 @@ test("Given the token page drawn by the design app When the app.html state set i
 
   // Then
   assert.deepEqual(kept, []);
+});
+
+test("Given the app.html state set When its states are read Then only Go's screens the old client never had are left", () => {
+  // Given
+  const goScreens = [
+    "work-items-empty",
+    "work-items-github-error",
+    "work-item-not-found",
+    "work-item-long-output",
+    "offline-banner",
+    "overview-empty",
+    "work-item-from-overview",
+    "edit-saved",
+  ];
+
+  // When
+  const left = states.map((state) => state.name);
+
+  // Then
+  assert.deepEqual(left.toSorted(), goScreens.toSorted());
+});
+
+test("Given the app.html state set When the old client's state set is read Then each app.html state has a ported state of its name", () => {
+  // Given
+  const ported = new Set(oldStates.map((state) => state.name));
+
+  // When
+  const unported = states.filter((state) => !ported.has(state.name)).map((state) => state.name);
+
+  // Then
+  assert.deepEqual(unported, []);
 });
