@@ -33,6 +33,33 @@ describe("a floor's map in the app", () => {
     ]).toEqual(["Live · 5 open", "C-118", "Factory Overview›core floor"]);
   });
 
+  it("Given the held scene's work items at core's Triage When the app opens core's floor Then their chips show held", async () => {
+    // Given
+    const hash = "#overview/factory=core";
+    window.location.hash = hash;
+
+    // When
+    render(<App api={fakeApi(parseRoute(hash), ["overview", "held"], { overviewWorld: "old" })} />);
+
+    // Then
+    const triage = await screen.findByTestId("station-triage");
+    await waitFor(() => expect(within(triage).getByTestId("chip-C-61")).toBeTruthy());
+    const dotOf = (id: string) => within(triage).getByTestId(`chip-${id}`).querySelector("i")?.className;
+    expect([dotOf("C-61"), dotOf("C-62")]).toEqual(["held", "held"]);
+  });
+
+  it("Given no held work items on core When the app opens core's floor Then no chip shows held", async () => {
+    // Given
+    const hash = "#overview/factory=core";
+
+    // When
+    renderOldWorld(hash);
+
+    // Then
+    await screen.findByTestId("chip-C-135");
+    expect(document.querySelectorAll("[data-testid^='chip-'] i.held")).toHaveLength(0);
+  });
+
   it("Given an unknown factory key When the app opens its floor Then no map shows and the page says No such factory", async () => {
     // Given
     const hash = "#overview/factory=nope";

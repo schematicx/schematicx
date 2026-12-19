@@ -149,8 +149,8 @@ const OLD_WORK_ITEMS: WorkItemWire[] = [
 ];
 
 /** The old world's scenes that change what Go's API sends; the old page's other scenes change nothing here. */
-export type OldScene = "agents" | "prs-only" | "spawns-back" | "overview" | "layout";
-const OLD_SCENES: readonly OldScene[] = ["agents", "prs-only", "spawns-back", "overview", "layout"];
+export type OldScene = "agents" | "prs-only" | "spawns-back" | "overview" | "layout" | "held";
+const OLD_SCENES: readonly OldScene[] = ["agents", "prs-only", "spawns-back", "overview", "layout", "held"];
 
 /** The old page's `?scene=a,b` read as OldScenes; a name it does not know is dropped, as the old page drops it. */
 export function oldScenes(search: string): OldScene[] {
@@ -159,6 +159,13 @@ export function oldScenes(search: string): OldScene[] {
 }
 
 const OVERVIEW_OPEN = ["C-42", "C-140", "C-39", "C-118", "C-135"];
+
+// The old world's HELD: two work items held at core's Triage by open blockers, before any agent ran there.
+const held = (issue: number, title: string, blockers: number[]): WorkItemWire => {
+  const { agentNumber: _none, ...wire } = item("core", issue, { title, station: "triage", status: "running", blockers });
+  return wire;
+};
+const HELD: WorkItemWire[] = [held(61, "Show seat usage per team", [12]), held(62, "Bill seats per team", [12, 14])];
 
 const DESIGN_DIFFS: Record<number, readonly [number, number]> = { 141: [214, 38], 130: [214, 38], 22: [96, 0], 18: [96, 0] };
 const asDesigned = (wire: WorkItemWire, startedAt: string): WorkItemWire => ({
@@ -175,6 +182,7 @@ const asDesigned = (wire: WorkItemWire, startedAt: string): WorkItemWire => ({
 // `spawns-back`: minimal's #12 at Build waits on one Review spawn, two others back (SPAWNS_BACK_12).
 // `overview`: of core's work items only the five open ones of design 04, as the old world's OVERVIEW_OPEN keeps them.
 // `layout`: no work item changes; core's stored layout is SHAPED_LAYOUT (see oldFactoryAnswers).
+// `held`: HELD join core's work items.
 const withScene = (items: WorkItemWire[], scene: OldScene): WorkItemWire[] => {
   switch (scene) {
     case "agents":
@@ -191,6 +199,8 @@ const withScene = (items: WorkItemWire[], scene: OldScene): WorkItemWire[] => {
       return items.filter((wire) => wire.factory !== "core" || OVERVIEW_OPEN.includes(wire.id));
     case "layout":
       return items;
+    case "held":
+      return [...items, ...HELD];
   }
 };
 
