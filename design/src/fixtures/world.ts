@@ -284,13 +284,14 @@ const CLOSED: WorkItem = workItem({
 });
 
 // A variation of the world that the prototype reaches only by simulation; each but `held-running`, `run-started` and
-// `spawns` has a pixel-diff state. The three `spawns-*` scenes vary minimal's #12, the others core.
+// `spawns` has a pixel-diff state. The three `spawns-*` scenes vary minimal's #12, `empty` empties every floor, the
+// others core.
 export type Scene =
   | "every" | "spec-pr" | "done" | "between" | "long" | "prs-only" | "overview" | "held" | "held-running" | "closed" | "layout" | "layout-moved" | "agents" | "run-started" | "spawns"
-  | "spawns-running" | "spawns-queued" | "spawns-back";
+  | "spawns-running" | "spawns-queued" | "spawns-back" | "empty";
 export const SCENES: readonly Scene[] = [
   "every", "spec-pr", "done", "between", "long", "prs-only", "overview", "held", "held-running", "closed", "layout", "layout-moved", "agents", "run-started", "spawns",
-  "spawns-running", "spawns-queued", "spawns-back",
+  "spawns-running", "spawns-queued", "spawns-back", "empty",
 ];
 
 // The five open work items of design 04: #42, #140, #39, #118 and #135.
@@ -342,6 +343,8 @@ function withScene(workItems: WorkItem[], scene: Scene): WorkItem[] {
       return workItems;
     case "overview":
       return workItems.filter((t) => OVERVIEW_OPEN.includes(t.id));
+    case "empty":
+      return [];
     case "between":
       return replace(workItems, workItem({ ...workItems.find((t) => t.id === "135")!, status: "idle", ...history([ran(IDS.triage, 12, 40), ran(IDS.spec, 12, 50), ran(IDS.specReview, 13, 20), ran(IDS.plan, 14, 0)]) }));
   }
@@ -524,7 +527,8 @@ export function snapshot(scenes: readonly Scene[], pageStart: number, factory = 
     const workItems = scenes.reduce((acc, scene) => withScene(acc, scene), WORK_ITEMS).map((t) => startedWith(t, pageStart));
     return { stations: STATIONS, edges: EDGES, final: FINAL, workItems };
   }
-  const workItems = (factory === "bugs" ? BUGS_WORK_ITEMS : scenes.reduce(withMinimalScene, MINIMAL_WORK_ITEMS)).map((t) => startedWith(t, pageStart));
+  const listed = factory === "bugs" ? BUGS_WORK_ITEMS : scenes.reduce(withMinimalScene, MINIMAL_WORK_ITEMS);
+  const workItems = (scenes.includes("empty") ? [] : listed).map((t) => startedWith(t, pageStart));
   return { stations: MINIMAL_STATIONS, edges: MINIMAL_EDGES, final: FINAL, workItems };
 }
 

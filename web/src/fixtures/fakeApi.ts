@@ -198,6 +198,10 @@ function oldWorkItemRoute(route: Route): boolean {
   return route.page === "work-item" && route.id !== undefined && isOldWorkItemAddress(route.id);
 }
 
+function goSampleWorkItemRoute(route: Route): boolean {
+  return route.page === "work-item" && route.id !== undefined && Object.hasOwn(WORK_ITEM_DETAILS, route.id);
+}
+
 function oldWorkItemAnswer(route: Route, old: OldWorld): Record<string, Answer> {
   return route.page === "work-item" && route.id !== undefined ? oldWorkItemAnswers([route.id], old.scenes, old.pageStart) : {};
 }
@@ -400,12 +404,14 @@ const OLD_WORLD_PAGES = ["issues", "inbox", "prs", "activity"];
  * The old world's `scenes` vary it there as the old page's do: `agents` puts #118's second Review agent to work, and
  * `prs-only` keeps only #140's and #118's of core's PRs, and `spawns-back` gives #12 Review spawns, one of them still out.
  * With `overviewWorld` "old", `#overview` answers the old world too: the building and each floor's map of its floors
- * (oldFactoryAnswers), so their rows and chips open the old world's work items. The ported compare asks for it.
+ * (oldFactoryAnswers), so their rows and chips open the old world's work items. The ported compare asks for it. So does
+ * a work item page, where one of Go's sample work items (`#work-item/w-13`) still answers from Go's sample.
  * A run the old world starts with the page starts at `pageStart` (UTC RFC 3339), by default the old world's clock.
  * Every other page answers the Go sample, as goSampleApi does.
  */
 export function fakeApi(route: Route, scenes: readonly OldScene[] = [], { overviewWorld = "go", pageStart }: FakeApiOptions = {}): Api {
-  const old = OLD_WORLD_PAGES.includes(route.page) || openedFromActivity(route) || oldWorkItemRoute(route) || (overviewWorld === "old" && route.page === "overview");
+  const oldAsked = overviewWorld === "old" && (route.page === "overview" || route.page === "work-item");
+  const old = OLD_WORLD_PAGES.includes(route.page) || openedFromActivity(route) || oldWorkItemRoute(route) || oldAsked;
   return old ? fakeServer(route, "old", { scenes, pageStart }) : fakeServer(route, "go");
 }
 
@@ -454,7 +460,7 @@ function fakeServer(route: Route, world: World, old: OldWorld = { scenes: [] }):
       "GET /api/activity": activityAnswer(world),
       "GET /api/factories": world === "old" ? { status: 200, body: OLD_FACTORIES } : factoriesAnswer(route),
       ...(world === "old" ? oldFactoryAnswers(old.scenes) : { ...factoryMapAnswers(), ...definitionAnswers(route), ...layoutAnswers(route), ...unknownFactoryAnswer(route) }),
-      ...(world === "old" ? oldWorkItemAnswer(route, old) : workItemAnswer(route)),
+      ...(world === "old" && !goSampleWorkItemRoute(route) ? oldWorkItemAnswer(route, old) : workItemAnswer(route)),
       ...activityAnswers(route, world, old),
   });
   return createApi(fetcher, quietStreams(route.flags.has("offline")), snapshotStreams(fetcher));

@@ -117,6 +117,11 @@ export const targets = {
   metricsDay: (page, _side, day) => page.getByTestId(`metrics-day-${day}`),
   tokenCard: (page) => page.getByTestId("token-card"),
   tokenError: (page) => page.getByTestId("token-error"),
+  workItemsEmpty: (page) => page.getByTestId("work-items-empty"),
+  githubError: (page) => page.getByTestId("work-items-github-error"),
+  workItemNotFound: (page) => page.getByTestId("work-item-not-found"),
+  workItemOutput: (page) => page.getByTestId("work-item-output"),
+  savedBanner: (page) => page.getByTestId("fe-saved"),
   // Exempt regions: both pages carry these classes and test ids.
   accountAvatar: (page) => page.locator(".account .avatar"),
   accountName: (page) => page.locator(".account .account-name"),
@@ -198,7 +203,34 @@ const frameState = (name, state) => ({ ...state, name, exempt: ["pageArea"] });
 // does not answer the hash from passing as a blank one.
 const tokenState = (name, route, wait) => ({ name, route, expect: "token-card", steps: [{ goto: route }, { wait }] });
 
+// Go's other screens the old client never had, which the design app draws as Go does.
+const goScreen = (name, route, expect, steps, more = {}) => ({ name, route, expect, steps, ...more });
+
 const states = [
+  goScreen("work-items-empty", "#work-items/empty", "work-items-empty", [{ click: "issuesButton" }, { wait: "workItemsEmpty" }], { scene: ["empty"] }),
+  goScreen("work-items-github-error", "#work-items/github-error", "work-items-github-error", [{ goto: "#issues/github-error" }, { wait: "githubError" }]),
+  goScreen("work-item-not-found", "#work-item/w-999", "work-item-not-found", [{ goto: "#work-item/999" }, { wait: "workItemNotFound" }]),
+  // One of Go's sample work items, whose agent chat Go draws itself, in the old world's frame.
+  goScreen("work-item-long-output", "#work-item/w-6/agent=build/scroll=mid", "work-item-output", [
+    { goto: "#work-item/w-6/agent=build/scroll=mid" },
+    { wait: "workItemOutput" },
+  ]),
+  // Go's stream fails on a timer, which the paused clock runs only as the state settles, so the banner has no wait.
+  goScreen("offline-banner", "#work-item/w-13/agent=build/offline", "offline-banner", [
+    { goto: "#work-item/w-13/agent=build/offline" },
+    { wait: "workItemOutput" },
+  ]),
+  goScreen("overview-empty", "#overview/factory=minimal", "page-overview", openFloor("minimal"), { scene: ["empty"] }),
+  goScreen("work-item-from-overview", "#work-item/w-13/back=overview/factory=full", "crumb-factory", [
+    ...openFloor("core"),
+    { click: "ticketChip", arg: "140" },
+  ]),
+  // Review's panel, as the design's Triage panel also offers a manual Run that Go's does not.
+  goScreen("edit-saved", "#overview/factory=full/saved/station=triage", "fe-saved", [
+    { goto: "#overview/factory=core/saved" },
+    { click: "stationCard", arg: "review" },
+    { wait: "savedBanner" },
+  ]),
   tokenState("token", "#token", "tokenCard"),
   tokenState("token-wrong", "#token/state=wrong", "tokenError"),
   tokenState("token-locked", "#token/state=locked", "tokenError"),

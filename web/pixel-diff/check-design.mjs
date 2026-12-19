@@ -18,24 +18,9 @@ const MAX_MISMATCH = 0.02;
 
 // Each limit is 1.5 (CI_MISMATCH_FACTOR) times the state's measure in CI, which reads higher than the build agents' machine.
 const KNOWN_DRIFT = {
-  // Its design also lacks the poller's second label (#93) until #151: 0.18% on arm64, 0.25% on x86_64.
-  "work-items-empty": 0.5,
-  // Until the old client becomes the design: the old Issues page's rows and filter row differ from Go's design (2.873%
-  // in CI).
-  "work-items-github-error": 4.31,
-  // The old client's Work item page has its own not-found title, unlike Go's design (0.061% in CI).
-  "work-item-not-found": 0.09,
-  // The old client's Work item page opened from a floor's chip: its header, banner and Issue section differ from Go's
-  // design (1.474% in CI).
-  "work-item-from-overview": 2.21,
-  // The old floor page draws #overview/factory=minimal, with its breadcrumb and cards, unlike Go's design (0.234% in CI).
-  "overview-empty": 0.35,
   // A running agent's reply box says replies open once it asks, as Go queues none; the old client's "Write anytime"
   // promised a queue (0.083% in CI).
   "ticket-118-agent-review-2": 0.125,
-  // CI's measures set each limit at 1.5x below. The old floor page draws Full's map with its own card sizes and places under the Saved banner, unlike Go's design
-  // (1.305% locally).
-  "edit-saved": 2.19,
   // Go's definition format has no role key and no spec_pr_merged wait, so the edit map's card lines lack "spec",
   // "review" and "merge" and Spec review waits for pr_merged (0.069% locally).
   edit: 0.11,
@@ -80,6 +65,14 @@ const limits = process.env.CI ? { maxMismatch: MAX_MISMATCH, perState: KNOWN_DRI
 
 // Names of states in states/old-client.mjs whose screen has been ported from the old client.
 const PORTED = [
+  "work-items-empty",
+  "work-items-github-error",
+  "work-item-not-found",
+  "work-item-long-output",
+  "offline-banner",
+  "overview-empty",
+  "work-item-from-overview",
+  "edit-saved",
   "token",
   "token-wrong",
   "token-locked",

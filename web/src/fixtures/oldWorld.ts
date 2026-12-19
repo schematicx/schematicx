@@ -154,8 +154,8 @@ const OLD_WORK_ITEMS: WorkItemWire[] = [
 ];
 
 /** The old world's scenes that change what Go's API sends; the old page's other scenes change nothing here. */
-export type OldScene = "agents" | "prs-only" | "spawns-back" | "overview" | "layout" | "layout-moved" | "held";
-const OLD_SCENES: readonly OldScene[] = ["agents", "prs-only", "spawns-back", "overview", "layout", "layout-moved", "held"];
+export type OldScene = "agents" | "prs-only" | "spawns-back" | "overview" | "layout" | "layout-moved" | "held" | "empty";
+const OLD_SCENES: readonly OldScene[] = ["agents", "prs-only", "spawns-back", "overview", "layout", "layout-moved", "held", "empty"];
 
 /** The old page's `?scene=a,b` read as OldScenes; a name it does not know is dropped, as the old page drops it. */
 export function oldScenes(search: string): OldScene[] {
@@ -189,6 +189,7 @@ const asDesigned = (wire: WorkItemWire, startedAt: string): WorkItemWire => ({
 // `layout`: no work item changes; core's stored layout is SHAPED_LAYOUT (see oldFactoryAnswers).
 // `layout-moved`: no work item changes; core's stored layout is MOVED_LAYOUT.
 // `held`: HELD join core's work items.
+// `empty`: no work item on any floor.
 const withScene = (items: WorkItemWire[], scene: OldScene): WorkItemWire[] => {
   switch (scene) {
     case "agents":
@@ -208,6 +209,8 @@ const withScene = (items: WorkItemWire[], scene: OldScene): WorkItemWire[] => {
       return items;
     case "held":
       return [...items, ...HELD];
+    case "empty":
+      return [];
   }
 };
 

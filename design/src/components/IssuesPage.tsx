@@ -46,6 +46,47 @@ interface Props {
   onRoute: (route: IssuesRoute, write?: RouteWrite) => void;
   /** WorkItem ids repeat across floors, so a work item is named by its floor and id. */
   onOpen: (floor: string, workItemId: string) => void;
+  /** How to start a work item, shown in place of the list and its filters when there are no work items at all. */
+  start?: IssuesStart;
+  /** GitHub can't be read: the tool and the command that fixes it, shown above the list. */
+  githubError?: { tool: string; fix: string } | null;
+}
+
+/** The labels an issue needs, and the repositories it may be in, to start a work item. */
+export interface IssuesStart {
+  repositories: string[];
+  factoryLabel: string;
+  triggerLabel: string;
+}
+
+function NoWorkItems({ repositories, factoryLabel, triggerLabel }: IssuesStart) {
+  return (
+    <div className="empty is-start" data-testid="work-items-empty">
+      <span className="empty-title">No work items yet</span>
+      <span className="empty-text is-start-how" data-testid="work-items-empty-how">
+        To start one, add the labels <code className="is-label">{factoryLabel}</code> and <code className="is-label">{triggerLabel}</code> to an
+        open issue in{" "}
+        {repositories.map((r, i) => (
+          <span key={r}>
+            {i > 0 && (i === repositories.length - 1 ? " or " : ", ")}
+            <span className="is-repo">{r}</span>
+          </span>
+        ))}
+        . It shows up here within a minute.
+      </span>
+    </div>
+  );
+}
+
+function GithubError({ tool, fix }: { tool: string; fix: string }) {
+  return (
+    <div className="is-gh-error" role="alert" data-testid="work-items-github-error">
+      <span className="mark-fail" aria-hidden="true" />
+      <span>
+        GitHub can’t be read, so new issues won’t be picked up: <code>{tool}</code> is not signed in. Run <code>{fix}</code> in a terminal.
+      </span>
+    </div>
+  );
 }
 
 // The design's All dot is this fixed grey in both themes; --t2 matches it only in dark.
@@ -169,7 +210,32 @@ function IssueList({ rows, pill, query, floorName, stationTitle, onOpen }: ListP
 
 type MenuFlag = "statusMenu" | "floorMenu" | "stationMenu" | "sortMenu";
 
-export function IssuesPage({ workItems, floors, route, onRoute, onOpen }: Props) {
+export function IssuesPage({ workItems, floors, route, onRoute, onOpen, start, githubError }: Props) {
+  return (
+    <div className="page" data-testid="page-issues">
+      <TopBar title="Work items" />
+      <div className="list-page is-page">
+        {start && workItems.length === 0 ? (
+          <>
+            {githubError && <GithubError {...githubError} />}
+            <NoWorkItems {...start} />
+          </>
+        ) : (
+          <IssuesList
+            workItems={workItems}
+            floors={floors}
+            route={route}
+            onRoute={onRoute}
+            onOpen={onOpen}
+            githubError={githubError}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function IssuesList({ workItems, floors, route, onRoute, onOpen, githubError }: Omit<Props, "start">) {
   const { pill, q: query } = route;
   const sort = route.sort ?? defaultSort(pill);
   const floor = knownFloor(route.floor, floors);
@@ -245,9 +311,7 @@ export function IssuesPage({ workItems, floors, route, onRoute, onOpen }: Props)
   };
 
   return (
-    <div className="page" data-testid="page-issues">
-      <TopBar title="Work items" />
-      <div className="list-page is-page">
+    <>
         <FilterRow
           className="is-head"
           searchId="issues-search"
@@ -263,10 +327,10 @@ export function IssuesPage({ workItems, floors, route, onRoute, onOpen }: Props)
             options: ISSUE_SORTS.map(({ key, label }) => ({ key, label, checked: sort === key, onChoose: () => onRoute({ ...route, sort: key, sortMenu: false }) })),
           }}
         />
+        {githubError && <GithubError {...githubError} />}
         <div data-testid="issues-list" id="issues-list">
           <IssueList key={pill} rows={rows} pill={pill} query={query} floorName={floorName} stationTitle={stationTitle} onOpen={onOpen} />
         </div>
-      </div>
-    </div>
+    </>
   );
 }
