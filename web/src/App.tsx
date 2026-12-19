@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import type { Api, FactoriesResult, WorkItemsResult } from "./api";
+import { toWorkItemList, type Api, type FactoriesResult, type WorkItemsResult } from "./api";
 import { Gate } from "./Gate";
 import { FACTORY_NAME, Sidebar, type FactoryPageId } from "./components/Sidebar";
 import { SidebarToggle } from "./components/SidebarToggle";
@@ -34,6 +34,7 @@ import { useRoute, type Route } from "./router";
 import { issueFloors, issueWorkItems } from "./lib/issueItems";
 import { ISSUES_START, issuesHash, issuesRouteFromHash, type IssuesRoute } from "./lib/issues";
 import { POLL_INTERVAL_MS, useAnswer } from "./lib/useAnswer";
+import { useFeed } from "./lib/feed";
 import { overviewHash, overviewRouteFromHash } from "./lib/overviewRoute";
 import { PRS_START, prsHash, prsRouteFromHash } from "./lib/pullRequests";
 import { ACTIVITY_START, activityHash, activityRouteFromHash, useActivity, type ActivityEvent } from "./lib/activity";
@@ -636,11 +637,18 @@ function sidebarPage(route: Route): FactoryPageId | null {
   }
 }
 
-function useLists(api: Api): Lists {
-  const workItems = useAnswer(
-    useCallback(() => api.getWorkItems(), [api]),
-    { poll: true },
-  );
+// Followed on the work items stream, polled while it is quiet; a session the server no longer accepts signs out.
+function useWorkItems(api: Api, onSignedOut: () => void): Answered<WorkItemsResult> {
+  const { snapshot, signedOut, offline } = useFeed(undefined, api.followWorkItems);
+  useEffect(() => {
+    if (signedOut) onSignedOut();
+  }, [signedOut, onSignedOut]);
+  const answer = useMemo(() => (snapshot === null ? undefined : ({ kind: "ok", list: toWorkItemList(snapshot) }) as const), [snapshot]);
+  return { answer, offline };
+}
+
+function useLists(api: Api, onSignedOut: () => void): Lists {
+  const workItems = useWorkItems(api, onSignedOut);
   const factories = useAnswer(useCallback(() => api.getFactories(), [api]));
   return { workItems, factories };
 }
@@ -666,11 +674,11 @@ function useBuildingBack(): string {
   return hash;
 }
 
-function Pages({ api }: { api: Api }) {
+function Pages({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
   const route = useRoute();
   // Held above the page so a reopened Metrics page keeps the last usage when its reload is refused.
   const usage = useUsage(route.page === "metrics", api);
-  const lists = useLists(api);
+  const lists = useLists(api, onSignedOut);
   // Held above the page and reloaded on each return to it, so a refused reload keeps the events last shown.
   const activity = useActivity(api);
   const { reload: reloadActivity } = activity;
@@ -782,8 +790,6 @@ function Pages({ api }: { api: Api }) {
 
 export function App({ api }: { api: Api }) {
   return (
-    <Gate api={api}>
-      <Pages api={api} />
-    </Gate>
+    <Gate api={api}>{(signOut) => <Pages api={api} onSignedOut={signOut} />}</Gate>
   );
 }

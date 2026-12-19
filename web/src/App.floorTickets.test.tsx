@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { createApi } from "./api";
+import { createSnapshotApi } from "./fixtures/workItemsStreams";
 import { App } from "./App";
 import type { StreamFactory } from "./lib/feed";
 import { strictFetch, type RouteTable } from "./lib/strictFetch";
@@ -61,7 +61,7 @@ async function mountWorld() {
   };
   for (const wire of WORLD) routes[`GET /api/work-items/${wire.id}`] = { status: 200, body: detail(wire) };
   for (const f of FLOORS) routes[`GET /api/factories/${f.key}/map`] = { status: 200, body: map(f) };
-  render(<App api={createApi(strictFetch(routes), silentStreams)} />);
+  render(<App api={createSnapshotApi(strictFetch(routes), silentStreams)} />);
   await screen.findByTestId("inbox-tile");
   await shown();
 }

@@ -1,6 +1,6 @@
 import type { WorkItemDetail, WorkItemSummary } from "./data/types";
 import { deleteLine, fetchFactoryLayout, resetFactoryLayout, saveLayout } from "./lib/factoryLayout";
-import { browserStreams, openFeed, type StreamFactory } from "./lib/feed";
+import { browserEventStreams, browserStreams, followFactory, openFeed, type EventStreamFactory, type Follow, type StreamFactory } from "./lib/feed";
 import { retryItem, type RetryResult as ItemRetryResult } from "./lib/retry";
 import { toUsage, type Usage } from "./lib/usage";
 import { toWorkItemDetail, toWorkItemSummary } from "./lib/workItems";
@@ -135,6 +135,7 @@ export interface Api {
   replyToAgent(id: string, station: string, number: number, text: string): Promise<ReplyResult>;
   /** Returns the function that stops listening, safe to call after the stream ended on its own. */
   subscribeWorkItem(id: string, handlers: WorkItemStreamHandlers): () => void;
+  followWorkItems: Follow;
 }
 
 export class UnexpectedResponseError extends Error {
@@ -184,9 +185,22 @@ function agentPath(id: string, station: string, number: number): string {
   return `/api/work-items/${encodeURIComponent(id)}/agents/${encodeURIComponent(station)}/${number}`;
 }
 
+/** GET /api/work-items's body, which the work items stream sends too, as the list the pages read. */
+export function toWorkItemList(body: WorkItemsResponse): WorkItemList {
+  return {
+    items: body.items.map((item) => toWorkItemSummary(item)),
+    repositories: body.repos,
+    factoryLabel: body.factoryLabel,
+    triggerLabel: body.triggerLabel,
+    githubError: !body.github.ok && body.github.error ? body.github.error : null,
+    wire: body.items,
+  };
+}
+
 export function createApi(
   fetcher: Fetcher = (path, init) => fetch(path, init),
   streams: StreamFactory = browserStreams,
+  eventStreams: EventStreamFactory = browserEventStreams,
 ): Api {
   return {
     /**
@@ -228,18 +242,7 @@ export function createApi(
       const res = await send(fetcher, "/api/work-items");
       if (res === "offline") return { kind: "offline" };
       if (res.status !== 200) throw new UnexpectedResponseError("GET /api/work-items", res.status);
-      const body = (await res.json()) as WorkItemsResponse;
-      return {
-        kind: "ok",
-        list: {
-          items: body.items.map((item) => toWorkItemSummary(item)),
-          repositories: body.repos,
-          factoryLabel: body.factoryLabel,
-          triggerLabel: body.triggerLabel,
-          githubError: !body.github.ok && body.github.error ? body.github.error : null,
-          wire: body.items,
-        },
-      };
+      return { kind: "ok", list: toWorkItemList((await res.json()) as WorkItemsResponse) };
     },
 
     /**
@@ -449,6 +452,14 @@ export function createApi(
         streams,
       );
       return stop;
+    },
+
+    /**
+     * GET /api/work-items/stream[?factory=<key>]: server-sent events named work-items with GET /api/work-items's body,
+     * one on connect and one after each change, and pings while quiet; a quiet stream is polled from /api/work-items.
+     */
+    followWorkItems(factoryKey, events) {
+      return followFactory(factoryKey, eventStreams, fetcher, events);
     },
   };
 }

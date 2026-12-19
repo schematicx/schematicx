@@ -1,3 +1,6 @@
+import { useEffect, useState } from "react";
+import type { WorkItemsResponse } from "../types";
+
 /** The part of the browser's EventSource a feed uses. */
 export interface Stream {
   onopen: ((event: Event) => void) | null;
@@ -43,4 +46,131 @@ export function openFeed(url: string, handlers: FeedHandlers, streams: StreamFac
     stream.onerror = null;
     stream.close();
   };
+}
+
+/** The part of the browser's EventSource that a stream of named events uses. */
+export interface EventStream {
+  addEventListener(type: string, listener: (event: { data?: string }) => void): void;
+  close(): void;
+  readonly readyState: number;
+}
+
+/** Opens a stream of named server-sent events: the browser's EventSource, or a fake in tests and on the fixtures page. */
+export type EventStreamFactory = (url: string) => EventStream;
+
+export const browserEventStreams: EventStreamFactory = (url) => new EventSource(url);
+
+/** Asks the server once; the browser's fetch or a fake. */
+export type Probe = (path: string) => Promise<Response>;
+
+export interface FeedEvents {
+  onSnapshot(snapshot: WorkItemsResponse): void;
+  onSignedOut(): void;
+  /** The stream closed, or a poll of the quiet stream got no answer. */
+  onOffline(): void;
+}
+
+/** Follows the work items of one factory, or of every factory without a key, until the returned function is called. */
+export type Follow = (factoryKey: string | undefined, events: FeedEvents) => () => void;
+
+const CLOSED = 2;
+const RETRY_MS = 3000;
+const QUIET_MS = 6000;
+const POLL_MS = 3000;
+
+// A closed stream is retried after checking that the session cookie still works. A stream that goes quiet (a proxy
+// that buffers or drops it) is covered by polling /api/work-items.
+export function followFactory(factoryKey: string | undefined, open: EventStreamFactory, probe: Probe, { onSnapshot, onSignedOut, onOffline }: FeedEvents): () => void {
+  const query = factoryKey === undefined ? "" : `?factory=${encodeURIComponent(factoryKey)}`;
+  let stream: EventStream | null = null;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let poller: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  let lastEvent = Date.now();
+  const heard = () => {
+    lastEvent = Date.now();
+  };
+
+  // A chain of timeouts rather than an interval, so it runs on the same clock as the retry.
+  const poll = () => {
+    poller = setTimeout(poll, POLL_MS);
+    if (Date.now() - lastEvent < QUIET_MS) return;
+    probe(`/api/work-items${query}`)
+      .then(async (response) => {
+        if (stopped) return;
+        if (response.status === 401) return onSignedOut();
+        if (!response.ok) return;
+        const snapshot = (await response.json()) as WorkItemsResponse;
+        if (!stopped) onSnapshot(snapshot);
+      })
+      .catch(() => {
+        if (!stopped) onOffline();
+      });
+  };
+  poller = setTimeout(poll, POLL_MS);
+
+  const connect = () => {
+    if (stopped) return;
+    const current = open(`/api/work-items/stream${query}`);
+    stream = current;
+    current.addEventListener("work-items", (event) => {
+      heard();
+      onSnapshot(JSON.parse(event.data ?? "null") as WorkItemsResponse);
+    });
+    current.addEventListener("ping", heard);
+    current.addEventListener("error", () => {
+      if (current.readyState !== CLOSED) return;
+      current.close();
+      onOffline();
+      retry = setTimeout(reopen, RETRY_MS);
+    });
+  };
+
+  const reopen = () => {
+    probe(`/api/work-items${query}`)
+      .then((response) => {
+        if (stopped) return;
+        if (response.status === 401) onSignedOut();
+        else connect();
+      })
+      .catch(() => {
+        if (!stopped) retry = setTimeout(reopen, RETRY_MS);
+      });
+  };
+
+  connect();
+  return () => {
+    stopped = true;
+    clearTimeout(poller);
+    clearTimeout(retry);
+    stream?.close();
+  };
+}
+
+export interface Feed {
+  snapshot: WorkItemsResponse | null;
+  signedOut: boolean;
+  offline: boolean;
+}
+
+const NO_FEED: Feed = { snapshot: null, signedOut: false, offline: false };
+
+interface Held extends Feed {
+  key: string | undefined;
+}
+
+// A new factory key reconnects and drops the snapshot of the previous one at once.
+export function useFeed(factoryKey: string | undefined, follow: Follow): Feed {
+  const [held, setHeld] = useState<Held>({ key: factoryKey, ...NO_FEED });
+
+  useEffect(() => {
+    const kept = (f: Held) => (f.key === factoryKey ? f : { key: factoryKey, ...NO_FEED });
+    return follow(factoryKey, {
+      onSnapshot: (snapshot) => setHeld({ key: factoryKey, snapshot, signedOut: false, offline: false }),
+      onSignedOut: () => setHeld((f) => ({ ...kept(f), signedOut: true })),
+      onOffline: () => setHeld((f) => ({ ...kept(f), offline: true })),
+    });
+  }, [factoryKey, follow]);
+
+  return held.key === factoryKey ? { snapshot: held.snapshot, signedOut: held.signedOut, offline: held.offline } : NO_FEED;
 }

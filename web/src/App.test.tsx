@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { createApi } from "./api";
+import { createApi, type Fetcher } from "./api";
+import { createSnapshotApi, fakeEventStream, type FakeEventStream } from "./fixtures/workItemsStreams";
 import { App, POLL_INTERVAL_MS } from "./App";
 import type { Stream, StreamFactory } from "./lib/feed";
 import { strictFetch, type Answer, type RouteTable } from "./lib/strictFetch";
@@ -16,7 +17,7 @@ afterEach(() => {
 
 // Event streams stay silent unless the test passes its own.
 function renderApp(routes: RouteTable, streams: StreamFactory = fakeStreams().factory) {
-  render(<App api={createApi(strictFetch(routes), streams)} />);
+  render(<App api={createSnapshotApi(strictFetch(routes), streams)} />);
 }
 
 async function pasteAndContinue(token: string) {
@@ -348,55 +349,90 @@ function listBody(items: WorkItemWire[]): WorkItemsResponse {
   return { items, repos: ["acme/billing"], factoryLabel: "factory:minimal", triggerLabel: "ready", github: { ok: true } };
 }
 
-test("Given an open list with no work items When the server starts listing one Then the item shows after POLL_INTERVAL_MS", async () => {
+// A work items stream the test drives by hand, the requests the app sent, and the app rendered over both.
+function renderOnWorkItemsStream(routes: RouteTable) {
+  const opened: FakeEventStream[] = [];
+  const sent: string[] = [];
+  const answer = strictFetch(routes);
+  const fetcher: Fetcher = (path, init) => {
+    sent.push(`${(init?.method ?? "GET").toUpperCase()} ${path}`);
+    return answer(path, init);
+  };
+  const eventStreams = (url: string) => {
+    const stream = fakeEventStream(url);
+    opened.push(stream);
+    return stream;
+  };
+  render(<App api={createApi(fetcher, fakeStreams().factory, eventStreams)} />);
+  const send = (body: WorkItemsResponse) => act(() => opened.at(-1)!.emit("work-items", body));
+  return { opened, sent, send };
+}
+
+test("Given an open list with no work items When the work items stream sends one Then the item shows with no fetch of the list", async () => {
   // Given
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
-  let admitted = false;
-  renderApp({
-    "GET /api/session": { status: 204 },
-    "GET /api/work-items": () => ({ status: 200, body: listBody(admitted ? [ITEMS[1]!] : []) }),
-  });
+  const { opened, sent, send } = renderOnWorkItemsStream({ "GET /api/session": { status: 204 } });
+  await waitFor(() => expect(opened).toHaveLength(1));
+  send(listBody([]));
   await screen.findByTestId("work-items-empty");
 
   // When
-  admitted = true;
-  await advance(POLL_INTERVAL_MS);
+  send(listBody([ITEMS[1]!]));
 
   // Then
   expect((await screen.findByTestId("issue-row-full-w-1")).textContent).toContain("Retry flaky uploads");
+  expect(sent.filter((request) => request.startsWith("GET /api/work-items"))).toEqual([]);
 });
 
-test("Given an open list When an item's status changes on the server Then the list shows the new status after POLL_INTERVAL_MS", async () => {
+test("Given an open list whose work items stream errors and stays closed When an item's status changes on the server Then the list shows it by polling", async () => {
   // Given
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true });
   let status: WorkItemWire["status"] = "failed";
-  renderApp({
+  const { opened, send } = renderOnWorkItemsStream({
     "GET /api/session": { status: 204 },
     "GET /api/work-items": () => ({ status: 200, body: listBody([{ ...ITEMS[1]!, status }]) }),
   });
+  await waitFor(() => expect(opened).toHaveLength(1));
+  send(listBody([{ ...ITEMS[1]!, status }]));
   expect((await screen.findByTestId("issue-row-full-w-1")).textContent).toContain("Build · Stopped");
+  act(() => opened[0]!.fail());
 
   // When
   status = "done";
-  await advance(POLL_INTERVAL_MS);
+  for (let tick = 0; tick < 3; tick++) {
+    await advance(3000);
+    act(() => opened.at(-1)!.fail());
+  }
 
   // Then
   await waitFor(() => expect(screen.getByTestId("issue-row-full-w-1").textContent).toContain("Merged"));
   expect(screen.getByTestId("issue-row-full-w-1").textContent).not.toContain("Stopped");
 });
 
-test("Given the list was open When the hash moves to a work item page Then the list is asked for once per poll, for the sidebar alone", async () => {
+test("Given an open list whose work items stream closed When the retry finds the session expired Then the token page shows", async () => {
   // Given
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
-  let listLoads = 0;
-  renderApp({
+  const { opened, send } = renderOnWorkItemsStream({ "GET /api/session": { status: 204 }, "GET /api/work-items": { status: 401 } });
+  await waitFor(() => expect(opened).toHaveLength(1));
+  send(listBody([ITEMS[1]!]));
+  await screen.findByTestId("issue-row-full-w-1");
+
+  // When
+  act(() => opened[0]!.fail());
+  await advance(3000);
+
+  // Then
+  expect(await screen.findByTestId("token-card")).toBeTruthy();
+  expect(opened).toHaveLength(1);
+});
+
+test("Given the list was open When the hash moves to a work item page Then the sidebar keeps following the one work items stream", async () => {
+  // Given
+  const { opened, send } = renderOnWorkItemsStream({
     "GET /api/session": { status: 204 },
-    "GET /api/work-items": () => {
-      listLoads += 1;
-      return { status: 200, body: listBody([ITEMS[1]!]) };
-    },
     "GET /api/work-items/w-1": { status: 200, body: FAILED_ITEM },
   });
+  await waitFor(() => expect(opened).toHaveLength(1));
+  send(listBody([ITEMS[1]!]));
   await screen.findByTestId("issue-row-full-w-1");
 
   // When
@@ -404,11 +440,9 @@ test("Given the list was open When the hash moves to a work item page Then the l
     window.location.hash = "#work-item/w-1";
   });
   await screen.findByTestId("page-ticket");
-  const loadsOnLeaving = listLoads;
-  await advance(POLL_INTERVAL_MS * 3);
 
   // Then
-  expect(listLoads - loadsOnLeaving).toBe(3);
+  expect(opened.map((stream) => [stream.url, stream.closed])).toEqual([["/api/work-items/stream", false]]);
 });
 
 // An answer the test gives when it chooses, to put responses and stream events in a set order.
@@ -582,7 +616,7 @@ function renderChat(streams: StreamFactory, answer: (n: number) => Answer | Prom
       return answer(loads.count);
     },
   };
-  render(<App api={createApi(strictFetch(routes), streams)} />);
+  render(<App api={createSnapshotApi(strictFetch(routes), streams)} />);
   return loads;
 }
 
@@ -749,7 +783,7 @@ test("Given a chat whose feed ended on failed When Retry brings the item back to
   const rerun: WorkItemDetailResponse = { ...FAILED_ITEM, status: "running", seq: 2, run: { ...FAILED_ITEM.run, entries: [] } };
   render(
     <App
-      api={createApi(
+      api={createSnapshotApi(
         strictFetch({
           "GET /api/session": { status: 204 },
           "GET /api/work-items/w-1": () => ({ status: 200, body: retried ? rerun : FAILED_ITEM }),
@@ -866,7 +900,7 @@ test("Given a failed chat When the stream says it runs again Then the new run re
       return { status: 200, body: loads <= 2 ? FAILED_ITEM : rerun };
     },
   };
-  render(<App api={createApi(strictFetch(routes), streams.factory)} />);
+  render(<App api={createSnapshotApi(strictFetch(routes), streams.factory)} />);
   await screen.findByTestId("work-item-failed");
   streams.open();
   await waitFor(() => expect(loads).toBe(2));
@@ -921,7 +955,7 @@ test("Given a failed chat whose Retry did not reach the server When Retry is pre
   const rerun: WorkItemDetailResponse = { ...FAILED_ITEM, status: "running", seq: 2, run: { ...FAILED_ITEM.run, entries: [] } };
   render(
     <App
-      api={createApi(
+      api={createSnapshotApi(
         strictFetch({
           "GET /api/session": { status: 204 },
           "GET /api/work-items/w-1": () => ({ status: 200, body: posts >= 2 ? rerun : FAILED_ITEM }),
@@ -960,7 +994,7 @@ function renderWaitingChat(streams: StreamFactory, reply: RouteTable[string]) {
   window.location.hash = "#work-item/w-2/agent=build";
   render(
     <App
-      api={createApi(
+      api={createSnapshotApi(
         strictFetch({
           "GET /api/session": { status: 204 },
           "GET /api/work-items/w-2": { status: 200, body: WAITING_ITEM },

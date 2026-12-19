@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 import { createApi } from "../api";
+import { createSnapshotApi } from "../fixtures/workItemsStreams";
 import { App } from "../App";
 import { strictFetch, type Answer, type RouteTable } from "../lib/strictFetch";
 import type { EditProblemWire, EditRequest, FactoryMapResponse, FactoryWire, MapStationWire, SaveBy, StationFileWire, WorkItemWire } from "../types";
@@ -80,7 +81,7 @@ export async function mount(body: FactoryMapResponse) {
 /** Renders the signed-in app at `hash` over a server that answers `routes`. */
 export function mountApp(hash: string, routes: RouteTable) {
   window.location.hash = hash;
-  render(<App api={createApi(strictFetch({ "GET /api/session": { status: 204 }, ...routes }))} />);
+  render(<App api={createSnapshotApi(strictFetch({ "GET /api/session": { status: 204 }, ...routes }))} />);
 }
 
 export const station = (name: string) => screen.getByTestId(`station-${name}`);

@@ -42,6 +42,7 @@ import { sampleUsage, USAGE_FACTORIES } from "./usage";
 import { sampleActivity } from "./activity";
 import { isOldWorkItemAddress, OLD_FACTORIES, oldFactoryAnswers, oldWorkItemAnswers, oldWorkItems, type OldScene } from "./oldWorld";
 import { oldActivity } from "./oldActivity";
+import { snapshotStreams } from "./workItemsStreams";
 
 /** Which work items and factories the server lists: Go's sample, or the old client's fixture world. */
 export type World = "go" | "old";
@@ -402,6 +403,7 @@ export interface FakeApiOptions {
  * `/api/activity` answers the sample events of both factories over the last days, the newest today; on `#activity` each
  * of their work items answers too, so a row opens its page.
  * A work item's event stream opens and stays quiet; with the flag `offline` it fails at once, so the chat polls.
+ * The work items stream sends what GET /api/work-items answers on open, then stays quiet.
  * GET /api/factories lists FACTORIES, and each one's map answers from FACTORY_GRAPHS and FACTORY_WORK_ITEMS; any other
  * key answers 404. Each factory's station files answer from FACTORY_STATIONS, and its edits as definitionAnswers says.
  * Each factory's stored layout answers as layoutAnswers says.
@@ -418,8 +420,7 @@ interface OldWorld {
 
 function fakeServer(route: Route, world: World, old: OldWorld = { scenes: [] }): Api {
   const state = route.params.state;
-  return createApi(
-    strictFetch({
+  const fetcher = strictFetch({
       "GET /api/session": { status: route.page === "token" ? 401 : 204 },
       "POST /api/session": (state !== undefined && Object.hasOwn(SIGN_IN_ANSWERS, state) && SIGN_IN_ANSWERS[state]) || {
         status: 204,
@@ -431,9 +432,8 @@ function fakeServer(route: Route, world: World, old: OldWorld = { scenes: [] }):
       ...(world === "old" ? oldFactoryAnswers(old.scenes) : { ...factoryMapAnswers(), ...definitionAnswers(route), ...layoutAnswers(route), ...unknownFactoryAnswer(route) }),
       ...(world === "old" ? oldWorkItemAnswer(route, old) : workItemAnswer(route)),
       ...activityAnswers(route, world, old),
-    }),
-    quietStreams(route.flags.has("offline")),
-  );
+  });
+  return createApi(fetcher, quietStreams(route.flags.has("offline")), snapshotStreams(fetcher));
 }
 
 // The flags that change what fakeApi answers on #issues and #prs; the pages' filters, sort and open menu do not.

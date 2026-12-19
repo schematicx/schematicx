@@ -1,0 +1,335 @@
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
+import { followFactory, openFeed, useFeed, type EventStream, type Follow, type Probe, type Stream } from "./feed";
+import type { WorkItemsResponse, WorkItemWire } from "../types";
+
+function fakeStream() {
+  const stream = { onopen: null, onmessage: null, onerror: null, closes: 0, close: () => (stream.closes += 1) };
+  return stream as Stream & { closes: number };
+}
+
+describe("openFeed", () => {
+  test("Given a stopped feed When it is stopped again Then the stream is closed only once", () => {
+    // Given
+    const stream = fakeStream();
+    const stop = openFeed("/events", { onMessage: () => {} }, () => stream);
+    stop();
+
+    // When
+    stop();
+
+    // Then
+    expect(stream.closes).toBe(1);
+  });
+
+  test("Given a stopped feed When the stream errors afterwards Then the handlers hear nothing", () => {
+    // Given
+    const stream = fakeStream();
+    const errors: number[] = [];
+    const onError = () => errors.push(1);
+    openFeed("/events", { onMessage: () => {}, onError }, () => stream)();
+
+    // When
+    stream.onerror?.(new Event("error"));
+
+    // Then
+    expect(errors).toHaveLength(0);
+  });
+});
+
+class FakeEventStream implements EventStream {
+  readyState = 1;
+  closed = false;
+  private listeners = new Map<string, ((event: { data?: string }) => void)[]>();
+  constructor(readonly url: string) {}
+  addEventListener(type: string, listener: (event: { data?: string }) => void) {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+  }
+  close() {
+    this.closed = true;
+    this.readyState = 2;
+  }
+  emit(type: string, data?: unknown) {
+    act(() => this.listeners.get(type)?.forEach((l) => l({ data: data === undefined ? undefined : JSON.stringify(data) })));
+  }
+}
+
+const item = (title: string): WorkItemWire => ({
+  id: "w-1",
+  issue: 1,
+  title,
+  repo: "o/r",
+  factory: "core",
+  station: "build",
+  status: "running",
+  startedAt: "2026-12-01T09:00:00Z",
+});
+const snapshot = (title: string): WorkItemsResponse => ({ items: [item(title)], repos: ["o/r"], factoryLabel: "factory:core", triggerLabel: "ready", github: { ok: true } });
+
+let streams: FakeEventStream[];
+const open = (url: string) => {
+  const stream = new FakeEventStream(url);
+  streams.push(stream);
+  return stream;
+};
+const respond = (status: number, body?: unknown) => Promise.resolve(new Response(body === undefined ? null : JSON.stringify(body), { status }));
+
+// A probe that answers every path with `answer` and records the paths it was asked for.
+function probing(answer: (path: string) => Promise<Response>) {
+  const served: string[] = [];
+  const probe: Probe = (path) => {
+    served.push(path);
+    return answer(path);
+  };
+  const follow: Follow = (key, events) => followFactory(key, open, probe, events);
+  return { follow, served };
+}
+const unasked = () => probing(() => Promise.reject(new Error("not expected"))).follow;
+
+beforeEach(() => {
+  streams = [];
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe("useFeed", () => {
+  it("Given the work items stream When a work-items event arrives Then the snapshot is the latest one", () => {
+    // Given
+    const follow = unasked();
+    const { result } = renderHook(() => useFeed("core", follow));
+
+    // When
+    streams[0]?.emit("work-items", snapshot("first"));
+    streams[0]?.emit("work-items", snapshot("second"));
+
+    // Then
+    expect(streams[0]?.url).toBe("/api/work-items/stream?factory=core");
+    expect(result.current.snapshot?.items[0]?.title).toBe("second");
+  });
+
+  it("Given a stream that goes silent When the poll interval passes Then the work items are read from /api/work-items", async () => {
+    // Given
+    const { follow, served } = probing(() => respond(200, snapshot("polled")));
+    const { result } = renderHook(() => useFeed("core", follow));
+
+    // When
+    await act(async () => void vi.advanceTimersByTime(9000));
+
+    // Then
+    expect(served).toContain("/api/work-items?factory=core");
+    expect(result.current.snapshot?.items[0]?.title).toBe("polled");
+  });
+
+  it("Given a stream that keeps sending pings When time passes Then /api/work-items is never polled", async () => {
+    // Given
+    const { follow, served } = probing(() => respond(200, snapshot("polled")));
+    renderHook(() => useFeed("core", follow));
+
+    // When
+    for (let i = 0; i < 6; i++) {
+      streams[0]?.emit("ping", {});
+      await act(async () => void vi.advanceTimersByTime(3000));
+    }
+
+    // Then
+    expect(served).toEqual([]);
+  });
+
+  it("Given a silent stream and a session that expired When polling Then the page reads as signed out", async () => {
+    // Given
+    const { follow } = probing(() => respond(401));
+    const { result } = renderHook(() => useFeed("core", follow));
+
+    // When
+    await act(async () => void vi.advanceTimersByTime(9000));
+
+    // Then
+    expect(result.current.signedOut).toBe(true);
+  });
+
+  it("Given a stream that closed When the retry finds the session still valid Then the stream is opened again", async () => {
+    // Given
+    const { follow, served } = probing(() => respond(200, snapshot("x")));
+    renderHook(() => useFeed("core", follow));
+    streams[0]!.readyState = 2;
+    streams[0]?.emit("error");
+
+    // When
+    await act(async () => void vi.advanceTimersByTime(3100));
+
+    // Then
+    expect(served).toContain("/api/work-items?factory=core");
+    expect(streams).toHaveLength(2);
+  });
+
+  it("Given a stream quiet for less than 6 seconds When the first poll tick fires Then /api/work-items is not fetched", async () => {
+    // Given
+    const { follow, served } = probing(() => respond(200, snapshot("polled")));
+    renderHook(() => useFeed("core", follow));
+
+    // When
+    await act(async () => void vi.advanceTimersByTime(3000));
+
+    // Then
+    expect(served).toEqual([]);
+  });
+
+  it("Given a stream quiet for 6 seconds When the next poll tick fires Then /api/work-items is fetched", async () => {
+    // Given
+    const { follow, served } = probing(() => respond(200, snapshot("polled")));
+    renderHook(() => useFeed("core", follow));
+
+    // When
+    await act(async () => void vi.advanceTimersByTime(6000));
+
+    // Then
+    expect(served).toEqual(["/api/work-items?factory=core"]);
+  });
+
+  it("Given a feed with a snapshot and a quiet stream When the poll returns 401 Then signedOut is true and the snapshot is kept", async () => {
+    // Given
+    const { follow } = probing(() => respond(401));
+    const { result } = renderHook(() => useFeed("core", follow));
+    streams[0]?.emit("work-items", snapshot("kept"));
+
+    // When
+    await act(async () => void vi.advanceTimersByTime(9000));
+
+    // Then
+    expect(result.current.signedOut).toBe(true);
+    expect(result.current.snapshot?.items[0]?.title).toBe("kept");
+  });
+
+  it("Given a feed with a snapshot and a quiet stream When the poll returns 500 Then the feed is unchanged", async () => {
+    // Given
+    const { follow } = probing(() => respond(500));
+    const { result } = renderHook(() => useFeed("core", follow));
+    streams[0]?.emit("work-items", snapshot("kept"));
+
+    // When
+    await act(async () => void vi.advanceTimersByTime(9000));
+
+    // Then
+    expect(result.current).toEqual({ snapshot: snapshot("kept"), signedOut: false, offline: false });
+  });
+
+  it("Given a signed out feed When a later poll returns a snapshot Then it replaces the snapshot and clears signedOut", async () => {
+    // Given
+    const answers = [() => respond(401), () => respond(200, snapshot("fresh"))];
+    const { follow } = probing(() => (answers.length > 1 ? answers.shift()!() : answers[0]!()));
+    const { result } = renderHook(() => useFeed("core", follow));
+    streams[0]?.emit("work-items", snapshot("old"));
+
+    // When
+    await act(async () => void vi.advanceTimersByTime(6000));
+    expect(result.current.signedOut).toBe(true);
+    await act(async () => void vi.advanceTimersByTime(3000));
+
+    // Then
+    expect(result.current).toEqual({ snapshot: snapshot("fresh"), signedOut: false, offline: false });
+  });
+
+  it("Given a poll in flight When the hook unmounts before it answers Then the feed stays as it was", async () => {
+    // Given
+    let answer!: (response: Response) => void;
+    const { follow, served } = probing(() => new Promise<Response>((resolve) => (answer = resolve)));
+    const { result, unmount } = renderHook(() => useFeed("core", follow));
+    await act(async () => void vi.advanceTimersByTime(6000));
+    expect(served).toEqual(["/api/work-items?factory=core"]);
+
+    // When
+    unmount();
+    await act(async () => answer(new Response(JSON.stringify(snapshot("late")), { status: 200 })));
+
+    // Then
+    expect(result.current).toEqual({ snapshot: null, signedOut: false, offline: false });
+  });
+
+  it("Given a closed stream When the retry probe returns 401 Then signedOut is true and no new stream is opened", async () => {
+    // Given
+    const { follow } = probing(() => respond(401));
+    const { result } = renderHook(() => useFeed("core", follow));
+    streams[0]!.readyState = 2;
+    streams[0]?.emit("error");
+
+    // When
+    await act(async () => void vi.advanceTimersByTime(9000));
+
+    // Then
+    expect(result.current.signedOut).toBe(true);
+    expect(streams).toHaveLength(1);
+  });
+
+  it("Given a closed stream When the retry probe rejects Then another retry opens the stream after 3 seconds", async () => {
+    // Given
+    let calls = 0;
+    const { follow } = probing(() => (calls++ === 0 ? Promise.reject(new Error("offline")) : respond(200, snapshot("x"))));
+    renderHook(() => useFeed("core", follow));
+    streams[0]!.readyState = 2;
+    streams[0]?.emit("error");
+
+    // When
+    await act(async () => void vi.advanceTimersByTime(3100));
+    expect(streams).toHaveLength(1);
+    await act(async () => void vi.advanceTimersByTime(3000));
+
+    // Then
+    expect(streams).toHaveLength(2);
+  });
+
+  it("Given a feed of one factory When the key changes Then the old stream closes, the new factory's opens and the old snapshot is dropped", () => {
+    // Given
+    const follow = unasked();
+    const { result, rerender } = renderHook(({ key }) => useFeed(key, follow), { initialProps: { key: "core" } });
+    streams[0]?.emit("work-items", snapshot("core ticket"));
+
+    // When
+    rerender({ key: "bugs" });
+
+    // Then
+    expect(streams[0]?.closed).toBe(true);
+    expect(streams[1]?.url).toBe("/api/work-items/stream?factory=bugs");
+    expect(result.current.snapshot).toBeNull();
+  });
+
+  it("Given a feed of another factory When the quiet stream is polled Then the poll asks for that factory", async () => {
+    // Given
+    const { follow, served } = probing(() => respond(200, snapshot("polled")));
+    const { rerender } = renderHook(({ key }) => useFeed(key, follow), { initialProps: { key: "core" } });
+    rerender({ key: "bugs" });
+
+    // When
+    await act(async () => void vi.advanceTimersByTime(6000));
+
+    // Then
+    expect(served).toEqual(["/api/work-items?factory=bugs"]);
+  });
+
+  it("Given no factory key When the quiet stream is polled Then the stream and the poll are of every factory", async () => {
+    // Given
+    const { follow, served } = probing(() => respond(200, snapshot("polled")));
+    renderHook(() => useFeed(undefined, follow));
+
+    // When
+    await act(async () => void vi.advanceTimersByTime(6000));
+
+    // Then
+    expect([streams.map((s) => s.url), served]).toEqual([["/api/work-items/stream"], ["/api/work-items"]]);
+  });
+
+  it("Given a stream that closed When the retry probe gets no answer Then the feed reads as offline", async () => {
+    // Given
+    const { follow } = probing(() => Promise.reject(new TypeError("Failed to fetch")));
+    const { result } = renderHook(() => useFeed(undefined, follow));
+    streams[0]!.readyState = 2;
+
+    // When
+    streams[0]?.emit("error");
+
+    // Then
+    expect(result.current.offline).toBe(true);
+  });
+});
