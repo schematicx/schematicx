@@ -4,7 +4,6 @@ import { useEffect, useState } from 'react';
  * The hash router: `#<page>[/<id>][/key=value...]`.
  * A segment without "=" after the page is the id (the first one) or a flag ("empty", "offline").
  *
- *   #token                               #token/state=wrong|locked|offline
  *   #work-items                          #work-items/empty  #work-items/github-error  #work-items/q=csv
  *   #work-item/w-13                      #work-item/w-13/agent=build  #work-item/w-13/agent=build/offline
  *   #work-item/w-6/agent=build/scroll=mid
@@ -72,10 +71,6 @@ export function useRoute(): Route {
 
 /** Named routes, one per pixel-diff target. */
 export const ROUTES: { name: string; hash: string; shows: string }[] = [
-  { name: 'token', hash: '#token', shows: 'The approved token page, empty; Continue enabled.' },
-  { name: 'token-wrong', hash: '#token/state=wrong', shows: 'A pasted token (dots) with a red border and “That token is not valid.”' },
-  { name: 'token-locked', hash: '#token/state=locked', shows: '“Too many attempts. Try again in 12 minutes.” Continue disabled.' },
-  { name: 'token-offline', hash: '#token/state=offline', shows: '“The server could not be reached. Try again.”' },
   { name: 'work-items', hash: '#work-items', shows: 'Eight work items, newest first: issue number and title, repository, station, start time, status.' },
   { name: 'work-items-empty', hash: '#work-items/empty', shows: 'No work items yet, and how to start one: label an issue ready in acme/layout-studio or acme/billing.' },
   { name: 'work-items-github-error', hash: '#work-items/github-error', shows: 'A red line above the list: GitHub can’t be read, gh is not signed in, run gh auth login. The list still shows.' },

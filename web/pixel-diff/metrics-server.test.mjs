@@ -129,10 +129,8 @@ async function waitForMeasuredPR(page, base, stderr) {
 
 async function signIn(page, base, token) {
   const watcher = watchPageErrors(page);
-  await page.goto(base);
-  await page.getByTestId("token-input").fill(token);
-  await page.getByTestId("token-continue").click();
-  await watcher.waitFor(page.getByTestId("token-card"), { state: "detached", timeout: 10_000 });
+  await page.goto(`${base}#t=${encodeURIComponent(token)}`);
+  await watcher.waitFor(page.locator("nav.sidebar"), { state: "attached", timeout: 10_000 });
   return watcher;
 }
 

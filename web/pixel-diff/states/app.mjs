@@ -6,10 +6,6 @@ import { readFileSync } from "node:fs";
 const routes = JSON.parse(readFileSync(new URL("../../../design/routes.json", import.meta.url), "utf8")).routes;
 
 export const EXPECT = {
-  token: "token-card",
-  "token-wrong": "token-error",
-  "token-locked": "token-error",
-  "token-offline": "token-error",
   "work-items-empty": "work-items-empty",
   "work-items-github-error": "work-items-github-error",
   "work-item-running": "status-card",
@@ -78,9 +74,16 @@ const LIVE = {
   },
 };
 
-// The ports of the Issues page, the work item page and its chat, a floor's map and the Metrics page replaced Go's Work
-// items, work item and chat pages, its factory map and its Metrics page, so these states no longer describe the client.
+// The ports of the sign-in screen, the Issues page, the work item page and its chat, a floor's map and the Metrics page
+// replaced Go's token page, Work items, work item and chat pages, factory map and Metrics page, so these states no
+// longer describe the client.
 export const REPLACED = [
+  "token",
+  "token-card",
+  "token-error",
+  "token-locked",
+  "token-offline",
+  "token-wrong",
   "overview",
   "overview-station",
   "overview-zoom",
