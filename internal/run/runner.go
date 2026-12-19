@@ -56,6 +56,9 @@ const maxLineBytes = 10 << 20
 type Store interface {
 	// WorkItem returns the work item letter-number.
 	WorkItem(ctx context.Context, letter string, number int) (workitem.WorkItem, error)
+	// SetWorkItemIssueText replaces the stored issue title and body of the work item letter-number; the branch keeps
+	// its name.
+	SetWorkItemIssueText(ctx context.Context, letter string, number int, title, body string) error
 	// ListWaitingWorkItems returns the work items that have no run or whose latest run is queued, oldest first.
 	ListWaitingWorkItems(ctx context.Context) ([]workitem.WorkItem, error)
 	// QueueRun adds a queued run to the work item letter-number when its latest run has status after, else answers
@@ -198,6 +201,9 @@ type Runner struct {
 	DesignClient *http.Client
 	// Issues lists the run's repo's issues for list_issues; nil answers list_issues an error.
 	Issues IssueLister
+	// IssueReader rereads the work item's issue on Retry so the new run gets its title and body as GitHub has them now;
+	// nil keeps the stored text.
+	IssueReader IssueReader
 	// Labels mirrors each move onto the work item's issue as its station label; nil writes no labels.
 	Labels workitem.Labeler
 	// Pulls finds and opens the work item's PR for open_pr and the finish check; nil answers both an error.
@@ -472,7 +478,34 @@ func (r *Runner) Retry(ctx context.Context, letter string, number int) error {
 	if err := r.queueRun(ctx, letter, number, ref); err != nil {
 		return err
 	}
+	if err := r.rereadIssue(ctx, letter, number, ref); err != nil {
+		return err
+	}
 	r.Wake()
+	return nil
+}
+
+// rereadIssue stores the work item's issue title and body as GitHub has them now. GitHub failing keeps the stored
+// text, so a retry never waits on GitHub; only a failing store is an error.
+func (r *Runner) rereadIssue(ctx context.Context, letter string, number int, ref string) error {
+	if r.IssueReader == nil {
+		return nil
+	}
+	w, err := r.Store.WorkItem(ctx, letter, number)
+	if err != nil {
+		return fmt.Errorf("retry %s: read work item: %w", ref, err)
+	}
+	if w.Issue == 0 {
+		return nil
+	}
+	issue, err := r.IssueReader.Issue(ctx, w.Repo, w.Issue)
+	if err != nil {
+		r.Logger.Warn("reread issue on retry", "workItem", ref, "err", err)
+		return nil
+	}
+	if err := r.Store.SetWorkItemIssueText(ctx, letter, number, issue.Title, issue.Body); err != nil {
+		return fmt.Errorf("retry %s: %w", ref, err)
+	}
 	return nil
 }
 
