@@ -77,6 +77,8 @@ type WorkItems struct {
 	Definition *definition.Holder
 	// Editor reads the definition folder's station files for the definition editor and checks its edits.
 	Editor *factoryedit.Editor
+	// Pulls reads pull requests and their checks for the factory tools; nil when GitHub cannot be read.
+	Pulls oversight.Pulls
 }
 
 // GitHubStatus is whether GitHub can be read, and when not, why.
@@ -134,7 +136,7 @@ func newHandler(logger *slog.Logger, s *store.Store, events *run.Events, listen 
 		mcpTools:    mcpTools,
 		pingEvery:   pingEvery,
 		connections: connection.New(s, now, oversight.Grantable),
-		oversight:   oversight.New(s, workItems.Definition),
+		oversight:   oversight.New(s, workItems.Definition, workItems.Pulls),
 	}
 	guarded := http.NewServeMux()
 	guarded.HandleFunc("GET /api/session", a.session)

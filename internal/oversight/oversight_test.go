@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/activity"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/oversight"
 	"github.com/schematicx/schematicx/internal/run"
@@ -18,6 +20,20 @@ import (
 type listed []store.WorkItemRun
 
 func (l listed) ListWorkItemsWithRuns(context.Context) ([]store.WorkItemRun, error) { return l, nil }
+
+func (listed) WorkItemDetail(context.Context, string, int) (store.WorkItemDetail, error) {
+	return store.WorkItemDetail{}, store.ErrNotFound
+}
+
+func (listed) Runs(context.Context, string, int) ([]run.Run, error) { return nil, store.ErrNotFound }
+
+func (listed) AgentRun(context.Context, string, int, string, int) (store.AgentRun, error) {
+	return store.AgentRun{}, store.ErrNotFound
+}
+
+func (listed) Activity(context.Context, *time.Time, int) ([]activity.Event, bool, error) {
+	return nil, false, nil
+}
 
 func item(letter, station string, r *run.Run, waitFor string) store.WorkItemRun {
 	return store.WorkItemRun{Item: workitem.WorkItem{Letter: letter, Station: station}, Run: r, WaitFor: waitFor}
@@ -41,7 +57,7 @@ func TestFactoryStatus_CountsEachFactorysWorkItemsByState(t *testing.T) {
 		item("w", "implement", &run.Run{Status: run.Failed}, ""),
 		item("X", "implement", &run.Run{Status: run.Failed}, ""),
 	}
-	tools := oversight.New(items, def).For([]string{"factory_status"})
+	tools := oversight.New(items, def, nil).For([]string{"factory_status"})
 
 	// When calling factory_status
 	result, err := tools.Call(t.Context(), "factory_status", json.RawMessage(`{}`))
@@ -70,7 +86,7 @@ func TestToolSet_RefusesAToolTheConnectionWasNotGiven(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			// Given a connection given no factory_status
 			def := definition.Fixed(definition.Definition{})
-			tools := oversight.New(listed{}, def).For([]string{"list_work_items"})
+			tools := oversight.New(listed{}, def, nil).For([]string{"list_work_items"})
 
 			// When calling a tool it was not given
 			result, err := tools.Call(t.Context(), name, nil)
@@ -85,7 +101,7 @@ func TestToolSet_RefusesAToolTheConnectionWasNotGiven(t *testing.T) {
 
 func TestToolSet_ListsOnlyTheGivenTools(t *testing.T) {
 	// Given a connection given factory_status
-	tools := oversight.New(listed{}, definition.Fixed(definition.Definition{})).For([]string{"factory_status"})
+	tools := oversight.New(listed{}, definition.Fixed(definition.Definition{}), nil).For([]string{"factory_status"})
 
 	// When listing its tools
 	list := tools.List()
@@ -101,12 +117,12 @@ func TestGrantable_AcceptsOnlyToolsWithAHandler(t *testing.T) {
 
 	// When asking which tools can be granted
 	got := map[string]bool{}
-	for _, name := range []string{"factory_status", "retry", "no_such_tool"} {
+	for _, name := range []string{"factory_status", "list_work_items", "retry", "no_such_tool"} {
 		got[name] = oversight.Grantable(name)
 	}
 
-	// Then only factory_status can
-	want := map[string]bool{"factory_status": true, "retry": false, "no_such_tool": false}
+	// Then only the tools with a handler can
+	want := map[string]bool{"factory_status": true, "list_work_items": true, "retry": false, "no_such_tool": false}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("grantable (-want +got):\n%s", diff)
 	}
