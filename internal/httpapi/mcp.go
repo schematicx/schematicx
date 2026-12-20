@@ -32,6 +32,12 @@ type MCPTools interface {
 	MCPTools(ctx context.Context, token string) (run.ToolSet, bool, error)
 }
 
+// mcpToolSet is the tools one MCP endpoint offers: a run's, or a connection's factory tools.
+type mcpToolSet interface {
+	List() []run.ToolInfo
+	Call(ctx context.Context, name string, args json.RawMessage) (run.ToolResult, error)
+}
+
 type rpcError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
@@ -60,7 +66,7 @@ type mcpCallResult struct {
 	IsError bool         `json:"isError"`
 }
 
-// mcpMethodNotAllowed handles every method but POST on /mcp/{token}: the endpoint streams nothing, so GET answers 405.
+// mcpMethodNotAllowed handles every method but POST on /mcp and /mcp/{token}: the endpoint streams nothing, so GET answers 405.
 func (a *api) mcpMethodNotAllowed(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Allow", http.MethodPost)
 	a.writeError(w, r, http.StatusMethodNotAllowed, "only POST is allowed")
@@ -80,6 +86,11 @@ func (a *api) mcp(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, http.StatusNotFound, "no such run")
 		return
 	}
+	a.serveMCP(w, r, tools)
+}
+
+// serveMCP answers one JSON-RPC 2.0 message with tools.
+func (a *api) serveMCP(w http.ResponseWriter, r *http.Request, tools mcpToolSet) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxMCPBody*utf8.UTFMax))
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) || utf8.RuneCount(body) > maxMCPBody {
@@ -114,7 +125,7 @@ func (a *api) mcp(w http.ResponseWriter, r *http.Request) {
 	a.answerMCP(w, r, tools, id, method, fields["params"])
 }
 
-func (a *api) answerMCP(w http.ResponseWriter, r *http.Request, tools run.ToolSet, id json.RawMessage, method string,
+func (a *api) answerMCP(w http.ResponseWriter, r *http.Request, tools mcpToolSet, id json.RawMessage, method string,
 	params json.RawMessage,
 ) {
 	switch method {
