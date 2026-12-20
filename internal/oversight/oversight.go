@@ -7,15 +7,33 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"time"
 
+	"github.com/schematicx/schematicx/internal/activity"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
 )
 
-// WorkItems lists every work item with its latest main-line run; *store.Store is one.
-type WorkItems interface {
+// Store reads the work items, their runs and the activity feed; *store.Store is one.
+type Store interface {
+	// ListWorkItemsWithRuns lists every work item with its latest main-line run.
 	ListWorkItemsWithRuns(ctx context.Context) ([]store.WorkItemRun, error)
+	// WorkItemDetail reads one work item; an unknown one answers store.ErrNotFound.
+	WorkItemDetail(ctx context.Context, letter string, number int) (store.WorkItemDetail, error)
+	// Runs lists every run of a work item; an unknown one answers store.ErrNotFound.
+	Runs(ctx context.Context, letter string, number int) ([]run.Run, error)
+	// AgentRun reads an agent's latest run; an unknown work item or agent answers store.ErrNotFound.
+	AgentRun(ctx context.Context, letter string, number int, station string, agentNumber int) (store.AgentRun, error)
+	// Activity answers the newest limit events at or after since, and whether older ones were cut.
+	Activity(ctx context.Context, since *time.Time, limit int) ([]activity.Event, bool, error)
+}
+
+// Pulls reads a pull request and the checks on a commit from GitHub; *github.Client is one.
+type Pulls interface {
+	PullRequest(ctx context.Context, repo string, number int) (github.PullRequest, error)
+	Checks(ctx context.Context, repo, sha string) ([]github.Check, error)
 }
 
 // Tool is one factory tool as a connection's owner and tools/list see it.
@@ -43,10 +61,13 @@ const factoryStatusDescription = "Per factory: how many work items are running, 
 // so that approvals can be checked against them, but cannot be granted yet.
 var catalogue = []Tool{
 	{Name: "factory_status", Description: factoryStatusDescription, InputSchema: noArguments, call: callFactoryStatus},
-	{Name: "list_work_items", Description: "List the work items of the factories.", InputSchema: noArguments},
-	{Name: "get_work_item", Description: "Read one work item with its agents.", InputSchema: noArguments},
-	{Name: "read_run", Description: "Read an agent's run with its entries.", InputSchema: noArguments},
-	{Name: "activity", Description: "Read what happened in the factory lately.", InputSchema: noArguments},
+	{
+		Name: "list_work_items", Description: listWorkItemsDescription, InputSchema: listWorkItemsSchema,
+		call: callListWorkItems,
+	},
+	{Name: "get_work_item", Description: getWorkItemDescription, InputSchema: getWorkItemSchema, call: callGetWorkItem},
+	{Name: "read_run", Description: readRunDescription, InputSchema: readRunSchema, call: callReadRun},
+	{Name: "activity", Description: activityDescription, InputSchema: activitySchema, call: callActivity},
 	{Name: "retry", Description: "Run a failed work item again.", InputSchema: noArguments, Writes: true},
 	{Name: "reply", Description: "Answer an agent waiting for the person.", InputSchema: noArguments, Writes: true},
 	{Name: "stop_run", Description: "Stop a running agent.", InputSchema: noArguments, Writes: true},
@@ -70,15 +91,17 @@ func Grantable(name string) bool {
 	return i >= 0 && catalogue[i].Available()
 }
 
-// Oversight answers the factory tools from the store and the definition.
+// Oversight answers the factory tools from the store, the definition and GitHub.
 type Oversight struct {
-	workItems  WorkItems
+	workItems  Store
 	definition *definition.Holder
+	pulls      Pulls
 }
 
-// New returns the factory tools reading work items from workItems and factories from def.
-func New(workItems WorkItems, def *definition.Holder) *Oversight {
-	return &Oversight{workItems: workItems, definition: def}
+// New returns the factory tools reading work items from workItems, factories from def and pull requests from pulls;
+// a nil pulls is GitHub that cannot be read.
+func New(workItems Store, def *definition.Holder, pulls Pulls) *Oversight {
+	return &Oversight{workItems: workItems, definition: def, pulls: pulls}
 }
 
 // ToolSet is the factory tools one connection was given.
