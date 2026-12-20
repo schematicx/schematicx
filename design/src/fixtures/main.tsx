@@ -79,7 +79,7 @@ function goWorkItemPage() {
 createRoot(root).render(
   allow !== null ? (
     <main className="token-page allow-page">
-      <AllowCard key={allow} state={allow} app="Claude Code" redirect="http://localhost:53682/callback" defaultName="Claude in factory-sandbox" now={ALLOW_NOW} />
+      <AllowCard key={allow} state={allow} app="Claude Code" redirect="http://localhost:53682/callback" defaultName="Claude on my laptop" now={ALLOW_NOW} />
     </main>
   ) : token !== null ? (
     <main className="token-page">

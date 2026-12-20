@@ -13,7 +13,7 @@ The page sits where the token sign-in sits in the flow and is its sibling: the s
 From the top:
 
 - **Heading:** "Authorize Claude Code", then "Grant access to this factory", then "Redirects to `http://localhost:53682/callback`". The app's name is the one Claude Code sends; the redirect is the client's registered `redirect_uri`, which the MCP security guidance asks the consent page to show.
-- **Name:** an editable field, "Claude in factory-sandbox" in the fixture, with "Shown in work item history next to everything it does."
+- **Name:** an editable field, "Claude on my laptop" in the fixture, with "Shown in work item history next to everything it does."
 - **Access level:** three cards to pick one from.
   - **Read only:** `factory_status`, `list_work_items`, `get_work_item`, `read_run`, `activity`.
   - **Read and write:** Read only plus `retry`, `reply`, `stop_run`, `refresh_issue`.
