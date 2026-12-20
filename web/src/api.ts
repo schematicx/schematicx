@@ -16,6 +16,8 @@ import type {
   FactoryMapResponse,
   FactoryWire,
   MapEdgeWire,
+  OAuthAnswerRequest,
+  OAuthRequestResponse,
   MapStationWire,
   ReplyRequest,
   SignInLocked,
@@ -62,6 +64,12 @@ export type UsageResult = { kind: "ok"; usage: Usage } | { kind: "refused" } | {
 
 /** `refused`: any status but 200. */
 export type ActivityResult = { kind: "ok"; activity: ActivityResponse } | { kind: "refused" } | { kind: "offline" };
+
+/** `gone`: the request is unknown, expired or answered already. */
+export type OAuthRequestResult = { kind: "ok"; request: OAuthRequestResponse } | { kind: "gone" } | { kind: "offline" };
+
+/** `redirect` is where the browser goes with the answer; `refused` carries the server's reason. */
+export type OAuthAnswerResult = { kind: "ok"; redirect: string } | { kind: "gone" } | { kind: "refused"; reason: string } | { kind: "offline" };
 
 export type FactoriesResult = { kind: "ok"; factories: FactoryWire[] } | { kind: "offline" };
 
@@ -135,6 +143,8 @@ export interface Api {
   /** `since` in epoch ms bounds the events to those at or after it; without it the newest of all are sent. */
   getActivity(since?: number): Promise<ActivityResult>;
   replyToAgent(id: string, station: string, number: number, text: string): Promise<ReplyResult>;
+  getOAuthRequest(id: string): Promise<OAuthRequestResult>;
+  answerOAuthRequest(id: string, answer: OAuthAnswerRequest): Promise<OAuthAnswerResult>;
   /** Returns the function that stops listening, safe to call after the stream ended on its own. */
   subscribeWorkItem(id: string, handlers: WorkItemStreamHandlers): () => void;
   followWorkItems: Follow;
@@ -409,6 +419,31 @@ export function createApi(
       if (res === "offline") return { kind: "offline" };
       if (res.status !== 200) return { kind: "refused" };
       return { kind: "ok", activity: (await res.json()) as ActivityResponse };
+    },
+
+    /** GET /api/oauth/requests/{id}: 200 the request, which `valid` false marks as no longer answerable; 404 unknown. */
+    async getOAuthRequest(id) {
+      const path = `/api/oauth/requests/${encodeURIComponent(id)}`;
+      const res = await send(fetcher, path);
+      if (res === "offline") return { kind: "offline" };
+      if (res.status === 404 || res.status === 410) return { kind: "gone" };
+      if (res.status !== 200) throw new UnexpectedResponseError(`GET ${path}`, res.status);
+      const request = (await res.json()) as OAuthRequestResponse;
+      return request.valid ? { kind: "ok", request } : { kind: "gone" };
+    },
+
+    /**
+     * POST /api/oauth/requests/{id} `{ allow: true, name, tools, days }` or `{ allow: false }`: 200 `{ redirect }`,
+     * 400 `{ error }` an approval breaking a rule, 404 unknown, 410 expired or answered already.
+     */
+    async answerOAuthRequest(id, answer) {
+      const path = `/api/oauth/requests/${encodeURIComponent(id)}`;
+      const res = await send(fetcher, path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(answer) });
+      if (res === "offline") return { kind: "offline" };
+      if (res.status === 404 || res.status === 410) return { kind: "gone" };
+      if (res.status === 400) return { kind: "refused", reason: errorMessage(await res.json().catch(() => null)) ?? "The factory refused the answer." };
+      if (res.status !== 200) throw new UnexpectedResponseError(`POST ${path}`, res.status);
+      return { kind: "ok", redirect: ((await res.json()) as { redirect: string }).redirect };
     },
 
     /** POST /api/work-items/{id}/retry: 204 the work item's failed station runs again. */
