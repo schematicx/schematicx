@@ -302,6 +302,58 @@ test("a go.mod bumping a module to a version published today fails naming that m
   assert.match(out, /go\.mod: golang\.org\/x\/text v0\.21\.0 published/);
 });
 
+test("a lockfile entry without a resolved URL is checked as a registry version", async () => {
+  // Given a lockfile adding left-pad 2.0.0, published today, written as npm does with omit-lockfile-registry-resolved
+  registry = { "left-pad": { versions: { "2.0.0": daysAgo(0) } } };
+  const head = JSON.parse(lockfile({}));
+  head.packages["node_modules/left-pad"] = { version: "2.0.0", integrity: "sha512-x" };
+  const repo = makeRepo({
+    base: { "web/package-lock.json": lockfile({}) },
+    head: { "web/package-lock.json": JSON.stringify(head, null, 2) },
+  });
+
+  // When checking against the base
+  const { code, out } = await run(repo);
+
+  // Then it exits 1 and names left-pad 2.0.0
+  assert.equal(code, 1, out);
+  assert.match(out, /web\/package-lock\.json: left-pad 2\.0\.0 published/);
+});
+
+test("a go.mod replace to a module version published today fails naming the replacement", async () => {
+  // Given go.mod keeps its require and adds a replace of golang.org/x/sys by a version published today
+  goProxy = { "example.com/sys-fork": { versions: { "v0.50.0": daysAgo(0) } } };
+  const base = goMod({ "golang.org/x/sys": "v0.40.0" });
+  const repo = makeRepo({
+    base: { "go.mod": base },
+    head: { "go.mod": `${base}\nreplace golang.org/x/sys => example.com/sys-fork v0.50.0\n` },
+  });
+
+  // When checking Go modules against the base
+  const { code, out } = await run(repo, "go");
+
+  // Then it exits 1 and names the replacement module and version
+  assert.equal(code, 1, out);
+  assert.match(out, /go\.mod: example\.com\/sys-fork v0\.50\.0 published/);
+});
+
+test("a go.mod replace by a local directory is not requested", async () => {
+  // Given go.mod adds a replace of golang.org/x/sys by a local directory, in a replace block
+  goProxy = {};
+  const base = goMod({ "golang.org/x/sys": "v0.40.0" });
+  const repo = makeRepo({
+    base: { "go.mod": base },
+    head: { "go.mod": `${base}\nreplace (\n\tgolang.org/x/sys v0.40.0 => ../sys\n)\n` },
+  });
+
+  // When checking Go modules against the base
+  const { code, out } = await run(repo, "go");
+
+  // Then it exits 0 without asking the proxy
+  assert.equal(code, 0, out);
+  assert.deepEqual(requests, []);
+});
+
 test("a go.mod adding a module published today fails, in a single-line require and with // indirect", async () => {
   // Given go.mod adds example.com/fresh v1.0.0 as an indirect single-line require, published today
   goProxy = { "example.com/fresh": { versions: { "v1.0.0": daysAgo(0) } } };

@@ -40,7 +40,9 @@ function parseExceptions(text) {
 }
 
 // A registry tarball URL looks like https://<registry>/<name>/-/<file>.tgz; git and other https sources do not.
-function isRegistryTarball(resolved) {
+// npm leaves resolved out of registry entries with omit-lockfile-registry-resolved, so a missing one is the registry.
+function isFromRegistry(resolved) {
+  if (resolved === undefined) return true;
   if (typeof resolved !== "string") return false;
   let url;
   try {
@@ -63,7 +65,7 @@ function registryPackages(lockText, label) {
   }
   const pairs = new Map();
   for (const [key, entry] of Object.entries(lock.packages)) {
-    if (key === "" || entry.link === true || !isRegistryTarball(entry.resolved)) continue;
+    if (key === "" || entry.link === true || entry.inBundle === true || !isFromRegistry(entry.resolved)) continue;
     const name = entry.name ?? key.slice(key.lastIndexOf("node_modules/") + "node_modules/".length);
     if (!name || !entry.version) throw new Error(`${label}: entry "${key}" has no name or version`);
     pairs.set(`${name}@${entry.version}`, { name, version: entry.version });
@@ -188,30 +190,45 @@ async function checkNpm(baseRef) {
   return reportYoung(toCheck, publishTime, "npm");
 }
 
-// Reads the require directives of a go.mod, single-line and in blocks, indirect ones included.
-function goRequires(text, label) {
+// Reads the module versions a go.mod pulls from the proxy: its requires, indirect ones included, and the targets of
+// replace directives that name a version rather than a local directory.
+function goModuleVersions(text, label) {
   const pairs = new Map();
+  const add = { require: addGoRequire, replace: addGoReplacement };
   let block = null;
   text.split("\n").forEach((raw, i) => {
     const line = raw.replace(/\/\/.*$/, "").trim();
     if (line === "") return;
+    const where = `${label}:${i + 1}`;
     if (block !== null) {
       if (line === ")") block = null;
-      else if (block === "require") addGoRequire(pairs, line, `${label}:${i + 1}`);
+      else add[block]?.(pairs, line, where);
       return;
     }
     const [verb, ...rest] = line.split(/\s+/);
     if (rest.length === 1 && rest[0] === "(") block = verb;
-    else if (verb === "require") addGoRequire(pairs, rest.join(" "), `${label}:${i + 1}`);
+    else add[verb]?.(pairs, rest.join(" "), where);
   });
   if (block !== null) throw new Error(`${label}: "${block} (" block is never closed`);
   return pairs;
 }
 
+const unquote = (f) => f.replace(/^"(.*)"$/, "$1");
+
 function addGoRequire(pairs, spec, where) {
-  const fields = spec.split(/\s+/).map((f) => f.replace(/^"(.*)"$/, "$1"));
+  const fields = spec.split(/\s+/).map(unquote);
   if (fields.length !== 2) throw new Error(`${where}: want "<module> <version>", got "${spec}"`);
   const [name, version] = fields;
+  pairs.set(`${name}@${version}`, { name, version });
+}
+
+function addGoReplacement(pairs, spec, where) {
+  const sides = spec.split("=>");
+  if (sides.length !== 2) throw new Error(`${where}: want "<module> [<version>] => <target> [<version>]", got "${spec}"`);
+  const target = sides[1].trim().split(/\s+/).map(unquote);
+  if (target.length === 1) return;
+  if (target.length !== 2) throw new Error(`${where}: want "<module> <version>" after "=>", got "${sides[1].trim()}"`);
+  const [name, version] = target;
   pairs.set(`${name}@${version}`, { name, version });
 }
 
@@ -237,9 +254,9 @@ async function goPublishTime(proxy, { name, version }) {
 async function checkGo(baseRef) {
   verifyBaseRef(baseRef);
   const exceptions = parseExceptions(readFileSync(EXCEPTIONS_FILE, "utf8"));
-  const head = goRequires(readFileSync("go.mod", "utf8"), "go.mod");
+  const head = goModuleVersions(readFileSync("go.mod", "utf8"), "go.mod");
   const baseText = readAtBase(baseRef, "go.mod");
-  const base = baseText === null ? new Map() : goRequires(baseText, `${baseRef}:go.mod`);
+  const base = baseText === null ? new Map() : goModuleVersions(baseText, `${baseRef}:go.mod`);
   const toCheck = newPairs("go.mod", head, base, exceptions);
 
   const proxy = process.env.GOPROXY_URL || "https://proxy.golang.org";
