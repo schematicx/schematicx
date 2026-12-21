@@ -2,7 +2,6 @@ package run_test
 
 import (
 	"testing"
-	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -20,33 +19,54 @@ func checkRun(name, status, conclusion string) map[string]any {
 }
 
 // checksFixture is a fixture whose work item's open PR #5 was reviewed at its head abc in a repo the factory may merge
-// without approval, with gh's checks polled every millisecond for up to limit.
-func checksFixture(t *testing.T, gh *mergeGitHub, limit time.Duration) fixture {
+// without approval, with gh's checks on that head.
+func checksFixture(t *testing.T, gh *mergeGitHub) fixture {
 	t.Helper()
 	gh.pull = mergePull(branch, "open", false)
 	gh.files = map[string]string{"main": mergesWithoutReview}
 	f := mergePRFixture(t, gh, "acme/widgets")
-	f.runner.CheckPollInterval = time.Millisecond
-	f.runner.CheckWaitLimit = limit
 	reviewedAt(t, f, "abc")
 	return f
 }
 
-func TestMergePR_WaitsForARunningCheckThenMergesOnceItSucceeds(t *testing.T) {
-	// Given a check that runs on the first read of the head's checks and succeeded on the next
-	gh := &mergeGitHub{checkRuns: [][]map[string]any{
-		{checkRun("build", "in_progress", "")},
-		{checkRun("build", "completed", "success")},
-	}}
-	f := checksFixture(t, gh, time.Minute)
+// queuedChecksFixture is checksFixture with G-1's agent at implement queued rather than started, so mergeRunOnce runs it.
+func queuedChecksFixture(t *testing.T, gh *mergeGitHub) fixture {
+	t.Helper()
+	gh.pull = mergePull(branch, "open", false)
+	gh.files = map[string]string{"main": mergesWithoutReview}
+	f := mergePRFixture(t, gh, "acme/widgets")
+	reviewedThenQueued(t, f, "abc")
+	return f
+}
+
+func implementVisits(t *testing.T, f fixture) []visit {
+	t.Helper()
+	var implement []visit
+	for _, v := range visitsOf(t, f, 1) {
+		if v.Station == "implement" {
+			implement = append(implement, v)
+		}
+	}
+	return implement
+}
+
+// checksHold is merge_pr's answer when the build check on PR #5 still runs.
+const checksHold = "the checks on pull request #5 are still running (build). The run is over and the work item waits " +
+	"until GitHub has finished, then merge runs again: end your turn without another tool call. Do not work around " +
+	"this."
+
+func TestMergePR_MergesAHeadWhoseChecksAllPassed(t *testing.T) {
+	// Given a head whose check run and commit status both succeeded
+	gh := &mergeGitHub{
+		checkRuns: [][]map[string]any{{checkRun("build", "completed", "success")}},
+		statuses:  []map[string]any{{"context": "ci/lint", "state": "success"}},
+	}
+	f := checksFixture(t, gh)
 
 	// When the agent calls merge_pr
 	answer := callMergePR(t, f, 5, "{}")
 
-	// Then the checks were read again after the first, and the PR merged pinned to abc
-	if reads := gh.checkRunReads(); reads < 2 {
-		t.Errorf("check run reads = %d, want at least 2", reads)
-	}
+	// Then the PR merged pinned to abc
 	if diff := cmp.Diff([]map[string]string{{"merge_method": "squash", "sha": "abc"}}, gh.mergesAsked()); diff != "" {
 		t.Errorf("merges asked (-want +got):\n%s", diff)
 	}
@@ -79,7 +99,7 @@ func TestMergePR_RefusesAHeadWithAFailedCheck(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Given the PR's head with the case's failed check
-			f := checksFixture(t, tt.gh, time.Minute)
+			f := checksFixture(t, tt.gh)
 
 			// When the agent calls merge_pr
 			answer := callMergePR(t, f, 5, "{}")
@@ -95,21 +115,104 @@ func TestMergePR_RefusesAHeadWithAFailedCheck(t *testing.T) {
 	}
 }
 
-func TestMergePR_RefusesWhenChecksAreStillRunningPastTheLimit(t *testing.T) {
-	// Given a check run and a commit status that never finish, and a wait limit of 20 milliseconds
+func TestMergePR_HoldsTheWorkItemAtOnceWhileChecksStillRun(t *testing.T) {
+	// Given a check run and a commit status that still run, and one check run that succeeded
 	gh := &mergeGitHub{
 		checkRuns: [][]map[string]any{{checkRun("build", "queued", ""), checkRun("lint", "completed", "success")}},
 		statuses:  []map[string]any{{"context": "ci/deploy", "state": "pending"}},
 	}
-	f := checksFixture(t, gh, 20*time.Millisecond)
+	f := queuedChecksFixture(t, gh)
 
-	// When the agent calls merge_pr
-	answer := callMergePR(t, f, 5, "{}")
+	// When the agent calls merge_pr and ends its turn
+	answer := mergeRunOnce(t, f)
 
-	// Then it is refused naming the running checks, and no merge was asked of GitHub
-	want := "the checks on pull request #5 are still running (build, ci/deploy); call merge_pr again once they " +
-		"finish. Do not work around this."
-	if !answer.IsError || answer.Text != want {
+	// Then it is refused naming the running checks after one read of them, G-1 is held at implement for pr_settled
+	// with no agent running, and no merge was asked of GitHub
+	want := "the checks on pull request #5 are still running (build, ci/deploy). The run is over and the work item " +
+		"waits until GitHub has finished, then merge runs again: end your turn without another tool call. Do not " +
+		"work around this."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+	if reads := gh.checkRunReads(); reads != 1 {
+		t.Errorf("check run reads = %d, want 1", reads)
+	}
+	d := detail(t, f.store)
+	if d.Item.Station != "implement" || d.WaitFor != run.WaitPRSettled || d.Run == nil || d.Run.Status != run.Done {
+		t.Errorf("G-1 at %s waits for %q with run %+v, want a done run held at implement for pr_settled",
+			d.Item.Station, d.WaitFor, d.Run)
+	}
+	if len(gh.mergesAsked()) != 0 {
+		t.Errorf("merges asked = %v, want none", gh.mergesAsked())
+	}
+}
+
+func TestCheckWaits_MergesAWorkItemHeldForRunningChecksOnceTheyPass(t *testing.T) {
+	// Given G-1 held at implement while its build check ran, and the check then succeeding
+	gh := &mergeGitHub{checkRuns: [][]map[string]any{
+		{checkRun("build", "in_progress", "")},
+		{checkRun("build", "completed", "success")},
+	}}
+	f := queuedChecksFixture(t, gh)
+	if held := mergeRunOnce(t, f); held.Content[0].Text != checksHold {
+		t.Fatalf("first answer = %+v, want %q", held, checksHold)
+	}
+
+	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.runner)
+	answer := mergeRunOnce(t, f)
+
+	// Then G-1 went back to implement under a second agent, and PR #5 merged pinned to abc
+	if got := implementVisits(t, f); len(got) != 2 || got[0].Next != "implement" || got[1].Number != 2 {
+		t.Errorf("implement visits = %+v, want the held one leading back to implement and a second agent", got)
+	}
+	if diff := cmp.Diff([]map[string]string{{"merge_method": "squash", "sha": "abc"}}, gh.mergesAsked()); diff != "" {
+		t.Errorf("merges asked (-want +got):\n%s", diff)
+	}
+	if answer.IsError || answer.Content[0].Text != mergedAnswer {
+		t.Errorf("answer = %+v, want %q", answer, mergedAnswer)
+	}
+}
+
+func TestCheckWaits_KeepsAWorkItemHeldWhileItsChecksStillRun(t *testing.T) {
+	// Given G-1 held at implement while its build check runs, and the check still running
+	gh := &mergeGitHub{checkRuns: [][]map[string]any{{checkRun("build", "in_progress", "")}}}
+	f := queuedChecksFixture(t, gh)
+	mergeRunOnce(t, f)
+	before := visitsOf(t, f, 1)
+
+	// When the runner checks the waits
+	checkWaits(t, f.runner)
+
+	// Then G-1 is still held at implement for pr_settled, with no new visit
+	if d := detail(t, f.store); d.Item.Station != "implement" || d.WaitFor != run.WaitPRSettled {
+		t.Errorf("G-1 at %s waits for %q, want held at implement for pr_settled", d.Item.Station, d.WaitFor)
+	}
+	if diff := cmp.Diff(before, visitsOf(t, f, 1)); diff != "" {
+		t.Errorf("visits (-before +after):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_BringsAWorkItemWhoseCheckFailedWhileHeldBackToMergeWhichRefusesIt(t *testing.T) {
+	// Given G-1 held at implement while its test check ran, and the check then failing
+	gh := &mergeGitHub{checkRuns: [][]map[string]any{
+		{checkRun("test", "in_progress", "")},
+		{checkRun("test", "completed", "failure")},
+	}}
+	f := queuedChecksFixture(t, gh)
+	mergeRunOnce(t, f)
+
+	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.runner)
+	answer := mergeRunOnce(t, f)
+
+	// Then G-1 went back to implement under a second agent, whose merge_pr is refused for the failed check as any
+	// failed check is, and no merge was asked of GitHub
+	if got := implementVisits(t, f); len(got) != 2 || got[0].Next != "implement" || got[1].Number != 2 {
+		t.Errorf("implement visits = %+v, want the held one leading back to implement and a second agent", got)
+	}
+	want := "the check test failed on pull request #5's head abc; it cannot merge. Do not work around this."
+	if !answer.IsError || answer.Content[0].Text != want {
 		t.Errorf("answer = %+v, want the error %q", answer, want)
 	}
 	if len(gh.mergesAsked()) != 0 {
@@ -120,7 +223,7 @@ func TestMergePR_RefusesWhenChecksAreStillRunningPastTheLimit(t *testing.T) {
 func TestMergePR_MergesAHeadWithNoChecksAtAll(t *testing.T) {
 	// Given a head with no check runs and no commit statuses
 	gh := &mergeGitHub{}
-	f := checksFixture(t, gh, time.Minute)
+	f := checksFixture(t, gh)
 
 	// When the agent calls merge_pr
 	answer := callMergePR(t, f, 5, "{}")
@@ -131,44 +234,5 @@ func TestMergePR_MergesAHeadWithNoChecksAtAll(t *testing.T) {
 	}
 	if answer.IsError || answer.Text != mergedAnswer {
 		t.Errorf("answer = %+v, want %q", answer, mergedAnswer)
-	}
-}
-
-func TestMergePR_AnswersStillRunningWithinItsTimeBudget(t *testing.T) {
-	// Given a check that never finishes, a wait limit of an hour and a merge_pr budget of 50 milliseconds
-	gh := &mergeGitHub{checkRuns: [][]map[string]any{{checkRun("build", "queued", "")}}}
-	f := checksFixture(t, gh, time.Hour)
-	f.runner.MergePRLimit = 50 * time.Millisecond
-
-	// When the agent calls merge_pr
-	start := time.Now()
-	answer := callMergePR(t, f, 5, "{}")
-	took := time.Since(start)
-
-	// Then it answers within the budget that the checks still run, and no merge was asked of GitHub
-	if took > 500*time.Millisecond {
-		t.Errorf("merge_pr took %s, want under 500ms", took)
-	}
-	want := "the checks on pull request #5 are still running (build); call merge_pr again once they finish. " +
-		"Do not work around this."
-	if !answer.IsError || answer.Text != want {
-		t.Errorf("answer = %+v, want the error %q", answer, want)
-	}
-	if len(gh.mergesAsked()) != 0 {
-		t.Errorf("merges asked = %v, want none", gh.mergesAsked())
-	}
-}
-
-func TestDefaultMergePRLimit_HoldsTheCheckWaitAndTwoRequestsUnderTheToolLimit(t *testing.T) {
-	// Given the station's tool limit of 300 seconds
-	const toolLimit = 300 * time.Second
-
-	// When adding the default check wait to two GitHub requests
-	needed := run.DefaultCheckWaitLimit + 2*run.DefaultGitHubRequestTimeout
-
-	// Then the default merge_pr budget holds them and stays under the tool limit
-	if needed > run.DefaultMergePRLimit || run.DefaultMergePRLimit >= toolLimit {
-		t.Errorf("check wait + 2 requests = %s, budget = %s, want check wait + 2 requests <= budget < %s",
-			needed, run.DefaultMergePRLimit, toolLimit)
 	}
 }

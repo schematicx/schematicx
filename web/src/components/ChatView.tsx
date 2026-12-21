@@ -359,7 +359,8 @@ function statusOf(i: StatusInput): Status {
     return { label: "The run stopped", meta: reason, failed: true };
   }
   if (i.waitingNow) {
-    const label = i.workItem.waitingOn === "github" ? "Waiting for you on GitHub" : "Your turn";
+    const onGithub = i.workItem.waitingFor === "pr_settled" ? "Waiting for GitHub" : "Waiting for you on GitHub";
+    const label = i.workItem.waitingOn === "github" ? onGithub : "Your turn";
     return { label, meta: "", failed: false };
   }
   if (i.runningNow) return { label: "Agent is working", meta: clock, failed: false };

@@ -49,11 +49,13 @@ func (r *Runner) atWaitStation(w Wait) bool {
 
 // waitOver reports whether what w waits for has happened, with the event entry's data saying what did and, for a
 // reply, the threads needing one. A merged PR ends a pr_merged or person_approval wait, as merging by hand is the
-// strongest approval, but not a person_reply wait: only a reply ends that. Requested changes end only a wait whose exit
+// strongest approval, but not a person_reply wait: only a reply ends that. A pr_settled wait ends once GitHub has
+// finished with the PR's head, whether its checks passed or failed: merge, run again, decides. Requested changes end only a wait whose exit
 // is its own agent station, as merge_pr's hold is: moving a forward exit on them would skip the approval.
 func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.ReviewThread, bool) {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR)
-	if w.WaitFor != WaitPRMerged && w.WaitFor != WaitPersonApproval && w.WaitFor != WaitPersonReply {
+	if w.WaitFor != WaitPRMerged && w.WaitFor != WaitPersonApproval && w.WaitFor != WaitPersonReply &&
+		w.WaitFor != WaitPRSettled {
 		log.Error("cannot check the wait: unknown waits_for value")
 		return EventData{}, nil, false
 	}
@@ -89,6 +91,8 @@ func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.Revi
 	case WaitPersonReply:
 		threads := r.repliedThreads(ctx, w, log)
 		return r.event(EventReplied, w), threads, len(threads) > 0
+	case WaitPRSettled:
+		return r.event(EventSettled, w), nil, r.settled(ctx, w, pr.HeadSHA, log)
 	}
 	return EventData{}, nil, false
 }
@@ -118,6 +122,18 @@ func (r *Runner) approvalVerdict(ctx context.Context, w Wait, headSHA string, lo
 		return r.event(EventApproved, w), true
 	}
 	return EventData{}, false
+}
+
+// settled reports whether GitHub has finished with headSHA of w's PR: no check on it still runs. A failed read is not
+// settled.
+func (r *Runner) settled(ctx context.Context, w Wait, headSHA string, log *slog.Logger) bool {
+	checks, err := r.Pulls.Checks(ctx, w.Item.Repo, headSHA)
+	if err != nil {
+		log.Error("read checks of a waiting work item's PR", "err", err)
+		return false
+	}
+	_, running := checkVerdict(checks)
+	return len(running) == 0
 }
 
 // repliedThreads returns the threads of w's PR that a trusted person replied on with a comment not answered yet, none

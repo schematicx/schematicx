@@ -42,6 +42,7 @@ const NEEDS_YOU_TEXT: Record<NonNullable<WorkItem["waitingFor"]>, string> = {
   pr_merged: STATE_TEXT["needs-you"],
   person_approval: "Waiting for you to approve",
   person_reply: "Waiting for your reply",
+  pr_settled: "Waiting for its checks",
 };
 
 const stateText = (state: PrState, workItem: WorkItem) =>

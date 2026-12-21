@@ -160,7 +160,7 @@ merge: factory          # or person, the default
 
 | Setting | Meaning |
 |---|---|
-| `check` | The repository's check command, as a list of words. Stored only: the engine does not run it; the PR's GitHub checks are what `merge_pr` waits for. |
+| `check` | The repository's check command, as a list of words. Stored only: the engine does not run it; the PR's GitHub checks are what `merge_pr` reads, and while they run the engine holds the work item until they finish. |
 | `review` | `person_approval` (default): a trusted person approves the PR's head commit before `merge_pr` merges it. `none`: no approval is needed. A work item filed by a station's `create_issue` follows that tool's `approval` setting instead (see "Tool settings"). |
 | `merge` | `factory`: `merge_pr` may merge, when `may_merge` lists the repository too. `person` (default): a person merges every PR on GitHub. |
 
@@ -225,7 +225,7 @@ next: end
 4. GitHub can merge it now: not a draft, no conflicts with its base, its mergeability known, and a head commit to pin the merge to.
 5. Review: the work item's latest finished review run approved a head commit, and that commit is the PR's head now. A PR pushed to after the review is refused as needing a new review.
 6. Approval, when required (by the `create_issue` that filed the work item, else by `review` in `.factory/repo.yaml`): a trusted login other than the token's own approved the head commit, and no trusted login's latest verdict requests changes. Requested changes are refused; a missing approval ends the run held for `person_approval`, and once a person approves, a new run at the merge station calls `merge_pr` again.
-7. Checks: every completed check run on the head concluded `success`, `neutral` or `skipped`, every commit status is `success`, and none still runs; any other conclusion, such as `stale` or `cancelled`, counts as failed. Running checks are read again every 20 seconds for up to 3 minutes, within a 4-minute budget for the whole call, then refused, to call `merge_pr` again later.
+7. Checks: every completed check run on the head concluded `success`, `neutral` or `skipped`, every commit status is `success`, and none still runs; any other conclusion, such as `stale` or `cancelled`, counts as failed. The checks are read once: while any still runs, `merge_pr` refuses at once and the work item is held at the merge station with no agent running until they finish, then merge runs again (see "Check gate" in [engine.md](engine.md)).
 
 It then squash-merges, pinned to the reviewed head, and keeps the branch: `Merged pull request #<n> by squash; its branch is kept. Now call finish.` GitHub's `Base branch was modified` is retried up to 3 times, 3 seconds apart; any other refusal, such as a head pushed after the gates, is refused with GitHub's status and message. Each GitHub request gets 20 seconds. When the merge request gets no answer in that time, or a 5xx answer, `merge_pr` reads the PR once and answers that it merged, or that it was not merged and is still open or closed, or that its merge state could not be read. Every refusal is an error answer ending `Do not work around this.`; the run goes on, and the agent finishes explaining what stopped the merge. At the merge station, `finish` toward `end` is refused until the PR is merged: `cannot leave <Station> yet: pull request #<n> is not merged; call merge_pr first`, or, for a work item with no PR, `cannot leave <Station> yet: the work item has no pull request, so nothing is merged`, as reaching `end` from there closes the issue as completed.
 

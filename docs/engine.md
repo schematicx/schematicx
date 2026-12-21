@@ -217,12 +217,17 @@ the work item moves to the merge station again, and its next agent there calls `
 brings it back to the merge station too: `merge_pr` then refuses with the requested changes, and the station's rules
 send the work item back.
 
-**Check gate.** `merge_pr` reads the check runs and commit statuses on the reviewed head. A failed one refuses the
-merge. While some still run, it reads them again every 20 seconds, and after 3 minutes it refuses, naming the running
-checks, so the agent calls `merge_pr` again later. A whole `merge_pr` call answers within 4 minutes, under the station's
-300-second tool limit: the check wait ends early when only room for the merge is left, and no merge retry starts that the
-budget cannot hold. No checks at all count as green. The `check` in
-`.factory/repo.yaml` is stored only; the engine does not run it.
+**Check gate.** `merge_pr` reads the check runs and commit statuses on the reviewed head once and answers at once; it
+never waits for checks inside the call, whose answer the station cuts off after 300 seconds. Every check passed, or
+there are none: it merges. A failed one refuses the merge. Some still running: it refuses naming them and ends the run
+held for `pr_settled` with the merge station itself as its exit, so no agent runs while the checks do. Each wait pass
+reads the checks on the PR's head again, and once none runs, whether they passed or failed, the hold settles with
+`{ event: "settled" }` and the work item moves to the merge station again, whose next agent calls `merge_pr` again: it
+merges, or refuses the failed check, and the station's rules send the work item back to build. A merged PR settles the
+hold too. `pr_settled` is the engine's own hold for GitHub not having finished with the PR's head, not a `waits_for` a
+station can set. A whole `merge_pr` call answers within 4 minutes: every GitHub request it makes gives up after 20
+seconds, and no merge retry starts that the budget cannot hold. The `check` in `.factory/repo.yaml` is stored only; the
+engine does not run it.
 
 **Close-out at end.** At the merge station, `finish` toward `end` is refused while the PR is not merged, or when the
 work item has none. When a work item reaches `end` with its PR merged, in a factory with a merge station, whether

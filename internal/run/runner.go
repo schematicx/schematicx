@@ -244,11 +244,6 @@ type Runner struct {
 	// MergeRetryDelay is the wait before merge_pr retries a merge GitHub refused because the base branch moved; zero
 	// means DefaultMergeRetryDelay.
 	MergeRetryDelay time.Duration
-	// CheckPollInterval is how often merge_pr reads the checks on a PR's head while some still run; zero means
-	// DefaultCheckPollInterval.
-	CheckPollInterval time.Duration
-	// CheckWaitLimit is how long merge_pr waits for running checks before it refuses; zero means DefaultCheckWaitLimit.
-	CheckWaitLimit time.Duration
 	// MergePRLimit is how long one merge_pr call may take in all; zero means DefaultMergePRLimit.
 	MergePRLimit time.Duration
 	// GitHubRequestTimeout is how long each GitHub request merge_pr makes may take before it gives up; zero means

@@ -37,14 +37,14 @@ var mergePRTool = mcpTool{
 	call: callMergePR,
 }
 
-// DefaultMergePRLimit is how long one merge_pr call may take in all. It stays under the station's 300-second tool limit,
-// past which the call is aborted without an answer.
+// DefaultMergePRLimit is how long one merge_pr call, its merge retries included, may take in all. It stays under the
+// station's 300-second tool limit, past which the call is aborted without an answer.
 const DefaultMergePRLimit = 4 * time.Minute
 
 // errBudgetSpent is the cause of a merge_pr call's context ending at its time budget rather than with the run.
 var errBudgetSpent = errors.New("merge_pr's time budget is spent")
 
-// callMergePR keeps store calls on runCtx and every GitHub request and wait within the call's time budget.
+// callMergePR keeps store calls on runCtx and every GitHub request and retry wait within the call's time budget.
 func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
 	if !noArguments(args) {
 		return mergeRefused("merge_pr takes no arguments: it merges this work item's own pull request and no other"), nil
@@ -147,80 +147,37 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 			return s.holdForApproval(number), nil
 		}
 	}
-	refusal, err := s.awaitChecks(ctx, number, reviewed)
+	reqCtx, cancel = s.githubCtx(ctx)
+	checks, err := s.runner.Pulls.Checks(reqCtx, s.run.Repo, reviewed)
+	cancel()
 	if err != nil {
-		return ToolResult{}, err
+		return s.readFailed(ctx, err, fmt.Sprintf("the checks on pull request #%d", number),
+			fmt.Sprintf("merge_pr could not read the checks on pull request #%d", number))
 	}
-	if refusal != "" {
-		return mergeRefused(refusal), nil
+	failed, running := checkVerdict(checks)
+	if failed != "" {
+		return mergeRefused(fmt.Sprintf("the check %s failed on pull request #%d's head %s; it cannot merge", failed,
+			number, reviewed)), nil
+	}
+	if len(running) > 0 {
+		return s.holdUntilSettled(fmt.Sprintf("the checks on pull request #%d are still running (%s)", number,
+			strings.Join(running, ", "))), nil
 	}
 	return s.squashMerge(ctx, number, reviewed)
 }
 
-// DefaultCheckPollInterval is how often merge_pr reads the checks on a PR's head while some still run.
-const DefaultCheckPollInterval = 20 * time.Second
-
-// DefaultCheckWaitLimit is how long merge_pr waits for running checks on a PR's head before it refuses. With the merge
-// request and the read after it, it fits in DefaultMergePRLimit.
-const DefaultCheckWaitLimit = 3 * time.Minute
-
-// awaitChecks waits while a check on head of PR number runs, and answers why it must not merge: a failed check, checks
-// still running at the wait limit or when ctx's deadline leaves room only for the merge request and the read after
-// it, or checks that cannot be read; "" when every check passed or there are none.
-func (s ToolSet) awaitChecks(ctx context.Context, number int, head string) (string, error) {
-	interval := cmp.Or(s.runner.CheckPollInterval, DefaultCheckPollInterval)
-	wait := cmp.Or(s.runner.CheckWaitLimit, DefaultCheckWaitLimit)
-	if deadline, ok := ctx.Deadline(); ok {
-		wait = min(wait, time.Until(deadline)-2*s.githubTimeout())
-	}
-	limit := time.NewTimer(wait)
-	defer limit.Stop()
-	for {
-		reqCtx, cancel := s.githubCtx(ctx)
-		checks, err := s.runner.Pulls.Checks(reqCtx, s.run.Repo, head)
-		cancel()
-		if spent(ctx) {
-			return s.outOfTime(fmt.Sprintf("the checks on pull request #%d", number)), nil
+// checkVerdict is the name of the first failed check among checks, "" when none failed, and the names of those still
+// running.
+func checkVerdict(checks []github.Check) (failed string, running []string) {
+	for _, c := range checks {
+		if c.Failed && failed == "" {
+			failed = c.Name
 		}
-		if ctx.Err() != nil {
-			return "", ctx.Err()
-		}
-		if s.timedOut(ctx, err) {
-			return s.noAnswer(fmt.Sprintf("the checks on pull request #%d", number)), nil
-		}
-		if err != nil {
-			return fmt.Sprintf("merge_pr could not read the checks on pull request #%d: %s", number,
-				firstLine(err.Error(), err)), nil
-		}
-		var running []string
-		for _, c := range checks {
-			if c.Failed {
-				return fmt.Sprintf("the check %s failed on pull request #%d's head %s; it cannot merge", c.Name, number,
-					head), nil
-			}
-			if c.Pending {
-				running = append(running, c.Name)
-			}
-		}
-		if len(running) == 0 {
-			return "", nil
-		}
-		stillRunning := fmt.Sprintf("the checks on pull request #%d are still running (%s); call merge_pr again once "+
-			"they finish", number, strings.Join(running, ", "))
-		poll := time.NewTimer(interval)
-		select {
-		case <-ctx.Done():
-			poll.Stop()
-			if spent(ctx) {
-				return stillRunning, nil
-			}
-			return "", ctx.Err()
-		case <-limit.C:
-			poll.Stop()
-			return stillRunning, nil
-		case <-poll.C:
+		if c.Pending {
+			running = append(running, c.Name)
 		}
 	}
+	return failed, running
 }
 
 // requiresApproval reports whether a person must approve the work item's PR before it merges. The create_issue
@@ -456,6 +413,25 @@ func (s ToolSet) holdForApproval(number int) ToolResult {
 	}
 	return ToolResult{Text: fmt.Sprintf("Not merged yet: %s. It merges once a person approves it on GitHub. The run is "+
 		"over and the work item waits for the approval: end your turn without another tool call.", why)}
+}
+
+// holdUntilSettled ends the run held until GitHub has finished with the PR's head, as why says it has not, its exit the
+// station itself, so a new run there calls merge_pr again once it has. No agent waits out the checks inside a tool
+// call, whose answer the station cuts off after 300 seconds.
+func (s ToolSet) holdUntilSettled(why string) ToolResult {
+	box, ok := s.runner.finishBox(s.run.ID)
+	if !ok {
+		return runEnded
+	}
+	f := Finish{
+		Summary: withNextLine(why+"; merge runs again once GitHub has finished.", s.station.Name),
+		Short:   "waits for GitHub", Next: s.station.Name, HoldFor: WaitPRSettled,
+	}
+	if !box.set(f) {
+		return runEnded
+	}
+	return mergeRefused(why + ". The run is over and the work item waits until GitHub has finished, then merge runs " +
+		"again: end your turn without another tool call")
 }
 
 // holdExit is the outcome and station a work item held for a hand merge at station moves to once merged: its one

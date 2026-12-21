@@ -13,7 +13,7 @@ import (
 func hangingMerge(t *testing.T, path string) (fixture, *mergeGitHub) {
 	t.Helper()
 	gh := &mergeGitHub{hangs: map[string]bool{path: true}}
-	f := checksFixture(t, gh, time.Minute)
+	f := checksFixture(t, gh)
 	f.runner.GitHubRequestTimeout = 50 * time.Millisecond
 	return f, gh
 }
@@ -79,7 +79,7 @@ func TestMergePR_AnswersWhenReadingAGateHangs(t *testing.T) {
 func lostMergeFixture(t *testing.T, lost lostMerge) (fixture, *mergeGitHub) {
 	t.Helper()
 	gh := &mergeGitHub{mergeLost: lost}
-	f := checksFixture(t, gh, time.Minute)
+	f := checksFixture(t, gh)
 	f.runner.GitHubRequestTimeout = 50 * time.Millisecond
 	return f, gh
 }
@@ -158,7 +158,7 @@ func TestMergePR_ReportsTheMergeStateUnreadWhenTheMergeAndTheReadAfterItHang(t *
 func TestMergePR_AnswersABaseModifiedRefusalWhenTheBudgetCannotHoldARetry(t *testing.T) {
 	// Given GitHub refuses every merge of PR #5 as base modified, and a budget too short for another request
 	gh := &mergeGitHub{merges: []mergeReply{{405, "Base branch was modified. Review and try the merge again."}}}
-	f := checksFixture(t, gh, time.Minute)
+	f := checksFixture(t, gh)
 	f.runner.MergeRetryDelay = time.Second
 	f.runner.GitHubRequestTimeout = 500 * time.Millisecond
 	f.runner.MergePRLimit = 2 * time.Second
@@ -209,7 +209,7 @@ func TestMergePR_AnswersPlainlyWhenTheBudgetRunsOutDuringARead(t *testing.T) {
 func TestMergePR_ReportsMergedWhenGitHubAppliedTheMergeBehindA504(t *testing.T) {
 	// Given GitHub merges pull request #5 but answers the merge request with 504 Gateway Timeout
 	gh := &mergeGitHub{merges: []mergeReply{{http.StatusGatewayTimeout, "Gateway Timeout"}}, appliedBehind5xx: true}
-	f := checksFixture(t, gh, time.Minute)
+	f := checksFixture(t, gh)
 
 	// When the agent calls merge_pr
 	answer := callMergePR(t, f, 5, "{}")
@@ -224,7 +224,7 @@ func TestMergePR_ReportsMergedWhenGitHubAppliedTheMergeBehindA504(t *testing.T) 
 func TestMergePR_ReportsStillOpenWhenGitHubAnswersTheMergeWithA502(t *testing.T) {
 	// Given GitHub answers the merge request of pull request #5 with 502 Bad Gateway and does not merge it
 	gh := &mergeGitHub{merges: []mergeReply{{http.StatusBadGateway, "Bad Gateway"}}}
-	f := checksFixture(t, gh, time.Minute)
+	f := checksFixture(t, gh)
 
 	// When the agent calls merge_pr
 	answer := callMergePR(t, f, 5, "{}")
@@ -244,7 +244,7 @@ func TestMergePR_AsksNoRetryWhenTheBudgetCannotHoldTheReadAfterIt(t *testing.T) 
 		{http.StatusMethodNotAllowed, "Base branch was modified. Review and try the merge again."},
 		{http.StatusOK, "Pull Request successfully merged"},
 	}}
-	f := checksFixture(t, gh, time.Minute)
+	f := checksFixture(t, gh)
 	f.runner.MergeRetryDelay = 500 * time.Millisecond
 	f.runner.GitHubRequestTimeout = 600 * time.Millisecond
 	f.runner.MergePRLimit = 1500 * time.Millisecond
@@ -266,7 +266,7 @@ func TestMergePR_AsksNoRetryWhenTheBudgetCannotHoldTheReadAfterIt(t *testing.T) 
 func TestMergePR_AsksNoMergeWhenTheBudgetCannotHoldTheReadAfterIt(t *testing.T) {
 	// Given checks that pass and a budget shorter than a merge request and the read of the merge state after it
 	gh := &mergeGitHub{}
-	f := checksFixture(t, gh, time.Minute)
+	f := checksFixture(t, gh)
 	f.runner.GitHubRequestTimeout = time.Second
 	f.runner.MergePRLimit = 1500 * time.Millisecond
 

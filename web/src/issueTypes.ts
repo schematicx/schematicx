@@ -115,7 +115,7 @@ export interface WorkItem {
   stations: Record<string, StationView>;
   waitingOn?: "person" | "github";
   /** What a work item held on GitHub waits for on `waitingPr`; absent when it is not held there. */
-  waitingFor?: "pr_merged" | "person_approval" | "person_reply";
+  waitingFor?: "pr_merged" | "person_approval" | "person_reply" | "pr_settled";
   waitingPr?: number;
   question?: string;
   /** The number of the work item's code pull request. */
