@@ -51,19 +51,19 @@ const (
 	RefusedNoChanges
 )
 
-// Refusal is an edit refused before anything is copied or written; Message names the rule broken.
-type Refusal struct {
+// RefusalError is an edit refused before anything is copied or written; Message names the rule broken.
+type RefusalError struct {
 	Kind    RefusalKind
 	Message string
 }
 
-func (r *Refusal) Error() string { return r.Message }
+func (r *RefusalError) Error() string { return r.Message }
 
 var factoryKey = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // Check applies edit to a temporary copy of the definition folder and answers the problems definition.Read and
 // definition.CheckRepos find there, in every factory, possibly none. It never writes to the definition folder, and the
-// copy is removed whatever the outcome. An edit that breaks a rule answers a *Refusal before any copy is made.
+// copy is removed whatever the outcome. An edit that breaks a rule answers a *RefusalError before any copy is made.
 // Recreates FactoryEdits.validate of the Kotlin application.
 func (e *Editor) Check(key string, edit Edit) ([]EditProblem, error) {
 	if err := e.refuse(key, edit); err != nil {
@@ -81,7 +81,7 @@ func (e *Editor) Check(key string, edit Edit) ([]EditProblem, error) {
 		return nil, fmt.Errorf("check edit of factory %s: %w", key, err)
 	}
 	def, err := definition.Read(temp)
-	var problems definition.Problems
+	var problems definition.ProblemErrors
 	switch {
 	case errors.As(err, &problems):
 	case err != nil:
@@ -99,7 +99,7 @@ func (e *Editor) Check(key string, edit Edit) ([]EditProblem, error) {
 func (e *Editor) refuse(key string, edit Edit) error {
 	if info, err := os.Stat(filepath.Join(e.dir, "factories", key)); !factoryKey.MatchString(key) || err != nil ||
 		!info.IsDir() {
-		return &Refusal{
+		return &RefusalError{
 			Kind:    RefusedUnknownFactory,
 			Message: fmt.Sprintf("unknown factory '%s': the definition folder has no factories/%s", key, key),
 		}
@@ -112,7 +112,7 @@ func (e *Editor) refuse(key string, edit Edit) error {
 	paths = append(paths, edit.Deletes...)
 	for _, p := range paths {
 		if !isInside(p, folder) {
-			return &Refusal{
+			return &RefusalError{
 				Kind: RefusedPathOutside,
 				Message: fmt.Sprintf("the path '%s' is outside factories/%s/: an edit may only touch files inside that folder",
 					p, key),
@@ -121,7 +121,7 @@ func (e *Editor) refuse(key string, edit Edit) error {
 	}
 	for _, p := range edit.Deletes {
 		if info, err := os.Stat(e.live(p)); err != nil || !info.Mode().IsRegular() {
-			return &Refusal{
+			return &RefusalError{
 				Kind:    RefusedNotAFile,
 				Message: fmt.Sprintf("the path '%s' is not a file of the factory, so it cannot be deleted", p),
 			}
@@ -129,11 +129,11 @@ func (e *Editor) refuse(key string, edit Edit) error {
 	}
 	for _, c := range edit.Changes {
 		if info, err := os.Stat(e.live(c.Path)); err == nil && info.IsDir() {
-			return &Refusal{Kind: RefusedNotAFile, Message: fmt.Sprintf("the path '%s' is a folder, not a file", c.Path)}
+			return &RefusalError{Kind: RefusedNotAFile, Message: fmt.Sprintf("the path '%s' is a folder, not a file", c.Path)}
 		}
 	}
 	if len(edit.Deletes) == 0 && !slices.ContainsFunc(edit.Changes, e.differsFromLive) {
-		return &Refusal{
+		return &RefusalError{
 			Kind:    RefusedNoChanges,
 			Message: fmt.Sprintf("the edit changes nothing: every file already matches factories/%s/", key),
 		}

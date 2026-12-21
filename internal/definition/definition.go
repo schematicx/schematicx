@@ -128,10 +128,10 @@ func (p Problem) String() string {
 	return p.File + ": " + p.Key + ": " + p.Message
 }
 
-// Problems is every fault found in a definition, in file order. Read returns it as its error.
-type Problems []Problem
+// ProblemErrors is every fault found in a definition, in file order. Read returns it as its error.
+type ProblemErrors []Problem
 
-func (ps Problems) Error() string {
+func (ps ProblemErrors) Error() string {
 	lines := make([]string, len(ps))
 	for i, p := range ps {
 		lines[i] = p.String()
@@ -178,7 +178,7 @@ func (f Factory) SubissueDone() string {
 
 var kebabCase = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
-// Read loads every factory under dir/factories. A fault in the definition files comes back as a Problems error
+// Read loads every factory under dir/factories. A fault in the definition files comes back as a ProblemErrors error
 // holding every fault across all files; any other error means the folder itself could not be read.
 func Read(dir string) (Definition, error) {
 	factoriesDir := filepath.Join(dir, "factories")
@@ -203,7 +203,7 @@ func Read(dir string) (Definition, error) {
 
 type reader struct {
 	dir      string
-	problems Problems
+	problems ProblemErrors
 }
 
 func (r *reader) add(file, key, message string) {
@@ -462,8 +462,8 @@ func scheduleProblem(text string) string {
 
 // CheckRepos refuses a starts_on repo that the server does not serve; served is the GitHub owner/repo of each served
 // repository, matched case-insensitively.
-func CheckRepos(def Definition, served []string) Problems {
-	var problems Problems
+func CheckRepos(def Definition, served []string) ProblemErrors {
+	var problems ProblemErrors
 	for _, factory := range def.Factories {
 		for _, station := range factory.Stations {
 			for _, repo := range station.StartsOn.Repos {

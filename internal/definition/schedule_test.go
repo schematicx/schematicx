@@ -50,7 +50,7 @@ func TestRead_RefusesABadScheduleWithItsMessage(t *testing.T) {
 			_, err := definition.Read(dir)
 
 			// Then exactly one problem names starts_on.schedule with the message
-			var problems definition.Problems
+			var problems definition.ProblemErrors
 			if !errors.As(err, &problems) || len(problems) != 1 {
 				t.Fatalf("Read error = %v, want exactly one problem", err)
 			}
@@ -92,7 +92,7 @@ func TestRead_RefusesReposWithoutASchedule(t *testing.T) {
 	_, err := definition.Read(dir)
 
 	// Then exactly one problem names starts_on.repos
-	var problems definition.Problems
+	var problems definition.ProblemErrors
 	if !errors.As(err, &problems) || len(problems) != 1 {
 		t.Fatalf("Read error = %v, want exactly one problem", err)
 	}
