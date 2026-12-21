@@ -48,7 +48,7 @@ export const STATE_START: Record<AllowState, Start> = {
 const MAX_DAYS = 365;
 
 /** A number-of-days box for a custom length. */
-function CustomDays({ days, setDays, now, focus }: { days: number; setDays: (d: number) => void; now: number; focus: boolean }) {
+function CustomDays({ days, setDays, setValid, now, focus }: { days: number; setDays: (d: number) => void; setValid: (valid: boolean) => void; now: number; focus: boolean }) {
   const [text, setText] = useState(String(days));
   return (
     <div className="allow-custom">
@@ -64,8 +64,10 @@ function CustomDays({ days, setDays, now, focus }: { days: number; setDays: (d: 
         autoFocus={focus}
         onChange={(e) => {
           setText(e.target.value);
-          const n = Math.round(Number(e.target.value));
-          if (n >= 1 && n <= MAX_DAYS) setDays(n);
+          const n = Number(e.target.value);
+          const valid = /^\s*\d+\s*$/.test(e.target.value) && n >= 1 && n <= MAX_DAYS;
+          setValid(valid);
+          if (valid) setDays(n);
         }}
       />
       <span className="allow-custom-unit">days</span>
@@ -75,7 +77,7 @@ function CustomDays({ days, setDays, now, focus }: { days: number; setDays: (d: 
 }
 
 /** How long the connection lasts: four presets and Custom. */
-function Expiry({ days, setDays, now, startCustom }: { days: number; setDays: (d: number) => void; now: number; startCustom: boolean }) {
+function Expiry({ days, setDays, setValid, now, startCustom }: { days: number; setDays: (d: number) => void; setValid: (valid: boolean) => void; now: number; startCustom: boolean }) {
   const [custom, setCustom] = useState(startCustom);
   return (
     <div className="allow-exp">
@@ -95,6 +97,7 @@ function Expiry({ days, setDays, now, startCustom }: { days: number; setDays: (d
               data-testid={`allow-expiry-${d}`}
               onClick={() => {
                 setCustom(false);
+                setValid(true);
                 setDays(d);
               }}
             >
@@ -102,11 +105,14 @@ function Expiry({ days, setDays, now, startCustom }: { days: number; setDays: (d
             </button>
           );
         })}
-        <button type="button" role="radio" aria-checked={custom} className={`allow-seg-item${custom ? " on" : ""}`} data-testid="allow-expiry-custom" onClick={() => setCustom(true)}>
+        <button type="button" role="radio" aria-checked={custom} className={`allow-seg-item${custom ? " on" : ""}`} data-testid="allow-expiry-custom" onClick={() => {
+            setCustom(true);
+            setValid(true);
+          }}>
           Custom
         </button>
       </div>
-      {custom && <CustomDays days={days} setDays={setDays} now={now} focus={!startCustom} />}
+      {custom && <CustomDays days={days} setDays={setDays} setValid={setValid} now={now} focus={!startCustom} />}
     </div>
   );
 }
@@ -205,6 +211,7 @@ export function AllowCard({ state = "none", app, redirect, defaultName, now, onA
   const [adding, setAdding] = useState(start.adding ?? false);
   const [name, setName] = useState(defaultName);
   const [days, setDays] = useState<number>(start.customDays ?? DEFAULT_EXPIRY_DAYS);
+  const [daysValid, setDaysValid] = useState(true);
   const [answer, setAnswer] = useState<"allowed" | "denied" | null>(state === "allowed" || state === "denied" ? state : null);
   const [sending, setSending] = useState(false);
 
@@ -338,13 +345,13 @@ export function AllowCard({ state = "none", app, redirect, defaultName, now, onA
         )}
       </div>
 
-      <Expiry days={days} setDays={setDays} now={now} startCustom={start.customDays !== undefined} />
+      <Expiry days={days} setDays={setDays} setValid={setDaysValid} now={now} startCustom={start.customDays !== undefined} />
 
       <div className="allow-buttons">
         <button type="button" className="allow-deny" data-testid="allow-deny" disabled={sending} onClick={() => void answerWith("denied")}>
           Deny
         </button>
-        <button type="button" className="token-continue allow-allow" data-testid="allow-allow" disabled={names.length === 0 || sending} onClick={() => void answerWith("allowed")}>
+        <button type="button" className="token-continue allow-allow" data-testid="allow-allow" disabled={names.length === 0 || !daysValid || sending} onClick={() => void answerWith("allowed")}>
           {allowLabel}
         </button>
       </div>

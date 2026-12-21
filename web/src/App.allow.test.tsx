@@ -175,3 +175,33 @@ test("Given a request with Read and write picked When the page moves to another 
   expect(((await screen.findByTestId("allow-allow")) as HTMLButtonElement).disabled).toBe(true);
   expect(posted).toEqual([]);
 });
+
+test.each(["0", "", "1.5", "366"])("Given 90 days picked When Custom holds %j Then Allow is disabled", async (typed) => {
+  // Given a live request with Read picked and 90 days chosen
+  openAllow({ status: 200, body: REQUEST });
+  fireEvent.click(await screen.findByTestId("allow-level-read"));
+  fireEvent.click(screen.getByTestId("allow-expiry-90"));
+
+  // When Custom is chosen and the days box holds a number of days that can't be used
+  fireEvent.click(screen.getByTestId("allow-expiry-custom"));
+  fireEvent.change(screen.getByTestId("allow-custom-days"), { target: { value: typed } });
+
+  // Then Allow cannot be clicked
+  expect((screen.getByTestId("allow-allow") as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("Given 90 days picked When Custom holds 120 and Allow is clicked Then 120 days are posted", async () => {
+  // Given a live request with Read picked and 90 days chosen
+  const { posted } = openAllow({ status: 200, body: REQUEST });
+  fireEvent.click(await screen.findByTestId("allow-level-read"));
+  fireEvent.click(screen.getByTestId("allow-expiry-90"));
+
+  // When Custom holds 120 and the owner allows
+  fireEvent.click(screen.getByTestId("allow-expiry-custom"));
+  fireEvent.change(screen.getByTestId("allow-custom-days"), { target: { value: "120" } });
+  fireEvent.click(screen.getByTestId("allow-allow"));
+
+  // Then the posted expiry is 120 days
+  await screen.findByTestId("allow-allowed");
+  expect(posted).toEqual([expect.objectContaining({ days: 120 })]);
+});
