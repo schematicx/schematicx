@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -110,6 +111,31 @@ func (s *Store) SetLastTick(ctx context.Context, factory, station, repo string, 
 	})
 	if err != nil {
 		return fmt.Errorf("set last tick of %s on %s in %s: %w", station, repo, factory, err)
+	}
+	return nil
+}
+
+// SetIssueText stores text as the work item letter-number's issue title and body, for its next run; a queued run is
+// marked as starting from updated issue text. An unknown work item answers ErrNotFound.
+func (s *Store) SetIssueText(ctx context.Context, letter string, number int, text run.IssueText) error {
+	ref := workitem.Ref(letter, number)
+	letter = workitem.NormalLetter(letter)
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("set issue text of %s: %w", ref, err)
+	}
+	_, err = New(tx).WorkItemIDByRef(ctx, WorkItemIDByRefParams{Letter: letter, Number: int64(number)})
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	if err == nil {
+		err = updateIssueText(ctx, New(tx), letter, number, text.Title, text.Body)
+	}
+	if err != nil {
+		return errors.Join(fmt.Errorf("set issue text of %s: %w", ref, err), tx.Rollback())
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("set issue text of %s: commit: %w", ref, err)
 	}
 	return nil
 }

@@ -27,7 +27,8 @@ var listWorkItemsSchema = json.RawMessage(`{"type":"object","properties":{` +
 	`},"additionalProperties":false}`)
 
 const getWorkItemDescription = "Read one work item by its ref (such as G-12): its station and state, its runs, its " +
-	"pull request with its state and head, the CI state on that head, and the last review's outcome and reviewed head."
+	"pull request with its state and head, the CI state on that head, the last review's outcome and reviewed head, " +
+	"and its history: what connections did to it through write tools, each with the connection's name and reason."
 
 const refSchema = `"ref":{"type":"string","description":"The work item's ref, its letter and number, such as G-12."}`
 
@@ -166,6 +167,16 @@ type workItemAnswer struct {
 	PullRequest *pullRequest   `json:"pullRequest,omitempty"`
 	CI          *ciState       `json:"ci,omitempty"`
 	LastReview  *reviewOutcome `json:"lastReview,omitempty"`
+	History     []historyEntry `json:"history"`
+}
+
+type historyEntry struct {
+	At         string          `json:"at"`
+	Connection string          `json:"connection"`
+	Action     string          `json:"action"`
+	Reason     string          `json:"reason"`
+	Detail     json.RawMessage `json:"detail,omitempty"`
+	Text       string          `json:"text"`
 }
 
 type runListed struct {
@@ -223,6 +234,10 @@ func callGetWorkItem(ctx context.Context, o *Oversight, args json.RawMessage) (r
 	if err != nil {
 		return run.ToolResult{}, fmt.Errorf("get work item: %w", err)
 	}
+	history, err := o.workItems.WorkItemHistory(ctx, letter, number)
+	if err != nil {
+		return run.ToolResult{}, fmt.Errorf("get work item: %w", err)
+	}
 	item := store.WorkItemRun{Item: d.Item, Run: d.Run, WaitFor: d.WaitFor, PR: d.PR}
 	a := workItemAnswer{
 		Ref: d.Item.Ref(), Floor: d.Item.Factory, Repo: d.Item.Repo, Issue: d.Item.Issue, Title: d.Item.Title,
@@ -232,6 +247,13 @@ func callGetWorkItem(ctx context.Context, o *Oversight, args json.RawMessage) (r
 		a.Runs = append(a.Runs, runListed{
 			Station: r.Station, Number: r.Number, Status: string(r.Status), StartedAt: formatTime(r.StartedAt),
 			EndedAt: formatTime(r.EndedAt),
+		})
+	}
+	a.History = make([]historyEntry, 0, len(history))
+	for _, h := range history {
+		a.History = append(a.History, historyEntry{
+			At: formatTime(h.At), Connection: h.Connection, Action: h.Action, Reason: h.Reason, Detail: h.Detail,
+			Text: h.Text(),
 		})
 	}
 	if d.PR != nil {

@@ -14,9 +14,11 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/workitem"
 )
 
-// Store reads the work items, their runs and the activity feed; *store.Store is one.
+// Store reads the work items, their runs, history and the activity feed, and adds to a work item's history;
+// *store.Store is one.
 type Store interface {
 	// ListWorkItemsWithRuns lists every work item with its latest main-line run.
 	ListWorkItemsWithRuns(ctx context.Context) ([]store.WorkItemRun, error)
@@ -28,6 +30,20 @@ type Store interface {
 	AgentRun(ctx context.Context, letter string, number int, station string, agentNumber int) (store.AgentRun, error)
 	// Activity answers the newest limit events at or after since, and whether older ones were cut.
 	Activity(ctx context.Context, since *time.Time, limit int) ([]activity.Event, bool, error)
+	// WorkItemHistory lists what connections did to a work item, oldest first.
+	WorkItemHistory(ctx context.Context, letter string, number int) ([]workitem.HistoryEntry, error)
+	// AddWorkItemHistory adds h to a work item's history.
+	AddWorkItemHistory(ctx context.Context, letter string, number int, h workitem.HistoryEntry) error
+}
+
+// Runner retries work items and rereads their issues; *run.Runner is one.
+type Runner interface {
+	// Retry queues a new run of a work item whose latest run failed, with note for its agent; any other answers
+	// run.ErrNotRetryable, and an unknown work item an error wrapping store.ErrNotFound.
+	Retry(ctx context.Context, letter string, number int, note string) error
+	// RefreshIssue rereads a work item's issue from GitHub and stores it for its next run, reporting whether it
+	// changed. It answers run.ErrNoIssue, run.ErrIssueUnreadable or store.ErrNotFound when it cannot.
+	RefreshIssue(ctx context.Context, letter string, number int) (bool, error)
 }
 
 // Pulls reads a pull request and the checks on a commit from GitHub; *github.Client is one.
@@ -45,10 +61,11 @@ type Tool struct {
 	// Writes is whether the tool changes the factory rather than only reading it.
 	Writes bool
 	call   func(ctx context.Context, o *Oversight, args json.RawMessage) (run.ToolResult, error)
+	write  writeCall
 }
 
 // Available reports whether the tool can be called yet; only available tools can be granted to a connection.
-func (t Tool) Available() bool { return t.call != nil }
+func (t Tool) Available() bool { return t.call != nil || t.write != nil }
 
 var noArguments = json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)
 
@@ -68,10 +85,13 @@ var catalogue = []Tool{
 	{Name: "get_work_item", Description: getWorkItemDescription, InputSchema: getWorkItemSchema, call: callGetWorkItem},
 	{Name: "read_run", Description: readRunDescription, InputSchema: readRunSchema, call: callReadRun},
 	{Name: "activity", Description: activityDescription, InputSchema: activitySchema, call: callActivity},
-	{Name: "retry", Description: "Run a failed work item again.", InputSchema: noArguments, Writes: true},
+	{Name: "retry", Description: retryDescription, InputSchema: retrySchema, Writes: true, write: callRetry},
 	{Name: "reply", Description: "Answer an agent waiting for the person.", InputSchema: noArguments, Writes: true},
 	{Name: "stop_run", Description: "Stop a running agent.", InputSchema: noArguments, Writes: true},
-	{Name: "refresh_issue", Description: "Read a work item's issue from GitHub again.", InputSchema: noArguments, Writes: true},
+	{
+		Name: "refresh_issue", Description: refreshIssueDescription, InputSchema: refreshIssueSchema, Writes: true,
+		write: callRefreshIssue,
+	},
 	{Name: "end_work_item", Description: "Move a work item to End.", InputSchema: noArguments, Writes: true},
 	{
 		Name: "grant_review_round", Description: "Allow one more review round for a work item.",
@@ -91,28 +111,31 @@ func Grantable(name string) bool {
 	return i >= 0 && catalogue[i].Available()
 }
 
-// Oversight answers the factory tools from the store, the definition and GitHub.
+// Oversight answers the factory tools from the store, the definition, GitHub and the runner.
 type Oversight struct {
 	workItems  Store
 	definition *definition.Holder
 	pulls      Pulls
+	runner     Runner
+	now        func() time.Time
 }
 
-// New returns the factory tools reading work items from workItems, factories from def and pull requests from pulls;
-// a nil pulls is GitHub that cannot be read.
-func New(workItems Store, def *definition.Holder, pulls Pulls) *Oversight {
-	return &Oversight{workItems: workItems, definition: def, pulls: pulls}
+// New returns the factory tools reading work items from workItems, factories from def and pull requests from pulls,
+// and retrying through runner; a nil pulls is GitHub that cannot be read. now stamps history entries.
+func New(workItems Store, def *definition.Holder, pulls Pulls, runner Runner, now func() time.Time) *Oversight {
+	return &Oversight{workItems: workItems, definition: def, pulls: pulls, runner: runner, now: now}
 }
 
 // ToolSet is the factory tools one connection was given.
 type ToolSet struct {
-	oversight *Oversight
-	granted   []string
+	oversight  *Oversight
+	connection string
+	granted    []string
 }
 
-// For returns the tools named granted.
-func (o *Oversight) For(granted []string) ToolSet {
-	return ToolSet{oversight: o, granted: slices.Clone(granted)}
+// For returns the tools named granted to the connection named connection, whose name its writes record.
+func (o *Oversight) For(connection string, granted []string) ToolSet {
+	return ToolSet{oversight: o, connection: connection, granted: slices.Clone(granted)}
 }
 
 // List returns the granted tools.
@@ -132,6 +155,9 @@ func (s ToolSet) Call(ctx context.Context, name string, args json.RawMessage) (r
 	i := slices.IndexFunc(catalogue, func(t Tool) bool { return t.Name == name })
 	if i < 0 || !catalogue[i].Available() || !slices.Contains(s.granted, name) {
 		return run.ToolResult{Text: fmt.Sprintf("This connection was not given the tool %s.", name), IsError: true}, nil
+	}
+	if t := catalogue[i]; t.write != nil {
+		return s.callWrite(ctx, t, args)
 	}
 	return catalogue[i].call(ctx, s.oversight, args)
 }

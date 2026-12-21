@@ -280,5 +280,5 @@ func (a *api) factoryMCP(w http.ResponseWriter, r *http.Request) {
 		a.internalError(w, r, err)
 		return
 	}
-	a.serveMCP(w, r, a.oversight.For(conn.Tools))
+	a.serveMCP(w, r, a.oversight.For(conn.Name, conn.Tools))
 }

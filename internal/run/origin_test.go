@@ -89,7 +89,7 @@ func TestRetry_KeepsTheFirstBranchNameAfterTheTitleIsEdited(t *testing.T) {
 	seen := readLines(t, seenPath)
 
 	// When G-1 is retried and the runner runs once more
-	if err := f.runner.Retry(t.Context(), "G", 1); err != nil {
+	if err := f.runner.Retry(t.Context(), "G", 1, ""); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 	if err := f.runner.RunOnce(t.Context()); err != nil {

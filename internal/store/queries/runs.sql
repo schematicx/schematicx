@@ -213,13 +213,22 @@ WHERE work_item_id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run
 ORDER BY comment_id;
 
 -- name: QueuedRunResume :one
-SELECT runs.session_id, runs.resume_prompt, runs.issue_updated FROM runs
+SELECT runs.session_id, runs.resume_prompt, runs.issue_updated, runs.retry_note FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE work_items.letter = ? AND work_items.number = ? AND runs.status = 'queued' AND runs.parent_run_id IS NULL
 ORDER BY runs.id DESC LIMIT 1;
 
 -- name: MarkQueuedRunIssueUpdated :execrows
 UPDATE runs SET issue_updated = 1
+WHERE id = (
+    SELECT runs.id FROM runs
+    JOIN work_items ON work_items.id = runs.work_item_id
+    WHERE work_items.letter = ? AND work_items.number = ? AND runs.status = 'queued' AND runs.parent_run_id IS NULL
+    ORDER BY runs.id DESC LIMIT 1
+);
+
+-- name: SetQueuedRunRetryNote :execrows
+UPDATE runs SET retry_note = ?
 WHERE id = (
     SELECT runs.id FROM runs
     JOIN work_items ON work_items.id = runs.work_item_id

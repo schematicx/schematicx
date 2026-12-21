@@ -223,7 +223,7 @@ func TestRetry_StartsTheRetriedRunWithTheSameHandoffAsTheFailedRun(t *testing.T)
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
-	if err := f.runner.Retry(t.Context(), "G", 1); err != nil {
+	if err := f.runner.Retry(t.Context(), "G", 1, ""); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 
