@@ -89,7 +89,7 @@ func TestRunOnce_KeepsThePreviousDefinitionWhenTheChangedOneHasProblems(t *testi
 		t.Errorf("logs = %q, want %q naming the missing station", logs, want)
 	}
 	want := []visit{{Station: "implement", Number: 1, Status: run.Done, Next: run.End}}
-	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 }
@@ -112,7 +112,7 @@ func TestRunOnce_MovesOnTheRouteChangedOnDiskAfterOnePollPass(t *testing.T) {
 		{Station: "implement", Number: 1, Status: run.Done, Next: "review"},
 		{Station: "review", Number: 1, Status: run.Done, Next: run.End},
 	}
-	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 }

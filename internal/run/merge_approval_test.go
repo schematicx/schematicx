@@ -192,7 +192,7 @@ func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhichThenMerges
 
 	// Then G-1 went back to implement under a new agent, and PR #5 merged pinned to abc
 	var implement []visit
-	for _, v := range visitsOf(t, f, "G", 1) {
+	for _, v := range visitsOf(t, f, 1) {
 		if v.Station == "implement" {
 			implement = append(implement, v)
 		}

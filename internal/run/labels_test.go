@@ -135,7 +135,7 @@ func TestRunOnce_AFailingLabelerStillMovesTheWorkItemAndRunsItsNextAgent(t *test
 		{Station: "a", Number: 1, Status: run.Done, Next: "b"},
 		{Station: "b", Number: 1, Status: run.Done, Next: run.End},
 	}
-	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 	if d := detail(t, f.store); d.Item.Station != "b" {

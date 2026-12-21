@@ -98,7 +98,10 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if stall != nil {
 		_, _ = w.Write([]byte(`[{"number": 7, "title": "Iss`))
-		w.(http.Flusher).Flush()
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		select {
 		case <-stall:
 		case <-r.Context().Done():
@@ -254,7 +257,12 @@ func newPoller(t *testing.T, fake *fakeGitHub) pollFixture {
 
 func (f pollFixture) issues(t *testing.T) []int {
 	t.Helper()
-	items, err := f.store.ListWorkItems(t.Context())
+	return f.issuesIn(t.Context(), t)
+}
+
+func (f pollFixture) issuesIn(ctx context.Context, t *testing.T) []int {
+	t.Helper()
+	items, err := f.store.ListWorkItems(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -630,7 +638,7 @@ func TestPollOnce_CallsAfterPassAtTheEndOfAGoodPoll(t *testing.T) {
 	// Given a poller over a fake GitHub with one labelled issue and an AfterPass hook that counts the issues it sees
 	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}})
 	var seen [][]int
-	f.poller.AfterPass = func(context.Context) { seen = append(seen, f.issues(t)) }
+	f.poller.AfterPass = func(ctx context.Context) { seen = append(seen, f.issuesIn(ctx, t)) }
 
 	// When polling once
 	if err := f.poller.PollOnce(t.Context()); err != nil {

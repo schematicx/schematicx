@@ -284,7 +284,7 @@ func (a *api) editFactory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) editFailed(w http.ResponseWriter, r *http.Request, err error) {
-	var refusal *factoryedit.Refusal
+	var refusal *factoryedit.RefusalError
 	var openEdit *factoryedit.OpenEditError
 	var writeErr *factoryedit.WriteError
 	var pushErr *factoryedit.PushError

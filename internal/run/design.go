@@ -85,7 +85,7 @@ func (f designFetcher) fetchAll(ctx context.Context, body string) (written []str
 
 // prepare makes the design folder and lists it in the info/exclude git reads for the worktree.
 func (f designFetcher) prepare(ctx context.Context) error {
-	if err := os.MkdirAll(filepath.Join(f.worktree, designDir), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(f.worktree, designDir), 0o750); err != nil {
 		return fmt.Errorf("could not make the design folder: %w", err)
 	}
 	out, err := git(ctx, f.worktree, "rev-parse", "--git-path", "info/exclude")
@@ -104,7 +104,7 @@ func (f designFetcher) prepare(ctx context.Context) error {
 
 func excludeDesignDir(exclude string) error {
 	pattern := "/" + designDir + "/"
-	data, err := os.ReadFile(exclude)
+	data, err := os.ReadFile(exclude) //nolint:gosec // exclude is the info/exclude path git reports for the worktree, not outside input
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -114,10 +114,10 @@ func excludeDesignDir(exclude string) error {
 	if len(data) > 0 && !bytes.HasSuffix(data, []byte("\n")) {
 		pattern = "\n" + pattern
 	}
-	if err := os.MkdirAll(filepath.Dir(exclude), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(exclude), 0o750); err != nil {
 		return err
 	}
-	file, err := os.OpenFile(exclude, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	file, err := os.OpenFile(exclude, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // exclude is the info/exclude path git reports for the worktree, not outside input
 	if err != nil {
 		return err
 	}

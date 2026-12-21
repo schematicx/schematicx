@@ -118,7 +118,7 @@ func assertHeld(t *testing.T, f fixture) {
 	t.Helper()
 	d := detail(t, f.store)
 	want := []visit{{Station: "review", Number: 1, Status: run.Done, Next: "deploy"}}
-	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 	if d.Item.Station != "review" || d.WaitFor != run.WaitPRMerged {
@@ -301,7 +301,7 @@ func TestCheckWaits_ARestartedRunnerSettlesAWaitStoredBeforeTheRestart(t *testin
 		{Station: "review", Number: 1, Status: run.Done, Next: "deploy"},
 		{Station: "deploy", Number: 1, Status: run.Queued},
 	}
-	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 }
@@ -351,7 +351,7 @@ func TestRunOnce_AnExitBackToAPRMergedStationMovesAtOnce(t *testing.T) {
 		{Station: "review", Number: 1, Status: run.Done, Outcome: "again", Next: "review"},
 		{Station: "review", Number: 2, Status: run.Done, Outcome: "done", Next: run.End},
 	}
-	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 }

@@ -41,7 +41,10 @@ func newDesignHost(t *testing.T) *httptest.Server {
 			w.Header().Set("Content-Length", strconv.Itoa(len(big)))
 			_, _ = w.Write(big)
 		case "/files/stream.png":
-			w.(http.Flusher).Flush()
+			if err := http.NewResponseController(w).Flush(); err != nil {
+				t.Errorf("flush stream.png: %v", err)
+				return
+			}
 			_, _ = w.Write(big)
 		default:
 			http.NotFound(w, r)
@@ -242,7 +245,11 @@ func TestFetchDesign_MatchesTheDesignHostCaseInsensitively(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := server.Client()
-	transport := client.Transport.(*http.Transport).Clone()
+	base, ok := client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("client transport is %T, want *http.Transport", client.Transport)
+	}
+	transport := base.Clone()
 	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
 	}

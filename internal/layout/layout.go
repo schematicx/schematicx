@@ -46,12 +46,12 @@ type Anchor struct {
 	T    float64 `json:"t"`
 }
 
-// Refusal is why a layout document is not accepted.
-type Refusal struct {
+// RefusalError is why a layout document is not accepted.
+type RefusalError struct {
 	Reason string
 }
 
-func (r *Refusal) Error() string { return r.Reason }
+func (r *RefusalError) Error() string { return r.Reason }
 
 type lineWire struct {
 	C  [][]*float64 `json:"c"`
@@ -69,12 +69,12 @@ type layoutWire struct {
 	Lines map[string]*lineWire  `json:"lines"`
 }
 
-// Parse reads a layout document. It answers a *Refusal for a body over MaxBytes, one that is not a single JSON layout
-// object, an unknown field at any level, a missing line part, a point without exactly 2 numbers, a null or out of
-// -100000..100000 coordinate, a side other than l, r, t or b, or an anchor t outside 0..1.
+// Parse reads a layout document. It answers a *RefusalError for a body over MaxBytes, one that is not a single JSON
+// layout object, an unknown field at any level, a missing line part, a point without exactly 2 numbers, a null or out
+// of -100000..100000 coordinate, a side other than l, r, t or b, or an anchor t outside 0..1.
 func Parse(body []byte) (Layout, error) {
 	if len(body) > MaxBytes {
-		return Layout{}, &Refusal{Reason: "layout is larger than 256 KB"}
+		return Layout{}, &RefusalError{Reason: "layout is larger than 256 KB"}
 	}
 	return parse(body)
 }
@@ -102,22 +102,22 @@ func parse(body []byte) (Layout, error) {
 	return l, nil
 }
 
-// decodeOne decodes body, a single JSON value with no unknown fields, into v, or answers a *Refusal naming what.
+// decodeOne decodes body, a single JSON value with no unknown fields, into v, or answers a *RefusalError naming what.
 func decodeOne(body []byte, what string, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
-		return &Refusal{Reason: "malformed " + what + ": " + strings.TrimPrefix(err.Error(), "json: ")}
+		return &RefusalError{Reason: "malformed " + what + ": " + strings.TrimPrefix(err.Error(), "json: ")}
 	}
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return &Refusal{Reason: "malformed " + what + ": more than one JSON value"}
+		return &RefusalError{Reason: "malformed " + what + ": more than one JSON value"}
 	}
 	return nil
 }
 
 func lineOf(edge string, w *lineWire) (Line, error) {
 	if w == nil || w.C == nil || w.A0 == nil || w.A1 == nil {
-		return Line{}, &Refusal{Reason: fmt.Sprintf("line %s must have c, a0 and a1", edge)}
+		return Line{}, &RefusalError{Reason: fmt.Sprintf("line %s must have c, a0 and a1", edge)}
 	}
 	line := Line{C: make([]Point, 0, len(w.C))}
 	for _, c := range w.C {
@@ -139,12 +139,12 @@ func lineOf(edge string, w *lineWire) (Line, error) {
 
 func point(numbers []*float64) (Point, error) {
 	if len(numbers) != 2 {
-		return Point{}, &Refusal{Reason: "a point must have exactly 2 numbers"}
+		return Point{}, &RefusalError{Reason: "a point must have exactly 2 numbers"}
 	}
 	var p Point
 	for i, n := range numbers {
 		if n == nil || math.IsNaN(*n) || *n < -maxCoordinate || *n > maxCoordinate {
-			return Point{}, &Refusal{Reason: "coordinates must be finite numbers between -100000 and 100000"}
+			return Point{}, &RefusalError{Reason: "coordinates must be finite numbers between -100000 and 100000"}
 		}
 		p[i] = *n
 	}
@@ -153,10 +153,10 @@ func point(numbers []*float64) (Point, error) {
 
 func anchor(w *anchorWire, name string) (Anchor, error) {
 	if w.Side == nil || !slices.Contains([]string{"l", "r", "t", "b"}, *w.Side) {
-		return Anchor{}, &Refusal{Reason: name + " side must be one of l, r, t, b"}
+		return Anchor{}, &RefusalError{Reason: name + " side must be one of l, r, t, b"}
 	}
 	if w.T == nil || math.IsNaN(*w.T) || *w.T < 0 || *w.T > 1 {
-		return Anchor{}, &Refusal{Reason: name + " t must be between 0 and 1"}
+		return Anchor{}, &RefusalError{Reason: name + " t must be between 0 and 1"}
 	}
 	return Anchor{Side: *w.Side, T: *w.T}, nil
 }
@@ -200,10 +200,10 @@ func WithoutLine(doc, edge string) (string, error) {
 
 // WithPosition is the stored document doc, or the empty layout when doc is "", with the position of station set to
 // body, [x, y], and everything else kept. A body over MaxBytes, not a single JSON value or not a valid point answers a
-// *Refusal, as Parse does.
+// *RefusalError, as Parse does.
 func WithPosition(doc, station string, body []byte) (string, error) {
 	if len(body) > MaxBytes {
-		return "", &Refusal{Reason: "position is larger than 256 KB"}
+		return "", &RefusalError{Reason: "position is larger than 256 KB"}
 	}
 	var wire []*float64
 	if err := decodeOne(body, "position", &wire); err != nil {
@@ -223,10 +223,10 @@ func WithPosition(doc, station string, body []byte) (string, error) {
 
 // WithLine is the stored document doc, or the empty layout when doc is "", with the line along edge (from>to) set to
 // body, {"c": [[x, y]], "a0": {"side", "t"}, "a1": {"side", "t"}}, and everything else kept. A body over MaxBytes,
-// not a single JSON value, with an unknown field or not a valid line answers a *Refusal, as Parse does.
+// not a single JSON value, with an unknown field or not a valid line answers a *RefusalError, as Parse does.
 func WithLine(doc, edge string, body []byte) (string, error) {
 	if len(body) > MaxBytes {
-		return "", &Refusal{Reason: "line is larger than 256 KB"}
+		return "", &RefusalError{Reason: "line is larger than 256 KB"}
 	}
 	var wire *lineWire
 	if err := decodeOne(body, "line", &wire); err != nil {
@@ -250,7 +250,7 @@ func stored(doc string) (Layout, error) {
 	}
 	l, err := parse([]byte(doc))
 	if err != nil {
-		// Not wrapped: a broken stored document is the server's fault, not a *Refusal of the body.
+		// Not wrapped: a broken stored document is the server's fault, not a *RefusalError of the body.
 		return Layout{}, errors.New("read stored layout: " + err.Error())
 	}
 	return l, nil
