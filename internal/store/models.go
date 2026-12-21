@@ -149,6 +149,12 @@ type Session struct {
 	LastUsedAt string
 }
 
+type VisitGrant struct {
+	ID      int64
+	RunID   int64
+	Station string
+}
+
 type WorkItem struct {
 	ID             int64
 	Factory        string

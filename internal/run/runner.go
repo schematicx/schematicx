@@ -67,6 +67,10 @@ type Store interface {
 	// updated issue text, in one change. The branch keeps its name.
 	QueueRetry(ctx context.Context, letter string, number int, failedRunID int64, at time.Time, text *IssueText,
 		note string) (int64, error)
+	// QueueGrantedRetry grants one more visit to station past its limit for the failed run failedRunID and queues a
+	// retry as QueueRetry does, in one change; a latest main-line run other than failedRunID answers ErrStatusDiffers.
+	QueueGrantedRetry(ctx context.Context, letter string, number int, failedRunID int64, station string, at time.Time,
+		text *IssueText) (int64, error)
 	// SetIssueText stores text as the work item's issue title and body for its next run.
 	SetIssueText(ctx context.Context, letter string, number int, text IssueText) error
 	// StartRun starts the work item's queued run, or a new one when it has none, with first and more as its first
@@ -83,9 +87,10 @@ type Store interface {
 	// BranchMade reports whether an earlier run of run runID's work item made its branch; MarkBranchMade records it.
 	BranchMade(ctx context.Context, runID int64) (bool, error)
 	MarkBranchMade(ctx context.Context, runID int64) error
-	// CountedVisits is the number of done runs at station on run runID's work item that count toward its limit:
-	// those after the latest run that failed with limitReason and was retried, which starts a fresh allowance.
-	CountedVisits(ctx context.Context, runID int64, station, limitReason string) (int, error)
+	// CountedVisits is the number of done runs at station on run runID's work item that count toward its limit, and
+	// the visits granted past it: those after the latest run that failed with limitReason and was retried without a
+	// grant, which starts a fresh allowance.
+	CountedVisits(ctx context.Context, runID int64, station, limitReason string) (visits, granted int, err error)
 	// SetRunMCPTokenHash stores the SHA-256 hex of run runID's MCP token; LiveRunByMCPTokenHash finds the running or
 	// waiting run with that hash, answering false when none has it.
 	SetRunMCPTokenHash(ctx context.Context, runID int64, hash string) error

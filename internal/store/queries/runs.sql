@@ -125,14 +125,26 @@ ORDER BY (SELECT MIN(v.id) FROM runs v
     WHERE v.work_item_id = r.work_item_id AND v.station = r.station AND v.agent_number = r.agent_number);
 
 -- name: CountedVisits :one
-SELECT COUNT(*) FROM runs r
-WHERE r.work_item_id = (SELECT o.work_item_id FROM runs o WHERE o.id = sqlc.arg(run_id))
-    AND r.station = sqlc.arg(station) AND r.status = 'done' AND r.parent_run_id IS NULL
-    AND r.id > COALESCE((SELECT MAX(f.id) FROM runs f
-        WHERE f.work_item_id = r.work_item_id AND f.status = 'failed' AND f.failure_reason = sqlc.arg(limit_reason)
-            AND f.parent_run_id IS NULL
+WITH reset AS (
+    SELECT COALESCE((SELECT MAX(f.id) FROM runs f
+        WHERE f.work_item_id = (SELECT o.work_item_id FROM runs o WHERE o.id = sqlc.arg(run_id))
+            AND f.status = 'failed' AND f.failure_reason = sqlc.arg(limit_reason) AND f.parent_run_id IS NULL
+            AND NOT EXISTS (SELECT 1 FROM visit_grants g WHERE g.run_id = f.id)
             AND EXISTS (SELECT 1 FROM runs later WHERE later.work_item_id = f.work_item_id AND later.id > f.id
-                AND later.parent_run_id IS NULL)), 0);
+                AND later.parent_run_id IS NULL)), 0) AS after_id
+)
+SELECT
+    (SELECT COUNT(*) FROM runs r
+        WHERE r.work_item_id = (SELECT o.work_item_id FROM runs o WHERE o.id = sqlc.arg(run_id))
+            AND r.station = sqlc.arg(station) AND r.status = 'done' AND r.parent_run_id IS NULL
+            AND r.id > reset.after_id) AS visits,
+    (SELECT COUNT(*) FROM visit_grants g JOIN runs gr ON gr.id = g.run_id
+        WHERE gr.work_item_id = (SELECT o.work_item_id FROM runs o WHERE o.id = sqlc.arg(run_id))
+            AND g.station = sqlc.arg(station) AND g.run_id > reset.after_id) AS granted
+FROM reset;
+
+-- name: InsertVisitGrant :exec
+INSERT INTO visit_grants (run_id, station) VALUES (?, ?);
 
 -- name: ListAgentRuns :many
 SELECT r.* FROM runs r
