@@ -24,7 +24,7 @@ export interface MapCard {
   y: number;
 }
 
-export interface MapArrow {
+interface MapArrow {
   from: string;
   to: string;
   outcomes: string[];
@@ -273,6 +273,7 @@ export function stationMap(stations: StationInfo[], edges: StationEdge[], final:
   const moved = new Set<string>();
   const cards = autoCards.map((card) => {
     const p = saved && Object.prototype.hasOwnProperty.call(saved.pos, card.name) ? saved.pos[card.name] : undefined;
+    // oxlint-disable-next-line typescript/no-unnecessary-condition -- server JSON: a position may not be a pair
     if (!p || p.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) return card;
     if (p[0] !== card.x || p[1] !== card.y) moved.add(card.name);
     return { ...card, x: p[0], y: p[1] };

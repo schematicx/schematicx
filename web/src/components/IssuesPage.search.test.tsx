@@ -58,7 +58,7 @@ describe("IssuesPage", () => {
       show(NEED, "need", () => {}, () => {}, "export");
 
       // Then
-      expect([(screen.getByTestId("issues-search") as HTMLInputElement).value, rowIds()]).toEqual(["export", ["issue-row-core-t12"]]);
+      expect([screen.getByTestId<HTMLInputElement>("issues-search").value, rowIds()]).toEqual(["export", ["issue-row-core-t12"]]);
     });
 
     it("Given nothing focused When / is pressed Then the search field is focused", () => {
@@ -80,7 +80,7 @@ describe("IssuesPage", () => {
       const typed = fireEvent.keyDown(document.body, { key: "/" });
 
       // Then
-      expect([typed, (screen.getByTestId("issues-search") as HTMLInputElement).value]).toEqual([false, ""]);
+      expect([typed, screen.getByTestId<HTMLInputElement>("issues-search").value]).toEqual([false, ""]);
     });
 
     it("Given focus in the search field When / is pressed Then the key keeps its default so / is typed", () => {
@@ -289,7 +289,7 @@ describe("IssuesPage", () => {
       // Given
       show(SET);
       openMenu();
-      (document.activeElement as HTMLElement | null)?.blur();
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 
       // When
       fireEvent.keyDown(document.body, { key: "Escape" });

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi, type Mock } from "vitest";
+import type { Fetcher } from "../api";
 import { CORE_LAYOUT } from "../fixtures/oldFloors";
 import { stationMap } from "../lib/stationMap";
 import type { StationFiles } from "../issueTypes";
@@ -9,14 +10,14 @@ import { apiOf, files, mountEditable, nothingStored, respond, setupEditable, set
 setupOverview();
 
 describe("Factory overview edit mode", () => {
-  const filesRequests = (fetcher: typeof fetch) =>
-    (fetcher as unknown as Mock).mock.calls.filter(([url]) => !String(url).endsWith("/layout"));
+  const filesRequests = (fetcher: Mock<Fetcher>) =>
+    fetcher.mock.calls.filter(([url]) => !url.endsWith("/layout"));
 
   setupEditable();
 
   it("Given the normal map When Edit floor is clicked Then the breadcrumb ends in › Editing with no Esc hint and Done editing shown", () => {
     // Given
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     expect(screen.getByTestId("edit-floor").textContent).toBe("✎ Edit floor");
 
     // When
@@ -45,7 +46,7 @@ describe("Factory overview edit mode", () => {
   it("Given edit mode When the floor crumb is clicked Then edit mode is left and the normal map shows", () => {
     // Given
     window.location.hash = "#overview/factory=core";
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     fireEvent.click(screen.getByTestId("edit-floor"));
 
     // When
@@ -62,7 +63,7 @@ describe("Factory overview edit mode", () => {
     // Given
     const onBuilding = vi.fn();
     render(
-      <FactoryOverviewPage snapshot={worldSnapshot(["overview"])} onSelect={vi.fn()} factoryKey="core" factoryName="Core" api={apiOf(vi.fn(() => respond(files())) as unknown as typeof fetch)} onBuilding={onBuilding} />,
+      <FactoryOverviewPage snapshot={worldSnapshot(["overview"])} onSelect={vi.fn()} factoryKey="core" factoryName="Core" api={apiOf(vi.fn<Fetcher>(() => respond(files())))} onBuilding={onBuilding} />,
     );
     fireEvent.click(screen.getByTestId("edit-floor"));
 
@@ -76,7 +77,7 @@ describe("Factory overview edit mode", () => {
 
   it("Given edit mode When Done editing is clicked Then the normal map shows again", () => {
     // Given
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     fireEvent.click(screen.getByTestId("edit-floor"));
 
     // When
@@ -89,19 +90,19 @@ describe("Factory overview edit mode", () => {
   });
 
   const mountWithSavedLayout = (deleteStatus = 200) => {
-    const fetcher = vi.fn((url: string, init?: RequestInit) => {
+    const fetcher = vi.fn<Fetcher>((url: string, init?: RequestInit) => {
       if (init?.method === "DELETE") return Promise.resolve(new Response("{}", { status: deleteStatus }));
       return url.endsWith("/layout") ? respond(CORE_LAYOUT) : respond(files());
-    }) as unknown as typeof fetch;
+    });
     render(<FactoryOverviewPage snapshot={worldSnapshot(["overview"])} onSelect={vi.fn()} factoryKey="core" factoryName="Core" api={apiOf(fetcher)} />);
     return fetcher;
   };
-  const deletes = (fetcher: typeof fetch) =>
-    (fetcher as unknown as Mock).mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "DELETE");
+  const deletes = (fetcher: Mock<Fetcher>) =>
+    fetcher.mock.calls.filter(([, init]) => init?.method === "DELETE");
 
   it("Given edit mode When the toolbar is read Then Reset layout and the map hint are shown", () => {
     // Given
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
 
     // When
     fireEvent.click(screen.getByTestId("edit-floor"));
@@ -113,7 +114,7 @@ describe("Factory overview edit mode", () => {
 
   it("Given edit mode When a station is selected Then the hint explains connecting and deleting", () => {
     // Given
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     fireEvent.click(screen.getByTestId("edit-floor"));
 
     // When
@@ -125,7 +126,7 @@ describe("Factory overview edit mode", () => {
 
   it("Given edit mode When the map is read Then it has fe-map and a fe-line per drawn line", () => {
     // Given
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
 
     // When
     fireEvent.click(screen.getByTestId("edit-floor"));
@@ -140,26 +141,26 @@ describe("Factory overview edit mode", () => {
 
   it("Given no saved layout When edit mode is entered Then Reset layout is disabled", () => {
     // Given
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
 
     // When
     fireEvent.click(screen.getByTestId("edit-floor"));
 
     // Then
-    expect((screen.getByTestId("fe-reset-layout") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("fe-reset-layout").disabled).toBe(true);
   });
 
   const edgeStroke = (edge: string) => document.querySelector(`svg.edges path[data-edge='${edge}']`)!.getAttribute("stroke");
-  const resetLine = () => screen.queryByTestId("fe-reset-line") as HTMLButtonElement | null;
+  const resetLine = () => screen.queryByTestId<HTMLButtonElement>("fe-reset-line");
   const editWithLineSelected = () => {
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     fireEvent.click(screen.getByTestId("edit-floor"));
     fireEvent.click(screen.getByTestId("fe-line-merge-build"));
   };
 
   it("Given edit mode When a line is clicked Then it is drawn blue with its handles and Reset line shows", () => {
     // Given
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     fireEvent.click(screen.getByTestId("edit-floor"));
 
     // When
@@ -174,7 +175,7 @@ describe("Factory overview edit mode", () => {
 
   it("Given edit mode When a line's outcome label is clicked Then that line is selected", () => {
     // Given
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     fireEvent.click(screen.getByTestId("edit-floor"));
 
     // When
@@ -187,7 +188,7 @@ describe("Factory overview edit mode", () => {
 
   it("Given edit mode When a line is clicked Then the hint explains dragging its parts and ends", () => {
     // Given
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     fireEvent.click(screen.getByTestId("edit-floor"));
 
     // When
@@ -248,7 +249,7 @@ describe("Factory overview edit mode", () => {
 
   it("Given the normal map When a line's outcome label is clicked Then no line is selected", () => {
     // Given
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
 
     // When
     fireEvent.click(screen.getByTestId("edge-label-conflict"));
@@ -262,20 +263,20 @@ describe("Factory overview edit mode", () => {
     // Given
     mountWithSavedLayout();
     fireEvent.click(screen.getByTestId("edit-floor"));
-    await waitFor(() => expect((screen.getByTestId("fe-reset-layout") as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-reset-layout").disabled).toBe(false));
 
     // When
     fireEvent.click(screen.getByTestId("fe-reset-layout"));
 
     // Then
-    await waitFor(() => expect((screen.getByTestId("fe-reset-layout") as HTMLButtonElement).disabled).toBe(true));
+    await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-reset-layout").disabled).toBe(true));
   });
 
   it("Given a saved layout When Reset layout is clicked Then a DELETE goes to the layout path", async () => {
     // Given
     const fetcher = mountWithSavedLayout();
     fireEvent.click(screen.getByTestId("edit-floor"));
-    await waitFor(() => expect((screen.getByTestId("fe-reset-layout") as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-reset-layout").disabled).toBe(false));
 
     // When
     fireEvent.click(screen.getByTestId("fe-reset-layout"));
@@ -290,7 +291,7 @@ describe("Factory overview edit mode", () => {
     mountWithSavedLayout(500);
     await waitFor(() => expect(station("fix").style.left).toBe("640px"));
     fireEvent.click(screen.getByTestId("edit-floor"));
-    await waitFor(() => expect((screen.getByTestId("fe-reset-layout") as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-reset-layout").disabled).toBe(false));
 
     // When
     fireEvent.click(screen.getByTestId("fe-reset-layout"));
@@ -298,7 +299,7 @@ describe("Factory overview edit mode", () => {
     // Then
     await waitFor(() => expect(screen.getByTestId("fe-reset-error")).toBeTruthy());
     expect(station("fix").style.left).toBe("640px");
-    expect((screen.getByTestId("fe-reset-layout") as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByTestId<HTMLButtonElement>("fe-reset-layout").disabled).toBe(false);
   });
 
   it("Given a saved layout When Reset layout is clicked and editing ends Then the map uses the automatic positions", async () => {
@@ -306,11 +307,11 @@ describe("Factory overview edit mode", () => {
     mountWithSavedLayout();
     await waitFor(() => expect(station("fix").style.left).toBe("640px"));
     fireEvent.click(screen.getByTestId("edit-floor"));
-    await waitFor(() => expect((screen.getByTestId("fe-reset-layout") as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-reset-layout").disabled).toBe(false));
 
     // When
     fireEvent.click(screen.getByTestId("fe-reset-layout"));
-    await waitFor(() => expect((screen.getByTestId("fe-reset-layout") as HTMLButtonElement).disabled).toBe(true));
+    await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-reset-layout").disabled).toBe(true));
     fireEvent.click(screen.getByTestId("fe-done"));
 
     // Then
@@ -320,7 +321,7 @@ describe("Factory overview edit mode", () => {
 
   it("Given the normal map When it is read Then the edit toolbar extras and edit-only test ids are absent", () => {
     // Given
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
 
     // When
     const ids = ["fe-reset-layout", "fe-tip", "fe-line-merge-build"].map((id) => screen.queryByTestId(id));
@@ -331,7 +332,7 @@ describe("Factory overview edit mode", () => {
 
   it("Given the normal map When it is read Then fe-map is on the map element", () => {
     // Given
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
 
     // When
     const map = screen.getByTestId("fe-map");
@@ -342,7 +343,7 @@ describe("Factory overview edit mode", () => {
 
   it("Given an untouched draft When edit mode is entered Then the changes count reads 0 stations changed", async () => {
     // Given
-    const fetcher = vi.fn(() => respond(files())) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>(() => respond(files()));
     mountEditable(fetcher);
 
     // When
@@ -358,7 +359,7 @@ describe("Factory overview edit mode", () => {
     window.location.hash = "#overview/factory=core/saved";
 
     // When
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
 
     // Then
     expect(screen.getByTestId("fe-saved").textContent).toBe("Saved to the definition folder. New work items follow it.");
@@ -370,7 +371,7 @@ describe("Factory overview edit mode", () => {
     window.location.hash = "#overview/factory=core/edit/draft=add";
 
     // When
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
 
     // Then
     await waitFor(() => expect(screen.getByTestId("fe-changes").textContent).toBe("1 station changed"));
@@ -382,7 +383,7 @@ describe("Factory overview edit mode", () => {
     window.location.hash = "#overview/factory=core/edit/draft=add";
 
     // When
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
 
     // Then
     await waitFor(() => expect(screen.getByTestId("fe-problems").textContent).toBe("1 error ⌄"));
@@ -392,7 +393,7 @@ describe("Factory overview edit mode", () => {
 
   it("Given build is moved to provider codex When its tools write Then Edit and Bash are flagged, and clear once the provider is unset", async () => {
     // Given
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     fireEvent.click(screen.getByTestId("edit-floor"));
     fireEvent.click(await screen.findByTestId("station-build"));
     await screen.findByTestId("fe-properties");
@@ -417,21 +418,21 @@ describe("Factory overview edit mode", () => {
 
   it("Given a draft with no problems When edit mode has loaded Then there is no problems button", async () => {
     // Given
-    const fetcher = vi.fn(() => respond(files())) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>(() => respond(files()));
     mountEditable(fetcher);
 
     // When
     fireEvent.click(screen.getByTestId("edit-floor"));
 
     // Then
-    await waitFor(() => expect((screen.getByTestId("fe-add") as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-add").disabled).toBe(false));
     expect(screen.queryByTestId("fe-problems")).toBeNull();
   });
 
   it("Given the problems menu is open When a problem row is clicked Then that station is selected and the menu closes", async () => {
     // Given
     window.location.hash = "#overview/factory=core/edit/draft=add";
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     fireEvent.click(await screen.findByTestId("fe-problems"));
 
     // When
@@ -446,7 +447,7 @@ describe("Factory overview edit mode", () => {
   it("Given the hash /edit without draft=add When the files load Then no station is added and 0 stations changed shows", async () => {
     // Given
     window.location.hash = "#overview/factory=core/edit";
-    const fetcher = vi.fn(() => respond(files())) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>(() => respond(files()));
 
     // When
     mountEditable(fetcher);
@@ -459,9 +460,10 @@ describe("Factory overview edit mode", () => {
 
   it("Given station files that fail to load with a plain string When Edit floor is clicked Then fe-error shows that string", async () => {
     // Given
-    const fetcher = vi.fn((url: string) =>
+    const fetcher = vi.fn<Fetcher>((url: string) =>
+      // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- a plain-string rejection is the case
       url.endsWith("/layout") ? respond(CORE_LAYOUT) : Promise.reject("files unavailable"),
-    ) as unknown as typeof fetch;
+    );
     mountEditable(fetcher);
 
     // When
@@ -473,9 +475,9 @@ describe("Factory overview edit mode", () => {
 
   it("Given station files that answer 500 When Edit floor is clicked Then fe-error shows the load error's message", async () => {
     // Given
-    const fetcher = vi.fn((url: string) =>
+    const fetcher = vi.fn<Fetcher>((url: string) =>
       url.endsWith("/layout") ? respond(CORE_LAYOUT) : Promise.resolve(new Response("", { status: 500 })),
-    ) as unknown as typeof fetch;
+    );
     mountEditable(fetcher);
 
     // When
@@ -487,7 +489,7 @@ describe("Factory overview edit mode", () => {
 
   it("Given station files still loading When + Add is clicked Then no station is added", () => {
     // Given
-    const fetcher = vi.fn((url: string) => (url.endsWith("/layout") ? respond(CORE_LAYOUT) : new Promise<Response>(() => {}))) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>((url: string) => (url.endsWith("/layout") ? respond(CORE_LAYOUT) : new Promise<Response>(() => {})));
     mountEditable(fetcher);
     fireEvent.click(screen.getByTestId("edit-floor"));
 
@@ -501,7 +503,7 @@ describe("Factory overview edit mode", () => {
 
   it.each(["Enter", " "])("Given edit mode When %j is pressed on a line's outcome label Then that line is selected", (key) => {
     // Given
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     fireEvent.click(screen.getByTestId("edit-floor"));
 
     // When
@@ -514,7 +516,7 @@ describe("Factory overview edit mode", () => {
 
   it("Given edit mode When another key is pressed on a line's outcome label Then no line is selected", () => {
     // Given
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     fireEvent.click(screen.getByTestId("edit-floor"));
 
     // When
@@ -530,7 +532,7 @@ describe("Factory overview edit mode", () => {
     window.location.hash = "#overview/factory=minimal/edit";
 
     // When
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
 
     // Then
     expect(screen.getByTestId("breadcrumb").textContent).toBe("Factory Overview›Core floor");
@@ -542,7 +544,7 @@ describe("Factory overview edit mode", () => {
     const first = files();
     const second: StationFiles = { ...first, stations: first.stations.map((s, i) => (i === 0 ? { ...s, raw: `${s.raw}changed upstream\n` } : s)) };
     let filesCalls = 0;
-    const fetcher = vi.fn((url: string) => (url.endsWith("/layout") ? respond(CORE_LAYOUT) : respond(filesCalls++ === 0 ? first : second))) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>((url: string) => (url.endsWith("/layout") ? respond(CORE_LAYOUT) : respond(filesCalls++ === 0 ? first : second)));
     mountEditable(fetcher);
     fireEvent.click(screen.getByTestId("edit-floor"));
     await waitFor(() => expect(filesRequests(fetcher)).toHaveLength(1));
@@ -560,7 +562,7 @@ describe("Factory overview edit mode", () => {
     window.location.hash = "#overview/factory=core/edit/station=build";
 
     // When
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
 
     // Then
     expect(screen.getByTestId("breadcrumb").textContent).toBe("Factory Overview›Core floor›Editing");
@@ -571,7 +573,7 @@ describe("Factory overview edit mode", () => {
   it("Given the minimal floor in edit mode When the address changes to #overview/factory=core/edit Then core opens in edit mode", () => {
     // Given
     window.location.hash = "#overview/factory=minimal/edit";
-    const fetcher = vi.fn(() => respond(files())) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>(() => respond(files()));
     const page = (key: string, name: string) => (
       <FactoryOverviewPage snapshot={worldSnapshot(["overview"])} onSelect={vi.fn()} factoryKey={key} factoryName={name} api={apiOf(fetcher)} />
     );
@@ -588,7 +590,7 @@ describe("Factory overview edit mode", () => {
   it("Given the core floor in edit mode When the address changes to #overview/factory=minimal Then minimal opens in view mode", () => {
     // Given
     window.location.hash = "#overview/factory=core/edit";
-    const fetcher = vi.fn(() => respond(files())) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>(() => respond(files()));
     const page = (key: string, name: string) => (
       <FactoryOverviewPage snapshot={worldSnapshot(["overview"])} onSelect={vi.fn()} factoryKey={key} factoryName={name} api={apiOf(fetcher)} />
     );

@@ -1,17 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import { FakeMediaQueryList } from "../test/fakeMediaQueryList";
 import { APPEARANCE_KEY, ThemeController, parseAppearance, resolveTheme } from "./theme";
 
-class FakeMedia extends EventTarget {
-  matches: boolean;
-  constructor(matches: boolean) {
-    super();
-    this.matches = matches;
-  }
-  flip(matches: boolean) {
-    this.matches = matches;
-    this.dispatchEvent(new Event("change"));
-  }
-}
+const lightQuery = (matches: boolean) => new FakeMediaQueryList("(prefers-color-scheme: light)", matches);
 
 function memoryStorage(initial: Record<string, string> = {}) {
   const data = new Map(Object.entries(initial));
@@ -19,10 +10,10 @@ function memoryStorage(initial: Record<string, string> = {}) {
 }
 
 const setup = (stored: Record<string, string> = {}, systemLight = false) => {
-  const media = new FakeMedia(systemLight);
+  const media = lightQuery(systemLight);
   const storage = memoryStorage(stored);
   const root = document.createElement("html");
-  const controller = new ThemeController(storage, media as unknown as MediaQueryList, root);
+  const controller = new ThemeController(storage, media, root);
   return { media, storage, root, controller };
 };
 
@@ -70,7 +61,7 @@ describe("ThemeController", () => {
     controller.start();
 
     // Then
-    expect(root.dataset.theme).toBe("dark");
+    expect(root.dataset['theme']).toBe("dark");
     expect(controller.appearance).toBe("dark");
   });
 
@@ -82,7 +73,7 @@ describe("ThemeController", () => {
     controller.start();
 
     // Then
-    expect(root.dataset.theme).toBe("light");
+    expect(root.dataset['theme']).toBe("light");
   });
 
   it("Given Light is chosen When set Then it applies at once and is persisted", () => {
@@ -94,7 +85,7 @@ describe("ThemeController", () => {
     controller.set("light");
 
     // Then
-    expect(root.dataset.theme).toBe("light");
+    expect(root.dataset['theme']).toBe("light");
     expect(storage.getItem(APPEARANCE_KEY)).toBe("light");
   });
 
@@ -105,10 +96,10 @@ describe("ThemeController", () => {
     const root = document.createElement("html");
 
     // When
-    new ThemeController(first.storage, new FakeMedia(false) as unknown as MediaQueryList, root).start();
+    new ThemeController(first.storage, lightQuery(false), root).start();
 
     // Then
-    expect(root.dataset.theme).toBe("light");
+    expect(root.dataset['theme']).toBe("light");
   });
 
   it("Given System and a light OS When the OS turns dark Then the theme follows live", () => {
@@ -120,7 +111,7 @@ describe("ThemeController", () => {
     media.flip(false);
 
     // Then
-    expect(root.dataset.theme).toBe("dark");
+    expect(root.dataset['theme']).toBe("dark");
   });
 
   it("Given Dark chosen When the OS turns light Then the theme stays dark", () => {
@@ -132,7 +123,7 @@ describe("ThemeController", () => {
     media.flip(true);
 
     // Then
-    expect(root.dataset.theme).toBe("dark");
+    expect(root.dataset['theme']).toBe("dark");
   });
 
   it("Given a stopped controller When the OS changes Then nothing changes", () => {
@@ -145,7 +136,7 @@ describe("ThemeController", () => {
     media.flip(false);
 
     // Then
-    expect(root.dataset.theme).toBe("light");
+    expect(root.dataset['theme']).toBe("light");
   });
 
   it("Given a listener When the appearance is set Then it is told once", () => {
@@ -170,13 +161,13 @@ describe("ThemeController", () => {
         throw new Error("quota");
       },
     };
-    const controller = new ThemeController(storage, new FakeMedia(false) as unknown as MediaQueryList, root);
+    const controller = new ThemeController(storage, lightQuery(false), root);
 
     // When
     controller.set("light");
 
     // Then
-    expect(root.dataset.theme).toBe("light");
+    expect(root.dataset['theme']).toBe("light");
   });
 
   it("Given storage that refuses reads When started Then the theme is dark", () => {
@@ -188,12 +179,12 @@ describe("ThemeController", () => {
       },
       setItem: () => undefined,
     };
-    const controller = new ThemeController(storage, new FakeMedia(true) as unknown as MediaQueryList, root);
+    const controller = new ThemeController(storage, lightQuery(true), root);
 
     // When
     controller.start();
 
     // Then
-    expect(root.dataset.theme).toBe("dark");
+    expect(root.dataset['theme']).toBe("dark");
   });
 });

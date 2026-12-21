@@ -54,11 +54,11 @@ func failFirstClaude(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
-func detailOf(t *testing.T, f fixture, ref string) workItemDetailResponse {
+func detailOf(t *testing.T, f fixture) workItemDetailResponse {
 	t.Helper()
-	status, body := getAuthed(t, f, "/api/work-items/"+ref)
+	status, body := getAuthed(t, f, "/api/work-items/G-1")
 	if status != http.StatusOK {
-		t.Fatalf("GET %s = %d %s, want 200", ref, status, body)
+		t.Fatalf("GET G-1 = %d %s, want 200", status, body)
 	}
 	return decodeDetail(t, body)
 }
@@ -80,7 +80,7 @@ func TestRetryWorkItem_RunsAFailedWorkItemAgainAndShowsOnlyTheNewRunsEntries(t *
 	if err := runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("first RunOnce: %v", err)
 	}
-	failed := detailOf(t, f, "G-1")
+	failed := detailOf(t, f)
 
 	// When retrying G-1 and letting the runner run the new run
 	status := postRetry(t, f, "G-1", "")
@@ -92,7 +92,7 @@ func TestRetryWorkItem_RunsAFailedWorkItemAgainAndShowsOnlyTheNewRunsEntries(t *
 	if status != http.StatusNoContent {
 		t.Errorf("POST retry = %d, want 204", status)
 	}
-	d := detailOf(t, f, "G-1")
+	d := detailOf(t, f)
 	if failed.Status != "failed" || d.Status != "done" {
 		t.Errorf("status %s then %s, want failed then done", failed.Status, d.Status)
 	}
@@ -112,13 +112,13 @@ func TestRetryWorkItem_ShowsTheRetriedWorkItemRunningWithoutEntriesUntilItStarts
 	if err := runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
-	before := detailOf(t, f, "G-1")
+	before := detailOf(t, f)
 
 	// When retrying G-1 without the runner starting it
 	status := postRetry(t, f, "G-1", "")
 
 	// Then G-1 shows running without entries or failure reason, at a higher seq
-	d := detailOf(t, f, "G-1")
+	d := detailOf(t, f)
 	if status != http.StatusNoContent || d.Status != "running" || len(d.Run.Entries) != 0 ||
 		d.Run.FailureReason != "" || d.Seq <= before.Seq {
 		t.Errorf("POST = %d, then %+v; want 204, then running without entries at a seq above %d", status, d,
@@ -150,7 +150,7 @@ func TestRetryWorkItem_AnswersConflictForARunningOrDoneWorkItemAndStartsNothing(
 			// Given G-1 whose latest run is the case's
 			f := newServer(t)
 			tc.given(t, f)
-			before := detailOf(t, f, "G-1")
+			before := detailOf(t, f)
 
 			// When retrying G-1
 			status := postRetry(t, f, "G-1", "")
@@ -159,7 +159,7 @@ func TestRetryWorkItem_AnswersConflictForARunningOrDoneWorkItemAndStartsNothing(
 			if status != http.StatusConflict {
 				t.Errorf("POST retry = %d, want 409", status)
 			}
-			if diff := cmp.Diff(before, detailOf(t, f, "G-1")); diff != "" || before.Status != tc.want {
+			if diff := cmp.Diff(before, detailOf(t, f)); diff != "" || before.Status != tc.want {
 				t.Errorf("G-1 status %s, changed (-before +after):\n%s", before.Status, diff)
 			}
 		})
@@ -217,7 +217,7 @@ func TestRetryWorkItem_RefusesAForeignOriginWith403AndStartsNothing(t *testing.T
 	if err := runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
-	before := detailOf(t, f, "G-1")
+	before := detailOf(t, f)
 
 	// When retrying G-1 with a foreign Origin
 	status := postRetry(t, f, "G-1", "http://evil.example")
@@ -226,7 +226,7 @@ func TestRetryWorkItem_RefusesAForeignOriginWith403AndStartsNothing(t *testing.T
 	if status != http.StatusForbidden {
 		t.Errorf("POST retry = %d, want 403", status)
 	}
-	if d := detailOf(t, f, "G-1"); d.Status != "failed" || d.Seq != before.Seq {
+	if d := detailOf(t, f); d.Status != "failed" || d.Seq != before.Seq {
 		t.Errorf("G-1 %s at seq %d, want failed at %d", d.Status, d.Seq, before.Seq)
 	}
 }

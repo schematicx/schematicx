@@ -3,13 +3,13 @@ import { linkCollapsed, type LinkSectionKey } from "../lib/links";
 import { diffBlocks } from "../lib/diffBlocks";
 import { cleanText } from "../lib/text";
 
-export interface LinkRow {
+interface LinkRow {
   number: number;
   title: string;
   // Null when the link is not a GitHub URL; the row is then shown but not clickable.
   url: string | null;
   finished: boolean;
-  diff?: { added: number; removed: number };
+  diff?: { added: number; removed: number } | undefined;
   role?: "parent" | "sub";
   // Only meaningful for the final sub-issue: its vertical tree line stops at the elbow.
   last?: boolean;
@@ -37,7 +37,7 @@ interface Props {
   kind: "pr" | "issue";
   rows: LinkRow[];
   /** A line shown before the rows, such as why there is no issue to link. */
-  note?: string;
+  note?: string | undefined;
 }
 
 function Check() {

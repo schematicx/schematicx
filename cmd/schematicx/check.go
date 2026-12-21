@@ -121,7 +121,7 @@ func printSchedules(w io.Writer, def definition.Definition, now time.Time, zone 
 
 // printDefinitionError writes each problem from definition.Read on its own line, with its file joined to folder.
 func printDefinitionError(w io.Writer, folder string, err error) {
-	var problems definition.Problems
+	var problems definition.ProblemErrors
 	if !errors.As(err, &problems) {
 		fmt.Fprintln(w, err)
 		return

@@ -117,7 +117,7 @@ describe("closedLine", () => {
     [undefined, "Closed on GitHub"],
   ] as [WorkItem["closedReason"], string][])("Given a closed ticket with reason %s When its line is built Then it reads %s", (closedReason, line) => {
     // Given
-    const closed: WorkItem = { ...ticket(1, "closed"), closedReason };
+    const closed: WorkItem = { ...ticket(1, "closed"), ...(closedReason && { closedReason }) };
 
     // When
     const text = closedLine(closed);
@@ -791,7 +791,7 @@ describe("station helpers across floors", () => {
 
     // Then
     const counts = stationCounts(tickets, "run", null, menu);
-    expect([rows.map((r) => `${r.factory}/${r.workItem.id}`), counts.byStation.triage]).toEqual([["bugs/t1", "core/t1"], 2]);
+    expect([rows.map((r) => `${r.factory}/${r.workItem.id}`), counts.byStation['triage']]).toEqual([["bugs/t1", "core/t1"], 2]);
   });
 
   it("Given a station only bugs has When checked against the merged menu Then it is kept", () => {

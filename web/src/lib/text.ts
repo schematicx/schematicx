@@ -12,7 +12,7 @@ export function safeIssueUrl(url: unknown): string | null {
   return typeof url === "string" && ISSUE.test(url) ? url : null;
 }
 
-export function issueUrl(workItem: { repo: string; number?: number }): string | null {
+export function issueUrl(workItem: { repo: string; number?: number | undefined }): string | null {
   return workItem.number === undefined ? null : safeIssueUrl(`https://github.com/${workItem.repo}/issues/${workItem.number}`);
 }
 

@@ -32,6 +32,7 @@ function scalarText(value: unknown): string {
     const pairs = Object.entries(value).map(([k, v]) => `${keyText(k)}: ${scalarText(v)}`);
     return `{${pairs.join(", ")}}`;
   }
+  // oxlint-disable-next-line typescript/no-base-to-string -- only scalars are left once objects and arrays are handled
   return String(value);
 }
 

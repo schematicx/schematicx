@@ -128,7 +128,7 @@ test("Given a live request When nothing is picked Then Allow is disabled", async
   openAllow({ status: 200, body: REQUEST });
 
   // Then Allow cannot be clicked
-  expect(((await screen.findByTestId("allow-allow")) as HTMLButtonElement).disabled).toBe(true);
+  expect((await screen.findByTestId<HTMLButtonElement>("allow-allow")).disabled).toBe(true);
 });
 
 test("Given no session When a request's page opens Then the token page shows first", async () => {
@@ -172,7 +172,7 @@ test("Given a request with Read and write picked When the page moves to another 
   // Then no card shows while r-2 loads, and once it has loaded nothing is picked
   await waitFor(() => expect(screen.queryByTestId("allow-card")).toBeNull());
   releaseSecond({ status: 200, body: { ...REQUEST, appName: "Other app" } });
-  expect(((await screen.findByTestId("allow-allow")) as HTMLButtonElement).disabled).toBe(true);
+  expect((await screen.findByTestId<HTMLButtonElement>("allow-allow")).disabled).toBe(true);
   expect(posted).toEqual([]);
 });
 
@@ -187,7 +187,7 @@ test.each(["0", "", "1.5", "366"])("Given 90 days picked When Custom holds %j Th
   fireEvent.change(screen.getByTestId("allow-custom-days"), { target: { value: typed } });
 
   // Then Allow cannot be clicked
-  expect((screen.getByTestId("allow-allow") as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByTestId<HTMLButtonElement>("allow-allow").disabled).toBe(true);
 });
 
 test("Given 90 days picked When Custom holds 120 and Allow is clicked Then 120 days are posted", async () => {
@@ -218,8 +218,8 @@ test("Given Custom holding 0 When Custom is clicked again Then Allow stays disab
   fireEvent.click(screen.getByTestId("allow-expiry-custom"));
 
   // Then the box still holds 0 and Allow cannot be clicked
-  expect((screen.getByTestId("allow-custom-days") as HTMLInputElement).value).toBe("0");
-  expect((screen.getByTestId("allow-allow") as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByTestId<HTMLInputElement>("allow-custom-days").value).toBe("0");
+  expect(screen.getByTestId<HTMLButtonElement>("allow-allow").disabled).toBe(true);
 });
 
 test.each<[string, Answer]>([
@@ -260,6 +260,6 @@ test.each<[string, Answer, string]>([
 
   // Then the problem shows, Allow can be clicked again and nothing redirects
   expect((await screen.findByTestId("allow-problem")).textContent).toBe(problem);
-  await waitFor(() => expect((screen.getByTestId("allow-allow") as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("allow-allow").disabled).toBe(false));
   expect(redirects).toEqual([]);
 });

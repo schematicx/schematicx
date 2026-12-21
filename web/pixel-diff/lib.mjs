@@ -90,7 +90,7 @@ export async function openStatePage(browser, url, { theme, scene, world, start =
 }
 
 // The target a click, hover, type, wait or gone step acts on; a goto step has none.
-export const stepTarget = (step) => (step.type !== undefined ? step.into : (step.click ?? step.hover ?? step.wait ?? step.gone));
+const stepTarget = (step) => (step.type !== undefined ? step.into : (step.click ?? step.hover ?? step.wait ?? step.gone));
 
 // A wait or gone step holds the shot until a type step's result is on screen, which can lag the typing under load.
 const STEP_WAIT_MS = 10_000;
@@ -196,7 +196,7 @@ const isUtcTime = (value) => typeof value === "string" && UTC_TIME.test(value) &
 export const stateStart = (state, start) => (state.clock === undefined ? start : Date.parse(state.clock));
 
 // CI has measured up to ×1.39 what the build agents' machine did (on x86_64); 1.5 covers that with room.
-export const CI_MISMATCH_FACTOR = 1.5;
+const CI_MISMATCH_FACTOR = 1.5;
 
 // The limits off CI: each CI limit divided by CI_MISMATCH_FACTOR, so a state CI would reject is rejected here too.
 export function localLimits(maxMismatch, perState = {}) {

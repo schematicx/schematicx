@@ -20,8 +20,12 @@ export function useAnswer<R extends { kind: string }>(load: () => Promise<R>, { 
       void load().then(
         (result) => {
           if (!active) return;
-          if (result.kind === "offline") return tryLater();
+          if (result.kind === "offline") {
+            tryLater();
+            return;
+          }
           setOffline(false);
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- TS cannot narrow generic R
           setAnswer(result as Exclude<R, { kind: "offline" }>);
           if (poll) retry = setTimeout(attempt, POLL_INTERVAL_MS);
         },

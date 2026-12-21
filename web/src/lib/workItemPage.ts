@@ -107,8 +107,9 @@ export function toPageWorkItem(wire: WorkItemDetailResponse, factory: FactoryWir
   const spawner = agents.findLast((agent) => agent.station === wire.station && agent.parent === undefined);
   const spawnStations = wire.spawnStations ?? (wire.waitingOnSpawns > 0 ? openSpawnStations(agents, spawner) : undefined);
   if (spawnStations !== undefined) workItem.waitingOnSpawns = spawnStations;
-  const pageStations = heldOnGithub && wire.waitingFor !== undefined
-    ? stations.map((s) => (s.name === wire.station ? { ...s, waitsFor: wire.waitingFor } : s))
+  const waitsFor = wire.waitingFor;
+  const pageStations = heldOnGithub && waitsFor !== undefined
+    ? stations.map((s) => (s.name === wire.station ? { ...s, waitsFor } : s))
     : stations;
   return { workItem, stations: pageStations };
 }

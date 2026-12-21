@@ -59,7 +59,7 @@ export type ChatEntry =
    * What a held work item waited for happened, `text` "Merged PR #12", or a retried run's issue text changed on GitHub;
    * `label` is the clock time it was seen.
    */
-  | { kind: 'event'; event: 'merged' | 'approved' | 'replied' | 'issue_updated'; pr?: number; text: string; label: string }
+  | { kind: 'event'; event: 'merged' | 'approved' | 'replied' | 'changes_requested' | 'issue_updated'; pr?: number; text: string; label: string }
   /** What happened to a sub-issue: `text` is "Planned #12 Add the label", `label` the clock time it happened. */
   | {
       kind: 'subissue';
@@ -72,7 +72,7 @@ export type ChatEntry =
 
 /** One agent of a work item, one per visit to a station, at the state of its latest run. */
 /** "queued" only for a spawned agent that has not started yet. */
-export type AgentStatus = WorkItemStatus | 'queued';
+type AgentStatus = WorkItemStatus | 'queued';
 
 export interface AgentSummary {
   station: string;

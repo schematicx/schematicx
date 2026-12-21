@@ -13,7 +13,7 @@ function open(onAnswer?: (answer: AllowAnswer) => Promise<boolean>) {
 
 const chips = () => Array.from(screen.getByTestId("allow-field").querySelectorAll("[data-testid^='allow-chip-']")).map((c) => c.getAttribute("data-testid")!.slice("allow-chip-".length));
 const checked = (key: string) => screen.getByTestId(`allow-level-${key}`).getAttribute("aria-checked");
-const allow = () => screen.getByTestId("allow-allow") as HTMLButtonElement;
+const allow = () => screen.getByTestId<HTMLButtonElement>("allow-allow");
 const menuItem = (name: string) => within(screen.getByTestId("allow-add-menu")).getByText(name).closest("button")!;
 
 function openAdvancedAt(level: string) {
@@ -246,10 +246,10 @@ test("Given an answer that is not taken When Deny is clicked Then the card stays
 
   // When the owner denies and the answer comes back not taken
   fireEvent.click(screen.getByTestId("allow-deny"));
-  expect((screen.getByTestId("allow-deny") as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByTestId<HTMLButtonElement>("allow-deny").disabled).toBe(true);
   settle(false);
 
   // Then Deny can be clicked again and no end page shows
-  await expect.poll(() => (screen.getByTestId("allow-deny") as HTMLButtonElement).disabled).toBe(false);
+  await expect.poll(() => screen.getByTestId<HTMLButtonElement>("allow-deny").disabled).toBe(false);
   expect(screen.queryByTestId("allow-denied")).toBeNull();
 });

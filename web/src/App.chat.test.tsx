@@ -6,6 +6,7 @@ import { App } from "./App";
 import type { StreamFactory } from "./lib/feed";
 import { strictFetch, type Answer, type RouteTable, type SentRequest } from "./lib/strictFetch";
 import type { AgentWire, FactoryWire, RunEntryWire, WorkItemDetailResponse, WorkItemWire } from "./types";
+import { settle as settleAfter } from "./test/settle";
 
 const T0 = Date.parse("2026-11-02T11:00:00Z");
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -100,11 +101,11 @@ async function open(hash: string, item: Item, routes: RouteTable = {}) {
 }
 
 const settle = async () => {
-  for (let turn = 0; turn < 5; turn++) await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+  for (let turn = 0; turn < 5; turn++) await act(() => vi.advanceTimersByTimeAsync(0));
 };
-const composer = () => screen.getByLabelText("Reply") as HTMLTextAreaElement;
+const composer = () => screen.getByLabelText<HTMLTextAreaElement>("Reply");
 const replyClosed = () =>
-  (screen.getByLabelText("Reply") as HTMLTextAreaElement).readOnly && (screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled;
+  screen.getByLabelText<HTMLTextAreaElement>("Reply").readOnly && screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled;
 const type = (text: string) => fireEvent.change(composer(), { target: { value: text } });
 const chip = () => document.querySelector(".status-row .chip")!.textContent;
 const question = (text: string): RunEntryWire => ({ kind: "question", text, at: iso(T0) });
@@ -134,7 +135,7 @@ describe("agent pages", () => {
   });
   const reply = async (text: string) => {
     type(text);
-    await act(async () => fireEvent.keyDown(composer(), { key: "Enter" }));
+    await settleAfter(() => fireEvent.keyDown(composer(), { key: "Enter" }));
   };
 
   it("Given #work-item/C-57/agent/review/1 When a reply is sent Then Review (1)'s own thread is shown and the reply goes to its reply endpoint", async () => {
@@ -221,7 +222,7 @@ describe("agent pages", () => {
     await open("#work-item/C-57", { ...failed, status: "failed", agents: failed.agents.map((a) => (a.number === 2 && a.station === "review" ? { ...a, status: "failed" as const } : a)) });
 
     // When
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Retry Review (2)" })));
+    await settleAfter(() => fireEvent.click(screen.getByRole("button", { name: "Retry Review (2)" })));
 
     // Then
     expect(posts()).toEqual([["/api/work-items/C-57/retry", undefined]]);
@@ -479,7 +480,7 @@ describe("the status row and the message box", () => {
     await open(review, one({ status: "failed", entries: [{ kind: "failed", at: iso(T0), text: "x" }] }, { status: "failed" }));
 
     // When
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Retry" })));
+    await settleAfter(() => fireEvent.click(screen.getByRole("button", { name: "Retry" })));
 
     // Then
     expect(posts()).toEqual([["/api/work-items/C-1/retry", undefined]]);
@@ -492,7 +493,7 @@ describe("the status row and the message box", () => {
     });
 
     // When
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Retry" })));
+    await settleAfter(() => fireEvent.click(screen.getByRole("button", { name: "Retry" })));
 
     // Then
     expect(screen.getByRole("alert").textContent).toBe("all 3 working slots are in use");
@@ -529,7 +530,7 @@ describe("the status row and the message box", () => {
     // When
     fireEvent.keyDown(composer(), { key: "Enter", shiftKey: true });
     expect(posts()).toEqual([]);
-    await act(async () => fireEvent.keyDown(composer(), { key: "Enter" }));
+    await settleAfter(() => fireEvent.keyDown(composer(), { key: "Enter" }));
 
     // Then
     expect(posts()).toEqual([["/api/work-items/C-1/agents/spec/1/reply", JSON.stringify({ text: "line one" })]]);
@@ -541,7 +542,7 @@ describe("the status row and the message box", () => {
     type("accept all");
 
     // When
-    await act(async () => fireEvent.keyDown(composer(), { key: "Enter" }));
+    await settleAfter(() => fireEvent.keyDown(composer(), { key: "Enter" }));
 
     // Then
     expect(chip()).toBe("Sent");
@@ -556,7 +557,7 @@ describe("the status row and the message box", () => {
     type("hello");
 
     // When
-    await act(async () => fireEvent.keyDown(composer(), { key: "Enter" }));
+    await settleAfter(() => fireEvent.keyDown(composer(), { key: "Enter" }));
 
     // Then
     await waitFor(() => expect(composer().value).toBe("hello"));

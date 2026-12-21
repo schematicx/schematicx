@@ -120,7 +120,7 @@ test("Given the current agent waits for the person's reply When its chat shows T
   const item = WORK_ITEM_DETAILS["w-15"]!;
 
   // When
-  render(<AgentChat item={item} onReply={async () => null} />);
+  render(<AgentChat item={item} onReply={() => Promise.resolve(null)} />);
 
   // Then
   expect(screen.queryByRole("button", { name: "Send" })).not.toBeNull();
@@ -131,7 +131,7 @@ test("Given the work item is held on GitHub after its agent finished When its ch
   const item = { ...WORK_ITEM_DETAILS["w-15"]!, waitingOnGitHub: true };
 
   // When
-  render(<AgentChat item={item} onReply={async () => null} />);
+  render(<AgentChat item={item} onReply={() => Promise.resolve(null)} />);
 
   // Then
   expect(screen.queryByRole("button", { name: "Send" })).toBeNull();

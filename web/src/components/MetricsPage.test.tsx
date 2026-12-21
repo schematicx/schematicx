@@ -21,18 +21,26 @@ const pr = (mergedAt: number, tokens: Record<string, number>, patch: Partial<Mer
   repo: "o/r", number: ++next, ref: `C-${next - 400}`, title: "A change", floor: "core", mergedAt, changedLines: 100, tokens, ...patch,
 });
 
-function Routed({ prs, start }: { prs: MergedPullRequest[]; start: Partial<MetricsRoute> }) {
+function Routed({ prs, start, onWrite }: { prs: MergedPullRequest[]; start: Partial<MetricsRoute>; onWrite: (route: MetricsRoute) => void }) {
   const [route, setRoute] = useState<MetricsRoute>({ ...METRICS_START, ...start });
-  return (
-    <>
-      <span data-testid="route">{JSON.stringify(route)}</span>
-      <MetricsPage prs={prs} floors={FLOORS} route={route} onRoute={setRoute} now={NOW} />
-    </>
-  );
+  const write = (next: MetricsRoute) => {
+    onWrite(next);
+    setRoute(next);
+  };
+  return <MetricsPage prs={prs} floors={FLOORS} route={route} onRoute={write} now={NOW} />;
 }
 
-const mount = (prs: MergedPullRequest[], start: Partial<MetricsRoute> = {}) => render(<Routed prs={prs} start={start} />);
-const route = () => JSON.parse(screen.getByTestId("route").textContent!) as MetricsRoute;
+// `route` gives the route the page last wrote, or the one it was mounted with.
+const mount = (prs: MergedPullRequest[], start: Partial<MetricsRoute> = {}) => {
+  let written: MetricsRoute = { ...METRICS_START, ...start };
+  const rendered = render(<Routed prs={prs} start={start} onWrite={(next) => (written = next)} />);
+  return { ...rendered, route: () => written };
+};
+const svgGroup = (id: string) => {
+  const element = screen.getByTestId(id);
+  if (!(element instanceof SVGGElement)) throw new Error(`${id} is not an SVG group`);
+  return element;
+};
 const text = (id: string) => screen.getByTestId(id).textContent;
 const dot = (n: number) => screen.getByTestId(`metrics-pr-${n}`).querySelector(".us-dot, .us-ring")!;
 // Mounts PRs 401 and 402 and records every route the page writes.
@@ -119,7 +127,7 @@ describe("Metrics page", () => {
     mount([pr(at(23), { build: 90_000 }, { number: 402, ref: "C-37" })]);
 
     // When
-    act(() => (screen.getByTestId("metrics-pr-402") as unknown as SVGGElement).focus());
+    act(() => svgGroup("metrics-pr-402").focus());
 
     // Then
     expect(cardLines()[0]).toBe("C-37");
@@ -128,7 +136,7 @@ describe("Metrics page", () => {
   it("Given a focused dot with its card open When it loses focus Then the card closes", () => {
     // Given
     mount([pr(at(23), { build: 90_000 }, { number: 402 })]);
-    const g = screen.getByTestId("metrics-pr-402") as unknown as SVGGElement;
+    const g = svgGroup("metrics-pr-402");
     act(() => g.focus());
 
     // When
@@ -244,7 +252,7 @@ describe("Metrics page", () => {
     const routes = spyRoutes({});
 
     // When
-    act(() => (screen.getByTestId("metrics-pr-401") as unknown as SVGGElement).focus());
+    act(() => svgGroup("metrics-pr-401").focus());
 
     // Then
     expect(routes).toEqual([]);
@@ -359,7 +367,7 @@ describe("Metrics page", () => {
 
   it("Given the menu on October and November When ‹ is clicked Then the route's month is October", () => {
     // Given
-    mount([pr(at(25, 12, 8), { build: 1 })], { menu: "period" });
+    const { route } = mount([pr(at(25, 12, 8), { build: 1 })], { menu: "period" });
 
     // When
     fireEvent.click(screen.getByTestId("metrics-month-prev"));
@@ -370,7 +378,7 @@ describe("Metrics page", () => {
 
   it("Given the menu open When a greyed day after today is clicked Then the route does not change", () => {
     // Given
-    mount([pr(at(1), { build: 1 })], { menu: "period" });
+    const { route } = mount([pr(at(1), { build: 1 })], { menu: "period" });
 
     // When
     fireEvent.click(screen.getByTestId("metrics-day-2026-11-24"));
@@ -381,7 +389,7 @@ describe("Metrics page", () => {
 
   it("Given the period menu open When 16 Nov is clicked Then the route's start is 16 Nov, the menu stays open and the line asks for the last day", () => {
     // Given
-    mount([pr(at(1), { build: 1 })], { menu: "period" });
+    const { route } = mount([pr(at(1), { build: 1 })], { menu: "period" });
 
     // When
     fireEvent.click(screen.getByTestId("metrics-day-2026-11-16"));
@@ -409,7 +417,7 @@ describe("Metrics page", () => {
 
   it("Given a start of 16 Nov When 12 Nov is clicked Then the period runs 12 to 16 Nov, the start is cleared and the menu stays open", () => {
     // Given
-    mount([pr(at(1), { build: 1 })], { menu: "period", start: "2026-11-16" });
+    const { route } = mount([pr(at(1), { build: 1 })], { menu: "period", start: "2026-11-16" });
 
     // When
     fireEvent.click(screen.getByTestId("metrics-day-2026-11-12"));
@@ -420,7 +428,7 @@ describe("Metrics page", () => {
 
   it("Given the period menu open When 16 Nov and then 12 Nov are clicked Then the menu stays open with Custom checked and the line reads 12 to 16 Nov", () => {
     // Given
-    mount([pr(at(1), { build: 1 })], { menu: "period" });
+    const { route } = mount([pr(at(1), { build: 1 })], { menu: "period" });
     fireEvent.click(screen.getByTestId("metrics-day-2026-11-16"));
 
     // When
@@ -435,7 +443,7 @@ describe("Metrics page", () => {
 
   it("Given the menu moved to September and October When 20 and then 25 Sep are clicked Then the months stay on September and October", () => {
     // Given
-    mount([pr(at(1, 12, 7), { build: 1 })], { menu: "period", month: "2026-10" });
+    const { route } = mount([pr(at(1, 12, 7), { build: 1 })], { menu: "period", month: "2026-10" });
     fireEvent.click(screen.getByTestId("metrics-day-2026-09-20"));
 
     // When
@@ -448,7 +456,7 @@ describe("Metrics page", () => {
 
   it("Given the period menu open When 12 Nov is clicked twice Then the period is that one day, the menu stays open and the button reads a 1-day range", () => {
     // Given
-    mount([pr(at(1), { build: 1 })], { menu: "period" });
+    const { route } = mount([pr(at(1), { build: 1 })], { menu: "period" });
     fireEvent.click(screen.getByTestId("metrics-day-2026-11-12"));
 
     // When
@@ -461,7 +469,7 @@ describe("Metrics page", () => {
 
   it("Given a start of 16 Nov When a greyed day after today is clicked Then the route does not change", () => {
     // Given
-    mount([pr(at(1), { build: 1 })], { menu: "period", start: "2026-11-16" });
+    const { route } = mount([pr(at(1), { build: 1 })], { menu: "period", start: "2026-11-16" });
 
     // When
     fireEvent.click(screen.getByTestId("metrics-day-2026-11-24"));
@@ -472,7 +480,7 @@ describe("Metrics page", () => {
 
   it("Given a start of 16 Nov When a preset is chosen Then the start is cleared and the menu stays open", () => {
     // Given
-    mount([pr(at(1), { build: 1 })], { menu: "period", start: "2026-11-16" });
+    const { route } = mount([pr(at(1), { build: 1 })], { menu: "period", start: "2026-11-16" });
 
     // When
     fireEvent.click(screen.getByTestId("metrics-period-30d"));
@@ -483,7 +491,7 @@ describe("Metrics page", () => {
 
   it("Given a start of 16 Nov When Escape closes the menu Then the start is cleared", () => {
     // Given
-    mount([pr(at(1), { build: 1 })], { menu: "period", start: "2026-11-16" });
+    const { route } = mount([pr(at(1), { build: 1 })], { menu: "period", start: "2026-11-16" });
 
     // When
     fireEvent.keyDown(document, { key: "Escape" });
@@ -494,7 +502,7 @@ describe("Metrics page", () => {
 
   it("Given the menu moved to October When Escape closes it Then the month is cleared", () => {
     // Given
-    mount([pr(at(25, 12, 8), { build: 1 })], { menu: "period", month: "2026-10" });
+    const { route } = mount([pr(at(25, 12, 8), { build: 1 })], { menu: "period", month: "2026-10" });
 
     // When
     fireEvent.keyDown(document, { key: "Escape" });
@@ -513,7 +521,7 @@ describe("Metrics page", () => {
 
   it("Given the period menu moved to October When a preset is chosen Then it is the period, the menu stays open and the month is cleared", () => {
     // Given
-    mount([], { menu: "period", month: "2026-10" });
+    const { route } = mount([], { menu: "period", month: "2026-10" });
 
     // When
     fireEvent.click(screen.getByTestId("metrics-period-7d"));
@@ -540,7 +548,7 @@ describe("Metrics page", () => {
 
   it("Given the period menu open on the last 7 days When Last 2 weeks is chosen Then the route keeps the menu open on 14d, checks it, and the button and median follow", () => {
     // Given
-    mount([pr(at(12), { build: 30_000 }), pr(at(20), { build: 60_000 }), pr(at(22), { build: 90_000 })], { menu: "period", period: "7d" });
+    const { route } = mount([pr(at(12), { build: 30_000 }), pr(at(20), { build: 60_000 }), pr(at(22), { build: 90_000 })], { menu: "period", period: "7d" });
 
     // When
     fireEvent.click(screen.getByTestId("metrics-period-14d"));
@@ -554,7 +562,7 @@ describe("Metrics page", () => {
 
   it("Given a preset just picked with the menu open When Escape is pressed Then the menu closes", () => {
     // Given
-    mount([], { menu: "period" });
+    const { route } = mount([], { menu: "period" });
     fireEvent.click(screen.getByTestId("metrics-period-7d"));
 
     // When
@@ -566,7 +574,7 @@ describe("Metrics page", () => {
 
   it("Given a range just picked with the menu open When the page outside the menu is pressed Then the menu closes", () => {
     // Given
-    mount([pr(at(1), { build: 1 })], { menu: "period", start: "2026-11-16" });
+    const { route } = mount([pr(at(1), { build: 1 })], { menu: "period", start: "2026-11-16" });
     fireEvent.click(screen.getByTestId("metrics-day-2026-11-12"));
 
     // When
@@ -578,7 +586,7 @@ describe("Metrics page", () => {
 
   it("Given a preset just picked with the menu open When the period button is clicked Then the menu closes", () => {
     // Given
-    mount([], { menu: "period" });
+    const { route } = mount([], { menu: "period" });
     fireEvent.click(screen.getByTestId("metrics-period-30d"));
 
     // When
@@ -590,7 +598,7 @@ describe("Metrics page", () => {
 
   it("Given the Floor menu open When a floor is chosen Then the menu closes", () => {
     // Given
-    mount([pr(at(22), { build: 60_000 })], { menu: "floor" });
+    const { route } = mount([pr(at(22), { build: 60_000 })], { menu: "floor" });
 
     // When
     fireEvent.click(screen.getByTestId("metrics-floor-core"));
@@ -615,7 +623,7 @@ describe("Metrics page", () => {
 
   it("Given the page on the linear scale When Log is clicked Then the route's scale is log and its hash gains scale=log", () => {
     // Given
-    mount([pr(at(22), { build: 60_000 })]);
+    const { route } = mount([pr(at(22), { build: 60_000 })]);
 
     // When
     fireEvent.click(screen.getByTestId("metrics-scale-log"));
@@ -627,7 +635,7 @@ describe("Metrics page", () => {
 
   it("Given the page on the log scale When Linear is clicked Then the hash is plain #metrics again", () => {
     // Given
-    mount([pr(at(22), { build: 60_000 })], { scale: "log" });
+    const { route } = mount([pr(at(22), { build: 60_000 })], { scale: "log" });
 
     // When
     fireEvent.click(screen.getByTestId("metrics-scale-linear"));
@@ -638,7 +646,7 @@ describe("Metrics page", () => {
 
   it("Given the page on the log scale When a floor is chosen Then the scale stays log", () => {
     // Given
-    mount([pr(at(22), { build: 60_000 })], { scale: "log", menu: "floor" });
+    const { route } = mount([pr(at(22), { build: 60_000 })], { scale: "log", menu: "floor" });
 
     // When
     fireEvent.click(screen.getByTestId("metrics-floor-bugs"));
@@ -755,7 +763,7 @@ describe("Metrics page", () => {
 
   it("Given the page When the Line button is clicked Then the menu opens with Ratio checked among the four lines", () => {
     // Given
-    mount([pr(at(22), { build: 60_000 })]);
+    const { route } = mount([pr(at(22), { build: 60_000 })]);
 
     // When
     fireEvent.click(screen.getByTestId("metrics-line"));
@@ -763,7 +771,7 @@ describe("Metrics page", () => {
     // Then
     expect(route().menu).toBe("line");
     const items = [...screen.getByTestId("metrics-line-menu").querySelectorAll("[role='menuitemradio']")];
-    expect(items.map((item) => [item.textContent!.replace("✓", ""), item.getAttribute("aria-checked")])).toEqual([
+    expect(items.map((item) => [item.textContent.replace("✓", ""), item.getAttribute("aria-checked")])).toEqual([
       ["Ratio", "true"],
       ["Weighted median", "false"],
       ["Median", "false"],
@@ -773,7 +781,7 @@ describe("Metrics page", () => {
 
   it("Given the Line menu open When Median is chosen Then the route takes the median line and the menu closes", () => {
     // Given
-    mount([pr(at(22), { build: 60_000 })], { menu: "line" });
+    const { route } = mount([pr(at(22), { build: 60_000 })], { menu: "line" });
 
     // When
     fireEvent.click(screen.getByTestId("metrics-line-median"));
@@ -785,7 +793,7 @@ describe("Metrics page", () => {
 
   it("Given the page When the Window button is clicked Then the menu opens with 3 days checked among the three windows", () => {
     // Given
-    mount([pr(at(22), { build: 60_000 })]);
+    const { route } = mount([pr(at(22), { build: 60_000 })]);
 
     // When
     fireEvent.click(screen.getByTestId("metrics-window"));
@@ -793,7 +801,7 @@ describe("Metrics page", () => {
     // Then
     expect(route().menu).toBe("window");
     const items = [...screen.getByTestId("metrics-window-menu").querySelectorAll("[role='menuitemradio']")];
-    expect(items.map((item) => [item.textContent!.replace("✓", ""), item.getAttribute("aria-checked")])).toEqual([
+    expect(items.map((item) => [item.textContent.replace("✓", ""), item.getAttribute("aria-checked")])).toEqual([
       ["1 day", "false"],
       ["3 days", "true"],
       ["7 days", "false"],
@@ -802,7 +810,7 @@ describe("Metrics page", () => {
 
   it("Given the Window menu open When 7 days is chosen Then the route takes the 7-day window and the menu closes", () => {
     // Given
-    mount([pr(at(22), { build: 60_000 })], { menu: "window" });
+    const { route } = mount([pr(at(22), { build: 60_000 })], { menu: "window" });
 
     // When
     fireEvent.click(screen.getByTestId("metrics-window-7"));
@@ -846,7 +854,7 @@ describe("Metrics page", () => {
       pr(at(21), { build: 9_000 }, { number: 802, changedLines: 19 }),
       pr(at(22), { build: 707_000 }, { number: 803, changedLines: 1 }),
     ];
-    mount(prs);
+    const { route } = mount(prs);
 
     // When
     fireEvent.click(screen.getByTestId("metrics-small-hide"));
@@ -875,7 +883,7 @@ describe("Metrics page", () => {
 
   it("Given small PRs hidden When Show is clicked Then the rings come back and the hash is plain #metrics", () => {
     // Given
-    mount([pr(at(22), { build: 60_000 }, { number: 811, changedLines: 5 })], { small: "hide" });
+    const { route } = mount([pr(at(22), { build: 60_000 }, { number: 811, changedLines: 5 })], { small: "hide" });
 
     // When
     fireEvent.click(screen.getByTestId("metrics-small-show"));

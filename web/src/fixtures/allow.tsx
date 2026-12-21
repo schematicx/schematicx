@@ -6,9 +6,9 @@ const ALLOW_NOW = Date.UTC(2026, 10, 2, 14, 0, 0);
 
 /** The Allow page state `#allow[/state=<name>]` names, or null for any other route and for a live request. */
 export function allowFixtureState(route: Route): AllowState | null {
-  if (route.page !== "allow" || route.params.request !== undefined) return null;
-  const state = route.params.state ?? "none";
-  return (ALLOW_STATES as readonly string[]).includes(state) ? (state as AllowState) : null;
+  if (route.page !== "allow" || route.params["request"] !== undefined) return null;
+  const state = route.params["state"] ?? "none";
+  return ALLOW_STATES.find((known) => known === state) ?? null;
 }
 
 /** One state of the Allow page as the design draws it, live to clicks but answering nothing. */

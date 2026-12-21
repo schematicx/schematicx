@@ -443,7 +443,7 @@ func TestMergePR_HoldsAPRThatChangesRepoYAMLUntilAPersonMergesIt(t *testing.T) {
 				t.Errorf("answer = %+v, want the error %q", answer, repoYAMLHold)
 			}
 			want := []visit{{Station: "implement", Number: 1, Status: run.Done, Next: run.End}}
-			if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+			if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 				t.Errorf("runs (-want +got):\n%s", diff)
 			}
 			if d := detail(t, f.store); d.WaitFor != run.WaitPRMerged {
@@ -529,9 +529,9 @@ func TestMergePR_HoldsAPRThatChangesRepoYAMLAtAStationWhoseOneOutcomeLeadsElsewh
 				changed: []map[string]string{{"filename": ".factory/repo.yaml"}},
 			}
 			f := mergePRFixture(t, gh, "acme/widgets")
-			stations := f.runner.Definition.Current().Factories[0].Stations
-			stations[0].Next = definition.Next{Outcomes: tt.outcomes}
-			f.runner.Definition.Current().Factories[0].Stations = append(stations,
+			factory := &f.runner.Definition.Current().Factories[0]
+			factory.Stations[0].Next = definition.Next{Outcomes: tt.outcomes}
+			factory.Stations = append(factory.Stations,
 				definition.Station{Name: "verify", Prompt: "Verify.", Next: to(run.End)},
 				definition.Station{Name: "docs", Prompt: "Docs.", Next: to(run.End)})
 
@@ -546,7 +546,7 @@ func TestMergePR_HoldsAPRThatChangesRepoYAMLAtAStationWhoseOneOutcomeLeadsElsewh
 			if !answer.IsError || answer.Content[0].Text != repoYAMLHold {
 				t.Errorf("answer = %+v, want the error %q", answer, repoYAMLHold)
 			}
-			visits := visitsOf(t, f, "G", 1)
+			visits := visitsOf(t, f, 1)
 			if d.WaitFor != run.WaitPRMerged || visits[0].Next != tt.wantNext {
 				t.Errorf("G-1 waited for %q with first run %+v, want pr_merged toward %s", d.WaitFor, visits[0], tt.wantNext)
 			}

@@ -16,13 +16,13 @@ async function editOldCore() {
   window.location.hash = hash;
   render(<App api={fakeApi(parseRoute(hash), ["overview"], { overviewWorld: "old" })} />);
   fireEvent.click(await screen.findByTestId("edit-floor"));
-  await waitFor(() => expect((screen.getByTestId("fe-add") as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-add").disabled).toBe(false));
 }
 
 async function changeReviewsMaxVisits() {
   fireEvent.click(screen.getByTestId("station-review"));
   fireEvent.change(await screen.findByTestId("fe-max_visits"), { target: { value: "4" } });
-  await waitFor(() => expect((screen.getByTestId("fe-open-pr") as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-open-pr").disabled).toBe(false));
 }
 
 describe("a floor's editor in the app", () => {
@@ -72,8 +72,8 @@ describe("a floor's editor in the app", () => {
       screen.getByRole("combobox", { name: "provider" }),
       screen.getByRole("combobox", { name: "Next station on pass" }),
       screen.getByRole("combobox", { name: "Next station on changes" }),
-    ].map((el) => el.dataset.testid);
-    const outcomes = screen.getAllByRole("textbox", { name: "Outcome name" }).map((el) => el.dataset.testid);
+    ].map((el) => el.dataset["testid"]);
+    const outcomes = screen.getAllByRole("textbox", { name: "Outcome name" }).map((el) => el.dataset["testid"]);
     expect([named, outcomes]).toEqual([
       ["fe-provider", "fe-next-pass", "fe-next-changes"],
       ["fe-outcome-pass", "fe-outcome-changes"],
@@ -89,7 +89,7 @@ describe("a floor's editor in the app", () => {
     fireEvent.click(await screen.findByTestId("fe-prompt-edit"));
 
     // Then
-    expect(screen.getByRole("textbox", { name: "Prompt" }).dataset.testid).toBe("fe-prompt-text");
+    expect(screen.getByRole("textbox", { name: "Prompt" }).dataset["testid"]).toBe("fe-prompt-text");
   });
 
   it("Given review's station panel When the Raw tab is opened Then the file's text box is named", async () => {
@@ -101,7 +101,7 @@ describe("a floor's editor in the app", () => {
     fireEvent.click(await screen.findByTestId("fe-tab-raw"));
 
     // Then
-    expect(screen.getByRole("textbox", { name: "Station file" }).dataset.testid).toBe("fe-raw");
+    expect(screen.getByRole("textbox", { name: "Station file" }).dataset["testid"]).toBe("fe-raw");
   });
 
   it("Given core's floor in edit mode When the wait station spec_review is opened Then its waits_for select is named", async () => {
@@ -113,6 +113,6 @@ describe("a floor's editor in the app", () => {
     await screen.findByTestId("fe-properties");
 
     // Then
-    expect(screen.getByRole("combobox", { name: "waits_for" }).dataset.testid).toBe("fe-waits_for");
+    expect(screen.getByRole("combobox", { name: "waits_for" }).dataset["testid"]).toBe("fe-waits_for");
   });
 });

@@ -98,11 +98,11 @@ type visit struct {
 	Next    string
 }
 
-func visitsOf(t *testing.T, f fixture, letter string, number int) []visit {
+func visitsOf(t *testing.T, f fixture, number int) []visit {
 	t.Helper()
-	runs, err := f.store.Runs(t.Context(), letter, number)
+	runs, err := f.store.Runs(t.Context(), "G", number)
 	if err != nil {
-		t.Fatalf("runs of %s-%d: %v", letter, number, err)
+		t.Fatalf("runs of G-%d: %v", number, err)
 	}
 	visits := make([]visit, 0, len(runs))
 	for _, r := range runs {
@@ -133,7 +133,7 @@ func TestRunOnce_TakesAWorkItemThroughEveryStationToEnd(t *testing.T) {
 		{Station: "b", Number: 1, Status: run.Done, Next: "c"},
 		{Station: "c", Number: 1, Status: run.Done, Next: run.End},
 	}
-	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 	d := detail(t, f.store)
@@ -174,7 +174,7 @@ func TestRunOnce_SendsTheWorkItemWhereTheChosenOutcomeLeadsAndNumbersEachRevisit
 				{Station: review, Number: 2, Status: run.Done, Outcome: "pass", Next: merge},
 				{Station: merge, Number: 1, Status: run.Done, Next: run.End},
 			}
-			if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+			if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 				t.Errorf("runs (-want +got):\n%s", diff)
 			}
 			var exits []visit
@@ -230,7 +230,7 @@ func TestRetry_QueuesTheSameAgentAsTheFailedVisit(t *testing.T) {
 	}
 
 	// Then a run is queued at b as number 1, the agent that failed
-	visits := visitsOf(t, f, "G", 1)
+	visits := visitsOf(t, f, 1)
 	want := visit{Station: "b", Number: 1, Status: run.Queued}
 	if diff := cmp.Diff(want, visits[len(visits)-1]); len(visits) != 3 || diff != "" {
 		t.Errorf("runs %+v; latest (-want +got):\n%s", visits, diff)
@@ -270,7 +270,7 @@ func TestRunOnce_ANextStationsRunWaitsForAWorkingSlot(t *testing.T) {
 		t.Errorf("log = %q, want four starts each followed by its end", raw)
 	}
 	for _, n := range []int{1, 2} {
-		visits := visitsOf(t, f, "G", n)
+		visits := visitsOf(t, f, n)
 		if last := visits[len(visits)-1]; last.Status != run.Done || last.Next != run.End {
 			t.Errorf("G-%d runs %+v, want its last done at end", n, visits)
 		}

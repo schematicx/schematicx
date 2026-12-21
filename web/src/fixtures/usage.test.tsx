@@ -10,7 +10,7 @@ const CLOCK = new Date(2026, 10, 23, 14, 40).getTime();
 const DAY_MS = 86_400_000;
 
 const settle = async () => {
-  for (let turn = 0; turn < 6; turn++) await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+  for (let turn = 0; turn < 6; turn++) await act(() => vi.advanceTimersByTimeAsync(0));
 };
 
 // The fixtures' server as the page at `window.location.hash` is served.
@@ -25,11 +25,17 @@ async function mergedPrs(api: ReturnType<typeof fakeApi>): Promise<MergedPullReq
 // The chart is 14 days over 648 px; a point is drawn from the PRs of the 3 days before it.
 const WINDOW_PX = (3 * 648) / 14;
 
+const point = (text: string): [number, number] => {
+  const [x, y, ...rest] = text.split(",").map(Number);
+  if (x === undefined || y === undefined || rest.length > 0) throw new Error(`not an x,y pair: ${text}`);
+  return [x, y];
+};
+
 // C-31's dot and the trend's points in the 3 days after it (where C-31 is in the window), plus the trend's last point.
 function trendAfterC31() {
   const c31 = screen.getByTestId("metrics-pr-2002").querySelector(".us-dot")!;
   const dot = { x: Number(c31.getAttribute("cx")), y: Number(c31.getAttribute("cy")) };
-  const points = screen.getByTestId("metrics-trend").getAttribute("points")!.split(" ").map((pair) => pair.split(",").map(Number) as [number, number]);
+  const points = screen.getByTestId("metrics-trend").getAttribute("points")!.split(" ").map(point);
   return { dot, after: points.filter(([x]) => x > dot.x && x < dot.x + WINDOW_PX), last: points[points.length - 1]! };
 }
 

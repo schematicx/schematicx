@@ -43,7 +43,7 @@ function patchFor(field: Field, raw: string): StationPatch {
 }
 
 /** The tools a station may list: the built-in ones and the factory's MCP tools, without `report` and `finish`. */
-export const STATION_TOOLS = [
+const STATION_TOOLS = [
   "Read", "Grep", "Glob", "Edit", "Write", "Bash", "fetch_design", "open_pr", "read_pr", "push_branch", "merge_pr",
   "ask_person", "open_spec_pr", "create_subissue", "list_subissues", "start_subissue", "merge_subissue", "skip_subissue",
   "create_gh_issue", "list_issues",
@@ -51,7 +51,7 @@ export const STATION_TOOLS = [
 const TOOLS_SHOWN = 6;
 
 function toolsOf(frontMatter: Record<string, unknown>): string[] {
-  const raw = frontMatter.tools;
+  const raw = frontMatter['tools'];
   return Array.isArray(raw) ? raw.filter((t): t is string => typeof t === "string") : [];
 }
 
@@ -188,7 +188,7 @@ export function StationEditPanel({ file, title, terminal, targets, connectOpen, 
     setFailedRaw(error && file ? { path: file.path, source, text, error } : null);
   };
   const frontMatter = file?.frontMatter ?? {};
-  const outcomes = outcomesOf(frontMatter.next);
+  const outcomes = outcomesOf(frontMatter['next']);
   const kind: Kind = file && isWaitStation(file) ? "wait" : "agent";
   const tools = toolsOf(frontMatter);
   const listed = allTools ? STATION_TOOLS : STATION_TOOLS.slice(0, TOOLS_SHOWN);
@@ -291,7 +291,7 @@ export function StationEditPanel({ file, title, terminal, targets, connectOpen, 
           <div className="fe-rows" data-testid="fe-properties">
             {kind === "agent" && (
               <>
-                <StationStartsOn startsOn={frontMatter.starts_on} problems={problems.filter((p) => p.key === "starts_on")} onChange={onChange} />
+                <StationStartsOn startsOn={frontMatter['starts_on']} problems={problems.filter((p) => p.key === "starts_on")} onChange={onChange} />
                 {messages("starts_on")}
                 {fieldRow(MODEL)}
                 {fieldRow(PROVIDER)}
@@ -317,7 +317,7 @@ export function StationEditPanel({ file, title, terminal, targets, connectOpen, 
                             <OutcomeName
                               outcome={o.outcome}
                               others={outcomes.map((other) => other.outcome).filter((other) => other !== o.outcome)}
-                              onRename={(to) => onChange({ next: renameOutcome(frontMatter.next, o.outcome, to) })}
+                              onRename={(to) => onChange({ next: renameOutcome(frontMatter['next'], o.outcome, to) })}
                               onWarning={(message) => setNameWarning(message === null ? null : { outcome: o.outcome, message })}
                             />
                           </>
@@ -329,7 +329,7 @@ export function StationEditPanel({ file, title, terminal, targets, connectOpen, 
                         data-testid={`fe-next-${name}`}
                         aria-label={o.outcome === "" ? "Next station" : `Next station on ${o.outcome}`}
                         value={o.target}
-                        onChange={(e) => onChange({ next: retargetOutcome(frontMatter.next, o.outcome, e.target.value) })}
+                        onChange={(e) => onChange({ next: retargetOutcome(frontMatter['next'], o.outcome, e.target.value) })}
                       >
                         {!targets.includes(o.target) && <option value={o.target}>{o.target}</option>}
                         {targets.map((t) => (
@@ -343,7 +343,7 @@ export function StationEditPanel({ file, title, terminal, targets, connectOpen, 
                         className="fe-x"
                         data-testid={`fe-remove-${name}`}
                         title="Remove"
-                        onClick={() => onChange({ next: removeOutcome(frontMatter.next, o.outcome) })}
+                        onClick={() => onChange({ next: removeOutcome(frontMatter['next'], o.outcome) })}
                       >
                         ×
                       </button>
@@ -370,7 +370,7 @@ export function StationEditPanel({ file, title, terminal, targets, connectOpen, 
                           className="fe-menu-item"
                           data-testid={`fe-connect-${t}`}
                           onClick={() => {
-                            onChange({ next: connectNext(frontMatter.next, t) });
+                            onChange({ next: connectNext(frontMatter['next'], t) });
                             onToggleConnect();
                           }}
                         >

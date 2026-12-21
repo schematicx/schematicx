@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { WorkItemsResponse } from "../types";
+import { parseJson, readJson } from "./wireJson";
 
 /** The part of the browser's EventSource a feed uses. */
 export interface Stream {
@@ -64,10 +65,10 @@ export const browserEventStreams: EventStreamFactory = (url) => new EventSource(
 export type Probe = (path: string) => Promise<Response>;
 
 export interface FeedEvents {
-  onSnapshot(snapshot: WorkItemsResponse): void;
-  onSignedOut(): void;
+  onSnapshot: (snapshot: WorkItemsResponse) => void;
+  onSignedOut: () => void;
   /** The stream closed, or a poll of the quiet stream got no answer. */
-  onOffline(): void;
+  onOffline: () => void;
 }
 
 /** Follows the work items of one factory, or of every factory without a key, until the returned function is called. */
@@ -103,9 +104,12 @@ export function followFactory(factoryKey: string | undefined, open: EventStreamF
     probe(`/api/work-items${query}`)
       .then(async (response) => {
         if (!current()) return;
-        if (response.status === 401) return onSignedOut();
+        if (response.status === 401) {
+          onSignedOut();
+          return;
+        }
         if (!response.ok) return;
-        const snapshot = (await response.json()) as WorkItemsResponse;
+        const snapshot = await readJson<WorkItemsResponse>(response);
         if (!current()) return;
         applied = mine;
         onSnapshot(snapshot);
@@ -123,7 +127,7 @@ export function followFactory(factoryKey: string | undefined, open: EventStreamF
     current.addEventListener("work-items", (event) => {
       heard();
       applied = issued;
-      onSnapshot(JSON.parse(event.data ?? "null") as WorkItemsResponse);
+      onSnapshot(parseJson<WorkItemsResponse>(event.data ?? "null"));
     });
     current.addEventListener("ping", heard);
     current.addEventListener("error", () => {

@@ -112,7 +112,7 @@ describe("factory label", () => {
 });
 
 describe("search field", () => {
-  const input = () => screen.getByTestId("search-input") as HTMLInputElement;
+  const input = () => screen.getByTestId<HTMLInputElement>("search-input");
   const hint = () => screen.getByTestId("search-hint").textContent;
   const strong = () => screen.getByTestId("search").classList.contains("active");
 
@@ -216,7 +216,7 @@ describe("search field", () => {
 });
 
 describe("search keys", () => {
-  const input = () => screen.getByTestId("search-input") as HTMLInputElement;
+  const input = () => screen.getByTestId<HTMLInputElement>("search-input");
 
   it("Given floor core and ticket 3 Configure core matching co When Enter is pressed Then the first result, the floor, is asked to open and the field is empty", () => {
     // Given
@@ -338,7 +338,7 @@ describe("inbox tile", () => {
     // Then
     const tile = screen.getByRole("button", { name: "Inbox" });
     expect(tile).toBe(screen.getByTestId("inbox-tile"));
-    expect(tile.textContent?.trim()).toBe("Inbox");
+    expect(tile.textContent.trim()).toBe("Inbox");
   });
 
   it("Given 3 waiting items When the tile is looked at Then its name reads the count and Inbox as drawn", () => {

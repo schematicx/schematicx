@@ -44,7 +44,7 @@ describe("menu", () => {
 
     // Then
     expect(screen.getByText("APPEARANCE")).toBeTruthy();
-    expect(screen.getAllByRole("menuitemradio").map((i) => i.textContent?.replace("✓", ""))).toEqual(["Light", "Dark", "System"]);
+    expect(screen.getAllByRole("menuitemradio").map((i) => i.textContent.replace("✓", ""))).toEqual(["Light", "Dark", "System"]);
     expect(screen.queryByText(/settings/i)).toBeNull();
   });
 
@@ -97,7 +97,7 @@ describe("menu", () => {
     fireEvent.click(screen.getByRole("menuitemradio", { name: /Light/ }));
 
     // Then
-    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(document.documentElement.dataset['theme']).toBe("light");
   });
 
   it("Given an open menu When pressing outside Then it closes", () => {

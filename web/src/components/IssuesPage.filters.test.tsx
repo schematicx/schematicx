@@ -437,14 +437,14 @@ describe("IssuesPage", () => {
 
     it("Given floors with colours When the Floor menu is opened Then each floor's option carries a dot in its colour and All floors none", () => {
       // Given
-      const coloured = FLOORS.map((f, i) => ({ ...f, color: ["rgb(1, 2, 3)", "rgb(4, 5, 6)"][i] }));
+      const coloured = FLOORS.map((f, i) => ({ ...f, color: ["rgb(1, 2, 3)", "rgb(4, 5, 6)"][i]! }));
       showRoute(TICKETS, coloured, { pill: "run" });
 
       // When
       fireEvent.click(screen.getByTestId("issues-floor"));
 
       // Then
-      const dots = ["all", "core", "bugs"].map((k) => (screen.getByTestId(`issues-floor-${k}`).querySelector(".fr-dot") as HTMLElement | null)?.style.backgroundColor ?? null);
+      const dots = ["all", "core", "bugs"].map((k) => screen.getByTestId(`issues-floor-${k}`).querySelector<HTMLElement>(".fr-dot")?.style.backgroundColor ?? null);
       expect(dots).toEqual([null, "rgb(1, 2, 3)", "rgb(4, 5, 6)"]);
     });
 

@@ -4,7 +4,7 @@ import { cleanText } from "./text";
 
 type AgentKey = Pick<AgentSummary, "station" | "number">;
 
-const atStation = (agents: readonly AgentKey[], station: string) => agents.filter((a) => a.station === station);
+const atStation = <A extends AgentKey>(agents: readonly A[], station: string) => agents.filter((a) => a.station === station);
 
 /** A station key as people read it, as the engine names it: "code_review" reads "Code review". */
 export function stationTitle(station: string): string {
@@ -92,7 +92,7 @@ export function chatAgent<A extends AgentKey>(agents: readonly A[], param: strin
 
 /** Another agent of the same station, for a link beside the path: the newest, or the one before it on the newest's page. */
 export function otherAgent<A extends AgentKey>(agents: readonly A[], agent: AgentKey): A | undefined {
-  const station = atStation(agents, agent.station).toSorted((a, b) => a.number - b.number) as A[];
+  const station = atStation(agents, agent.station).toSorted((a, b) => a.number - b.number);
   if (station.length < 2) return undefined;
   const newest = station.at(-1);
   return newest?.number === agent.number ? station.at(-2) : newest;

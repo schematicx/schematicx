@@ -62,7 +62,7 @@ func latestRun(t *testing.T, f fixture) run.Run {
 func historyTexts(t *testing.T, f fixture) []string {
 	t.Helper()
 	var texts []string
-	for _, h := range historyOf(t, f, "G", 1) {
+	for _, h := range historyOfG1(t, f) {
 		texts = append(texts, h.Text())
 	}
 	return texts
@@ -125,7 +125,7 @@ func TestReplyTool_RefusesAnAgentThatIsNotWaitingAndRecordsNothing(t *testing.T)
 	if !result.IsError || !strings.Contains(result.Content[0].Text, "not waiting") {
 		t.Errorf("reply = %+v, want a tool error saying the agent is not waiting", result)
 	}
-	if history := historyOf(t, c.f, "G", 1); len(history) != 0 {
+	if history := historyOfG1(t, c.f); len(history) != 0 {
 		t.Errorf("history = %+v, want none", history)
 	}
 }
@@ -219,7 +219,7 @@ func TestStopRunTool_RefusesARunThatIsNotRunningAndRecordsNothing(t *testing.T) 
 	if !result.IsError || !strings.Contains(result.Content[0].Text, "failed") {
 		t.Errorf("stop_run = %+v, want a tool error naming the failed run", result)
 	}
-	if history := historyOf(t, c.f, "G", 1); len(history) != 0 {
+	if history := historyOfG1(t, c.f); len(history) != 0 {
 		t.Errorf("history = %+v, want none", history)
 	}
 }

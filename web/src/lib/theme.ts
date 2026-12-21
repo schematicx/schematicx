@@ -2,10 +2,12 @@ export type Appearance = "light" | "dark" | "system";
 export type Theme = "light" | "dark";
 
 export const APPEARANCE_KEY = "factoryAppearance";
-const APPEARANCES: readonly string[] = ["light", "dark", "system"];
+const APPEARANCES: readonly Appearance[] = ["light", "dark", "system"];
+
+const isAppearance = (raw: string | null): raw is Appearance => APPEARANCES.some((appearance) => appearance === raw);
 
 export function parseAppearance(raw: string | null): Appearance {
-  return APPEARANCES.includes(raw ?? "") ? (raw as Appearance) : "dark";
+  return isAppearance(raw) ? raw : "dark";
 }
 
 export function resolveTheme(appearance: Appearance, systemPrefersLight: boolean): Theme {
@@ -55,7 +57,7 @@ export class ThemeController {
   }
 
   private apply(): void {
-    this.root.dataset.theme = resolveTheme(this.current, this.media.matches);
+    this.root.dataset['theme'] = resolveTheme(this.current, this.media.matches);
   }
 
   // Storage can be blocked (private windows); the choice then lasts for this page only.

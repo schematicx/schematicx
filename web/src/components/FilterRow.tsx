@@ -1,12 +1,12 @@
 import { useEffect, useRef, type ReactNode } from "react";
 
-export interface FilterOption {
+interface FilterOption {
   key: string;
   label: string;
   checked: boolean;
-  count?: number;
+  count?: number | undefined;
   /** A CSS colour drawn as a dot before the label. */
-  dot?: string;
+  dot?: string | undefined;
   /**
    * Chooses the option and closes the menu in one change; in a `multi` picker it toggles the option and leaves the menu
    * open. Without it the item is a label that only shows whether it is checked.
@@ -22,7 +22,7 @@ export interface FilterPicker {
   /** The current choice, drawn bright after the label. */
   value: string;
   /** A count drawn dim after the value. */
-  valueCount?: number;
+  valueCount?: number | undefined;
   open: boolean;
   onOpen: (open: boolean) => void;
   options: FilterOption[];
@@ -60,7 +60,7 @@ type Props = {
   className?: string;
 } & (Search | { searchId?: undefined });
 
-export function SearchGlyph() {
+function SearchGlyph() {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
       <circle cx="7" cy="7" r="4.5" />
@@ -83,7 +83,7 @@ interface MenuProps {
   buttonClass: string;
   ariaLabel?: string;
   right?: boolean;
-  multi?: boolean;
+  multi?: boolean | undefined;
   side?: ReactNode;
   children: ReactNode;
 }
@@ -94,7 +94,7 @@ function Menu({ id, open, onOpen, options, buttonClass, ariaLabel, right = false
   useEffect(() => {
     if (!open) return;
     const away = (event: MouseEvent) => {
-      if (!root.current?.contains(event.target as Node)) onOpen(false);
+      if (!(event.target instanceof Node && root.current?.contains(event.target))) onOpen(false);
     };
     // On the document, so Escape also closes a menu opened from the URL with focus on the body or in the search field.
     const escape = (event: KeyboardEvent) => {

@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { APPEARANCE_KEY, parseAppearance, resolveTheme } from "./theme";
 
 const script = readFileSync("public/theme-init.js", "utf8");
+// oxlint-disable-next-line typescript/no-implied-eval, typescript/no-unsafe-type-assertion -- runs the page script
+const runScript = new Function(script) as () => void;
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -15,8 +17,8 @@ function runInit(stored: string | null, systemLight: boolean): string | undefine
   localStorage.clear();
   if (stored !== null) localStorage.setItem(APPEARANCE_KEY, stored);
   vi.stubGlobal("matchMedia", () => ({ matches: systemLight }));
-  new Function(script)();
-  return document.documentElement.dataset.theme;
+  runScript();
+  return document.documentElement.dataset['theme'];
 }
 
 describe("theme-init.js", () => {
@@ -45,10 +47,10 @@ describe("theme-init.js", () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true }));
 
     // When
-    new Function(script)();
+    runScript();
 
     // Then
-    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.documentElement.dataset['theme']).toBe("dark");
   });
 });
 

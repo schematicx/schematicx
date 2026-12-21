@@ -77,6 +77,7 @@ function emptyText(query: string): string {
 }
 
 // Chromium leaves a focused row that is wider than a sideways-scrolled page where it is, which can hide its start.
+// oxlint-disable-next-line typescript/no-unnecessary-condition -- jsdom has no scrollIntoView
 const showRowStart = (event: FocusEvent<HTMLButtonElement>) => event.currentTarget.scrollIntoView?.({ block: "nearest", inline: "start" });
 
 type MenuFlag = "statusMenu" | "floorMenu" | "sortMenu";

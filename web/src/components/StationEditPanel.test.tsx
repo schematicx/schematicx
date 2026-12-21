@@ -24,7 +24,7 @@ const mount = (frontMatter: Record<string, unknown>, extra: Partial<Parameters<t
   );
   return onChange;
 };
-const control = (id: string) => screen.getByTestId(id) as HTMLInputElement & HTMLSelectElement;
+const control = (id: string) => screen.getByTestId<HTMLInputElement & HTMLSelectElement>(id);
 const optionValues = (id: string) => Array.from(control(id).options).map((o) => o.value);
 
 describe("station kind", () => {

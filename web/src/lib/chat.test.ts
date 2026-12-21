@@ -21,7 +21,7 @@ describe("transcriptOf", () => {
     const { entries } = transcriptOf(events);
 
     // Then
-    expect(entries.filter((e) => e.kind === "run").map((e) => (e.kind === "run" ? [e.number, e.at] : []))).toEqual([[1, 111], [2, 222]]);
+    expect(entries.filter((e) => e.kind === "run").map((e) => [e.number, e.at])).toEqual([[1, 111], [2, 222]]);
     expect(kinds(entries)).toEqual(["run", "agent", "run", "agent"]);
   });
 
@@ -476,6 +476,7 @@ describe("event lines", () => {
     ["merged", "You merged the PR"],
     ["approved", "You approved the PR"],
     ["replied", "You replied on the PR"],
+    ["changes_requested", "Changes requested on the PR"],
   ])("Given a %s event without a valid pr When building Then the line names no PR", (kind, expected) => {
     // Given
     seq = 0;
@@ -492,6 +493,7 @@ describe("event lines", () => {
     ["merged", "You merged PR #12"],
     ["approved", "You approved PR #12"],
     ["replied", "You replied on PR #12"],
+    ["changes_requested", "Changes requested on PR #12"],
   ])("Given a %s event with a valid pr When building Then the line names the PR", (kind, expected) => {
     // Given
     seq = 0;

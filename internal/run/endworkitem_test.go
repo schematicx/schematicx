@@ -62,7 +62,7 @@ func TestEndWorkItem_RefusesNamingBothChecksWhenThePRAndTheIssueAreOpen(t *testi
 		t.Fatalf("err = %v, want a NotEndableError saying PR #5 is open and issue #7 is open", err)
 	}
 	want := []visit{{Station: "implement", Number: 1, Status: run.Failed}}
-	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 }
@@ -156,7 +156,7 @@ func TestEndWorkItem_RefusesWhileARunIsRunningNamingIt(t *testing.T) {
 		t.Fatalf("err = %v, want a LiveRunError naming implement 1 running", err)
 	}
 	want := []visit{{Station: "implement", Number: 1, Status: run.Running}}
-	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 }

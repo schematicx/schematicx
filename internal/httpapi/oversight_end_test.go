@@ -74,7 +74,7 @@ func TestEndWorkItemTool_RefusesNamingTheChecksWhenThePRAndTheIssueAreOpenAndRec
 	if r := latestRun(t, c.f); r.Status != run.Failed || r.Station != "implement" {
 		t.Errorf("latest run %+v, want still failed at implement", r)
 	}
-	if history := historyOf(t, c.f, "G", 1); len(history) != 0 {
+	if history := historyOfG1(t, c.f); len(history) != 0 {
 		t.Errorf("history = %+v, want none", history)
 	}
 }
@@ -145,7 +145,7 @@ func TestEndWorkItemTool_RefusesWhileARunIsRunningNamingItAndRecordsNothing(t *t
 	if status := latestRunStatus(t, c.f); status != run.Running {
 		t.Errorf("latest run is %s, want still running", status)
 	}
-	if history := historyOf(t, c.f, "G", 1); len(history) != 0 {
+	if history := historyOfG1(t, c.f); len(history) != 0 {
 		t.Errorf("history = %+v, want none", history)
 	}
 }

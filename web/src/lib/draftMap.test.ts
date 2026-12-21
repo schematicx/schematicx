@@ -115,7 +115,8 @@ describe("next editing", () => {
     const renamed = renameOutcome(next, "pass", "ok");
 
     // Then
-    expect(Object.entries(renamed as object)).toStrictEqual([
+    if (typeof renamed !== "object" || renamed === null) throw new Error("renamed is not an object");
+    expect(Object.entries(renamed)).toStrictEqual([
       ["ok", "merge"],
       ["changes", "fix"],
     ]);

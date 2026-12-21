@@ -11,9 +11,9 @@ setupOverview();
 describe("Factory overview edit mode", () => {
   setupEditable();
 
-  const edgesDrawn =() => [...document.querySelectorAll("svg.edges path[data-edge]")].map((p) => p.getAttribute("data-edge")).sort();
+  const edgesDrawn =() => [...document.querySelectorAll("svg.edges path[data-edge]")].map((p) => p.getAttribute("data-edge")!).sort();
   const loadedEdit = async (served: StationFiles) => {
-    mountEditable(vi.fn(() => respond(served)) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(served)));
     fireEvent.click(screen.getByTestId("edit-floor"));
     await waitFor(() => expect(station("spec_review").textContent).toContain("waits for pr_merged"));
   };
@@ -67,7 +67,7 @@ describe("Factory overview edit mode", () => {
     await loadedEdit(files());
 
     // Then the old world's done is Go's end
-    expect(edgesDrawn()).toEqual(liveEdges.map((e) => e!.replace(">done", ">end")).sort());
+    expect(edgesDrawn()).toEqual(liveEdges.map((e) => e.replace(">done", ">end")).sort());
     expect(document.querySelectorAll("[data-testid^='chip-']").length).toBe(0);
   });
 
@@ -81,9 +81,9 @@ describe("Factory overview edit mode", () => {
     // Then
     expect(station("station-1").classList.contains("on")).toBe(true);
     expect(window.location.hash).toBe("#overview/factory=core/edit/station=station-1");
-    expect((screen.getByTestId("fe-tool-Read") as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByTestId("fe-tool-Grep") as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByTestId("fe-tool-Glob") as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByTestId<HTMLInputElement>("fe-tool-Read").checked).toBe(true);
+    expect(screen.getByTestId<HTMLInputElement>("fe-tool-Grep").checked).toBe(true);
+    expect(screen.getByTestId<HTMLInputElement>("fe-tool-Glob").checked).toBe(true);
     expect(screen.getByTestId("fe-changes").textContent).toBe("1 station changed");
   });
 
@@ -96,7 +96,7 @@ describe("Factory overview edit mode", () => {
     fireEvent.change(screen.getByTestId("fe-model"), { target: { value: "claude-opus-5-5" } });
 
     // Then
-    expect((screen.getByTestId("fe-model") as HTMLInputElement).value).toBe("claude-opus-5-5");
+    expect(screen.getByTestId<HTMLInputElement>("fe-model").value).toBe("claude-opus-5-5");
   });
 
   it("Given a station just added When the Raw tab is opened Then the file shows the three tools", async () => {
@@ -108,7 +108,7 @@ describe("Factory overview edit mode", () => {
     fireEvent.click(screen.getByTestId("fe-tab-raw"));
 
     // Then
-    expect((screen.getByTestId("fe-raw") as HTMLTextAreaElement).value).toBe(
+    expect(screen.getByTestId<HTMLTextAreaElement>("fe-raw").value).toBe(
       "---\ntools:\n  - Read\n  - Grep\n  - Glob\n---\n",
     );
   });
@@ -143,7 +143,7 @@ describe("Factory overview edit mode", () => {
   it("Given the core draft When + Add is clicked Then the existing cards keep their positions", async () => {
     // Given
     await loadedEdit(files());
-    const position = (name: string) => (station(name) as HTMLElement).style.cssText;
+    const position = (name: string) => station(name).style.cssText;
     const before = ["triage", "build", "done"].map(position);
 
     // When
@@ -171,7 +171,7 @@ describe("Factory overview edit mode", () => {
   });
 
   const openReviewPanel = async () => {
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     fireEvent.click(screen.getByTestId("edit-floor"));
     fireEvent.click(screen.getByTestId("station-review"));
     await screen.findByTestId("fe-properties");
@@ -185,7 +185,7 @@ describe("Factory overview edit mode", () => {
     fireEvent.change(screen.getByTestId("fe-provider"), { target: { value: "codex" } });
 
     // Then
-    expect((screen.getByTestId("fe-provider") as HTMLSelectElement).value).toBe("codex");
+    expect(screen.getByTestId<HTMLSelectElement>("fe-provider").value).toBe("codex");
     expect(screen.getByTestId("fe-changes").textContent).toBe("1 station changed");
   });
 
@@ -223,7 +223,7 @@ describe("Factory overview edit mode", () => {
     expect(station("review").querySelector(".station-meta")!.textContent).toBe("read-only · 45m");
   });
 
-  const toolBoxes = () => screen.queryAllByTestId(/^fe-tool-/) as HTMLInputElement[];
+  const toolBoxes = () => screen.queryAllByTestId<HTMLInputElement>(/^fe-tool-/);
 
   it("Given the review panel When the Edit tool is checked Then it is checked and the count reads 1 station changed", async () => {
     // Given
@@ -233,7 +233,7 @@ describe("Factory overview edit mode", () => {
     fireEvent.click(screen.getByTestId("fe-tool-Edit"));
 
     // Then
-    expect((screen.getByTestId("fe-tool-Edit") as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByTestId<HTMLInputElement>("fe-tool-Edit").checked).toBe(true);
     expect(screen.getByTestId("fe-changes").textContent).toBe("1 station changed");
   });
 
@@ -245,7 +245,7 @@ describe("Factory overview edit mode", () => {
     fireEvent.click(screen.getByTestId("fe-tool-Grep"));
 
     // Then
-    expect((screen.getByTestId("fe-tool-Grep") as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByTestId<HTMLInputElement>("fe-tool-Grep").checked).toBe(false);
     expect(screen.getByTestId("fe-changes").textContent).toBe("1 station changed");
   });
 
@@ -322,7 +322,7 @@ describe("Factory overview edit mode", () => {
     fireEvent.click(screen.getByTestId("fe-prompt-edit"));
 
     // Then
-    expect((screen.getByTestId("fe-prompt-text") as HTMLTextAreaElement).value).toBe("Review the pull request against the spec.\n");
+    expect(screen.getByTestId<HTMLTextAreaElement>("fe-prompt-text").value).toBe("Review the pull request against the spec.\n");
     expect(window.location.hash).toBe("#overview/factory=core/edit/station=review/prompt=edit");
   });
 
@@ -343,7 +343,7 @@ describe("Factory overview edit mode", () => {
     window.location.hash = "#overview/factory=core/edit/station=review/prompt=edit";
 
     // When
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     await screen.findByTestId("fe-prompt-text");
 
     // Then
@@ -364,8 +364,8 @@ describe("Factory overview edit mode", () => {
     // Then
     expect(screen.getByTestId("fe-prompt").textContent).toBe(buildPrompt.trim());
     fireEvent.click(screen.getByTestId("station-review"));
-    expect((screen.getByTestId("fe-tool-Grep") as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByTestId("fe-time_limit") as HTMLInputElement).value).toBe("20m");
+    expect(screen.getByTestId<HTMLInputElement>("fe-tool-Grep").checked).toBe(true);
+    expect(screen.getByTestId<HTMLInputElement>("fe-time_limit").value).toBe("20m");
     expect(screen.getByTestId("fe-changes").textContent).toBe("1 station changed");
   });
 
@@ -387,7 +387,7 @@ describe("Factory overview edit mode", () => {
     window.location.hash = "#overview/factory=core/edit/station=review/tools=all";
 
     // When
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     await screen.findByTestId("fe-properties");
 
     // Then
@@ -410,7 +410,7 @@ describe("Factory overview edit mode", () => {
 
   it("Given a wait station panel Then it offers the waits_for menu and no time limit", async () => {
     // Given
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     fireEvent.click(screen.getByTestId("edit-floor"));
     fireEvent.click(screen.getByTestId("station-spec_review"));
 
@@ -418,13 +418,13 @@ describe("Factory overview edit mode", () => {
     await screen.findByTestId("fe-properties");
 
     // Then
-    expect((screen.getByTestId("fe-waits_for") as HTMLSelectElement).value).toBe("pr_merged");
+    expect(screen.getByTestId<HTMLSelectElement>("fe-waits_for").value).toBe("pr_merged");
     expect(screen.queryByTestId("fe-time_limit")).toBeNull();
   });
 
   it("Given a station panel open When it renders Then the edit control is a button and not a plain label", () => {
     // Given
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
 
     // When
     fireEvent.click(screen.getByTestId("station-review"));
@@ -438,7 +438,7 @@ describe("Factory overview edit mode", () => {
 
   it("Given a station panel open When Edit this station is clicked Then edit mode opens with that station selected", () => {
     // Given
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     fireEvent.click(screen.getByTestId("station-review"));
 
     // When
@@ -451,10 +451,10 @@ describe("Factory overview edit mode", () => {
   });
 
   const openPanel = async (name: string) => {
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     fireEvent.click(screen.getByTestId("edit-floor"));
     // A panel mounted by the files arriving outside act can run its mount effects after the first keystroke and undo it.
-    await waitFor(() => expect((screen.getByTestId("fe-add") as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-add").disabled).toBe(false));
     fireEvent.click(screen.getByTestId(`station-${name}`));
     await screen.findByTestId("fe-properties");
   };
@@ -464,9 +464,9 @@ describe("Factory overview edit mode", () => {
     await openPanel("review");
 
     // Then
-    expect((screen.getByTestId("fe-outcome-pass") as HTMLInputElement).value).toBe("pass");
-    expect((screen.getByTestId("fe-next-pass") as HTMLSelectElement).value).toBe("merge");
-    expect((screen.getByTestId("fe-next-changes") as HTMLSelectElement).value).toBe("fix");
+    expect(screen.getByTestId<HTMLInputElement>("fe-outcome-pass").value).toBe("pass");
+    expect(screen.getByTestId<HTMLSelectElement>("fe-next-pass").value).toBe("merge");
+    expect(screen.getByTestId<HTMLSelectElement>("fe-next-changes").value).toBe("fix");
     expect(screen.getByTestId("fe-remove-pass")).toBeTruthy();
   });
 
@@ -518,8 +518,8 @@ describe("Factory overview edit mode", () => {
     fireEvent.blur(screen.getByTestId("fe-outcome-pass"));
 
     // Then
-    await waitFor(() => expect((screen.getByTestId("fe-next-changes") as HTMLSelectElement).value).toBe("fix"));
-    await waitFor(() => expect((screen.getByTestId("fe-next-pass") as HTMLSelectElement).value).toBe("merge"));
+    await waitFor(() => expect(screen.getByTestId<HTMLSelectElement>("fe-next-changes").value).toBe("fix"));
+    await waitFor(() => expect(screen.getByTestId<HTMLSelectElement>("fe-next-pass").value).toBe("merge"));
     await waitFor(() => expect(screen.getByTestId("fe-changes").textContent).toBe("0 stations changed"));
   });
 
@@ -533,7 +533,7 @@ describe("Factory overview edit mode", () => {
     fireEvent.blur(field);
 
     // Then
-    await waitFor(() => expect((screen.getByTestId("fe-outcome-pass") as HTMLInputElement).value).toBe("pass"));
+    await waitFor(() => expect(screen.getByTestId<HTMLInputElement>("fe-outcome-pass").value).toBe("pass"));
     await waitFor(() => expect(screen.queryByTestId("fe-outcome-change")).toBeNull());
     await waitFor(() => expect(screen.getByTestId("fe-changes").textContent).toBe("0 stations changed"));
   });
@@ -570,7 +570,7 @@ describe("Factory overview edit mode", () => {
     fireEvent.keyDown(screen.getByTestId("fe-outcome-pass"), { key: "Enter" });
 
     // Then
-    expect(((await screen.findByTestId("fe-next-ok")) as HTMLSelectElement).value).toBe("merge");
+    expect((await screen.findByTestId<HTMLSelectElement>("fe-next-ok")).value).toBe("merge");
   });
 
   it("Given the review panel When connect is opened Then it lists the other stations and not review itself", async () => {
@@ -595,7 +595,7 @@ describe("Factory overview edit mode", () => {
     fireEvent.click(screen.getByTestId("fe-connect-build"));
 
     // Then
-    expect((screen.getByTestId("fe-next-outcome") as HTMLSelectElement).value).toBe("build");
+    expect(screen.getByTestId<HTMLSelectElement>("fe-next-outcome").value).toBe("build");
     expect(edgesDrawn()).toContain("review>build");
     expect(screen.queryByTestId("fe-connect-menu")).toBeNull();
     expect(screen.getByTestId("fe-changes").textContent).toBe("1 station changed");
@@ -639,7 +639,7 @@ describe("Factory overview edit mode", () => {
     expect(after).toContain("plan>build");
     expect(after).toContain("merge>build");
     expect(after).toContain("triage>build");
-    expect(after).toEqual(before.filter((e) => !e?.startsWith("build>")));
+    expect(after).toEqual(before.filter((e) => !e.startsWith("build>")));
   });
 
   it("Given a live station When it is deleted Then fe-changes counts it", async () => {
@@ -662,8 +662,8 @@ describe("Factory overview edit mode", () => {
     fireEvent.click(screen.getByTestId("fe-connect-review"));
 
     // Then
-    expect((screen.getByTestId("fe-next-next") as HTMLSelectElement).value).toBe("build");
-    expect((screen.getByTestId("fe-next-outcome") as HTMLSelectElement).value).toBe("review");
+    expect(screen.getByTestId<HTMLSelectElement>("fe-next-next").value).toBe("build");
+    expect(screen.getByTestId<HTMLSelectElement>("fe-next-outcome").value).toBe("review");
   });
 
   it("Given the plan station with a single next When its next is removed and review is connected Then review is its single next", async () => {
@@ -676,7 +676,7 @@ describe("Factory overview edit mode", () => {
     fireEvent.click(screen.getByTestId("fe-connect-review"));
 
     // Then
-    expect((screen.getByTestId("fe-next-next") as HTMLSelectElement).value).toBe("review");
+    expect(screen.getByTestId<HTMLSelectElement>("fe-next-next").value).toBe("review");
     expect(screen.queryByTestId("fe-outcome-next")).toBeNull();
     expect(edgesDrawn()).toContain("plan>review");
   });
@@ -686,7 +686,7 @@ describe("Factory overview edit mode", () => {
     window.location.hash = "#overview/factory=core/edit/station=review/connect";
 
     // When
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     await screen.findByTestId("fe-properties");
 
     // Then
@@ -715,7 +715,7 @@ describe("Factory overview edit mode", () => {
     expect(window.location.hash).toBe("#overview/factory=core/edit/station=review/tools=all");
   });
 
-  const rawText = () => screen.getByTestId("fe-raw") as HTMLTextAreaElement;
+  const rawText = () => screen.getByTestId<HTMLTextAreaElement>("fe-raw");
   const typeRaw = (text: string) => {
     fireEvent.change(rawText(), { target: { value: text } });
     fireEvent.blur(rawText());
@@ -741,7 +741,7 @@ describe("Factory overview edit mode", () => {
     window.location.hash = "#overview/factory=core/edit/station=review/tab=raw";
 
     // When
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     await screen.findByTestId("fe-raw");
 
     // Then
@@ -797,7 +797,7 @@ describe("Factory overview edit mode", () => {
     fireEvent.click(screen.getByTestId("fe-tab-properties"));
 
     // Then
-    await waitFor(() => expect((screen.getByTestId("fe-max_visits") as HTMLInputElement).value).toBe("4"));
+    await waitFor(() => expect(screen.getByTestId<HTMLInputElement>("fe-max_visits").value).toBe("4"));
     await waitFor(() => expect(screen.getByTestId("fe-changes").textContent).toBe("1 station changed"));
     expect(screen.queryByTestId("fe-raw-error")).toBeNull();
   });
@@ -839,7 +839,7 @@ describe("Factory overview edit mode", () => {
     // Then
     expect(screen.getByTestId("fe-raw-error").textContent).toContain("Line 3");
     fireEvent.click(screen.getByTestId("fe-tab-properties"));
-    expect((screen.getByTestId("fe-time_limit") as HTMLInputElement).value).toBe("20m");
+    expect(screen.getByTestId<HTMLInputElement>("fe-time_limit").value).toBe("20m");
     expect(screen.getByTestId("fe-changes").textContent).toBe("0 stations changed");
     expect(screen.getByTestId("fe-prompt").textContent).toBe("Review the pull request against the spec.");
   });

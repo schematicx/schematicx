@@ -17,7 +17,10 @@ function shownStatus(status: WorkItemWire["status"] | AgentStatusWire): WorkItem
   return status === "needs-input" ? "waiting" : status;
 }
 
-const EVENT_VERBS = { merged: "Merged", approved: "Approved", replied: "Replied on" } as const;
+const EVENT_VERBS = {
+  merged: "Merged", approved: "Approved", replied: "Replied on",
+  changes_requested: "Changes requested on",
+} as const;
 
 const ISSUE_UPDATED_TEXT = "Issue text updated from GitHub";
 
@@ -107,7 +110,9 @@ function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): Cha
         { kind: "tools", tools: [{ name: `Commented on PR #${entry.pr}`, arg: "", detail: "", state: "ok" }] },
         { kind: "message", text: entry.text },
       ];
-    default:
+    case "message":
+    case "report":
+    case "tools":
       return entry;
   }
 }

@@ -250,7 +250,7 @@ function goTo(hash: string) {
 }
 
 // Rows are `issue-row-<floor>-<id>`; the fixtures' floor keys have no dash, so the id is what follows the first one.
-const issueRowIds = () => screen.queryAllByTestId(/^issue-row-/).map((row) => row.dataset.testid!.slice("issue-row-".length).replace(/^[^-]+-/, ""));
+const issueRowIds = () => screen.queryAllByTestId(/^issue-row-/).map((row) => row.dataset['testid']!.slice("issue-row-".length).replace(/^[^-]+-/, ""));
 
 test("Given the fixtures When #issues opens Then every work item is listed and the Status counts sum as the fixtures dictate", async () => {
   // Given
@@ -578,7 +578,7 @@ test("Given the fixtures' prs route When it opens Then the page lists the open P
 
 async function listedPrs() {
   await screen.findByTestId("page-prs");
-  return within(screen.getByTestId("pr-list")).queryAllByTestId(/^pr-row-/).map((row) => row.dataset.testid);
+  return within(screen.getByTestId("pr-list")).queryAllByTestId(/^pr-row-/).map((row) => row.dataset['testid']);
 }
 
 test.each(["#prs/state=bogus", "#prs/floor=nope"])("Given the hash %s When it opens Then it lists what #prs lists", async (hash) => {
@@ -736,7 +736,7 @@ test("Given a hash with a floor, a kind and a search When it opens Then the page
   await waitFor(() => expect(listedActivity()).toEqual(["w-12"]));
   expect(screen.getByTestId("activity-floor").textContent).toBe("Floor Minimal▾");
   expect(screen.getByTestId("activity-event").textContent).toBe("Event Moved on▾");
-  expect((screen.getByTestId("activity-search") as HTMLInputElement).value).toBe("grid");
+  expect(screen.getByTestId<HTMLInputElement>("activity-search").value).toBe("grid");
 });
 
 test.each([
@@ -779,7 +779,7 @@ test("Given the fixtures' inbox route When it opens Then it lists exactly the wa
 
   // Then
   const rows = await listedInbox();
-  expect(rows.map((row) => row.dataset.testid)).toEqual(["inbox-row-C-42", "inbox-row-B-57", "inbox-row-C-39", "inbox-row-C-140"]);
+  expect(rows.map((row) => row.dataset['testid'])).toEqual(["inbox-row-C-42", "inbox-row-B-57", "inbox-row-C-39", "inbox-row-C-140"]);
   expect(screen.queryByTestId("inbox-row-C-118")).toBeNull();
 });
 
@@ -812,14 +812,14 @@ test("Given the fixtures' inbox route with the factories offline When it opens T
   // Given
   const hash = ROUTES.find((route) => route.name === "inbox")!.hash;
   window.location.hash = hash;
-  const api = { ...fakeApi(parseRoute(hash)), getFactories: async () => ({ kind: "offline" as const }) };
+  const api = { ...fakeApi(parseRoute(hash)), getFactories: () => Promise.resolve({ kind: "offline" as const }) };
 
   // When
   render(<App api={api} />);
 
   // Then
   const rows = await listedInbox();
-  expect(rows.map((row) => row.dataset.testid)).toEqual(["inbox-row-C-42", "inbox-row-B-57", "inbox-row-C-39", "inbox-row-C-140"]);
+  expect(rows.map((row) => row.dataset['testid'])).toEqual(["inbox-row-C-42", "inbox-row-B-57", "inbox-row-C-39", "inbox-row-C-140"]);
 });
 
 test("Given the fixtures' inbox-empty route When it opens Then it says Nothing waiting for you and lists no rows", async () => {
@@ -842,7 +842,7 @@ test("Given the fixtures' inbox-search route When it opens Then it lists only th
   renderFixturesPage(hash);
 
   // Then
-  await waitFor(async () => expect((await listedInbox()).map((row) => row.dataset.testid)).toEqual(["inbox-row-C-39"]));
+  await waitFor(async () => expect((await listedInbox()).map((row) => row.dataset['testid'])).toEqual(["inbox-row-C-39"]));
 });
 
 test("Given the fixtures' inbox When it is searched by an issue number with # Then it lists only that work item", async () => {
@@ -853,7 +853,7 @@ test("Given the fixtures' inbox When it is searched by an issue number with # Th
   renderFixturesPage(hash);
 
   // Then
-  await waitFor(async () => expect((await listedInbox()).map((row) => row.dataset.testid)).toEqual(["inbox-row-B-57"]));
+  await waitFor(async () => expect((await listedInbox()).map((row) => row.dataset['testid'])).toEqual(["inbox-row-B-57"]));
 });
 
 test("Given the fixtures' inbox When it is searched for text nothing holds Then it says no work items match it", async () => {

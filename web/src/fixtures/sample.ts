@@ -401,8 +401,8 @@ export const SAVE_PROBLEMS: EditProblemWire[] = [
 const withRaw = (files: StationFileWire[], edits: Record<string, (raw: string) => string>): StationFileWire[] =>
   files.map((f) => (Object.hasOwn(edits, f.name) ? stationFile(f.path.split('/')[1]!, f.name, edits[f.name]!(f.raw)) : f));
 
-const FULL_FILES = FACTORY_STATIONS.full!.stations;
-const MINIMAL_FILES = FACTORY_STATIONS.minimal!.stations;
+const FULL_FILES = FACTORY_STATIONS['full']!.stations;
+const MINIMAL_FILES = FACTORY_STATIONS['minimal']!.stations;
 
 /**
  * The drafts kept from an earlier visit that the edit states open with, by the scene's name: each with the files it was

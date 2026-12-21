@@ -13,7 +13,7 @@ export interface SourceLine {
 }
 
 /** A day as the source line shows it, such as "3 Nov". */
-export function openedDay(at: number): string {
+function openedDay(at: number): string {
   const day = new Date(at);
   return `${day.getDate()} ${MONTHS[day.getMonth()]}`;
 }

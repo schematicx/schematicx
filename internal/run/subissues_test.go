@@ -50,7 +50,12 @@ func (g *subIssuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(issue)
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/issues/7/sub_issues":
-		g.subs = append(g.subs, g.created[int64(in["sub_issue_id"].(float64))])
+		id, ok := in["sub_issue_id"].(float64)
+		if !ok {
+			http.Error(w, "sub_issue_id is not a number", http.StatusUnprocessableEntity)
+			return
+		}
+		g.subs = append(g.subs, g.created[int64(id)])
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{}`))
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/dependencies/blocked_by"):

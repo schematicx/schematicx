@@ -122,7 +122,7 @@ type fileConfig struct {
 // is left out, and a max_working that is not a whole number of at least 1 is an error. It fills DefaultScheduleZone
 // where schedule_zone is left out, and a schedule_zone that time.LoadLocation cannot load is an error.
 func Load(path string) (Config, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // the config path comes from the operator's home or flags
 	if err != nil {
 		return Config{}, fmt.Errorf("read config %s: %w", path, err)
 	}

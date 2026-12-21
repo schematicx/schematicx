@@ -78,7 +78,7 @@ describe("InboxPage", () => {
     const row = screen.getByTestId("filter-row");
     expect([
       row.contains(screen.getByTestId("inbox-search")),
-      (screen.getByTestId("inbox-search") as HTMLInputElement).placeholder,
+      screen.getByTestId<HTMLInputElement>("inbox-search").placeholder,
       row.querySelectorAll(".fr-pick").length,
       row.querySelectorAll(".fr-sort").length,
     ]).toEqual([true, "Search the inbox", 0, 0]);
@@ -92,7 +92,7 @@ describe("InboxPage", () => {
     const typed = fireEvent.keyDown(document.body, { key: "/" });
 
     // Then
-    const search = screen.getByTestId("inbox-search") as HTMLInputElement;
+    const search = screen.getByTestId<HTMLInputElement>("inbox-search");
     expect([typed, document.activeElement === search, search.value]).toEqual([false, true, ""]);
   });
 
