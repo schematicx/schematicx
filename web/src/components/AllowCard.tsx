@@ -105,10 +105,7 @@ function Expiry({ days, setDays, setValid, now, startCustom }: { days: number; s
             </button>
           );
         })}
-        <button type="button" role="radio" aria-checked={custom} className={`allow-seg-item${custom ? " on" : ""}`} data-testid="allow-expiry-custom" onClick={() => {
-            setCustom(true);
-            setValid(true);
-          }}>
+        <button type="button" role="radio" aria-checked={custom} className={`allow-seg-item${custom ? " on" : ""}`} data-testid="allow-expiry-custom" onClick={() => setCustom(true)}>
           Custom
         </button>
       </div>

@@ -205,3 +205,19 @@ test("Given 90 days picked When Custom holds 120 and Allow is clicked Then 120 d
   await screen.findByTestId("allow-allowed");
   expect(posted).toEqual([expect.objectContaining({ days: 120 })]);
 });
+
+test("Given Custom holding 0 When Custom is clicked again Then Allow stays disabled", async () => {
+  // Given a live request with Read picked, 90 days chosen, then Custom holding 0
+  openAllow({ status: 200, body: REQUEST });
+  fireEvent.click(await screen.findByTestId("allow-level-read"));
+  fireEvent.click(screen.getByTestId("allow-expiry-90"));
+  fireEvent.click(screen.getByTestId("allow-expiry-custom"));
+  fireEvent.change(screen.getByTestId("allow-custom-days"), { target: { value: "0" } });
+
+  // When Custom is clicked again
+  fireEvent.click(screen.getByTestId("allow-expiry-custom"));
+
+  // Then the box still holds 0 and Allow cannot be clicked
+  expect((screen.getByTestId("allow-custom-days") as HTMLInputElement).value).toBe("0");
+  expect((screen.getByTestId("allow-allow") as HTMLButtonElement).disabled).toBe(true);
+});
