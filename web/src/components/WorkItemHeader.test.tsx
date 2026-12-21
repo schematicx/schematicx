@@ -173,7 +173,7 @@ describe("source line", () => {
     mount(t);
 
     // Then
-    const text = screen.getByTestId("ticket-source").textContent!;
+    const text = screen.getByTestId("ticket-source").textContent;
     expect(text).toBe("acme/web#7 · GitHub · opened by oc to x on 3 Nov");
     expect(text).not.toMatch(/[\u202E\u0007‏]/);
   });

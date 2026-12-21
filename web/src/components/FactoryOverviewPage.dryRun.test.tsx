@@ -44,7 +44,7 @@ describe("Factory overview edit mode", () => {
     });
 
     const factoryWide = fault(null, "engine-factory", "factory-wide");
-    const problemRow = (rule: string) => screen.getAllByTestId(/^fe-problem-\d+$/).find((row) => row.textContent!.includes(`${rule}:`))!;
+    const problemRow = (rule: string) => screen.getAllByTestId(/^fe-problem-\d+$/).find((row) => row.textContent.includes(`${rule}:`))!;
 
     it("Given a dry-run problem of the whole factory When the problems menu is opened Then its row names factory as the place", async () => {
       // Given
@@ -106,7 +106,7 @@ describe("Factory overview edit mode", () => {
       fireEvent.click(screen.getByTestId("fe-problems"));
 
       // Then
-      const rows = screen.getAllByTestId(/^fe-problem-/).filter((row) => row.textContent!.includes(first!.message));
+      const rows = screen.getAllByTestId(/^fe-problem-/).filter((row) => row.textContent.includes(first!.message));
       expect(rows).toHaveLength(1);
     });
 

@@ -10,7 +10,7 @@ setupOverview();
 describe("Factory overview station dragging", () => {
   const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
   const puts = (fetcher: typeof fetch) =>
-    vi.mocked(fetcher).mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PUT");
+    vi.mocked(fetcher).mock.calls.filter(([, init]) => init?.method === "PUT");
   const fetcherWith = (putStatuses: number[]) => {
     let call = 0;
     return vi.fn((url: string, init?: RequestInit) => {

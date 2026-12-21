@@ -652,7 +652,7 @@ describe("Activity filter menus", () => {
 
     // Then
     const nonZero = Array.from({ length: 30 }, (_, i) => barCount(i)).filter((n) => n !== "").reverse().map(Number);
-    expect(nonZero).toEqual(dayLabels().map((label) => rowsUnder(label!).length));
+    expect(nonZero).toEqual(dayLabels().map((label) => rowsUnder(label).length));
     expect(barTotal(30)).toBe(rows().length);
     expect(rows()).toHaveLength(3);
   });

@@ -32,7 +32,7 @@ function Routed({ prs, start }: { prs: MergedPullRequest[]; start: Partial<Metri
 }
 
 const mount = (prs: MergedPullRequest[], start: Partial<MetricsRoute> = {}) => render(<Routed prs={prs} start={start} />);
-const route = () => JSON.parse(screen.getByTestId("route").textContent!) as MetricsRoute;
+const route = () => JSON.parse(screen.getByTestId("route").textContent) as MetricsRoute;
 const text = (id: string) => screen.getByTestId(id).textContent;
 const dot = (n: number) => screen.getByTestId(`metrics-pr-${n}`).querySelector(".us-dot, .us-ring")!;
 // Mounts PRs 401 and 402 and records every route the page writes.
@@ -750,7 +750,7 @@ describe("Metrics page", () => {
     // Then
     expect(route().menu).toBe("line");
     const items = [...screen.getByTestId("metrics-line-menu").querySelectorAll("[role='menuitemradio']")];
-    expect(items.map((item) => [item.textContent!.replace("✓", ""), item.getAttribute("aria-checked")])).toEqual([
+    expect(items.map((item) => [item.textContent.replace("✓", ""), item.getAttribute("aria-checked")])).toEqual([
       ["Ratio", "true"],
       ["Weighted median", "false"],
       ["Median", "false"],
@@ -780,7 +780,7 @@ describe("Metrics page", () => {
     // Then
     expect(route().menu).toBe("window");
     const items = [...screen.getByTestId("metrics-window-menu").querySelectorAll("[role='menuitemradio']")];
-    expect(items.map((item) => [item.textContent!.replace("✓", ""), item.getAttribute("aria-checked")])).toEqual([
+    expect(items.map((item) => [item.textContent.replace("✓", ""), item.getAttribute("aria-checked")])).toEqual([
       ["1 day", "false"],
       ["3 days", "true"],
       ["7 days", "false"],

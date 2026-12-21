@@ -454,7 +454,7 @@ describe("Activity across floors", () => {
 
     // Then
     expect(kindsShown()).toEqual(["fail", "need"]);
-    expect(screen.getAllByTestId("activity-row").map((r) => r.querySelector(".ac-floor")!.textContent!.replace(/^\d+/, ""))).toEqual(["bugs", "bugs"]);
+    expect(screen.getAllByTestId("activity-row").map((r) => r.querySelector(".ac-floor")!.textContent.replace(/^\d+/, ""))).toEqual(["bugs", "bugs"]);
     expect(barTotal()).toBe(2);
   });
 

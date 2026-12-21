@@ -24,7 +24,7 @@ describe("START marker", () => {
 
   it("Given the core draft in edit mode When triage's last trigger is removed and build gets a manual trigger Then the START marker moves to build", async () => {
     // Given
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     fireEvent.click(screen.getByTestId("edit-floor"));
     await waitFor(() => expect(station("spec_review").textContent).toContain("waits for pr_merged"));
 
@@ -46,7 +46,7 @@ describe("label used twice", () => {
 
   const withBuildOnTriageLabel = (): StationFiles => updateStation(files(), "build", { starts_on: { label: "factory:triage" } });
   const loadedEdit = async (served: StationFiles) => {
-    mountEditable(vi.fn(() => respond(served)) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(served)));
     fireEvent.click(screen.getByTestId("edit-floor"));
     await waitFor(() => expect(station("spec_review").textContent).toContain("waits for pr_merged"));
   };

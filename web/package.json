@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -p tsconfig.json --noEmit && vite build",
     "test": "tsc -p tsconfig.json --noEmit && vitest run",
-    "lint": "oxlint --type-aware --tsconfig tsconfig.json src pixel-diff explore && knip",
+    "lint": "oxlint --type-aware --tsconfig tsconfig.json src vite.config.ts pixel-diff explore && knip",
     "coverage": "tsc -p tsconfig.json --noEmit && vitest run --coverage && node scripts/check-coverage-report.mjs"
   },
   "dependencies": {

@@ -11,7 +11,7 @@ setupOverview();
 describe("Factory overview line dragging", () => {
   const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
   const puts = (fetcher: typeof fetch) =>
-    vi.mocked(fetcher).mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PUT");
+    vi.mocked(fetcher).mock.calls.filter(([, init]) => init?.method === "PUT");
   const fetcherWith = (putStatuses: number[], layout: unknown = { pos: {}, lines: {} }) => {
     let call = 0;
     return vi.fn((url: string, init?: RequestInit) => {
@@ -280,7 +280,7 @@ describe("Factory overview line resetting", () => {
   const AUTOMATIC = "M355,282 L355,470 L950,470 L950,251 L910,251";
   const SHAPED_D = "M355,282 L355,500 L950,500 L950,251 L910,251";
   const calls = (fetcher: typeof fetch, method: string) =>
-    vi.mocked(fetcher).mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === method);
+    vi.mocked(fetcher).mock.calls.filter(([, init]) => init?.method === method);
   const server = (
     lines: Record<string, unknown>,
     deleteStatus = 200,

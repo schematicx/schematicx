@@ -13,7 +13,7 @@ describe("Factory overview edit mode", () => {
 
   const edgesDrawn =() => [...document.querySelectorAll("svg.edges path[data-edge]")].map((p) => p.getAttribute("data-edge")).sort();
   const loadedEdit = async (served: StationFiles) => {
-    mountEditable(vi.fn(() => respond(served)) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(served)));
     fireEvent.click(screen.getByTestId("edit-floor"));
     await waitFor(() => expect(station("spec_review").textContent).toContain("waits for pr_merged"));
   };
@@ -143,7 +143,7 @@ describe("Factory overview edit mode", () => {
   it("Given the core draft When + Add is clicked Then the existing cards keep their positions", async () => {
     // Given
     await loadedEdit(files());
-    const position = (name: string) => (station(name) as HTMLElement).style.cssText;
+    const position = (name: string) => station(name).style.cssText;
     const before = ["triage", "build", "done"].map(position);
 
     // When
@@ -171,7 +171,7 @@ describe("Factory overview edit mode", () => {
   });
 
   const openReviewPanel = async () => {
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     fireEvent.click(screen.getByTestId("edit-floor"));
     fireEvent.click(screen.getByTestId("station-review"));
     await screen.findByTestId("fe-properties");
@@ -343,7 +343,7 @@ describe("Factory overview edit mode", () => {
     window.location.hash = "#overview/factory=core/edit/station=review/prompt=edit";
 
     // When
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     await screen.findByTestId("fe-prompt-text");
 
     // Then
@@ -387,7 +387,7 @@ describe("Factory overview edit mode", () => {
     window.location.hash = "#overview/factory=core/edit/station=review/tools=all";
 
     // When
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     await screen.findByTestId("fe-properties");
 
     // Then
@@ -410,7 +410,7 @@ describe("Factory overview edit mode", () => {
 
   it("Given a wait station panel Then it offers the waits_for menu and no time limit", async () => {
     // Given
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     fireEvent.click(screen.getByTestId("edit-floor"));
     fireEvent.click(screen.getByTestId("station-spec_review"));
 
@@ -424,7 +424,7 @@ describe("Factory overview edit mode", () => {
 
   it("Given a station panel open When it renders Then the edit control is a button and not a plain label", () => {
     // Given
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
 
     // When
     fireEvent.click(screen.getByTestId("station-review"));
@@ -438,7 +438,7 @@ describe("Factory overview edit mode", () => {
 
   it("Given a station panel open When Edit this station is clicked Then edit mode opens with that station selected", () => {
     // Given
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     fireEvent.click(screen.getByTestId("station-review"));
 
     // When
@@ -451,7 +451,7 @@ describe("Factory overview edit mode", () => {
   });
 
   const openPanel = async (name: string) => {
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     fireEvent.click(screen.getByTestId("edit-floor"));
     // A panel mounted by the files arriving outside act can run its mount effects after the first keystroke and undo it.
     await waitFor(() => expect((screen.getByTestId("fe-add") as HTMLButtonElement).disabled).toBe(false));
@@ -686,7 +686,7 @@ describe("Factory overview edit mode", () => {
     window.location.hash = "#overview/factory=core/edit/station=review/connect";
 
     // When
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     await screen.findByTestId("fe-properties");
 
     // Then
@@ -741,7 +741,7 @@ describe("Factory overview edit mode", () => {
     window.location.hash = "#overview/factory=core/edit/station=review/tab=raw";
 
     // When
-    mountEditable(vi.fn(() => respond(files())) as unknown as typeof fetch);
+    mountEditable(vi.fn(() => respond(files())));
     await screen.findByTestId("fe-raw");
 
     // Then
