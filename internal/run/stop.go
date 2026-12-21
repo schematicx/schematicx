@@ -15,10 +15,10 @@ var ErrNotRunning = errors.New("the run is not running")
 // took hold.
 var ErrEndedFirst = errors.New("the run ended before it could be stopped")
 
-// stopRequest is the cause a stopped run's context is cancelled with.
-type stopRequest struct{ reason string }
+// stopError is the cause a stopped run's context is cancelled with.
+type stopError struct{ reason string }
 
-func (s *stopRequest) Error() string { return "stopped: " + s.reason }
+func (s *stopError) Error() string { return "stopped: " + s.reason }
 
 // runStop stops one running run: stop cancels its agent's context, and ended is closed once the run has ended, with
 // failedWith set to the reason it was stored failed with, "" when it was not.
@@ -50,7 +50,7 @@ func (r *Runner) StopRun(ctx context.Context, runID int64, reason string, histor
 	if !ok {
 		return fmt.Errorf("stop run %d: %w", runID, ErrNotRunning)
 	}
-	s.stop(&stopRequest{reason: reason})
+	s.stop(&stopError{reason: reason})
 	select {
 	case <-s.ended:
 		if s.failedWith != reason {
@@ -97,7 +97,7 @@ func (r *Runner) stopHistory(runID int64, status Status, reason string) *workite
 
 // stopReason is the reason StopRun gave, when it stopped the run whose context is runCtx.
 func stopReason(runCtx context.Context) (string, bool) {
-	var s *stopRequest
+	var s *stopError
 	if errors.As(context.Cause(runCtx), &s) {
 		return s.reason, true
 	}

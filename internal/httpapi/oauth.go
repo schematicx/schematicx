@@ -47,9 +47,9 @@ func (a *api) authorizationServer(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (a *api) writeOAuthError(w http.ResponseWriter, r *http.Request, status int, code, description string) {
+func (a *api) writeOAuthError(w http.ResponseWriter, r *http.Request, code, description string) {
 	w.Header().Set("Cache-Control", "no-store")
-	a.writeJSON(w, r, status, map[string]string{"error": code, "error_description": description})
+	a.writeJSON(w, r, http.StatusBadRequest, map[string]string{"error": code, "error_description": description})
 }
 
 // register handles POST /oauth/register, RFC 7591 dynamic registration of a public client: a JSON body with
@@ -63,17 +63,17 @@ func (a *api) register(w http.ResponseWriter, r *http.Request) {
 		TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxOAuthBody)).Decode(&body); err != nil {
-		a.writeOAuthError(w, r, http.StatusBadRequest, "invalid_client_metadata", "the body must be a JSON object")
+		a.writeOAuthError(w, r, "invalid_client_metadata", "the body must be a JSON object")
 		return
 	}
 	if body.TokenEndpointAuthMethod != "" && body.TokenEndpointAuthMethod != "none" {
-		a.writeOAuthError(w, r, http.StatusBadRequest, "invalid_client_metadata",
+		a.writeOAuthError(w, r, "invalid_client_metadata",
 			"only public clients are supported: token_endpoint_auth_method must be none")
 		return
 	}
 	client, err := a.connections.Register(r.Context(), body.ClientName, body.RedirectURIs)
 	if errors.Is(err, connection.ErrInvalidRedirectURI) {
-		a.writeOAuthError(w, r, http.StatusBadRequest, "invalid_redirect_uri", err.Error())
+		a.writeOAuthError(w, r, "invalid_redirect_uri", err.Error())
 		return
 	}
 	if err != nil {
@@ -141,7 +141,7 @@ func redirectWith(uri string, params url.Values) string {
 func (a *api) token(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxOAuthBody)
 	if err := r.ParseForm(); err != nil {
-		a.writeOAuthError(w, r, http.StatusBadRequest, "invalid_request", "the body must be form-encoded")
+		a.writeOAuthError(w, r, "invalid_request", "the body must be form-encoded")
 		return
 	}
 	form := r.PostForm
@@ -150,7 +150,7 @@ func (a *api) token(w http.ResponseWriter, r *http.Request) {
 	switch form.Get("grant_type") {
 	case "authorization_code":
 		if form.Get("code") == "" || form.Get("client_id") == "" || form.Get("code_verifier") == "" {
-			a.writeOAuthError(w, r, http.StatusBadRequest, "invalid_request",
+			a.writeOAuthError(w, r, "invalid_request",
 				"code, client_id and code_verifier are required")
 			return
 		}
@@ -158,17 +158,17 @@ func (a *api) token(w http.ResponseWriter, r *http.Request) {
 			form.Get("redirect_uri"), form.Get("code_verifier"))
 	case "refresh_token":
 		if form.Get("refresh_token") == "" || form.Get("client_id") == "" {
-			a.writeOAuthError(w, r, http.StatusBadRequest, "invalid_request", "refresh_token and client_id are required")
+			a.writeOAuthError(w, r, "invalid_request", "refresh_token and client_id are required")
 			return
 		}
 		tokens, err = a.connections.Refresh(r.Context(), form.Get("client_id"), form.Get("refresh_token"))
 	default:
-		a.writeOAuthError(w, r, http.StatusBadRequest, "unsupported_grant_type",
+		a.writeOAuthError(w, r, "unsupported_grant_type",
 			"grant_type must be authorization_code or refresh_token")
 		return
 	}
 	if errors.Is(err, connection.ErrInvalidGrant) {
-		a.writeOAuthError(w, r, http.StatusBadRequest, "invalid_grant", "the grant is invalid, used or expired")
+		a.writeOAuthError(w, r, "invalid_grant", "the grant is invalid, used or expired")
 		return
 	}
 	if err != nil {

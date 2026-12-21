@@ -82,7 +82,7 @@ func TestAcceptHeadTool_MovesTheReviewToAHeadWithTheSameTreeAndRecordsIt(t *test
 	if head := latestRun(t, c.f).Finish.ReviewedHead; head != "def456" {
 		t.Errorf("reviewed head = %q, want def456", head)
 	}
-	history := historyOf(t, c.f, "G", 1)
+	history := historyOfG1(t, c.f)
 	want := []string{"via My laptop: accepted head — Rebased onto main"}
 	if diff := cmp.Diff(want, historyTexts(t, c.f)); diff != "" {
 		t.Fatalf("history (-want +got):\n%s", diff)
@@ -108,7 +108,7 @@ func TestAcceptHeadTool_RefusesAHeadWithAnotherTreeAndRecordsNothing(t *testing.
 	if head := latestRun(t, c.f).Finish.ReviewedHead; head != "abc123" {
 		t.Errorf("reviewed head = %q, want abc123", head)
 	}
-	if history := historyOf(t, c.f, "G", 1); len(history) != 0 {
+	if history := historyOfG1(t, c.f); len(history) != 0 {
 		t.Errorf("history = %+v, want none", history)
 	}
 }
