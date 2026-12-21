@@ -2,6 +2,9 @@
 # CodeRabbit reviews every PR against the repo's conventions in CLAUDE.md.
 reviews:
   profile: chill
+  # Approve, or request changes, rather than only comment: the factory merges only once a reviewer other than itself
+  # approves, and CodeRabbit is that reviewer.
+  request_changes_workflow: true
   poem: false
   path_filters:
     # Generated or built files: reviewed at their source instead.
