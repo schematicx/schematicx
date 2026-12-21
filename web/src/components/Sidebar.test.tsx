@@ -342,8 +342,11 @@ describe("inbox tile", () => {
   });
 
   it("Given 3 waiting items When the tile is looked at Then its name reads the count and Inbox as drawn", () => {
+    // Given
+    const inboxCount = 3;
+
     // When
-    mount([], { inboxCount: 3 });
+    mount([], { inboxCount });
 
     // Then
     expect(screen.getByRole("button", { name: "3 Inbox" })).toBe(screen.getByTestId("inbox-tile"));

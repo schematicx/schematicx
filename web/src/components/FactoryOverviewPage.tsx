@@ -903,17 +903,20 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
                   }
                   choose(card.name);
                 }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    choose(card.name);
-                  } else if (e.key === "Escape" && selected !== null) {
-                    e.preventDefault();
-                    choose(null);
-                  }
-                }}
               >
-                <button type="button" className="station-open">
+                <button
+                  type="button"
+                  className="station-open"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      choose(card.name);
+                    } else if (e.key === "Escape" && selected !== null) {
+                      e.preventDefault();
+                      choose(null);
+                    }
+                  }}
+                >
                   <span className="station-name">
                     <span className="station-glyph" aria-hidden="true">{card.terminal ? "■" : "◆"}</span>
                     <span className="station-label">{cleanText(card.title)}</span>
@@ -937,7 +940,6 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
                           e.stopPropagation();
                           onSelect(t.id);
                         }}
-                        onKeyDown={(e) => e.stopPropagation()}
                       >
                         <i className={t.status} />
                         {t.ref}

@@ -147,6 +147,21 @@ describe("a floor's map in the app", () => {
     expect(window.location.hash).toBe("#overview/factory=core/station=review");
   });
 
+  it("Given Review's panel open on core's floor When Escape is pressed on C-118's chip Then the panel and its hash clear", async () => {
+    // Given
+    renderOldWorld("#overview/factory=core/station=review");
+    await screen.findByTestId("station-panel");
+    const chip = await within(screen.getByTestId("station-review")).findByTestId("chip-C-118");
+
+    // When
+    chip.focus();
+    fireEvent.keyDown(chip, { key: "Escape" });
+
+    // Then
+    await waitFor(() => expect(screen.queryByTestId("station-panel")).toBeNull());
+    expect(window.location.hash).toBe("#overview/factory=core");
+  });
+
   it("Given core's floor with C-118 at Review When the map renders Then C-118's chip is a button outside Review's own button", async () => {
     // Given
     const hash = "#overview/factory=core";
