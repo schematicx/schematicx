@@ -50,6 +50,8 @@ jobs:
       - uses: actions/dependency-review-action@v4
         with:
           fail-on-severity: moderate
+          # The default is runtime only, but dev dependencies such as the client's build tools run in CI too.
+          fail-on-scopes: runtime, development, unknown
           # Permissive licences, plus MPL-2.0 (file-level copyleft, as lightningcss) and OFL-1.1 (the Geist fonts):
           # each can ship inside an MIT-licensed binary without relicensing it.
           allow-licenses: >-
