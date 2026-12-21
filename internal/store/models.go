@@ -119,6 +119,7 @@ type Run struct {
 	CacheReadTokens     int64
 	CacheCreationTokens int64
 	IssueUpdated        int64
+	RetryNote           string
 }
 
 type RunEntry struct {
@@ -177,4 +178,14 @@ type WorkItem struct {
 	PrTitle        sql.NullString
 	PrAdditions    sql.NullInt64
 	PrDeletions    sql.NullInt64
+}
+
+type WorkItemHistory struct {
+	ID             int64
+	WorkItemID     int64
+	At             string
+	ConnectionName string
+	Action         string
+	Reason         string
+	Detail         string
 }

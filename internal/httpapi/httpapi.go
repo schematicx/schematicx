@@ -51,11 +51,10 @@ type api struct {
 	pingEvery time.Duration
 }
 
-// Retrier runs a failed work item again; *run.Runner is one.
+// Retrier runs a failed work item again and rereads a work item's issue; *run.Runner is one. The factory tools retry
+// and refresh_issue go through it too.
 type Retrier interface {
-	// Retry answers run.ErrNotRetryable when the work item's latest run has not failed, and an error wrapping
-	// store.ErrNotFound for an unknown work item.
-	Retry(ctx context.Context, letter string, number int) error
+	oversight.Runner
 }
 
 // Replier hands the person's reply to an agent waiting for one; *run.Runner is one.
@@ -136,7 +135,7 @@ func newHandler(logger *slog.Logger, s *store.Store, events *run.Events, listen 
 		mcpTools:    mcpTools,
 		pingEvery:   pingEvery,
 		connections: connection.New(s, now, oversight.Grantable),
-		oversight:   oversight.New(s, workItems.Definition, workItems.Pulls),
+		oversight:   oversight.New(s, workItems.Definition, workItems.Pulls, retrier, now),
 	}
 	guarded := http.NewServeMux()
 	guarded.HandleFunc("GET /api/session", a.session)
@@ -643,7 +642,7 @@ func (a *api) retryWorkItem(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, http.StatusNotFound, "no such work item")
 		return
 	}
-	err := a.retrier.Retry(r.Context(), letter, number)
+	err := a.retrier.Retry(r.Context(), letter, number, "")
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		a.writeError(w, r, http.StatusNotFound, "no such work item")

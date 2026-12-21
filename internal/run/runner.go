@@ -62,11 +62,13 @@ type Store interface {
 	// ErrStatusDiffers. QueueRun, StartRun, AddRunEntry and EndRun return the work item's seq after their change.
 	QueueRun(ctx context.Context, letter string, number int, after Status, at time.Time) (int64, error)
 	// QueueRetry adds a queued run to the work item letter-number when its latest main-line run is still the failed run
-	// failedRunID, else answers ErrStatusDiffers. When text is not nil it also stores text as the work item's issue
-	// title and body and marks the queued run as starting from updated issue text, in one change. The branch keeps its
-	// name.
-	QueueRetry(ctx context.Context, letter string, number int, failedRunID int64, at time.Time, text *IssueText) (int64,
-		error)
+	// failedRunID, else answers ErrStatusDiffers. The queued run keeps note, the person's note on the retry. When text
+	// is not nil it also stores text as the work item's issue title and body and marks the queued run as starting from
+	// updated issue text, in one change. The branch keeps its name.
+	QueueRetry(ctx context.Context, letter string, number int, failedRunID int64, at time.Time, text *IssueText,
+		note string) (int64, error)
+	// SetIssueText stores text as the work item's issue title and body for its next run.
+	SetIssueText(ctx context.Context, letter string, number int, text IssueText) error
 	// StartRun starts the work item's queued run, or a new one when it has none, with first and more as its first
 	// entries, each one seq above the one before; seq is the work item's seq after the last.
 	StartRun(ctx context.Context, letter string, number int, at time.Time, first Entry, more ...Entry) (runID,
@@ -476,8 +478,9 @@ func (r *Runner) resumeRun(ctx context.Context, runID int64, ref string, agent *
 // Retry queues a new run of the work item letter-number, which the runner starts as it would a new work item, and
 // publishes its running status. Only a work item whose latest run failed can be retried; any other answers
 // ErrNotRetryable. The old runs and their entries stay stored. The issue's title and body are first reread from
-// GitHub and stored with the queued run, so the run never starts from the text they replace.
-func (r *Runner) Retry(ctx context.Context, letter string, number int) error {
+// GitHub and stored with the queued run, so the run never starts from the text they replace. A non-empty note is
+// stored with the queued run, whose prompt gives it to the agent.
+func (r *Runner) Retry(ctx context.Context, letter string, number int, note string) error {
 	ref := workitem.Ref(letter, number)
 	failedRunID, err := r.latestFailedRun(ctx, letter, number)
 	if err != nil {
@@ -487,7 +490,7 @@ func (r *Runner) Retry(ctx context.Context, letter string, number int) error {
 	if err != nil {
 		return err
 	}
-	if err := r.queueRetry(ctx, letter, number, ref, failedRunID, text); err != nil {
+	if err := r.queueRetry(ctx, letter, number, ref, failedRunID, text, note); err != nil {
 		return err
 	}
 	r.Wake()
@@ -538,11 +541,11 @@ func (r *Runner) changedIssueText(ctx context.Context, letter string, number int
 }
 
 func (r *Runner) queueRetry(ctx context.Context, letter string, number int, ref string, failedRunID int64,
-	text *IssueText,
+	text *IssueText, note string,
 ) error {
 	unlock := r.lockRef(ref)
 	defer unlock()
-	seq, err := r.Store.QueueRetry(ctx, letter, number, failedRunID, r.now(), text)
+	seq, err := r.Store.QueueRetry(ctx, letter, number, failedRunID, r.now(), text, note)
 	if errors.Is(err, ErrStatusDiffers) {
 		return fmt.Errorf("retry %s: %w", ref, ErrNotRetryable)
 	}
@@ -551,6 +554,34 @@ func (r *Runner) queueRetry(ctx context.Context, letter string, number int, ref 
 	}
 	r.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: Running})
 	return nil
+}
+
+// RefreshIssue rereads the work item letter-number's issue title and body from GitHub and, when they changed, stores
+// them for its next run without queueing one; it reports whether they changed. A work item without an issue answers
+// ErrNoIssue, and GitHub failing, or no GitHub client, an error wrapping ErrIssueUnreadable.
+func (r *Runner) RefreshIssue(ctx context.Context, letter string, number int) (bool, error) {
+	ref := workitem.Ref(letter, number)
+	w, err := r.Store.WorkItem(ctx, letter, number)
+	if err != nil {
+		return false, fmt.Errorf("refresh issue of %s: %w", ref, err)
+	}
+	if w.Issue == 0 {
+		return false, fmt.Errorf("refresh issue of %s: %w", ref, ErrNoIssue)
+	}
+	if r.IssueReader == nil {
+		return false, fmt.Errorf("refresh issue of %s: %w: no GitHub client", ref, ErrIssueUnreadable)
+	}
+	issue, err := r.IssueReader.Issue(ctx, w.Repo, w.Issue)
+	if err != nil {
+		return false, fmt.Errorf("refresh issue of %s: %w: %w", ref, ErrIssueUnreadable, err)
+	}
+	if issue.Title == w.Title && issue.Body == w.Body {
+		return false, nil
+	}
+	if err := r.Store.SetIssueText(ctx, letter, number, IssueText{Title: issue.Title, Body: issue.Body}); err != nil {
+		return false, fmt.Errorf("refresh issue of %s: %w", ref, err)
+	}
+	return true, nil
 }
 
 // Recover ends every run left running by an earlier process as failed with RestartReason and a failed entry saying
@@ -733,9 +764,9 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agen
 	case resume.Prompt != "":
 		return runID, agentStart{resume: &resumeTurn{session: resume.Session, prompt: resume.Prompt}}, nil
 	case hasHandoff:
-		return runID, agentStart{handoff: &data, thread: resume.Session}, nil
+		return runID, agentStart{handoff: &data, thread: resume.Session, note: resume.Note}, nil
 	}
-	return runID, agentStart{thread: resume.Session}, nil
+	return runID, agentStart{thread: resume.Session, note: resume.Note}, nil
 }
 
 // runStarted runs the agent of the started run runID of w as start says, and ends the run. Its error is only a failing
@@ -922,6 +953,8 @@ type agentStart struct {
 	spawn   *QueuedSpawn
 	// thread is the codex thread a fresh start resumes with its prompt: a codex retry's, the failed run's thread.
 	thread string
+	// note is the person's note on the retry that queued a fresh start.
+	note string
 }
 
 // resumeTurn resumes claude's session with prompt, adding to usage, the tokens the run used so far. inPlace goes on
@@ -1034,6 +1067,9 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		prompt = station.Prompt + "\n\n" + issueBlock(w)
 		if start.handoff != nil {
 			prompt += handoffBlock(*start.handoff) + "\n\n"
+		}
+		if start.note != "" {
+			prompt += "A person's note on this retry: " + start.note + "\n\n"
 		}
 		prompt += finishSection(station)
 		if provider == definition.ProviderCodex {

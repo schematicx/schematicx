@@ -35,6 +35,14 @@ func (listed) Activity(context.Context, *time.Time, int) ([]activity.Event, bool
 	return nil, false, nil
 }
 
+func (listed) WorkItemHistory(context.Context, string, int) ([]workitem.HistoryEntry, error) {
+	return nil, nil
+}
+
+func (listed) AddWorkItemHistory(context.Context, string, int, workitem.HistoryEntry) error {
+	return nil
+}
+
 func item(letter, station string, r *run.Run, waitFor string) store.WorkItemRun {
 	return store.WorkItemRun{Item: workitem.WorkItem{Letter: letter, Station: station}, Run: r, WaitFor: waitFor}
 }
@@ -57,7 +65,7 @@ func TestFactoryStatus_CountsEachFactorysWorkItemsByState(t *testing.T) {
 		item("w", "implement", &run.Run{Status: run.Failed}, ""),
 		item("X", "implement", &run.Run{Status: run.Failed}, ""),
 	}
-	tools := oversight.New(items, def, nil).For([]string{"factory_status"})
+	tools := oversight.New(items, def, nil, nil, time.Now).For("My laptop", []string{"factory_status"})
 
 	// When calling factory_status
 	result, err := tools.Call(t.Context(), "factory_status", json.RawMessage(`{}`))
@@ -86,7 +94,7 @@ func TestToolSet_RefusesAToolTheConnectionWasNotGiven(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			// Given a connection given no factory_status
 			def := definition.Fixed(definition.Definition{})
-			tools := oversight.New(listed{}, def, nil).For([]string{"list_work_items"})
+			tools := oversight.New(listed{}, def, nil, nil, time.Now).For("My laptop", []string{"list_work_items"})
 
 			// When calling a tool it was not given
 			result, err := tools.Call(t.Context(), name, nil)
@@ -101,7 +109,8 @@ func TestToolSet_RefusesAToolTheConnectionWasNotGiven(t *testing.T) {
 
 func TestToolSet_ListsOnlyTheGivenTools(t *testing.T) {
 	// Given a connection given factory_status
-	tools := oversight.New(listed{}, definition.Fixed(definition.Definition{}), nil).For([]string{"factory_status"})
+	tools := oversight.New(listed{}, definition.Fixed(definition.Definition{}), nil, nil, time.Now).For("My laptop",
+		[]string{"factory_status"})
 
 	// When listing its tools
 	list := tools.List()
@@ -117,12 +126,14 @@ func TestGrantable_AcceptsOnlyToolsWithAHandler(t *testing.T) {
 
 	// When asking which tools can be granted
 	got := map[string]bool{}
-	for _, name := range []string{"factory_status", "list_work_items", "retry", "no_such_tool"} {
+	for _, name := range []string{"factory_status", "list_work_items", "retry", "reply", "no_such_tool"} {
 		got[name] = oversight.Grantable(name)
 	}
 
 	// Then only the tools with a handler can
-	want := map[string]bool{"factory_status": true, "list_work_items": true, "retry": false, "no_such_tool": false}
+	want := map[string]bool{
+		"factory_status": true, "list_work_items": true, "retry": true, "reply": false, "no_such_tool": false,
+	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("grantable (-want +got):\n%s", diff)
 	}

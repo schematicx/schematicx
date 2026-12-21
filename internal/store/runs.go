@@ -55,18 +55,18 @@ func (s *Store) QueueRun(ctx context.Context, letter string, number int, after r
 }
 
 // QueueRetry adds a queued run, at at, to the work item letter-number when its latest main-line run is still the
-// failed run failedRunID, else answers run.ErrStatusDiffers. When text is not nil it also stores text as the work
-// item's issue title and body and marks the queued run as starting from updated issue text, in one transaction. The
-// branch keeps its name.
+// failed run failedRunID, else answers run.ErrStatusDiffers. The queued run keeps note, the person's note on the
+// retry. When text is not nil it also stores text as the work item's issue title and body and marks the queued run as
+// starting from updated issue text, in one transaction. The branch keeps its name.
 func (s *Store) QueueRetry(ctx context.Context, letter string, number int, failedRunID int64, at time.Time,
-	text *run.IssueText,
+	text *run.IssueText, note string,
 ) (int64, error) {
 	ref := workitem.Ref(letter, number)
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("queue retry of %s: %w", ref, err)
 	}
-	seq, err := queueRetry(ctx, New(tx), letter, number, failedRunID, at, text)
+	seq, err := queueRetry(ctx, New(tx), letter, number, failedRunID, at, text, note)
 	if err != nil {
 		return 0, errors.Join(fmt.Errorf("queue retry of %s: %w", ref, err), tx.Rollback())
 	}
@@ -77,11 +77,21 @@ func (s *Store) QueueRetry(ctx context.Context, letter string, number int, faile
 }
 
 func queueRetry(ctx context.Context, q *Queries, letter string, number int, failedRunID int64, at time.Time,
-	text *run.IssueText,
+	text *run.IssueText, note string,
 ) (int64, error) {
 	seq, err := queueRun(ctx, q, letter, number, run.Failed, failedRunID, at)
-	if err != nil || text == nil {
+	if err != nil {
 		return seq, err
+	}
+	if note != "" {
+		if _, err := q.SetQueuedRunRetryNote(ctx, SetQueuedRunRetryNoteParams{
+			RetryNote: note, Letter: workitem.NormalLetter(letter), Number: int64(number),
+		}); err != nil {
+			return 0, fmt.Errorf("set retry note: %w", err)
+		}
+	}
+	if text == nil {
+		return seq, nil
 	}
 	return seq, updateIssueText(ctx, q, workitem.NormalLetter(letter), number, text.Title, text.Body)
 }
