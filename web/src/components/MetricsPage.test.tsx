@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { METRICS_START, metricsHash, type MergedPullRequest, type MetricsRoute, type StationInfo } from "../lib/usage";
@@ -287,6 +287,19 @@ describe("Metrics page", () => {
     // Then
     const items = screen.getByTestId("metrics-station-menu").querySelectorAll(".fr-name");
     expect([...items].map((item) => item.textContent)).toEqual(["All stations", "Triage", "Build"]);
+  });
+
+  it("Given the metrics page When the period button is clicked Then a menu offers the presets and Custom as radio items, Last 2 weeks checked", () => {
+    // Given
+    mount([pr(at(1, 12, 8), { build: 1 })]);
+
+    // When
+    fireEvent.click(screen.getByTestId("metrics-period"));
+
+    // Then
+    const menu = screen.getByRole("menu");
+    const choices = within(menu).getAllByRole("menuitemradio").map((item) => [item.textContent, item.getAttribute("aria-checked")]);
+    expect(choices).toEqual([["Last 7 days", "false"], ["Last 2 weeks✓", "true"], ["Last 30 days", "false"], ["Custom", "false"]]);
   });
 
   it("Given the menu open on the last 2 weeks When drawn Then 10 and 23 Nov end the range, the line reads its 14 days and Custom is unchecked", () => {
@@ -737,7 +750,7 @@ describe("Metrics page", () => {
 
     // Then
     expect(screen.getByTestId("metrics-options").contains(screen.getByTestId("metrics-line"))).toBe(true);
-    expect(screen.getByTestId("metrics-line").getAttribute("aria-label")).toBe("Line: Ratio");
+    expect(screen.getByTestId("metrics-line").getAttribute("aria-label")).toBe("Line Ratio");
   });
 
   it("Given the page When the Line button is clicked Then the menu opens with Ratio checked among the four lines", () => {

@@ -499,7 +499,7 @@ describe("Activity filter menus", () => {
     // Then
     const row = screen.getByTestId("filter-row");
     expect(row.contains(screen.getByTestId("activity-search"))).toBe(true);
-    expect([buttonName("activity-floor"), buttonName("activity-event")]).toEqual(["Floor: All", "Event: All"]);
+    expect([buttonName("activity-floor"), buttonName("activity-event")]).toEqual(["Floor All", "Event All"]);
     expect([row.contains(screen.getByTestId("activity-floor")), row.contains(screen.getByTestId("activity-event"))]).toEqual([true, true]);
     expect([screen.queryByTestId("activity-clear"), screen.queryByTestId("activity-summary")]).toEqual([null, null]);
   });
@@ -517,7 +517,7 @@ describe("Activity filter menus", () => {
     expect(FLOORS.map((f) => (screen.getByTestId(`activity-floor-${f.key}`).querySelector(".fr-dot") as HTMLElement).style.backgroundColor)).toEqual(["red", "blue"]);
     expect(FLOORS.map((f) => screen.getByTestId(`activity-floor-label-${f.key}`).textContent)).toEqual(["bugs", "core"]);
     expect(floorCounts()).toEqual(["3", "2"]);
-    expect(buttonName("activity-floor")).toBe("Floor: core");
+    expect(buttonName("activity-floor")).toBe("Floor core");
   });
 
   it("Given the route with the event menu open and failed and needs you picked When rendered Then both are checked boxes and the button reads 2 kinds", () => {
@@ -531,7 +531,7 @@ describe("Activity filter menus", () => {
     expect(screen.getByTestId("activity-event-menu")).toBeTruthy();
     expect(KINDS.map((k) => screen.getByTestId(`activity-event-${k}`).getAttribute("role"))).toEqual(Array(4).fill("menuitemcheckbox"));
     expect(KINDS.map((k) => checked(`activity-event-${k}`))).toEqual(["false", "false", "true", "true"]);
-    expect(buttonName("activity-event")).toBe("Event: 2 kinds");
+    expect(buttonName("activity-event")).toBe("Event 2 kinds");
   });
 
   it("Given the floor menu open When two floors are clicked Then the menu stays open with both checked and the button reads 2 floors", () => {
@@ -545,7 +545,7 @@ describe("Activity filter menus", () => {
     // Then
     expect(screen.getByTestId("activity-floor-menu")).toBeTruthy();
     expect([checked("activity-floor-bugs"), checked("activity-floor-core")]).toEqual(["true", "true"]);
-    expect(buttonName("activity-floor")).toBe("Floor: 2 floors");
+    expect(buttonName("activity-floor")).toBe("Floor 2 floors");
   });
 
   it("Given the floor menu open When the Event button is clicked Then the event menu opens and the floor menu closes", () => {
@@ -666,7 +666,7 @@ describe("Activity filter menus", () => {
 
     // Then
     expect(checked("activity-floor-bugs")).toBe("false");
-    expect(buttonName("activity-floor")).toBe("Floor: All");
+    expect(buttonName("activity-floor")).toBe("Floor All");
     expect(rows()).toHaveLength(5);
   });
 
@@ -729,7 +729,7 @@ describe("Activity filter menus", () => {
     mountRouted(MIXED, start);
 
     // Then
-    expect(buttonName("activity-floor")).toBe("Floor: retired");
+    expect(buttonName("activity-floor")).toBe("Floor retired");
   });
 
   it("Given the route picks an event kind the page has no name for When rendered Then the Event button names that kind by its key", () => {
@@ -741,6 +741,6 @@ describe("Activity filter menus", () => {
     mountRouted(MIXED, start);
 
     // Then
-    expect(buttonName("activity-event")).toBe("Event: archived");
+    expect(buttonName("activity-event")).toBe("Event archived");
   });
 });
