@@ -66,7 +66,7 @@ export function toWorkItemSummary(wire: WorkItemWire, timeZone?: string): WorkIt
   return summary;
 }
 
-function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): ChatEntry {
+function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): ChatEntry | ChatEntry[] {
   switch (entry.kind) {
     case "issue":
       return {
@@ -102,6 +102,11 @@ function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): Cha
       const text = `${SUBISSUE_VERBS[entry.action]} #${entry.number} ${entry.title}`;
       return { kind, ...subissue, text, label: clockText(at, timeZone) };
     }
+    case "comment":
+      return [
+        { kind: "tools", tools: [{ name: `Commented on PR #${entry.pr}`, arg: "", detail: "", state: "ok" }] },
+        { kind: "message", text: entry.text },
+      ];
     default:
       return entry;
   }
@@ -109,7 +114,7 @@ function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): Cha
 
 /** A run's entries as its chat shows them, after a line naming the provider for a codex run. */
 function runChat(issue: number, run: RunWire, timeZone?: string): ChatEntry[] {
-  const chat = run.entries.map((entry) => toChatEntry(issue, entry, timeZone));
+  const chat = run.entries.flatMap((entry) => toChatEntry(issue, entry, timeZone));
   const line = providerLine(run);
   return line === undefined ? chat : [{ kind: "provider", text: line }, ...chat];
 }
@@ -172,7 +177,7 @@ export function toWorkItemDetail(wire: WorkItemDetailResponse, timeZone?: string
 export function applyWorkItemEvent(item: WorkItemDetail, event: WorkItemEventWire, timeZone?: string): WorkItemDetail {
   if (event.type !== "moved" && event.agent) return applySpawnEvent(item, event, event.agent);
   const said: ChatEntry[] = item.chat.filter((entry) => entry.kind !== "thinking");
-  if (event.type === "entry") said.push(toChatEntry(item.issue, event.entry, timeZone));
+  if (event.type === "entry") said.push(...[toChatEntry(item.issue, event.entry, timeZone)].flat());
   const status = event.type === "status" ? shownStatus(event.status) : item.status;
   const chat: ChatEntry[] = status === "running" ? [...said, { kind: "thinking" }] : said;
   const next: WorkItemDetail = { ...item, status, chat };

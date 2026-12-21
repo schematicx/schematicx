@@ -46,6 +46,7 @@ const (
 	KindReply    = "reply"
 	KindEvent    = "event"
 	KindSubissue = "subissue"
+	KindComment  = "comment"
 	KindDone     = "done"
 	KindFailed   = "failed"
 )
@@ -273,6 +274,14 @@ type SubissueData struct {
 	Number int    `json:"number"`
 	Title  string `json:"title"`
 	At     string `json:"at"`
+}
+
+// CommentData is a comment entry's data: the full Text the agent posted as a comment on the work item's PR #PR, and
+// when.
+type CommentData struct {
+	PR   int    `json:"pr"`
+	Text string `json:"text"`
+	At   string `json:"at"`
 }
 
 // WaitPRMerged is the waits_for value of a station that holds a work item, once its agent finished, until its PR
