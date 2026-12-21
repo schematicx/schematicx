@@ -72,7 +72,7 @@ export type ChatEntry =
 
 /** One agent of a work item, one per visit to a station, at the state of its latest run. */
 /** "queued" only for a spawned agent that has not started yet. */
-export type AgentStatus = WorkItemStatus | 'queued';
+type AgentStatus = WorkItemStatus | 'queued';
 
 export interface AgentSummary {
   station: string;

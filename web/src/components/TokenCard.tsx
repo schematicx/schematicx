@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import type { ChangeEvent, SubmitEvent } from 'react';
 import { Logo, Wordmark } from './Brand';
 
-export const TOKEN_STATES = ['empty', 'wrong', 'locked', 'offline'] as const;
+const TOKEN_STATES = ['empty', 'wrong', 'locked', 'offline'] as const;
 export type TokenState = (typeof TOKEN_STATES)[number];
 
 export interface TokenCardProps {

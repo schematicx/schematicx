@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { Api } from "../api";
 import type { TokenState } from "../components/TokenCard";
 
-export type Session =
+type Session =
   | { status: "loading" }
   | { status: "signed-in" }
   | { status: "signed-out"; token: TokenState; lockedMinutes?: number };

@@ -4,7 +4,7 @@ import type { ChatEvent } from "../issueTypes";
 import type { RunEntryWire, RunWire } from "../types";
 import { useAnswer } from "./useAnswer";
 
-export interface ChatFeed {
+interface ChatFeed {
   events: ChatEvent[];
   // The agent's text of the turn in progress, streamed before its stored message arrives; "" when none.
   live: string;

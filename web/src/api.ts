@@ -29,13 +29,13 @@ import type {
 /** The one way to reach the server: the browser's fetch, or a fake in tests and on the fixtures page. */
 export type Fetcher = (path: string, init?: RequestInit) => Promise<Response>;
 
-export type SignInResult =
+type SignInResult =
   | { kind: "ok" }
   | { kind: "wrong" }
   | { kind: "locked"; retryAfterMinutes: number }
   | { kind: "offline" };
 
-export type SessionStatus = "signed-in" | "signed-out" | "offline";
+type SessionStatus = "signed-in" | "signed-out" | "offline";
 
 export interface WorkItemList {
   /** Newest first. */
@@ -53,20 +53,20 @@ export interface WorkItemList {
 export type WorkItemsResult = { kind: "ok"; list: WorkItemList } | { kind: "offline" };
 
 /** `wire` is the server's answer as sent, for pages that read more than `item` has. */
-export type WorkItemResult = { kind: "ok"; item: WorkItemDetail; seq: number; wire: WorkItemDetailResponse } | { kind: "not-found" } | { kind: "offline" };
+type WorkItemResult = { kind: "ok"; item: WorkItemDetail; seq: number; wire: WorkItemDetailResponse } | { kind: "not-found" } | { kind: "offline" };
 
 export type AgentResult = { kind: "ok"; run: AgentResponse } | { kind: "not-found" } | { kind: "offline" };
 
 /** `refused`: any status but 200; `unreadable`: a 200 whose body is not the usage. */
-export type UsageResult = { kind: "ok"; usage: Usage } | { kind: "refused" } | { kind: "unreadable" } | { kind: "offline" };
+type UsageResult = { kind: "ok"; usage: Usage } | { kind: "refused" } | { kind: "unreadable" } | { kind: "offline" };
 
 /** `refused`: any status but 200. */
-export type ActivityResult = { kind: "ok"; activity: ActivityResponse } | { kind: "refused" } | { kind: "offline" };
+type ActivityResult = { kind: "ok"; activity: ActivityResponse } | { kind: "refused" } | { kind: "offline" };
 
 export type FactoriesResult = { kind: "ok"; factories: FactoryWire[] } | { kind: "offline" };
 
 /** A factory's map: its stations, the lines between them and its open work items. */
-export interface FactoryMap {
+interface FactoryMap {
   key: string;
   name: string;
   stations: MapStationWire[];
@@ -77,32 +77,32 @@ export interface FactoryMap {
   workItemWires: WorkItemWire[];
 }
 
-export type FactoryMapResult = { kind: "ok"; map: FactoryMap } | { kind: "not-found" } | { kind: "offline" };
+type FactoryMapResult = { kind: "ok"; map: FactoryMap } | { kind: "not-found" } | { kind: "offline" };
 
-export type StationsResult = { kind: "ok"; files: FactoryStationsResponse } | { kind: "not-found" } | { kind: "offline" };
+type StationsResult = { kind: "ok"; files: FactoryStationsResponse } | { kind: "not-found" } | { kind: "offline" };
 
 /** The files an edit writes whole and the files it removes, each path relative to the definition folder. */
-export type Edit = Omit<EditRequest, "dryRun">;
+type Edit = Omit<EditRequest, "dryRun">;
 
-export type DryRunResult = { kind: "ok"; problems: EditProblemWire[] } | { kind: "offline" };
+type DryRunResult = { kind: "ok"; problems: EditProblemWire[] } | { kind: "offline" };
 
 /**
  * `saved`: written into the definition folder. `opened`: proposed as a pull request. `problems`: the loader refused
  * the edit and nothing was written. `refused`: the server refused it for another reason, which `message` gives.
  */
-export type SaveResult =
+type SaveResult =
   | { kind: "saved" }
   | { kind: "opened"; pullRequest: number; url: string }
   | { kind: "problems"; problems: EditProblemWire[] }
   | { kind: "refused"; message: string }
   | { kind: "offline" };
 
-export type RetryResult = { kind: "ok" } | { kind: "offline" };
+type RetryResult = { kind: "ok" } | { kind: "offline" };
 
 /** `not-waiting`: the agent does not wait for a reply, or one is already on its way to it. */
-export type ReplyResult = { kind: "ok" } | { kind: "not-waiting" } | { kind: "offline" };
+type ReplyResult = { kind: "ok" } | { kind: "not-waiting" } | { kind: "offline" };
 
-export interface WorkItemStreamHandlers {
+interface WorkItemStreamHandlers {
   onEvent(event: WorkItemEventWire): void;
   /** The stream is live, at first and after each reconnect. */
   onOpen(): void;

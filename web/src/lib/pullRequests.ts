@@ -66,7 +66,7 @@ export interface PrFloor {
 }
 
 /** The rows of the floor with that key; every row when the key is null. */
-export function prsOnFloor<R extends FloorPrRow>(rows: R[], floor: string | null): R[] {
+function prsOnFloor<R extends FloorPrRow>(rows: R[], floor: string | null): R[] {
   return floor === null ? rows : rows.filter((row) => row.floor === floor);
 }
 

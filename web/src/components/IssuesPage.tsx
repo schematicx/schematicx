@@ -52,7 +52,7 @@ interface Props {
 }
 
 /** The labels an issue needs, and the repositories it may be in, to start a work item. */
-export interface IssuesStart {
+interface IssuesStart {
   repositories: string[];
   factoryLabel: string;
   triggerLabel: string;

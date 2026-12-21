@@ -28,12 +28,12 @@ export function fitBuilding(canvas: { width: number; height: number }, floorCoun
 }
 
 /** The isometric screen point of (x, y) on the slab plane at height z; a higher z is drawn further up. */
-export function project(x: number, y: number, z: number): Point {
+function project(x: number, y: number, z: number): Point {
   return [BUILDING.OX + 0.866 * (x - y), BUILDING.OY + 0.5 * (x + y) - z];
 }
 
 /** The points of a polygon as an SVG `points` value. */
-export function pointsOf(points: Point[]): string {
+function pointsOf(points: Point[]): string {
   return points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
 }
 

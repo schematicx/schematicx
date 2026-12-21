@@ -103,7 +103,7 @@ export function nextVisibleCount(count: number, total: number): number {
   return Math.min(count + ISSUE_PAGE_SIZE, total);
 }
 
-export const ISSUE_EMPTY: Record<IssueStatus, { title: string; sub: string }> = {
+const ISSUE_EMPTY: Record<IssueStatus, { title: string; sub: string }> = {
   all: { title: "No work items yet", sub: "Work items show up here when a trigger starts one." },
   need: { title: "Nothing needs you", sub: "Work items waiting for your reply or approval show up here." },
   fail: { title: "Nothing failed", sub: "Work items that stop at a station show up here." },
@@ -263,7 +263,7 @@ export function filterByStation(rows: WorkItem[], slug: string | null): WorkItem
 }
 
 /** The rows of the floor with that key; every row when the key is null. */
-export function filterByFloor(rows: FactoryWorkItem[], key: string | null): FactoryWorkItem[] {
+function filterByFloor(rows: FactoryWorkItem[], key: string | null): FactoryWorkItem[] {
   return key === null ? rows : rows.filter((t) => t.factory === key);
 }
 

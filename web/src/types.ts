@@ -79,7 +79,7 @@ export interface WorkItemsResponse {
 }
 
 /** One tool call in a run's entries. */
-export interface ToolCallWire {
+interface ToolCallWire {
   name: string;
   arg: string;
   detail: string;
@@ -112,7 +112,7 @@ export type RunEntryWire =
   /** The full text the agent posted as a comment on the work item's PR `pr`, and when. */
   | { kind: "comment"; pr: number; text: string; at: string };
 
-export type SubissueActionWire = "planned" | "started" | "merged" | "failed" | "skipped";
+type SubissueActionWire = "planned" | "started" | "merged" | "failed" | "skipped";
 
 /** The run of a work item's current station; times are UTC RFC 3339. */
 export interface RunWire {
@@ -227,7 +227,7 @@ export interface UsageResponse {
   pullRequests: MergedPullRequestWire[];
 }
 
-export type ActivityKind = "merged" | "moved" | "need" | "fail";
+type ActivityKind = "merged" | "moved" | "need" | "fail";
 
 /** One event of GET /api/activity. */
 export interface ActivityEvent {
@@ -272,7 +272,7 @@ export interface FactoryWire {
 }
 
 /** An open pull request that edits a factory's definition. */
-export interface PendingEditWire {
+interface PendingEditWire {
   pullRequest: number;
   url: string;
 }

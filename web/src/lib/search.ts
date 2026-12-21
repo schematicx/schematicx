@@ -3,7 +3,7 @@ import { floorStats } from "./building";
 import type { FactoryWorkItem } from "./inbox";
 import { matchesRef, numberLabel } from "./workItemLabel";
 
-export interface FloorResult {
+interface FloorResult {
   kind: "floor";
   key: string;
   /** `Floor N`, floor 1 being the first in floor order. */
@@ -12,7 +12,7 @@ export interface FloorResult {
   open: number;
 }
 
-export interface WorkItemResult {
+interface WorkItemResult {
   kind: "workItem";
   /** The key of the work item's floor. */
   floor: string;
@@ -25,7 +25,7 @@ export interface WorkItemResult {
 
 export type SearchResult = FloorResult | WorkItemResult;
 
-export const MAX_RESULTS = 8;
+const MAX_RESULTS = 8;
 
 const NUMBER = /^#?\d+$/;
 

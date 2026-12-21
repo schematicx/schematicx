@@ -1,4 +1,4 @@
-export type Style = "plain" | "bold" | "code" | "link";
+type Style = "plain" | "bold" | "code" | "link";
 
 // u0 is the cumulative unit offset where the token starts; the token is on screen once the reveal position passes it.
 export interface Tok {

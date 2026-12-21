@@ -26,7 +26,7 @@ import type { FloorSnapshot, StationFiles, WorkItem } from "../issueTypes";
 import type { SaveBy } from "../types";
 
 /** The calls of Go's API the floor and its editor make. */
-export type FloorApi = LayoutApi & Pick<Api, "getStations" | "checkEdit" | "saveEdit">;
+type FloorApi = LayoutApi & Pick<Api, "getStations" | "checkEdit" | "saveEdit">;
 
 interface Props {
   snapshot: FloorSnapshot;

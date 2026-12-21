@@ -50,12 +50,12 @@ export const PERIODS: { key: Period; button: string; words: string }[] = [
   { key: "max", button: "Max", words: "Everything" },
 ];
 
-export const DEFAULT_PERIOD: Period = "14d";
+const DEFAULT_PERIOD: Period = "14d";
 
 /** The most rows the list shows; the bars still count every event of the period. */
-export const LIST_LIMIT = 150;
+const LIST_LIMIT = 150;
 
-export interface ActivityBar {
+interface ActivityBar {
   /** The first moment of the bar's hour, day, week or month. */
   start: number;
   /** The first moment after the bar. */
@@ -68,7 +68,7 @@ export interface ActivityBar {
   events: ActivityEvent[];
 }
 
-export interface ActivityDay {
+interface ActivityDay {
   /** "Today", "Yesterday", else a weekday and date such as "Sat 21 Nov". */
   label: string;
   /** Every event of the day in the period, including those past the list's limit. */
@@ -123,11 +123,6 @@ export const eventCount = (n: number) => `${n} ${n === 1 ? "event" : "events"}`;
 export function timeOfDay(at: number): string {
   const moment = new Date(at);
   return `${String(moment.getHours()).padStart(2, "0")}:${String(moment.getMinutes()).padStart(2, "0")}`;
-}
-
-/** A period in words, such as "Last 2 weeks". */
-export function periodWords(period: Period): string {
-  return PERIODS.find((p) => p.key === period)?.words ?? "";
 }
 
 // The bars' edges, oldest first: n bars have n + 1 edges, the last being the end of the period.
@@ -287,7 +282,7 @@ export interface ActivityRoute {
   menu: ActivityMenu | null;
 }
 
-export const ACTIVITY_KINDS: ActivityKind[] = ["merged", "moved", "need", "fail"];
+const ACTIVITY_KINDS: ActivityKind[] = ["merged", "moved", "need", "fail"];
 
 const isKind = (value: string): value is ActivityKind => ACTIVITY_KINDS.some((kind) => kind === value);
 
