@@ -268,7 +268,7 @@ describe("the floors", () => {
 
       // Then
       expect(screen.getByTestId("page-issues")).toBeTruthy();
-      expect(screen.getByTestId("issues-status").getAttribute("aria-label")).toBe("Status: Failed");
+      expect(screen.getByTestId("issues-status").getAttribute("aria-label")).toBe("Status Failed 1");
       expect(screen.queryByTestId("issue-row-core-C-39")).not.toBeNull();
     });
 

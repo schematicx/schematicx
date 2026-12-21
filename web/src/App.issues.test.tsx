@@ -93,7 +93,7 @@ describe("the Issues list", () => {
 
     // Then
     await waitFor(() => expect(listed()).toHaveLength(ITEMS.length));
-    expect(screen.getByTestId("issues-floor").textContent).toBe("FloorAll▾");
+    expect(screen.getByTestId("issues-floor").textContent).toBe("Floor All▾");
   });
 
   it("Given a work item whose factory GET /api/factories leaves out When #issues opens Then it is still listed", async () => {

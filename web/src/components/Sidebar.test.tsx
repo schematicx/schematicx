@@ -338,7 +338,15 @@ describe("inbox tile", () => {
     // Then
     const tile = screen.getByRole("button", { name: "Inbox" });
     expect(tile).toBe(screen.getByTestId("inbox-tile"));
-    expect(tile.textContent).toBe("Inbox");
+    expect(tile.textContent?.trim()).toBe("Inbox");
+  });
+
+  it("Given 3 waiting items When the tile is looked at Then its name reads the count and Inbox as drawn", () => {
+    // When
+    mount([], { inboxCount: 3 });
+
+    // Then
+    expect(screen.getByRole("button", { name: "3 Inbox" })).toBe(screen.getByTestId("inbox-tile"));
   });
 
   it("Given the Inbox page selected When looked at Then the tile is current", () => {
