@@ -76,6 +76,31 @@ func (s *Store) QueueRetry(ctx context.Context, letter string, number int, faile
 	return seq, nil
 }
 
+// QueueGrantedRetry grants one more visit to station past its limit for the failed run failedRunID and queues a
+// retry of it as QueueRetry does, in one transaction; a work item whose latest main-line run is no longer that run
+// answers run.ErrStatusDiffers and gets no grant.
+func (s *Store) QueueGrantedRetry(ctx context.Context, letter string, number int, failedRunID int64, station string,
+	at time.Time, text *run.IssueText,
+) (int64, error) {
+	ref := workitem.Ref(letter, number)
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("queue granted retry of %s: %w", ref, err)
+	}
+	q := New(tx)
+	seq, err := queueRetry(ctx, q, letter, number, failedRunID, at, text, "")
+	if err == nil {
+		err = q.InsertVisitGrant(ctx, InsertVisitGrantParams{RunID: failedRunID, Station: station})
+	}
+	if err != nil {
+		return 0, errors.Join(fmt.Errorf("queue granted retry of %s: %w", ref, err), tx.Rollback())
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("queue granted retry of %s: commit: %w", ref, err)
+	}
+	return seq, nil
+}
+
 func queueRetry(ctx context.Context, q *Queries, letter string, number int, failedRunID int64, at time.Time,
 	text *run.IssueText, note string,
 ) (int64, error) {
@@ -643,16 +668,19 @@ func (s *Store) BranchMade(ctx context.Context, runID int64) (bool, error) {
 	return made != 0, nil
 }
 
-// CountedVisits is the number of done runs at station on run runID's work item that count toward the station's limit:
-// those after the latest run that failed with limitReason and was retried.
-func (s *Store) CountedVisits(ctx context.Context, runID int64, station, limitReason string) (int, error) {
-	n, err := New(s.reader).CountedVisits(ctx, CountedVisitsParams{
+// CountedVisits is the number of done runs at station on run runID's work item that count toward the station's limit,
+// and the visits granted past that limit: those after the latest run that failed with limitReason and was retried
+// without a grant.
+func (s *Store) CountedVisits(ctx context.Context, runID int64, station, limitReason string) (visits, granted int,
+	err error,
+) {
+	row, err := New(s.reader).CountedVisits(ctx, CountedVisitsParams{
 		RunID: runID, Station: station, LimitReason: limitReason,
 	})
 	if err != nil {
-		return 0, fmt.Errorf("count visits to %s for run %d: %w", station, runID, err)
+		return 0, 0, fmt.Errorf("count visits to %s for run %d: %w", station, runID, err)
 	}
-	return int(n), nil
+	return int(row.Visits), int(row.Granted), nil
 }
 
 // MarkBranchMade records that run runID made its work item's branch; an unknown run answers ErrNotFound.

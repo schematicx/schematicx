@@ -36,8 +36,8 @@ type Store interface {
 	AddWorkItemHistory(ctx context.Context, letter string, number int, h workitem.HistoryEntry) error
 }
 
-// Runner retries work items, rereads their issues, replies to waiting agents, stops running runs and ends work items;
-// *run.Runner is one.
+// Runner retries work items, rereads their issues, replies to waiting agents, stops running runs, ends work items and
+// grants review rounds; *run.Runner is one.
 type Runner interface {
 	// Retry queues a new run of a work item whose latest run failed, with note for its agent; any other answers
 	// run.ErrNotRetryable, and an unknown work item an error wrapping store.ErrNotFound.
@@ -55,6 +55,10 @@ type Runner interface {
 	// its issue closed, and answers those grounds. It answers a *run.NotEndableError when neither holds, a
 	// *run.LiveRunError while a run has not ended, and an error wrapping store.ErrNotFound for an unknown work item.
 	EndWorkItem(ctx context.Context, letter string, number int, summary string) (string, error)
+	// GrantReviewRound gives a work item whose latest main-line run failed at a station's max_visits one more visit
+	// there and retries it, answering the station; station, when not empty, must be it. Any other work item answers a
+	// *run.NotAtLimitError, and an unknown one an error wrapping store.ErrNotFound.
+	GrantReviewRound(ctx context.Context, letter string, number int, station string) (string, error)
 }
 
 // Pulls reads a pull request and the checks on a commit from GitHub; *github.Client is one.
@@ -108,8 +112,8 @@ var catalogue = []Tool{
 		write: callEndWorkItem,
 	},
 	{
-		Name: "grant_review_round", Description: "Allow one more review round for a work item.",
-		InputSchema: noArguments, Writes: true,
+		Name: "grant_review_round", Description: grantReviewRoundDescription, InputSchema: grantReviewRoundSchema,
+		Writes: true, write: callGrantReviewRound,
 	},
 	{Name: "accept_head", Description: "Accept a pull request's head as reviewed.", InputSchema: noArguments, Writes: true},
 }

@@ -154,14 +154,23 @@ func (q *Queries) CountUnendedSpawns(ctx context.Context, parentRunID int64) (in
 }
 
 const countedVisits = `-- name: CountedVisits :one
-SELECT COUNT(*) FROM runs r
-WHERE r.work_item_id = (SELECT o.work_item_id FROM runs o WHERE o.id = ?1)
-    AND r.station = ?2 AND r.status = 'done' AND r.parent_run_id IS NULL
-    AND r.id > COALESCE((SELECT MAX(f.id) FROM runs f
-        WHERE f.work_item_id = r.work_item_id AND f.status = 'failed' AND f.failure_reason = ?3
-            AND f.parent_run_id IS NULL
+WITH reset AS (
+    SELECT COALESCE((SELECT MAX(f.id) FROM runs f
+        WHERE f.work_item_id = (SELECT o.work_item_id FROM runs o WHERE o.id = ?1)
+            AND f.status = 'failed' AND f.failure_reason = ?3 AND f.parent_run_id IS NULL
+            AND NOT EXISTS (SELECT 1 FROM visit_grants g WHERE g.run_id = f.id)
             AND EXISTS (SELECT 1 FROM runs later WHERE later.work_item_id = f.work_item_id AND later.id > f.id
-                AND later.parent_run_id IS NULL)), 0)
+                AND later.parent_run_id IS NULL)), 0) AS after_id
+)
+SELECT
+    (SELECT COUNT(*) FROM runs r
+        WHERE r.work_item_id = (SELECT o.work_item_id FROM runs o WHERE o.id = ?1)
+            AND r.station = ?2 AND r.status = 'done' AND r.parent_run_id IS NULL
+            AND r.id > reset.after_id) AS visits,
+    (SELECT COUNT(*) FROM visit_grants g JOIN runs gr ON gr.id = g.run_id
+        WHERE gr.work_item_id = (SELECT o.work_item_id FROM runs o WHERE o.id = ?1)
+            AND g.station = ?2 AND g.run_id > reset.after_id) AS granted
+FROM reset
 `
 
 type CountedVisitsParams struct {
@@ -170,11 +179,16 @@ type CountedVisitsParams struct {
 	LimitReason string
 }
 
-func (q *Queries) CountedVisits(ctx context.Context, arg CountedVisitsParams) (int64, error) {
+type CountedVisitsRow struct {
+	Visits  int64
+	Granted int64
+}
+
+func (q *Queries) CountedVisits(ctx context.Context, arg CountedVisitsParams) (CountedVisitsRow, error) {
 	row := q.db.QueryRowContext(ctx, countedVisits, arg.RunID, arg.Station, arg.LimitReason)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
+	var i CountedVisitsRow
+	err := row.Scan(&i.Visits, &i.Granted)
+	return i, err
 }
 
 const endRun = `-- name: EndRun :execrows
@@ -390,6 +404,20 @@ func (q *Queries) InsertSpawnedRun(ctx context.Context, arg InsertSpawnedRunPara
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const insertVisitGrant = `-- name: InsertVisitGrant :exec
+INSERT INTO visit_grants (run_id, station) VALUES (?, ?)
+`
+
+type InsertVisitGrantParams struct {
+	RunID   int64
+	Station string
+}
+
+func (q *Queries) InsertVisitGrant(ctx context.Context, arg InsertVisitGrantParams) error {
+	_, err := q.db.ExecContext(ctx, insertVisitGrant, arg.RunID, arg.Station)
+	return err
 }
 
 const latestRunOfAgent = `-- name: LatestRunOfAgent :one
