@@ -8,7 +8,7 @@
     "build": "tsc -p tsconfig.json --noEmit && vite build",
     "test": "tsc -p tsconfig.json --noEmit && vitest run",
     "lint": "oxlint src pixel-diff explore",
-    "coverage": "vitest run --coverage && node scripts/check-coverage-report.mjs"
+    "coverage": "tsc -p tsconfig.json --noEmit && vitest run --coverage && node scripts/check-coverage-report.mjs"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",
