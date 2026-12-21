@@ -90,6 +90,8 @@ func (t *Tool) UnmarshalYAML(node *yaml.Node) error {
 		}
 		t.Name = node.Content[0].Value
 		return node.Content[1].Decode(&t.Settings)
+	case yaml.DocumentNode, yaml.SequenceNode, yaml.AliasNode:
+		fallthrough
 	default:
 		return fmt.Errorf("line %d: a tool is a name or a map from its name to settings", node.Line)
 	}
@@ -109,6 +111,8 @@ func (n *Next) UnmarshalYAML(node *yaml.Node) error {
 		return nil
 	case yaml.MappingNode:
 		return node.Decode(&n.Outcomes)
+	case yaml.DocumentNode, yaml.SequenceNode, yaml.AliasNode:
+		fallthrough
 	default:
 		return fmt.Errorf("line %d: next is a station name or a map from outcome to station", node.Line)
 	}
@@ -670,6 +674,8 @@ func isEmpty(node *yaml.Node) bool {
 		return node.Decode(&m) == nil && len(m) == 0
 	case yaml.SequenceNode:
 		return len(node.Content) == 0
+	case yaml.DocumentNode, yaml.AliasNode:
+		fallthrough
 	default:
 		return false
 	}
