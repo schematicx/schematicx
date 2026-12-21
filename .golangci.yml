@@ -11,6 +11,9 @@ linters:
     - nilerr
     - misspell
     - revive
+    - nolintlint
+    - errname
+    - gocritic
   settings:
     errcheck:
       # A failed write to stdout or stderr leaves nowhere to report it.
@@ -18,6 +21,10 @@ linters:
         - fmt.Fprint
         - fmt.Fprintf
         - fmt.Fprintln
+    nolintlint:
+      require-specific: true
+      require-explanation: true
+      allow-unused: false
     revive:
       rules:
         - name: exported

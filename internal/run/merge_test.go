@@ -491,9 +491,9 @@ func TestMergePR_HoldsAPRThatChangesRepoYAMLAtAStationWhoseOneOutcomeLeadsElsewh
 				changed: []map[string]string{{"filename": ".factory/repo.yaml"}},
 			}
 			f := mergePRFixture(t, gh, "acme/widgets")
-			stations := f.runner.Definition.Current().Factories[0].Stations
-			stations[0].Next = definition.Next{Outcomes: tt.outcomes}
-			f.runner.Definition.Current().Factories[0].Stations = append(stations,
+			factory := &f.runner.Definition.Current().Factories[0]
+			factory.Stations[0].Next = definition.Next{Outcomes: tt.outcomes}
+			factory.Stations = append(factory.Stations,
 				definition.Station{Name: "verify", Prompt: "Verify.", Next: to(run.End)},
 				definition.Station{Name: "docs", Prompt: "Docs.", Next: to(run.End)})
 

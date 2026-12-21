@@ -254,9 +254,9 @@ func TestRunOnce_ClosesOutAWorkItemThatReachesEndThroughAStationAfterTheMerge(t 
 	// Given G-1 at implement, the merge station, which leads to verify and verify to end, with its reviewed open PR #5
 	// in a repo the factory merges without approval, and issue #7 with an open sub-issue #8 and a closed one #9
 	f, _ := mergeApprovalFixture(t, mergesWithoutReview, nil, "")
-	stations := f.runner.Definition.Current().Factories[0].Stations
-	stations[0].Next = to("verify")
-	f.runner.Definition.Current().Factories[0].Stations = append(stations,
+	factory := &f.runner.Definition.Current().Factories[0]
+	factory.Stations[0].Next = to("verify")
+	factory.Stations = append(factory.Stations,
 		definition.Station{Name: "verify", Prompt: "Verify the merge.", Next: to(run.End)})
 	gh, labels := withCloseOut(t, f)
 

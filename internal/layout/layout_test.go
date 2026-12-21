@@ -69,9 +69,9 @@ func TestParse_RefusesAnInvalidLayoutWithItsReason(t *testing.T) {
 			_, err := layout.Parse(body)
 
 			// Then it is refused with the reason
-			var refusal *layout.Refusal
+			var refusal *layout.RefusalError
 			if !errors.As(err, &refusal) {
-				t.Fatalf("err = %v, want a *layout.Refusal", err)
+				t.Fatalf("err = %v, want a *layout.RefusalError", err)
 			}
 			if refusal.Reason != tc.reason {
 				t.Errorf("reason = %q, want %q", refusal.Reason, tc.reason)
@@ -225,7 +225,7 @@ func TestWithPosition_RefusesAnInvalidPointWithItsReason(t *testing.T) {
 			_, err := layout.WithPosition(doc, "a", []byte(tc.body))
 
 			// Then it is refused with the reason
-			var refusal *layout.Refusal
+			var refusal *layout.RefusalError
 			if !errors.As(err, &refusal) {
 				t.Fatalf("err = %v, want a refusal", err)
 			}
@@ -280,7 +280,7 @@ func TestWithLine_RefusesAnInvalidLineWithItsReason(t *testing.T) {
 			_, err := layout.WithLine(doc, "a>b", []byte(tc.body))
 
 			// Then it is refused with the reason
-			var refusal *layout.Refusal
+			var refusal *layout.RefusalError
 			if !errors.As(err, &refusal) {
 				t.Fatalf("err = %v, want a refusal", err)
 			}

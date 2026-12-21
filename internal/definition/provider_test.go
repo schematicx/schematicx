@@ -66,27 +66,27 @@ func TestRead_RefusesAProviderThatCannotWork(t *testing.T) {
 	tests := []struct {
 		name  string
 		front string
-		want  definition.Problems
+		want  definition.ProblemErrors
 	}{
 		{
 			name:  "unknown provider",
 			front: "provider: gpt\nnext: end",
-			want:  definition.Problems{{Key: "provider", Message: "provider must be claude or codex, not gpt"}},
+			want:  definition.ProblemErrors{{Key: "provider", Message: "provider must be claude or codex, not gpt"}},
 		},
 		{
 			name:  "an empty provider",
 			front: "provider: \"\"\nnext: end",
-			want:  definition.Problems{{Key: "provider", Message: "provider must be claude or codex, not "}},
+			want:  definition.ProblemErrors{{Key: "provider", Message: "provider must be claude or codex, not "}},
 		},
 		{
 			name:  "codex with Bash",
 			front: "provider: codex\ntools: [Bash]\nnext: end",
-			want:  definition.Problems{{Key: "provider", Message: "provider codex runs read-only, so tools cannot list Bash"}},
+			want:  definition.ProblemErrors{{Key: "provider", Message: "provider codex runs read-only, so tools cannot list Bash"}},
 		},
 		{
 			name:  "codex with Edit and Write",
 			front: "provider: codex\ntools: [Edit, Write]\nnext: end",
-			want: definition.Problems{
+			want: definition.ProblemErrors{
 				{Key: "provider", Message: "provider codex runs read-only, so tools cannot list Edit"},
 				{Key: "provider", Message: "provider codex runs read-only, so tools cannot list Write"},
 			},
@@ -104,7 +104,7 @@ func TestRead_RefusesAProviderThatCannotWork(t *testing.T) {
 			_, err := definition.Read(dir)
 
 			// Then the problems name provider with the message
-			var problems definition.Problems
+			var problems definition.ProblemErrors
 			if !errors.As(err, &problems) {
 				t.Fatalf("Read error = %v, want problems", err)
 			}
@@ -129,11 +129,11 @@ func TestRead_RefusesAProviderOnAWaitStation(t *testing.T) {
 	_, err := definition.Read(dir)
 
 	// Then exactly one problem says provider does nothing there
-	var problems definition.Problems
+	var problems definition.ProblemErrors
 	if !errors.As(err, &problems) {
 		t.Fatalf("Read error = %v, want problems", err)
 	}
-	want := definition.Problems{{
+	want := definition.ProblemErrors{{
 		File:    "factories/minimal/stations/approve.md",
 		Key:     "provider",
 		Message: "a wait station runs no agent, so provider does nothing",
@@ -154,11 +154,11 @@ func TestRead_RefusesAnEmptyProviderOnAWaitStation(t *testing.T) {
 	_, err := definition.Read(dir)
 
 	// Then exactly one problem says provider does nothing there
-	var problems definition.Problems
+	var problems definition.ProblemErrors
 	if !errors.As(err, &problems) {
 		t.Fatalf("Read error = %v, want problems", err)
 	}
-	want := definition.Problems{{
+	want := definition.ProblemErrors{{
 		File:    "factories/minimal/stations/approve.md",
 		Key:     "provider",
 		Message: "a wait station runs no agent, so provider does nothing",
