@@ -498,29 +498,29 @@ const isNumber = (value: unknown): value is number => typeof value === "number" 
 const isNullOr = (value: unknown, is: (v: unknown) => boolean) => value === null || is(value);
 
 function isFactoryWire(value: unknown): boolean {
-  return isObject(value) && isString(value.key) && isString(value.name) && isString(value.letter) && Array.isArray(value.stations) && value.stations.every(isString);
+  return isObject(value) && isString(value['key']) && isString(value['name']) && isString(value['letter']) && Array.isArray(value['stations']) && value['stations'].every(isString);
 }
 
 function isPullRequestWire(value: unknown): boolean {
   return (
     isObject(value) &&
-    isString(value.repo) &&
-    isNumber(value.number) &&
-    isNullOr(value.ref, isString) &&
-    isString(value.title) &&
-    isNullOr(value.factory, isString) &&
-    isString(value.mergedAt) &&
-    isNumber(value.changedLines) &&
-    isObject(value.tokens) &&
-    !Array.isArray(value.tokens) &&
-    Object.values(value.tokens).every(isNumber)
+    isString(value['repo']) &&
+    isNumber(value['number']) &&
+    isNullOr(value['ref'], isString) &&
+    isString(value['title']) &&
+    isNullOr(value['factory'], isString) &&
+    isString(value['mergedAt']) &&
+    isNumber(value['changedLines']) &&
+    isObject(value['tokens']) &&
+    !Array.isArray(value['tokens']) &&
+    Object.values(value['tokens']).every(isNumber)
   );
 }
 
 /** The answer of `GET /api/usage` with each PR's `factory` as `floor` and `mergedAt` as epoch milliseconds; null when any part is not of that shape. */
 export function toUsage(body: unknown): Usage | null {
-  if (!isObject(body) || !Array.isArray(body.factories) || !Array.isArray(body.pullRequests)) return null;
-  if (!body.factories.every(isFactoryWire) || !body.pullRequests.every(isPullRequestWire)) return null;
+  if (!isObject(body) || !Array.isArray(body['factories']) || !Array.isArray(body['pullRequests'])) return null;
+  if (!body['factories'].every(isFactoryWire) || !body['pullRequests'].every(isPullRequestWire)) return null;
   const wire = body as unknown as UsageResponse;
   const pullRequests = wire.pullRequests.map(({ factory, mergedAt, ...pr }) => ({ ...pr, floor: factory, mergedAt: Date.parse(mergedAt) }));
   if (pullRequests.some((pr) => Number.isNaN(pr.mergedAt))) return null;

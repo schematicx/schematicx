@@ -159,7 +159,7 @@ describe("useChatEvents", () => {
     await act(() => vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS));
 
     // Then
-    expect(result.current.events.map((e) => e.payload.markdown).filter(Boolean)).toEqual(["Hi", "Again"]);
+    expect(result.current.events.map((e) => e.payload['markdown']).filter(Boolean)).toEqual(["Hi", "Again"]);
   });
 
   it("Given an agent the server does not know When asked Then the thread is not found and has no events", async () => {

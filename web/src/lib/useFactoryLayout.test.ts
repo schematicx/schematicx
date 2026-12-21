@@ -161,7 +161,7 @@ describe("useFactoryLayout draft positions", () => {
     act(() => hook.result.current.setDraftPos({ core: { fix: [30, 40] } }));
 
     // Then
-    await waitFor(() => expect(hook.result.current.layout?.pos.fix).toEqual([30, 40]));
+    await waitFor(() => expect(hook.result.current.layout?.pos['fix']).toEqual([30, 40]));
     await waitFor(() =>
       expect(hook.sent).toEqual([
         { method: "PUT", path: "/api/factories/core/layout/pos/fix", body: [10, 20] },
@@ -201,7 +201,7 @@ describe("useFactoryLayout leaving edit mode", () => {
     hook.rerender({ editing: false });
 
     // Then
-    expect(hook.result.current.layout?.pos.plan).toEqual([1102, 259]);
+    expect(hook.result.current.layout?.pos['plan']).toEqual([1102, 259]);
     expect(hook.result.current.failedNames).toEqual([]);
   });
 
@@ -251,7 +251,7 @@ describe("useFactoryLayout leaving edit mode", () => {
     });
 
     // Then
-    expect(hook.result.current.layout?.pos.plan).toEqual([1102, 259]);
+    expect(hook.result.current.layout?.pos['plan']).toEqual([1102, 259]);
     expect(hook.result.current.failedNames).toEqual([]);
   });
 
@@ -277,7 +277,7 @@ describe("useFactoryLayout leaving edit mode", () => {
     });
 
     // Then
-    await waitFor(() => expect(hook.result.current.layout?.pos.plan).toEqual([1252, 379]));
+    await waitFor(() => expect(hook.result.current.layout?.pos['plan']).toEqual([1252, 379]));
     expect(hook.result.current.failedNames).toEqual([]);
   });
 });

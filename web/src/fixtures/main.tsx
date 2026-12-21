@@ -51,7 +51,7 @@ async function signInThroughTheDom() {
 
 // A draft kept from an earlier visit, as a person who edited and reloaded has it: `draft=<name>`, or `draft-dropped`.
 function keepDraft(route: Route) {
-  const scene = route.flags.has("draft-dropped") ? "draft-dropped" : route.params.draft;
+  const scene = route.flags.has("draft-dropped") ? "draft-dropped" : route.params['draft'];
   const kept = scene !== undefined && Object.hasOwn(KEPT_DRAFTS, scene) ? KEPT_DRAFTS[scene] : undefined;
   if (kept) writeKeptDraft(kept.factory, { version: 1, base: { stations: kept.base }, draft: { stations: kept.draft }, positions: {} });
 }
@@ -74,7 +74,7 @@ function show() {
   }
   shown = route;
   // A step can type into the page the hashchange replaces, so the new page's same field takes the focus it had.
-  const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.testid : undefined;
+  const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset['testid'] : undefined;
   root?.unmount();
   root = createRoot(rootElement);
   keepDraft(route);
@@ -84,7 +84,7 @@ function show() {
     </StrictMode>,
   );
   if (focused !== undefined) void whenRendered(`[data-testid="${focused}"]`).then((field) => field.focus());
-  const state = route.params.state;
+  const state = route.params['state'];
   if (route.page === "token" && state !== undefined && SIGN_IN_STATES.includes(state)) void signInThroughTheDom();
 }
 

@@ -18,7 +18,7 @@ export interface ActivityEvent {
   ref: string;
   repo: string;
   /** The issue number; absent for a work item without an issue. */
-  number?: number;
+  number?: number | undefined;
   title: string;
   /** The key of the work item's floor. */
   factory: string;

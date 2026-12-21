@@ -111,7 +111,7 @@ test("Given a failed work item When mapped Then it is failed at its station with
   const { workItem } = toPageWorkItem(wire, FACTORY);
 
   // Then
-  expect([workItem.status, workItem.failReason, workItem.failedAt, workItem.stations.build?.state]).toEqual([
+  expect([workItem.status, workItem.failReason, workItem.failedAt, workItem.stations['build']?.state]).toEqual([
     "failed",
     "Tests failed.",
     Date.parse(endedAt),
@@ -127,7 +127,7 @@ test("Given a work item whose agent waits for the person When mapped Then it nee
   const { workItem } = toPageWorkItem(wire, FACTORY);
 
   // Then
-  expect([workItem.status, workItem.waitingOn, workItem.stations.build?.state]).toEqual(["needs-input", "person", "waiting"]);
+  expect([workItem.status, workItem.waitingOn, workItem.stations['build']?.state]).toEqual(["needs-input", "person", "waiting"]);
 });
 
 test("Given a work item held for a PR's approval When mapped Then it waits on GitHub and its station waits for that", () => {
@@ -138,7 +138,7 @@ test("Given a work item held for a PR's approval When mapped Then it waits on Gi
   const { workItem, stations } = toPageWorkItem(wire, FACTORY);
 
   // Then
-  expect([workItem.waitingOn, workItem.waitingFor, workItem.waitingPr, workItem.stations.merge_wait?.state, stations.find((s) => s.name === "merge_wait")?.waitsFor]).toEqual([
+  expect([workItem.waitingOn, workItem.waitingFor, workItem.waitingPr, workItem.stations['merge_wait']?.state, stations.find((s) => s.name === "merge_wait")?.waitsFor]).toEqual([
     "github",
     "person_approval",
     12,
@@ -194,7 +194,7 @@ test("Given a running work item whose agent waits on its spawns When mapped Then
   const { workItem } = toPageWorkItem(wire, FACTORY);
 
   // Then
-  expect([workItem.status, workItem.agents[0]?.state, workItem.stations.build?.state, workItem.waitingOnSpawns]).toEqual([
+  expect([workItem.status, workItem.agents[0]?.state, workItem.stations['build']?.state, workItem.waitingOnSpawns]).toEqual([
     "running",
     "running",
     "running",

@@ -4,7 +4,7 @@ import { useStickyScroll } from "./useStickyScroll";
 
 afterEach(cleanup);
 
-function Scroller({ lines, initialOffset }: { lines: number; initialOffset?: number }) {
+function Scroller({ lines, initialOffset }: { lines: number; initialOffset?: number | undefined }) {
   const { ref, onScroll, atBottom, jumpToLatest } = useStickyScroll<HTMLDivElement>(lines, initialOffset);
   return (
     <>

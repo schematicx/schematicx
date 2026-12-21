@@ -238,11 +238,12 @@ test("Given a work item's page When the poll answers with a changed status Then 
   // Given
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
   window.location.hash = "#work-item/w-1";
+  const { endedAt: _ended, ...failedAgent } = FAILED_ITEM.agents[0]!;
   const running: WorkItemDetailResponse = {
     ...FAILED_ITEM,
     status: "running",
     seq: 2,
-    agents: [{ ...FAILED_ITEM.agents[0]!, status: "running", endedAt: undefined }],
+    agents: [{ ...failedAgent, status: "running" }],
   };
   let answer = FAILED_ITEM;
   renderApp({ "GET /api/session": { status: 204 }, "GET /api/work-items/w-1": () => ({ status: 200, body: answer }) });

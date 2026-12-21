@@ -190,7 +190,7 @@ function activityAnswer(world: World): () => Answer {
 
 // A work item opened from an Activity row, whose page and way back the Activity page's server answers.
 function openedFromActivity(route: Route): boolean {
-  return route.page === "work-item" && route.params.back === "activity";
+  return route.page === "work-item" && route.params['back'] === "activity";
 }
 
 // A work item addressed as the old world addresses its own, by issue number or floor ref; Go's sample ids are `w-<n>`.
@@ -288,7 +288,7 @@ function definitionAnswers(route: Route): RouteTable {
       const files = FACTORY_STATIONS[factory.key]!;
       const edits = ({ body }: SentRequest): Answer => {
         const { dryRun } = body as EditRequest;
-        if (dryRun) return { status: 200, body: { key: factory.key, problems: route.params.draft === "problems" ? DRAFT_PROBLEMS : [] } };
+        if (dryRun) return { status: 200, body: { key: factory.key, problems: route.params['draft'] === "problems" ? DRAFT_PROBLEMS : [] } };
         if (route.flags.has("refusal")) return { status: 422, body: { key: factory.key, problems: SAVE_PROBLEMS } };
         if (files.saveBy === "folder") return { status: 200, body: { key: factory.key, problems: [] } };
         return { status: 201, body: { key: factory.key, problems: [], ...PENDING_EDIT } };
@@ -313,7 +313,7 @@ function factoriesAnswer(route: Route): Answer {
 // of one station's position or one line's shape sets that entry, and a DELETE of one line forgets that line's shape.
 function layoutAnswers(route: Route): RouteTable {
   const samples: Record<string, FactoryLayout> = { moved: MOVED_LAYOUT, shaped: SHAPED_LAYOUT };
-  const chosen = route.params.layout;
+  const chosen = route.params['layout'];
   const full = chosen !== undefined && Object.hasOwn(samples, chosen) ? samples[chosen]! : EMPTY_LAYOUT;
   const stored = new Map(FACTORIES.map((factory) => [factory.key, factory.key === "full" ? full : EMPTY_LAYOUT]));
   return Object.fromEntries(
@@ -371,7 +371,7 @@ function layoutAnswers(route: Route): RouteTable {
 const EMPTY_LAYOUT: FactoryLayout = { pos: {}, lines: {} };
 
 function unknownFactoryAnswer(route: Route): Record<string, Answer> {
-  const key = route.page === "overview" ? route.params.factory : undefined;
+  const key = route.page === "overview" ? route.params['factory'] : undefined;
   if (key === undefined || FACTORIES.some((f) => f.key === key)) return {};
   return { [`GET /api/factories/${encodeURIComponent(key)}/map`]: { status: 404, body: { error: "no such factory" } } };
 }
@@ -456,11 +456,11 @@ export function goSampleApi(route: Route): Api {
 // The old world's scenes, and when a run that began with the page started; undefined is the old world's clock.
 interface OldWorld {
   scenes: readonly OldScene[];
-  pageStart?: string;
+  pageStart?: string | undefined;
 }
 
 function fakeServer(route: Route, world: World, old: OldWorld = { scenes: [] }): Api {
-  const state = route.params.state;
+  const state = route.params['state'];
   const fetcher = strictFetch({
       "GET /api/session": { status: route.page === "token" ? 401 : 204 },
       "POST /api/session": (state !== undefined && Object.hasOwn(SIGN_IN_ANSWERS, state) && SIGN_IN_ANSWERS[state]) || {
@@ -483,7 +483,7 @@ const LIST_PAGES = ["issues", "prs", "activity"];
 
 // A floor writes its own hashes as it opens a station, zooms, or enters and leaves edit mode; they drop the segments that
 // set up the server (`draft=`, `layout=`, `refusal`), so the server a state loaded with stays.
-const floorOf = (route: Route) => (route.page === "overview" ? route.params.factory : undefined);
+const floorOf = (route: Route) => (route.page === "overview" ? route.params['factory'] : undefined);
 
 /**
  * Whether fakeApi answers `next` as it does `shown`: for two routes on the same one of #issues, #prs and #activity, and

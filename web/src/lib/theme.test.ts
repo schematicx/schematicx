@@ -70,7 +70,7 @@ describe("ThemeController", () => {
     controller.start();
 
     // Then
-    expect(root.dataset.theme).toBe("dark");
+    expect(root.dataset['theme']).toBe("dark");
     expect(controller.appearance).toBe("dark");
   });
 
@@ -82,7 +82,7 @@ describe("ThemeController", () => {
     controller.start();
 
     // Then
-    expect(root.dataset.theme).toBe("light");
+    expect(root.dataset['theme']).toBe("light");
   });
 
   it("Given Light is chosen When set Then it applies at once and is persisted", () => {
@@ -94,7 +94,7 @@ describe("ThemeController", () => {
     controller.set("light");
 
     // Then
-    expect(root.dataset.theme).toBe("light");
+    expect(root.dataset['theme']).toBe("light");
     expect(storage.getItem(APPEARANCE_KEY)).toBe("light");
   });
 
@@ -108,7 +108,7 @@ describe("ThemeController", () => {
     new ThemeController(first.storage, new FakeMedia(false) as unknown as MediaQueryList, root).start();
 
     // Then
-    expect(root.dataset.theme).toBe("light");
+    expect(root.dataset['theme']).toBe("light");
   });
 
   it("Given System and a light OS When the OS turns dark Then the theme follows live", () => {
@@ -120,7 +120,7 @@ describe("ThemeController", () => {
     media.flip(false);
 
     // Then
-    expect(root.dataset.theme).toBe("dark");
+    expect(root.dataset['theme']).toBe("dark");
   });
 
   it("Given Dark chosen When the OS turns light Then the theme stays dark", () => {
@@ -132,7 +132,7 @@ describe("ThemeController", () => {
     media.flip(true);
 
     // Then
-    expect(root.dataset.theme).toBe("dark");
+    expect(root.dataset['theme']).toBe("dark");
   });
 
   it("Given a stopped controller When the OS changes Then nothing changes", () => {
@@ -145,7 +145,7 @@ describe("ThemeController", () => {
     media.flip(false);
 
     // Then
-    expect(root.dataset.theme).toBe("light");
+    expect(root.dataset['theme']).toBe("light");
   });
 
   it("Given a listener When the appearance is set Then it is told once", () => {
@@ -176,7 +176,7 @@ describe("ThemeController", () => {
     controller.set("light");
 
     // Then
-    expect(root.dataset.theme).toBe("light");
+    expect(root.dataset['theme']).toBe("light");
   });
 
   it("Given storage that refuses reads When started Then the theme is dark", () => {
@@ -194,6 +194,6 @@ describe("ThemeController", () => {
     controller.start();
 
     // Then
-    expect(root.dataset.theme).toBe("dark");
+    expect(root.dataset['theme']).toBe("dark");
   });
 });

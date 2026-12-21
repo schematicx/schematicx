@@ -37,8 +37,8 @@ export interface StartsOn {
 
 /** The starts_on of a station's front matter; anything but a map starts nothing. */
 export function startsOnOf(frontMatter: Record<string, unknown>): StartsOn {
-  const on = isMap(frontMatter.starts_on) ? frontMatter.starts_on : {};
-  return { label: trimmed(on.label), schedule: trimmed(on.schedule), repos: names(on.repos), manual: on.manual === true };
+  const on = isMap(frontMatter['starts_on']) ? frontMatter['starts_on'] : {};
+  return { label: trimmed(on['label']), schedule: trimmed(on['schedule']), repos: names(on['repos']), manual: on['manual'] === true };
 }
 
 /** The station's ways to start work as triggers: its label, its schedule, then manual. */
@@ -58,7 +58,7 @@ export function startsWork(frontMatter: Record<string, unknown>): boolean {
 
 /** Whether the station only waits: it has waits_for and no prompt, so no agent runs there. */
 export const isWaitStation = (file: Pick<StationFile, "frontMatter" | "prompt">): boolean =>
-  trimmed(file.frontMatter.waits_for) !== "" && file.prompt.trim() === "";
+  trimmed(file.frontMatter['waits_for']) !== "" && file.prompt.trim() === "";
 
 /** The problems of a draft of factory `factoryKey` that its front matter shows, station by station in file order. */
 export function draftProblems(files: StationFiles, factoryKey: string): DraftProblem[] {
@@ -71,8 +71,8 @@ export function draftProblems(files: StationFiles, factoryKey: string): DraftPro
       problems.push({ station: file.name, key, rule, severity: "error", message, ...(label === undefined ? {} : { label }) });
     const { frontMatter } = file;
     const wait = isWaitStation(file);
-    const tools = names(frontMatter.tools);
-    const targets = targetsOf(frontMatter.next);
+    const tools = names(frontMatter['tools']);
+    const targets = targetsOf(frontMatter['next']);
     if (targets.length === 0) add("no-next", "next", "required key is missing");
     for (const target of targets) {
       if (target !== "end" && !stations.has(target)) add("unknown-target", "next", `no station ${target} in factory ${factoryKey}`);
@@ -80,7 +80,7 @@ export function draftProblems(files: StationFiles, factoryKey: string): DraftPro
     for (const tool of tools) {
       if (tool === "spawn" || tool === "wait") add("spawn", "tools", `${tool} comes with spawns: list the stations under spawns instead`);
     }
-    const spawns = names(frontMatter.spawns);
+    const spawns = names(frontMatter['spawns']);
     if (spawns.length > 0 && wait) add("spawn", "spawns", "a wait station has no agent to spawn helpers");
     const seen = new Set<string>();
     for (const name of wait ? [] : spawns) {
@@ -93,14 +93,14 @@ export function draftProblems(files: StationFiles, factoryKey: string): DraftPro
     }
     const on = startsOnOf(frontMatter);
     if (wait) {
-      if (isMap(frontMatter.next)) add("wait-station", "next", "a wait station has no agent to name an outcome: next is one station or end");
+      if (isMap(frontMatter['next'])) add("wait-station", "next", "a wait station has no agent to name an outcome: next is one station or end");
       if (tools.length > 0) add("wait-station", "tools", "a wait station has no agent to use tools");
       if (on.label !== "" || on.schedule !== "" || on.repos.length > 0 || on.manual) {
         add("wait-station", "starts_on", "a wait station has no agent to start: a work item only waits there");
       }
-      if (trimmed(frontMatter.model) !== "") add("wait-station", "model", "a wait station has no agent to run a model");
-      if (frontMatter.provider !== undefined) add("wait-station", "provider", "a wait station runs no agent, so provider does nothing");
-    } else if (frontMatter.provider === "codex") {
+      if (trimmed(frontMatter['model']) !== "") add("wait-station", "model", "a wait station has no agent to run a model");
+      if (frontMatter['provider'] !== undefined) add("wait-station", "provider", "a wait station runs no agent, so provider does nothing");
+    } else if (frontMatter['provider'] === "codex") {
       for (const tool of ["Edit", "Write", "Bash"].filter((t) => tools.includes(t))) {
         add("codex-writes", "tools", `provider codex runs read-only, so tools cannot list ${tool}`);
       }

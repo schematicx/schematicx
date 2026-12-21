@@ -22,6 +22,6 @@ export function matchesRef(workItem: { ref: string }, query: string): boolean {
 }
 
 /** The text a search matches a work item by: its ref and, when it has an issue, `#<n>`. */
-export function searchKeys(workItem: { ref: string; number?: number }): string[] {
+export function searchKeys(workItem: { ref: string; number?: number | undefined }): string[] {
   return workItem.number === undefined ? [workItem.ref] : [workItem.ref, `#${workItem.number}`];
 }

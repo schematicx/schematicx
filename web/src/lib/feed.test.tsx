@@ -50,7 +50,7 @@ class FakeEventStream implements EventStream {
     this.readyState = 2;
   }
   emit(type: string, data?: unknown) {
-    act(() => this.listeners.get(type)?.forEach((l) => l({ data: data === undefined ? undefined : JSON.stringify(data) })));
+    act(() => this.listeners.get(type)?.forEach((l) => l(data === undefined ? {} : { data: JSON.stringify(data) })));
   }
 }
 

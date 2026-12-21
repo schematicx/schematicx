@@ -55,7 +55,7 @@ export class ThemeController {
   }
 
   private apply(): void {
-    this.root.dataset.theme = resolveTheme(this.current, this.media.matches);
+    this.root.dataset['theme'] = resolveTheme(this.current, this.media.matches);
   }
 
   // Storage can be blocked (private windows); the choice then lasts for this page only.

@@ -4,9 +4,9 @@ export interface FilterOption {
   key: string;
   label: string;
   checked: boolean;
-  count?: number;
+  count?: number | undefined;
   /** A CSS colour drawn as a dot before the label. */
-  dot?: string;
+  dot?: string | undefined;
   /**
    * Chooses the option and closes the menu in one change; in a `multi` picker it toggles the option and leaves the menu
    * open. Without it the item is a label that only shows whether it is checked.
@@ -22,7 +22,7 @@ export interface FilterPicker {
   /** The current choice, drawn bright after the label. */
   value: string;
   /** A count drawn dim after the value; the accessible name leaves it out. */
-  valueCount?: number;
+  valueCount?: number | undefined;
   open: boolean;
   onOpen: (open: boolean) => void;
   options: FilterOption[];
@@ -83,7 +83,7 @@ interface MenuProps {
   buttonClass: string;
   ariaLabel?: string;
   right?: boolean;
-  multi?: boolean;
+  multi?: boolean | undefined;
   side?: ReactNode;
   children: ReactNode;
 }
