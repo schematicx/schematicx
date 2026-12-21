@@ -169,12 +169,12 @@
 }
 .list-age {
   font-size: 11px;
-  color: var(--done-fill);
+  color: var(--t4);
   white-space: nowrap;
 }
 .list-chev {
   font-size: 14px;
-  color: var(--done-fill);
+  color: var(--t4);
 }
 .is-search {
   margin-left: auto;
@@ -359,7 +359,7 @@
 }
 .fr-n {
   font-size: 12px;
-  color: var(--done-fill);
+  color: var(--t4);
 }
 .fr-ck {
   width: 12px;
@@ -494,7 +494,7 @@
 .list-diff {
   font-size: 11px;
   font-family: var(--mono);
-  color: var(--done-fill);
+  color: var(--t4);
   white-space: nowrap;
 }
 .list-age.fixed {
