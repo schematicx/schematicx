@@ -1,4 +1,5 @@
 # Runs `make check`, the same command people and the factory run, on every PR and push to main.
+# On PRs, dependency-review also fails a PR that adds a vulnerable or disallowed-licence dependency.
 # The Go tools are set up only once go.mod exists; until then the check has no Go steps.
 name: CI
 
@@ -41,3 +42,16 @@ jobs:
       - run: cd web/pixel-diff && npm ci --no-audit --no-fund && npx playwright-core install --with-deps chromium
 
       - run: make check
+
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: moderate
+          # Permissive licences, plus MPL-2.0 (file-level copyleft, as lightningcss) and OFL-1.1 (the Geist fonts):
+          # each can ship inside an MIT-licensed binary without relicensing it.
+          allow-licenses: >-
+            MIT, MIT-0, ISC, BSD-2-Clause, BSD-3-Clause, 0BSD, Apache-2.0, Zlib, Unlicense, CC0-1.0,
+            BlueOak-1.0.0, MPL-2.0, OFL-1.1
