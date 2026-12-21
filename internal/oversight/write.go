@@ -60,6 +60,9 @@ func (s ToolSet) callWrite(ctx context.Context, t Tool, args json.RawMessage) (r
 	if reason == "" {
 		return toolError("%s needs a reason: say in a sentence why, for the work item's history.", t.Name), nil
 	}
+	// A write that has begun runs to its end and into history even when the caller goes away, so no change is left
+	// unrecorded.
+	ctx = context.WithoutCancel(ctx)
 	result, c, err := t.write(ctx, s.oversight, s.connection, args)
 	if err != nil || c == nil {
 		return result, err
