@@ -79,7 +79,7 @@ func sizeOf(t *testing.T, f fixture) (usage.PullRequestSize, bool) {
 func assertEndedDone(t *testing.T, f fixture) {
 	t.Helper()
 	want := []visit{{Station: "implement", Number: 1, Status: run.Done, Next: run.End}}
-	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("visits (-want +got):\n%s", diff)
 	}
 }

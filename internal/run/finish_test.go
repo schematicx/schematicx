@@ -472,7 +472,7 @@ func TestFinish_RefusesAnExitToAFullStationWhileAnotherExitIsOpen(t *testing.T) 
 		{Station: "review", Number: 1, Status: run.Done, Outcome: "pass", Next: "merge"},
 		{Station: "merge", Number: 1, Status: run.Done, Next: run.End},
 	}
-	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 }
@@ -525,7 +525,7 @@ func TestRetry_GivesTheStationWhoseLimitFailedTheRunAFreshAllowance(t *testing.T
 		{Station: "review", Number: 1, Status: run.Done, Next: "build"},
 		{Station: "build", Number: 2, Status: run.Failed},
 	}
-	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 }
@@ -547,7 +547,7 @@ func TestFinish_NeverRefusesAStationWithoutMaxVisits(t *testing.T) {
 	}
 
 	// Then every run is done and G-1 reached merge after its fourth build
-	visits := visitsOf(t, f, "G", 1)
+	visits := visitsOf(t, f, 1)
 	for _, v := range visits {
 		if v.Status != run.Done {
 			t.Errorf("run %+v, want done", v)

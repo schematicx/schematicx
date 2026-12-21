@@ -35,7 +35,7 @@ type issuesGitHub struct {
 
 func (g *issuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
-	g.requests = append(g.requests, r.Clone(context.Background()))
+	g.requests = append(g.requests, r.Clone(context.WithoutCancel(r.Context())))
 	g.mu.Unlock()
 	if g.status != 0 {
 		http.Error(w, `{"message":"Bad credentials"}`, g.status)

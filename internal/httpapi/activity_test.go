@@ -85,9 +85,9 @@ func startActivityRun(t *testing.T, f fixture, letter string, at time.Time) int6
 	return runID
 }
 
-func failActivityRun(t *testing.T, f fixture, letter string, at time.Time) {
+func failActivityRun(t *testing.T, f fixture, at time.Time) {
 	t.Helper()
-	runID := startActivityRun(t, f, letter, at)
+	runID := startActivityRun(t, f, "G", at)
 	if _, err := f.store.EndRun(t.Context(), runID, run.Failed, "claude exited 1", at); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
@@ -109,7 +109,7 @@ func TestActivity_AnswersAFailureAndAMoveNewestFirstWithEveryField(t *testing.T)
 	f := newServer(t)
 	insertActivityItem(t, f, "gizmo", "G", 3)
 	insertActivityItem(t, f, "widget", "W", 4)
-	failActivityRun(t, f, "G", start.Add(-2*time.Hour))
+	failActivityRun(t, f, start.Add(-2*time.Hour))
 	runID := startActivityRun(t, f, "W", start.Add(-90*time.Minute))
 	moved := start.Add(-time.Hour)
 	built := run.Finish{Summary: "Built.", Short: "built it", Outcome: "built", Next: "review"}
@@ -194,7 +194,7 @@ func TestActivity_AnswersOnlyTheNewestEventsUpToTheCapAndTellsMore(t *testing.T)
 	insertActivityItem(t, f, "gizmo", "G", 3)
 	oldest := start.Add(-time.Duration(activity.Limit+1) * time.Minute)
 	for i := range activity.Limit + 1 {
-		failActivityRun(t, f, "G", oldest.Add(time.Duration(i)*time.Minute))
+		failActivityRun(t, f, oldest.Add(time.Duration(i)*time.Minute))
 	}
 
 	// When getting the activity
@@ -217,7 +217,7 @@ func TestActivity_AnswersOnlyEventsAtOrAfterSince(t *testing.T) {
 	f := newServer(t)
 	insertActivityItem(t, f, "gizmo", "G", 3)
 	for _, hours := range []int{3, 2, 1} {
-		failActivityRun(t, f, "G", start.Add(-time.Duration(hours)*time.Hour))
+		failActivityRun(t, f, start.Add(-time.Duration(hours)*time.Hour))
 	}
 
 	// When getting the activity since two hours ago
@@ -398,7 +398,7 @@ func TestActivity_InterleavesEveryKindNewestFirst(t *testing.T) {
 	insertActivityItem(t, f, "gizmo", "G", 3)
 	insertActivityItem(t, f, "widget", "W", 4)
 	insertActivityItem(t, f, "gizmo", "Q", 5)
-	failActivityRun(t, f, "G", start.Add(-4*time.Hour))
+	failActivityRun(t, f, start.Add(-4*time.Hour))
 	setActivityPR(t, f, "G", 42, start.Add(-4*time.Hour))
 	mergeActivityPR(t, f, 42, start.Add(-2*time.Hour))
 	askActivityQuestion(t, f, "Q", "Which label?", start.Add(-3*time.Hour))
@@ -429,7 +429,7 @@ func TestActivity_CutsTheOldestEventsAcrossKindsAtTheCap(t *testing.T) {
 	oldest := start.Add(-time.Duration(activity.Limit+1) * time.Minute)
 	askActivityQuestion(t, f, "Q", "Which label?", oldest)
 	for i := range activity.Limit - 1 {
-		failActivityRun(t, f, "G", oldest.Add(time.Duration(i+1)*time.Minute))
+		failActivityRun(t, f, oldest.Add(time.Duration(i+1)*time.Minute))
 	}
 	setActivityPR(t, f, "G", 42, oldest)
 	mergeActivityPR(t, f, 42, start)

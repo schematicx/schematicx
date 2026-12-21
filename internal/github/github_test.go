@@ -35,7 +35,7 @@ type fakeGitHub struct {
 
 func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
-	f.requests = append(f.requests, r.Clone(context.Background()))
+	f.requests = append(f.requests, r.Clone(context.WithoutCancel(r.Context())))
 	f.mu.Unlock()
 	page := r.URL.Query().Get("page")
 	if next, ok := f.next[page]; ok {
@@ -172,10 +172,10 @@ func TestListOpenIssues_FailsOnANon200Answer(t *testing.T) {
 }
 
 // fakeGH writes a gh script printing token to stdout and returns its path.
-func fakeGH(t *testing.T, token string) string {
+func fakeGH(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "gh")
-	script := "#!/bin/sh\n[ \"$1 $2\" = \"auth token\" ] || exit 1\necho '" + token + "'\n"
+	script := "#!/bin/sh\n[ \"$1 $2\" = \"auth token\" ] || exit 1\necho 'from-gh'\n"
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestEnvOrGH_PrefersGITHUB_TOKENOverGH(t *testing.T) {
 	// Given GITHUB_TOKEN set and a gh printing another token
 	source := github.EnvOrGH{
 		LookupEnv: envOf(map[string]string{"GITHUB_TOKEN": "from-env"}),
-		GHToken:   github.GHAuthToken(fakeGH(t, "from-gh")),
+		GHToken:   github.GHAuthToken(fakeGH(t)),
 	}
 
 	// When asking for a token
@@ -207,7 +207,7 @@ func TestEnvOrGH_PrefersGITHUB_TOKENOverGH(t *testing.T) {
 
 func TestEnvOrGH_UsesTheTrimmedGHTokenWhenGITHUB_TOKENIsUnset(t *testing.T) {
 	// Given no GITHUB_TOKEN and a gh printing a token and a newline
-	source := github.EnvOrGH{LookupEnv: envOf(nil), GHToken: github.GHAuthToken(fakeGH(t, "from-gh"))}
+	source := github.EnvOrGH{LookupEnv: envOf(nil), GHToken: github.GHAuthToken(fakeGH(t))}
 
 	// When asking for a token
 	got, err := source.Token(t.Context())
@@ -249,7 +249,7 @@ func TestClient_SendsTheTokenSourcesChoiceToGitHub(t *testing.T) {
 			fake := &fakeGitHub{}
 			server := httptest.NewServer(fake)
 			defer server.Close()
-			tokens := github.EnvOrGH{LookupEnv: envOf(tc.env), GHToken: github.GHAuthToken(fakeGH(t, "from-gh"))}
+			tokens := github.EnvOrGH{LookupEnv: envOf(tc.env), GHToken: github.GHAuthToken(fakeGH(t))}
 			client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: tokens}
 
 			// When listing the open issues
@@ -281,7 +281,7 @@ func TestListOpenIssues_A401SaysWhichSourceGaveTheRefusedToken(t *testing.T) {
 				http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
 			}))
 			defer server.Close()
-			tokens := github.EnvOrGH{LookupEnv: envOf(tc.env), GHToken: github.GHAuthToken(fakeGH(t, "from-gh"))}
+			tokens := github.EnvOrGH{LookupEnv: envOf(tc.env), GHToken: github.GHAuthToken(fakeGH(t))}
 			client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: tokens}
 
 			// When listing the open issues
@@ -324,7 +324,10 @@ func TestListOpenIssues_ABodyThatStallsPastTheClientTimeoutGivesABodyReadError(t
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`[{"number": 7, "title": "Iss`))
-		w.(http.Flusher).Flush()
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Errorf("flush the partial body: %v", err)
+			return
+		}
 		select {
 		case <-release:
 		case <-r.Context().Done():

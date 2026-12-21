@@ -1690,7 +1690,10 @@ var errCloneBusy = errors.New("waited for another run's git calls in the clone")
 // lockClone waits for clone's slot in cloneLocks and returns its release, or errCloneBusy when ctx ends first.
 func lockClone(ctx context.Context, clone string) (func(), error) {
 	held, _ := cloneLocks.LoadOrStore(clone, make(chan struct{}, 1))
-	lock := held.(chan struct{})
+	lock, ok := held.(chan struct{})
+	if !ok {
+		panic(fmt.Sprintf("cloneLocks holds %T for %s, want chan struct{}", held, clone))
+	}
 	select {
 	case lock <- struct{}{}:
 		return func() { <-lock }, nil
@@ -1704,14 +1707,11 @@ func lockClone(ctx context.Context, clone string) (func(), error) {
 // git refuses a branch of that name that is already there, as it is not this work item's.
 func addWorktree(ctx context.Context, clone, branch, worktree string, branchMade bool) (string, error) {
 	// Two first visits fetching and adding in one clone at once fail on git's ref locks.
-	held, _ := cloneLocks.LoadOrStore(clone, make(chan struct{}, 1))
-	lock := held.(chan struct{})
-	select {
-	case lock <- struct{}{}:
-	case <-ctx.Done():
-		return "", fmt.Errorf("%w: %w", errCloneBusy, context.Cause(ctx))
+	unlock, err := lockClone(ctx, clone)
+	if err != nil {
+		return "", err
 	}
-	defer func() { <-lock }()
+	defer unlock()
 	if branchMade {
 		if _, err := git(ctx, clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
 			return git(ctx, clone, "worktree", "add", worktree, branch)
