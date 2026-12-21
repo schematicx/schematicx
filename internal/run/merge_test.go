@@ -24,9 +24,11 @@ import (
 // reviews. It answers the nth read of the head's check runs with the nth of checkRuns, the last one again once they
 // run out, none when there are none, and the head's commit statuses with statuses. It answers the
 // nth merge of PR #5 with the nth of merges, the last one again once they run out, and a merge when there are none;
-// a merge leaves pull merged. It records each request's method, path and query, and each merge's body.
+// a merge leaves pull merged. It records each request's method, path and query, and each merge's body. A request for a
+// path in hangs gets no answer until the client gives up on it.
 type mergeGitHub struct {
 	mu      sync.Mutex
+	hangs   map[string]bool
 	pull    map[string]any
 	files   map[string]string
 	changed []map[string]string
@@ -48,8 +50,15 @@ type mergeReply struct {
 
 func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	g.requests = append(g.requests, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
+	hang := g.hangs[r.URL.Path]
+	g.mu.Unlock()
+	if hang {
+		<-r.Context().Done()
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	switch r.URL.Path {
 	case "/repos/acme/widgets/pulls/5/merge":
 		var body map[string]string

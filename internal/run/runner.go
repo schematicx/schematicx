@@ -249,6 +249,9 @@ type Runner struct {
 	CheckPollInterval time.Duration
 	// CheckWaitLimit is how long merge_pr waits for running checks before it refuses; zero means DefaultCheckWaitLimit.
 	CheckWaitLimit time.Duration
+	// GitHubRequestTimeout is how long each GitHub request merge_pr makes may take before it gives up; zero means
+	// DefaultGitHubRequestTimeout.
+	GitHubRequestTimeout time.Duration
 	// PRSummaryLimit is how long claude may take to write a PR's summary; zero means DefaultPRSummaryLimit.
 	PRSummaryLimit time.Duration
 	// CodexCommand is the codex program a codex station runs; empty means codex on PATH.
