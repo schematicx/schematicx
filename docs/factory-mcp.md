@@ -10,8 +10,8 @@ when one of them is missing here.
 The connection is named `schematicx` in every command below. The Allow page shows the connection under that name, for
 example "Claude Code (schematicx)", so you can tell what you are allowing.
 
-`localhost:4610` in the commands is where `schematicx` serves its web client, the default; use the address `start`
-printed if yours differs.
+`localhost:4610` in the commands stands for where `schematicx` serves its web client: use the address `start` printed,
+with `/mcp` after it.
 
 Claude Code reads its MCP servers only at start, so add the server before you start it, or restart it after:
 
