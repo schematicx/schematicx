@@ -282,7 +282,7 @@ next: { pass: merge, changes: build }
 # merge.md
 tools: [merge_pr]
 model: claude-sonnet-5-5
-next: { merged: end, conflict: build }
+next: { merged: end, conflict: build, check_failed: build }
 ```
 
 When review asks for changes, the work item goes back to build, which resumes its session and so remembers what it built and why.

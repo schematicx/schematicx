@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -836,5 +837,31 @@ func TestTrust_TrustsTheListedLoginsInAnyCaseBesideTheTokensLogin(t *testing.T) 
 				t.Errorf("Trusted(%q) with login %q = %v, want %v", tc.asked, tc.login, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestTokenTrust_ResolvedReadsTheLoginOnceEvenWhenGitHubCannotBeReached(t *testing.T) {
+	// Given token trust over a client whose /graphql drops every connection without an answer, and alice listed
+	var reads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		reads.Add(1)
+		panic(http.ErrAbortHandler)
+	}))
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+	trust := github.NewTokenTrust(t.Context(), client, []string{"alice"})
+
+	// When resolving it and then asking about two unlisted logins, the token's own login and alice
+	resolved := trust.Resolved(t.Context())
+	mallory, bob, own, alice := resolved.Trusted("mallory"), resolved.Trusted("bob"), resolved.TokenLogin(),
+		resolved.Trusted("alice")
+
+	// Then GitHub was asked for the login once, only alice is trusted and the token's login is unknown
+	if got := reads.Load(); got != 1 {
+		t.Errorf("/graphql reads = %d, want 1", got)
+	}
+	if mallory || bob || own != "" || !alice {
+		t.Errorf("Trusted(mallory) = %t, Trusted(bob) = %t, TokenLogin = %q, Trusted(alice) = %t; want false, false, "+
+			"\"\", true", mallory, bob, own, alice)
 	}
 }

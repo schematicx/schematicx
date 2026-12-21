@@ -138,7 +138,13 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 			return s.readFailed(ctx, err, fmt.Sprintf("the reviews of pull request #%d", number),
 				"merge_pr could not read the pull request's reviews")
 		}
-		approved, changesRequested := verdictOf(reviews, pr.HeadSHA, s.runner.trusted, s.runner.tokenLogin())
+		var trust *github.Trust
+		if s.runner.Trust != nil {
+			reqCtx, cancel = s.githubCtx(ctx)
+			trust = s.runner.Trust.Resolved(reqCtx)
+			cancel()
+		}
+		approved, changesRequested := verdictOf(reviews, pr.HeadSHA, trust.Trusted, trust.TokenLogin())
 		if changesRequested {
 			return mergeRefused(fmt.Sprintf("a person requested changes on pull request #%d, so it is not approved",
 				number)), nil
@@ -227,15 +233,19 @@ const baseModifiedRetries = 3
 // squashMerge squash-merges PR number pinned to head and keeps its branch. Only GitHub's 405 "Base branch was
 // modified" is retried: any other refusal, such as 409 for a head pushed after the gates, means what merges would not
 // be what was checked. No merge is asked, and no retry waits, when ctx's deadline cannot hold the wait, the merge
-// request and the read of the merge state after it. A 5xx answer, like no answer, may hide an applied merge. Recreates
-// GuardedMerge and MergeService.mergeReady of the old engine at 723c29a5.
+// request and the read of the merge state after it, checked again after each retry's wait, which may end late. A 5xx
+// answer, like no answer, may hide an applied merge. Recreates GuardedMerge and MergeService.mergeReady of the old engine at 723c29a5.
 func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (ToolResult, error) {
 	delay := s.runner.MergeRetryDelay
 	if delay == 0 {
 		delay = DefaultMergeRetryDelay
 	}
+	var refusal ToolResult
 	for attempt := 0; ; attempt++ {
-		if attempt == 0 && !s.roomFor(ctx, 0) {
+		if !s.roomFor(ctx, 0) {
+			if attempt > 0 {
+				return refusal, nil
+			}
 			return mergeRefused(fmt.Sprintf("pull request #%d was not merged: merge_pr's %s had too little left to ask "+
 				"the merge and read its state after it; nothing was asked. Call merge_pr again", number,
 				s.mergePRLimit())), nil
@@ -266,7 +276,7 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 			return s.mergeUnanswered(ctx, number, fmt.Sprintf("GitHub answered the merge with %d %s", answer.Status,
 				strings.TrimSuffix(answer.Message, ".")))
 		}
-		refusal := mergeRefused(fmt.Sprintf("pull request #%d was not merged: GitHub refused the merge: %d %s", number,
+		refusal = mergeRefused(fmt.Sprintf("pull request #%d was not merged: GitHub refused the merge: %d %s", number,
 			answer.Status, strings.TrimSuffix(answer.Message, ".")))
 		if !baseModified(answer) || attempt == baseModifiedRetries {
 			return refusal, nil

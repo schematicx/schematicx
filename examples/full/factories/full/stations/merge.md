@@ -1,6 +1,6 @@
 ---
 tools: [merge_pr]
-next: { merged: end, conflict: build }
+next: { merged: end, conflict: build, check_failed: build }
 ---
 # Merge
 
@@ -15,6 +15,7 @@ What the Review station said when it sent the ticket here arrives between `<hand
    - A command the repo's check does not run (for example a pixel-diff command, a migration run against a copy of the data, or a manual run against a real service) still needs a recorded result in the issue or the hand-off. Stop as above when it has none.
 3. Otherwise call `merge_pr`. It takes no arguments. It merges by squash and keeps the branch when every rule allows it, and otherwise it refuses and says why. Do not work around a refusal and do not call it again for the same reason.
    - When `merge_pr` refuses because the pull request has conflicts with its base branch, the outcome is `conflict`. The summary names the pull request and says the branch has conflicts with its base ("PR #22 has conflicts with its base branch."), plus the files if `merge_pr` names them, and the short phrase is "PR #22 has conflicts". The ticket goes back to build.
+   - When `merge_pr` refuses because a check failed on the pull request, the outcome is `check_failed`. The summary names the pull request and the check ("PR #22 failed the check test."), and the short phrase is "PR #22 failed a check". The ticket goes back to build.
    - Every other refusal keeps the rule above: end your turn with a message that starts "I stopped:".
 4. After "Merged" (or "already merged") your work is done and the outcome is `merged`. The summary states the result ("Merged PR #22.") and the short phrase is "merged PR #22".
 
