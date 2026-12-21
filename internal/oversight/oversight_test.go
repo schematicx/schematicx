@@ -221,6 +221,30 @@ func TestListWorkItems_ListsAWorkItemWhoseSpawnedAgentAsksThePersonAsWaiting(t *
 	}
 }
 
+func TestGetWorkItem_ShowsAWorkItemWhoseSpawnedAgentAsksThePersonAsWaiting(t *testing.T) {
+	// Given G-1 whose build waits on its reviews, the first of which asks the person
+	s, review := buildWaitingOnTwoReviews(t)
+	askThePerson(t, s, review)
+	tools := oversight.New(s, gizmo, nil, nil, time.Now).For("My laptop", []string{"get_work_item"})
+
+	// When getting G-1
+	result, err := tools.Call(t.Context(), "get_work_item", json.RawMessage(`{"ref":"G-1"}`))
+	if err != nil || result.IsError {
+		t.Fatalf("get_work_item = %+v, %v", result, err)
+	}
+
+	// Then G-1 is shown as waiting
+	var got struct {
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal([]byte(result.Text), &got); err != nil {
+		t.Fatalf("decode %s: %v", result.Text, err)
+	}
+	if got.State != "waiting" {
+		t.Errorf("state = %q, want waiting", got.State)
+	}
+}
+
 func TestToolSet_RefusesAToolTheConnectionWasNotGiven(t *testing.T) {
 	for _, name := range []string{"factory_status", "retry", "no_such_tool"} {
 		t.Run(name, func(t *testing.T) {
