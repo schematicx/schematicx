@@ -2,6 +2,7 @@
 check:
 	./scripts/no-local-paths.sh
 	./scripts/no-local-paths_test.sh
+	node --test scripts/dependency-age.test.mjs
 	cd web && npm ci --no-audit --no-fund && npm run build
 	golangci-lint fmt --diff
 	golangci-lint run

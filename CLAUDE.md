@@ -44,6 +44,6 @@ Packages are named after what they're about, not after a layer: no `utils`, `com
 
 **Linting:** golangci-lint v2 with `.golangci.yml`: the default linters (errcheck, govet, ineffassign, staticcheck, unused) plus `errorlint`, `bodyclose`, `noctx`, `sqlclosecheck`, `rowserrcheck`, `nilerr`, `misspell`, `revive` (exported names documented). Formatting with `gofumpt` and `goimports` through `golangci-lint fmt`. No `//nolint` without a reason after it.
 
-**Dependencies:** few. A new module needs a line in its PR saying why the standard library won't do.
+**Dependencies:** few. A new module needs a line in its PR saying why the standard library won't do. A PR may not add a dependency version published less than 7 days ago; an exception goes in `dependency-cooldown-exceptions.txt` with a reason.
 
 **Comments:** only what the code can't say: why, constraints, links to the Kotlin behaviour being recreated. No comments that narrate the code.
