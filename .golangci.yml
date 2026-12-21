@@ -17,6 +17,7 @@ linters:
     - contextcheck
     - forcetypeassert
     - unparam
+    - exhaustive
   settings:
     errcheck:
       # A failed write to stdout or stderr leaves nowhere to report it.

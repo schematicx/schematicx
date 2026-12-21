@@ -201,6 +201,8 @@ func toValue(node *yaml.Node) (any, error) {
 			return nil, fmt.Errorf("line %d: %w", node.Line, err)
 		}
 		return value, nil
+	case yaml.AliasNode:
+		fallthrough
 	default:
 		return nil, fmt.Errorf("line %d: unexpected YAML node", node.Line)
 	}

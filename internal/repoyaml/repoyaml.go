@@ -117,6 +117,8 @@ func describe(node *yaml.Node) string {
 		return "a list"
 	case yaml.MappingNode:
 		return "a mapping"
+	case yaml.DocumentNode, yaml.ScalarNode, yaml.AliasNode:
+		fallthrough
 	default:
 		return node.Value
 	}
