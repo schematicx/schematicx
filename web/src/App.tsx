@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type Ref
 import { flushSync } from "react-dom";
 import { toWorkItemList, type Api, type FactoriesResult, type WorkItemsResult } from "./api";
 import { Gate } from "./Gate";
+import { AllowPage } from "./components/AllowPage";
 import { FACTORY_NAME, Sidebar, type FactoryPageId } from "./components/Sidebar";
 import { SidebarToggle } from "./components/SidebarToggle";
 import { WorkItemNotFound } from "./components/WorkItemNotFound";
@@ -47,7 +48,6 @@ import { Building, type Viewport } from "./components/Building";
 import "./styles.css";
 import "./styles/go-tokens.css";
 import "./styles/app.css";
-import "./styles/token.css";
 import "./styles/work-item.css";
 import "./styles/go-map.css";
 
@@ -842,7 +842,14 @@ function Pages({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
   );
 }
 
-export function App({ api }: { api: Api }) {
+const assignLocation = (url: string) => window.location.assign(url);
+
+/** `redirect` sends the browser away from the app, to an OAuth client's redirect URL. */
+export function App({ api, redirect = assignLocation }: { api: Api; redirect?: (url: string) => void }) {
+  const route = useRoute();
+  if (route.page === "allow") {
+    return <Gate api={api}>{() => <AllowPage key={route.params.request ?? ""} api={api} request={route.params.request} redirect={redirect} />}</Gate>;
+  }
   return (
     <Gate api={api}>{(signOut) => <Pages api={api} onSignedOut={signOut} />}</Gate>
   );

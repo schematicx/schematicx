@@ -586,10 +586,10 @@ func TestSpawn_ParksOnlyTheAskingSpawnAndAReplyResumesItBeforeItsSpawner(t *test
 		t.Fatalf("RunOnce: %v", err)
 	}
 	parked := runsOfG1(t, f)
-	refusal := f.runner.Reply(t.Context(), "G", 1, "build", 1, "Go on.")
+	refusal := f.runner.Reply(t.Context(), "G", 1, "build", 1, "Go on.", nil)
 
 	// When the person replies to review 1 and the runner runs once more
-	if err := f.runner.Reply(t.Context(), "G", 1, "review", 1, "Blue."); err != nil {
+	if err := f.runner.Reply(t.Context(), "G", 1, "review", 1, "Blue.", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -645,7 +645,7 @@ func TestReply_PublishesTheReplyToASpawnedAgentForThatAgent(t *testing.T) {
 	defer unsubscribe()
 
 	// When the person replies to review 1
-	if err := f.runner.Reply(t.Context(), "G", 1, "review", 1, "Blue."); err != nil {
+	if err := f.runner.Reply(t.Context(), "G", 1, "review", 1, "Blue.", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
 

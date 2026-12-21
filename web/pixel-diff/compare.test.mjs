@@ -356,7 +356,7 @@ describe("design/refs/app.html state set", () => {
     const { states, targets } = await loadStateSet(file);
 
     // Then
-    assert.equal(states.length, 118);
+    assert.equal(states.length, 128);
     assert.deepEqual(
       baseTargets.filter((name) => typeof targets[name] !== "function"),
       [],
@@ -378,6 +378,24 @@ describe("design/refs/app.html state set", () => {
         { name: "token-wrong", steps: [{ goto: "#token/state=wrong" }, { wait: "tokenError" }] },
         { name: "token-locked", steps: [{ goto: "#token/state=locked" }, { wait: "tokenError" }] },
         { name: "token-offline", steps: [{ goto: "#token/state=offline" }, { wait: "tokenError" }] },
+      ],
+    );
+  });
+
+  test("Given the Allow page's states in the design app's state set When looking at their steps Then each opens its brief's hash and waits on the card", async () => {
+    // Given
+    const { states } = await loadStateSet(path.join(here, "states", "app.mjs"));
+
+    // When
+    const allows = states.filter((state) => state.name === "allow" || state.name.startsWith("allow-"));
+
+    // Then
+    const brief = ["read", "read-some-write", "all-write", "all-write-override", "adding", "custom-expiry", "allowed", "denied", "invalid"];
+    assert.deepEqual(
+      allows.map((state) => ({ name: state.name, steps: state.steps })),
+      [
+        { name: "allow", steps: [{ goto: "#allow" }, { wait: "allowCard" }] },
+        ...brief.map((name) => ({ name: `allow-${name}`, steps: [{ goto: `#allow/state=${name}` }, { wait: "allowCard" }] })),
       ],
     );
   });
