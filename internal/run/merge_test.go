@@ -26,7 +26,8 @@ import (
 // run out, none when there are none, and the head's commit statuses with statuses. It answers the
 // nth merge of PR #5 with the nth of merges, the last one again once they run out, and a merge when there are none;
 // a merge leaves pull merged. Its first unknownReads reads of PR #5 answer mergeable null and mergeable_state
-// unknown, as GitHub does while it works the mergeability out. It records each request's method, path and query, and each merge's body.
+// unknown, as GitHub does while it works the mergeability out. It records each request's method, path and query, and
+// each merge's body.
 type mergeGitHub struct {
 	mu      sync.Mutex
 	pull    map[string]any
