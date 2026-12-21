@@ -21,11 +21,13 @@ type stopRequest struct{ reason string }
 func (s *stopRequest) Error() string { return "stopped: " + s.reason }
 
 // runStop stops one running run: stop cancels its agent's context, and ended is closed once the run has ended, with
-// failedWith set to the reason it was stored failed with, "" when it was not.
+// failedWith set to the reason it was stored failed with, "" when it was not, and endErr to the store's error when the
+// run's end could not be stored.
 type runStop struct {
 	stop       context.CancelCauseFunc
 	ended      chan struct{}
 	failedWith string
+	endErr     error
 	stopping   bool
 	// reason and history are the stop's, once stopping.
 	reason  string
@@ -34,7 +36,8 @@ type runStop struct {
 
 // StopRun stops the agent of run runID, killing its processes; the run ends as failed with reason, its worktree is
 // removed as a failed run's is, and it can then be retried. It waits until the run has ended or ctx is done. A run
-// that is not running answers ErrNotRunning, and one that ended otherwise before the stop took hold ErrEndedFirst.
+// that is not running answers ErrNotRunning, and one that ended otherwise before the stop took hold ErrEndedFirst. A
+// run whose end the store refused answers the store's error and stays stoppable, so a later StopRun can end it.
 // history, when not nil, is added to the work item's history in the same change that ends the run failed with reason,
 // and with nothing else.
 func (r *Runner) StopRun(ctx context.Context, runID int64, reason string, history *workitem.HistoryEntry) error {
@@ -53,6 +56,9 @@ func (r *Runner) StopRun(ctx context.Context, runID int64, reason string, histor
 	s.stop(&stopRequest{reason: reason})
 	select {
 	case <-s.ended:
+		if s.endErr != nil {
+			return fmt.Errorf("stop run %d: %w", runID, s.endErr)
+		}
 		if s.failedWith != reason {
 			return fmt.Errorf("stop run %d: %w", runID, ErrEndedFirst)
 		}
@@ -72,15 +78,41 @@ func (r *Runner) stoppable(runID int64, stop context.CancelCauseFunc) {
 	r.stops[runID] = &runStop{stop: stop, ended: make(chan struct{})}
 }
 
-// forgetStop tells a StopRun waiting on run runID that it has ended, stored failed with failedWith unless that is "".
-func (r *Runner) forgetStop(runID int64, failedWith string) {
+// forgetStop tells a StopRun waiting on run runID that it has ended: stored failed with failedWith unless that is "",
+// or not stored at all when endErr is not nil. A run not stored is still running with no agent left to end it, so it
+// stays stoppable: a later StopRun stores it failed with that stop's reason through endFailed.
+func (r *Runner) forgetStop(runID int64, failedWith string, endErr error, endFailed func(reason string) error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if s, ok := r.stops[runID]; ok {
-		s.failedWith = failedWith
+		s.failedWith, s.endErr = failedWith, endErr
 		close(s.ended)
 		delete(r.stops, runID)
 	}
+	if endErr == nil {
+		return
+	}
+	if r.stops == nil {
+		r.stops = map[int64]*runStop{}
+	}
+	r.stops[runID] = &runStop{
+		stop:  func(cause error) { go r.endStopped(runID, cause, endFailed) },
+		ended: make(chan struct{}),
+	}
+}
+
+// endStopped stores run runID, whose agent has already ended, failed with the reason of the stop cause.
+func (r *Runner) endStopped(runID int64, cause error, endFailed func(reason string) error) {
+	var reason string
+	if s, ok := errors.AsType[*stopRequest](cause); ok {
+		reason = s.reason
+	}
+	err := endFailed(reason)
+	var failedWith string
+	if err == nil {
+		failedWith = reason
+	}
+	r.forgetStop(runID, failedWith, err, endFailed)
 }
 
 // stopHistory is the history StopRun gave for run runID when the run ends with status and reason because of that stop,

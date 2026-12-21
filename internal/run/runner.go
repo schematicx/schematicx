@@ -830,7 +830,9 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 	// The box stays open until the run has ended, so a finish call in between answers that the run has ended.
 	defer r.closeFinishBox(runID)
 	var failedWith string
-	defer func() { r.forgetStop(runID, failedWith) }()
+	var endErr error
+	endFailed := func(reason string) error { return end(context.WithoutCancel(ctx), reason, nil) }
+	defer func() { r.forgetStop(runID, failedWith, endErr, endFailed) }()
 	var reason string
 	var finish *Finish
 	if !found {
@@ -846,15 +848,15 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 			if ctx.Err() != nil {
 				return err
 			}
-			reason := "Could not store the run's output: " + err.Error()
-			return errors.Join(err, end(context.WithoutCancel(ctx), reason, nil))
+			endErr = endFailed("Could not store the run's output: " + err.Error())
+			return errors.Join(err, endErr)
 		}
 		if reason != "" && ctx.Err() != nil {
 			return ctx.Err()
 		}
 	}
-	if err := end(context.WithoutCancel(ctx), reason, finish); err != nil {
-		return err
+	if endErr = end(context.WithoutCancel(ctx), reason, finish); endErr != nil {
+		return endErr
 	}
 	if finish == nil {
 		failedWith = reason
