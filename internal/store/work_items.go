@@ -214,5 +214,6 @@ func toWorkItem(row WorkItem) (workitem.WorkItem, error) {
 		ScheduledBy:    row.ScheduledBy.String,
 		Origin:         origin,
 		StartStation:   row.StartStation.String,
+		Ended:          row.Ended != 0,
 	}, nil
 }

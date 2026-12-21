@@ -47,6 +47,11 @@ func item(letter, station string, r *run.Run, waitFor string) store.WorkItemRun 
 	return store.WorkItemRun{Item: workitem.WorkItem{Letter: letter, Station: station}, Run: r, WaitFor: waitFor}
 }
 
+func ended(w store.WorkItemRun) store.WorkItemRun {
+	w.Item.Ended = true
+	return w
+}
+
 func TestFactoryStatus_CountsEachFactorysWorkItemsByState(t *testing.T) {
 	// Given factories gizmo (G) and widget (W) with work items in every state
 	def := definition.Fixed(definition.Definition{Factories: []definition.Factory{
@@ -61,7 +66,7 @@ func TestFactoryStatus_CountsEachFactorysWorkItemsByState(t *testing.T) {
 		item("G", "merge", &run.Run{Status: run.Done}, "checks"),
 		item("G", "implement", &run.Run{Status: run.Failed}, ""),
 		item("G", "review", &run.Run{Status: run.Done}, ""),
-		item("G", run.End, &run.Run{Status: run.Done}, ""),
+		ended(item("G", "merge", &run.Run{Status: run.Done}, "")),
 		item("w", "implement", &run.Run{Status: run.Failed}, ""),
 		item("X", "implement", &run.Run{Status: run.Failed}, ""),
 	}

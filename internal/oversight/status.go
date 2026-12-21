@@ -89,7 +89,7 @@ const (
 func stateOf(item store.WorkItemRun) state {
 	r := item.Run
 	switch {
-	case item.Item.Station == run.End:
+	case item.Item.Ended:
 		return stateEnded
 	case item.WaitFor != "":
 		return stateWaitingOnPerson
