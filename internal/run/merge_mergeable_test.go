@@ -55,3 +55,42 @@ func TestMergePR_RefusesAPRWhoseMergeabilityGitHubNeverReports(t *testing.T) {
 		t.Errorf("merges asked = %v, want none", merges)
 	}
 }
+
+func TestMergePR_LeavesTheMergeToAPersonBeforeWaitingForAnUnknownMergeability(t *testing.T) {
+	// Given a repo missing from may_merge whose PR reads unknown first and fails with 500 on any later read
+	gh := &mergeGitHub{
+		pull: mergePull(branch, "open", false), files: map[string]string{"main": factoryMerges},
+		unknownReads: 1 << 30, pullFailsAfter: 1,
+	}
+	f := mergePRFixture(t, gh)
+	f.runner.MergeablePollInterval = time.Millisecond
+
+	// When the agent calls merge_pr
+	answer := callMergePR(t, f, 5, "{}")
+
+	// Then the answer says a person merges, as may_merge decides before mergeability
+	want := "Not merged: the server's may_merge does not list acme/widgets, so a person merges pull request #5 on " +
+		"GitHub. Do not call merge_pr again. Call finish with a summary that asks the person to merge PR #5."
+	if answer.IsError || answer.Text != want {
+		t.Errorf("answer = %+v, want %q", answer, want)
+	}
+}
+
+func TestMergePR_RefusesAPRWhoseHeadMovedWhileItWaitedForTheMergeability(t *testing.T) {
+	// Given a PR at head abc that reads unknown first and, on later reads, mergeable at a new head def
+	gh := &mergeGitHub{unknownReads: 1, laterHead: "def"}
+	f := mergeableFixture(t, gh, time.Minute)
+
+	// When the agent calls merge_pr
+	answer := callMergePR(t, f, 5, "{}")
+
+	// Then it is refused as changed while it waited, and nothing merged
+	want := "pull request #5 changed while merge_pr waited for GitHub (abc, now def); call merge_pr again. Do not " +
+		"work around this."
+	if !answer.IsError || answer.Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+	if merges := gh.mergesAsked(); len(merges) != 0 {
+		t.Errorf("merges asked = %v, want none", merges)
+	}
+}

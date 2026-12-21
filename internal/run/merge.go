@@ -51,7 +51,7 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 	if s.runner.Pulls == nil {
 		return mergeRefused("merge_pr cannot reach GitHub: no GitHub client is set up"), nil
 	}
-	pr, err := s.awaitMergeable(ctx, number)
+	pr, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
 	if errors.Is(err, github.ErrNoSuchPullRequest) {
 		return mergeRefused(fmt.Sprintf("pull request #%d does not exist", number)), nil
 	}
@@ -94,6 +94,17 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 		return s.holdForAPerson(fmt.Sprintf("pull request #%d changes %d files but GitHub lists only %d, so it cannot "+
 			"be known whether it changes %s; a person merges it on GitHub", number, pr.ChangedFiles, len(files),
 			repoyaml.Path)), nil
+	}
+	if mergeabilityUnknown(pr) {
+		refreshed, err := s.awaitMergeable(ctx, number)
+		if err != nil {
+			return mergeRefused("merge_pr could not read GitHub: " + firstLine(err.Error(), err)), nil
+		}
+		if refreshed.HeadSHA != pr.HeadSHA {
+			return mergeRefused(fmt.Sprintf("pull request #%d changed while merge_pr waited for GitHub (%s, now %s); "+
+				"call merge_pr again", number, pr.HeadSHA, refreshed.HeadSHA)), nil
+		}
+		pr = refreshed
 	}
 	if blocker := mergeBlocker(pr); blocker != "" {
 		return mergeRefused(fmt.Sprintf("pull request #%d cannot be merged now: %s", number, blocker)), nil
@@ -144,27 +155,29 @@ const DefaultMergeablePollInterval = 5 * time.Second
 // DefaultMergeableWaitLimit is how long merge_pr reads a PR again while its mergeability is unknown before it refuses.
 const DefaultMergeableWaitLimit = time.Minute
 
-// awaitMergeable reads PR number, and reads it again while it is open and GitHub has not worked out whether it can
-// merge, up to the wait limit. GitHub works that out lazily after every move of the base branch, so it is unknown for
+// awaitMergeable reads PR number again while it is open and GitHub has not worked out whether it can merge, up to the
+// wait limit, and answers the last read. GitHub works that out lazily after every move of the base branch, so it is unknown for
 // a few seconds after each merge into main.
 func (s ToolSet) awaitMergeable(ctx context.Context, number int) (github.PullRequest, error) {
 	interval := cmp.Or(s.runner.MergeablePollInterval, DefaultMergeablePollInterval)
 	limit := time.NewTimer(cmp.Or(s.runner.MergeableWaitLimit, DefaultMergeableWaitLimit))
 	defer limit.Stop()
 	for {
-		pr, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
-		if err != nil || !mergeabilityUnknown(pr) {
-			return pr, err
-		}
 		poll := time.NewTimer(interval)
 		select {
 		case <-ctx.Done():
 			poll.Stop()
-			return pr, ctx.Err()
-		case <-limit.C:
-			poll.Stop()
-			return pr, nil
+			return github.PullRequest{}, ctx.Err()
 		case <-poll.C:
+		}
+		pr, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
+		if err != nil || !mergeabilityUnknown(pr) {
+			return pr, err
+		}
+		select {
+		case <-limit.C:
+			return pr, nil
+		default:
 		}
 	}
 }

@@ -26,7 +26,8 @@ import (
 // run out, none when there are none, and the head's commit statuses with statuses. It answers the
 // nth merge of PR #5 with the nth of merges, the last one again once they run out, and a merge when there are none;
 // a merge leaves pull merged. Its first unknownReads reads of PR #5 answer mergeable null and mergeable_state
-// unknown, as GitHub does while it works the mergeability out. It records each request's method, path and query, and
+// unknown, as GitHub does while it works the mergeability out, and its reads after the first pullFailsAfter (when
+// set) fail with 500; the reads after those unknown ones carry laterHead, when set, as the head commit. It records each request's method, path and query, and
 // each merge's body.
 type mergeGitHub struct {
 	mu      sync.Mutex
@@ -41,9 +42,12 @@ type mergeGitHub struct {
 	checkReads int
 	// unknownReads is how many reads of PR #5 GitHub has not yet worked its mergeability out on.
 	unknownReads int
-	pullReads    int
-	requests     []string
-	puts         []map[string]string
+	// pullFailsAfter is how many reads of PR #5 succeed before GitHub answers 500; zero means every read succeeds.
+	pullFailsAfter int
+	pullReads      int
+	laterHead      string
+	requests       []string
+	puts           []map[string]string
 }
 
 // mergeReply is GitHub's answer to a merge: its status and message.
@@ -96,9 +100,15 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/repos/acme/widgets/pulls/5":
 		if g.pull != nil {
 			g.pullReads++
+			if g.pullFailsAfter > 0 && g.pullReads > g.pullFailsAfter {
+				http.Error(w, `{"message":"Server Error"}`, http.StatusInternalServerError)
+				return
+			}
 			pull := maps.Clone(g.pull)
 			if g.pullReads <= g.unknownReads {
 				pull["mergeable"], pull["mergeable_state"] = nil, "unknown"
+			} else if g.laterHead != "" {
+				pull["head"] = map[string]any{"sha": g.laterHead, "ref": pull["head"].(map[string]any)["ref"]}
 			}
 			_ = json.NewEncoder(w).Encode(pull)
 			return
