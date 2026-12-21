@@ -6,7 +6,7 @@ check:
 	golangci-lint fmt --diff
 	golangci-lint run
 	sqlc diff
-	go test -race ./...
+	go test -race -shuffle=on ./...
 	go run ./cmd/schematicx check
 	$(MAKE) check-web
 
