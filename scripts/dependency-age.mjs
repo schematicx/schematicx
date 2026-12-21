@@ -74,7 +74,7 @@ function registryPackages(lockText, label) {
 }
 
 async function publishTimes(registry, name) {
-  const url = `${registry.replace(/\/+$/, "")}/${name.replace("/", "%2f")}`;
+  const url = `${registry.replace(/\/+$/, "")}/${name.replaceAll("/", "%2f")}`;
   let res;
   try {
     res = await fetch(url, { headers: { accept: "application/json" } });

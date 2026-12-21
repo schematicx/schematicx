@@ -26,14 +26,15 @@ before(async () => {
   server = createServer((req, res) => {
     const name = decodeURIComponent(req.url.slice(1));
     requests.push(name);
-    const info = name.match(/^(.+)\/@v\/(.+)\.info$/);
-    const pkg = info ? goProxy[info[1]] : registry[name];
-    const time = info ? pkg?.versions?.[info[2]] : pkg?.versions;
+    const at = name.indexOf("/@v/");
+    const info = at > 0 && name.endsWith(".info") ? [name.slice(0, at), name.slice(at + 4, -".info".length)] : null;
+    const pkg = info ? goProxy[info[0]] : registry[name];
+    const time = info ? pkg?.versions?.[info[1]] : pkg?.versions;
     if (time === undefined) {
       res.writeHead(pkg?.status ?? 404).end("{}");
       return;
     }
-    const body = info ? { Version: info[2], Time: time } : { name, time };
+    const body = info ? { Version: info[1], Time: time } : { name, time };
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
