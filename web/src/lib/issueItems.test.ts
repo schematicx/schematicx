@@ -292,9 +292,9 @@ describe("buildingFloors", () => {
 
     // Then
     expect(floors.map((f) => f.key)).toEqual(["bugs", "core"]);
-    expect(snapshots.bugs).toEqual({ stations: [{ name: "triage", title: "Triage", agent: true }], workItems: [] });
-    expect(snapshots.core?.stations.map((s) => [s.name, s.agent])).toEqual([["build", true], ["merged", false]]);
-    expect(snapshots.core?.workItems.map((w) => w.id)).toEqual(["1"]);
+    expect(snapshots['bugs']).toEqual({ stations: [{ name: "triage", title: "Triage", agent: true }], workItems: [] });
+    expect(snapshots['core']?.stations.map((s) => [s.name, s.agent])).toEqual([["build", true], ["merged", false]]);
+    expect(snapshots['core']?.workItems.map((w) => w.id)).toEqual(["1"]);
   });
 });
 

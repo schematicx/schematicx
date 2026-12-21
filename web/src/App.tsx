@@ -68,7 +68,7 @@ function useRetry(api: Api, id: string, after: () => unknown) {
   return { retry, failed };
 }
 
-type Answered<R extends { kind: string }> = { answer?: Exclude<R, { kind: "offline" }>; offline: boolean };
+type Answered<R extends { kind: string }> = { answer?: Exclude<R, { kind: "offline" }> | undefined; offline: boolean };
 
 // The work items and the factories, read once for the sidebar and every page that lists them.
 interface Lists {
@@ -448,7 +448,7 @@ interface OtherAgentChatProps {
   agent: AgentSummary;
   offline: boolean;
   trail: Trail;
-  onReply?: (text: string) => Promise<string | null>;
+  onReply?: ((text: string) => Promise<string | null>) | undefined;
 }
 
 // An agent other than the current one: an earlier agent, or a spawned agent. Its entries come from the agent endpoint,
@@ -494,7 +494,7 @@ interface ChatProps {
   id: string;
   agent: string;
   trail: Trail;
-  scrollTo?: number;
+  scrollTo?: number | undefined;
 }
 
 function Chat({ api, id, agent: param, trail, scrollTo }: ChatProps) {
@@ -563,7 +563,7 @@ function Page({ api, lists, route, usage, activityBack, buildingBack, buildingVi
   if (route.page === "issues") return <Issues lists={lists} />;
   if (route.page === "prs") return <PullRequests lists={lists} />;
   if (route.page === "activity") return <Activity events={activityEvents} lists={lists} />;
-  if (route.page === "inbox") return <Inbox lists={lists} query={route.params.q ?? ""} />;
+  if (route.page === "inbox") return <Inbox lists={lists} query={route.params['q'] ?? ""} />;
   if (route.page === "overview") {
     if (isBuilding(window.location.hash)) {
       const factories = lists.factories;
@@ -588,16 +588,16 @@ function Page({ api, lists, route, usage, activityBack, buildingBack, buildingVi
       const onDraft = (text: string) => setDrafts((all) => ({ ...all, [key]: text }));
       return <AgentPage key={key} api={api} id={route.id} agent={route.agent} trail={trail} factories={factories} draft={drafts[key] ?? ""} onDraft={onDraft} />;
     }
-    const agent = route.params.agent;
+    const agent = route.params['agent'];
     if (agent) {
-      const scrollTo = route.params.scroll === "mid" ? SCROLL_MID : undefined;
+      const scrollTo = route.params['scroll'] === "mid" ? SCROLL_MID : undefined;
       return <Chat key={`${route.id}/${agent}`} api={api} id={route.id} agent={agent} trail={trail} scrollTo={scrollTo} />;
     }
     return <WorkItem key={route.id} api={api} id={route.id} trail={trail} factories={factories} />;
   }
   // #work-items and unknown pages show the Issues page, which replaced Go's Work items page. Returning the same element
   // type as the #issues branch keeps the page mounted when its first keystroke moves the hash to #issues.
-  return <Issues lists={lists} fixed={{ ...ISSUES_START, q: route.params.q ?? "" }} />;
+  return <Issues lists={lists} fixed={{ ...ISSUES_START, q: route.params['q'] ?? "" }} />;
 }
 
 const openWorkItemFromFloor = (id: string) => {
@@ -677,7 +677,7 @@ const PAGE_HASHES: Record<FactoryPageId, string | null> = {
 function sidebarPage(route: Route): FactoryPageId | null {
   switch (route.page) {
     case "overview":
-      return route.params.factory === undefined ? "overview" : null;
+      return route.params['factory'] === undefined ? "overview" : null;
     case "prs":
     case "activity":
     case "metrics":
@@ -750,7 +750,7 @@ function Pages({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
   }, [inboxCount]);
   // The Inbox reopens with the search it was left with.
   const inboxQuery = useRef("");
-  if (route.page === "inbox") inboxQuery.current = route.params.q ?? "";
+  if (route.page === "inbox") inboxQuery.current = route.params['q'] ?? "";
   // Without its open menu, so going back does not reopen one.
   const activityBack = useRef(activityHash(ACTIVITY_START));
   const activityRoute = activityRouteFromHash(window.location.hash);

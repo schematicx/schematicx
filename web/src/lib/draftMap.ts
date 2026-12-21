@@ -131,9 +131,9 @@ export function removeOutcome(next: unknown, outcome: string): unknown {
 export function draftMeta(file: Pick<StationFile, "frontMatter" | "prompt"> | undefined): string {
   if (file === undefined) return "terminal";
   const { frontMatter } = file;
-  const waitsFor = text(frontMatter.waits_for);
-  const timeLimit = frontMatter.time_limit;
-  const tools: unknown[] = Array.isArray(frontMatter.tools) ? frontMatter.tools : [];
+  const waitsFor = text(frontMatter['waits_for']);
+  const timeLimit = frontMatter['time_limit'];
+  const tools: unknown[] = Array.isArray(frontMatter['tools']) ? frontMatter['tools'] : [];
   const parts = [
     startsWork(frontMatter) ? "entry" : undefined,
     isWaitStation(file) ? undefined : tools.some((t) => typeof t === "string" && WRITE_TOOLS.includes(t)) ? "worktree" : "read-only",

@@ -8,10 +8,10 @@ const NEW_SCHEDULE = "0 6 * * 1";
 // The starts_on map as the file writes it: only the parts that are set, and no key at all when none is.
 function written(on: StartsOn): Record<string, unknown> | undefined {
   const map: Record<string, unknown> = {};
-  if (on.label !== "") map.label = on.label;
-  if (on.schedule !== "") map.schedule = on.schedule;
-  if (on.schedule !== "" && on.repos.length > 0) map.repos = on.repos;
-  if (on.manual) map.manual = true;
+  if (on.label !== "") map['label'] = on.label;
+  if (on.schedule !== "") map['schedule'] = on.schedule;
+  if (on.schedule !== "" && on.repos.length > 0) map['repos'] = on.repos;
+  if (on.manual) map['manual'] = true;
   return Object.keys(map).length === 0 ? undefined : map;
 }
 

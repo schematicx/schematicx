@@ -19,8 +19,8 @@ function Kept({ start, seen }: { start: unknown; seen: (value: unknown) => void 
       startsOn={startsOn}
       problems={[]}
       onChange={(patch) => {
-        seen(patch.starts_on);
-        setStartsOn(patch.starts_on);
+        seen(patch['starts_on']);
+        setStartsOn(patch['starts_on']);
       }}
     />
   );

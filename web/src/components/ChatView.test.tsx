@@ -213,7 +213,7 @@ describe("ChatView composer", () => {
 
   it("Given a running agent When the chat is shown Then the box says a reply opens once the agent asks", async () => {
     // Given
-    const options: Options = { view: running, entries: ENTRIES_BY_STATE.running! };
+    const options: Options = { view: running, entries: ENTRIES_BY_STATE['running']! };
 
     // When
     await mount(options);
@@ -223,9 +223,9 @@ describe("ChatView composer", () => {
   });
 
   it.each([
-    ["running", running, ENTRIES_BY_STATE.running!],
-    ["finished", finished, ENTRIES_BY_STATE.done!],
-    ["failed", failed, ENTRIES_BY_STATE.failed!],
+    ["running", running, ENTRIES_BY_STATE['running']!],
+    ["finished", finished, ENTRIES_BY_STATE['done']!],
+    ["failed", failed, ENTRIES_BY_STATE['failed']!],
     ["waiting whose question has its reply", waiting, [ASKED, { kind: "reply", text: "Grid", at: START }]],
     ["waiting that asked nothing", waiting, []],
   ] as [string, StationView, RunEntryWire[]][])("Given a %s agent When the chat is shown Then the reply box is read-only and Send is disabled", async (_name, view, entries) => {

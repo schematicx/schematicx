@@ -11,7 +11,7 @@ export interface TokenCardProps {
   onValueChange?: (value: string) => void;
   onSubmit?: (value: string) => void;
   /** Minutes until the next attempt is allowed, shown in the locked message. */
-  lockedMinutes?: number;
+  lockedMinutes?: number | undefined;
 }
 
 function message(state: TokenState, lockedMinutes: number): string | undefined {

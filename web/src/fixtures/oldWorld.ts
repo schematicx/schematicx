@@ -181,10 +181,14 @@ const DESIGN_DIFFS: Record<number, readonly [number, number]> = { 141: [214, 38]
 const asDesigned = (wire: WorkItemWire, startedAt: string): WorkItemWire => ({
   ...wire,
   startedAt,
-  pullRequests: wire.pullRequests?.map((pr) => {
-    const diff = DESIGN_DIFFS[pr.number];
-    return diff ? { ...pr, additions: diff[0], deletions: diff[1] } : pr;
-  }),
+  ...(wire.pullRequests === undefined
+    ? {}
+    : {
+        pullRequests: wire.pullRequests.map((pr) => {
+          const diff = DESIGN_DIFFS[pr.number];
+          return diff ? { ...pr, additions: diff[0], deletions: diff[1] } : pr;
+        }),
+      }),
 });
 
 // `agents`: #118 at Review for the second time, after a Fix, as the old world's AGENTS_118 has it.
@@ -228,7 +232,7 @@ export function oldWorkItems(scenes: readonly OldScene[]): WorkItemWire[] {
 
 // The old world's runs by work item, oldest first, as its `history` lists them. A run with no length had not ended at
 // the clock, 2 Nov 14:00; one with no start began with the page, which opens at that clock unless told otherwise.
-type OldRun = { station: string; start?: readonly [number, number]; minutes?: number; state?: "waiting" | "failed" };
+type OldRun = { station: string; start?: readonly [number, number]; minutes?: number | undefined; state?: "waiting" | "failed" };
 const at = ([hours, minutes]: readonly [number, number]) => new Date(Date.UTC(2026, 10, 2, hours, minutes)).toISOString();
 const CLOCK = at([14, 0]);
 // The prototype's seeded run lengths by station.
@@ -436,8 +440,10 @@ function startsOnOf(triggers: StationTrigger[] = []): Pick<MapStationWire, "star
   if (triggers.length === 0) return {};
   const startsOn: StartsOnWire = {};
   for (const trigger of triggers) {
-    if (trigger.kind === "issue") startsOn.label = trigger.labels[0];
-    else if (trigger.kind === "schedule") startsOn.schedule = trigger.schedule;
+    if (trigger.kind === "issue") {
+      const [label] = trigger.labels;
+      if (label !== undefined) startsOn.label = label;
+    } else if (trigger.kind === "schedule") startsOn.schedule = trigger.schedule;
     else startsOn.manual = true;
   }
   return { startsOn };
@@ -507,7 +513,7 @@ function layoutRoutes(key: string, start: FactoryLayout): RouteTable {
 function loaderProblems({ changes }: EditRequest): EditProblemWire[] {
   return changes.flatMap(({ path, content }): EditProblemWire[] => {
     const parsed = parseStation(content);
-    if ("error" in parsed || parsed.frontMatter.next !== undefined) return [];
+    if ("error" in parsed || parsed.frontMatter['next'] !== undefined) return [];
     const station = path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, "");
     return [{ file: path, station, key: "next", message: "required key is missing" }];
   });

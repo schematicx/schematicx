@@ -437,7 +437,7 @@ describe("IssuesPage", () => {
 
     it("Given floors with colours When the Floor menu is opened Then each floor's option carries a dot in its colour and All floors none", () => {
       // Given
-      const coloured = FLOORS.map((f, i) => ({ ...f, color: ["rgb(1, 2, 3)", "rgb(4, 5, 6)"][i] }));
+      const coloured = FLOORS.map((f, i) => ({ ...f, color: ["rgb(1, 2, 3)", "rgb(4, 5, 6)"][i]! }));
       showRoute(TICKETS, coloured, { pill: "run" });
 
       // When

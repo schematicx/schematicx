@@ -18,7 +18,7 @@ function runInit(stored: string | null, systemLight: boolean): string | undefine
   if (stored !== null) localStorage.setItem(APPEARANCE_KEY, stored);
   vi.stubGlobal("matchMedia", () => ({ matches: systemLight }));
   runScript();
-  return document.documentElement.dataset.theme;
+  return document.documentElement.dataset['theme'];
 }
 
 describe("theme-init.js", () => {
@@ -50,7 +50,7 @@ describe("theme-init.js", () => {
     runScript();
 
     // Then
-    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.documentElement.dataset['theme']).toBe("dark");
   });
 });
 

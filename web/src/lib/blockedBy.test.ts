@@ -3,7 +3,7 @@ import { blockedByText, heldText } from "./blockedBy";
 import type { WorkItem } from "../issueTypes";
 
 const ticket = (status: WorkItem["status"], blockers?: number[]): WorkItem => ({
-  id: "t1", number: 1, ref: "C-1", links: [], title: "T", repo: "o/r", route: [], currentStation: "triage", currentTitle: "Triage", status, since: 0, agents: [], pullRequests: [], subIssues: [], stations: {}, blockers,
+  id: "t1", number: 1, ref: "C-1", links: [], title: "T", repo: "o/r", route: [], currentStation: "triage", currentTitle: "Triage", status, since: 0, agents: [], pullRequests: [], subIssues: [], stations: {}, ...(blockers && { blockers }),
 });
 
 describe("blockedByText", () => {

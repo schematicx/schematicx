@@ -108,7 +108,7 @@ export function ChatView({ workItem, station, agent, view, stationTitle, draft, 
   if (seen.live !== feed.live || seen.events !== feed.events.length) {
     setSeen({ live: feed.live, events: feed.events.length });
     const arrived = feed.events[seen.events];
-    if (seen.live !== "" && feed.live === "" && arrived?.type === "text" && typeof arrived.payload.markdown === "string") setHoldSeq(arrived.seq);
+    if (seen.live !== "" && feed.live === "" && arrived?.type === "text" && typeof arrived.payload['markdown'] === "string") setHoldSeq(arrived.seq);
   }
   const events = holdSeq === null ? feed.events : feed.events.filter((event) => event.seq <= holdSeq);
   const holding = holdSeq !== null;

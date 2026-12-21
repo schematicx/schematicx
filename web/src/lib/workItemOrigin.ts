@@ -13,7 +13,7 @@ export interface WorkItemOrigin {
 /** The origin of a work item address's `back=` and `factory=` params; none when absent or unknown. */
 export function originOf(params: Record<string, string>): WorkItemOrigin {
   const { back } = params;
-  const factory = params.factory || null;
+  const factory = params['factory'] || null;
   if (back === "building") return { page: "building", factory: null };
   if (back === "floor") return { page: "floor", factory };
   // Go's client wrote `back=overview`, with the floor's `factory=` for a map; such links still open.
