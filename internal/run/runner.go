@@ -1245,7 +1245,7 @@ type turnEnd struct {
 func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, total *Usage) (turnEnd, error) {
 	procCtx, kill := context.WithCancelCause(procCtx)
 	defer kill(nil)
-	cmd := exec.CommandContext(procCtx, t.program, args...)
+	cmd := exec.CommandContext(procCtx, t.program, args...) //nolint:gosec // program is the configured claude binary, with arguments the program builds and no shell
 	cmd.Dir = t.dir
 	cmd.Env = t.env
 	if t.provider == definition.ProviderCodex {
@@ -1744,7 +1744,7 @@ func branchOf(ctx context.Context, clone string, w workitem.WorkItem, branchMade
 
 // git runs git in dir in its own process group, killed whole when ctx ends, so a hanging hook and its children go too.
 func git(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) //nolint:gosec // git with arguments the program builds, no shell
 	killGroupOnCancel(cmd)
 	cmd.WaitDelay = drainDelay
 	out, err := cmd.CombinedOutput()

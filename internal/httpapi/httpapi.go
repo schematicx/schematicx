@@ -742,7 +742,7 @@ func (a *api) requireSession(next http.Handler) http.Handler {
 }
 
 func (a *api) setSessionCookie(w http.ResponseWriter, id string) {
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // the server serves plain HTTP only, so Secure would stop sign-in
 		Name:     SessionCookie,
 		Value:    id,
 		Path:     "/",

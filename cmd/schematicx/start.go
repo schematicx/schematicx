@@ -44,7 +44,7 @@ const shutdownTimeout = 5 * time.Second
 // home cannot fail the first one's live runs or remove their worktrees.
 func lockServer(home string) (unlock func(), err error) {
 	path := filepath.Join(home, ".server.lock")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // the lock file sits in the home the operator names
 	if err != nil {
 		return nil, fmt.Errorf("open server lock %s: %w", path, err)
 	}
