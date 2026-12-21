@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Api } from "../api";
 import type { FactoryLayout, LineShape } from "../types";
 
@@ -34,14 +34,17 @@ export function useFactoryLayout(factoryKey: string, api: LayoutApi, liveNames: 
   const [draftPos, setDraftPos] = useState<Record<string, Record<string, [number, number]>>>({});
   const draftPositions = draftPos[factoryKey];
   const hasDraftPositions = draftPositions !== undefined && Object.keys(draftPositions).length > 0;
-  const dropDraftPosition = (name: string) =>
-    setDraftPos((all) => {
-      const mine = all[factoryKey];
-      if (!mine || !(name in mine)) return all;
-      const rest = { ...mine };
-      delete rest[name];
-      return { ...all, [factoryKey]: rest };
-    });
+  const dropDraftPosition = useCallback(
+    (name: string) =>
+      setDraftPos((all) => {
+        const mine = all[factoryKey];
+        if (!mine || !(name in mine)) return all;
+        const rest = { ...mine };
+        delete rest[name];
+        return { ...all, [factoryKey]: rest };
+      }),
+    [factoryKey],
+  );
   const resetLayout = async () => {
     const ok = layoutSaved ? await api.resetFactoryLayout(factoryKey) : true;
     setResetFailed(!ok);
@@ -53,18 +56,21 @@ export function useFactoryLayout(factoryKey: string, api: LayoutApi, liveNames: 
     setDraftPos((all) => ({ ...all, [factoryKey]: {} }));
   };
   const editingNow = useRef(editing);
-  const restoreConfirmed = (names: string[]) =>
-    setLayout((prev) => {
-      if (!prev) return prev;
-      const pos = { ...prev.pos };
-      for (const name of names) {
-        const saved = confirmedPos.current[name];
-        if (saved) pos[name] = saved;
-        else delete pos[name];
-      }
-      return Object.keys(pos).length + Object.keys(prev.lines).length > 0 ? { pos, lines: prev.lines } : null;
-    });
-  const savePosition = async (name: string, x: number, y: number) => {
+  const restoreConfirmed = useCallback(
+    (names: string[]) =>
+      setLayout((prev) => {
+        if (!prev) return prev;
+        const pos = { ...prev.pos };
+        for (const name of names) {
+          const saved = confirmedPos.current[name];
+          if (saved) pos[name] = saved;
+          else delete pos[name];
+        }
+        return Object.keys(pos).length + Object.keys(prev.lines).length > 0 ? { pos, lines: prev.lines } : null;
+      }),
+    [],
+  );
+  const savePosition = useCallback(async (name: string, x: number, y: number) => {
     const ok = await api.saveStationPosition(factoryKey, name, x, y);
     if (ok) confirmedPos.current = { ...confirmedPos.current, [name]: [x, y] };
     // Out of edit mode no error banner is drawn, so the map itself must show what the server holds.
@@ -80,7 +86,7 @@ export function useFactoryLayout(factoryKey: string, api: LayoutApi, liveNames: 
       delete rest[name];
       return rest;
     });
-  };
+  }, [api, factoryKey, restoreConfirmed]);
   const failedNames = Object.keys(saveErrors);
   const retryPositions = () => {
     for (const [name, [x, y]] of Object.entries(saveErrors)) void savePosition(name, x, y);
@@ -91,7 +97,7 @@ export function useFactoryLayout(factoryKey: string, api: LayoutApi, liveNames: 
     if (editing || failed.length === 0) return;
     restoreConfirmed(failed);
     setSaveErrors({});
-  }, [editing]);
+  }, [editing, saveErrors, restoreConfirmed]);
   const saveLineShape = async (key: string, shape: LineShape) => {
     const automatic = shape.c.length === 0 && !shape.a0 && !shape.a1;
     const ok = automatic ? await api.deleteLayoutLine(factoryKey, key) : await api.saveLayoutLine(factoryKey, key, shape);
@@ -139,7 +145,7 @@ export function useFactoryLayout(factoryKey: string, api: LayoutApi, liveNames: 
       dropDraftPosition(name);
       void savePosition(name, x, y);
     }
-  }, [draftPositions, liveNames, factoryKey]);
+  }, [draftPositions, liveNames, factoryKey, dropDraftPosition, savePosition]);
   const shownLayout = useMemo<FactoryLayout | null>(
     () => (hasDraftPositions ? { pos: { ...(layout?.pos ?? {}), ...draftPositions }, lines: layout?.lines ?? {} } : layout),
     [layout, draftPositions, hasDraftPositions],
