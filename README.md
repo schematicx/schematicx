@@ -40,13 +40,54 @@ is in [docs/definition.md](docs/definition.md). Two examples ship with the binar
 login. Schematicx never handles provider credentials. See [providers](docs/providers/) to set up each provider's CLI and
 sign in.
 
+## Connect over MCP
+
+The factory has an MCP endpoint, so an agent can look after it from outside: list work items, read runs, retry,
+reply. It is a standard remote MCP server with OAuth sign-in, at the address `start` printed with `/mcp` after it.
+Any MCP client that supports remote servers with OAuth can connect.
+
+<details>
+<summary>Claude Code</summary>
+
+Add it before you start Claude Code, which reads its MCP servers only at start:
+
+```sh
+claude mcp add --transport http -s user schematicx http://localhost:4610/mcp
+```
+
+Then run `/mcp`, choose **schematicx** and **Authenticate**.
+
+</details>
+
+<details>
+<summary>Codex</summary>
+
+```sh
+codex mcp add schematicx --url http://localhost:4610/mcp
+codex mcp login schematicx
+```
+
+</details>
+
+Your browser opens the factory's Allow page. Choose what the connection may do, **Read only**, **Read and write** or
+**Full access**, and for how long, then click **Allow**. A connection can't be changed or revoked yet, only left to
+expire.
+
+**Agent in a sandbox or over SSH.** After Allow, the browser shows "This site can't be reached": it is sent back to
+`localhost`, and the agent isn't on your browser's machine. Copy the URL from the address bar and paste it where the
+agent's sign-in asks for it. The URL holds a one-time sign-in code, not a token: it works once, expires within minutes,
+and only the agent that started the sign-in can use it. Paste it into the sign-in prompt rather than a chat, so it
+stays out of the conversation.
+
+The tools, the access levels and what each override checks are in [docs/factory-mcp.md](docs/factory-mcp.md).
+
 ## Docs
 
 - [docs/definition.md](docs/definition.md): the definition format, its stations, tools and outcomes.
 - [docs/engine.md](docs/engine.md): how the engine takes a work item through its factory.
 - [docs/web-api.md](docs/web-api.md): what the client reads to show a work item and its agents.
-- [docs/factory-mcp.md](docs/factory-mcp.md): connecting Claude Code to the factory's MCP endpoint, its tools and
-  what each override checks.
+- [docs/factory-mcp.md](docs/factory-mcp.md): the factory's MCP endpoint, signing in, its tools and what each
+  override checks.
 - [docs/providers/](docs/providers/): how to install and sign in to each provider's CLI, and the provider's terms.
 
 ## Licence
