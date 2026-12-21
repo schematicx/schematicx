@@ -169,9 +169,9 @@ of each held work item:
 
 `person_approval` settles the same way, with `{ event: "approved" }`, once a trusted login other than the token's own
 approves the PR's head commit and no trusted login's latest verdict requests changes; a merged PR settles it too. Held
-at an agent station, it also settles, with `{ event: "changes_requested" }`, when a trusted login other than the
-token's own has `CHANGES_REQUESTED` as its latest verdict; a wait station keeps waiting then, as its exit is past the
-approval.
+by `merge_pr`, with the agent station itself as its exit, it also settles, with `{ event: "changes_requested" }`, when
+a trusted login other than the token's own has `CHANGES_REQUESTED` as its latest verdict. A wait whose exit is past the
+station, at a wait station or an agent one, keeps waiting then, as that exit is past the approval.
 `person_reply` settles on an unresolved review thread whose last comment is by a trusted login other than the token's
 own and is not schematicx's own comment; a merged PR does not settle it. At a wait station it moves on as above. At an
 agent station the work item does not move: in one change the engine ends the hold, queues a run of the same agent that

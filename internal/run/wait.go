@@ -50,8 +50,8 @@ func (r *Runner) atWaitStation(w Wait) bool {
 // waitOver reports whether what w waits for has happened, with the event entry's data saying what did and, for a
 // reply, the threads needing one. A merged PR ends a pr_merged or person_approval wait, as merging by hand is the
 // strongest approval, but not a person_reply wait: only a reply ends that. A trusted person's requested changes end a
-// person_approval wait held at an agent's station, so its merge_pr sees them, but not one at a wait station, whose exit
-// is past the approval.
+// person_approval wait whose exit is its own agent station, as merge_pr's hold is, so the next merge_pr sees them; an
+// exit past the station, at a wait station or an agent one, is past the approval and keeps waiting.
 func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.ReviewThread, bool) {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR)
 	if w.WaitFor != WaitPRMerged && w.WaitFor != WaitPersonApproval && w.WaitFor != WaitPersonReply {
@@ -115,7 +115,7 @@ func (r *Runner) approvalVerdict(ctx context.Context, w Wait, headSHA string, lo
 	}
 	approved, changesRequested := verdictOf(reviews, headSHA, r.trusted, r.tokenLogin())
 	switch {
-	case changesRequested && !r.atWaitStation(w):
+	case changesRequested && w.Next == w.Item.Station && !r.atWaitStation(w):
 		return r.event(EventChangesRequested, w), true
 	case approved:
 		return r.event(EventApproved, w), true
