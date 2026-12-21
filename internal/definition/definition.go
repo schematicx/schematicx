@@ -223,7 +223,7 @@ func (r *reader) readFactory(key string) Factory {
 	dir := filepath.Join(r.dir, filepath.FromSlash(rel))
 
 	file := rel + "/factory.yaml"
-	data, err := os.ReadFile(filepath.Join(dir, "factory.yaml")) //nolint:gosec // the path is under the definition folder the operator configured
+	data, err := os.ReadFile(filepath.Join(dir, "factory.yaml")) //nolint:gosec // the path is under the definition folder Read was given: the operator's, or an edit's temp copy
 	if err != nil {
 		r.add(file, "", fmt.Sprintf("read factory: %v", err))
 	} else {
@@ -231,7 +231,7 @@ func (r *reader) readFactory(key string) Factory {
 	}
 	factory.SubissueDoneLabel = factory.SubissueDone()
 
-	summary, err := os.ReadFile(filepath.Join(dir, "pr-summary.md")) //nolint:gosec // the path is under the definition folder the operator configured
+	summary, err := os.ReadFile(filepath.Join(dir, "pr-summary.md")) //nolint:gosec // the path is under the definition folder Read was given: the operator's, or an edit's temp copy
 	switch {
 	case err == nil:
 		factory.PRSummary = string(summary)
@@ -259,7 +259,7 @@ func (r *reader) readStation(file, path string) Station {
 	if !kebabCase.MatchString(station.Name) {
 		r.add(file, station.Name, "station file name is not lowercase kebab-case")
 	}
-	data, err := os.ReadFile(path) //nolint:gosec // the path is a station listed in the definition folder the operator configured
+	data, err := os.ReadFile(path) //nolint:gosec // the path is a station file listed in the definition folder Read was given
 	if err != nil {
 		r.add(file, "", fmt.Sprintf("read station: %v", err))
 		return station

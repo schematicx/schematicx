@@ -104,7 +104,7 @@ func (f designFetcher) prepare(ctx context.Context) error {
 
 func excludeDesignDir(exclude string) error {
 	pattern := "/" + designDir + "/"
-	data, err := os.ReadFile(exclude) //nolint:gosec // exclude is git's info/exclude in the run's own worktree
+	data, err := os.ReadFile(exclude) //nolint:gosec // exclude is the info/exclude path git reports for the worktree, not outside input
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -117,7 +117,7 @@ func excludeDesignDir(exclude string) error {
 	if err := os.MkdirAll(filepath.Dir(exclude), 0o750); err != nil {
 		return err
 	}
-	file, err := os.OpenFile(exclude, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // exclude is git's info/exclude in the run's own worktree
+	file, err := os.OpenFile(exclude, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // exclude is the info/exclude path git reports for the worktree, not outside input
 	if err != nil {
 		return err
 	}

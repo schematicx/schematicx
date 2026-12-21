@@ -1245,7 +1245,7 @@ type turnEnd struct {
 func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, total *Usage) (turnEnd, error) {
 	procCtx, kill := context.WithCancelCause(procCtx)
 	defer kill(nil)
-	cmd := exec.CommandContext(procCtx, t.program, args...) //nolint:gosec // program is the configured claude binary, with arguments the program builds and no shell
+	cmd := exec.CommandContext(procCtx, t.program, args...) //nolint:gosec // program is the configured claude or codex binary from agentProgram; arguments are built here, no shell
 	cmd.Dir = t.dir
 	cmd.Env = t.env
 	if t.provider == definition.ProviderCodex {

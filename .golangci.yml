@@ -37,7 +37,7 @@ linters:
   exclusions:
     rules:
       # Tests write fixtures under t.TempDir(), start git and fake binaries themselves, and hold test-only secrets.
-      - path: _test\.go
+      - path: _test\.go$
         linters: [gosec]
         text: "^G(101|122|124|204|301|302|304|306):"
       # fakeclaude stands in for `claude -p` in tests; it posts to and writes where the test's environment points it.
