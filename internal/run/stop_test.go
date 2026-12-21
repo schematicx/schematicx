@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -119,5 +120,69 @@ func TestStopRun_AnswersEndedFirstForARunWhoseAgentFinishedBeforeTheStop(t *test
 	// Then StopRun answers that the run ended first
 	if !errors.Is(err, run.ErrEndedFirst) {
 		t.Errorf("StopRun = %v, want ErrEndedFirst", err)
+	}
+}
+
+func TestStopRun_EndsTheRunFailedWithTheStopsReasonWhenItLandsBeforeTheAgentsCommandStarts(t *testing.T) {
+	// Given G-1 whose run is stopped once its worktree is added and before its claude starts
+	var runner *run.Runner
+	stopped := make(chan error, 1)
+	f := newFaultFixture(t, func(fs *faultStore) {
+		fs.setRunMCPTokenHash = func(ctx context.Context, runID int64, hash string) error {
+			landed := make(chan struct{})
+			if !runner.AfterStopLands(runID, func() { close(landed) }) {
+				t.Errorf("run %d is not stoppable before its claude starts", runID)
+				close(landed)
+			}
+			go func() { stopped <- runner.StopRun(t.Context(), runID, "It loops", stopHistoryEntry("It loops")) }()
+			<-landed
+			return fs.Store.SetRunMCPTokenHash(ctx, runID, hash)
+		}
+	})
+	runner = f.runner
+	fakeClaudeScript(t, "exec sleep 60")
+
+	// When the run goes
+	ranErr := f.runner.RunOnce(t.Context())
+	stopErr := <-stopped
+
+	// Then the run is failed with the stop's reason, the stop's history entry is recorded, and StopRun answers nil
+	if ranErr != nil {
+		t.Fatalf("RunOnce: %v", ranErr)
+	}
+	if stopErr != nil {
+		t.Errorf("StopRun = %v, want nil", stopErr)
+	}
+	if d := detail(t, f.store); d.Run.Status != run.Failed || d.Run.FailureReason != "It loops" {
+		t.Errorf("run = %s %q, want failed %q", d.Run.Status, d.Run.FailureReason, "It loops")
+	}
+	history, err := f.store.WorkItemHistory(t.Context(), "G", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history) != 1 || history[0].Reason != "It loops" || history[0].Action != workitem.ActionStoppedRun {
+		t.Errorf("history = %+v, want the stop's entry only", history)
+	}
+}
+
+func TestRunOnce_EndsTheRunFailedWithTheStartErrorWhenClaudeCannotStart(t *testing.T) {
+	// Given G-1 and a claude on PATH whose interpreter does not exist
+	f := newFixture(t, "")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/nonexistent/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	// When the run goes
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run is failed with claude's start error
+	if d := detail(t, f.store); d.Run.Status != run.Failed ||
+		!strings.HasPrefix(d.Run.FailureReason, "Could not start claude: ") {
+		t.Errorf("run = %s %q, want failed with a reason starting %q", d.Run.Status, d.Run.FailureReason,
+			"Could not start claude: ")
 	}
 }

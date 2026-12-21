@@ -1057,7 +1057,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	defer cancel()
 	// A codex run without a thread starts a fresh exec with the resume prompt; claude cannot go on without its session.
 	if start.resume != nil && start.resume.session == "" && provider != definition.ProviderCodex {
-		return "the run has no claude session to resume", nil, nil
+		return orStopped(runCtx, "the run has no claude session to resume"), nil, nil
 	}
 	// A waiting run's resumed turn goes on in the worktree the parking turn left, re-added when it is gone.
 	switch {
@@ -1090,14 +1090,14 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 
 	token, err := newMCPToken()
 	if err != nil {
-		return fmt.Sprintf("Could not make the run's MCP token: %v", err), nil, nil
+		return orStopped(runCtx, fmt.Sprintf("Could not make the run's MCP token: %v", err)), nil, nil
 	}
 	if err := r.Store.SetRunMCPTokenHash(storeCtx, runID, hashToken(token)); err != nil {
 		return "", nil, err
 	}
 	mcpConfig, err := r.mcpConfig(token)
 	if err != nil {
-		return fmt.Sprintf("Could not write the MCP config: %v", err), nil, nil
+		return orStopped(runCtx, fmt.Sprintf("Could not write the MCP config: %v", err)), nil, nil
 	}
 	procCtx, stop := context.WithCancelCause(runCtx)
 	defer stop(nil)
@@ -1150,7 +1150,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			return "", nil, err
 		}
 		if end.startFailure != "" {
-			return end.startFailure, nil, nil
+			return orStopped(runCtx, end.startFailure), nil, nil
 		}
 		if box.hasAsked() {
 			return "", nil, nil
