@@ -380,6 +380,7 @@ test.each([
   ["merged", "Merged PR #12"],
   ["approved", "Approved PR #12"],
   ["replied", "Replied on PR #12"],
+  ["changes_requested", "Changes requested on PR #12"],
 ] as const)("Given a run's %s event entry When shown as a chat Then it reads as one line naming the PR", (event, text) => {
   // Given
   const run = { ...DETAIL.run, entries: [{ kind: "event", event, pr: 12, at: "2026-12-03T14:30:00Z" } as const] };
@@ -389,6 +390,19 @@ test.each([
 
   // Then
   expect(chat).toEqual([{ kind: "event", event, pr: 12, text, label: "14:30" }]);
+});
+
+test("Given a run's changes_requested event entry without a PR When shown as a chat Then it reads as one line on the PR", () => {
+  // Given
+  const run = { ...DETAIL.run, entries: [{ kind: "event", event: "changes_requested", at: "2026-12-03T14:30:00Z" } as const] };
+
+  // When
+  const chat = toAgentChat(WIRE.issue, run, "UTC");
+
+  // Then
+  expect(chat).toEqual([
+    { kind: "event", event: "changes_requested", text: "Changes requested on the PR", label: "14:30" },
+  ]);
 });
 
 test("Given a run's issue_updated event entry When shown as a chat Then it reads that the issue text was updated", () => {
