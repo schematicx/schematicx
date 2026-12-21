@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
@@ -39,6 +40,8 @@ type Pulls interface {
 	MergePullRequest(ctx context.Context, repo string, number int, sha string) (github.MergeAnswer, error)
 	// Checks returns the check runs and commit statuses of commit sha in repo.
 	Checks(ctx context.Context, repo, sha string) ([]github.Check, error)
+	// CreateComment posts body as a comment on issue or PR number in repo.
+	CreateComment(ctx context.Context, repo string, number int, body string) error
 }
 
 // SubIssues files and lists the sub-issues of an issue on GitHub; *github.Client is one.
@@ -333,6 +336,76 @@ func callReadPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		return refused("read_pr could not read GitHub: " + firstLine(err.Error(), err)), nil
 	}
 	return ToolResult{Text: prReading(diff, threads, s.runner.trusted)}, nil
+}
+
+const (
+	commentPRName     = "comment_pr"
+	commentPRMaxRunes = 4000
+)
+
+var commentPRTool = mcpTool{
+	name:   commentPRName,
+	listed: true,
+	info: func(definition.Station) ToolInfo {
+		return ToolInfo{
+			Name: commentPRName,
+			Description: "Post one comment on the work item's own open pull request. The text is plain Markdown of " +
+				"at most 4,000 characters.",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"text":{"type":"string",` +
+				`"description":"The comment, plain Markdown of at most 4,000 characters."}},"required":["text"],` +
+				`"additionalProperties":false}`),
+		}
+	},
+	call: callCommentPR,
+}
+
+func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
+	var in struct {
+		Text string `json:"text"`
+	}
+	_ = json.Unmarshal(args, &in)
+	if strings.TrimSpace(in.Text) == "" {
+		return refused("comment_pr: the text is empty; it takes {\"text\": string}."), nil
+	}
+	if n := utf8.RuneCountInString(in.Text); n > commentPRMaxRunes {
+		return refused(fmt.Sprintf("comment_pr: the text is %d characters long, more than %d.", n,
+			commentPRMaxRunes)), nil
+	}
+	if s.runner.Pulls == nil {
+		return refused("comment_pr cannot reach GitHub: no GitHub client is set up."), nil
+	}
+	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if number == 0 {
+		return refused("comment_pr: the work item has no pull request yet."), nil
+	}
+	pr, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
+	if err != nil {
+		return refused("comment_pr could not reach GitHub: " + firstLine(err.Error(), err)), nil
+	}
+	if pr.Merged {
+		return refused(fmt.Sprintf("comment_pr: pull request #%d is merged.", number)), nil
+	}
+	if pr.State != "open" {
+		return refused(fmt.Sprintf("comment_pr: pull request #%d is closed.", number)), nil
+	}
+	// A comment GitHub may already hold must reach the history even when the agent's call is canceled meanwhile.
+	ctx = context.WithoutCancel(ctx)
+	if err := s.runner.Pulls.CreateComment(ctx, s.run.Repo, number, in.Text); err != nil {
+		return refused("comment_pr could not reach GitHub: " + firstLine(err.Error(), err)), nil
+	}
+	at := s.runner.now()
+	entry, err := NewEntry(KindComment, CommentData{PR: number, Text: in.Text, At: formatTime(at)}, at)
+	if err != nil {
+		return ToolResult{}, fmt.Errorf("record comment on PR #%d of run %d: %w", number, s.run.ID, err)
+	}
+	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, s.run.spawnAgent()); err != nil {
+		return ToolResult{}, fmt.Errorf("record comment on PR #%d of run %d: %w", number, s.run.ID, err)
+	}
+	return ToolResult{Text: fmt.Sprintf("Commented on pull request #%d.", number)}, nil
 }
 
 func (r *Runner) trusted(login string) bool {
