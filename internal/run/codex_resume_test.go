@@ -57,8 +57,8 @@ func codexStream(t *testing.T) string {
 }
 
 // resumesThread reports whether args end by resuming thread with the prompt on stdin.
-func resumesThread(args []string, thread string) bool {
-	return len(args) >= 3 && slices.Equal(args[len(args)-3:], []string{"resume", thread, "-"})
+func resumesThread(args []string) bool {
+	return len(args) >= 3 && slices.Equal(args[len(args)-3:], []string{"resume", codexThread, "-"})
 }
 
 func TestRunOnce_ResumesACodexThreadWithTheFinishReminderAndEndsDoneWhenItCallsFinish(t *testing.T) {
@@ -79,7 +79,7 @@ func TestRunOnce_ResumesACodexThreadWithTheFinishReminderAndEndsDoneWhenItCallsF
 	if len(calls) != 2 {
 		t.Fatalf("codex was started %d times, want 2", len(calls))
 	}
-	if !resumesThread(calls[1].args, codexThread) {
+	if !resumesThread(calls[1].args) {
 		t.Errorf("second codex args = %q, want them to end resume %s -", calls[1].args, codexThread)
 	}
 	if calls[1].stdin != reminderPrompt {
@@ -161,7 +161,7 @@ sed -n '$p' '`+stream+`'`)
 	if len(calls) != 2 {
 		t.Fatalf("codex was started %d times, want 2", len(calls))
 	}
-	if !resumesThread(calls[1].args, codexThread) {
+	if !resumesThread(calls[1].args) {
 		t.Errorf("resumed codex args = %q, want them to end resume %s -", calls[1].args, codexThread)
 	}
 	if want := "<person_reply>\nBlue\n</person_reply>"; !strings.Contains(calls[1].stdin, want) {
@@ -266,7 +266,7 @@ esac
 	if len(calls) != 3 {
 		t.Fatalf("codex was started %d times, want 3", len(calls))
 	}
-	if !resumesThread(calls[2].args, codexThread) {
+	if !resumesThread(calls[2].args) {
 		t.Errorf("woken codex args = %q, want them to end resume %s -", calls[2].args, codexThread)
 	}
 	wantResults := resultsIntro + "Station: review\nTitle: Review the label\nOutcome: approved\nBranch: none\n" +
@@ -389,7 +389,7 @@ func TestRetry_ResumesTheFailedCodexRunsThreadWithTheNormalPrompt(t *testing.T) 
 	if len(calls) != 3 {
 		t.Fatalf("codex was started %d times, want 3", len(calls))
 	}
-	if !resumesThread(calls[2].args, codexThread) {
+	if !resumesThread(calls[2].args) {
 		t.Errorf("retry's codex args = %q, want them to end resume %s -", calls[2].args, codexThread)
 	}
 	if calls[2].stdin != calls[0].stdin {
@@ -428,7 +428,7 @@ esac`)
 	if len(calls) != 4 {
 		t.Fatalf("codex was started %d times, want 4", len(calls))
 	}
-	if !resumesThread(calls[3].args, codexThread) {
+	if !resumesThread(calls[3].args) {
 		t.Errorf("reminder's codex args = %q, want them to end resume %s -", calls[3].args, codexThread)
 	}
 	if calls[3].stdin != reminderPrompt {

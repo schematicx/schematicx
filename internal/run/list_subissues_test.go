@@ -42,13 +42,12 @@ func subtaskCommit(n int) string {
 	return fmt.Sprintf("git -c user.name=t -c user.email=t commit -q --allow-empty -m 'Build it' -m 'Subtask: #%d'", n)
 }
 
-func labelled(sub map[string]any, labels ...string) map[string]any {
+func labelled(sub map[string]any, labels ...string) {
 	var wire []map[string]any
 	for _, l := range labels {
 		wire = append(wire, map[string]any{"name": l})
 	}
 	sub["labels"] = wire
-	return sub
 }
 
 func TestListSubissues_AnswersEachSubIssuesProgressInGitHubsOrder(t *testing.T) {

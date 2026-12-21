@@ -42,7 +42,7 @@ func runOnce(t *testing.T, r *run.Runner) {
 func assertAtWaitStation(t *testing.T, f fixture) {
 	t.Helper()
 	want := []visit{{Station: "build", Number: 1, Status: run.Done, Next: "merge"}}
-	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 	if d := detail(t, f.store); d.Item.Station != "merge" || d.WaitFor != run.WaitPRMerged {
