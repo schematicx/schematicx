@@ -100,7 +100,7 @@ func stateOf(item store.WorkItemRun) state {
 	case run.Running, run.Queued:
 		return stateRunning
 	case run.Waiting:
-		if r.WaitsOnSpawns {
+		if r.WaitsOnSpawns && item.AskingStation == "" {
 			return stateRunning
 		}
 		return stateWaitingOnPerson
