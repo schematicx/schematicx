@@ -1,6 +1,7 @@
 package run_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -69,5 +70,86 @@ func TestMergePR_AnswersWhenReadingAGateHangs(t *testing.T) {
 				t.Errorf("merges asked = %v, want none", puts)
 			}
 		})
+	}
+}
+
+// lostMergeFixture is a checks fixture whose GitHub never answers the merge of PR #5, ending it as lost says, and whose
+// GitHub requests each give up after 50ms.
+func lostMergeFixture(t *testing.T, lost lostMerge) (fixture, *mergeGitHub) {
+	t.Helper()
+	gh := &mergeGitHub{mergeLost: lost}
+	f := checksFixture(t, gh, time.Minute)
+	f.runner.GitHubRequestTimeout = 50 * time.Millisecond
+	return f, gh
+}
+
+func TestMergePR_ReportsMergedWhenTheMergeWentThroughButItsAnswerWasLost(t *testing.T) {
+	// Given GitHub merges pull request #5 but never answers the merge request
+	f, gh := lostMergeFixture(t, mergeApplied)
+
+	// When the agent calls merge_pr
+	answer := callMergePR(t, f, 5, "{}")
+
+	// Then it answers that #5 merged, having read the pull request after asking for the merge
+	want := "Merged pull request #5 by squash; its branch is kept. Now call finish."
+	if answer.IsError || answer.Text != want {
+		t.Errorf("answer = %+v, want %q", answer, want)
+	}
+	requests := gh.recorded()
+	put := slices.Index(requests, "PUT /repos/acme/widgets/pulls/5/merge?")
+	if put < 0 || !slices.Contains(requests[put+1:], "GET /repos/acme/widgets/pulls/5?") {
+		t.Errorf("requests = %v, want a GET of pull request #5 after its merge", requests)
+	}
+}
+
+func TestMergePR_ReportsStillOpenWhenTheMergeRequestHangs(t *testing.T) {
+	// Given GitHub never answers the merge request of pull request #5 and does not merge it
+	f, _ := lostMergeFixture(t, mergeIgnored)
+
+	// When the agent calls merge_pr
+	answer := callMergePR(t, f, 5, "{}")
+
+	// Then it refuses, saying #5 was not merged and is still open, and that merge_pr may be called again
+	want := "pull request #5 was not merged: GitHub gave no answer to the merge within 50ms, and the pull request is " +
+		"still open. Call merge_pr again. Do not work around this."
+	if !answer.IsError || answer.Text != want {
+		t.Errorf("answer = %+v, want an error %q", answer, want)
+	}
+}
+
+func TestMergePR_ReportsClosedWhenTheMergeRequestHangsAndThePullRequestWasClosed(t *testing.T) {
+	// Given GitHub never answers the merge request of pull request #5, which is then closed without merging
+	f, _ := lostMergeFixture(t, mergeClosed)
+
+	// When the agent calls merge_pr
+	answer := callMergePR(t, f, 5, "{}")
+
+	// Then it refuses, saying #5 was closed without merging
+	want := "pull request #5 was not merged: GitHub gave no answer to the merge within 50ms, and the pull request is " +
+		"closed without merging"
+	if !answer.IsError || !strings.Contains(answer.Text, want) {
+		t.Errorf("answer = %+v, want an error containing %q", answer, want)
+	}
+}
+
+func TestMergePR_ReportsTheMergeStateUnreadWhenTheMergeAndTheReadAfterItHang(t *testing.T) {
+	// Given GitHub answers neither the merge of pull request #5 nor any read of it after the merge
+	f, gh := lostMergeFixture(t, mergeIgnored)
+	gh.hangsAfterMerge = map[string]bool{"/repos/acme/widgets/pulls/5": true}
+
+	// When the agent calls merge_pr
+	start := time.Now()
+	answer := callMergePR(t, f, 5, "{}")
+	took := time.Since(start)
+
+	// Then it refuses within a second, saying the merge state could not be read and merge_pr may be called again
+	if took > time.Second {
+		t.Errorf("merge_pr took %s, want under a second", took)
+	}
+	want := "pull request #5 may not be merged: GitHub gave no answer to the merge within 50ms, and its merge state " +
+		"could not be read: the request for pull request #5 got no answer within 50ms. Call merge_pr again, which " +
+		"reads the merge state first. Do not work around this."
+	if !answer.IsError || answer.Text != want {
+		t.Errorf("answer = %+v, want an error %q", answer, want)
 	}
 }
