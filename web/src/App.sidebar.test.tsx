@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { fakeApi } from "./fixtures/fakeApi";
 import { parseRoute } from "./router";
+import { FakeMediaQueryList } from "./test/fakeMediaQueryList";
 
 afterEach(() => {
   cleanup();
@@ -170,18 +171,14 @@ describe("the sidebar layout", () => {
 
   describe("on a narrow viewport", () => {
     // The narrow-viewport media query, whose `matches` a test flips with a `change` event as a resized browser does.
-    let narrowQuery: EventTarget & { matches: boolean; media: string };
+    let narrowQuery: FakeMediaQueryList;
     const viewport = (narrow: boolean) => {
-      narrowQuery = Object.assign(new EventTarget(), { matches: narrow, media: "(max-width: 767.98px)", onchange: null });
-      vi.spyOn(window, "matchMedia").mockImplementation(
-        (media: string) =>
-          (media === narrowQuery.media ? narrowQuery : Object.assign(new EventTarget(), { matches: false, media, onchange: null })) as unknown as MediaQueryList,
-      );
+      narrowQuery = new FakeMediaQueryList("(max-width: 767.98px)", narrow);
+      vi.spyOn(window, "matchMedia").mockImplementation((media: string) => (media === narrowQuery.media ? narrowQuery : new FakeMediaQueryList(media, false)));
     };
     const resize = (narrow: boolean) =>
       act(() => {
-        narrowQuery.matches = narrow;
-        narrowQuery.dispatchEvent(new Event("change"));
+        narrowQuery.flip(narrow);
       });
     const stored = () => ({ collapsed: localStorage.getItem("factorySideC"), width: localStorage.getItem("factorySideW3") });
 
@@ -376,7 +373,7 @@ describe("the sidebar layout", () => {
       it("Given the drawer open and the search field focused with text When Escape is pressed once Then the drawer closes and focus is on the Expand button", async () => {
         // Given
         await openDrawer();
-        const field = screen.getByTestId("search-input") as HTMLInputElement;
+        const field = screen.getByTestId<HTMLInputElement>("search-input");
         field.focus();
         fireEvent.change(field, { target: { value: "Refund" } });
 

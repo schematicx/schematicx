@@ -27,7 +27,10 @@ function whenRendered(selector: string): Promise<HTMLElement> {
   return new Promise((resolve) => {
     const find = () => rootElement.querySelector<HTMLElement>(selector);
     const now = find();
-    if (now) return resolve(now);
+    if (now) {
+      resolve(now);
+      return;
+    }
     const observer = new MutationObserver(() => {
       const found = find();
       if (!found) return;
@@ -45,14 +48,15 @@ function paste(input: HTMLInputElement, text: string) {
 }
 
 async function signInThroughTheDom() {
-  const input = (await whenRendered('[data-testid="token-input"]')) as HTMLInputElement;
+  const input = await whenRendered('[data-testid="token-input"]');
+  if (!(input instanceof HTMLInputElement)) throw new Error("the token field is not an input");
   paste(input, SAMPLE_PASTED_TOKEN);
   (await whenRendered('[data-testid="token-continue"]')).click();
 }
 
 // A draft kept from an earlier visit, as a person who edited and reloaded has it: `draft=<name>`, or `draft-dropped`.
 function keepDraft(route: Route) {
-  const scene = route.flags.has("draft-dropped") ? "draft-dropped" : route.params.draft;
+  const scene = route.flags.has("draft-dropped") ? "draft-dropped" : route.params['draft'];
   const kept = scene !== undefined && Object.hasOwn(KEPT_DRAFTS, scene) ? KEPT_DRAFTS[scene] : undefined;
   if (kept) writeKeptDraft(kept.factory, { version: 1, base: { stations: kept.base }, draft: { stations: kept.draft }, positions: {} });
 }
@@ -75,7 +79,7 @@ function show() {
   }
   shown = route;
   // A step can type into the page the hashchange replaces, so the new page's same field takes the focus it had.
-  const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.testid : undefined;
+  const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset['testid'] : undefined;
   root?.unmount();
   root = createRoot(rootElement);
   keepDraft(route);
@@ -84,7 +88,7 @@ function show() {
     <StrictMode>{allow !== null ? <AllowFixture state={allow} /> : <App api={fakeApi(route, scenes, { overviewWorld, pageStart })} />}</StrictMode>,
   );
   if (focused !== undefined) void whenRendered(`[data-testid="${focused}"]`).then((field) => field.focus());
-  const state = route.params.state;
+  const state = route.params['state'];
   if (route.page === "token" && state !== undefined && SIGN_IN_STATES.includes(state)) void signInThroughTheDom();
 }
 

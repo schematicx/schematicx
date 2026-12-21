@@ -110,7 +110,7 @@ function toWorkItem(wire: WorkItemWire, factory: FactoryWire | undefined): WorkI
   if (wire.waitingPr !== undefined) workItem.waitingPr = wire.waitingPr;
   if (wire.failReason !== undefined) workItem.failReason = wire.failReason;
   if (wire.spawnStations !== undefined) workItem.waitingOnSpawns = wire.spawnStations;
-  if (held) workItem.blockers = wire.blockers;
+  if (held) workItem.blockers = wire.blockers ?? [];
   return workItem;
 }
 

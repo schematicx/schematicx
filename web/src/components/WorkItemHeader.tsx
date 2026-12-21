@@ -13,11 +13,11 @@ interface Props {
   workItem: WorkItem;
   stations: StationInfo[];
   /** The agent whose page this is; absent on the work item's overview. */
-  agent?: AgentView;
+  agent?: AgentView | undefined;
   /** Each new value focuses the page title once. The mount value counts as handled. */
   focusTitle?: number;
   /** The work item's own floor; with onFloor, its button shows on the right of the title row on the overview. */
-  floor?: { key: string; name: string };
+  floor?: { key: string; name: string } | undefined;
   onFloor?: (key: string) => void;
 }
 

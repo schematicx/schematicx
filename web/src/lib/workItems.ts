@@ -107,7 +107,9 @@ function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): Cha
         { kind: "tools", tools: [{ name: `Commented on PR #${entry.pr}`, arg: "", detail: "", state: "ok" }] },
         { kind: "message", text: entry.text },
       ];
-    default:
+    case "message":
+    case "report":
+    case "tools":
       return entry;
   }
 }

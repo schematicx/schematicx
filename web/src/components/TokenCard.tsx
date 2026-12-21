@@ -1,8 +1,8 @@
 import { useId, useState } from 'react';
-import type { ChangeEvent, FormEvent } from 'react';
+import type { ChangeEvent, SubmitEvent } from 'react';
 import { Logo, Wordmark } from './Brand';
 
-export const TOKEN_STATES = ['empty', 'wrong', 'locked', 'offline'] as const;
+const TOKEN_STATES = ['empty', 'wrong', 'locked', 'offline'] as const;
 export type TokenState = (typeof TOKEN_STATES)[number];
 
 export interface TokenCardProps {
@@ -11,7 +11,7 @@ export interface TokenCardProps {
   onValueChange?: (value: string) => void;
   onSubmit?: (value: string) => void;
   /** Minutes until the next attempt is allowed, shown in the locked message. */
-  lockedMinutes?: number;
+  lockedMinutes?: number | undefined;
 }
 
 function message(state: TokenState, lockedMinutes: number): string | undefined {
@@ -22,7 +22,7 @@ function message(state: TokenState, lockedMinutes: number): string | undefined {
       return `Too many attempts. Try again in ${lockedMinutes} ${lockedMinutes === 1 ? 'minute' : 'minutes'}.`;
     case 'offline':
       return 'The server could not be reached. Try again.';
-    default:
+    case 'empty':
       return undefined;
   }
 }
@@ -41,7 +41,7 @@ export function TokenCard({ state = 'empty', value, onValueChange, onSubmit, loc
     onValueChange?.(e.target.value);
   }
 
-  function submit(e: FormEvent<HTMLFormElement>) {
+  function submit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!locked) onSubmit?.(token);
   }

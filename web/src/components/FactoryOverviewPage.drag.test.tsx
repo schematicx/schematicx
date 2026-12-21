@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
+import type { Fetcher } from "../api";
 import { stationFiles } from "../fixtures/oldDefinitions";
 import type { FloorSnapshot } from "../issueTypes";
 import { FactoryOverviewPage } from "./FactoryOverviewPage";
@@ -9,17 +10,17 @@ setupOverview();
 
 describe("Factory overview station dragging", () => {
   const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
-  const puts = (fetcher: typeof fetch) =>
-    (fetcher as unknown as Mock).mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PUT");
+  const puts = (fetcher: Mock<Fetcher>) =>
+    fetcher.mock.calls.filter(([, init]) => init?.method === "PUT");
   const fetcherWith = (putStatuses: number[]) => {
     let call = 0;
-    return vi.fn((url: string, init?: RequestInit) => {
+    return vi.fn<Fetcher>((url: string, init?: RequestInit) => {
       if (init?.method === "PUT") return json({}, putStatuses[Math.min(call++, putStatuses.length - 1)]);
       if (init?.method === "DELETE") return json({});
       return url.endsWith("/layout") ? json({ pos: {}, lines: {} }) : json(stationFiles("core")!);
-    }) as unknown as typeof fetch;
+    });
   };
-  const mountDrag = (fetcher: typeof fetch, editing: boolean) => {
+  const mountDrag = (fetcher: Fetcher, editing: boolean) => {
     render(<FactoryOverviewPage snapshot={worldSnapshot(["overview"])} onSelect={vi.fn()} factoryKey="core" factoryName="Core" api={apiOf(fetcher)} />);
     if (editing) fireEvent.click(screen.getByTestId("edit-floor"));
   };
@@ -50,7 +51,7 @@ describe("Factory overview station dragging", () => {
     await waitFor(() => expect(puts(fetcher)).toHaveLength(1));
     const [url, init] = puts(fetcher)[0]!;
     expect(url).toBe("/api/factories/core/layout/pos/review");
-    expect((init as RequestInit).body).toBe(JSON.stringify([left + 60, top + 30]));
+    expect(init!.body).toBe(JSON.stringify([left + 60, top + 30]));
   });
 
   it("Given a card drag in progress When Done editing is clicked and the mouse moves again Then the card stays put", () => {
@@ -85,7 +86,7 @@ describe("Factory overview station dragging", () => {
 
     // Then
     await waitFor(() => expect(puts(fetcher)).toHaveLength(1));
-    expect((puts(fetcher)[0]![1] as RequestInit).body).toBe(JSON.stringify([left, top + 180]));
+    expect(puts(fetcher)[0]![1]!.body).toBe(JSON.stringify([left, top + 180]));
   });
 
   it("Given edit mode When a press moves under 3px Then the station is selected and no PUT is sent", () => {
@@ -178,8 +179,8 @@ describe("Factory overview station dragging", () => {
 
     // Then
     await waitFor(() => expect(screen.queryByTestId("fe-position-error")).toBeNull());
-    const retried = puts(fetcher).slice(2).map(([url, init]) => [url, (init as RequestInit).body]);
-    expect(retried).toEqual(expect.arrayContaining(puts(fetcher).slice(0, 2).map(([url, init]) => [url, (init as RequestInit).body])));
+    const retried = puts(fetcher).slice(2).map(([url, init]) => [url, init!.body]);
+    expect(retried).toEqual(expect.arrayContaining(puts(fetcher).slice(0, 2).map(([url, init]) => [url, init!.body])));
   });
 
   it("Given a failed save When Reset layout succeeds Then the error and Retry go and no further PUT is sent", async () => {
@@ -218,17 +219,20 @@ describe("Factory overview station dragging", () => {
       const live = base();
       return { ...live, stations: [...live.stations, { name: "station-1", title: "Station 1", agent: true }] };
     };
-    const mountWithDraftStation = async (fetcher: typeof fetch) => {
+    const mountWithDraftStation = async (fetcher: Fetcher) => {
       const view = render(<FactoryOverviewPage snapshot={base()} onSelect={vi.fn()} factoryKey="core" factoryName="Core" api={apiOf(fetcher)} />);
       fireEvent.click(screen.getByTestId("edit-floor"));
-      await waitFor(() => expect((screen.getByTestId("fe-add") as HTMLButtonElement).disabled).toBe(false));
+      await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-add").disabled).toBe(false));
       fireEvent.click(screen.getByTestId("fe-add"));
       const again = (snapshot: FloorSnapshot) =>
         view.rerender(<FactoryOverviewPage snapshot={snapshot} onSelect={vi.fn()} factoryKey="core" factoryName="Core" api={apiOf(fetcher)} />);
       return again;
     };
 
-    const keptPositions = () => JSON.parse(localStorage.getItem("factoryDraft.core")!).positions as unknown;
+    const keptPositions = (): unknown => {
+      const kept: unknown = JSON.parse(localStorage.getItem("factoryDraft.core")!);
+      return typeof kept === "object" && kept !== null && "positions" in kept ? kept.positions : undefined;
+    };
 
     it("Given an added station dragged 60px right and 30px down When the page is rendered again in edit mode Then its card is at the dragged spot", async () => {
       // Given
@@ -330,7 +334,7 @@ describe("Factory overview station dragging", () => {
       await waitFor(() => expect(puts(fetcher)).toHaveLength(1));
       const [url, init] = puts(fetcher)[0]!;
       expect(url).toBe("/api/factories/core/layout/pos/station-1");
-      expect((init as RequestInit).body).toBe(JSON.stringify([left + 60, top + 30]));
+      expect(init!.body).toBe(JSON.stringify([left + 60, top + 30]));
     });
 
     it("Given a dragged draft station that appeared live When the snapshot updates again Then no second PUT is sent", async () => {
@@ -367,7 +371,7 @@ describe("Factory overview station dragging", () => {
       const showSnapshot = await mountWithDraftStation(fetcher);
       drag("station-1", 60, 30);
       fireEvent.click(screen.getByTestId("fe-reset-layout"));
-      await waitFor(() => expect((screen.getByTestId("fe-reset-layout") as HTMLButtonElement).disabled).toBe(true));
+      await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-reset-layout").disabled).toBe(true));
 
       // When
       showSnapshot(goneLive());

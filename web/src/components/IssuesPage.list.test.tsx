@@ -44,7 +44,7 @@ describe("IssuesPage", () => {
     show([]);
 
     // Then
-    expect((screen.getByTestId("issues-search") as HTMLInputElement).placeholder).toBe("Search work items");
+    expect(screen.getByTestId<HTMLInputElement>("issues-search").placeholder).toBe("Search work items");
   });
 
   it("Given the page When rendered Then the filter row holds the search, Status: Needs you, Floor: All, Station: All and the Sort button last", () => {
@@ -461,7 +461,7 @@ describe("IssuesPage held rows", () => {
 
     // Then
     const lines = Array.from(document.querySelectorAll(".is-sub")).map((el) => el.textContent);
-    expect([sub("t7"), lines.filter((line) => line!.endsWith(" · "))]).toEqual(["Triage", []]);
+    expect([sub("t7"), lines.filter((line) => line.endsWith(" · "))]).toEqual(["Triage", []]);
   });
 
   it("Given a held work item with a held reason When All shows Then its dot is the lime need dot", () => {

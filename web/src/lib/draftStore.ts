@@ -16,15 +16,15 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 
 const isStationFile = (value: unknown): value is StationFile =>
   isObject(value) &&
-  typeof value.name === "string" &&
-  typeof value.path === "string" &&
-  isObject(value.frontMatter) &&
-  typeof value.prompt === "string" &&
-  typeof value.raw === "string";
+  typeof value['name'] === "string" &&
+  typeof value['path'] === "string" &&
+  isObject(value['frontMatter']) &&
+  typeof value['prompt'] === "string" &&
+  typeof value['raw'] === "string";
 
 // Fields beside stations are ignored, so a draft stored before a field was dropped (such as helpers) still loads.
 const isStationFiles = (value: unknown): value is StationFiles =>
-  isObject(value) && Array.isArray(value.stations) && value.stations.every(isStationFile);
+  isObject(value) && Array.isArray(value['stations']) && value['stations'].every(isStationFile);
 
 const isPoint = (value: unknown): value is [number, number] =>
   Array.isArray(value) && value.length === 2 && value.every((n) => typeof n === "number" && Number.isFinite(n));
@@ -42,9 +42,9 @@ export function readKeptDraft(factoryKey: string): KeptDraft | null {
   } catch {
     return null;
   }
-  if (!isObject(value) || value.version !== 1) return null;
-  if (!isStationFiles(value.base) || !isStationFiles(value.draft) || !isPositions(value.positions)) return null;
-  return { version: 1, base: { stations: value.base.stations }, draft: { stations: value.draft.stations }, positions: value.positions };
+  if (!isObject(value) || value['version'] !== 1) return null;
+  if (!isStationFiles(value['base']) || !isStationFiles(value['draft']) || !isPositions(value['positions'])) return null;
+  return { version: 1, base: { stations: value['base'].stations }, draft: { stations: value['draft'].stations }, positions: value['positions'] };
 }
 
 export function writeKeptDraft(factoryKey: string, entry: KeptDraft): void {

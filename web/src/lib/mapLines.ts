@@ -20,7 +20,7 @@ export interface Elbow {
 
 const NORMAL: Record<LayoutSide, [number, number]> = { l: [-1, 0], r: [1, 0], t: [0, -1], b: [0, 1] };
 const GAP = 18;
-export const PAIR_OFFSET = 11;
+const PAIR_OFFSET = 11;
 
 export function anchor(n: Rect, a: LayoutEnd): Pt {
   switch (a.side) {

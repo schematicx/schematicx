@@ -13,12 +13,12 @@ interface Sent {
 const fakeServer = (saved: FactoryLayout | null, refused: string[] = []) => {
   const sent: Sent[] = [];
   const fetcher = ((input: string, init?: RequestInit) => {
-    const path = String(input);
+    const path = input;
     const method = init?.method ?? "GET";
     if (method === "GET") {
       return Promise.resolve(saved ? new Response(JSON.stringify(saved)) : new Response("", { status: 404 }));
     }
-    sent.push({ method, path, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+    sent.push({ method, path, ...(typeof init?.body === "string" ? { body: JSON.parse(init.body) } : {}) });
     return Promise.resolve(new Response("", { status: refused.includes(method) ? 500 : 200 }));
   }) as Fetcher;
   return { api: createApi(fetcher), sent };
@@ -161,7 +161,7 @@ describe("useFactoryLayout draft positions", () => {
     act(() => hook.result.current.setDraftPos({ core: { fix: [30, 40] } }));
 
     // Then
-    await waitFor(() => expect(hook.result.current.layout?.pos.fix).toEqual([30, 40]));
+    await waitFor(() => expect(hook.result.current.layout?.pos['fix']).toEqual([30, 40]));
     await waitFor(() =>
       expect(hook.sent).toEqual([
         { method: "PUT", path: "/api/factories/core/layout/pos/fix", body: [10, 20] },
@@ -201,7 +201,7 @@ describe("useFactoryLayout leaving edit mode", () => {
     hook.rerender({ editing: false });
 
     // Then
-    expect(hook.result.current.layout?.pos.plan).toEqual([1102, 259]);
+    expect(hook.result.current.layout?.pos['plan']).toEqual([1102, 259]);
     expect(hook.result.current.failedNames).toEqual([]);
   });
 
@@ -251,7 +251,7 @@ describe("useFactoryLayout leaving edit mode", () => {
     });
 
     // Then
-    expect(hook.result.current.layout?.pos.plan).toEqual([1102, 259]);
+    expect(hook.result.current.layout?.pos['plan']).toEqual([1102, 259]);
     expect(hook.result.current.failedNames).toEqual([]);
   });
 
@@ -277,7 +277,7 @@ describe("useFactoryLayout leaving edit mode", () => {
     });
 
     // Then
-    await waitFor(() => expect(hook.result.current.layout?.pos.plan).toEqual([1252, 379]));
+    await waitFor(() => expect(hook.result.current.layout?.pos['plan']).toEqual([1252, 379]));
     expect(hook.result.current.failedNames).toEqual([]);
   });
 });

@@ -189,7 +189,7 @@ describe("Activity across floors", () => {
     expect(screen.getByTestId("activity-floor").getAttribute("aria-label")).toBe("Floor bugs");
     expect(screen.getByTestId("activity-event").getAttribute("aria-label")).toBe("Event 2 kinds");
     expect(screen.getByTestId("activity-period").getAttribute("aria-label")).toBe("Period: 30d");
-    expect((screen.getByTestId("activity-search") as HTMLInputElement).value).toBe("crash");
+    expect(screen.getByTestId<HTMLInputElement>("activity-search").value).toBe("crash");
     expect(screen.queryByTestId("breadcrumb")).toBeNull();
   });
 
@@ -262,7 +262,7 @@ describe("Activity across floors", () => {
     await clickRow();
     await openFromSearch("#140", "search-result-C-140");
     await waitFor(() => expect(opened("C-140 Export invoices as CSV")).toBe(true));
-    (document.activeElement as HTMLElement | null)?.blur();
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 
     // When
     fireEvent.keyDown(document.body, { key: "Escape" });
@@ -454,7 +454,7 @@ describe("Activity across floors", () => {
 
     // Then
     expect(kindsShown()).toEqual(["fail", "need"]);
-    expect(screen.getAllByTestId("activity-row").map((r) => r.querySelector(".ac-floor")!.textContent!.replace(/^\d+/, ""))).toEqual(["bugs", "bugs"]);
+    expect(screen.getAllByTestId("activity-row").map((r) => r.querySelector(".ac-floor")!.textContent.replace(/^\d+/, ""))).toEqual(["bugs", "bugs"]);
     expect(barTotal()).toBe(2);
   });
 
@@ -513,7 +513,7 @@ describe("Activity across floors", () => {
     // Given
     window.location.hash = "#activity";
     await mountWorld(SEARCHED);
-    const input = screen.getByTestId("activity-search") as HTMLInputElement;
+    const input = screen.getByTestId<HTMLInputElement>("activity-search");
     input.focus();
     const entries = window.history.length;
     const seen: { focused: boolean; rows: number }[] = [];
@@ -540,7 +540,7 @@ describe("Activity across floors", () => {
     await mountWorld(SEARCHED);
 
     // Then
-    expect((screen.getByTestId("activity-search") as HTMLInputElement).value).toBe("invoices");
+    expect(screen.getByTestId<HTMLInputElement>("activity-search").value).toBe("invoices");
     expect(rowIds()).toEqual(["C-140", "C-140", "C-140"]);
   });
 

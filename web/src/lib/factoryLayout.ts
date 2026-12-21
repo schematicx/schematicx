@@ -15,19 +15,19 @@ function endOf(v: unknown): LayoutEnd | undefined {
 }
 
 function shapeOf(v: unknown): LineShape | null {
-  if (!isRecord(v) || !Array.isArray(v.c) || !v.c.every(isPoint)) return null;
-  const a0 = endOf(v.a0);
-  const a1 = endOf(v.a1);
-  return { c: v.c.map(([x, y]) => [x, y] as [number, number]), ...(a0 ? { a0 } : {}), ...(a1 ? { a1 } : {}) };
+  if (!isRecord(v) || !Array.isArray(v['c']) || !v['c'].every(isPoint)) return null;
+  const a0 = endOf(v['a0']);
+  const a1 = endOf(v['a1']);
+  return { c: v['c'].map(([x, y]) => [x, y] as [number, number]), ...(a0 ? { a0 } : {}), ...(a1 ? { a1 } : {}) };
 }
 
 /** Keeps the well-formed entries of a layout answer; anything else is dropped. */
 export function layoutFrom(body: unknown): FactoryLayout {
   const layout: FactoryLayout = { pos: {}, lines: {} };
   if (!isRecord(body)) return layout;
-  if (isRecord(body.pos)) for (const [name, p] of Object.entries(body.pos)) if (isPoint(p)) layout.pos[name] = [p[0], p[1]];
-  if (isRecord(body.lines)) {
-    for (const [key, v] of Object.entries(body.lines)) {
+  if (isRecord(body['pos'])) for (const [name, p] of Object.entries(body['pos'])) if (isPoint(p)) layout.pos[name] = [p[0], p[1]];
+  if (isRecord(body['lines'])) {
+    for (const [key, v] of Object.entries(body['lines'])) {
       const shape = shapeOf(v);
       if (shape) layout.lines[key] = shape;
     }

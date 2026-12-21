@@ -25,7 +25,7 @@ export function AllowPage({ api, request, redirect }: AllowPageProps) {
   useEffect(() => {
     if (request === undefined) return;
     let current = true;
-    api
+    void api
       .getOAuthRequest(request)
       .catch((): OAuthRequestResult => ({ kind: "offline" }))
       .then((result) => current && setLoaded(result));

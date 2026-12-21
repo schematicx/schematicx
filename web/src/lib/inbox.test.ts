@@ -18,7 +18,7 @@ describe("inboxItems", () => {
     const items = inboxItems(tickets);
 
     // Then
-    expect(items.map((i) => i.workItem.number).sort()).toEqual([1, 2]);
+    expect(items.map((i) => i.workItem.number!).sort((a, b) => a - b)).toEqual([1, 2]);
   });
 
   it("Given a closed ticket whose station is failed When the items are derived Then it is not listed", () => {
@@ -206,7 +206,7 @@ describe("inboxItems", () => {
     const items = inboxItems(tickets, "prorate");
 
     // Then
-    expect(items.map((i) => [i.factory, i.workItem.number]).sort()).toEqual([["bugs", 57], ["core", 1]]);
+    expect(items.toSorted((a, b) => a.factory.localeCompare(b.factory)).map((i) => [i.factory, i.workItem.number])).toEqual([["bugs", 57], ["core", 1]]);
   });
 
   it.each([

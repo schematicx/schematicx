@@ -50,7 +50,10 @@ export function snapshotStreams(fetcher: Fetcher, opened: FakeEventStream[] = []
     void Promise.resolve()
       .then(() => fetcher(path))
       .then(async (response) => {
-        if (!response.ok) return stream.fail();
+        if (!response.ok) {
+          stream.fail();
+          return;
+        }
         stream.emit("work-items", await response.json());
       })
       .catch(() => stream.fail());

@@ -27,7 +27,7 @@ interface Props {
   /** The work items of every floor. */
   workItems: FactoryWorkItem[];
   /** The GitHub owner shown under the factory name; absent until the session says it. */
-  organisation?: string;
+  organisation?: string | undefined;
   width: number;
   collapsed: boolean;
   /** Shown as a drawer over the page, without the resize handle, so its width cannot change or be stored. */
@@ -79,7 +79,7 @@ interface SearchProps {
   onOpenFloor: (key: string) => void;
   onOpenWorkItem: (key: string, id: string) => void;
   initialFind: string;
-  onFind?: (text: string) => void;
+  onFind?: ((text: string) => void) | undefined;
   drawer: boolean;
 }
 

@@ -32,7 +32,7 @@ const READ = toolsIn("read");
 const WRITE = toolsIn("write");
 
 /** Where each state of the brief starts. */
-export const STATE_START: Record<AllowState, Start> = {
+const STATE_START: Record<AllowState, Start> = {
   none: { level: null, names: [], advanced: false },
   read: { level: "read", names: READ, advanced: false },
   "read-some-write": { level: null, names: [...READ, "retry", "reply"], advanced: true },
@@ -124,7 +124,7 @@ export interface AllowCardProps {
   /** The time the request is shown, for the expiry date. */
   now: number;
   /** Resolves whether the answer was taken; the end page shows only then. Without it every answer is taken. */
-  onAnswer?: (answer: AllowAnswer) => Promise<boolean>;
+  onAnswer?: ((answer: AllowAnswer) => Promise<boolean>) | undefined;
 }
 
 /** What the owner chose: a refusal, or the connection's name, tools and days. */
@@ -159,7 +159,7 @@ function AddMenu({ names, onAdd, onClose }: { names: string[]; onAdd: (name: str
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const away = (e: MouseEvent) => {
-      if (ref.current && !ref.current.parentElement?.contains(e.target as Node)) onClose();
+      if (ref.current && !(e.target instanceof Node && ref.current.parentElement?.contains(e.target))) onClose();
     };
     const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("mousedown", away);

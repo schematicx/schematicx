@@ -41,8 +41,8 @@ export interface FinalStation {
 export interface StationView {
   state: StationState;
   runs?: number;
-  session?: string;
-  startedAt?: number;
+  session?: string | undefined;
+  startedAt?: number | undefined;
 }
 
 /** An agent's state; `queued` is a spawn waiting for a working slot. */
@@ -100,7 +100,7 @@ export interface WorkItem {
   /** The external tickets the work item stands for; empty for one started without an issue. */
   links: WorkItemLink[];
   /** The issue number; absent for a work item without an issue. */
-  number?: number;
+  number?: number | undefined;
   title: string;
   repo: string;
   /** Station names in route order, from the factory definition. */

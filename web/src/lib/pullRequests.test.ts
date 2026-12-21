@@ -333,7 +333,7 @@ describe("searchPullRequests", () => {
     const numbers = found("  ");
 
     // Then
-    expect(numbers.sort()).toEqual([141, 58].sort());
+    expect(numbers.sort((a, b) => a - b)).toEqual([58, 141]);
   });
 });
 

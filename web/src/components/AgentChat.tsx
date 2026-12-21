@@ -18,7 +18,7 @@ export interface AgentChatProps {
   /** The live stream dropped and the page is polling. */
   offline?: boolean;
   /** Scroll the output to this many pixels on mount instead of following the bottom. */
-  scrollTo?: number;
+  scrollTo?: number | undefined;
   onRetry?: () => void;
   /** The last Retry did not reach the server. */
   retryFailed?: boolean;
@@ -26,7 +26,7 @@ export interface AgentChatProps {
    * Sends the person's reply to the shown agent, the current one or a spawned one that asked them; resolves to why it
    * was not sent, or null once it was. A spawned agent that did not ask is given none.
    */
-  onReply?: (text: string) => Promise<string | null>;
+  onReply?: ((text: string) => Promise<string | null>) | undefined;
 }
 
 function ToolRow({ tool, testid }: { tool: ToolCall; testid: string }) {
@@ -49,7 +49,7 @@ function ToolRow({ tool, testid }: { tool: ToolCall; testid: string }) {
 type HandoffEntry = Extract<ChatEntry, { kind: 'handoff' }>;
 
 /** Where the chat's agent started from: the previous agent's summary, its outcome and the agents before it. */
-function HandoffBox({ entry, from, href }: { entry: HandoffEntry; from?: string; href?: string }) {
+function HandoffBox({ entry, from, href }: { entry: HandoffEntry; from?: string | undefined; href?: string | undefined }) {
   return (
     <div className="ch-box" data-testid="work-item-handoff">
       <div className="ch-box-row">
@@ -71,7 +71,7 @@ interface EntryProps {
   entry: ChatEntry;
   station: string;
   n: number;
-  onRetry?: () => void;
+  onRetry?: (() => void) | undefined;
   /** A failed entry offers Retry; a spawned agent's failure has none, since only the main line runs again. */
   retryable: boolean;
   handoff: { from?: string; href?: string };

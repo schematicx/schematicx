@@ -4,6 +4,12 @@ import type { StationEdge, StationInfo } from "../issueTypes";
 import type { FactoryLayout } from "../types";
 import { CARD_H, CARD_W, stationMap } from "./stationMap";
 
+const point = (text: string): [number, number] => {
+  const [x, y, ...rest] = text.split(",").map(Number);
+  if (x === undefined || y === undefined || rest.length > 0) throw new Error(`not an x,y pair: ${text}`);
+  return [x, y];
+};
+
 const namesInRow = (map: ReturnType<typeof stationMap>, row: number) =>
   map.cards.filter((c) => c.row === row).sort((a, b) => a.col - b.col).map((c) => c.name);
 const station = (name: string, patch: Partial<StationInfo> = {}): StationInfo => ({ name, title: name, agent: true, ...patch });
@@ -268,7 +274,7 @@ describe("stationMap", () => {
     const plain = stationMap(STATIONS, EDGES, FINAL);
     const arrow = (map: ReturnType<typeof stationMap>, from: string, to: string) => map.arrows.find((a) => a.from === from && a.to === to)!;
     const card = (map: ReturnType<typeof stationMap>, name: string) => map.cards.find((c) => c.name === name)!;
-    const points = (d: string) => d.replace(/^M/, "").split(" L").map((s) => s.split(",").map(Number) as [number, number]);
+    const points = (d: string) => d.replace(/^M/, "").split(" L").map(point);
     const moved: FactoryLayout = { pos: { fix: [640, 372] }, lines: {} };
 
     it("Given an empty layout When laid out Then cards and arrows equal the map with no layout", () => {

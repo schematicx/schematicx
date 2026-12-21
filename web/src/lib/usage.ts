@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Api } from "../api";
-import type { UsageFactoryWire, UsageResponse } from "../types";
+import type { MergedPullRequestWire, UsageFactoryWire } from "../types";
 
 /** A station as the page names it: its name in `tokens` and its title. */
 export interface StationInfo {
@@ -40,7 +40,7 @@ export const MIN_LINES = 20;
 /** The days the trend line looks back: each point is drawn from the counted PRs merged in that many days up to it. */
 export type MetricsWindow = 1 | 3 | 7;
 
-export const DEFAULT_WINDOW: MetricsWindow = 3;
+const DEFAULT_WINDOW: MetricsWindow = 3;
 
 export type PresetPeriod = "7d" | "14d" | "30d";
 
@@ -50,7 +50,7 @@ export const PRESETS: { key: PresetPeriod; days: number; words: string }[] = [
   { key: "30d", days: 30, words: "Last 30 days" },
 ];
 
-export const DEFAULT_PERIOD: PresetPeriod = "14d";
+const DEFAULT_PERIOD: PresetPeriod = "14d";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const LONG_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -146,7 +146,7 @@ function trendValue(points: UsagePoint[], line: MetricsLine): number | null {
 }
 
 /** The headline median of PRs: tokens per 100 lines, each PR weighed by its lines, PRs under `MIN_LINES` left out. */
-export function usageMedian(points: UsagePoint[]): number | null {
+function usageMedian(points: UsagePoint[]): number | null {
   return weightedMedian(points.filter((p) => p.pr.changedLines >= MIN_LINES).map((p) => ({ value: p.value, weight: p.pr.changedLines })));
 }
 
@@ -195,7 +195,7 @@ export function rangeLabel(range: UsageRange): string {
 export const dayKey = isoDay;
 
 /** The month of a day as `YYYY-MM`. */
-export function monthOf(ms: number): string {
+function monthOf(ms: number): string {
   return isoDay(ms).slice(0, 7);
 }
 
@@ -497,34 +497,35 @@ const isString = (value: unknown): value is string => typeof value === "string";
 const isNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const isNullOr = (value: unknown, is: (v: unknown) => boolean) => value === null || is(value);
 
-function isFactoryWire(value: unknown): boolean {
-  return isObject(value) && isString(value.key) && isString(value.name) && isString(value.letter) && Array.isArray(value.stations) && value.stations.every(isString);
+function isFactoryWire(value: unknown): value is UsageFactoryWire {
+  return isObject(value) && isString(value['key']) && isString(value['name']) && isString(value['letter']) && Array.isArray(value['stations']) && value['stations'].every(isString);
 }
 
-function isPullRequestWire(value: unknown): boolean {
+function isPullRequestWire(value: unknown): value is MergedPullRequestWire {
   return (
     isObject(value) &&
-    isString(value.repo) &&
-    isNumber(value.number) &&
-    isNullOr(value.ref, isString) &&
-    isString(value.title) &&
-    isNullOr(value.factory, isString) &&
-    isString(value.mergedAt) &&
-    isNumber(value.changedLines) &&
-    isObject(value.tokens) &&
-    !Array.isArray(value.tokens) &&
-    Object.values(value.tokens).every(isNumber)
+    isString(value['repo']) &&
+    isNumber(value['number']) &&
+    isNullOr(value['ref'], isString) &&
+    isString(value['title']) &&
+    isNullOr(value['factory'], isString) &&
+    isString(value['mergedAt']) &&
+    isNumber(value['changedLines']) &&
+    isObject(value['tokens']) &&
+    !Array.isArray(value['tokens']) &&
+    Object.values(value['tokens']).every(isNumber)
   );
 }
 
 /** The answer of `GET /api/usage` with each PR's `factory` as `floor` and `mergedAt` as epoch milliseconds; null when any part is not of that shape. */
 export function toUsage(body: unknown): Usage | null {
-  if (!isObject(body) || !Array.isArray(body.factories) || !Array.isArray(body.pullRequests)) return null;
-  if (!body.factories.every(isFactoryWire) || !body.pullRequests.every(isPullRequestWire)) return null;
-  const wire = body as unknown as UsageResponse;
-  const pullRequests = wire.pullRequests.map(({ factory, mergedAt, ...pr }) => ({ ...pr, floor: factory, mergedAt: Date.parse(mergedAt) }));
+  if (!isObject(body)) return null;
+  const { factories, pullRequests: wirePullRequests } = body;
+  if (!Array.isArray(factories) || !Array.isArray(wirePullRequests)) return null;
+  if (!factories.every(isFactoryWire) || !wirePullRequests.every(isPullRequestWire)) return null;
+  const pullRequests = wirePullRequests.map(({ factory, mergedAt, ...pr }) => ({ ...pr, floor: factory, mergedAt: Date.parse(mergedAt) }));
   if (pullRequests.some((pr) => Number.isNaN(pr.mergedAt))) return null;
-  return { factories: wire.factories, pullRequests };
+  return { factories, pullRequests };
 }
 
 // Loads the usage each time `active` turns true (the page is opened); a refused or unreadable answer keeps what was there.

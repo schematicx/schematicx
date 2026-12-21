@@ -48,11 +48,11 @@ interface Props {
   /** How to start a work item, shown in place of the list and its filters when there are no work items at all. */
   start?: IssuesStart;
   /** GitHub can't be read: the tool and the command that fixes it, shown above the list. */
-  githubError?: { tool: string; fix: string } | null;
+  githubError?: { tool: string; fix: string } | null | undefined;
 }
 
 /** The labels an issue needs, and the repositories it may be in, to start a work item. */
-export interface IssuesStart {
+interface IssuesStart {
   repositories: string[];
   factoryLabel: string;
   triggerLabel: string;

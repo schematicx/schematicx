@@ -1,4 +1,4 @@
-import type { Answer, RouteTable } from "../lib/strictFetch";
+import { sentBody, type Answer, type RouteTable } from "../lib/strictFetch";
 import { parseStation } from "../lib/stationText";
 import { stationFiles } from "./oldDefinitions";
 import type { StationEdge, StationInfo, StationTrigger } from "../issueTypes";
@@ -181,10 +181,14 @@ const DESIGN_DIFFS: Record<number, readonly [number, number]> = { 141: [214, 38]
 const asDesigned = (wire: WorkItemWire, startedAt: string): WorkItemWire => ({
   ...wire,
   startedAt,
-  pullRequests: wire.pullRequests?.map((pr) => {
-    const diff = DESIGN_DIFFS[pr.number];
-    return diff ? { ...pr, additions: diff[0], deletions: diff[1] } : pr;
-  }),
+  ...(wire.pullRequests === undefined
+    ? {}
+    : {
+        pullRequests: wire.pullRequests.map((pr) => {
+          const diff = DESIGN_DIFFS[pr.number];
+          return diff ? { ...pr, additions: diff[0], deletions: diff[1] } : pr;
+        }),
+      }),
 });
 
 // `agents`: #118 at Review for the second time, after a Fix, as the old world's AGENTS_118 has it.
@@ -228,7 +232,7 @@ export function oldWorkItems(scenes: readonly OldScene[]): WorkItemWire[] {
 
 // The old world's runs by work item, oldest first, as its `history` lists them. A run with no length had not ended at
 // the clock, 2 Nov 14:00; one with no start began with the page, which opens at that clock unless told otherwise.
-type OldRun = { station: string; start?: readonly [number, number]; minutes?: number; state?: "waiting" | "failed" };
+type OldRun = { station: string; start?: readonly [number, number]; minutes?: number | undefined; state?: "waiting" | "failed" };
 const at = ([hours, minutes]: readonly [number, number]) => new Date(Date.UTC(2026, 10, 2, hours, minutes)).toISOString();
 const CLOCK = at([14, 0]);
 // The prototype's seeded run lengths by station.
@@ -436,8 +440,10 @@ function startsOnOf(triggers: StationTrigger[] = []): Pick<MapStationWire, "star
   if (triggers.length === 0) return {};
   const startsOn: StartsOnWire = {};
   for (const trigger of triggers) {
-    if (trigger.kind === "issue") startsOn.label = trigger.labels[0];
-    else if (trigger.kind === "schedule") startsOn.schedule = trigger.schedule;
+    if (trigger.kind === "issue") {
+      const [label] = trigger.labels;
+      if (label !== undefined) startsOn.label = label;
+    } else if (trigger.kind === "schedule") startsOn.schedule = trigger.schedule;
     else startsOn.manual = true;
   }
   return { startsOn };
@@ -471,8 +477,8 @@ function layoutRoutes(key: string, start: FactoryLayout): RouteTable {
   const entry = (request: { path: string }, under: string) => decodeURIComponent(request.path.slice(`${path}/${under}/`.length));
   const routes: RouteTable = {
     [`GET ${path}`]: () => ({ status: 200, body: stored }),
-    [`PUT ${path}`]: ({ body }) => {
-      stored = body as FactoryLayout;
+    [`PUT ${path}`]: (request) => {
+      stored = sentBody<FactoryLayout>(request);
       return { status: 200, body: stored };
     },
     [`DELETE ${path}`]: () => {
@@ -484,13 +490,13 @@ function layoutRoutes(key: string, start: FactoryLayout): RouteTable {
   const lines = FLOORS[key]!.edges.map((e) => `${e.from}>${e.to === FINAL.name ? "end" : e.to}`);
   for (const name of stations) {
     routes[`${prefix("PUT", "pos")}${encodeURIComponent(name)}`] = (request) => {
-      stored = { ...stored, pos: { ...stored.pos, [entry(request, "pos")]: request.body as [number, number] } };
+      stored = { ...stored, pos: { ...stored.pos, [entry(request, "pos")]: sentBody<[number, number]>(request) } };
       return { status: 200, body: stored };
     };
   }
   for (const line of lines) {
     routes[`${prefix("PUT", "lines")}${encodeURIComponent(line)}`] = (request) => {
-      stored = { ...stored, lines: { ...stored.lines, [entry(request, "lines")]: request.body as LineShape } };
+      stored = { ...stored, lines: { ...stored.lines, [entry(request, "lines")]: sentBody<LineShape>(request) } };
       return { status: 200, body: stored };
     };
     routes[`${prefix("DELETE", "lines")}${encodeURIComponent(line)}`] = (request) => {
@@ -507,7 +513,7 @@ function layoutRoutes(key: string, start: FactoryLayout): RouteTable {
 function loaderProblems({ changes }: EditRequest): EditProblemWire[] {
   return changes.flatMap(({ path, content }): EditProblemWire[] => {
     const parsed = parseStation(content);
-    if ("error" in parsed || parsed.frontMatter.next !== undefined) return [];
+    if ("error" in parsed || parsed.frontMatter['next'] !== undefined) return [];
     const station = path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, "");
     return [{ file: path, station, key: "next", message: "required key is missing" }];
   });
@@ -522,8 +528,8 @@ function definitionRoutes(key: string): RouteTable {
   let opened = false;
   return {
     [`GET /api/factories/${key}/stations`]: { status: 200, body: files },
-    [`POST /api/factories/${key}/edits`]: ({ body }) => {
-      const edit = body as EditRequest;
+    [`POST /api/factories/${key}/edits`]: (request) => {
+      const edit = sentBody<EditRequest>(request);
       const problems = loaderProblems(edit);
       if (edit.dryRun) return { status: 200, body: { key, problems } };
       if (problems.length > 0) return { status: 422, body: { key, problems } };

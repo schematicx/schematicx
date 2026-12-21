@@ -1,6 +1,6 @@
 import { createApi, type Api } from "../api";
 import type { Stream, StreamFactory } from "../lib/feed";
-import { strictFetch, type Answer, type RouteTable, type SentRequest } from "../lib/strictFetch";
+import { sentBody, strictFetch, type Answer, type RouteTable, type SentRequest } from "../lib/strictFetch";
 import type { Route } from "../router";
 import type {
   AgentWire,
@@ -110,7 +110,9 @@ function toEntryWire(item: WorkItemDetail, entry: ChatEntry): RunEntryWire | nul
     case "thinking":
     case "provider":
       return null;
-    default:
+    case "message":
+    case "report":
+    case "tools":
       return entry;
   }
 }
@@ -190,7 +192,7 @@ function activityAnswer(world: World): () => Answer {
 
 // A work item opened from an Activity row, whose page and way back the Activity page's server answers.
 function openedFromActivity(route: Route): boolean {
-  return route.page === "work-item" && route.params.back === "activity";
+  return route.page === "work-item" && route.params['back'] === "activity";
 }
 
 // A work item addressed as the old world addresses its own, by issue number or floor ref; Go's sample ids are `w-<n>`.
@@ -211,7 +213,7 @@ function activityAnswers(route: Route, world: World, old: OldWorld): Record<stri
   if (route.page !== "activity" && !openedFromActivity(route)) return {};
   if (world === "old") return oldWorkItemAnswers(new Set(oldActivity(Date.now()).events.map((event) => event.workItem)), old.scenes, old.pageStart);
   const ids = new Set(sampleActivity(Date.now()).events.map((event) => event.workItem));
-  return Object.assign({}, ...[...ids].map((id) => workItemAnswer({ page: "work-item", id, params: {}, flags: new Set() })));
+  return Object.fromEntries([...ids].flatMap((id) => Object.entries(workItemAnswer({ page: "work-item", id, params: {}, flags: new Set() }))));
 }
 
 // A list item with its sample pull request, held for its merge when the sample says it waits.
@@ -286,9 +288,9 @@ function definitionAnswers(route: Route): RouteTable {
   return Object.fromEntries(
     FACTORIES.flatMap((factory): [string, RouteTable[string]][] => {
       const files = FACTORY_STATIONS[factory.key]!;
-      const edits = ({ body }: SentRequest): Answer => {
-        const { dryRun } = body as EditRequest;
-        if (dryRun) return { status: 200, body: { key: factory.key, problems: route.params.draft === "problems" ? DRAFT_PROBLEMS : [] } };
+      const edits = (request: SentRequest): Answer => {
+        const { dryRun } = sentBody<EditRequest>(request);
+        if (dryRun) return { status: 200, body: { key: factory.key, problems: route.params['draft'] === "problems" ? DRAFT_PROBLEMS : [] } };
         if (route.flags.has("refusal")) return { status: 422, body: { key: factory.key, problems: SAVE_PROBLEMS } };
         if (files.saveBy === "folder") return { status: 200, body: { key: factory.key, problems: [] } };
         return { status: 201, body: { key: factory.key, problems: [], ...PENDING_EDIT } };
@@ -313,7 +315,7 @@ function factoriesAnswer(route: Route): Answer {
 // of one station's position or one line's shape sets that entry, and a DELETE of one line forgets that line's shape.
 function layoutAnswers(route: Route): RouteTable {
   const samples: Record<string, FactoryLayout> = { moved: MOVED_LAYOUT, shaped: SHAPED_LAYOUT };
-  const chosen = route.params.layout;
+  const chosen = route.params['layout'];
   const full = chosen !== undefined && Object.hasOwn(samples, chosen) ? samples[chosen]! : EMPTY_LAYOUT;
   const stored = new Map(FACTORIES.map((factory) => [factory.key, factory.key === "full" ? full : EMPTY_LAYOUT]));
   return Object.fromEntries(
@@ -323,8 +325,9 @@ function layoutAnswers(route: Route): RouteTable {
         [`GET ${path}`, () => ({ status: 200, body: stored.get(factory.key) })],
         [
           `PUT ${path}`,
-          ({ body }) => {
-            stored.set(factory.key, body as FactoryLayout);
+          (request) => {
+            const body = sentBody<FactoryLayout>(request);
+            stored.set(factory.key, body);
             return { status: 200, body };
           },
         ],
@@ -337,18 +340,18 @@ function layoutAnswers(route: Route): RouteTable {
         ],
         ...FACTORY_GRAPHS[factory.key]!.stations.map(({ name }): [string, RouteTable[string]] => [
           `PUT ${path}/pos/${encodeURIComponent(name)}`,
-          ({ body }) => {
+          (request) => {
             const { pos, lines } = stored.get(factory.key)!;
-            const next = { pos: { ...pos, [name]: body as [number, number] }, lines };
+            const next = { pos: { ...pos, [name]: sentBody<[number, number]>(request) }, lines };
             stored.set(factory.key, next);
             return { status: 200, body: next };
           },
         ]),
         ...FACTORY_GRAPHS[factory.key]!.edges.map(({ from, to }): [string, RouteTable[string]] => [
           `PUT ${path}/lines/${encodeURIComponent(`${from}>${to}`)}`,
-          ({ body }) => {
+          (request) => {
             const { pos, lines } = stored.get(factory.key)!;
-            const next = { pos, lines: { ...lines, [`${from}>${to}`]: body as LineShape } };
+            const next = { pos, lines: { ...lines, [`${from}>${to}`]: sentBody<LineShape>(request) } };
             stored.set(factory.key, next);
             return { status: 200, body: next };
           },
@@ -371,7 +374,7 @@ function layoutAnswers(route: Route): RouteTable {
 const EMPTY_LAYOUT: FactoryLayout = { pos: {}, lines: {} };
 
 function unknownFactoryAnswer(route: Route): Record<string, Answer> {
-  const key = route.page === "overview" ? route.params.factory : undefined;
+  const key = route.page === "overview" ? route.params['factory'] : undefined;
   if (key === undefined || FACTORIES.some((f) => f.key === key)) return {};
   return { [`GET /api/factories/${encodeURIComponent(key)}/map`]: { status: 404, body: { error: "no such factory" } } };
 }
@@ -456,11 +459,11 @@ export function goSampleApi(route: Route): Api {
 // The old world's scenes, and when a run that began with the page started; undefined is the old world's clock.
 interface OldWorld {
   scenes: readonly OldScene[];
-  pageStart?: string;
+  pageStart?: string | undefined;
 }
 
 function fakeServer(route: Route, world: World, old: OldWorld = { scenes: [] }): Api {
-  const state = route.params.state;
+  const state = route.params['state'];
   const fetcher = strictFetch({
       "GET /api/session": { status: route.page === "token" ? 401 : 204 },
       "POST /api/session": (state !== undefined && Object.hasOwn(SIGN_IN_ANSWERS, state) && SIGN_IN_ANSWERS[state]) || {
@@ -483,7 +486,7 @@ const LIST_PAGES = ["issues", "prs", "activity"];
 
 // A floor writes its own hashes as it opens a station, zooms, or enters and leaves edit mode; they drop the segments that
 // set up the server (`draft=`, `layout=`, `refusal`), so the server a state loaded with stays.
-const floorOf = (route: Route) => (route.page === "overview" ? route.params.factory : undefined);
+const floorOf = (route: Route) => (route.page === "overview" ? route.params['factory'] : undefined);
 
 /**
  * Whether fakeApi answers `next` as it does `shown`: for two routes on the same one of #issues, #prs and #activity, and

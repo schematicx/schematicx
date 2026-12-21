@@ -5,7 +5,7 @@ interface Props {
   /** Called by a click on the zoom figure. */
   onReset: () => void;
   onFit: () => void;
-  className?: string;
+  className?: string | undefined;
 }
 
 export function ZoomControl({ zoom, onMinus, onPlus, onReset, onFit, className }: Props) {

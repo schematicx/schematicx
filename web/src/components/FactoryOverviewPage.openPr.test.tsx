@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, type Mock } from "vitest";
+import type { Fetcher } from "../api";
 import { FactoryOverviewPage } from "./FactoryOverviewPage";
 import { apiOf, files, mountEditable, setupEditable, setupOverview, station, worldSnapshot } from "./FactoryOverviewPage.testkit";
 
@@ -10,24 +11,45 @@ describe("Factory overview edit mode", () => {
 
   describe("Open pull request", () => {
     const EDITS = "/api/factories/core/edits";
-    const reply = (status: number, body: unknown) => Promise.resolve({ ok: status < 300, status, json: async () => body } as Response);
+    const sentJson = (init?: RequestInit): unknown => {
+      if (typeof init?.body !== "string") throw new Error("the request has no JSON body");
+      return JSON.parse(init.body);
+    };
+    const isDryRun = (init?: RequestInit) => {
+      const sent = sentJson(init);
+      return typeof sent === "object" && sent !== null && "dryRun" in sent && sent.dryRun === true;
+    };
+    const submittedEdit = (init?: RequestInit) => {
+      const sent = sentJson(init);
+      if (typeof sent !== "object" || sent === null || !("changes" in sent) || !("deletes" in sent) || !Array.isArray(sent.changes) || !Array.isArray(sent.deletes)) throw new Error("the request is not an edit");
+      const changes = sent.changes.map((change: unknown) => {
+        if (typeof change !== "object" || change === null || !("path" in change) || !("content" in change) || typeof change.path !== "string" || typeof change.content !== "string") throw new Error("the edit has a malformed change");
+        return { path: change.path, content: change.content };
+      });
+      const deletes = sent.deletes.map((path: unknown) => {
+        if (typeof path !== "string") throw new Error("the edit has a malformed delete");
+        return path;
+      });
+      return { changes, deletes };
+    };
+    const reply = (status: number, body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status }));
     const prFetcher = (submit: () => Promise<Response>) =>
-      vi.fn((url: string, init?: RequestInit) => {
+      vi.fn<Fetcher>((url: string, init?: RequestInit) => {
         if (url !== EDITS) return reply(200, files());
-        return (JSON.parse(String(init?.body)) as { dryRun?: boolean }).dryRun ? reply(200, { key: "core", problems: [] }) : submit();
-      }) as unknown as typeof fetch;
-    const submitted = (fetcher: typeof fetch) =>
-      (fetcher as unknown as ReturnType<typeof vi.fn>).mock.calls
-        .filter(([url, init]) => url === EDITS && !(JSON.parse(String(init.body)) as { dryRun?: boolean }).dryRun)
-        .map(([, init]) => JSON.parse(String(init.body)) as { changes: { path: string; content: string }[]; deletes: string[] });
-    const editReview = async (fetcher: typeof fetch) => {
+        return isDryRun(init) ? reply(200, { key: "core", problems: [] }) : submit();
+      });
+    const submitted = (fetcher: Mock<Fetcher>) =>
+      fetcher.mock.calls
+        .filter(([url, init]) => url === EDITS && !isDryRun(init))
+        .map(([, init]) => submittedEdit(init));
+    const editReview = async (fetcher: Fetcher) => {
       mountEditable(fetcher);
       fireEvent.click(screen.getByTestId("edit-floor"));
       fireEvent.click(screen.getByTestId("station-review"));
       await screen.findByTestId("fe-properties");
       fireEvent.change(screen.getByTestId("fe-time_limit"), { target: { value: "45m" } });
     };
-    const openButton = () => screen.getByTestId("fe-open-pr") as HTMLButtonElement;
+    const openButton = () => screen.getByTestId<HTMLButtonElement>("fe-open-pr");
 
     it("Given a successful Open pull request When it completes Then edit mode closes and the banner shows the text and link", async () => {
       // Given
@@ -51,11 +73,11 @@ describe("Factory overview edit mode", () => {
     it("Given a card whose position save failed When a pull request is opened Then the read-only map draws the card at its saved spot", async () => {
       // Given
       const created = { key: "core", pullRequest: 12, url: "https://github.com/acme/defs/pull/12", problems: [] };
-      const fetcher = vi.fn((url: string, init?: RequestInit) => {
+      const fetcher = vi.fn<Fetcher>((url: string, init?: RequestInit) => {
         if (init?.method === "PUT") return reply(500, {});
         if (url !== EDITS) return reply(200, files());
-        return (JSON.parse(String(init?.body)) as { dryRun?: boolean }).dryRun ? reply(200, { key: "core", problems: [] }) : reply(201, created);
-      }) as unknown as typeof fetch;
+        return isDryRun(init) ? reply(200, { key: "core", problems: [] }) : reply(201, created);
+      });
       await editReview(fetcher);
       const left = station("plan").style.left;
       fireEvent.mouseDown(station("plan"), { button: 0, clientX: 100, clientY: 100 });
@@ -112,8 +134,8 @@ describe("Factory overview edit mode", () => {
       fireEvent.change(screen.getByTestId("fe-time_limit"), { target: { value: "90m" } });
 
       // Then
-      expect((screen.getByTestId("fe-time_limit") as HTMLInputElement).value).toBe("45m");
-      answer({ ok: false, status: 500, json: async () => ({ error: "down" }) } as Response);
+      expect(screen.getByTestId<HTMLInputElement>("fe-time_limit").value).toBe("45m");
+      answer(new Response(JSON.stringify({ error: "down" }), { status: 500 }));
       await waitFor(() => expect(openButton().disabled).toBe(false));
     });
 
@@ -167,7 +189,7 @@ describe("Factory overview edit mode", () => {
       await waitFor(() => expect(screen.getByTestId("fe-refusal-problem-0").textContent).toContain("bad-limit: too long"));
       expect(screen.getByTestId("fe-refusal-message")).toBeTruthy();
       expect(screen.getByTestId("fe-changes").textContent).toBe("1 station changed");
-      expect((screen.getByTestId("fe-time_limit") as HTMLInputElement).value).toBe("45m");
+      expect(screen.getByTestId<HTMLInputElement>("fe-time_limit").value).toBe("45m");
       expect(screen.queryByTestId("fe-pending")).toBeNull();
     });
 
@@ -200,10 +222,10 @@ describe("Factory overview edit mode", () => {
     });
 
     const folderFetcher = () =>
-      vi.fn((url: string) => {
+      vi.fn<Fetcher>((url: string) => {
         if (url !== EDITS) return reply(200, { ...files(), saveBy: "folder" });
         return reply(200, { key: "core", problems: [] });
-      }) as unknown as typeof fetch;
+      });
 
     it("Given a definition Go saves into its folder When a changed station is saved Then edit mode closes and Saved shows with the station's panel", async () => {
       // Given
@@ -250,7 +272,7 @@ describe("Factory overview edit mode", () => {
       const fetcher = prFetcher(() => reply(201, {}));
       mountEditable(fetcher);
       fireEvent.click(screen.getByTestId("edit-floor"));
-      await waitFor(() => expect((screen.getByTestId("fe-add") as HTMLButtonElement).disabled).toBe(false));
+      await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-add").disabled).toBe(false));
 
       // When
       fireEvent.click(openButton());

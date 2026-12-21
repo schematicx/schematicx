@@ -14,7 +14,7 @@ const GITHUB_WAIT_TITLES: Record<GithubWait, string> = {
 };
 
 /** What a work item held on GitHub waits for, naming its PR: `Waiting for you to approve PR #12`. */
-export function githubWaitTitle(waitingFor: GithubWait, pr: number): string {
+function githubWaitTitle(waitingFor: GithubWait, pr: number): string {
   return `${GITHUB_WAIT_TITLES[waitingFor]} #${pr}`;
 }
 
@@ -61,7 +61,7 @@ export function bannerOf(wire: WorkItemDetailResponse, timeZone?: string): WorkI
   }
 }
 
-export type BannerTone = "need" | "fail" | "run" | "idle";
+type BannerTone = "need" | "fail" | "run" | "idle";
 
 /**
  * `agent` is the number of the station's agent the action is for, absent when the station has none. `message` opens
