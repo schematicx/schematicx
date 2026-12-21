@@ -49,20 +49,20 @@ export function useChatScroll() {
 
     return {
       // Call after the content changed.
-      follow() {
+      follow: () => {
         const el = box.current;
         if (!el) return;
         if (state.current.pinned || state.current.target !== null) start();
         else if (el.scrollHeight - el.clientHeight - el.scrollTop > JUMP_PX) setShowJump(true);
       },
-      jumpToLatest() {
+      jumpToLatest: () => {
         state.current.pinned = true;
         state.current.target = null;
         setShowJump(false);
         start();
       },
       // Goes to the bottom now and keeps following it, as when another ticket or agent opens.
-      pin() {
+      pin: () => {
         state.current.pinned = true;
         state.current.target = null;
         setShowJump(false);
@@ -70,21 +70,21 @@ export function useChatScroll() {
         if (el) el.scrollTop = el.scrollHeight;
       },
       handlers: {
-        onScroll() {
+        onScroll: () => {
           const el = box.current;
           if (el && el.scrollHeight - el.scrollTop - el.clientHeight <= PIN_PX) {
             state.current.pinned = true;
             setShowJump(false);
           }
         },
-        onWheel(event: WheelEvent) {
+        onWheel: (event: WheelEvent) => {
           if (event.deltaY < 0) unpin();
         },
         onTouchMove: unpin,
-        onKeyDown(event: KeyboardEvent) {
+        onKeyDown: (event: KeyboardEvent) => {
           if (event.key === "ArrowUp" || event.key === "PageUp" || event.key === "Home") unpin();
         },
-        onPointerDown(event: PointerEvent<HTMLDivElement>) {
+        onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
           const el = box.current;
           if (el && event.target === el && event.nativeEvent.offsetX > el.clientWidth) unpin();
         },

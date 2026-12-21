@@ -11,7 +11,7 @@ setupOverview();
 describe("Factory overview edit mode", () => {
   setupEditable();
 
-  const edgesDrawn =() => [...document.querySelectorAll("svg.edges path[data-edge]")].map((p) => p.getAttribute("data-edge")).sort();
+  const edgesDrawn =() => [...document.querySelectorAll("svg.edges path[data-edge]")].map((p) => p.getAttribute("data-edge")!).sort();
   const loadedEdit = async (served: StationFiles) => {
     mountEditable(vi.fn(() => respond(served)));
     fireEvent.click(screen.getByTestId("edit-floor"));
@@ -67,7 +67,7 @@ describe("Factory overview edit mode", () => {
     await loadedEdit(files());
 
     // Then the old world's done is Go's end
-    expect(edgesDrawn()).toEqual(liveEdges.map((e) => e!.replace(">done", ">end")).sort());
+    expect(edgesDrawn()).toEqual(liveEdges.map((e) => e.replace(">done", ">end")).sort());
     expect(document.querySelectorAll("[data-testid^='chip-']").length).toBe(0);
   });
 
@@ -639,7 +639,7 @@ describe("Factory overview edit mode", () => {
     expect(after).toContain("plan>build");
     expect(after).toContain("merge>build");
     expect(after).toContain("triage>build");
-    expect(after).toEqual(before.filter((e) => !e?.startsWith("build>")));
+    expect(after).toEqual(before.filter((e) => !e.startsWith("build>")));
   });
 
   it("Given a live station When it is deleted Then fe-changes counts it", async () => {

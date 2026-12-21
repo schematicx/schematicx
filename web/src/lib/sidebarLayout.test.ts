@@ -134,10 +134,9 @@ describe("useSidebarLayout", () => {
 
   it("Given storage that throws When used Then the layout still works for the session", () => {
     // Given
-    const original = Storage.prototype.setItem;
-    Storage.prototype.setItem = () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new Error("blocked");
-    };
+    });
     try {
       const { result } = renderHook(() => useSidebarLayout());
 
@@ -147,7 +146,7 @@ describe("useSidebarLayout", () => {
       // Then
       expect(result.current.collapsed).toBe(true);
     } finally {
-      Storage.prototype.setItem = original;
+      setItem.mockRestore();
     }
   });
 });

@@ -29,7 +29,7 @@ describe("Factory overview line dragging", () => {
   const handle = (id: string) => screen.getByTestId(`fe-line-handle-${id}`);
   const edgeD = () => document.querySelector("svg.edges path[data-edge='merge>build']")!.getAttribute("d");
   const resetLine = () => screen.getByTestId<HTMLButtonElement>("fe-reset-line");
-  const sentLine = (fetcher: typeof fetch) => JSON.parse((puts(fetcher)[0]![1] as RequestInit).body as string) as SentLine;
+  const sentLine = (fetcher: typeof fetch) => JSON.parse(puts(fetcher)[0]![1]!.body as string) as SentLine;
   const drag = (id: string, dx: number, dy: number) => {
     fireEvent.mouseDown(handle(id), { button: 0, clientX: 100, clientY: 100 });
     fireEvent.mouseMove(window, { clientX: 100 + dx, clientY: 100 + dy });
@@ -312,7 +312,7 @@ describe("Factory overview line resetting", () => {
   const handle = (id: string) => screen.getByTestId(`fe-line-handle-${id}`);
   const edgeD = () => document.querySelector("svg.edges path[data-edge='merge>build']")!.getAttribute("d");
   const resetLine = () => screen.getByTestId<HTMLButtonElement>("fe-reset-line");
-  const sent = (fetcher: typeof fetch) => JSON.parse((calls(fetcher, "PUT")[0]![1] as RequestInit).body as string) as SentLine;
+  const sent = (fetcher: typeof fetch) => JSON.parse(calls(fetcher, "PUT")[0]![1]!.body as string) as SentLine;
   const BUILD_REVIEW = { c: [[835, 520], [595, 520]], a0: { side: "b", t: 0.5 }, a1: { side: "b", t: 0.5 } };
   const BUILD_REVIEW_D = "M835,282 L835,520 L595,520 L595,282";
   const buildReviewD = () => document.querySelector("svg.edges path[data-edge='build>review']")!.getAttribute("d");

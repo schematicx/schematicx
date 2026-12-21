@@ -44,7 +44,7 @@ describe("menu", () => {
 
     // Then
     expect(screen.getByText("APPEARANCE")).toBeTruthy();
-    expect(screen.getAllByRole("menuitemradio").map((i) => i.textContent?.replace("✓", ""))).toEqual(["Light", "Dark", "System"]);
+    expect(screen.getAllByRole("menuitemradio").map((i) => i.textContent.replace("✓", ""))).toEqual(["Light", "Dark", "System"]);
     expect(screen.queryByText(/settings/i)).toBeNull();
   });
 

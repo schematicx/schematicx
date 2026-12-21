@@ -67,7 +67,7 @@ export const show = (tickets: WorkItem[], pill: IssueStatus = "need", onOpen: Op
 
 export const type = (text: string) => fireEvent.change(screen.getByTestId("issues-search"), { target: { value: text } });
 
-export const rowIds = () => Array.from(document.querySelectorAll('[data-testid^="issue-row-"]')).map((el) => el.getAttribute("data-testid"));
+export const rowIds = () => Array.from(document.querySelectorAll('[data-testid^="issue-row-"]')).map((el) => el.getAttribute("data-testid")!);
 export const buttonName = (id: string) => screen.getByTestId(id).getAttribute("aria-label");
 export const sub = (id: string) => screen.getByTestId(`issue-row-core-${id}`).querySelector(".is-sub")!.textContent;
 

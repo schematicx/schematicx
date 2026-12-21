@@ -22,7 +22,7 @@ function message(state: TokenState, lockedMinutes: number): string | undefined {
       return `Too many attempts. Try again in ${lockedMinutes} ${lockedMinutes === 1 ? 'minute' : 'minutes'}.`;
     case 'offline':
       return 'The server could not be reached. Try again.';
-    default:
+    case 'empty':
       return undefined;
   }
 }

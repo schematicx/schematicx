@@ -135,7 +135,7 @@ describe("the Timeline section", () => {
     mount(t);
 
     // Then
-    const done = document.querySelector(".tl-row.final") as Element;
+    const done = document.querySelector(".tl-row.final")!;
     expect(done.querySelector(".tl-when")?.textContent).toBe("15:00");
     expect(done.querySelector(".tl-merged")?.textContent).toBe("Merged PR #8");
     expect(done.querySelector(".tl-dur")?.textContent).toBe("1h 05m total");
@@ -175,7 +175,7 @@ describe("the Timeline section", () => {
     mount(t);
 
     // Then
-    const row = document.querySelectorAll(".tl-row")[0] as Element;
+    const row = document.querySelectorAll(".tl-row")[0]!;
     expect(row).toBeDefined();
     expect(row.querySelector(".tl-icon.done.pastfail path")?.getAttribute("d")).toBe("M3 3l6 6M9 3l-6 6");
     expect(row.querySelector(".tl-dur.failed")?.textContent).toBe("failed · 4m");

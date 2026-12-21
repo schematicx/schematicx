@@ -141,7 +141,9 @@ export function backDefault(page: BackPage, floor: string | null): string {
       return "#overview";
     case "floor":
       return floor === null ? "#overview" : overviewHash(floor, null);
-    default:
+    case "activity":
+    case "issues":
+    case "prs":
       return `#${page}`;
   }
 }

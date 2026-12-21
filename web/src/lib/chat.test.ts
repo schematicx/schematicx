@@ -21,7 +21,7 @@ describe("transcriptOf", () => {
     const { entries } = transcriptOf(events);
 
     // Then
-    expect(entries.filter((e) => e.kind === "run").map((e) => (e.kind === "run" ? [e.number, e.at] : []))).toEqual([[1, 111], [2, 222]]);
+    expect(entries.filter((e) => e.kind === "run").map((e) => [e.number, e.at])).toEqual([[1, 111], [2, 222]]);
     expect(kinds(entries)).toEqual(["run", "agent", "run", "agent"]);
   });
 

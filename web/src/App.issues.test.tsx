@@ -45,7 +45,7 @@ async function openIssues(hash: string, items: WorkItemWire[] = ITEMS, github: W
 }
 
 // Rows are `issue-row-<floor>-<id>`.
-const listed = () => screen.queryAllByTestId(/^issue-row-/).map((row) => row.dataset['testid']);
+const listed = () => screen.queryAllByTestId(/^issue-row-/).map((row) => row.dataset['testid']!);
 
 describe("the Issues list", () => {
   it("Given failed work items When #issues/state=fail/q=snap opens Then only the failed ones whose title has snap are listed", async () => {
@@ -204,7 +204,7 @@ describe("the Work items address", () => {
 
     // Then
     const how = (await screen.findByTestId("work-items-empty")).textContent;
-    expect([how?.includes("No work items yet"), how?.includes("factory:core"), how?.includes("acme/app"), listed()]).toEqual([true, true, true, []]);
+    expect([how.includes("No work items yet"), how.includes("factory:core"), how.includes("acme/app"), listed()]).toEqual([true, true, true, []]);
   });
 
   it("Given GitHub unreadable When #work-items opens Then the GitHub error shows above the rows, which are still listed", async () => {

@@ -84,6 +84,7 @@ function eventLine(payload: Record<string, unknown>, stationTitle: (name: string
       return pr === undefined ? "You replied on the PR" : `You replied on PR #${pr}`;
     case "issue_updated":
       return "Issue text updated from GitHub";
+    case null:
     default:
       return null;
   }

@@ -276,7 +276,7 @@ function WorkItem({ api, id, trail, factories }: WorkItemProps) {
     () =>
       api.subscribeWorkItem(id, {
         onEvent: (event) =>
-          (event.type === "moved" || event.type === "status" || (event.type === "entry" && event.entry.kind === "issue")) &&
+          (event.type === "moved" || event.type === "status" || event.entry.kind === "issue") &&
           reload(),
         onOpen: reload,
         onError: () => {},

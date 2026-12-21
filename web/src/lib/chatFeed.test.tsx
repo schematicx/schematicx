@@ -50,7 +50,7 @@ describe("chatEventsOf", () => {
       ["Edit", "b.ts", "failed"],
       ["Report", "Halfway.", undefined],
     ]);
-    expect(entries.filter((e) => e.kind === "event").map((e) => e.kind === "event" && e.text)).toEqual([`You merged PR #7 · ${clockTime(Date.parse(LATER))}`, "Merged #12 · Docs"]);
+    expect(entries.filter((e) => e.kind === "event").map((e) => e.text)).toEqual([`You merged PR #7 · ${clockTime(Date.parse(LATER))}`, "Merged #12 · Docs"]);
   });
 
   it("Given a comment entry When translated Then it is a tool row naming the PR followed by the comment's markdown", () => {
@@ -75,7 +75,7 @@ describe("chatEventsOf", () => {
     const { entries } = transcriptOf(chatEventsOf(run, 1));
 
     // Then
-    expect(entries.filter((e) => e.kind === "agent").map((e) => e.kind === "agent" && e.markdown)).toEqual(["Fixed rounding"]);
+    expect(entries.filter((e) => e.kind === "agent").map((e) => e.markdown)).toEqual(["Fixed rounding"]);
   });
 
   it("Given a run whose last message is its summary When translated Then the summary shows once", () => {

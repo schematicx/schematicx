@@ -137,7 +137,9 @@ function edges(period: Period, events: ActivityEvent[], now: number): number[] {
       const months = monthIndex(now) - monthIndex(first) + 1;
       return Array.from({ length: months + 1 }, (_, i) => monthStart(first, i));
     }
-    default: {
+    case "7d":
+    case "14d":
+    case "30d": {
       const days = DAY_COUNTS[period];
       return Array.from({ length: days + 1 }, (_, i) => dayStart(now, i - days + 1));
     }
@@ -155,7 +157,8 @@ function barLabel(period: Period, start: number, index: number, count: number): 
       return (count - 1 - index) % 2 === 0 ? `${MONTHS[day.getMonth()]} ${day.getDate()}` : "";
     case "max":
       return MONTHS[day.getMonth()]!;
-    default:
+    case "7d":
+    case "14d":
       return WEEKDAYS[day.getDay()]!;
   }
 }

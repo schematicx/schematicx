@@ -110,7 +110,9 @@ function toEntryWire(item: WorkItemDetail, entry: ChatEntry): RunEntryWire | nul
     case "thinking":
     case "provider":
       return null;
-    default:
+    case "message":
+    case "report":
+    case "tools":
       return entry;
   }
 }

@@ -10,7 +10,7 @@ function block(source: string, selector: string): string {
   return source.slice(source.indexOf("{", start) + 1, source.indexOf("\n}", start));
 }
 
-const names = (body: string) => [...body.matchAll(/^\s*(--[\w-]+):/gm)].map((m) => m[1]).sort();
+const names = (body: string) => [...body.matchAll(/^\s*(--[\w-]+):/gm)].map((m) => m[1]!).sort();
 const dark = block(css, ':root,\n:root[data-theme="dark"]');
 const light = block(css, ':root[data-theme="light"]');
 const TAB_COLUMN = ".list-page.pr-page,\n.list-page.is-page,\n.list-page.ac-page,\n.list-page.us-page,\n.list-page.ib-page";

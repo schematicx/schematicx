@@ -193,7 +193,7 @@ describe("issueWorkItems with pull requests", () => {
     );
 
     // Then
-    const rows = [...document.querySelectorAll("[data-testid^='pr-row-']")].map((el) => el.getAttribute("data-testid"));
+    const rows = [...document.querySelectorAll("[data-testid^='pr-row-']")].map((el) => el.getAttribute("data-testid")!);
     expect(rows.sort()).toEqual(["pr-row-141", "pr-row-18"]);
     expect(screen.getByTestId("pr-row-141").textContent).toContain("+214 −38");
   });

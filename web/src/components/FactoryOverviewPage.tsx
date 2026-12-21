@@ -69,7 +69,7 @@ function bootRoute(factoryKey: string): {
     allTools: editing && route.allTools,
     connect: station !== null && !raw && route?.connect === true,
     promptEdit: station !== null && !raw && route?.promptEdit === true,
-    draftAdd: editing && route?.draft === "add",
+    draftAdd: editing && route.draft === "add",
     problems: editing && route.problems,
     saved: ours && route.saved,
   };

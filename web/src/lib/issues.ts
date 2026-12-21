@@ -47,7 +47,8 @@ export function pillOf(workItem: WorkItem): IssuePill | null {
     case "done":
     case "closed":
       return "done";
-    default:
+    case "held":
+    case "idle":
       return null;
   }
 }
@@ -86,7 +87,7 @@ export function sortWorkItems(rows: WorkItem[], sort: IssueSort): WorkItem[] {
       return copy.sort((a, b) => b.since - a.since || number(b) - number(a));
     case "number":
       return copy.sort((a, b) => number(b) - number(a));
-    default:
+    case "waiting":
       return copy.sort((a, b) => a.since - b.since || number(a) - number(b));
   }
 }
@@ -143,7 +144,8 @@ export function issueReason(workItem: WorkItem): string {
       return withoutTrailingDots(cleanText(workItem.failReason ?? "Stopped"));
     case "run":
       return "Working";
-    default:
+    case null:
+    case "done":
       return "";
   }
 }

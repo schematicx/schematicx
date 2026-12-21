@@ -90,7 +90,7 @@ describe("Activity page", () => {
     expect(bar(13).querySelector(".ac-bl")!.textContent).toBe("Mon");
     expect(bar(12).className).not.toContain("now");
     expect(bar(11).className).toContain("zero");
-    expect((bar(11).querySelector(".ac-stick i") as HTMLElement).style.height).toBe("3px");
+    expect(bar(11).querySelector<HTMLElement>(".ac-stick i")!.style.height).toBe("3px");
     expect(barCount(11)).toBe("");
   });
 
@@ -428,7 +428,7 @@ describe("Activity search", () => {
     // Then
     expect(screen.getByTestId("activity-empty").textContent).toBe("Nothing matches.");
     expect(rows()).toHaveLength(0);
-    expect(bars().every((b) => b.className.split(" ").includes("zero") && (b.querySelector(".ac-stick i") as HTMLElement).style.height === "3px")).toBe(true);
+    expect(bars().every((b) => b.className.split(" ").includes("zero") && b.querySelector<HTMLElement>(".ac-stick i")!.style.height === "3px")).toBe(true);
   });
 
   const ONE = [event(at(23, 9), { workItem: "t140", number: 140, title: "Export invoices as CSV", kind: "fail", text: "failed at build" })];
@@ -514,7 +514,7 @@ describe("Activity filter menus", () => {
     // Then
     expect(screen.getByTestId("activity-floor-menu")).toBeTruthy();
     expect([checked("activity-floor-bugs"), checked("activity-floor-core")]).toEqual(["false", "true"]);
-    expect(FLOORS.map((f) => (screen.getByTestId(`activity-floor-${f.key}`).querySelector(".fr-dot") as HTMLElement).style.backgroundColor)).toEqual(["red", "blue"]);
+    expect(FLOORS.map((f) => screen.getByTestId(`activity-floor-${f.key}`).querySelector<HTMLElement>(".fr-dot")!.style.backgroundColor)).toEqual(["red", "blue"]);
     expect(FLOORS.map((f) => screen.getByTestId(`activity-floor-label-${f.key}`).textContent)).toEqual(["bugs", "core"]);
     expect(floorCounts()).toEqual(["3", "2"]);
     expect(buttonName("activity-floor")).toBe("Floor: core");

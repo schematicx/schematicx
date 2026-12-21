@@ -51,7 +51,7 @@ function open(hash: string) {
   render(<App api={createSnapshotApi(strictFetch(routes), silentStreams)} />);
 }
 
-const listedPrs = () => within(screen.getByTestId("pr-list")).queryAllByTestId(/^pr-row-/).map((row) => row.dataset['testid']);
+const listedPrs = () => within(screen.getByTestId("pr-list")).queryAllByTestId(/^pr-row-/).map((row) => row.dataset['testid']!);
 
 describe("App on the Pull requests page", () => {
   it("Given work items with an open and a merged PR When clicking the sidebar's Pull requests row Then #prs lists the open PR only", async () => {

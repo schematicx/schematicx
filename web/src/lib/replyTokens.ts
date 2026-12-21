@@ -185,8 +185,8 @@ function draftsOf(source: string, complete: boolean): Draft[] {
   lines.forEach((line, i) => {
     const arriving = !complete && i === lastIndex;
     if (fence !== null) {
-      const closer = FENCE.exec(line);
-      if (closer && closer[2]?.trim() === "" && closer[1]?.startsWith(fence.charAt(0)) && (closer[1]?.length ?? 0) >= fence.length) fence = null;
+      const [, marker = "", rest = ""] = FENCE.exec(line) ?? [];
+      if (marker !== "" && rest.trim() === "" && marker.startsWith(fence.charAt(0)) && marker.length >= fence.length) fence = null;
       else if (!arriving) (drafts[drafts.length - 1] as Extract<Draft, { kind: "code" }>).lines.push(line);
       return;
     }

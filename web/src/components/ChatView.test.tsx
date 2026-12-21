@@ -28,7 +28,7 @@ class FakeAgent {
       getAgent: (): Promise<AgentResult> =>
         Promise.resolve(this.found ? { kind: "ok", run: { startedAt: START, elapsedSeconds: 0, provider: "claude", ...this.run, entries: [...this.entries] } } : { kind: "not-found" }),
       retryItem: () => Promise.resolve({ ok: true }),
-      replyToAgent: server.replyToAgent,
+      replyToAgent: (...args: Parameters<Api["replyToAgent"]>) => server.replyToAgent(...args),
     } as unknown as Api;
   }
   // Adds the entry and lets the next poll take it.

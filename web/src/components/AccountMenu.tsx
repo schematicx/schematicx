@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useAppearance } from "../lib/useAppearance";
 import type { Appearance } from "../lib/theme";
 
@@ -51,8 +51,15 @@ export function AccountMenu() {
     setAppearance(value);
   };
 
+  const closeOnEscape = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || !open) return;
+    e.stopPropagation();
+    setOpen(false);
+    trigger.current?.focus();
+  };
+
   return (
-    <div className="account" role="presentation" ref={root} onBlur={leave} onKeyDown={(e) => e.key === "Escape" && open && (e.stopPropagation(), setOpen(false), trigger.current?.focus())}>
+    <div className="account" role="presentation" ref={root} onBlur={leave} onKeyDown={closeOnEscape}>
       <div className="account-row">
         <span className="avatar" data-testid="account-avatar" aria-hidden="true">
           {ACCOUNT_NAME.charAt(0)}

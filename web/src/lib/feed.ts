@@ -64,10 +64,10 @@ export const browserEventStreams: EventStreamFactory = (url) => new EventSource(
 export type Probe = (path: string) => Promise<Response>;
 
 export interface FeedEvents {
-  onSnapshot(snapshot: WorkItemsResponse): void;
-  onSignedOut(): void;
+  onSnapshot: (snapshot: WorkItemsResponse) => void;
+  onSignedOut: () => void;
   /** The stream closed, or a poll of the quiet stream got no answer. */
-  onOffline(): void;
+  onOffline: () => void;
 }
 
 /** Follows the work items of one factory, or of every factory without a key, until the returned function is called. */
