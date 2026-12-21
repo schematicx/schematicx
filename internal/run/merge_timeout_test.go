@@ -110,9 +110,10 @@ func TestMergePR_ReportsStillOpenWhenTheMergeRequestHangs(t *testing.T) {
 	// When the agent calls merge_pr
 	answer := callMergePR(t, f, 5, "{}")
 
-	// Then it refuses, saying #5 was not merged and is still open, and that merge_pr may be called again
-	want := "pull request #5 was not merged: GitHub gave no answer to the merge within 50ms, and the pull request is " +
-		"still open. Call merge_pr again. Do not work around this."
+	// Then it refuses, saying #5 may not be merged and was still open when read, and that merge_pr may be called again
+	want := "pull request #5 may not be merged: GitHub gave no answer to the merge within 50ms, and the pull request " +
+		"was still open when read after it. Call merge_pr again, which reads the merge state first. Do not work " +
+		"around this."
 	if !answer.IsError || answer.Text != want {
 		t.Errorf("answer = %+v, want an error %q", answer, want)
 	}
@@ -229,9 +230,10 @@ func TestMergePR_ReportsStillOpenWhenGitHubAnswersTheMergeWithA502(t *testing.T)
 	// When the agent calls merge_pr
 	answer := callMergePR(t, f, 5, "{}")
 
-	// Then it refuses, saying #5 was not merged and is still open
-	want := "pull request #5 was not merged: GitHub answered the merge with 502 Bad Gateway, and the pull request is " +
-		"still open. Call merge_pr again. Do not work around this."
+	// Then it refuses, saying #5 may not be merged and was still open when read
+	want := "pull request #5 may not be merged: GitHub answered the merge with 502 Bad Gateway, and the pull request " +
+		"was still open when read after it. Call merge_pr again, which reads the merge state first. Do not work " +
+		"around this."
 	if !answer.IsError || answer.Text != want {
 		t.Errorf("answer = %+v, want an error %q", answer, want)
 	}

@@ -298,33 +298,34 @@ func (s ToolSet) roomFor(ctx context.Context, wait time.Duration) bool {
 }
 
 // mergeUnanswered answers a merge of PR number that GitHub may or may not have applied, as noAnswer says why, by
-// reading the PR once so the agent is told whether it merged rather than left to guess.
+// reading the PR once so the agent is told whether it merged rather than left to guess. A read that answered wins over
+// the budget running out after it; an open PR may still merge from the unanswered request.
 func (s ToolSet) mergeUnanswered(ctx context.Context, number int, noAnswer string) (ToolResult, error) {
 	reqCtx, cancel := s.githubCtx(ctx)
 	pr, err := s.runner.Pulls.PullRequest(reqCtx, s.run.Repo, number)
 	cancel()
 	switch {
+	case err == nil && pr.Merged:
+		return merged(number), nil
+	case err == nil && pr.State == "open":
+		return mergeRefused(fmt.Sprintf("pull request #%d may not be merged: %s, and the pull request was still open "+
+			"when read after it. Call merge_pr again, which reads the merge state first", number, noAnswer)), nil
+	case err == nil:
+		return mergeRefused(fmt.Sprintf("pull request #%d was not merged: %s, and the pull request is %s without "+
+			"merging", number, noAnswer, pr.State)), nil
 	case spent(ctx):
 		return mergeRefused(fmt.Sprintf("pull request #%d may not be merged: %s, and merge_pr ran out of its %s "+
 			"before its merge state could be read. Call merge_pr again, which reads the merge state first", number,
 			noAnswer, s.mergePRLimit())), nil
 	case ctx.Err() != nil:
 		return ToolResult{}, ctx.Err()
-	case err != nil:
+	default:
 		why := firstLine(err.Error(), err)
 		if s.timedOut(ctx, err) {
 			why = fmt.Sprintf("the request for pull request #%d got no answer within %s", number, s.githubTimeout())
 		}
 		return mergeRefused(fmt.Sprintf("pull request #%d may not be merged: %s, and its merge state could not be "+
 			"read: %s. Call merge_pr again, which reads the merge state first", number, noAnswer, why)), nil
-	case pr.Merged:
-		return merged(number), nil
-	case pr.State == "open":
-		return mergeRefused(fmt.Sprintf("pull request #%d was not merged: %s, and the pull request is still open. "+
-			"Call merge_pr again", number, noAnswer)), nil
-	default:
-		return mergeRefused(fmt.Sprintf("pull request #%d was not merged: %s, and the pull request is %s without "+
-			"merging", number, noAnswer, pr.State)), nil
 	}
 }
 
