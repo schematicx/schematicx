@@ -49,7 +49,9 @@ func (r *Runner) atWaitStation(w Wait) bool {
 
 // waitOver reports whether what w waits for has happened, with the event entry's data saying what did and, for a
 // reply, the threads needing one. A merged PR ends a pr_merged or person_approval wait, as merging by hand is the
-// strongest approval, but not a person_reply wait: only a reply ends that.
+// strongest approval, but not a person_reply wait: only a reply ends that. A trusted person's requested changes end a
+// person_approval wait held at an agent's station, so its merge_pr sees them, but not one at a wait station, whose exit
+// is past the approval.
 func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.ReviewThread, bool) {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR)
 	if w.WaitFor != WaitPRMerged && w.WaitFor != WaitPersonApproval && w.WaitFor != WaitPersonReply {
@@ -83,7 +85,8 @@ func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.Revi
 	}
 	switch w.WaitFor {
 	case WaitPersonApproval:
-		return r.event(EventApproved, w), nil, r.approved(ctx, w, pr.HeadSHA, log)
+		event, over := r.approvalVerdict(ctx, w, pr.HeadSHA, log)
+		return event, nil, over
 	case WaitPersonReply:
 		threads := r.repliedThreads(ctx, w, log)
 		return r.event(EventReplied, w), threads, len(threads) > 0
@@ -102,13 +105,22 @@ func (r *Runner) tokenLogin() string {
 	return r.Trust.TokenLogin()
 }
 
-func (r *Runner) approved(ctx context.Context, w Wait, headSHA string, log *slog.Logger) bool {
+// approvalVerdict returns the event that ends w's person_approval wait, changes_requested or approved, and whether
+// there is one yet.
+func (r *Runner) approvalVerdict(ctx context.Context, w Wait, headSHA string, log *slog.Logger) (EventData, bool) {
 	reviews, err := r.Pulls.Reviews(ctx, w.Item.Repo, w.PR)
 	if err != nil {
 		log.Error("read reviews of a waiting work item's PR", "err", err)
-		return false
+		return EventData{}, false
 	}
-	return approvalFrom(reviews, headSHA, r.trusted, r.tokenLogin())
+	approved, changesRequested := verdictOf(reviews, headSHA, r.trusted, r.tokenLogin())
+	switch {
+	case changesRequested && !r.atWaitStation(w):
+		return r.event(EventChangesRequested, w), true
+	case approved:
+		return r.event(EventApproved, w), true
+	}
+	return EventData{}, false
 }
 
 // repliedThreads returns the threads of w's PR that a trusted person replied on with a comment not answered yet, none
