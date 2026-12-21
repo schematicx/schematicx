@@ -17,7 +17,7 @@ export function freePort() {
   });
 }
 
-export function fixturesUrl(port) {
+function fixturesUrl(port) {
   return `http://127.0.0.1:${port}/fixtures.html`;
 }
 
@@ -69,62 +69,4 @@ export async function startFixturesServer(port) {
     throw error;
   }
   return { url, stop };
-}
-
-const STEP_FIELDS = {
-  goto: { url: "optional string" },
-  click: { selector: "string" },
-  press: { key: "string" },
-  type: { selector: "string", text: "string" },
-  resize: { width: "number", height: "number" },
-  reload: {},
-  wait: { ms: "number" },
-  screenshot: { name: "string" },
-  eval: { script: "string" },
-};
-
-export class StepsError extends Error {}
-
-export function parseSteps(json) {
-  let data;
-  try {
-    data = typeof json === "string" ? JSON.parse(json) : json;
-  } catch {
-    throw new StepsError("The steps file is not valid JSON.");
-  }
-  if (typeof data !== "object" || data === null || Array.isArray(data)) throw new StepsError('The steps file must be an object like {"url": ..., "steps": [...]}.');
-  let origin;
-  try {
-    origin = new URL(data.url).origin;
-  } catch {
-    throw new StepsError("The steps file needs a url that is a full web address.");
-  }
-  if (!Array.isArray(data.steps)) throw new StepsError("The steps file needs a steps list.");
-  data.steps.forEach((step, i) => {
-    const at = `Step ${i + 1}`;
-    const fields = typeof step === "object" && step !== null ? STEP_FIELDS[step.kind] : undefined;
-    if (!fields) throw new StepsError(`${at} has an unknown kind, so use one of ${Object.keys(STEP_FIELDS).join(", ")}.`);
-    for (const [field, type] of Object.entries(fields)) {
-      const value = step[field];
-      if (type === "optional string" && value === undefined) continue;
-      const expected = type === "number" ? "number" : "string";
-      if (typeof value !== expected || (expected === "number" && !Number.isFinite(value))) throw new StepsError(`${at} (${step.kind}) needs ${field} as a ${expected}.`);
-    }
-    if (step.kind === "goto" && step.url !== undefined) {
-      let target;
-      try {
-        target = new URL(step.url).origin;
-      } catch {
-        throw new StepsError(`${at} (goto) has a url that is not a full web address.`);
-      }
-      if (target !== origin) throw new StepsError(`${at} (goto) must stay on ${origin}.`);
-    }
-  });
-  return { url: data.url, steps: data.steps };
-}
-
-export function recordExitCode(outcome) {
-  if (outcome === "done") return 0;
-  if (outcome === "step-failed") return 1;
-  return 2;
 }

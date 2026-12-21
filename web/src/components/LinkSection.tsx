@@ -3,7 +3,7 @@ import { linkCollapsed, type LinkSectionKey } from "../lib/links";
 import { diffBlocks } from "../lib/diffBlocks";
 import { cleanText } from "../lib/text";
 
-export interface LinkRow {
+interface LinkRow {
   number: number;
   title: string;
   // Null when the link is not a GitHub URL; the row is then shown but not clickable.

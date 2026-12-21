@@ -84,7 +84,7 @@ function durationOf(state: AgentState, startedAt: number, finishedAt: number | u
 }
 
 /** The span of a finished ticket as `47m` or `1h 05m`; an end before the start counts as the next day. */
-export function totalText(start: number | undefined, end: number | undefined): string {
+function totalText(start: number | undefined, end: number | undefined): string {
   if (start === undefined || end === undefined) return "";
   const span = end < start ? end + DAY - start : end - start;
   const minutes = Math.floor(Math.round(span / SECOND) / 60);

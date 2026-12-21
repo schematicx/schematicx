@@ -4,8 +4,8 @@ import { readStored, storedFlag, writeStored } from "./storage";
 export const DEFAULT_WIDTH = 304;
 export const MIN_WIDTH = 180;
 export const MAX_WIDTH = 440;
-export const WIDTH_KEY = "factorySideW3";
-export const COLLAPSED_KEY = "factorySideC";
+const WIDTH_KEY = "factorySideW3";
+const COLLAPSED_KEY = "factorySideC";
 const collapsedFlag = storedFlag(COLLAPSED_KEY);
 
 /** Viewports narrower than this many pixels take the sidebar out of the row. */

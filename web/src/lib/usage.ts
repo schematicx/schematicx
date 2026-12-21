@@ -40,7 +40,7 @@ export const MIN_LINES = 20;
 /** The days the trend line looks back: each point is drawn from the counted PRs merged in that many days up to it. */
 export type MetricsWindow = 1 | 3 | 7;
 
-export const DEFAULT_WINDOW: MetricsWindow = 3;
+const DEFAULT_WINDOW: MetricsWindow = 3;
 
 export type PresetPeriod = "7d" | "14d" | "30d";
 
@@ -50,7 +50,7 @@ export const PRESETS: { key: PresetPeriod; days: number; words: string }[] = [
   { key: "30d", days: 30, words: "Last 30 days" },
 ];
 
-export const DEFAULT_PERIOD: PresetPeriod = "14d";
+const DEFAULT_PERIOD: PresetPeriod = "14d";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const LONG_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -146,7 +146,7 @@ function trendValue(points: UsagePoint[], line: MetricsLine): number | null {
 }
 
 /** The headline median of PRs: tokens per 100 lines, each PR weighed by its lines, PRs under `MIN_LINES` left out. */
-export function usageMedian(points: UsagePoint[]): number | null {
+function usageMedian(points: UsagePoint[]): number | null {
   return weightedMedian(points.filter((p) => p.pr.changedLines >= MIN_LINES).map((p) => ({ value: p.value, weight: p.pr.changedLines })));
 }
 
@@ -195,7 +195,7 @@ export function rangeLabel(range: UsageRange): string {
 export const dayKey = isoDay;
 
 /** The month of a day as `YYYY-MM`. */
-export function monthOf(ms: number): string {
+function monthOf(ms: number): string {
   return isoDay(ms).slice(0, 7);
 }
 

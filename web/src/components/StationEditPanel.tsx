@@ -43,7 +43,7 @@ function patchFor(field: Field, raw: string): StationPatch {
 }
 
 /** The tools a station may list: the built-in ones and the factory's MCP tools, without `report` and `finish`. */
-export const STATION_TOOLS = [
+const STATION_TOOLS = [
   "Read", "Grep", "Glob", "Edit", "Write", "Bash", "fetch_design", "open_pr", "read_pr", "push_branch", "merge_pr",
   "ask_person", "open_spec_pr", "create_subissue", "list_subissues", "start_subissue", "merge_subissue", "skip_subissue",
   "create_gh_issue", "list_issues",

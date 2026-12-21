@@ -26,7 +26,7 @@ export type Entry =
   | { kind: "tools"; key: string; seq: number; steps: ToolStep[]; state: "running" | "done" | "stopped"; startedAt: number; endedAt: number; reason?: string };
 
 // working: a turn is open. waiting: the last turn ended. failed: the last turn broke.
-export type Phase = "working" | "waiting" | "failed";
+type Phase = "working" | "waiting" | "failed";
 
 export interface Transcript {
   entries: Entry[];

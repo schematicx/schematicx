@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 
-export interface FilterOption {
+interface FilterOption {
   key: string;
   label: string;
   checked: boolean;
@@ -60,7 +60,7 @@ type Props = {
   className?: string;
 } & (Search | { searchId?: undefined });
 
-export function SearchGlyph() {
+function SearchGlyph() {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
       <circle cx="7" cy="7" r="4.5" />

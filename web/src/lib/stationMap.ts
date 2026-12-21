@@ -24,7 +24,7 @@ export interface MapCard {
   y: number;
 }
 
-export interface MapArrow {
+interface MapArrow {
   from: string;
   to: string;
   outcomes: string[];
