@@ -270,14 +270,14 @@ export function Sidebar({ workItems, organisation, width, collapsed, drawer = fa
           <span className="nav-label">Metrics</span>
         </button>
       </div>
-      <button type="button" className="inbox-tile" aria-label="Inbox" aria-current={page === "inbox"} data-testid="inbox-tile" onClick={() => onPage("inbox")}>
+      <button type="button" className="inbox-tile" aria-current={page === "inbox"} data-testid="inbox-tile" onClick={() => onPage("inbox")}>
         <span className="inbox-tile-icon">
           <svg width="40" height="40" viewBox="0 0 16 16" fill="none" stroke="var(--t2)" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M2 9.5h3.2l1 1.6h3.6l1-1.6H14" />
             <path d="M2 9.5 3.6 3h8.8L14 9.5V13H2z" />
           </svg>
           {inboxCount > 0 && <span className="inbox-tile-count" data-testid="inbox-tile-count">{inboxCount}</span>}
-        </span>
+        </span>{" "}
         <span className="inbox-tile-label">Inbox</span>
       </button>
       <div className="sidebar-foot">{account}</div>

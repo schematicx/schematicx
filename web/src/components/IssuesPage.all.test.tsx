@@ -21,7 +21,7 @@ describe("IssuesPage in All", () => {
     showRoute(EVERY_STATUS.map((t) => ({ factory: "core", workItem: t })), FLOORS, ISSUES_START);
 
     // Then
-    expect(buttonName("issues-status")).toBe("Status: All");
+    expect(buttonName("issues-status")).toBe("Status All 5");
     expect(screen.getByTestId("issues-status").querySelector(".fr-vn")?.textContent).toBe("5");
   });
 

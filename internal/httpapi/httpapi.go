@@ -17,8 +17,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/schematicx/schematicx/internal/access"
+	"github.com/schematicx/schematicx/internal/connection"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factoryedit"
+	"github.com/schematicx/schematicx/internal/oversight"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
 	"github.com/schematicx/schematicx/internal/workitem"
@@ -42,22 +44,25 @@ type api struct {
 	retrier   Retrier
 	replier   Replier
 	mcpTools  MCPTools
+	// connections signs MCP clients in to POST /mcp, whose tools oversight answers.
+	connections *connection.Service
+	oversight   *oversight.Oversight
 	// pingEvery is how long GET /api/work-items/stream stays quiet before it sends a ping.
 	pingEvery time.Duration
 }
 
-// Retrier runs a failed work item again; *run.Runner is one.
+// Retrier runs a failed work item again and rereads a work item's issue; *run.Runner is one. The factory tools retry
+// and refresh_issue go through it too.
 type Retrier interface {
-	// Retry answers run.ErrNotRetryable when the work item's latest run has not failed, and an error wrapping
-	// store.ErrNotFound for an unknown work item.
-	Retry(ctx context.Context, letter string, number int) error
+	oversight.Runner
 }
 
 // Replier hands the person's reply to an agent waiting for one; *run.Runner is one.
 type Replier interface {
 	// Reply answers run.ErrNotWaiting when the agent's latest run is not waiting for a reply, and an error wrapping
-	// store.ErrNotFound for an unknown work item or agent.
-	Reply(ctx context.Context, letter string, number int, station string, agentNumber int, text string) error
+	// store.ErrNotFound for an unknown work item or agent. history, when not nil, is added to the work item's history.
+	Reply(ctx context.Context, letter string, number int, station string, agentNumber int, text string,
+		history *workitem.HistoryEntry) error
 }
 
 // WorkItems is what GET /api/work-items, GET /api/factories and GET /api/usage answer besides what is stored.
@@ -72,6 +77,8 @@ type WorkItems struct {
 	Definition *definition.Holder
 	// Editor reads the definition folder's station files for the definition editor and checks its edits.
 	Editor *factoryedit.Editor
+	// Pulls reads pull requests and their checks for the factory tools; nil when GitHub cannot be read.
+	Pulls oversight.Pulls
 }
 
 // GitHubStatus is whether GitHub can be read, and when not, why.
@@ -99,8 +106,9 @@ func GitHubStatusOf(problem *workitem.GitHubProblem) GitHubStatus {
 // now is the clock, so tests can move it. Every request must name listen (host:port), or localhost with its port, as
 // its Host; when the listen host is a wildcard or loopback, any loopback IP with its port is accepted too. A
 // non-GET request with an Origin must come from http:// plus one of those; anything else answers 403 before any route
-// runs. Retries go to retrier and replies to replier. Each running run's MCP endpoint is at /mcp/{token}, outside sessions, with its tools
-// from mcpTools.
+// runs. Retries go to retrier and replies to replier. Each running run's MCP endpoint is at /mcp/{token}, outside
+// sessions, with its tools from mcpTools. The factory's own MCP endpoint is at /mcp, signed in to with OAuth under
+// /oauth/ and /.well-known/, with the factory tools of workItems.Definition and s.
 func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string, idleDays int, now func() time.Time,
 	workItems WorkItems, retrier Retrier, replier Replier, mcpTools MCPTools,
 ) http.Handler {
@@ -115,18 +123,20 @@ func newHandler(logger *slog.Logger, s *store.Store, events *run.Events, listen 
 		panic(fmt.Sprintf("the embedded client has no dist folder: %v", err))
 	}
 	a := &api{
-		logger:    logger,
-		store:     s,
-		events:    events,
-		guard:     access.NewGuard(s, idleDays, now),
-		throttle:  access.NewThrottle(now),
-		idleDays:  idleDays,
-		now:       now,
-		workItems: workItems,
-		retrier:   retrier,
-		replier:   replier,
-		mcpTools:  mcpTools,
-		pingEvery: pingEvery,
+		logger:      logger,
+		store:       s,
+		events:      events,
+		guard:       access.NewGuard(s, idleDays, now),
+		throttle:    access.NewThrottle(now),
+		idleDays:    idleDays,
+		now:         now,
+		workItems:   workItems,
+		retrier:     retrier,
+		replier:     replier,
+		mcpTools:    mcpTools,
+		pingEvery:   pingEvery,
+		connections: connection.New(s, now, oversight.Grantable),
+		oversight:   oversight.New(s, workItems.Definition, workItems.Pulls, retrier, now),
 	}
 	guarded := http.NewServeMux()
 	guarded.HandleFunc("GET /api/session", a.session)
@@ -149,6 +159,8 @@ func newHandler(logger *slog.Logger, s *store.Store, events *run.Events, listen 
 	guarded.HandleFunc("POST /api/work-items/{id}/agents/{station}/{number}/reply", a.replyToAgent)
 	guarded.HandleFunc("GET /api/usage", a.getUsage)
 	guarded.HandleFunc("GET /api/activity", a.getActivity)
+	guarded.HandleFunc("GET /api/oauth/requests/{id}", a.getOAuthRequest)
+	guarded.HandleFunc("POST /api/oauth/requests/{id}", a.answerOAuthRequest)
 	guarded.HandleFunc("/api/", a.notFound)
 
 	mux := http.NewServeMux()
@@ -157,6 +169,14 @@ func newHandler(logger *slog.Logger, s *store.Store, events *run.Events, listen 
 	mux.Handle("/api/", a.requireSession(guarded))
 	mux.HandleFunc("POST /mcp/{token}", a.mcp)
 	mux.HandleFunc("/mcp/{token}", a.mcpMethodNotAllowed)
+	mux.HandleFunc("GET /.well-known/oauth-protected-resource", a.protectedResource)
+	mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", a.protectedResource)
+	mux.HandleFunc("GET /.well-known/oauth-authorization-server", a.authorizationServer)
+	mux.HandleFunc("POST /oauth/register", a.register)
+	mux.HandleFunc("GET /oauth/authorize", a.authorize)
+	mux.HandleFunc("POST /oauth/token", a.token)
+	mux.HandleFunc("POST /mcp", a.factoryMCP)
+	mux.HandleFunc("/mcp", a.mcpMethodNotAllowed)
 	return a.requireLocalHost(listen, mux)
 }
 
@@ -623,7 +643,7 @@ func (a *api) retryWorkItem(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, http.StatusNotFound, "no such work item")
 		return
 	}
-	err := a.retrier.Retry(r.Context(), letter, number)
+	err := a.retrier.Retry(r.Context(), letter, number, "", nil)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		a.writeError(w, r, http.StatusNotFound, "no such work item")
@@ -667,7 +687,7 @@ func (a *api) replyToAgent(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, http.StatusBadRequest, "the reply must hold 1 to 20,000 characters")
 		return
 	}
-	err = a.replier.Reply(r.Context(), letter, number, r.PathValue("station"), agentNumber, text)
+	err = a.replier.Reply(r.Context(), letter, number, r.PathValue("station"), agentNumber, text, nil)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		a.writeError(w, r, http.StatusNotFound, "no such agent")

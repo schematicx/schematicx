@@ -10,6 +10,7 @@ import { writeKeptDraft } from "../lib/draftStore";
 import type { Route } from "../router";
 import { KEPT_DRAFTS } from "./sample";
 import { oldScenes } from "./oldWorld";
+import { AllowFixture, allowFixtureState } from "./allow";
 
 pageTheme().start();
 
@@ -78,10 +79,9 @@ function show() {
   root?.unmount();
   root = createRoot(rootElement);
   keepDraft(route);
+  const allow = allowFixtureState(route);
   root.render(
-    <StrictMode>
-      <App api={fakeApi(route, scenes, { overviewWorld, pageStart })} />
-    </StrictMode>,
+    <StrictMode>{allow !== null ? <AllowFixture state={allow} /> : <App api={fakeApi(route, scenes, { overviewWorld, pageStart })} />}</StrictMode>,
   );
   if (focused !== undefined) void whenRendered(`[data-testid="${focused}"]`).then((field) => field.focus());
   const state = route.params.state;

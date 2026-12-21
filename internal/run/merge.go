@@ -264,26 +264,39 @@ func baseModified(answer github.MergeAnswer) bool {
 }
 
 // latestReviewedHead is the head commit the work item's latest finished review, spawned or on the main line,
-// approved; "" when there is none or it approved none. An older review that saw a later head does not count.
-// Recreates RunQueries.reviewedHead of the old engine at 723c29a5.
+// approved; "" when there is none or it approved none.
 func (s ToolSet) latestReviewedHead(ctx context.Context) (string, error) {
 	runs, err := s.runner.Store.Runs(ctx, s.run.Letter, s.run.Number)
 	if err != nil {
 		return "", err
 	}
+	latest, ok := LatestReview(runs, func(station string) bool {
+		_, st, ok := s.runner.findStation(s.run.Factory, station)
+		return ok && st.IsReviewStation()
+	})
+	if !ok {
+		return "", nil
+	}
+	return latest.Finish.ReviewedHead, nil
+}
+
+// LatestReview is the done run among runs, spawned or on the main line, at a station isReview accepts that ended last,
+// and false when there is none. An older review that saw a later head does not count.
+// Recreates RunQueries.reviewedHead of the old engine at 723c29a5.
+func LatestReview(runs []Run, isReview func(station string) bool) (Run, bool) {
 	var latest *Run
 	for i, r := range runs {
 		if r.Status != Done || (latest != nil && r.EndedAt.Before(latest.EndedAt)) {
 			continue
 		}
-		if _, station, ok := s.runner.findStation(s.run.Factory, r.Station); ok && station.IsReviewStation() {
+		if isReview(r.Station) {
 			latest = &runs[i]
 		}
 	}
 	if latest == nil {
-		return "", nil
+		return Run{}, false
 	}
-	return latest.Finish.ReviewedHead, nil
+	return *latest, true
 }
 
 func changesRepoSettings(files []github.PullRequestFile) bool {

@@ -29,6 +29,12 @@ var ErrStatusDiffers = errors.New("the latest run's status differs")
 // ErrNotRetryable is Retry's answer for a work item whose latest run has not failed.
 var ErrNotRetryable = errors.New("only a work item whose latest run failed can be retried")
 
+// ErrNoIssue is RefreshIssue's answer for a work item that has no GitHub issue, such as a scheduled one.
+var ErrNoIssue = errors.New("the work item has no GitHub issue")
+
+// ErrIssueUnreadable is RefreshIssue's answer when GitHub cannot be read or answers an error.
+var ErrIssueUnreadable = errors.New("the issue cannot be read from GitHub")
+
 // The kinds of entry a run holds.
 const (
 	KindIssue    = "issue"
@@ -322,6 +328,8 @@ type QueuedResume struct {
 	Prompt  string
 	// IssueUpdated is set when the Retry that queued the run found the issue text changed on GitHub.
 	IssueUpdated bool
+	// Note is the person's note on the Retry that queued the run, "" without one.
+	Note string
 }
 
 // IssueText is an issue's title and body.

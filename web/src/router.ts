@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
  * A segment without "=" after the page is the id (the first one) or a flag ("empty", "offline").
  *
  *   #token                               #token/state=wrong|locked|offline
+ *   #allow/request=<id>                  #allow  #allow/state=read|read-some-write|all-write|...   (fixtures page)
  *   #work-items                          #work-items/empty  #work-items/github-error  #work-items/q=csv
  *   #work-item/w-13                      #work-item/w-13/agent=build  #work-item/w-13/agent=build/offline
  *   #work-item/w-6/agent=build/scroll=mid
@@ -15,6 +16,9 @@ import { useEffect, useState } from 'react';
  *     [/sort-menu][/station-menu][/status-menu][/floor-menu]                 (read in full by issuesRouteFromHash)
  *   #activity[/q=csv][/floor=full,minimal][/event=merged,fail][/period=7d][/floor-menu|/event-menu|/period-menu]   (read in full by activityRouteFromHash)
  *   #metrics[/factory=core][/station=spec][/period=30d][/factory-menu]...   (read in full by metricsRouteFromHash)
+ *
+ * `#allow/request=<id>` is the Allow page of a live OAuth authorization request, behind the token page. `#allow` and
+ * `#allow/state=<name>` are its states of ALLOW_STATES on the fixtures page, drawn on the fixture clock.
  *
  * `#inbox` lists the work items of every factory waiting for the person: a question, a failure or a hold.
  *
@@ -75,6 +79,16 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: 'token-wrong', hash: '#token/state=wrong', shows: 'A pasted token (dots) with a red border and “That token is not valid.”' },
   { name: 'token-locked', hash: '#token/state=locked', shows: '“Too many attempts. Try again in 12 minutes.” Continue disabled.' },
   { name: 'token-offline', hash: '#token/state=offline', shows: '“The server could not be reached. Try again.”' },
+  { name: 'allow', hash: '#allow', shows: 'The Allow page with nothing picked, Advanced folded, 30 days; Allow disabled with “Pick an access level to allow.”' },
+  { name: 'allow-read', hash: '#allow/state=read', shows: 'Read only picked; Allow reads “Allow read only”.' },
+  { name: 'allow-read-some-write', hash: '#allow/state=read-some-write', shows: 'No level; Advanced open with the five read tools, retry and reply. “Allow 7 permissions”.' },
+  { name: 'allow-all-write', hash: '#allow/state=all-write', shows: 'Read and write picked, the overrides not in. “Allow read and write”.' },
+  { name: 'allow-all-write-override', hash: '#allow/state=all-write-override', shows: 'No level; Advanced open with read, write and end_work_item. “Allow 10 permissions”.' },
+  { name: 'allow-adding', hash: '#allow/state=adding', shows: 'As read-some-write, with the “+ Add” list open: stop_run, refresh_issue and the three overrides.' },
+  { name: 'allow-custom-expiry', hash: '#allow/state=custom-expiry', shows: 'Read only, Custom picked with 45 days, “until 17 Dec”.' },
+  { name: 'allow-allowed', hash: '#allow/state=allowed', shows: '“Claude Code is connected”, the name, the count of permissions and the end date.' },
+  { name: 'allow-denied', hash: '#allow/state=denied', shows: '“Claude Code was not connected”: it can’t see or change anything in this factory.' },
+  { name: 'allow-invalid', hash: '#allow/state=invalid', shows: '“This request can’t be used”: start again from Claude Code.' },
   { name: 'work-items', hash: '#work-items', shows: 'Eight work items, newest first: issue number and title, repository, station, start time, status.' },
   { name: 'work-items-empty', hash: '#work-items/empty', shows: 'No work items yet, and how to start one: label an issue ready in acme/layout-studio or acme/billing.' },
   { name: 'work-items-github-error', hash: '#work-items/github-error', shows: 'A red line above the list: GitHub can’t be read, gh is not signed in, run gh auth login. The list still shows.' },

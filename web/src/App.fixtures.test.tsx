@@ -292,7 +292,7 @@ test("Given Failed chosen on #issues When the address goes Back Then #issues lis
 
   // Then
   await waitFor(() => expect(issueRowIds()).toHaveLength(9));
-  expect(screen.getByTestId("issues-status").textContent).toBe("StatusAll 9▾");
+  expect(screen.getByTestId("issues-status").textContent).toBe("Status All 9▾");
 });
 
 test("Given an unknown state When #issues/state=bogus opens Then All is shown with every work item", async () => {
@@ -304,7 +304,7 @@ test("Given an unknown state When #issues/state=bogus opens Then All is shown wi
 
   // Then
   await waitFor(() => expect(issueRowIds()).toHaveLength(9));
-  expect(screen.getByTestId("issues-status").textContent).toBe("StatusAll 9▾");
+  expect(screen.getByTestId("issues-status").textContent).toBe("Status All 9▾");
 });
 
 test("Given the fixtures When #issues/floor=minimal opens Then only minimal's work items are listed and counted", async () => {
@@ -345,7 +345,7 @@ test("Given an unknown factory When #issues/floor=nope opens Then every factory'
 
   // Then
   await waitFor(() => expect(issueRowIds()).toHaveLength(9));
-  expect(screen.getByTestId("issues-floor").textContent).toBe("FloorAll▾");
+  expect(screen.getByTestId("issues-floor").textContent).toBe("Floor All▾");
 });
 
 test("Given Minimal chosen on #issues When the address goes Back Then #issues lists every work item again", async () => {
@@ -362,7 +362,7 @@ test("Given Minimal chosen on #issues When the address goes Back Then #issues li
 
   // Then
   await waitFor(() => expect(issueRowIds()).toHaveLength(9));
-  expect(screen.getByTestId("issues-floor").textContent).toBe("FloorAll▾");
+  expect(screen.getByTestId("issues-floor").textContent).toBe("Floor All▾");
 });
 
 test("Given the fixtures When station Build is chosen Then only Build's work items are listed, the hash names it and reloading it shows the same", async () => {
@@ -416,7 +416,7 @@ test("Given an unknown station When #issues/station=nowhere opens Then every wor
 
   // Then
   await waitFor(() => expect(issueRowIds()).toHaveLength(9));
-  expect(screen.getByTestId("issues-station").textContent).toBe("StationAll▾");
+  expect(screen.getByTestId("issues-station").textContent).toBe("Station All▾");
 });
 
 test("Given Full's station Merge with no work items at it When a link to #issues/station=Merge opens Then Merge stays chosen with nothing listed", async () => {
@@ -428,7 +428,7 @@ test("Given Full's station Merge with no work items at it When a link to #issues
 
   // Then
   await waitFor(() => expect(screen.getByTestId("issues-empty").textContent).toBe("No work items matchin any status at Merge"));
-  expect(screen.getByTestId("issues-station").textContent).toBe("StationMerge▾");
+  expect(screen.getByTestId("issues-station").textContent).toBe("Station Merge▾");
   expect(window.location.hash).toBe(hash);
 });
 
@@ -443,7 +443,7 @@ test("Given the Station menu open on #issues When Full's empty agent station Mer
 
   // Then
   await waitFor(() => expect(window.location.hash).toBe("#issues/station=Merge"));
-  await waitFor(() => expect(screen.getByTestId("issues-station").textContent).toBe("StationMerge▾"));
+  await waitFor(() => expect(screen.getByTestId("issues-station").textContent).toBe("Station Merge▾"));
   expect(issueRowIds()).toEqual([]);
 });
 
@@ -464,13 +464,13 @@ test("Given #issues/station=Merge left for the Work items page When the address 
   renderFixtures("#issues/station=Merge");
   await screen.findByTestId("issues-empty");
   goTo("#work-items");
-  await waitFor(() => expect(screen.getByTestId("issues-station").textContent).toBe("StationAll▾"));
+  await waitFor(() => expect(screen.getByTestId("issues-station").textContent).toBe("Station All▾"));
 
   // When
   goTo("#issues/station=Merge");
 
   // Then
-  await waitFor(() => expect(screen.getByTestId("issues-station").textContent).toBe("StationMerge▾"));
+  await waitFor(() => expect(screen.getByTestId("issues-station").textContent).toBe("Station Merge▾"));
   expect(issueRowIds()).toEqual([]);
 });
 
@@ -640,12 +640,12 @@ test("Given a hash with a floor and a search When it opens Then only that floor'
 
   // Then
   expect(await listedPrs()).toEqual(["pr-row-58"]);
-  expect(screen.getByTestId("prs-floor").textContent).toBe("FloorMinimal▾");
+  expect(screen.getByTestId("prs-floor").textContent).toBe("Floor Minimal▾");
 });
 
 test.each([
   ["prs-all", () => expect(screen.getByTestId("pr-row-133")).toBeTruthy()],
-  ["prs-floor", () => expect(screen.getByTestId("prs-floor").textContent).toBe("FloorMinimal▾")],
+  ["prs-floor", () => expect(screen.getByTestId("prs-floor").textContent).toBe("Floor Minimal▾")],
   ["prs-search", () => expect(screen.getByTestId("prs-empty").textContent).toBe("No pull requests match “snap”")],
   ["prs-status-menu", () => expect(screen.getByTestId("prs-status-menu")).toBeTruthy()],
 ])("Given the fixtures' %s route When it opens Then it shows its filter", async (name, shows) => {
@@ -734,15 +734,15 @@ test("Given a hash with a floor, a kind and a search When it opens Then the page
 
   // Then
   await waitFor(() => expect(listedActivity()).toEqual(["w-12"]));
-  expect(screen.getByTestId("activity-floor").textContent).toBe("FloorMinimal▾");
-  expect(screen.getByTestId("activity-event").textContent).toBe("EventMoved on▾");
+  expect(screen.getByTestId("activity-floor").textContent).toBe("Floor Minimal▾");
+  expect(screen.getByTestId("activity-event").textContent).toBe("Event Moved on▾");
   expect((screen.getByTestId("activity-search") as HTMLInputElement).value).toBe("grid");
 });
 
 test.each([
   ["activity-period=7d", () => expect(screen.getAllByTestId(/^activity-bar-\d+$/)).toHaveLength(7)],
-  ["activity-event", () => expect(screen.getByTestId("activity-event").textContent).toBe("EventFailed▾")],
-  ["activity-floor", () => expect(screen.getByTestId("activity-floor").textContent).toBe("FloorMinimal▾")],
+  ["activity-event", () => expect(screen.getByTestId("activity-event").textContent).toBe("Event Failed▾")],
+  ["activity-floor", () => expect(screen.getByTestId("activity-floor").textContent).toBe("Floor Minimal▾")],
   ["activity-search", () => expect(screen.getByTestId("activity-empty").textContent).toBe("Nothing matches.")],
   ["activity-floor-menu", () => expect(screen.getByTestId("activity-floor-menu")).toBeTruthy()],
   ["activity-event-menu", () => expect(screen.getByTestId("activity-event-menu")).toBeTruthy()],

@@ -709,7 +709,7 @@ func TestRetry_PublishesRunningOnlyAfterTheFailedRunsEntryAndStatus(t *testing.T
 
 	// When G-1 is retried while the failed run's end is stored but not yet published
 	retried := make(chan error, 1)
-	go func() { retried <- f.runner.Retry(t.Context(), "G", 1) }()
+	go func() { retried <- f.runner.Retry(t.Context(), "G", 1, "", nil) }()
 	select {
 	case err := <-retried:
 		retried <- err
@@ -767,7 +767,7 @@ func TestRetry_RunsAFailedWorkItemAgainAsANewRunThatEndsDone(t *testing.T) {
 	failed := detail(t, f.store)
 
 	// When retrying G-1 and running once more
-	if err := f.runner.Retry(t.Context(), "g", 1); err != nil {
+	if err := f.runner.Retry(t.Context(), "g", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -801,7 +801,7 @@ func TestRetry_PublishesTheRunningStatusAtAHigherSeq(t *testing.T) {
 	defer unsubscribe()
 
 	// When retrying G-1
-	if err := f.runner.Retry(t.Context(), "G", 1); err != nil {
+	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 
@@ -823,7 +823,7 @@ func TestRetry_RefusesAWorkItemWhoseLatestRunIsDoneAndStartsNothing(t *testing.T
 	before := detail(t, f.store)
 
 	// When retrying G-1
-	err := f.runner.Retry(t.Context(), "G", 1)
+	err := f.runner.Retry(t.Context(), "G", 1, "", nil)
 
 	// Then it answers ErrNotRetryable and G-1 keeps its done run at the same seq
 	if !errors.Is(err, run.ErrNotRetryable) {
@@ -901,7 +901,7 @@ func TestRetry_GoesOnFromTheCommitOfTheFailedRun(t *testing.T) {
 	}
 
 	// When retrying G-1 and running once more
-	if err := f.runner.Retry(t.Context(), "g", 1); err != nil {
+	if err := f.runner.Retry(t.Context(), "g", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 	if err := f.runner.RunOnce(t.Context()); err != nil {

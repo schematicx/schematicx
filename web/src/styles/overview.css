@@ -247,7 +247,7 @@ a.tracker-link:hover {
 }
 .banner-btn.primary.fail {
   background: var(--fail-ink);
-  color: var(--on-accent);
+  color: var(--on-fail-ink);
 }
 .banner-btn.secondary {
   font-weight: 400;
@@ -330,7 +330,7 @@ a.tracker-link:hover {
   color: var(--t1);
 }
 .tl-row.dimmed {
-  opacity: 0.6;
+  opacity: 0.85;
 }
 .tl-row.final .tl-name {
   font-weight: 600;
@@ -396,7 +396,7 @@ a.tracker-link:hover {
 }
 .tl-icon.done {
   background: var(--tint-g);
-  color: var(--done-fill);
+  color: var(--t4);
 }
 .tl-icon.run {
   background: var(--tint-c);

@@ -1445,8 +1445,8 @@ test("Given a usage load that failed When Metrics is reopened and the reload ans
 });
 
 test.each([
-  ["#metrics/floor=bugs", "Floor: bugs"],
-  ["#metrics/floor=nope", "Floor: All"],
+  ["#metrics/floor=bugs", "Floor bugs"],
+  ["#metrics/floor=nope", "Floor All"],
 ])("Given the address %s When Metrics opens Then the floor menu reads %s", async (hash, label) => {
   // Given
   window.location.hash = hash;

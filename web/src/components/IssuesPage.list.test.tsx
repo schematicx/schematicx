@@ -56,7 +56,7 @@ describe("IssuesPage", () => {
     const labels = ["issues-status", "issues-floor", "issues-station"].map(buttonName);
     expect([controls, labels]).toEqual([
       ["issues-search", "issues-status", "issues-floor", "issues-station", "issues-sort"],
-      ["Status: Needs you", "Floor: All", "Station: All"],
+      ["Status Needs you 1", "Floor All", "Station All"],
     ]);
   });
 
@@ -81,7 +81,7 @@ describe("IssuesPage", () => {
 
     // Then
     const checked = ["need", "fail", "run", "done"].filter((k) => screen.getByTestId(`issues-status-${k}`).getAttribute("aria-checked") === "true");
-    expect([checked, buttonName("issues-status")]).toEqual([["fail"], "Status: Failed"]);
+    expect([checked, buttonName("issues-status")]).toEqual([["fail"], "Status Failed 1"]);
   });
 
   it("Given two running tickets When rendered Then the Status button shows its key, the value Running, the count 2 and a caret", () => {

@@ -24,5 +24,23 @@ node check-design.mjs [--out <dir>]
 
 compares every state in dark and light and fails when a state's mismatch is above its limit: `MAX_MISMATCH`, or its
 entry in `KNOWN_DRIFT` with the reason it differs. `node compare.mjs --reference ../../design/refs/app.html --only
-<state>` compares a few states while you work. `make check` runs `check-design.mjs`; it needs a Chromium for
-playwright-core (`npx playwright-core install --with-deps chromium`).
+<state>` compares a few states while you work. `make check` ends with `check-design.mjs` and then `check-a11y.mjs`;
+both need the same Chromium for playwright-core (`npx playwright-core install --with-deps chromium`), and both fail
+without it unless `PIXEL_DIFF_ALLOW_SKIP=1`, which skips both loudly.
+
+## The accessibility check
+
+```
+node check-a11y.mjs [--only <state,...>]
+```
+
+runs [axe](https://github.com/dequelabs/axe-core) through `@axe-core/playwright` on the live client in every state, in
+dark and light, after the state's steps, with the compare's viewport, clock and timezone. Only the live client is
+checked, never the design reference. A violation of impact `serious` or `critical` fails the check with one line per
+node, `FAIL <theme> <state> <rule id> <node target> <help URL>`; `moderate` and `minor` ones do not count. Without a
+Chromium it fails, unless `PIXEL_DIFF_ALLOW_SKIP=1` lets it skip loudly.
+
+A node that is right as it is goes in `A11Y_EXCLUSIONS` in `check-a11y.mjs` as `{ rule, target, states?, reason }`:
+`target` is the node's axe target selector as the FAIL line prints it, matched exactly, `states` limits the entry to
+those states, and `reason` is one line on why the node is fine. Every entry needs a target and a reason, so a whole
+rule can never be turned off; an entry without them, or naming a state the set lacks, stops the check with exit 2.
