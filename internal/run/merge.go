@@ -152,6 +152,11 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 		if !approved {
 			return s.holdForApproval(number), nil
 		}
+		// An unknown login counts nobody as the factory itself, so a listed token owner's own approval would pass.
+		if trust.TokenLogin() == "" {
+			return mergeRefused(fmt.Sprintf("the token's own login could not be read, so an approval of pull request "+
+				"#%d cannot be told apart from the factory's own; nothing was merged. Call merge_pr again", number)), nil
+		}
 	}
 	reqCtx, cancel = s.githubCtx(ctx)
 	checks, err := s.runner.Pulls.Checks(reqCtx, s.run.Repo, reviewed)

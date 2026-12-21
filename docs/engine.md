@@ -211,7 +211,8 @@ GitHub refuses it should the head move between the gates and the merge.
 **Approval gate.** A work item filed by a station's `create_issue` needs a person's approval as that tool's `approval`
 setting says: by origin. Any other work item, or one whose origin sets nothing, follows `review` in the repository's
 `.factory/repo.yaml`. When approval is needed, a trusted login other than the token's own must approve the PR's head
-commit, and no trusted login's latest verdict may request changes. Without the approval, `merge_pr` ends the run held
+commit, and no trusted login's latest verdict may request changes; while the token's own login cannot be read, no
+approval counts. Without the approval, `merge_pr` ends the run held
 for `person_approval` with the merge station itself as its exit (see "Holding for a merge"): once a person approves,
 the work item moves to the merge station again, and its next agent there calls `merge_pr` again. A requested change
 brings it back to the merge station too: `merge_pr` then refuses with the requested changes, and the station's rules

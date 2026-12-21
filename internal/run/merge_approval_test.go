@@ -280,3 +280,24 @@ func TestCheckWaits_KeepsAPRHeldForApprovalWhenChangesAreRequestedByAnUntrustedL
 		})
 	}
 }
+
+func TestMergePR_RefusesAnApprovalRequiredMergeWhenTheTokensLoginIsUnknown(t *testing.T) {
+	// Given a repo that needs a person's approval, a trust whose token's login is unknown and that lists alice, and
+	// alice's approval of the head abc
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	f.runner.Trust = github.NewTrust("", []string{"alice"})
+	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
+
+	// When the agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then it is refused saying the token's login is unknown, and no merge was asked of GitHub
+	want := "the token's own login could not be read, so an approval of pull request #5 cannot be told apart from " +
+		"the factory's own; nothing was merged. Call merge_pr again. Do not work around this."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+	if asked := gh.mergesAsked(); len(asked) != 0 {
+		t.Errorf("merges asked = %v, want none", asked)
+	}
+}
