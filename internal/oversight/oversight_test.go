@@ -132,7 +132,7 @@ func TestGrantable_AcceptsOnlyToolsWithAHandler(t *testing.T) {
 
 	// Then only the tools with a handler can
 	want := map[string]bool{
-		"factory_status": true, "list_work_items": true, "retry": true, "reply": true, "accept_head": false,
+		"factory_status": true, "list_work_items": true, "retry": true, "reply": true, "accept_head": true,
 		"no_such_tool": false,
 	}
 	if diff := cmp.Diff(want, got); diff != "" {

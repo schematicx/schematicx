@@ -36,8 +36,8 @@ type Store interface {
 	AddWorkItemHistory(ctx context.Context, letter string, number int, h workitem.HistoryEntry) error
 }
 
-// Runner retries work items, rereads their issues, replies to waiting agents, stops running runs, ends work items and
-// grants review rounds; *run.Runner is one.
+// Runner retries work items, rereads their issues, replies to waiting agents, stops running runs, ends work items,
+// grants review rounds and accepts PR heads as reviewed; *run.Runner is one.
 type Runner interface {
 	// Retry queues a new run of a work item whose latest run failed, with note for its agent; any other answers
 	// run.ErrNotRetryable, and an unknown work item an error wrapping store.ErrNotFound.
@@ -59,6 +59,10 @@ type Runner interface {
 	// there and retries it, answering the station; station, when not empty, must be it. Any other work item answers a
 	// *run.NotAtLimitError, and an unknown one an error wrapping store.ErrNotFound.
 	GrantReviewRound(ctx context.Context, letter string, number int, station string) (string, error)
+	// AcceptHead moves a work item's latest passing review to its PR's current head when GitHub says both heads have
+	// the same tree. Any other work item answers a *run.NotAcceptedError, and an unknown one an error wrapping
+	// store.ErrNotFound.
+	AcceptHead(ctx context.Context, letter string, number int) (run.AcceptedHead, error)
 }
 
 // Pulls reads a pull request and the checks on a commit from GitHub; *github.Client is one.
@@ -115,7 +119,10 @@ var catalogue = []Tool{
 		Name: "grant_review_round", Description: grantReviewRoundDescription, InputSchema: grantReviewRoundSchema,
 		Writes: true, write: callGrantReviewRound,
 	},
-	{Name: "accept_head", Description: "Accept a pull request's head as reviewed.", InputSchema: noArguments, Writes: true},
+	{
+		Name: "accept_head", Description: acceptHeadDescription, InputSchema: acceptHeadSchema, Writes: true,
+		write: callAcceptHead,
+	},
 }
 
 // Tools returns every factory tool, available or not.

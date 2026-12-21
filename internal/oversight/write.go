@@ -400,3 +400,48 @@ func callGrantReviewRound(ctx context.Context, o *Oversight, _ string, args json
 	}{Station: station}
 	return result, &change{letter: letter, number: number, action: workitem.ActionGrantedRound, detail: detail}, err
 }
+
+const acceptHeadDescription = "Accept a work item's PR head as reviewed, by its ref, when the head changed after the " +
+	"latest review passed but only by a rebase or a re-made commit: the passing review is moved to the new head, so " +
+	"merge_pr's check that the head is the reviewed one passes. Only allowed when GitHub, read now, says the new " +
+	"head's tree is exactly the reviewed head's tree, so no unreviewed change can merge; a refusal names the check " +
+	"that failed. reason is kept in the work item's history."
+
+var acceptHeadSchema = json.RawMessage(`{"type":"object","properties":{` + refSchema + `,` + reasonSchema +
+	`},"required":["ref","reason"],"additionalProperties":false}`)
+
+func callAcceptHead(ctx context.Context, o *Oversight, _ string, args json.RawMessage) (run.ToolResult, *change,
+	error,
+) {
+	var in struct {
+		Ref    string `json:"ref"`
+		Reason string `json:"reason"`
+	}
+	if err := decodeArgs(args, &in); err != nil {
+		return toolError("accept_head takes ref and reason as strings: %v", err), nil, nil
+	}
+	letter, number, ok := parseRef(in.Ref)
+	if !ok {
+		return toolError("accept_head: %q is not a work item ref such as G-12.", in.Ref), nil, nil
+	}
+	ref := workitem.Ref(letter, number)
+	accepted, err := o.runner.AcceptHead(ctx, letter, number)
+	var notAccepted *run.NotAcceptedError
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return toolError("There is no work item %s.", ref), nil, nil
+	case errors.As(err, &notAccepted):
+		return toolError("%s's head cannot be accepted: %s; only a PR head whose tree equals the tree of the head its "+
+			"latest passing review approved can be.", ref, notAccepted.Why), nil, nil
+	case err != nil:
+		return run.ToolResult{}, nil, fmt.Errorf("accept head of %s: %w", ref, err)
+	}
+	result, err := answer("accept head", map[string]any{
+		"ref": ref, "pr": accepted.PR, "oldHead": accepted.Old, "newHead": accepted.New, "tree": accepted.Tree,
+	})
+	detail := struct {
+		OldHead string `json:"oldHead"`
+		NewHead string `json:"newHead"`
+	}{OldHead: accepted.Old, NewHead: accepted.New}
+	return result, &change{letter: letter, number: number, action: workitem.ActionAcceptedHead, detail: detail}, err
+}

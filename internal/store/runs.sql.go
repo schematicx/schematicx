@@ -1546,6 +1546,24 @@ func (q *Queries) MarkWorkItemBranchMadeForRun(ctx context.Context, id int64) (i
 	return result.RowsAffected()
 }
 
+const moveRunReviewedHead = `-- name: MoveRunReviewedHead :execrows
+UPDATE runs SET reviewed_head = ?1 WHERE id = ?2 AND reviewed_head = ?3
+`
+
+type MoveRunReviewedHeadParams struct {
+	NewHead string
+	ID      int64
+	OldHead string
+}
+
+func (q *Queries) MoveRunReviewedHead(ctx context.Context, arg MoveRunReviewedHeadParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, moveRunReviewedHead, arg.NewHead, arg.ID, arg.OldHead)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const nextAgentNumber = `-- name: NextAgentNumber :one
 SELECT CAST(COALESCE(MAX(agent_number), 0) + 1 AS INTEGER) FROM runs WHERE work_item_id = ? AND station = ?
 `

@@ -13,6 +13,7 @@ const (
 	ActionStoppedRun     = "stopped run"
 	ActionEndedWorkItem  = "ended work item"
 	ActionGrantedRound   = "granted review round"
+	ActionAcceptedHead   = "accepted head"
 )
 
 // HistoryEntry is one change a connection made to a work item through a factory write tool: when, the connection's

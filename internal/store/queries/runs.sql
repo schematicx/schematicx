@@ -59,6 +59,9 @@ WHERE id = ? AND status = 'running';
 -- name: RunReviewedHead :one
 SELECT reviewed_head FROM runs WHERE id = ?;
 
+-- name: MoveRunReviewedHead :execrows
+UPDATE runs SET reviewed_head = sqlc.arg(new_head) WHERE id = sqlc.arg(id) AND reviewed_head = sqlc.arg(old_head);
+
 -- name: GetWorkItemByRef :one
 SELECT * FROM work_items WHERE letter = ? AND number = ?;
 
