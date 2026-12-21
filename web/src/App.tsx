@@ -848,7 +848,7 @@ const assignLocation = (url: string) => window.location.assign(url);
 export function App({ api, redirect = assignLocation }: { api: Api; redirect?: (url: string) => void }) {
   const route = useRoute();
   if (route.page === "allow") {
-    return <Gate api={api}>{() => <AllowPage api={api} request={route.params.request} redirect={redirect} />}</Gate>;
+    return <Gate api={api}>{() => <AllowPage key={route.params.request ?? ""} api={api} request={route.params.request} redirect={redirect} />}</Gate>;
   }
   return (
     <Gate api={api}>{(signOut) => <Pages api={api} onSignedOut={signOut} />}</Gate>

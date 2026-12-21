@@ -143,3 +143,35 @@ test("Given no session When a request's page opens Then the token page shows fir
   expect(await screen.findByTestId("token-card")).toBeTruthy();
   await waitFor(() => expect(screen.queryByTestId("allow-card")).toBeNull());
 });
+
+test("Given a request with Read and write picked When the page moves to another request still loading Then it shows no card of the first and starts the second unpicked", async () => {
+  // Given request r-1 open with Read and write picked, and request r-2 whose load is held back
+  let releaseSecond: (answer: Answer) => void = () => {};
+  const posted: string[] = [];
+  const routes: RouteTable = {
+    "GET /api/session": { status: 204 },
+    "GET /api/oauth/requests/r-1": { status: 200, body: REQUEST },
+    "GET /api/oauth/requests/r-2": () => new Promise<Answer>((resolve) => (releaseSecond = resolve)),
+    "POST /api/oauth/requests/r-1": () => {
+      posted.push("r-1");
+      return { status: 200, body: { redirect: "http://localhost:53682/callback?code=c-1" } };
+    },
+    "POST /api/oauth/requests/r-2": () => {
+      posted.push("r-2");
+      return { status: 200, body: { redirect: "http://localhost:53682/callback?code=c-2" } };
+    },
+  };
+  window.location.hash = "#allow/request=r-1";
+  render(<App api={createApi(strictFetch(routes))} redirect={() => {}} />);
+  fireEvent.click(await screen.findByTestId("allow-level-write"));
+
+  // When the page moves to r-2
+  window.location.hash = "#allow/request=r-2";
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+
+  // Then no card shows while r-2 loads, and once it has loaded nothing is picked
+  await waitFor(() => expect(screen.queryByTestId("allow-card")).toBeNull());
+  releaseSecond({ status: 200, body: { ...REQUEST, appName: "Other app" } });
+  expect(((await screen.findByTestId("allow-allow")) as HTMLButtonElement).disabled).toBe(true);
+  expect(posted).toEqual([]);
+});
