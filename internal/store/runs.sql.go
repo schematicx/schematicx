@@ -65,6 +65,15 @@ func (q *Queries) ClearWaitOfRun(ctx context.Context, runID sql.NullInt64) (int6
 	return result.RowsAffected()
 }
 
+const clearWaitOfWorkItem = `-- name: ClearWaitOfWorkItem :exec
+UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_run_id = NULL WHERE id = ?
+`
+
+func (q *Queries) ClearWaitOfWorkItem(ctx context.Context, id int64) error {
+	_, err := q.db.ExecContext(ctx, clearWaitOfWorkItem, id)
+	return err
+}
+
 const countLiveSpawnsByStation = `-- name: CountLiveSpawnsByStation :many
 SELECT s.station, CAST(COUNT(*) AS INTEGER) AS spawned
 FROM runs s
@@ -114,6 +123,17 @@ WHERE agent.id = ?1 AND s.collected = 0
 
 func (q *Queries) CountUncollectedSpawns(ctx context.Context, parentRunID int64) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countUncollectedSpawns, parentRunID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countUnendedRunsOfWorkItem = `-- name: CountUnendedRunsOfWorkItem :one
+SELECT COUNT(*) FROM runs WHERE work_item_id = ? AND status IN ('queued', 'running', 'waiting')
+`
+
+func (q *Queries) CountUnendedRunsOfWorkItem(ctx context.Context, workItemID int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countUnendedRunsOfWorkItem, workItemID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err

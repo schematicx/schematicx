@@ -11,6 +11,7 @@ const (
 	ActionRefreshedIssue = "refreshed issue"
 	ActionReplied        = "replied"
 	ActionStoppedRun     = "stopped run"
+	ActionEndedWorkItem  = "ended work item"
 )
 
 // HistoryEntry is one change a connection made to a work item through a factory write tool: when, the connection's

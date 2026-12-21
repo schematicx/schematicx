@@ -114,6 +114,12 @@ type Store interface {
 	// change; a run already ended answers an error and moves nothing.
 	FinishRunAndMove(ctx context.Context, runID int64, last Entry, finish Finish, wait WaitStation, at time.Time) (
 		entrySeq, endSeq int64, moved *Move, err error)
+	// EndWorkItem ends the work item letter-number without an agent, as FinishRunAndMove does toward End: a new
+	// main-line run at its station ends done with finish and last, the work item is ended and its wait cleared, in one
+	// change. It returns the run's id, the entry's seq and the seq after the change. A work item with a queued,
+	// running or waiting run answers ErrStatusDiffers and nothing changes.
+	EndWorkItem(ctx context.Context, letter string, number int, last Entry, finish Finish, at time.Time) (runID,
+		entrySeq, endSeq int64, err error)
 	// FinishRunAndHold appends the done entry last and ends the running run done with finish in one change, holding
 	// the work item at its station until waitFor happens, with finish's exit kept for SettleWait; nothing moves.
 	FinishRunAndHold(ctx context.Context, runID int64, last Entry, finish Finish, waitFor string, at time.Time) (
