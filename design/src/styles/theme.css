@@ -76,8 +76,8 @@
   /* Text */
   --t1: oklch(0.94 0.002 250);
   --t2: oklch(0.75 0.002 250);
-  --t3: oklch(0.6 0.002 250);
-  --t4: oklch(0.45 0.002 250);
+  --t3: oklch(0.66 0.002 250);
+  --t4: oklch(0.66 0.002 250);
   --crumb: oklch(0.62 0.002 250);
   --link: oklch(0.66 0.13 235);
   --on-link: #fff;
@@ -85,7 +85,7 @@
   --ph: var(--t3);
   --send-off: var(--bg-chip);
   --send-off-ink: var(--t3);
-  --done-ink: oklch(0.6 0.003 250);
+  --done-ink: oklch(0.66 0.003 250);
   --done-fill: oklch(0.45 0.003 250);
   --select-line: oklch(0.66 0.13 235);
   --idle-ring: oklch(0.45 0.003 250);
@@ -100,6 +100,7 @@
   --tl-total: oklch(0.75 0.003 250);
   /* Accent (need), run and fail families */
   --need-dot: oklch(0.86 0.18 125);
+  --need-ink: var(--need-dot);
   --pr-open: oklch(0.78 0.12 150);
   --pr-merged: oklch(0.72 0.12 300);
   --diff-add-text: oklch(0.74 0.13 150);
@@ -115,6 +116,7 @@
   --fail-dot: oklch(0.68 0.16 25);
   --fail-bg: oklch(0.25 0.05 25);
   --fail-ink: oklch(0.84 0.08 25);
+  --on-fail-ink: var(--on-accent);
   --fail-border: oklch(0.36 0.07 25);
   --comp-fail-border: oklch(0.4 0.08 25);
   --resize-hover: oklch(0.5 0.004 250 / 0.35);
@@ -184,7 +186,7 @@
   --t1: oklch(0.06 0.002 250);
   --t2: oklch(0.25 0.002 250);
   --t3: oklch(0.4 0.002 250);
-  --t4: oklch(0.7 0.002 250);
+  --t4: oklch(0.5 0.002 250);
   --crumb: var(--t3);
   --link: oklch(0.5 0.13 235);
   --on-link: #fff;
@@ -205,6 +207,7 @@
   --tl-rail: oklch(0.805 0.003 250);
   --tl-total: oklch(0.25 0.003 250);
   --need-dot: oklch(0.86 0.18 125);
+  --need-ink: oklch(0.54 0.12 125);
   --pr-open: oklch(0.66 0.12 150);
   --pr-merged: oklch(0.6 0.12 300);
   --diff-add-text: oklch(0.50 0.13 150);
@@ -220,6 +223,7 @@
   --fail-dot: oklch(0.56 0.16 25);
   --fail-bg: oklch(0.95 0.04 25);
   --fail-ink: oklch(0.44 0.08 25);
+  --on-fail-ink: oklch(0.985 0.002 250);
   --fail-border: oklch(0.84 0.07 25);
   --comp-fail-border: oklch(0.8 0.08 25);
   --resize-hover: oklch(0.5 0.004 250 / 0.35);
