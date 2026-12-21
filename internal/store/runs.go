@@ -655,6 +655,21 @@ func (s *Store) ReviewedHead(ctx context.Context, runID int64) (string, error) {
 	return head, nil
 }
 
+// MoveReviewedHead replaces run runID's reviewed head oldHead with newHead. A run whose reviewed head is not oldHead,
+// or no such run, answers run.ErrStatusDiffers and nothing changes.
+func (s *Store) MoveReviewedHead(ctx context.Context, runID int64, oldHead, newHead string) error {
+	n, err := New(s.writer).MoveRunReviewedHead(ctx, MoveRunReviewedHeadParams{
+		NewHead: newHead, ID: runID, OldHead: oldHead,
+	})
+	if err == nil && n == 0 {
+		err = run.ErrStatusDiffers
+	}
+	if err != nil {
+		return fmt.Errorf("move reviewed head of run %d to %s: %w", runID, newHead, err)
+	}
+	return nil
+}
+
 // BranchMade reports whether an earlier run of run runID's work item made its branch; an unknown run answers
 // ErrNotFound.
 func (s *Store) BranchMade(ctx context.Context, runID int64) (bool, error) {

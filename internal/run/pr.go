@@ -39,6 +39,8 @@ type Pulls interface {
 	MergePullRequest(ctx context.Context, repo string, number int, sha string) (github.MergeAnswer, error)
 	// Checks returns the check runs and commit statuses of commit sha in repo.
 	Checks(ctx context.Context, repo, sha string) ([]github.Check, error)
+	// CommitTree returns the SHA of the tree of commit sha in repo.
+	CommitTree(ctx context.Context, repo, sha string) (string, error)
 }
 
 // SubIssues files and lists the sub-issues of an issue on GitHub; *github.Client is one.

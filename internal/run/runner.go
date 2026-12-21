@@ -84,6 +84,9 @@ type Store interface {
 	SetRunTokens(ctx context.Context, runID int64, usage Usage) error
 	// SetRunProvider stores the CLI run runID's agent runs on, a definition.Provider value, and the model it is given.
 	SetRunProvider(ctx context.Context, runID int64, provider, model string) error
+	// MoveReviewedHead replaces run runID's reviewed head oldHead with newHead; a run whose reviewed head is not
+	// oldHead answers ErrStatusDiffers and nothing changes.
+	MoveReviewedHead(ctx context.Context, runID int64, oldHead, newHead string) error
 	// BranchMade reports whether an earlier run of run runID's work item made its branch; MarkBranchMade records it.
 	BranchMade(ctx context.Context, runID int64) (bool, error)
 	MarkBranchMade(ctx context.Context, runID int64) error

@@ -160,3 +160,34 @@ func TestFileAt_AnswersNotFoundWhenTheRefHasNoSuchFile(t *testing.T) {
 		t.Errorf("FileAt = %q, %t, %v; want not found", content, found, err)
 	}
 }
+
+func TestCommitTree_AnswersTheTreeOfTheCommit(t *testing.T) {
+	// Given a fake GitHub whose commit abc123 of acme/widgets has tree t456
+	client := newRoutedClient(t, &routedGitHub{routes: map[string]string{
+		"/repos/acme/widgets/git/commits/abc123": `{"sha":"abc123","tree":{"sha":"t456"}}`,
+	}})
+
+	// When reading the tree of abc123
+	tree, err := client.CommitTree(t.Context(), "acme/widgets", "abc123")
+	// Then it is t456
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tree != "t456" {
+		t.Errorf("tree = %q, want t456", tree)
+	}
+}
+
+func TestCommitTree_FailsForACommitGitHubDoesNotHave(t *testing.T) {
+	// Given a fake GitHub without commit abc123
+	client := newRoutedClient(t, &routedGitHub{})
+
+	// When reading the tree of abc123
+	_, err := client.CommitTree(t.Context(), "acme/widgets", "abc123")
+
+	// Then it fails with GitHub's 404
+	var status *github.StatusError
+	if !errors.As(err, &status) || status.Code != http.StatusNotFound {
+		t.Errorf("err = %v, want a 404 StatusError", err)
+	}
+}
