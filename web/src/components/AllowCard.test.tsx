@@ -82,7 +82,7 @@ test("Given Read only picked When the picker opens Then it offers the write and 
   expect(within(menu).getByText("Write")).toBeTruthy();
   expect(within(menu).getByText("Overrides")).toBeTruthy();
   expect(within(menu).queryByText("Read")).toBeNull();
-  expect(within(menu).getByText("Only when its PR is merged or its issue is closed.")).toBeTruthy();
+  expect(within(menu).getByText("Only when its PR is merged or its issue is closed, and none of its runs is queued, running or waiting.")).toBeTruthy();
   expect(within(menu).getByText("One more review round past the limit.")).toBeTruthy();
   expect(within(menu).getByText("Only when the new commit's tree matches the reviewed one.")).toBeTruthy();
 });
