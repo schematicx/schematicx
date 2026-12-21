@@ -10,7 +10,7 @@ const CLOCK = new Date(2026, 10, 23, 14, 40).getTime();
 const DAY_MS = 86_400_000;
 
 const settle = async () => {
-  for (let turn = 0; turn < 6; turn++) await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+  for (let turn = 0; turn < 6; turn++) await act(() => vi.advanceTimersByTimeAsync(0));
 };
 
 // The fixtures' server as the page at `window.location.hash` is served.

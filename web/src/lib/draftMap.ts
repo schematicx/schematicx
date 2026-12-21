@@ -133,10 +133,10 @@ export function draftMeta(file: Pick<StationFile, "frontMatter" | "prompt"> | un
   const { frontMatter } = file;
   const waitsFor = text(frontMatter.waits_for);
   const timeLimit = frontMatter.time_limit;
-  const tools = Array.isArray(frontMatter.tools) ? frontMatter.tools : [];
+  const tools: unknown[] = Array.isArray(frontMatter.tools) ? frontMatter.tools : [];
   const parts = [
     startsWork(frontMatter) ? "entry" : undefined,
-    isWaitStation(file) ? undefined : tools.some((t) => WRITE_TOOLS.includes(t)) ? "worktree" : "read-only",
+    isWaitStation(file) ? undefined : tools.some((t) => typeof t === "string" && WRITE_TOOLS.includes(t)) ? "worktree" : "read-only",
     typeof timeLimit === "string" || typeof timeLimit === "number" ? String(timeLimit) : undefined,
     waitsFor === undefined ? undefined : `waits for ${waitsFor}`,
   ];

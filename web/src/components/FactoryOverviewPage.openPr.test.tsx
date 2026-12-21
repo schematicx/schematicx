@@ -10,16 +10,17 @@ describe("Factory overview edit mode", () => {
 
   describe("Open pull request", () => {
     const EDITS = "/api/factories/core/edits";
+    const sentJson = (init?: RequestInit): unknown => JSON.parse(init?.body as string);
     const reply = (status: number, body: unknown) => Promise.resolve({ ok: status < 300, status, json: async () => body } as Response);
     const prFetcher = (submit: () => Promise<Response>) =>
       vi.fn((url: string, init?: RequestInit) => {
         if (url !== EDITS) return reply(200, files());
-        return (JSON.parse(String(init?.body)) as { dryRun?: boolean }).dryRun ? reply(200, { key: "core", problems: [] }) : submit();
+        return (sentJson(init) as { dryRun?: boolean }).dryRun ? reply(200, { key: "core", problems: [] }) : submit();
       }) as unknown as typeof fetch;
     const submitted = (fetcher: typeof fetch) =>
-      (fetcher as unknown as ReturnType<typeof vi.fn>).mock.calls
-        .filter(([url, init]) => url === EDITS && !(JSON.parse(String(init.body)) as { dryRun?: boolean }).dryRun)
-        .map(([, init]) => JSON.parse(String(init.body)) as { changes: { path: string; content: string }[]; deletes: string[] });
+      vi.mocked(fetcher).mock.calls
+        .filter(([url, init]) => url === EDITS && !(sentJson(init) as { dryRun?: boolean }).dryRun)
+        .map(([, init]) => sentJson(init) as { changes: { path: string; content: string }[]; deletes: string[] });
     const editReview = async (fetcher: typeof fetch) => {
       mountEditable(fetcher);
       fireEvent.click(screen.getByTestId("edit-floor"));
@@ -54,7 +55,7 @@ describe("Factory overview edit mode", () => {
       const fetcher = vi.fn((url: string, init?: RequestInit) => {
         if (init?.method === "PUT") return reply(500, {});
         if (url !== EDITS) return reply(200, files());
-        return (JSON.parse(String(init?.body)) as { dryRun?: boolean }).dryRun ? reply(200, { key: "core", problems: [] }) : reply(201, created);
+        return (sentJson(init) as { dryRun?: boolean }).dryRun ? reply(200, { key: "core", problems: [] }) : reply(201, created);
       }) as unknown as typeof fetch;
       await editReview(fetcher);
       const left = station("plan").style.left;

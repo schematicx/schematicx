@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { stationFiles } from "../fixtures/oldDefinitions";
 import type { FloorSnapshot } from "../issueTypes";
 import { FactoryOverviewPage } from "./FactoryOverviewPage";
@@ -10,7 +10,7 @@ setupOverview();
 describe("Factory overview station dragging", () => {
   const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
   const puts = (fetcher: typeof fetch) =>
-    (fetcher as unknown as Mock).mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PUT");
+    vi.mocked(fetcher).mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PUT");
   const fetcherWith = (putStatuses: number[]) => {
     let call = 0;
     return vi.fn((url: string, init?: RequestInit) => {
@@ -228,7 +228,7 @@ describe("Factory overview station dragging", () => {
       return again;
     };
 
-    const keptPositions = () => JSON.parse(localStorage.getItem("factoryDraft.core")!).positions as unknown;
+    const keptPositions = () => (JSON.parse(localStorage.getItem("factoryDraft.core")!) as { positions: unknown }).positions;
 
     it("Given an added station dragged 60px right and 30px down When the page is rendered again in edit mode Then its card is at the dragged spot", async () => {
       // Given

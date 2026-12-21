@@ -211,7 +211,7 @@ function activityAnswers(route: Route, world: World, old: OldWorld): Record<stri
   if (route.page !== "activity" && !openedFromActivity(route)) return {};
   if (world === "old") return oldWorkItemAnswers(new Set(oldActivity(Date.now()).events.map((event) => event.workItem)), old.scenes, old.pageStart);
   const ids = new Set(sampleActivity(Date.now()).events.map((event) => event.workItem));
-  return Object.assign({}, ...[...ids].map((id) => workItemAnswer({ page: "work-item", id, params: {}, flags: new Set() })));
+  return Object.fromEntries([...ids].flatMap((id) => Object.entries(workItemAnswer({ page: "work-item", id, params: {}, flags: new Set() }))));
 }
 
 // A list item with its sample pull request, held for its merge when the sample says it waits.
