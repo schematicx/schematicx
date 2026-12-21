@@ -58,5 +58,7 @@ jobs:
 
       - uses: golang/govulncheck-action@v1
         with:
+          # The action defaults go-version-input to stable, which setup-go prefers over go-version-file.
+          go-version-input: ''
           go-version-file: go.mod
           repo-checkout: false
