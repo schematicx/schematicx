@@ -1,0 +1,6 @@
+# Dependency versions allowed in although published less than 7 days ago.
+# Read by scripts/dependency-age.mjs for npm packages and Go modules.
+# One entry per line: <package> <version> <reason>
+#   <package> is an npm name (@scope/name) or a Go module path; <version> is the exact version;
+#   <reason> is free text saying why the version cannot wait.
+# Blank lines and lines starting with # are ignored.
