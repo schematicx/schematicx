@@ -37,12 +37,13 @@ jobs:
         with:
           node-version: 24
 
-      # Age check for npm versions the PR adds; it needs the network and the base branch, so it stays out of make check.
+      # Age check for npm and Go versions the PR adds; it needs the network and the base branch, so it stays out of make check.
       - name: Dependency cooldown
         if: github.event_name == 'pull_request'
         run: |
           git fetch --no-tags --depth=1 origin ${{ github.base_ref }}
           node scripts/dependency-age.mjs npm origin/${{ github.base_ref }}
+          node scripts/dependency-age.mjs go origin/${{ github.base_ref }}
 
       # pixel-diff's tests drive a real Chromium; without one they skip.
       - run: cd web/pixel-diff && npm ci --no-audit --no-fund && npx playwright-core install --with-deps chromium
