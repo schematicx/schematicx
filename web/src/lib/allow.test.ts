@@ -1,0 +1,33 @@
+import { describe, expect, it } from "vitest";
+import { ALLOW_TOOLS } from "./allow";
+
+const describedAs = (name: string) => {
+  const tool = ALLOW_TOOLS.find((t) => t.name === name);
+  return `${tool?.what ?? ""} ${tool?.only ?? ""}`;
+};
+
+describe("ALLOW_TOOLS", () => {
+  it("Given read_run returns a run's status and outcome When the Allow page describes it Then it promises no messages or tool calls", () => {
+    // Given
+    const name = "read_run";
+
+    // When
+    const text = describedAs(name);
+
+    // Then
+    expect(text).toMatch(/status/);
+    expect(text).not.toMatch(/messages|tools it called|tool calls/i);
+  });
+
+  it("Given end_work_item refuses while a run is live When the Allow page describes it Then it says so and does not claim to stop runs", () => {
+    // Given
+    const name = "end_work_item";
+
+    // When
+    const text = describedAs(name);
+
+    // Then
+    expect(text).toMatch(/queued, running or waiting/);
+    expect(text).not.toMatch(/stops? (its |the )?runs/i);
+  });
+});
