@@ -37,11 +37,21 @@ var mergePRTool = mcpTool{
 	call: callMergePR,
 }
 
-func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
+// DefaultMergePRLimit is how long one merge_pr call may take in all. It stays under the station's 300-second tool limit,
+// past which the call is aborted without an answer.
+const DefaultMergePRLimit = 4 * time.Minute
+
+// errBudgetSpent is the cause of a merge_pr call's context ending at its time budget rather than with the run.
+var errBudgetSpent = errors.New("merge_pr's time budget is spent")
+
+// callMergePR keeps store calls on runCtx and every GitHub request and wait within the call's time budget.
+func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
 	if !noArguments(args) {
 		return mergeRefused("merge_pr takes no arguments: it merges this work item's own pull request and no other"), nil
 	}
-	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
+	ctx, cancelBudget := context.WithTimeoutCause(runCtx, s.mergePRLimit(), errBudgetSpent)
+	defer cancelBudget()
+	number, _, err := s.runner.Store.PullRequest(runCtx, s.run.ID)
 	if err != nil {
 		return ToolResult{}, err
 	}
@@ -64,7 +74,7 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 		return mergeRefused(fmt.Sprintf("pull request #%d is on branch %s, not this work item's branch; the factory "+
 			"merges only the work item's own pull request", number, pr.HeadRef)), nil
 	}
-	if err := s.runner.Store.SetPullRequestDetails(ctx, s.run.ID, pr.Title, pr.Additions, pr.Deletions); err != nil {
+	if err := s.runner.Store.SetPullRequestDetails(runCtx, s.run.ID, pr.Title, pr.Additions, pr.Deletions); err != nil {
 		return ToolResult{}, err
 	}
 	s.runner.Events.Changed(workitem.Ref(s.run.Letter, s.run.Number))
@@ -104,7 +114,7 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 	if blocker := mergeBlocker(pr); blocker != "" {
 		return mergeRefused(fmt.Sprintf("pull request #%d cannot be merged now: %s", number, blocker)), nil
 	}
-	reviewed, err := s.latestReviewedHead(ctx)
+	reviewed, err := s.latestReviewedHead(runCtx)
 	if err != nil {
 		return ToolResult{}, err
 	}
@@ -116,7 +126,7 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 		return mergeRefused(fmt.Sprintf("pull request #%d changed after the review (reviewed %s, now %s); it needs "+
 			"a new review", number, reviewed, pr.HeadSHA)), nil
 	}
-	required, err := s.requiresApproval(ctx, settings)
+	required, err := s.requiresApproval(runCtx, settings)
 	if err != nil {
 		return ToolResult{}, err
 	}
@@ -150,19 +160,28 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 // DefaultCheckPollInterval is how often merge_pr reads the checks on a PR's head while some still run.
 const DefaultCheckPollInterval = 20 * time.Second
 
-// DefaultCheckWaitLimit is how long merge_pr waits for running checks on a PR's head before it refuses.
-const DefaultCheckWaitLimit = 10 * time.Minute
+// DefaultCheckWaitLimit is how long merge_pr waits for running checks on a PR's head before it refuses. With the merge
+// request and the read after it, it fits in DefaultMergePRLimit.
+const DefaultCheckWaitLimit = 3 * time.Minute
 
 // awaitChecks waits while a check on head of PR number runs, and answers why it must not merge: a failed check, checks
-// still running at the wait limit, or checks that cannot be read; "" when every check passed or there are none.
+// still running at the wait limit or when ctx's deadline leaves room only for the merge request and the read after
+// it, or checks that cannot be read; "" when every check passed or there are none.
 func (s ToolSet) awaitChecks(ctx context.Context, number int, head string) (string, error) {
 	interval := cmp.Or(s.runner.CheckPollInterval, DefaultCheckPollInterval)
-	limit := time.NewTimer(cmp.Or(s.runner.CheckWaitLimit, DefaultCheckWaitLimit))
+	wait := cmp.Or(s.runner.CheckWaitLimit, DefaultCheckWaitLimit)
+	if deadline, ok := ctx.Deadline(); ok {
+		wait = min(wait, time.Until(deadline)-2*s.githubTimeout())
+	}
+	limit := time.NewTimer(wait)
 	defer limit.Stop()
 	for {
 		reqCtx, cancel := s.githubCtx(ctx)
 		checks, err := s.runner.Pulls.Checks(reqCtx, s.run.Repo, head)
 		cancel()
+		if spent(ctx) {
+			return s.outOfTime(fmt.Sprintf("the checks on pull request #%d", number)), nil
+		}
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
@@ -186,15 +205,19 @@ func (s ToolSet) awaitChecks(ctx context.Context, number int, head string) (stri
 		if len(running) == 0 {
 			return "", nil
 		}
+		stillRunning := fmt.Sprintf("the checks on pull request #%d are still running (%s); call merge_pr again once "+
+			"they finish", number, strings.Join(running, ", "))
 		poll := time.NewTimer(interval)
 		select {
 		case <-ctx.Done():
 			poll.Stop()
+			if spent(ctx) {
+				return stillRunning, nil
+			}
 			return "", ctx.Err()
 		case <-limit.C:
 			poll.Stop()
-			return fmt.Sprintf("the checks on pull request #%d are still running (%s); call merge_pr again once they "+
-				"finish", number, strings.Join(running, ", ")), nil
+			return stillRunning, nil
 		case <-poll.C:
 		}
 	}
@@ -246,7 +269,8 @@ const baseModifiedRetries = 3
 
 // squashMerge squash-merges PR number pinned to head and keeps its branch. Only GitHub's 405 "Base branch was
 // modified" is retried: any other refusal, such as 409 for a head pushed after the gates, means what merges would not
-// be what was checked. Recreates GuardedMerge and MergeService.mergeReady of the old engine at 723c29a5.
+// be what was checked. No retry starts when ctx's deadline cannot hold its delay and one more request. Recreates
+// GuardedMerge and MergeService.mergeReady of the old engine at 723c29a5.
 func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (ToolResult, error) {
 	delay := s.runner.MergeRetryDelay
 	if delay == 0 {
@@ -256,6 +280,11 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 		reqCtx, cancel := s.githubCtx(ctx)
 		answer, err := s.runner.Pulls.MergePullRequest(reqCtx, s.run.Repo, number, head)
 		cancel()
+		if spent(ctx) {
+			return mergeRefused(fmt.Sprintf("pull request #%d may not be merged: merge_pr ran out of its %s while "+
+				"GitHub was asked to merge it. Call merge_pr again, which reads the merge state first", number,
+				s.mergePRLimit())), nil
+		}
 		if ctx.Err() != nil {
 			return ToolResult{}, ctx.Err()
 		}
@@ -269,14 +298,21 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 		if answer.Merged {
 			return merged(number), nil
 		}
+		refusal := mergeRefused(fmt.Sprintf("pull request #%d was not merged: GitHub refused the merge: %d %s", number,
+			answer.Status, strings.TrimSuffix(answer.Message, ".")))
 		if !baseModified(answer) || attempt == baseModifiedRetries {
-			return mergeRefused(fmt.Sprintf("pull request #%d was not merged: GitHub refused the merge: %d %s", number,
-				answer.Status, strings.TrimSuffix(answer.Message, "."))), nil
+			return refusal, nil
+		}
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < delay+s.githubTimeout() {
+			return refusal, nil
 		}
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
+			if spent(ctx) {
+				return refusal, nil
+			}
 			return ToolResult{}, ctx.Err()
 		case <-timer.C:
 		}
@@ -295,6 +331,10 @@ func (s ToolSet) mergeUnanswered(ctx context.Context, number int) (ToolResult, e
 	pr, err := s.runner.Pulls.PullRequest(reqCtx, s.run.Repo, number)
 	cancel()
 	switch {
+	case spent(ctx):
+		return mergeRefused(fmt.Sprintf("pull request #%d may not be merged: %s, and merge_pr ran out of its %s "+
+			"before its merge state could be read. Call merge_pr again, which reads the merge state first", number,
+			noAnswer, s.mergePRLimit())), nil
 	case ctx.Err() != nil:
 		return ToolResult{}, ctx.Err()
 	case err != nil:
@@ -502,9 +542,27 @@ func (s ToolSet) noAnswer(what string) string {
 		"merged. Call merge_pr again", what, s.githubTimeout())
 }
 
-// readFailed answers err from a GitHub read of what before any merge: ctx's error once the run stopped, noAnswer when
-// the request timed out, otherwise prefix and the error's first line.
+func (s ToolSet) mergePRLimit() time.Duration {
+	return cmp.Or(s.runner.MergePRLimit, DefaultMergePRLimit)
+}
+
+// spent reports whether ctx ended at merge_pr's time budget, not because the run stopped.
+func spent(ctx context.Context) bool {
+	return errors.Is(context.Cause(ctx), errBudgetSpent)
+}
+
+// outOfTime is the refusal for a read of what cut short by merge_pr's time budget; no merge was asked yet.
+func (s ToolSet) outOfTime(what string) string {
+	return fmt.Sprintf("merge_pr ran out of its %s while reading %s; nothing was merged. Call merge_pr again",
+		s.mergePRLimit(), what)
+}
+
+// readFailed answers err from a GitHub read of what before any merge: outOfTime when the time budget ran out, ctx's
+// error once the run stopped, noAnswer when the request timed out, otherwise prefix and the error's first line.
 func (s ToolSet) readFailed(ctx context.Context, err error, what, prefix string) (ToolResult, error) {
+	if spent(ctx) {
+		return mergeRefused(s.outOfTime(what)), nil
+	}
 	if ctx.Err() != nil {
 		return ToolResult{}, ctx.Err()
 	}

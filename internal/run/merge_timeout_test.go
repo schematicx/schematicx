@@ -153,3 +153,53 @@ func TestMergePR_ReportsTheMergeStateUnreadWhenTheMergeAndTheReadAfterItHang(t *
 		t.Errorf("answer = %+v, want an error %q", answer, want)
 	}
 }
+
+func TestMergePR_AnswersABaseModifiedRefusalWhenTheBudgetCannotHoldARetry(t *testing.T) {
+	// Given GitHub refuses every merge of PR #5 as base modified, and a budget too short for another request
+	gh := &mergeGitHub{merges: []mergeReply{{405, "Base branch was modified. Review and try the merge again."}}}
+	f := checksFixture(t, gh, time.Minute)
+	f.runner.MergeRetryDelay = time.Millisecond
+	f.runner.MergePRLimit = 2 * time.Second
+
+	// When the agent calls merge_pr
+	start := time.Now()
+	answer := callMergePR(t, f, 5, "{}")
+	took := time.Since(start)
+
+	// Then it answers the refusal at once after asking one merge
+	if took > time.Second {
+		t.Errorf("merge_pr took %s, want under a second", took)
+	}
+	if asked := len(gh.mergesAsked()); asked != 1 {
+		t.Errorf("merges asked = %d, want 1", asked)
+	}
+	want := "pull request #5 was not merged: GitHub refused the merge: 405 Base branch was modified. Review and " +
+		"try the merge again. Do not work around this."
+	if !answer.IsError || answer.Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+}
+
+func TestMergePR_AnswersPlainlyWhenTheBudgetRunsOutDuringARead(t *testing.T) {
+	// Given GitHub never answers the read of the PR's files, with requests timing out after a minute and a 50ms budget
+	f, gh := hangingMerge(t, "/repos/acme/widgets/pulls/5/files")
+	f.runner.GitHubRequestTimeout = time.Minute
+	f.runner.MergePRLimit = 50 * time.Millisecond
+
+	// When the agent calls merge_pr
+	start := time.Now()
+	answer := callMergePR(t, f, 5, "{}")
+	took := time.Since(start)
+
+	// Then it answers within a second as an error that its time ran out and nothing was merged
+	if took > time.Second {
+		t.Errorf("merge_pr took %s, want under a second", took)
+	}
+	want := "merge_pr ran out of its 50ms while reading the files of pull request #5; nothing was merged"
+	if !answer.IsError || !strings.Contains(answer.Text, want) {
+		t.Errorf("answer = %+v, want an error containing %q", answer, want)
+	}
+	if puts := gh.mergesAsked(); len(puts) != 0 {
+		t.Errorf("merges asked = %v, want none", puts)
+	}
+}

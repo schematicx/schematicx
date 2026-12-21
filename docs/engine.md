@@ -213,8 +213,10 @@ for `person_approval` with the merge station itself as its exit (see "Holding fo
 the work item moves to the merge station again, and its next agent there calls `merge_pr` again.
 
 **Check gate.** `merge_pr` reads the check runs and commit statuses on the reviewed head. A failed one refuses the
-merge. While some still run, it reads them again every 20 seconds, and after 10 minutes it refuses, naming the running
-checks, so the agent calls `merge_pr` again later. No checks at all count as green. The `check` in
+merge. While some still run, it reads them again every 20 seconds, and after 3 minutes it refuses, naming the running
+checks, so the agent calls `merge_pr` again later. A whole `merge_pr` call answers within 4 minutes, under the station's
+300-second tool limit: the check wait ends early when only room for the merge is left, and no merge retry starts that the
+budget cannot hold. No checks at all count as green. The `check` in
 `.factory/repo.yaml` is stored only; the engine does not run it.
 
 **Close-out at end.** At the merge station, `finish` toward `end` is refused while the PR is not merged, or when the
