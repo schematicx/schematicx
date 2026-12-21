@@ -172,6 +172,40 @@ func TestStopRunTool_EndsTheRunningRunAsFailedRemovesItsWorktreeAndLetsItBeRetri
 	}
 }
 
+func TestStopRunTool_RefusesARunThatFinishedBeforeItsProcessExitedAndRecordsNothing(t *testing.T) {
+	// Given G-1 whose agent has called finish and is still running, and a connection given stop_run
+	c, runner := newOversightRunServer(t)
+	started := filepath.Join(t.TempDir(), "started")
+	if out, err := exec.CommandContext(t.Context(), "mkfifo", started).CombinedOutput(); err != nil {
+		t.Fatalf("mkfifo: %v\n%s", err, out)
+	}
+	installClaude(t, "finish_ok\necho started > '"+started+"'\nexec sleep 60")
+	token := c.connectWith([]string{"stop_run"})
+	ran := make(chan error, 1)
+	go func() { ran <- runner.RunOnce(t.Context()) }()
+	if _, err := os.ReadFile(started); err != nil {
+		t.Fatalf("wait for claude to start: %v", err)
+	}
+
+	// When it stops G-1's run
+	result := c.callWith(token, "stop_run", `{"ref":"G-1","reason":"It looks stuck"}`)
+	if err := <-ran; err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the call answers a tool error saying the run finished, the run is done as its finish said, and there is
+	// no history
+	if !result.IsError || !strings.Contains(result.Content[0].Text, "ended before it could be stopped") {
+		t.Errorf("stop_run = %+v, want a tool error saying the run ended before it could be stopped", result)
+	}
+	if r := latestRun(t, c.f); r.Status != run.Done {
+		t.Errorf("G-1's run = %s %q, want done", r.Status, r.FailureReason)
+	}
+	if history := historyTexts(t, c.f); len(history) != 0 {
+		t.Errorf("history = %q, want none", history)
+	}
+}
+
 func TestStopRunTool_RefusesARunThatIsNotRunningAndRecordsNothing(t *testing.T) {
 	// Given G-1 whose run failed, and a connection given stop_run
 	c := newOAuthServer(t)

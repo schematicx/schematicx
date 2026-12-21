@@ -255,6 +255,9 @@ func callStopRun(ctx context.Context, o *Oversight, connection string, args json
 	switch {
 	case errors.Is(err, run.ErrNotRunning):
 		return toolError("%s's run of %s %d is not running.", ref, r.Station, r.Number), nil, nil
+	case errors.Is(err, run.ErrEndedFirst):
+		return toolError("%s's run of %s %d ended before it could be stopped; get_work_item says how.", ref, r.Station,
+			r.Number), nil, nil
 	case err != nil:
 		return run.ToolResult{}, nil, fmt.Errorf("stop run of %s: %w", ref, err)
 	}

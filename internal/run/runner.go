@@ -806,7 +806,8 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 	box := r.openFinishBox(runID, w)
 	// The box stays open until the run has ended, so a finish call in between answers that the run has ended.
 	defer r.closeFinishBox(runID)
-	defer r.forgetStop(runID)
+	var failedWith string
+	defer func() { r.forgetStop(runID, failedWith) }()
 	var reason string
 	var finish *Finish
 	if !found {
@@ -829,7 +830,13 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 			return ctx.Err()
 		}
 	}
-	return end(context.WithoutCancel(ctx), reason, finish)
+	if err := end(context.WithoutCancel(ctx), reason, finish); err != nil {
+		return err
+	}
+	if finish == nil {
+		failedWith = reason
+	}
+	return nil
 }
 
 // end stores the run of w as done with a done entry holding finish's summary when reason is empty, moving w to
