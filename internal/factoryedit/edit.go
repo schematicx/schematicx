@@ -147,7 +147,7 @@ func (e *Editor) live(path string) string {
 
 // isInside accepts only a plain relative path below folder, so joining it to any root cannot leave that root.
 func isInside(path, folder string) bool {
-	if !strings.HasPrefix(path, folder) || strings.Contains(path, "..") {
+	if !strings.HasPrefix(path, folder) {
 		return false
 	}
 	if strings.ContainsFunc(path, func(r rune) bool { return r == '\\' || unicode.IsControl(r) }) {
@@ -202,12 +202,13 @@ func copyFile(from, to string) error {
 	return out.Close()
 }
 
-// below joins rel to root, refusing a rel with "..", so a write cannot leave root even when no check ran before it.
+// below joins rel to root and refuses a non-local rel, so a write cannot leave root even when no check ran before.
 func below(root, rel string) (string, error) {
-	if strings.Contains(rel, "..") {
-		return "", fmt.Errorf("the path '%s' holds '..'", rel)
+	local := filepath.FromSlash(rel)
+	if !filepath.IsLocal(local) {
+		return "", fmt.Errorf("the path '%s' is not local to the folder", rel)
 	}
-	return filepath.Join(root, filepath.FromSlash(rel)), nil
+	return filepath.Join(root, local), nil
 }
 
 func apply(root string, edit Edit) error {

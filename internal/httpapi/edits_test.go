@@ -330,6 +330,21 @@ func TestEditFactory_DryRunOfACleanEditAnswers200WithNoProblems(t *testing.T) {
 	}
 }
 
+func TestEditFactory_DryRunAcceptsAFileNameHoldingTwoDots(t *testing.T) {
+	// Given a session and a copy of the full example
+	f := newEditServer(t)
+
+	// When dry-running an edit that adds a file whose name holds ".." inside one segment
+	code, answer := postEdit(t, f, "full", editJSON(t, editBody{DryRun: true, Changes: []fileChange{{
+		Path: "factories/full/notes..txt", Content: "notes\n",
+	}}}))
+
+	// Then it answers 200 with no problems, since only a ".." segment leaves the folder
+	if code != http.StatusOK || answer != `{"key":"full","problems":[]}` {
+		t.Errorf("POST edits = %d %q, want 200 with no problems", code, answer)
+	}
+}
+
 func TestEditFactory_LeavesNoTempCopyAfterACleanAProblemOrARefusedEdit(t *testing.T) {
 	// Given a session and a copy of the full example
 	f := newEditServer(t)
@@ -378,13 +393,6 @@ func TestEditFactory_RefusesABrokenRuleWithItsStatusAndText(t *testing.T) {
 				return editBody{Changes: []fileChange{{Path: "factories/full/../other/x.md", Content: "x"}}}
 			},
 			wantCode: http.StatusBadRequest, wantText: outside("factories/full/../other/x.md"),
-		},
-		{
-			name: "a file name holding ..",
-			body: func(*testing.T, string) editBody {
-				return editBody{Changes: []fileChange{{Path: "factories/full/stations/x..md", Content: "x"}}}
-			},
-			wantCode: http.StatusBadRequest, wantText: outside("factories/full/stations/x..md"),
 		},
 		{
 			name: "a path with .",
