@@ -17,7 +17,10 @@ function shownStatus(status: WorkItemWire["status"] | AgentStatusWire): WorkItem
   return status === "needs-input" ? "waiting" : status;
 }
 
-const EVENT_VERBS = { merged: "Merged", approved: "Approved", replied: "Replied on" } as const;
+const EVENT_VERBS = {
+  merged: "Merged", approved: "Approved", replied: "Replied on",
+  changes_requested: "Changes requested on",
+} as const;
 
 const ISSUE_UPDATED_TEXT = "Issue text updated from GitHub";
 

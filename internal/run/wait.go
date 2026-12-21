@@ -49,7 +49,8 @@ func (r *Runner) atWaitStation(w Wait) bool {
 
 // waitOver reports whether what w waits for has happened, with the event entry's data saying what did and, for a
 // reply, the threads needing one. A merged PR ends a pr_merged or person_approval wait, as merging by hand is the
-// strongest approval, but not a person_reply wait: only a reply ends that.
+// strongest approval, but not a person_reply wait: only a reply ends that. Requested changes end only a wait whose exit
+// is its own agent station, as merge_pr's hold is: moving a forward exit on them would skip the approval.
 func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.ReviewThread, bool) {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR)
 	if w.WaitFor != WaitPRMerged && w.WaitFor != WaitPersonApproval && w.WaitFor != WaitPersonReply {
@@ -83,7 +84,8 @@ func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.Revi
 	}
 	switch w.WaitFor {
 	case WaitPersonApproval:
-		return r.event(EventApproved, w), nil, r.approved(ctx, w, pr.HeadSHA, log)
+		event, over := r.approvalVerdict(ctx, w, pr.HeadSHA, log)
+		return event, nil, over
 	case WaitPersonReply:
 		threads := r.repliedThreads(ctx, w, log)
 		return r.event(EventReplied, w), threads, len(threads) > 0
@@ -102,13 +104,20 @@ func (r *Runner) tokenLogin() string {
 	return r.Trust.TokenLogin()
 }
 
-func (r *Runner) approved(ctx context.Context, w Wait, headSHA string, log *slog.Logger) bool {
+func (r *Runner) approvalVerdict(ctx context.Context, w Wait, headSHA string, log *slog.Logger) (EventData, bool) {
 	reviews, err := r.Pulls.Reviews(ctx, w.Item.Repo, w.PR)
 	if err != nil {
 		log.Error("read reviews of a waiting work item's PR", "err", err)
-		return false
+		return EventData{}, false
 	}
-	return approvalFrom(reviews, headSHA, r.trusted, r.tokenLogin())
+	approved, changesRequested := verdictOf(reviews, headSHA, r.trusted, r.tokenLogin())
+	switch {
+	case changesRequested && w.Next == w.Item.Station && !r.atWaitStation(w):
+		return r.event(EventChangesRequested, w), true
+	case approved:
+		return r.event(EventApproved, w), true
+	}
+	return EventData{}, false
 }
 
 // repliedThreads returns the threads of w's PR that a trusted person replied on with a comment not answered yet, none
@@ -162,16 +171,9 @@ func threadsNeedingReply(threads []github.ReviewThread, trusted func(string) boo
 	return needing
 }
 
-// approvalFrom reports whether reviews approve the PR at headSHA: among the latest APPROVED or CHANGES_REQUESTED
-// review of each trusted login other than tokenLogin, none requests changes and one approves headSHA. A COMMENTED
-// review does not replace an earlier verdict. Recreates approvalFrom of the old engine at 723c29a5.
-func approvalFrom(reviews []github.Review, headSHA string, trusted func(login string) bool, tokenLogin string) bool {
-	approved, _ := verdictOf(reviews, headSHA, trusted, tokenLogin)
-	return approved
-}
-
-// verdictOf is approvalFrom's verdict on reviews, with changesRequested set when a trusted login's latest verdict
-// requests changes.
+// verdictOf judges the latest APPROVED or CHANGES_REQUESTED review of each trusted login other than tokenLogin: approved
+// when none requests changes and one approves headSHA, changesRequested when one requests changes. A COMMENTED review
+// does not replace an earlier verdict. Recreates approvalFrom of the old engine at 723c29a5.
 func verdictOf(reviews []github.Review, headSHA string, trusted func(login string) bool, tokenLogin string) (
 	approved, changesRequested bool,
 ) {
