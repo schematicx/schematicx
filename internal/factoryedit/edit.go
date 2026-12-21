@@ -176,7 +176,7 @@ func copyDefinition(dir, to string) error {
 		case d.IsDir() && d.Name() == ".git":
 			return filepath.SkipDir
 		case d.IsDir():
-			return os.MkdirAll(target, 0o755)
+			return os.MkdirAll(target, 0o755) //nolint:gosec // the copy is a definition repo that git and people read
 		case d.Type().IsRegular():
 			return copyFile(path, target)
 		default:
@@ -186,12 +186,12 @@ func copyDefinition(dir, to string) error {
 }
 
 func copyFile(from, to string) error {
-	in, err := os.Open(from)
+	in, err := os.Open(from) //nolint:gosec // from is a file inside the definition folder being copied
 	if err != nil {
 		return err
 	}
 	defer func() { _ = in.Close() }()
-	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) //nolint:gosec // the copy is a definition repo that git and people read
 	if err != nil {
 		return err
 	}
@@ -205,10 +205,10 @@ func copyFile(from, to string) error {
 func apply(root string, edit Edit) error {
 	for _, c := range edit.Changes {
 		target := filepath.Join(root, filepath.FromSlash(c.Path))
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { //nolint:gosec // definition files are repo files that git and people read
 			return err
 		}
-		if err := os.WriteFile(target, []byte(c.Content), 0o644); err != nil {
+		if err := os.WriteFile(target, []byte(c.Content), 0o644); err != nil { //nolint:gosec // definition files are repo files that git and people read
 			return err
 		}
 	}
@@ -273,7 +273,7 @@ func (e *Editor) Save(key string, edit Edit, def *definition.Holder) ([]EditProb
 
 // writeAtomically renames a finished temporary file over target, so a reader never sees a half-written station.
 func writeAtomically(target, content string) error {
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { //nolint:gosec // definition files are repo files that git and people read
 		return err
 	}
 	temp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".*.tmp")
@@ -285,7 +285,7 @@ func writeAtomically(target, content string) error {
 		err = closeErr
 	}
 	if err == nil {
-		err = os.Chmod(temp.Name(), 0o644)
+		err = os.Chmod(temp.Name(), 0o644) //nolint:gosec // definition files are repo files that git and people read
 	}
 	if err == nil {
 		err = os.Rename(temp.Name(), target)
