@@ -68,7 +68,7 @@ describe("a floor's map following the app's navigation", () => {
     await screen.findByTestId("station-panel");
 
     // When
-    await navigate("#overview/factory=full");
+    navigate("#overview/factory=full");
 
     // Then
     await waitFor(() => expect(screen.queryByTestId("station-panel")).toBeNull());
@@ -81,7 +81,7 @@ describe("a floor's map following the app's navigation", () => {
     await screen.findByTestId("station-triage");
 
     // When
-    await navigate("#overview/factory=full/zoom=80/station=triage");
+    navigate("#overview/factory=full/zoom=80/station=triage");
 
     // Then
     const panel = await screen.findByTestId("station-panel");

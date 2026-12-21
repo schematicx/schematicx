@@ -460,6 +460,7 @@ describe("Factory overview edit mode", () => {
   it("Given station files that fail to load with a plain string When Edit floor is clicked Then fe-error shows that string", async () => {
     // Given
     const fetcher = vi.fn((url: string) =>
+      // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- the case under test is a rejection with a plain string
       url.endsWith("/layout") ? respond(CORE_LAYOUT) : Promise.reject("files unavailable"),
     ) as unknown as typeof fetch;
     mountEditable(fetcher);

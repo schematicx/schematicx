@@ -278,7 +278,7 @@ function WorkItem({ api, id, trail, factories }: WorkItemProps) {
         onEvent: (event) =>
           (event.type === "moved" || event.type === "status" || (event.type === "entry" && event.entry.kind === "issue")) &&
           reload(),
-        onOpen: () => void reload(),
+        onOpen: reload,
         onError: () => {},
       }),
     [api, id, reload],

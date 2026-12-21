@@ -116,7 +116,7 @@ describe("the Pull requests page", () => {
     const rule = block(css, selector);
 
     // When
-    const colour = rule.match(/color: var\((--[\w-]+)\);/)?.[1];
+    const colour = /color: var\((--[\w-]+)\);/.exec(rule)?.[1];
 
     // Then
     expect([colour, names(dark).includes(token), names(light).includes(token)]).toEqual([token, true, true]);

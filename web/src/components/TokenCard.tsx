@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import type { ChangeEvent, FormEvent } from 'react';
+import type { ChangeEvent, SubmitEvent } from 'react';
 import { Logo, Wordmark } from './Brand';
 
 export const TOKEN_STATES = ['empty', 'wrong', 'locked', 'offline'] as const;
@@ -41,7 +41,7 @@ export function TokenCard({ state = 'empty', value, onValueChange, onSubmit, loc
     onValueChange?.(e.target.value);
   }
 
-  function submit(e: FormEvent<HTMLFormElement>) {
+  function submit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!locked) onSubmit?.(token);
   }

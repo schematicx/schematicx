@@ -436,7 +436,7 @@ describe("the rail joining the status icons", () => {
     mount(t, true);
 
     // Then
-    expect(segments()).toEqual(["bottom", ...Array(7).fill("top+bottom"), "top"]);
+    expect(segments()).toEqual(["bottom", ...Array.from({ length: 7 }, () => "top+bottom"), "top"]);
   });
 
   it("Given a visit row When rendered Then the rail is hidden from assistive tech and the row is still one button", () => {

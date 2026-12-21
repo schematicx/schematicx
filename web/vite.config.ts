@@ -6,7 +6,7 @@ const page = (name: string) => fileURLToPath(new URL(name, import.meta.url));
 
 export default defineConfig({
   plugins: [react()],
-  build: { assetsInlineLimit: 0, rollupOptions: { input: { index: page("./index.html"), fixtures: page("./fixtures.html") } } },
+  build: { assetsInlineLimit: 0, rolldownOptions: { input: { index: page("./index.html"), fixtures: page("./fixtures.html") } } },
   // Every bare import under src/, so the crawl after start finds nothing new and parallel servers never re-bundle.
   optimizeDeps: {
     entries: ["index.html", "fixtures.html"],

@@ -66,11 +66,11 @@ function bootRoute(factoryKey: string): {
     zoom: (ours ? route.zoom : null) ?? 100,
     line: editing ? route.line : null,
     raw,
-    allTools: editing && route?.allTools === true,
+    allTools: editing && route.allTools,
     connect: station !== null && !raw && route?.connect === true,
     promptEdit: station !== null && !raw && route?.promptEdit === true,
     draftAdd: editing && route?.draft === "add",
-    problems: editing && route?.problems === true,
+    problems: editing && route.problems,
     saved: ours && route.saved,
   };
 }
@@ -977,7 +977,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
           <StationEditPanel
             file={draftFiles.get(selectedCard.name)}
             title={selectedCard.title}
-            terminal={selectedCard.terminal === true}
+            terminal={selectedCard.terminal}
             targets={[...(draft?.stations ?? []).map((f) => f.name).filter((n) => n !== selectedCard.name), END.name]}
             connectOpen={connectOpen}
             onToggleConnect={toggleConnect}

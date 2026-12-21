@@ -374,9 +374,9 @@ describe("useFeed", () => {
     const { result } = renderHook(() => useFeed("core", follow));
 
     // When
-    await act(async () => void (await vi.advanceTimersByTimeAsync(10_000)));
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
     const first = result.current.snapshot?.items[0]?.title;
-    await act(async () => void (await vi.advanceTimersByTimeAsync(3000)));
+    await act(() => vi.advanceTimersByTimeAsync(3000));
 
     // Then
     expect([first, result.current.snapshot?.items[0]?.title]).toEqual(["poll 1", "poll 2"]);

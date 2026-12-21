@@ -13,12 +13,12 @@ interface Sent {
 const fakeServer = (saved: FactoryLayout | null, refused: string[] = []) => {
   const sent: Sent[] = [];
   const fetcher = ((input: string, init?: RequestInit) => {
-    const path = String(input);
+    const path = input;
     const method = init?.method ?? "GET";
     if (method === "GET") {
       return Promise.resolve(saved ? new Response(JSON.stringify(saved)) : new Response("", { status: 404 }));
     }
-    sent.push({ method, path, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+    sent.push({ method, path, ...(typeof init?.body === "string" ? { body: JSON.parse(init.body) } : {}) });
     return Promise.resolve(new Response("", { status: refused.includes(method) ? 500 : 200 }));
   }) as Fetcher;
   return { api: createApi(fetcher), sent };

@@ -100,7 +100,7 @@ async function open(hash: string, item: Item, routes: RouteTable = {}) {
 }
 
 const settle = async () => {
-  for (let turn = 0; turn < 5; turn++) await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+  for (let turn = 0; turn < 5; turn++) await act(() => vi.advanceTimersByTimeAsync(0));
 };
 const composer = () => screen.getByLabelText("Reply") as HTMLTextAreaElement;
 const replyClosed = () =>
