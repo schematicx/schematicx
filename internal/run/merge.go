@@ -269,7 +269,8 @@ const baseModifiedRetries = 3
 
 // squashMerge squash-merges PR number pinned to head and keeps its branch. Only GitHub's 405 "Base branch was
 // modified" is retried: any other refusal, such as 409 for a head pushed after the gates, means what merges would not
-// be what was checked. No retry starts when ctx's deadline cannot hold its delay and one more request. Recreates
+// be what was checked. No merge is asked, and no retry waits, when ctx's deadline cannot hold the wait, the merge
+// request and the read of the merge state after it. A 5xx answer, like no answer, may hide an applied merge. Recreates
 // GuardedMerge and MergeService.mergeReady of the old engine at 723c29a5.
 func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (ToolResult, error) {
 	delay := s.runner.MergeRetryDelay
@@ -277,6 +278,11 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 		delay = DefaultMergeRetryDelay
 	}
 	for attempt := 0; ; attempt++ {
+		if attempt == 0 && !s.roomFor(ctx, 0) {
+			return mergeRefused(fmt.Sprintf("pull request #%d was not merged: merge_pr's %s had too little left to ask "+
+				"the merge and read its state after it; nothing was asked. Call merge_pr again", number,
+				s.mergePRLimit())), nil
+		}
 		reqCtx, cancel := s.githubCtx(ctx)
 		answer, err := s.runner.Pulls.MergePullRequest(reqCtx, s.run.Repo, number, head)
 		cancel()
@@ -289,7 +295,8 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 			return ToolResult{}, ctx.Err()
 		}
 		if s.timedOut(ctx, err) {
-			return s.mergeUnanswered(ctx, number)
+			return s.mergeUnanswered(ctx, number, fmt.Sprintf("GitHub gave no answer to the merge within %s",
+				s.githubTimeout()))
 		}
 		if err != nil {
 			return mergeRefused(fmt.Sprintf("pull request #%d was not merged: merge_pr could not reach GitHub: %s",
@@ -298,12 +305,16 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 		if answer.Merged {
 			return merged(number), nil
 		}
+		if answer.Status >= http.StatusInternalServerError {
+			return s.mergeUnanswered(ctx, number, fmt.Sprintf("GitHub answered the merge with %d %s", answer.Status,
+				strings.TrimSuffix(answer.Message, ".")))
+		}
 		refusal := mergeRefused(fmt.Sprintf("pull request #%d was not merged: GitHub refused the merge: %d %s", number,
 			answer.Status, strings.TrimSuffix(answer.Message, ".")))
 		if !baseModified(answer) || attempt == baseModifiedRetries {
 			return refusal, nil
 		}
-		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < delay+s.githubTimeout() {
+		if !s.roomFor(ctx, delay) {
 			return refusal, nil
 		}
 		timer := time.NewTimer(delay)
@@ -323,10 +334,15 @@ func merged(number int) ToolResult {
 	return ToolResult{Text: fmt.Sprintf("Merged pull request #%d by squash; its branch is kept. Now call finish.", number)}
 }
 
-// mergeUnanswered answers a merge of PR number whose request timed out, which GitHub may or may not have applied, by
+// roomFor reports whether ctx's deadline leaves room for wait, a merge request and the read of the merge state after it.
+func (s ToolSet) roomFor(ctx context.Context, wait time.Duration) bool {
+	deadline, ok := ctx.Deadline()
+	return !ok || time.Until(deadline) >= wait+2*s.githubTimeout()
+}
+
+// mergeUnanswered answers a merge of PR number that GitHub may or may not have applied, as noAnswer says why, by
 // reading the PR once so the agent is told whether it merged rather than left to guess.
-func (s ToolSet) mergeUnanswered(ctx context.Context, number int) (ToolResult, error) {
-	noAnswer := fmt.Sprintf("GitHub gave no answer to the merge within %s", s.githubTimeout())
+func (s ToolSet) mergeUnanswered(ctx context.Context, number int, noAnswer string) (ToolResult, error) {
 	reqCtx, cancel := s.githubCtx(ctx)
 	pr, err := s.runner.Pulls.PullRequest(reqCtx, s.run.Repo, number)
 	cancel()

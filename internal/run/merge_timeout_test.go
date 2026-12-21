@@ -1,6 +1,7 @@
 package run_test
 
 import (
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -158,7 +159,8 @@ func TestMergePR_AnswersABaseModifiedRefusalWhenTheBudgetCannotHoldARetry(t *tes
 	// Given GitHub refuses every merge of PR #5 as base modified, and a budget too short for another request
 	gh := &mergeGitHub{merges: []mergeReply{{405, "Base branch was modified. Review and try the merge again."}}}
 	f := checksFixture(t, gh, time.Minute)
-	f.runner.MergeRetryDelay = time.Millisecond
+	f.runner.MergeRetryDelay = time.Second
+	f.runner.GitHubRequestTimeout = 500 * time.Millisecond
 	f.runner.MergePRLimit = 2 * time.Second
 
 	// When the agent calls merge_pr
@@ -196,6 +198,83 @@ func TestMergePR_AnswersPlainlyWhenTheBudgetRunsOutDuringARead(t *testing.T) {
 		t.Errorf("merge_pr took %s, want under a second", took)
 	}
 	want := "merge_pr ran out of its 50ms while reading the files of pull request #5; nothing was merged"
+	if !answer.IsError || !strings.Contains(answer.Text, want) {
+		t.Errorf("answer = %+v, want an error containing %q", answer, want)
+	}
+	if puts := gh.mergesAsked(); len(puts) != 0 {
+		t.Errorf("merges asked = %v, want none", puts)
+	}
+}
+
+func TestMergePR_ReportsMergedWhenGitHubAppliedTheMergeBehindA504(t *testing.T) {
+	// Given GitHub merges pull request #5 but answers the merge request with 504 Gateway Timeout
+	gh := &mergeGitHub{merges: []mergeReply{{http.StatusGatewayTimeout, "Gateway Timeout"}}, appliedBehind5xx: true}
+	f := checksFixture(t, gh, time.Minute)
+
+	// When the agent calls merge_pr
+	answer := callMergePR(t, f, 5, "{}")
+
+	// Then it answers that #5 merged
+	want := "Merged pull request #5 by squash; its branch is kept. Now call finish."
+	if answer.IsError || answer.Text != want {
+		t.Errorf("answer = %+v, want %q", answer, want)
+	}
+}
+
+func TestMergePR_ReportsStillOpenWhenGitHubAnswersTheMergeWithA502(t *testing.T) {
+	// Given GitHub answers the merge request of pull request #5 with 502 Bad Gateway and does not merge it
+	gh := &mergeGitHub{merges: []mergeReply{{http.StatusBadGateway, "Bad Gateway"}}}
+	f := checksFixture(t, gh, time.Minute)
+
+	// When the agent calls merge_pr
+	answer := callMergePR(t, f, 5, "{}")
+
+	// Then it refuses, saying #5 was not merged and is still open
+	want := "pull request #5 was not merged: GitHub answered the merge with 502 Bad Gateway, and the pull request is " +
+		"still open. Call merge_pr again. Do not work around this."
+	if !answer.IsError || answer.Text != want {
+		t.Errorf("answer = %+v, want an error %q", answer, want)
+	}
+}
+
+func TestMergePR_AsksNoRetryWhenTheBudgetCannotHoldTheReadAfterIt(t *testing.T) {
+	// Given GitHub refuses the first merge of PR #5 as base modified, with a budget that holds one more merge request
+	// and its delay but not the read of the merge state after it
+	gh := &mergeGitHub{merges: []mergeReply{
+		{http.StatusMethodNotAllowed, "Base branch was modified. Review and try the merge again."},
+		{http.StatusOK, "Pull Request successfully merged"},
+	}}
+	f := checksFixture(t, gh, time.Minute)
+	f.runner.MergeRetryDelay = 500 * time.Millisecond
+	f.runner.GitHubRequestTimeout = 600 * time.Millisecond
+	f.runner.MergePRLimit = 1500 * time.Millisecond
+
+	// When the agent calls merge_pr
+	answer := callMergePR(t, f, 5, "{}")
+
+	// Then it answers the refusal after asking one merge
+	if asked := len(gh.mergesAsked()); asked != 1 {
+		t.Errorf("merges asked = %d, want 1", asked)
+	}
+	want := "pull request #5 was not merged: GitHub refused the merge: 405 Base branch was modified. Review and " +
+		"try the merge again. Do not work around this."
+	if !answer.IsError || answer.Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+}
+
+func TestMergePR_AsksNoMergeWhenTheBudgetCannotHoldTheReadAfterIt(t *testing.T) {
+	// Given checks that pass and a budget shorter than a merge request and the read of the merge state after it
+	gh := &mergeGitHub{}
+	f := checksFixture(t, gh, time.Minute)
+	f.runner.GitHubRequestTimeout = time.Second
+	f.runner.MergePRLimit = 1500 * time.Millisecond
+
+	// When the agent calls merge_pr
+	answer := callMergePR(t, f, 5, "{}")
+
+	// Then it refuses, saying nothing was asked, and asked GitHub for no merge
+	want := "nothing was asked. Call merge_pr again"
 	if !answer.IsError || !strings.Contains(answer.Text, want) {
 		t.Errorf("answer = %+v, want an error containing %q", answer, want)
 	}
