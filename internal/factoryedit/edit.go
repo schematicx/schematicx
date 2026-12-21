@@ -147,7 +147,7 @@ func (e *Editor) live(path string) string {
 
 // isInside accepts only a plain relative path below folder, so joining it to any root cannot leave that root.
 func isInside(path, folder string) bool {
-	if !strings.HasPrefix(path, folder) {
+	if !strings.HasPrefix(path, folder) || strings.Contains(path, "..") {
 		return false
 	}
 	if strings.ContainsFunc(path, func(r rune) bool { return r == '\\' || unicode.IsControl(r) }) {
@@ -202,9 +202,20 @@ func copyFile(from, to string) error {
 	return out.Close()
 }
 
+// below joins rel to root, refusing a rel with "..", so a write cannot leave root even when no check ran before it.
+func below(root, rel string) (string, error) {
+	if strings.Contains(rel, "..") {
+		return "", fmt.Errorf("the path '%s' holds '..'", rel)
+	}
+	return filepath.Join(root, filepath.FromSlash(rel)), nil
+}
+
 func apply(root string, edit Edit) error {
 	for _, c := range edit.Changes {
-		target := filepath.Join(root, filepath.FromSlash(c.Path))
+		target, err := below(root, c.Path)
+		if err != nil {
+			return err
+		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { //nolint:gosec // definition files are repo files that git and people read
 			return err
 		}
@@ -213,7 +224,11 @@ func apply(root string, edit Edit) error {
 		}
 	}
 	for _, p := range edit.Deletes {
-		if err := os.Remove(filepath.Join(root, filepath.FromSlash(p))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		target, err := below(root, p)
+		if err != nil {
+			return err
+		}
+		if err := os.Remove(target); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
@@ -256,12 +271,20 @@ func (e *Editor) Save(key string, edit Edit, def *definition.Holder) ([]EditProb
 		return problems, err
 	}
 	for _, c := range edit.Changes {
-		if err := writeAtomically(e.live(c.Path), c.Content); err != nil {
+		target, err := below(e.dir, c.Path)
+		if err == nil {
+			err = writeAtomically(target, c.Content)
+		}
+		if err != nil {
 			return nil, &WriteError{Path: c.Path, Err: withoutPath(err)}
 		}
 	}
 	for _, p := range edit.Deletes {
-		if err := os.Remove(e.live(p)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		target, err := below(e.dir, p)
+		if err == nil {
+			err = os.Remove(target)
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, &WriteError{Path: p, Err: withoutPath(err)}
 		}
 	}

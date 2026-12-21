@@ -380,6 +380,13 @@ func TestEditFactory_RefusesABrokenRuleWithItsStatusAndText(t *testing.T) {
 			wantCode: http.StatusBadRequest, wantText: outside("factories/full/../other/x.md"),
 		},
 		{
+			name: "a file name holding ..",
+			body: func(*testing.T, string) editBody {
+				return editBody{Changes: []fileChange{{Path: "factories/full/stations/x..md", Content: "x"}}}
+			},
+			wantCode: http.StatusBadRequest, wantText: outside("factories/full/stations/x..md"),
+		},
+		{
 			name: "a path with .",
 			body: func(*testing.T, string) editBody {
 				return editBody{Changes: []fileChange{{Path: "factories/full/./x.md", Content: "x"}}}
