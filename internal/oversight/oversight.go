@@ -36,8 +36,8 @@ type Store interface {
 	AddWorkItemHistory(ctx context.Context, letter string, number int, h workitem.HistoryEntry) error
 }
 
-// Runner retries work items, rereads their issues, replies to waiting agents and stops running runs; *run.Runner is
-// one.
+// Runner retries work items, rereads their issues, replies to waiting agents, stops running runs and ends work items;
+// *run.Runner is one.
 type Runner interface {
 	// Retry queues a new run of a work item whose latest run failed, with note for its agent; any other answers
 	// run.ErrNotRetryable, and an unknown work item an error wrapping store.ErrNotFound.
@@ -51,6 +51,10 @@ type Runner interface {
 	// StopRun stops a running run and waits until it has ended as failed with reason; a run that is not running
 	// answers run.ErrNotRunning.
 	StopRun(ctx context.Context, runID int64, reason string) error
+	// EndWorkItem moves a work item to End with summary as its last run's, only when GitHub says its PR is merged or
+	// its issue closed, and answers those grounds. It answers a *run.NotEndableError when neither holds, a
+	// *run.LiveRunError while a run has not ended, and an error wrapping store.ErrNotFound for an unknown work item.
+	EndWorkItem(ctx context.Context, letter string, number int, summary string) (string, error)
 }
 
 // Pulls reads a pull request and the checks on a commit from GitHub; *github.Client is one.
@@ -99,7 +103,10 @@ var catalogue = []Tool{
 		Name: "refresh_issue", Description: refreshIssueDescription, InputSchema: refreshIssueSchema, Writes: true,
 		write: callRefreshIssue,
 	},
-	{Name: "end_work_item", Description: "Move a work item to End.", InputSchema: noArguments, Writes: true},
+	{
+		Name: "end_work_item", Description: endWorkItemDescription, InputSchema: endWorkItemSchema, Writes: true,
+		write: callEndWorkItem,
+	},
 	{
 		Name: "grant_review_round", Description: "Allow one more review round for a work item.",
 		InputSchema: noArguments, Writes: true,

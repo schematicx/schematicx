@@ -1,0 +1,162 @@
+package run_test
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/run"
+)
+
+// endGitHub is a fake GitHub for acme/widgets with PR #5 as pull (404 when nil) and issue #7 in issueState.
+type endGitHub struct {
+	pull       map[string]any
+	issueState string
+}
+
+func (g endGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/repos/acme/widgets/pulls/5":
+		if g.pull != nil {
+			_ = json.NewEncoder(w).Encode(g.pull)
+			return
+		}
+	case "/repos/acme/widgets/issues/7":
+		_ = json.NewEncoder(w).Encode(map[string]any{"number": 7, "title": "Label the button", "state": g.issueState})
+		return
+	}
+	http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+}
+
+// endFixture is a fixture whose G-1 has failed its first run, with gh as its runner's GitHub for PRs and issues.
+func endFixture(t *testing.T, gh endGitHub) fixture {
+	t.Helper()
+	f := newFixture(t, "")
+	server := httptest.NewServer(gh)
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	f.runner.Pulls, f.runner.IssueReader = client, client
+	fakeClaudeScript(t, "exit 1")
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	return f
+}
+
+func TestEndWorkItem_RefusesNamingBothChecksWhenThePRAndTheIssueAreOpen(t *testing.T) {
+	// Given G-1 whose run failed, with its PR #5 open and its issue #7 open
+	f := endFixture(t, endGitHub{pull: ghPull(5, "open", false), issueState: "open"})
+	setPR(t, f, 5)
+
+	// When ending G-1
+	_, err := f.runner.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.")
+
+	// Then it is refused naming both checks, and G-1 stays at implement with its failed run as its latest
+	var notEndable *run.NotEndableError
+	if !errors.As(err, &notEndable) || notEndable.Why != "PR #5 is open and issue #7 is open" {
+		t.Fatalf("err = %v, want a NotEndableError saying PR #5 is open and issue #7 is open", err)
+	}
+	want := []visit{{Station: "implement", Number: 1, Status: run.Failed}}
+	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+}
+
+func TestEndWorkItem_EndsAWorkItemWhosePRIsMerged(t *testing.T) {
+	// Given G-1 whose run failed, with its PR #5 merged and its issue #7 still open
+	f := endFixture(t, endGitHub{pull: ghPull(5, "closed", true), issueState: "open"})
+	setPR(t, f, 5)
+
+	// When ending G-1
+	grounds, err := f.runner.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.")
+	if err != nil {
+		t.Fatalf("EndWorkItem: %v", err)
+	}
+
+	// Then G-1 is at end, on the grounds that its PR is merged
+	if grounds != "PR #5 is merged" {
+		t.Errorf("grounds = %q, want PR #5 is merged", grounds)
+	}
+	assertDoneAtEnd(t, f)
+}
+
+func TestEndWorkItem_EndsAWorkItemWithoutAPRWhoseIssueIsClosed(t *testing.T) {
+	// Given G-1 whose run failed, with no PR and its issue #7 closed
+	f := endFixture(t, endGitHub{issueState: "closed"})
+
+	// When ending G-1
+	grounds, err := f.runner.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.")
+	if err != nil {
+		t.Fatalf("EndWorkItem: %v", err)
+	}
+
+	// Then G-1 is at end, on the grounds that its issue is closed
+	if grounds != "issue #7 is closed" {
+		t.Errorf("grounds = %q, want issue #7 is closed", grounds)
+	}
+	assertDoneAtEnd(t, f)
+}
+
+func TestEndWorkItem_PublishesTheDoneEntryAndTheDoneStatus(t *testing.T) {
+	// Given G-1 whose run failed and whose issue #7 is closed, and a subscriber to G-1
+	f := endFixture(t, endGitHub{issueState: "closed"})
+	f.runner.Events = &run.Events{}
+	events, unsubscribe := f.runner.Events.Subscribe("G-1")
+	defer unsubscribe()
+
+	// When ending G-1
+	if _, err := f.runner.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop."); err != nil {
+		t.Fatalf("EndWorkItem: %v", err)
+	}
+
+	// Then the subscriber got the done entry, then the done status
+	var got []string
+	for len(got) < 2 {
+		select {
+		case e := <-events:
+			if e.Entry != nil {
+				got = append(got, "entry "+e.Entry.Kind)
+			} else {
+				got = append(got, "status "+string(e.Status))
+			}
+		default:
+			t.Fatalf("published %v, want the done entry and the done status", got)
+		}
+	}
+	if diff := cmp.Diff([]string{"entry " + run.KindDone, "status " + string(run.Done)}, got); diff != "" {
+		t.Errorf("published (-want +got):\n%s", diff)
+	}
+}
+
+func TestEndWorkItem_RefusesWhileARunIsRunningNamingIt(t *testing.T) {
+	// Given G-1 with a running run of implement 1, and its issue #7 closed
+	f := newFixture(t, "")
+	server := httptest.NewServer(endGitHub{issueState: "closed"})
+	t.Cleanup(server.Close)
+	f.runner.IssueReader = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.store.StartRun(t.Context(), "G", 1, now, issue); err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+
+	// When ending G-1
+	_, err = f.runner.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.")
+
+	// Then it is refused naming the running run, which goes on
+	var live *run.LiveRunError
+	if !errors.As(err, &live) || live.Station != "implement" || live.Number != 1 || live.Status != run.Running {
+		t.Fatalf("err = %v, want a LiveRunError naming implement 1 running", err)
+	}
+	want := []visit{{Station: "implement", Number: 1, Status: run.Running}}
+	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+}

@@ -42,6 +42,12 @@ RETURNING seq;
 UPDATE work_items SET ended = 1
 WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?);
 
+-- name: CountUnendedRunsOfWorkItem :one
+SELECT COUNT(*) FROM runs WHERE work_item_id = ? AND status IN ('queued', 'running', 'waiting');
+
+-- name: ClearWaitOfWorkItem :exec
+UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_run_id = NULL WHERE id = ?;
+
 -- name: InsertRunEntry :exec
 INSERT INTO run_entries (run_id, seq, kind, data, created_at) VALUES (?, ?, ?, ?, ?);
 

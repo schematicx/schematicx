@@ -306,3 +306,52 @@ func (o *Oversight) runToStop(ctx context.Context, letter string, number int, st
 	}
 	return r, "", nil
 }
+
+const endWorkItemDescription = "Move a work item to End by its ref, as a run finishing toward End does, for a work " +
+	"item whose PR a person merged or whose issue a person closed. Only allowed when GitHub, read now, says its PR is " +
+	"merged or its issue is closed, and no run of it is queued, running or waiting; a refusal names the check that " +
+	"failed. reason is kept in the work item's history."
+
+var endWorkItemSchema = json.RawMessage(`{"type":"object","properties":{` + refSchema + `,` + reasonSchema +
+	`},"required":["ref","reason"],"additionalProperties":false}`)
+
+func callEndWorkItem(ctx context.Context, o *Oversight, connection string, args json.RawMessage) (run.ToolResult,
+	*change, error,
+) {
+	var in struct {
+		Ref    string `json:"ref"`
+		Reason string `json:"reason"`
+	}
+	if err := decodeArgs(args, &in); err != nil {
+		return toolError("end_work_item takes ref and reason as strings: %v", err), nil, nil
+	}
+	letter, number, ok := parseRef(in.Ref)
+	if !ok {
+		return toolError("end_work_item: %q is not a work item ref such as G-12.", in.Ref), nil, nil
+	}
+	ref := workitem.Ref(letter, number)
+	summary := "Ended via " + connection + ": " + strings.TrimSpace(in.Reason)
+	grounds, err := o.runner.EndWorkItem(ctx, letter, number, summary)
+	var notEndable *run.NotEndableError
+	var live *run.LiveRunError
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return toolError("There is no work item %s.", ref), nil, nil
+	case errors.As(err, &notEndable):
+		return toolError("%s cannot be ended: %s; only a work item whose PR is merged or whose issue is closed can be.",
+			ref, notEndable.Why), nil, nil
+	case errors.As(err, &live):
+		hint := "stop that run first"
+		if live.Status == run.Queued {
+			hint = "stop that run once it has started"
+		}
+		return toolError("%s cannot be ended while %s; %s.", ref, live.Error(), hint), nil, nil
+	case err != nil:
+		return run.ToolResult{}, nil, fmt.Errorf("end %s: %w", ref, err)
+	}
+	result, err := answer("end work item", map[string]any{"ref": ref, "station": run.End, "grounds": grounds})
+	detail := struct {
+		Grounds string `json:"grounds"`
+	}{Grounds: grounds}
+	return result, &change{letter: letter, number: number, action: workitem.ActionEndedWorkItem, detail: detail}, err
+}
