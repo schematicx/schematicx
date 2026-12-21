@@ -442,7 +442,8 @@ func (r *Runner) endSpawned(ctx context.Context, runID int64, ref string, agent 
 	}
 	unlock := r.lockRef(ref)
 	defer unlock()
-	entrySeq, endSeq, err := r.Store.EndRunWithEntry(ctx, runID, entry, status, reason, result, at)
+	entrySeq, endSeq, err := r.Store.EndRunWithHistory(ctx, runID, entry, status, reason, result, at,
+		r.stopHistory(runID, status, reason))
 	if err != nil {
 		return err
 	}

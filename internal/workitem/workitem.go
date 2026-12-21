@@ -30,6 +30,8 @@ type WorkItem struct {
 	// StartStation is the station the work item was admitted at from a labelled issue. It is empty for a scheduled work
 	// item and for one admitted before the store recorded it.
 	StartStation string
+	// Ended is whether the work item has gone through its factory's end; Station then stays the last station it was at.
+	Ended bool
 }
 
 // Origin is a station of a factory, by their names.

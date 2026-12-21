@@ -19,6 +19,22 @@ type AnsweredComment struct {
 	CommentID  string
 }
 
+type Connection struct {
+	ID        int64
+	Name      string
+	ClientID  string
+	Tools     string
+	CreatedAt string
+	ExpiresAt string
+}
+
+type ConnectionToken struct {
+	TokenHash    string
+	Kind         string
+	ConnectionID int64
+	ExpiresAt    string
+}
+
 type FactoryLayout struct {
 	Factory   string
 	Layout    string
@@ -28,6 +44,34 @@ type FactoryLayout struct {
 type LetterCounter struct {
 	Letter     string
 	LastNumber int64
+}
+
+type OauthClient struct {
+	ClientID     string
+	ClientName   string
+	RedirectUris string
+	CreatedAt    string
+}
+
+type OauthCode struct {
+	CodeHash      string
+	ConnectionID  int64
+	ClientID      string
+	RedirectUri   string
+	CodeChallenge string
+	ExpiresAt     string
+	UsedAt        sql.NullString
+}
+
+type OauthRequest struct {
+	IDHash        string
+	ClientID      string
+	RedirectUri   string
+	State         string
+	CodeChallenge string
+	CreatedAt     string
+	ExpiresAt     string
+	AnsweredAt    sql.NullString
 }
 
 type PullRequestSize struct {
@@ -75,6 +119,7 @@ type Run struct {
 	CacheReadTokens     int64
 	CacheCreationTokens int64
 	IssueUpdated        int64
+	RetryNote           string
 }
 
 type RunEntry struct {
@@ -102,6 +147,12 @@ type Session struct {
 	Sha256     string
 	CreatedAt  string
 	LastUsedAt string
+}
+
+type VisitGrant struct {
+	ID      int64
+	RunID   int64
+	Station string
 }
 
 type WorkItem struct {
@@ -133,4 +184,14 @@ type WorkItem struct {
 	PrTitle        sql.NullString
 	PrAdditions    sql.NullInt64
 	PrDeletions    sql.NullInt64
+}
+
+type WorkItemHistory struct {
+	ID             int64
+	WorkItemID     int64
+	At             string
+	ConnectionName string
+	Action         string
+	Reason         string
+	Detail         string
 }

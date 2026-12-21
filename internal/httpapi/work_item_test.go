@@ -844,7 +844,7 @@ func TestListWorkItems_NamesNoAskingStationOnceThePersonRepliedToTheSpawnedAgent
 	f := newServer(t)
 	insertBuildWaitingOnAnAskingReview(t, f)
 	reply := entry(t, run.KindReply, run.ReplyData{Text: "Save.", At: "2026-12-16T09:01:00Z"}, start)
-	if _, _, err := f.store.ReplyToRun(t.Context(), "G", 1, "review", 1, reply, "Save."); err != nil {
+	if _, _, err := f.store.ReplyToRun(t.Context(), "G", 1, "review", 1, reply, "Save.", nil); err != nil {
 		t.Fatalf("reply: %v", err)
 	}
 
@@ -869,7 +869,7 @@ func TestListWorkItems_MarksAWaitingRunWhoseReplyIsPendingAsReplied(t *testing.T
 	f := newServer(t)
 	parkRun(t, f, insertRunningRun(t, f))
 	reply := entry(t, run.KindReply, run.ReplyData{Text: "Save.", At: "2026-12-16T09:01:00Z"}, start)
-	if _, _, err := f.store.ReplyToRun(t.Context(), "G", 1, "implement", 1, reply, "Save."); err != nil {
+	if _, _, err := f.store.ReplyToRun(t.Context(), "G", 1, "implement", 1, reply, "Save.", nil); err != nil {
 		t.Fatalf("reply: %v", err)
 	}
 

@@ -40,3 +40,19 @@ func (c *Client) FileAt(ctx context.Context, repo, path, ref string) (string, bo
 	}
 	return content, true, nil
 }
+
+// CommitTree returns the SHA of the tree of commit sha in repo (owner/repo).
+func (c *Client) CommitTree(ctx context.Context, repo, sha string) (string, error) {
+	var wire struct {
+		Tree struct {
+			SHA string `json:"sha"`
+		} `json:"tree"`
+	}
+	if _, err := c.get(ctx, c.base()+"/repos/"+repo+"/git/commits/"+url.PathEscape(sha), &wire); err != nil {
+		return "", fmt.Errorf("read tree of %s at %s: %w", repo, sha, err)
+	}
+	if wire.Tree.SHA == "" {
+		return "", fmt.Errorf("read tree of %s at %s: GitHub answered none", repo, sha)
+	}
+	return wire.Tree.SHA, nil
+}

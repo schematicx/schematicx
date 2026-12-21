@@ -64,7 +64,7 @@ case "$prompt" in *"<person_reply>"*) finish_ok ;; esac`)
 	parkG1(t, f)
 
 	// When the person replies to agent implement 1 and the runner runs once
-	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Use <b>blue</b> & bold"); err != nil {
+	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Use <b>blue</b> & bold", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -129,7 +129,7 @@ fi`)
 	}
 
 	// When the person replies to G-1's agent while G-2 holds the slot
-	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue."); err != nil {
+	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
 
@@ -160,7 +160,7 @@ func TestReply_AResumedRunThatAsksAgainWaitsWithTheSecondQuestion(t *testing.T) 
 	parkG1(t, f)
 
 	// When the person replies and the runner runs once
-	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue."); err != nil {
+	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -191,7 +191,7 @@ fi`)
 	parkG1(t, f)
 
 	// When the person replies and the runner runs once
-	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue."); err != nil {
+	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -216,7 +216,7 @@ func TestReply_AnswersErrNotWaitingForARunThatIsNotWaiting(t *testing.T) {
 	}
 
 	// When the person replies to its agent
-	err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue.")
+	err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil)
 
 	// Then it answers ErrNotWaiting and stores no reply entry
 	if !errors.Is(err, run.ErrNotWaiting) {
@@ -235,7 +235,7 @@ func TestReply_AnswersNotFoundForAnUnknownAgent(t *testing.T) {
 	parkG1(t, f)
 
 	// When the person replies to agent implement 2, which G-1 has not had
-	err := f.runner.Reply(t.Context(), "G", 1, "implement", 2, "Blue.")
+	err := f.runner.Reply(t.Context(), "G", 1, "implement", 2, "Blue.", nil)
 
 	// Then it answers the store's not-found error
 	if !errors.Is(err, store.ErrNotFound) {
