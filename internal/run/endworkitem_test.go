@@ -54,7 +54,7 @@ func TestEndWorkItem_RefusesNamingBothChecksWhenThePRAndTheIssueAreOpen(t *testi
 	setPR(t, f, 5)
 
 	// When ending G-1
-	_, err := f.runner.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.")
+	_, err := f.runner.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.", nil)
 
 	// Then it is refused naming both checks, and G-1 stays at implement with its failed run as its latest
 	var notEndable *run.NotEndableError
@@ -73,7 +73,7 @@ func TestEndWorkItem_EndsAWorkItemWhosePRIsMerged(t *testing.T) {
 	setPR(t, f, 5)
 
 	// When ending G-1
-	grounds, err := f.runner.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.")
+	grounds, err := f.runner.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.", nil)
 	if err != nil {
 		t.Fatalf("EndWorkItem: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestEndWorkItem_EndsAWorkItemWithoutAPRWhoseIssueIsClosed(t *testing.T) {
 	f := endFixture(t, endGitHub{issueState: "closed"})
 
 	// When ending G-1
-	grounds, err := f.runner.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.")
+	grounds, err := f.runner.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.", nil)
 	if err != nil {
 		t.Fatalf("EndWorkItem: %v", err)
 	}
@@ -110,7 +110,7 @@ func TestEndWorkItem_PublishesTheDoneEntryAndTheDoneStatus(t *testing.T) {
 	defer unsubscribe()
 
 	// When ending G-1
-	if _, err := f.runner.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop."); err != nil {
+	if _, err := f.runner.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.", nil); err != nil {
 		t.Fatalf("EndWorkItem: %v", err)
 	}
 
@@ -148,7 +148,7 @@ func TestEndWorkItem_RefusesWhileARunIsRunningNamingIt(t *testing.T) {
 	}
 
 	// When ending G-1
-	_, err = f.runner.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.")
+	_, err = f.runner.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.", nil)
 
 	// Then it is refused naming the running run, which goes on
 	var live *run.LiveRunError

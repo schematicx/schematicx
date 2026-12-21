@@ -126,7 +126,7 @@ func TestRecover_LetsTheFailedRunBeRetried(t *testing.T) {
 	fakeClaude(t, "")
 
 	// When retrying G-1 and running once
-	if err := f.runner.Retry(t.Context(), "G", 1, ""); err != nil {
+	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -156,7 +156,7 @@ func TestRecover_LetsARetryGoOnFromTheBranchOfARunStoppedBeforeItWasRecorded(t *
 	if err := f.runner.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
-	if err := f.runner.Retry(t.Context(), "G", 1, ""); err != nil {
+	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -194,7 +194,7 @@ func TestRecover_LetsARetryGoOnFromTheBranchWhenATagSharesItsName(t *testing.T) 
 	if err := f.runner.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
-	if err := f.runner.Retry(t.Context(), "G", 1, ""); err != nil {
+	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -356,7 +356,7 @@ finish_ok`)
 	}
 
 	// When the person replies to agent implement 1 through the restarted runner and it runs once
-	if err := restarted.Reply(t.Context(), "G", 1, "implement", 1, "Blue."); err != nil {
+	if err := restarted.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
 	if err := restarted.RunOnce(t.Context()); err != nil {

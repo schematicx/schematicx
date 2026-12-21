@@ -15,9 +15,9 @@ import (
 // new main-line run at the work item's station, numbered next there, ends done with finish and last as its done entry,
 // the work item is marked ended and its wait cleared. It returns the run's id, the entry's seq and the seq after the
 // whole change. A work item with a queued, running or waiting run answers run.ErrStatusDiffers and nothing changes; an
-// unknown one answers ErrNotFound.
+// unknown one answers ErrNotFound. history, when not nil, is added to the work item's history in the same change.
 func (s *Store) EndWorkItem(ctx context.Context, letter string, number int, last run.Entry, finish run.Finish,
-	at time.Time,
+	at time.Time, history *workitem.HistoryEntry,
 ) (runID, entrySeq, endSeq int64, err error) {
 	ref := workitem.Ref(letter, number)
 	tx, err := s.writer.BeginTx(ctx, nil)
@@ -64,23 +64,38 @@ func (s *Store) EndWorkItem(ctx context.Context, letter string, number int, last
 	if err := q.ClearWaitOfWorkItem(ctx, w.ID); err != nil {
 		return fail("clear wait", err)
 	}
+	if err := addHistory(ctx, q, letter, number, history); err != nil {
+		return fail("history", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return 0, 0, 0, fmt.Errorf("end %s: commit: %w", ref, err)
 	}
 	return runID, entrySeq, endSeq, nil
 }
 
-// MoveReviewedHead replaces run runID's reviewed head oldHead with newHead. A run whose reviewed head is not oldHead,
-// or no such run, answers run.ErrStatusDiffers and nothing changes.
-func (s *Store) MoveReviewedHead(ctx context.Context, runID int64, oldHead, newHead string) error {
-	n, err := New(s.writer).MoveRunReviewedHead(ctx, MoveRunReviewedHeadParams{
-		NewHead: newHead, ID: runID, OldHead: oldHead,
-	})
+// MoveReviewedHead replaces run runID's reviewed head oldHead with newHead and adds history, when not nil, to its work
+// item's history, in one transaction. A run whose reviewed head is not oldHead, or no such run, answers
+// run.ErrStatusDiffers and nothing changes.
+func (s *Store) MoveReviewedHead(ctx context.Context, runID int64, oldHead, newHead string,
+	history *workitem.HistoryEntry,
+) error {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("move reviewed head of run %d to %s: %w", runID, newHead, err)
+	}
+	q := New(tx)
+	n, err := q.MoveRunReviewedHead(ctx, MoveRunReviewedHeadParams{NewHead: newHead, ID: runID, OldHead: oldHead})
 	if err == nil && n == 0 {
 		err = run.ErrStatusDiffers
 	}
+	if err == nil {
+		err = addRunHistory(ctx, q, runID, history)
+	}
 	if err != nil {
-		return fmt.Errorf("move reviewed head of run %d to %s: %w", runID, newHead, err)
+		return errors.Join(fmt.Errorf("move reviewed head of run %d to %s: %w", runID, newHead, err), tx.Rollback())
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("move reviewed head of run %d to %s: commit: %w", runID, newHead, err)
 	}
 	return nil
 }

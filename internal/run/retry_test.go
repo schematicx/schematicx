@@ -54,7 +54,7 @@ func failFirstRunThenRetry(t *testing.T, f fixture, between func()) {
 	}
 	between()
 	fakeClaude(t, "")
-	if err := f.runner.Retry(t.Context(), "G", 1, ""); err != nil {
+	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -133,7 +133,7 @@ func TestRetry_LeavesNoRunToStartWhileGitHubIsAsked(t *testing.T) {
 	}
 
 	// When G-1 is retried
-	if err := f.runner.Retry(t.Context(), "G", 1, ""); err != nil {
+	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 
@@ -183,10 +183,10 @@ func TestRetry_RefusesAnOverlappingRetryWhoseFailedRunWasRetriedMeanwhile(t *tes
 		t.Fatalf("first RunOnce: %v", err)
 	}
 	firstRetry := make(chan error, 1)
-	go func() { firstRetry <- f.runner.Retry(context.Background(), "G", 1, "") }()
+	go func() { firstRetry <- f.runner.Retry(context.Background(), "G", 1, "", nil) }()
 	<-gh.asked
 	gh.edit("Second edit.")
-	if err := f.runner.Retry(t.Context(), "G", 1, ""); err != nil {
+	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("second Retry: %v", err)
 	}
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -221,7 +221,7 @@ func TestRetry_AsksGitHubNothingWhenTheWorkItemIsNotRetryable(t *testing.T) {
 	}
 
 	// When retrying G-1
-	err := f.runner.Retry(t.Context(), "G", 1, "")
+	err := f.runner.Retry(t.Context(), "G", 1, "", nil)
 
 	// Then it answers ErrNotRetryable without a request to GitHub
 	if !errors.Is(err, run.ErrNotRetryable) {

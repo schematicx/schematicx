@@ -116,8 +116,11 @@ func (s *Store) SetLastTick(ctx context.Context, factory, station, repo string, 
 }
 
 // SetIssueText stores text as the work item letter-number's issue title and body, for its next run; a queued run is
-// marked as starting from updated issue text. An unknown work item answers ErrNotFound.
-func (s *Store) SetIssueText(ctx context.Context, letter string, number int, text run.IssueText) error {
+// marked as starting from updated issue text. history, when not nil, is added to the work item's history in the same
+// transaction. An unknown work item answers ErrNotFound.
+func (s *Store) SetIssueText(ctx context.Context, letter string, number int, text run.IssueText,
+	history *workitem.HistoryEntry,
+) error {
 	ref := workitem.Ref(letter, number)
 	letter = workitem.NormalLetter(letter)
 	tx, err := s.writer.BeginTx(ctx, nil)
@@ -130,6 +133,9 @@ func (s *Store) SetIssueText(ctx context.Context, letter string, number int, tex
 	}
 	if err == nil {
 		err = updateIssueText(ctx, New(tx), letter, number, text.Title, text.Body)
+	}
+	if err == nil {
+		err = addHistory(ctx, New(tx), letter, number, history)
 	}
 	if err != nil {
 		return errors.Join(fmt.Errorf("set issue text of %s: %w", ref, err), tx.Rollback())

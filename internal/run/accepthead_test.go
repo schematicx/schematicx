@@ -75,7 +75,7 @@ func TestAcceptHead_MovesThePassingReviewToANewHeadWithTheSameTree(t *testing.T)
 	f := acceptFixture(t, passArgs, "def456")
 
 	// When accepting G-1's head
-	accepted, err := f.runner.AcceptHead(t.Context(), "G", 1)
+	accepted, err := f.runner.AcceptHead(t.Context(), "G", 1, nil)
 	if err != nil {
 		t.Fatalf("AcceptHead: %v", err)
 	}
@@ -94,7 +94,7 @@ func TestAcceptHead_RefusesANewHeadWithAnotherTreeNamingBothHeadsAndTrees(t *tes
 	f := acceptFixture(t, passArgs, "fff999")
 
 	// When accepting G-1's head
-	_, err := f.runner.AcceptHead(t.Context(), "G", 1)
+	_, err := f.runner.AcceptHead(t.Context(), "G", 1, nil)
 
 	// Then it is refused naming both heads and both trees, and the reviewed head stays abc123
 	var refused *run.NotAcceptedError
@@ -116,7 +116,7 @@ func TestAcceptHead_RefusesAWorkItemWhoseLatestReviewDidNotPass(t *testing.T) {
 	f := acceptFixture(t, changesArgs, "def456")
 
 	// When accepting G-1's head
-	_, err := f.runner.AcceptHead(t.Context(), "G", 1)
+	_, err := f.runner.AcceptHead(t.Context(), "G", 1, nil)
 
 	// Then it is refused saying no review passed, and the latest review still has no reviewed head
 	var refused *run.NotAcceptedError
@@ -133,7 +133,7 @@ func TestAcceptHead_RefusesAHeadThatHasNotChanged(t *testing.T) {
 	f := acceptFixture(t, passArgs, "abc123")
 
 	// When accepting G-1's head
-	_, err := f.runner.AcceptHead(t.Context(), "G", 1)
+	_, err := f.runner.AcceptHead(t.Context(), "G", 1, nil)
 
 	// Then it is refused saying the head is still the reviewed one, and the reviewed head stays abc123
 	var refused *run.NotAcceptedError

@@ -27,8 +27,11 @@ type AcceptedHead struct {
 // AcceptHead moves the work item letter-number's latest passing review from the head it approved to its PR's current
 // head, so the merge gate accepts that head, only when GitHub says both heads have the same tree: a rebase or a
 // re-made commit with the same content. Any other work item answers a *NotAcceptedError naming the check that failed,
-// and an unknown one an error wrapping the store's not found.
-func (r *Runner) AcceptHead(ctx context.Context, letter string, number int) (AcceptedHead, error) {
+// and an unknown one an error wrapping the store's not found. history, when not nil, is added to the work item's
+// history with the move, in one change, its Detail holding the old and new head.
+func (r *Runner) AcceptHead(ctx context.Context, letter string, number int, history *workitem.HistoryEntry) (
+	AcceptedHead, error,
+) {
 	ref := workitem.Ref(letter, number)
 	w, err := r.Store.WorkItem(ctx, letter, number)
 	if err != nil {
@@ -85,7 +88,14 @@ func (r *Runner) AcceptHead(ctx context.Context, letter string, number int) (Acc
 		return AcceptedHead{}, &NotAcceptedError{Why: fmt.Sprintf("PR #%d's head %s has tree %s, not the tree %s of "+
 			"the reviewed head %s", pr, head, headTree, reviewedTree, reviewed)}
 	}
-	err = r.Store.MoveReviewedHead(ctx, review.ID, reviewed, head)
+	history, err = withDetail(history, struct {
+		OldHead string `json:"oldHead"`
+		NewHead string `json:"newHead"`
+	}{OldHead: reviewed, NewHead: head})
+	if err != nil {
+		return AcceptedHead{}, fmt.Errorf("accept head of %s: %w", ref, err)
+	}
+	err = r.Store.MoveReviewedHead(ctx, review.ID, reviewed, head, history)
 	if errors.Is(err, ErrStatusDiffers) {
 		return AcceptedHead{}, &NotAcceptedError{Why: fmt.Sprintf("the reviewed head of %s %d changed from %s while "+
 			"accepting", review.Station, review.Number, reviewed)}

@@ -57,16 +57,21 @@ func (s *Store) QueueRun(ctx context.Context, letter string, number int, after r
 // QueueRetry adds a queued run, at at, to the work item letter-number when its latest main-line run is still the
 // failed run failedRunID, else answers run.ErrStatusDiffers. The queued run keeps note, the person's note on the
 // retry. When text is not nil it also stores text as the work item's issue title and body and marks the queued run as
-// starting from updated issue text, in one transaction. The branch keeps its name.
+// starting from updated issue text, in one transaction, which also adds history, when not nil, to the work item's
+// history. The branch keeps its name.
 func (s *Store) QueueRetry(ctx context.Context, letter string, number int, failedRunID int64, at time.Time,
-	text *run.IssueText, note string,
+	text *run.IssueText, note string, history *workitem.HistoryEntry,
 ) (int64, error) {
 	ref := workitem.Ref(letter, number)
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("queue retry of %s: %w", ref, err)
 	}
-	seq, err := queueRetry(ctx, New(tx), letter, number, failedRunID, at, text, note)
+	q := New(tx)
+	seq, err := queueRetry(ctx, q, letter, number, failedRunID, at, text, note)
+	if err == nil {
+		err = addHistory(ctx, q, letter, number, history)
+	}
 	if err != nil {
 		return 0, errors.Join(fmt.Errorf("queue retry of %s: %w", ref, err), tx.Rollback())
 	}
@@ -293,6 +298,14 @@ func (s *Store) EndRun(ctx context.Context, runID int64, status run.Status, reas
 func (s *Store) EndRunWithEntry(ctx context.Context, runID int64, last run.Entry, status run.Status, reason string,
 	finish run.Finish, at time.Time,
 ) (entrySeq, endSeq int64, err error) {
+	return s.EndRunWithHistory(ctx, runID, last, status, reason, finish, at, nil)
+}
+
+// EndRunWithHistory ends the run as EndRunWithEntry does and, in the same transaction, adds history, when not nil, to
+// its work item's history.
+func (s *Store) EndRunWithHistory(ctx context.Context, runID int64, last run.Entry, status run.Status, reason string,
+	finish run.Finish, at time.Time, history *workitem.HistoryEntry,
+) (entrySeq, endSeq int64, err error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, 0, fmt.Errorf("end run %d: %w", runID, err)
@@ -303,6 +316,9 @@ func (s *Store) EndRunWithEntry(ctx context.Context, runID int64, last run.Entry
 		return 0, 0, errors.Join(fmt.Errorf("end run %d: add %s entry: %w", runID, last.Kind, err), tx.Rollback())
 	}
 	endSeq, err = finishRun(ctx, q, runID, status, reason, finish, at)
+	if err == nil {
+		err = addRunHistory(ctx, q, runID, history)
+	}
 	if err != nil {
 		return 0, 0, errors.Join(fmt.Errorf("end run %d: %w", runID, err), tx.Rollback())
 	}
@@ -356,13 +372,18 @@ func parkRunWithEntry(ctx context.Context, q *Queries, runID int64, question run
 // ReplyToRun stores text as the reply to the latest run of agent agentNumber at station of the work item letter-number,
 // pending for the runner, and appends the reply entry, in one transaction, returning the entry's seq and whether the
 // agent is a spawned one. A run that is not waiting, or whose reply is already pending, answers run.ErrStatusDiffers;
-// an unknown work item or agent answers ErrNotFound.
+// an unknown work item or agent answers ErrNotFound. history, when not nil, is added to the work item's history in the
+// same transaction.
 func (s *Store) ReplyToRun(ctx context.Context, letter string, number int, station string, agentNumber int,
-	reply run.Entry, text string,
+	reply run.Entry, text string, history *workitem.HistoryEntry,
 ) (seq int64, spawned bool, err error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err == nil {
-		seq, spawned, err = replyToAgent(ctx, New(tx), letter, number, station, agentNumber, reply, text)
+		q := New(tx)
+		seq, spawned, err = replyToAgent(ctx, q, letter, number, station, agentNumber, reply, text)
+		if err == nil {
+			err = addHistory(ctx, q, letter, number, history)
+		}
 		if err != nil {
 			err = errors.Join(err, tx.Rollback())
 		} else if err = tx.Commit(); err == nil {

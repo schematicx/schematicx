@@ -27,9 +27,10 @@ func (s *Store) CountedVisits(ctx context.Context, runID int64, station, limitRe
 
 // QueueGrantedRetry grants one more visit to station past its limit for the failed run failedRunID and queues a
 // retry of it as QueueRetry does, in one transaction; a work item whose latest main-line run is no longer that run
-// answers run.ErrStatusDiffers and gets no grant.
+// answers run.ErrStatusDiffers and gets no grant. history, when not nil, is added to the work item's history in the
+// same transaction.
 func (s *Store) QueueGrantedRetry(ctx context.Context, letter string, number int, failedRunID int64, station string,
-	at time.Time, text *run.IssueText,
+	at time.Time, text *run.IssueText, history *workitem.HistoryEntry,
 ) (int64, error) {
 	ref := workitem.Ref(letter, number)
 	tx, err := s.writer.BeginTx(ctx, nil)
@@ -40,6 +41,9 @@ func (s *Store) QueueGrantedRetry(ctx context.Context, letter string, number int
 	seq, err := queueRetry(ctx, q, letter, number, failedRunID, at, text, "")
 	if err == nil {
 		err = q.InsertVisitGrant(ctx, InsertVisitGrantParams{RunID: failedRunID, Station: station})
+	}
+	if err == nil {
+		err = addHistory(ctx, q, letter, number, history)
 	}
 	if err != nil {
 		return 0, errors.Join(fmt.Errorf("queue granted retry of %s: %w", ref, err), tx.Rollback())

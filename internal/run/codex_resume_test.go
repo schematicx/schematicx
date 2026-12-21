@@ -149,7 +149,7 @@ sed -n '$p' '`+stream+`'`)
 	parkG1(t, f)
 
 	// When the person replies and the runner runs once
-	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue"); err != nil {
+	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -184,7 +184,7 @@ sed -n '$p' '`+stream+`'`)
 	parkG1(t, f)
 
 	// When the person replies and the runner runs once
-	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue"); err != nil {
+	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -292,7 +292,7 @@ sed -n '$p' '`+stream+`'`)
 	parkG1(t, f)
 
 	// When the person replies and the runner runs once
-	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue"); err != nil {
+	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -377,7 +377,7 @@ func TestRetry_ResumesTheFailedCodexRunsThreadWithTheNormalPrompt(t *testing.T) 
 	}
 
 	// When the person retries the work item and the runner runs once
-	if err := f.runner.Retry(t.Context(), "G", 1, ""); err != nil {
+	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -416,7 +416,7 @@ esac`)
 	}
 
 	// When the person retries the work item and the runner runs once
-	if err := f.runner.Retry(t.Context(), "G", 1, ""); err != nil {
+	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 	if err := f.runner.RunOnce(t.Context()); err != nil {

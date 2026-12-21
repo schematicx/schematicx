@@ -32,37 +32,40 @@ type Store interface {
 	Activity(ctx context.Context, since *time.Time, limit int) ([]activity.Event, bool, error)
 	// WorkItemHistory lists what connections did to a work item, oldest first.
 	WorkItemHistory(ctx context.Context, letter string, number int) ([]workitem.HistoryEntry, error)
-	// AddWorkItemHistory adds h to a work item's history.
-	AddWorkItemHistory(ctx context.Context, letter string, number int, h workitem.HistoryEntry) error
 }
 
 // Runner retries work items, rereads their issues, replies to waiting agents, stops running runs, ends work items,
 // grants review rounds and accepts PR heads as reviewed; *run.Runner is one.
+// Each method that takes a history adds it, when not nil, to the work item's history in the same change as its action.
 type Runner interface {
 	// Retry queues a new run of a work item whose latest run failed, with note for its agent; any other answers
 	// run.ErrNotRetryable, and an unknown work item an error wrapping store.ErrNotFound.
-	Retry(ctx context.Context, letter string, number int, note string) error
+	Retry(ctx context.Context, letter string, number int, note string, history *workitem.HistoryEntry) error
 	// RefreshIssue rereads a work item's issue from GitHub and stores it for its next run, reporting whether it
 	// changed. It answers run.ErrNoIssue, run.ErrIssueUnreadable or store.ErrNotFound when it cannot.
-	RefreshIssue(ctx context.Context, letter string, number int) (bool, error)
+	RefreshIssue(ctx context.Context, letter string, number int, history *workitem.HistoryEntry) (bool, error)
 	// Reply hands text to agent agentNumber at station of a work item as the person's reply. An agent that is not
 	// waiting answers run.ErrNotWaiting, and an unknown work item or agent an error wrapping store.ErrNotFound.
-	Reply(ctx context.Context, letter string, number int, station string, agentNumber int, text string) error
+	Reply(ctx context.Context, letter string, number int, station string, agentNumber int, text string,
+		history *workitem.HistoryEntry) error
 	// StopRun stops a running run and waits until it has ended as failed with reason; a run that is not running
 	// answers run.ErrNotRunning.
-	StopRun(ctx context.Context, runID int64, reason string) error
+	StopRun(ctx context.Context, runID int64, reason string, history *workitem.HistoryEntry) error
 	// EndWorkItem moves a work item to End with summary as its last run's, only when GitHub says its PR is merged or
 	// its issue closed, and answers those grounds. It answers a *run.NotEndableError when neither holds, a
 	// *run.LiveRunError while a run has not ended, and an error wrapping store.ErrNotFound for an unknown work item.
-	EndWorkItem(ctx context.Context, letter string, number int, summary string) (string, error)
+	EndWorkItem(ctx context.Context, letter string, number int, summary string,
+		history *workitem.HistoryEntry) (string, error)
 	// GrantReviewRound gives a work item whose latest main-line run failed at a station's max_visits one more visit
 	// there and retries it, answering the station; station, when not empty, must be it. Any other work item answers a
 	// *run.NotAtLimitError, and an unknown one an error wrapping store.ErrNotFound.
-	GrantReviewRound(ctx context.Context, letter string, number int, station string) (string, error)
+	GrantReviewRound(ctx context.Context, letter string, number int, station string,
+		history *workitem.HistoryEntry) (string, error)
 	// AcceptHead moves a work item's latest passing review to its PR's current head when GitHub says both heads have
 	// the same tree. Any other work item answers a *run.NotAcceptedError, and an unknown one an error wrapping
 	// store.ErrNotFound.
-	AcceptHead(ctx context.Context, letter string, number int) (run.AcceptedHead, error)
+	AcceptHead(ctx context.Context, letter string, number int, history *workitem.HistoryEntry) (run.AcceptedHead,
+		error)
 }
 
 // Pulls reads a pull request and the checks on a commit from GitHub; *github.Client is one.

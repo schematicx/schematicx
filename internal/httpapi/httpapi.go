@@ -60,8 +60,9 @@ type Retrier interface {
 // Replier hands the person's reply to an agent waiting for one; *run.Runner is one.
 type Replier interface {
 	// Reply answers run.ErrNotWaiting when the agent's latest run is not waiting for a reply, and an error wrapping
-	// store.ErrNotFound for an unknown work item or agent.
-	Reply(ctx context.Context, letter string, number int, station string, agentNumber int, text string) error
+	// store.ErrNotFound for an unknown work item or agent. history, when not nil, is added to the work item's history.
+	Reply(ctx context.Context, letter string, number int, station string, agentNumber int, text string,
+		history *workitem.HistoryEntry) error
 }
 
 // WorkItems is what GET /api/work-items, GET /api/factories and GET /api/usage answer besides what is stored.
@@ -642,7 +643,7 @@ func (a *api) retryWorkItem(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, http.StatusNotFound, "no such work item")
 		return
 	}
-	err := a.retrier.Retry(r.Context(), letter, number, "")
+	err := a.retrier.Retry(r.Context(), letter, number, "", nil)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		a.writeError(w, r, http.StatusNotFound, "no such work item")
@@ -686,7 +687,7 @@ func (a *api) replyToAgent(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, http.StatusBadRequest, "the reply must hold 1 to 20,000 characters")
 		return
 	}
-	err = a.replier.Reply(r.Context(), letter, number, r.PathValue("station"), agentNumber, text)
+	err = a.replier.Reply(r.Context(), letter, number, r.PathValue("station"), agentNumber, text, nil)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		a.writeError(w, r, http.StatusNotFound, "no such agent")

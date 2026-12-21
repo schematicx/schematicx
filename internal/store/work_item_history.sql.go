@@ -9,6 +9,36 @@ import (
 	"context"
 )
 
+const insertRunWorkItemHistory = `-- name: InsertRunWorkItemHistory :execrows
+INSERT INTO work_item_history (work_item_id, at, connection_name, action, reason, detail)
+SELECT runs.work_item_id, ?1, ?2, ?3, ?4, ?5
+FROM runs WHERE runs.id = ?6
+`
+
+type InsertRunWorkItemHistoryParams struct {
+	At             string
+	ConnectionName string
+	Action         string
+	Reason         string
+	Detail         string
+	RunID          int64
+}
+
+func (q *Queries) InsertRunWorkItemHistory(ctx context.Context, arg InsertRunWorkItemHistoryParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertRunWorkItemHistory,
+		arg.At,
+		arg.ConnectionName,
+		arg.Action,
+		arg.Reason,
+		arg.Detail,
+		arg.RunID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const insertWorkItemHistory = `-- name: InsertWorkItemHistory :execrows
 INSERT INTO work_item_history (work_item_id, at, connection_name, action, reason, detail)
 SELECT id, ?1, ?2, ?3, ?4, ?5

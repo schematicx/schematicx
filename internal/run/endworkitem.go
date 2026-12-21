@@ -38,8 +38,11 @@ func (e *NotEndableError) Error() string { return e.Why }
 // says the work item's PR is merged or its issue is closed; otherwise it answers a *NotEndableError. A work item with
 // a queued, running or waiting run, its own or a spawned one, answers a *LiveRunError, and an unknown one an error
 // wrapping the store's not found. It publishes the done entry and status, mirrors the move on the issue's labels and
-// closes the issue out as a finished run's move to End does.
-func (r *Runner) EndWorkItem(ctx context.Context, letter string, number int, summary string) (string, error) {
+// closes the issue out as a finished run's move to End does. history, when not nil, is added to the work item's history
+// with the end, in one change, its Detail holding the grounds.
+func (r *Runner) EndWorkItem(ctx context.Context, letter string, number int, summary string,
+	history *workitem.HistoryEntry,
+) (string, error) {
 	ref := workitem.Ref(letter, number)
 	w, err := r.Store.WorkItem(ctx, letter, number)
 	if err != nil {
@@ -62,7 +65,13 @@ func (r *Runner) EndWorkItem(ctx context.Context, letter string, number int, sum
 	if err != nil {
 		return "", err
 	}
-	runID, err := r.storeEnd(ctx, w, summary)
+	history, err = withDetail(history, struct {
+		Grounds string `json:"grounds"`
+	}{Grounds: grounds})
+	if err != nil {
+		return "", fmt.Errorf("end %s: %w", ref, err)
+	}
+	runID, err := r.storeEnd(ctx, w, summary, history)
 	if err != nil {
 		return "", err
 	}
@@ -140,7 +149,8 @@ func (r *Runner) issueCheck(ctx context.Context, repo string, number int) (bool,
 
 // storeEnd stores w ended with a done run holding summary and publishes its done entry and status. A run that became
 // live since the check answers a *LiveRunError.
-func (r *Runner) storeEnd(ctx context.Context, w workitem.WorkItem, summary string) (int64, error) {
+func (r *Runner) storeEnd(ctx context.Context, w workitem.WorkItem, summary string, history *workitem.HistoryEntry,
+) (int64, error) {
 	ref := w.Ref()
 	at := r.now()
 	finish := Finish{Summary: summary, Short: endedShort, Next: End}
@@ -150,7 +160,7 @@ func (r *Runner) storeEnd(ctx context.Context, w workitem.WorkItem, summary stri
 	}
 	unlock := r.lockRef(ref)
 	defer unlock()
-	runID, entrySeq, endSeq, err := r.Store.EndWorkItem(ctx, w.Letter, w.Number, entry, finish, at)
+	runID, entrySeq, endSeq, err := r.Store.EndWorkItem(ctx, w.Letter, w.Number, entry, finish, at, history)
 	if errors.Is(err, ErrStatusDiffers) {
 		runs, runsErr := r.Store.Runs(ctx, w.Letter, w.Number)
 		if live := liveRun(runs); runsErr == nil && live != nil {

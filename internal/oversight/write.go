@@ -14,20 +14,11 @@ import (
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
-// writeCall runs a write tool and, only when its action happened, returns the change to record in the work item's
-// history; a refused call answers an error result and no change.
-// connection is the calling connection's name.
-type writeCall func(ctx context.Context, o *Oversight, connection string, args json.RawMessage) (run.ToolResult, *change,
-	error)
-
-// change is what a write tool did to one work item.
-type change struct {
-	letter string
-	number int
-	action string
-	// detail is the action's own facts, marshalled as a JSON object.
-	detail any
-}
+// writeCall runs a write tool, handing history, with its Action and Detail filled in, to the action, which adds it to
+// the work item's history in the same change, so a change is never left unrecorded; a refused call answers an error
+// result and records nothing. connection is the calling connection's name.
+type writeCall func(ctx context.Context, o *Oversight, connection string, history *workitem.HistoryEntry,
+	args json.RawMessage) (run.ToolResult, error)
 
 const reasonSchema = `"reason":{"type":"string","minLength":1,"description":"Why, in a sentence; the work item's ` +
 	`history keeps it with this connection's name."}`
@@ -60,60 +51,63 @@ func (s ToolSet) callWrite(ctx context.Context, t Tool, args json.RawMessage) (r
 	if reason == "" {
 		return toolError("%s needs a reason: say in a sentence why, for the work item's history.", t.Name), nil
 	}
-	// A write that has begun runs to its end and into history even when the caller goes away, so no change is left
-	// unrecorded.
+	// A write that has begun runs to its end even when the caller goes away.
 	ctx = context.WithoutCancel(ctx)
-	result, c, err := t.write(ctx, s.oversight, s.connection, args)
-	if err != nil || c == nil {
-		return result, err
-	}
-	detail, err := json.Marshal(c.detail)
-	if err != nil {
-		return run.ToolResult{}, fmt.Errorf("%s: detail: %w", t.Name, err)
-	}
-	h := workitem.HistoryEntry{
-		At: s.oversight.now(), Connection: s.connection, Action: c.action, Reason: reason, Detail: detail,
-	}
-	if err := s.oversight.workItems.AddWorkItemHistory(ctx, c.letter, c.number, h); err != nil {
-		return run.ToolResult{}, fmt.Errorf("%s: %w", t.Name, err)
-	}
-	return result, nil
+	history := &workitem.HistoryEntry{At: s.oversight.now(), Connection: s.connection, Reason: reason}
+	return t.write(ctx, s.oversight, s.connection, history, args)
 }
 
-func callRetry(ctx context.Context, o *Oversight, _ string, args json.RawMessage) (run.ToolResult, *change, error) {
+// withAction is history with action, and detail as JSON unless it is nil.
+func withAction(history *workitem.HistoryEntry, action string, detail any) (*workitem.HistoryEntry, error) {
+	h := *history
+	h.Action = action
+	if detail != nil {
+		d, err := json.Marshal(detail)
+		if err != nil {
+			return nil, fmt.Errorf("%s: detail: %w", action, err)
+		}
+		h.Detail = d
+	}
+	return &h, nil
+}
+
+func callRetry(ctx context.Context, o *Oversight, _ string, history *workitem.HistoryEntry,
+	args json.RawMessage,
+) (run.ToolResult, error) {
 	var in struct {
 		Ref    string `json:"ref"`
 		Note   string `json:"note"`
 		Reason string `json:"reason"`
 	}
 	if err := decodeArgs(args, &in); err != nil {
-		return toolError("retry takes ref, note and reason as strings: %v", err), nil, nil
+		return toolError("retry takes ref, note and reason as strings: %v", err), nil
 	}
 	letter, number, ok := parseRef(in.Ref)
 	if !ok {
-		return toolError("retry: %q is not a work item ref such as G-12.", in.Ref), nil, nil
+		return toolError("retry: %q is not a work item ref such as G-12.", in.Ref), nil
 	}
 	ref := workitem.Ref(letter, number)
 	note := strings.TrimSpace(in.Note)
-	err := o.runner.Retry(ctx, letter, number, note)
+	history, err := withAction(history, workitem.ActionRetried, struct {
+		Note string `json:"note,omitempty"`
+	}{Note: note})
+	if err != nil {
+		return run.ToolResult{}, err
+	}
+	err = o.runner.Retry(ctx, letter, number, note, history)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		return toolError("There is no work item %s.", ref), nil, nil
+		return toolError("There is no work item %s.", ref), nil
 	case errors.Is(err, run.ErrNotRetryable):
 		why, err := o.notRetryableWhy(ctx, letter, number)
 		if err != nil {
-			return run.ToolResult{}, nil, fmt.Errorf("retry %s: %w", ref, err)
+			return run.ToolResult{}, fmt.Errorf("retry %s: %w", ref, err)
 		}
-		return toolError("%s cannot be retried: %s; only a work item whose latest run failed can be.", ref, why), nil,
-			nil
+		return toolError("%s cannot be retried: %s; only a work item whose latest run failed can be.", ref, why), nil
 	case err != nil:
-		return run.ToolResult{}, nil, fmt.Errorf("retry %s: %w", ref, err)
+		return run.ToolResult{}, fmt.Errorf("retry %s: %w", ref, err)
 	}
-	result, err := answer("retry", map[string]any{"ref": ref, "status": string(run.Queued)})
-	detail := struct {
-		Note string `json:"note,omitempty"`
-	}{Note: note}
-	return result, &change{letter: letter, number: number, action: workitem.ActionRetried, detail: detail}, err
+	return answer("retry", map[string]any{"ref": ref, "status": string(run.Queued)})
 }
 
 // notRetryableWhy says what the work item's latest main-line run is doing, or that it has none.
@@ -130,35 +124,37 @@ func (o *Oversight) notRetryableWhy(ctx context.Context, letter string, number i
 	return "it has no run yet", nil
 }
 
-func callRefreshIssue(ctx context.Context, o *Oversight, _ string, args json.RawMessage) (run.ToolResult, *change, error) {
+func callRefreshIssue(ctx context.Context, o *Oversight, _ string, history *workitem.HistoryEntry,
+	args json.RawMessage,
+) (run.ToolResult, error) {
 	var in struct {
 		Ref    string `json:"ref"`
 		Reason string `json:"reason"`
 	}
 	if err := decodeArgs(args, &in); err != nil {
-		return toolError("refresh_issue takes ref and reason as strings: %v", err), nil, nil
+		return toolError("refresh_issue takes ref and reason as strings: %v", err), nil
 	}
 	letter, number, ok := parseRef(in.Ref)
 	if !ok {
-		return toolError("refresh_issue: %q is not a work item ref such as G-12.", in.Ref), nil, nil
+		return toolError("refresh_issue: %q is not a work item ref such as G-12.", in.Ref), nil
 	}
 	ref := workitem.Ref(letter, number)
-	changed, err := o.runner.RefreshIssue(ctx, letter, number)
+	history, err := withAction(history, workitem.ActionRefreshedIssue, nil)
+	if err != nil {
+		return run.ToolResult{}, err
+	}
+	changed, err := o.runner.RefreshIssue(ctx, letter, number, history)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		return toolError("There is no work item %s.", ref), nil, nil
+		return toolError("There is no work item %s.", ref), nil
 	case errors.Is(err, run.ErrNoIssue):
-		return toolError("%s has no GitHub issue to reread.", ref), nil, nil
+		return toolError("%s has no GitHub issue to reread.", ref), nil
 	case errors.Is(err, run.ErrIssueUnreadable):
-		return toolError("%s: %v", ref, err), nil, nil
+		return toolError("%s: %v", ref, err), nil
 	case err != nil:
-		return run.ToolResult{}, nil, fmt.Errorf("refresh issue of %s: %w", ref, err)
+		return run.ToolResult{}, fmt.Errorf("refresh issue of %s: %w", ref, err)
 	}
-	result, err := answer("refresh issue", map[string]any{"ref": ref, "changed": changed})
-	detail := struct {
-		Changed bool `json:"changed"`
-	}{Changed: changed}
-	return result, &change{letter: letter, number: number, action: workitem.ActionRefreshedIssue, detail: detail}, err
+	return answer("refresh issue", map[string]any{"ref": ref, "changed": changed})
 }
 
 // maxReplyRunes is the longest reply, as for the UI's reply.
@@ -182,7 +178,9 @@ var stopRunSchema = json.RawMessage(`{"type":"object","properties":{` + refSchem
 	`"station":{"type":"string"},"number":{"type":"integer","minimum":1,"description":"The agent's number at the ` +
 	`station."},` + reasonSchema + `},"required":["ref","reason"],"additionalProperties":false}`)
 
-func callReply(ctx context.Context, o *Oversight, _ string, args json.RawMessage) (run.ToolResult, *change, error) {
+func callReply(ctx context.Context, o *Oversight, _ string, history *workitem.HistoryEntry,
+	args json.RawMessage,
+) (run.ToolResult, error) {
 	var in struct {
 		Ref     string `json:"ref"`
 		Station string `json:"station"`
@@ -191,43 +189,44 @@ func callReply(ctx context.Context, o *Oversight, _ string, args json.RawMessage
 		Reason  string `json:"reason"`
 	}
 	if err := decodeArgs(args, &in); err != nil {
-		return toolError("reply takes ref, station, text and reason as strings and number as an integer: %v", err),
-			nil, nil
+		return toolError("reply takes ref, station, text and reason as strings and number as an integer: %v", err), nil
 	}
 	letter, number, ok := parseRef(in.Ref)
 	if !ok {
-		return toolError("reply: %q is not a work item ref such as G-12.", in.Ref), nil, nil
+		return toolError("reply: %q is not a work item ref such as G-12.", in.Ref), nil
 	}
 	ref := workitem.Ref(letter, number)
 	if in.Station == "" || in.Number <= 0 {
-		return toolError("reply needs a station and an agent number of 1 or more."), nil, nil
+		return toolError("reply needs a station and an agent number of 1 or more."), nil
 	}
 	if strings.TrimSpace(in.Text) == "" || utf8.RuneCountInString(in.Text) > maxReplyRunes {
-		return toolError("reply needs a text of 1 to 20,000 characters."), nil, nil
+		return toolError("reply needs a text of 1 to 20,000 characters."), nil
 	}
-	err := o.runner.Reply(ctx, letter, number, in.Station, in.Number, in.Text)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		return toolError("There is no agent %s %d of work item %s.", in.Station, in.Number, ref), nil, nil
-	case errors.Is(err, run.ErrNotWaiting):
-		return toolError("Agent %s %d of %s is not waiting for a reply.", in.Station, in.Number, ref), nil, nil
-	case err != nil:
-		return run.ToolResult{}, nil, fmt.Errorf("reply to %s: %w", ref, err)
-	}
-	result, err := answer("reply", map[string]any{
-		"ref": ref, "station": in.Station, "number": in.Number, "status": string(run.Queued),
-	})
-	detail := struct {
+	history, err := withAction(history, workitem.ActionReplied, struct {
 		Station string `json:"station"`
 		Number  int    `json:"number"`
 		Text    string `json:"text"`
-	}{Station: in.Station, Number: in.Number, Text: in.Text}
-	return result, &change{letter: letter, number: number, action: workitem.ActionReplied, detail: detail}, err
+	}{Station: in.Station, Number: in.Number, Text: in.Text})
+	if err != nil {
+		return run.ToolResult{}, err
+	}
+	err = o.runner.Reply(ctx, letter, number, in.Station, in.Number, in.Text, history)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return toolError("There is no agent %s %d of work item %s.", in.Station, in.Number, ref), nil
+	case errors.Is(err, run.ErrNotWaiting):
+		return toolError("Agent %s %d of %s is not waiting for a reply.", in.Station, in.Number, ref), nil
+	case err != nil:
+		return run.ToolResult{}, fmt.Errorf("reply to %s: %w", ref, err)
+	}
+	return answer("reply", map[string]any{
+		"ref": ref, "station": in.Station, "number": in.Number, "status": string(run.Queued),
+	})
 }
 
-func callStopRun(ctx context.Context, o *Oversight, connection string, args json.RawMessage) (run.ToolResult, *change,
-	error,
-) {
+func callStopRun(ctx context.Context, o *Oversight, connection string, history *workitem.HistoryEntry,
+	args json.RawMessage,
+) (run.ToolResult, error) {
 	var in struct {
 		Ref     string `json:"ref"`
 		Station string `json:"station"`
@@ -235,40 +234,41 @@ func callStopRun(ctx context.Context, o *Oversight, connection string, args json
 		Reason  string `json:"reason"`
 	}
 	if err := decodeArgs(args, &in); err != nil {
-		return toolError("stop_run takes ref, station and reason as strings and number as an integer: %v", err), nil,
-			nil
+		return toolError("stop_run takes ref, station and reason as strings and number as an integer: %v", err), nil
 	}
 	letter, number, ok := parseRef(in.Ref)
 	if !ok {
-		return toolError("stop_run: %q is not a work item ref such as G-12.", in.Ref), nil, nil
+		return toolError("stop_run: %q is not a work item ref such as G-12.", in.Ref), nil
 	}
 	ref := workitem.Ref(letter, number)
 	if (in.Station == "") != (in.Number == 0) || in.Number < 0 {
-		return toolError("stop_run takes a station and an agent number of 1 or more together, or neither."), nil, nil
+		return toolError("stop_run takes a station and an agent number of 1 or more together, or neither."), nil
 	}
 	r, refusal, err := o.runToStop(ctx, letter, number, in.Station, in.Number)
 	if refusal != "" || err != nil {
-		return toolError("%s", refusal), nil, err
+		return toolError("%s", refusal), err
 	}
 	reason := "stopped via " + connection + ": " + strings.TrimSpace(in.Reason)
-	err = o.runner.StopRun(ctx, r.ID, reason)
-	switch {
-	case errors.Is(err, run.ErrNotRunning):
-		return toolError("%s's run of %s %d is not running.", ref, r.Station, r.Number), nil, nil
-	case errors.Is(err, run.ErrEndedFirst):
-		return toolError("%s's run of %s %d ended before it could be stopped; get_work_item says how.", ref, r.Station,
-			r.Number), nil, nil
-	case err != nil:
-		return run.ToolResult{}, nil, fmt.Errorf("stop run of %s: %w", ref, err)
-	}
-	result, err := answer("stop run", map[string]any{
-		"ref": ref, "station": r.Station, "number": r.Number, "status": string(run.Failed), "failure_reason": reason,
-	})
-	detail := struct {
+	history, err = withAction(history, workitem.ActionStoppedRun, struct {
 		Station string `json:"station"`
 		Number  int    `json:"number"`
-	}{Station: r.Station, Number: r.Number}
-	return result, &change{letter: letter, number: number, action: workitem.ActionStoppedRun, detail: detail}, err
+	}{Station: r.Station, Number: r.Number})
+	if err != nil {
+		return run.ToolResult{}, err
+	}
+	err = o.runner.StopRun(ctx, r.ID, reason, history)
+	switch {
+	case errors.Is(err, run.ErrNotRunning):
+		return toolError("%s's run of %s %d is not running.", ref, r.Station, r.Number), nil
+	case errors.Is(err, run.ErrEndedFirst):
+		return toolError("%s's run of %s %d ended before it could be stopped; get_work_item says how.", ref, r.Station,
+			r.Number), nil
+	case err != nil:
+		return run.ToolResult{}, fmt.Errorf("stop run of %s: %w", ref, err)
+	}
+	return answer("stop run", map[string]any{
+		"ref": ref, "station": r.Station, "number": r.Number, "status": string(run.Failed), "failure_reason": reason,
+	})
 }
 
 // runToStop finds the latest run of agent agentNumber at station of a work item, or its latest main-line run when
@@ -321,45 +321,45 @@ const endWorkItemDescription = "Move a work item to End by its ref, as a run fin
 var endWorkItemSchema = json.RawMessage(`{"type":"object","properties":{` + refSchema + `,` + reasonSchema +
 	`},"required":["ref","reason"],"additionalProperties":false}`)
 
-func callEndWorkItem(ctx context.Context, o *Oversight, connection string, args json.RawMessage) (run.ToolResult,
-	*change, error,
-) {
+func callEndWorkItem(ctx context.Context, o *Oversight, connection string, history *workitem.HistoryEntry,
+	args json.RawMessage,
+) (run.ToolResult, error) {
 	var in struct {
 		Ref    string `json:"ref"`
 		Reason string `json:"reason"`
 	}
 	if err := decodeArgs(args, &in); err != nil {
-		return toolError("end_work_item takes ref and reason as strings: %v", err), nil, nil
+		return toolError("end_work_item takes ref and reason as strings: %v", err), nil
 	}
 	letter, number, ok := parseRef(in.Ref)
 	if !ok {
-		return toolError("end_work_item: %q is not a work item ref such as G-12.", in.Ref), nil, nil
+		return toolError("end_work_item: %q is not a work item ref such as G-12.", in.Ref), nil
 	}
 	ref := workitem.Ref(letter, number)
 	summary := "Ended via " + connection + ": " + strings.TrimSpace(in.Reason)
-	grounds, err := o.runner.EndWorkItem(ctx, letter, number, summary)
+	history, err := withAction(history, workitem.ActionEndedWorkItem, nil)
+	if err != nil {
+		return run.ToolResult{}, err
+	}
+	grounds, err := o.runner.EndWorkItem(ctx, letter, number, summary, history)
 	var notEndable *run.NotEndableError
 	var live *run.LiveRunError
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		return toolError("There is no work item %s.", ref), nil, nil
+		return toolError("There is no work item %s.", ref), nil
 	case errors.As(err, &notEndable):
 		return toolError("%s cannot be ended: %s; only a work item whose PR is merged or whose issue is closed can be.",
-			ref, notEndable.Why), nil, nil
+			ref, notEndable.Why), nil
 	case errors.As(err, &live):
 		hint := "stop that run first"
 		if live.Status == run.Queued {
 			hint = "stop that run once it has started"
 		}
-		return toolError("%s cannot be ended while %s; %s.", ref, live.Error(), hint), nil, nil
+		return toolError("%s cannot be ended while %s; %s.", ref, live.Error(), hint), nil
 	case err != nil:
-		return run.ToolResult{}, nil, fmt.Errorf("end %s: %w", ref, err)
+		return run.ToolResult{}, fmt.Errorf("end %s: %w", ref, err)
 	}
-	result, err := answer("end work item", map[string]any{"ref": ref, "station": run.End, "grounds": grounds})
-	detail := struct {
-		Grounds string `json:"grounds"`
-	}{Grounds: grounds}
-	return result, &change{letter: letter, number: number, action: workitem.ActionEndedWorkItem, detail: detail}, err
+	return answer("end work item", map[string]any{"ref": ref, "station": run.End, "grounds": grounds})
 }
 
 const grantReviewRoundDescription = "Give a work item that failed because a station reached its max_visits exactly " +
@@ -371,40 +371,38 @@ var grantReviewRoundSchema = json.RawMessage(`{"type":"object","properties":{` +
 	`"station":{"type":"string","description":"The station whose limit the work item reached."},` + reasonSchema +
 	`},"required":["ref","reason"],"additionalProperties":false}`)
 
-func callGrantReviewRound(ctx context.Context, o *Oversight, _ string, args json.RawMessage) (run.ToolResult, *change,
-	error,
-) {
+func callGrantReviewRound(ctx context.Context, o *Oversight, _ string, history *workitem.HistoryEntry,
+	args json.RawMessage,
+) (run.ToolResult, error) {
 	var in struct {
 		Ref     string `json:"ref"`
 		Station string `json:"station"`
 		Reason  string `json:"reason"`
 	}
 	if err := decodeArgs(args, &in); err != nil {
-		return toolError("grant_review_round takes ref, station and reason as strings: %v", err), nil, nil
+		return toolError("grant_review_round takes ref, station and reason as strings: %v", err), nil
 	}
 	letter, number, ok := parseRef(in.Ref)
 	if !ok {
-		return toolError("grant_review_round: %q is not a work item ref such as G-12.", in.Ref), nil, nil
+		return toolError("grant_review_round: %q is not a work item ref such as G-12.", in.Ref), nil
 	}
 	ref := workitem.Ref(letter, number)
-	station, err := o.runner.GrantReviewRound(ctx, letter, number, strings.TrimSpace(in.Station))
+	history, err := withAction(history, workitem.ActionGrantedRound, nil)
+	if err != nil {
+		return run.ToolResult{}, err
+	}
+	station, err := o.runner.GrantReviewRound(ctx, letter, number, strings.TrimSpace(in.Station), history)
 	var notAtLimit *run.NotAtLimitError
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		return toolError("There is no work item %s.", ref), nil, nil
+		return toolError("There is no work item %s.", ref), nil
 	case errors.As(err, &notAtLimit):
 		return toolError("%s is not at a review limit: %s; only a work item whose latest run failed because a "+
-			"station reached its max_visits can be granted a round.", ref, notAtLimit.Why), nil, nil
+			"station reached its max_visits can be granted a round.", ref, notAtLimit.Why), nil
 	case err != nil:
-		return run.ToolResult{}, nil, fmt.Errorf("grant review round to %s: %w", ref, err)
+		return run.ToolResult{}, fmt.Errorf("grant review round to %s: %w", ref, err)
 	}
-	result, err := answer("grant review round", map[string]any{
-		"ref": ref, "station": station, "status": string(run.Queued),
-	})
-	detail := struct {
-		Station string `json:"station"`
-	}{Station: station}
-	return result, &change{letter: letter, number: number, action: workitem.ActionGrantedRound, detail: detail}, err
+	return answer("grant review round", map[string]any{"ref": ref, "station": station, "status": string(run.Queued)})
 }
 
 const acceptHeadDescription = "Accept a work item's PR head as reviewed, by its ref, when the head changed after the " +
@@ -416,38 +414,37 @@ const acceptHeadDescription = "Accept a work item's PR head as reviewed, by its 
 var acceptHeadSchema = json.RawMessage(`{"type":"object","properties":{` + refSchema + `,` + reasonSchema +
 	`},"required":["ref","reason"],"additionalProperties":false}`)
 
-func callAcceptHead(ctx context.Context, o *Oversight, _ string, args json.RawMessage) (run.ToolResult, *change,
-	error,
-) {
+func callAcceptHead(ctx context.Context, o *Oversight, _ string, history *workitem.HistoryEntry,
+	args json.RawMessage,
+) (run.ToolResult, error) {
 	var in struct {
 		Ref    string `json:"ref"`
 		Reason string `json:"reason"`
 	}
 	if err := decodeArgs(args, &in); err != nil {
-		return toolError("accept_head takes ref and reason as strings: %v", err), nil, nil
+		return toolError("accept_head takes ref and reason as strings: %v", err), nil
 	}
 	letter, number, ok := parseRef(in.Ref)
 	if !ok {
-		return toolError("accept_head: %q is not a work item ref such as G-12.", in.Ref), nil, nil
+		return toolError("accept_head: %q is not a work item ref such as G-12.", in.Ref), nil
 	}
 	ref := workitem.Ref(letter, number)
-	accepted, err := o.runner.AcceptHead(ctx, letter, number)
+	history, err := withAction(history, workitem.ActionAcceptedHead, nil)
+	if err != nil {
+		return run.ToolResult{}, err
+	}
+	accepted, err := o.runner.AcceptHead(ctx, letter, number, history)
 	var notAccepted *run.NotAcceptedError
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		return toolError("There is no work item %s.", ref), nil, nil
+		return toolError("There is no work item %s.", ref), nil
 	case errors.As(err, &notAccepted):
 		return toolError("%s's head cannot be accepted: %s; only a PR head whose tree equals the tree of the head its "+
-			"latest passing review approved can be.", ref, notAccepted.Why), nil, nil
+			"latest passing review approved can be.", ref, notAccepted.Why), nil
 	case err != nil:
-		return run.ToolResult{}, nil, fmt.Errorf("accept head of %s: %w", ref, err)
+		return run.ToolResult{}, fmt.Errorf("accept head of %s: %w", ref, err)
 	}
-	result, err := answer("accept head", map[string]any{
+	return answer("accept head", map[string]any{
 		"ref": ref, "pr": accepted.PR, "oldHead": accepted.Old, "newHead": accepted.New, "tree": accepted.Tree,
 	})
-	detail := struct {
-		OldHead string `json:"oldHead"`
-		NewHead string `json:"newHead"`
-	}{OldHead: accepted.Old, NewHead: accepted.New}
-	return result, &change{letter: letter, number: number, action: workitem.ActionAcceptedHead, detail: detail}, err
 }

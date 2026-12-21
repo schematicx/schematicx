@@ -270,7 +270,7 @@ func TestReplyToRun_RefusesARunWaitingOnItsSpawns(t *testing.T) {
 	station := detail(t, s).Item.Station
 
 	// When a person replies to it
-	_, _, err := s.ReplyToRun(t.Context(), "G", 1, station, 1, newEntry(t, run.KindReply), "Blue.")
+	_, _, err := s.ReplyToRun(t.Context(), "G", 1, station, 1, newEntry(t, run.KindReply), "Blue.", nil)
 
 	// Then the reply is refused as for a run not waiting on the person
 	if !errors.Is(err, run.ErrStatusDiffers) {

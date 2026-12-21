@@ -20,8 +20,11 @@ func (e *NotAtLimitError) Error() string { return e.Why }
 // GrantReviewRound gives the work item letter-number one more visit past the max_visits of the station its latest
 // main-line run failed at, and retries it so that visit can happen; it answers that station. station, when not empty,
 // must be that station. A work item whose latest main-line run did not fail with that station's limit reason answers
-// a *NotAtLimitError and gets no grant, and an unknown one an error wrapping the store's not found.
-func (r *Runner) GrantReviewRound(ctx context.Context, letter string, number int, station string) (string, error) {
+// a *NotAtLimitError and gets no grant, and an unknown one an error wrapping the store's not found. history, when not
+// nil, is added to the work item's history with the grant, in one change, its Detail naming the station.
+func (r *Runner) GrantReviewRound(ctx context.Context, letter string, number int, station string,
+	history *workitem.HistoryEntry,
+) (string, error) {
 	ref := workitem.Ref(letter, number)
 	w, err := r.Store.WorkItem(ctx, letter, number)
 	if err != nil {
@@ -43,7 +46,13 @@ func (r *Runner) GrantReviewRound(ctx context.Context, letter string, number int
 	if err != nil {
 		return "", err
 	}
-	if err := r.queueGrantedRetry(ctx, w, failed, limited, text); err != nil {
+	history, err = withDetail(history, struct {
+		Station string `json:"station"`
+	}{Station: limited})
+	if err != nil {
+		return "", fmt.Errorf("grant review round to %s: %w", ref, err)
+	}
+	if err := r.queueGrantedRetry(ctx, w, failed, limited, text, history); err != nil {
 		return "", err
 	}
 	r.Wake()
@@ -80,12 +89,12 @@ func (r *Runner) limitFailure(factory string, runs []Run) (int64, string, error)
 }
 
 func (r *Runner) queueGrantedRetry(ctx context.Context, w workitem.WorkItem, failedRunID int64, station string,
-	text *IssueText,
+	text *IssueText, history *workitem.HistoryEntry,
 ) error {
 	ref := w.Ref()
 	unlock := r.lockRef(ref)
 	defer unlock()
-	seq, err := r.Store.QueueGrantedRetry(ctx, w.Letter, w.Number, failedRunID, station, r.now(), text)
+	seq, err := r.Store.QueueGrantedRetry(ctx, w.Letter, w.Number, failedRunID, station, r.now(), text, history)
 	if errors.Is(err, ErrStatusDiffers) {
 		return &NotAtLimitError{Why: "its latest run changed meanwhile"}
 	}

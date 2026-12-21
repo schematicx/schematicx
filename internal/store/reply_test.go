@@ -38,7 +38,7 @@ func TestReplyToRun_AppendsTheReplyEntryAndListsTheRunAsReplied(t *testing.T) {
 	runID := waitingRun(t, s)
 
 	// When replying to agent implement 1
-	seq, _, err := s.ReplyToRun(t.Context(), "g", 1, "implement", 1, replyEntry(t, "Blue."), "Blue.")
+	seq, _, err := s.ReplyToRun(t.Context(), "g", 1, "implement", 1, replyEntry(t, "Blue."), "Blue.", nil)
 	if err != nil {
 		t.Fatalf("ReplyToRun: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestReplyToRun_RefusesARunThatIsNotWaiting(t *testing.T) {
 	failedRun(t, s)
 
 	// When replying to its agent
-	_, _, err := s.ReplyToRun(t.Context(), "g", 1, "implement", 1, replyEntry(t, "Blue."), "Blue.")
+	_, _, err := s.ReplyToRun(t.Context(), "g", 1, "implement", 1, replyEntry(t, "Blue."), "Blue.", nil)
 
 	// Then it answers ErrStatusDiffers and no reply entry is stored
 	if !errors.Is(err, run.ErrStatusDiffers) {
@@ -80,12 +80,12 @@ func TestReplyToRun_RefusesASecondReplyWhileTheFirstIsPending(t *testing.T) {
 	// Given G-1 whose waiting run has a pending reply
 	s := openRunStore(t)
 	waitingRun(t, s)
-	if _, _, err := s.ReplyToRun(t.Context(), "g", 1, "implement", 1, replyEntry(t, "Blue."), "Blue."); err != nil {
+	if _, _, err := s.ReplyToRun(t.Context(), "g", 1, "implement", 1, replyEntry(t, "Blue."), "Blue.", nil); err != nil {
 		t.Fatalf("first reply: %v", err)
 	}
 
 	// When replying again
-	_, _, err := s.ReplyToRun(t.Context(), "g", 1, "implement", 1, replyEntry(t, "Red."), "Red.")
+	_, _, err := s.ReplyToRun(t.Context(), "g", 1, "implement", 1, replyEntry(t, "Red."), "Red.", nil)
 
 	// Then it answers ErrStatusDiffers
 	if !errors.Is(err, run.ErrStatusDiffers) {
@@ -99,8 +99,8 @@ func TestReplyToRun_AnswersErrNotFoundForAnUnknownWorkItemOrAgent(t *testing.T) 
 	waitingRun(t, s)
 
 	// When replying to an unknown work item and to an unknown agent
-	_, _, unknownItem := s.ReplyToRun(t.Context(), "g", 9, "implement", 1, replyEntry(t, "Blue."), "Blue.")
-	_, _, unknownAgent := s.ReplyToRun(t.Context(), "g", 1, "implement", 2, replyEntry(t, "Blue."), "Blue.")
+	_, _, unknownItem := s.ReplyToRun(t.Context(), "g", 9, "implement", 1, replyEntry(t, "Blue."), "Blue.", nil)
+	_, _, unknownAgent := s.ReplyToRun(t.Context(), "g", 1, "implement", 2, replyEntry(t, "Blue."), "Blue.", nil)
 
 	// Then both answer ErrNotFound
 	if !errors.Is(unknownItem, ErrNotFound) || !errors.Is(unknownAgent, ErrNotFound) {
@@ -129,10 +129,10 @@ func TestListRepliedRuns_ListsOldestReplyFirstAndLeavesOutRunsWithoutAReply(t *t
 	}
 	later := replyEntry(t, "Later.")
 	later.At = admitted.Add(time.Minute)
-	if _, _, err := s.ReplyToRun(t.Context(), "g", 1, "implement", 1, later, "Later."); err != nil {
+	if _, _, err := s.ReplyToRun(t.Context(), "g", 1, "implement", 1, later, "Later.", nil); err != nil {
 		t.Fatalf("reply to G-1: %v", err)
 	}
-	if _, _, err := s.ReplyToRun(t.Context(), "g", 2, "implement", 1, replyEntry(t, "Sooner."), "Sooner."); err != nil {
+	if _, _, err := s.ReplyToRun(t.Context(), "g", 2, "implement", 1, replyEntry(t, "Sooner."), "Sooner.", nil); err != nil {
 		t.Fatalf("reply to G-2: %v", err)
 	}
 
@@ -159,7 +159,7 @@ func TestResumeRun_MovesTheRepliedRunToRunningAndOffTheRepliedList(t *testing.T)
 	if err := s.SetRunMCPTokenHash(t.Context(), runID, "old"); err != nil {
 		t.Fatalf("set token: %v", err)
 	}
-	if _, _, err := s.ReplyToRun(t.Context(), "g", 1, "implement", 1, replyEntry(t, "Blue."), "Blue."); err != nil {
+	if _, _, err := s.ReplyToRun(t.Context(), "g", 1, "implement", 1, replyEntry(t, "Blue."), "Blue.", nil); err != nil {
 		t.Fatalf("reply: %v", err)
 	}
 

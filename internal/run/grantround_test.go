@@ -44,7 +44,7 @@ func TestGrantReviewRound_LetsExactlyOneMoreVisitThroughAndTheNextFailsAtTheLimi
 	f := buildLimitFixture(t, "finish_ok", "finish_ok", "finish_ok")
 
 	// When granting G-1 a review round and running once
-	station, err := f.runner.GrantReviewRound(t.Context(), "G", 1, "")
+	station, err := f.runner.GrantReviewRound(t.Context(), "G", 1, "", nil)
 	if err != nil {
 		t.Fatalf("GrantReviewRound: %v", err)
 	}
@@ -84,7 +84,7 @@ func TestGrantReviewRound_RefusesAWorkItemThatFailedForAnotherReasonAndGrantsNot
 	}
 
 	// When granting G-1 a review round
-	_, err := f.runner.GrantReviewRound(t.Context(), "G", 1, "")
+	_, err := f.runner.GrantReviewRound(t.Context(), "G", 1, "", nil)
 
 	// Then it is refused as not at a limit, G-1's run stays failed, and build has no granted visit
 	var notAtLimit *run.NotAtLimitError
@@ -102,12 +102,12 @@ func TestGrantReviewRound_RefusesAWorkItemThatFailedForAnotherReasonAndGrantsNot
 func TestGrantReviewRound_RefusesAWorkItemWhoseLatestRunIsQueuedAndGrantsNothing(t *testing.T) {
 	// Given G-1 whose review run failed at Build's limit and was retried, so its latest run is queued
 	f := buildLimitFixture(t)
-	if err := f.runner.Retry(t.Context(), "G", 1, ""); err != nil {
+	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 
 	// When granting G-1 a review round
-	_, err := f.runner.GrantReviewRound(t.Context(), "G", 1, "")
+	_, err := f.runner.GrantReviewRound(t.Context(), "G", 1, "", nil)
 
 	// Then it is refused saying its latest run is queued, and build has no granted visit
 	var notAtLimit *run.NotAtLimitError
@@ -124,7 +124,7 @@ func TestGrantReviewRound_RefusesAStationOtherThanTheOneWhoseLimitFailedTheRun(t
 	f := buildLimitFixture(t)
 
 	// When granting G-1 a review round at review
-	_, err := f.runner.GrantReviewRound(t.Context(), "G", 1, "review")
+	_, err := f.runner.GrantReviewRound(t.Context(), "G", 1, "review", nil)
 
 	// Then it is refused naming build, G-1's run stays failed, and build has no granted visit
 	var notAtLimit *run.NotAtLimitError

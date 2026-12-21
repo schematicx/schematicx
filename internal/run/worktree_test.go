@@ -141,7 +141,7 @@ func TestRunOnce_RemovesTheWorktreeAndNewBranchAFailedAddLeftSoARetryEndsDone(t 
 	if err := os.Remove(flag); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.runner.Retry(t.Context(), "g", 1, ""); err != nil {
+	if err := f.runner.Retry(t.Context(), "g", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -320,7 +320,7 @@ func TestRetry_EndsDoneAfterRecordingTheNewBranchFailedOnce(t *testing.T) {
 	failed := detail(t, f.store)
 
 	// When G-1 is retried and run once more
-	if err := f.runner.Retry(t.Context(), "G", 1, ""); err != nil {
+	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -353,7 +353,7 @@ func TestRetry_EndsDoneAfterAFailedAddIntoAnEmptyFolderAtTheWorktreePath(t *test
 	if err := os.Remove(flag); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.runner.Retry(t.Context(), "G", 1, ""); err != nil {
+	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 	if err := f.runner.RunOnce(t.Context()); err != nil {

@@ -39,10 +39,6 @@ func (listed) WorkItemHistory(context.Context, string, int) ([]workitem.HistoryE
 	return nil, nil
 }
 
-func (listed) AddWorkItemHistory(context.Context, string, int, workitem.HistoryEntry) error {
-	return nil
-}
-
 func item(letter, station string, r *run.Run, waitFor string) store.WorkItemRun {
 	return store.WorkItemRun{Item: workitem.WorkItem{Letter: letter, Station: station}, Run: r, WaitFor: waitFor}
 }

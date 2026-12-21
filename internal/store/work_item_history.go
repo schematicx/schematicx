@@ -12,14 +12,18 @@ import (
 // AddWorkItemHistory adds h to the history of the work item letter-number; an unknown work item answers ErrNotFound.
 // A nil Detail is stored as an empty object.
 func (s *Store) AddWorkItemHistory(ctx context.Context, letter string, number int, h workitem.HistoryEntry) error {
-	ref := workitem.Ref(letter, number)
-	detail := "{}"
-	if len(h.Detail) > 0 {
-		detail = string(h.Detail)
+	return addHistory(ctx, New(s.writer), letter, number, &h)
+}
+
+// addHistory adds h, unless it is nil, to the history of the work item letter-number, in q's transaction.
+func addHistory(ctx context.Context, q *Queries, letter string, number int, h *workitem.HistoryEntry) error {
+	if h == nil {
+		return nil
 	}
-	n, err := New(s.writer).InsertWorkItemHistory(ctx, InsertWorkItemHistoryParams{
-		At: formatTime(h.At), ConnectionName: h.Connection, Action: h.Action, Reason: h.Reason, Detail: detail,
-		Letter: workitem.NormalLetter(letter), Number: int64(number),
+	ref := workitem.Ref(letter, number)
+	n, err := q.InsertWorkItemHistory(ctx, InsertWorkItemHistoryParams{
+		At: formatTime(h.At), ConnectionName: h.Connection, Action: h.Action, Reason: h.Reason,
+		Detail: historyDetail(h), Letter: workitem.NormalLetter(letter), Number: int64(number),
 	})
 	if err != nil {
 		return fmt.Errorf("add history of %s: %w", ref, err)
@@ -28,6 +32,31 @@ func (s *Store) AddWorkItemHistory(ctx context.Context, letter string, number in
 		return fmt.Errorf("add history of %s: %w", ref, ErrNotFound)
 	}
 	return nil
+}
+
+// addRunHistory adds h, unless it is nil, to the history of run runID's work item, in q's transaction.
+func addRunHistory(ctx context.Context, q *Queries, runID int64, h *workitem.HistoryEntry) error {
+	if h == nil {
+		return nil
+	}
+	n, err := q.InsertRunWorkItemHistory(ctx, InsertRunWorkItemHistoryParams{
+		At: formatTime(h.At), ConnectionName: h.Connection, Action: h.Action, Reason: h.Reason,
+		Detail: historyDetail(h), RunID: runID,
+	})
+	if err != nil {
+		return fmt.Errorf("add history of run %d: %w", runID, err)
+	}
+	if n == 0 {
+		return fmt.Errorf("add history of run %d: %w", runID, ErrNotFound)
+	}
+	return nil
+}
+
+func historyDetail(h *workitem.HistoryEntry) string {
+	if len(h.Detail) == 0 {
+		return "{}"
+	}
+	return string(h.Detail)
 }
 
 // WorkItemHistory returns the history of the work item letter-number, oldest first; an unknown work item has none.
