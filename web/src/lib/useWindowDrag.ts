@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
 interface Point {
   x: number;
@@ -39,5 +39,6 @@ export function useWindowDrag(threshold: number) {
     stopRef.current = stop;
     releaseRef.current = up;
   };
-  return { begin, release: () => releaseRef.current?.() };
+  const release = useCallback(() => releaseRef.current?.(), []);
+  return { begin, release };
 }

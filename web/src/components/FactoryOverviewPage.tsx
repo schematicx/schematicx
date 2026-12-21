@@ -168,6 +168,8 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   const keyRef = useRef(factoryKey);
   keyRef.current = factoryKey;
   const liveNames = useMemo(() => new Set([...stations.map((s) => s.name), final.name]), [stations, final]);
+  const liveNamesRef = useRef(liveNames);
+  liveNamesRef.current = liveNames;
   const {
     layout,
     setLayout,
@@ -223,7 +225,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
         if (kept !== null && restored !== null) {
           const draftNames = new Set(restored.stations.map((s) => s.name));
           const positions = Object.fromEntries(
-            Object.entries(kept.positions).filter(([name]) => draftNames.has(name) && !liveNames.has(name)),
+            Object.entries(kept.positions).filter(([name]) => draftNames.has(name) && !liveNamesRef.current.has(name)),
           );
           setDraftPos((all) => ({ ...all, [factoryKey]: positions }));
         }
@@ -241,7 +243,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
     return () => {
       live = false;
     };
-  }, [editing, factoryKey, api, boot.draftAdd]);
+  }, [editing, factoryKey, api, boot.draftAdd, setDraftPos]);
 
   // A link left in the address bar must not reopen edit mode when the page is shown again later.
   // A hash that already moved elsewhere (Back to #overview) is left alone, or the floor would reopen.
@@ -425,11 +427,12 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   const graph = useMemo(() => (draft ? draftGraph(draft) : { stations, edges, final }), [draft, stations, edges, final]);
   const [endDrag, setEndDrag] = useState<Rect | null>(null);
   const drag = useWindowDrag(DRAG_THRESHOLD);
+  const releaseDrag = drag.release;
   const justDragged = useRef(false);
   // Leaving edit mode mid-drag releases the card where it is shown, so the read-only map matches what is saved.
   useEffect(() => {
-    if (!editing) drag.release();
-  }, [editing]);
+    if (!editing) releaseDrag();
+  }, [editing, releaseDrag]);
   const startDrag = (e: ReactMouseEvent, card: MapCard) => {
     if (!editing || e.button !== 0) return;
     justDragged.current = false;
