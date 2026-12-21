@@ -1,6 +1,9 @@
 package run_test
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/schematicx/schematicx/internal/definition"
@@ -21,6 +25,8 @@ type commentPRGitHub struct {
 	state         string
 	merged        bool
 	commentStatus int
+	// afterComment runs once a comment is recorded, before GitHub answers it.
+	afterComment func()
 
 	mu       sync.Mutex
 	comments []string
@@ -38,6 +44,9 @@ func (g *commentPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		g.comments = append(g.comments, in.Body)
 		g.mu.Unlock()
+		if g.afterComment != nil {
+			g.afterComment()
+		}
 		if g.commentStatus != 0 {
 			http.Error(w, `{"message":"Server Error"}`, g.commentStatus)
 			return
@@ -230,5 +239,48 @@ func TestCommentPR_IsAnErrorWhenGitHubFailsTheComment(t *testing.T) {
 	// Then the answer is an error saying GitHub could not be reached
 	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "comment_pr could not reach GitHub") {
 		t.Errorf("answer = %+v, want an error saying GitHub could not be reached", answer)
+	}
+}
+
+func TestCommentPR_RecordsThePostedCommentWhenTheCallIsCanceledAfterGitHubTookIt(t *testing.T) {
+	// Given a run of G-1 at a station listing comment_pr whose PR #12 is open, and a call canceled once GitHub took it
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	gh := &commentPRGitHub{state: "open", afterComment: cancel}
+	f := commentPRFixture(t, gh)
+	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID, _, err := f.store.StartRun(t.Context(), "G", 1, now.Add(-time.Minute), issue)
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if err := f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
+		t.Fatal(err)
+	}
+	const token = "comment-token"
+	sum := sha256.Sum256([]byte(token))
+	if err := f.store.SetRunMCPTokenHash(t.Context(), runID, hex.EncodeToString(sum[:])); err != nil {
+		t.Fatal(err)
+	}
+	tools, ok, err := f.runner.MCPTools(t.Context(), token)
+	if err != nil || !ok {
+		t.Fatalf("MCPTools = %t, %v; want the run's tools", ok, err)
+	}
+
+	// When the agent calls comment_pr
+	answer, err := tools.Call(ctx, "comment_pr", json.RawMessage(textArgs(t, "@coderabbitai review")))
+
+	// Then the call succeeds, one comment is posted, and the run holds its entry with the full text
+	if err != nil || answer.IsError {
+		t.Fatalf("Call comment_pr = %+v, %v; want a non-error", answer, err)
+	}
+	if got := gh.posted(); len(got) != 1 {
+		t.Errorf("posted %d comments, want one", len(got))
+	}
+	want := []run.CommentData{{PR: 12, Text: "@coderabbitai review", At: now.UTC().Format(time.RFC3339)}}
+	if diff := cmp.Diff(want, commentEntries(t, f)); diff != "" {
+		t.Errorf("comment entries (-want +got):\n%s", diff)
 	}
 }

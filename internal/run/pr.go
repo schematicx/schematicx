@@ -391,6 +391,8 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	if pr.State != "open" {
 		return refused(fmt.Sprintf("comment_pr: pull request #%d is closed.", number)), nil
 	}
+	// A comment GitHub may already hold must reach the history even when the agent's call is canceled meanwhile.
+	ctx = context.WithoutCancel(ctx)
 	if err := s.runner.Pulls.CreateComment(ctx, s.run.Repo, number, in.Text); err != nil {
 		return refused("comment_pr could not reach GitHub: " + firstLine(err.Error(), err)), nil
 	}
