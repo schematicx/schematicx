@@ -22,6 +22,14 @@ export default defineConfig({
       exclude: ["src/**/*.test.{ts,tsx}", "src/test-setup.ts", "src/fixtures/**"],
       reporter: ["json-summary", "lcov", "text-summary"],
       reportsDirectory: "coverage",
+      // autoUpdate rewrites these numbers when coverage rises, floored so a rerun never fails on a fraction.
+      thresholds: {
+        autoUpdate: (newThreshold) => Math.floor(newThreshold),
+        statements: 97,
+        branches: 93,
+        functions: 97,
+        lines: 98,
+      },
     },
   },
 });
