@@ -619,6 +619,9 @@ func (r *Runner) RefreshIssue(ctx context.Context, letter string, number int, hi
 	if err != nil {
 		return false, fmt.Errorf("refresh issue of %s: %w", ref, err)
 	}
+	if changed {
+		r.Events.Changed(ref)
+	}
 	return changed, nil
 }
 
