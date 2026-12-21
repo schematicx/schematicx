@@ -120,6 +120,22 @@
   box-shadow: 0 1px 2px var(--pop-shadow);
   text-align: left;
 }
+/* Stretched over the block so the whole block opens the station, while the chips stay its siblings, not its children. */
+.station-open {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 11px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: inherit;
+}
 .station.terminal {
   background: var(--pop);
 }
