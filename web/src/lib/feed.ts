@@ -103,7 +103,10 @@ export function followFactory(factoryKey: string | undefined, open: EventStreamF
     probe(`/api/work-items${query}`)
       .then(async (response) => {
         if (!current()) return;
-        if (response.status === 401) return onSignedOut();
+        if (response.status === 401) {
+          onSignedOut();
+          return;
+        }
         if (!response.ok) return;
         const snapshot = (await response.json()) as WorkItemsResponse;
         if (!current()) return;

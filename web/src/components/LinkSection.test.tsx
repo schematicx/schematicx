@@ -9,7 +9,7 @@ const sub = (number: number, title: string, done: boolean): SubIssueLink => ({ n
 const ticket = (patch: Partial<WorkItem> = {}): WorkItem => ({
   id: "a", number: 1, ref: "C-1", links: [], title: "T", repo: "o/r", route: ["build"], currentStation: "build", currentTitle: "Build", status: "running", since: 0, stations: {}, agents: [], pullRequests: [], subIssues: [], ...patch,
 });
-const mount = (t: WorkItem) => render(<Overview workItem={t} stations={STATIONS} onOpenStation={() => undefined} onMessageStation={() => undefined} timelineExpanded={false} onExpandTimeline={() => undefined} onRetry={async () => ({ ok: true })} />);
+const mount = (t: WorkItem) => render(<Overview workItem={t} stations={STATIONS} onOpenStation={() => undefined} onMessageStation={() => undefined} timelineExpanded={false} onExpandTimeline={() => undefined} onRetry={() => Promise.resolve({ ok: true }) } />);
 const section = (name: string) => screen.queryByRole("region", { name });
 
 beforeEach(() => localStorage.clear());

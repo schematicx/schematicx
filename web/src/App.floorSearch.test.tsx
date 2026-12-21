@@ -32,7 +32,7 @@ const currentNavRows = () => [...document.querySelectorAll('.nav-row[aria-curren
 describe("the floors", () => {
 
   describe("the sidebar search", () => {
-    const searchInput = () => screen.getByTestId("search-input") as HTMLInputElement;
+    const searchInput = () => screen.getByTestId<HTMLInputElement>("search-input");
     const search = (text: string) => fireEvent.change(searchInput(), { target: { value: text } });
 
     it("Given mini typed into the search When the minimal floor result is clicked Then minimal's map shows with no nav row current and the field is empty", async () => {

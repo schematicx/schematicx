@@ -44,7 +44,7 @@ describe("IssuesPage", () => {
     show([]);
 
     // Then
-    expect((screen.getByTestId("issues-search") as HTMLInputElement).placeholder).toBe("Search work items");
+    expect(screen.getByTestId<HTMLInputElement>("issues-search").placeholder).toBe("Search work items");
   });
 
   it("Given the page When rendered Then the filter row holds the search, Status: Needs you, Floor: All, Station: All and the Sort button last", () => {

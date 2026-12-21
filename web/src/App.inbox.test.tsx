@@ -93,7 +93,7 @@ const openInbox = async () => {
 };
 const search = async (text: string) => {
   fireEvent.change(screen.getByTestId("inbox-search"), { target: { value: text } });
-  await waitFor(() => expect((screen.getByTestId("inbox-search") as HTMLInputElement).value).toBe(text));
+  await waitFor(() => expect(screen.getByTestId<HTMLInputElement>("inbox-search").value).toBe(text));
 };
 
 describe("the Inbox", () => {
@@ -382,7 +382,7 @@ describe("the Inbox", () => {
     await openInbox();
 
     // Then
-    expect((screen.getByTestId("inbox-search") as HTMLInputElement).value).toBe("ticket 2");
+    expect(screen.getByTestId<HTMLInputElement>("inbox-search").value).toBe("ticket 2");
   });
 
   it("Given the Inbox is open When a row is clicked Then that ticket opens with no nav row and no Inbox tile current", async () => {

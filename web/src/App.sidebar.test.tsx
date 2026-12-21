@@ -376,7 +376,7 @@ describe("the sidebar layout", () => {
       it("Given the drawer open and the search field focused with text When Escape is pressed once Then the drawer closes and focus is on the Expand button", async () => {
         // Given
         await openDrawer();
-        const field = screen.getByTestId("search-input") as HTMLInputElement;
+        const field = screen.getByTestId<HTMLInputElement>("search-input");
         field.focus();
         fireEvent.change(field, { target: { value: "Refund" } });
 

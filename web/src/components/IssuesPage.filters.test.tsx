@@ -444,7 +444,7 @@ describe("IssuesPage", () => {
       fireEvent.click(screen.getByTestId("issues-floor"));
 
       // Then
-      const dots = ["all", "core", "bugs"].map((k) => (screen.getByTestId(`issues-floor-${k}`).querySelector(".fr-dot") as HTMLElement | null)?.style.backgroundColor ?? null);
+      const dots = ["all", "core", "bugs"].map((k) => screen.getByTestId(`issues-floor-${k}`).querySelector<HTMLElement>(".fr-dot")?.style.backgroundColor ?? null);
       expect(dots).toEqual([null, "rgb(1, 2, 3)", "rgb(4, 5, 6)"]);
     });
 

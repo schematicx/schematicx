@@ -11,7 +11,7 @@ describe("Factory overview edit mode", () => {
   describe("Open pull request", () => {
     const EDITS = "/api/factories/core/edits";
     const sentJson = (init?: RequestInit): unknown => JSON.parse(init?.body as string);
-    const reply = (status: number, body: unknown) => Promise.resolve({ ok: status < 300, status, json: async () => body } as Response);
+    const reply = (status: number, body: unknown) => Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(body) } as Response);
     const prFetcher = (submit: () => Promise<Response>) =>
       vi.fn((url: string, init?: RequestInit) => {
         if (url !== EDITS) return reply(200, files());
@@ -28,7 +28,7 @@ describe("Factory overview edit mode", () => {
       await screen.findByTestId("fe-properties");
       fireEvent.change(screen.getByTestId("fe-time_limit"), { target: { value: "45m" } });
     };
-    const openButton = () => screen.getByTestId("fe-open-pr") as HTMLButtonElement;
+    const openButton = () => screen.getByTestId<HTMLButtonElement>("fe-open-pr");
 
     it("Given a successful Open pull request When it completes Then edit mode closes and the banner shows the text and link", async () => {
       // Given
@@ -113,8 +113,8 @@ describe("Factory overview edit mode", () => {
       fireEvent.change(screen.getByTestId("fe-time_limit"), { target: { value: "90m" } });
 
       // Then
-      expect((screen.getByTestId("fe-time_limit") as HTMLInputElement).value).toBe("45m");
-      answer({ ok: false, status: 500, json: async () => ({ error: "down" }) } as Response);
+      expect(screen.getByTestId<HTMLInputElement>("fe-time_limit").value).toBe("45m");
+      answer({ ok: false, status: 500, json: () => Promise.resolve({ error: "down" }) } as Response);
       await waitFor(() => expect(openButton().disabled).toBe(false));
     });
 
@@ -168,7 +168,7 @@ describe("Factory overview edit mode", () => {
       await waitFor(() => expect(screen.getByTestId("fe-refusal-problem-0").textContent).toContain("bad-limit: too long"));
       expect(screen.getByTestId("fe-refusal-message")).toBeTruthy();
       expect(screen.getByTestId("fe-changes").textContent).toBe("1 station changed");
-      expect((screen.getByTestId("fe-time_limit") as HTMLInputElement).value).toBe("45m");
+      expect(screen.getByTestId<HTMLInputElement>("fe-time_limit").value).toBe("45m");
       expect(screen.queryByTestId("fe-pending")).toBeNull();
     });
 
@@ -251,7 +251,7 @@ describe("Factory overview edit mode", () => {
       const fetcher = prFetcher(() => reply(201, {}));
       mountEditable(fetcher);
       fireEvent.click(screen.getByTestId("edit-floor"));
-      await waitFor(() => expect((screen.getByTestId("fe-add") as HTMLButtonElement).disabled).toBe(false));
+      await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-add").disabled).toBe(false));
 
       // When
       fireEvent.click(openButton());

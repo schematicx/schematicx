@@ -146,11 +146,11 @@ describe("Factory overview edit mode", () => {
     fireEvent.click(screen.getByTestId("edit-floor"));
 
     // Then
-    expect((screen.getByTestId("fe-reset-layout") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("fe-reset-layout").disabled).toBe(true);
   });
 
   const edgeStroke = (edge: string) => document.querySelector(`svg.edges path[data-edge='${edge}']`)!.getAttribute("stroke");
-  const resetLine = () => screen.queryByTestId("fe-reset-line") as HTMLButtonElement | null;
+  const resetLine = () => screen.queryByTestId<HTMLButtonElement>("fe-reset-line");
   const editWithLineSelected = () => {
     mountEditable(vi.fn(() => respond(files())));
     fireEvent.click(screen.getByTestId("edit-floor"));
@@ -262,20 +262,20 @@ describe("Factory overview edit mode", () => {
     // Given
     mountWithSavedLayout();
     fireEvent.click(screen.getByTestId("edit-floor"));
-    await waitFor(() => expect((screen.getByTestId("fe-reset-layout") as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-reset-layout").disabled).toBe(false));
 
     // When
     fireEvent.click(screen.getByTestId("fe-reset-layout"));
 
     // Then
-    await waitFor(() => expect((screen.getByTestId("fe-reset-layout") as HTMLButtonElement).disabled).toBe(true));
+    await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-reset-layout").disabled).toBe(true));
   });
 
   it("Given a saved layout When Reset layout is clicked Then a DELETE goes to the layout path", async () => {
     // Given
     const fetcher = mountWithSavedLayout();
     fireEvent.click(screen.getByTestId("edit-floor"));
-    await waitFor(() => expect((screen.getByTestId("fe-reset-layout") as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-reset-layout").disabled).toBe(false));
 
     // When
     fireEvent.click(screen.getByTestId("fe-reset-layout"));
@@ -290,7 +290,7 @@ describe("Factory overview edit mode", () => {
     mountWithSavedLayout(500);
     await waitFor(() => expect(station("fix").style.left).toBe("640px"));
     fireEvent.click(screen.getByTestId("edit-floor"));
-    await waitFor(() => expect((screen.getByTestId("fe-reset-layout") as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-reset-layout").disabled).toBe(false));
 
     // When
     fireEvent.click(screen.getByTestId("fe-reset-layout"));
@@ -298,7 +298,7 @@ describe("Factory overview edit mode", () => {
     // Then
     await waitFor(() => expect(screen.getByTestId("fe-reset-error")).toBeTruthy());
     expect(station("fix").style.left).toBe("640px");
-    expect((screen.getByTestId("fe-reset-layout") as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByTestId<HTMLButtonElement>("fe-reset-layout").disabled).toBe(false);
   });
 
   it("Given a saved layout When Reset layout is clicked and editing ends Then the map uses the automatic positions", async () => {
@@ -306,11 +306,11 @@ describe("Factory overview edit mode", () => {
     mountWithSavedLayout();
     await waitFor(() => expect(station("fix").style.left).toBe("640px"));
     fireEvent.click(screen.getByTestId("edit-floor"));
-    await waitFor(() => expect((screen.getByTestId("fe-reset-layout") as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-reset-layout").disabled).toBe(false));
 
     // When
     fireEvent.click(screen.getByTestId("fe-reset-layout"));
-    await waitFor(() => expect((screen.getByTestId("fe-reset-layout") as HTMLButtonElement).disabled).toBe(true));
+    await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-reset-layout").disabled).toBe(true));
     fireEvent.click(screen.getByTestId("fe-done"));
 
     // Then
@@ -424,7 +424,7 @@ describe("Factory overview edit mode", () => {
     fireEvent.click(screen.getByTestId("edit-floor"));
 
     // Then
-    await waitFor(() => expect((screen.getByTestId("fe-add") as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-add").disabled).toBe(false));
     expect(screen.queryByTestId("fe-problems")).toBeNull();
   });
 

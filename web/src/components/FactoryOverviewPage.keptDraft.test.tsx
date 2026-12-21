@@ -17,7 +17,7 @@ describe("Factory overview edit mode", () => {
       const base = files();
       writeKeptDraft("core", { version: 1, base, draft: updateStation(base, "triage", { time_limit: "25m" }), positions: {} });
     };
-    const limitField = () => screen.getByTestId("fe-time_limit") as HTMLInputElement;
+    const limitField = () => screen.getByTestId<HTMLInputElement>("fe-time_limit");
     const changes = () => screen.getByTestId("fe-changes").textContent;
     const filesFetcher = () => vi.fn((url: string) => respond(url.includes("/minimal/") ? stationFiles("minimal")! : files())) as unknown as typeof fetch;
 
@@ -39,7 +39,7 @@ describe("Factory overview edit mode", () => {
       // Then
       await waitFor(() => expect(changes()).toBe("1 station changed"));
       expect(limitField().value).toBe("25m");
-      expect((screen.getByTestId("fe-prompt-text") as HTMLTextAreaElement).value).toBe(EDITED_PROMPT);
+      expect(screen.getByTestId<HTMLTextAreaElement>("fe-prompt-text").value).toBe(EDITED_PROMPT);
     });
 
     const upstreamFetcher = () => {
@@ -94,7 +94,7 @@ describe("Factory overview edit mode", () => {
       fireEvent.click(screen.getByTestId("station-triage"));
       await screen.findByTestId("fe-properties");
       fireEvent.change(limitField(), { target: { value: "25m" } });
-      await waitFor(() => expect((screen.getByTestId("fe-open-pr") as HTMLButtonElement).disabled).toBe(false));
+      await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-open-pr").disabled).toBe(false));
       fireEvent.click(screen.getByTestId("crumb-floor"));
       hold = true;
 
@@ -102,7 +102,7 @@ describe("Factory overview edit mode", () => {
       fireEvent.click(screen.getByTestId("edit-floor"));
 
       // Then
-      expect((screen.getByTestId("fe-open-pr") as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByTestId<HTMLButtonElement>("fe-open-pr").disabled).toBe(true);
     });
 
     it("Given a kept draft for core and the read-only floor When Edit floor is clicked Then the kept edit shows and is counted", async () => {
@@ -154,7 +154,7 @@ describe("Factory overview edit mode", () => {
 
       // Then
       await waitFor(() => expect(changes()).toBe("1 station changed"));
-      expect((screen.getByTestId("fe-prompt-text") as HTMLTextAreaElement).value).toBe(EDITED_PROMPT);
+      expect(screen.getByTestId<HTMLTextAreaElement>("fe-prompt-text").value).toBe(EDITED_PROMPT);
     });
 
     it("Given a kept value for core that is not JSON When edit mode opens Then the draft is fresh with 0 stations changed", async () => {
@@ -166,7 +166,7 @@ describe("Factory overview edit mode", () => {
       mountEditable(filesFetcher());
 
       // Then
-      await waitFor(() => expect((screen.getByTestId("fe-add") as HTMLButtonElement).disabled).toBe(false));
+      await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-add").disabled).toBe(false));
       expect(changes()).toBe("0 stations changed");
     });
 
@@ -186,7 +186,7 @@ describe("Factory overview edit mode", () => {
     });
 
     describe("Discard changes", () => {
-      const discardButton = () => screen.getByTestId("fe-discard") as HTMLButtonElement;
+      const discardButton = () => screen.getByTestId<HTMLButtonElement>("fe-discard");
       const editTriageAt25 = async () => {
         keepCoreTriageAt25();
         const seeded = localStorage.getItem("factoryDraft.core");
@@ -205,7 +205,7 @@ describe("Factory overview edit mode", () => {
         mountEditable(filesFetcher());
 
         // Then
-        await waitFor(() => expect((screen.getByTestId("fe-add") as HTMLButtonElement).disabled).toBe(false));
+        await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-add").disabled).toBe(false));
         expect(changes()).toBe("0 stations changed");
         expect(discardButton().disabled).toBe(true);
       });
@@ -333,7 +333,7 @@ describe("Factory overview edit mode", () => {
         fireEvent.click(screen.getByTestId("edit-floor"));
 
         // Then
-        await waitFor(() => expect((screen.getByTestId("fe-add") as HTMLButtonElement).disabled).toBe(false));
+        await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-add").disabled).toBe(false));
         expect(screen.queryByTestId("fe-draft-dropped")).toBeNull();
       });
 
@@ -349,7 +349,7 @@ describe("Factory overview edit mode", () => {
         fireEvent.click(screen.getByTestId("edit-floor"));
 
         // Then
-        await waitFor(() => expect((screen.getByTestId("fe-add") as HTMLButtonElement).disabled).toBe(false));
+        await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-add").disabled).toBe(false));
         expect(screen.queryByTestId("fe-draft-dropped")).toBeNull();
       });
     });

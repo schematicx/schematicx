@@ -16,13 +16,13 @@ async function editOldCore() {
   window.location.hash = hash;
   render(<App api={fakeApi(parseRoute(hash), ["overview"], { overviewWorld: "old" })} />);
   fireEvent.click(await screen.findByTestId("edit-floor"));
-  await waitFor(() => expect((screen.getByTestId("fe-add") as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-add").disabled).toBe(false));
 }
 
 async function changeReviewsMaxVisits() {
   fireEvent.click(screen.getByTestId("station-review"));
   fireEvent.change(await screen.findByTestId("fe-max_visits"), { target: { value: "4" } });
-  await waitFor(() => expect((screen.getByTestId("fe-open-pr") as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-open-pr").disabled).toBe(false));
 }
 
 describe("a floor's editor in the app", () => {

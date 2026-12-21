@@ -189,7 +189,7 @@ describe("Activity across floors", () => {
     expect(screen.getByTestId("activity-floor").getAttribute("aria-label")).toBe("Floor: bugs");
     expect(screen.getByTestId("activity-event").getAttribute("aria-label")).toBe("Event: 2 kinds");
     expect(screen.getByTestId("activity-period").getAttribute("aria-label")).toBe("Period: 30d");
-    expect((screen.getByTestId("activity-search") as HTMLInputElement).value).toBe("crash");
+    expect(screen.getByTestId<HTMLInputElement>("activity-search").value).toBe("crash");
     expect(screen.queryByTestId("breadcrumb")).toBeNull();
   });
 
@@ -513,7 +513,7 @@ describe("Activity across floors", () => {
     // Given
     window.location.hash = "#activity";
     await mountWorld(SEARCHED);
-    const input = screen.getByTestId("activity-search") as HTMLInputElement;
+    const input = screen.getByTestId<HTMLInputElement>("activity-search");
     input.focus();
     const entries = window.history.length;
     const seen: { focused: boolean; rows: number }[] = [];
@@ -540,7 +540,7 @@ describe("Activity across floors", () => {
     await mountWorld(SEARCHED);
 
     // Then
-    expect((screen.getByTestId("activity-search") as HTMLInputElement).value).toBe("invoices");
+    expect(screen.getByTestId<HTMLInputElement>("activity-search").value).toBe("invoices");
     expect(rowIds()).toEqual(["C-140", "C-140", "C-140"]);
   });
 

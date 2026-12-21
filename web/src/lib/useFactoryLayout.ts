@@ -75,7 +75,7 @@ export function useFactoryLayout(factoryKey: string, api: LayoutApi, liveNames: 
     if (ok) confirmedPos.current = { ...confirmedPos.current, [name]: [x, y] };
     // Out of edit mode no error banner is drawn, so the map itself must show what the server holds.
     if (!editingNow.current) {
-      if (ok) setLayout((prev) => ({ pos: { ...(prev?.pos ?? {}), [name]: [x, y] }, lines: prev?.lines ?? {} }));
+      if (ok) setLayout((prev) => ({ pos: { ...prev?.pos, [name]: [x, y] }, lines: prev?.lines ?? {} }));
       else restoreConfirmed([name]);
       return;
     }
@@ -141,13 +141,13 @@ export function useFactoryLayout(factoryKey: string, api: LayoutApi, liveNames: 
       const id = `${factoryKey}/${name}`;
       if (!liveNames.has(name) || flushed.current.has(id)) continue;
       flushed.current.add(id);
-      setLayout((prev) => ({ pos: { ...(prev?.pos ?? {}), [name]: [x, y] }, lines: prev?.lines ?? {} }));
+      setLayout((prev) => ({ pos: { ...prev?.pos, [name]: [x, y] }, lines: prev?.lines ?? {} }));
       dropDraftPosition(name);
       void savePosition(name, x, y);
     }
   }, [draftPositions, liveNames, factoryKey, dropDraftPosition, savePosition]);
   const shownLayout = useMemo<FactoryLayout | null>(
-    () => (hasDraftPositions ? { pos: { ...(layout?.pos ?? {}), ...draftPositions }, lines: layout?.lines ?? {} } : layout),
+    () => (hasDraftPositions ? { pos: { ...layout?.pos, ...draftPositions }, lines: layout?.lines ?? {} } : layout),
     [layout, draftPositions, hasDraftPositions],
   );
   return {

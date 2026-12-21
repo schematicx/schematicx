@@ -57,9 +57,11 @@ export function chatEventsOf(run: RunWire, number: number): ChatEvent[] {
       case "issue":
         return;
       case "handoff":
-        return push("handoff", { fromStation: entry.from, at: at(entry.at), summary: entry.text, outcome: entry.outcome ?? null, earlier: entry.earlier }, at(entry.at));
+        push("handoff", { fromStation: entry.from, at: at(entry.at), summary: entry.text, outcome: entry.outcome ?? null, earlier: entry.earlier }, at(entry.at));
+        return;
       case "message":
-        return push("text", { markdown: entry.text });
+        push("text", { markdown: entry.text });
+        return;
       case "tools":
         for (const tool of entry.tools) {
           const id = `tool-${seq + 1}`;
@@ -69,26 +71,33 @@ export function chatEventsOf(run: RunWire, number: number): ChatEvent[] {
         }
         return;
       case "report":
-        return push("tool", { verb: "Report", target: entry.text });
+        push("tool", { verb: "Report", target: entry.text });
+        return;
       case "question":
         push("text", { markdown: entry.text }, at(entry.at));
         asking = true;
         return;
       case "reply":
-        return push("user", { text: entry.text }, at(entry.at));
+        push("user", { text: entry.text }, at(entry.at));
+        return;
       case "done":
         // A run's finish summary often repeats its last message; that one is shown once.
         if (entry.text !== "" && !(previous?.kind === "message" && previous.text === entry.text)) push("text", { markdown: entry.text }, at(entry.at));
-        return push("waiting", {}, at(entry.at));
+        push("waiting", {}, at(entry.at));
+        return;
       case "failed":
-        return push("failed", { reason: entry.text }, at(entry.at));
+        push("failed", { reason: entry.text }, at(entry.at));
+        return;
       case "event":
-        return push("event", { kind: entry.event, ...(entry.pr !== undefined && { pr: entry.pr }) }, at(entry.at));
+        push("event", { kind: entry.event, ...(entry.pr !== undefined && { pr: entry.pr }) }, at(entry.at));
+        return;
       case "subissue":
-        return push("subissue", { number: entry.number, state: entry.action, title: entry.title }, at(entry.at));
+        push("subissue", { number: entry.number, state: entry.action, title: entry.title }, at(entry.at));
+        return;
       case "comment":
         push("tool", { verb: `Commented on PR #${entry.pr}`, target: "" }, at(entry.at));
-        return push("text", { markdown: entry.text }, at(entry.at));
+        push("text", { markdown: entry.text }, at(entry.at));
+        return;
     }
   };
   run.entries.forEach(pushEntry);

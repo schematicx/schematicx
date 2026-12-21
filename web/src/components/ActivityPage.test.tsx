@@ -385,7 +385,7 @@ describe("Activity search", () => {
     event(at(22, 11), { workItem: "t140", number: 140, title: "Export invoices as CSV", kind: "fail", text: "failed at build" }),
     event(at(21, 10), { workItem: "t39", number: 39, title: "Snap guides", factory: "bugs" }),
   ];
-  const search = () => screen.getByTestId("activity-search") as HTMLInputElement;
+  const search = () => screen.getByTestId<HTMLInputElement>("activity-search");
 
   it("Given the page When invoices is typed one key at a time Then the same input keeps focus after each key and the rows narrow to #140's", () => {
     // Given

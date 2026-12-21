@@ -221,7 +221,7 @@ describe("Factory overview station dragging", () => {
     const mountWithDraftStation = async (fetcher: typeof fetch) => {
       const view = render(<FactoryOverviewPage snapshot={base()} onSelect={vi.fn()} factoryKey="core" factoryName="Core" api={apiOf(fetcher)} />);
       fireEvent.click(screen.getByTestId("edit-floor"));
-      await waitFor(() => expect((screen.getByTestId("fe-add") as HTMLButtonElement).disabled).toBe(false));
+      await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-add").disabled).toBe(false));
       fireEvent.click(screen.getByTestId("fe-add"));
       const again = (snapshot: FloorSnapshot) =>
         view.rerender(<FactoryOverviewPage snapshot={snapshot} onSelect={vi.fn()} factoryKey="core" factoryName="Core" api={apiOf(fetcher)} />);
@@ -367,7 +367,7 @@ describe("Factory overview station dragging", () => {
       const showSnapshot = await mountWithDraftStation(fetcher);
       drag("station-1", 60, 30);
       fireEvent.click(screen.getByTestId("fe-reset-layout"));
-      await waitFor(() => expect((screen.getByTestId("fe-reset-layout") as HTMLButtonElement).disabled).toBe(true));
+      await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-reset-layout").disabled).toBe(true));
 
       // When
       showSnapshot(goneLive());

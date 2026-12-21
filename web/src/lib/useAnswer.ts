@@ -20,7 +20,10 @@ export function useAnswer<R extends { kind: string }>(load: () => Promise<R>, { 
       void load().then(
         (result) => {
           if (!active) return;
-          if (result.kind === "offline") return tryLater();
+          if (result.kind === "offline") {
+            tryLater();
+            return;
+          }
           setOffline(false);
           setAnswer(result as Exclude<R, { kind: "offline" }>);
           if (poll) retry = setTimeout(attempt, POLL_INTERVAL_MS);

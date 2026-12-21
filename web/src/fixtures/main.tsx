@@ -26,7 +26,10 @@ function whenRendered(selector: string): Promise<HTMLElement> {
   return new Promise((resolve) => {
     const find = () => rootElement.querySelector<HTMLElement>(selector);
     const now = find();
-    if (now) return resolve(now);
+    if (now) {
+      resolve(now);
+      return;
+    }
     const observer = new MutationObserver(() => {
       const found = find();
       if (!found) return;

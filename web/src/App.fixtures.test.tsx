@@ -736,7 +736,7 @@ test("Given a hash with a floor, a kind and a search When it opens Then the page
   await waitFor(() => expect(listedActivity()).toEqual(["w-12"]));
   expect(screen.getByTestId("activity-floor").textContent).toBe("FloorMinimal▾");
   expect(screen.getByTestId("activity-event").textContent).toBe("EventMoved on▾");
-  expect((screen.getByTestId("activity-search") as HTMLInputElement).value).toBe("grid");
+  expect(screen.getByTestId<HTMLInputElement>("activity-search").value).toBe("grid");
 });
 
 test.each([
@@ -812,7 +812,7 @@ test("Given the fixtures' inbox route with the factories offline When it opens T
   // Given
   const hash = ROUTES.find((route) => route.name === "inbox")!.hash;
   window.location.hash = hash;
-  const api = { ...fakeApi(parseRoute(hash)), getFactories: async () => ({ kind: "offline" as const }) };
+  const api = { ...fakeApi(parseRoute(hash)), getFactories: () => Promise.resolve({ kind: "offline" as const }) };
 
   // When
   render(<App api={api} />);

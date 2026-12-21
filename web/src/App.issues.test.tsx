@@ -165,14 +165,14 @@ describe("the Work items address", () => {
 
     // Then
     await waitFor(() => expect(window.location.hash).toBe("#issues/q=snap"));
-    expect((screen.getByTestId("issues-search") as HTMLInputElement).value).toBe("snap");
+    expect(screen.getByTestId<HTMLInputElement>("issues-search").value).toBe("snap");
     expect(listed().sort()).toEqual(["issue-row-core-w-1", "issue-row-core-w-2", "issue-row-core-w-4"]);
   });
 
   it("Given the search focused on #work-items When a first character is typed and the hash moves to #issues Then the search keeps focus", async () => {
     // Given
     await openIssues("#work-items");
-    const search = screen.getByTestId("issues-search") as HTMLInputElement;
+    const search = screen.getByTestId<HTMLInputElement>("issues-search");
     search.focus();
 
     // When

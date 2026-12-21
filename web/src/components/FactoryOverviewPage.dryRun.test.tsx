@@ -11,7 +11,7 @@ describe("Factory overview edit mode", () => {
 
   describe("engine dry-run problems", () => {
     const EDITS = "/api/factories/core/edits";
-    const plain = (status: number, body: unknown) => Promise.resolve({ ok: status < 300, status, json: async () => body } as Response);
+    const plain = (status: number, body: unknown) => Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(body) } as Response);
     const engineFetcher = (dryRun: () => Promise<Response>) =>
       vi.fn((url: string) => (url === EDITS ? dryRun() : plain(200, files()))) as unknown as typeof fetch;
     const answer = (problems: unknown[]) => () => plain(200, { key: "core", problems });

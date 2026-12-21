@@ -7,6 +7,7 @@ import { askedOf, chatEventsOf, sendReply, useChatEvents } from "./chatFeed";
 import { transcriptOf } from "./chat";
 import { clockTime } from "./text";
 import { POLL_INTERVAL_MS } from "./useAnswer";
+import { settle } from "../test/settle";
 
 const START = "2026-01-01T10:00:00Z";
 const LATER = "2026-01-01T10:05:00Z";
@@ -119,7 +120,7 @@ describe("chatEventsOf", () => {
 });
 
 function fakeApi(answers: AgentResult[]) {
-  const getAgent = vi.fn(async () => answers[Math.min(getAgent.mock.calls.length - 1, answers.length - 1)]!);
+  const getAgent = vi.fn(() => Promise.resolve(answers[Math.min(getAgent.mock.calls.length - 1, answers.length - 1)]!));
   return { api: { getAgent } as unknown as Api, getAgent };
 }
 
@@ -138,7 +139,7 @@ describe("useChatEvents", () => {
 
     // When
     const { result } = renderHook(() => useChatEvents(api, "t-1", "review", 2));
-    await act(async () => undefined);
+    await settle();
 
     // Then
     expect(getAgent).toHaveBeenCalledWith("t-1", "review", 2);
@@ -153,7 +154,7 @@ describe("useChatEvents", () => {
       { kind: "ok", run: runOf([{ kind: "message", text: "Hi" }, { kind: "message", text: "Again" }]) },
     ]);
     const { result } = renderHook(() => useChatEvents(api, "t-1", "build", 1));
-    await act(async () => undefined);
+    await settle();
 
     // When
     await act(() => vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS));
@@ -168,7 +169,7 @@ describe("useChatEvents", () => {
 
     // When
     const { result } = renderHook(() => useChatEvents(api, "t-1", "build", 9));
-    await act(async () => undefined);
+    await settle();
 
     // Then
     expect(result.current.status).toBe("not-found");
@@ -179,7 +180,7 @@ describe("useChatEvents", () => {
     // Given
     const { api } = fakeApi([{ kind: "ok", run: runOf([{ kind: "message", text: "Hi" }]) }, { kind: "offline" }]);
     const { result } = renderHook(() => useChatEvents(api, "t-1", "build", 1));
-    await act(async () => undefined);
+    await settle();
 
     // When
     await act(() => vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS));
@@ -216,7 +217,7 @@ describe("sendReply", () => {
 
   it("Given a waiting agent When replying Then the text is posted to its reply endpoint and the reply is sent", async () => {
     // Given
-    const { api, fetcher } = apiAnswering(async () => new Response(null, { status: 202 }));
+    const { api, fetcher } = apiAnswering(() => Promise.resolve(new Response(null, { status: 202 })));
 
     // When
     const result = await sendReply(api, "C-7", "review", 2, "accept all");
@@ -228,9 +229,9 @@ describe("sendReply", () => {
   });
 
   it.each([
-    ["a 409", async () => new Response(null, { status: 409 }), "Not sent: the agent is not waiting for a reply."],
+    ["a 409", () => Promise.resolve(new Response(null, { status: 409 })), "Not sent: the agent is not waiting for a reply."],
     ["a network error", async () => Promise.reject(new TypeError("network down")), "Not sent: the server could not be reached. Try again."],
-    ["an unexpected status", async () => new Response(null, { status: 500 }), "Not sent: the server could not take the reply. Try again."],
+    ["an unexpected status", () => Promise.resolve(new Response(null, { status: 500 })), "Not sent: the server could not take the reply. Try again."],
   ])("Given the server answers %s When replying Then the reply is not sent and why is said", async (_name, answer, message) => {
     // Given
     const { api } = apiAnswering(answer);

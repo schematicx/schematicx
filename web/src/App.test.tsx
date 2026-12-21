@@ -6,6 +6,7 @@ import { App, POLL_INTERVAL_MS } from "./App";
 import type { Stream, StreamFactory } from "./lib/feed";
 import { strictFetch, type Answer, type RouteTable } from "./lib/strictFetch";
 import type { WorkItemDetailResponse, WorkItemEventWire, WorkItemWire, WorkItemsResponse } from "./types";
+import { settle } from "./test/settle";
 
 const TOKEN = "sxk_8f3a1c9e7b2d4f60a5e1c3b7";
 
@@ -82,7 +83,7 @@ test("Given a refused token When the error shows Then the pasted token stays in 
   await screen.findByTestId("token-error");
 
   // Then
-  expect((screen.getByTestId("token-input") as HTMLInputElement).value).toBe(TOKEN);
+  expect(screen.getByTestId<HTMLInputElement>("token-input").value).toBe(TOKEN);
 });
 
 test("Given a locked-out server When Continue is pressed Then it shows the server's minutes and disables Continue", async () => {
@@ -97,7 +98,7 @@ test("Given a locked-out server When Continue is pressed Then it shows the serve
 
   // Then
   expect((await screen.findByTestId("token-error")).textContent).toBe("Too many attempts. Try again in 5 minutes.");
-  expect((screen.getByTestId("token-continue") as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByTestId<HTMLButtonElement>("token-continue").disabled).toBe(true);
 });
 
 test("Given a lock-out of 5 minutes When the 5 minutes pass Then Continue signs in again", async () => {
@@ -444,7 +445,7 @@ test("Given a manual sign-in and an open list When the stream's retry finds the 
   await advance(3000);
 
   // Then
-  expect(((await screen.findByTestId("token-input")) as HTMLInputElement).value).toBe("");
+  expect((await screen.findByTestId<HTMLInputElement>("token-input")).value).toBe("");
 });
 
 test("Given the list was open When the hash moves to a work item page Then the sidebar keeps following the one work items stream", async () => {
@@ -471,7 +472,7 @@ test("Given the list was open When the hash moves to a work item page Then the s
 function deferred() {
   let give: (answer: Answer) => void = () => {};
   const answer = new Promise<Answer>((resolve) => (give = resolve));
-  return { answer, give: (a: Answer) => act(async () => give(a)) };
+  return { answer, give: (a: Answer) => settle(() => give(a)) };
 }
 
 // Event streams the test drives by hand: each one stays silent until told to open, fail or send.
@@ -1047,7 +1048,7 @@ test("Given an agent that asked the person When its turn ended Then the chip say
   // Then
   expect(screen.getByTestId("agent-chip").textContent).toBe("Your turn");
   expect(screen.getByTestId("work-item-entry-2").textContent).toBe("BuildShould the export include voided invoices?");
-  const reply = screen.getByRole("textbox", { name: "Reply" }) as HTMLTextAreaElement;
+  const reply = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" });
   expect([reply.disabled, reply.placeholder]).toEqual([false, "Message Build"]);
   expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
   expect(screen.queryByTestId("work-item-thinking")).toBeNull();
@@ -1099,7 +1100,7 @@ test("Given a waiting agent When the person types a reply and presses Send Then 
   // Then
   await waitFor(() => expect(screen.getByTestId("work-item-entry-3").textContent).toBe("YouLeave voided invoices out."));
   expect(posted).toEqual([{ text: "Leave voided invoices out." }]);
-  expect((screen.getByRole("textbox", { name: "Reply" }) as HTMLTextAreaElement).value).toBe("");
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" }).value).toBe("");
 });
 
 test("Given a sent reply When the stream sends the reply and running Then the reply shows once and the reply box is gone", async () => {
@@ -1131,7 +1132,7 @@ test("Given an agent that no longer waits When the person sends a reply Then the
 
   // Then
   expect((await screen.findByTestId("agent-reply-error")).textContent).toBe("Not sent: the agent is not waiting for a reply.");
-  expect((screen.getByRole("textbox", { name: "Reply" }) as HTMLTextAreaElement).value).toBe("Leave voided invoices out.");
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" }).value).toBe("Leave voided invoices out.");
   expect(screen.queryByTestId("work-item-entry-3")).toBeNull();
 });
 

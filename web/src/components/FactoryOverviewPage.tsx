@@ -443,8 +443,8 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
       (dx, dy) => {
         const next: [number, number] = [Math.max(0, Math.round(card.x + dx / scale)), Math.max(0, Math.round(card.y + dy / scale))];
         at = next;
-        if (liveNames.has(card.name)) setLayout((prev) => ({ pos: { ...(prev?.pos ?? {}), [card.name]: next }, lines: prev?.lines ?? {} }));
-        else setDraftPos((all) => ({ ...all, [factoryKey]: { ...(all[factoryKey] ?? {}), [card.name]: next } }));
+        if (liveNames.has(card.name)) setLayout((prev) => ({ pos: { ...prev?.pos, [card.name]: next }, lines: prev?.lines ?? {} }));
+        else setDraftPos((all) => ({ ...all, [factoryKey]: { ...all[factoryKey], [card.name]: next } }));
       },
       () => {
         if (at === null) return;
@@ -547,7 +547,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
             : moveEnd(d, a, b, handle.kind, dx, dy);
         latest = shape;
         if (handle.kind !== "seg") setEndDrag(handle.kind === "a0" ? a : b);
-        setLayout((prev) => ({ pos: prev?.pos ?? {}, lines: { ...(prev?.lines ?? {}), [key]: shape } }));
+        setLayout((prev) => ({ pos: prev?.pos ?? {}, lines: { ...prev?.lines, [key]: shape } }));
       },
       () => {
         setEndDrag(null);

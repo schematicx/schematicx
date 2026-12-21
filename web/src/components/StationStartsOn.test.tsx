@@ -37,7 +37,7 @@ describe("starts_on rows", () => {
     // Then
     expect(within(screen.getByTestId("fe-trigger-0")).getByText("issue")).toBeTruthy();
     expect(screen.getByTestId("fe-label-0-factory:ready")).toBeTruthy();
-    expect((screen.getByTestId("fe-cron-1") as HTMLInputElement).value).toBe("@daily");
+    expect(screen.getByTestId<HTMLInputElement>("fe-cron-1").value).toBe("@daily");
     expect(within(screen.getByTestId("fe-trigger-2")).getByText("manual")).toBeTruthy();
   });
 
