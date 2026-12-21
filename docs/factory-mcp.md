@@ -1,24 +1,55 @@
 # The factory's MCP endpoint
 
-Schematicx serves its own MCP endpoint at `/mcp`. Claude Code connects to it to look after the factory: read what is
-running, retry and stop runs, answer agents, and, when the owner allows it, apply an override in the one case it names.
-The tools are in `internal/oversight`; `TestFactoryMCPDoc_NamesEveryCatalogueTool` fails when one of them is missing
-here.
+Schematicx serves its own MCP endpoint at `/mcp`. An agent, such as Claude Code or Codex, connects to it to look after
+the factory: read what is running, retry and stop runs, answer agents, and, when the owner allows it, apply an override
+in the one case it names. The tools are in `internal/oversight`; `TestFactoryMCPDoc_NamesEveryCatalogueTool` fails
+when one of them is missing here.
 
-## Connecting Claude Code
+## Connecting an agent
 
-Add the endpoint to Claude Code, with any name you like for the connection:
+The connection is named `schematicx` in every command below. The Allow page shows the connection under that name, for
+example "Claude Code (schematicx)", so you can tell what you are allowing.
+
+`localhost:4610` in the commands is where `schematicx` serves its web client, the default; use the address `start`
+printed if yours differs.
+
+Claude Code reads its MCP servers only at start, so add the server before you start it, or restart it after:
 
 ```sh
-claude mcp add --transport http <name> http://<host>:<port>/mcp
+claude mcp add --transport http -s user schematicx http://localhost:4610/mcp
 ```
 
-`<host>:<port>` is where `schematicx` serves its web client. Then sign in from Claude Code (for example with `/mcp`):
+Then run `/mcp`, choose **schematicx** and **Authenticate**.
 
-1. Claude Code opens the browser at the factory's sign-in.
+For Codex:
+
+```sh
+codex mcp add schematicx --url http://localhost:4610/mcp
+codex mcp login schematicx
+```
+
+Signing in goes the same way for both:
+
+1. The agent opens the browser at the factory's sign-in.
 2. Without a session in that browser, the token page asks for the access token first, the one `schematicx init` printed.
 3. The Allow page names the connection and asks what it may do and for how long. Allow it, and the browser returns
-   to Claude Code, which is now connected.
+   to the agent, which is now connected.
+
+### Agent in a sandbox, a container or over SSH
+
+After Allow, the browser shows "This site can't be reached". The sign-in sends the browser back to a callback on
+`localhost`, and the agent is not on the browser's machine. Copy the URL from the address bar and paste it into the
+agent's sign-in prompt. Codex can instead be given a callback address the browser can reach, with
+`mcp_oauth_callback_url` in its `config.toml`.
+
+The URL is safe to paste:
+
+- It holds a one-time authorization code, not a token.
+- The code works once: redeeming it marks it used, even when the exchange is refused.
+- It expires 10 minutes after Allow.
+- It is useless without the PKCE (S256) verifier that only the agent that started the sign-in holds.
+
+Paste it into the sign-in prompt rather than a chat, so it stays out of the conversation.
 
 ## Access levels and expiry
 
@@ -28,7 +59,7 @@ The Allow page offers three levels; the tools of each are listed below.
 - **Read and write**: the read and the write tools.
 - **Full access**: read and write, plus the overrides, each only in the case it names.
 
-A connection lasts 30 days unless the Allow page says otherwise; it can last 1 to 365 days. Claude Code gets an access
+A connection lasts 30 days unless the Allow page says otherwise; it can last 1 to 365 days. The agent gets an access
 token valid for 1 hour and a refresh token, and refreshes the access token on its own until the connection expires.
 After that it has to sign in again.
 
