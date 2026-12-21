@@ -25,11 +25,10 @@ export default defineConfig({
       // autoUpdate rewrites these numbers when coverage rises, floored so a rerun never fails on a fraction.
       thresholds: {
         autoUpdate: (newThreshold) => Math.floor(newThreshold),
-        // Below 97/93/97/98 until #474 adds the tests the MCP client code lacks; it puts them back.
-        statements: 96,
-        branches: 92,
-        functions: 95,
-        lines: 97,
+        statements: 97,
+        branches: 93,
+        functions: 97,
+        lines: 98,
       },
     },
   },

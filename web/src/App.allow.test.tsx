@@ -221,3 +221,45 @@ test("Given Custom holding 0 When Custom is clicked again Then Allow stays disab
   expect((screen.getByTestId("allow-custom-days") as HTMLInputElement).value).toBe("0");
   expect((screen.getByTestId("allow-allow") as HTMLButtonElement).disabled).toBe(true);
 });
+
+test.each<[string, Answer]>([
+  ["the network is down", "network down"],
+  ["the server answers 500", { status: 500 }],
+])("Given a request whose load fails because %s When the page opens Then it says the factory could not be reached", async (_, answer) => {
+  // Given a request whose load fails
+
+  // When the page opens
+  openAllow(answer);
+
+  // Then it asks to reload instead of showing a card
+  expect((await screen.findByRole("alert")).textContent).toBe("The factory could not be reached. Reload to try again.");
+  expect(screen.queryByTestId("allow-card")).toBeNull();
+});
+
+test("Given a request the server does not know When the page opens Then the invalid page shows", async () => {
+  // Given a request answered with 404
+
+  // When the page opens
+  openAllow({ status: 404 });
+
+  // Then it shows that the request can't be used
+  expect(await screen.findByTestId("allow-invalid")).toBeTruthy();
+});
+
+test.each<[string, Answer, string]>([
+  ["the network is down", "network down", "The factory could not be reached. Try again."],
+  ["the server answers 500", { status: 500 }, "The factory could not be reached. Try again."],
+  ["the server refuses without a reason", { status: 400 }, "The factory refused the answer."],
+])("Given an answer that fails because %s When Allow is clicked Then the page says %j and stays", async (_, answer, problem) => {
+  // Given a live request whose answer fails
+  const { redirects } = openAllow({ status: 200, body: REQUEST }, answer);
+  fireEvent.click(await screen.findByTestId("allow-level-read"));
+
+  // When the owner allows it
+  fireEvent.click(screen.getByTestId("allow-allow"));
+
+  // Then the problem shows, Allow can be clicked again and nothing redirects
+  expect((await screen.findByTestId("allow-problem")).textContent).toBe(problem);
+  await waitFor(() => expect((screen.getByTestId("allow-allow") as HTMLButtonElement).disabled).toBe(false));
+  expect(redirects).toEqual([]);
+});
