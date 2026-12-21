@@ -66,11 +66,16 @@ type UsageResult = { kind: "ok"; usage: Usage } | { kind: "refused" } | { kind: 
 /** `refused`: any status but 200. */
 type ActivityResult = { kind: "ok"; activity: ActivityResponse } | { kind: "refused" } | { kind: "offline" };
 
-/** `gone`: the request is unknown, expired or answered already. */
-export type OAuthRequestResult = { kind: "ok"; request: OAuthRequestResponse } | { kind: "gone" } | { kind: "offline" };
+/** `gone`: the request is unknown, expired or answered already; `signed-out`: the server no longer accepts the session. */
+export type OAuthRequestResult = { kind: "ok"; request: OAuthRequestResponse } | { kind: "gone" } | { kind: "signed-out" } | { kind: "offline" };
 
 /** `redirect` is where the browser goes with the answer; `refused` carries the server's reason. */
-type OAuthAnswerResult = { kind: "ok"; redirect: string } | { kind: "gone" } | { kind: "refused"; reason: string } | { kind: "offline" };
+type OAuthAnswerResult =
+  | { kind: "ok"; redirect: string }
+  | { kind: "gone" }
+  | { kind: "refused"; reason: string }
+  | { kind: "signed-out" }
+  | { kind: "offline" };
 
 export type FactoriesResult = { kind: "ok"; factories: FactoryWire[] } | { kind: "offline" };
 
@@ -419,11 +424,12 @@ export function createApi(
       return { kind: "ok", activity: await readJson<ActivityResponse>(res) };
     },
 
-    /** GET /api/oauth/requests/{id}: 200 the request, which `valid` false marks as no longer answerable; 404 unknown. */
+    /** GET /api/oauth/requests/{id}: 200 the request, which `valid` false marks as no longer answerable; 401 no session; 404 unknown. */
     async getOAuthRequest(id) {
       const path = `/api/oauth/requests/${encodeURIComponent(id)}`;
       const res = await send(fetcher, path);
       if (res === "offline") return { kind: "offline" };
+      if (res.status === 401) return { kind: "signed-out" };
       if (res.status === 404 || res.status === 410) return { kind: "gone" };
       if (res.status !== 200) throw new UnexpectedResponseError(`GET ${path}`, res.status);
       const request = await readJson<OAuthRequestResponse>(res);
@@ -432,12 +438,13 @@ export function createApi(
 
     /**
      * POST /api/oauth/requests/{id} `{ allow: true, name, tools, days }` or `{ allow: false }`: 200 `{ redirect }`,
-     * 400 `{ error }` an approval breaking a rule, 404 unknown, 410 expired or answered already.
+     * 400 `{ error }` an approval breaking a rule, 401 no session, 404 unknown, 410 expired or answered already.
      */
     async answerOAuthRequest(id, answer) {
       const path = `/api/oauth/requests/${encodeURIComponent(id)}`;
       const res = await send(fetcher, path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(answer) });
       if (res === "offline") return { kind: "offline" };
+      if (res.status === 401) return { kind: "signed-out" };
       if (res.status === 404 || res.status === 410) return { kind: "gone" };
       if (res.status === 400) return { kind: "refused", reason: errorMessage(await res.json().catch(() => null)) ?? "The factory refused the answer." };
       if (res.status !== 200) throw new UnexpectedResponseError(`POST ${path}`, res.status);
