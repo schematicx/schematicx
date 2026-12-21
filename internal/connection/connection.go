@@ -149,6 +149,27 @@ func ValidRedirectURI(uri string) bool {
 	return false
 }
 
+// registered reports whether uri is one of the registered redirect URIs, where a loopback URI matches on any port
+// (RFC 8252 §7.3: native clients pick a free port at sign-in). Scheme, host, path and query must still be equal.
+// localhost gets the same port freedom as the IP literals because Register accepts it and such clients pick ports too.
+func registered(redirectURIs []string, uri string) bool {
+	if !ValidRedirectURI(uri) {
+		return false
+	}
+	if slices.Contains(redirectURIs, uri) {
+		return true
+	}
+	sent, err := url.Parse(uri)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(redirectURIs, func(r string) bool {
+		u, err := url.Parse(r)
+		return err == nil && ValidRedirectURI(r) && u.Scheme == sent.Scheme && u.Hostname() == sent.Hostname() &&
+			u.EscapedPath() == sent.EscapedPath() && u.RawQuery == sent.RawQuery && u.ForceQuery == sent.ForceQuery
+	})
+}
+
 // Register stores a new public client named name with redirectURIs, which must be at least one, each loopback.
 func (s *Service) Register(ctx context.Context, name string, redirectURIs []string) (Client, error) {
 	if len(redirectURIs) == 0 {
@@ -203,7 +224,7 @@ func (s *Service) Authorize(ctx context.Context, p AuthorizeParams) (string, err
 	if err != nil {
 		return "", fmt.Errorf("authorize: %w", err)
 	}
-	if !ValidRedirectURI(p.RedirectURI) || !slices.Contains(client.RedirectURIs, p.RedirectURI) {
+	if !registered(client.RedirectURIs, p.RedirectURI) {
 		return "", &AuthorizeError{Code: "invalid_request", Description: "redirect_uri is not registered for the client"}
 	}
 	refuse := func(code, description string) error {
