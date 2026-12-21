@@ -387,3 +387,17 @@ export interface EditResponse {
   pullRequest?: number;
   url?: string;
 }
+
+/** GET /api/oauth/requests/{id}: a pending authorization request for the Allow page. */
+export interface OAuthRequestResponse {
+  appName: string;
+  redirectUri: string;
+  /** False once the request has expired or was answered. */
+  valid: boolean;
+  defaultDays: number;
+  maxDays: number;
+  tools: { name: string; description: string; writes: boolean; available: boolean }[];
+}
+
+/** POST /api/oauth/requests/{id}. */
+export type OAuthAnswerRequest = { allow: false } | { allow: true; name: string; tools: string[]; days: number };

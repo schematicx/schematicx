@@ -27,8 +27,10 @@ type RepliedRun struct {
 // the reply entry and wakes the runner, which resumes the agent's claude session with it once a working slot is free.
 // An agent whose latest run is not waiting, or already has a reply pending, answers ErrNotWaiting; an unknown work
 // item or agent answers the store's not-found error.
+//
+// history, when not nil, is added to the work item's history with the reply, in one change.
 func (r *Runner) Reply(ctx context.Context, letter string, number int, station string, agentNumber int,
-	text string,
+	text string, history *workitem.HistoryEntry,
 ) error {
 	ref := workitem.Ref(letter, number)
 	at := r.now()
@@ -36,7 +38,7 @@ func (r *Runner) Reply(ctx context.Context, letter string, number int, station s
 	if err != nil {
 		return fmt.Errorf("reply to %s: %w", ref, err)
 	}
-	if err := r.storeReply(ctx, letter, number, station, agentNumber, entry, text); err != nil {
+	if err := r.storeReply(ctx, letter, number, station, agentNumber, entry, text, history); err != nil {
 		return err
 	}
 	r.Wake()
@@ -44,12 +46,12 @@ func (r *Runner) Reply(ctx context.Context, letter string, number int, station s
 }
 
 func (r *Runner) storeReply(ctx context.Context, letter string, number int, station string, agentNumber int,
-	entry Entry, text string,
+	entry Entry, text string, history *workitem.HistoryEntry,
 ) error {
 	ref := workitem.Ref(letter, number)
 	unlock := r.lockRef(ref)
 	defer unlock()
-	seq, spawned, err := r.Store.ReplyToRun(ctx, letter, number, station, agentNumber, entry, text)
+	seq, spawned, err := r.Store.ReplyToRun(ctx, letter, number, station, agentNumber, entry, text, history)
 	if errors.Is(err, ErrStatusDiffers) {
 		return fmt.Errorf("reply to %s: %w", ref, ErrNotWaiting)
 	}

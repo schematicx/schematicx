@@ -269,8 +269,8 @@ describe("Pull requests filter row", () => {
     expect(screen.getByTestId("page-prs").querySelector(".top-bar")!.textContent).toBe("Pull requests");
     expect(screen.queryByText("Every pull request the factory has opened.")).toBeNull();
     expect(screen.getByTestId("prs-search")).toBeTruthy();
-    expect(screen.getByTestId("prs-status").getAttribute("aria-label")).toBe("Status: Open");
-    expect(screen.getByTestId("prs-floor").getAttribute("aria-label")).toBe("Floor: All");
+    expect(screen.getByTestId("prs-status").getAttribute("aria-label")).toBe("Status Open 2");
+    expect(screen.getByTestId("prs-floor").getAttribute("aria-label")).toBe("Floor All");
     expect(screen.getByTestId("prs-sort").getAttribute("aria-label")).toBe("Sort: Newest");
   });
 
@@ -435,7 +435,7 @@ describe("Pull requests Floor picker", () => {
     // Then
     expect(order()).toEqual(["pr-row-130", "pr-row-141"]);
     expect(screen.queryByTestId("prs-floor-menu")).toBeNull();
-    expect(screen.getByTestId("prs-floor").getAttribute("aria-label")).toBe("Floor: core");
+    expect(screen.getByTestId("prs-floor").getAttribute("aria-label")).toBe("Floor core");
     expect(hashes.at(-1)).toBe("#prs/floor=core");
   });
 
@@ -452,7 +452,7 @@ describe("Pull requests Floor picker", () => {
     mountOnFloors({ floor: "unknown" });
 
     // Then
-    expect(screen.getByTestId("prs-floor").getAttribute("aria-label")).toBe("Floor: All");
+    expect(screen.getByTestId("prs-floor").getAttribute("aria-label")).toBe("Floor All");
     expect(order()).toEqual(["pr-row-130", "pr-row-58", "pr-row-141"]);
   });
 

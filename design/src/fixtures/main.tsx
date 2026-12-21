@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "../App";
 import { AccountMenu } from "../components/AccountMenu";
 import { TOKEN_STATES, TokenCard, type TokenState } from "../components/TokenCard";
+import { ALLOW_STATES, AllowCard, type AllowState } from "../components/AllowCard";
 import { GoChatPage } from "../goChat/GoChatPage";
 import { GoWorkItemPage } from "../goChat/GoWorkItemPage";
 import { pageTheme } from "../lib/theme";
@@ -37,6 +38,16 @@ function tokenState(): TokenState | null {
 }
 
 const token = tokenState();
+
+// `#allow[/state=<state>]`: the page Claude Code opens to ask for a connection, one state of ALLOW_STATES each.
+function allowState(): AllowState | null {
+  if (location.hash.split(/[/?]/)[0] !== "#allow") return null;
+  const state = hashSegment("state") ?? "none";
+  return (ALLOW_STATES as readonly string[]).includes(state) ? (state as AllowState) : null;
+}
+const allow = allowState();
+// The fixture world's clock, 2 Nov 2026 14:00 UTC, so a 30-day connection ends on 2 Dec.
+const ALLOW_NOW = Date.UTC(2026, 10, 2, 14, 0, 0);
 const hashFlag = (flag: string) => location.hash.split(/[/?]/).includes(flag);
 
 // What Go's fixtures page answers for every list, the empty one included: its sample's repositories and labels.
@@ -66,7 +77,11 @@ function goWorkItemPage() {
 }
 
 createRoot(root).render(
-  token !== null ? (
+  allow !== null ? (
+    <main className="token-page allow-page">
+      <AllowCard key={allow} state={allow} app="Claude Code" redirect="http://localhost:53682/callback" defaultName="Claude on my laptop" now={ALLOW_NOW} />
+    </main>
+  ) : token !== null ? (
     <main className="token-page">
       <TokenCard state={token} value={token === "wrong" ? SAMPLE_PASTED_TOKEN : ""} />
     </main>

@@ -114,6 +114,7 @@ export const targets = {
   metricsDay: (page, _side, day) => page.getByTestId(`metrics-day-${day}`),
   tokenCard: (page) => page.getByTestId("token-card"),
   tokenError: (page) => page.getByTestId("token-error"),
+  allowCard: (page) => page.getByTestId("allow-card"),
   workItemsEmpty: (page) => page.getByTestId("work-items-empty"),
   githubError: (page) => page.getByTestId("work-items-github-error"),
   workItemNotFound: (page) => page.getByTestId("work-item-not-found"),
@@ -196,6 +197,13 @@ const frameState = (name, state) => ({ ...state, name, exempt: ["pageArea"] });
 // does not answer the hash from passing as a blank one.
 const tokenState = (name, route, wait) => ({ name, route, expect: "token-card", steps: [{ goto: route }, { wait }] });
 
+// The Allow page an OAuth authorization request opens, one state of the design's brief each, on the fixture clock.
+const allowState = (state) => {
+  const route = state === "none" ? "#allow" : `#allow/state=${state}`;
+  return { name: state === "none" ? "allow" : `allow-${state}`, route, expect: "allow-card", steps: [{ goto: route }, { wait: "allowCard" }] };
+};
+const ALLOW_STATES = ["none", "read", "read-some-write", "all-write", "all-write-override", "adding", "custom-expiry", "allowed", "denied", "invalid"];
+
 // Go's other screens the old client never had, which the design app draws as Go does.
 const goScreen = (name, route, expect, steps, more = {}) => ({ name, route, expect, steps, ...more });
 
@@ -236,6 +244,7 @@ const states = [
   tokenState("token-wrong", "#token/state=wrong", "tokenError"),
   tokenState("token-locked", "#token/state=locked", "tokenError"),
   tokenState("token-offline", "#token/state=offline", "tokenError"),
+  ...ALLOW_STATES.map(allowState),
   { name: "overview-default", route: "#overview", expect: "building", steps: [{ click: "overviewButton" }] },
   { name: "building-one-floor", scene: ["one-floor"], route: "#overview", expect: "building", steps: [{ click: "overviewButton" }] },
   {

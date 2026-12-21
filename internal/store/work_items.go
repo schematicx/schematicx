@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -114,6 +115,37 @@ func (s *Store) SetLastTick(ctx context.Context, factory, station, repo string, 
 	return nil
 }
 
+// SetIssueText stores text as the work item letter-number's issue title and body, for its next run; a queued run is
+// marked as starting from updated issue text. history, when not nil, is added to the work item's history in the same
+// transaction. An unknown work item answers ErrNotFound.
+func (s *Store) SetIssueText(ctx context.Context, letter string, number int, text run.IssueText,
+	history *workitem.HistoryEntry,
+) error {
+	ref := workitem.Ref(letter, number)
+	letter = workitem.NormalLetter(letter)
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("set issue text of %s: %w", ref, err)
+	}
+	_, err = New(tx).WorkItemIDByRef(ctx, WorkItemIDByRefParams{Letter: letter, Number: int64(number)})
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	if err == nil {
+		err = updateIssueText(ctx, New(tx), letter, number, text.Title, text.Body)
+	}
+	if err == nil {
+		err = addHistory(ctx, New(tx), letter, number, history)
+	}
+	if err != nil {
+		return errors.Join(fmt.Errorf("set issue text of %s: %w", ref, err), tx.Rollback())
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("set issue text of %s: commit: %w", ref, err)
+	}
+	return nil
+}
+
 func updateIssueText(ctx context.Context, q *Queries, letter string, number int, title, body string) error {
 	err := q.SetWorkItemIssueText(ctx, SetWorkItemIssueTextParams{
 		Title: title, Body: body, Letter: letter, Number: int64(number),
@@ -188,5 +220,6 @@ func toWorkItem(row WorkItem) (workitem.WorkItem, error) {
 		ScheduledBy:    row.ScheduledBy.String,
 		Origin:         origin,
 		StartStation:   row.StartStation.String,
+		Ended:          row.Ended != 0,
 	}, nil
 }

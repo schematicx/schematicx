@@ -5,7 +5,7 @@ import { CORE_LAYOUT } from "../fixtures/oldFloors";
 import type { WorkItem } from "../issueTypes";
 import { stationMap } from "../lib/stationMap";
 import { FactoryOverviewPage } from "./FactoryOverviewPage";
-import { layoutApi, mount, nothingStored, setupOverview, station, ticket, worldSnapshot } from "./FactoryOverviewPage.testkit";
+import { layoutApi, mount, nothingStored, setupOverview, station, stationButton, ticket, worldSnapshot } from "./FactoryOverviewPage.testkit";
 
 setupOverview();
 
@@ -343,7 +343,7 @@ describe("Factory overview page", () => {
     mount(withTickets(at("spec", 1, "idle")));
 
     // When
-    fireEvent.keyDown(station("spec"), { key });
+    fireEvent.keyDown(stationButton("spec"), { key });
 
     // Then
     expect(screen.getByTestId("station-panel-row-t1")).toBeTruthy();
@@ -352,10 +352,10 @@ describe("Factory overview page", () => {
   it("Given a station panel opened from its focused card When Escape is pressed on the card Then the panel closes", () => {
     // Given
     mount(withTickets(at("spec", 1, "idle")));
-    fireEvent.keyDown(station("spec"), { key: "Enter" });
+    fireEvent.keyDown(stationButton("spec"), { key: "Enter" });
 
     // When
-    fireEvent.keyDown(station("spec"), { key: "Escape" });
+    fireEvent.keyDown(stationButton("spec"), { key: "Escape" });
 
     // Then
     expect(screen.queryByTestId("station-panel")).toBeNull();
@@ -366,7 +366,7 @@ describe("Factory overview page", () => {
     mount(withTickets(at("spec", 1, "idle")));
 
     // When
-    const notPrevented = fireEvent.keyDown(station("spec"), { key: "Escape" });
+    const notPrevented = fireEvent.keyDown(stationButton("spec"), { key: "Escape" });
 
     // Then
     expect(notPrevented).toBe(true);

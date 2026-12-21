@@ -58,7 +58,7 @@ describe("the Timeline rows", () => {
 
   it.each([
     ["--fail-ink", "oklch(0.84 0.08 25)", "oklch(0.44 0.08 25)"],
-    ["--done-ink", "oklch(0.6 0.003 250)", "oklch(0.4 0.003 250)"],
+    ["--done-ink", "oklch(0.66 0.003 250)", "oklch(0.4 0.003 250)"],
   ])("Given %s When resolved Then dark and light match the Timeline colours", (name, darkValue, lightValue) => {
     expect(dark).toContain(`${name}: ${darkValue};`);
     expect(light).toContain(`${name}: ${lightValue};`);

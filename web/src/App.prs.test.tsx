@@ -78,7 +78,7 @@ describe("App on the Pull requests page", () => {
 
     // Then
     await screen.findByTestId("pr-row-141");
-    expect(screen.getByTestId("prs-floor").textContent).toBe("FloorAll▾");
+    expect(screen.getByTestId("prs-floor").textContent).toBe("Floor All▾");
     expect(listedPrs().sort()).toEqual(["pr-row-141", "pr-row-77"]);
   });
 
@@ -171,7 +171,7 @@ describe("Pull requests across floors", () => {
 
     // Then
     expect(prRows()).toEqual(["pr-row-10"]);
-    expect(screen.getByTestId("prs-floor").getAttribute("aria-label")).toBe("Floor: minimal");
+    expect(screen.getByTestId("prs-floor").getAttribute("aria-label")).toBe("Floor minimal");
   });
 
   it("Given the route #prs/floor=unknown When the app loads Then the Floor reads All and open PRs of every floor show", async () => {
@@ -182,7 +182,7 @@ describe("Pull requests across floors", () => {
     await mountWorld();
 
     // Then
-    expect(screen.getByTestId("prs-floor").getAttribute("aria-label")).toBe("Floor: All");
+    expect(screen.getByTestId("prs-floor").getAttribute("aria-label")).toBe("Floor All");
     expect(prRows()).toEqual(["pr-row-58", "pr-row-141", "pr-row-130"]);
   });
 
@@ -300,7 +300,7 @@ describe("Pull requests across floors", () => {
     await mountWorld();
 
     // Then
-    expect(screen.getByTestId("prs-status").getAttribute("aria-label")).toBe("Status: Open");
+    expect(screen.getByTestId("prs-status").getAttribute("aria-label")).toBe("Status Open 3");
     expect(prRows()).toContain("pr-row-58");
     expect(prRows()).not.toContain("pr-row-52");
     expect(prRows()).not.toContain("pr-row-10");
@@ -325,7 +325,7 @@ describe("Pull requests across floors", () => {
     await mountWorld();
 
     // Then
-    expect(screen.getByTestId("prs-status").getAttribute("aria-label")).toBe("Status: Open");
+    expect(screen.getByTestId("prs-status").getAttribute("aria-label")).toBe("Status Open 3");
   });
 
   it("Given the Pull requests page When Merged is chosen in the Status menu Then only merged PRs show, the menu closes and the hash holds state=merged", async () => {

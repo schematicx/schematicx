@@ -89,7 +89,7 @@ describe("the fixture's merged PRs", () => {
 
     // Then
     expect(window.location.hash).toBe("#metrics");
-    expect(screen.getByTestId("metrics-floor").getAttribute("aria-label")).toBe("Floor: All");
+    expect(screen.getByTestId("metrics-floor").getAttribute("aria-label")).toBe("Floor All");
     expect(screen.getByTestId("metrics-count").textContent).toBe("154");
   });
 
@@ -148,7 +148,7 @@ describe("the fixture's merged PRs", () => {
 
     // Then
     expect(window.location.hash).toBe("#metrics");
-    expect(screen.getByTestId("metrics-line").getAttribute("aria-label")).toBe("Line: Ratio");
+    expect(screen.getByTestId("metrics-line").getAttribute("aria-label")).toBe("Line Ratio");
     expect(screen.getByTestId("metrics-legend").textContent).toContain("3-day ratio: tokens per 100 lines");
   });
 
@@ -164,8 +164,8 @@ describe("the fixture's merged PRs", () => {
 
     // Then
     expect(window.location.hash).toBe("#metrics");
-    expect(screen.getByTestId("metrics-line").getAttribute("aria-label")).toBe("Line: Ratio");
-    expect(screen.getByTestId("metrics-window").getAttribute("aria-label")).toBe("Window: 3 days");
+    expect(screen.getByTestId("metrics-line").getAttribute("aria-label")).toBe("Line Ratio");
+    expect(screen.getByTestId("metrics-window").getAttribute("aria-label")).toBe("Window 3 days");
   });
 
   it("Given the address names a 7-day window When the fixture's PRs load Then the legend reads 7-day ratio", async () => {

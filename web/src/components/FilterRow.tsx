@@ -17,11 +17,11 @@ interface FilterOption {
 export interface FilterPicker {
   /** Test id of the button; the menu is `<id>-menu`, each item `<id>-<key>` and its count `<id>-count-<key>`. */
   id: string;
-  /** The dim key, such as "Status"; the button is named `<label>: <value>`. */
+  /** The dim key, such as "Status"; the button is named as it reads, `<label> <value>` and then the value's count. */
   label: string;
   /** The current choice, drawn bright after the label. */
   value: string;
-  /** A count drawn dim after the value; the accessible name leaves it out. */
+  /** A count drawn dim after the value. */
   valueCount?: number | undefined;
   open: boolean;
   onOpen: (open: boolean) => void;
@@ -163,7 +163,7 @@ function Menu({ id, open, onOpen, options, buttonClass, ariaLabel, right = false
       <button
         type="button"
         className={open ? `${buttonClass} open` : buttonClass}
-        aria-haspopup="menu"
+        aria-haspopup={side !== undefined ? "dialog" : "menu"}
         aria-expanded={open}
         aria-label={ariaLabel}
         data-testid={id}
@@ -171,16 +171,18 @@ function Menu({ id, open, onOpen, options, buttonClass, ariaLabel, right = false
       >
         {children}
       </button>
-      {open && (
-        <div className={`fr-menu${right ? " right" : ""}${side !== undefined ? " fr-split" : ""}`} role="menu" data-testid={`${id}-menu`}>
-          {side !== undefined ? (
-            <>
-              <div className="fr-opts">{items}</div>
-              {side}
-            </>
-          ) : (
-            items
-          )}
+      {open && side === undefined && (
+        <div className={right ? "fr-menu right" : "fr-menu"} role="menu" data-testid={`${id}-menu`}>
+          {items}
+        </div>
+      )}
+      {/* A menu may hold only menu items, so the choices are the menu and the side (a calendar's buttons) sits beside it. */}
+      {open && side !== undefined && (
+        <div className={right ? "fr-menu right fr-split" : "fr-menu fr-split"} role="dialog" aria-label={ariaLabel} data-testid={`${id}-menu`}>
+          <div className="fr-opts" role="menu" aria-label={ariaLabel}>
+            {items}
+          </div>
+          {side}
         </div>
       )}
     </div>
@@ -197,9 +199,10 @@ export function PickerMenu({ picker }: { picker: FilterPicker }) {
       options={picker.options}
       multi={picker.multi}
       buttonClass="fr-pick"
-      ariaLabel={`${picker.label}: ${picker.value}`}
+      ariaLabel={[picker.label, picker.value, picker.valueCount].filter((part) => part !== undefined).join(" ")}
     >
-      <span className="fr-l">{picker.label}</span>
+      {/* The spaces between the flex items are not drawn; they keep the words apart in the text axe reads. */}
+      <span className="fr-l">{picker.label}</span>{" "}
       <span className="fr-v">
         {picker.value}
         {picker.valueCount !== undefined && (

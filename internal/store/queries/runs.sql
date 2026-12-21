@@ -42,6 +42,12 @@ RETURNING seq;
 UPDATE work_items SET ended = 1
 WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?);
 
+-- name: CountUnendedRunsOfWorkItem :one
+SELECT COUNT(*) FROM runs WHERE work_item_id = ? AND status IN ('queued', 'running', 'waiting');
+
+-- name: ClearWaitOfWorkItem :exec
+UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_run_id = NULL WHERE id = ?;
+
 -- name: InsertRunEntry :exec
 INSERT INTO run_entries (run_id, seq, kind, data, created_at) VALUES (?, ?, ?, ?, ?);
 
@@ -52,6 +58,9 @@ WHERE id = ? AND status = 'running';
 
 -- name: RunReviewedHead :one
 SELECT reviewed_head FROM runs WHERE id = ?;
+
+-- name: MoveRunReviewedHead :execrows
+UPDATE runs SET reviewed_head = sqlc.arg(new_head) WHERE id = sqlc.arg(id) AND reviewed_head = sqlc.arg(old_head);
 
 -- name: GetWorkItemByRef :one
 SELECT * FROM work_items WHERE letter = ? AND number = ?;
@@ -119,14 +128,26 @@ ORDER BY (SELECT MIN(v.id) FROM runs v
     WHERE v.work_item_id = r.work_item_id AND v.station = r.station AND v.agent_number = r.agent_number);
 
 -- name: CountedVisits :one
-SELECT COUNT(*) FROM runs r
-WHERE r.work_item_id = (SELECT o.work_item_id FROM runs o WHERE o.id = sqlc.arg(run_id))
-    AND r.station = sqlc.arg(station) AND r.status = 'done' AND r.parent_run_id IS NULL
-    AND r.id > COALESCE((SELECT MAX(f.id) FROM runs f
-        WHERE f.work_item_id = r.work_item_id AND f.status = 'failed' AND f.failure_reason = sqlc.arg(limit_reason)
-            AND f.parent_run_id IS NULL
+WITH reset AS (
+    SELECT COALESCE((SELECT MAX(f.id) FROM runs f
+        WHERE f.work_item_id = (SELECT o.work_item_id FROM runs o WHERE o.id = sqlc.arg(run_id))
+            AND f.status = 'failed' AND f.failure_reason = sqlc.arg(limit_reason) AND f.parent_run_id IS NULL
+            AND NOT EXISTS (SELECT 1 FROM visit_grants g WHERE g.run_id = f.id)
             AND EXISTS (SELECT 1 FROM runs later WHERE later.work_item_id = f.work_item_id AND later.id > f.id
-                AND later.parent_run_id IS NULL)), 0);
+                AND later.parent_run_id IS NULL)), 0) AS after_id
+)
+SELECT
+    (SELECT COUNT(*) FROM runs r
+        WHERE r.work_item_id = (SELECT o.work_item_id FROM runs o WHERE o.id = sqlc.arg(run_id))
+            AND r.station = sqlc.arg(station) AND r.status = 'done' AND r.parent_run_id IS NULL
+            AND r.id > reset.after_id) AS visits,
+    (SELECT COUNT(*) FROM visit_grants g JOIN runs gr ON gr.id = g.run_id
+        WHERE gr.work_item_id = (SELECT o.work_item_id FROM runs o WHERE o.id = sqlc.arg(run_id))
+            AND g.station = sqlc.arg(station) AND g.run_id > reset.after_id) AS granted
+FROM reset;
+
+-- name: InsertVisitGrant :exec
+INSERT INTO visit_grants (run_id, station) VALUES (?, ?);
 
 -- name: ListAgentRuns :many
 SELECT r.* FROM runs r
@@ -213,13 +234,22 @@ WHERE work_item_id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run
 ORDER BY comment_id;
 
 -- name: QueuedRunResume :one
-SELECT runs.session_id, runs.resume_prompt, runs.issue_updated FROM runs
+SELECT runs.session_id, runs.resume_prompt, runs.issue_updated, runs.retry_note FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE work_items.letter = ? AND work_items.number = ? AND runs.status = 'queued' AND runs.parent_run_id IS NULL
 ORDER BY runs.id DESC LIMIT 1;
 
 -- name: MarkQueuedRunIssueUpdated :execrows
 UPDATE runs SET issue_updated = 1
+WHERE id = (
+    SELECT runs.id FROM runs
+    JOIN work_items ON work_items.id = runs.work_item_id
+    WHERE work_items.letter = ? AND work_items.number = ? AND runs.status = 'queued' AND runs.parent_run_id IS NULL
+    ORDER BY runs.id DESC LIMIT 1
+);
+
+-- name: SetQueuedRunRetryNote :execrows
+UPDATE runs SET retry_note = ?
 WHERE id = (
     SELECT runs.id FROM runs
     JOIN work_items ON work_items.id = runs.work_item_id

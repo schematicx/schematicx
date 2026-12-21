@@ -6,6 +6,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // faultStore is the real store with hooks that replace single methods; a nil hook calls the real store. Set it up
@@ -49,6 +50,16 @@ func (f *faultStore) EndRunWithEntry(ctx context.Context, runID int64, last run.
 		return f.endRunWithEntry(ctx, runID, last, status, reason, finish, at)
 	}
 	return f.Store.EndRunWithEntry(ctx, runID, last, status, reason, finish, at)
+}
+
+// EndRunWithHistory goes through the endRunWithEntry hook when there is no history to add.
+func (f *faultStore) EndRunWithHistory(ctx context.Context, runID int64, last run.Entry, status run.Status,
+	reason string, finish run.Finish, at time.Time, history *workitem.HistoryEntry,
+) (int64, int64, error) {
+	if history == nil {
+		return f.EndRunWithEntry(ctx, runID, last, status, reason, finish, at)
+	}
+	return f.Store.EndRunWithHistory(ctx, runID, last, status, reason, finish, at, history)
 }
 
 func (f *faultStore) MarkBranchMade(ctx context.Context, runID int64) error {

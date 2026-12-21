@@ -58,4 +58,61 @@ describe("a floor's editor in the app", () => {
       "the factory 'core' has an open edit pull request: #13 https://github.com/acmecorp/factory-definitions/pull/13; merge or close it first",
     );
   });
+
+  it("Given core's floor in edit mode When review's station panel is opened Then its selects and exit names are named", async () => {
+    // Given
+    await editOldCore();
+
+    // When
+    fireEvent.click(screen.getByTestId("station-review"));
+    await screen.findByTestId("fe-properties");
+
+    // Then
+    const named = [
+      screen.getByRole("combobox", { name: "provider" }),
+      screen.getByRole("combobox", { name: "Next station on pass" }),
+      screen.getByRole("combobox", { name: "Next station on changes" }),
+    ].map((el) => el.dataset["testid"]);
+    const outcomes = screen.getAllByRole("textbox", { name: "Outcome name" }).map((el) => el.dataset["testid"]);
+    expect([named, outcomes]).toEqual([
+      ["fe-provider", "fe-next-pass", "fe-next-changes"],
+      ["fe-outcome-pass", "fe-outcome-changes"],
+    ]);
+  });
+
+  it("Given review's station panel When its prompt is edited Then the prompt's text box is named", async () => {
+    // Given
+    await editOldCore();
+    fireEvent.click(screen.getByTestId("station-review"));
+
+    // When
+    fireEvent.click(await screen.findByTestId("fe-prompt-edit"));
+
+    // Then
+    expect(screen.getByRole("textbox", { name: "Prompt" }).dataset["testid"]).toBe("fe-prompt-text");
+  });
+
+  it("Given review's station panel When the Raw tab is opened Then the file's text box is named", async () => {
+    // Given
+    await editOldCore();
+    fireEvent.click(screen.getByTestId("station-review"));
+
+    // When
+    fireEvent.click(await screen.findByTestId("fe-tab-raw"));
+
+    // Then
+    expect(screen.getByRole("textbox", { name: "Station file" }).dataset["testid"]).toBe("fe-raw");
+  });
+
+  it("Given core's floor in edit mode When the wait station spec_review is opened Then its waits_for select is named", async () => {
+    // Given
+    await editOldCore();
+
+    // When
+    fireEvent.click(screen.getByTestId("station-spec_review"));
+    await screen.findByTestId("fe-properties");
+
+    // Then
+    expect(screen.getByRole("combobox", { name: "waits_for" }).dataset["testid"]).toBe("fe-waits_for");
+  });
 });

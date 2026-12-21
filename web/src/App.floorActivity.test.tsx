@@ -186,8 +186,8 @@ describe("Activity across floors", () => {
     // Then
     await waitFor(() => expect(screen.getAllByTestId("activity-row")).toHaveLength(1));
     expect(window.location.hash).toBe(SEARCHED_57);
-    expect(screen.getByTestId("activity-floor").getAttribute("aria-label")).toBe("Floor: bugs");
-    expect(screen.getByTestId("activity-event").getAttribute("aria-label")).toBe("Event: 2 kinds");
+    expect(screen.getByTestId("activity-floor").getAttribute("aria-label")).toBe("Floor bugs");
+    expect(screen.getByTestId("activity-event").getAttribute("aria-label")).toBe("Event 2 kinds");
     expect(screen.getByTestId("activity-period").getAttribute("aria-label")).toBe("Period: 30d");
     expect(screen.getByTestId<HTMLInputElement>("activity-search").value).toBe("crash");
     expect(screen.queryByTestId("breadcrumb")).toBeNull();
@@ -416,7 +416,7 @@ describe("Activity across floors", () => {
     expect(screen.getByTestId("activity-event-menu")).toBeTruthy();
     expect(screen.getByTestId("activity-event-fail").getAttribute("aria-checked")).toBe("true");
     expect(screen.getByTestId("activity-event-need").getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByTestId("activity-event").getAttribute("aria-label")).toBe("Event: 2 kinds");
+    expect(screen.getByTestId("activity-event").getAttribute("aria-label")).toBe("Event 2 kinds");
   });
 
   const kindsShown = () => screen.queryAllByTestId("activity-row").map((r) => r.querySelector(".dot")!.className.replace("dot dot-", ""));
@@ -482,7 +482,7 @@ describe("Activity across floors", () => {
     // Then
     await waitFor(() => expect(window.location.hash).toBe("#activity/event-menu"));
     expect(screen.getByTestId("activity-event-fail").getAttribute("aria-checked")).toBe("false");
-    expect(screen.getByTestId("activity-event").getAttribute("aria-label")).toBe("Event: All");
+    expect(screen.getByTestId("activity-event").getAttribute("aria-label")).toBe("Event All");
   });
 
   it("Given the route #activity/floor-menu When the Event button is clicked Then the hash is #activity/event-menu and only the event menu is open", async () => {
