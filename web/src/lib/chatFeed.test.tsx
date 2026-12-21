@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createApi, type AgentResult, type Api, type Fetcher } from "../api";
+import { createApi, type AgentResult, type Fetcher } from "../api";
 import type { StreamFactory } from "./feed";
 import type { RunEntryWire, RunWire } from "../types";
 import { askedOf, chatEventsOf, sendReply, useChatEvents } from "./chatFeed";
@@ -121,7 +121,7 @@ describe("chatEventsOf", () => {
 
 function fakeApi(answers: AgentResult[]) {
   const getAgent = vi.fn(() => Promise.resolve(answers[Math.min(getAgent.mock.calls.length - 1, answers.length - 1)]!));
-  return { api: { getAgent } as unknown as Api, getAgent };
+  return { api: { ...createApi(vi.fn<Fetcher>()), getAgent }, getAgent };
 }
 
 beforeEach(() => {

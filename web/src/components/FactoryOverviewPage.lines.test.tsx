@@ -1,26 +1,38 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
+import type { Fetcher } from "../api";
 import { stationFiles } from "../fixtures/oldDefinitions";
 import { FactoryOverviewPage } from "./FactoryOverviewPage";
 import { apiOf, setupOverview, station, worldSnapshot } from "./FactoryOverviewPage.testkit";
 
 type SentLine = { c: unknown; a0: { side: unknown; t: number }; a1: unknown };
+const sentBody = (init?: RequestInit): unknown => {
+  if (typeof init?.body !== "string") throw new Error("the request has no JSON body");
+  return JSON.parse(init.body);
+};
+const sentLineOf = (init?: RequestInit): SentLine => {
+  const line = sentBody(init);
+  if (typeof line !== "object" || line === null || !("c" in line) || !("a1" in line) || !("a0" in line)) throw new Error("the request is not a line");
+  const { a0 } = line;
+  if (typeof a0 !== "object" || a0 === null || !("side" in a0) || !("t" in a0) || typeof a0.t !== "number") throw new Error("the line has no a0 end");
+  return { c: line.c, a0: { side: a0.side, t: a0.t }, a1: line.a1 };
+};
 
 setupOverview();
 
 describe("Factory overview line dragging", () => {
   const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
-  const puts = (fetcher: typeof fetch) =>
-    vi.mocked(fetcher).mock.calls.filter(([, init]) => init?.method === "PUT");
+  const puts = (fetcher: Mock<Fetcher>) =>
+    fetcher.mock.calls.filter(([, init]) => init?.method === "PUT");
   const fetcherWith = (putStatuses: number[], layout: unknown = { pos: {}, lines: {} }) => {
     let call = 0;
-    return vi.fn((url: string, init?: RequestInit) => {
+    return vi.fn<Fetcher>((url: string, init?: RequestInit) => {
       if (init?.method === "PUT") return json({}, putStatuses[Math.min(call++, putStatuses.length - 1)]);
       return url.endsWith("/layout") ? json(layout) : json(stationFiles("core")!);
-    }) as unknown as typeof fetch;
+    });
   };
   const fetcher200 = () => fetcherWith([200]);
-  const mountSelected = async (fetcher: typeof fetch) => {
+  const mountSelected = async (fetcher: Fetcher) => {
     render(<FactoryOverviewPage snapshot={worldSnapshot(["overview"])} onSelect={vi.fn()} factoryKey="core" factoryName="Core" api={apiOf(fetcher)} />);
     fireEvent.click(screen.getByTestId("edit-floor"));
     await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-add").disabled).toBe(false));
@@ -29,7 +41,7 @@ describe("Factory overview line dragging", () => {
   const handle = (id: string) => screen.getByTestId(`fe-line-handle-${id}`);
   const edgeD = () => document.querySelector("svg.edges path[data-edge='merge>build']")!.getAttribute("d");
   const resetLine = () => screen.getByTestId<HTMLButtonElement>("fe-reset-line");
-  const sentLine = (fetcher: typeof fetch) => JSON.parse(puts(fetcher)[0]![1]!.body as string) as SentLine;
+  const sentLine = (fetcher: Mock<Fetcher>) => sentLineOf(puts(fetcher)[0]![1]);
   const drag = (id: string, dx: number, dy: number) => {
     fireEvent.mouseDown(handle(id), { button: 0, clientX: 100, clientY: 100 });
     fireEvent.mouseMove(window, { clientX: 100 + dx, clientY: 100 + dy });
@@ -279,8 +291,8 @@ describe("Factory overview line resetting", () => {
   const SHAPED = { c: [[355, 500], [950, 500], [950, 251]], a0: { side: "b", t: 0.5 }, a1: { side: "r", t: 0.5 } };
   const AUTOMATIC = "M355,282 L355,470 L950,470 L950,251 L910,251";
   const SHAPED_D = "M355,282 L355,500 L950,500 L950,251 L910,251";
-  const calls = (fetcher: typeof fetch, method: string) =>
-    vi.mocked(fetcher).mock.calls.filter(([, init]) => init?.method === method);
+  const calls = (fetcher: Mock<Fetcher>, method: string) =>
+    fetcher.mock.calls.filter(([, init]) => init?.method === method);
   const server = (
     lines: Record<string, unknown>,
     deleteStatus = 200,
@@ -288,11 +300,11 @@ describe("Factory overview line resetting", () => {
   ) => {
     const stored = { ...lines };
     let put = 0;
-    const fetcher = vi.fn((url: string, init?: RequestInit) => {
+    const fetcher = vi.fn<Fetcher>((url: string, init?: RequestInit) => {
       const edge = url.includes("/layout/lines/") ? decodeURIComponent(url.split("/layout/lines/")[1]!) : null;
       if (init?.method === "PUT" && edge) {
         const status = putStatuses[Math.min(put++, putStatuses.length - 1)]!;
-        if (status === 200) stored[edge] = JSON.parse(init.body as string);
+        if (status === 200) stored[edge] = sentBody(init);
         return json({}, status);
       }
       if (init?.method === "DELETE" && edge) {
@@ -300,10 +312,10 @@ describe("Factory overview line resetting", () => {
         return json({}, deleteStatus);
       }
       return url.endsWith("/layout") ? json({ pos, lines: stored }) : json(stationFiles("core")!);
-    }) as unknown as typeof fetch;
+    });
     return fetcher;
   };
-  const mountSelected = async (fetcher: typeof fetch) => {
+  const mountSelected = async (fetcher: Fetcher) => {
     render(<FactoryOverviewPage snapshot={worldSnapshot(["overview"])} onSelect={vi.fn()} factoryKey="core" factoryName="Core" api={apiOf(fetcher)} />);
     fireEvent.click(screen.getByTestId("edit-floor"));
     await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-add").disabled).toBe(false));
@@ -312,7 +324,7 @@ describe("Factory overview line resetting", () => {
   const handle = (id: string) => screen.getByTestId(`fe-line-handle-${id}`);
   const edgeD = () => document.querySelector("svg.edges path[data-edge='merge>build']")!.getAttribute("d");
   const resetLine = () => screen.getByTestId<HTMLButtonElement>("fe-reset-line");
-  const sent = (fetcher: typeof fetch) => JSON.parse(calls(fetcher, "PUT")[0]![1]!.body as string) as SentLine;
+  const sent = (fetcher: Mock<Fetcher>) => sentLineOf(calls(fetcher, "PUT")[0]![1]);
   const BUILD_REVIEW = { c: [[835, 520], [595, 520]], a0: { side: "b", t: 0.5 }, a1: { side: "b", t: 0.5 } };
   const BUILD_REVIEW_D = "M835,282 L835,520 L595,520 L595,282";
   const buildReviewD = () => document.querySelector("svg.edges path[data-edge='build>review']")!.getAttribute("d");

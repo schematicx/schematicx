@@ -1,6 +1,6 @@
 import { createApi, type Api } from "../api";
 import type { Stream, StreamFactory } from "../lib/feed";
-import { strictFetch, type Answer, type RouteTable, type SentRequest } from "../lib/strictFetch";
+import { sentBody, strictFetch, type Answer, type RouteTable, type SentRequest } from "../lib/strictFetch";
 import type { Route } from "../router";
 import type {
   AgentWire,
@@ -288,8 +288,8 @@ function definitionAnswers(route: Route): RouteTable {
   return Object.fromEntries(
     FACTORIES.flatMap((factory): [string, RouteTable[string]][] => {
       const files = FACTORY_STATIONS[factory.key]!;
-      const edits = ({ body }: SentRequest): Answer => {
-        const { dryRun } = body as EditRequest;
+      const edits = (request: SentRequest): Answer => {
+        const { dryRun } = sentBody<EditRequest>(request);
         if (dryRun) return { status: 200, body: { key: factory.key, problems: route.params['draft'] === "problems" ? DRAFT_PROBLEMS : [] } };
         if (route.flags.has("refusal")) return { status: 422, body: { key: factory.key, problems: SAVE_PROBLEMS } };
         if (files.saveBy === "folder") return { status: 200, body: { key: factory.key, problems: [] } };
@@ -325,8 +325,9 @@ function layoutAnswers(route: Route): RouteTable {
         [`GET ${path}`, () => ({ status: 200, body: stored.get(factory.key) })],
         [
           `PUT ${path}`,
-          ({ body }) => {
-            stored.set(factory.key, body as FactoryLayout);
+          (request) => {
+            const body = sentBody<FactoryLayout>(request);
+            stored.set(factory.key, body);
             return { status: 200, body };
           },
         ],
@@ -339,18 +340,18 @@ function layoutAnswers(route: Route): RouteTable {
         ],
         ...FACTORY_GRAPHS[factory.key]!.stations.map(({ name }): [string, RouteTable[string]] => [
           `PUT ${path}/pos/${encodeURIComponent(name)}`,
-          ({ body }) => {
+          (request) => {
             const { pos, lines } = stored.get(factory.key)!;
-            const next = { pos: { ...pos, [name]: body as [number, number] }, lines };
+            const next = { pos: { ...pos, [name]: sentBody<[number, number]>(request) }, lines };
             stored.set(factory.key, next);
             return { status: 200, body: next };
           },
         ]),
         ...FACTORY_GRAPHS[factory.key]!.edges.map(({ from, to }): [string, RouteTable[string]] => [
           `PUT ${path}/lines/${encodeURIComponent(`${from}>${to}`)}`,
-          ({ body }) => {
+          (request) => {
             const { pos, lines } = stored.get(factory.key)!;
-            const next = { pos, lines: { ...lines, [`${from}>${to}`]: body as LineShape } };
+            const next = { pos, lines: { ...lines, [`${from}>${to}`]: sentBody<LineShape>(request) } };
             stored.set(factory.key, next);
             return { status: 200, body: next };
           },

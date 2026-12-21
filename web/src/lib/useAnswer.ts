@@ -25,6 +25,7 @@ export function useAnswer<R extends { kind: string }>(load: () => Promise<R>, { 
             return;
           }
           setOffline(false);
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- TypeScript does not narrow a generic R by its kind
           setAnswer(result as Exclude<R, { kind: "offline" }>);
           if (poll) retry = setTimeout(attempt, POLL_INTERVAL_MS);
         },

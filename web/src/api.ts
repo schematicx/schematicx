@@ -3,6 +3,7 @@ import { deleteLine, fetchFactoryLayout, resetFactoryLayout, saveLine, saveStati
 import { browserEventStreams, browserStreams, followFactory, openFeed, type EventStreamFactory, type Follow, type StreamFactory } from "./lib/feed";
 import { retryItem, type RetryResult as ItemRetryResult } from "./lib/retry";
 import { toUsage, type Usage } from "./lib/usage";
+import { readJson } from "./lib/wireJson";
 import { toWorkItemDetail, toWorkItemSummary } from "./lib/workItems";
 import type {
   ActivityResponse,
@@ -151,7 +152,7 @@ export class UnexpectedResponseError extends Error {
 }
 
 function isLockedBody(body: unknown): body is SignInLocked {
-  return typeof body === "object" && body !== null && typeof (body as SignInLocked).retryAfterMinutes === "number";
+  return typeof body === "object" && body !== null && "retryAfterMinutes" in body && typeof body.retryAfterMinutes === "number";
 }
 
 // fetch rejects with a TypeError only when the request never got an answer.
@@ -247,7 +248,7 @@ export function createApi(
       const res = await send(fetcher, "/api/work-items");
       if (res === "offline") return { kind: "offline" };
       if (res.status !== 200) throw new UnexpectedResponseError("GET /api/work-items", res.status);
-      return { kind: "ok", list: toWorkItemList((await res.json()) as WorkItemsResponse) };
+      return { kind: "ok", list: toWorkItemList(await readJson<WorkItemsResponse>(res)) };
     },
 
     /**
@@ -257,7 +258,7 @@ export function createApi(
       const res = await send(fetcher, "/api/factories");
       if (res === "offline") return { kind: "offline" };
       if (res.status !== 200) throw new UnexpectedResponseError("GET /api/factories", res.status);
-      return { kind: "ok", factories: (await res.json()) as FactoryWire[] };
+      return { kind: "ok", factories: await readJson<FactoryWire[]>(res) };
     },
 
     /**
@@ -270,7 +271,7 @@ export function createApi(
       if (res === "offline") return { kind: "offline" };
       if (res.status === 404) return { kind: "not-found" };
       if (res.status !== 200) throw new UnexpectedResponseError(`GET ${path}`, res.status);
-      const body = (await res.json()) as FactoryMapResponse;
+      const body = await readJson<FactoryMapResponse>(res);
       return {
         kind: "ok",
         map: {
@@ -331,7 +332,7 @@ export function createApi(
       if (res === "offline") return { kind: "offline" };
       if (res.status === 404) return { kind: "not-found" };
       if (res.status !== 200) throw new UnexpectedResponseError(`GET ${path}`, res.status);
-      return { kind: "ok", files: (await res.json()) as FactoryStationsResponse };
+      return { kind: "ok", files: await readJson<FactoryStationsResponse>(res) };
     },
 
     /** POST /api/factories/{key}/edits with `dryRun: true`: 200 `{ key, problems }`, the loader's faults; writes nothing. */
@@ -339,7 +340,7 @@ export function createApi(
       const res = await postEdit(fetcher, key, edit, true);
       if (res === "offline") return { kind: "offline" };
       if (res.status !== 200) throw new UnexpectedResponseError(`POST ${editsPath(key)}`, res.status);
-      return { kind: "ok", problems: ((await res.json()) as EditResponse).problems };
+      return { kind: "ok", problems: (await readJson<EditResponse>(res)).problems };
     },
 
     /**
@@ -349,15 +350,12 @@ export function createApi(
     async saveEdit(key, edit) {
       const res = await postEdit(fetcher, key, edit, false);
       if (res === "offline") return { kind: "offline" };
-      const body: unknown = await res.json().catch(() => null);
+      const body = await readJson<EditResponse | null>(res).catch(() => null);
       if (res.status === 200) return { kind: "saved" };
-      if (res.status === 201) {
-        const opened = body as EditResponse;
-        if (typeof opened.pullRequest === "number" && typeof opened.url === "string") {
-          return { kind: "opened", pullRequest: opened.pullRequest, url: opened.url };
-        }
+      if (res.status === 201 && typeof body?.pullRequest === "number" && typeof body.url === "string") {
+        return { kind: "opened", pullRequest: body.pullRequest, url: body.url };
       }
-      if (res.status === 422) return { kind: "problems", problems: (body as EditResponse).problems };
+      if (res.status === 422 && body !== null) return { kind: "problems", problems: body.problems };
       const message = errorMessage(body);
       if (message !== null) return { kind: "refused", message };
       throw new UnexpectedResponseError(`POST ${editsPath(key)}`, res.status);
@@ -373,7 +371,7 @@ export function createApi(
       if (res === "offline") return { kind: "offline" };
       if (res.status === 404) return { kind: "not-found" };
       if (res.status !== 200) throw new UnexpectedResponseError(`GET ${path}`, res.status);
-      const body = (await res.json()) as WorkItemDetailResponse;
+      const body = await readJson<WorkItemDetailResponse>(res);
       return { kind: "ok", item: toWorkItemDetail(body), seq: body.seq, wire: body };
     },
 
@@ -387,7 +385,7 @@ export function createApi(
       if (res === "offline") return { kind: "offline" };
       if (res.status === 404) return { kind: "not-found" };
       if (res.status !== 200) throw new UnexpectedResponseError(`GET ${path}`, res.status);
-      return { kind: "ok", run: (await res.json()) as AgentResponse };
+      return { kind: "ok", run: await readJson<AgentResponse>(res) };
     },
 
     /**
@@ -408,7 +406,7 @@ export function createApi(
       const res = await send(fetcher, `/api/activity${query}`);
       if (res === "offline") return { kind: "offline" };
       if (res.status !== 200) return { kind: "refused" };
-      return { kind: "ok", activity: (await res.json()) as ActivityResponse };
+      return { kind: "ok", activity: await readJson<ActivityResponse>(res) };
     },
 
     /** POST /api/work-items/{id}/retry: 204 the work item's failed station runs again. */

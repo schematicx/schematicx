@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi, type Mock } from "vitest";
+import type { Fetcher } from "../api";
 import { CORE_LAYOUT } from "../fixtures/oldFloors";
 import { stationMap } from "../lib/stationMap";
 import type { StationFiles } from "../issueTypes";
@@ -9,8 +10,8 @@ import { apiOf, files, mountEditable, nothingStored, respond, setupEditable, set
 setupOverview();
 
 describe("Factory overview edit mode", () => {
-  const filesRequests = (fetcher: typeof fetch) =>
-    (fetcher as unknown as Mock).mock.calls.filter(([url]) => !String(url).endsWith("/layout"));
+  const filesRequests = (fetcher: Mock<Fetcher>) =>
+    fetcher.mock.calls.filter(([url]) => !url.endsWith("/layout"));
 
   setupEditable();
 
@@ -62,7 +63,7 @@ describe("Factory overview edit mode", () => {
     // Given
     const onBuilding = vi.fn();
     render(
-      <FactoryOverviewPage snapshot={worldSnapshot(["overview"])} onSelect={vi.fn()} factoryKey="core" factoryName="Core" api={apiOf(vi.fn(() => respond(files())) as unknown as typeof fetch)} onBuilding={onBuilding} />,
+      <FactoryOverviewPage snapshot={worldSnapshot(["overview"])} onSelect={vi.fn()} factoryKey="core" factoryName="Core" api={apiOf(vi.fn<Fetcher>(() => respond(files())))} onBuilding={onBuilding} />,
     );
     fireEvent.click(screen.getByTestId("edit-floor"));
 
@@ -89,15 +90,15 @@ describe("Factory overview edit mode", () => {
   });
 
   const mountWithSavedLayout = (deleteStatus = 200) => {
-    const fetcher = vi.fn((url: string, init?: RequestInit) => {
+    const fetcher = vi.fn<Fetcher>((url: string, init?: RequestInit) => {
       if (init?.method === "DELETE") return Promise.resolve(new Response("{}", { status: deleteStatus }));
       return url.endsWith("/layout") ? respond(CORE_LAYOUT) : respond(files());
-    }) as unknown as typeof fetch;
+    });
     render(<FactoryOverviewPage snapshot={worldSnapshot(["overview"])} onSelect={vi.fn()} factoryKey="core" factoryName="Core" api={apiOf(fetcher)} />);
     return fetcher;
   };
-  const deletes = (fetcher: typeof fetch) =>
-    (fetcher as unknown as Mock).mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "DELETE");
+  const deletes = (fetcher: Mock<Fetcher>) =>
+    fetcher.mock.calls.filter(([, init]) => init?.method === "DELETE");
 
   it("Given edit mode When the toolbar is read Then Reset layout and the map hint are shown", () => {
     // Given
@@ -342,7 +343,7 @@ describe("Factory overview edit mode", () => {
 
   it("Given an untouched draft When edit mode is entered Then the changes count reads 0 stations changed", async () => {
     // Given
-    const fetcher = vi.fn(() => respond(files())) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>(() => respond(files()));
     mountEditable(fetcher);
 
     // When
@@ -417,7 +418,7 @@ describe("Factory overview edit mode", () => {
 
   it("Given a draft with no problems When edit mode has loaded Then there is no problems button", async () => {
     // Given
-    const fetcher = vi.fn(() => respond(files())) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>(() => respond(files()));
     mountEditable(fetcher);
 
     // When
@@ -446,7 +447,7 @@ describe("Factory overview edit mode", () => {
   it("Given the hash /edit without draft=add When the files load Then no station is added and 0 stations changed shows", async () => {
     // Given
     window.location.hash = "#overview/factory=core/edit";
-    const fetcher = vi.fn(() => respond(files())) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>(() => respond(files()));
 
     // When
     mountEditable(fetcher);
@@ -459,10 +460,10 @@ describe("Factory overview edit mode", () => {
 
   it("Given station files that fail to load with a plain string When Edit floor is clicked Then fe-error shows that string", async () => {
     // Given
-    const fetcher = vi.fn((url: string) =>
+    const fetcher = vi.fn<Fetcher>((url: string) =>
       // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- the case under test is a rejection with a plain string
       url.endsWith("/layout") ? respond(CORE_LAYOUT) : Promise.reject("files unavailable"),
-    ) as unknown as typeof fetch;
+    );
     mountEditable(fetcher);
 
     // When
@@ -474,9 +475,9 @@ describe("Factory overview edit mode", () => {
 
   it("Given station files that answer 500 When Edit floor is clicked Then fe-error shows the load error's message", async () => {
     // Given
-    const fetcher = vi.fn((url: string) =>
+    const fetcher = vi.fn<Fetcher>((url: string) =>
       url.endsWith("/layout") ? respond(CORE_LAYOUT) : Promise.resolve(new Response("", { status: 500 })),
-    ) as unknown as typeof fetch;
+    );
     mountEditable(fetcher);
 
     // When
@@ -488,7 +489,7 @@ describe("Factory overview edit mode", () => {
 
   it("Given station files still loading When + Add is clicked Then no station is added", () => {
     // Given
-    const fetcher = vi.fn((url: string) => (url.endsWith("/layout") ? respond(CORE_LAYOUT) : new Promise<Response>(() => {}))) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>((url: string) => (url.endsWith("/layout") ? respond(CORE_LAYOUT) : new Promise<Response>(() => {})));
     mountEditable(fetcher);
     fireEvent.click(screen.getByTestId("edit-floor"));
 
@@ -543,7 +544,7 @@ describe("Factory overview edit mode", () => {
     const first = files();
     const second: StationFiles = { ...first, stations: first.stations.map((s, i) => (i === 0 ? { ...s, raw: `${s.raw}changed upstream\n` } : s)) };
     let filesCalls = 0;
-    const fetcher = vi.fn((url: string) => (url.endsWith("/layout") ? respond(CORE_LAYOUT) : respond(filesCalls++ === 0 ? first : second))) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>((url: string) => (url.endsWith("/layout") ? respond(CORE_LAYOUT) : respond(filesCalls++ === 0 ? first : second)));
     mountEditable(fetcher);
     fireEvent.click(screen.getByTestId("edit-floor"));
     await waitFor(() => expect(filesRequests(fetcher)).toHaveLength(1));
@@ -572,7 +573,7 @@ describe("Factory overview edit mode", () => {
   it("Given the minimal floor in edit mode When the address changes to #overview/factory=core/edit Then core opens in edit mode", () => {
     // Given
     window.location.hash = "#overview/factory=minimal/edit";
-    const fetcher = vi.fn(() => respond(files())) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>(() => respond(files()));
     const page = (key: string, name: string) => (
       <FactoryOverviewPage snapshot={worldSnapshot(["overview"])} onSelect={vi.fn()} factoryKey={key} factoryName={name} api={apiOf(fetcher)} />
     );
@@ -589,7 +590,7 @@ describe("Factory overview edit mode", () => {
   it("Given the core floor in edit mode When the address changes to #overview/factory=minimal Then minimal opens in view mode", () => {
     // Given
     window.location.hash = "#overview/factory=core/edit";
-    const fetcher = vi.fn(() => respond(files())) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>(() => respond(files()));
     const page = (key: string, name: string) => (
       <FactoryOverviewPage snapshot={worldSnapshot(["overview"])} onSelect={vi.fn()} factoryKey={key} factoryName={name} api={apiOf(fetcher)} />
     );

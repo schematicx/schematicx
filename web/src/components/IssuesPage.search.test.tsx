@@ -289,7 +289,7 @@ describe("IssuesPage", () => {
       // Given
       show(SET);
       openMenu();
-      (document.activeElement as HTMLElement | null)?.blur();
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 
       // When
       fireEvent.keyDown(document.body, { key: "Escape" });

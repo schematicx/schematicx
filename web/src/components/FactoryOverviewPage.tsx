@@ -39,7 +39,7 @@ interface Props {
   onBuilding?: () => void;
 }
 
-const copyOf = (files: StationFiles): StationFiles => JSON.parse(JSON.stringify(files)) as StationFiles;
+const copyOf = (files: StationFiles): StationFiles => structuredClone(files);
 
 // The station, zoom and edit state a route names for this factory, so a direct link opens them.
 function bootRoute(factoryKey: string): {
@@ -381,8 +381,8 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey && !e.metaKey) {
         // A plain wheel or trackpad scroll over the map pans it; over a toolbar or the station panel it scrolls that as usual.
-        const target = e.target as HTMLElement;
-        if (target !== canvas && !target.closest(".map")) return;
+        const target = e.target;
+        if (!(target instanceof Element) || (target !== canvas && !target.closest(".map"))) return;
         e.preventDefault();
         setView((v) => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }));
         return;
@@ -405,8 +405,8 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   useEffect(() => () => stopPan.current?.(), []);
   const startPan = (e: ReactMouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
-    const target = e.target as HTMLElement;
-    if (target.closest(".station")) return;
+    const target = e.target;
+    if (!(target instanceof Element) || target.closest(".station")) return;
     if (target !== e.currentTarget && !target.closest(".map")) return;
     if (!target.closest(".fe-line-hit, .edge-label, .lo-h")) setSelectedLine(null);
     stopPan.current?.();
@@ -555,6 +555,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
       },
     );
   };
+  const resetEndOnDoubleClick = (which: "a0" | "a1") => () => resetHandleEnd(which);
   const resetHandleEnd = (which: "a0" | "a1") => {
     const source = lineArrow ? map.cards.find((c) => c.name === lineArrow.from) : undefined;
     if (!lineArrow || !lineTarget || !source) return;
@@ -969,7 +970,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
               title={h.kind === "seg" ? HANDLE_TITLE_SEG : HANDLE_TITLE_END}
               style={{ left: h.x, top: h.y }}
               onMouseDown={(e) => startHandleDrag(e, h)}
-              onDoubleClick={h.kind === "seg" ? undefined : () => resetHandleEnd(h.kind as "a0" | "a1")}
+              onDoubleClick={h.kind === "seg" ? undefined : resetEndOnDoubleClick(h.kind)}
             />
           ))}
         </div>

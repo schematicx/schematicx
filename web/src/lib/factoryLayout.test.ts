@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { createApi } from "../api";
+import { createApi, type Fetcher } from "../api";
 import { CORE_LAYOUT } from "../fixtures/oldFloors";
 import { deleteLine, fetchFactoryLayout, layoutFrom, resetFactoryLayout, saveLine, saveStationPosition } from "./factoryLayout";
 
-const answer = (body: unknown, status = 200) => vi.fn(() => Promise.resolve(new Response(JSON.stringify(body), { status }))) as unknown as typeof fetch;
+const answer = (body: unknown, status = 200) => vi.fn<Fetcher>(() => Promise.resolve(new Response(JSON.stringify(body), { status })));
 const sentBody = (init: RequestInit | undefined) => (typeof init?.body === "string" ? init.body : "");
 
 describe("saveStationPosition", () => {
@@ -35,7 +35,7 @@ describe("saveStationPosition", () => {
 
   it("Given a request that throws When saved Then it reports failure without throwing", async () => {
     // Given
-    const fetcher = vi.fn(() => Promise.reject(new Error("offline"))) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>(() => Promise.reject(new Error("offline")));
 
     // When
     const ok = await saveStationPosition("core", "fix", 1, 2, fetcher);
@@ -100,7 +100,7 @@ describe("saveLine", () => {
 
   it("Given a request that throws When a line is saved Then it reports failure without throwing", async () => {
     // Given
-    const fetcher = vi.fn(() => Promise.reject(new Error("offline"))) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>(() => Promise.reject(new Error("offline")));
 
     // When
     const ok = await saveLine("core", "merge>build", line, fetcher);
@@ -138,7 +138,7 @@ describe("deleteLine", () => {
 
   it("Given a request that throws When a line is deleted Then it reports failure without throwing", async () => {
     // Given
-    const fetcher = vi.fn(() => Promise.reject(new Error("offline"))) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>(() => Promise.reject(new Error("offline")));
 
     // When
     const ok = await deleteLine("core", "merge>build", fetcher);
@@ -176,7 +176,7 @@ describe("resetFactoryLayout", () => {
 
   it("Given a request that throws When reset Then it reports failure without throwing", async () => {
     // Given
-    const fetcher = vi.fn(() => Promise.reject(new Error("offline"))) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>(() => Promise.reject(new Error("offline")));
 
     // When
     const ok = await resetFactoryLayout("core", fetcher);
@@ -233,7 +233,7 @@ describe("fetchFactoryLayout", () => {
 
   it("Given a request that fails When fetched Then there is no layout and nothing is thrown", async () => {
     // Given
-    const fetcher = vi.fn(() => Promise.reject(new Error("offline"))) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>(() => Promise.reject(new Error("offline")));
 
     // When
     const layout = await fetchFactoryLayout("core", fetcher);
@@ -378,7 +378,7 @@ describe("request encoding", () => {
 describe("fetchFactoryLayout failures", () => {
   it("Given a body that is not JSON When fetched Then there is no layout", async () => {
     // Given
-    const fetcher = vi.fn(() => Promise.resolve(new Response("not json", { status: 200 }))) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>(() => Promise.resolve(new Response("not json", { status: 200 })));
 
     // When
     const layout = await fetchFactoryLayout("core", fetcher);

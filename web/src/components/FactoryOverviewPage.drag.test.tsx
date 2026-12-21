@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
+import type { Fetcher } from "../api";
 import { stationFiles } from "../fixtures/oldDefinitions";
 import type { FloorSnapshot } from "../issueTypes";
 import { FactoryOverviewPage } from "./FactoryOverviewPage";
@@ -9,17 +10,17 @@ setupOverview();
 
 describe("Factory overview station dragging", () => {
   const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
-  const puts = (fetcher: typeof fetch) =>
-    vi.mocked(fetcher).mock.calls.filter(([, init]) => init?.method === "PUT");
+  const puts = (fetcher: Mock<Fetcher>) =>
+    fetcher.mock.calls.filter(([, init]) => init?.method === "PUT");
   const fetcherWith = (putStatuses: number[]) => {
     let call = 0;
-    return vi.fn((url: string, init?: RequestInit) => {
+    return vi.fn<Fetcher>((url: string, init?: RequestInit) => {
       if (init?.method === "PUT") return json({}, putStatuses[Math.min(call++, putStatuses.length - 1)]);
       if (init?.method === "DELETE") return json({});
       return url.endsWith("/layout") ? json({ pos: {}, lines: {} }) : json(stationFiles("core")!);
-    }) as unknown as typeof fetch;
+    });
   };
-  const mountDrag = (fetcher: typeof fetch, editing: boolean) => {
+  const mountDrag = (fetcher: Fetcher, editing: boolean) => {
     render(<FactoryOverviewPage snapshot={worldSnapshot(["overview"])} onSelect={vi.fn()} factoryKey="core" factoryName="Core" api={apiOf(fetcher)} />);
     if (editing) fireEvent.click(screen.getByTestId("edit-floor"));
   };
@@ -218,7 +219,7 @@ describe("Factory overview station dragging", () => {
       const live = base();
       return { ...live, stations: [...live.stations, { name: "station-1", title: "Station 1", agent: true }] };
     };
-    const mountWithDraftStation = async (fetcher: typeof fetch) => {
+    const mountWithDraftStation = async (fetcher: Fetcher) => {
       const view = render(<FactoryOverviewPage snapshot={base()} onSelect={vi.fn()} factoryKey="core" factoryName="Core" api={apiOf(fetcher)} />);
       fireEvent.click(screen.getByTestId("edit-floor"));
       await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-add").disabled).toBe(false));
@@ -228,7 +229,10 @@ describe("Factory overview station dragging", () => {
       return again;
     };
 
-    const keptPositions = () => (JSON.parse(localStorage.getItem("factoryDraft.core")!) as { positions: unknown }).positions;
+    const keptPositions = (): unknown => {
+      const kept: unknown = JSON.parse(localStorage.getItem("factoryDraft.core")!);
+      return typeof kept === "object" && kept !== null && "positions" in kept ? kept.positions : undefined;
+    };
 
     it("Given an added station dragged 60px right and 30px down When the page is rendered again in edit mode Then its card is at the dragged spot", async () => {
       // Given

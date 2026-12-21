@@ -1,4 +1,4 @@
-import type { Answer, RouteTable } from "../lib/strictFetch";
+import { sentBody, type Answer, type RouteTable } from "../lib/strictFetch";
 import { parseStation } from "../lib/stationText";
 import { stationFiles } from "./oldDefinitions";
 import type { StationEdge, StationInfo, StationTrigger } from "../issueTypes";
@@ -477,8 +477,8 @@ function layoutRoutes(key: string, start: FactoryLayout): RouteTable {
   const entry = (request: { path: string }, under: string) => decodeURIComponent(request.path.slice(`${path}/${under}/`.length));
   const routes: RouteTable = {
     [`GET ${path}`]: () => ({ status: 200, body: stored }),
-    [`PUT ${path}`]: ({ body }) => {
-      stored = body as FactoryLayout;
+    [`PUT ${path}`]: (request) => {
+      stored = sentBody<FactoryLayout>(request);
       return { status: 200, body: stored };
     },
     [`DELETE ${path}`]: () => {
@@ -490,13 +490,13 @@ function layoutRoutes(key: string, start: FactoryLayout): RouteTable {
   const lines = FLOORS[key]!.edges.map((e) => `${e.from}>${e.to === FINAL.name ? "end" : e.to}`);
   for (const name of stations) {
     routes[`${prefix("PUT", "pos")}${encodeURIComponent(name)}`] = (request) => {
-      stored = { ...stored, pos: { ...stored.pos, [entry(request, "pos")]: request.body as [number, number] } };
+      stored = { ...stored, pos: { ...stored.pos, [entry(request, "pos")]: sentBody<[number, number]>(request) } };
       return { status: 200, body: stored };
     };
   }
   for (const line of lines) {
     routes[`${prefix("PUT", "lines")}${encodeURIComponent(line)}`] = (request) => {
-      stored = { ...stored, lines: { ...stored.lines, [entry(request, "lines")]: request.body as LineShape } };
+      stored = { ...stored, lines: { ...stored.lines, [entry(request, "lines")]: sentBody<LineShape>(request) } };
       return { status: 200, body: stored };
     };
     routes[`${prefix("DELETE", "lines")}${encodeURIComponent(line)}`] = (request) => {
@@ -528,8 +528,8 @@ function definitionRoutes(key: string): RouteTable {
   let opened = false;
   return {
     [`GET /api/factories/${key}/stations`]: { status: 200, body: files },
-    [`POST /api/factories/${key}/edits`]: ({ body }) => {
-      const edit = body as EditRequest;
+    [`POST /api/factories/${key}/edits`]: (request) => {
+      const edit = sentBody<EditRequest>(request);
       const problems = loaderProblems(edit);
       if (edit.dryRun) return { status: 200, body: { key, problems } };
       if (problems.length > 0) return { status: 422, body: { key, problems } };

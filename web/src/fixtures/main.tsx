@@ -47,7 +47,8 @@ function paste(input: HTMLInputElement, text: string) {
 }
 
 async function signInThroughTheDom() {
-  const input = (await whenRendered('[data-testid="token-input"]')) as HTMLInputElement;
+  const input = await whenRendered('[data-testid="token-input"]');
+  if (!(input instanceof HTMLInputElement)) throw new Error("the token field is not an input");
   paste(input, SAMPLE_PASTED_TOKEN);
   (await whenRendered('[data-testid="token-continue"]')).click();
 }

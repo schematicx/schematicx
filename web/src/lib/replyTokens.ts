@@ -187,7 +187,10 @@ function draftsOf(source: string, complete: boolean): Draft[] {
     if (fence !== null) {
       const [, marker = "", rest = ""] = FENCE.exec(line) ?? [];
       if (marker !== "" && rest.trim() === "" && marker.startsWith(fence.charAt(0)) && marker.length >= fence.length) fence = null;
-      else if (!arriving) (drafts[drafts.length - 1] as Extract<Draft, { kind: "code" }>).lines.push(line);
+      else if (!arriving) {
+        const code = drafts.at(-1);
+        if (code?.kind === "code") code.lines.push(line);
+      }
       return;
     }
     const opener = FENCE.exec(line);

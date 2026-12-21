@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
+import type { Fetcher } from "../api";
 import { addStation } from "../lib/draftMap";
 import { draftProblems } from "../lib/draftProblems";
 import { files, mountEditable, setupEditable, setupOverview } from "./FactoryOverviewPage.testkit";
@@ -11,9 +12,9 @@ describe("Factory overview edit mode", () => {
 
   describe("engine dry-run problems", () => {
     const EDITS = "/api/factories/core/edits";
-    const plain = (status: number, body: unknown) => Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(body) } as Response);
+    const plain = (status: number, body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status }));
     const engineFetcher = (dryRun: () => Promise<Response>) =>
-      vi.fn((url: string) => (url === EDITS ? dryRun() : plain(200, files()))) as unknown as typeof fetch;
+      vi.fn<Fetcher>((url: string) => (url === EDITS ? dryRun() : plain(200, files())));
     const answer = (problems: unknown[]) => () => plain(200, { key: "core", problems });
     // A fault as Go's loader names it: its file, its station when it is in a station's file, and the front-matter key.
     const fault = (station: string | null, key: string, message: string) => ({
@@ -22,7 +23,7 @@ describe("Factory overview edit mode", () => {
       key,
       message,
     });
-    const editCalls = (fetcher: typeof fetch) => (fetcher as unknown as ReturnType<typeof vi.fn>).mock.calls.filter(([url]) => url === EDITS);
+    const editCalls = (fetcher: Mock<Fetcher>) => fetcher.mock.calls.filter(([url]) => url === EDITS);
     const slow = { timeout: 3000 };
     const addedLocal = () => draftProblems(addStation(files(), "core"), "core");
 

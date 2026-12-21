@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import type { Fetcher } from "../api";
 import { stationFiles } from "../fixtures/oldDefinitions";
 import { updatePrompt, updateStation } from "../lib/draftMap";
 import { writeKeptDraft } from "../lib/draftStore";
@@ -19,7 +20,7 @@ describe("Factory overview edit mode", () => {
     };
     const limitField = () => screen.getByTestId<HTMLInputElement>("fe-time_limit");
     const changes = () => screen.getByTestId("fe-changes").textContent;
-    const filesFetcher = () => vi.fn((url: string) => respond(url.includes("/minimal/") ? stationFiles("minimal")! : files())) as unknown as typeof fetch;
+    const filesFetcher = () => vi.fn<Fetcher>((url: string) => respond(url.includes("/minimal/") ? stationFiles("minimal")! : files()));
 
     it("Given triage's time limit set to 25m and its prompt edited When the page is mounted again at triage's prompt-edit route Then 25m, the edited prompt and 1 station changed show", async () => {
       // Given
@@ -44,7 +45,7 @@ describe("Factory overview edit mode", () => {
 
     const upstreamFetcher = () => {
       let upstream = false;
-      const fetcher = vi.fn(() => respond(upstream ? updatePrompt(files(), "triage", EDITED_PROMPT) : files())) as unknown as typeof fetch;
+      const fetcher = vi.fn<Fetcher>(() => respond(upstream ? updatePrompt(files(), "triage", EDITED_PROMPT) : files()));
       return { fetcher, changeUpstream: () => (upstream = true) };
     };
 
@@ -61,7 +62,7 @@ describe("Factory overview edit mode", () => {
       fireEvent.click(screen.getByTestId("edit-floor"));
 
       // Then
-      await waitFor(() => expect((fetcher as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThanOrEqual(2));
+      await waitFor(() => expect(fetcher.mock.calls.length).toBeGreaterThanOrEqual(2));
       await waitFor(() => expect(changes()).toBe("0 stations changed"));
       expect(screen.queryByTestId("fe-draft-dropped")).toBeNull();
     });
@@ -88,7 +89,7 @@ describe("Factory overview edit mode", () => {
     it("Given a changed draft left by Done editing When Edit floor is clicked again and the files are still loading Then Open pull request is disabled", async () => {
       // Given
       let hold = false;
-      const fetcher = vi.fn(() => (hold ? new Promise<Response>(() => {}) : respond(files()))) as unknown as typeof fetch;
+      const fetcher = vi.fn<Fetcher>(() => (hold ? new Promise<Response>(() => {}) : respond(files())));
       mountEditable(fetcher);
       fireEvent.click(screen.getByTestId("edit-floor"));
       fireEvent.click(screen.getByTestId("station-triage"));

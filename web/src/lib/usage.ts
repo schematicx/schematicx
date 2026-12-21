@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Api } from "../api";
-import type { UsageFactoryWire, UsageResponse } from "../types";
+import type { MergedPullRequestWire, UsageFactoryWire } from "../types";
 
 /** A station as the page names it: its name in `tokens` and its title. */
 export interface StationInfo {
@@ -497,11 +497,11 @@ const isString = (value: unknown): value is string => typeof value === "string";
 const isNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const isNullOr = (value: unknown, is: (v: unknown) => boolean) => value === null || is(value);
 
-function isFactoryWire(value: unknown): boolean {
+function isFactoryWire(value: unknown): value is UsageFactoryWire {
   return isObject(value) && isString(value['key']) && isString(value['name']) && isString(value['letter']) && Array.isArray(value['stations']) && value['stations'].every(isString);
 }
 
-function isPullRequestWire(value: unknown): boolean {
+function isPullRequestWire(value: unknown): value is MergedPullRequestWire {
   return (
     isObject(value) &&
     isString(value['repo']) &&
@@ -519,12 +519,13 @@ function isPullRequestWire(value: unknown): boolean {
 
 /** The answer of `GET /api/usage` with each PR's `factory` as `floor` and `mergedAt` as epoch milliseconds; null when any part is not of that shape. */
 export function toUsage(body: unknown): Usage | null {
-  if (!isObject(body) || !Array.isArray(body['factories']) || !Array.isArray(body['pullRequests'])) return null;
-  if (!body['factories'].every(isFactoryWire) || !body['pullRequests'].every(isPullRequestWire)) return null;
-  const wire = body as unknown as UsageResponse;
-  const pullRequests = wire.pullRequests.map(({ factory, mergedAt, ...pr }) => ({ ...pr, floor: factory, mergedAt: Date.parse(mergedAt) }));
+  if (!isObject(body)) return null;
+  const { factories, pullRequests: wirePullRequests } = body;
+  if (!Array.isArray(factories) || !Array.isArray(wirePullRequests)) return null;
+  if (!factories.every(isFactoryWire) || !wirePullRequests.every(isPullRequestWire)) return null;
+  const pullRequests = wirePullRequests.map(({ factory, mergedAt, ...pr }) => ({ ...pr, floor: factory, mergedAt: Date.parse(mergedAt) }));
   if (pullRequests.some((pr) => Number.isNaN(pr.mergedAt))) return null;
-  return { factories: wire.factories, pullRequests };
+  return { factories, pullRequests };
 }
 
 // Loads the usage each time `active` turns true (the page is opened); a refused or unreadable answer keeps what was there.

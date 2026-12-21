@@ -175,7 +175,7 @@ describe("source line", () => {
     // Then
     const text = screen.getByTestId("ticket-source").textContent;
     expect(text).toBe("acme/web#7 · GitHub · opened by oc to x on 3 Nov");
-    expect(text).not.toMatch(/[\u202E\u0007‏]/);
+    expect(["\u202E", "\u0007", "\u200F"].filter((c) => text.includes(c))).toEqual([]);
   });
 });
 
@@ -240,7 +240,7 @@ describe("floor button", () => {
   });
 });
 
-const station = (name: string, title: string): StationInfo => ({ name, title } as StationInfo);
+const station = (name: string, title: string): StationInfo => ({ name, title, agent: true });
 
 const FIRST_REVIEW: AgentView = { station: "review", number: 1, session: "s1", state: "done", startedAt: 1 };
 const SECOND_REVIEW: AgentView = { station: "review", number: 2, session: "s2", state: "running", startedAt: 2 };

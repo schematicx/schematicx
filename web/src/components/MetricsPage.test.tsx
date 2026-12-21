@@ -21,18 +21,28 @@ const pr = (mergedAt: number, tokens: Record<string, number>, patch: Partial<Mer
   repo: "o/r", number: ++next, ref: `C-${next - 400}`, title: "A change", floor: "core", mergedAt, changedLines: 100, tokens, ...patch,
 });
 
+// The route the page last wrote, or the one it was mounted with.
+let written: MetricsRoute = METRICS_START;
+
 function Routed({ prs, start }: { prs: MergedPullRequest[]; start: Partial<MetricsRoute> }) {
   const [route, setRoute] = useState<MetricsRoute>({ ...METRICS_START, ...start });
-  return (
-    <>
-      <span data-testid="route">{JSON.stringify(route)}</span>
-      <MetricsPage prs={prs} floors={FLOORS} route={route} onRoute={setRoute} now={NOW} />
-    </>
-  );
+  const write = (next: MetricsRoute) => {
+    written = next;
+    setRoute(next);
+  };
+  return <MetricsPage prs={prs} floors={FLOORS} route={route} onRoute={write} now={NOW} />;
 }
 
-const mount = (prs: MergedPullRequest[], start: Partial<MetricsRoute> = {}) => render(<Routed prs={prs} start={start} />);
-const route = () => JSON.parse(screen.getByTestId("route").textContent) as MetricsRoute;
+const mount = (prs: MergedPullRequest[], start: Partial<MetricsRoute> = {}) => {
+  written = { ...METRICS_START, ...start };
+  return render(<Routed prs={prs} start={start} />);
+};
+const route = () => written;
+const svgGroup = (id: string) => {
+  const element = screen.getByTestId(id);
+  if (!(element instanceof SVGGElement)) throw new Error(`${id} is not an SVG group`);
+  return element;
+};
 const text = (id: string) => screen.getByTestId(id).textContent;
 const dot = (n: number) => screen.getByTestId(`metrics-pr-${n}`).querySelector(".us-dot, .us-ring")!;
 // Mounts PRs 401 and 402 and records every route the page writes.
@@ -119,7 +129,7 @@ describe("Metrics page", () => {
     mount([pr(at(23), { build: 90_000 }, { number: 402, ref: "C-37" })]);
 
     // When
-    act(() => (screen.getByTestId("metrics-pr-402") as unknown as SVGGElement).focus());
+    act(() => svgGroup("metrics-pr-402").focus());
 
     // Then
     expect(cardLines()[0]).toBe("C-37");
@@ -128,7 +138,7 @@ describe("Metrics page", () => {
   it("Given a focused dot with its card open When it loses focus Then the card closes", () => {
     // Given
     mount([pr(at(23), { build: 90_000 }, { number: 402 })]);
-    const g = screen.getByTestId("metrics-pr-402") as unknown as SVGGElement;
+    const g = svgGroup("metrics-pr-402");
     act(() => g.focus());
 
     // When
@@ -244,7 +254,7 @@ describe("Metrics page", () => {
     const routes = spyRoutes({});
 
     // When
-    act(() => (screen.getByTestId("metrics-pr-401") as unknown as SVGGElement).focus());
+    act(() => svgGroup("metrics-pr-401").focus());
 
     // Then
     expect(routes).toEqual([]);

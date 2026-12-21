@@ -1,17 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import { FakeMediaQueryList } from "../test/fakeMediaQueryList";
 import { APPEARANCE_KEY, ThemeController, parseAppearance, resolveTheme } from "./theme";
 
-class FakeMedia extends EventTarget {
-  matches: boolean;
-  constructor(matches: boolean) {
-    super();
-    this.matches = matches;
-  }
-  flip(matches: boolean) {
-    this.matches = matches;
-    this.dispatchEvent(new Event("change"));
-  }
-}
+const lightQuery = (matches: boolean) => new FakeMediaQueryList("(prefers-color-scheme: light)", matches);
 
 function memoryStorage(initial: Record<string, string> = {}) {
   const data = new Map(Object.entries(initial));
@@ -19,10 +10,10 @@ function memoryStorage(initial: Record<string, string> = {}) {
 }
 
 const setup = (stored: Record<string, string> = {}, systemLight = false) => {
-  const media = new FakeMedia(systemLight);
+  const media = lightQuery(systemLight);
   const storage = memoryStorage(stored);
   const root = document.createElement("html");
-  const controller = new ThemeController(storage, media as unknown as MediaQueryList, root);
+  const controller = new ThemeController(storage, media, root);
   return { media, storage, root, controller };
 };
 
@@ -105,7 +96,7 @@ describe("ThemeController", () => {
     const root = document.createElement("html");
 
     // When
-    new ThemeController(first.storage, new FakeMedia(false) as unknown as MediaQueryList, root).start();
+    new ThemeController(first.storage, lightQuery(false), root).start();
 
     // Then
     expect(root.dataset['theme']).toBe("light");
@@ -170,7 +161,7 @@ describe("ThemeController", () => {
         throw new Error("quota");
       },
     };
-    const controller = new ThemeController(storage, new FakeMedia(false) as unknown as MediaQueryList, root);
+    const controller = new ThemeController(storage, lightQuery(false), root);
 
     // When
     controller.set("light");
@@ -188,7 +179,7 @@ describe("ThemeController", () => {
       },
       setItem: () => undefined,
     };
-    const controller = new ThemeController(storage, new FakeMedia(true) as unknown as MediaQueryList, root);
+    const controller = new ThemeController(storage, lightQuery(true), root);
 
     // When
     controller.start();

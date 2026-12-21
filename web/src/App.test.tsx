@@ -53,7 +53,7 @@ test("Given a server that accepts the token When Continue is pressed Then the ap
   // Given
   renderApp({
     "GET /api/session": { status: 401 },
-    "POST /api/session": (request) => ({ status: (request.body as { token: string }).token === TOKEN ? 204 : 401 }),
+    "POST /api/session": ({ body }) => ({ status: typeof body === "object" && body !== null && "token" in body && body.token === TOKEN ? 204 : 401 }),
   });
 
   // When
@@ -479,8 +479,11 @@ function deferred() {
 function fakeStreams() {
   const opened: { url: string; stream: Stream; closed: boolean }[] = [];
   const factory: StreamFactory = (url) => {
-    const entry = { url, stream: undefined as unknown as Stream, closed: false };
-    entry.stream = { onopen: null, onmessage: null, onerror: null, close: () => (entry.closed = true) };
+    const entry: { url: string; stream: Stream; closed: boolean } = {
+      url,
+      stream: { onopen: null, onmessage: null, onerror: null, close: () => (entry.closed = true) },
+      closed: false,
+    };
     opened.push(entry);
     return entry.stream;
   };

@@ -1,5 +1,6 @@
 import { renderHook, act } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { FakeMediaQueryList } from "../test/fakeMediaQueryList";
 import { clampWidth, DEFAULT_WIDTH, NARROW_BREAKPOINT, useNarrowViewport, useSidebarLayout } from "./sidebarLayout";
 
 afterEach(() => {
@@ -9,7 +10,7 @@ afterEach(() => {
 
 // A media query list for the narrow-viewport query whose `matches` a test flips, dispatching `change` as a browser does.
 function stubNarrowQuery(narrow: boolean) {
-  const query = Object.assign(new EventTarget(), { matches: narrow, media: "(max-width: 767.98px)", onchange: null });
+  const query = new FakeMediaQueryList("(max-width: 767.98px)", narrow);
   const listening = new Set<EventListenerOrEventListenerObject>();
   const add = query.addEventListener.bind(query);
   const remove = query.removeEventListener.bind(query);
@@ -24,12 +25,9 @@ function stubNarrowQuery(narrow: boolean) {
   const asked: string[] = [];
   vi.spyOn(window, "matchMedia").mockImplementation((media: string) => {
     asked.push(media);
-    return (media === query.media ? query : Object.assign(new EventTarget(), { matches: false, media, onchange: null })) as unknown as MediaQueryList;
+    return media === query.media ? query : new FakeMediaQueryList(media, false);
   });
-  const flip = (next: boolean) => {
-    query.matches = next;
-    query.dispatchEvent(new Event("change"));
-  };
+  const flip = (next: boolean) => query.flip(next);
   return { asked, flip, listening };
 }
 

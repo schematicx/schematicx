@@ -94,7 +94,7 @@ function Menu({ id, open, onOpen, options, buttonClass, ariaLabel, right = false
   useEffect(() => {
     if (!open) return;
     const away = (event: MouseEvent) => {
-      if (!root.current?.contains(event.target as Node)) onOpen(false);
+      if (!(event.target instanceof Node && root.current?.contains(event.target))) onOpen(false);
     };
     // On the document, so Escape also closes a menu opened from the URL with focus on the body or in the search field.
     const escape = (event: KeyboardEvent) => {

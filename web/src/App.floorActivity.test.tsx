@@ -262,7 +262,7 @@ describe("Activity across floors", () => {
     await clickRow();
     await openFromSearch("#140", "search-result-C-140");
     await waitFor(() => expect(opened("C-140 Export invoices as CSV")).toBe(true));
-    (document.activeElement as HTMLElement | null)?.blur();
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 
     // When
     fireEvent.keyDown(document.body, { key: "Escape" });

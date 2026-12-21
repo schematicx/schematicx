@@ -9,6 +9,13 @@ export interface SentRequest {
   body: unknown;
 }
 
+/** The request's JSON body as the type the client sends on that route. */
+// oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- T is the body type the route expects
+export function sentBody<T>(request: SentRequest): T {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a fake server trusts the client it answers to send T
+  return request.body as T;
+}
+
 /**
  * Keyed by `"<METHOD> <path>"`, e.g. `"POST /api/session"`; a function may answer later by returning a promise. A path
  * with a query string falls back to the key without it, and a function is handed the path with its query.

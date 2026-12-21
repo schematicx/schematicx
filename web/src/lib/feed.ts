@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { WorkItemsResponse } from "../types";
+import { parseJson, readJson } from "./wireJson";
 
 /** The part of the browser's EventSource a feed uses. */
 export interface Stream {
@@ -108,7 +109,7 @@ export function followFactory(factoryKey: string | undefined, open: EventStreamF
           return;
         }
         if (!response.ok) return;
-        const snapshot = (await response.json()) as WorkItemsResponse;
+        const snapshot = await readJson<WorkItemsResponse>(response);
         if (!current()) return;
         applied = mine;
         onSnapshot(snapshot);
@@ -126,7 +127,7 @@ export function followFactory(factoryKey: string | undefined, open: EventStreamF
     current.addEventListener("work-items", (event) => {
       heard();
       applied = issued;
-      onSnapshot(JSON.parse(event.data ?? "null") as WorkItemsResponse);
+      onSnapshot(parseJson<WorkItemsResponse>(event.data ?? "null"));
     });
     current.addEventListener("ping", heard);
     current.addEventListener("error", () => {
