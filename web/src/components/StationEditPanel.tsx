@@ -85,6 +85,7 @@ function OutcomeName({ outcome, others, onRename, onWarning }: {
     <input
       className="fe-out"
       data-testid={`fe-outcome-${outcome}`}
+      aria-label="Outcome name"
       value={text}
       size={Math.max(3, text.length)}
       spellCheck={false}
@@ -121,6 +122,7 @@ function RawEditor({ source, failed, onCommit }: { source: string; failed: Faile
       <textarea
         className="fe-raw"
         data-testid="fe-raw"
+        aria-label="Station file"
         value={text}
         spellCheck={false}
         onChange={(e) => setText(e.target.value)}
@@ -157,10 +159,10 @@ interface Props {
   locked?: boolean;
 }
 
-function Row({ name, children }: { name: ReactNode; children: ReactNode }) {
+function Row({ name, labelId, children }: { name: ReactNode; labelId?: string; children: ReactNode }) {
   return (
     <div className="fe-row">
-      <span className="fe-key">{name}</span>
+      <span className="fe-key" id={labelId}>{name}</span>
       <span className="fe-val">{children}</span>
     </div>
   );
@@ -195,11 +197,12 @@ export function StationEditPanel({ file, title, terminal, targets, connectOpen, 
   const fieldRow = (field: Field) => {
     const value = shown(frontMatter[field.key]);
     const id = `fe-${field.key}`;
+    const labelId = `fe-key-${field.key}`;
     return (
       <Fragment key={field.key}>
-      <Row name={field.key}>
+      <Row name={field.key} labelId={labelId}>
         {field.type === "menu" ? (
-          <select className="fe-select" data-testid={id} value={value} onChange={(e) => onChange(patchFor(field, e.target.value))}>
+          <select className="fe-select" data-testid={id} aria-labelledby={labelId} value={value} onChange={(e) => onChange(patchFor(field, e.target.value))}>
             {!field.options.some((o) => o.value === value) && <option value={value}>{value}</option>}
             {field.options.map((o) => (
               <option key={o.value} value={o.value}>
@@ -211,6 +214,7 @@ export function StationEditPanel({ file, title, terminal, targets, connectOpen, 
           <input
             className={field.type === "number" ? "fe-input num" : "fe-input"}
             data-testid={id}
+            aria-labelledby={labelId}
             type={field.type}
             value={value}
             placeholder={field.key === "time_limit" ? "60m" : "—"}
@@ -323,6 +327,7 @@ export function StationEditPanel({ file, title, terminal, targets, connectOpen, 
                       <select
                         className="fe-select"
                         data-testid={`fe-next-${name}`}
+                        aria-label={o.outcome === "" ? "Next station" : `Next station on ${o.outcome}`}
                         value={o.target}
                         onChange={(e) => onChange({ next: retargetOutcome(frontMatter.next, o.outcome, e.target.value) })}
                       >
@@ -397,6 +402,7 @@ export function StationEditPanel({ file, title, terminal, targets, connectOpen, 
                 <textarea
                   className="fe-prompt-text"
                   data-testid="fe-prompt-text"
+                  aria-label="Prompt"
                   value={file.prompt}
                   spellCheck={false}
                   onChange={(e) => onPromptChange(e.target.value)}
