@@ -703,7 +703,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
               )}
               {lineError && (
                 <span className="fe-engine-note" data-testid="fe-line-error">
-                  {`Could not save the line ${cleanText(lineError.key.replace(">", " to "))}`}
+                  {`Could not save the line ${cleanText(lineError.key.replaceAll(">", " to "))}`}
                   <button type="button" className="ov-btn" data-testid="fe-line-retry" onClick={() => void saveLineShape(lineError.key, lineError.shape)}>
                     Retry
                   </button>
