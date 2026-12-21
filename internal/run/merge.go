@@ -67,7 +67,7 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 	}
 	s.runner.Events.Changed(workitem.Ref(s.run.Letter, s.run.Number))
 	if pr.Merged {
-		return ToolResult{Text: fmt.Sprintf("Pull request #%d is already merged. Now call finish.", number)}, nil
+		return alreadyMerged(number), nil
 	}
 	if pr.State != "open" {
 		return mergeRefused(fmt.Sprintf("pull request #%d was closed without merging, so a person has to decide what "+
@@ -103,6 +103,9 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 		if refreshed.HeadSHA != pr.HeadSHA {
 			return mergeRefused(fmt.Sprintf("pull request #%d changed while merge_pr waited for GitHub (%s, now %s); "+
 				"call merge_pr again", number, pr.HeadSHA, refreshed.HeadSHA)), nil
+		}
+		if refreshed.Merged {
+			return alreadyMerged(number), nil
 		}
 		pr = refreshed
 	}
@@ -156,8 +159,8 @@ const DefaultMergeablePollInterval = 5 * time.Second
 const DefaultMergeableWaitLimit = time.Minute
 
 // awaitMergeable reads PR number again while it is open and GitHub has not worked out whether it can merge, up to the
-// wait limit, and answers the last read. GitHub works that out lazily after every move of the base branch, so it is unknown for
-// a few seconds after each merge into main.
+// wait limit, and answers the last read. GitHub works that out lazily after every move of the base branch, so it is
+// unknown for a few seconds after each merge into main.
 func (s ToolSet) awaitMergeable(ctx context.Context, number int) (github.PullRequest, error) {
 	interval := cmp.Or(s.runner.MergeablePollInterval, DefaultMergeablePollInterval)
 	limit := time.NewTimer(cmp.Or(s.runner.MergeableWaitLimit, DefaultMergeableWaitLimit))
@@ -180,6 +183,10 @@ func (s ToolSet) awaitMergeable(ctx context.Context, number int) (github.PullReq
 		default:
 		}
 	}
+}
+
+func alreadyMerged(number int) ToolResult {
+	return ToolResult{Text: fmt.Sprintf("Pull request #%d is already merged. Now call finish.", number)}
 }
 
 func mergeabilityUnknown(pr github.PullRequest) bool {

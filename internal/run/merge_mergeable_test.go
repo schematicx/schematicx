@@ -78,7 +78,7 @@ func TestMergePR_LeavesTheMergeToAPersonBeforeWaitingForAnUnknownMergeability(t 
 
 func TestMergePR_RefusesAPRWhoseHeadMovedWhileItWaitedForTheMergeability(t *testing.T) {
 	// Given a PR at head abc that reads unknown first and, on later reads, mergeable at a new head def
-	gh := &mergeGitHub{unknownReads: 1, laterHead: "def"}
+	gh := &mergeGitHub{unknownReads: 1, later: map[string]any{"head": map[string]any{"sha": "def", "ref": branch}}}
 	f := mergeableFixture(t, gh, time.Minute)
 
 	// When the agent calls merge_pr
@@ -89,6 +89,23 @@ func TestMergePR_RefusesAPRWhoseHeadMovedWhileItWaitedForTheMergeability(t *test
 		"work around this."
 	if !answer.IsError || answer.Text != want {
 		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+	if merges := gh.mergesAsked(); len(merges) != 0 {
+		t.Errorf("merges asked = %v, want none", merges)
+	}
+}
+
+func TestMergePR_AnswersAsMergedAPRMergedWhileItWaitedForTheMergeability(t *testing.T) {
+	// Given a PR that reads open and unknown first and, on later reads, merged at the same head
+	gh := &mergeGitHub{unknownReads: 1, later: map[string]any{"state": "closed", "merged_at": "2026-12-01T10:00:00Z"}}
+	f := mergeableFixture(t, gh, time.Minute)
+
+	// When the agent calls merge_pr
+	answer := callMergePR(t, f, 5, "{}")
+
+	// Then the answer is the already-merged one, and merge_pr asked no merge
+	if answer.IsError || answer.Text != "Pull request #5 is already merged. Now call finish." {
+		t.Errorf("answer = %+v, want the already-merged answer", answer)
 	}
 	if merges := gh.mergesAsked(); len(merges) != 0 {
 		t.Errorf("merges asked = %v, want none", merges)
