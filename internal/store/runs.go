@@ -76,31 +76,6 @@ func (s *Store) QueueRetry(ctx context.Context, letter string, number int, faile
 	return seq, nil
 }
 
-// QueueGrantedRetry grants one more visit to station past its limit for the failed run failedRunID and queues a
-// retry of it as QueueRetry does, in one transaction; a work item whose latest main-line run is no longer that run
-// answers run.ErrStatusDiffers and gets no grant.
-func (s *Store) QueueGrantedRetry(ctx context.Context, letter string, number int, failedRunID int64, station string,
-	at time.Time, text *run.IssueText,
-) (int64, error) {
-	ref := workitem.Ref(letter, number)
-	tx, err := s.writer.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, fmt.Errorf("queue granted retry of %s: %w", ref, err)
-	}
-	q := New(tx)
-	seq, err := queueRetry(ctx, q, letter, number, failedRunID, at, text, "")
-	if err == nil {
-		err = q.InsertVisitGrant(ctx, InsertVisitGrantParams{RunID: failedRunID, Station: station})
-	}
-	if err != nil {
-		return 0, errors.Join(fmt.Errorf("queue granted retry of %s: %w", ref, err), tx.Rollback())
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("queue granted retry of %s: commit: %w", ref, err)
-	}
-	return seq, nil
-}
-
 func queueRetry(ctx context.Context, q *Queries, letter string, number int, failedRunID int64, at time.Time,
 	text *run.IssueText, note string,
 ) (int64, error) {
@@ -534,65 +509,6 @@ func (s *Store) FinishRunAndMove(ctx context.Context, runID int64, last run.Entr
 	return entrySeq, endSeq, moved, nil
 }
 
-// EndWorkItem ends the work item letter-number without an agent, as a run done toward run.End does, in one change: a
-// new main-line run at the work item's station, numbered next there, ends done with finish and last as its done entry,
-// the work item is marked ended and its wait cleared. It returns the run's id, the entry's seq and the seq after the
-// whole change. A work item with a queued, running or waiting run answers run.ErrStatusDiffers and nothing changes; an
-// unknown one answers ErrNotFound.
-func (s *Store) EndWorkItem(ctx context.Context, letter string, number int, last run.Entry, finish run.Finish,
-	at time.Time,
-) (runID, entrySeq, endSeq int64, err error) {
-	ref := workitem.Ref(letter, number)
-	tx, err := s.writer.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, 0, 0, fmt.Errorf("end %s: %w", ref, err)
-	}
-	fail := func(what string, err error) (int64, int64, int64, error) {
-		return 0, 0, 0, errors.Join(fmt.Errorf("end %s: %s: %w", ref, what, err), tx.Rollback())
-	}
-	q := New(tx)
-	w, err := q.GetWorkItemByRef(ctx, GetWorkItemByRefParams{Letter: workitem.NormalLetter(letter), Number: int64(number)})
-	if errors.Is(err, sql.ErrNoRows) {
-		err = ErrNotFound
-	}
-	if err != nil {
-		return fail("read work item", err)
-	}
-	unended, err := q.CountUnendedRunsOfWorkItem(ctx, w.ID)
-	if err != nil {
-		return fail("count unended runs", err)
-	}
-	if unended > 0 {
-		return fail("check runs", run.ErrStatusDiffers)
-	}
-	agentNumber, err := q.NextAgentNumber(ctx, NextAgentNumberParams{WorkItemID: w.ID, Station: w.Station})
-	if err != nil {
-		return fail("agent number", err)
-	}
-	if runID, _, err = queueAgent(ctx, q, w.ID, w.Station, agentNumber, at); err != nil {
-		return fail("store run", err)
-	}
-	if _, err := q.StartQueuedRun(ctx, StartQueuedRunParams{StartedAt: formatTime(at), WorkItemID: w.ID}); err != nil {
-		return fail("start run", err)
-	}
-	if entrySeq, err = addEntry(ctx, q, runID, last); err != nil {
-		return fail("add "+last.Kind+" entry", err)
-	}
-	if endSeq, err = finishRun(ctx, q, runID, run.Done, "", finish, at); err != nil {
-		return fail("finish run", err)
-	}
-	if err := q.EndWorkItemForRun(ctx, runID); err != nil {
-		return fail("mark ended", err)
-	}
-	if err := q.ClearWaitOfWorkItem(ctx, w.ID); err != nil {
-		return fail("clear wait", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, 0, 0, fmt.Errorf("end %s: commit: %w", ref, err)
-	}
-	return runID, entrySeq, endSeq, nil
-}
-
 // moveWorkItem sets run runID's work item at station with a queued run of its next agent number there, and returns
 // the move and the work item's seq after it. At a wait station it queues nothing and holds the work item there by run
 // runID until wait.WaitFor happens, with wait.Next as its exit; the move, numbered 0, then takes the seq before the one
@@ -655,21 +571,6 @@ func (s *Store) ReviewedHead(ctx context.Context, runID int64) (string, error) {
 	return head, nil
 }
 
-// MoveReviewedHead replaces run runID's reviewed head oldHead with newHead. A run whose reviewed head is not oldHead,
-// or no such run, answers run.ErrStatusDiffers and nothing changes.
-func (s *Store) MoveReviewedHead(ctx context.Context, runID int64, oldHead, newHead string) error {
-	n, err := New(s.writer).MoveRunReviewedHead(ctx, MoveRunReviewedHeadParams{
-		NewHead: newHead, ID: runID, OldHead: oldHead,
-	})
-	if err == nil && n == 0 {
-		err = run.ErrStatusDiffers
-	}
-	if err != nil {
-		return fmt.Errorf("move reviewed head of run %d to %s: %w", runID, newHead, err)
-	}
-	return nil
-}
-
 // BranchMade reports whether an earlier run of run runID's work item made its branch; an unknown run answers
 // ErrNotFound.
 func (s *Store) BranchMade(ctx context.Context, runID int64) (bool, error) {
@@ -681,21 +582,6 @@ func (s *Store) BranchMade(ctx context.Context, runID int64) (bool, error) {
 		return false, fmt.Errorf("read branch of run %d: %w", runID, err)
 	}
 	return made != 0, nil
-}
-
-// CountedVisits is the number of done runs at station on run runID's work item that count toward the station's limit,
-// and the visits granted past that limit: those after the latest run that failed with limitReason and was retried
-// without a grant.
-func (s *Store) CountedVisits(ctx context.Context, runID int64, station, limitReason string) (visits, granted int,
-	err error,
-) {
-	row, err := New(s.reader).CountedVisits(ctx, CountedVisitsParams{
-		RunID: runID, Station: station, LimitReason: limitReason,
-	})
-	if err != nil {
-		return 0, 0, fmt.Errorf("count visits to %s for run %d: %w", station, runID, err)
-	}
-	return int(row.Visits), int(row.Granted), nil
 }
 
 // MarkBranchMade records that run runID made its work item's branch; an unknown run answers ErrNotFound.
