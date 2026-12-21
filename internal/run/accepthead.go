@@ -50,10 +50,11 @@ func (r *Runner) AcceptHead(ctx context.Context, letter string, number int, hist
 	if pr == 0 {
 		return AcceptedHead{}, &NotAcceptedError{Why: "it has no PR"}
 	}
-	review, ok := LatestReview(runs, func(station string) bool {
+	isReview := func(station string) bool {
 		_, st, ok := r.findStation(w.Factory, station)
 		return ok && st.IsReviewStation()
-	})
+	}
+	review, ok := LatestReview(runs, isReview)
 	if !ok {
 		return AcceptedHead{}, &NotAcceptedError{Why: "no review of it has finished"}
 	}
@@ -87,6 +88,13 @@ func (r *Runner) AcceptHead(ctx context.Context, letter string, number int, hist
 	if headTree != reviewedTree {
 		return AcceptedHead{}, &NotAcceptedError{Why: fmt.Sprintf("PR #%d's head %s has tree %s, not the tree %s of "+
 			"the reviewed head %s", pr, head, headTree, reviewedTree, reviewed)}
+	}
+	if runs, err = r.Store.Runs(ctx, letter, number); err != nil {
+		return AcceptedHead{}, fmt.Errorf("accept head of %s: %w", ref, err)
+	}
+	if latest, _ := LatestReview(runs, isReview); latest.ID != review.ID {
+		return AcceptedHead{}, &NotAcceptedError{Why: fmt.Sprintf("its latest finished review, %s %d, finished after "+
+			"%s %d while accepting", latest.Station, latest.Number, review.Station, review.Number)}
 	}
 	history, err = withDetail(history, struct {
 		OldHead string `json:"oldHead"`
