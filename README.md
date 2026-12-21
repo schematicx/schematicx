@@ -45,6 +45,8 @@ sign in.
 - [docs/definition.md](docs/definition.md): the definition format, its stations, tools and outcomes.
 - [docs/engine.md](docs/engine.md): how the engine takes a work item through its factory.
 - [docs/web-api.md](docs/web-api.md): what the client reads to show a work item and its agents.
+- [docs/factory-mcp.md](docs/factory-mcp.md): connecting Claude Code to the factory's MCP endpoint, its tools and
+  what each override checks.
 - [docs/providers/](docs/providers/): how to install and sign in to each provider's CLI, and the provider's terms.
 
 ## Licence
