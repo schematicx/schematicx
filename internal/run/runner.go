@@ -238,6 +238,7 @@ type Runner struct {
 	mu       sync.Mutex
 	working  int
 	finishes map[int64]*finishBox
+	stops    map[int64]*runStop
 	// refLocks holds one lock per work item ref, taken around each store change and its publication so subscribers
 	// see them in seq order. Never hold one while waiting on claude or git.
 	refLocks map[string]*sync.Mutex
@@ -791,6 +792,7 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 	box := r.openFinishBox(runID, w)
 	// The box stays open until the run has ended, so a finish call in between answers that the run has ended.
 	defer r.closeFinishBox(runID)
+	defer r.forgetStop(runID)
 	var reason string
 	var finish *Finish
 	if !found {
@@ -1001,7 +1003,10 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	if limit <= 0 {
 		limit = DefaultTimeLimit
 	}
-	runCtx, cancel := context.WithTimeoutCause(ctx, limit, errTimeLimit)
+	stopCtx, stopRun := context.WithCancelCause(ctx)
+	defer stopRun(nil)
+	r.stoppable(runID, stopRun)
+	runCtx, cancel := context.WithTimeoutCause(stopCtx, limit, errTimeLimit)
 	defer cancel()
 	// A codex run without a thread starts a fresh exec with the resume prompt; claude cannot go on without its session.
 	if start.resume != nil && start.resume.session == "" && provider != definition.ProviderCodex {
@@ -1013,12 +1018,12 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	case start.spawn != nil:
 		if reason, err := r.addSpawnWorktree(ctx, runCtx, repo.Path, ref, worktree, *start.spawn, writesCode(station),
 			limit, log); reason != "" || err != nil {
-			return reason, nil, err
+			return orStopped(runCtx, reason), nil, err
 		}
 	default:
 		if reason, err := r.addRunWorktree(ctx, runCtx, runID, w, repo.Path, worktree, limit, log); reason != "" ||
 			err != nil {
-			return reason, nil, err
+			return orStopped(runCtx, reason), nil, err
 		}
 	}
 	defer func() {
@@ -1108,6 +1113,9 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		}
 		if finish, ok := box.result(); ok {
 			return "", &finish, nil
+		}
+		if why, ok := stopReason(runCtx); ok {
+			return why, nil, nil
 		}
 		_, sawResult := end.parser.Result()
 		switch {

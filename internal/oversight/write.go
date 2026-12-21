@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
@@ -14,7 +16,9 @@ import (
 
 // writeCall runs a write tool and, only when its action happened, returns the change to record in the work item's
 // history; a refused call answers an error result and no change.
-type writeCall func(ctx context.Context, o *Oversight, args json.RawMessage) (run.ToolResult, *change, error)
+// connection is the calling connection's name.
+type writeCall func(ctx context.Context, o *Oversight, connection string, args json.RawMessage) (run.ToolResult, *change,
+	error)
 
 // change is what a write tool did to one work item.
 type change struct {
@@ -56,7 +60,7 @@ func (s ToolSet) callWrite(ctx context.Context, t Tool, args json.RawMessage) (r
 	if reason == "" {
 		return toolError("%s needs a reason: say in a sentence why, for the work item's history.", t.Name), nil
 	}
-	result, c, err := t.write(ctx, s.oversight, args)
+	result, c, err := t.write(ctx, s.oversight, s.connection, args)
 	if err != nil || c == nil {
 		return result, err
 	}
@@ -73,7 +77,7 @@ func (s ToolSet) callWrite(ctx context.Context, t Tool, args json.RawMessage) (r
 	return result, nil
 }
 
-func callRetry(ctx context.Context, o *Oversight, args json.RawMessage) (run.ToolResult, *change, error) {
+func callRetry(ctx context.Context, o *Oversight, _ string, args json.RawMessage) (run.ToolResult, *change, error) {
 	var in struct {
 		Ref    string `json:"ref"`
 		Note   string `json:"note"`
@@ -123,7 +127,7 @@ func (o *Oversight) notRetryableWhy(ctx context.Context, letter string, number i
 	return "it has no run yet", nil
 }
 
-func callRefreshIssue(ctx context.Context, o *Oversight, args json.RawMessage) (run.ToolResult, *change, error) {
+func callRefreshIssue(ctx context.Context, o *Oversight, _ string, args json.RawMessage) (run.ToolResult, *change, error) {
 	var in struct {
 		Ref    string `json:"ref"`
 		Reason string `json:"reason"`
@@ -152,4 +156,153 @@ func callRefreshIssue(ctx context.Context, o *Oversight, args json.RawMessage) (
 		Changed bool `json:"changed"`
 	}{Changed: changed}
 	return result, &change{letter: letter, number: number, action: workitem.ActionRefreshedIssue, detail: detail}, err
+}
+
+// maxReplyRunes is the longest reply, as for the UI's reply.
+const maxReplyRunes = 20_000
+
+const replyDescription = "Answer an agent that waits for the person, by its work item's ref, station and number, as " +
+	"the UI's reply does: text goes to the agent as the person's reply and its run resumes. Only an agent whose " +
+	"latest run waits on a question can be answered. reason is kept in the work item's history."
+
+var replySchema = json.RawMessage(`{"type":"object","properties":{` + refSchema + `,` +
+	`"station":{"type":"string"},"number":{"type":"integer","minimum":1,"description":"The agent's number at the ` +
+	`station."},"text":{"type":"string","minLength":1,"maxLength":20000,"description":"The reply to the agent."},` +
+	reasonSchema + `},"required":["ref","station","number","text","reason"],"additionalProperties":false}`)
+
+const stopRunDescription = "Stop a running run by its work item's ref: its agent's processes are killed, the run " +
+	"ends as failed with this connection's name and reason, its worktree is removed, and it can be retried. station " +
+	"and number name a spawned agent; without them the work item's own run is stopped. reason is kept in the work " +
+	"item's history."
+
+var stopRunSchema = json.RawMessage(`{"type":"object","properties":{` + refSchema + `,` +
+	`"station":{"type":"string"},"number":{"type":"integer","minimum":1,"description":"The agent's number at the ` +
+	`station."},` + reasonSchema + `},"required":["ref","reason"],"additionalProperties":false}`)
+
+func callReply(ctx context.Context, o *Oversight, _ string, args json.RawMessage) (run.ToolResult, *change, error) {
+	var in struct {
+		Ref     string `json:"ref"`
+		Station string `json:"station"`
+		Number  int    `json:"number"`
+		Text    string `json:"text"`
+		Reason  string `json:"reason"`
+	}
+	if err := decodeArgs(args, &in); err != nil {
+		return toolError("reply takes ref, station, text and reason as strings and number as an integer: %v", err),
+			nil, nil
+	}
+	letter, number, ok := parseRef(in.Ref)
+	if !ok {
+		return toolError("reply: %q is not a work item ref such as G-12.", in.Ref), nil, nil
+	}
+	ref := workitem.Ref(letter, number)
+	if in.Station == "" || in.Number <= 0 {
+		return toolError("reply needs a station and an agent number of 1 or more."), nil, nil
+	}
+	if strings.TrimSpace(in.Text) == "" || utf8.RuneCountInString(in.Text) > maxReplyRunes {
+		return toolError("reply needs a text of 1 to 20,000 characters."), nil, nil
+	}
+	err := o.runner.Reply(ctx, letter, number, in.Station, in.Number, in.Text)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return toolError("There is no agent %s %d of work item %s.", in.Station, in.Number, ref), nil, nil
+	case errors.Is(err, run.ErrNotWaiting):
+		return toolError("Agent %s %d of %s is not waiting for a reply.", in.Station, in.Number, ref), nil, nil
+	case err != nil:
+		return run.ToolResult{}, nil, fmt.Errorf("reply to %s: %w", ref, err)
+	}
+	result, err := answer("reply", map[string]any{
+		"ref": ref, "station": in.Station, "number": in.Number, "status": string(run.Queued),
+	})
+	detail := struct {
+		Station string `json:"station"`
+		Number  int    `json:"number"`
+		Text    string `json:"text"`
+	}{Station: in.Station, Number: in.Number, Text: in.Text}
+	return result, &change{letter: letter, number: number, action: workitem.ActionReplied, detail: detail}, err
+}
+
+func callStopRun(ctx context.Context, o *Oversight, connection string, args json.RawMessage) (run.ToolResult, *change,
+	error,
+) {
+	var in struct {
+		Ref     string `json:"ref"`
+		Station string `json:"station"`
+		Number  int    `json:"number"`
+		Reason  string `json:"reason"`
+	}
+	if err := decodeArgs(args, &in); err != nil {
+		return toolError("stop_run takes ref, station and reason as strings and number as an integer: %v", err), nil,
+			nil
+	}
+	letter, number, ok := parseRef(in.Ref)
+	if !ok {
+		return toolError("stop_run: %q is not a work item ref such as G-12.", in.Ref), nil, nil
+	}
+	ref := workitem.Ref(letter, number)
+	if (in.Station == "") != (in.Number == 0) || in.Number < 0 {
+		return toolError("stop_run takes a station and an agent number of 1 or more together, or neither."), nil, nil
+	}
+	r, refusal, err := o.runToStop(ctx, letter, number, in.Station, in.Number)
+	if refusal != "" || err != nil {
+		return toolError("%s", refusal), nil, err
+	}
+	reason := "stopped via " + connection + ": " + strings.TrimSpace(in.Reason)
+	err = o.runner.StopRun(ctx, r.ID, reason)
+	switch {
+	case errors.Is(err, run.ErrNotRunning):
+		return toolError("%s's run of %s %d is not running.", ref, r.Station, r.Number), nil, nil
+	case err != nil:
+		return run.ToolResult{}, nil, fmt.Errorf("stop run of %s: %w", ref, err)
+	}
+	result, err := answer("stop run", map[string]any{
+		"ref": ref, "station": r.Station, "number": r.Number, "status": string(run.Failed), "failure_reason": reason,
+	})
+	detail := struct {
+		Station string `json:"station"`
+		Number  int    `json:"number"`
+	}{Station: r.Station, Number: r.Number}
+	return result, &change{letter: letter, number: number, action: workitem.ActionStoppedRun, detail: detail}, err
+}
+
+// runToStop finds the latest run of agent agentNumber at station of a work item, or its latest main-line run when
+// station is empty, and says why it cannot be stopped when it is not running.
+func (o *Oversight) runToStop(ctx context.Context, letter string, number int, station string, agentNumber int) (
+	run.Run, string, error,
+) {
+	ref := workitem.Ref(letter, number)
+	var r run.Run
+	if station != "" {
+		agent, err := o.workItems.AgentRun(ctx, letter, number, station, agentNumber)
+		if errors.Is(err, store.ErrNotFound) {
+			return run.Run{}, fmt.Sprintf("There is no agent %s %d of work item %s.", station, agentNumber, ref), nil
+		}
+		if err != nil {
+			return run.Run{}, "", fmt.Errorf("stop run of %s: %w", ref, err)
+		}
+		r = agent.Run
+	} else {
+		runs, err := o.workItems.Runs(ctx, letter, number)
+		if errors.Is(err, store.ErrNotFound) {
+			return run.Run{}, fmt.Sprintf("There is no work item %s.", ref), nil
+		}
+		if err != nil {
+			return run.Run{}, "", fmt.Errorf("stop run of %s: %w", ref, err)
+		}
+		found := false
+		for _, mainLine := range slices.Backward(runs) {
+			if mainLine.SpawnedBy == nil {
+				r, found = mainLine, true
+				break
+			}
+		}
+		if !found {
+			return run.Run{}, ref + " has no run yet.", nil
+		}
+	}
+	if r.Status != run.Running {
+		return run.Run{}, fmt.Sprintf("%s's run of %s %d is %s; only a running run can be stopped.", ref, r.Station,
+			r.Number, r.Status), nil
+	}
+	return r, "", nil
 }

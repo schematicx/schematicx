@@ -126,13 +126,14 @@ func TestGrantable_AcceptsOnlyToolsWithAHandler(t *testing.T) {
 
 	// When asking which tools can be granted
 	got := map[string]bool{}
-	for _, name := range []string{"factory_status", "list_work_items", "retry", "reply", "no_such_tool"} {
+	for _, name := range []string{"factory_status", "list_work_items", "retry", "reply", "end_work_item", "no_such_tool"} {
 		got[name] = oversight.Grantable(name)
 	}
 
 	// Then only the tools with a handler can
 	want := map[string]bool{
-		"factory_status": true, "list_work_items": true, "retry": true, "reply": false, "no_such_tool": false,
+		"factory_status": true, "list_work_items": true, "retry": true, "reply": true, "end_work_item": false,
+		"no_such_tool": false,
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("grantable (-want +got):\n%s", diff)

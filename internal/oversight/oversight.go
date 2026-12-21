@@ -36,7 +36,8 @@ type Store interface {
 	AddWorkItemHistory(ctx context.Context, letter string, number int, h workitem.HistoryEntry) error
 }
 
-// Runner retries work items and rereads their issues; *run.Runner is one.
+// Runner retries work items, rereads their issues, replies to waiting agents and stops running runs; *run.Runner is
+// one.
 type Runner interface {
 	// Retry queues a new run of a work item whose latest run failed, with note for its agent; any other answers
 	// run.ErrNotRetryable, and an unknown work item an error wrapping store.ErrNotFound.
@@ -44,6 +45,12 @@ type Runner interface {
 	// RefreshIssue rereads a work item's issue from GitHub and stores it for its next run, reporting whether it
 	// changed. It answers run.ErrNoIssue, run.ErrIssueUnreadable or store.ErrNotFound when it cannot.
 	RefreshIssue(ctx context.Context, letter string, number int) (bool, error)
+	// Reply hands text to agent agentNumber at station of a work item as the person's reply. An agent that is not
+	// waiting answers run.ErrNotWaiting, and an unknown work item or agent an error wrapping store.ErrNotFound.
+	Reply(ctx context.Context, letter string, number int, station string, agentNumber int, text string) error
+	// StopRun stops a running run and waits until it has ended as failed with reason; a run that is not running
+	// answers run.ErrNotRunning.
+	StopRun(ctx context.Context, runID int64, reason string) error
 }
 
 // Pulls reads a pull request and the checks on a commit from GitHub; *github.Client is one.
@@ -86,8 +93,8 @@ var catalogue = []Tool{
 	{Name: "read_run", Description: readRunDescription, InputSchema: readRunSchema, call: callReadRun},
 	{Name: "activity", Description: activityDescription, InputSchema: activitySchema, call: callActivity},
 	{Name: "retry", Description: retryDescription, InputSchema: retrySchema, Writes: true, write: callRetry},
-	{Name: "reply", Description: "Answer an agent waiting for the person.", InputSchema: noArguments, Writes: true},
-	{Name: "stop_run", Description: "Stop a running agent.", InputSchema: noArguments, Writes: true},
+	{Name: "reply", Description: replyDescription, InputSchema: replySchema, Writes: true, write: callReply},
+	{Name: "stop_run", Description: stopRunDescription, InputSchema: stopRunSchema, Writes: true, write: callStopRun},
 	{
 		Name: "refresh_issue", Description: refreshIssueDescription, InputSchema: refreshIssueSchema, Writes: true,
 		write: callRefreshIssue,

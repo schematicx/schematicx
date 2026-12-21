@@ -9,6 +9,8 @@ import (
 const (
 	ActionRetried        = "retried"
 	ActionRefreshedIssue = "refreshed issue"
+	ActionReplied        = "replied"
+	ActionStoppedRun     = "stopped run"
 )
 
 // HistoryEntry is one change a connection made to a work item through a factory write tool: when, the connection's
