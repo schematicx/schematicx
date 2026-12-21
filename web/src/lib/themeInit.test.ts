@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { APPEARANCE_KEY, parseAppearance, resolveTheme } from "./theme";
 
 const script = readFileSync("public/theme-init.js", "utf8");
-// oxlint-disable-next-line typescript/no-implied-eval, typescript/no-unsafe-type-assertion -- runs public/theme-init.js as the page's inline script would; a Function has no call type
+// oxlint-disable-next-line typescript/no-implied-eval, typescript/no-unsafe-type-assertion -- runs the page script
 const runScript = new Function(script) as () => void;
 
 afterEach(() => {

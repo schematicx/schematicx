@@ -203,7 +203,7 @@ export function ChatView({ workItem, station, agent, view, stationTitle, draft, 
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    // oxlint-disable-next-line typescript/no-deprecated -- Safari ends an IME composition with keyCode 229, isComposing false
+    // oxlint-disable-next-line typescript/no-deprecated -- Safari ends IME input with keyCode 229, not isComposing
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
     event.preventDefault();
     send();

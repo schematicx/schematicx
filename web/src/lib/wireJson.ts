@@ -1,4 +1,4 @@
-// The server's JSON is trusted to be the wire type in types.ts that its handler documents; it is not checked at run time.
+// The server's JSON is trusted to be its wire type in types.ts; it is not checked at run time.
 
 // oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- T is the wire type the caller expects
 export async function readJson<T>(response: Response): Promise<T> {

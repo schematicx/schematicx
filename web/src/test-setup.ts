@@ -4,5 +4,5 @@ import { FakeMediaQueryList } from "./test/fakeMediaQueryList";
 HTMLCanvasElement.prototype.getContext = () => null;
 
 // jsdom has no matchMedia; by default nothing matches (dark, motion allowed). Tests override it per case.
-// oxlint-disable-next-line typescript/no-unnecessary-condition -- the DOM types say matchMedia is always there; jsdom lacks it
+// oxlint-disable-next-line typescript/no-unnecessary-condition -- jsdom has no matchMedia
 window.matchMedia ??= (media: string) => new FakeMediaQueryList(media, false);

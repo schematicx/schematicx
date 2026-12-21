@@ -735,7 +735,7 @@ describe("Activity filter menus", () => {
   it("Given the route picks an event kind the page has no name for When rendered Then the Event button names that kind by its key", () => {
     // Given
     // The hash parser drops unknown kinds, so only a route built in code can carry one.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- an event kind outside ActivityKind is the input under test
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a kind outside ActivityKind is the input
     const start: Partial<ActivityRoute> = { events: ["archived" as ActivityKind] };
 
     // When

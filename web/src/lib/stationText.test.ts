@@ -557,7 +557,7 @@ describe("station text", () => {
 
     it("Given input that is not text When parsed Then the unexpected error is thrown, not returned as a line error", () => {
       // Given
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- input that is not text is what this test feeds in
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- non-text is the input
       const notText = undefined as unknown as string;
 
       // When
