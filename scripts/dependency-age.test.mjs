@@ -1,5 +1,5 @@
-// Tests scripts/dependency-age.mjs: each case builds a git repo whose base commit and working tree differ in a lockfile,
-// and runs the script against a fake registry on localhost.
+// Tests scripts/dependency-age.mjs: each case builds a git repo whose base commit and working tree differ in a lockfile
+// or go.mod, and runs the script against a fake npm registry and Go module proxy on localhost.
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -13,8 +13,9 @@ const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "dependency-age.mjs
 const DAY_MS = 24 * 60 * 60 * 1000;
 const daysAgo = (d) => new Date(Date.now() - d * DAY_MS).toISOString();
 
-// name -> { versions: { version: ISO time } } or { status: code }
+// name -> { versions: { version: ISO time } } or { status: code }; goProxy is keyed by the proxy-escaped module path.
 let registry = {};
+let goProxy = {};
 let requests = [];
 let server;
 let registryUrl;
@@ -25,12 +26,15 @@ before(async () => {
   server = createServer((req, res) => {
     const name = decodeURIComponent(req.url.slice(1));
     requests.push(name);
-    const pkg = registry[name];
-    if (!pkg || pkg.status) {
+    const info = name.match(/^(.+)\/@v\/(.+)\.info$/);
+    const pkg = info ? goProxy[info[1]] : registry[name];
+    const time = info ? pkg?.versions?.[info[2]] : pkg?.versions;
+    if (time === undefined) {
       res.writeHead(pkg?.status ?? 404).end("{}");
       return;
     }
-    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ name, time: pkg.versions }));
+    const body = info ? { Version: info[2], Time: time } : { name, time };
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   registryUrl = `http://127.0.0.1:${server.address().port}`;
@@ -75,13 +79,18 @@ function makeRepo({ base, head, exceptions = "# none\n" }) {
   return repo;
 }
 
-function run(repo) {
+function goMod(requires) {
+  const lines = Object.entries(requires).map(([mod, version]) => `\t${mod} ${version}`);
+  return `module example.com/app\n\ngo 1.27\n\ntoolchain go1.27.5\n\nrequire (\n${lines.join("\n")}\n)\n`;
+}
+
+function run(repo, ecosystem = "npm") {
   requests = [];
   return new Promise((resolve) => {
     execFile(
       process.execPath,
-      [SCRIPT, "npm", "base"],
-      { cwd: repo, env: { ...process.env, NPM_REGISTRY_URL: registryUrl } },
+      [SCRIPT, ecosystem, "base"],
+      { cwd: repo, env: { ...process.env, NPM_REGISTRY_URL: registryUrl, GOPROXY_URL: registryUrl } },
       (err, stdout, stderr) => resolve({ code: err ? err.code : 0, out: stdout + stderr }),
     );
   });
@@ -208,4 +217,136 @@ test("a malformed exception line is an error naming the line", async () => {
   // Then it exits non-zero and names the file and line 3
   assert.notEqual(code, 0, out);
   assert.match(out, /dependency-cooldown-exceptions\.txt:3:/);
+});
+
+test("a go.mod bumping a module to a version published today fails naming that module and version", async () => {
+  // Given go.mod bumps golang.org/x/text from v0.20.0 to v0.21.0, published an hour ago
+  goProxy = { "golang.org/x/text": { versions: { "v0.20.0": daysAgo(400), "v0.21.0": daysAgo(1 / 24) } } };
+  const repo = makeRepo({
+    base: { "go.mod": goMod({ "golang.org/x/text": "v0.20.0" }) },
+    head: { "go.mod": goMod({ "golang.org/x/text": "v0.21.0" }) },
+  });
+
+  // When checking Go modules against the base
+  const { code, out } = await run(repo, "go");
+
+  // Then it exits 1 and names go.mod, the module and the version
+  assert.equal(code, 1, out);
+  assert.match(out, /go\.mod: golang\.org\/x\/text v0\.21\.0 published/);
+});
+
+test("a go.mod adding a module published today fails, in a single-line require and with // indirect", async () => {
+  // Given go.mod adds example.com/fresh v1.0.0 as an indirect single-line require, published today
+  goProxy = { "example.com/fresh": { versions: { "v1.0.0": daysAgo(0) } } };
+  const repo = makeRepo({
+    base: { "go.mod": "module example.com/app\n\ngo 1.27\n" },
+    head: { "go.mod": "module example.com/app\n\ngo 1.27\n\nrequire example.com/fresh v1.0.0 // indirect\n" },
+  });
+
+  // When checking Go modules against the base
+  const { code, out } = await run(repo, "go");
+
+  // Then it exits 1 and names the module and version
+  assert.equal(code, 1, out);
+  assert.match(out, /go\.mod: example\.com\/fresh v1\.0\.0 published/);
+});
+
+test("a young Go module version listed in the exception file passes", async () => {
+  // Given go.mod adds golang.org/x/text v0.21.0, published today, and an exception for it
+  goProxy = { "golang.org/x/text": { versions: { "v0.21.0": daysAgo(0) } } };
+  const repo = makeRepo({
+    base: { "go.mod": goMod({}) },
+    head: { "go.mod": goMod({ "golang.org/x/text": "v0.21.0" }) },
+    exceptions: "golang.org/x/text v0.21.0 fixes a security bug we need now\n",
+  });
+
+  // When checking Go modules against the base
+  const { code, out } = await run(repo, "go");
+
+  // Then it exits 0
+  assert.equal(code, 0, out);
+});
+
+test("a Go module version published 8 days ago passes", async () => {
+  // Given go.mod adds golang.org/x/text v0.21.0, published 8 days ago
+  goProxy = { "golang.org/x/text": { versions: { "v0.21.0": daysAgo(8) } } };
+  const repo = makeRepo({
+    base: { "go.mod": goMod({}) },
+    head: { "go.mod": goMod({ "golang.org/x/text": "v0.21.0" }) },
+  });
+
+  // When checking Go modules against the base
+  const { code, out } = await run(repo, "go");
+
+  // Then it exits 0
+  assert.equal(code, 0, out);
+});
+
+test("a young Go module version already in the base go.mod is not requested", async () => {
+  // Given example.com/fresh v1.0.0, published today, in both base and head, and the head adding an old module
+  goProxy = {
+    "example.com/fresh": { versions: { "v1.0.0": daysAgo(0) } },
+    "example.com/old": { versions: { "v2.3.0": daysAgo(900) } },
+  };
+  const repo = makeRepo({
+    base: { "go.mod": goMod({ "example.com/fresh": "v1.0.0" }) },
+    head: { "go.mod": goMod({ "example.com/fresh": "v1.0.0", "example.com/old": "v2.3.0" }) },
+  });
+
+  // When checking Go modules against the base
+  const { code, out } = await run(repo, "go");
+
+  // Then it exits 0 and only the old module is requested
+  assert.equal(code, 0, out);
+  assert.deepEqual(requests, ["example.com/old/@v/v2.3.0.info"]);
+});
+
+test("an uppercase Go module path is requested in the proxy's !-escaped form", async () => {
+  // Given go.mod adds github.com/BurntSushi/toml v1.4.0, which the proxy knows only under its escaped path
+  goProxy = { "github.com/!burnt!sushi/toml": { versions: { "v1.4.0": daysAgo(30) } } };
+  const repo = makeRepo({
+    base: { "go.mod": goMod({}) },
+    head: { "go.mod": goMod({ "github.com/BurntSushi/toml": "v1.4.0" }) },
+  });
+
+  // When checking Go modules against the base
+  const { code, out } = await run(repo, "go");
+
+  // Then it exits 0 after requesting the escaped path
+  assert.equal(code, 0, out);
+  assert.deepEqual(requests, ["github.com/!burnt!sushi/toml/@v/v1.4.0.info"]);
+});
+
+test("a Go module proxy 404 is an error, not a pass", async () => {
+  // Given go.mod adds a module the proxy does not know
+  goProxy = {};
+  const repo = makeRepo({
+    base: { "go.mod": goMod({}) },
+    head: { "go.mod": goMod({ "example.com/missing": "v1.0.0" }) },
+  });
+
+  // When checking Go modules against the base
+  const { code, out } = await run(repo, "go");
+
+  // Then it exits non-zero, neither 0 nor the young-version code, and names the status
+  assert.notEqual(code, 0, out);
+  assert.notEqual(code, 1, out);
+  assert.match(out, /HTTP 404/);
+});
+
+test("a Go module proxy answer without Time is an error, not a pass", async () => {
+  // Given go.mod adds a module whose .info has no Time field
+  goProxy = { "example.com/odd": { versions: { "v1.0.0": "" } } };
+  const repo = makeRepo({
+    base: { "go.mod": goMod({}) },
+    head: { "go.mod": goMod({ "example.com/odd": "v1.0.0" }) },
+  });
+
+  // When checking Go modules against the base
+  const { code, out } = await run(repo, "go");
+
+  // Then it exits non-zero and says the proxy gave no publish time
+  assert.notEqual(code, 0, out);
+  assert.notEqual(code, 1, out);
+  assert.match(out, /example\.com\/odd@v1\.0\.0: registry gives no publish time/);
 });

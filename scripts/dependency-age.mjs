@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Fails when the working tree adds npm package versions published under 7 days ago, compared with a base ref.
-// Usage: node scripts/dependency-age.mjs npm <base-ref>   (run from the repo root)
+// Fails when the working tree adds npm package or Go module versions published under 7 days ago, compared with a base ref.
+// Usage: node scripts/dependency-age.mjs npm|go <base-ref>   (run from the repo root)
 // Exit 0: every new version is old enough. Exit 1: young versions, one line each. Exit 2: any error.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -96,41 +96,20 @@ async function mapLimited(items, limit, fn) {
   return results;
 }
 
-async function checkNpm(baseRef) {
-  if (!gitSucceeds(["rev-parse", "--verify", "--quiet", `${baseRef}^{commit}`])) {
-    throw new Error(`base ref "${baseRef}" is not a commit`);
-  }
-  const exceptions = parseExceptions(readFileSync(EXCEPTIONS_FILE, "utf8"));
-  const lockfiles = git(["ls-files", "*package-lock.json"]).split("\n").filter(Boolean);
-
-  const toCheck = [];
-  for (const path of lockfiles) {
-    const head = registryPackages(readFileSync(path, "utf8"), path);
-    const base = gitSucceeds(["cat-file", "-e", `${baseRef}:${path}`])
-      ? registryPackages(git(["show", `${baseRef}:${path}`]), `${baseRef}:${path}`)
-      : new Map();
-    for (const [key, pair] of head) {
-      if (!base.has(key) && !exceptions.has(key)) toCheck.push({ lockfile: path, ...pair });
-    }
-  }
-
-  const registry = process.env.NPM_REGISTRY_URL || "https://registry.npmjs.org";
-  const names = [...new Set(toCheck.map((p) => p.name))];
-  const fetched = await mapLimited(names, FETCH_CONCURRENCY, (n) => publishTimes(registry, n));
-  const timesByName = new Map(names.map((n, i) => [n, fetched[i]]));
-
+// Each pair is { source, name, version }; publishTime(pair) resolves to the raw publish time from the registry.
+async function reportYoung(pairs, publishTime, kind) {
+  const times = await mapLimited(pairs, FETCH_CONCURRENCY, publishTime);
   const now = Date.now();
   const young = [];
-  for (const p of toCheck) {
-    const raw = timesByName.get(p.name)[p.version];
-    const published = Date.parse(raw);
+  pairs.forEach((p, i) => {
+    const published = Date.parse(times[i]);
     if (Number.isNaN(published)) throw new Error(`${p.name}@${p.version}: registry gives no publish time`);
     const ageMs = now - published;
-    if (ageMs < COOLDOWN_DAYS * DAY_MS) young.push({ ...p, published: raw, days: ageMs / DAY_MS });
-  }
+    if (ageMs < COOLDOWN_DAYS * DAY_MS) young.push({ ...p, published: times[i], days: ageMs / DAY_MS });
+  });
 
   for (const y of young) {
-    console.log(`${y.lockfile}: ${y.name} ${y.version} published ${y.published} (${y.days.toFixed(1)} days ago)`);
+    console.log(`${y.source}: ${y.name} ${y.version} published ${y.published} (${y.days.toFixed(1)} days ago)`);
   }
   if (young.length > 0) {
     console.log(
@@ -139,16 +118,114 @@ async function checkNpm(baseRef) {
     );
     return 1;
   }
-  console.log(`dependency-age: ${toCheck.length} new npm version(s), none younger than ${COOLDOWN_DAYS} days`);
+  console.log(`dependency-age: ${pairs.length} new ${kind} version(s), none younger than ${COOLDOWN_DAYS} days`);
   return 0;
+}
+
+function verifyBaseRef(baseRef) {
+  if (!gitSucceeds(["rev-parse", "--verify", "--quiet", `${baseRef}^{commit}`])) {
+    throw new Error(`base ref "${baseRef}" is not a commit`);
+  }
+}
+
+function readAtBase(baseRef, path) {
+  return gitSucceeds(["cat-file", "-e", `${baseRef}:${path}`]) ? git(["show", `${baseRef}:${path}`]) : null;
+}
+
+// Pairs in head and not in base, without the excepted ones; head and base map "<name>@<version>" to { name, version }.
+function newPairs(source, head, base, exceptions) {
+  return [...head]
+    .filter(([key]) => !base.has(key) && !exceptions.has(key))
+    .map(([, pair]) => ({ source, ...pair }));
+}
+
+async function checkNpm(baseRef) {
+  verifyBaseRef(baseRef);
+  const exceptions = parseExceptions(readFileSync(EXCEPTIONS_FILE, "utf8"));
+  const lockfiles = git(["ls-files", "*package-lock.json"]).split("\n").filter(Boolean);
+
+  const toCheck = [];
+  for (const path of lockfiles) {
+    const head = registryPackages(readFileSync(path, "utf8"), path);
+    const baseText = readAtBase(baseRef, path);
+    const base = baseText === null ? new Map() : registryPackages(baseText, `${baseRef}:${path}`);
+    toCheck.push(...newPairs(path, head, base, exceptions));
+  }
+
+  const registry = process.env.NPM_REGISTRY_URL || "https://registry.npmjs.org";
+  const timesByName = new Map();
+  const publishTime = async (p) => {
+    if (!timesByName.has(p.name)) timesByName.set(p.name, publishTimes(registry, p.name));
+    return (await timesByName.get(p.name))[p.version];
+  };
+  return reportYoung(toCheck, publishTime, "npm");
+}
+
+// Reads the require directives of a go.mod, single-line and in blocks, indirect ones included.
+function goRequires(text, label) {
+  const pairs = new Map();
+  let block = null;
+  text.split("\n").forEach((raw, i) => {
+    const line = raw.replace(/\/\/.*$/, "").trim();
+    if (line === "") return;
+    if (block !== null) {
+      if (line === ")") block = null;
+      else if (block === "require") addGoRequire(pairs, line, `${label}:${i + 1}`);
+      return;
+    }
+    const [verb, ...rest] = line.split(/\s+/);
+    if (rest.length === 1 && rest[0] === "(") block = verb;
+    else if (verb === "require") addGoRequire(pairs, rest.join(" "), `${label}:${i + 1}`);
+  });
+  if (block !== null) throw new Error(`${label}: "${block} (" block is never closed`);
+  return pairs;
+}
+
+function addGoRequire(pairs, spec, where) {
+  const fields = spec.split(/\s+/).map((f) => f.replace(/^"(.*)"$/, "$1"));
+  if (fields.length !== 2) throw new Error(`${where}: want "<module> <version>", got "${spec}"`);
+  const [name, version] = fields;
+  pairs.set(`${name}@${version}`, { name, version });
+}
+
+// The module proxy's case-encoding: https://go.dev/ref/mod#goproxy-protocol
+function proxyEscape(s) {
+  return s.replace(/[A-Z]/g, (c) => `!${c.toLowerCase()}`);
+}
+
+async function goPublishTime(proxy, { name, version }) {
+  const url = `${proxy.replace(/\/+$/, "")}/${proxyEscape(name)}/@v/${proxyEscape(version)}.info`;
+  let res;
+  try {
+    res = await fetch(url, { headers: { accept: "application/json" } });
+  } catch (err) {
+    throw new Error(`fetch ${url}: ${err.message}`);
+  }
+  if (!res.ok) throw new Error(`fetch ${url}: HTTP ${res.status}`);
+  const body = await res.json();
+  if (!body || typeof body.Time !== "string") throw new Error(`fetch ${url}: no "Time" field`);
+  return body.Time;
+}
+
+async function checkGo(baseRef) {
+  verifyBaseRef(baseRef);
+  const exceptions = parseExceptions(readFileSync(EXCEPTIONS_FILE, "utf8"));
+  const head = goRequires(readFileSync("go.mod", "utf8"), "go.mod");
+  const baseText = readAtBase(baseRef, "go.mod");
+  const base = baseText === null ? new Map() : goRequires(baseText, `${baseRef}:go.mod`);
+  const toCheck = newPairs("go.mod", head, base, exceptions);
+
+  const proxy = process.env.GOPROXY_URL || "https://proxy.golang.org";
+  return reportYoung(toCheck, (p) => goPublishTime(proxy, p), "Go module");
 }
 
 async function main(argv) {
   const [ecosystem, baseRef, ...rest] = argv;
-  if (ecosystem !== "npm" || !baseRef || rest.length > 0) {
-    throw new Error("usage: node scripts/dependency-age.mjs npm <base-ref>");
+  const checks = { npm: checkNpm, go: checkGo };
+  if (!Object.hasOwn(checks, ecosystem) || !baseRef || rest.length > 0) {
+    throw new Error("usage: node scripts/dependency-age.mjs npm|go <base-ref>");
   }
-  return checkNpm(baseRef);
+  return checks[ecosystem](baseRef);
 }
 
 try {
