@@ -86,6 +86,9 @@ export function chatEventsOf(run: RunWire, number: number): ChatEvent[] {
         return push("event", { kind: entry.event, ...(entry.pr !== undefined && { pr: entry.pr }) }, at(entry.at));
       case "subissue":
         return push("subissue", { number: entry.number, state: entry.action, title: entry.title }, at(entry.at));
+      case "comment":
+        push("tool", { verb: `Commented on PR #${entry.pr}`, target: "" }, at(entry.at));
+        return push("text", { markdown: entry.text }, at(entry.at));
     }
   };
   run.entries.forEach(pushEntry);

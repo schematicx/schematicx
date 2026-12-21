@@ -394,6 +394,15 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	if err := s.runner.Pulls.CreateComment(ctx, s.run.Repo, number, in.Text); err != nil {
 		return refused("comment_pr could not reach GitHub: " + firstLine(err.Error(), err)), nil
 	}
+	at := s.runner.now()
+	entry, err := NewEntry(KindComment, CommentData{PR: number, Text: in.Text, At: formatTime(at)}, at)
+	if err != nil {
+		return ToolResult{}, fmt.Errorf("record comment on PR #%d of run %d: %w", number, s.run.ID, err)
+	}
+	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, s.run.spawnAgent()); err != nil {
+		return ToolResult{}, fmt.Errorf("record comment on PR #%d of run %d: %w", number, s.run.ID, err)
+	}
 	return ToolResult{Text: fmt.Sprintf("Commented on pull request #%d.", number)}, nil
 }
 

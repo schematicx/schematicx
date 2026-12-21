@@ -9,8 +9,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/run"
 )
 
 // commentPRGitHub is a fake GitHub that answers PR #12 in the state the test chooses, and records the body of each
@@ -100,6 +102,55 @@ func TestCommentPR_PostsOneCommentWithTheTextOnTheOpenPR(t *testing.T) {
 	}
 	if got := gh.posted(); len(got) != 1 || got[0] != "@coderabbitai review" {
 		t.Errorf("comments = %q, want one with the text", got)
+	}
+}
+
+func commentEntries(t *testing.T, f fixture) []run.CommentData {
+	t.Helper()
+	var got []run.CommentData
+	for _, e := range detail(t, f.store).Entries {
+		if e.Kind != run.KindComment {
+			continue
+		}
+		var data run.CommentData
+		if err := json.Unmarshal(e.Data, &data); err != nil {
+			t.Fatalf("entry data %s: %v", e.Data, err)
+		}
+		got = append(got, data)
+	}
+	return got
+}
+
+func TestCommentPR_RecordsACommentEntryWithTheFullText(t *testing.T) {
+	// Given a station listing comment_pr whose work item's PR #12 is open, and a text of 3,000 characters
+	gh := &commentPRGitHub{state: "open"}
+	f := commentPRFixture(t, gh)
+	setPR(t, f, 12)
+	text := strings.Repeat("The agent says something long. ", 100)[:3000]
+
+	// When the agent calls comment_pr with the text
+	commentPRRun(t, f, textArgs(t, text))
+
+	// Then the run holds one comment entry for #12 with the full text
+	at := now.UTC().Format("2006-01-02T15:04:05Z07:00")
+	want := []run.CommentData{{PR: 12, Text: text, At: at}}
+	if diff := cmp.Diff(want, commentEntries(t, f)); diff != "" {
+		t.Errorf("comment entries (-want +got):\n%s", diff)
+	}
+}
+
+func TestCommentPR_RecordsNoCommentEntryWhenRefused(t *testing.T) {
+	// Given a station listing comment_pr whose work item's PR #12 is closed
+	gh := &commentPRGitHub{state: "closed"}
+	f := commentPRFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent calls comment_pr
+	commentPRRun(t, f, textArgs(t, "hi"))
+
+	// Then the run holds no comment entry
+	if got := commentEntries(t, f); len(got) != 0 {
+		t.Errorf("comment entries = %+v, want none", got)
 	}
 }
 
