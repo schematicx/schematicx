@@ -51,12 +51,14 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 	if s.runner.Pulls == nil {
 		return mergeRefused("merge_pr cannot reach GitHub: no GitHub client is set up"), nil
 	}
-	pr, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
+	reqCtx, cancel := s.githubCtx(ctx)
+	pr, err := s.runner.Pulls.PullRequest(reqCtx, s.run.Repo, number)
+	cancel()
 	if errors.Is(err, github.ErrNoSuchPullRequest) {
 		return mergeRefused(fmt.Sprintf("pull request #%d does not exist", number)), nil
 	}
 	if err != nil {
-		return mergeRefused("merge_pr could not read GitHub: " + firstLine(err.Error(), err)), nil
+		return s.readFailed(ctx, err, fmt.Sprintf("pull request #%d", number), "merge_pr could not read GitHub")
 	}
 	if !isWorkItemBranch(pr.HeadRef, workitem.Ref(s.run.Letter, s.run.Number)) {
 		return mergeRefused(fmt.Sprintf("pull request #%d is on branch %s, not this work item's branch; the factory "+
@@ -73,18 +75,22 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 		return mergeRefused(fmt.Sprintf("pull request #%d was closed without merging, so a person has to decide what "+
 			"happens to the work item", number)), nil
 	}
-	settings, why, unreadable := s.repoSettings(ctx)
-	if unreadable != "" {
-		return mergeRefused("the repository settings cannot be read, so nothing is merged: " + unreadable), nil
+	settings, why, err := s.repoSettings(ctx)
+	if err != nil {
+		return s.readFailed(ctx, err, "the repository settings",
+			"the repository settings cannot be read, so nothing is merged")
 	}
 	if why != "" {
 		return ToolResult{Text: fmt.Sprintf("Not merged: %s, so a person merges pull request #%d on GitHub. Do not "+
 			"call merge_pr again. Call finish with a summary that asks the person to merge PR #%d.", why, number,
 			number)}, nil
 	}
-	files, err := s.runner.Pulls.PullRequestFiles(ctx, s.run.Repo, number)
+	reqCtx, cancel = s.githubCtx(ctx)
+	files, err := s.runner.Pulls.PullRequestFiles(reqCtx, s.run.Repo, number)
+	cancel()
 	if err != nil {
-		return mergeRefused("merge_pr could not read the pull request's files: " + firstLine(err.Error(), err)), nil
+		return s.readFailed(ctx, err, fmt.Sprintf("the files of pull request #%d", number),
+			"merge_pr could not read the pull request's files")
 	}
 	if changesRepoSettings(files) {
 		return s.holdForAPerson(fmt.Sprintf("pull request #%d changes %s, so a PR cannot widen its own powers; a "+
@@ -115,9 +121,12 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 		return ToolResult{}, err
 	}
 	if required {
-		reviews, err := s.runner.Pulls.Reviews(ctx, s.run.Repo, number)
+		reqCtx, cancel := s.githubCtx(ctx)
+		reviews, err := s.runner.Pulls.Reviews(reqCtx, s.run.Repo, number)
+		cancel()
 		if err != nil {
-			return mergeRefused("merge_pr could not read the pull request's reviews: " + firstLine(err.Error(), err)), nil
+			return s.readFailed(ctx, err, fmt.Sprintf("the reviews of pull request #%d", number),
+				"merge_pr could not read the pull request's reviews")
 		}
 		approved, changesRequested := verdictOf(reviews, pr.HeadSHA, s.runner.trusted, s.runner.tokenLogin())
 		if changesRequested {
@@ -151,7 +160,15 @@ func (s ToolSet) awaitChecks(ctx context.Context, number int, head string) (stri
 	limit := time.NewTimer(cmp.Or(s.runner.CheckWaitLimit, DefaultCheckWaitLimit))
 	defer limit.Stop()
 	for {
-		checks, err := s.runner.Pulls.Checks(ctx, s.run.Repo, head)
+		reqCtx, cancel := s.githubCtx(ctx)
+		checks, err := s.runner.Pulls.Checks(reqCtx, s.run.Repo, head)
+		cancel()
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if s.timedOut(ctx, err) {
+			return s.noAnswer(fmt.Sprintf("the checks on pull request #%d", number)), nil
+		}
 		if err != nil {
 			return fmt.Sprintf("merge_pr could not read the checks on pull request #%d: %s", number,
 				firstLine(err.Error(), err)), nil
@@ -236,7 +253,9 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 		delay = DefaultMergeRetryDelay
 	}
 	for attempt := 0; ; attempt++ {
-		answer, err := s.runner.Pulls.MergePullRequest(ctx, s.run.Repo, number, head)
+		reqCtx, cancel := s.githubCtx(ctx)
+		answer, err := s.runner.Pulls.MergePullRequest(reqCtx, s.run.Repo, number, head)
+		cancel()
 		if err != nil {
 			return mergeRefused(fmt.Sprintf("pull request #%d was not merged: merge_pr could not reach GitHub: %s",
 				number, firstLine(err.Error(), err))), nil
@@ -389,33 +408,73 @@ func isWorkItemBranch(branch, ref string) bool {
 }
 
 // repoSettings are the run's repo's settings from repo.yaml on the default branch, with why the factory may not merge
-// its pull requests, or why the settings cannot be read; both "" when it may. They are read on every call, never from
-// a pull request's branch, so a PR cannot change them.
-func (s ToolSet) repoSettings(ctx context.Context) (settings repoyaml.Settings, why, unreadable string) {
+// its pull requests, "" when it may, or the error that kept them from being read. They are read on every call, never
+// from a pull request's branch, so a PR cannot change them.
+func (s ToolSet) repoSettings(ctx context.Context) (settings repoyaml.Settings, why string, err error) {
 	repo := s.run.Repo
 	if !s.runner.mayMerge(repo) {
-		return settings, "the server's may_merge does not list " + repo, ""
+		return settings, "the server's may_merge does not list " + repo, nil
 	}
-	base, err := s.runner.Pulls.DefaultBranch(ctx, repo)
+	reqCtx, cancel := s.githubCtx(ctx)
+	base, err := s.runner.Pulls.DefaultBranch(reqCtx, repo)
+	cancel()
 	if err != nil {
-		return settings, "", firstLine(err.Error(), err)
+		return settings, "", err
 	}
-	content, found, err := s.runner.Pulls.FileAt(ctx, repo, repoyaml.Path, base)
+	reqCtx, cancel = s.githubCtx(ctx)
+	content, found, err := s.runner.Pulls.FileAt(reqCtx, repo, repoyaml.Path, base)
+	cancel()
 	if err != nil {
-		return settings, "", firstLine(err.Error(), err)
+		return settings, "", err
 	}
 	if !found {
 		return settings, fmt.Sprintf("%s has no %s on %s to say merge: %s", repo, repoyaml.Path, base,
-			repoyaml.MergeFactory), ""
+			repoyaml.MergeFactory), nil
 	}
 	settings, err = repoyaml.Parse(repo, []byte(content))
 	if err != nil {
-		return settings, "", err.Error()
+		return settings, "", err
 	}
 	if settings.Merge != repoyaml.MergeFactory {
-		return settings, fmt.Sprintf("the %s of %s on %s says merge: %s", repoyaml.Path, repo, base, settings.Merge), ""
+		return settings, fmt.Sprintf("the %s of %s on %s says merge: %s", repoyaml.Path, repo, base, settings.Merge), nil
 	}
-	return settings, "", ""
+	return settings, "", nil
+}
+
+// DefaultGitHubRequestTimeout is how long each GitHub request merge_pr makes may take, well under the station's tool
+// limit, so a request that hangs ends in an answer.
+const DefaultGitHubRequestTimeout = 20 * time.Second
+
+func (s ToolSet) githubTimeout() time.Duration {
+	return cmp.Or(s.runner.GitHubRequestTimeout, DefaultGitHubRequestTimeout)
+}
+
+// githubCtx is ctx limited to one GitHub request's timeout; cancel it as soon as the request returns.
+func (s ToolSet) githubCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, s.githubTimeout())
+}
+
+// timedOut reports whether err is a GitHub request's own timeout, not the end of the run's ctx.
+func (s ToolSet) timedOut(ctx context.Context, err error) bool {
+	return errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil
+}
+
+// noAnswer is the refusal for a read of what that got no answer before its timeout; no merge was asked yet.
+func (s ToolSet) noAnswer(what string) string {
+	return fmt.Sprintf("merge_pr could not read GitHub: the request for %s got no answer within %s; nothing was "+
+		"merged. Call merge_pr again", what, s.githubTimeout())
+}
+
+// readFailed answers err from a GitHub read of what before any merge: ctx's error once the run stopped, noAnswer when
+// the request timed out, otherwise prefix and the error's first line.
+func (s ToolSet) readFailed(ctx context.Context, err error, what, prefix string) (ToolResult, error) {
+	if ctx.Err() != nil {
+		return ToolResult{}, ctx.Err()
+	}
+	if s.timedOut(ctx, err) {
+		return mergeRefused(s.noAnswer(what)), nil
+	}
+	return mergeRefused(prefix + ": " + firstLine(err.Error(), err)), nil
 }
 
 // mayMerge reports whether MayMerge lists repo, matched case-insensitively as GitHub matches repository names.
