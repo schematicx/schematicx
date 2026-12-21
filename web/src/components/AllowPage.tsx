@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { Api, OAuthRequestResult } from "../api";
 import { AllowCard, type AllowAnswer } from "./AllowCard";
@@ -21,6 +21,14 @@ export function AllowPage({ api, request, redirect }: AllowPageProps) {
   const [now] = useState(() => Date.now());
   const [gone, setGone] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const shown = useRef(true);
+
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (request === undefined) return;
@@ -56,6 +64,8 @@ export function AllowPage({ api, request, redirect }: AllowPageProps) {
   const answer = async (choice: AllowAnswer): Promise<boolean> => {
     setProblem(null);
     const result = await api.answerOAuthRequest(request!, choice).catch(() => ({ kind: "offline" }) as const);
+    // An answer for a request this page no longer shows must not move the owner off the page now shown.
+    if (!shown.current) return false;
     if (result.kind === "gone") setGone(true);
     if (result.kind === "refused") setProblem(result.reason);
     if (result.kind === "offline") setProblem("The factory could not be reached. Try again.");

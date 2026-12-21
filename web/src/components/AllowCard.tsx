@@ -209,7 +209,7 @@ export function AllowCard({ state = "none", app, redirect, defaultName, now, onA
   const [name, setName] = useState(defaultName);
   const [days, setDays] = useState<number>(start.customDays ?? DEFAULT_EXPIRY_DAYS);
   const [daysValid, setDaysValid] = useState(true);
-  const [answer, setAnswer] = useState<"allowed" | "denied" | null>(state === "allowed" || state === "denied" ? state : null);
+  const [answer, setAnswer] = useState<AllowAnswer | null>(state === "allowed" ? { allow: true, name, tools: names, days } : state === "denied" ? { allow: false } : null);
   const [sending, setSending] = useState(false);
 
   if (state === "invalid") {
@@ -225,11 +225,12 @@ export function AllowCard({ state = "none", app, redirect, defaultName, now, onA
   }
 
   if (answer) {
-    const allowed = answer === "allowed";
-    const nOv = names.filter(isOverride).length;
+    const allowed = answer.allow;
+    const tools = answer.allow ? answer.tools : [];
+    const nOv = tools.filter(isOverride).length;
     return (
       <Shell narrow>
-        <div className="allow-result" data-testid={`allow-${answer}`}>
+        <div className="allow-result" data-testid={allowed ? "allow-allowed" : "allow-denied"}>
           <span className={`allow-mark ${allowed ? "ok" : "no"}`} aria-hidden="true">
             {allowed ? "✓" : "–"}
           </span>
@@ -237,8 +238,8 @@ export function AllowCard({ state = "none", app, redirect, defaultName, now, onA
           <p className="allow-text">
             {allowed ? (
               <>
-                As <strong>{name}</strong>, with {names.length} {names.length === 1 ? "permission" : "permissions"}
-                {nOv > 0 && ` (${nOv} ${nOv === 1 ? "override" : "overrides"})`}, until {untilText(now, days)}.
+                As <strong>{answer.name}</strong>, with {tools.length} {tools.length === 1 ? "permission" : "permissions"}
+                {nOv > 0 && ` (${nOv} ${nOv === 1 ? "override" : "overrides"})`}, until {untilText(now, answer.days)}.
               </>
             ) : (
               "It can't see or change anything in this factory."
@@ -265,9 +266,10 @@ export function AllowCard({ state = "none", app, redirect, defaultName, now, onA
   const add = (n: string) => edit(inOrder([...names, n]));
 
   const allowLabel = names.length === 0 ? "Allow" : levelInfo ? `Allow ${levelInfo.title.toLowerCase()}` : `Allow ${names.length} ${names.length === 1 ? "permission" : "permissions"}`;
-  const answerWith = async (a: "allowed" | "denied") => {
+  // The confirmation shows the answer as sent, since the controls stay editable while it is in flight.
+  const answerWith = async (a: AllowAnswer) => {
     setSending(true);
-    const taken = onAnswer ? await onAnswer(a === "allowed" ? { allow: true, name, tools: names, days } : { allow: false }) : true;
+    const taken = onAnswer ? await onAnswer(a) : true;
     setSending(false);
     if (taken) setAnswer(a);
   };
@@ -345,10 +347,10 @@ export function AllowCard({ state = "none", app, redirect, defaultName, now, onA
       <Expiry days={days} setDays={setDays} setValid={setDaysValid} now={now} startCustom={start.customDays !== undefined} />
 
       <div className="allow-buttons">
-        <button type="button" className="allow-deny" data-testid="allow-deny" disabled={sending} onClick={() => void answerWith("denied")}>
+        <button type="button" className="allow-deny" data-testid="allow-deny" disabled={sending} onClick={() => void answerWith({ allow: false })}>
           Deny
         </button>
-        <button type="button" className="token-continue allow-allow" data-testid="allow-allow" disabled={names.length === 0 || !daysValid || sending} onClick={() => void answerWith("allowed")}>
+        <button type="button" className="token-continue allow-allow" data-testid="allow-allow" disabled={names.length === 0 || !daysValid || sending} onClick={() => void answerWith({ allow: true, name, tools: names, days })}>
           {allowLabel}
         </button>
       </div>
