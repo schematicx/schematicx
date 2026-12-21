@@ -51,7 +51,7 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 	if s.runner.Pulls == nil {
 		return mergeRefused("merge_pr cannot reach GitHub: no GitHub client is set up"), nil
 	}
-	pr, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
+	pr, err := s.awaitMergeable(ctx, number)
 	if errors.Is(err, github.ErrNoSuchPullRequest) {
 		return mergeRefused(fmt.Sprintf("pull request #%d does not exist", number)), nil
 	}
@@ -136,6 +136,41 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 		return mergeRefused(refusal), nil
 	}
 	return s.squashMerge(ctx, number, reviewed)
+}
+
+// DefaultMergeablePollInterval is how often merge_pr reads a PR again while GitHub has not said whether it can merge.
+const DefaultMergeablePollInterval = 5 * time.Second
+
+// DefaultMergeableWaitLimit is how long merge_pr reads a PR again while its mergeability is unknown before it refuses.
+const DefaultMergeableWaitLimit = time.Minute
+
+// awaitMergeable reads PR number, and reads it again while it is open and GitHub has not worked out whether it can
+// merge, up to the wait limit. GitHub works that out lazily after every move of the base branch, so it is unknown for
+// a few seconds after each merge into main.
+func (s ToolSet) awaitMergeable(ctx context.Context, number int) (github.PullRequest, error) {
+	interval := cmp.Or(s.runner.MergeablePollInterval, DefaultMergeablePollInterval)
+	limit := time.NewTimer(cmp.Or(s.runner.MergeableWaitLimit, DefaultMergeableWaitLimit))
+	defer limit.Stop()
+	for {
+		pr, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
+		if err != nil || !mergeabilityUnknown(pr) {
+			return pr, err
+		}
+		poll := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			poll.Stop()
+			return pr, ctx.Err()
+		case <-limit.C:
+			poll.Stop()
+			return pr, nil
+		case <-poll.C:
+		}
+	}
+}
+
+func mergeabilityUnknown(pr github.PullRequest) bool {
+	return pr.State == "open" && !pr.Merged && pr.Mergeable == nil && pr.MergeableState != "dirty"
 }
 
 // DefaultCheckPollInterval is how often merge_pr reads the checks on a PR's head while some still run.
@@ -375,7 +410,8 @@ func mergeBlocker(pr github.PullRequest) string {
 	case (pr.Mergeable != nil && !*pr.Mergeable) || pr.MergeableState == "dirty":
 		return "it has conflicts with its base"
 	case pr.Mergeable == nil:
-		return "GitHub has not said yet whether it can merge"
+		return "GitHub never reported whether it can merge, though merge_pr asked again for a while; call merge_pr " +
+			"again later"
 	case pr.HeadSHA == "":
 		return "GitHub gave no head commit to pin the merge to"
 	}

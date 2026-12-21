@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -24,7 +25,8 @@ import (
 // reviews. It answers the nth read of the head's check runs with the nth of checkRuns, the last one again once they
 // run out, none when there are none, and the head's commit statuses with statuses. It answers the
 // nth merge of PR #5 with the nth of merges, the last one again once they run out, and a merge when there are none;
-// a merge leaves pull merged. It records each request's method, path and query, and each merge's body.
+// a merge leaves pull merged. Its first unknownReads reads of PR #5 answer mergeable null and mergeable_state
+// unknown, as GitHub does while it works the mergeability out. It records each request's method, path and query, and each merge's body.
 type mergeGitHub struct {
 	mu      sync.Mutex
 	pull    map[string]any
@@ -36,8 +38,11 @@ type mergeGitHub struct {
 	checkRuns  [][]map[string]any
 	statuses   []map[string]any
 	checkReads int
-	requests   []string
-	puts       []map[string]string
+	// unknownReads is how many reads of PR #5 GitHub has not yet worked its mergeability out on.
+	unknownReads int
+	pullReads    int
+	requests     []string
+	puts         []map[string]string
 }
 
 // mergeReply is GitHub's answer to a merge: its status and message.
@@ -89,7 +94,12 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/repos/acme/widgets/pulls/5":
 		if g.pull != nil {
-			_ = json.NewEncoder(w).Encode(g.pull)
+			g.pullReads++
+			pull := maps.Clone(g.pull)
+			if g.pullReads <= g.unknownReads {
+				pull["mergeable"], pull["mergeable_state"] = nil, "unknown"
+			}
+			_ = json.NewEncoder(w).Encode(pull)
 			return
 		}
 	case "/repos/acme/widgets/contents/.factory/repo.yaml":
@@ -555,10 +565,6 @@ func TestMergePR_RefusesAPRGitHubCannotMergeNowWithTheReason(t *testing.T) {
 		{
 			"dirty", func(pr map[string]any) { pr["mergeable"], pr["mergeable_state"] = nil, "dirty" },
 			"it has conflicts with its base",
-		},
-		{
-			"mergeability unknown", func(pr map[string]any) { pr["mergeable"], pr["mergeable_state"] = nil, "unknown" },
-			"GitHub has not said yet whether it can merge",
 		},
 		{
 			"no head commit", func(pr map[string]any) { pr["head"] = map[string]any{"sha": "", "ref": branch} },
