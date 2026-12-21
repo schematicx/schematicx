@@ -3,6 +3,9 @@
 What the client reads to show a work item and its agents. The wire types are in `web/src/types.ts`; every path below
 needs a session, and times are UTC RFC 3339.
 
+The factory's MCP endpoint, `POST /mcp`, and its OAuth sign-in are not for the client; see
+[factory-mcp.md](factory-mcp.md).
+
 ## Statuses
 
 - A work item in `GET /api/work-items` and `GET /api/work-items/{id}` is `running`, `needs-input`, `done` or `failed`.

@@ -19,16 +19,18 @@ import {
   exitDecision,
   findStateSet,
   joinMaxMismatchValue,
-  liveAddress,
   loadStateSet,
+  openStatePage,
   parseMaxMismatch,
   playSteps,
   resolveReference,
   restPointer,
+  SETTLE,
+  START,
   stateStart,
   intersectBox,
   unionBox,
-  watchPageErrors,
+  VIEWPORT,
 } from "./lib.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -77,46 +79,16 @@ const PORT = await choosePort(values.port, freePort);
 // A single theme by default; check-design asks for both.
 const THEMES = values.theme === undefined ? ["dark"] : values.theme === "both" ? ["dark", "light"] : [values.theme];
 if (THEMES.some((theme) => theme !== "dark" && theme !== "light")) fail("--theme is dark, light or both.");
-const VIEWPORT = { width: 1440, height: 900 };
-const START = Date.parse("2026-11-02T14:00:00Z");
 const THRESHOLD = 0.1;
 const CELL = 16;
 const FILL_DISTANCE = 30;
-const SETTLE = 800;
 
 // A state set's targets are steps on the live page only; as exempt regions they are measured on both pages.
 const TARGETS = stateSet.targets;
 
-const FREEZE = `*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}`;
-
-// The live client and the design app share the old theme module's key.
-function initScript({ theme }) {
-  return `try {
-    localStorage.setItem("factoryAppearance", ${JSON.stringify(theme)});
-  } catch {}`;
-}
-
-// Each live page's error watcher, so a wait on it fails with the page's own error; reference pages are not watched.
-const liveWatchers = new WeakMap();
-const waitOn = (page, locator, options) => liveWatchers.get(page)?.waitFor(locator, options) ?? locator.waitFor(options);
-
-// A page is there once #root has rendered something.
-const liveReady = (page) => page.locator("#root > *").first();
-
-async function prepare(browser, url, { side, theme, scene, start = START }) {
-  const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1, timezoneId: "UTC", locale: "en-US", reducedMotion: "no-preference" });
-  await context.addInitScript(initScript({ theme }));
-  await context.clock.install({ time: start });
-  await context.clock.pauseAt(start + 1000);
-  const page = await context.newPage();
-  if (side === "live") liveWatchers.set(page, watchPageErrors(page));
-  // The live page asks for the old world on the building and floors too, as the design app has it.
-  const world = side === "live" ? "old" : undefined;
-  await page.goto(liveAddress(url, { scene, world }));
-  await waitOn(page, liveReady(page), { state: "attached" });
-  await page.addStyleTag({ content: FREEZE });
-  return { context, page };
-}
+// The live page asks for the old world on the building and floors too, as the design app has it.
+const prepare = (browser, url, { side, theme, scene, start = START }) =>
+  openStatePage(browser, url, { theme, scene, start, world: side === "live" ? "old" : undefined, watchErrors: side === "live" });
 
 // A target is a locator, or for a region no one element covers, a promise of the region's box (null when absent).
 const exemptBox = async (page, side, name) => {
@@ -145,20 +117,10 @@ async function blankExempt(sides, names) {
   }
 }
 
-// The page reads its route only when it loads, so a goto step loads the live page again at that hash.
-async function gotoHash(page, hash) {
-  const url = new URL(page.url());
-  url.hash = hash;
-  await page.goto("about:blank");
-  await page.goto(url.href);
-  await waitOn(page, liveReady(page), { state: "attached" });
-  await page.addStyleTag({ content: FREEZE });
-}
-
 // Both pages are fixture pages of the same shape, so both take the live side's selectors.
-async function drive(page, state) {
+async function drive({ page, gotoHash }, state) {
   await page.evaluate(() => document.fonts.ready);
-  await playSteps(state.steps, (name, arg) => TARGETS[name](page, "live", arg), (hash) => gotoHash(page, hash));
+  await playSteps(state.steps, (name, arg) => TARGETS[name](page, "live", arg), gotoHash);
   await page.clock.runFor(state.settle ?? SETTLE);
   await page.evaluate(() => document.fonts.ready);
   await restPointer(page, state.steps, VIEWPORT);
@@ -274,8 +236,8 @@ try {
       const start = stateStart(state, START);
       const ref = await prepare(browser, pathToFileURL(REFERENCE).href, { side: "ref", theme, scene: state.scene, start });
       const cur = await prepare(browser, live, { side: "live", theme, scene: state.scene, start });
-      await drive(ref.page, state);
-      await drive(cur.page, state);
+      await drive(ref, state);
+      await drive(cur, state);
       const pages = { reference: ref.page.url(), live: cur.page.url() };
       const sides = [{ page: ref.page, side: "live" }, { page: cur.page, side: "live" }];
       await blankExempt(sides, state.exempt);

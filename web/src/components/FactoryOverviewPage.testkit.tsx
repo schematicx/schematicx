@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { createApi, type Api, type Fetcher } from "../api";
 import { stationFiles } from "../fixtures/oldDefinitions";
@@ -48,6 +48,11 @@ export const ticket = (number: number, status: WorkItem["status"]): WorkItem => 
   id: `t${number}`, number, ref: `C-${number}`, links: [], title: `Ticket ${number}`, repo: "o/r", route: [], currentStation: "build", currentTitle: "Build", status, since: 0, agents: [], pullRequests: [], subIssues: [], stations: {},
 });
 export const station = (name: string) => screen.getByTestId(`station-${name}`);
+export const stationButton = (name: string): HTMLElement => {
+  const [own] = within(station(name)).getAllByRole("button");
+  if (own === undefined) throw new Error(`station ${name} has no button`);
+  return own;
+};
 
 export const files = (): StationFiles => stationFiles("core")!;
 export const respond = (body: StationFiles | typeof CORE_LAYOUT) => Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));

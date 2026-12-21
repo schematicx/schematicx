@@ -340,7 +340,7 @@
   white-space: nowrap;
 }
 .br-state.need {
-  color: var(--need-dot);
+  color: var(--need-ink);
 }
 .br-state.fail {
   color: var(--fail-dot);

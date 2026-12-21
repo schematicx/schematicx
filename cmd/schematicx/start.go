@@ -273,6 +273,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		}
 	}
 	workItems := workItemsSettings(cfg, def)
+	workItems.Pulls = client
 	workItems.Editor = factoryedit.New(cfg.Definition, servedRepos(cfg), "", client)
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	server := &http.Server{

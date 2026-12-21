@@ -54,38 +54,6 @@ func (s *Store) QueueRun(ctx context.Context, letter string, number int, after r
 	return seq, nil
 }
 
-// QueueRetry adds a queued run, at at, to the work item letter-number when its latest main-line run is still the
-// failed run failedRunID, else answers run.ErrStatusDiffers. When text is not nil it also stores text as the work
-// item's issue title and body and marks the queued run as starting from updated issue text, in one transaction. The
-// branch keeps its name.
-func (s *Store) QueueRetry(ctx context.Context, letter string, number int, failedRunID int64, at time.Time,
-	text *run.IssueText,
-) (int64, error) {
-	ref := workitem.Ref(letter, number)
-	tx, err := s.writer.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, fmt.Errorf("queue retry of %s: %w", ref, err)
-	}
-	seq, err := queueRetry(ctx, New(tx), letter, number, failedRunID, at, text)
-	if err != nil {
-		return 0, errors.Join(fmt.Errorf("queue retry of %s: %w", ref, err), tx.Rollback())
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("queue retry of %s: commit: %w", ref, err)
-	}
-	return seq, nil
-}
-
-func queueRetry(ctx context.Context, q *Queries, letter string, number int, failedRunID int64, at time.Time,
-	text *run.IssueText,
-) (int64, error) {
-	seq, err := queueRun(ctx, q, letter, number, run.Failed, failedRunID, at)
-	if err != nil || text == nil {
-		return seq, err
-	}
-	return seq, updateIssueText(ctx, q, workitem.NormalLetter(letter), number, text.Title, text.Body)
-}
-
 // queueRun queues a run after the latest main-line run when that run has status after and, unless latestID is 0, is
 // the run latestID.
 func queueRun(ctx context.Context, q *Queries, letter string, number int, after run.Status, latestID int64,
@@ -283,6 +251,14 @@ func (s *Store) EndRun(ctx context.Context, runID int64, status run.Status, reas
 func (s *Store) EndRunWithEntry(ctx context.Context, runID int64, last run.Entry, status run.Status, reason string,
 	finish run.Finish, at time.Time,
 ) (entrySeq, endSeq int64, err error) {
+	return s.EndRunWithHistory(ctx, runID, last, status, reason, finish, at, nil)
+}
+
+// EndRunWithHistory ends the run as EndRunWithEntry does and, in the same transaction, adds history, when not nil, to
+// its work item's history.
+func (s *Store) EndRunWithHistory(ctx context.Context, runID int64, last run.Entry, status run.Status, reason string,
+	finish run.Finish, at time.Time, history *workitem.HistoryEntry,
+) (entrySeq, endSeq int64, err error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, 0, fmt.Errorf("end run %d: %w", runID, err)
@@ -293,6 +269,9 @@ func (s *Store) EndRunWithEntry(ctx context.Context, runID int64, last run.Entry
 		return 0, 0, errors.Join(fmt.Errorf("end run %d: add %s entry: %w", runID, last.Kind, err), tx.Rollback())
 	}
 	endSeq, err = finishRun(ctx, q, runID, status, reason, finish, at)
+	if err == nil {
+		err = addRunHistory(ctx, q, runID, history)
+	}
 	if err != nil {
 		return 0, 0, errors.Join(fmt.Errorf("end run %d: %w", runID, err), tx.Rollback())
 	}
@@ -346,13 +325,18 @@ func parkRunWithEntry(ctx context.Context, q *Queries, runID int64, question run
 // ReplyToRun stores text as the reply to the latest run of agent agentNumber at station of the work item letter-number,
 // pending for the runner, and appends the reply entry, in one transaction, returning the entry's seq and whether the
 // agent is a spawned one. A run that is not waiting, or whose reply is already pending, answers run.ErrStatusDiffers;
-// an unknown work item or agent answers ErrNotFound.
+// an unknown work item or agent answers ErrNotFound. history, when not nil, is added to the work item's history in the
+// same transaction.
 func (s *Store) ReplyToRun(ctx context.Context, letter string, number int, station string, agentNumber int,
-	reply run.Entry, text string,
+	reply run.Entry, text string, history *workitem.HistoryEntry,
 ) (seq int64, spawned bool, err error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err == nil {
-		seq, spawned, err = replyToAgent(ctx, New(tx), letter, number, station, agentNumber, reply, text)
+		q := New(tx)
+		seq, spawned, err = replyToAgent(ctx, q, letter, number, station, agentNumber, reply, text)
+		if err == nil {
+			err = addHistory(ctx, q, letter, number, history)
+		}
 		if err != nil {
 			err = errors.Join(err, tx.Rollback())
 		} else if err = tx.Commit(); err == nil {
@@ -572,18 +556,6 @@ func (s *Store) BranchMade(ctx context.Context, runID int64) (bool, error) {
 		return false, fmt.Errorf("read branch of run %d: %w", runID, err)
 	}
 	return made != 0, nil
-}
-
-// CountedVisits is the number of done runs at station on run runID's work item that count toward the station's limit:
-// those after the latest run that failed with limitReason and was retried.
-func (s *Store) CountedVisits(ctx context.Context, runID int64, station, limitReason string) (int, error) {
-	n, err := New(s.reader).CountedVisits(ctx, CountedVisitsParams{
-		RunID: runID, Station: station, LimitReason: limitReason,
-	})
-	if err != nil {
-		return 0, fmt.Errorf("count visits to %s for run %d: %w", station, runID, err)
-	}
-	return int(n), nil
 }
 
 // MarkBranchMade records that run runID made its work item's branch; an unknown run answers ErrNotFound.

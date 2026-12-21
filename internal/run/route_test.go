@@ -225,7 +225,7 @@ func TestRetry_QueuesTheSameAgentAsTheFailedVisit(t *testing.T) {
 	}
 
 	// When retrying G-1
-	if err := f.runner.Retry(t.Context(), "G", 1); err != nil {
+	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 

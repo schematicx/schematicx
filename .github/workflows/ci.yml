@@ -1,4 +1,4 @@
-# Runs `make check`, the same command people and the factory run, on every PR and push to main.
+# Runs `make check`, the same command people and the factory run, and govulncheck, on every PR and push to main.
 # The Go tools are set up only once go.mod exists; until then the check has no Go steps.
 name: CI
 
@@ -37,7 +37,36 @@ jobs:
         with:
           node-version: 24
 
+      # Age check for npm and Go versions the PR adds; it needs the network and the base branch, so it stays out of make check.
+      - name: Dependency cooldown
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --no-tags --depth=1 origin ${{ github.base_ref }}
+          node scripts/dependency-age.mjs npm origin/${{ github.base_ref }}
+          node scripts/dependency-age.mjs go origin/${{ github.base_ref }}
+
       # pixel-diff's tests drive a real Chromium; without one they skip.
       - run: cd web/pixel-diff && npm ci --no-audit --no-fund && npx playwright-core install --with-deps chromium
 
       - run: make check
+
+  # Kept out of `make check`: it needs vuln.go.dev, which a local run may not reach.
+  # Fails only on vulnerabilities our code calls, in our modules or the standard library.
+  govulncheck:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      # web/embed.go embeds web/dist, so the client is built before Go loads the packages.
+      - run: cd web && npm ci --no-audit --no-fund && npm run build
+
+      - uses: golang/govulncheck-action@v1
+        with:
+          # The action defaults go-version-input to stable, which setup-go prefers over go-version-file.
+          go-version-input: ''
+          go-version-file: go.mod
+          repo-checkout: false

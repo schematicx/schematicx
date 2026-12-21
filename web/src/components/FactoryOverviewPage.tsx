@@ -703,7 +703,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
               )}
               {lineError && (
                 <span className="fe-engine-note" data-testid="fe-line-error">
-                  {`Could not save the line ${cleanText(lineError.key.replace(">", " to "))}`}
+                  {`Could not save the line ${cleanText(lineError.key.replaceAll(">", " to "))}`}
                   <button type="button" className="ov-btn" data-testid="fe-line-retry" onClick={() => void saveLineShape(lineError.key, lineError.shape)}>
                     Retry
                   </button>
@@ -895,8 +895,6 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
                 className={className}
                 data-testid={card.terminal ? "station-done" : `station-${card.name}`}
                 style={{ left: card.x, top: card.y, ...(editing ? { cursor: "grab" } : {}) }}
-                role="button"
-                tabIndex={0}
                 onMouseDown={(e) => startDrag(e, card)}
                 onClick={() => {
                   if (justDragged.current) {
@@ -905,22 +903,26 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
                   }
                   choose(card.name);
                 }}
-                onKeyDown={(e) => {
-                  if (e.target !== e.currentTarget) return;
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    choose(card.name);
-                  } else if (e.key === "Escape" && selected !== null) {
-                    e.preventDefault();
-                    choose(null);
-                  }
-                }}
               >
-                <span className="station-name">
-                  <span className="station-glyph" aria-hidden="true">{card.terminal ? "■" : "◆"}</span>
-                  <span className="station-label">{cleanText(card.title)}</span>
-                </span>
-                {meta && <span className="station-meta">{meta}</span>}
+                <button
+                  type="button"
+                  className="station-open"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      choose(card.name);
+                    } else if (e.key === "Escape" && selected !== null) {
+                      e.preventDefault();
+                      choose(null);
+                    }
+                  }}
+                >
+                  <span className="station-name">
+                    <span className="station-glyph" aria-hidden="true">{card.terminal ? "■" : "◆"}</span>
+                    <span className="station-label">{cleanText(card.title)}</span>
+                  </span>
+                  {meta && <span className="station-meta">{meta}</span>}
+                </button>
                 {cardProblems.length > 0 && (
                   <span className={hasError ? "fe-badge error" : "fe-badge warn"} data-testid={`fe-badge-${card.name}`}>
                     {cardProblems.length}

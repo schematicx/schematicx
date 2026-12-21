@@ -19,7 +19,7 @@ describe("IssuesPage", () => {
       show(SET, "run");
 
       // Then
-      expect([buttonName("issues-station"), screen.queryByTestId("issues-station-menu")]).toEqual(["Station: All", null]);
+      expect([buttonName("issues-station"), screen.queryByTestId("issues-station-menu")]).toEqual(["Station All", null]);
     });
 
     it("Given the Running pill When the menu is opened Then every station is listed in route order with its running count", () => {
@@ -43,7 +43,7 @@ describe("IssuesPage", () => {
       fireEvent.click(screen.getByTestId("issues-station-spec"));
 
       // Then
-      expect([screen.queryByTestId("issues-station-menu"), buttonName("issues-station"), rowIds()]).toEqual([null, "Station: Spec", ["issue-row-core-t3"]]);
+      expect([screen.queryByTestId("issues-station-menu"), buttonName("issues-station"), rowIds()]).toEqual([null, "Station Spec", ["issue-row-core-t3"]]);
     });
 
     it("Given a chosen station When All is chosen Then every row shows again", () => {
@@ -94,7 +94,7 @@ describe("IssuesPage", () => {
       show(SET, "run", () => {}, () => {}, "", "ghost");
 
       // Then
-      expect([buttonName("issues-station"), rowIds().length]).toEqual(["Station: All", 3]);
+      expect([buttonName("issues-station"), rowIds().length]).toEqual(["Station All", 3]);
     });
 
     it("Given a station with no rows and no search When rendered Then the empty state names the state and station", () => {
@@ -379,7 +379,7 @@ describe("IssuesPage", () => {
       showFloors(TICKETS, FLOORS, "run", () => {}, stationFromHash(route));
 
       // Then
-      expect([buttonName("issues-station"), rowIds()]).toEqual(["Station: Build", ["issue-row-core-t3"]]);
+      expect([buttonName("issues-station"), rowIds()]).toEqual(["Station Build", ["issue-row-core-t3"]]);
     });
 
     it("Given a wait station on a floor When the Station menu is opened Then it is not listed", () => {
@@ -467,7 +467,7 @@ describe("IssuesPage", () => {
       // Then
       expect([rowIds(), buttonName("issues-floor"), hashes.at(-1)]).toEqual([
         ["issue-row-bugs-t1", "issue-row-bugs-t2"],
-        "Floor: bugs",
+        "Floor bugs",
         "#issues/state=run/floor=bugs",
       ]);
     });
@@ -571,7 +571,7 @@ describe("IssuesPage", () => {
       showRoute(TICKETS, FLOORS, { pill: "run", floor: floorFromHash("#issues/floor=unknown") });
 
       // Then
-      expect([buttonName("issues-floor"), rowIds().length]).toEqual(["Floor: All", 5]);
+      expect([buttonName("issues-floor"), rowIds().length]).toEqual(["Floor All", 5]);
     });
 
     it("Given the route's Floor menu open When the page loads Then the Floor menu is open", () => {
