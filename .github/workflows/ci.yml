@@ -47,6 +47,16 @@ jobs:
   govulncheck:
     runs-on: ubuntu-24.04-arm
     steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      # web/embed.go embeds web/dist, so the client is built before Go loads the packages.
+      - run: cd web && npm ci --no-audit --no-fund && npm run build
+
       - uses: golang/govulncheck-action@v1
         with:
           go-version-file: go.mod
+          repo-checkout: false
