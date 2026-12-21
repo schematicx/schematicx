@@ -50,7 +50,7 @@ describe("FilterRow", () => {
 
     // Then
     expect(screen.getByTestId("x-search")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Status: Open" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Status Open" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Sort:/ })).toBeNull();
   });
 
@@ -113,7 +113,7 @@ describe("FilterRow", () => {
     // Then
     expect(screen.getByTestId("x-kind-menu")).toBeTruthy();
     expect(KINDS.map((k) => checkedOf(`x-kind-${k}`))).toEqual(["true", "true", "false"]);
-    expect(screen.getByTestId("x-kind").getAttribute("aria-label")).toBe("Kind: fail,need");
+    expect(screen.getByTestId("x-kind").getAttribute("aria-label")).toBe("Kind fail,need");
   });
 
   it("Given a multi picker with one item checked When that item is chosen again Then it is unchecked and the menu stays open", () => {
