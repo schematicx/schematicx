@@ -9,6 +9,8 @@ export interface AllowPageProps {
   request: string | undefined;
   /** Sends the browser to the client's redirect URL with the answer. */
   redirect: (url: string) => void;
+  /** Sends the owner to sign in again, for a session the server no longer accepts. */
+  onSignedOut: () => void;
 }
 
 function AllowMain({ children }: { children: ReactNode }) {
@@ -16,7 +18,7 @@ function AllowMain({ children }: { children: ReactNode }) {
 }
 
 /** The Allow page of a live authorization request: loads it, posts the owner's answer, then follows its redirect. */
-export function AllowPage({ api, request, redirect }: AllowPageProps) {
+export function AllowPage({ api, request, redirect, onSignedOut }: AllowPageProps) {
   const [loaded, setLoaded] = useState<OAuthRequestResult | null>(request === undefined ? { kind: "gone" } : null);
   const [now] = useState(() => Date.now());
   const [gone, setGone] = useState(false);
@@ -42,7 +44,11 @@ export function AllowPage({ api, request, redirect }: AllowPageProps) {
     };
   }, [api, request]);
 
-  if (loaded === null) return null;
+  useEffect(() => {
+    if (loaded?.kind === "signed-out") onSignedOut();
+  }, [loaded, onSignedOut]);
+
+  if (loaded === null || loaded.kind === "signed-out") return null;
   if (loaded.kind === "offline") {
     return (
       <AllowMain>
@@ -66,6 +72,7 @@ export function AllowPage({ api, request, redirect }: AllowPageProps) {
     const result = await api.answerOAuthRequest(request!, choice).catch(() => ({ kind: "offline" }) as const);
     // An answer for a request this page no longer shows must not move the owner off the page now shown.
     if (!shown.current) return false;
+    if (result.kind === "signed-out") onSignedOut();
     if (result.kind === "gone") setGone(true);
     if (result.kind === "refused") setProblem(result.reason);
     if (result.kind === "offline") setProblem("The factory could not be reached. Try again.");

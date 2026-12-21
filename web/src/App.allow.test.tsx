@@ -301,3 +301,39 @@ test("Given an Allow on r-1 still sending When the page moves to r-2 and r-1's a
   expect(redirects).toEqual([]);
   expect(screen.getByText("Authorize Other app")).toBeTruthy();
 });
+
+test("Given a session the server no longer accepts When the request is loaded Then the token page shows", async () => {
+  // Given a request whose load is answered 401
+
+  // When the page opens
+  openAllow({ status: 401 });
+
+  // Then the owner is sent to sign in again instead of being told the factory could not be reached
+  expect(await screen.findByTestId("token-card")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("Given a session the server no longer accepts When Allow is clicked Then the token page shows and the browser stays", async () => {
+  // Given a live request whose answer is refused with 401
+  const { redirects } = openAllow({ status: 200, body: REQUEST }, { status: 401 });
+  fireEvent.click(await screen.findByTestId("allow-level-read"));
+
+  // When the owner allows it
+  fireEvent.click(screen.getByTestId("allow-allow"));
+
+  // Then the owner is sent to sign in again and nothing redirects
+  expect(await screen.findByTestId("token-card")).toBeTruthy();
+  expect(screen.queryByTestId("allow-card")).toBeNull();
+  expect(redirects).toEqual([]);
+});
+
+test("Given a session the server no longer accepts When Deny is clicked Then the token page shows", async () => {
+  // Given a live request whose answer is refused with 401
+  openAllow({ status: 200, body: REQUEST }, { status: 401 });
+
+  // When the owner denies it
+  fireEvent.click(await screen.findByTestId("allow-deny"));
+
+  // Then the owner is sent to sign in again
+  expect(await screen.findByTestId("token-card")).toBeTruthy();
+});
