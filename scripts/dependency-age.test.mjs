@@ -62,14 +62,21 @@ function write(repo, path, text) {
   writeFileSync(join(repo, path), text);
 }
 
-// makeRepo commits `base` files, then writes `head` files into the working tree and stages them.
-function makeRepo({ base, head, exceptions = "# none\n" }) {
+// makeRepo commits `base` files, then writes `head` files into the working tree and stages them. Unless `npmrc` is
+// false, each lockfile folder gets an .npmrc with min-release-age=7 in the base when neither side gives one.
+function makeRepo({ base, head, exceptions = "# none\n", npmrc = true }) {
   n += 1;
   const repo = join(tmp, `repo${n}`);
   mkdirSync(repo);
   const g = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: repo });
   g("init", "-q");
   write(repo, "dependency-cooldown-exceptions.txt", exceptions);
+  if (npmrc) {
+    for (const path of Object.keys({ ...base, ...head }).filter((p) => p.endsWith("package-lock.json"))) {
+      const rc = join(dirname(path), ".npmrc");
+      if (!(rc in base) && !(rc in head)) write(repo, rc, "min-release-age=7\n");
+    }
+  }
   for (const [path, text] of Object.entries(base)) write(repo, path, text);
   g("add", "-A");
   g("commit", "-q", "-m", "base");
@@ -111,6 +118,66 @@ test("a lockfile adding a version published today fails naming that package and 
   assert.equal(code, 1, out);
   assert.match(out, /web\/package-lock\.json: left-pad 2\.0\.0 published/);
   assert.match(out, /dependency-cooldown-exceptions\.txt/);
+});
+
+test("a lockfile folder without an .npmrc fails naming that folder", async () => {
+  // Given web/ has an .npmrc with the setting and web/pixel-diff/ has a lockfile but no .npmrc
+  registry = {};
+  const repo = makeRepo({
+    base: {
+      "web/package-lock.json": lockfile({}),
+      "web/.npmrc": "min-release-age=7\n",
+      "web/pixel-diff/package-lock.json": lockfile({}),
+    },
+    head: {},
+    npmrc: false,
+  });
+
+  // When checking against the base
+  const { code, out } = await run(repo);
+
+  // Then it exits 1 and names web/pixel-diff and not web
+  assert.equal(code, 1, out);
+  assert.match(out, /^web\/pixel-diff: no \.npmrc with min-release-age=7$/m);
+  assert.doesNotMatch(out, /^web: /m);
+});
+
+test("a lockfile folder whose .npmrc lacks min-release-age=7 fails naming that folder", async () => {
+  // Given design/ has a lockfile and an .npmrc setting only a shorter min-release-age
+  registry = {};
+  const repo = makeRepo({
+    base: { "design/package-lock.json": lockfile({}) },
+    head: { "design/.npmrc": "fund=false\nmin-release-age=1\n" },
+    npmrc: false,
+  });
+
+  // When checking against the base
+  const { code, out } = await run(repo);
+
+  // Then it exits 1 and names design
+  assert.equal(code, 1, out);
+  assert.match(out, /^design: no \.npmrc with min-release-age=7$/m);
+});
+
+test("lockfile folders whose .npmrc sets min-release-age=7 pass", async () => {
+  // Given two lockfile folders, each with an .npmrc holding the setting among other lines
+  registry = {};
+  const repo = makeRepo({
+    base: {
+      "web/package-lock.json": lockfile({}),
+      "web/.npmrc": "# cooldown\nmin-release-age=7\n",
+      "design/package-lock.json": lockfile({}),
+      "design/.npmrc": "fund=false\nmin-release-age = 7\n",
+    },
+    head: {},
+    npmrc: false,
+  });
+
+  // When checking against the base
+  const { code, out } = await run(repo);
+
+  // Then it exits 0
+  assert.equal(code, 0, out);
 });
 
 test("a young version listed in the exception file passes", async () => {

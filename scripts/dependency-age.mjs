@@ -3,12 +3,14 @@
 // Usage: node scripts/dependency-age.mjs npm|go <base-ref>   (run from the repo root)
 // Exit 0: every new version is old enough. Exit 1: young versions, one line each. Exit 2: any error.
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 const COOLDOWN_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const EXCEPTIONS_FILE = "dependency-cooldown-exceptions.txt";
 const FETCH_CONCURRENCY = 8;
+const NPMRC_SETTING = "min-release-age";
 
 function git(args) {
   return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 28 });
@@ -139,10 +141,35 @@ function newPairs(source, head, base, exceptions) {
     .map(([, pair]) => ({ source, ...pair }));
 }
 
+// npm reads .npmrc as ini, which allows spaces around "=".
+function hasCooldownSetting(npmrcText) {
+  return npmrcText.split("\n").some((raw) => {
+    const [key, ...value] = raw.split("=");
+    return key.trim() === NPMRC_SETTING && value.join("=").trim() === String(COOLDOWN_DAYS);
+  });
+}
+
+// So that `npm install` only picks versions past the cooldown, every lockfile folder needs its own .npmrc with it.
+function foldersWithoutCooldownSetting(lockfiles) {
+  return lockfiles
+    .map((path) => dirname(path))
+    .filter((dir) => {
+      const npmrc = join(dir, ".npmrc");
+      return !existsSync(npmrc) || !hasCooldownSetting(readFileSync(npmrc, "utf8"));
+    });
+}
+
 async function checkNpm(baseRef) {
   verifyBaseRef(baseRef);
   const exceptions = parseExceptions(readFileSync(EXCEPTIONS_FILE, "utf8"));
   const lockfiles = git(["ls-files", "*package-lock.json"]).split("\n").filter(Boolean);
+
+  const unset = foldersWithoutCooldownSetting(lockfiles);
+  if (unset.length > 0) {
+    for (const dir of unset) console.log(`${dir}: no .npmrc with ${NPMRC_SETTING}=${COOLDOWN_DAYS}`);
+    console.log(`Add an .npmrc with the line "${NPMRC_SETTING}=${COOLDOWN_DAYS}" next to each package-lock.json.`);
+    return 1;
+  }
 
   const toCheck = [];
   for (const path of lockfiles) {
