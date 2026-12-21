@@ -423,3 +423,44 @@ func TestMCP_RefusesAForeignHostWith403(t *testing.T) {
 		t.Errorf("status = %d, want 403", r.status)
 	}
 }
+
+func TestMCP_ToolsListOffersCommentPROnlyAtAStationThatListsIt(t *testing.T) {
+	tests := []struct {
+		name  string
+		tools []definition.Tool
+		want  []string
+	}{
+		{name: "not listed", tools: []definition.Tool{{Name: "Edit"}}, want: []string{"report", "finish"}},
+		{
+			name: "listed", tools: []definition.Tool{{Name: "Edit"}, {Name: "comment_pr"}},
+			want: []string{"report", "finish", "comment_pr"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a running run at a station with the case's tools
+			f := newMCPServer(t)
+			f.runner.Definition.Current().Factories[0].Stations[0].Tools = tt.tools
+
+			// When listing the tools
+			reply := call(t, f, "tools/list", "")
+
+			// Then comment_pr is offered only when the station lists it
+			var result struct {
+				Tools []struct {
+					Name string `json:"name"`
+				} `json:"tools"`
+			}
+			if err := json.Unmarshal(reply.Result, &result); err != nil {
+				t.Fatalf("decode %s: %v", reply.Result, err)
+			}
+			var names []string
+			for _, tool := range result.Tools {
+				names = append(names, tool.Name)
+			}
+			if diff := cmp.Diff(tt.want, names); diff != "" {
+				t.Errorf("tools (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
