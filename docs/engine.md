@@ -173,7 +173,9 @@ by `merge_pr`, with the agent station itself as its exit, it also settles, with 
 a trusted login other than the token's own has `CHANGES_REQUESTED` as its latest verdict, and, with
 `{ event: "threads_open" }`, on an unresolved review thread whose last comment is by a trusted login other than the
 token's own and is not the factory's own comment: a reviewer such as CodeRabbit may post a `COMMENTED` review and
-withhold its approval until its threads are answered. A thread the factory answered last does not settle it, and
+withhold its approval until its threads are answered. Each thread carries the id `read_pr` shows (`PRRT_…`), which
+`answer_thread` takes; its reply ends with the factory's comment marker, so it is the factory's own comment, and the
+thread is no longer open to the hold until the reviewer replies in it again. A thread the factory answered last does not settle it, and
 resolving a thread does not settle it either: with no thread left to answer, the hold stays until a trusted login other
 than the token's own approves the head, or answers in a thread again. Requested changes come first, then open threads,
 then the approval; while the threads cannot be read, it keeps waiting even on an approval, and the next pass tries
@@ -224,6 +226,8 @@ commit, and no trusted login's latest verdict may request changes; while the tok
 approval counts. An unresolved review thread whose last comment is by a trusted login other than the token's own, and
 is not the factory's own comment, makes `merge_pr` refuse, naming each such thread by `path:line` and the author of its
 last comment, even when the head is approved: the reviewer may withhold the approval until the thread is answered.
+The agent that answers it reads each thread's id from `read_pr` and replies with `answer_thread`: that reply is the
+factory's own comment, so the thread no longer makes `merge_pr` refuse until the reviewer replies in it again.
 Without the approval and with no such thread, `merge_pr` ends the run held
 for `person_approval` with the merge station itself as its exit (see "Holding for a merge"): once a person approves,
 the work item moves to the merge station again, and its next agent there calls `merge_pr` again. A requested change

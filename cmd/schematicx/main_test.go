@@ -6,11 +6,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/definition"
 )
 
 func runCommand(args ...string) (code int, stdout, stderr string) {
@@ -41,6 +43,36 @@ func TestCheck_PrintsOkForAFolderThatReads(t *testing.T) {
 		"  ready\n"
 	if code != 0 || stdout != want {
 		t.Errorf("check = %d, %q; want 0, %q", code, stdout, want)
+	}
+}
+
+func TestCheck_PassesTheFullExampleWhoseBuildStationAnswersReviewThreads(t *testing.T) {
+	// Given the full example folder
+	dir := filepath.Join("..", "..", "examples", "full")
+
+	// When checking it and reading its build station
+	code, stdout, stderr := runCommand("check", dir)
+	def, err := definition.Read(dir)
+
+	// Then the check passes and build may answer inside a review thread
+	if code != 0 || !strings.HasPrefix(stdout, "ok "+dir+"\n") {
+		t.Fatalf("check = %d, stdout %q, stderr %q; want 0 and ok", code, stdout, stderr)
+	}
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	var tools []string
+	for _, factory := range def.Factories {
+		for _, station := range factory.Stations {
+			if factory.Key == "full" && station.Name == "build" {
+				for _, tool := range station.Tools {
+					tools = append(tools, tool.Name)
+				}
+			}
+		}
+	}
+	if !slices.Contains(tools, "answer_thread") {
+		t.Errorf("build tools = %v; want answer_thread among them", tools)
 	}
 }
 
