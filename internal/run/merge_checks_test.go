@@ -199,29 +199,46 @@ func TestCheckWaits_KeepsAWorkItemHeldWhileItsChecksStillRun(t *testing.T) {
 }
 
 func TestCheckWaits_BringsAWorkItemWhoseCheckFailedWhileHeldBackToMergeWhichRefusesIt(t *testing.T) {
-	// Given G-1 held at implement while its test check ran, and the check then failing
-	gh := &mergeGitHub{checkRuns: [][]map[string]any{
-		{checkRun("test", "in_progress", "")},
-		{checkRun("test", "completed", "failure")},
-	}}
-	f := queuedChecksFixture(t, gh)
-	mergeRunOnce(t, f)
-
-	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
-	checkWaits(t, f.runner)
-	answer := mergeRunOnce(t, f)
-
-	// Then G-1 went back to implement under a second agent, whose merge_pr is refused for the failed check as any
-	// failed check is, and no merge was asked of GitHub
-	if got := implementVisits(t, f); len(got) != 2 || got[0].Next != "implement" || got[1].Number != 2 {
-		t.Errorf("implement visits = %+v, want the held one leading back to implement and a second agent", got)
+	tests := []struct {
+		name  string
+		check string
+		want  string
+	}{
+		{
+			name: "a named check", check: "test",
+			want: "the check test failed on pull request #5's head abc; it cannot merge. Do not work around this.",
+		},
+		{
+			name: "a check without a name", check: "",
+			want: "the check (unnamed) failed on pull request #5's head abc; it cannot merge. Do not work around this.",
+		},
 	}
-	want := "the check test failed on pull request #5's head abc; it cannot merge. Do not work around this."
-	if !answer.IsError || answer.Content[0].Text != want {
-		t.Errorf("answer = %+v, want the error %q", answer, want)
-	}
-	if len(gh.mergesAsked()) != 0 {
-		t.Errorf("merges asked = %v, want none", gh.mergesAsked())
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given G-1 held at implement while the case's check ran, and the check then failing
+			gh := &mergeGitHub{checkRuns: [][]map[string]any{
+				{checkRun(tt.check, "in_progress", "")},
+				{checkRun(tt.check, "completed", "failure")},
+			}}
+			f := queuedChecksFixture(t, gh)
+			mergeRunOnce(t, f)
+
+			// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
+			checkWaits(t, f.runner)
+			answer := mergeRunOnce(t, f)
+
+			// Then G-1 went back to implement under a second agent, whose merge_pr is refused for the failed check as
+			// any failed check is, and no merge was asked of GitHub
+			if got := implementVisits(t, f); len(got) != 2 || got[0].Next != "implement" || got[1].Number != 2 {
+				t.Errorf("implement visits = %+v, want the held one leading back to implement and a second agent", got)
+			}
+			if !answer.IsError || answer.Content[0].Text != tt.want {
+				t.Errorf("answer = %+v, want the error %q", answer, tt.want)
+			}
+			if len(gh.mergesAsked()) != 0 {
+				t.Errorf("merges asked = %v, want none", gh.mergesAsked())
+			}
+		})
 	}
 }
 
@@ -360,28 +377,5 @@ func TestMergePR_TellsASpawnedRunThatNothingHoldsItWhileChecksStillRun(t *testin
 		"until they finish: call merge_pr again once they have. Do not work around this."
 	if !answer.IsError || answer.Text != want {
 		t.Errorf("answer = %+v, want the error %q", answer, want)
-	}
-}
-
-func TestCheckWaits_BringsAWorkItemWhoseUnnamedCheckFailedWhileHeldBackToMergeWhichRefusesIt(t *testing.T) {
-	// Given G-1 held at implement while a check without a name ran, and that check then failing
-	gh := &mergeGitHub{checkRuns: [][]map[string]any{
-		{checkRun("", "in_progress", "")},
-		{checkRun("", "completed", "failure")},
-	}}
-	f := queuedChecksFixture(t, gh)
-	mergeRunOnce(t, f)
-
-	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
-	checkWaits(t, f.runner)
-	answer := mergeRunOnce(t, f)
-
-	// Then merge_pr is refused for a failed check, and no merge was asked of GitHub
-	want := "the check (unnamed) failed on pull request #5's head abc; it cannot merge. Do not work around this."
-	if !answer.IsError || answer.Content[0].Text != want {
-		t.Errorf("answer = %+v, want the error %q", answer, want)
-	}
-	if len(gh.mergesAsked()) != 0 {
-		t.Errorf("merges asked = %v, want none", gh.mergesAsked())
 	}
 }
