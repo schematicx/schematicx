@@ -5,7 +5,7 @@ export type WorkItemStatus = 'running' | 'waiting' | 'done' | 'failed';
 
 /** One row of the Work items list. */
 /** What a work item held on GitHub waits for: its station's `waits_for` value. */
-export type GithubWait = "pr_merged" | "person_approval" | "person_reply";
+export type GithubWait = "pr_merged" | "person_approval" | "person_reply" | "pr_settled";
 
 export interface WorkItemSummary {
   id: string;
@@ -59,7 +59,7 @@ export type ChatEntry =
    * What a held work item waited for happened, `text` "Merged PR #12", or a retried run's issue text changed on GitHub;
    * `label` is the clock time it was seen.
    */
-  | { kind: 'event'; event: 'merged' | 'approved' | 'replied' | 'changes_requested' | 'issue_updated'; pr?: number; text: string; label: string }
+  | { kind: 'event'; event: 'merged' | 'approved' | 'replied' | 'changes_requested' | 'settled' | 'closed' | 'issue_updated'; pr?: number; text: string; label: string }
   /** What happened to a sub-issue: `text` is "Planned #12 Add the label", `label` the clock time it happened. */
   | {
       kind: 'subissue';

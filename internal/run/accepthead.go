@@ -59,9 +59,9 @@ func (r *Runner) AcceptHead(ctx context.Context, letter string, number int, hist
 	if pr == 0 {
 		return AcceptedHead{}, &NotAcceptedError{Why: "it has no PR"}
 	}
-	isReview := func(station string) bool {
-		_, st, ok := r.findStation(w.Factory, station)
-		return ok && st.IsReviewStation()
+	isReview := func(rn Run) bool {
+		_, st, ok := r.findStation(w.Factory, rn.Station)
+		return ok && IsReview(st, rn)
 	}
 	review, ok := LatestReview(runs, isReview)
 	if !ok {

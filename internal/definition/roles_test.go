@@ -25,6 +25,7 @@ func TestIsReviewStation_IsAnAgentStationThatReadsThePRAndCannotWrite(t *testing
 		{"read_pr with Edit", definition.Station{Prompt: "Fix.", Tools: tools("read_pr", "Edit")}, false},
 		{"read_pr with Write", definition.Station{Prompt: "Fix.", Tools: tools("read_pr", "Write")}, false},
 		{"read_pr with Bash", definition.Station{Prompt: "Fix.", Tools: tools("read_pr", "Bash")}, false},
+		{"read_pr with merge_pr", definition.Station{Prompt: "Merge.", Tools: tools("read_pr", "merge_pr")}, true},
 		{"no read_pr", definition.Station{Prompt: "Look.", Tools: tools("Read", "Grep")}, false},
 		{
 			"a wait station",

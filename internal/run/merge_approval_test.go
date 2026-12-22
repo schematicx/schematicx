@@ -280,3 +280,39 @@ func TestCheckWaits_KeepsAPRHeldForApprovalWhenChangesAreRequestedByAnUntrustedL
 		})
 	}
 }
+
+func TestMergePR_RefusesAnApprovalRequiredMergeWhenTheTokensLoginIsUnknown(t *testing.T) {
+	// Given a repo that needs a person's approval, a trust whose token's login is unknown and that lists alice, and
+	// alice's approval of the head abc
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	f.runner.Trust = github.NewTrust("", []string{"alice"})
+	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
+
+	// When the agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then it is refused saying the token's login is unknown, and no merge was asked of GitHub
+	want := "the token's own login could not be read, so an approval of pull request #5 cannot be told apart from " +
+		"the factory's own; nothing was merged. Call merge_pr again. Do not work around this."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+	if asked := gh.mergesAsked(); len(asked) != 0 {
+		t.Errorf("merges asked = %v, want none", asked)
+	}
+}
+
+func TestMergePR_TellsASpawnedRunThatNothingHoldsItForAnApproval(t *testing.T) {
+	// Given a repo whose repo.yaml says review: person_approval, and G-1's PR #5 with no review
+	f, _ := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+
+	// When a spawned run at implement, which lists merge_pr, calls merge_pr
+	answer := spawnedMergePR(t, f)
+
+	// Then it is refused, saying that nothing merged and nothing holds the work item for the approval
+	want := "Pull request #5 needs a person's approval at its head commit; nothing was merged. A spawned run is not " +
+		"held for the approval: call merge_pr again once a person has approved it. Do not work around this."
+	if !answer.IsError || answer.Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+}

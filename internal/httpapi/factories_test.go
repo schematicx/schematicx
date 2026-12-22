@@ -198,6 +198,7 @@ func TestFactoryMap_AnswersTheFullExamplesStationsEdgesAndOpenWorkItems(t *testi
 		Edges: []mapEdgeWire{
 			{From: "build", To: "review", Kind: "next"},
 			{From: "build", To: "implement", Kind: "spawn"},
+			{From: "merge", To: "build", Outcome: "check_failed", Kind: "next"},
 			{From: "merge", To: "build", Outcome: "conflict", Kind: "next"},
 			{From: "merge", To: "end", Outcome: "merged", Kind: "next"},
 			{From: "review", To: "build", Outcome: "changes", Kind: "next"},
