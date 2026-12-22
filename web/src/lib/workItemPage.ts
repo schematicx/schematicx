@@ -100,6 +100,7 @@ export function toPageWorkItem(wire: WorkItemDetailResponse, factory: FactoryWir
   if (status === "needs-input") workItem.waitingOn = wire.waitingOn ?? "person";
   if (wire.waitingFor !== undefined) workItem.waitingFor = wire.waitingFor;
   if (wire.waitingPr !== undefined) workItem.waitingPr = wire.waitingPr;
+  if (wire.askingStation !== undefined) workItem.askingStation = wire.askingStation;
   if (wire.pr !== undefined) workItem.pr = wire.pr.number;
   if (wire.failReason !== undefined) workItem.failReason = wire.failReason;
   const failedAgent = agents.findLast((agent) => agent.station === wire.station && agent.parent === undefined && agent.state === "failed");

@@ -483,7 +483,7 @@ describe("the status banner", () => {
   it("Given merge held while its PR's checks run and a spawned Review asking When choosing Then the question comes first", () => {
     // Given
     const asking: AgentView = { ...agent("review", 1, "waiting"), parent: { station: "merge", number: 1 } };
-    const t = ticket({ status: "needs-input", waitingOn: "github", waitingFor: "pr_settled", waitingPr: 41, currentStation: "merge", stations: { review: view("waiting"), merge: view("waiting") }, agents: [agent("merge", 1, "done"), asking] });
+    const t = ticket({ status: "needs-input", waitingOn: "github", waitingFor: "pr_settled", waitingPr: 41, askingStation: "review", currentStation: "merge", stations: { review: view("waiting"), merge: view("waiting") }, agents: [agent("merge", 1, "done"), asking] });
     const stations = STATIONS.map((s) => (s.name === "merge" ? { ...s, waitsFor: "pr_settled" } : s));
 
     // When
@@ -502,7 +502,7 @@ describe("the status banner", () => {
     // Given
     const parent = { station: "merge", number: 1 };
     const t = ticket({
-      status: "needs-input", waitingOn: "github", waitingFor: "pr_settled", waitingPr: 41, currentStation: "merge",
+      status: "needs-input", waitingOn: "github", waitingFor: "pr_settled", waitingPr: 41, askingStation: "review", currentStation: "merge",
       stations: { review: view("waiting"), merge: view("waiting") },
       agents: [agent("merge", 1, "done"), { ...agent("review", 1, "waiting"), parent, title: "Round 1" }, { ...agent("review", 2, "running"), parent, title: "Round 2" }],
     });
@@ -516,6 +516,19 @@ describe("the status banner", () => {
       title: "Review · Round 1 is waiting for you",
       primary: { kind: "open", label: "Open Review · Round 1", station: "review", agent: 1 },
     });
+  });
+
+  it("Given merge held while its PR's checks run and a spawned Review waiting only on its own spawns When choosing Then it says GitHub runs the checks", () => {
+    // Given
+    const waitingOnSpawns: AgentView = { ...agent("review", 1, "waiting"), parent: { station: "merge", number: 1 } };
+    const t = ticket({ status: "idle", waitingOn: "github", waitingFor: "pr_settled", waitingPr: 41, currentStation: "merge", stations: { review: view("waiting"), merge: view("waiting") }, agents: [agent("merge", 1, "done"), waitingOnSpawns] });
+    const stations = STATIONS.map((s) => (s.name === "merge" ? { ...s, waitsFor: "pr_settled" } : s));
+
+    // When
+    const banner = overviewBanner(t, stations);
+
+    // Then
+    expect(banner).toMatchObject({ tone: "run", title: "Merge is waiting for GitHub" });
   });
 
   it("Given merge waits When choosing Then it asks for the approval of the waiting PR", () => {

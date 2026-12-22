@@ -158,11 +158,12 @@ export function overviewBanner(workItem: WorkItem, stations: StationInfo[]): Ban
     return banner("need", `${s} is waiting for you`, `${s} is done. Merge ${number === undefined ? "the PR" : `PR #${number}`} on GitHub, and the work item moves on.`, pr(number), open(waitingInfo.name));
   }
   if (waitingInfo !== undefined && waitingInfo.waitsFor === "pr_settled") {
-    // A spawned agent's question during the hold is the one thing a person must act on.
-    const asking = workItem.agents.find((agent) => agent.parent !== undefined && agent.state === "waiting");
+    // A spawned agent's question during the hold is the one thing a person must act on; one waiting on its own spawns
+    // asks nothing, and Go names the asking station.
+    const asking = workItem.askingStation === undefined ? undefined : workItem.agents.findLast((agent) => agent.parent !== undefined && agent.station === workItem.askingStation && agent.state === "waiting");
     if (asking !== undefined) {
       const s = workItemAgentLabel(workItem, asking, name);
-      const chat: BannerAction = { kind: "open", label: `Open ${s}`, station: asking.station, agent: asking.number };
+      const chat: BannerAction | null = workItem.stations[asking.station]?.session === undefined ? null : { kind: "open", label: `Open ${s}`, station: asking.station, agent: asking.number };
       return banner("need", `${s} is waiting for you`, `${s} is waiting for your reply. Open its chat to answer.`, chat);
     }
     const number = workItem.waitingPr;
