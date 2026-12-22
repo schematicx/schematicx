@@ -585,3 +585,121 @@ func TestCheckWaits_SettlesAsThreadsOpenOnceTheThreadsCanBeReadAgain(t *testing.
 		t.Errorf("event data (-want +got):\n%s", diff)
 	}
 }
+
+// staleChangesHold is merge_pr's answer when PR #5's only requested changes are on an older commit than its head.
+const staleChangesHold = "Not merged yet: Pull request #5 has changes requested on an older commit and needs a new " +
+	"review of its head commit. It merges once a person approves it on GitHub. The run is over and the work item " +
+	"waits for the approval: end your turn without another tool call."
+
+// heldOnStaleChanges holds G-1, reviewed at its head abc, through merge_pr on alice's changes requested on old1.
+func heldOnStaleChanges(t *testing.T) (fixture, *mergeGitHub) {
+	t.Helper()
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	gh.setReviews(ghReview("alice", "CHANGES_REQUESTED", "old1"))
+	mergeRunOnce(t, f)
+	return f, gh
+}
+
+func TestMergePR_HoldsForApprovalWhenATrustedPersonRequestedChangesOnlyOnAnOlderCommit(t *testing.T) {
+	// Given a factory review of the head abc, a needed approval, and alice's changes requested on the older old1
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	gh.setReviews(ghReview("alice", "CHANGES_REQUESTED", "old1"))
+
+	// When the agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then G-1 is held at implement for person_approval with no further agent there, and nothing merged
+	if answer.IsError || answer.Content[0].Text != staleChangesHold {
+		t.Errorf("answer = %+v, want %q", answer, staleChangesHold)
+	}
+	if d := detail(t, f.store); d.WaitFor != run.WaitPersonApproval || d.Item.Station != "implement" {
+		t.Errorf("G-1 at %s waits for %q, want held at implement for person_approval", d.Item.Station, d.WaitFor)
+	}
+	if implement := implementVisits(t, f); len(implement) != 1 {
+		t.Errorf("implement visits = %+v, want only the held one", implement)
+	}
+	if asked := gh.mergesAsked(); len(asked) != 0 {
+		t.Errorf("merges asked = %v, want none", asked)
+	}
+}
+
+func TestCheckWaits_KeepsAPRHeldOnChangesRequestedOnAnOlderCommitWhileNoNewReviewCame(t *testing.T) {
+	// Given G-1 held at implement on alice's changes requested on old1, with its head abc
+	f, gh := heldOnStaleChanges(t)
+	before := visitsOf(t, f, 1)
+
+	// When the runner checks the waits with the reviews unchanged
+	checkWaits(t, f.runner)
+
+	// Then G-1 still waits for person_approval with no event entry, no new visit, and nothing merged
+	if d := detail(t, f.store); d.WaitFor != run.WaitPersonApproval || d.Item.Station != "implement" {
+		t.Errorf("G-1 at %s waits for %q, want held at implement for person_approval", d.Item.Station, d.WaitFor)
+	}
+	held, err := f.store.AgentRun(t.Context(), "G", 1, "implement", 1)
+	if err != nil {
+		t.Fatalf("read the held run: %v", err)
+	}
+	for _, e := range held.Entries {
+		if e.Kind == run.KindEvent {
+			t.Errorf("held run has the event entry %s, want none", e.Data)
+		}
+	}
+	if diff := cmp.Diff(before, visitsOf(t, f, 1)); diff != "" {
+		t.Errorf("visits (-before +after):\n%s", diff)
+	}
+	if asked := gh.mergesAsked(); len(asked) != 0 {
+		t.Errorf("merges asked = %v, want none", asked)
+	}
+}
+
+func TestCheckWaits_SettlesAPRHeldOnChangesRequestedOnAnOlderCommitAsApprovedOnceThatPersonApprovesTheHead(
+	t *testing.T,
+) {
+	// Given G-1 held at implement on alice's changes requested on old1, and alice then approving its head abc
+	f, gh := heldOnStaleChanges(t)
+	gh.setReviews(ghReview("alice", "CHANGES_REQUESTED", "old1"), ghReview("alice", "APPROVED", "abc"))
+
+	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.runner)
+	data := heldEvent(t, f)
+	mergeRunOnce(t, f)
+
+	// Then the held run ended with the approved event of PR #5, and PR #5 merged pinned to abc
+	want := map[string]any{"event": "approved", "pr": 5.0, "at": now.UTC().Format(time.RFC3339)}
+	if diff := cmp.Diff(want, data); diff != "" {
+		t.Errorf("event data (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]map[string]string{{"merge_method": "squash", "sha": "abc"}}, gh.mergesAsked()); diff != "" {
+		t.Errorf("merges asked (-want +got):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_BringsAPRHeldOnChangesRequestedOnAnOlderCommitBackWhenThatPersonRequestsChangesOnTheHead(
+	t *testing.T,
+) {
+	// Given G-1 held on alice's changes requested on old1, and alice then requesting changes on its head abc
+	f, gh := heldOnStaleChanges(t)
+	gh.setReviews(ghReview("alice", "CHANGES_REQUESTED", "old1"), ghReview("alice", "CHANGES_REQUESTED", "abc"))
+
+	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.runner)
+	data := heldEvent(t, f)
+	answer := mergeRunOnce(t, f)
+
+	// Then the hold ends as changes_requested back to implement, where a second agent's merge_pr is refused
+	want := map[string]any{"event": "changes_requested", "pr": 5.0, "at": now.UTC().Format(time.RFC3339)}
+	if diff := cmp.Diff(want, data); diff != "" {
+		t.Errorf("event data (-want +got):\n%s", diff)
+	}
+	if implement := implementVisits(t, f); len(implement) != 2 || implement[0].Next != "implement" ||
+		implement[1].Number != 2 {
+		t.Errorf("implement visits = %+v, want the held one leading back to implement and a second agent", implement)
+	}
+	refusal := "a person requested changes on pull request #5, so it is not approved. Do not work around this."
+	if !answer.IsError || answer.Content[0].Text != refusal {
+		t.Errorf("answer = %+v, want the error %q", answer, refusal)
+	}
+	if asked := gh.mergesAsked(); len(asked) != 0 {
+		t.Errorf("merges asked = %v, want none", asked)
+	}
+}
