@@ -119,6 +119,8 @@ export interface WorkItem {
   waitingPr?: number;
   /** The station of a spawned agent waiting for the person's reply; absent when none asks. */
   askingStation?: string;
+  /** The number of the agent at `askingStation` that asks; absent when none asks. */
+  askingAgent?: number;
   question?: string;
   /** The number of the work item's code pull request. */
   pr?: number;

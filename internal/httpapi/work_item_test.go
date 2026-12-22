@@ -26,6 +26,7 @@ type workItemDetailResponse struct {
 	Agents []agentWire `json:"agents"`
 	// WaitingOnSpawns has no omitempty, so a missing field fails the decode instead of reading as 0.
 	WaitingOnSpawns *int `json:"waitingOnSpawns"`
+	AskingAgent     int  `json:"askingAgent,omitempty"`
 }
 
 // prWire mirrors the pr field of WorkItemWire in web/src/types.ts.
@@ -839,7 +840,7 @@ func TestListWorkItems_NamesTheStationOfASpawnedAgentWaitingForThePerson(t *test
 	}
 }
 
-func TestGetWorkItem_NamesTheStationOfASpawnedAgentWaitingForThePerson(t *testing.T) {
+func TestGetWorkItem_NamesTheSpawnedAgentWaitingForThePerson(t *testing.T) {
 	// Given a session and G-1 whose build waits on its reviews, the first of which asks the person
 	f := newServer(t)
 	insertBuildWaitingOnAnAskingReview(t, f)
@@ -847,12 +848,13 @@ func TestGetWorkItem_NamesTheStationOfASpawnedAgentWaitingForThePerson(t *testin
 	// When getting G-1
 	code, body := getAuthed(t, f, "/api/work-items/G-1")
 
-	// Then it names review as the station asking
+	// Then it names review 1 as the agent asking
 	if code != http.StatusOK {
 		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
 	}
-	if got := decodeDetail(t, body).AskingStation; got != "review" {
-		t.Errorf("askingStation = %q, want review", got)
+	d := decodeDetail(t, body)
+	if diff := cmp.Diff([]any{"review", 1}, []any{d.AskingStation, d.AskingAgent}); diff != "" {
+		t.Errorf("askingStation and askingAgent (-want +got):\n%s", diff)
 	}
 }
 

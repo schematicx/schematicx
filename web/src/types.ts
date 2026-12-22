@@ -166,6 +166,8 @@ export interface WorkItemDetailResponse extends WorkItemWire {
   agents: AgentWire[];
   /** How many of its spawns the latest run waits on and has not collected the results of, else 0. */
   waitingOnSpawns: number;
+  /** The number of the spawned agent at `askingStation` waiting for the person's reply; absent when none is. */
+  askingAgent?: number;
 }
 
 /** POST /api/work-items/{id}/agents/{station}/{number}/reply's request body. */

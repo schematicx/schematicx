@@ -159,8 +159,8 @@ export function overviewBanner(workItem: WorkItem, stations: StationInfo[]): Ban
   }
   if (waitingInfo !== undefined && waitingInfo.waitsFor === "pr_settled") {
     // A spawned agent's question during the hold is the one thing a person must act on; one waiting on its own spawns
-    // asks nothing, and Go names the asking station.
-    const asking = workItem.askingStation === undefined ? undefined : workItem.agents.findLast((agent) => agent.parent !== undefined && agent.station === workItem.askingStation && agent.state === "waiting");
+    // asks nothing, so only the agent Go names as asking counts.
+    const asking = workItem.agents.find((agent) => agent.parent !== undefined && agent.station === workItem.askingStation && agent.number === workItem.askingAgent);
     if (asking !== undefined) {
       const s = workItemAgentLabel(workItem, asking, name);
       const chat: BannerAction | null = workItem.stations[asking.station]?.session === undefined ? null : { kind: "open", label: `Open ${s}`, station: asking.station, agent: asking.number };
