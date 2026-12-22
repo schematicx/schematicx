@@ -528,6 +528,7 @@ func TestAnswerThread_IsRefusedAndPostsNothingOnArgumentsOutsideItsSchema(t *tes
 		{"resolve as a string", `{"thread":"PRRT_2","text":"Fixed.","resolve":"true"}`},
 		{"resolve as null", `{"thread":"PRRT_2","text":"Fixed.","resolve":null}`},
 		{"a property it does not take", `{"thread":"PRRT_2","text":"Fixed.","close":true}`},
+		{"resolve with a capital letter", `{"thread":"PRRT_2","text":"Fixed.","Resolve":true}`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -670,5 +671,34 @@ func TestAnswerThread_PostsOnceWhenTheTokensAccountChangedSinceItsLoginWasRead(t
 	}
 	if replies, _ := gh.posted(); len(replies) != 1 {
 		t.Errorf("replies = %+v, want one", replies)
+	}
+}
+
+func TestAnswerThread_FirstAnswerCountsAsTheFactorysOwnAfterTheTokensAccountChanged(t *testing.T) {
+	// Given a token trust that read the login bot-a, and the token's account then switched to bot-b without a 401
+	gh := newAnswerThreadGitHub("open", false)
+	gh.setViewer("bot-a")
+	f := answerThreadFixture(t, gh)
+	client, ok := f.runner.Pulls.(*github.Client)
+	if !ok {
+		t.Fatalf("Pulls is %T, want *github.Client", f.runner.Pulls)
+	}
+	f.runner.Trust = github.NewTokenTrust(t.Context(), client, []string{"alice"})
+	if login := f.runner.Trust.TokenLogin(); login != "bot-a" {
+		t.Fatalf("token login = %q, want bot-a", login)
+	}
+	gh.setViewer("bot-b")
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_1 once, which GitHub posts as bot-b
+	answer := answerThreadRun(t, f, threadArgs(t, "PRRT_1", "Renamed it."))
+
+	// Then the reply counts as the factory's own comment, as merge_pr and the hold for approval tell it apart
+	replies, _ := gh.posted()
+	if answer.IsError || len(replies) != 1 {
+		t.Fatalf("answer = %+v, replies = %+v; want a non-error and one reply", answer, replies)
+	}
+	if !f.runner.Trust.IsOwnComment("bot-b", replies[0].Body) {
+		t.Errorf("IsOwnComment(bot-b, reply) = false, want true")
 	}
 }

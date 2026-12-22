@@ -1,12 +1,10 @@
 package run
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -547,28 +545,31 @@ type answerThreadInput struct {
 	Resolve bool
 }
 
-// answerThreadArgs decodes args as answer_thread's schema allows: no other property, and resolve, when given, a boolean.
+// answerThreadArgs decodes args as answer_thread's schema allows: its keys exactly, and resolve, when given, a boolean.
 func answerThreadArgs(args json.RawMessage) (answerThreadInput, error) {
-	var raw struct {
-		Thread  string          `json:"thread"`
-		Text    string          `json:"text"`
-		Resolve json.RawMessage `json:"resolve"`
-	}
-	dec := json.NewDecoder(bytes.NewReader(args))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&raw); err != nil {
+	// A map keeps the keys as sent: decoding into a struct would match "Resolve" to resolve, ignoring case.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(args, &fields); err != nil {
 		return answerThreadInput{}, err
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return answerThreadInput{}, errors.New("more follows the arguments' object")
-	}
-	in := answerThreadInput{Thread: raw.Thread, Text: raw.Text}
-	if raw.Resolve != nil {
-		if string(raw.Resolve) == "null" {
-			return answerThreadInput{}, errors.New("resolve is null")
+	var in answerThreadInput
+	for key, value := range fields {
+		var err error
+		switch key {
+		case "thread":
+			err = json.Unmarshal(value, &in.Thread)
+		case "text":
+			err = json.Unmarshal(value, &in.Text)
+		case "resolve":
+			if string(value) == "null" {
+				return answerThreadInput{}, errors.New("resolve is null")
+			}
+			err = json.Unmarshal(value, &in.Resolve)
+		default:
+			return answerThreadInput{}, fmt.Errorf("it takes no property %q", key)
 		}
-		if err := json.Unmarshal(raw.Resolve, &in.Resolve); err != nil {
-			return answerThreadInput{}, fmt.Errorf("resolve: %w", err)
+		if err != nil {
+			return answerThreadInput{}, fmt.Errorf("%s: %w", key, err)
 		}
 	}
 	return in, nil
@@ -600,17 +601,18 @@ func (s ToolSet) recordAnswer(ctx context.Context, data CommentData, posted bool
 }
 
 // alreadyAnswered reports whether thread's last comment is body by the token's login, so a retry posts it only once.
-// The login is read from GitHub again when the body matches, and known is false while it stays unknown: posting
-// then could duplicate the answer.
+// The login is read from GitHub again, and known is false while it stays unknown and the body matches: posting then
+// could duplicate the answer.
 func (s ToolSet) alreadyAnswered(ctx context.Context, thread github.ReviewThread, body string) (answered, known bool) {
 	if s.runner.Trust == nil || len(thread.Comments) == 0 {
 		return false, true
 	}
+	// Read before a first answer too: the kept login is what merge_pr and the hold for approval tell its answer by.
+	login := s.runner.Trust.CurrentLogin(ctx)
 	last := thread.Comments[len(thread.Comments)-1]
 	if strings.TrimRight(last.Body, " \t\r\n") != strings.TrimRight(body, " \t\r\n") {
 		return false, true
 	}
-	login := s.runner.Trust.CurrentLogin(ctx)
 	if login == "" {
 		return false, false
 	}
