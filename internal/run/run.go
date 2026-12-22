@@ -262,6 +262,8 @@ type EventData struct {
 	Event string `json:"event"`
 	PR    int    `json:"pr,omitempty"`
 	At    string `json:"at"`
+	// Unreported is set on the settled event of a hold for a PR's mergeability that GitHub never reported in time.
+	Unreported bool `json:"unreported,omitempty"`
 }
 
 // The actions a subissue entry records.

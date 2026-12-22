@@ -27,6 +27,7 @@ When `merge_pr` says it now waits for a person or for GitHub, your turn ends wit
 
 - If it waits for an approval, write one message: "I can merge once you approve it on GitHub", naming the pull request ("PR #22"). Then stop. When the approval arrives you are told so; call `merge_pr` again.
 - If it waits for the checks to finish, write one message: "Waiting for the checks on PR #22", naming the pull request. Then stop. Once they finish, merge runs again in a new run.
+- If it waits for GitHub to work out whether the pull request can merge, write one message: "Waiting for GitHub to say whether PR #22 can merge", naming the pull request. Then stop. Once GitHub has, merge runs again in a new run.
 - If it waits for a merge, write one message: "Merge the PR on GitHub", naming the pull request. Then stop. When the person has merged it you are told so; call `merge_pr` (it reports the merge) and continue as in step 4.
 
 Your work is not done before the pull request is merged.
