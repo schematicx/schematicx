@@ -28,7 +28,6 @@ func TestWithExchangeTimeout_GivesEachExchangeOfOneReadItsOwnTimeout(t *testing.
 
 	// When reading the checks of abc with each exchange limited to 1s
 	_, err := client.Checks(github.WithExchangeTimeout(t.Context(), time.Second), "acme/widgets", "abc")
-
 	// Then the read succeeds, though both exchanges together took longer than 1s
 	if err != nil {
 		t.Errorf("Checks = %v, want both exchanges answered", err)
