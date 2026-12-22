@@ -477,6 +477,7 @@ describe("event lines", () => {
     ["approved", "You approved the PR"],
     ["replied", "You replied on the PR"],
     ["changes_requested", "Changes requested on the PR"],
+    ["threads_open", "Review threads to answer on the PR"],
     ["closed", "The PR was closed"],
   ])("Given a %s event without a valid pr When building Then the line names no PR", (kind, expected) => {
     // Given
@@ -495,6 +496,7 @@ describe("event lines", () => {
     ["approved", "You approved PR #12"],
     ["replied", "You replied on PR #12"],
     ["changes_requested", "Changes requested on PR #12"],
+    ["threads_open", "Review threads to answer on PR #12"],
     ["closed", "PR #12 was closed"],
   ])("Given a %s event with a valid pr When building Then the line names the PR", (kind, expected) => {
     // Given

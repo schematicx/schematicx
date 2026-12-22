@@ -19,7 +19,8 @@ function shownStatus(status: WorkItemWire["status"] | AgentStatusWire): WorkItem
 
 const EVENT_VERBS = {
   merged: "Merged", approved: "Approved", replied: "Replied on",
-  changes_requested: "Changes requested on", settled: "GitHub finished the checks on",
+  changes_requested: "Changes requested on", threads_open: "Review threads to answer on",
+  settled: "GitHub finished the checks on",
   closed: "Closed",
 } as const;
 
