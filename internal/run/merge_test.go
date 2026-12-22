@@ -595,10 +595,6 @@ func TestMergePR_RefusesAPRGitHubCannotMergeNowWithTheReason(t *testing.T) {
 			"it has conflicts with its base",
 		},
 		{
-			"mergeability unknown", func(pr map[string]any) { pr["mergeable"], pr["mergeable_state"] = nil, "unknown" },
-			"GitHub has not said yet whether it can merge",
-		},
-		{
 			"no head commit", func(pr map[string]any) { pr["head"] = map[string]any{"sha": "", "ref": branch} },
 			"GitHub gave no head commit to pin the merge to",
 		},

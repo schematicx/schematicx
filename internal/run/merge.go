@@ -109,6 +109,9 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 			"be known whether it changes %s; a person merges it on GitHub", number, pr.ChangedFiles, len(files),
 			repoyaml.Path)), nil
 	}
+	if mergeStateUnknown(pr) {
+		return s.holdForMergeState(ctx, runCtx, number)
+	}
 	if blocker := mergeBlocker(pr); blocker != "" {
 		return mergeRefused(fmt.Sprintf("pull request #%d cannot be merged now: %s", number, blocker)), nil
 	}
@@ -167,7 +170,7 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 	}
 	if len(running) > 0 {
 		return s.holdUntilSettled(ctx, fmt.Sprintf("the checks on pull request #%d are still running (%s)", number,
-			strings.Join(running, ", "))), nil
+			strings.Join(running, ", ")), "waits for GitHub"), nil
 	}
 	return s.squashMerge(ctx, number, reviewed)
 }
@@ -442,7 +445,7 @@ func (s ToolSet) holdForApproval(ctx context.Context, number int) ToolResult {
 // holdUntilSettled ends the run held until GitHub has finished with the PR's head, as why says it has not, its exit the
 // station itself, so a new run there calls merge_pr again once it has. No agent waits out the checks inside a tool
 // call, whose answer the station cuts off after 300 seconds.
-func (s ToolSet) holdUntilSettled(ctx context.Context, why string) ToolResult {
+func (s ToolSet) holdUntilSettled(ctx context.Context, why, short string) ToolResult {
 	// A spawned run's end goes back to its spawner and never holds the work item, so nothing would bring merge back.
 	if s.run.Spawner != nil {
 		return mergeRefused(why + "; nothing was merged. A spawned run is not held until they finish: call merge_pr " +
@@ -454,13 +457,85 @@ func (s ToolSet) holdUntilSettled(ctx context.Context, why string) ToolResult {
 	}
 	f := Finish{
 		Summary: withNextLine(s.withHandoff(ctx, why+"; merge runs again once GitHub has finished."), s.station.Name),
-		Short:   "waits for GitHub", Next: s.station.Name, HoldFor: WaitPRSettled,
+		Short:   short, Next: s.station.Name, HoldFor: WaitPRSettled,
 	}
 	if !box.set(f) {
 		return runEnded
 	}
 	return mergeRefused(why + ". The run is over and the work item waits until GitHub has finished, then merge runs " +
 		"again: end your turn without another tool call")
+}
+
+// mergeStateWaitLimit is how long merge holds a work item while GitHub has not worked out whether its PR can merge
+// before the hold settles as unreported, so the next merge_pr that still finds it unknown fails the run.
+const mergeStateWaitLimit = 10 * time.Minute
+
+// mergeStateHoldShort is the finish short of a run held for an unknown mergeability, which tells those holds apart from
+// the ones for running checks.
+const mergeStateHoldShort = "waits for merge state"
+
+// mergeStateUnknown reports whether pr is open and GitHub has not worked out yet whether it can merge. GitHub works
+// that out lazily, in the background, after every move of the base branch, and a read of the PR prompts it.
+func mergeStateUnknown(pr github.PullRequest) bool {
+	return pr.State == "open" && !pr.Merged && !pr.Draft && pr.Mergeable == nil && pr.MergeableState != "dirty"
+}
+
+// holdForMergeState holds the work item until GitHub has worked out whether PR number can merge, or fails the run when
+// the hold just before it settled as unreported.
+func (s ToolSet) holdForMergeState(ctx, runCtx context.Context, number int) (ToolResult, error) {
+	runs, err := s.runner.Store.Runs(runCtx, s.run.Letter, s.run.Number)
+	if err != nil {
+		return ToolResult{}, fmt.Errorf("read the runs of %s: %w", workitem.Ref(s.run.Letter, s.run.Number), err)
+	}
+	unreported, err := s.runner.unreportedHold(runCtx, runs, s.station.Name)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if unreported {
+		reason := fmt.Sprintf("GitHub never reported whether pull request #%d can merge, though merge asked it again "+
+			"for %d minutes", number, int(mergeStateWaitLimit.Minutes()))
+		box, ok := s.runner.finishBox(s.run.ID)
+		if !ok || !box.fail(reason) {
+			return runEnded, nil
+		}
+		return refused(reason + ", so the run has failed and nothing was merged. Stop now: end your turn without " +
+			"another tool call."), nil
+	}
+	return s.holdUntilSettled(ctx, fmt.Sprintf("GitHub has not yet worked out whether pull request #%d can merge",
+		number), mergeStateHoldShort), nil
+}
+
+// unreportedHold reports whether the latest ended main-line run among runs is a hold for an unknown mergeability at
+// station whose wait settled because GitHub never reported it, rather than because GitHub answered.
+func (r *Runner) unreportedHold(ctx context.Context, runs []Run, station string) (bool, error) {
+	for _, prev := range slices.Backward(runs) {
+		if prev.SpawnedBy != nil || prev.EndedAt.IsZero() {
+			continue
+		}
+		if !isMergeStateHold(prev, station) {
+			return false, nil
+		}
+		entries, err := r.Store.RunEntries(ctx, prev.ID)
+		if err != nil {
+			return false, fmt.Errorf("read the entries of run %d: %w", prev.ID, err)
+		}
+		for _, e := range slices.Backward(entries) {
+			if e.Kind != KindEvent {
+				continue
+			}
+			var data EventData
+			if err := json.Unmarshal(e.Data, &data); err != nil {
+				return false, fmt.Errorf("read the event of run %d: %w", prev.ID, err)
+			}
+			return data.Unreported, nil
+		}
+		return false, nil
+	}
+	return false, nil
+}
+
+func isMergeStateHold(r Run, station string) bool {
+	return r.Station == station && r.Status == Done && r.Finish.Short == mergeStateHoldShort
 }
 
 // withHandoff is summary followed by the summary the run was handed, so the agent that runs after a hold back at the
