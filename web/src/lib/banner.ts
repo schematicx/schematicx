@@ -161,8 +161,9 @@ export function overviewBanner(workItem: WorkItem, stations: StationInfo[]): Ban
     // A spawned agent's question during the hold is the one thing a person must act on.
     const asking = workItem.agents.find((agent) => agent.parent !== undefined && agent.state === "waiting");
     if (asking !== undefined) {
-      const s = newestName(asking.station);
-      return banner("need", `${s} is waiting for you`, `${s} is waiting for your reply. Open its chat to answer.`, open(asking.station));
+      const s = workItemAgentLabel(workItem, asking, name);
+      const chat: BannerAction = { kind: "open", label: `Open ${s}`, station: asking.station, agent: asking.number };
+      return banner("need", `${s} is waiting for you`, `${s} is waiting for your reply. Open its chat to answer.`, chat);
     }
     const number = workItem.waitingPr;
     const s = newestName(waitingInfo.name);

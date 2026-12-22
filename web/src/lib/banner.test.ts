@@ -498,6 +498,26 @@ describe("the status banner", () => {
     });
   });
 
+  it("Given merge held while its PR's checks run, its first spawned Review asking and its second running When choosing Then it opens the first", () => {
+    // Given
+    const parent = { station: "merge", number: 1 };
+    const t = ticket({
+      status: "needs-input", waitingOn: "github", waitingFor: "pr_settled", waitingPr: 41, currentStation: "merge",
+      stations: { review: view("waiting"), merge: view("waiting") },
+      agents: [agent("merge", 1, "done"), { ...agent("review", 1, "waiting"), parent, title: "Round 1" }, { ...agent("review", 2, "running"), parent, title: "Round 2" }],
+    });
+    const stations = STATIONS.map((s) => (s.name === "merge" ? { ...s, waitsFor: "pr_settled" } : s));
+
+    // When
+    const banner = overviewBanner(t, stations);
+
+    // Then
+    expect(banner).toMatchObject({
+      title: "Review · Round 1 is waiting for you",
+      primary: { kind: "open", label: "Open Review · Round 1", station: "review", agent: 1 },
+    });
+  });
+
   it("Given merge waits When choosing Then it asks for the approval of the waiting PR", () => {
     // Given
     const t = ticket({ status: "needs-input", waitingOn: "github", waitingPr: 41, currentStation: "merge", stations: { review: view("done"), merge: view("waiting") } });
