@@ -61,9 +61,8 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 	if s.runner.Pulls == nil {
 		return mergeRefused("merge_pr cannot reach GitHub: no GitHub client is set up"), nil
 	}
-	reqCtx, cancel := s.githubCtx(ctx)
+	reqCtx := s.githubCtx(ctx)
 	pr, err := s.runner.Pulls.PullRequest(reqCtx, s.run.Repo, number)
-	cancel()
 	if errors.Is(err, github.ErrNoSuchPullRequest) {
 		return mergeRefused(fmt.Sprintf("pull request #%d does not exist", number)), nil
 	}
@@ -95,9 +94,8 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 			"call merge_pr again. Call finish with a summary that asks the person to merge PR #%d.", why, number,
 			number)}, nil
 	}
-	reqCtx, cancel = s.githubCtx(ctx)
+	reqCtx = s.githubCtx(ctx)
 	files, err := s.runner.Pulls.PullRequestFiles(reqCtx, s.run.Repo, number)
-	cancel()
 	if err != nil {
 		return s.readFailed(ctx, err, fmt.Sprintf("the files of pull request #%d", number),
 			"merge_pr could not read the pull request's files")
@@ -131,18 +129,16 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 		return ToolResult{}, err
 	}
 	if required {
-		reqCtx, cancel := s.githubCtx(ctx)
+		reqCtx := s.githubCtx(ctx)
 		reviews, err := s.runner.Pulls.Reviews(reqCtx, s.run.Repo, number)
-		cancel()
 		if err != nil {
 			return s.readFailed(ctx, err, fmt.Sprintf("the reviews of pull request #%d", number),
 				"merge_pr could not read the pull request's reviews")
 		}
 		var trust *github.Trust
 		if s.runner.Trust != nil {
-			reqCtx, cancel = s.githubCtx(ctx)
+			reqCtx = s.githubCtx(ctx)
 			trust = s.runner.Trust.Resolved(reqCtx)
-			cancel()
 		}
 		approved, changesRequested := verdictOf(reviews, pr.HeadSHA, trust.Trusted, trust.TokenLogin())
 		if changesRequested {
@@ -158,9 +154,8 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 				"#%d cannot be told apart from the factory's own; nothing was merged. Call merge_pr again", number)), nil
 		}
 	}
-	reqCtx, cancel = s.githubCtx(ctx)
+	reqCtx = s.githubCtx(ctx)
 	checks, err := s.runner.Pulls.Checks(reqCtx, s.run.Repo, reviewed)
-	cancel()
 	if err != nil {
 		return s.readFailed(ctx, err, fmt.Sprintf("the checks on pull request #%d", number),
 			fmt.Sprintf("merge_pr could not read the checks on pull request #%d", number))
@@ -257,9 +252,8 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 				"the merge and read its state after it; nothing was asked. Call merge_pr again", number,
 				s.mergePRLimit())), nil
 		}
-		reqCtx, cancel := s.githubCtx(ctx)
+		reqCtx := s.githubCtx(ctx)
 		answer, err := s.runner.Pulls.MergePullRequest(reqCtx, s.run.Repo, number, head)
-		cancel()
 		if spent(ctx) {
 			return mergeRefused(fmt.Sprintf("pull request #%d may not be merged: merge_pr ran out of its %s while "+
 				"GitHub was asked to merge it. Call merge_pr again, which reads the merge state first", number,
@@ -318,9 +312,8 @@ func (s ToolSet) roomFor(ctx context.Context, wait time.Duration) bool {
 // reading the PR once so the agent is told whether it merged rather than left to guess. A read that answered wins over
 // the budget running out after it; an open PR may still merge from the unanswered request.
 func (s ToolSet) mergeUnanswered(ctx context.Context, number int, noAnswer string) (ToolResult, error) {
-	reqCtx, cancel := s.githubCtx(ctx)
+	reqCtx := s.githubCtx(ctx)
 	pr, err := s.runner.Pulls.PullRequest(reqCtx, s.run.Repo, number)
-	cancel()
 	switch {
 	case err == nil && pr.Merged:
 		return merged(number), nil
@@ -536,15 +529,13 @@ func (s ToolSet) repoSettings(ctx context.Context) (settings repoyaml.Settings, 
 	if !s.runner.mayMerge(repo) {
 		return settings, "the server's may_merge does not list " + repo, nil
 	}
-	reqCtx, cancel := s.githubCtx(ctx)
+	reqCtx := s.githubCtx(ctx)
 	base, err := s.runner.Pulls.DefaultBranch(reqCtx, repo)
-	cancel()
 	if err != nil {
 		return settings, "", err
 	}
-	reqCtx, cancel = s.githubCtx(ctx)
+	reqCtx = s.githubCtx(ctx)
 	content, found, err := s.runner.Pulls.FileAt(reqCtx, repo, repoyaml.Path, base)
-	cancel()
 	if err != nil {
 		return settings, "", err
 	}
@@ -570,9 +561,9 @@ func (s ToolSet) githubTimeout() time.Duration {
 	return cmp.Or(s.runner.GitHubRequestTimeout, DefaultGitHubRequestTimeout)
 }
 
-// githubCtx is ctx limited to one GitHub request's timeout; cancel it as soon as the request returns.
-func (s ToolSet) githubCtx(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(ctx, s.githubTimeout())
+// githubCtx is ctx under which each HTTP exchange of a GitHub request, a page included, gets the request timeout.
+func (s ToolSet) githubCtx(ctx context.Context) context.Context {
+	return github.WithExchangeTimeout(ctx, s.githubTimeout())
 }
 
 // timedOut reports whether err is a GitHub request's own timeout, not the end of the run's ctx.

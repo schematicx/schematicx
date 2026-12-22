@@ -226,8 +226,8 @@ reads the checks on the PR's head again, and once none runs, whether they passed
 `{ event: "settled" }` and the work item moves to the merge station again, whose next agent calls `merge_pr` again: it
 merges, or refuses the failed check, and the station's rules send the work item back to build. A merged PR settles the
 hold too. `pr_settled` is the engine's own hold for GitHub not having finished with the PR's head, not a `waits_for` a
-station can set. A whole `merge_pr` call answers within 4 minutes: every GitHub call it makes, its pages included,
-gives up after 20 seconds, and no merge retry starts that the budget cannot hold. The `check` in `.factory/repo.yaml`
+station can set. A whole `merge_pr` call answers within 4 minutes: every exchange with GitHub it makes, each page of a
+listing included, gives up after 20 seconds of its own, and no merge retry starts that the budget cannot hold. The `check` in `.factory/repo.yaml`
 is stored only; the engine does not run it.
 
 **Close-out at end.** At the merge station, `finish` toward `end` is refused while the PR is not merged, or when the
