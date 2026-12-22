@@ -46,6 +46,9 @@ type mergeGitHub struct {
 	checkReads int
 	requests   []string
 	puts       []map[string]string
+	// threads is the GraphQL answer to a review-threads read, one with no threads when "", and a 500 when threadsDown.
+	threads     string
+	threadsDown bool
 }
 
 // lostMerge is how a merge request that gets no answer ends on GitHub.
@@ -116,6 +119,17 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/repos/acme/widgets/commits/abc/status":
 		_ = json.NewEncoder(w).Encode(map[string]any{"state": "success", "statuses": append([]map[string]any{}, g.statuses...)})
 		return
+	case "/graphql":
+		if g.threadsDown {
+			http.Error(w, `{"message":"Server Error"}`, http.StatusInternalServerError)
+			return
+		}
+		threads := g.threads
+		if threads == "" {
+			threads = noThreads
+		}
+		_, _ = w.Write([]byte(threads))
+		return
 	case "/repos/acme/widgets/pulls/5/reviews":
 		_ = json.NewEncoder(w).Encode(append([]map[string]any{}, g.reviews...))
 		return
@@ -150,6 +164,15 @@ func (g *mergeGitHub) setReviews(reviews ...map[string]any) {
 	defer g.mu.Unlock()
 	g.reviews = reviews
 }
+
+func (g *mergeGitHub) setThreads(threads string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.threads = threads
+}
+
+// noThreads is a GraphQL answer of a PR without review threads.
+const noThreads = `{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}`
 
 func (g *mergeGitHub) mergesAsked() []map[string]string {
 	g.mu.Lock()
