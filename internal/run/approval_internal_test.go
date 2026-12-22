@@ -6,53 +6,75 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 )
 
-func TestVerdictOf_ApprovesOnlyATrustedApprovalOfTheHeadAndRejectsOnATrustedChangesRequested(t *testing.T) {
+func TestVerdictOf_ApprovesOnlyATrustedApprovalOfTheHeadAndTellsChangesRequestedOnTheHeadFromOlderOnes(t *testing.T) {
 	approve := func(author, commit string) github.Review {
 		return github.Review{Author: author, State: reviewApproved, CommitID: commit}
 	}
 	changes := func(author string) github.Review {
 		return github.Review{Author: author, State: reviewChangesRequested, CommitID: "head"}
 	}
+	staleChanges := func(author string) github.Review {
+		return github.Review{Author: author, State: reviewChangesRequested, CommitID: "old"}
+	}
 	comment := func(author string) github.Review {
 		return github.Review{Author: author, State: "COMMENTED", CommitID: "head"}
 	}
-	type verdict struct{ approved, changesRequested bool }
 	tests := []struct {
 		name    string
 		reviews []github.Review
-		want    verdict
+		want    reviewVerdict
 	}{
-		{"a trusted approval of the head approves", []github.Review{approve("alice", "head")}, verdict{true, false}},
+		{"a trusted approval of the head approves", []github.Review{approve("alice", "head")}, approvedAtHead},
 		{
 			"the latest review per person wins",
 			[]github.Review{changes("alice"), approve("alice", "head")},
-			verdict{true, false},
+			approvedAtHead,
 		},
 		{
 			"a comment does not replace an approval",
 			[]github.Review{approve("alice", "head"), comment("alice")},
-			verdict{true, false},
+			approvedAtHead,
 		},
 		{
 			"a later changes-requested after an approval rejects",
 			[]github.Review{approve("alice", "head"), changes("alice")},
-			verdict{false, true},
+			changesRequestedAtHead,
 		},
 		{
 			"another trusted person's changes-requested rejects",
 			[]github.Review{changes("bob"), approve("alice", "head")},
-			verdict{false, true},
+			changesRequestedAtHead,
 		},
-		{"an approval on an old head does not count", []github.Review{approve("alice", "old")}, verdict{}},
-		{"a stranger's approval does not count", []github.Review{approve("mallory", "head")}, verdict{}},
-		{"the token's own approval does not count", []github.Review{approve("Factory-Bot", "head")}, verdict{}},
+		{
+			"a changes-requested on an older commit is stale",
+			[]github.Review{staleChanges("alice")},
+			changesRequestedEarlier,
+		},
+		{
+			"a stale changes-requested is not outweighed by another person's approval of the head",
+			[]github.Review{staleChanges("bob"), approve("alice", "head")},
+			changesRequestedEarlier,
+		},
+		{
+			"the same person's approval of the head after a stale changes-requested approves",
+			[]github.Review{staleChanges("alice"), approve("alice", "head")},
+			approvedAtHead,
+		},
+		{
+			"a changes-requested on the head outweighs a stale one",
+			[]github.Review{staleChanges("alice"), changes("bob")},
+			changesRequestedAtHead,
+		},
+		{"an approval on an old head does not count", []github.Review{approve("alice", "old")}, notApproved},
+		{"a stranger's approval does not count", []github.Review{approve("mallory", "head")}, notApproved},
+		{"the token's own approval does not count", []github.Review{approve("Factory-Bot", "head")}, notApproved},
 		{
 			"a stranger's changes-requested does not reject",
 			[]github.Review{changes("mallory"), approve("alice", "head")},
-			verdict{true, false},
+			approvedAtHead,
 		},
-		{"the token's own changes-requested does not reject", []github.Review{changes("factory-bot")}, verdict{}},
-		{"no reviews are pending", nil, verdict{}},
+		{"the token's own changes-requested does not reject", []github.Review{changes("factory-bot")}, notApproved},
+		{"no reviews are pending", nil, notApproved},
 	}
 	trust := github.NewTrust("factory-bot", []string{"alice", "bob"})
 	for _, tt := range tests {
@@ -60,11 +82,11 @@ func TestVerdictOf_ApprovesOnlyATrustedApprovalOfTheHeadAndRejectsOnATrustedChan
 			// Given reviews of a PR at head by alice and bob, trusted, mallory, not, and the token's login factory-bot
 
 			// When judging the verdict on the PR
-			approved, changesRequested := verdictOf(tt.reviews, "head", trust.Trusted, trust.TokenLogin())
+			got := verdictOf(tt.reviews, "head", trust.Trusted, trust.TokenLogin())
 
 			// Then the verdict is as the case says
-			if got := (verdict{approved, changesRequested}); got != tt.want {
-				t.Errorf("verdictOf = %+v, want %+v", got, tt.want)
+			if got != tt.want {
+				t.Errorf("verdictOf = %d, want %d", got, tt.want)
 			}
 		})
 	}
@@ -76,10 +98,10 @@ func TestVerdictOf_ExcludesNobodyByLoginWhileTheTokensLoginIsUnknown(t *testing.
 	trust := github.NewTrust("", []string{"alice"})
 
 	// When deciding whether it approves the PR
-	approved, _ := verdictOf(reviews, "head", trust.Trusted, trust.TokenLogin())
+	got := verdictOf(reviews, "head", trust.Trusted, trust.TokenLogin())
 
 	// Then it does
-	if !approved {
-		t.Error("verdictOf approved = false, want true")
+	if got != approvedAtHead {
+		t.Errorf("verdictOf = %d, want approvedAtHead", got)
 	}
 }
