@@ -266,7 +266,7 @@ tools: [create_subissue]
 next: build
 
 # build.md
-tools: [Edit, Write, Bash, fetch_design, open_pr, push_branch, read_pr, list_subissues, start_subissue, merge_subissue, skip_subissue]
+tools: [Edit, Write, Bash, fetch_design, open_pr, push_branch, read_pr, answer_thread, list_subissues, start_subissue, merge_subissue, skip_subissue]
 context: resume
 spawns: [implement]
 time_limit: 2h
