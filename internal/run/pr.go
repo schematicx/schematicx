@@ -1,9 +1,12 @@
 package run
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -443,12 +446,8 @@ var answerThreadTool = mcpTool{
 }
 
 func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
-	var in struct {
-		Thread  string `json:"thread"`
-		Text    string `json:"text"`
-		Resolve bool   `json:"resolve"`
-	}
-	if err := json.Unmarshal(args, &in); err != nil {
+	in, err := answerThreadArgs(args)
+	if err != nil {
 		return refused("answer_thread: the arguments are malformed; it takes {\"thread\": string, \"text\": string, " +
 			"\"resolve\": boolean}: " + err.Error()), nil
 	}
@@ -540,6 +539,39 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	}
 	return ToolResult{Text: fmt.Sprintf("Answered and resolved the review thread on %s of pull request #%d.",
 		threadPlace(thread), number)}, nil
+}
+
+type answerThreadInput struct {
+	Thread  string
+	Text    string
+	Resolve bool
+}
+
+// answerThreadArgs decodes args as answer_thread's schema allows: no other property, and resolve, when given, a boolean.
+func answerThreadArgs(args json.RawMessage) (answerThreadInput, error) {
+	var raw struct {
+		Thread  string          `json:"thread"`
+		Text    string          `json:"text"`
+		Resolve json.RawMessage `json:"resolve"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(args))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&raw); err != nil {
+		return answerThreadInput{}, err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return answerThreadInput{}, errors.New("more follows the arguments' object")
+	}
+	in := answerThreadInput{Thread: raw.Thread, Text: raw.Text}
+	if raw.Resolve != nil {
+		if string(raw.Resolve) == "null" {
+			return answerThreadInput{}, errors.New("resolve is null")
+		}
+		if err := json.Unmarshal(raw.Resolve, &in.Resolve); err != nil {
+			return answerThreadInput{}, fmt.Errorf("resolve: %w", err)
+		}
+	}
+	return in, nil
 }
 
 // recordAnswer adds a comment entry for data to the run. Unless posted, it adds none when the run already holds one

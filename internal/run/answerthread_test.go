@@ -520,24 +520,36 @@ func TestAnswerThread_IsRefusedWithoutPostingAgainWhileTheTokensLoginStaysUnknow
 	}
 }
 
-func TestAnswerThread_IsRefusedAndPostsNothingWhenResolveIsNotABoolean(t *testing.T) {
-	// Given a station listing answer_thread whose work item's open PR #12 has the bot's review thread PRRT_2
-	gh := newAnswerThreadGitHub("open", false)
-	f := answerThreadFixture(t, gh)
-	setPR(t, f, 12)
-
-	// When the agent answers PRRT_2 with resolve given as the string "true"
-	answer := answerThreadRun(t, f, `{"thread":"PRRT_2","text":"Fixed.","resolve":"true"}`)
-
-	// Then the answer is an error about the malformed arguments, and nothing is posted or resolved
-	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "malformed") {
-		t.Errorf("answer = %+v, want an error about malformed arguments", answer)
+func TestAnswerThread_IsRefusedAndPostsNothingOnArgumentsOutsideItsSchema(t *testing.T) {
+	cases := []struct {
+		name string
+		args string
+	}{
+		{"resolve as a string", `{"thread":"PRRT_2","text":"Fixed.","resolve":"true"}`},
+		{"resolve as null", `{"thread":"PRRT_2","text":"Fixed.","resolve":null}`},
+		{"a property it does not take", `{"thread":"PRRT_2","text":"Fixed.","close":true}`},
 	}
-	if replies, comments := gh.posted(); len(replies) != 0 || len(comments) != 0 {
-		t.Errorf("replies = %+v, comments = %q, want none", replies, comments)
-	}
-	if resolved := gh.resolved(); len(resolved) != 0 {
-		t.Errorf("resolved = %v, want none", resolved)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// Given a station listing answer_thread whose work item's open PR #12 has the bot's review thread PRRT_2
+			gh := newAnswerThreadGitHub("open", false)
+			f := answerThreadFixture(t, gh)
+			setPR(t, f, 12)
+
+			// When the agent answers PRRT_2 with arguments its schema does not allow
+			answer := answerThreadRun(t, f, c.args)
+
+			// Then the answer is an error about the malformed arguments, and nothing is posted or resolved
+			if !answer.IsError || !strings.Contains(answer.Content[0].Text, "malformed") {
+				t.Errorf("answer = %+v, want an error about malformed arguments", answer)
+			}
+			if replies, comments := gh.posted(); len(replies) != 0 || len(comments) != 0 {
+				t.Errorf("replies = %+v, comments = %q, want none", replies, comments)
+			}
+			if resolved := gh.resolved(); len(resolved) != 0 {
+				t.Errorf("resolved = %v, want none", resolved)
+			}
+		})
 	}
 }
 
