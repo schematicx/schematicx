@@ -61,11 +61,6 @@ func TestVerdictOf_ApprovesOnlyATrustedApprovalOfTheHeadAndTellsChangesRequested
 			approvedAtHead,
 		},
 		{
-			"a stale changes-requested stands after the same person approves another older commit",
-			[]github.Review{staleChanges("alice"), approve("alice", "old2"), approve("bob", "head")},
-			changesRequestedEarlier,
-		},
-		{
 			"a changes-requested on the head outweighs a stale one",
 			[]github.Review{staleChanges("alice"), changes("bob")},
 			changesRequestedAtHead,

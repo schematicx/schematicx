@@ -238,7 +238,7 @@ const (
 	notApproved reviewVerdict = iota
 	approvedAtHead
 	changesRequestedAtHead
-	// changesRequestedEarlier: a login requested changes on an older commit and has not reviewed the head since.
+	// changesRequestedEarlier: some latest verdict requests changes, none of them on the head.
 	changesRequestedEarlier
 )
 
@@ -246,8 +246,6 @@ const (
 func verdictOf(reviews []github.Review, headSHA string, trusted func(login string) bool, tokenLogin string,
 ) reviewVerdict {
 	latest := map[string]github.Review{}
-	// Only a review of the head lifts an older request for changes: approving another old commit has not seen the head.
-	staleChanges := map[string]bool{}
 	for _, rv := range reviews {
 		if rv.State != reviewApproved && rv.State != reviewChangesRequested {
 			continue
@@ -255,26 +253,18 @@ func verdictOf(reviews []github.Review, headSHA string, trusted func(login strin
 		if !trusted(rv.Author) || (tokenLogin != "" && strings.EqualFold(rv.Author, tokenLogin)) {
 			continue
 		}
-		login := strings.ToLower(rv.Author)
-		latest[login] = rv
-		switch {
-		case rv.CommitID == headSHA:
-			delete(staleChanges, login)
-		case rv.State == reviewChangesRequested:
-			staleChanges[login] = true
-		}
+		latest[strings.ToLower(rv.Author)] = rv
 	}
 	verdict := notApproved
 	for _, rv := range latest {
-		if rv.State == reviewChangesRequested && rv.CommitID == headSHA {
+		switch {
+		case rv.State == reviewChangesRequested && rv.CommitID == headSHA:
 			return changesRequestedAtHead
-		}
-		if rv.State == reviewApproved && rv.CommitID == headSHA {
+		case rv.State == reviewChangesRequested:
+			verdict = changesRequestedEarlier
+		case rv.CommitID == headSHA && verdict == notApproved:
 			verdict = approvedAtHead
 		}
-	}
-	if len(staleChanges) > 0 {
-		return changesRequestedEarlier
 	}
 	return verdict
 }

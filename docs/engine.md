@@ -180,9 +180,8 @@ then the approval; while the threads cannot be read, it keeps waiting even on an
 again: an open thread may be what the read missed, and `merge_pr` refuses a failed read of the threads too. A wait
 whose exit is past the station, at a wait station or an agent one, settles on neither, as that exit is past the
 approval: it reads no threads, so an approval of the head settles it even with a thread open, and requested changes
-keep it waiting. A `CHANGES_REQUESTED` on an older commit settles nothing: the hold stays, with no agent running, until
-that reviewer approves the head, which settles it as `approved`, or someone requests changes on the head. That
-reviewer's approval of another older commit does not lift it.
+keep it waiting. A latest `CHANGES_REQUESTED` on an older commit settles nothing: the hold stays, with no agent running,
+until that reviewer approves the head, which settles it as `approved`, or someone requests changes on the head.
 `person_reply` settles on an unresolved review thread whose last comment is by a trusted login other than the token's
 own and is not schematicx's own comment; a merged PR does not settle it. At a wait station it moves on as above. At an
 agent station the work item does not move: in one change the engine ends the hold, queues a run of the same agent that
@@ -225,8 +224,7 @@ setting says: by origin. Any other work item, or one whose origin sets nothing, 
 commit, and no trusted login's latest verdict may request changes; while the token's own login cannot be read, no
 approval counts. Requested changes on the head commit make `merge_pr` refuse. A latest request for changes only on an
 older commit does not: the head passed a factory review, so the request waits for that reviewer's new review of the
-head, and `merge_pr` holds as for a missing approval; that reviewer's approval of another older commit does not lift
-it. An unresolved review thread whose last comment is by a trusted
+head, and `merge_pr` holds as for a missing approval. An unresolved review thread whose last comment is by a trusted
 login other than the token's own, and is not the factory's own comment, makes `merge_pr` refuse, naming each such thread
 by `path:line` and the author of its last comment, even when the head is approved: the reviewer may withhold the
 approval until the thread is answered. Without the approval and with no such thread, `merge_pr` ends the run held for
