@@ -48,8 +48,8 @@ type fixture struct {
 	client  connection.Client
 }
 
-func challenge(v string) string {
-	sum := sha256.Sum256([]byte(v))
+func verifierChallenge() string {
+	sum := sha256.Sum256([]byte(verifier))
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
@@ -75,7 +75,7 @@ func newService(t *testing.T) fixture {
 func (f fixture) authorize(t *testing.T, method string) (string, error) {
 	t.Helper()
 	return f.service.Authorize(t.Context(), connection.AuthorizeParams{
-		ClientID: f.client.ID, RedirectURI: redirect, ResponseType: "code", CodeChallenge: challenge(verifier),
+		ClientID: f.client.ID, RedirectURI: redirect, ResponseType: "code", CodeChallenge: verifierChallenge(),
 		CodeChallengeMethod: method, State: "xyz",
 	})
 }
@@ -156,7 +156,7 @@ func TestAuthorize_RefusesARedirectURITheClientDidNotRegister(t *testing.T) {
 	// When authorizing with another redirect URI
 	_, err := f.service.Authorize(t.Context(), connection.AuthorizeParams{
 		ClientID: f.client.ID, RedirectURI: "http://example.com/cb", ResponseType: "code",
-		CodeChallenge: challenge(verifier), CodeChallengeMethod: "S256", State: "xyz",
+		CodeChallenge: verifierChallenge(), CodeChallengeMethod: "S256", State: "xyz",
 	})
 
 	// Then it is refused without a redirect to send the error to
@@ -480,7 +480,7 @@ func TestTokens_AreStoredOnlyHashed(t *testing.T) {
 func (f fixture) authorizeAt(t *testing.T, redirectURI string) (string, error) {
 	t.Helper()
 	return f.service.Authorize(t.Context(), connection.AuthorizeParams{
-		ClientID: f.client.ID, RedirectURI: redirectURI, ResponseType: "code", CodeChallenge: challenge(verifier),
+		ClientID: f.client.ID, RedirectURI: redirectURI, ResponseType: "code", CodeChallenge: verifierChallenge(),
 		CodeChallengeMethod: "S256", State: "xyz",
 	})
 }
@@ -516,7 +516,7 @@ func TestAuthorize_AcceptsARegisteredLocalhostURIOnAnyPort(t *testing.T) {
 	// When authorizing with the same URI on port 51234
 	_, err = f.service.Authorize(t.Context(), connection.AuthorizeParams{
 		ClientID: client.ID, RedirectURI: "http://localhost:51234/callback", ResponseType: "code",
-		CodeChallenge: challenge(verifier), CodeChallengeMethod: "S256", State: "xyz",
+		CodeChallenge: verifierChallenge(), CodeChallengeMethod: "S256", State: "xyz",
 	})
 	// Then the request is accepted
 	if err != nil {

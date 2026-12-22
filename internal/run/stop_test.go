@@ -134,7 +134,9 @@ func TestStopRun_EndsTheRunFailedWithTheStopsReasonWhenItLandsBeforeTheAgentsCom
 				t.Errorf("run %d is not stoppable before its claude starts", runID)
 				close(landed)
 			}
-			go func() { stopped <- runner.StopRun(t.Context(), runID, "It loops", stopHistoryEntry("It loops")) }()
+			go func() {
+				stopped <- runner.StopRun(context.WithoutCancel(ctx), runID, "It loops", stopHistoryEntry("It loops"))
+			}()
 			<-landed
 			return fs.Store.SetRunMCPTokenHash(ctx, runID, hash)
 		}

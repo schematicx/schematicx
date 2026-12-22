@@ -104,7 +104,7 @@ func (r *Runner) forgetStop(runID int64, failedWith string, endErr error, endFai
 // endStopped stores run runID, whose agent has already ended, failed with the reason of the stop cause.
 func (r *Runner) endStopped(runID int64, cause error, endFailed func(reason string) error) {
 	var reason string
-	if s, ok := errors.AsType[*stopRequest](cause); ok {
+	if s, ok := errors.AsType[*stopError](cause); ok {
 		reason = s.reason
 	}
 	err := endFailed(reason)
