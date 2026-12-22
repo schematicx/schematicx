@@ -53,11 +53,11 @@ func (g *replyGitHub) set(threads string) {
 	g.threads = threads
 }
 
-// threadsAnswer is a GraphQL answer with one thread on made.txt line 1, resolved or not, holding comments, each a JSON
-// object of author and body.
+// threadsAnswer is a GraphQL answer with one thread PRRT_1 on made.txt line 1, resolved or not, holding comments,
+// each a JSON object of author and body.
 func threadsAnswer(resolved bool, comments ...string) string {
 	return `{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[` +
-		`{"path":"made.txt","line":1,"isResolved":` + strconv.FormatBool(resolved) + `,"comments":{"nodes":[` +
+		`{"id":"PRRT_1","path":"made.txt","line":1,"isResolved":` + strconv.FormatBool(resolved) + `,"comments":{"nodes":[` +
 		strings.Join(comments, ",") + `]}}]}}}}}`
 }
 
@@ -176,7 +176,8 @@ func TestCheckWaits_ResumesTheSameAgentsSessionWithATrustedReplyAtAPersonReplySt
 	if !strings.HasPrefix(prompts[1], opening) {
 		t.Errorf("prompt = %q, want it to start with %q", prompts[1], opening)
 	}
-	threads := "<review_threads>\n<thread path=\"made.txt\" line=\"1\" resolved=\"false\">\n" +
+	threads := "<review_threads>\n<thread id=\"PRRT_1\" path=\"made.txt\" line=\"1\" resolved=\"false\" " +
+		"started_by=\"person\">\n" +
 		"<comment author=\"alice\">\nUse &lt;b&gt;bold&lt;/b&gt; here.\n</comment>\n</thread>\n</review_threads>"
 	if !strings.Contains(prompts[1], threads) {
 		t.Errorf("prompt = %q, want it to hold %q", prompts[1], threads)

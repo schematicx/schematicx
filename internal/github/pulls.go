@@ -138,7 +138,9 @@ func (c *Client) PullRequestDiff(ctx context.Context, repo string, number int) (
 }
 
 // ReviewThread is one review thread on a pull request: where it sits, whether it is resolved, and its comments.
+// ID is GitHub's node id of the thread (PRRT_…), the same on every read.
 type ReviewThread struct {
+	ID   string
 	Path string
 	// Line is the line of the diff's new side the thread is on, 0 when GitHub gives none.
 	Line     int
@@ -147,10 +149,12 @@ type ReviewThread struct {
 }
 
 // ReviewComment is one comment of a review thread; Author is "" for a deleted account. ID is GitHub's node id.
+// AuthorIsBot is true when GitHub types the author as a Bot rather than a User.
 type ReviewComment struct {
-	ID     string
-	Author string
-	Body   string
+	ID          string
+	Author      string
+	AuthorIsBot bool
+	Body        string
 }
 
 const reviewThreadsQuery = `query($owner: String!, $name: String!, $number: Int!) {
@@ -158,7 +162,10 @@ const reviewThreadsQuery = `query($owner: String!, $name: String!, $number: Int!
     pullRequest(number: $number) {
       reviewThreads(first: 100) {
         pageInfo { hasNextPage }
-        nodes { path line isResolved comments(first: 100) { pageInfo { hasNextPage } nodes { id author { login } body } } }
+        nodes {
+          id path line isResolved
+          comments(first: 100) { pageInfo { hasNextPage } nodes { id author { __typename login } body } }
+        }
       }
     }
   }
@@ -173,6 +180,7 @@ type reviewThreadsWire struct {
 						HasNextPage bool `json:"hasNextPage"`
 					} `json:"pageInfo"`
 					Nodes []struct {
+						ID         string `json:"id"`
 						Path       string `json:"path"`
 						Line       *int   `json:"line"`
 						IsResolved bool   `json:"isResolved"`
@@ -183,7 +191,8 @@ type reviewThreadsWire struct {
 							Nodes []struct {
 								ID     string `json:"id"`
 								Author *struct {
-									Login string `json:"login"`
+									Typename string `json:"__typename"`
+									Login    string `json:"login"`
 								} `json:"author"`
 								Body string `json:"body"`
 							} `json:"nodes"`
@@ -234,7 +243,7 @@ func (c *Client) ReviewThreads(ctx context.Context, repo string, number int) ([]
 			return nil, fmt.Errorf("read review threads of PR #%d in %s: a thread on %s has more than 100 comments",
 				number, repo, n.Path)
 		}
-		thread := ReviewThread{Path: n.Path, Resolved: n.IsResolved}
+		thread := ReviewThread{ID: n.ID, Path: n.Path, Resolved: n.IsResolved}
 		if n.Line != nil {
 			thread.Line = *n.Line
 		}
@@ -242,6 +251,7 @@ func (c *Client) ReviewThreads(ctx context.Context, repo string, number int) ([]
 			comment := ReviewComment{ID: cm.ID, Body: cm.Body}
 			if cm.Author != nil {
 				comment.Author = cm.Author.Login
+				comment.AuthorIsBot = cm.Author.Typename == "Bot"
 			}
 			thread.Comments = append(thread.Comments, comment)
 		}

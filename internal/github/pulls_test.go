@@ -196,6 +196,29 @@ func TestReviewThreads_PostsTheQueryToGraphQLAndAnswersEachThreadWithItsComments
 	}
 }
 
+func TestReviewThreads_AnswersTheThreadIDAndWhetherEachAuthorIsABot(t *testing.T) {
+	// Given a fake GitHub whose thread PRRT_1 has a comment by a Bot and then one by a User
+	fake := &pullGitHub{answer: `{"data":{"repository":{"pullRequest":{"reviewThreads":{` +
+		`"pageInfo":{"hasNextPage":false},"nodes":[{"id":"PRRT_1","path":"x.go","line":4,"isResolved":false,` +
+		`"comments":{"nodes":[{"id":"C1","author":{"__typename":"Bot","login":"coderabbitai"},"body":"Rename."},` +
+		`{"id":"C2","author":{"__typename":"User","login":"alice"},"body":"Done."}]}}]}}}}}`}
+	client := newPullClient(t, fake)
+
+	// When reading PR #12's review threads
+	threads, err := client.ReviewThreads(t.Context(), "acme/widgets", 12)
+	// Then the thread carries its id, the bot's comment is marked a bot's and the user's is not
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []github.ReviewThread{{ID: "PRRT_1", Path: "x.go", Line: 4, Comments: []github.ReviewComment{
+		{ID: "C1", Author: "coderabbitai", AuthorIsBot: true, Body: "Rename."},
+		{ID: "C2", Author: "alice", Body: "Done."},
+	}}}
+	if diff := cmp.Diff(want, threads); diff != "" {
+		t.Errorf("threads (-want +got):\n%s", diff)
+	}
+}
+
 func TestReviewThreads_FailsInsteadOfCuttingTheList(t *testing.T) {
 	tests := []struct {
 		name   string
