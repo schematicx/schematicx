@@ -246,7 +246,7 @@ func TestAnswerThread_RecordsACommentEntryWithTheTextAndTheThreadsPlace(t *testi
 	answerThreadRun(t, f, threadArgs(t, "PRRT_1", "Renamed it."))
 
 	// Then the run holds one comment entry for #12 with the text and made.txt:1
-	want := []run.CommentData{{PR: 12, Text: "Renamed it.", At: now.UTC().Format(time.RFC3339), Thread: "made.txt:1"}}
+	want := []run.CommentData{{PR: 12, Text: "Renamed it.", At: now.UTC().Format(time.RFC3339), Thread: "made.txt:1", ThreadID: "PRRT_1"}}
 	if diff := cmp.Diff(want, commentEntries(t, f)); diff != "" {
 		t.Errorf("comment entries (-want +got):\n%s", diff)
 	}
@@ -552,7 +552,7 @@ func TestAnswerThread_RecordsTheAnswerOnceWhenCalledTwiceWithTheSameThreadAndTex
 	answerThreadRun(t, f, args, args)
 
 	// Then the run holds one comment entry for the answer
-	want := []run.CommentData{{PR: 12, Text: "Renamed it.", At: now.UTC().Format(time.RFC3339), Thread: "made.txt:1"}}
+	want := []run.CommentData{{PR: 12, Text: "Renamed it.", At: now.UTC().Format(time.RFC3339), Thread: "made.txt:1", ThreadID: "PRRT_1"}}
 	if diff := cmp.Diff(want, commentEntries(t, f)); diff != "" {
 		t.Errorf("comment entries (-want +got):\n%s", diff)
 	}
@@ -577,7 +577,33 @@ func TestAnswerThread_RecordsAnAnswerGitHubAlreadyHoldsThatTheRunDidNotRecord(t 
 	if replies, _ := gh.posted(); len(replies) != 0 {
 		t.Errorf("replies = %+v, want none", replies)
 	}
-	want := []run.CommentData{{PR: 12, Text: "Renamed it.", At: now.UTC().Format(time.RFC3339), Thread: "made.txt:1"}}
+	want := []run.CommentData{{PR: 12, Text: "Renamed it.", At: now.UTC().Format(time.RFC3339), Thread: "made.txt:1", ThreadID: "PRRT_1"}}
+	if diff := cmp.Diff(want, commentEntries(t, f)); diff != "" {
+		t.Errorf("comment entries (-want +got):\n%s", diff)
+	}
+}
+
+func TestAnswerThread_RecordsAnAnswerAnotherThreadAtTheSamePlaceHoldsTooWhenGitHubAlreadyHoldsIt(t *testing.T) {
+	// Given PR #12 whose PRRT_1 and PRRT_2 are both on made.txt:1, and PRRT_2 already ends with factory-bot's "Fixed."
+	gh := newAnswerThreadGitHub("open", false)
+	gh.threads[12][1].comments = append(gh.threads[12][1].comments, map[string]any{
+		"id": "R", "author": map[string]any{"login": "factory-bot"}, "body": "Fixed.\n\n" + threadAnswerMarker(t),
+	})
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_1 and then PRRT_2 with "Fixed."
+	answerThreadRun(t, f, threadArgs(t, "PRRT_1", "Fixed."), threadArgs(t, "PRRT_2", "Fixed."))
+
+	// Then only PRRT_1's answer is posted, and the run holds a comment entry for each thread
+	if replies, _ := gh.posted(); len(replies) != 1 || replies[0].Thread != "PRRT_1" {
+		t.Errorf("replies = %+v, want only PRRT_1's", replies)
+	}
+	at := now.UTC().Format(time.RFC3339)
+	want := []run.CommentData{
+		{PR: 12, Text: "Fixed.", At: at, Thread: "made.txt:1", ThreadID: "PRRT_1"},
+		{PR: 12, Text: "Fixed.", At: at, Thread: "made.txt:1", ThreadID: "PRRT_2"},
+	}
 	if diff := cmp.Diff(want, commentEntries(t, f)); diff != "" {
 		t.Errorf("comment entries (-want +got):\n%s", diff)
 	}

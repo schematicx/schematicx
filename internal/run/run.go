@@ -292,6 +292,8 @@ type CommentData struct {
 	At   string `json:"at"`
 	// Thread is the path:line of the review thread the comment answers, "" for a comment in the PR's conversation.
 	Thread string `json:"thread,omitempty"`
+	// ThreadID is the GitHub id of that review thread, which tells apart two threads on the same path:line.
+	ThreadID string `json:"thread_id,omitempty"`
 }
 
 // WaitPRMerged is the waits_for value of a station that holds a work item, once its agent finished, until its PR

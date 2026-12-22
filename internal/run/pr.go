@@ -510,7 +510,7 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 			"whether the last comment of the review thread on %s is its own answer; call it again later.",
 			threadPlace(thread))), nil
 	}
-	data := CommentData{PR: number, Text: in.Text, Thread: threadPlace(thread)}
+	data := CommentData{PR: number, Text: in.Text, Thread: threadPlace(thread), ThreadID: thread.ID}
 	if !answered && len(thread.Comments) >= github.ReviewThreadMaxComments {
 		return refused(fmt.Sprintf("answer_thread: the review thread on %s has %d comments; another would make "+
 			"its threads unreadable, as at most %d comments of a thread are read.", threadPlace(thread),
@@ -550,7 +550,7 @@ func (s ToolSet) recordAnswer(ctx context.Context, data CommentData, posted bool
 		}
 		for _, e := range entries {
 			var c CommentData
-			if e.Kind == KindComment && json.Unmarshal(e.Data, &c) == nil && c.Thread == data.Thread &&
+			if e.Kind == KindComment && json.Unmarshal(e.Data, &c) == nil && c.ThreadID == data.ThreadID &&
 				c.Text == data.Text {
 				return nil
 			}
