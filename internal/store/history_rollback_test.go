@@ -134,7 +134,7 @@ func TestHistoryWithAChange_RollsTheChangeBackWhenTheHistoryCannotBeAdded(t *tes
 				return runID
 			},
 			change: func(t *testing.T, s *Store, runID int64) error {
-				return s.MoveReviewedHead(t.Context(), runID, "abc123", "def456", func(string) bool { return true }, history)
+				return s.MoveReviewedHead(t.Context(), runID, "abc123", "def456", func(run.Run) bool { return true }, history)
 			},
 			unchanged: func(t *testing.T, s *Store, _ int64) {
 				if r, _ := latestRunOfG1(t, s); r.Finish.ReviewedHead != "abc123" {

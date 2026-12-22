@@ -357,9 +357,9 @@ func (s ToolSet) latestReviewedHead(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	latest, ok := LatestReview(runs, func(station string) bool {
-		_, st, ok := s.runner.findStation(s.run.Factory, station)
-		return ok && st.IsReviewStation()
+	latest, ok := LatestReview(runs, func(r Run) bool {
+		_, st, ok := s.runner.findStation(s.run.Factory, r.Station)
+		return ok && IsReview(st, r)
 	})
 	if !ok {
 		return "", nil
@@ -367,16 +367,22 @@ func (s ToolSet) latestReviewedHead(ctx context.Context) (string, error) {
 	return latest.Finish.ReviewedHead, nil
 }
 
-// LatestReview is the done run among runs, spawned or on the main line, at a station isReview accepts that ended last,
-// and false when there is none. An older review that saw a later head does not count.
+// IsReview reports whether r, a run at station st, is a review: a run at a review station, but not one on the main line
+// at a station that lists merge_pr, as that run merges or is held for its merge and approves no head.
+func IsReview(st definition.Station, r Run) bool {
+	return st.IsReviewStation() && (r.SpawnedBy != nil || !st.Merges())
+}
+
+// LatestReview is the done run among runs, spawned or on the main line, that isReview accepts and that ended last, and
+// false when there is none. An older review that saw a later head does not count.
 // Recreates RunQueries.reviewedHead of the old engine at 723c29a5.
-func LatestReview(runs []Run, isReview func(station string) bool) (Run, bool) {
+func LatestReview(runs []Run, isReview func(r Run) bool) (Run, bool) {
 	var latest *Run
 	for i, r := range runs {
 		if r.Status != Done || (latest != nil && r.EndedAt.Before(latest.EndedAt)) {
 			continue
 		}
-		if isReview(r.Station) {
+		if isReview(r) {
 			latest = &runs[i]
 		}
 	}
