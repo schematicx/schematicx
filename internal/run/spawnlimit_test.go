@@ -6,8 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/go-cmp/cmp"
-
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/run"
 )
@@ -18,8 +16,6 @@ const (
 	depthRefusal   = "Not spawned: spawns go at most 2 levels deep, and you are a spawn at depth 2."
 	waitingRefusal = "Not spawned: at most 4 spawns may wait at once per agent."
 	totalRefusal   = "Not spawned: an agent may make at most 12 spawns in all."
-	reviewRefusal  = "Not spawned: an agent may spawn review at most 4 times. Call finish with outcome failed and say " +
-		"in the summary why the review still fails."
 )
 
 // spawnCall is a fake claude line that spawns at station with title, writing the answer to out when out is not "".
@@ -175,17 +171,14 @@ func withReviewSpawns(t *testing.T, f fixture) {
 	)
 }
 
-func TestSpawn_RefusesTheFifthSpawnOfAReviewStationButNotOfAnother(t *testing.T) {
-	// Given G-1 at build, whose agent spawns four reviews and waits, then a fifth review and four implements and waits,
-	// then a fifth implement
+func TestSpawn_AcceptsAFifthSpawnOfAReviewStation(t *testing.T) {
+	// Given G-1 at build, whose agent spawns four reviews and waits, then a fifth review
 	f := newFixture(t, "")
 	withReviewSpawns(t, f)
-	dir := t.TempDir()
-	fifthReview, fifthImplement := filepath.Join(dir, "review"), filepath.Join(dir, "implement")
+	fifthReview := filepath.Join(t.TempDir(), "review")
 	turnsClaude(t,
 		spawnCalls("review", 4)+"\ntool wait '{}'",
-		spawnCall("review", "Part 5", fifthReview)+"\n"+spawnCalls("implement", 4)+"\ntool wait '{}'",
-		spawnCall("implement", "Part 5", fifthImplement)+"\nfinish_ok",
+		spawnCall("review", "Part 5", fifthReview)+"\nfinish_ok",
 	)
 
 	// When the runner runs once
@@ -193,12 +186,10 @@ func TestSpawn_RefusesTheFifthSpawnOfAReviewStationButNotOfAnother(t *testing.T)
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then the fifth review is refused and the fifth implement accepted
-	wantAnswer(t, "fifth review", fifthReview, reviewRefusal)
-	wantAnswer(t, "fifth implement", fifthImplement, "")
-	got := []int{runsAt(t, f, "review"), runsAt(t, f, "implement")}
-	if diff := cmp.Diff([]int{4, 5}, got); diff != "" {
-		t.Errorf("review and implement runs (-want +got):\n%s", diff)
+	// Then the fifth review is accepted and five review runs are stored
+	wantAnswer(t, "fifth review", fifthReview, "")
+	if n := runsAt(t, f, "review"); n != 5 {
+		t.Errorf("review runs = %d, want 5", n)
 	}
 }
 
