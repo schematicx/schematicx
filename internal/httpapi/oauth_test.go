@@ -519,3 +519,26 @@ func TestOAuthRequests_NeedASession(t *testing.T) {
 		t.Errorf("answer = %d, want 401", reply.status)
 	}
 }
+
+func TestOAuthAuthorize_AcceptsTheRegisteredLoopbackURIOnAnotherPort(t *testing.T) {
+	// Given a client registered for http://127.0.0.1:43123/callback
+	c := newOAuthServer(t)
+	clientID := c.clientID()
+
+	// When it authorizes with the same URI on port 51234 and the owner allows it
+	reply := c.authorize(clientID, "http://127.0.0.1:51234/callback", "S256")
+	id, ok := strings.CutPrefix(reply.header.Get("Location"), "/#allow/request=")
+	if reply.status != http.StatusFound || !ok || id == "" {
+		t.Fatalf("authorize = %d to %q, want 302 to /#allow/request=<id>", reply.status, reply.header.Get("Location"))
+	}
+	allowed := c.answer(id, `{"allow":true,"name":"My laptop","tools":["factory_status"],"days":30}`)
+
+	// Then the Allow answer redirects to port 51234
+	var answer struct {
+		Redirect string `json:"redirect"`
+	}
+	allowed.decode(t, &answer)
+	if allowed.status != http.StatusOK || !strings.HasPrefix(answer.Redirect, "http://127.0.0.1:51234/callback?") {
+		t.Errorf("allow = %d %s, want 200 with a redirect to http://127.0.0.1:51234/callback", allowed.status, allowed.body)
+	}
+}

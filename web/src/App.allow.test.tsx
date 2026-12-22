@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { createApi } from "./api";
 import { App } from "./App";
@@ -262,4 +262,78 @@ test.each<[string, Answer, string]>([
   expect((await screen.findByTestId("allow-problem")).textContent).toBe(problem);
   await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("allow-allow").disabled).toBe(false));
   expect(redirects).toEqual([]);
+});
+
+test("Given an Allow on r-1 still sending When the page moves to r-2 and r-1's answer then comes Then the browser is not sent to r-1's redirect", async () => {
+  // Given request r-1 allowed with Read only, its answer held back
+  let releaseFirst: (answer: Answer) => void = () => {};
+  const redirects: string[] = [];
+  const routes: RouteTable = {
+    "GET /api/session": { status: 204 },
+    "GET /api/oauth/requests/r-1": { status: 200, body: REQUEST },
+    "GET /api/oauth/requests/r-2": { status: 200, body: { ...REQUEST, appName: "Other app" } },
+    "POST /api/oauth/requests/r-1": () => new Promise<Answer>((resolve) => (releaseFirst = resolve)),
+  };
+  const api = createApi(strictFetch(routes));
+  const answers: Promise<unknown>[] = [];
+  const answerOAuthRequest = api.answerOAuthRequest.bind(api);
+  api.answerOAuthRequest = (id, answer) => {
+    const result = answerOAuthRequest(id, answer);
+    answers.push(result);
+    return result;
+  };
+  window.location.hash = "#allow/request=r-1";
+  render(<App api={api} redirect={(url) => redirects.push(url)} />);
+  fireEvent.click(await screen.findByTestId("allow-level-read"));
+  fireEvent.click(screen.getByTestId("allow-allow"));
+  await waitFor(() => expect(answers).toHaveLength(1));
+
+  // When the page moves to r-2 and then r-1's answer arrives
+  window.location.hash = "#allow/request=r-2";
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+  await screen.findByText("Authorize Other app");
+  releaseFirst({ status: 200, body: { redirect: "http://localhost:53682/callback?code=c-1" } });
+  await act(async () => {
+    await answers[0];
+  });
+
+  // Then the browser stays on r-2's page
+  expect(redirects).toEqual([]);
+  expect(screen.getByText("Authorize Other app")).toBeTruthy();
+});
+
+test("Given a session the server no longer accepts When the request is loaded Then the token page shows", async () => {
+  // Given a request whose load is answered 401
+
+  // When the page opens
+  openAllow({ status: 401 });
+
+  // Then the owner is sent to sign in again instead of being told the factory could not be reached
+  expect(await screen.findByTestId("token-card")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("Given a session the server no longer accepts When Allow is clicked Then the token page shows and the browser stays", async () => {
+  // Given a live request whose answer is refused with 401
+  const { redirects } = openAllow({ status: 200, body: REQUEST }, { status: 401 });
+  fireEvent.click(await screen.findByTestId("allow-level-read"));
+
+  // When the owner allows it
+  fireEvent.click(screen.getByTestId("allow-allow"));
+
+  // Then the owner is sent to sign in again and nothing redirects
+  expect(await screen.findByTestId("token-card")).toBeTruthy();
+  expect(screen.queryByTestId("allow-card")).toBeNull();
+  expect(redirects).toEqual([]);
+});
+
+test("Given a session the server no longer accepts When Deny is clicked Then the token page shows", async () => {
+  // Given a live request whose answer is refused with 401
+  openAllow({ status: 200, body: REQUEST }, { status: 401 });
+
+  // When the owner denies it
+  fireEvent.click(await screen.findByTestId("allow-deny"));
+
+  // Then the owner is sent to sign in again
+  expect(await screen.findByTestId("token-card")).toBeTruthy();
 });

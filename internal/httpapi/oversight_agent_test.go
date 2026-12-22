@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -94,7 +95,16 @@ func TestReplyTool_ResumesTheWaitingAgentWithTheTextAndRecordsIt(t *testing.T) {
 	}
 	runOnce(t, runner)
 
-	// Then the agent resumed with the reply and finished, and G-1's history records the reply with the reason
+	// Then the reply is answered as accepted, the agent resumed with it and finished, and G-1's history records the
+	// reply with the reason
+	var answered map[string]any
+	if err := json.Unmarshal([]byte(result.Content[0].Text), &answered); err != nil {
+		t.Fatalf("reply answered %q: %v", result.Content[0].Text, err)
+	}
+	wantAnswer := map[string]any{"ref": "G-1", "station": "implement", "number": float64(1), "accepted": true}
+	if diff := cmp.Diff(wantAnswer, answered); diff != "" {
+		t.Errorf("reply answer (-want +got):\n%s", diff)
+	}
 	prompt, err := os.ReadFile(promptFile)
 	if err != nil {
 		t.Fatalf("the agent did not resume: %v", err)

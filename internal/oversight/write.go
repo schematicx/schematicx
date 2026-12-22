@@ -161,8 +161,9 @@ func callRefreshIssue(ctx context.Context, o *Oversight, _ string, history *work
 const maxReplyRunes = 20_000
 
 const replyDescription = "Answer an agent that waits for the person, by its work item's ref, station and number, as " +
-	"the UI's reply does: text goes to the agent as the person's reply and its run resumes. Only an agent whose " +
-	"latest run waits on a question can be answered. reason is kept in the work item's history."
+	"the UI's reply does: text goes to the agent as the person's reply and its run resumes once a working slot is " +
+	"free; the answer says the reply was accepted. Only an agent whose latest run waits on a question can be " +
+	"answered. reason is kept in the work item's history."
 
 var replySchema = json.RawMessage(`{"type":"object","properties":{` + refSchema + `,` +
 	`"station":{"type":"string"},"number":{"type":"integer","minimum":1,"description":"The agent's number at the ` +
@@ -220,7 +221,7 @@ func callReply(ctx context.Context, o *Oversight, _ string, history *workitem.Hi
 		return run.ToolResult{}, fmt.Errorf("reply to %s: %w", ref, err)
 	}
 	return answer("reply", map[string]any{
-		"ref": ref, "station": in.Station, "number": in.Number, "status": string(run.Queued),
+		"ref": ref, "station": in.Station, "number": in.Number, "accepted": true,
 	})
 }
 
@@ -351,15 +352,27 @@ func callEndWorkItem(ctx context.Context, o *Oversight, connection string, histo
 		return toolError("%s cannot be ended: %s; only a work item whose PR is merged or whose issue is closed can be.",
 			ref, notEndable.Why), nil
 	case errors.As(err, &live):
-		hint := "stop that run first"
-		if live.Status == run.Queued {
-			hint = "stop that run once it has started"
-		}
-		return toolError("%s cannot be ended while %s; %s.", ref, live.Error(), hint), nil
+		return toolError("%s cannot be ended while %s; %s.", ref, live.Error(), liveRunHint(live)), nil
 	case err != nil:
 		return run.ToolResult{}, fmt.Errorf("end %s: %w", ref, err)
 	}
 	return answer("end work item", map[string]any{"ref": ref, "station": run.End, "grounds": grounds})
+}
+
+// liveRunHint is what a caller can do about live so the work item can be ended; stop_run stops only a running run.
+func liveRunHint(live *run.LiveRunError) string {
+	switch {
+	case live.Status == run.Queued:
+		return "stop that run once it has started"
+	case live.Status == run.Waiting && live.WaitsOnSpawns:
+		return "it waits for the agents it spawned and goes on once they have ended; end it after it finishes"
+	case live.Status == run.Waiting && live.Replied:
+		return "it has the person's reply and goes on once the runner resumes it; end it after it finishes"
+	case live.Status == run.Waiting:
+		return "answer its question with reply so it can go on and finish, then end it"
+	default:
+		return "stop that run first"
+	}
 }
 
 const grantReviewRoundDescription = "Give a work item that failed because a station reached its max_visits exactly " +

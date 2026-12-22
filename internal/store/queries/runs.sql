@@ -364,6 +364,12 @@ WHERE spawn.parent_run_id IS NOT NULL AND spawn.status = 'waiting' AND spawn.wai
     AND work_items.ended = 0
 GROUP BY spawn.work_item_id;
 
+-- name: AskingSpawnStationOfWorkItem :one
+SELECT CAST(COALESCE(MIN(station), '') AS TEXT) AS station
+FROM runs
+WHERE work_item_id = ? AND parent_run_id IS NOT NULL AND status = 'waiting' AND waits_on_spawns = 0
+    AND replied_at IS NULL;
+
 -- name: ListUnendedSpawnStations :many
 SELECT agent.work_item_id, s.station
 FROM runs agent

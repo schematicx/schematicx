@@ -746,6 +746,8 @@ type WorkItemDetail struct {
 	WaitFor string
 	// WaitingOnSpawns is how many spawns of Run it has not collected while it waits on them, else 0.
 	WaitingOnSpawns int
+	// AskingStation is the station of a spawned run that waits for the person's reply and has none yet, "" when none does.
+	AskingStation string
 }
 
 // PullRequest is the number and URL of a work item's pull request, and whether its size was recorded at its merge,
@@ -825,6 +827,10 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 			return WorkItemDetail{}, fmt.Errorf("read work item %s: %w", ref, err)
 		}
 		detail.Agents = append(detail.Agents, r)
+	}
+	detail.AskingStation, err = q.AskingSpawnStationOfWorkItem(ctx, row.ID)
+	if err != nil {
+		return WorkItemDetail{}, fmt.Errorf("read work item %s: asking spawn: %w", ref, err)
 	}
 	runRow, err := q.LatestRunOfWorkItem(ctx, row.ID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -945,6 +951,7 @@ func toRun(row Run) (run.Run, error) {
 		SessionID:     row.SessionID,
 		Question:      row.Question,
 		WaitsOnSpawns: row.WaitsOnSpawns != 0,
+		Replied:       row.Status == string(run.Waiting) && row.RepliedAt.Valid,
 		SpawnTitle:    row.SpawnTitle,
 		Depth:         int(row.Depth),
 	}

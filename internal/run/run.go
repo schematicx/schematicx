@@ -79,6 +79,8 @@ type Run struct {
 	Question string
 	// WaitsOnSpawns is set while the run waits, through wait, for the runs it spawned rather than for the person.
 	WaitsOnSpawns bool
+	// Replied is set while the run waits with the person's reply that the runner has not resumed it on yet.
+	Replied bool
 	// SpawnedBy is the agent that spawned the run, nil on the work item's main line; SpawnTitle is the part of the
 	// work it was given, and Depth is 0 on the main line and one above its spawner's for a spawned run.
 	SpawnedBy  *SpawnedBy

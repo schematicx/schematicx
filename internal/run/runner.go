@@ -89,8 +89,10 @@ type Store interface {
 	// SetRunProvider stores the CLI run runID's agent runs on, a definition.Provider value, and the model it is given.
 	SetRunProvider(ctx context.Context, runID int64, provider, model string) error
 	// MoveReviewedHead replaces run runID's reviewed head oldHead with newHead; a run whose reviewed head is not
-	// oldHead answers ErrStatusDiffers and nothing changes.
-	MoveReviewedHead(ctx context.Context, runID int64, oldHead, newHead string, history *workitem.HistoryEntry) error
+	// oldHead answers ErrStatusDiffers, and one that is not LatestReview of its work item's runs by isReview answers a
+	// *NewerReviewError, and nothing changes.
+	MoveReviewedHead(ctx context.Context, runID int64, oldHead, newHead string, isReview func(station string) bool,
+		history *workitem.HistoryEntry) error
 	// BranchMade reports whether an earlier run of run runID's work item made its branch; MarkBranchMade records it.
 	BranchMade(ctx context.Context, runID int64) (bool, error)
 	MarkBranchMade(ctx context.Context, runID int64) error
@@ -619,6 +621,9 @@ func (r *Runner) RefreshIssue(ctx context.Context, letter string, number int, hi
 	if err != nil {
 		return false, fmt.Errorf("refresh issue of %s: %w", ref, err)
 	}
+	if changed {
+		r.Events.Changed(ref)
+	}
 	return changed, nil
 }
 
@@ -830,7 +835,9 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 	// The box stays open until the run has ended, so a finish call in between answers that the run has ended.
 	defer r.closeFinishBox(runID)
 	var failedWith string
-	defer func() { r.forgetStop(runID, failedWith) }()
+	var endErr error
+	endFailed := func(reason string) error { return end(context.WithoutCancel(ctx), reason, nil) }
+	defer func() { r.forgetStop(runID, failedWith, endErr, endFailed) }()
 	var reason string
 	var finish *Finish
 	if !found {
@@ -846,15 +853,15 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 			if ctx.Err() != nil {
 				return err
 			}
-			reason := "Could not store the run's output: " + err.Error()
-			return errors.Join(err, end(context.WithoutCancel(ctx), reason, nil))
+			endErr = endFailed("Could not store the run's output: " + err.Error())
+			return errors.Join(err, endErr)
 		}
 		if reason != "" && ctx.Err() != nil {
 			return ctx.Err()
 		}
 	}
-	if err := end(context.WithoutCancel(ctx), reason, finish); err != nil {
-		return err
+	if endErr = end(context.WithoutCancel(ctx), reason, finish); endErr != nil {
+		return endErr
 	}
 	if finish == nil {
 		failedWith = reason
@@ -1055,7 +1062,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	defer cancel()
 	// A codex run without a thread starts a fresh exec with the resume prompt; claude cannot go on without its session.
 	if start.resume != nil && start.resume.session == "" && provider != definition.ProviderCodex {
-		return "the run has no claude session to resume", nil, nil
+		return orStopped(runCtx, "the run has no claude session to resume"), nil, nil
 	}
 	// A waiting run's resumed turn goes on in the worktree the parking turn left, re-added when it is gone.
 	switch {
@@ -1088,14 +1095,14 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 
 	token, err := newMCPToken()
 	if err != nil {
-		return fmt.Sprintf("Could not make the run's MCP token: %v", err), nil, nil
+		return orStopped(runCtx, fmt.Sprintf("Could not make the run's MCP token: %v", err)), nil, nil
 	}
 	if err := r.Store.SetRunMCPTokenHash(storeCtx, runID, hashToken(token)); err != nil {
 		return "", nil, err
 	}
 	mcpConfig, err := r.mcpConfig(token)
 	if err != nil {
-		return fmt.Sprintf("Could not write the MCP config: %v", err), nil, nil
+		return orStopped(runCtx, fmt.Sprintf("Could not write the MCP config: %v", err)), nil, nil
 	}
 	procCtx, stop := context.WithCancelCause(runCtx)
 	defer stop(nil)
@@ -1148,7 +1155,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			return "", nil, err
 		}
 		if end.startFailure != "" {
-			return end.startFailure, nil, nil
+			return orStopped(runCtx, end.startFailure), nil, nil
 		}
 		if box.hasAsked() {
 			return "", nil, nil

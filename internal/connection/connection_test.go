@@ -48,8 +48,8 @@ type fixture struct {
 	client  connection.Client
 }
 
-func challenge(v string) string {
-	sum := sha256.Sum256([]byte(v))
+func verifierChallenge() string {
+	sum := sha256.Sum256([]byte(verifier))
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
@@ -75,7 +75,7 @@ func newService(t *testing.T) fixture {
 func (f fixture) authorize(t *testing.T, method string) (string, error) {
 	t.Helper()
 	return f.service.Authorize(t.Context(), connection.AuthorizeParams{
-		ClientID: f.client.ID, RedirectURI: redirect, ResponseType: "code", CodeChallenge: challenge(verifier),
+		ClientID: f.client.ID, RedirectURI: redirect, ResponseType: "code", CodeChallenge: verifierChallenge(),
 		CodeChallengeMethod: method, State: "xyz",
 	})
 }
@@ -156,7 +156,7 @@ func TestAuthorize_RefusesARedirectURITheClientDidNotRegister(t *testing.T) {
 	// When authorizing with another redirect URI
 	_, err := f.service.Authorize(t.Context(), connection.AuthorizeParams{
 		ClientID: f.client.ID, RedirectURI: "http://example.com/cb", ResponseType: "code",
-		CodeChallenge: challenge(verifier), CodeChallengeMethod: "S256", State: "xyz",
+		CodeChallenge: verifierChallenge(), CodeChallengeMethod: "S256", State: "xyz",
 	})
 
 	// Then it is refused without a redirect to send the error to
@@ -474,5 +474,99 @@ func TestTokens_AreStoredOnlyHashed(t *testing.T) {
 		if strings.Contains(stored.String(), plain) {
 			t.Errorf("the %s is stored in plain", name)
 		}
+	}
+}
+
+func (f fixture) authorizeAt(t *testing.T, redirectURI string) (string, error) {
+	t.Helper()
+	return f.service.Authorize(t.Context(), connection.AuthorizeParams{
+		ClientID: f.client.ID, RedirectURI: redirectURI, ResponseType: "code", CodeChallenge: verifierChallenge(),
+		CodeChallengeMethod: "S256", State: "xyz",
+	})
+}
+
+func TestAuthorize_AcceptsTheRegisteredLoopbackURIOnAnyPort(t *testing.T) {
+	// Given a client registered for http://127.0.0.1:43123/callback
+	f := newService(t)
+
+	// When authorizing with the same URI on port 51234 and allowing the request
+	id, err := f.authorizeAt(t, "http://127.0.0.1:51234/callback")
+	if err != nil {
+		t.Fatalf("authorize: %v", err)
+	}
+	answer, err := f.service.Approve(t.Context(), id, connection.Approval{Tools: []string{"factory_status"}})
+	if err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+
+	// Then the answer redirects to port 51234
+	if answer.RedirectURI != "http://127.0.0.1:51234/callback" {
+		t.Errorf("redirect = %q, want http://127.0.0.1:51234/callback", answer.RedirectURI)
+	}
+}
+
+func TestAuthorize_AcceptsARegisteredLocalhostURIOnAnyPort(t *testing.T) {
+	// Given a client registered for http://localhost:3000/callback
+	f := newService(t)
+	client, err := f.service.Register(t.Context(), "Claude Code", []string{"http://localhost:3000/callback"})
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+
+	// When authorizing with the same URI on port 51234
+	_, err = f.service.Authorize(t.Context(), connection.AuthorizeParams{
+		ClientID: client.ID, RedirectURI: "http://localhost:51234/callback", ResponseType: "code",
+		CodeChallenge: verifierChallenge(), CodeChallengeMethod: "S256", State: "xyz",
+	})
+	// Then the request is accepted
+	if err != nil {
+		t.Errorf("authorize: %v, want a pending request", err)
+	}
+}
+
+func TestAuthorize_RefusesALoopbackURIThatDiffersInMoreThanThePort(t *testing.T) {
+	cases := []string{
+		"http://127.0.0.1:51234/other",
+		"http://127.0.0.1:51234/callback?extra=1",
+		"http://[::1]:43123/callback",
+		"http://localhost:43123/callback",
+		"https://127.0.0.1:43123/callback",
+		"http://example.com:43123/callback",
+	}
+	for _, uri := range cases {
+		t.Run(uri, func(t *testing.T) {
+			// Given a client registered for http://127.0.0.1:43123/callback
+			f := newService(t)
+
+			// When authorizing with a redirect URI that differs in scheme, host, path or query
+			_, err := f.authorizeAt(t, uri)
+
+			// Then it is refused with invalid_request and no redirect to send the error to
+			var authErr *connection.AuthorizeError
+			if !errors.As(err, &authErr) || authErr.Code != "invalid_request" || authErr.RedirectURI != "" {
+				t.Errorf("err = %#v, want an invalid_request AuthorizeError without redirect URI", err)
+			}
+		})
+	}
+}
+
+func TestExchange_RefusesARedirectURIOnAnotherPortThanTheAuthorizeRequest(t *testing.T) {
+	// Given a code approved for a request sent with port 51234
+	f := newService(t)
+	id, err := f.authorizeAt(t, "http://127.0.0.1:51234/callback")
+	if err != nil {
+		t.Fatalf("authorize: %v", err)
+	}
+	answer, err := f.service.Approve(t.Context(), id, connection.Approval{Tools: []string{"factory_status"}})
+	if err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+
+	// When exchanging it with the registered port 43123
+	_, err = f.service.Exchange(t.Context(), f.client.ID, answer.Code, redirect, verifier)
+
+	// Then the exchange is refused
+	if !errors.Is(err, connection.ErrInvalidGrant) {
+		t.Errorf("err = %v, want ErrInvalidGrant", err)
 	}
 }
