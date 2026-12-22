@@ -44,6 +44,8 @@ type Pulls interface {
 	CommitTree(ctx context.Context, repo, sha string) (string, error)
 	// CreateComment posts body as a comment on issue or PR number in repo.
 	CreateComment(ctx context.Context, repo string, number int, body string) error
+	// ReplyToReviewThread posts body as a reply inside the review thread whose node id is threadID.
+	ReplyToReviewThread(ctx context.Context, threadID, body string) error
 }
 
 // SubIssues files and lists the sub-issues of an issue on GitHub; *github.Client is one.
@@ -411,6 +413,115 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 		return ToolResult{}, fmt.Errorf("record comment on PR #%d of run %d: %w", number, s.run.ID, err)
 	}
 	return ToolResult{Text: fmt.Sprintf("Commented on pull request #%d.", number)}, nil
+}
+
+const answerThreadName = "answer_thread"
+
+var answerThreadTool = mcpTool{
+	name:   answerThreadName,
+	listed: true,
+	info: func(definition.Station) ToolInfo {
+		return ToolInfo{
+			Name: answerThreadName,
+			Description: "Reply inside one review thread of the work item's own open pull request, so the thread " +
+				"counts as answered. thread is the thread's id as read_pr shows it; the text is plain Markdown of at " +
+				"most 4,000 characters. Calling it again with the same thread and text posts nothing more.",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{` +
+				`"thread":{"type":"string","description":"The id of the review thread, as read_pr shows it."},` +
+				`"text":{"type":"string","description":"The reply, plain Markdown of at most 4,000 characters."}},` +
+				`"required":["thread","text"],"additionalProperties":false}`),
+		}
+	},
+	call: callAnswerThread,
+}
+
+func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
+	var in struct {
+		Thread string `json:"thread"`
+		Text   string `json:"text"`
+	}
+	_ = json.Unmarshal(args, &in)
+	if strings.TrimSpace(in.Thread) == "" {
+		return refused("answer_thread: the thread is empty; it takes {\"thread\": string, \"text\": string}."), nil
+	}
+	if strings.TrimSpace(in.Text) == "" {
+		return refused("answer_thread: the text is empty; it takes {\"thread\": string, \"text\": string}."), nil
+	}
+	if n := utf8.RuneCountInString(in.Text); n > commentPRMaxRunes {
+		return refused(fmt.Sprintf("answer_thread: the text is %d characters long, more than %d.", n,
+			commentPRMaxRunes)), nil
+	}
+	if s.runner.Pulls == nil {
+		return refused("answer_thread cannot reach GitHub: no GitHub client is set up."), nil
+	}
+	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if number == 0 {
+		return refused("answer_thread: the work item has no pull request yet."), nil
+	}
+	pr, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
+	if err != nil {
+		return refused("answer_thread could not reach GitHub: " + firstLine(err.Error(), err)), nil
+	}
+	if pr.Merged {
+		return refused(fmt.Sprintf("answer_thread: pull request #%d is merged.", number)), nil
+	}
+	if pr.State != "open" {
+		return refused(fmt.Sprintf("answer_thread: pull request #%d is closed.", number)), nil
+	}
+	threads, err := s.runner.Pulls.ReviewThreads(ctx, s.run.Repo, number)
+	if err != nil {
+		return refused("answer_thread could not reach GitHub: " + firstLine(err.Error(), err)), nil
+	}
+	i := slices.IndexFunc(threads, func(t github.ReviewThread) bool { return t.ID == in.Thread })
+	if i < 0 {
+		return refused(fmt.Sprintf("answer_thread: %q is not a review thread of pull request #%d.", in.Thread,
+			number)), nil
+	}
+	thread := threads[i]
+	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	marker, err := github.CommentMarker("thread-answer", ref)
+	if err != nil {
+		return ToolResult{}, fmt.Errorf("answer thread of run %d: %w", s.run.ID, err)
+	}
+	body := in.Text + "\n\n" + marker
+	answered := fmt.Sprintf("Answered the review thread on %s of pull request #%d.", threadPlace(thread), number)
+	if s.alreadyAnswered(thread, body) {
+		return ToolResult{Text: answered}, nil
+	}
+	// A reply GitHub may already hold must reach the history even when the agent's call is canceled meanwhile.
+	ctx = context.WithoutCancel(ctx)
+	if err := s.runner.Pulls.ReplyToReviewThread(ctx, thread.ID, body); err != nil {
+		return refused("answer_thread could not reach GitHub: " + firstLine(err.Error(), err)), nil
+	}
+	at := s.runner.now()
+	entry, err := NewEntry(KindComment, CommentData{
+		PR: number, Text: in.Text, At: formatTime(at), Thread: threadPlace(thread),
+	}, at)
+	if err != nil {
+		return ToolResult{}, fmt.Errorf("record answer on PR #%d of run %d: %w", number, s.run.ID, err)
+	}
+	if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, s.run.spawnAgent()); err != nil {
+		return ToolResult{}, fmt.Errorf("record answer on PR #%d of run %d: %w", number, s.run.ID, err)
+	}
+	return ToolResult{Text: answered}, nil
+}
+
+// alreadyAnswered reports whether thread's last comment is body by the token's login, so a retry posts it only once.
+func (s ToolSet) alreadyAnswered(thread github.ReviewThread, body string) bool {
+	if s.runner.Trust == nil || len(thread.Comments) == 0 {
+		return false
+	}
+	login := s.runner.Trust.TokenLogin()
+	last := thread.Comments[len(thread.Comments)-1]
+	return login != "" && strings.EqualFold(last.Author, login) &&
+		strings.TrimRight(last.Body, " \t\r\n") == strings.TrimRight(body, " \t\r\n")
+}
+
+func threadPlace(t github.ReviewThread) string {
+	return fmt.Sprintf("%s:%d", t.Path, t.Line)
 }
 
 func (r *Runner) trusted(login string) bool {

@@ -1,0 +1,310 @@
+package run_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/run"
+)
+
+// answerThreadGitHub is a fake GitHub with PR #12 in the state the test chooses, whose review thread PRRT_1 on
+// made.txt:1 holds alice's question, and PR #13 whose thread PRRT_9 does. A reply mutation is added to its thread as
+// a comment by factory-bot; comments on the PR's conversation are recorded apart.
+type answerThreadGitHub struct {
+	state  string
+	merged bool
+
+	mu       sync.Mutex
+	threads  map[float64][]answerThread
+	replies  []answerReply
+	comments []string
+}
+
+type answerThread struct {
+	id       string
+	comments []map[string]any
+}
+
+type answerReply struct {
+	Thread string
+	Body   string
+}
+
+func newAnswerThreadGitHub(state string, merged bool) *answerThreadGitHub {
+	question := func(id string) []map[string]any {
+		return []map[string]any{{"id": id, "author": map[string]any{"login": "alice"}, "body": "Why this name?"}}
+	}
+	return &answerThreadGitHub{state: state, merged: merged, threads: map[float64][]answerThread{
+		12: {{id: "PRRT_1", comments: question("C1")}},
+		13: {{id: "PRRT_9", comments: question("C9")}},
+	}}
+}
+
+func (g *answerThreadGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/12":
+		_ = json.NewEncoder(w).Encode(ghPull(12, g.state, g.merged))
+	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/issues/12/comments":
+		var in struct {
+			Body string `json:"body"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		g.comments = append(g.comments, in.Body)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":1}`))
+	case r.Method == http.MethodPost && r.URL.Path == "/graphql":
+		var in struct {
+			Query     string `json:"query"`
+			Variables struct {
+				Thread string  `json:"thread"`
+				Body   string  `json:"body"`
+				Number float64 `json:"number"`
+			} `json:"variables"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		if strings.Contains(in.Query, "addPullRequestReviewThreadReply") {
+			g.reply(w, in.Variables.Thread, in.Variables.Body)
+			return
+		}
+		g.writeThreads(w, in.Variables.Number)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (g *answerThreadGitHub) reply(w http.ResponseWriter, threadID, body string) {
+	for number, threads := range g.threads {
+		for i, t := range threads {
+			if t.id == threadID {
+				thread := &g.threads[number][i]
+				thread.comments = append(thread.comments, map[string]any{
+					"id": "R", "author": map[string]any{"login": "factory-bot"}, "body": body,
+				})
+				g.replies = append(g.replies, answerReply{Thread: threadID, Body: body})
+				_, _ = w.Write([]byte(`{"data":{"addPullRequestReviewThreadReply":{"comment":{"id":"R"}}}}`))
+				return
+			}
+		}
+	}
+	_, _ = w.Write([]byte(`{"data":null,"errors":[{"message":"Could not resolve to a node"}]}`))
+}
+
+func (g *answerThreadGitHub) writeThreads(w http.ResponseWriter, number float64) {
+	nodes := []map[string]any{}
+	for _, t := range g.threads[number] {
+		nodes = append(nodes, map[string]any{
+			"id": t.id, "path": "made.txt", "line": 1, "isResolved": false,
+			"comments": map[string]any{"nodes": t.comments},
+		})
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": map[string]any{
+		"pullRequest": map[string]any{"reviewThreads": map[string]any{"nodes": nodes}},
+	}}})
+}
+
+func (g *answerThreadGitHub) posted() (replies []answerReply, comments []string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]answerReply(nil), g.replies...), append([]string(nil), g.comments...)
+}
+
+// answerThreadFixture is a fixture whose implement station lists answer_thread, reading gh, with factory-bot as the
+// token's login and alice trusted.
+func answerThreadFixture(t *testing.T, gh *answerThreadGitHub) fixture {
+	t.Helper()
+	f := newFixture(t, "")
+	station := &f.runner.Definition.Current().Factories[0].Stations[0]
+	station.Tools = append(station.Tools, definition.Tool{Name: "answer_thread"})
+	server := httptest.NewServer(gh)
+	t.Cleanup(server.Close)
+	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
+	return f
+}
+
+// answerThreadRun runs G-1 with a claude that calls answer_thread with each of args in turn and then finish, and
+// answers the last answer.
+func answerThreadRun(t *testing.T, f fixture, args ...string) toolAnswer {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "answer")
+	calls := make([]string, 0, len(args))
+	for _, a := range args {
+		calls = append(calls, "tool answer_thread '"+a+"' '"+out+"'")
+	}
+	fakeClaude(t, strings.Join(calls, "\n"))
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	return readToolAnswer(t, out)
+}
+
+func threadArgs(t *testing.T, thread, text string) string {
+	t.Helper()
+	raw, err := json.Marshal(map[string]string{"thread": thread, "text": text})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func threadAnswerMarker(t *testing.T) string {
+	t.Helper()
+	marker, err := github.CommentMarker("thread-answer", "G-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return marker
+}
+
+func TestAnswerThread_RepliesInsideTheThreadAndNotInThePRsConversation(t *testing.T) {
+	// Given a station listing answer_thread whose work item's open PR #12 has the review thread PRRT_1
+	gh := newAnswerThreadGitHub("open", false)
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_1
+	answer := answerThreadRun(t, f, threadArgs(t, "PRRT_1", "Renamed it."))
+
+	// Then one reply with the text and the factory's marker lands in PRRT_1, and nothing is posted on #12's conversation
+	if answer.IsError || !strings.Contains(answer.Content[0].Text, "#12") {
+		t.Errorf("answer = %+v, want a non-error naming #12", answer)
+	}
+	replies, comments := gh.posted()
+	want := []answerReply{{Thread: "PRRT_1", Body: "Renamed it.\n\n" + threadAnswerMarker(t)}}
+	if diff := cmp.Diff(want, replies); diff != "" {
+		t.Errorf("replies (-want +got):\n%s", diff)
+	}
+	if len(comments) != 0 {
+		t.Errorf("PR comments = %q, want none", comments)
+	}
+}
+
+func TestAnswerThread_RecordsACommentEntryWithTheTextAndTheThreadsPlace(t *testing.T) {
+	// Given a station listing answer_thread whose work item's open PR #12 has the review thread PRRT_1 on made.txt:1
+	gh := newAnswerThreadGitHub("open", false)
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_1
+	answerThreadRun(t, f, threadArgs(t, "PRRT_1", "Renamed it."))
+
+	// Then the run holds one comment entry for #12 with the text and made.txt:1
+	want := []run.CommentData{{PR: 12, Text: "Renamed it.", At: now.UTC().Format(time.RFC3339), Thread: "made.txt:1"}}
+	if diff := cmp.Diff(want, commentEntries(t, f)); diff != "" {
+		t.Errorf("comment entries (-want +got):\n%s", diff)
+	}
+}
+
+func TestAnswerThread_PostsOnceWhenCalledTwiceWithTheSameThreadAndText(t *testing.T) {
+	// Given a station listing answer_thread whose work item's open PR #12 has the review thread PRRT_1
+	gh := newAnswerThreadGitHub("open", false)
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_1 twice with the same text
+	args := threadArgs(t, "PRRT_1", "Renamed it.")
+	answer := answerThreadRun(t, f, args, args)
+
+	// Then the second answer is a success and one reply is posted in total
+	if answer.IsError {
+		t.Errorf("answer = %+v, want a non-error", answer)
+	}
+	if replies, _ := gh.posted(); len(replies) != 1 {
+		t.Errorf("replies = %+v, want one", replies)
+	}
+}
+
+func TestAnswerThread_IsRefusedAndPostsNothing(t *testing.T) {
+	tests := []struct {
+		name   string
+		state  string
+		merged bool
+		hasPR  bool
+		thread string
+		text   string
+		want   string
+	}{
+		{name: "without a PR", state: "open", thread: "PRRT_1", text: "hi", want: "no pull request yet"},
+		{name: "on a closed PR", state: "closed", hasPR: true, thread: "PRRT_1", text: "hi", want: "is closed"},
+		{
+			name: "on a merged PR", state: "closed", merged: true, hasPR: true, thread: "PRRT_1", text: "hi",
+			want: "is merged",
+		},
+		{name: "with an empty text", state: "open", hasPR: true, thread: "PRRT_1", text: "", want: "empty"},
+		{name: "with a blank text", state: "open", hasPR: true, thread: "PRRT_1", text: " \n\t ", want: "empty"},
+		{
+			name: "with a text of 4001 characters", state: "open", hasPR: true, thread: "PRRT_1",
+			text: strings.Repeat("a", 4001), want: "more than 4000",
+		},
+		{
+			name: "with an unknown thread", state: "open", hasPR: true, thread: "PRRT_404", text: "hi",
+			want: "is not a review thread of pull request #12",
+		},
+		{
+			name: "with a thread of another PR", state: "open", hasPR: true, thread: "PRRT_9", text: "hi",
+			want: "is not a review thread of pull request #12",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a station listing answer_thread and the case's PR
+			gh := newAnswerThreadGitHub(tt.state, tt.merged)
+			f := answerThreadFixture(t, gh)
+			if tt.hasPR {
+				setPR(t, f, 12)
+			}
+
+			// When the agent calls answer_thread with the case's thread and text
+			answer := answerThreadRun(t, f, threadArgs(t, tt.thread, tt.text))
+
+			// Then the answer is an error naming the reason, and nothing is posted
+			if !answer.IsError || !strings.Contains(answer.Content[0].Text, tt.want) {
+				t.Errorf("answer = %+v, want an error containing %q", answer, tt.want)
+			}
+			if replies, comments := gh.posted(); len(replies) != 0 || len(comments) != 0 {
+				t.Errorf("replies = %+v, comments = %q, want none", replies, comments)
+			}
+		})
+	}
+}
+
+func TestAnswerThread_IsRefusedWithoutAGitHubClient(t *testing.T) {
+	// Given a station listing answer_thread with no GitHub client
+	f := answerThreadFixture(t, newAnswerThreadGitHub("open", false))
+	setPR(t, f, 12)
+	f.runner.Pulls = nil
+
+	// When the agent calls answer_thread
+	answer := answerThreadRun(t, f, threadArgs(t, "PRRT_1", "hi"))
+
+	// Then the answer is an error saying no GitHub client is set up
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "no GitHub client") {
+		t.Errorf("answer = %+v, want an error saying no GitHub client is set up", answer)
+	}
+}
+
+// answerThreadBody is the body answer_thread posts in a thread of G-1's PR for text.
+func answerThreadBody(t *testing.T, text string) string {
+	t.Helper()
+	gh := newAnswerThreadGitHub("open", false)
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+	answerThreadRun(t, f, threadArgs(t, "PRRT_1", text))
+	replies, _ := gh.posted()
+	if len(replies) != 1 {
+		t.Fatalf("replies = %+v, want one", replies)
+	}
+	return replies[0].Body
+}

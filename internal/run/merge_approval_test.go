@@ -585,3 +585,85 @@ func TestCheckWaits_SettlesAsThreadsOpenOnceTheThreadsCanBeReadAgain(t *testing.
 		t.Errorf("event data (-want +got):\n%s", diff)
 	}
 }
+
+func TestMergePR_DoesNotCountAThreadTheFactoryAnsweredUntilTheReviewerRepliesAgain(t *testing.T) {
+	answer := answerThreadBody(t, "Renamed it.")
+	tests := []struct {
+		name     string
+		comments []string
+		want     string
+	}{
+		{
+			name:     "the factory's answer is last",
+			comments: []string{ghComment("alice", "Why this name?"), ghComment("factory-bot", answer)},
+			want:     approvalHold,
+		},
+		{
+			name: "alice replied after the factory's answer",
+			comments: []string{
+				ghComment("alice", "Why this name?"), ghComment("factory-bot", answer), ghComment("alice", "Not yet."),
+			},
+			want: "a trusted reviewer left review threads to answer on pull request #5: made.txt:1 by alice. " +
+				"Do not work around this.",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a repo that needs a person's approval, no approval, and alice's open thread with the case's comments
+			f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+			gh.setThreads(threadsAnswer(false, tt.comments...))
+
+			// When the agent calls merge_pr
+			got := mergeRunOnce(t, f)
+
+			// Then it is held for approval while the answer is last, and refused for the thread once alice replied
+			if got.Content[0].Text != tt.want {
+				t.Errorf("answer = %+v, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCheckWaits_DoesNotSettleAsThreadsOpenOnAThreadTheFactoryAnsweredUntilTheReviewerRepliesAgain(t *testing.T) {
+	answer := answerThreadBody(t, "Renamed it.")
+	tests := []struct {
+		name     string
+		comments []string
+		open     bool
+	}{
+		{
+			name:     "the factory's answer is last",
+			comments: []string{ghComment("alice", "Why this name?"), ghComment("factory-bot", answer)},
+		},
+		{
+			name: "alice replied after the factory's answer",
+			comments: []string{
+				ghComment("alice", "Why this name?"), ghComment("factory-bot", answer), ghComment("alice", "Not yet."),
+			},
+			open: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given G-1 held at implement for a person's approval, then alice's COMMENTED review and the case's thread
+			f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+			mergeRunOnce(t, f)
+			gh.setReviews(ghReview("alice", "COMMENTED", "abc"))
+			gh.setThreads(threadsAnswer(false, tt.comments...))
+
+			// When the runner checks the waits
+			checkWaits(t, f.runner)
+
+			// Then G-1 stays held while the answer is last, and the hold settles as threads_open once alice replied
+			if !tt.open {
+				if d := detail(t, f.store); d.WaitFor != run.WaitPersonApproval {
+					t.Errorf("G-1 waits for %q, want person_approval", d.WaitFor)
+				}
+				return
+			}
+			if event := heldEvent(t, f)["event"]; event != "threads_open" {
+				t.Errorf("held run's event = %v, want threads_open", event)
+			}
+		})
+	}
+}
