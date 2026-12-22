@@ -46,4 +46,6 @@ Packages are named after what they're about, not after a layer: no `utils`, `com
 
 **Dependencies:** few. A new module needs a line in its PR saying why the standard library won't do. A PR may not add a dependency version published less than 7 days ago; an exception goes in `dependency-cooldown-exceptions.txt` with a reason.
 
+**Code owners:** changes to `.github/`, `.factory/`, `.coderabbit.yaml` and `dependency-cooldown-exceptions.txt` need the owner's approval, as set in `.github/CODEOWNERS`.
+
 **Comments:** only what the code can't say: why, constraints, links to the Kotlin behaviour being recreated. No comments that narrate the code.

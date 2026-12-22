@@ -1,0 +1,5 @@
+# These files decide what a pull request must pass before it merges, so a change needs the owner's approval.
+/.github/ @joachimwedin
+/.factory/ @joachimwedin
+/.coderabbit.yaml @joachimwedin
+/dependency-cooldown-exceptions.txt @joachimwedin
