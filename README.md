@@ -52,7 +52,7 @@ Any MCP client that supports remote servers with OAuth can connect.
 Add it before you start Claude Code, which reads its MCP servers only at start:
 
 ```sh
-claude mcp add --transport http -s user schematicx http://localhost:4610/mcp
+claude mcp add --transport http -s user schematicx http://localhost:7243/mcp
 ```
 
 Then run `/mcp`, choose **schematicx** and **Authenticate**.
@@ -63,7 +63,7 @@ Then run `/mcp`, choose **schematicx** and **Authenticate**.
 <summary>Codex</summary>
 
 ```sh
-codex mcp add schematicx --url http://localhost:4610/mcp
+codex mcp add schematicx --url http://localhost:7243/mcp
 codex mcp login schematicx
 ```
 

@@ -96,10 +96,28 @@ func TestLoad_FillsTheDefaultsForMissingListenIdleDaysAndMaxWorking(t *testing.T
 		t.Fatalf("load: %v", err)
 	}
 	want := Config{
-		Definition: "/srv/home/definition", Listen: "127.0.0.1:4600", SessionIdleDays: 90, MaxWorking: 2, ScheduleZone: "UTC",
+		Definition: "/srv/home/definition", Listen: "127.0.0.1:7243", SessionIdleDays: 90, MaxWorking: 2, ScheduleZone: "UTC",
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("config (-want +got):\n%s", diff)
+	}
+}
+
+func TestLoad_KeepsTheListenAddressTheFileSets(t *testing.T) {
+	// Given a config file that sets listen to a port other than the default
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("listen: 127.0.0.1:4600\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When loading it
+	got, err := Load(path)
+	// Then listen is the address the file sets
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got.Listen != "127.0.0.1:4600" {
+		t.Errorf("listen = %q, want 127.0.0.1:4600", got.Listen)
 	}
 }
 
@@ -126,7 +144,7 @@ func TestLoad_FillsSessionIdleDaysByListenAddress(t *testing.T) {
 		wantListen string
 		wantDays   int
 	}{
-		{"default listen without idle days", "definition: /d\n", "127.0.0.1:4600", 90},
+		{"default listen without idle days", "definition: /d\n", "127.0.0.1:7243", 90},
 		{"other listen without idle days", "listen: 0.0.0.0:4600\n", "0.0.0.0:4600", 7},
 		{"other listen with idle days", "listen: 0.0.0.0:4600\nsession_idle_days: 30\n", "0.0.0.0:4600", 30},
 	}

@@ -41,7 +41,7 @@ func TestInit_CreatesTheHomeWithConfigDefinitionAndDatabase(t *testing.T) {
 	want := config.Config{
 		Repos:           []config.Repo{{Path: repo, GitHub: "acme/widgets"}},
 		Definition:      filepath.Join(home, "definition"),
-		Listen:          "127.0.0.1:4600",
+		Listen:          "127.0.0.1:7243",
 		SessionIdleDays: 90,
 		MaxWorking:      2,
 		ScheduleZone:    "UTC",

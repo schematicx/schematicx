@@ -10,13 +10,13 @@ when one of them is missing here.
 The connection is named `schematicx` in every command below. The Allow page shows the connection under that name, for
 example "Claude Code (schematicx)", so you can tell what you are allowing.
 
-`localhost:4610` in the commands stands for where `schematicx` serves its web client: use the address `start` printed,
-with `/mcp` after it.
+`localhost:7243` in the commands is where `schematicx` serves its web client on the default port, 7243. If you changed
+`listen` in `config.yaml`, use the address `start` printed instead, with `/mcp` after it.
 
 Claude Code reads its MCP servers only at start, so add the server before you start it, or restart it after:
 
 ```sh
-claude mcp add --transport http -s user schematicx http://localhost:4610/mcp
+claude mcp add --transport http -s user schematicx http://localhost:7243/mcp
 ```
 
 Then run `/mcp`, choose **schematicx** and **Authenticate**.
@@ -24,7 +24,7 @@ Then run `/mcp`, choose **schematicx** and **Authenticate**.
 For Codex:
 
 ```sh
-codex mcp add schematicx --url http://localhost:4610/mcp
+codex mcp add schematicx --url http://localhost:7243/mcp
 codex mcp login schematicx
 ```
 
