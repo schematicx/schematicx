@@ -242,7 +242,7 @@ When an agent names an outcome `next` doesn't list, `finish` is refused with the
 - `triage`: `xs` and `s` go to `build`, `m` to `plan`, `l` and `xl` to `spec`.
 - `spec` waits for its PR to merge, then `plan`, then `build`. (`spec_pr_merged` is not implemented yet, so `check` refuses this station today.)
 - `build` goes to `review`. `review`: `pass` goes to `merge`, `changes` back to `build`.
-- `merge`: `merged` goes to the end, `conflict` back to `build`.
+- `merge`: `merged` goes to the end, `conflict`, `check_failed` and `threads_open` back to `build`.
 
 
 ```yaml
@@ -282,7 +282,7 @@ next: { pass: merge, changes: build }
 # merge.md
 tools: [merge_pr]
 model: claude-sonnet-5-5
-next: { merged: end, conflict: build, check_failed: build }
+next: { merged: end, conflict: build, check_failed: build, threads_open: build }
 ```
 
 When review asks for changes, the work item goes back to build, which resumes its session and so remembers what it built and why.
