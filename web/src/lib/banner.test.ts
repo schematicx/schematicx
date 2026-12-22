@@ -463,6 +463,23 @@ describe("the status banner", () => {
     expect(banner.body).toBe("The spec is written. Review and merge it on GitHub; the factory never merges spec PRs.");
   });
 
+  it("Given merge held while its PR's checks run When choosing Then it says GitHub runs them and asks nothing", () => {
+    // Given
+    const t = ticket({ status: "idle", waitingOn: "github", waitingFor: "pr_settled", waitingPr: 41, currentStation: "merge", stations: { review: view("done"), merge: view("waiting") } });
+    const stations = STATIONS.map((s) => (s.name === "merge" ? { ...s, waitsFor: "pr_settled" } : s));
+
+    // When
+    const banner = overviewBanner(t, stations);
+
+    // Then
+    expect(banner).toMatchObject({
+      tone: "run",
+      title: "Merge is waiting for GitHub",
+      body: "The checks on PR #41 are still running. Merge runs again once they finish; nothing is needed from you.",
+      primary: { kind: "pr", label: "Open PR #41" },
+    });
+  });
+
   it("Given merge waits When choosing Then it asks for the approval of the waiting PR", () => {
     // Given
     const t = ticket({ status: "needs-input", waitingOn: "github", waitingPr: 41, currentStation: "merge", stations: { review: view("done"), merge: view("waiting") } });

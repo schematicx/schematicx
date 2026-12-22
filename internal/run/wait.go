@@ -50,7 +50,7 @@ func (r *Runner) atWaitStation(w Wait) bool {
 // waitOver reports whether what w waits for has happened, with the event entry's data saying what did and, for a
 // reply, the threads needing one. A merged PR ends a pr_merged or person_approval wait, as merging by hand is the
 // strongest approval, but not a person_reply wait: only a reply ends that. A pr_settled wait ends once GitHub has
-// finished with the PR's head, whether its checks passed or failed: merge, run again, decides. Requested changes end only a wait whose exit
+// finished with the PR's head, whether its checks passed or failed, or once the PR is closed: merge, run again, decides. Requested changes end only a wait whose exit
 // is its own agent station, as merge_pr's hold is: moving a forward exit on them would skip the approval.
 func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.ReviewThread, bool) {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR)
@@ -79,6 +79,9 @@ func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.Revi
 	}
 	if pr.Merged && w.WaitFor != WaitPersonReply {
 		return r.event(EventMerged, w), nil, true
+	}
+	if pr.State == "closed" && !pr.Merged && w.WaitFor == WaitPRSettled {
+		return r.event(EventSettled, w), nil, true
 	}
 	if pr.State == "closed" && !pr.Merged {
 		log.Warn("PR closed without merging; the work item keeps waiting")

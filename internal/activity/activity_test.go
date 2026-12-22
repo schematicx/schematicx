@@ -47,11 +47,6 @@ func TestEventText_TellsEachKindInASentence(t *testing.T) {
 			"waits at review for your reply on its PR",
 		},
 		{
-			"a hold for running checks",
-			activity.Event{Kind: activity.Need, Station: "merge", WaitFor: run.WaitPRSettled},
-			"waits at merge for GitHub to finish its PR's checks",
-		},
-		{
 			"a hold for an unknown value",
 			activity.Event{Kind: activity.Need, Station: "ship", WaitFor: "launch"},
 			"waits at ship for launch",

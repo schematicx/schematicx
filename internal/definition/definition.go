@@ -594,13 +594,14 @@ func (s Station) IsWaitStation() bool {
 	return s.WaitsFor != "" && strings.TrimSpace(s.Prompt) == ""
 }
 
-// IsReviewStation reports whether the station reviews: an agent station that lists read_pr and none of Edit, Write
-// and Bash, so it reads the PR and cannot change it.
+// IsReviewStation reports whether the station reviews: an agent station that lists read_pr and none of Edit, Write,
+// Bash and merge_pr, so it reads the PR and cannot change it. A merge station is never one: its runs, held or done,
+// approve no head, and counting them would hide the review before them.
 func (s Station) IsReviewStation() bool {
 	if s.IsWaitStation() || !s.lists("read_pr") {
 		return false
 	}
-	return !s.lists("Edit") && !s.lists("Write") && !s.lists("Bash")
+	return !s.lists("Edit") && !s.lists("Write") && !s.lists("Bash") && !s.lists("merge_pr")
 }
 
 func (s Station) lists(tool string) bool {

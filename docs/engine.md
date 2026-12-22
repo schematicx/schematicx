@@ -200,7 +200,7 @@ The merge station is the station that lists `merge_pr`; its agent merges the wor
 [definition.md](definition.md) lists in order under "Pull request tools". Who may merge at all is set by `may_merge` in
 the home's `config.yaml` and by `.factory/repo.yaml` on the repository's default branch.
 
-**Review gate.** When a review station (an agent station with `read_pr` and none of `Edit`, `Write` and `Bash`)
+**Review gate.** When a review station (an agent station with `read_pr` and none of `Edit`, `Write`, `Bash` and `merge_pr`)
 finishes toward the merge station, or a spawned review finishes with a pass, `finish` reads the PR's head commit and
 stores it on the run as its reviewed head; while the head cannot be read, `finish` is refused, to be called again.
 `merge_pr` takes the reviewed head of the work item's latest finished review run, spawned or on the main line, and
@@ -291,8 +291,8 @@ order, and stores no run:
 3. At most 12 spawns in all, collected ones too: `Not spawned: an agent may make at most 12 spawns in all.`
 4. At most 4 spawns at a review station, so a build and its review cannot loop forever:
    `Not spawned: an agent may spawn <station> at most 4 times. Call finish with outcome failed and say in the summary
-   why the review still fails.` A review station is an agent station that lists `read_pr` and none of `Edit`, `Write`
-   and `Bash` (see "What follows from the tools" in [definition.md](definition.md)).
+   why the review still fails.` A review station is an agent station that lists `read_pr` and none of `Edit`, `Write`,
+   `Bash` and `merge_pr` (see "What follows from the tools" in [definition.md](definition.md)).
 
 The count and the new run are stored under the work item's lock, so two spawn calls cannot both pass a limit.
 

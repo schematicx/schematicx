@@ -236,3 +236,25 @@ func TestMergePR_MergesAHeadWithNoChecksAtAll(t *testing.T) {
 		t.Errorf("answer = %+v, want %q", answer, mergedAnswer)
 	}
 }
+
+func TestCheckWaits_BringsAWorkItemHeldForRunningChecksBackToMergeOnceItsPRIsClosed(t *testing.T) {
+	// Given G-1 held at implement while its build check runs, and a person then closing PR #5 without merging
+	gh := &mergeGitHub{checkRuns: [][]map[string]any{{checkRun("build", "in_progress", "")}}}
+	f := queuedChecksFixture(t, gh)
+	mergeRunOnce(t, f)
+	gh.setPull(mergePull(branch, "closed", false))
+
+	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.runner)
+	answer := mergeRunOnce(t, f)
+
+	// Then G-1 went back to implement under a second agent, whose merge_pr says the PR was closed
+	if got := implementVisits(t, f); len(got) != 2 || got[0].Next != "implement" || got[1].Number != 2 {
+		t.Errorf("implement visits = %+v, want the held one leading back to implement and a second agent", got)
+	}
+	want := "pull request #5 was closed without merging, so a person has to decide what happens to the work item. " +
+		"Do not work around this."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+}

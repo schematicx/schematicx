@@ -391,6 +391,29 @@ func TestActivity_AnswersAWorkItemHeldAtAWaitStationAsANeedEventAtTheRunsEnd(t *
 	}
 }
 
+func TestActivity_LeavesOutAWorkItemHeldWhileItsChecksRun(t *testing.T) {
+	// Given G-1 whose merge run ended an hour ago held for pr_settled, as merge_pr holds it while checks run
+	f := newServer(t)
+	insertActivityItem(t, f, "gizmo", "G", 3)
+	runID := startActivityRun(t, f, "G", start.Add(-2*time.Hour))
+	ended := start.Add(-time.Hour)
+	finish := run.Finish{Summary: "Checks run.", Short: "waits for GitHub", Next: "build"}
+	done := entry(t, run.KindDone, run.EndData{At: ended.Format(time.RFC3339), Text: finish.Short}, ended)
+	if _, _, err := f.store.FinishRunAndHold(t.Context(), runID, done, finish, run.WaitPRSettled, ended); err != nil {
+		t.Fatalf("finish held: %v", err)
+	}
+
+	// When getting the activity
+	_, got := getActivity(t, f, nil)
+
+	// Then no need event tells the hold, as nobody has to act on it
+	for _, e := range got.Events {
+		if e.Kind == "need" {
+			t.Errorf("event %+v, want no need event", e)
+		}
+	}
+}
+
 func TestActivity_InterleavesEveryKindNewestFirst(t *testing.T) {
 	// Given a failure four hours ago, a merge two hours ago, a question three hours ago and a move an hour ago, on three
 	// work items

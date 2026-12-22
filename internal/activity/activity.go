@@ -72,8 +72,6 @@ func waitedFor(waitFor string) string {
 		return "your approval of its PR"
 	case run.WaitPersonReply:
 		return "your reply on its PR"
-	case run.WaitPRSettled:
-		return "GitHub to finish its PR's checks"
 	default:
 		return waitFor
 	}

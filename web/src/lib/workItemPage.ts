@@ -1,7 +1,7 @@
 import type { AgentView, StationInfo, StationView, SubIssueLink, WorkItem } from "../issueTypes";
 import type { AgentWire, FactoryWire, RunEntryWire, WorkItemDetailResponse } from "../types";
 import { stationTitle } from "./agents";
-import { issueLinks, pullRequestLinks, stationsOf, statusOf } from "./issueItems";
+import { issueLinks, pullRequestLinks, stationsOf, statusOf, workItemStatus } from "./issueItems";
 
 /** A work item as the old work item page draws it, with its factory's stations. */
 export interface PageWorkItem {
@@ -83,7 +83,7 @@ export function toPageWorkItem(wire: WorkItemDetailResponse, factory: FactoryWir
     route: stations.map((s) => s.name),
     currentStation: wire.station,
     currentTitle: stationTitle(wire.station),
-    status,
+    status: workItemStatus(wire, status),
     since: Date.parse(wire.startedAt),
     stations: views,
     agents,

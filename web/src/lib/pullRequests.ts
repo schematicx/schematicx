@@ -15,7 +15,7 @@ export interface PrRow {
 
 function stateOf(pr: PullRequestLink, workItem: WorkItem): PrState {
   if (pr.merged) return "merged";
-  return pr.number === workItem.waitingPr ? "needs-you" : "in-review";
+  return pr.number === workItem.waitingPr && workItem.waitingFor !== "pr_settled" ? "needs-you" : "in-review";
 }
 
 const rowsOf = (workItem: WorkItem): PrRow[] =>

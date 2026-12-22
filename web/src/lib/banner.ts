@@ -157,6 +157,11 @@ export function overviewBanner(workItem: WorkItem, stations: StationInfo[]): Ban
     const s = newestName(waitingInfo.name);
     return banner("need", `${s} is waiting for you`, `${s} is done. Merge ${number === undefined ? "the PR" : `PR #${number}`} on GitHub, and the work item moves on.`, pr(number), open(waitingInfo.name));
   }
+  if (waitingInfo !== undefined && waitingInfo.waitsFor === "pr_settled") {
+    const number = workItem.waitingPr;
+    const s = newestName(waitingInfo.name);
+    return banner("run", `${s} is waiting for GitHub`, `The checks on ${number === undefined ? "the PR" : `PR #${number}`} are still running. ${s} runs again once they finish; nothing is needed from you.`, pr(number), open(waitingInfo.name));
+  }
   if (waitingInfo !== undefined && ((waitingInfo.waitsFor !== undefined && APPROVAL_WAITS.has(waitingInfo.waitsFor)) || waitingInfo.role === "merge")) {
     const number = workItem.waitingPr;
     const which = number === undefined ? "the PR" : `PR #${number}`;
