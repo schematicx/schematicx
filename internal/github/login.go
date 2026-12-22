@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,31 +11,31 @@ import (
 
 // Login returns the login of the token's account, read from GraphQL's viewer: the user's login for a personal token,
 // "<app>[bot]" for an App installation token. When GitHub answers with GraphQL errors or no login, the login is
-// unknown: "" with the error. A read that names a login is kept until a call answers 401; any other is tried again on
-// the next call, so a refusal or an outage that has passed does not leave the login unknown.
+// unknown: "" with the error. An answered read is kept until a call answers 401; one that could not reach GitHub is
+// tried again on the next call.
 func (c *Client) Login(ctx context.Context) (string, error) {
 	c.loginMu.Lock()
 	defer c.loginMu.Unlock()
 	c.cacheMu.Lock()
 	if c.loginRead {
-		login := c.login
+		login, err := c.login, c.loginErr
 		c.cacheMu.Unlock()
-		return login, nil
+		return login, err
 	}
 	generation := c.loginGeneration
 	c.cacheMu.Unlock()
 
-	login, err := c.readLogin(ctx)
+	login, err, final := c.readLogin(ctx)
 	c.cacheMu.Lock()
-	if err == nil && generation == c.loginGeneration {
-		c.loginRead, c.login = true, login
+	if final && generation == c.loginGeneration {
+		c.loginRead, c.login, c.loginErr = true, login, err
 	}
 	c.cacheMu.Unlock()
 	return login, err
 }
 
-// readLogin reads the token's login.
-func (c *Client) readLogin(ctx context.Context) (string, error) {
+// readLogin reads the token's login and reports whether GitHub answered, so the outcome may be kept.
+func (c *Client) readLogin(ctx context.Context) (login string, err error, final bool) {
 	request := map[string]any{"query": "{ viewer { login } }"}
 	var wire struct {
 		Data struct {
@@ -47,25 +48,46 @@ func (c *Client) readLogin(ctx context.Context) (string, error) {
 		} `json:"errors"`
 	}
 	if _, err := c.send(ctx, http.MethodPost, c.base()+"/graphql", request, &wire); err != nil {
-		return "", fmt.Errorf("read the token's login: %w", err)
+		return "", fmt.Errorf("read the token's login: %w", err), answered(err)
 	}
 	if len(wire.Errors) > 0 {
 		messages := make([]string, 0, len(wire.Errors))
 		for _, e := range wire.Errors {
 			messages = append(messages, e.Message)
 		}
-		return "", fmt.Errorf("read the token's login: GraphQL: %s", strings.Join(messages, "; "))
+		return "", fmt.Errorf("read the token's login: GraphQL: %s", strings.Join(messages, "; ")), true
 	}
 	if wire.Data.Viewer.Login == "" {
-		return "", errors.New("read the token's login: the viewer answer names no login")
+		return "", errors.New("read the token's login: the viewer answer names no login"), true
 	}
-	return wire.Data.Viewer.Login, nil
+	return wire.Data.Viewer.Login, nil, true
+}
+
+// forgetFailedLogin drops a kept read that named no login, so the next Login asks GitHub again.
+func (c *Client) forgetFailedLogin() {
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
+	if c.loginRead && c.loginErr != nil {
+		c.loginRead, c.login, c.loginErr = false, "", nil
+		c.loginGeneration++
+	}
 }
 
 // forgetLogin drops the kept login, so the next Login reads it again.
 func (c *Client) forgetLogin() {
 	c.cacheMu.Lock()
 	defer c.cacheMu.Unlock()
-	c.loginRead, c.login = false, ""
+	c.loginRead, c.login, c.loginErr = false, "", nil
 	c.loginGeneration++
+}
+
+// answered reports whether err is GitHub's answer, a refusal or a body that does not fit, rather than a failure to
+// reach GitHub or to get a token.
+func answered(err error) bool {
+	var status *StatusError
+	var unauthorized *UnauthorizedError
+	var syntax *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	return errors.As(err, &status) || errors.As(err, &unauthorized) || errors.As(err, &syntax) ||
+		errors.As(err, &typeErr)
 }

@@ -45,6 +45,7 @@ type Client struct {
 	cacheMu         sync.Mutex
 	loginRead       bool
 	login           string
+	loginErr        error
 	loginGeneration uint64
 }
 

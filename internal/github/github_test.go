@@ -621,7 +621,7 @@ func TestLogin_IsUnknownWhenGraphQLAnswersErrors(t *testing.T) {
 	}
 }
 
-func TestLogin_ReadsViewerAgainAfterAReadThatNamedNoLogin(t *testing.T) {
+func TestTokenTrust_ResolvedReadsTheLoginAgainAfterAKeptReadThatNamedNoLogin(t *testing.T) {
 	tests := []struct {
 		name  string
 		first string
@@ -631,23 +631,43 @@ func TestLogin_ReadsViewerAgainAfterAReadThatNamedNoLogin(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Given a fake GitHub answering viewer first with the case's failure and then with login factory-bot
+			// Given token trust whose viewer read answered the case's failure, kept by a lookup, and GitHub then
+			// answering login factory-bot
 			fake := &loginGitHub{logins: []string{tt.first, "factory-bot"}}
 			server := httptest.NewServer(fake)
 			defer server.Close()
 			client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
-			if _, err := client.Login(t.Context()); err == nil {
-				t.Fatal("first Login answered no error, want the failure")
+			trust := github.NewTokenTrust(t.Context(), client, nil)
+			if own := trust.TokenLogin(); own != "" {
+				t.Fatalf("first TokenLogin = %q, want unknown", own)
 			}
 
-			// When asking for the login again
-			login, err := client.Login(t.Context())
+			// When resolving it
+			resolved := trust.Resolved(t.Context())
 
-			// Then it is factory-bot
-			if err != nil || login != "factory-bot" {
-				t.Errorf("Login = %q, %v; want factory-bot", login, err)
+			// Then the resolved token's login is factory-bot
+			if own := resolved.TokenLogin(); own != "factory-bot" {
+				t.Errorf("resolved TokenLogin = %q, want factory-bot", own)
 			}
 		})
+	}
+}
+
+func TestTokenTrust_KeepsAReadThatNamedNoLoginForItsLookups(t *testing.T) {
+	// Given token trust whose viewer read answered a GraphQL error, and GitHub then answering login factory-bot
+	fake := &loginGitHub{logins: []string{`{"errors":[{"message":"Something went wrong"}]}`, "factory-bot"}}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+	trust := github.NewTokenTrust(t.Context(), client, nil)
+	trust.TokenLogin()
+
+	// When looking the token's login up again
+	own := trust.TokenLogin()
+
+	// Then it is still unknown, so lookups outside Resolved ask GitHub no more
+	if own != "" {
+		t.Errorf("TokenLogin = %q, want unknown", own)
 	}
 }
 

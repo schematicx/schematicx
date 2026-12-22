@@ -417,6 +417,12 @@ func (s ToolSet) holdForAPerson(why string) ToolResult {
 // holdForApproval ends the run held until a trusted person approves PR number at its head, its exit the station
 // itself, so a new run there calls merge_pr again once the approval is in.
 func (s ToolSet) holdForApproval(ctx context.Context, number int) ToolResult {
+	// A spawned run's end goes back to its spawner and never holds the work item, so nothing would bring merge back.
+	if s.run.Spawner != nil {
+		return mergeRefused(fmt.Sprintf("Pull request #%d needs a person's approval at its head commit; nothing was "+
+			"merged. A spawned run is not held for the approval: call merge_pr again once a person has approved it",
+			number))
+	}
 	box, ok := s.runner.finishBox(s.run.ID)
 	if !ok {
 		return runEnded
@@ -460,7 +466,8 @@ func (s ToolSet) holdUntilSettled(ctx context.Context, why string) ToolResult {
 // withHandoff is summary followed by the summary the run was handed, so the agent that runs after a hold back at the
 // station still gets what the earlier agents recorded, such as a pixel-diff result the merge station requires.
 func (s ToolSet) withHandoff(ctx context.Context, summary string) string {
-	earlier, err := s.runner.Store.EarlierAgents(ctx, s.run.Letter, s.run.Number)
+	// ctx may be merge_pr's spent time budget; this local read must still run.
+	earlier, err := s.runner.Store.EarlierAgents(context.WithoutCancel(ctx), s.run.Letter, s.run.Number)
 	if err != nil {
 		s.runner.Logger.Error("read the handoff to keep across a hold", "work_item",
 			workitem.Ref(s.run.Letter, s.run.Number), "err", err)

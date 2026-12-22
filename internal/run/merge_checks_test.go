@@ -334,10 +334,10 @@ func TestCheckWaits_RecordsAPRClosedDuringACheckHoldAsClosedRatherThanAsFinished
 	}
 }
 
-func TestMergePR_TellsASpawnedRunThatNothingHoldsItWhileChecksStillRun(t *testing.T) {
-	// Given a spawned run at implement, which lists merge_pr, on G-1 whose PR #5's build check still runs
-	gh := &mergeGitHub{checkRuns: [][]map[string]any{{checkRun("build", "in_progress", "")}}}
-	f := checksFixture(t, gh)
+// spawnedMergePR starts a run of G-1 whose work item holds PR #5, spawns a run at implement from it, and answers what
+// merge_pr answers through the spawned run's tools.
+func spawnedMergePR(t *testing.T, f fixture) run.ToolResult {
+	t.Helper()
 	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)
@@ -365,12 +365,20 @@ func TestMergePR_TellsASpawnedRunThatNothingHoldsItWhileChecksStillRun(t *testin
 	if err != nil || !ok {
 		t.Fatalf("MCPTools = %t, %v; want the spawned run's tools", ok, err)
 	}
-
-	// When the spawned agent calls merge_pr
 	answer, err := tools.Call(t.Context(), "merge_pr", json.RawMessage("{}"))
 	if err != nil {
 		t.Fatalf("Call merge_pr: %v", err)
 	}
+	return answer
+}
+
+func TestMergePR_TellsASpawnedRunThatNothingHoldsItWhileChecksStillRun(t *testing.T) {
+	// Given G-1 whose PR #5's build check still runs
+	gh := &mergeGitHub{checkRuns: [][]map[string]any{{checkRun("build", "in_progress", "")}}}
+	f := checksFixture(t, gh)
+
+	// When a spawned run at implement, which lists merge_pr, calls merge_pr
+	answer := spawnedMergePR(t, f)
 
 	// Then it is refused, saying that nothing merged and nothing holds the work item for the checks
 	want := "the checks on pull request #5 are still running (build); nothing was merged. A spawned run is not held " +

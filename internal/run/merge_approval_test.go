@@ -301,3 +301,18 @@ func TestMergePR_RefusesAnApprovalRequiredMergeWhenTheTokensLoginIsUnknown(t *te
 		t.Errorf("merges asked = %v, want none", asked)
 	}
 }
+
+func TestMergePR_TellsASpawnedRunThatNothingHoldsItForAnApproval(t *testing.T) {
+	// Given a repo whose repo.yaml says review: person_approval, and G-1's PR #5 with no review
+	f, _ := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+
+	// When a spawned run at implement, which lists merge_pr, calls merge_pr
+	answer := spawnedMergePR(t, f)
+
+	// Then it is refused, saying that nothing merged and nothing holds the work item for the approval
+	want := "Pull request #5 needs a person's approval at its head commit; nothing was merged. A spawned run is not " +
+		"held for the approval: call merge_pr again once a person has approved it. Do not work around this."
+	if !answer.IsError || answer.Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+}
