@@ -81,7 +81,7 @@ func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.Revi
 		return r.event(EventMerged, w), nil, true
 	}
 	if pr.State == "closed" && !pr.Merged && w.WaitFor == WaitPRSettled {
-		return r.event(EventSettled, w), nil, true
+		return r.event(EventClosed, w), nil, true
 	}
 	if pr.State == "closed" && !pr.Merged {
 		log.Warn("PR closed without merging; the work item keeps waiting")

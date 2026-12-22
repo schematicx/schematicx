@@ -244,14 +244,15 @@ type ReplyData struct {
 	At   string `json:"at"`
 }
 
-// The kinds of event entry: what a held work item waited for happened, or, as a retried run's entry after its issue,
-// that the run works from issue text changed on GitHub since the run before.
+// The kinds of event entry: what a held work item waited for happened, its PR closed while its checks ran, or, as a
+// retried run's entry after its issue, that the run works from issue text changed on GitHub since the run before.
 const (
 	EventMerged           = "merged"
 	EventApproved         = "approved"
 	EventChangesRequested = "changes_requested"
 	EventReplied          = "replied"
 	EventSettled          = "settled"
+	EventClosed           = "closed"
 	EventIssueUpdated     = "issue_updated"
 )
 

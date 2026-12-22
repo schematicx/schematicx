@@ -150,7 +150,7 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 				number)), nil
 		}
 		if !approved {
-			return s.holdForApproval(number), nil
+			return s.holdForApproval(ctx, number), nil
 		}
 		// An unknown login counts nobody as the factory itself, so a listed token owner's own approval would pass.
 		if trust.TokenLogin() == "" {
@@ -171,7 +171,7 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 			number, reviewed)), nil
 	}
 	if len(running) > 0 {
-		return s.holdUntilSettled(fmt.Sprintf("the checks on pull request #%d are still running (%s)", number,
+		return s.holdUntilSettled(ctx, fmt.Sprintf("the checks on pull request #%d are still running (%s)", number,
 			strings.Join(running, ", "))), nil
 	}
 	return s.squashMerge(ctx, number, reviewed)
@@ -414,14 +414,14 @@ func (s ToolSet) holdForAPerson(why string) ToolResult {
 
 // holdForApproval ends the run held until a trusted person approves PR number at its head, its exit the station
 // itself, so a new run there calls merge_pr again once the approval is in.
-func (s ToolSet) holdForApproval(number int) ToolResult {
+func (s ToolSet) holdForApproval(ctx context.Context, number int) ToolResult {
 	box, ok := s.runner.finishBox(s.run.ID)
 	if !ok {
 		return runEnded
 	}
 	why := fmt.Sprintf("Pull request #%d needs a person's approval at its head commit", number)
 	f := Finish{
-		Summary: withNextLine(why+"; it merges once a person approves it on GitHub.", s.station.Name),
+		Summary: withNextLine(s.withHandoff(ctx, why+"; it merges once a person approves it on GitHub."), s.station.Name),
 		Short:   "waits for a person's approval", Next: s.station.Name, HoldFor: WaitPersonApproval,
 	}
 	if !box.set(f) {
@@ -434,13 +434,13 @@ func (s ToolSet) holdForApproval(number int) ToolResult {
 // holdUntilSettled ends the run held until GitHub has finished with the PR's head, as why says it has not, its exit the
 // station itself, so a new run there calls merge_pr again once it has. No agent waits out the checks inside a tool
 // call, whose answer the station cuts off after 300 seconds.
-func (s ToolSet) holdUntilSettled(why string) ToolResult {
+func (s ToolSet) holdUntilSettled(ctx context.Context, why string) ToolResult {
 	box, ok := s.runner.finishBox(s.run.ID)
 	if !ok {
 		return runEnded
 	}
 	f := Finish{
-		Summary: withNextLine(why+"; merge runs again once GitHub has finished.", s.station.Name),
+		Summary: withNextLine(s.withHandoff(ctx, why+"; merge runs again once GitHub has finished."), s.station.Name),
 		Short:   "waits for GitHub", Next: s.station.Name, HoldFor: WaitPRSettled,
 	}
 	if !box.set(f) {
@@ -448,6 +448,22 @@ func (s ToolSet) holdUntilSettled(why string) ToolResult {
 	}
 	return mergeRefused(why + ". The run is over and the work item waits until GitHub has finished, then merge runs " +
 		"again: end your turn without another tool call")
+}
+
+// withHandoff is summary followed by the summary the run was handed, so the agent that runs after a hold back at the
+// station still gets what the earlier agents recorded, such as a pixel-diff result the merge station requires.
+func (s ToolSet) withHandoff(ctx context.Context, summary string) string {
+	earlier, err := s.runner.Store.EarlierAgents(ctx, s.run.Letter, s.run.Number)
+	if err != nil {
+		s.runner.Logger.Error("read the handoff to keep across a hold", "work_item",
+			workitem.Ref(s.run.Letter, s.run.Number), "err", err)
+		return summary
+	}
+	h, ok := newHandoff(earlier)
+	if !ok {
+		return summary
+	}
+	return summary + "\n\nHanded on from " + h.From + ":\n" + nextLine.ReplaceAllString(h.Text, "")
 }
 
 // holdExit is the outcome and station a work item held for a hand merge at station moves to once merged: its one

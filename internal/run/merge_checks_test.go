@@ -1,6 +1,8 @@
 package run_test
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -256,5 +258,58 @@ func TestCheckWaits_BringsAWorkItemHeldForRunningChecksBackToMergeOnceItsPRIsClo
 		"Do not work around this."
 	if !answer.IsError || answer.Content[0].Text != want {
 		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+}
+
+func TestCheckWaits_HandsTheMergeAgentAfterACheckHoldTheSummaryTheHeldAgentGot(t *testing.T) {
+	// Given G-1 reviewed with the summary "Reviewed.", then held at implement while its build check ran, and the check
+	// then succeeding
+	gh := &mergeGitHub{checkRuns: [][]map[string]any{
+		{checkRun("build", "in_progress", "")},
+		{checkRun("build", "completed", "success")},
+	}}
+	f := queuedChecksFixture(t, gh)
+	mergeRunOnce(t, f)
+
+	// When the runner checks the waits and runs G-1's next agent
+	checkWaits(t, f.runner)
+	mergeRunOnce(t, f)
+
+	// Then that agent's handoff still holds the review's summary
+	runs := entriesByRun(t, f)
+	if len(runs) != 3 {
+		t.Fatalf("runs = %d, want review, the held agent and the next agent", len(runs))
+	}
+	if text := handoffOf(t, runs[2]).Text; !strings.Contains(text, "Reviewed.") {
+		t.Errorf("next agent's handoff text = %q, want it to hold the review's summary", text)
+	}
+}
+
+func TestCheckWaits_RecordsAPRClosedDuringACheckHoldAsClosedRatherThanAsFinishedChecks(t *testing.T) {
+	// Given G-1 held at implement while its build check runs, and a person then closing PR #5 without merging
+	gh := &mergeGitHub{checkRuns: [][]map[string]any{{checkRun("build", "in_progress", "")}}}
+	f := queuedChecksFixture(t, gh)
+	mergeRunOnce(t, f)
+	gh.setPull(mergePull(branch, "closed", false))
+
+	// When the runner checks the waits
+	checkWaits(t, f.runner)
+
+	// Then G-1's history records the PR as closed
+	var events []string
+	for _, entries := range entriesByRun(t, f) {
+		for _, e := range entries {
+			if e.Kind != run.KindEvent {
+				continue
+			}
+			var data run.EventData
+			if err := json.Unmarshal(e.Data, &data); err != nil {
+				t.Fatalf("event entry %s: %v", e.Data, err)
+			}
+			events = append(events, data.Event)
+		}
+	}
+	if diff := cmp.Diff([]string{run.EventClosed}, events); diff != "" {
+		t.Errorf("events (-want +got):\n%s", diff)
 	}
 }
