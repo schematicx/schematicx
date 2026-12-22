@@ -95,7 +95,7 @@ func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.Revi
 		threads := r.repliedThreads(ctx, w, log)
 		return r.event(EventReplied, w), threads, len(threads) > 0
 	case WaitPRSettled:
-		return r.event(EventSettled, w), nil, r.settled(ctx, w, pr.HeadSHA, log)
+		return r.event(EventSettled, w), nil, r.settled(ctx, w, pr, log)
 	}
 	return EventData{}, nil, false
 }
@@ -127,10 +127,19 @@ func (r *Runner) approvalVerdict(ctx context.Context, w Wait, headSHA string, lo
 	return EventData{}, false
 }
 
-// settled reports whether GitHub has finished with headSHA of w's PR: no check on it still runs. A failed read is not
-// settled.
-func (r *Runner) settled(ctx context.Context, w Wait, headSHA string, log *slog.Logger) bool {
-	checks, err := r.Pulls.Checks(ctx, w.Item.Repo, headSHA)
+// settled reports whether GitHub has finished with w's PR as read in pr: for a hold for its mergeability, GitHub has
+// worked that out or mergeStateWaitLimit has passed, so merge runs again and fails; else no check on its head still
+// runs. A failed read is not settled.
+func (r *Runner) settled(ctx context.Context, w Wait, pr github.PullRequest, log *slog.Logger) bool {
+	runs, err := r.Store.Runs(ctx, w.Item.Letter, w.Item.Number)
+	if err != nil {
+		log.Error("read runs of a waiting work item", "err", err)
+		return false
+	}
+	if since, held := mergeStateHeldSince(runs, w.Item.Station); held {
+		return !mergeStateUnknown(pr) || r.now().Sub(since) >= mergeStateWaitLimit
+	}
+	checks, err := r.Pulls.Checks(ctx, w.Item.Repo, pr.HeadSHA)
 	if err != nil {
 		log.Error("read checks of a waiting work item's PR", "err", err)
 		return false
