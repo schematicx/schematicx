@@ -19,7 +19,7 @@ import (
 
 // Defaults for the fields a config file may leave out.
 const (
-	DefaultListen          = "127.0.0.1:4600"
+	DefaultListen          = "127.0.0.1:7243"
 	DefaultSessionIdleDays = 90
 	DefaultMaxWorking      = 2
 	// RemoteSessionIdleDays is the session default for any other listen address, which more than this machine may reach.
