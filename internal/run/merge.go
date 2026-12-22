@@ -435,6 +435,11 @@ func (s ToolSet) holdForApproval(ctx context.Context, number int) ToolResult {
 // station itself, so a new run there calls merge_pr again once it has. No agent waits out the checks inside a tool
 // call, whose answer the station cuts off after 300 seconds.
 func (s ToolSet) holdUntilSettled(ctx context.Context, why string) ToolResult {
+	// A spawned run's end goes back to its spawner and never holds the work item, so nothing would bring merge back.
+	if s.run.Spawner != nil {
+		return mergeRefused(why + "; nothing was merged. A spawned run is not held until they finish: call merge_pr " +
+			"again once they have")
+	}
 	box, ok := s.runner.finishBox(s.run.ID)
 	if !ok {
 		return runEnded

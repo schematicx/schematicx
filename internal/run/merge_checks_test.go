@@ -1,9 +1,12 @@
 package run_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -311,5 +314,51 @@ func TestCheckWaits_RecordsAPRClosedDuringACheckHoldAsClosedRatherThanAsFinished
 	}
 	if diff := cmp.Diff([]string{run.EventClosed}, events); diff != "" {
 		t.Errorf("events (-want +got):\n%s", diff)
+	}
+}
+
+func TestMergePR_TellsASpawnedRunThatNothingHoldsItWhileChecksStillRun(t *testing.T) {
+	// Given a spawned run at implement, which lists merge_pr, on G-1 whose PR #5's build check still runs
+	gh := &mergeGitHub{checkRuns: [][]map[string]any{{checkRun("build", "in_progress", "")}}}
+	f := checksFixture(t, gh)
+	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentID, _, err := f.store.StartRun(t.Context(), "G", 1, now.Add(-time.Minute), issue)
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if err := f.store.SetPullRequest(t.Context(), parentID, 5, "https://github.com/acme/widgets/pull/5"); err != nil {
+		t.Fatal(err)
+	}
+	spawnID, _, err := f.store.SpawnRun(t.Context(), parentID, "implement", "Merge it", "Merge the PR.", now)
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if err := f.store.StartQueuedSpawn(t.Context(), spawnID, now); err != nil {
+		t.Fatalf("start spawn: %v", err)
+	}
+	const token = "spawn-token"
+	sum := sha256.Sum256([]byte(token))
+	if err := f.store.SetRunMCPTokenHash(t.Context(), spawnID, hex.EncodeToString(sum[:])); err != nil {
+		t.Fatal(err)
+	}
+	tools, ok, err := f.runner.MCPTools(t.Context(), token)
+	if err != nil || !ok {
+		t.Fatalf("MCPTools = %t, %v; want the spawned run's tools", ok, err)
+	}
+
+	// When the spawned agent calls merge_pr
+	answer, err := tools.Call(t.Context(), "merge_pr", json.RawMessage("{}"))
+	if err != nil {
+		t.Fatalf("Call merge_pr: %v", err)
+	}
+
+	// Then it is refused, saying that nothing merged and nothing holds the work item for the checks
+	want := "the checks on pull request #5 are still running (build); nothing was merged. A spawned run is not held " +
+		"until they finish: call merge_pr again once they have. Do not work around this."
+	if !answer.IsError || answer.Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
 	}
 }

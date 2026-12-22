@@ -621,41 +621,33 @@ func TestLogin_IsUnknownWhenGraphQLAnswersErrors(t *testing.T) {
 	}
 }
 
-func TestLogin_ReadsViewerAgainAfterAGraphQLError(t *testing.T) {
-	// Given a fake GitHub answering viewer first with a GraphQL error and then with login factory-bot
-	fake := &loginGitHub{logins: []string{`{"errors":[{"message":"Something went wrong"}]}`, "factory-bot"}}
-	server := httptest.NewServer(fake)
-	defer server.Close()
-	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
-	if _, err := client.Login(t.Context()); err == nil {
-		t.Fatal("first Login answered no error, want the GraphQL error")
+func TestLogin_ReadsViewerAgainAfterAReadThatNamedNoLogin(t *testing.T) {
+	tests := []struct {
+		name  string
+		first string
+	}{
+		{name: "a GraphQL error", first: `{"errors":[{"message":"Something went wrong"}]}`},
+		{name: "a 403 refusal", first: "403"},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a fake GitHub answering viewer first with the case's failure and then with login factory-bot
+			fake := &loginGitHub{logins: []string{tt.first, "factory-bot"}}
+			server := httptest.NewServer(fake)
+			defer server.Close()
+			client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+			if _, err := client.Login(t.Context()); err == nil {
+				t.Fatal("first Login answered no error, want the failure")
+			}
 
-	// When asking for the login again
-	login, err := client.Login(t.Context())
+			// When asking for the login again
+			login, err := client.Login(t.Context())
 
-	// Then it is factory-bot
-	if err != nil || login != "factory-bot" {
-		t.Errorf("Login = %q, %v; want factory-bot", login, err)
-	}
-}
-
-func TestLogin_ReadsViewerAgainAfterARefusal(t *testing.T) {
-	// Given a fake GitHub refusing viewer first with 403 and then answering login factory-bot
-	fake := &loginGitHub{logins: []string{"403", "factory-bot"}}
-	server := httptest.NewServer(fake)
-	defer server.Close()
-	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
-	if _, err := client.Login(t.Context()); err == nil {
-		t.Fatal("first Login answered no error, want the refusal")
-	}
-
-	// When asking for the login again
-	login, err := client.Login(t.Context())
-
-	// Then it is factory-bot
-	if err != nil || login != "factory-bot" {
-		t.Errorf("Login = %q, %v; want factory-bot", login, err)
+			// Then it is factory-bot
+			if err != nil || login != "factory-bot" {
+				t.Errorf("Login = %q, %v; want factory-bot", login, err)
+			}
+		})
 	}
 }
 
