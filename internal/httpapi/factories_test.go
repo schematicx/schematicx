@@ -201,6 +201,7 @@ func TestFactoryMap_AnswersTheFullExamplesStationsEdgesAndOpenWorkItems(t *testi
 			{From: "merge", To: "build", Outcome: "check_failed", Kind: "next"},
 			{From: "merge", To: "build", Outcome: "conflict", Kind: "next"},
 			{From: "merge", To: "end", Outcome: "merged", Kind: "next"},
+			{From: "merge", To: "build", Outcome: "threads_open", Kind: "next"},
 			{From: "review", To: "build", Outcome: "changes", Kind: "next"},
 			{From: "review", To: "merge", Outcome: "pass", Kind: "next"},
 			{From: "triage", To: "build", Kind: "next"},

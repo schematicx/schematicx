@@ -170,8 +170,17 @@ of each held work item:
 `person_approval` settles the same way, with `{ event: "approved" }`, once a trusted login other than the token's own
 approves the PR's head commit and no trusted login's latest verdict requests changes; a merged PR settles it too. Held
 by `merge_pr`, with the agent station itself as its exit, it also settles, with `{ event: "changes_requested" }`, when
-a trusted login other than the token's own has `CHANGES_REQUESTED` as its latest verdict. A wait whose exit is past the
-station, at a wait station or an agent one, keeps waiting then, as that exit is past the approval.
+a trusted login other than the token's own has `CHANGES_REQUESTED` as its latest verdict, and, with
+`{ event: "threads_open" }`, on an unresolved review thread whose last comment is by a trusted login other than the
+token's own and is not the factory's own comment: a reviewer such as CodeRabbit may post a `COMMENTED` review and
+withhold its approval until its threads are answered. A thread the factory answered last does not settle it, and
+resolving a thread does not settle it either: with no thread left to answer, the hold stays until a trusted login other
+than the token's own approves the head, or answers in a thread again. Requested changes come first, then open threads,
+then the approval; while the threads cannot be read, it keeps waiting even on an approval, and the next pass tries
+again: an open thread may be what the read missed, and `merge_pr` refuses a failed read of the threads too. A wait
+whose exit is past the station, at a wait station or an agent one, settles on neither, as that exit is past the
+approval: it reads no threads, so an approval of the head settles it even with a thread open, and requested changes
+keep it waiting.
 `person_reply` settles on an unresolved review thread whose last comment is by a trusted login other than the token's
 own and is not schematicx's own comment; a merged PR does not settle it. At a wait station it moves on as above. At an
 agent station the work item does not move: in one change the engine ends the hold, queues a run of the same agent that
@@ -212,11 +221,14 @@ GitHub refuses it should the head move between the gates and the merge.
 setting says: by origin. Any other work item, or one whose origin sets nothing, follows `review` in the repository's
 `.factory/repo.yaml`. When approval is needed, a trusted login other than the token's own must approve the PR's head
 commit, and no trusted login's latest verdict may request changes; while the token's own login cannot be read, no
-approval counts. Without the approval, `merge_pr` ends the run held
+approval counts. An unresolved review thread whose last comment is by a trusted login other than the token's own, and
+is not the factory's own comment, makes `merge_pr` refuse, naming each such thread by `path:line` and the author of its
+last comment, even when the head is approved: the reviewer may withhold the approval until the thread is answered.
+Without the approval and with no such thread, `merge_pr` ends the run held
 for `person_approval` with the merge station itself as its exit (see "Holding for a merge"): once a person approves,
 the work item moves to the merge station again, and its next agent there calls `merge_pr` again. A requested change
 brings it back to the merge station too: `merge_pr` then refuses with the requested changes, and the station's rules
-send the work item back.
+send the work item back. So does a trusted reviewer's thread to answer: `merge_pr` then refuses, naming the threads.
 
 **Check gate.** `merge_pr` reads the check runs and commit statuses on the reviewed head once and answers at once; it
 never waits for checks inside the call, whose answer the station cuts off after 300 seconds. Every check passed, or

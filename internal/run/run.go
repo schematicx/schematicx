@@ -250,6 +250,7 @@ const (
 	EventMerged           = "merged"
 	EventApproved         = "approved"
 	EventChangesRequested = "changes_requested"
+	EventThreadsOpen      = "threads_open"
 	EventReplied          = "replied"
 	EventSettled          = "settled"
 	EventClosed           = "closed"

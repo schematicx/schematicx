@@ -316,3 +316,272 @@ func TestMergePR_TellsASpawnedRunThatNothingHoldsItForAnApproval(t *testing.T) {
 		t.Errorf("answer = %+v, want the error %q", answer, want)
 	}
 }
+
+func TestMergePR_RefusesAnUnapprovedPRWithAThreadATrustedReviewerLeftOpen(t *testing.T) {
+	// Given a repo that needs a person's approval, no approval, and an open thread on made.txt:1 last commented by alice
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	gh.setThreads(threadsAnswer(false, ghComment("alice", "Why this name?")))
+
+	// When the agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then it is refused naming the thread and its author, nothing merged, and G-1 is not held for an approval
+	want := "a trusted reviewer left review threads to answer on pull request #5: made.txt:1 by alice. " +
+		"Do not work around this."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+	if asked := gh.mergesAsked(); len(asked) != 0 {
+		t.Errorf("merges asked = %v, want none", asked)
+	}
+	if d := detail(t, f.store); d.WaitFor == run.WaitPersonApproval {
+		t.Errorf("G-1 waits for %q, want it not held for person_approval", d.WaitFor)
+	}
+}
+
+func TestMergePR_RefusesAnApprovedPRWithAThreadATrustedReviewerLeftOpen(t *testing.T) {
+	// Given a repo that needs a person's approval, alice's approval of the head abc, and her open thread on made.txt:1
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
+	gh.setThreads(threadsAnswer(false, ghComment("alice", "Why this name?")))
+
+	// When the agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then it is refused naming the thread, and nothing merged
+	want := "a trusted reviewer left review threads to answer on pull request #5: made.txt:1 by alice. " +
+		"Do not work around this."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+	if asked := gh.mergesAsked(); len(asked) != 0 {
+		t.Errorf("merges asked = %v, want none", asked)
+	}
+}
+
+func TestMergePR_HoldsForApprovalWhenNoThreadIsLeftToAnswer(t *testing.T) {
+	marker, err := github.CommentMarker("reply", "G-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := map[string]string{
+		"a resolved thread": threadsAnswer(true, ghComment("alice", "Why this name?")),
+		"a thread last commented by an untrusted login": threadsAnswer(false,
+			ghComment("alice", "Why this name?"), ghComment("mallory", "Agreed.")),
+		"a thread last commented by the token's login": threadsAnswer(false,
+			ghComment("alice", "Why this name?"), ghComment("factory-bot", "It says what it holds.")),
+		"a thread last commented with the factory's own marker": threadsAnswer(false,
+			ghComment("alice", "Why this name?"), ghComment("factory-bot", "It says what it holds.\n"+marker)),
+	}
+	for name, threads := range tests {
+		t.Run(name, func(t *testing.T) {
+			// Given a repo that needs a person's approval, no approval, and the case's thread
+			f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+			gh.setThreads(threads)
+
+			// When the agent calls merge_pr
+			answer := mergeRunOnce(t, f)
+
+			// Then it is held for a person's approval, not refused for the thread
+			if answer.IsError || answer.Content[0].Text != approvalHold {
+				t.Errorf("answer = %+v, want %q", answer, approvalHold)
+			}
+		})
+	}
+}
+
+func TestMergePR_MergesAnApprovedPRWithoutReviewThreads(t *testing.T) {
+	// Given a repo that needs a person's approval, alice's approval of the head abc, and no review threads
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
+
+	// When the agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then PR #5 merged pinned to abc
+	if diff := cmp.Diff([]map[string]string{{"merge_method": "squash", "sha": "abc"}}, gh.mergesAsked()); diff != "" {
+		t.Errorf("merges asked (-want +got):\n%s", diff)
+	}
+	if !strings.HasPrefix(answer.Content[0].Text, "Merged pull request #5") {
+		t.Errorf("answer = %+v, want the merge", answer)
+	}
+}
+
+func TestMergePR_RefusesAnApprovalRequiredMergeWhenTheReviewThreadsCannotBeRead(t *testing.T) {
+	// Given a repo that needs a person's approval, alice's approval of the head abc, and GitHub failing the threads read
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
+	gh.mu.Lock()
+	gh.threadsDown = true
+	gh.mu.Unlock()
+
+	// When the agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then it is refused saying the review threads could not be read, and nothing merged
+	prefix := "merge_pr could not read the pull request's review threads: "
+	if !answer.IsError || !strings.HasPrefix(answer.Content[0].Text, prefix) {
+		t.Errorf("answer = %+v, want an error starting %q", answer, prefix)
+	}
+	if asked := gh.mergesAsked(); len(asked) != 0 {
+		t.Errorf("merges asked = %v, want none", asked)
+	}
+}
+
+// heldEvent is the data of the last entry of G-1's held run at implement, which must be an event entry.
+func heldEvent(t *testing.T, f fixture) map[string]any {
+	t.Helper()
+	held, err := f.store.AgentRun(t.Context(), "G", 1, "implement", 1)
+	if err != nil {
+		t.Fatalf("read the held run: %v", err)
+	}
+	if len(held.Entries) == 0 || held.Entries[len(held.Entries)-1].Kind != run.KindEvent {
+		t.Fatalf("held run entries = %+v, want an event entry last", held.Entries)
+	}
+	var data map[string]any
+	if err := json.Unmarshal(held.Entries[len(held.Entries)-1].Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhenATrustedReviewerOpensAThread(t *testing.T) {
+	// Given G-1 held at implement for a person's approval, and alice then posting a COMMENTED review with an open thread
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	mergeRunOnce(t, f)
+	gh.setReviews(ghReview("alice", "COMMENTED", "abc"))
+	gh.setThreads(threadsAnswer(false, ghComment("alice", "Why this name?")))
+
+	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.runner)
+	data := heldEvent(t, f)
+	answer := mergeRunOnce(t, f)
+
+	// Then the held run ended with the threads_open event of PR #5 and led back to implement under a second agent,
+	// whose merge_pr is refused naming the thread
+	want := map[string]any{"event": "threads_open", "pr": 5.0, "at": now.UTC().Format(time.RFC3339)}
+	if diff := cmp.Diff(want, data); diff != "" {
+		t.Errorf("event data (-want +got):\n%s", diff)
+	}
+	if implement := implementVisits(t, f); len(implement) != 2 || implement[0].Next != "implement" ||
+		implement[1].Number != 2 {
+		t.Errorf("implement visits = %+v, want the held one leading back to implement and a second agent", implement)
+	}
+	refusal := "a trusted reviewer left review threads to answer on pull request #5: made.txt:1 by alice. " +
+		"Do not work around this."
+	if !answer.IsError || answer.Content[0].Text != refusal {
+		t.Errorf("answer = %+v, want the error %q", answer, refusal)
+	}
+	if asked := gh.mergesAsked(); len(asked) != 0 {
+		t.Errorf("merges asked = %v, want none", asked)
+	}
+}
+
+func TestCheckWaits_KeepsAPRHeldForApprovalWithoutAThreadLeftToAnswer(t *testing.T) {
+	marker, err := github.CommentMarker("reply", "G-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := map[string]string{
+		"a resolved thread": threadsAnswer(true, ghComment("alice", "Why this name?")),
+		"a thread last commented by an untrusted login": threadsAnswer(false,
+			ghComment("alice", "Why this name?"), ghComment("mallory", "Agreed.")),
+		"a thread last commented by the token's login": threadsAnswer(false,
+			ghComment("alice", "Why this name?"), ghComment("factory-bot", "It says what it holds.")),
+		"a thread last commented with the factory's own marker": threadsAnswer(false,
+			ghComment("alice", "Why this name?"), ghComment("factory-bot", "It says what it holds.\n"+marker)),
+		"a COMMENTED review without any thread": noThreads,
+	}
+	for name, threads := range tests {
+		t.Run(name, func(t *testing.T) {
+			// Given G-1 held at implement for a person's approval, then alice's COMMENTED review and the case's threads
+			f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+			mergeRunOnce(t, f)
+			before := visitsOf(t, f, 1)
+			gh.setReviews(ghReview("alice", "COMMENTED", "abc"))
+			gh.setThreads(threads)
+
+			// When the runner checks the waits
+			checkWaits(t, f.runner)
+
+			// Then G-1 is still held at implement for the approval, with no new visit
+			d := detail(t, f.store)
+			if d.Item.Station != "implement" || d.WaitFor != run.WaitPersonApproval {
+				t.Errorf("G-1 at %q waiting for %q, want implement waiting for person_approval", d.Item.Station, d.WaitFor)
+			}
+			if diff := cmp.Diff(before, visitsOf(t, f, 1)); diff != "" {
+				t.Errorf("visits (-before +after):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestCheckWaits_SettlesAPRHeldForApprovalAsApprovedWhenNoThreadIsOpen(t *testing.T) {
+	// Given G-1 held at implement for a person's approval, and alice then approving its head abc with no open thread
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	mergeRunOnce(t, f)
+	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
+
+	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.runner)
+	data := heldEvent(t, f)
+	mergeRunOnce(t, f)
+
+	// Then the held run ended with the approved event of PR #5, and PR #5 merged pinned to abc
+	want := map[string]any{"event": "approved", "pr": 5.0, "at": now.UTC().Format(time.RFC3339)}
+	if diff := cmp.Diff(want, data); diff != "" {
+		t.Errorf("event data (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]map[string]string{{"merge_method": "squash", "sha": "abc"}}, gh.mergesAsked()); diff != "" {
+		t.Errorf("merges asked (-want +got):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_KeepsAnApprovedPRHeldWhenTheReviewThreadsCannotBeRead(t *testing.T) {
+	// Given G-1 held at implement for a person's approval, then alice approving its head abc while GitHub fails the
+	// threads read
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	mergeRunOnce(t, f)
+	before := visitsOf(t, f, 1)
+	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
+	gh.mu.Lock()
+	gh.threadsDown = true
+	gh.mu.Unlock()
+
+	// When the runner checks the waits
+	checkWaits(t, f.runner)
+
+	// Then G-1 is still held at implement for the approval, with no new visit
+	d := detail(t, f.store)
+	if d.Item.Station != "implement" || d.WaitFor != run.WaitPersonApproval {
+		t.Errorf("G-1 at %q waiting for %q, want implement waiting for person_approval", d.Item.Station, d.WaitFor)
+	}
+	if diff := cmp.Diff(before, visitsOf(t, f, 1)); diff != "" {
+		t.Errorf("visits (-before +after):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_SettlesAsThreadsOpenOnceTheThreadsCanBeReadAgain(t *testing.T) {
+	// Given G-1 held at implement for a person's approval, alice's approval of its head abc and her open thread, and a
+	// pass of the waits that failed to read the threads
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	mergeRunOnce(t, f)
+	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
+	gh.setThreads(threadsAnswer(false, ghComment("alice", "Why this name?")))
+	gh.mu.Lock()
+	gh.threadsDown = true
+	gh.mu.Unlock()
+	checkWaits(t, f.runner)
+	gh.mu.Lock()
+	gh.threadsDown = false
+	gh.mu.Unlock()
+
+	// When the runner checks the waits again
+	checkWaits(t, f.runner)
+
+	// Then the held run ended with the threads_open event of PR #5, not the approved one
+	want := map[string]any{"event": "threads_open", "pr": 5.0, "at": now.UTC().Format(time.RFC3339)}
+	if diff := cmp.Diff(want, heldEvent(t, f)); diff != "" {
+		t.Errorf("event data (-want +got):\n%s", diff)
+	}
+}

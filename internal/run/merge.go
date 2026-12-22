@@ -148,6 +148,17 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 			return mergeRefused(fmt.Sprintf("a person requested changes on pull request #%d, so it is not approved",
 				number)), nil
 		}
+		reqCtx = s.githubCtx(ctx)
+		threads, err := s.runner.Pulls.ReviewThreads(reqCtx, s.run.Repo, number)
+		if err != nil {
+			return s.readFailed(ctx, err, fmt.Sprintf("the review threads of pull request #%d", number),
+				"merge_pr could not read the pull request's review threads")
+		}
+		// An approval does not outweigh an open thread: the reviewer may hold back changes until it is answered.
+		if open := threadsNeedingReply(threads, trust.Trusted, trust.TokenLogin(), trust.IsOwnComment); len(open) > 0 {
+			return mergeRefused(fmt.Sprintf("a trusted reviewer left review threads to answer on pull request #%d: %s",
+				number, threadNames(open))), nil
+		}
 		if !approved {
 			return s.holdForApproval(ctx, number), nil
 		}
@@ -173,6 +184,16 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 			strings.Join(running, ", ")), "waits for GitHub"), nil
 	}
 	return s.squashMerge(ctx, number, reviewed)
+}
+
+// threadNames names each thread by its path:line and the author of its last comment, comma-separated.
+func threadNames(threads []github.ReviewThread) string {
+	names := make([]string, 0, len(threads))
+	for _, t := range threads {
+		last := t.Comments[len(t.Comments)-1]
+		names = append(names, fmt.Sprintf("%s:%d by %s", t.Path, t.Line, last.Author))
+	}
+	return strings.Join(names, ", ")
 }
 
 // checkVerdict is the name of the first failed check among checks, "" when none failed, and the names of those still
