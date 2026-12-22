@@ -254,6 +254,10 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 		}
 		reqCtx := s.githubCtx(ctx)
 		answer, err := s.runner.Pulls.MergePullRequest(reqCtx, s.run.Repo, number, head)
+		// GitHub's answer that it merged holds even when the budget ran out as it arrived.
+		if err == nil && answer.Merged {
+			return merged(number), nil
+		}
 		if spent(ctx) {
 			return mergeRefused(fmt.Sprintf("pull request #%d may not be merged: merge_pr ran out of its %s while "+
 				"GitHub was asked to merge it. Call merge_pr again, which reads the merge state first", number,
@@ -269,9 +273,6 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 		if err != nil {
 			return mergeRefused(fmt.Sprintf("pull request #%d was not merged: merge_pr could not reach GitHub: %s",
 				number, firstLine(err.Error(), err))), nil
-		}
-		if answer.Merged {
-			return merged(number), nil
 		}
 		if answer.Status >= http.StatusInternalServerError {
 			return s.mergeUnanswered(ctx, number, fmt.Sprintf("GitHub answered the merge with %d %s", answer.Status,
