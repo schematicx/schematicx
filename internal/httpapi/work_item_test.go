@@ -839,6 +839,23 @@ func TestListWorkItems_NamesTheStationOfASpawnedAgentWaitingForThePerson(t *test
 	}
 }
 
+func TestGetWorkItem_NamesTheStationOfASpawnedAgentWaitingForThePerson(t *testing.T) {
+	// Given a session and G-1 whose build waits on its reviews, the first of which asks the person
+	f := newServer(t)
+	insertBuildWaitingOnAnAskingReview(t, f)
+
+	// When getting G-1
+	code, body := getAuthed(t, f, "/api/work-items/G-1")
+
+	// Then it names review as the station asking
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
+	}
+	if got := decodeDetail(t, body).AskingStation; got != "review" {
+		t.Errorf("askingStation = %q, want review", got)
+	}
+}
+
 func TestListWorkItems_NamesNoAskingStationOnceThePersonRepliedToTheSpawnedAgent(t *testing.T) {
 	// Given a session and G-1 whose asking review has a reply the runner has not resumed it on yet
 	f := newServer(t)

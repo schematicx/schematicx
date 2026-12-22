@@ -158,6 +158,12 @@ export function overviewBanner(workItem: WorkItem, stations: StationInfo[]): Ban
     return banner("need", `${s} is waiting for you`, `${s} is done. Merge ${number === undefined ? "the PR" : `PR #${number}`} on GitHub, and the work item moves on.`, pr(number), open(waitingInfo.name));
   }
   if (waitingInfo !== undefined && waitingInfo.waitsFor === "pr_settled") {
+    // A spawned agent's question during the hold is the one thing a person must act on.
+    const asking = workItem.agents.find((agent) => agent.parent !== undefined && agent.state === "waiting");
+    if (asking !== undefined) {
+      const s = newestName(asking.station);
+      return banner("need", `${s} is waiting for you`, `${s} is waiting for your reply. Open its chat to answer.`, open(asking.station));
+    }
     const number = workItem.waitingPr;
     const s = newestName(waitingInfo.name);
     return banner("run", `${s} is waiting for GitHub`, `The checks on ${number === undefined ? "the PR" : `PR #${number}`} are still running. ${s} runs again once they finish; nothing is needed from you.`, pr(number), open(waitingInfo.name));
