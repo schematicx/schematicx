@@ -217,7 +217,7 @@ func freeEditBranch(ctx context.Context, top, key string) (string, error) {
 // gitOut runs git in dir and answers its trimmed output; on failure the output is still answered and the error holds
 // git's message.
 func gitOut(ctx context.Context, dir string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).CombinedOutput() //nolint:gosec // git with arguments the program builds, no shell
 	trimmed := strings.TrimSpace(string(out))
 	if err != nil {
 		return trimmed, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, trimmed)

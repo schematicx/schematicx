@@ -7,9 +7,9 @@ import (
 	"github.com/schematicx/schematicx/internal/access"
 )
 
-func failTimes(throttle *access.Throttle, c *clock, addr string, n int, gap time.Duration) {
+func failTimes(throttle *access.Throttle, c *clock, n int, gap time.Duration) {
 	for range n {
-		throttle.RecordFailure(addr)
+		throttle.RecordFailure("10.0.0.1")
 		c.t = c.t.Add(gap)
 	}
 }
@@ -18,7 +18,7 @@ func TestThrottle_LeavesAnAddressOpenAfterFourFailures(t *testing.T) {
 	// Given four failures from one address
 	c := &clock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	throttle := access.NewThrottle(c.now)
-	failTimes(throttle, c, "10.0.0.1", 4, time.Second)
+	failTimes(throttle, c, 4, time.Second)
 
 	// When checking the address
 	_, locked := throttle.Locked("10.0.0.1")
@@ -33,7 +33,7 @@ func TestThrottle_LocksUntilTheOldestOfFiveFailuresIsFifteenMinutesOld(t *testin
 	// Given five failures from one address, one minute apart, the last one 30 seconds ago
 	c := &clock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	throttle := access.NewThrottle(c.now)
-	failTimes(throttle, c, "10.0.0.1", 4, time.Minute)
+	failTimes(throttle, c, 4, time.Minute)
 	throttle.RecordFailure("10.0.0.1")
 	c.t = c.t.Add(30 * time.Second)
 
@@ -50,7 +50,7 @@ func TestThrottle_ReportsAtLeastOneMinuteWhenSecondsRemain(t *testing.T) {
 	// Given five failures from one address, the oldest 14 minutes 59 seconds ago
 	c := &clock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	throttle := access.NewThrottle(c.now)
-	failTimes(throttle, c, "10.0.0.1", 5, 0)
+	failTimes(throttle, c, 5, 0)
 	c.t = c.t.Add(15*time.Minute - time.Second)
 
 	// When checking the address
@@ -66,8 +66,8 @@ func TestThrottle_OpensWhenTheOldestFailureAgesOut(t *testing.T) {
 	// Given five failures from one address, the oldest exactly 15 minutes ago
 	c := &clock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	throttle := access.NewThrottle(c.now)
-	failTimes(throttle, c, "10.0.0.1", 1, time.Minute)
-	failTimes(throttle, c, "10.0.0.1", 4, 0)
+	failTimes(throttle, c, 1, time.Minute)
+	failTimes(throttle, c, 4, 0)
 	c.t = c.t.Add(14 * time.Minute)
 
 	// When checking the address
@@ -83,7 +83,7 @@ func TestThrottle_KeepsAddressesApart(t *testing.T) {
 	// Given five failures from one address
 	c := &clock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	throttle := access.NewThrottle(c.now)
-	failTimes(throttle, c, "10.0.0.1", 5, time.Second)
+	failTimes(throttle, c, 5, time.Second)
 
 	// When checking another address
 	_, locked := throttle.Locked("10.0.0.2")

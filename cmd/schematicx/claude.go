@@ -21,7 +21,7 @@ func claudeStatus(ctx context.Context) string {
 	ctx, cancel := context.WithTimeout(ctx, claudeCheckTimeout)
 	defer cancel()
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, path, "-p", "ok")
+	cmd := exec.CommandContext(ctx, path, "-p", "ok") //nolint:gosec // claude is the binary found on PATH, run with fixed arguments and no shell
 	cmd.Stderr = &stderr
 	// A grandchild holding stderr open must not keep Wait blocked past the timeout.
 	cmd.WaitDelay = time.Second

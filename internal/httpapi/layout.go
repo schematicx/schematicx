@@ -46,7 +46,7 @@ func (a *api) putLayout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parsed, err := layout.Parse(body)
-	var refusal *layout.Refusal
+	var refusal *layout.RefusalError
 	if errors.As(err, &refusal) {
 		a.writeError(w, r, http.StatusBadRequest, refusal.Reason)
 		return
@@ -125,7 +125,7 @@ func (a *api) putLayoutLine(w http.ResponseWriter, r *http.Request) {
 }
 
 // updateLayoutWith stores what change makes of the stored layout and the request body, answering 200 with the result,
-// or 400 with the reason of a *layout.Refusal.
+// or 400 with the reason of a *layout.RefusalError.
 func (a *api) updateLayoutWith(w http.ResponseWriter, r *http.Request,
 	change func(doc string, body []byte) (string, error),
 ) {
@@ -144,7 +144,7 @@ func (a *api) updateLayoutWith(w http.ResponseWriter, r *http.Request,
 		stored = changed
 		return changed, err
 	})
-	var refusal *layout.Refusal
+	var refusal *layout.RefusalError
 	if errors.As(err, &refusal) {
 		a.writeError(w, r, http.StatusBadRequest, refusal.Reason)
 		return

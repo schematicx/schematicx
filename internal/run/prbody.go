@@ -83,7 +83,7 @@ func (r *Runner) prSummary(ctx context.Context, in prSummaryInput, log *slog.Log
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, claude, "-p", r.prSummaryPrompt(in, diff, stat), "--output-format", "text",
+	cmd := exec.CommandContext(ctx, claude, "-p", r.prSummaryPrompt(in, diff, stat), "--output-format", "text", //nolint:gosec // claude is found on PATH; arguments are built here, no shell
 		"--tools", "", "--strict-mcp-config")
 	cmd.Dir = in.worktree
 	killGroupOnCancel(cmd)

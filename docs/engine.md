@@ -168,7 +168,10 @@ of each held work item:
 - GitHub failing: logged; the next pass tries again.
 
 `person_approval` settles the same way, with `{ event: "approved" }`, once a trusted login other than the token's own
-approves the PR's head commit and no trusted login's latest verdict requests changes; a merged PR settles it too.
+approves the PR's head commit and no trusted login's latest verdict requests changes; a merged PR settles it too. Held
+by `merge_pr`, with the agent station itself as its exit, it also settles, with `{ event: "changes_requested" }`, when
+a trusted login other than the token's own has `CHANGES_REQUESTED` as its latest verdict. A wait whose exit is past the
+station, at a wait station or an agent one, keeps waiting then, as that exit is past the approval.
 `person_reply` settles on an unresolved review thread whose last comment is by a trusted login other than the token's
 own and is not schematicx's own comment; a merged PR does not settle it. At a wait station it moves on as above. At an
 agent station the work item does not move: in one change the engine ends the hold, queues a run of the same agent that
@@ -210,7 +213,9 @@ setting says: by origin. Any other work item, or one whose origin sets nothing, 
 `.factory/repo.yaml`. When approval is needed, a trusted login other than the token's own must approve the PR's head
 commit, and no trusted login's latest verdict may request changes. Without the approval, `merge_pr` ends the run held
 for `person_approval` with the merge station itself as its exit (see "Holding for a merge"): once a person approves,
-the work item moves to the merge station again, and its next agent there calls `merge_pr` again.
+the work item moves to the merge station again, and its next agent there calls `merge_pr` again. A requested change
+brings it back to the merge station too: `merge_pr` then refuses with the requested changes, and the station's rules
+send the work item back.
 
 **Check gate.** `merge_pr` reads the check runs and commit statuses on the reviewed head. A failed one refuses the
 merge. While some still run, it reads them again every 20 seconds, and after 10 minutes it refuses, naming the running

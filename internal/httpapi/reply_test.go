@@ -48,7 +48,7 @@ func TestReplyToAgent_AcceptsAReplyToAWaitingAgentAndStoresItsEntry(t *testing.T
 	if status != http.StatusAccepted {
 		t.Errorf("POST reply = %d %s, want 202", status, body)
 	}
-	d := detailOf(t, f, "G-1")
+	d := detailOf(t, f)
 	last := d.Run.Entries[len(d.Run.Entries)-1]
 	if diff := cmp.Diff(map[string]any{"kind": "reply", "text": "Use Save.", "at": "2026-12-16T09:00:00Z"},
 		last); diff != "" {
@@ -80,7 +80,7 @@ func TestReplyToAgent_AnswersBadRequestForATextThatIsMissingEmptyTooLongOrMalfor
 			if status != http.StatusBadRequest {
 				t.Errorf("POST reply = %d %s, want 400", status, body)
 			}
-			d := detailOf(t, f, "G-1")
+			d := detailOf(t, f)
 			if kinds := entryKinds(d); d.Status != "needs-input" || kinds[len(kinds)-1] != run.KindQuestion {
 				t.Errorf("G-1 %s with entries %v, want needs-input ending with the question", d.Status, kinds)
 			}

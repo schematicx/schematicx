@@ -16,16 +16,16 @@ func openLayoutStore(t *testing.T) *Store {
 	return s
 }
 
-func saveLayout(t *testing.T, s *Store, factory, layout string) {
+func saveLayout(t *testing.T, s *Store, layout string) {
 	t.Helper()
-	if err := s.SaveFactoryLayout(t.Context(), factory, layout, layoutTime); err != nil {
+	if err := s.SaveFactoryLayout(t.Context(), "core", layout, layoutTime); err != nil {
 		t.Fatalf("save layout: %v", err)
 	}
 }
 
-func readLayout(t *testing.T, s *Store, factory string) string {
+func readLayout(t *testing.T, s *Store) string {
 	t.Helper()
-	got, err := s.FactoryLayout(t.Context(), factory)
+	got, err := s.FactoryLayout(t.Context(), "core")
 	if err != nil {
 		t.Fatalf("read layout: %v", err)
 	}
@@ -48,13 +48,13 @@ func TestFactoryLayout_FailsWithNotFoundWhenNothingIsStored(t *testing.T) {
 func TestSaveFactoryLayout_SecondSaveReplacesTheFirst(t *testing.T) {
 	// Given a stored layout for core
 	s := openLayoutStore(t)
-	saveLayout(t, s, "core", `{"pos":{"a":[1,2]},"lines":{}}`)
+	saveLayout(t, s, `{"pos":{"a":[1,2]},"lines":{}}`)
 
 	// When saving another for core
-	saveLayout(t, s, "core", `{"pos":{"b":[3,4]},"lines":{}}`)
+	saveLayout(t, s, `{"pos":{"b":[3,4]},"lines":{}}`)
 
 	// Then reading it returns the second document
-	if got, want := readLayout(t, s, "core"), `{"pos":{"b":[3,4]},"lines":{}}`; got != want {
+	if got, want := readLayout(t, s), `{"pos":{"b":[3,4]},"lines":{}}`; got != want {
 		t.Errorf("layout = %s, want %s", got, want)
 	}
 }
@@ -62,7 +62,7 @@ func TestSaveFactoryLayout_SecondSaveReplacesTheFirst(t *testing.T) {
 func TestSaveFactoryLayout_KeepsEachFactorysOwnDocument(t *testing.T) {
 	// Given a stored layout for core
 	s := openLayoutStore(t)
-	saveLayout(t, s, "core", `{"pos":{"a":[1,2]},"lines":{}}`)
+	saveLayout(t, s, `{"pos":{"a":[1,2]},"lines":{}}`)
 
 	// When reading the layout of beta
 	_, err := s.FactoryLayout(t.Context(), "beta")
@@ -76,7 +76,7 @@ func TestSaveFactoryLayout_KeepsEachFactorysOwnDocument(t *testing.T) {
 func TestDeleteFactoryLayout_ForgetsTheStoredDocument(t *testing.T) {
 	// Given a stored layout for core
 	s := openLayoutStore(t)
-	saveLayout(t, s, "core", `{"pos":{},"lines":{}}`)
+	saveLayout(t, s, `{"pos":{},"lines":{}}`)
 
 	// When deleting it
 	if err := s.DeleteFactoryLayout(t.Context(), "core"); err != nil {
@@ -92,7 +92,7 @@ func TestDeleteFactoryLayout_ForgetsTheStoredDocument(t *testing.T) {
 func TestUpdateFactoryLayout_StoresWhatTheChangeMakesOfTheDocument(t *testing.T) {
 	// Given a stored layout for core
 	s := openLayoutStore(t)
-	saveLayout(t, s, "core", `{"pos":{"a":[1,2]},"lines":{}}`)
+	saveLayout(t, s, `{"pos":{"a":[1,2]},"lines":{}}`)
 
 	// When updating it with a change that rewrites a to b
 	err := s.UpdateFactoryLayout(t.Context(), "core", layoutTime, func(doc string) (string, error) {
@@ -103,7 +103,7 @@ func TestUpdateFactoryLayout_StoresWhatTheChangeMakesOfTheDocument(t *testing.T)
 	}
 
 	// Then the stored document is the changed one
-	if got, want := readLayout(t, s, "core"), `{"pos":{"b":[1,2]},"lines":{}}`; got != want {
+	if got, want := readLayout(t, s), `{"pos":{"b":[1,2]},"lines":{}}`; got != want {
 		t.Errorf("layout = %s, want %s", got, want)
 	}
 }
@@ -126,7 +126,7 @@ func TestUpdateFactoryLayout_StoresWhatTheChangeMakesOfNothingWhenNothingIsStore
 	if given != "" {
 		t.Errorf("change got %q, want \"\"", given)
 	}
-	if got, want := readLayout(t, s, "core"), `{"pos":{"a":[1,2]},"lines":{}}`; got != want {
+	if got, want := readLayout(t, s), `{"pos":{"a":[1,2]},"lines":{}}`; got != want {
 		t.Errorf("layout = %s, want %s", got, want)
 	}
 }
@@ -152,7 +152,7 @@ func TestUpdateFactoryLayout_StoresNothingWhenTheChangeKeepsNothing(t *testing.T
 func TestUpdateFactoryLayout_KeepsTheDocumentWhenTheChangeFails(t *testing.T) {
 	// Given a stored layout for core
 	s := openLayoutStore(t)
-	saveLayout(t, s, "core", `{"pos":{"a":[1,2]},"lines":{}}`)
+	saveLayout(t, s, `{"pos":{"a":[1,2]},"lines":{}}`)
 	broken := errors.New("broken")
 
 	// When updating it with a change that fails
@@ -164,7 +164,7 @@ func TestUpdateFactoryLayout_KeepsTheDocumentWhenTheChangeFails(t *testing.T) {
 	if !errors.Is(err, broken) {
 		t.Errorf("err = %v, want broken", err)
 	}
-	if got, want := readLayout(t, s, "core"), `{"pos":{"a":[1,2]},"lines":{}}`; got != want {
+	if got, want := readLayout(t, s), `{"pos":{"a":[1,2]},"lines":{}}`; got != want {
 		t.Errorf("layout = %s, want %s", got, want)
 	}
 }

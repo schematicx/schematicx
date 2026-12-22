@@ -233,7 +233,7 @@ func (r *Runner) measureBranch(ctx context.Context, repo, clone string) (string,
 func gitLimited(ctx context.Context, dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitMeasureLimit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) //nolint:gosec // git with arguments the program builds, no shell
 	killGroupOnCancel(cmd)
 	cmd.WaitDelay = drainDelay
 	var stderr bytes.Buffer

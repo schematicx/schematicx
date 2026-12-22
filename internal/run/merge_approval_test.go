@@ -1,6 +1,7 @@
 package run_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -191,7 +192,7 @@ func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhichThenMerges
 
 	// Then G-1 went back to implement under a new agent, and PR #5 merged pinned to abc
 	var implement []visit
-	for _, v := range visitsOf(t, f, "G", 1) {
+	for _, v := range visitsOf(t, f, 1) {
 		if v.Station == "implement" {
 			implement = append(implement, v)
 		}
@@ -204,5 +205,78 @@ func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhichThenMerges
 	}
 	if !strings.HasPrefix(answer.Content[0].Text, "Merged pull request #5") {
 		t.Errorf("answer = %+v, want the merge", answer)
+	}
+}
+
+func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhenATrustedPersonRequestsChanges(t *testing.T) {
+	// Given G-1 held at implement for a person's approval, and alice then requesting changes at its head abc
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	mergeRunOnce(t, f)
+	gh.setReviews(ghReview("alice", "CHANGES_REQUESTED", "abc"))
+
+	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.runner)
+	held, err := f.store.AgentRun(t.Context(), "G", 1, "implement", 1)
+	if err != nil {
+		t.Fatalf("read the held run: %v", err)
+	}
+	answer := mergeRunOnce(t, f)
+
+	// Then the held run ended with the changes_requested event of PR #5 and led back to implement under a second
+	// agent, whose merge_pr is refused for the requested changes
+	if len(held.Entries) == 0 || held.Entries[len(held.Entries)-1].Kind != run.KindEvent {
+		t.Fatalf("held run entries = %+v, want an event entry last", held.Entries)
+	}
+	var data map[string]any
+	if err := json.Unmarshal(held.Entries[len(held.Entries)-1].Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"event": "changes_requested", "pr": 5.0, "at": now.UTC().Format(time.RFC3339)}
+	if diff := cmp.Diff(want, data); diff != "" {
+		t.Errorf("event data (-want +got):\n%s", diff)
+	}
+	var implement []visit
+	for _, v := range visitsOf(t, f, "G", 1) {
+		if v.Station == "implement" {
+			implement = append(implement, v)
+		}
+	}
+	if len(implement) != 2 || implement[0].Next != "implement" || implement[1].Number != 2 {
+		t.Errorf("implement visits = %+v, want the held one leading back to implement and a second agent", implement)
+	}
+	refusal := "a person requested changes on pull request #5, so it is not approved. Do not work around this."
+	if !answer.IsError || answer.Content[0].Text != refusal {
+		t.Errorf("answer = %+v, want the error %q", answer, refusal)
+	}
+	if asked := gh.mergesAsked(); len(asked) != 0 {
+		t.Errorf("merges asked = %v, want none", asked)
+	}
+}
+
+func TestCheckWaits_KeepsAPRHeldForApprovalWhenChangesAreRequestedByAnUntrustedLoginOrItsOwn(t *testing.T) {
+	tests := map[string]string{
+		"an untrusted login":    "mallory",
+		"the token's own login": "factory-bot",
+	}
+	for name, login := range tests {
+		t.Run(name, func(t *testing.T) {
+			// Given G-1 held at implement for a person's approval, and the case's login requesting changes at abc
+			f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+			mergeRunOnce(t, f)
+			before := visitsOf(t, f, "G", 1)
+			gh.setReviews(ghReview(login, "CHANGES_REQUESTED", "abc"))
+
+			// When the runner checks the waits
+			checkWaits(t, f.runner)
+
+			// Then G-1 is still held at implement for the approval, with no new visit
+			d := detail(t, f.store)
+			if d.Item.Station != "implement" || d.WaitFor != "person_approval" {
+				t.Errorf("G-1 at %q waiting for %q, want implement waiting for person_approval", d.Item.Station, d.WaitFor)
+			}
+			if diff := cmp.Diff(before, visitsOf(t, f, "G", 1)); diff != "" {
+				t.Errorf("visits (-before +after):\n%s", diff)
+			}
+		})
 	}
 }

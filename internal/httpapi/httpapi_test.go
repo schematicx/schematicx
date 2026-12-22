@@ -398,10 +398,10 @@ func signInFrom(t *testing.T, f fixture, ip, token string) *http.Response {
 	return rec.Result()
 }
 
-func failFiveTimes(t *testing.T, f fixture, ip string) {
+func failFiveTimes(t *testing.T, f fixture) {
 	t.Helper()
 	for i := range 5 {
-		resp := signInFrom(t, f, ip, "wrong-token")
+		resp := signInFrom(t, f, "192.0.2.7", "wrong-token")
 		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("wrong token %d = %d, want 401", i+1, resp.StatusCode)
@@ -412,7 +412,7 @@ func failFiveTimes(t *testing.T, f fixture, ip string) {
 func TestSignIn_SixthWrongTokenFromOneAddressAnswers429WithTheMinutesLeft(t *testing.T) {
 	// Given five wrong tokens from one address, each answered 401
 	f := newServer(t)
-	failFiveTimes(t, f, "192.0.2.7")
+	failFiveTimes(t, f)
 
 	// When a sixth wrong token comes from that address
 	resp := signInFrom(t, f, "192.0.2.7", "wrong-token")
@@ -438,7 +438,7 @@ func TestSignIn_SixthWrongTokenFromOneAddressAnswers429WithTheMinutesLeft(t *tes
 func TestSignIn_RightTokenFromALockedAddressAnswers429WithoutACookie(t *testing.T) {
 	// Given an address locked by five wrong tokens
 	f := newServer(t)
-	failFiveTimes(t, f, "192.0.2.7")
+	failFiveTimes(t, f)
 
 	// When the right token comes from that address
 	resp := signInFrom(t, f, "192.0.2.7", accessToken)
@@ -456,7 +456,7 @@ func TestSignIn_RightTokenFromALockedAddressAnswers429WithoutACookie(t *testing.
 func TestSignIn_RightTokenAnswers204OnceTheLockWindowHasPassed(t *testing.T) {
 	// Given an address locked by five wrong tokens, and 15 minutes passed since
 	f := newServer(t)
-	failFiveTimes(t, f, "192.0.2.7")
+	failFiveTimes(t, f)
 	f.clock.advance(15 * time.Minute)
 
 	// When the right token comes from that address
@@ -472,7 +472,7 @@ func TestSignIn_RightTokenAnswers204OnceTheLockWindowHasPassed(t *testing.T) {
 func TestSignIn_LockOnOneAddressLeavesAnotherAddressOpen(t *testing.T) {
 	// Given an address locked by five wrong tokens
 	f := newServer(t)
-	failFiveTimes(t, f, "192.0.2.7")
+	failFiveTimes(t, f)
 
 	// When a wrong token and then the right token come from a different address
 	wrong := signInFrom(t, f, "198.51.100.3", "wrong-token")

@@ -60,7 +60,7 @@ func TestMergeStation_MergesTheReviewedHeadAndClosesOutTheWorkItem(t *testing.T)
 		{Station: "review", Number: 1, Status: run.Done, Outcome: "pass", Next: "merge"},
 		{Station: "merge", Number: 1, Status: run.Done, Next: run.End},
 	}
-	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 	assertDoneAtEnd(t, f)
@@ -78,7 +78,7 @@ func TestMergeStation_DoesNotMergeAHeadPushedAfterTheReview(t *testing.T) {
 	if got := gh.mergesAsked(); len(got) != 0 {
 		t.Errorf("merges asked = %v, want none", got)
 	}
-	visits := visitsOf(t, f, "G", 1)
+	visits := visitsOf(t, f, 1)
 	if last := visits[len(visits)-1]; last.Station != "merge" || last.Next == run.End {
 		t.Errorf("G-1's latest run = %+v, want a merge run not toward end", last)
 	}
