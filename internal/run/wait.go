@@ -52,9 +52,8 @@ func (r *Runner) atWaitStation(w Wait) bool {
 // reply, the threads needing one. A merged PR ends a pr_merged or person_approval wait, as merging by hand is the
 // strongest approval, but not a person_reply wait: only a reply ends that. A pr_settled wait ends once GitHub has
 // finished with the PR's head, whether its checks passed or failed, or once the PR is closed: merge, run again,
-// decides. Requested changes on the PR's head, or a trusted reviewer's thread to answer, end only a wait whose exit is
-// its own agent station, as merge_pr's hold is: moving a forward exit on them would skip the approval. Requested changes
-// on an older commit end no wait: it goes on until the head is approved or has changes requested on it.
+// decides. Requested changes on the head, or a trusted reviewer's thread to answer, end only a wait whose exit is its
+// own agent station, as merge_pr's hold is: moving a forward exit on them would skip the approval.
 func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.ReviewThread, bool) {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR)
 	if w.WaitFor != WaitPRMerged && w.WaitFor != WaitPersonApproval && w.WaitFor != WaitPersonReply &&
@@ -123,6 +122,7 @@ func (r *Runner) approvalVerdict(ctx context.Context, w Wait, headSHA string, lo
 	}
 	verdict := verdictOf(reviews, headSHA, r.trusted, r.tokenLogin())
 	backToOwnStation := w.Next == w.Item.Station && !r.atWaitStation(w)
+	// Changes requested on an older commit settle nothing, so the hold waits for that reviewer's new review of the head.
 	if verdict == changesRequestedAtHead && backToOwnStation {
 		return r.event(EventChangesRequested, w), true
 	}
@@ -230,7 +230,7 @@ func threadsNeedingReply(threads []github.ReviewThread, trusted func(string) boo
 	return needing
 }
 
-// reviewVerdict is what the latest reviews of trusted logins say of a PR's head.
+// reviewVerdict is what trusted logins' latest reviews say of a PR's head, as approvalFrom of engine 723c29a5 did.
 type reviewVerdict int
 
 const (
@@ -242,10 +242,7 @@ const (
 	changesRequestedEarlier
 )
 
-// verdictOf judges the latest APPROVED or CHANGES_REQUESTED review of each trusted login other than tokenLogin:
-// changesRequestedAtHead when one requests changes on headSHA, else changesRequestedEarlier when one requests changes
-// on another commit, else approvedAtHead when one approves headSHA. A COMMENTED review does not replace an earlier
-// verdict. Recreates approvalFrom of the old engine at 723c29a5.
+// verdictOf judges each trusted login's latest verdict but tokenLogin's; a COMMENTED review replaces none.
 func verdictOf(reviews []github.Review, headSHA string, trusted func(login string) bool, tokenLogin string,
 ) reviewVerdict {
 	latest := map[string]github.Review{}

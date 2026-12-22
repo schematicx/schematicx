@@ -586,14 +586,12 @@ func TestCheckWaits_SettlesAsThreadsOpenOnceTheThreadsCanBeReadAgain(t *testing.
 	}
 }
 
-// staleChangesHold is merge_pr's answer when a trusted reviewer's latest review of PR #5 requested changes on an older
-// commit than its head.
+// staleChangesHold is merge_pr's answer when PR #5's only requested changes are on an older commit than its head.
 const staleChangesHold = "Not merged yet: Pull request #5 has changes requested on an older commit and needs a new " +
 	"review of its head commit. It merges once a person approves it on GitHub. The run is over and the work item " +
 	"waits for the approval: end your turn without another tool call."
 
-// heldOnStaleChanges is G-1 reviewed at its head abc, with alice's latest review requesting changes on old1, after
-// implement's first agent called merge_pr.
+// heldOnStaleChanges holds G-1, reviewed at its head abc, through merge_pr on alice's changes requested on old1.
 func heldOnStaleChanges(t *testing.T) (fixture, *mergeGitHub) {
 	t.Helper()
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
@@ -603,8 +601,7 @@ func heldOnStaleChanges(t *testing.T) (fixture, *mergeGitHub) {
 }
 
 func TestMergePR_HoldsForApprovalWhenATrustedPersonRequestedChangesOnlyOnAnOlderCommit(t *testing.T) {
-	// Given a repo that needs a person's approval, a factory review of the head abc, and alice's latest review
-	// requesting changes on the older commit old1
+	// Given a factory review of the head abc, a needed approval, and alice's changes requested on the older old1
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
 	gh.setReviews(ghReview("alice", "CHANGES_REQUESTED", "old1"))
 
@@ -680,8 +677,7 @@ func TestCheckWaits_SettlesAPRHeldOnChangesRequestedOnAnOlderCommitAsApprovedOnc
 func TestCheckWaits_BringsAPRHeldOnChangesRequestedOnAnOlderCommitBackWhenThatPersonRequestsChangesOnTheHead(
 	t *testing.T,
 ) {
-	// Given G-1 held at implement on alice's changes requested on old1, and alice then requesting changes on its head
-	// abc
+	// Given G-1 held on alice's changes requested on old1, and alice then requesting changes on its head abc
 	f, gh := heldOnStaleChanges(t)
 	gh.setReviews(ghReview("alice", "CHANGES_REQUESTED", "old1"), ghReview("alice", "CHANGES_REQUESTED", "abc"))
 
@@ -690,8 +686,7 @@ func TestCheckWaits_BringsAPRHeldOnChangesRequestedOnAnOlderCommitBackWhenThatPe
 	data := heldEvent(t, f)
 	answer := mergeRunOnce(t, f)
 
-	// Then the held run ended with the changes_requested event of PR #5 and led back to implement under a second
-	// agent, whose merge_pr is refused for the requested changes
+	// Then the hold ends as changes_requested back to implement, where a second agent's merge_pr is refused
 	want := map[string]any{"event": "changes_requested", "pr": 5.0, "at": now.UTC().Format(time.RFC3339)}
 	if diff := cmp.Diff(want, data); diff != "" {
 		t.Errorf("event data (-want +got):\n%s", diff)

@@ -444,8 +444,7 @@ func (s ToolSet) holdForAPerson(why string) ToolResult {
 		"another tool call")
 }
 
-// holdForApproval ends the run held until a trusted person approves PR number at its head, as why says it is not, its
-// exit the station itself, so a new run there calls merge_pr again once the approval is in.
+// holdForApproval ends the run held for why, its exit the station itself, so merge_pr runs again once PR number settles
 func (s ToolSet) holdForApproval(ctx context.Context, number int, why string) ToolResult {
 	// A spawned run's end goes back to its spawner and never holds the work item, so nothing would bring merge back.
 	if s.run.Spawner != nil {
