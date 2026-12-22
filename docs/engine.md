@@ -280,7 +280,12 @@ order, and stores no run:
    `Not spawned: spawns go at most 2 levels deep, and you are a spawn at depth 2.`
 2. At most 4 spawns whose results the agent has not collected yet:
    `Not spawned: at most 4 spawns may wait at once per agent.` Once `wait` collects them, the agent may spawn again.
-3. At most 12 spawns in all, collected ones too: `Not spawned: an agent may make at most 12 spawns in all.`
+3. At most 12 spawns in all at stations other than review stations, collected ones too:
+   `Not spawned: an agent may make at most 12 spawns in all.`
+
+A review station is an agent station with `read_pr` and none of `Edit`, `Write` and `Bash` (see
+[What follows from the tools](definition.md#what-follows-from-the-tools)). Spawns at a review station have no limit of
+their own and do not count toward the 12, but they still count toward the depth and waiting limits.
 
 The count and the new run are stored under the work item's lock, so two spawn calls cannot both pass a limit.
 

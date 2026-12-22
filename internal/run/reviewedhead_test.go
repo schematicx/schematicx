@@ -110,7 +110,8 @@ func TestSpawnedReview_StoresThePRHeadWhenItPassesAndNoneOnChanges(t *testing.T)
 			// head is abc123
 			f := newFixture(t, "")
 			withSpawnedReview(t, f)
-			spawningClaude(t, "tool spawn '"+spawnArgs+"'\ntool wait '{}'\nfinish_ok", "finish '"+tt.args+"'")
+			spawningClaude(t, `if [ -n "$resume" ]; then finish_ok; else tool spawn '`+spawnArgs+`'; tool wait '{}'; fi`,
+				"finish '"+tt.args+"'")
 
 			// When the runner runs once
 			runOnce(t, f.runner)

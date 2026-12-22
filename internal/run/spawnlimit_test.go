@@ -194,17 +194,17 @@ func TestSpawn_AcceptsAFifthSpawnOfAReviewStation(t *testing.T) {
 }
 
 func TestSpawn_RefusesWithTheFirstLimitThatAppliesInOrder(t *testing.T) {
-	// Given G-1 at build, whose agent has spawned four reviews and eight implements, the last four uncollected, then
-	// spawns a review, waits and spawns a review again
+	// Given G-1 at build, whose agent has spawned twelve implements, the last four uncollected, then spawns an
+	// implement, waits and spawns an implement again
 	f := newFixture(t, "")
 	withReviewSpawns(t, f)
 	dir := t.TempDir()
 	waiting, total := filepath.Join(dir, "waiting"), filepath.Join(dir, "total")
 	turnsClaude(t,
-		spawnCalls("review", 4)+"\ntool wait '{}'",
 		spawnCalls("implement", 4)+"\ntool wait '{}'",
-		spawnCalls("implement", 4)+"\n"+spawnCall("review", "Part 5", waiting)+"\ntool wait '{}'",
-		spawnCall("review", "Part 5", total)+"\nfinish_ok",
+		spawnCalls("implement", 4)+"\ntool wait '{}'",
+		spawnCalls("implement", 4)+"\n"+spawnCall("implement", "Part 13", waiting)+"\ntool wait '{}'",
+		spawnCall("implement", "Part 13", total)+"\nfinish_ok",
 	)
 
 	// When the runner runs once
@@ -212,8 +212,58 @@ func TestSpawn_RefusesWithTheFirstLimitThatAppliesInOrder(t *testing.T) {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then with four waiting, twelve in all and four reviews the refusal is the waiting limit's, and once collected it
-	// is the total limit's
+	// Then with four waiting and twelve in all the refusal is the waiting limit's, and once collected it is the total
+	// limit's
 	wantAnswer(t, "spawn with four waiting", waiting, waitingRefusal)
 	wantAnswer(t, "spawn after the collect", total, totalRefusal)
+}
+
+func TestSpawn_AcceptsAReviewAfterTwelveOtherSpawns(t *testing.T) {
+	// Given G-1 at build, whose agent spawns four implements and waits three times over, then spawns a review
+	f := newFixture(t, "")
+	withReviewSpawns(t, f)
+	review := filepath.Join(t.TempDir(), "review")
+	turnsClaude(t,
+		spawnCalls("implement", 4)+"\ntool wait '{}'",
+		spawnCalls("implement", 4)+"\ntool wait '{}'",
+		spawnCalls("implement", 4)+"\ntool wait '{}'",
+		spawnCall("review", "Review", review)+"\nfinish_ok",
+	)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the review is accepted and a review run is stored
+	wantAnswer(t, "review after twelve implements", review, "")
+	if n := runsAt(t, f, "review"); n != 1 {
+		t.Errorf("review runs = %d, want 1", n)
+	}
+}
+
+func TestSpawn_RefusesTheThirteenthOtherSpawnWhateverTheReviews(t *testing.T) {
+	// Given G-1 at build, whose agent spawns four reviews and waits, then four implements and waits three times over,
+	// then spawns a thirteenth implement
+	f := newFixture(t, "")
+	withReviewSpawns(t, f)
+	thirteenth := filepath.Join(t.TempDir(), "thirteenth")
+	turnsClaude(t,
+		spawnCalls("review", 4)+"\ntool wait '{}'",
+		spawnCalls("implement", 4)+"\ntool wait '{}'",
+		spawnCalls("implement", 4)+"\ntool wait '{}'",
+		spawnCalls("implement", 4)+"\ntool wait '{}'",
+		spawnCall("implement", "Part 13", thirteenth)+"\nfinish_ok",
+	)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the thirteenth implement is refused by the total limit and twelve implement runs are stored
+	wantAnswer(t, "thirteenth implement", thirteenth, totalRefusal)
+	if n := runsAt(t, f, "implement"); n != 12 {
+		t.Errorf("implement runs = %d, want 12", n)
+	}
 }

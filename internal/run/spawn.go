@@ -114,24 +114,39 @@ const (
 )
 
 // spawnLimit is the refusal of the run sr spawning at station when a spawn limit stops it, checked in the order depth,
-// waiting spawns and spawns in all; "" when none does. The caller holds the work item's
+// waiting spawns (reviews included) and spawns in all; "" when none does. Spawns at review stations count toward
+// neither the total nor a limit of their own, so a long review loop never runs out. The caller holds the work item's
 // lock, so no spawn lands between the count and the insert.
 func (r *Runner) spawnLimit(ctx context.Context, sr StationRun, station string) (string, error) {
 	if sr.Depth >= maxSpawnDepth {
 		return fmt.Sprintf("Not spawned: spawns go at most %d levels deep, and you are a spawn at depth %d.",
 			maxSpawnDepth, sr.Depth), nil
 	}
-	tally, err := r.Store.SpawnTally(ctx, sr.ID, station)
+	tally, err := r.Store.SpawnTally(ctx, sr.ID)
 	if err != nil {
 		return "", err
 	}
-	switch {
-	case tally.Uncollected >= maxWaitingSpawns:
+	if tally.Uncollected >= maxWaitingSpawns {
 		return fmt.Sprintf("Not spawned: at most %d spawns may wait at once per agent.", maxWaitingSpawns), nil
-	case tally.Total >= maxSpawnsPerAgent:
+	}
+	if r.isReviewStation(sr.Factory, station) {
+		return "", nil
+	}
+	others := 0
+	for name, n := range tally.ByStation {
+		if !r.isReviewStation(sr.Factory, name) {
+			others += n
+		}
+	}
+	if others >= maxSpawnsPerAgent {
 		return fmt.Sprintf("Not spawned: an agent may make at most %d spawns in all.", maxSpawnsPerAgent), nil
 	}
 	return "", nil
+}
+
+func (r *Runner) isReviewStation(factory, station string) bool {
+	_, st, ok := r.findStation(factory, station)
+	return ok && st.IsReviewStation()
 }
 
 const (

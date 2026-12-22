@@ -180,8 +180,8 @@ type Store interface {
 	// ListQueuedSpawns returns the queued spawned runs, oldest first; StartQueuedSpawn moves one of them to running.
 	ListQueuedSpawns(ctx context.Context) ([]QueuedSpawn, error)
 	StartQueuedSpawn(ctx context.Context, runID int64, at time.Time) error
-	// SpawnTally counts the spawns of every run of run runID's agent, collected or not, and those at station.
-	SpawnTally(ctx context.Context, runID int64, station string) (SpawnTally, error)
+	// SpawnTally counts the spawns of every run of run runID's agent that are not collected, and all of them by station.
+	SpawnTally(ctx context.Context, runID int64) (SpawnTally, error)
 	// CountUncollectedSpawns returns how many spawns of run runID's agent, made in any of its runs, are not collected.
 	CountUncollectedSpawns(ctx context.Context, runID int64) (int, error)
 	// ListSpawns returns the spawns of run runID's agent, made in any of its runs, oldest first.
