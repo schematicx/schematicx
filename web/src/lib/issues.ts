@@ -145,6 +145,7 @@ export function issueReason(workItem: WorkItem): string {
     case "run":
       return "Working";
     case null:
+      return workItem.waitingFor === "pr_settled" && workItem.waitingPr !== undefined ? `Waiting for the checks on PR #${workItem.waitingPr}` : "";
     case "done":
       return "";
   }

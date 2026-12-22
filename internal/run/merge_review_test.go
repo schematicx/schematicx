@@ -170,3 +170,94 @@ func TestMergePR_RetriesOnlyABaseBranchModifiedRefusal(t *testing.T) {
 		})
 	}
 }
+
+// mergingStation adds the station recheck, which lists read_pr and merge_pr, to f's factory.
+func mergingStation(f fixture) {
+	stations := &f.runner.Definition.Current().Factories[0].Stations
+	*stations = append(*stations, definition.Station{
+		Name: "recheck", Prompt: "Review and merge.", Tools: []definition.Tool{{Name: "read_pr"}, {Name: "merge_pr"}},
+		Next: to("implement"),
+	})
+}
+
+// endedDone stores runID as done at now with no reviewed head.
+func endedDone(t *testing.T, f fixture, runID int64, outcome string) {
+	t.Helper()
+	done, err := run.NewEntry(run.KindDone, map[string]string{}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish := run.Finish{Summary: "Ended.", Short: "ended", Outcome: outcome}
+	if _, _, err := f.store.EndRunWithEntry(t.Context(), runID, done, run.Done, "", finish, now); err != nil {
+		t.Fatalf("end run %d: %v", runID, err)
+	}
+}
+
+func TestMergePR_MergesWhenAMainLineRunAtAMergingStationEndedAfterThePass(t *testing.T) {
+	// Given PR #5 reviewed at its head abc, then a main-line run at a station listing read_pr and merge_pr that
+	// ended with no reviewed head, as a run held for its checks does
+	gh := &mergeGitHub{pull: mergePull(branch, "open", false), files: map[string]string{"main": mergesWithoutReview}}
+	f := mergePRFixture(t, gh, "acme/widgets")
+	reviewedAt(t, f, "abc")
+	mergingStation(f)
+	setStation(t, f, "recheck")
+	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	heldID, _, err := f.store.StartRun(t.Context(), "G", 1, now.Add(-time.Minute), issue)
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	endedDone(t, f, heldID, "")
+	setStation(t, f, "implement")
+
+	// When the agent calls merge_pr
+	answer := callMergePR(t, f, 5, "{}")
+
+	// Then GitHub got one squash merge pinned to abc
+	if diff := cmp.Diff([]map[string]string{{"merge_method": "squash", "sha": "abc"}}, gh.mergesAsked()); diff != "" {
+		t.Errorf("merges asked (-want +got):\n%s", diff)
+	}
+	if answer.IsError {
+		t.Errorf("answer = %+v, want a merge", answer)
+	}
+}
+
+func TestMergePR_RefusesWhenASpawnedReviewAtAMergingStationAskedForChangesAfterThePass(t *testing.T) {
+	// Given PR #5 reviewed at its head abc, then a spawned run at a station listing read_pr and merge_pr that asked
+	// for changes
+	gh := &mergeGitHub{pull: mergePull(branch, "open", false), files: map[string]string{"main": mergesWithoutReview}}
+	f := mergePRFixture(t, gh, "acme/widgets")
+	reviewedAt(t, f, "abc")
+	mergingStation(f)
+	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentID, _, err := f.store.StartRun(t.Context(), "G", 1, now.Add(-time.Minute), issue)
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	spawnID, _, err := f.store.SpawnRun(t.Context(), parentID, "recheck", "Review round 2", "Review the PR.", now)
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if err := f.store.StartQueuedSpawn(t.Context(), spawnID, now); err != nil {
+		t.Fatalf("start spawn: %v", err)
+	}
+	endedDone(t, f, spawnID, "changes")
+
+	// When the agent calls merge_pr
+	answer := callMergePR(t, f, 5, "{}")
+
+	// Then it is refused as no latest review approved a head, and no merge was asked of GitHub
+	want := "no review approved a recorded head commit of pull request #5, so it cannot be known that what merges " +
+		"was approved. Do not work around this."
+	if !answer.IsError || answer.Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+	if len(gh.mergesAsked()) != 0 {
+		t.Errorf("merges asked = %v, want none", gh.mergesAsked())
+	}
+}

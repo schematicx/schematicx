@@ -25,18 +25,25 @@ func (q *Queries) AddAnsweredComment(ctx context.Context, arg AddAnsweredComment
 	return err
 }
 
-const askingSpawnStationOfWorkItem = `-- name: AskingSpawnStationOfWorkItem :one
-SELECT CAST(COALESCE(MIN(station), '') AS TEXT) AS station
+const askingSpawnOfWorkItem = `-- name: AskingSpawnOfWorkItem :one
+SELECT station, agent_number
 FROM runs
 WHERE work_item_id = ? AND parent_run_id IS NOT NULL AND status = 'waiting' AND waits_on_spawns = 0
     AND replied_at IS NULL
+ORDER BY station, agent_number
+LIMIT 1
 `
 
-func (q *Queries) AskingSpawnStationOfWorkItem(ctx context.Context, workItemID int64) (string, error) {
-	row := q.db.QueryRowContext(ctx, askingSpawnStationOfWorkItem, workItemID)
-	var station string
-	err := row.Scan(&station)
-	return station, err
+type AskingSpawnOfWorkItemRow struct {
+	Station     string
+	AgentNumber int64
+}
+
+func (q *Queries) AskingSpawnOfWorkItem(ctx context.Context, workItemID int64) (AskingSpawnOfWorkItemRow, error) {
+	row := q.db.QueryRowContext(ctx, askingSpawnOfWorkItem, workItemID)
+	var i AskingSpawnOfWorkItemRow
+	err := row.Scan(&i.Station, &i.AgentNumber)
+	return i, err
 }
 
 const bumpWorkItemSeqForRun = `-- name: BumpWorkItemSeqForRun :one

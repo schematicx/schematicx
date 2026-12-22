@@ -26,7 +26,7 @@ func TestMoveReviewedHead_RefusesAReviewThatIsNoLongerTheLatestWithoutHistory(t 
 	history := &workitem.HistoryEntry{At: admitted, Connection: "My laptop", Action: "accepted head", Reason: "Rebased"}
 
 	// When moving the older review's reviewed head to def456
-	err := s.MoveReviewedHead(t.Context(), older, "abc123", "def456", func(string) bool { return true }, history)
+	err := s.MoveReviewedHead(t.Context(), older, "abc123", "def456", func(run.Run) bool { return true }, history)
 
 	// Then it is refused naming the newer review, the head stays abc123 and no history is added
 	var refused *run.NewerReviewError

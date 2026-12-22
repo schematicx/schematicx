@@ -46,7 +46,7 @@ export interface WorkItemWire {
   /** Who a work item held at its station waits on; absent unless it is held. */
   waitingOn?: "github";
   /** The held station's `waits_for` value. */
-  waitingFor?: "pr_merged" | "person_approval" | "person_reply";
+  waitingFor?: "pr_merged" | "person_approval" | "person_reply" | "pr_settled";
   /** The number of the PR a held work item waits on. */
   waitingPr?: number;
   /** The station of a spawned agent waiting for the person's reply while the work item runs on; absent otherwise. */
@@ -106,7 +106,7 @@ export type RunEntryWire =
   | { kind: "done"; at: string; text: string; outcome?: string; next: string }
   | { kind: "failed"; at: string; text: string }
   /** What a held work item waited for happened, and when the engine saw it; `pr` is the PR's number for a PR event. */
-  | { kind: "event"; event: "merged" | "approved" | "replied" | "changes_requested" | "issue_updated"; pr?: number; at: string }
+  | { kind: "event"; event: "merged" | "approved" | "replied" | "changes_requested" | "settled" | "closed" | "issue_updated"; pr?: number; at: string }
   /** What happened to sub-issue `number` of the work item's issue, and when. */
   | { kind: "subissue"; action: SubissueActionWire; number: number; title: string; at: string }
   /** The full text the agent posted as a comment on the work item's PR `pr`, and when. */
@@ -166,6 +166,8 @@ export interface WorkItemDetailResponse extends WorkItemWire {
   agents: AgentWire[];
   /** How many of its spawns the latest run waits on and has not collected the results of, else 0. */
   waitingOnSpawns: number;
+  /** The number of the spawned agent at `askingStation` waiting for the person's reply; absent when none is. */
+  askingAgent?: number;
 }
 
 /** POST /api/work-items/{id}/agents/{station}/{number}/reply's request body. */

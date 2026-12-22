@@ -255,11 +255,24 @@ func (c *Client) getRaw(ctx context.Context, getURL, accept string) (string, err
 	return text, err
 }
 
+type exchangeTimeoutKey struct{}
+
+// WithExchangeTimeout returns ctx under which each HTTP exchange a Client makes, its token, answer and body included,
+// may take at most d. A read that follows pages, or reads more than one endpoint, gives each exchange its own d.
+func WithExchangeTimeout(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, exchangeTimeoutKey{}, d)
+}
+
 // request makes the request send describes with accept as its Accept header and hands a successful answer's body to
 // read when it is not nil.
 func (c *Client) request(ctx context.Context, method, reqURL, accept string, body any,
 	read func(r io.Reader, path string) error,
 ) (string, error) {
+	if d, ok := ctx.Value(exchangeTimeoutKey{}).(time.Duration); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, d)
+		defer cancel()
+	}
 	token, source, err := c.token(ctx)
 	if err != nil {
 		return "", err

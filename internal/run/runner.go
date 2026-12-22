@@ -91,7 +91,7 @@ type Store interface {
 	// MoveReviewedHead replaces run runID's reviewed head oldHead with newHead; a run whose reviewed head is not
 	// oldHead answers ErrStatusDiffers, and one that is not LatestReview of its work item's runs by isReview answers a
 	// *NewerReviewError, and nothing changes.
-	MoveReviewedHead(ctx context.Context, runID int64, oldHead, newHead string, isReview func(station string) bool,
+	MoveReviewedHead(ctx context.Context, runID int64, oldHead, newHead string, isReview func(r Run) bool,
 		history *workitem.HistoryEntry) error
 	// BranchMade reports whether an earlier run of run runID's work item made its branch; MarkBranchMade records it.
 	BranchMade(ctx context.Context, runID int64) (bool, error)
@@ -246,11 +246,11 @@ type Runner struct {
 	// MergeRetryDelay is the wait before merge_pr retries a merge GitHub refused because the base branch moved; zero
 	// means DefaultMergeRetryDelay.
 	MergeRetryDelay time.Duration
-	// CheckPollInterval is how often merge_pr reads the checks on a PR's head while some still run; zero means
-	// DefaultCheckPollInterval.
-	CheckPollInterval time.Duration
-	// CheckWaitLimit is how long merge_pr waits for running checks before it refuses; zero means DefaultCheckWaitLimit.
-	CheckWaitLimit time.Duration
+	// MergePRLimit is how long one merge_pr call may take in all; zero means DefaultMergePRLimit.
+	MergePRLimit time.Duration
+	// GitHubRequestTimeout is how long each GitHub request merge_pr makes may take before it gives up; zero means
+	// DefaultGitHubRequestTimeout.
+	GitHubRequestTimeout time.Duration
 	// PRSummaryLimit is how long claude may take to write a PR's summary; zero means DefaultPRSummaryLimit.
 	PRSummaryLimit time.Duration
 	// CodexCommand is the codex program a codex station runs; empty means codex on PATH.

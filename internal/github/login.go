@@ -63,6 +63,16 @@ func (c *Client) readLogin(ctx context.Context) (login string, err error, final 
 	return wire.Data.Viewer.Login, nil, true
 }
 
+// forgetFailedLogin drops a kept read that named no login, so the next Login asks GitHub again.
+func (c *Client) forgetFailedLogin() {
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
+	if c.loginRead && c.loginErr != nil {
+		c.loginRead, c.login, c.loginErr = false, "", nil
+		c.loginGeneration++
+	}
+}
+
 // forgetLogin drops the kept login, so the next Login reads it again.
 func (c *Client) forgetLogin() {
 	c.cacheMu.Lock()
