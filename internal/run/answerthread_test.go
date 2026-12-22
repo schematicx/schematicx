@@ -496,3 +496,89 @@ func TestAnswerThread_IsRefusedWithoutPostingAgainWhileTheTokensLoginStaysUnknow
 		t.Errorf("replies = %+v, want one", replies)
 	}
 }
+
+func TestAnswerThread_IsRefusedAndPostsNothingWhenResolveIsNotABoolean(t *testing.T) {
+	// Given a station listing answer_thread whose work item's open PR #12 has the bot's review thread PRRT_2
+	gh := newAnswerThreadGitHub("open", false)
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_2 with resolve given as the string "true"
+	answer := answerThreadRun(t, f, `{"thread":"PRRT_2","text":"Fixed.","resolve":"true"}`)
+
+	// Then the answer is an error about the malformed arguments, and nothing is posted or resolved
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "malformed") {
+		t.Errorf("answer = %+v, want an error about malformed arguments", answer)
+	}
+	if replies, comments := gh.posted(); len(replies) != 0 || len(comments) != 0 {
+		t.Errorf("replies = %+v, comments = %q, want none", replies, comments)
+	}
+	if resolved := gh.resolved(); len(resolved) != 0 {
+		t.Errorf("resolved = %v, want none", resolved)
+	}
+}
+
+func TestAnswerThread_IsRefusedAndPostsNothingOnAThreadOf100Comments(t *testing.T) {
+	// Given a station listing answer_thread whose work item's open PR #12 has PRRT_1 holding 100 comments
+	gh := newAnswerThreadGitHub("open", false)
+	comments := make([]map[string]any, 0, 100)
+	for range 100 {
+		comments = append(comments, map[string]any{"id": "C", "author": map[string]any{"login": "alice"}, "body": "?"})
+	}
+	gh.threads[12][0].comments = comments
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_1
+	answer := answerThreadRun(t, f, threadArgs(t, "PRRT_1", "Renamed it."))
+
+	// Then the answer is an error naming the limit, and nothing is posted
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "100 comments") {
+		t.Errorf("answer = %+v, want an error naming 100 comments", answer)
+	}
+	if replies, comments := gh.posted(); len(replies) != 0 || len(comments) != 0 {
+		t.Errorf("replies = %+v, comments = %q, want none", replies, comments)
+	}
+}
+
+func TestAnswerThread_RecordsTheAnswerOnceWhenCalledTwiceWithTheSameThreadAndText(t *testing.T) {
+	// Given a station listing answer_thread whose work item's open PR #12 has the review thread PRRT_1
+	gh := newAnswerThreadGitHub("open", false)
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_1 twice with the same text
+	args := threadArgs(t, "PRRT_1", "Renamed it.")
+	answerThreadRun(t, f, args, args)
+
+	// Then the run holds one comment entry for the answer
+	want := []run.CommentData{{PR: 12, Text: "Renamed it.", At: now.UTC().Format(time.RFC3339), Thread: "made.txt:1"}}
+	if diff := cmp.Diff(want, commentEntries(t, f)); diff != "" {
+		t.Errorf("comment entries (-want +got):\n%s", diff)
+	}
+}
+
+func TestAnswerThread_RecordsAnAnswerGitHubAlreadyHoldsThatTheRunDidNotRecord(t *testing.T) {
+	// Given PR #12 whose thread PRRT_1 already ends with factory-bot's answer, which the run has no entry for
+	gh := newAnswerThreadGitHub("open", false)
+	gh.threads[12][0].comments = append(gh.threads[12][0].comments, map[string]any{
+		"id": "R", "author": map[string]any{"login": "factory-bot"}, "body": "Renamed it.\n\n" + threadAnswerMarker(t),
+	})
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_1 with that text
+	answer := answerThreadRun(t, f, threadArgs(t, "PRRT_1", "Renamed it."))
+
+	// Then nothing more is posted, and the run holds one comment entry for the answer
+	if answer.IsError {
+		t.Errorf("answer = %+v, want a non-error", answer)
+	}
+	if replies, _ := gh.posted(); len(replies) != 0 {
+		t.Errorf("replies = %+v, want none", replies)
+	}
+	want := []run.CommentData{{PR: 12, Text: "Renamed it.", At: now.UTC().Format(time.RFC3339), Thread: "made.txt:1"}}
+	if diff := cmp.Diff(want, commentEntries(t, f)); diff != "" {
+		t.Errorf("comment entries (-want +got):\n%s", diff)
+	}
+}

@@ -207,6 +207,9 @@ type reviewThreadsWire struct {
 	} `json:"errors"`
 }
 
+// ReviewThreadMaxComments is how many comments of one review thread ReviewThreads reads; a longer thread is an error.
+const ReviewThreadMaxComments = 100
+
 // ReviewThreads returns the review threads of pull request number in repo (owner/repo) through GitHub's GraphQL API.
 // A PR with more than 100 threads is an error rather than a cut list, as are GraphQL errors.
 func (c *Client) ReviewThreads(ctx context.Context, repo string, number int) ([]ReviewThread, error) {
@@ -240,8 +243,8 @@ func (c *Client) ReviewThreads(ctx context.Context, repo string, number int) ([]
 	out := make([]ReviewThread, 0, len(threads.Nodes))
 	for _, n := range threads.Nodes {
 		if n.Comments.PageInfo.HasNextPage {
-			return nil, fmt.Errorf("read review threads of PR #%d in %s: a thread on %s has more than 100 comments",
-				number, repo, n.Path)
+			return nil, fmt.Errorf("read review threads of PR #%d in %s: a thread on %s has more than %d comments",
+				number, repo, n.Path, ReviewThreadMaxComments)
 		}
 		thread := ReviewThread{ID: n.ID, Path: n.Path, Resolved: n.IsResolved}
 		if n.Line != nil {

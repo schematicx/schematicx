@@ -446,7 +446,10 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 		Text    string `json:"text"`
 		Resolve bool   `json:"resolve"`
 	}
-	_ = json.Unmarshal(args, &in)
+	if err := json.Unmarshal(args, &in); err != nil {
+		return refused("answer_thread: the arguments are malformed; it takes {\"thread\": string, \"text\": string, " +
+			"\"resolve\": boolean}: " + err.Error()), nil
+	}
 	if strings.TrimSpace(in.Thread) == "" {
 		return refused("answer_thread: the thread is empty; it takes {\"thread\": string, \"text\": string}."), nil
 	}
@@ -477,6 +480,10 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	if pr.State != "open" {
 		return refused(fmt.Sprintf("answer_thread: pull request #%d is closed.", number)), nil
 	}
+	// Held from the read of the thread to the recorded answer, so an overlapping retry cannot post it twice; the key is
+	// apart from the work item's own lock, which addRunEntry takes.
+	unlock := s.runner.lockRef("answer_thread " + in.Thread)
+	defer unlock()
 	threads, err := s.runner.Pulls.ReviewThreads(ctx, s.run.Repo, number)
 	if err != nil {
 		return refused("answer_thread could not reach GitHub: " + firstLine(err.Error(), err)), nil
@@ -503,22 +510,21 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 			"whether the last comment of the review thread on %s is its own answer; call it again later.",
 			threadPlace(thread))), nil
 	}
+	data := CommentData{PR: number, Text: in.Text, Thread: threadPlace(thread)}
+	if !answered && len(thread.Comments) >= github.ReviewThreadMaxComments {
+		return refused(fmt.Sprintf("answer_thread: the review thread on %s has %d comments; another would make "+
+			"its threads unreadable, as at most %d comments of a thread are read.", threadPlace(thread),
+			len(thread.Comments), github.ReviewThreadMaxComments)), nil
+	}
 	if !answered {
 		// A reply GitHub may already hold must reach the history even when the agent's call is canceled meanwhile.
 		ctx = context.WithoutCancel(ctx)
 		if err := s.runner.Pulls.ReplyToReviewThread(ctx, thread.ID, body); err != nil {
 			return refused("answer_thread could not reach GitHub: " + firstLine(err.Error(), err)), nil
 		}
-		at := s.runner.now()
-		entry, err := NewEntry(KindComment, CommentData{
-			PR: number, Text: in.Text, At: formatTime(at), Thread: threadPlace(thread),
-		}, at)
-		if err != nil {
-			return ToolResult{}, fmt.Errorf("record answer on PR #%d of run %d: %w", number, s.run.ID, err)
-		}
-		if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, s.run.spawnAgent()); err != nil {
-			return ToolResult{}, fmt.Errorf("record answer on PR #%d of run %d: %w", number, s.run.ID, err)
-		}
+	}
+	if err := s.recordAnswer(ctx, data, !answered); err != nil {
+		return ToolResult{}, fmt.Errorf("record answer on PR #%d of run %d: %w", number, s.run.ID, err)
 	}
 	if !in.Resolve {
 		return ToolResult{Text: fmt.Sprintf("Answered the review thread on %s of pull request #%d.",
@@ -532,6 +538,31 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	}
 	return ToolResult{Text: fmt.Sprintf("Answered and resolved the review thread on %s of pull request #%d.",
 		threadPlace(thread), number)}, nil
+}
+
+// recordAnswer adds a comment entry for data to the run. Unless posted, it adds none when the run already holds one
+// for the same text in the same thread: a retry then records an answer whose posting the earlier call lost.
+func (s ToolSet) recordAnswer(ctx context.Context, data CommentData, posted bool) error {
+	if !posted {
+		entries, err := s.runner.Store.RunEntries(ctx, s.run.ID)
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			var c CommentData
+			if e.Kind == KindComment && json.Unmarshal(e.Data, &c) == nil && c.Thread == data.Thread &&
+				c.Text == data.Text {
+				return nil
+			}
+		}
+	}
+	at := s.runner.now()
+	data.At = formatTime(at)
+	entry, err := NewEntry(KindComment, data, at)
+	if err != nil {
+		return err
+	}
+	return s.runner.addRunEntry(ctx, s.run.ID, workitem.Ref(s.run.Letter, s.run.Number), entry, s.run.spawnAgent())
 }
 
 // alreadyAnswered reports whether thread's last comment is body by the token's login, so a retry posts it only once.
