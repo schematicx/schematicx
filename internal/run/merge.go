@@ -143,8 +143,8 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 			reqCtx = s.githubCtx(ctx)
 			trust = s.runner.Trust.Resolved(reqCtx)
 		}
-		approved, changesRequested := verdictOf(reviews, pr.HeadSHA, trust.Trusted, trust.TokenLogin())
-		if changesRequested {
+		verdict := verdictOf(reviews, pr.HeadSHA, trust.Trusted, trust.TokenLogin())
+		if verdict == changesRequestedAtHead {
 			return mergeRefused(fmt.Sprintf("a person requested changes on pull request #%d, so it is not approved",
 				number)), nil
 		}
@@ -159,8 +159,14 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 			return mergeRefused(fmt.Sprintf("a trusted reviewer left review threads to answer on pull request #%d: %s",
 				number, threadNames(open))), nil
 		}
-		if !approved {
-			return s.holdForApproval(ctx, number), nil
+		// The head passed a factory review, so a request on an older commit waits for that reviewer's new review.
+		if verdict == changesRequestedEarlier {
+			return s.holdForApproval(ctx, number, fmt.Sprintf("Pull request #%d has changes requested on an older "+
+				"commit and needs a new review of its head commit", number)), nil
+		}
+		if verdict != approvedAtHead {
+			return s.holdForApproval(ctx, number, fmt.Sprintf("Pull request #%d needs a person's approval at its head "+
+				"commit", number)), nil
 		}
 		// An unknown login counts nobody as the factory itself, so a listed token owner's own approval would pass.
 		if trust.TokenLogin() == "" {
@@ -438,9 +444,9 @@ func (s ToolSet) holdForAPerson(why string) ToolResult {
 		"another tool call")
 }
 
-// holdForApproval ends the run held until a trusted person approves PR number at its head, its exit the station
-// itself, so a new run there calls merge_pr again once the approval is in.
-func (s ToolSet) holdForApproval(ctx context.Context, number int) ToolResult {
+// holdForApproval ends the run held until a trusted person approves PR number at its head, as why says it is not, its
+// exit the station itself, so a new run there calls merge_pr again once the approval is in.
+func (s ToolSet) holdForApproval(ctx context.Context, number int, why string) ToolResult {
 	// A spawned run's end goes back to its spawner and never holds the work item, so nothing would bring merge back.
 	if s.run.Spawner != nil {
 		return mergeRefused(fmt.Sprintf("Pull request #%d needs a person's approval at its head commit; nothing was "+
@@ -451,7 +457,6 @@ func (s ToolSet) holdForApproval(ctx context.Context, number int) ToolResult {
 	if !ok {
 		return runEnded
 	}
-	why := fmt.Sprintf("Pull request #%d needs a person's approval at its head commit", number)
 	f := Finish{
 		Summary: withNextLine(s.withHandoff(ctx, why+"; it merges once a person approves it on GitHub."), s.station.Name),
 		Short:   "waits for a person's approval", Next: s.station.Name, HoldFor: WaitPersonApproval,
