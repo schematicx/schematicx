@@ -6,8 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/go-cmp/cmp"
-
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/run"
 )
@@ -18,8 +16,6 @@ const (
 	depthRefusal   = "Not spawned: spawns go at most 2 levels deep, and you are a spawn at depth 2."
 	waitingRefusal = "Not spawned: at most 4 spawns may wait at once per agent."
 	totalRefusal   = "Not spawned: an agent may make at most 12 spawns in all."
-	reviewRefusal  = "Not spawned: an agent may spawn review at most 4 times. Call finish with outcome failed and say " +
-		"in the summary why the review still fails."
 )
 
 // spawnCall is a fake claude line that spawns at station with title, writing the answer to out when out is not "".
@@ -175,17 +171,14 @@ func withReviewSpawns(t *testing.T, f fixture) {
 	)
 }
 
-func TestSpawn_RefusesTheFifthSpawnOfAReviewStationButNotOfAnother(t *testing.T) {
-	// Given G-1 at build, whose agent spawns four reviews and waits, then a fifth review and four implements and waits,
-	// then a fifth implement
+func TestSpawn_AcceptsAFifthSpawnOfAReviewStation(t *testing.T) {
+	// Given G-1 at build, whose agent spawns four reviews and waits, then a fifth review
 	f := newFixture(t, "")
 	withReviewSpawns(t, f)
-	dir := t.TempDir()
-	fifthReview, fifthImplement := filepath.Join(dir, "review"), filepath.Join(dir, "implement")
+	fifthReview := filepath.Join(t.TempDir(), "review")
 	turnsClaude(t,
 		spawnCalls("review", 4)+"\ntool wait '{}'",
-		spawnCall("review", "Part 5", fifthReview)+"\n"+spawnCalls("implement", 4)+"\ntool wait '{}'",
-		spawnCall("implement", "Part 5", fifthImplement)+"\nfinish_ok",
+		spawnCall("review", "Part 5", fifthReview)+"\nfinish_ok",
 	)
 
 	// When the runner runs once
@@ -193,27 +186,25 @@ func TestSpawn_RefusesTheFifthSpawnOfAReviewStationButNotOfAnother(t *testing.T)
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then the fifth review is refused and the fifth implement accepted
-	wantAnswer(t, "fifth review", fifthReview, reviewRefusal)
-	wantAnswer(t, "fifth implement", fifthImplement, "")
-	got := []int{runsAt(t, f, "review"), runsAt(t, f, "implement")}
-	if diff := cmp.Diff([]int{4, 5}, got); diff != "" {
-		t.Errorf("review and implement runs (-want +got):\n%s", diff)
+	// Then the fifth review is accepted and five review runs are stored
+	wantAnswer(t, "fifth review", fifthReview, "")
+	if n := runsAt(t, f, "review"); n != 5 {
+		t.Errorf("review runs = %d, want 5", n)
 	}
 }
 
 func TestSpawn_RefusesWithTheFirstLimitThatAppliesInOrder(t *testing.T) {
-	// Given G-1 at build, whose agent has spawned four reviews and eight implements, the last four uncollected, then
-	// spawns a review, waits and spawns a review again
+	// Given G-1 at build, whose agent has spawned twelve implements, the last four uncollected, then spawns an
+	// implement, waits and spawns an implement again
 	f := newFixture(t, "")
 	withReviewSpawns(t, f)
 	dir := t.TempDir()
 	waiting, total := filepath.Join(dir, "waiting"), filepath.Join(dir, "total")
 	turnsClaude(t,
-		spawnCalls("review", 4)+"\ntool wait '{}'",
 		spawnCalls("implement", 4)+"\ntool wait '{}'",
-		spawnCalls("implement", 4)+"\n"+spawnCall("review", "Part 5", waiting)+"\ntool wait '{}'",
-		spawnCall("review", "Part 5", total)+"\nfinish_ok",
+		spawnCalls("implement", 4)+"\ntool wait '{}'",
+		spawnCalls("implement", 4)+"\n"+spawnCall("implement", "Part 13", waiting)+"\ntool wait '{}'",
+		spawnCall("implement", "Part 13", total)+"\nfinish_ok",
 	)
 
 	// When the runner runs once
@@ -221,8 +212,106 @@ func TestSpawn_RefusesWithTheFirstLimitThatAppliesInOrder(t *testing.T) {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then with four waiting, twelve in all and four reviews the refusal is the waiting limit's, and once collected it
-	// is the total limit's
+	// Then with four waiting and twelve in all the refusal is the waiting limit's, and once collected it is the total
+	// limit's
 	wantAnswer(t, "spawn with four waiting", waiting, waitingRefusal)
 	wantAnswer(t, "spawn after the collect", total, totalRefusal)
+}
+
+func TestSpawn_AcceptsAReviewAfterTwelveOtherSpawns(t *testing.T) {
+	// Given G-1 at build, whose agent spawns four implements and waits three times over, then spawns a review
+	f := newFixture(t, "")
+	withReviewSpawns(t, f)
+	review := filepath.Join(t.TempDir(), "review")
+	turnsClaude(t,
+		spawnCalls("implement", 4)+"\ntool wait '{}'",
+		spawnCalls("implement", 4)+"\ntool wait '{}'",
+		spawnCalls("implement", 4)+"\ntool wait '{}'",
+		spawnCall("review", "Review", review)+"\nfinish_ok",
+	)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the review is accepted and a review run is stored
+	wantAnswer(t, "review after twelve implements", review, "")
+	if n := runsAt(t, f, "review"); n != 1 {
+		t.Errorf("review runs = %d, want 1", n)
+	}
+}
+
+func TestSpawn_RefusesTheThirteenthOtherSpawnWhateverTheReviews(t *testing.T) {
+	// Given G-1 at build, whose agent spawns four reviews and waits, then four implements and waits three times over,
+	// then spawns a thirteenth implement
+	f := newFixture(t, "")
+	withReviewSpawns(t, f)
+	thirteenth := filepath.Join(t.TempDir(), "thirteenth")
+	turnsClaude(t,
+		spawnCalls("review", 4)+"\ntool wait '{}'",
+		spawnCalls("implement", 4)+"\ntool wait '{}'",
+		spawnCalls("implement", 4)+"\ntool wait '{}'",
+		spawnCalls("implement", 4)+"\ntool wait '{}'",
+		spawnCall("implement", "Part 13", thirteenth)+"\nfinish_ok",
+	)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the thirteenth implement is refused by the total limit and twelve implement runs are stored
+	wantAnswer(t, "thirteenth implement", thirteenth, totalRefusal)
+	if n := runsAt(t, f, "implement"); n != 12 {
+		t.Errorf("implement runs = %d, want 12", n)
+	}
+}
+
+func TestSpawn_RefusesAReviewSpawnAtDepthTwo(t *testing.T) {
+	// Given G-1 at build, which spawns a plan agent; the plan agent spawns a check agent, which tries to spawn a review
+	f := newFixture(t, "")
+	withStations(t, f,
+		definition.Station{Name: "build", Next: to(run.End), Spawns: []string{"plan"}},
+		definition.Station{Name: "plan", Next: to(run.End), Spawns: []string{"check"}},
+		definition.Station{Name: "check", Next: to(run.End), Spawns: []string{"review"}},
+		definition.Station{Name: "review", Next: to(run.End), Tools: []definition.Tool{{Name: "read_pr"}}},
+	)
+	depthTwo := filepath.Join(t.TempDir(), "depth2")
+	spawningClaude(t, spawnCall("plan", "Plan", "")+"\nfinish_ok", `case "$prompt" in
+*'At station plan.'*) `+spawnCall("check", "Check", "")+`
+finish_ok ;;
+*) `+spawnCall("review", "Review", depthTwo)+`
+finish_ok ;;
+esac`)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the depth-2 spawn's review is refused naming depth 2 and no review run is stored
+	wantAnswer(t, "depth-2 review", depthTwo, depthRefusal)
+	if n := runsAt(t, f, "review"); n != 0 {
+		t.Errorf("review runs = %d, want 0", n)
+	}
+}
+
+func TestSpawn_RefusesAFifthWaitingReview(t *testing.T) {
+	// Given G-1 at build, whose agent spawns four reviews and, without waiting, a fifth
+	f := newFixture(t, "")
+	withReviewSpawns(t, f)
+	fifth := filepath.Join(t.TempDir(), "fifth")
+	turnsClaude(t, spawnCalls("review", 4)+"\n"+spawnCall("review", "Part 5", fifth)+"\nfinish_ok")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the fifth review is refused by the waiting limit and four review runs are stored
+	wantAnswer(t, "fifth waiting review", fifth, waitingRefusal)
+	if n := runsAt(t, f, "review"); n != 4 {
+		t.Errorf("review runs = %d, want 4", n)
+	}
 }

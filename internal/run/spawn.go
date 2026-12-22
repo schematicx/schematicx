@@ -111,33 +111,55 @@ const (
 	maxSpawnDepth     = 2
 	maxWaitingSpawns  = 4
 	maxSpawnsPerAgent = 12
-	// maxReviewSpawns stops a build–review loop that never ends.
-	maxReviewSpawns = 4
 )
 
 // spawnLimit is the refusal of the run sr spawning at station when a spawn limit stops it, checked in the order depth,
-// waiting spawns, spawns in all and spawns of a review station; "" when none does. The caller holds the work item's
+// waiting spawns (reviews included) and spawns in all; "" when none does. Spawns at review stations count toward
+// neither the total nor a limit of their own, so a long review loop never runs out. The caller holds the work item's
 // lock, so no spawn lands between the count and the insert.
 func (r *Runner) spawnLimit(ctx context.Context, sr StationRun, station string) (string, error) {
 	if sr.Depth >= maxSpawnDepth {
 		return fmt.Sprintf("Not spawned: spawns go at most %d levels deep, and you are a spawn at depth %d.",
 			maxSpawnDepth, sr.Depth), nil
 	}
-	tally, err := r.Store.SpawnTally(ctx, sr.ID, station)
+	tally, err := r.Store.SpawnTally(ctx, sr.ID)
 	if err != nil {
 		return "", err
 	}
-	_, target, _ := r.findStation(sr.Factory, station)
-	switch {
-	case tally.Uncollected >= maxWaitingSpawns:
+	if tally.Uncollected >= maxWaitingSpawns {
 		return fmt.Sprintf("Not spawned: at most %d spawns may wait at once per agent.", maxWaitingSpawns), nil
-	case tally.Total >= maxSpawnsPerAgent:
+	}
+	isReview := r.reviewStations(sr.Factory)
+	if isReview[station] {
+		return "", nil
+	}
+	others := 0
+	for name, n := range tally.ByStation {
+		if !isReview[name] {
+			others += n
+		}
+	}
+	if others >= maxSpawnsPerAgent {
 		return fmt.Sprintf("Not spawned: an agent may make at most %d spawns in all.", maxSpawnsPerAgent), nil
-	case target.IsReviewStation() && tally.AtStation >= maxReviewSpawns:
-		return fmt.Sprintf("Not spawned: an agent may spawn %s at most %d times. Call finish with outcome failed and "+
-			"say in the summary why the review still fails.", station, maxReviewSpawns), nil
 	}
 	return "", nil
+}
+
+// reviewStations is the set of factory's review stations in one read of the definition, so a reload cannot mix two
+// definitions in one spawn decision.
+func (r *Runner) reviewStations(factory string) map[string]bool {
+	review := map[string]bool{}
+	for _, f := range r.Definition.Current().Factories {
+		if f.Key != factory {
+			continue
+		}
+		for _, st := range f.Stations {
+			if st.IsReviewStation() {
+				review[st.Name] = true
+			}
+		}
+	}
+	return review
 }
 
 const (

@@ -370,12 +370,11 @@ type QueuedSpawn struct {
 	Depth     int
 }
 
-// SpawnTally counts the spawns of every run of one agent: those whose results are not collected yet, all of them, and
-// those at one station.
+// SpawnTally counts the spawns of every run of one agent: those whose results are not collected yet, and all of them
+// by station.
 type SpawnTally struct {
 	Uncollected int
-	Total       int
-	AtStation   int
+	ByStation   map[string]int
 }
 
 // Spawn is a spawned run of an agent: its station and number, the local branch it works on, "" for a read-only spawn

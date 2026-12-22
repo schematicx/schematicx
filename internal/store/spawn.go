@@ -128,15 +128,18 @@ func (s *Store) ListSpawns(ctx context.Context, runID int64) ([]run.Spawn, error
 }
 
 // SpawnTally counts the spawns of every run of the agent of run runID (its work item, station and agent number): those
-// not collected yet, all of them, and those at station. Recreates RunQueries.spawnTally of the old engine at 723c29a5.
-func (s *Store) SpawnTally(ctx context.Context, runID int64, station string) (run.SpawnTally, error) {
-	row, err := New(s.reader).SpawnTally(ctx, SpawnTallyParams{Station: station, RunID: runID})
+// not collected yet, and those at each station. Recreates RunQueries.spawnTally of the old engine at 723c29a5.
+func (s *Store) SpawnTally(ctx context.Context, runID int64) (run.SpawnTally, error) {
+	rows, err := New(s.reader).SpawnTally(ctx, runID)
 	if err != nil {
 		return run.SpawnTally{}, fmt.Errorf("tally spawns of run %d's agent: %w", runID, err)
 	}
-	return run.SpawnTally{
-		Uncollected: int(row.Uncollected), Total: int(row.Total), AtStation: int(row.AtStation),
-	}, nil
+	tally := run.SpawnTally{ByStation: map[string]int{}}
+	for _, row := range rows {
+		tally.Uncollected += int(row.Uncollected)
+		tally.ByStation[row.Station] = int(row.Spawned)
+	}
+	return tally, nil
 }
 
 // CountUncollectedSpawns returns how many spawns of the agent of run runID, made in any of its runs, are not collected.

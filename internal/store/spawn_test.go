@@ -310,19 +310,20 @@ func TestSpawnTally_CountsTheSpawnsOfEveryRunOfTheAgentButNotThoseOfItsSpawns(t 
 	}
 	spawn(second, "review")
 
-	// When tallying the spawns at review of the retry's agent
-	got, err := s.SpawnTally(t.Context(), second, "review")
+	// When tallying the spawns of the retry's agent
+	got, err := s.SpawnTally(t.Context(), second)
 	if err != nil {
 		t.Fatalf("tally: %v", err)
 	}
 
-	// Then the agent has four uncollected spawns, four in all and three at review
-	if diff := cmp.Diff(run.SpawnTally{Uncollected: 4, Total: 4, AtStation: 3}, got); diff != "" {
+	// Then the agent has four uncollected spawns: three at review and one at docs
+	want := run.SpawnTally{Uncollected: 4, ByStation: map[string]int{"review": 3, "docs": 1}}
+	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("tally (-want +got):\n%s", diff)
 	}
 }
 
-func TestSpawnTally_CountsCollectedSpawnsInTheTotalOnly(t *testing.T) {
+func TestSpawnTally_CountsCollectedSpawnsByStationButNotAsUncollected(t *testing.T) {
 	// Given a spawner whose two review spawns ended and were collected
 	s := openRunStore(t)
 	spawner, first, second := spawnerWithTwoSpawns(t, s)
@@ -335,14 +336,14 @@ func TestSpawnTally_CountsCollectedSpawnsInTheTotalOnly(t *testing.T) {
 		t.Fatalf("collect: %v", err)
 	}
 
-	// When tallying its spawns at review
-	got, err := s.SpawnTally(t.Context(), spawner, "review")
+	// When tallying its spawns
+	got, err := s.SpawnTally(t.Context(), spawner)
 	if err != nil {
 		t.Fatalf("tally: %v", err)
 	}
 
-	// Then none is uncollected, and both count in all and at review
-	if diff := cmp.Diff(run.SpawnTally{Total: 2, AtStation: 2}, got); diff != "" {
+	// Then none is uncollected, and both count at review
+	if diff := cmp.Diff(run.SpawnTally{ByStation: map[string]int{"review": 2}}, got); diff != "" {
 		t.Errorf("tally (-want +got):\n%s", diff)
 	}
 }
