@@ -233,8 +233,10 @@ run held for `pr_settled` as for running checks, its finish short `waits for mer
 which also prompts GitHub to work it out, and the hold settles with `{ event: "settled" }` once GitHub reports it, or
 with `{ event: "settled", unreported: true }` once it has lasted 10 minutes. The next `merge_pr` merges or refuses as the
 other gates say; finding it unknown again, it holds again after an answered hold, so each hold has its own 10 minutes,
-and fails the run after an unreported one, saying GitHub never reported whether the PR can merge. `pr_settled` is the engine's own hold for GitHub not having finished with the PR's head, not a `waits_for` a
-station can set. A whole `merge_pr` call answers within 4 minutes: every exchange with GitHub it makes, each page of a
+and fails the run after an unreported one, saying GitHub never reported whether the PR can merge.
+
+`pr_settled` is the engine's own hold for GitHub not having finished with the PR's head, not a `waits_for` a station
+can set. A whole `merge_pr` call answers within 4 minutes: every exchange with GitHub it makes, each page of a
 listing included, gives up after 20 seconds of its own, and no merge retry starts that the budget cannot hold. The `check` in `.factory/repo.yaml`
 is stored only; the engine does not run it.
 
