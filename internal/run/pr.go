@@ -76,6 +76,8 @@ type Trust interface {
 	IsOwnComment(author, body string) bool
 	// Resolved is the trust with the token's login read once now with ctx, so its lookups ask GitHub nothing more.
 	Resolved(ctx context.Context) *github.Trust
+	// CurrentLogin reads the token's login from GitHub now, even when one is kept; "" while it is unknown.
+	CurrentLogin(ctx context.Context) string
 }
 
 const openPRName = "open_pr"
@@ -566,8 +568,8 @@ func (s ToolSet) recordAnswer(ctx context.Context, data CommentData, posted bool
 }
 
 // alreadyAnswered reports whether thread's last comment is body by the token's login, so a retry posts it only once.
-// The login is read afresh when the body matches, and known is false while it stays unknown: posting then could
-// duplicate the answer.
+// The login is read from GitHub again when the body matches, and known is false while it stays unknown: posting
+// then could duplicate the answer.
 func (s ToolSet) alreadyAnswered(ctx context.Context, thread github.ReviewThread, body string) (answered, known bool) {
 	if s.runner.Trust == nil || len(thread.Comments) == 0 {
 		return false, true
@@ -576,7 +578,7 @@ func (s ToolSet) alreadyAnswered(ctx context.Context, thread github.ReviewThread
 	if strings.TrimRight(last.Body, " \t\r\n") != strings.TrimRight(body, " \t\r\n") {
 		return false, true
 	}
-	login := s.runner.Trust.Resolved(ctx).TokenLogin()
+	login := s.runner.Trust.CurrentLogin(ctx)
 	if login == "" {
 		return false, false
 	}

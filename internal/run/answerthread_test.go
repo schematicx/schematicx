@@ -26,6 +26,8 @@ type answerThreadGitHub struct {
 	state       string
 	merged      bool
 	failResolve bool
+	// viewer is the token's login GitHub answers, and the author of each reply; "" answers factory-bot.
+	viewer string
 
 	mu       sync.Mutex
 	threads  map[float64][]answerThread
@@ -86,6 +88,12 @@ func (g *answerThreadGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			g.reply(w, in.Variables.Thread, in.Variables.Body)
 			return
 		}
+		if strings.Contains(in.Query, "viewer") {
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"viewer": map[string]any{
+				"login": g.author(),
+			}}})
+			return
+		}
 		if strings.Contains(in.Query, "resolveReviewThread") {
 			g.resolve(w, in.Variables.Thread)
 			return
@@ -102,7 +110,7 @@ func (g *answerThreadGitHub) reply(w http.ResponseWriter, threadID, body string)
 			if t.id == threadID {
 				thread := &g.threads[number][i]
 				thread.comments = append(thread.comments, map[string]any{
-					"id": "R", "author": map[string]any{"login": "factory-bot"}, "body": body,
+					"id": "R", "author": map[string]any{"login": g.author()}, "body": body,
 				})
 				g.replies = append(g.replies, answerReply{Thread: threadID, Body: body})
 				_, _ = w.Write([]byte(`{"data":{"addPullRequestReviewThreadReply":{"comment":{"id":"R"}}}}`))
@@ -111,6 +119,19 @@ func (g *answerThreadGitHub) reply(w http.ResponseWriter, threadID, body string)
 		}
 	}
 	_, _ = w.Write([]byte(`{"data":null,"errors":[{"message":"Could not resolve to a node"}]}`))
+}
+
+func (g *answerThreadGitHub) author() string {
+	if g.viewer == "" {
+		return "factory-bot"
+	}
+	return g.viewer
+}
+
+func (g *answerThreadGitHub) setViewer(login string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.viewer = login
 }
 
 func (g *answerThreadGitHub) resolve(w http.ResponseWriter, threadID string) {
@@ -457,6 +478,8 @@ func (s staleLoginTrust) Resolved(context.Context) *github.Trust {
 	return github.NewTrust(s.fresh, []string{"alice"})
 }
 
+func (s staleLoginTrust) CurrentLogin(context.Context) string { return s.fresh }
+
 func TestAnswerThread_PostsOnceWhenTheKeptLoginReadFailedAndAFreshReadNamesIt(t *testing.T) {
 	// Given an open PR #12 with the review thread PRRT_1, and a token login whose kept read failed but reads again
 	gh := newAnswerThreadGitHub("open", false)
@@ -606,5 +629,34 @@ func TestAnswerThread_RecordsAnAnswerAnotherThreadAtTheSamePlaceHoldsTooWhenGitH
 	}
 	if diff := cmp.Diff(want, commentEntries(t, f)); diff != "" {
 		t.Errorf("comment entries (-want +got):\n%s", diff)
+	}
+}
+
+func TestAnswerThread_PostsOnceWhenTheTokensAccountChangedSinceItsLoginWasRead(t *testing.T) {
+	// Given a token trust that read the login bot-a, and the token's account then switched to bot-b without a 401
+	gh := newAnswerThreadGitHub("open", false)
+	gh.setViewer("bot-a")
+	f := answerThreadFixture(t, gh)
+	client, ok := f.runner.Pulls.(*github.Client)
+	if !ok {
+		t.Fatalf("Pulls is %T, want *github.Client", f.runner.Pulls)
+	}
+	f.runner.Trust = github.NewTokenTrust(t.Context(), client, []string{"alice"})
+	if login := f.runner.Trust.TokenLogin(); login != "bot-a" {
+		t.Fatalf("token login = %q, want bot-a", login)
+	}
+	gh.setViewer("bot-b")
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_1 twice with the same text
+	args := threadArgs(t, "PRRT_1", "Renamed it.")
+	answer := answerThreadRun(t, f, args, args)
+
+	// Then the second answer is a success and one reply is posted in total
+	if answer.IsError {
+		t.Errorf("answer = %+v, want a non-error", answer)
+	}
+	if replies, _ := gh.posted(); len(replies) != 1 {
+		t.Errorf("replies = %+v, want one", replies)
 	}
 }
