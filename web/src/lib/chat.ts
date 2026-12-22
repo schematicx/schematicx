@@ -26,7 +26,7 @@ export type Entry =
   | { kind: "tools"; key: string; seq: number; steps: ToolStep[]; state: "running" | "done" | "stopped"; startedAt: number; endedAt: number; reason?: string };
 
 // working: a turn is open. waiting: the last turn ended. failed: the last turn broke.
-export type Phase = "working" | "waiting" | "failed";
+type Phase = "working" | "waiting" | "failed";
 
 export interface Transcript {
   entries: Entry[];
@@ -43,17 +43,17 @@ const pull = (value: unknown): number | undefined => (typeof value === "number" 
 
 // The result a step shows, from the stream parser's summary of what the tool returned.
 function resultOf(payload: Record<string, unknown>): { result: string; failed: boolean } {
-  if (payload.failed === true) return { result: "failed", failed: true };
-  const lines = typeof payload.lines === "number" ? payload.lines : 0;
+  if (payload['failed'] === true) return { result: "failed", failed: true };
+  const lines = typeof payload['lines'] === "number" ? payload['lines'] : 0;
   return { result: lines === 0 ? "ok" : lines === 1 ? "1 line" : `${lines} lines`, failed: false };
 }
 
 function subissueLine(payload: Record<string, unknown>): string | null {
-  const number = pull(payload.number);
-  const state = str(payload.state);
+  const number = pull(payload['number']);
+  const state = str(payload['state']);
   if (number === undefined || state === null) return null;
-  const title = cleanText(str(payload.title) ?? "");
-  const reason = cleanText(str(payload.reason) ?? "");
+  const title = cleanText(str(payload['title']) ?? "");
+  const reason = cleanText(str(payload['reason']) ?? "");
   const named = title ? `#${number} · ${title}` : `#${number}`;
   switch (state) {
     case "planned":
@@ -72,18 +72,25 @@ function subissueLine(payload: Record<string, unknown>): string | null {
 }
 
 function eventLine(payload: Record<string, unknown>, stationTitle: (name: string) => string): string | null {
-  const pr = pull(payload.pr);
-  switch (str(payload.kind)) {
+  const pr = pull(payload['pr']);
+  switch (str(payload['kind'])) {
     case "retried":
-      return `${payload.by === "service" ? "Agent" : "You"} retried ${cleanText(stationTitle(str(payload.station) ?? ""))}`;
+      return `${payload['by'] === "service" ? "Agent" : "You"} retried ${cleanText(stationTitle(str(payload['station']) ?? ""))}`;
     case "merged":
       return pr === undefined ? "You merged the PR" : `You merged PR #${pr}`;
     case "approved":
       return pr === undefined ? "You approved the PR" : `You approved PR #${pr}`;
     case "replied":
       return pr === undefined ? "You replied on the PR" : `You replied on PR #${pr}`;
+    case "changes_requested":
+      return pr === undefined ? "Changes requested on the PR" : `Changes requested on PR #${pr}`;
+    case "settled":
+      return pr === undefined ? "GitHub finished the checks on the PR" : `GitHub finished the checks on PR #${pr}`;
+    case "closed":
+      return pr === undefined ? "The PR was closed" : `PR #${pr} was closed`;
     case "issue_updated":
       return "Issue text updated from GitHub";
+    case null:
     default:
       return null;
   }
@@ -99,14 +106,14 @@ interface Handoff {
 
 // What the agent before handed this one: the station it came from, its summary and outcome, and one line per earlier agent.
 function handoffOf(payload: Record<string, unknown>, stationTitle: (name: string) => string): Handoff | null {
-  const from = str(payload.fromStation);
+  const from = str(payload['fromStation']);
   if (from === null) return null;
-  const outcome = cleanText(str(payload.outcome) ?? "");
-  const earlier = Array.isArray(payload.earlier) ? payload.earlier.filter((line): line is string => typeof line === "string").map(cleanText) : [];
+  const outcome = cleanText(str(payload['outcome']) ?? "");
+  const earlier = Array.isArray(payload['earlier']) ? payload['earlier'].filter((line): line is string => typeof line === "string").map(cleanText) : [];
   return {
     from: cleanText(stationTitle(from)),
-    at: typeof payload.at === "number" && payload.at > 0 ? payload.at : undefined,
-    summary: str(payload.summary) ?? "",
+    at: typeof payload['at'] === "number" && payload['at'] > 0 ? payload['at'] : undefined,
+    summary: str(payload['summary']) ?? "",
     ...(outcome === "" ? {} : { outcome }),
     earlier: earlier.filter((line) => line !== ""),
   };
@@ -135,11 +142,11 @@ export function transcriptOf(events: ChatEvent[], partials: Record<number, strin
     const { payload } = event;
     switch (event.type) {
       case "run": {
-        const number = pull(payload.number);
+        const number = pull(payload['number']);
         if (number === undefined) continue;
-        const at = typeof payload.startedAt === "number" ? payload.startedAt : event.at;
-        const provider = payload.provider === "codex" || payload.provider === "claude" ? payload.provider : undefined;
-        const model = typeof payload.model === "string" ? payload.model : undefined;
+        const at = typeof payload['startedAt'] === "number" ? payload['startedAt'] : event.at;
+        const provider = payload['provider'] === "codex" || payload['provider'] === "claude" ? payload['provider'] : undefined;
+        const model = typeof payload['model'] === "string" ? payload['model'] : undefined;
         entries.push({ kind: "run", key, seq: event.seq, number, at, ...(provider && { provider }), ...(model !== undefined && { model }) });
         work(event.at);
         break;
@@ -151,7 +158,7 @@ export function transcriptOf(events: ChatEvent[], partials: Record<number, strin
         break;
       }
       case "text": {
-        const markdown = str(payload.markdown);
+        const markdown = str(payload['markdown']);
         if (markdown === null) continue;
         entries.push({ kind: "agent", key, seq: event.seq, markdown, actions: pending });
         pending = [];
@@ -159,10 +166,10 @@ export function transcriptOf(events: ChatEvent[], partials: Record<number, strin
         break;
       }
       case "tool": {
-        const verb = str(payload.verb);
-        const target = str(payload.target);
+        const verb = str(payload['verb']);
+        const target = str(payload['target']);
         if (verb === null || target === null) continue;
-        const id = str(payload.id) ?? undefined;
+        const id = str(payload['id']) ?? undefined;
         const step: ToolStep = { verb: cleanText(verb), target: cleanText(target), ...(id === undefined ? {} : { id }) };
         if (id !== undefined) steps.set(id, step);
         const last = entries[entries.length - 1];
@@ -174,7 +181,7 @@ export function transcriptOf(events: ChatEvent[], partials: Record<number, strin
         break;
       }
       case "tool_result": {
-        const step = steps.get(str(payload.id) ?? "");
+        const step = steps.get(str(payload['id']) ?? "");
         if (step) {
           const { result, failed } = resultOf(payload);
           step.result = result;
@@ -190,16 +197,16 @@ export function transcriptOf(events: ChatEvent[], partials: Record<number, strin
         break;
       }
       case "user": {
-        const text = str(payload.text);
+        const text = str(payload['text']);
         if (text === null) continue;
-        entries.push({ kind: "mine", key, seq: event.seq, text, ...(payload.from === "service" ? { from: "service" as const } : {}) });
+        entries.push({ kind: "mine", key, seq: event.seq, text, ...(payload['from'] === "service" ? { from: "service" as const } : {}) });
         work(event.at);
         break;
       }
       case "event": {
-        if (str(payload.kind) === "pr_opened") {
-          const pr = pull(payload.pr);
-          const url = safePullUrl(payload.url);
+        if (str(payload['kind']) === "pr_opened") {
+          const pr = pull(payload['pr']);
+          const url = safePullUrl(payload['url']);
           if (pr !== undefined && url !== null) pending.push({ label: `Open PR #${pr}`, url });
           break;
         }
@@ -219,7 +226,7 @@ export function transcriptOf(events: ChatEvent[], partials: Record<number, strin
         phase = "waiting";
         break;
       case "failed": {
-        const reason = cleanText(str(payload.reason) ?? "") || "the run failed";
+        const reason = cleanText(str(payload['reason']) ?? "") || "the run failed";
         const partial = partials[event.seq] ?? "";
         if (partial !== "") entries.push({ kind: "agent", key: `${key}p`, seq: event.seq, markdown: partial, actions: [], partial: true });
         stopLastGroup(entries, reason);

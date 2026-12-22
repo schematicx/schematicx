@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useAppearance } from "../lib/useAppearance";
 import type { Appearance } from "../lib/theme";
 
@@ -19,7 +19,7 @@ export function AccountMenu() {
   useEffect(() => {
     if (!open) return;
     const away = (event: MouseEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
+      if (!(event.target instanceof Node && root.current?.contains(event.target))) setOpen(false);
     };
     document.addEventListener("mousedown", away);
     return () => document.removeEventListener("mousedown", away);
@@ -35,7 +35,7 @@ export function AccountMenu() {
     const items = [...(menu.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
     if (items.length === 0) return;
     event.preventDefault();
-    const at = items.indexOf(document.activeElement as HTMLElement);
+    const at = items.findIndex((item) => item === document.activeElement);
     items[(at + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
   };
 
@@ -51,8 +51,15 @@ export function AccountMenu() {
     setAppearance(value);
   };
 
+  const closeOnEscape = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || !open) return;
+    e.stopPropagation();
+    setOpen(false);
+    trigger.current?.focus();
+  };
+
   return (
-    <div className="account" role="presentation" ref={root} onBlur={leave} onKeyDown={(e) => e.key === "Escape" && open && (e.stopPropagation(), setOpen(false), trigger.current?.focus())}>
+    <div className="account" role="presentation" ref={root} onBlur={leave} onKeyDown={closeOnEscape}>
       <div className="account-row">
         <span className="avatar" data-testid="account-avatar" aria-hidden="true">
           {ACCOUNT_NAME.charAt(0)}

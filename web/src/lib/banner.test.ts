@@ -133,6 +133,7 @@ test.each([
   ["pr_merged", "Waiting for you to merge PR #12"],
   ["person_approval", "Waiting for you to approve PR #12"],
   ["person_reply", "Waiting for you to answer on PR #12"],
+  ["pr_settled", "Waiting for GitHub to finish the checks on PR #12"],
 ] as const)(
   "Given a work item held for GitHub's %s When choosing the banner Then it says what to do on the PR and links to it",
   (waitingFor, title) => {

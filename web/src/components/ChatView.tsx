@@ -108,7 +108,7 @@ export function ChatView({ workItem, station, agent, view, stationTitle, draft, 
   if (seen.live !== feed.live || seen.events !== feed.events.length) {
     setSeen({ live: feed.live, events: feed.events.length });
     const arrived = feed.events[seen.events];
-    if (seen.live !== "" && feed.live === "" && arrived?.type === "text" && typeof arrived.payload.markdown === "string") setHoldSeq(arrived.seq);
+    if (seen.live !== "" && feed.live === "" && arrived?.type === "text" && typeof arrived.payload['markdown'] === "string") setHoldSeq(arrived.seq);
   }
   const events = holdSeq === null ? feed.events : feed.events.filter((event) => event.seq <= holdSeq);
   const holding = holdSeq !== null;
@@ -127,6 +127,7 @@ export function ChatView({ workItem, station, agent, view, stationTitle, draft, 
   const section = useRef<HTMLElement>(null);
   const hintId = useId();
   const scroll = useChatScroll();
+  const { follow: followScroll, pin: pinScroll } = scroll;
 
   const waitingPr = workItem.waitingOn === "github" && view?.state === "waiting" ? workItem.waitingPr : undefined;
   const entries = waitingPr === undefined ? transcript.entries : withWaitingPr(transcript.entries, `Open PR #${waitingPr}`, pullUrl(workItem.repo, waitingPr));
@@ -157,11 +158,11 @@ export function ChatView({ workItem, station, agent, view, stationTitle, draft, 
 
   const scrollKey = `${entries.length}:${last?.kind === "tools" ? last.steps.length : 0}:${last?.kind === "tools" ? last.state : ""}:${phase}:${feed.live.length}:${expanded.size}:${pending ? 1 : 0}:${status.label}`;
   useLayoutEffect(() => {
-    scroll.follow();
-  }, [scrollKey]);
+    followScroll();
+  }, [scrollKey, followScroll]);
   useLayoutEffect(() => {
-    scroll.pin();
-  }, []);
+    pinScroll();
+  }, [pinScroll]);
 
   // Go takes a reply only from a person the agent asked, so the box is read-only otherwise.
   const canReply = stationState === "waiting" && feed.asked;
@@ -172,7 +173,7 @@ export function ChatView({ workItem, station, agent, view, stationTitle, draft, 
     focused.current = true;
     // Once, when the first poll shows the box; the control that opened the chat may have unmounted with the Overview.
     if (focusReply || document.activeElement === null || document.activeElement === document.body) reply.current?.focus();
-  }, [canReply]);
+  }, [canReply, focusReply]);
   const canSend = canReply && draft.trim() !== "";
   const latest = useRef({ draft, lastSeq: transcript.lastSeq, onDraft });
   latest.current = { draft, lastSeq: transcript.lastSeq, onDraft };
@@ -202,6 +203,7 @@ export function ChatView({ workItem, station, agent, view, stationTitle, draft, 
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // oxlint-disable-next-line typescript/no-deprecated -- Safari ends IME input with keyCode 229, not isComposing
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
     event.preventDefault();
     send();
@@ -357,7 +359,8 @@ function statusOf(i: StatusInput): Status {
     return { label: "The run stopped", meta: reason, failed: true };
   }
   if (i.waitingNow) {
-    const label = i.workItem.waitingOn === "github" ? "Waiting for you on GitHub" : "Your turn";
+    const onGithub = i.workItem.waitingFor === "pr_settled" ? "Waiting for GitHub" : "Waiting for you on GitHub";
+    const label = i.workItem.waitingOn === "github" ? onGithub : "Your turn";
     return { label, meta: "", failed: false };
   }
   if (i.runningNow) return { label: "Agent is working", meta: clock, failed: false };

@@ -41,8 +41,8 @@ export interface FinalStation {
 export interface StationView {
   state: StationState;
   runs?: number;
-  session?: string;
-  startedAt?: number;
+  session?: string | undefined;
+  startedAt?: number | undefined;
 }
 
 /** An agent's state; `queued` is a spawn waiting for a working slot. */
@@ -100,7 +100,7 @@ export interface WorkItem {
   /** The external tickets the work item stands for; empty for one started without an issue. */
   links: WorkItemLink[];
   /** The issue number; absent for a work item without an issue. */
-  number?: number;
+  number?: number | undefined;
   title: string;
   repo: string;
   /** Station names in route order, from the factory definition. */
@@ -115,8 +115,12 @@ export interface WorkItem {
   stations: Record<string, StationView>;
   waitingOn?: "person" | "github";
   /** What a work item held on GitHub waits for on `waitingPr`; absent when it is not held there. */
-  waitingFor?: "pr_merged" | "person_approval" | "person_reply";
+  waitingFor?: "pr_merged" | "person_approval" | "person_reply" | "pr_settled";
   waitingPr?: number;
+  /** The station of a spawned agent waiting for the person's reply; absent when none asks. */
+  askingStation?: string;
+  /** The number of the agent at `askingStation` that asks; absent when none asks. */
+  askingAgent?: number;
   question?: string;
   /** The number of the work item's code pull request. */
   pr?: number;

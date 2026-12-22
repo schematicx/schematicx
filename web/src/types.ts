@@ -46,7 +46,7 @@ export interface WorkItemWire {
   /** Who a work item held at its station waits on; absent unless it is held. */
   waitingOn?: "github";
   /** The held station's `waits_for` value. */
-  waitingFor?: "pr_merged" | "person_approval" | "person_reply";
+  waitingFor?: "pr_merged" | "person_approval" | "person_reply" | "pr_settled";
   /** The number of the PR a held work item waits on. */
   waitingPr?: number;
   /** The station of a spawned agent waiting for the person's reply while the work item runs on; absent otherwise. */
@@ -79,7 +79,7 @@ export interface WorkItemsResponse {
 }
 
 /** One tool call in a run's entries. */
-export interface ToolCallWire {
+interface ToolCallWire {
   name: string;
   arg: string;
   detail: string;
@@ -106,13 +106,13 @@ export type RunEntryWire =
   | { kind: "done"; at: string; text: string; outcome?: string; next: string }
   | { kind: "failed"; at: string; text: string }
   /** What a held work item waited for happened, and when the engine saw it; `pr` is the PR's number for a PR event. */
-  | { kind: "event"; event: "merged" | "approved" | "replied" | "issue_updated"; pr?: number; at: string }
+  | { kind: "event"; event: "merged" | "approved" | "replied" | "changes_requested" | "settled" | "closed" | "issue_updated"; pr?: number; at: string }
   /** What happened to sub-issue `number` of the work item's issue, and when. */
   | { kind: "subissue"; action: SubissueActionWire; number: number; title: string; at: string }
   /** The full text the agent posted as a comment on the work item's PR `pr`, and when. */
   | { kind: "comment"; pr: number; text: string; at: string };
 
-export type SubissueActionWire = "planned" | "started" | "merged" | "failed" | "skipped";
+type SubissueActionWire = "planned" | "started" | "merged" | "failed" | "skipped";
 
 /** The run of a work item's current station; times are UTC RFC 3339. */
 export interface RunWire {
@@ -166,6 +166,8 @@ export interface WorkItemDetailResponse extends WorkItemWire {
   agents: AgentWire[];
   /** How many of its spawns the latest run waits on and has not collected the results of, else 0. */
   waitingOnSpawns: number;
+  /** The number of the spawned agent at `askingStation` waiting for the person's reply; absent when none is. */
+  askingAgent?: number;
 }
 
 /** POST /api/work-items/{id}/agents/{station}/{number}/reply's request body. */
@@ -227,7 +229,7 @@ export interface UsageResponse {
   pullRequests: MergedPullRequestWire[];
 }
 
-export type ActivityKind = "merged" | "moved" | "need" | "fail";
+type ActivityKind = "merged" | "moved" | "need" | "fail";
 
 /** One event of GET /api/activity. */
 export interface ActivityEvent {
@@ -272,7 +274,7 @@ export interface FactoryWire {
 }
 
 /** An open pull request that edits a factory's definition. */
-export interface PendingEditWire {
+interface PendingEditWire {
   pullRequest: number;
   url: string;
 }

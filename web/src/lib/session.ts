@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { Api } from "../api";
 import type { TokenState } from "../components/TokenCard";
 
-export type Session =
+type Session =
   | { status: "loading" }
   | { status: "signed-in" }
   | { status: "signed-out"; token: TokenState; lockedMinutes?: number };
@@ -10,9 +10,9 @@ export type Session =
 export interface SessionControl {
   session: Session;
   /** Resolves with the token page's state after the attempt, or null once signed in. */
-  signIn(token: string): Promise<TokenState | null>;
+  signIn: (token: string) => Promise<TokenState | null>;
   /** Shows the token page again, for a session the server no longer accepts. */
-  signOut(): void;
+  signOut: () => void;
 }
 
 /** Asks the server for the session once, then signs in with a pasted token; a lock-out ends after its minutes. */

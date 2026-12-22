@@ -438,9 +438,9 @@ func TestRunOnce_GivesAStationWithOutcomesAHowToFinishSectionListingEachOutcomeA
 // Recreates the max_visits cases of FactoryToolsTest and the full-station case of FactoryToolsGuardsTest of the old
 // engine at 723c29a5.
 
-// limited is station name leading to next, entered at most maxVisits times.
-func limited(name string, next definition.Next, maxVisits int) definition.Station {
-	s := station(name, next)
+// limitedBuild is station build leading to next, entered at most maxVisits times.
+func limitedBuild(next definition.Next, maxVisits int) definition.Station {
+	s := station("build", next)
 	s.MaxVisits = maxVisits
 	return s
 }
@@ -449,7 +449,7 @@ func TestFinish_RefusesAnExitToAFullStationWhileAnotherExitIsOpen(t *testing.T) 
 	// Given G-1 at build of build (max_visits 1) → review, whose review leads to merge on pass and back to build on
 	// changes, and a review agent that asks for changes, then passes
 	f := newFixture(t, "")
-	withStations(t, f, limited("build", to("review"), 1),
+	withStations(t, f, limitedBuild(to("review"), 1),
 		station("review", definition.Next{Outcomes: map[string]string{"pass": "merge", "changes": "build"}}),
 		station("merge", to(run.End)))
 	out := filepath.Join(t.TempDir(), "answer")
@@ -472,7 +472,7 @@ func TestFinish_RefusesAnExitToAFullStationWhileAnotherExitIsOpen(t *testing.T) 
 		{Station: "review", Number: 1, Status: run.Done, Outcome: "pass", Next: "merge"},
 		{Station: "merge", Number: 1, Status: run.Done, Next: run.End},
 	}
-	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 }
@@ -480,7 +480,7 @@ func TestFinish_RefusesAnExitToAFullStationWhileAnotherExitIsOpen(t *testing.T) 
 func TestFinish_FailsTheRunWithLimitReachedWhenEveryExitIsFull(t *testing.T) {
 	// Given G-1 at build of build (max_visits 1) → review → build, and agents that finish at both
 	f := newFixture(t, "")
-	withStations(t, f, limited("build", to("review"), 1), station("review", to("build")))
+	withStations(t, f, limitedBuild(to("review"), 1), station("review", to("build")))
 	out := filepath.Join(t.TempDir(), "answer")
 	scriptedClaude(t, "finish_ok", `finish '{"summary":"Did it.","short":"did it"}' '`+out+"'")
 
@@ -504,7 +504,7 @@ func TestFinish_FailsTheRunWithLimitReachedWhenEveryExitIsFull(t *testing.T) {
 func TestRetry_GivesTheStationWhoseLimitFailedTheRunAFreshAllowance(t *testing.T) {
 	// Given G-1 whose review run failed with "Build limit reached" at build (max_visits 1) → review → build
 	f := newFixture(t, "")
-	withStations(t, f, limited("build", to("review"), 1), station("review", to("build")))
+	withStations(t, f, limitedBuild(to("review"), 1), station("review", to("build")))
 	scriptedClaude(t, "finish_ok", "finish_ok", "finish_ok", "exit 1")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
@@ -525,7 +525,7 @@ func TestRetry_GivesTheStationWhoseLimitFailedTheRunAFreshAllowance(t *testing.T
 		{Station: "review", Number: 1, Status: run.Done, Next: "build"},
 		{Station: "build", Number: 2, Status: run.Failed},
 	}
-	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 }
@@ -547,7 +547,7 @@ func TestFinish_NeverRefusesAStationWithoutMaxVisits(t *testing.T) {
 	}
 
 	// Then every run is done and G-1 reached merge after its fourth build
-	visits := visitsOf(t, f, "G", 1)
+	visits := visitsOf(t, f, 1)
 	for _, v := range visits {
 		if v.Status != run.Done {
 			t.Errorf("run %+v, want done", v)

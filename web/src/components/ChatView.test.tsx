@@ -6,6 +6,7 @@ import { POLL_INTERVAL_MS } from "../lib/useAnswer";
 import type { StationInfo, StationView, WorkItem } from "../issueTypes";
 import type { RunEntryWire, RunWire } from "../types";
 import { ChatView } from "./ChatView";
+import { settle } from "../test/settle";
 
 const SESSION = "11111111-2222-3333-4444-555555555555";
 const START = "2026-01-01T10:00:00Z";
@@ -24,11 +25,11 @@ class FakeAgent {
     this.entries = [...entries];
     const server = createApi(fetcher, () => ({ onopen: null, onmessage: null, onerror: null, close: () => {} }));
     this.api = {
-      getAgent: async (): Promise<AgentResult> =>
-        this.found ? { kind: "ok", run: { startedAt: START, elapsedSeconds: 0, provider: "claude", ...this.run, entries: [...this.entries] } } : { kind: "not-found" },
-      retryItem: async () => ({ ok: true }),
-      replyToAgent: server.replyToAgent,
-    } as unknown as Api;
+      ...server,
+      getAgent: (): Promise<AgentResult> =>
+        Promise.resolve(this.found ? { kind: "ok", run: { startedAt: START, elapsedSeconds: 0, provider: "claude", ...this.run, entries: [...this.entries] } } : { kind: "not-found" }),
+      retryItem: () => Promise.resolve({ ok: true }),
+    };
   }
   // Adds the entry and lets the next poll take it.
   async add(...entries: RunEntryWire[]) {
@@ -87,11 +88,11 @@ async function mount(options: Options = {}) {
     );
   }
   render(<Host />);
-  await act(async () => undefined);
+  await settle();
   return { agent, onDraft };
 }
 
-const composer = () => screen.getByLabelText("Reply") as HTMLTextAreaElement;
+const composer = () => screen.getByLabelText<HTMLTextAreaElement>("Reply");
 const pressEnter = () => fireEvent.keyDown(composer(), { key: "Enter" });
 const clickSend = () => fireEvent.click(screen.getByRole("button", { name: "Send" }));
 const error = () => document.querySelector(".chat-error")?.textContent;
@@ -100,7 +101,7 @@ const bubbles = () => Array.from(document.querySelectorAll(".chat-user-text")).m
 function deferredFetch() {
   let finish: (response: Response) => void = () => undefined;
   const fetcher = vi.fn<Fetcher>(() => new Promise<Response>((resolve) => (finish = resolve)));
-  return { fetcher, finish: (status: number) => act(async () => finish(new Response(null, { status }))) };
+  return { fetcher, finish: (status: number) => settle(() => finish(new Response(null, { status }))) };
 }
 
 beforeEach(() => {
@@ -162,7 +163,7 @@ describe("ChatView sending a reply", () => {
 
   it("Given a reply the server accepts When it is sent Then the text goes to the agent's reply endpoint and the composer is cleared", async () => {
     // Given
-    const fetcher = vi.fn<Fetcher>(async () => new Response(null, { status: 202 }));
+    const fetcher = vi.fn<Fetcher>(() => Promise.resolve(new Response(null, { status: 202 })));
     await mount({ draft: "  looks good  ", fetcher });
 
     // When
@@ -213,7 +214,7 @@ describe("ChatView composer", () => {
 
   it("Given a running agent When the chat is shown Then the box says a reply opens once the agent asks", async () => {
     // Given
-    const options: Options = { view: running, entries: ENTRIES_BY_STATE.running! };
+    const options: Options = { view: running, entries: ENTRIES_BY_STATE['running']! };
 
     // When
     await mount(options);
@@ -223,9 +224,9 @@ describe("ChatView composer", () => {
   });
 
   it.each([
-    ["running", running, ENTRIES_BY_STATE.running!],
-    ["finished", finished, ENTRIES_BY_STATE.done!],
-    ["failed", failed, ENTRIES_BY_STATE.failed!],
+    ["running", running, ENTRIES_BY_STATE['running']!],
+    ["finished", finished, ENTRIES_BY_STATE['done']!],
+    ["failed", failed, ENTRIES_BY_STATE['failed']!],
     ["waiting whose question has its reply", waiting, [ASKED, { kind: "reply", text: "Grid", at: START }]],
     ["waiting that asked nothing", waiting, []],
   ] as [string, StationView, RunEntryWire[]][])("Given a %s agent When the chat is shown Then the reply box is read-only and Send is disabled", async (_name, view, entries) => {
@@ -236,8 +237,8 @@ describe("ChatView composer", () => {
     await mount(options);
 
     // Then
-    expect((screen.getByLabelText("Reply") as HTMLTextAreaElement).readOnly).toBe(true);
-    expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Reply").readOnly).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled).toBe(true);
   });
 });
 
@@ -375,7 +376,7 @@ describe("ChatView polling", () => {
 
     // When
     render(<ChatView workItem={ticket} station={spec} agent={3} view={undefined} stationTitle={(n) => n} draft="" onDraft={() => undefined} api={agent.api} retryable />);
-    await act(async () => undefined);
+    await settle();
 
     // Then
     expect(screen.getByTestId("work-item-not-found")).toBeTruthy();

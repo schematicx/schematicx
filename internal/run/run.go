@@ -79,6 +79,8 @@ type Run struct {
 	Question string
 	// WaitsOnSpawns is set while the run waits, through wait, for the runs it spawned rather than for the person.
 	WaitsOnSpawns bool
+	// Replied is set while the run waits with the person's reply that the runner has not resumed it on yet.
+	Replied bool
 	// SpawnedBy is the agent that spawned the run, nil on the work item's main line; SpawnTitle is the part of the
 	// work it was given, and Depth is 0 on the main line and one above its spawner's for a spawned run.
 	SpawnedBy  *SpawnedBy
@@ -242,13 +244,16 @@ type ReplyData struct {
 	At   string `json:"at"`
 }
 
-// The kinds of event entry: what a held work item waited for happened, or, as a retried run's entry after its issue,
-// that the run works from issue text changed on GitHub since the run before.
+// The kinds of event entry: what a held work item waited for happened, its PR closed while its checks ran, or, as a
+// retried run's entry after its issue, that the run works from issue text changed on GitHub since the run before.
 const (
-	EventMerged       = "merged"
-	EventApproved     = "approved"
-	EventReplied      = "replied"
-	EventIssueUpdated = "issue_updated"
+	EventMerged           = "merged"
+	EventApproved         = "approved"
+	EventChangesRequested = "changes_requested"
+	EventReplied          = "replied"
+	EventSettled          = "settled"
+	EventClosed           = "closed"
+	EventIssueUpdated     = "issue_updated"
 )
 
 // EventData is an event entry's data: what happened that a held work item waited for, the PR it happened to, if any,
@@ -292,6 +297,11 @@ const WaitPRMerged = "pr_merged"
 // trusted person approves its PR's head commit or merges the PR.
 const WaitPersonApproval = "person_approval"
 
+// WaitPRSettled is the waits_for value merge_pr holds a work item with, once its agent's run ended, until GitHub has
+// finished with its PR's head: no check on it still runs. Engine-only, no station's waits_for; the hold's exit is the
+// station itself, so merge runs again.
+const WaitPRSettled = "pr_settled"
+
 // WaitPersonReply is the waits_for value of a station that holds a work item, once its agent finished, until a trusted
 // person replies on an unresolved review thread of its PR.
 const WaitPersonReply = "person_reply"
@@ -300,7 +310,7 @@ const WaitPersonReply = "person_reply"
 // value it does not know.
 func WaitingOn(waitFor string) string {
 	switch waitFor {
-	case WaitPRMerged, WaitPersonApproval, WaitPersonReply:
+	case WaitPRMerged, WaitPersonApproval, WaitPersonReply, WaitPRSettled:
 		return "github"
 	}
 	return ""

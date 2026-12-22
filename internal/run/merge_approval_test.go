@@ -1,6 +1,7 @@
 package run_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -191,7 +192,7 @@ func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhichThenMerges
 
 	// Then G-1 went back to implement under a new agent, and PR #5 merged pinned to abc
 	var implement []visit
-	for _, v := range visitsOf(t, f, "G", 1) {
+	for _, v := range visitsOf(t, f, 1) {
 		if v.Station == "implement" {
 			implement = append(implement, v)
 		}
@@ -204,5 +205,114 @@ func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhichThenMerges
 	}
 	if !strings.HasPrefix(answer.Content[0].Text, "Merged pull request #5") {
 		t.Errorf("answer = %+v, want the merge", answer)
+	}
+}
+
+func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhenATrustedPersonRequestsChanges(t *testing.T) {
+	// Given G-1 held at implement for a person's approval, and alice then requesting changes at its head abc
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	mergeRunOnce(t, f)
+	gh.setReviews(ghReview("alice", "CHANGES_REQUESTED", "abc"))
+
+	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.runner)
+	held, err := f.store.AgentRun(t.Context(), "G", 1, "implement", 1)
+	if err != nil {
+		t.Fatalf("read the held run: %v", err)
+	}
+	answer := mergeRunOnce(t, f)
+
+	// Then the held run ended with the changes_requested event of PR #5 and led back to implement under a second
+	// agent, whose merge_pr is refused for the requested changes
+	if len(held.Entries) == 0 || held.Entries[len(held.Entries)-1].Kind != run.KindEvent {
+		t.Fatalf("held run entries = %+v, want an event entry last", held.Entries)
+	}
+	var data map[string]any
+	if err := json.Unmarshal(held.Entries[len(held.Entries)-1].Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"event": "changes_requested", "pr": 5.0, "at": now.UTC().Format(time.RFC3339)}
+	if diff := cmp.Diff(want, data); diff != "" {
+		t.Errorf("event data (-want +got):\n%s", diff)
+	}
+	var implement []visit
+	for _, v := range visitsOf(t, f, 1) {
+		if v.Station == "implement" {
+			implement = append(implement, v)
+		}
+	}
+	if len(implement) != 2 || implement[0].Next != "implement" || implement[1].Number != 2 {
+		t.Errorf("implement visits = %+v, want the held one leading back to implement and a second agent", implement)
+	}
+	refusal := "a person requested changes on pull request #5, so it is not approved. Do not work around this."
+	if !answer.IsError || answer.Content[0].Text != refusal {
+		t.Errorf("answer = %+v, want the error %q", answer, refusal)
+	}
+	if asked := gh.mergesAsked(); len(asked) != 0 {
+		t.Errorf("merges asked = %v, want none", asked)
+	}
+}
+
+func TestCheckWaits_KeepsAPRHeldForApprovalWhenChangesAreRequestedByAnUntrustedLoginOrItsOwn(t *testing.T) {
+	tests := map[string]string{
+		"an untrusted login":    "mallory",
+		"the token's own login": "factory-bot",
+	}
+	for name, login := range tests {
+		t.Run(name, func(t *testing.T) {
+			// Given G-1 held at implement for a person's approval, and the case's login requesting changes at abc
+			f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+			mergeRunOnce(t, f)
+			before := visitsOf(t, f, 1)
+			gh.setReviews(ghReview(login, "CHANGES_REQUESTED", "abc"))
+
+			// When the runner checks the waits
+			checkWaits(t, f.runner)
+
+			// Then G-1 is still held at implement for the approval, with no new visit
+			d := detail(t, f.store)
+			if d.Item.Station != "implement" || d.WaitFor != "person_approval" {
+				t.Errorf("G-1 at %q waiting for %q, want implement waiting for person_approval", d.Item.Station, d.WaitFor)
+			}
+			if diff := cmp.Diff(before, visitsOf(t, f, 1)); diff != "" {
+				t.Errorf("visits (-before +after):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestMergePR_RefusesAnApprovalRequiredMergeWhenTheTokensLoginIsUnknown(t *testing.T) {
+	// Given a repo that needs a person's approval, a trust whose token's login is unknown and that lists alice, and
+	// alice's approval of the head abc
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	f.runner.Trust = github.NewTrust("", []string{"alice"})
+	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
+
+	// When the agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then it is refused saying the token's login is unknown, and no merge was asked of GitHub
+	want := "the token's own login could not be read, so an approval of pull request #5 cannot be told apart from " +
+		"the factory's own; nothing was merged. Call merge_pr again. Do not work around this."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+	if asked := gh.mergesAsked(); len(asked) != 0 {
+		t.Errorf("merges asked = %v, want none", asked)
+	}
+}
+
+func TestMergePR_TellsASpawnedRunThatNothingHoldsItForAnApproval(t *testing.T) {
+	// Given a repo whose repo.yaml says review: person_approval, and G-1's PR #5 with no review
+	f, _ := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+
+	// When a spawned run at implement, which lists merge_pr, calls merge_pr
+	answer := spawnedMergePR(t, f)
+
+	// Then it is refused, saying that nothing merged and nothing holds the work item for the approval
+	want := "Pull request #5 needs a person's approval at its head commit; nothing was merged. A spawned run is not " +
+		"held for the approval: call merge_pr again once a person has approved it. Do not work around this."
+	if !answer.IsError || answer.Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
 	}
 }

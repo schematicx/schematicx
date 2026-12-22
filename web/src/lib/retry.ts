@@ -4,8 +4,9 @@ const FALLBACK = "Retry didn't start. Try again.";
 
 async function reasonOf(response: Response): Promise<string> {
   try {
-    const body = (await response.json()) as { error?: unknown };
-    return typeof body.error === "string" && body.error !== "" ? body.error : FALLBACK;
+    const body: unknown = await response.json();
+    const error = typeof body === "object" && body !== null && "error" in body ? body.error : undefined;
+    return typeof error === "string" && error !== "" ? error : FALLBACK;
   } catch {
     return FALLBACK;
   }

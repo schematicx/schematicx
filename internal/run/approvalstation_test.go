@@ -157,3 +157,25 @@ func TestCheckWaits_MovesFromAPersonApprovalStationWhenThePRIsMergedByHand(t *te
 		t.Errorf("G-1 at %q waiting for %q, want deploy, not waiting", d.Item.Station, d.WaitFor)
 	}
 }
+
+func TestCheckWaits_KeepsAnAgentStationsApprovalWaitWithAForwardExitWhenATrustedPersonRequestsChanges(t *testing.T) {
+	// Given G-1 with PR #12 held at approve, an agent station that waits for person_approval and leads to deploy, and
+	// alice then requesting changes at head abc123
+	gh := &approvalGitHub{state: "open"}
+	f := newFixture(t, "")
+	approve := station("approve", to("deploy"))
+	approve.WaitsFor = run.WaitPersonApproval
+	withStations(t, f, approve, station("deploy", to(run.End)))
+	setPR(t, f, 12)
+	f.runner.Pulls = githubClient(t, gh)
+	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
+	scriptedClaude(t, "finish_ok")
+	runOnce(t, f.runner)
+	gh.review("alice", "CHANGES_REQUESTED", "abc123")
+
+	// When the waits are checked
+	checkWaits(t, f.runner)
+
+	// Then G-1 still waits at approve rather than moving on to deploy without an approval
+	assertAtApprove(t, f)
+}

@@ -129,7 +129,7 @@ describe("Breadcrumb", () => {
   it("Given a title far longer than the bar When the breadcrumb shows Then the title is on one line ending in an ellipsis", () => {
     // Given
     const style = document.createElement("style");
-    style.dataset.breadcrumbTest = "";
+    style.dataset['breadcrumbTest'] = "";
     style.textContent = `${rule(".crumb-bar .crumb")}\n${rule(".crumb-bar .crumb.cur")}`;
     document.head.append(style);
     const title = "Prorate seat changes mid-cycle ".repeat(20).trim();

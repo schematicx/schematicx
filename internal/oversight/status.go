@@ -63,6 +63,7 @@ func (o *Oversight) FactoryStatus(ctx context.Context) ([]FactoryStatus, error) 
 		}
 		s := &statuses[i]
 		switch stateOf(item) {
+		case stateEnded:
 		case stateRunning:
 			s.Running++
 		case stateWaitingOnPerson:
@@ -91,7 +92,7 @@ func stateOf(item store.WorkItemRun) state {
 	switch {
 	case item.Item.Ended:
 		return stateEnded
-	case item.WaitFor != "":
+	case item.WaitFor != "", item.AskingStation != "":
 		return stateWaitingOnPerson
 	case r == nil:
 		return stateRunning
@@ -106,6 +107,8 @@ func stateOf(item store.WorkItemRun) state {
 		return stateWaitingOnPerson
 	case run.Failed:
 		return stateFailed
+	case run.Done:
+		return stateStalled
 	default:
 		return stateStalled
 	}

@@ -125,7 +125,7 @@ func assertHeldForReply(t *testing.T, f fixture, runs int) {
 	for range runs {
 		want = append(want, visit{Station: "review", Number: 1, Status: run.Done, Next: "deploy"})
 	}
-	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 	if d := detail(t, f.store); d.Item.Station != "review" || d.WaitFor != run.WaitPersonReply {

@@ -65,11 +65,11 @@ func newFailedRunServer(t *testing.T) (c oauthClient, runner *run.Runner, prompt
 	return oauthClient{t: t, f: f, session: sessionCookie(t, f.server)}, runner, promptFile
 }
 
-func historyOf(t *testing.T, f fixture, letter string, number int) []workitem.HistoryEntry {
+func historyOfG1(t *testing.T, f fixture) []workitem.HistoryEntry {
 	t.Helper()
-	history, err := f.store.WorkItemHistory(t.Context(), letter, number)
+	history, err := f.store.WorkItemHistory(t.Context(), "G", 1)
 	if err != nil {
-		t.Fatalf("history of %s-%d: %v", letter, number, err)
+		t.Fatalf("history of G-1: %v", err)
 	}
 	return history
 }
@@ -98,7 +98,7 @@ func TestRetryTool_RecordsOneHistoryEntryWithTheConnectionsNameAndReason(t *test
 	if status := latestRunStatus(t, c.f); status != run.Queued {
 		t.Errorf("latest run is %s, want queued", status)
 	}
-	history := historyOf(t, c.f, "G", 1)
+	history := historyOfG1(t, c.f)
 	want := []workitem.HistoryEntry{{At: start, Connection: "My laptop", Action: "retried", Reason: "PR #307 is merged"}}
 	if diff := cmp.Diff(want, history, cmpopts.IgnoreFields(workitem.HistoryEntry{}, "Detail")); diff != "" {
 		t.Fatalf("history (-want +got):\n%s", diff)
@@ -146,7 +146,7 @@ func TestRetryTool_RefusesAWorkItemThatHasNotFailedAndRecordsNothing(t *testing.
 	if !result.IsError || !strings.Contains(result.Content[0].Text, "running") {
 		t.Errorf("retry = %+v, want a tool error naming the running run", result)
 	}
-	if history := historyOf(t, c.f, "G", 1); len(history) != 0 {
+	if history := historyOfG1(t, c.f); len(history) != 0 {
 		t.Errorf("history = %+v, want none", history)
 	}
 }
@@ -179,7 +179,7 @@ func TestWriteTools_RefuseACallWithoutAReasonAndRecordNothing(t *testing.T) {
 			if err != nil || w.Title != "Label the button" {
 				t.Errorf("G-1 = %+v, %v; want its title unchanged", w, err)
 			}
-			if history := historyOf(t, c.f, "G", 1); len(history) != 0 {
+			if history := historyOfG1(t, c.f); len(history) != 0 {
 				t.Errorf("history = %+v, want none", history)
 			}
 		})
@@ -213,7 +213,7 @@ func TestRefreshIssueTool_StoresTheEditedIssueTextAndRecordsIt(t *testing.T) {
 		t.Errorf("G-1's issue text = %+v, want the edited one", got)
 	}
 	var texts []string
-	for _, h := range historyOf(t, c.f, "G", 1) {
+	for _, h := range historyOfG1(t, c.f) {
 		texts = append(texts, h.Text())
 	}
 	if diff := cmp.Diff([]string{"via My laptop: refreshed issue — The issue was edited"}, texts); diff != "" {
@@ -234,7 +234,7 @@ func TestRefreshIssueTool_AnswersAToolErrorWhenGitHubFailsAndRecordsNothing(t *t
 	if !result.IsError || !strings.Contains(result.Content[0].Text, "502") {
 		t.Errorf("refresh_issue = %+v, want a tool error with GitHub's failure", result)
 	}
-	if history := historyOf(t, c.f, "G", 1); len(history) != 0 {
+	if history := historyOfG1(t, c.f); len(history) != 0 {
 		t.Errorf("history = %+v, want none", history)
 	}
 }
@@ -251,7 +251,7 @@ func TestReadTools_RecordNoHistory(t *testing.T) {
 	if result.IsError {
 		t.Fatalf("get_work_item = error %q", result.Content[0].Text)
 	}
-	if history := historyOf(t, c.f, "G", 1); len(history) != 0 {
+	if history := historyOfG1(t, c.f); len(history) != 0 {
 		t.Errorf("history = %+v, want none", history)
 	}
 }

@@ -11,8 +11,12 @@ func TestAddWorktree_GivesUpAtItsTimeLimitWhileAnotherRunHoldsTheClone(t *testin
 	// Given a clone whose git calls another run holds, and a run whose time limit has passed
 	clone := t.TempDir()
 	held, _ := cloneLocks.LoadOrStore(clone, make(chan struct{}, 1))
-	held.(chan struct{}) <- struct{}{}
-	t.Cleanup(func() { <-held.(chan struct{}) })
+	lock, ok := held.(chan struct{})
+	if !ok {
+		t.Fatalf("cloneLocks holds %T, want chan struct{}", held)
+	}
+	lock <- struct{}{}
+	t.Cleanup(func() { <-lock })
 	ctx, cancel := context.WithCancelCause(t.Context())
 	cancel(errTimeLimit)
 

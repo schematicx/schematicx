@@ -453,6 +453,8 @@ type workItemDetailResponse struct {
 	Run             runWire     `json:"run"`
 	Agents          []agentWire `json:"agents"`
 	WaitingOnSpawns int         `json:"waitingOnSpawns"`
+	// AskingAgent is the number of the spawned agent at askingStation waiting for the person, absent when none is.
+	AskingAgent int `json:"askingAgent,omitempty"`
 }
 
 type prWire struct {
@@ -492,10 +494,11 @@ func toPullRequestsWire(pr *store.PullRequest) []pullRequestWire {
 // item at the state of its latest run, its change count, that run with its entries, its agents, one per visit to a
 // station, oldest first, each at the state of its latest run (running, waiting for the person, done or failed), and its
 // PR when one is stored. A spawned agent carries its parent, the agent that spawned it, and its title, and shows queued
-// until it starts. waitingOnSpawns counts the spawns the latest run has not collected while it waits on them. The run's
-// entries include a question entry {kind: "question", text, at} for each question its agent asked the person. A work
-// item without a run yet shows a running run without entries, started when it was admitted, and one running agent at
-// its station, number 1. An unknown id answers 404.
+// until it starts. askingStation and askingAgent name a spawned agent waiting for the person. waitingOnSpawns counts
+// the spawns the latest run has not collected while it waits on them. The run's entries include a question entry
+// {kind: "question", text, at} for each question its agent asked the person. A work item without a run yet shows a
+// running run without entries, started when it was admitted, and one running agent at its station, number 1. An
+// unknown id answers 404.
 func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
 	letter, number, ok := parseRef(r.PathValue("id"))
 	if !ok {
@@ -522,12 +525,14 @@ func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
 		wait.PR = d.PR.Number
 	}
 	item := toWorkItemWire(d.Item, d.Run, wait, d.PR, now)
+	item.AskingStation = d.AskingStation
 	a.writeJSON(w, r, http.StatusOK, workItemDetailResponse{
 		workItemWire:    item,
 		Seq:             d.Seq,
 		Run:             runBody,
 		Agents:          toAgentWires(d.Item, d.Agents),
 		WaitingOnSpawns: d.WaitingOnSpawns,
+		AskingAgent:     d.AskingNumber,
 	})
 }
 
@@ -762,7 +767,7 @@ func (a *api) requireSession(next http.Handler) http.Handler {
 }
 
 func (a *api) setSessionCookie(w http.ResponseWriter, id string) {
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // the server serves plain HTTP only, so Secure would stop sign-in
 		Name:     SessionCookie,
 		Value:    id,
 		Path:     "/",

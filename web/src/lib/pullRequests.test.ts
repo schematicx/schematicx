@@ -45,6 +45,17 @@ describe("pullRequestRows", () => {
     expect(state).toBe("needs-you");
   });
 
+  it("Given an unmerged PR the ticket waits on for its checks When derived Then its state is in-review", () => {
+    // Given
+    const tickets = [ticket(1, [pr(10)], { waitingPr: 10, waitingFor: "pr_settled" })];
+
+    // When
+    const state = stateOf(tickets, 10);
+
+    // Then
+    expect(state).toBe("in-review");
+  });
+
   it("Given an unmerged PR the ticket does not wait on When derived Then its state is in-review", () => {
     // Given
     const tickets = [ticket(1, [pr(10), pr(11)], { waitingPr: 11 })];
@@ -333,7 +344,7 @@ describe("searchPullRequests", () => {
     const numbers = found("  ");
 
     // Then
-    expect(numbers.sort()).toEqual([141, 58].sort());
+    expect(numbers.sort((a, b) => a - b)).toEqual([58, 141]);
   });
 });
 

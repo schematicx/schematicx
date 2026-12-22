@@ -15,7 +15,7 @@ import (
 func buildLimitFixture(t *testing.T, more ...string) fixture {
 	t.Helper()
 	f := newFixture(t, "")
-	withStations(t, f, limited("build", to("review"), 2), station("review", to("build")))
+	withStations(t, f, limitedBuild(to("review"), 2), station("review", to("build")))
 	scriptedClaude(t, append([]string{"finish_ok", "finish_ok", "finish_ok", "finish_ok"}, more...)...)
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
@@ -66,7 +66,7 @@ func TestGrantReviewRound_LetsExactlyOneMoreVisitThroughAndTheNextFailsAtTheLimi
 		{Station: "build", Number: 3, Status: run.Done, Next: "review"},
 		{Station: "review", Number: 3, Status: run.Failed},
 	}
-	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 	if d := detail(t, f.store); d.Run.FailureReason != "Build limit reached" {
@@ -77,7 +77,7 @@ func TestGrantReviewRound_LetsExactlyOneMoreVisitThroughAndTheNextFailsAtTheLimi
 func TestGrantReviewRound_RefusesAWorkItemThatFailedForAnotherReasonAndGrantsNothing(t *testing.T) {
 	// Given G-1 at build (max_visits 2) → review → build whose first run failed because claude exited 1
 	f := newFixture(t, "")
-	withStations(t, f, limited("build", to("review"), 2), station("review", to("build")))
+	withStations(t, f, limitedBuild(to("review"), 2), station("review", to("build")))
 	scriptedClaude(t, "exit 1")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)

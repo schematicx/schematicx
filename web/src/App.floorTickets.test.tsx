@@ -320,7 +320,7 @@ describe("the floors", () => {
       window.location.hash = "#overview/factory=core";
       await mountWorld();
       await open118FromSearch();
-      (document.activeElement as HTMLElement | null)?.blur();
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 
       // When
       fireEvent.keyDown(document, { key: "Escape" });

@@ -90,6 +90,8 @@ func (t *Tool) UnmarshalYAML(node *yaml.Node) error {
 		}
 		t.Name = node.Content[0].Value
 		return node.Content[1].Decode(&t.Settings)
+	case yaml.DocumentNode, yaml.SequenceNode, yaml.AliasNode:
+		fallthrough
 	default:
 		return fmt.Errorf("line %d: a tool is a name or a map from its name to settings", node.Line)
 	}
@@ -109,6 +111,8 @@ func (n *Next) UnmarshalYAML(node *yaml.Node) error {
 		return nil
 	case yaml.MappingNode:
 		return node.Decode(&n.Outcomes)
+	case yaml.DocumentNode, yaml.SequenceNode, yaml.AliasNode:
+		fallthrough
 	default:
 		return fmt.Errorf("line %d: next is a station name or a map from outcome to station", node.Line)
 	}
@@ -128,10 +132,10 @@ func (p Problem) String() string {
 	return p.File + ": " + p.Key + ": " + p.Message
 }
 
-// Problems is every fault found in a definition, in file order. Read returns it as its error.
-type Problems []Problem
+// ProblemErrors is every fault found in a definition, in file order. Read returns it as its error.
+type ProblemErrors []Problem
 
-func (ps Problems) Error() string {
+func (ps ProblemErrors) Error() string {
 	lines := make([]string, len(ps))
 	for i, p := range ps {
 		lines[i] = p.String()
@@ -178,7 +182,7 @@ func (f Factory) SubissueDone() string {
 
 var kebabCase = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
-// Read loads every factory under dir/factories. A fault in the definition files comes back as a Problems error
+// Read loads every factory under dir/factories. A fault in the definition files comes back as a ProblemErrors error
 // holding every fault across all files; any other error means the folder itself could not be read.
 func Read(dir string) (Definition, error) {
 	factoriesDir := filepath.Join(dir, "factories")
@@ -203,7 +207,7 @@ func Read(dir string) (Definition, error) {
 
 type reader struct {
 	dir      string
-	problems Problems
+	problems ProblemErrors
 }
 
 func (r *reader) add(file, key, message string) {
@@ -219,7 +223,7 @@ func (r *reader) readFactory(key string) Factory {
 	dir := filepath.Join(r.dir, filepath.FromSlash(rel))
 
 	file := rel + "/factory.yaml"
-	data, err := os.ReadFile(filepath.Join(dir, "factory.yaml"))
+	data, err := os.ReadFile(filepath.Join(dir, "factory.yaml")) //nolint:gosec // the path is under the definition folder Read was given: the operator's, or an edit's temp copy
 	if err != nil {
 		r.add(file, "", fmt.Sprintf("read factory: %v", err))
 	} else {
@@ -227,7 +231,7 @@ func (r *reader) readFactory(key string) Factory {
 	}
 	factory.SubissueDoneLabel = factory.SubissueDone()
 
-	summary, err := os.ReadFile(filepath.Join(dir, "pr-summary.md"))
+	summary, err := os.ReadFile(filepath.Join(dir, "pr-summary.md")) //nolint:gosec // the path is under the definition folder Read was given: the operator's, or an edit's temp copy
 	switch {
 	case err == nil:
 		factory.PRSummary = string(summary)
@@ -255,7 +259,7 @@ func (r *reader) readStation(file, path string) Station {
 	if !kebabCase.MatchString(station.Name) {
 		r.add(file, station.Name, "station file name is not lowercase kebab-case")
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // the path is a station file listed in the definition folder Read was given
 	if err != nil {
 		r.add(file, "", fmt.Sprintf("read station: %v", err))
 		return station
@@ -462,8 +466,8 @@ func scheduleProblem(text string) string {
 
 // CheckRepos refuses a starts_on repo that the server does not serve; served is the GitHub owner/repo of each served
 // repository, matched case-insensitively.
-func CheckRepos(def Definition, served []string) Problems {
-	var problems Problems
+func CheckRepos(def Definition, served []string) ProblemErrors {
+	var problems ProblemErrors
 	for _, factory := range def.Factories {
 		for _, station := range factory.Stations {
 			for _, repo := range station.StartsOn.Repos {
@@ -599,6 +603,11 @@ func (s Station) IsReviewStation() bool {
 	return !s.lists("Edit") && !s.lists("Write") && !s.lists("Bash")
 }
 
+// Merges reports whether the station lists merge_pr.
+func (s Station) Merges() bool {
+	return s.lists("merge_pr")
+}
+
 func (s Station) lists(tool string) bool {
 	return slices.ContainsFunc(s.Tools, func(t Tool) bool { return t.Name == tool })
 }
@@ -606,7 +615,7 @@ func (s Station) lists(tool string) bool {
 // MergeStation returns the factory's station that lists merge_pr, false when none does.
 func MergeStation(factory Factory) (Station, bool) {
 	for _, station := range factory.Stations {
-		if station.lists("merge_pr") {
+		if station.Merges() {
 			return station, true
 		}
 	}
@@ -670,6 +679,8 @@ func isEmpty(node *yaml.Node) bool {
 		return node.Decode(&m) == nil && len(m) == 0
 	case yaml.SequenceNode:
 		return len(node.Content) == 0
+	case yaml.DocumentNode, yaml.AliasNode:
+		fallthrough
 	default:
 		return false
 	}

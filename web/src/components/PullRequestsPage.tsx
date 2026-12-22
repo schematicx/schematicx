@@ -38,14 +38,16 @@ const STATE_TEXT: Record<PrState, string> = {
 };
 
 // Go also holds a work item on its PR for the person's approval or reply, not only for the merge.
-const NEEDS_YOU_TEXT: Record<NonNullable<WorkItem["waitingFor"]>, string> = {
+const NEEDS_YOU_TEXT: Record<Exclude<NonNullable<WorkItem["waitingFor"]>, "pr_settled">, string> = {
   pr_merged: STATE_TEXT["needs-you"],
   person_approval: "Waiting for you to approve",
   person_reply: "Waiting for your reply",
 };
 
-const stateText = (state: PrState, workItem: WorkItem) =>
-  state === "needs-you" && workItem.waitingFor ? NEEDS_YOU_TEXT[workItem.waitingFor] : STATE_TEXT[state];
+const stateText = (state: PrState, workItem: WorkItem) => {
+  if (state === "in-review" && workItem.waitingFor === "pr_settled") return "Waiting for its checks";
+  return state === "needs-you" && workItem.waitingFor && workItem.waitingFor !== "pr_settled" ? NEEDS_YOU_TEXT[workItem.waitingFor] : STATE_TEXT[state];
+};
 
 const STATUS_DOTS: Record<PrStatus, string | undefined> = {
   open: "var(--pr-open)",
@@ -77,6 +79,7 @@ function emptyText(query: string): string {
 }
 
 // Chromium leaves a focused row that is wider than a sideways-scrolled page where it is, which can hide its start.
+// oxlint-disable-next-line typescript/no-unnecessary-condition -- jsdom has no scrollIntoView
 const showRowStart = (event: FocusEvent<HTMLButtonElement>) => event.currentTarget.scrollIntoView?.({ block: "nearest", inline: "start" });
 
 type MenuFlag = "statusMenu" | "floorMenu" | "sortMenu";

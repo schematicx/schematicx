@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -62,7 +63,7 @@ func latestRun(t *testing.T, f fixture) run.Run {
 func historyTexts(t *testing.T, f fixture) []string {
 	t.Helper()
 	var texts []string
-	for _, h := range historyOf(t, f, "G", 1) {
+	for _, h := range historyOfG1(t, f) {
 		texts = append(texts, h.Text())
 	}
 	return texts
@@ -94,7 +95,16 @@ func TestReplyTool_ResumesTheWaitingAgentWithTheTextAndRecordsIt(t *testing.T) {
 	}
 	runOnce(t, runner)
 
-	// Then the agent resumed with the reply and finished, and G-1's history records the reply with the reason
+	// Then the reply is answered as accepted, the agent resumed with it and finished, and G-1's history records the
+	// reply with the reason
+	var answered map[string]any
+	if err := json.Unmarshal([]byte(result.Content[0].Text), &answered); err != nil {
+		t.Fatalf("reply answered %q: %v", result.Content[0].Text, err)
+	}
+	wantAnswer := map[string]any{"ref": "G-1", "station": "implement", "number": float64(1), "accepted": true}
+	if diff := cmp.Diff(wantAnswer, answered); diff != "" {
+		t.Errorf("reply answer (-want +got):\n%s", diff)
+	}
 	prompt, err := os.ReadFile(promptFile)
 	if err != nil {
 		t.Fatalf("the agent did not resume: %v", err)
@@ -125,7 +135,7 @@ func TestReplyTool_RefusesAnAgentThatIsNotWaitingAndRecordsNothing(t *testing.T)
 	if !result.IsError || !strings.Contains(result.Content[0].Text, "not waiting") {
 		t.Errorf("reply = %+v, want a tool error saying the agent is not waiting", result)
 	}
-	if history := historyOf(t, c.f, "G", 1); len(history) != 0 {
+	if history := historyOfG1(t, c.f); len(history) != 0 {
 		t.Errorf("history = %+v, want none", history)
 	}
 }
@@ -219,7 +229,7 @@ func TestStopRunTool_RefusesARunThatIsNotRunningAndRecordsNothing(t *testing.T) 
 	if !result.IsError || !strings.Contains(result.Content[0].Text, "failed") {
 		t.Errorf("stop_run = %+v, want a tool error naming the failed run", result)
 	}
-	if history := historyOf(t, c.f, "G", 1); len(history) != 0 {
+	if history := historyOfG1(t, c.f); len(history) != 0 {
 		t.Errorf("history = %+v, want none", history)
 	}
 }

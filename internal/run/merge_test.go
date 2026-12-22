@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -25,28 +24,39 @@ import (
 // reviews. It answers the nth read of the head's check runs with the nth of checkRuns, the last one again once they
 // run out, none when there are none, and the head's commit statuses with statuses. It answers the
 // nth merge of PR #5 with the nth of merges, the last one again once they run out, and a merge when there are none;
-// a merge leaves pull merged. Its first unknownReads reads of PR #5 answer mergeable null and mergeable_state
-// unknown, as GitHub does while it works the mergeability out, and the reads after those carry the fields of later
-// over pull's. Its reads of PR #5 after the first pullFailsAfter, when set, fail with 500. It records each request's
-// method, path and query, and each merge's body.
+// a merge leaves pull merged. It records each request's method, path and query, and each merge's body. A request for a
+// path in hangs gets no answer until the client gives up on it, and one for a path in hangsAfterMerge does so once a
+// merge was asked. A merge answered with a 5xx still merges pull when appliedBehind5xx is set. A merge is never
+// answered when mergeLost is set: mergeApplied merges pull first, mergeClosed closes
+// it without merging and mergeIgnored leaves it.
 type mergeGitHub struct {
-	mu      sync.Mutex
-	pull    map[string]any
-	files   map[string]string
-	changed []map[string]string
-	reviews []map[string]any
-	merges  []mergeReply
+	mu               sync.Mutex
+	hangs            map[string]bool
+	hangsAfterMerge  map[string]bool
+	mergeLost        lostMerge
+	appliedBehind5xx bool
+	pull             map[string]any
+	files            map[string]string
+	changed          []map[string]string
+	reviews          []map[string]any
+	merges           []mergeReply
 	// checkRuns and statuses are GitHub's check runs and commit statuses as its JSON has them.
-	checkRuns      [][]map[string]any
-	statuses       []map[string]any
-	checkReads     int
-	unknownReads   int
-	later          map[string]any
-	pullFailsAfter int
-	pullReads      int
-	requests       []string
-	puts           []map[string]string
+	checkRuns  [][]map[string]any
+	statuses   []map[string]any
+	checkReads int
+	requests   []string
+	puts       []map[string]string
 }
+
+// lostMerge is how a merge request that gets no answer ends on GitHub.
+type lostMerge int
+
+const (
+	mergeAnswered lostMerge = iota
+	mergeApplied
+	mergeClosed
+	mergeIgnored
+)
 
 // mergeReply is GitHub's answer to a merge: its status and message.
 type mergeReply struct {
@@ -56,8 +66,28 @@ type mergeReply struct {
 
 func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	g.requests = append(g.requests, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
+	hang := g.hangs[r.URL.Path] || (len(g.puts) > 0 && g.hangsAfterMerge[r.URL.Path])
+	if r.URL.Path == "/repos/acme/widgets/pulls/5/merge" && g.mergeLost != mergeAnswered {
+		// The server notices the client giving up only once the request body has been read.
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		g.puts = append(g.puts, body)
+		if g.mergeLost == mergeApplied && g.pull != nil {
+			g.pull["state"], g.pull["merged_at"] = "closed", "2026-12-01T10:00:00Z"
+		}
+		if g.mergeLost == mergeClosed && g.pull != nil {
+			g.pull["state"] = "closed"
+		}
+		hang = true
+	}
+	g.mu.Unlock()
+	if hang {
+		<-r.Context().Done()
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	switch r.URL.Path {
 	case "/repos/acme/widgets/pulls/5/merge":
 		var body map[string]string
@@ -67,7 +97,7 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if len(g.merges) > 0 {
 			reply = g.merges[min(len(g.puts), len(g.merges))-1]
 		}
-		if reply.status == http.StatusOK && g.pull != nil {
+		if (reply.status == http.StatusOK || g.appliedBehind5xx && reply.status >= 500) && g.pull != nil {
 			g.pull["state"], g.pull["merged_at"] = "closed", "2026-12-01T10:00:00Z"
 		}
 		w.WriteHeader(reply.status)
@@ -97,18 +127,7 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/repos/acme/widgets/pulls/5":
 		if g.pull != nil {
-			g.pullReads++
-			if g.pullFailsAfter > 0 && g.pullReads > g.pullFailsAfter {
-				http.Error(w, `{"message":"Server Error"}`, http.StatusInternalServerError)
-				return
-			}
-			pull := maps.Clone(g.pull)
-			if g.pullReads <= g.unknownReads {
-				pull["mergeable"], pull["mergeable_state"] = nil, "unknown"
-			} else {
-				maps.Copy(pull, g.later)
-			}
-			_ = json.NewEncoder(w).Encode(pull)
+			_ = json.NewEncoder(w).Encode(g.pull)
 			return
 		}
 	case "/repos/acme/widgets/contents/.factory/repo.yaml":
@@ -424,7 +443,7 @@ func TestMergePR_HoldsAPRThatChangesRepoYAMLUntilAPersonMergesIt(t *testing.T) {
 				t.Errorf("answer = %+v, want the error %q", answer, repoYAMLHold)
 			}
 			want := []visit{{Station: "implement", Number: 1, Status: run.Done, Next: run.End}}
-			if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+			if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 				t.Errorf("runs (-want +got):\n%s", diff)
 			}
 			if d := detail(t, f.store); d.WaitFor != run.WaitPRMerged {
@@ -510,9 +529,9 @@ func TestMergePR_HoldsAPRThatChangesRepoYAMLAtAStationWhoseOneOutcomeLeadsElsewh
 				changed: []map[string]string{{"filename": ".factory/repo.yaml"}},
 			}
 			f := mergePRFixture(t, gh, "acme/widgets")
-			stations := f.runner.Definition.Current().Factories[0].Stations
-			stations[0].Next = definition.Next{Outcomes: tt.outcomes}
-			f.runner.Definition.Current().Factories[0].Stations = append(stations,
+			factory := &f.runner.Definition.Current().Factories[0]
+			factory.Stations[0].Next = definition.Next{Outcomes: tt.outcomes}
+			factory.Stations = append(factory.Stations,
 				definition.Station{Name: "verify", Prompt: "Verify.", Next: to(run.End)},
 				definition.Station{Name: "docs", Prompt: "Docs.", Next: to(run.End)})
 
@@ -527,7 +546,7 @@ func TestMergePR_HoldsAPRThatChangesRepoYAMLAtAStationWhoseOneOutcomeLeadsElsewh
 			if !answer.IsError || answer.Content[0].Text != repoYAMLHold {
 				t.Errorf("answer = %+v, want the error %q", answer, repoYAMLHold)
 			}
-			visits := visitsOf(t, f, "G", 1)
+			visits := visitsOf(t, f, 1)
 			if d.WaitFor != run.WaitPRMerged || visits[0].Next != tt.wantNext {
 				t.Errorf("G-1 waited for %q with first run %+v, want pr_merged toward %s", d.WaitFor, visits[0], tt.wantNext)
 			}
@@ -574,6 +593,10 @@ func TestMergePR_RefusesAPRGitHubCannotMergeNowWithTheReason(t *testing.T) {
 		{
 			"dirty", func(pr map[string]any) { pr["mergeable"], pr["mergeable_state"] = nil, "dirty" },
 			"it has conflicts with its base",
+		},
+		{
+			"mergeability unknown", func(pr map[string]any) { pr["mergeable"], pr["mergeable_state"] = nil, "unknown" },
+			"GitHub has not said yet whether it can merge",
 		},
 		{
 			"no head commit", func(pr map[string]any) { pr["head"] = map[string]any{"sha": "", "ref": branch} },

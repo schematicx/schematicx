@@ -5,8 +5,3 @@ export function providerLine(run: { provider: Provider; model?: string }): strin
   if (run.provider !== "codex") return undefined;
   return run.model ? `Codex · ${run.model}` : "Codex";
 }
-
-/** The name a badge shows for an agent's provider: "Codex" for codex, none for claude, the default. */
-export function providerBadge(provider: Provider | undefined): string | undefined {
-  return provider === "codex" ? "Codex" : undefined;
-}

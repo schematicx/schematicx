@@ -2,6 +2,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
 import { followFactory, openFeed, useFeed, type EventStream, type Follow, type Probe, type Stream } from "./feed";
 import type { WorkItemsResponse, WorkItemWire } from "../types";
+import { settle } from "../test/settle";
 
 function fakeStream() {
   const stream = { onopen: null, onmessage: null, onerror: null, closes: 0, close: () => (stream.closes += 1) };
@@ -50,7 +51,7 @@ class FakeEventStream implements EventStream {
     this.readyState = 2;
   }
   emit(type: string, data?: unknown) {
-    act(() => this.listeners.get(type)?.forEach((l) => l({ data: data === undefined ? undefined : JSON.stringify(data) })));
+    act(() => this.listeners.get(type)?.forEach((l) => l(data === undefined ? {} : { data: JSON.stringify(data) })));
   }
 }
 
@@ -116,7 +117,7 @@ describe("useFeed", () => {
     const { result } = renderHook(() => useFeed("core", follow));
 
     // When
-    await act(async () => void vi.advanceTimersByTime(9000));
+    await settle(() => vi.advanceTimersByTime(9000));
 
     // Then
     expect(served).toContain("/api/work-items?factory=core");
@@ -131,7 +132,7 @@ describe("useFeed", () => {
     // When
     for (let i = 0; i < 6; i++) {
       streams[0]?.emit("ping", {});
-      await act(async () => void vi.advanceTimersByTime(3000));
+      await settle(() => vi.advanceTimersByTime(3000));
     }
 
     // Then
@@ -144,7 +145,7 @@ describe("useFeed", () => {
     const { result } = renderHook(() => useFeed("core", follow));
 
     // When
-    await act(async () => void vi.advanceTimersByTime(9000));
+    await settle(() => vi.advanceTimersByTime(9000));
 
     // Then
     expect(result.current.signedOut).toBe(true);
@@ -158,7 +159,7 @@ describe("useFeed", () => {
     streams[0]?.emit("error");
 
     // When
-    await act(async () => void vi.advanceTimersByTime(3100));
+    await settle(() => vi.advanceTimersByTime(3100));
 
     // Then
     expect(served).toContain("/api/work-items?factory=core");
@@ -171,7 +172,7 @@ describe("useFeed", () => {
     renderHook(() => useFeed("core", follow));
 
     // When
-    await act(async () => void vi.advanceTimersByTime(3000));
+    await settle(() => vi.advanceTimersByTime(3000));
 
     // Then
     expect(served).toEqual([]);
@@ -183,7 +184,7 @@ describe("useFeed", () => {
     renderHook(() => useFeed("core", follow));
 
     // When
-    await act(async () => void vi.advanceTimersByTime(6000));
+    await settle(() => vi.advanceTimersByTime(6000));
 
     // Then
     expect(served).toEqual(["/api/work-items?factory=core"]);
@@ -196,7 +197,7 @@ describe("useFeed", () => {
     streams[0]?.emit("work-items", snapshot("kept"));
 
     // When
-    await act(async () => void vi.advanceTimersByTime(9000));
+    await settle(() => vi.advanceTimersByTime(9000));
 
     // Then
     expect(result.current.signedOut).toBe(true);
@@ -210,7 +211,7 @@ describe("useFeed", () => {
     streams[0]?.emit("work-items", snapshot("kept"));
 
     // When
-    await act(async () => void vi.advanceTimersByTime(9000));
+    await settle(() => vi.advanceTimersByTime(9000));
 
     // Then
     expect(result.current).toEqual({ snapshot: snapshot("kept"), signedOut: false, offline: false });
@@ -224,9 +225,9 @@ describe("useFeed", () => {
     streams[0]?.emit("work-items", snapshot("old"));
 
     // When
-    await act(async () => void vi.advanceTimersByTime(6000));
+    await settle(() => vi.advanceTimersByTime(6000));
     expect(result.current.signedOut).toBe(true);
-    await act(async () => void vi.advanceTimersByTime(3000));
+    await settle(() => vi.advanceTimersByTime(3000));
 
     // Then
     expect(result.current).toEqual({ snapshot: snapshot("fresh"), signedOut: false, offline: false });
@@ -237,12 +238,12 @@ describe("useFeed", () => {
     let answer!: (response: Response) => void;
     const { follow, served } = probing(() => new Promise<Response>((resolve) => (answer = resolve)));
     const { result, unmount } = renderHook(() => useFeed("core", follow));
-    await act(async () => void vi.advanceTimersByTime(6000));
+    await settle(() => vi.advanceTimersByTime(6000));
     expect(served).toEqual(["/api/work-items?factory=core"]);
 
     // When
     unmount();
-    await act(async () => answer(new Response(JSON.stringify(snapshot("late")), { status: 200 })));
+    await settle(() => answer(new Response(JSON.stringify(snapshot("late")), { status: 200 })));
 
     // Then
     expect(result.current).toEqual({ snapshot: null, signedOut: false, offline: false });
@@ -256,7 +257,7 @@ describe("useFeed", () => {
     streams[0]?.emit("error");
 
     // When
-    await act(async () => void vi.advanceTimersByTime(9000));
+    await settle(() => vi.advanceTimersByTime(9000));
 
     // Then
     expect(result.current.signedOut).toBe(true);
@@ -272,9 +273,9 @@ describe("useFeed", () => {
     streams[0]?.emit("error");
 
     // When
-    await act(async () => void vi.advanceTimersByTime(3100));
+    await settle(() => vi.advanceTimersByTime(3100));
     expect(streams).toHaveLength(1);
-    await act(async () => void vi.advanceTimersByTime(3000));
+    await settle(() => vi.advanceTimersByTime(3000));
 
     // Then
     expect(streams).toHaveLength(2);
@@ -302,7 +303,7 @@ describe("useFeed", () => {
     rerender({ key: "bugs" });
 
     // When
-    await act(async () => void vi.advanceTimersByTime(6000));
+    await settle(() => vi.advanceTimersByTime(6000));
 
     // Then
     expect(served).toEqual(["/api/work-items?factory=bugs"]);
@@ -314,7 +315,7 @@ describe("useFeed", () => {
     renderHook(() => useFeed(undefined, follow));
 
     // When
-    await act(async () => void vi.advanceTimersByTime(6000));
+    await settle(() => vi.advanceTimersByTime(6000));
 
     // Then
     expect([streams.map((s) => s.url), served]).toEqual([["/api/work-items/stream"], ["/api/work-items"]]);
@@ -326,7 +327,7 @@ describe("useFeed", () => {
 
     // When
     const { result } = renderHook(() => useFeed(null, follow));
-    await act(async () => void vi.advanceTimersByTime(9000));
+    await settle(() => vi.advanceTimersByTime(9000));
 
     // Then
     expect([streams, served, result.current]).toEqual([[], [], { snapshot: null, signedOut: false, offline: false }]);
@@ -337,11 +338,11 @@ describe("useFeed", () => {
     let answer!: (response: Response) => void;
     const { follow } = probing(() => new Promise<Response>((resolve) => (answer = resolve)));
     const { result } = renderHook(() => useFeed("core", follow));
-    await act(async () => void vi.advanceTimersByTime(6000));
+    await settle(() => vi.advanceTimersByTime(6000));
 
     // When
     streams[0]?.emit("work-items", snapshot("from the stream"));
-    await act(async () => answer(new Response(JSON.stringify(snapshot("stale poll")), { status: 200 })));
+    await settle(() => answer(new Response(JSON.stringify(snapshot("stale poll")), { status: 200 })));
 
     // Then
     expect(result.current.snapshot?.items[0]?.title).toBe("from the stream");
@@ -352,12 +353,12 @@ describe("useFeed", () => {
     const answers: ((response: Response) => void)[] = [];
     const { follow } = probing(() => new Promise<Response>((resolve) => answers.push(resolve)));
     const { result } = renderHook(() => useFeed("core", follow));
-    await act(async () => void vi.advanceTimersByTime(9000));
+    await settle(() => vi.advanceTimersByTime(9000));
     expect(answers).toHaveLength(2);
 
     // When
-    await act(async () => answers[1]!(new Response(JSON.stringify(snapshot("later poll")), { status: 200 })));
-    await act(async () => answers[0]!(new Response(null, { status: 401 })));
+    await settle(() => answers[1]!(new Response(JSON.stringify(snapshot("later poll")), { status: 200 })));
+    await settle(() => answers[0]!(new Response(null, { status: 401 })));
 
     // Then
     expect(result.current).toEqual({ snapshot: snapshot("later poll"), signedOut: false, offline: false });
@@ -374,15 +375,15 @@ describe("useFeed", () => {
     const { result } = renderHook(() => useFeed("core", follow));
 
     // When
-    await act(async () => void (await vi.advanceTimersByTimeAsync(10_000)));
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
     const first = result.current.snapshot?.items[0]?.title;
-    await act(async () => void (await vi.advanceTimersByTimeAsync(3000)));
+    await act(() => vi.advanceTimersByTimeAsync(3000));
 
     // Then
     expect([first, result.current.snapshot?.items[0]?.title]).toEqual(["poll 1", "poll 2"]);
   });
 
-  it("Given a stream that closed When the retry probe gets no answer Then the feed reads as offline", async () => {
+  it("Given a stream that closed When the retry probe gets no answer Then the feed reads as offline", () => {
     // Given
     const { follow } = probing(() => Promise.reject(new TypeError("Failed to fetch")));
     const { result } = renderHook(() => useFeed(undefined, follow));

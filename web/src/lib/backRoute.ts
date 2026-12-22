@@ -10,7 +10,7 @@ const PAGES: readonly BackPage[] = ["building", "floor", "issues", "prs", "activ
 const isBackPage = (value: string): value is BackPage => (PAGES as readonly string[]).includes(value);
 
 /** The first segment of a work item's hash, `#work-item/<ref>/...`. */
-export const WORK_ITEM_ROUTE = "#work-item";
+const WORK_ITEM_ROUTE = "#work-item";
 
 const OLD_PREFIX = "#ticket/";
 
@@ -141,7 +141,9 @@ export function backDefault(page: BackPage, floor: string | null): string {
       return "#overview";
     case "floor":
       return floor === null ? "#overview" : overviewHash(floor, null);
-    default:
+    case "activity":
+    case "issues":
+    case "prs":
       return `#${page}`;
   }
 }

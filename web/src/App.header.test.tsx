@@ -137,11 +137,11 @@ describe("the account menu", () => {
     fireEvent.click(screen.getByRole("menuitemradio", { name: /Light/ }));
 
     // Then
-    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(document.documentElement.dataset['theme']).toBe("light");
     cleanup();
     document.documentElement.removeAttribute("data-theme");
     new ThemeController(localStorage, window.matchMedia("(prefers-color-scheme: light)"), document.documentElement).start();
-    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(document.documentElement.dataset['theme']).toBe("light");
   });
 
   it("Given the light appearance When Dark is chosen in the sidebar's account menu Then the page is dark and stays dark after a reload", async () => {
@@ -154,11 +154,11 @@ describe("the account menu", () => {
     fireEvent.click(screen.getByRole("menuitemradio", { name: /Dark/ }));
 
     // Then
-    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.documentElement.dataset['theme']).toBe("dark");
     cleanup();
     document.documentElement.removeAttribute("data-theme");
     new ThemeController(localStorage, window.matchMedia("(prefers-color-scheme: light)"), document.documentElement).start();
-    await waitFor(() => expect(document.documentElement.dataset.theme).toBe("dark"));
+    await waitFor(() => expect(document.documentElement.dataset['theme']).toBe("dark"));
   });
 });
 

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
+  // index.html, fixtures.html, src/test-setup.ts and scripts/check-coverage-report.mjs are found by knip's vite and
+  // vitest plugins and from the package scripts, so they are not listed here again.
+  "workspaces": {
+    ".": {
+      "entry": ["src/**/*.test.{ts,tsx}"],
+      "project": ["src/**/*.{ts,tsx}", "scripts/**/*.mjs", "explore/**/*.mjs"]
+    },
+    // pixel-diff has its own package.json and npm ci; as a workspace its imports of ../explore count as uses.
+    "pixel-diff": {
+      "entry": ["warm.mjs", "cache-check.mjs", "check-design.mjs", "check-a11y.mjs", "states/*.mjs", "*.test.mjs"],
+      "project": ["**/*.mjs"],
+      // metrics-server.test.mjs builds and runs the Go binary, which is not an npm package.
+      "ignoreBinaries": ["go"]
+    }
+  }
+}

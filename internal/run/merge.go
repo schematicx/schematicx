@@ -37,11 +37,21 @@ var mergePRTool = mcpTool{
 	call: callMergePR,
 }
 
-func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
+// DefaultMergePRLimit is how long one merge_pr call, its merge retries included, may take in all. It stays under the
+// station's 300-second tool limit, past which the call is aborted without an answer.
+const DefaultMergePRLimit = 4 * time.Minute
+
+// errBudgetSpent is the cause of a merge_pr call's context ending at its time budget rather than with the run.
+var errBudgetSpent = errors.New("merge_pr's time budget is spent")
+
+// callMergePR keeps store calls on runCtx and every GitHub request and retry wait within the call's time budget.
+func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
 	if !noArguments(args) {
 		return mergeRefused("merge_pr takes no arguments: it merges this work item's own pull request and no other"), nil
 	}
-	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
+	ctx, cancelBudget := context.WithTimeoutCause(runCtx, s.mergePRLimit(), errBudgetSpent)
+	defer cancelBudget()
+	number, _, err := s.runner.Store.PullRequest(runCtx, s.run.ID)
 	if err != nil {
 		return ToolResult{}, err
 	}
@@ -51,40 +61,44 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 	if s.runner.Pulls == nil {
 		return mergeRefused("merge_pr cannot reach GitHub: no GitHub client is set up"), nil
 	}
-	pr, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
+	reqCtx := s.githubCtx(ctx)
+	pr, err := s.runner.Pulls.PullRequest(reqCtx, s.run.Repo, number)
 	if errors.Is(err, github.ErrNoSuchPullRequest) {
 		return mergeRefused(fmt.Sprintf("pull request #%d does not exist", number)), nil
 	}
 	if err != nil {
-		return mergeRefused("merge_pr could not read GitHub: " + firstLine(err.Error(), err)), nil
+		return s.readFailed(ctx, err, fmt.Sprintf("pull request #%d", number), "merge_pr could not read GitHub")
 	}
 	if !isWorkItemBranch(pr.HeadRef, workitem.Ref(s.run.Letter, s.run.Number)) {
 		return mergeRefused(fmt.Sprintf("pull request #%d is on branch %s, not this work item's branch; the factory "+
 			"merges only the work item's own pull request", number, pr.HeadRef)), nil
 	}
-	if err := s.runner.Store.SetPullRequestDetails(ctx, s.run.ID, pr.Title, pr.Additions, pr.Deletions); err != nil {
+	if err := s.runner.Store.SetPullRequestDetails(runCtx, s.run.ID, pr.Title, pr.Additions, pr.Deletions); err != nil {
 		return ToolResult{}, err
 	}
 	s.runner.Events.Changed(workitem.Ref(s.run.Letter, s.run.Number))
 	if pr.Merged {
-		return alreadyMerged(number), nil
+		return ToolResult{Text: fmt.Sprintf("Pull request #%d is already merged. Now call finish.", number)}, nil
 	}
 	if pr.State != "open" {
 		return mergeRefused(fmt.Sprintf("pull request #%d was closed without merging, so a person has to decide what "+
 			"happens to the work item", number)), nil
 	}
-	settings, why, unreadable := s.repoSettings(ctx)
-	if unreadable != "" {
-		return mergeRefused("the repository settings cannot be read, so nothing is merged: " + unreadable), nil
+	settings, why, err := s.repoSettings(ctx)
+	if err != nil {
+		return s.readFailed(ctx, err, "the repository settings",
+			"the repository settings cannot be read, so nothing is merged")
 	}
 	if why != "" {
 		return ToolResult{Text: fmt.Sprintf("Not merged: %s, so a person merges pull request #%d on GitHub. Do not "+
 			"call merge_pr again. Call finish with a summary that asks the person to merge PR #%d.", why, number,
 			number)}, nil
 	}
-	files, err := s.runner.Pulls.PullRequestFiles(ctx, s.run.Repo, number)
+	reqCtx = s.githubCtx(ctx)
+	files, err := s.runner.Pulls.PullRequestFiles(reqCtx, s.run.Repo, number)
 	if err != nil {
-		return mergeRefused("merge_pr could not read the pull request's files: " + firstLine(err.Error(), err)), nil
+		return s.readFailed(ctx, err, fmt.Sprintf("the files of pull request #%d", number),
+			"merge_pr could not read the pull request's files")
 	}
 	if changesRepoSettings(files) {
 		return s.holdForAPerson(fmt.Sprintf("pull request #%d changes %s, so a PR cannot widen its own powers; a "+
@@ -95,24 +109,10 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 			"be known whether it changes %s; a person merges it on GitHub", number, pr.ChangedFiles, len(files),
 			repoyaml.Path)), nil
 	}
-	if mergeabilityUnknown(pr) {
-		refreshed, err := s.awaitMergeable(ctx, number)
-		if err != nil {
-			return mergeRefused("merge_pr could not read GitHub: " + firstLine(err.Error(), err)), nil
-		}
-		if refreshed.HeadSHA != pr.HeadSHA {
-			return mergeRefused(fmt.Sprintf("pull request #%d changed while merge_pr waited for GitHub (%s, now %s); "+
-				"call merge_pr again", number, pr.HeadSHA, refreshed.HeadSHA)), nil
-		}
-		if refreshed.Merged {
-			return alreadyMerged(number), nil
-		}
-		pr = refreshed
-	}
 	if blocker := mergeBlocker(pr); blocker != "" {
 		return mergeRefused(fmt.Sprintf("pull request #%d cannot be merged now: %s", number, blocker)), nil
 	}
-	reviewed, err := s.latestReviewedHead(ctx)
+	reviewed, err := s.latestReviewedHead(runCtx)
 	if err != nil {
 		return ToolResult{}, err
 	}
@@ -124,118 +124,68 @@ func callMergePR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 		return mergeRefused(fmt.Sprintf("pull request #%d changed after the review (reviewed %s, now %s); it needs "+
 			"a new review", number, reviewed, pr.HeadSHA)), nil
 	}
-	required, err := s.requiresApproval(ctx, settings)
+	required, err := s.requiresApproval(runCtx, settings)
 	if err != nil {
 		return ToolResult{}, err
 	}
 	if required {
-		reviews, err := s.runner.Pulls.Reviews(ctx, s.run.Repo, number)
+		reqCtx := s.githubCtx(ctx)
+		reviews, err := s.runner.Pulls.Reviews(reqCtx, s.run.Repo, number)
 		if err != nil {
-			return mergeRefused("merge_pr could not read the pull request's reviews: " + firstLine(err.Error(), err)), nil
+			return s.readFailed(ctx, err, fmt.Sprintf("the reviews of pull request #%d", number),
+				"merge_pr could not read the pull request's reviews")
 		}
-		approved, changesRequested := verdictOf(reviews, pr.HeadSHA, s.runner.trusted, s.runner.tokenLogin())
+		var trust *github.Trust
+		if s.runner.Trust != nil {
+			reqCtx = s.githubCtx(ctx)
+			trust = s.runner.Trust.Resolved(reqCtx)
+		}
+		approved, changesRequested := verdictOf(reviews, pr.HeadSHA, trust.Trusted, trust.TokenLogin())
 		if changesRequested {
 			return mergeRefused(fmt.Sprintf("a person requested changes on pull request #%d, so it is not approved",
 				number)), nil
 		}
 		if !approved {
-			return s.holdForApproval(number), nil
+			return s.holdForApproval(ctx, number), nil
+		}
+		// An unknown login counts nobody as the factory itself, so a listed token owner's own approval would pass.
+		if trust.TokenLogin() == "" {
+			return mergeRefused(fmt.Sprintf("the token's own login could not be read, so an approval of pull request "+
+				"#%d cannot be told apart from the factory's own; nothing was merged. Call merge_pr again", number)), nil
 		}
 	}
-	refusal, err := s.awaitChecks(ctx, number, reviewed)
+	reqCtx = s.githubCtx(ctx)
+	checks, err := s.runner.Pulls.Checks(reqCtx, s.run.Repo, reviewed)
 	if err != nil {
-		return ToolResult{}, err
+		return s.readFailed(ctx, err, fmt.Sprintf("the checks on pull request #%d", number),
+			fmt.Sprintf("merge_pr could not read the checks on pull request #%d", number))
 	}
-	if refusal != "" {
-		return mergeRefused(refusal), nil
+	failed, running := checkVerdict(checks)
+	if failed != "" {
+		return mergeRefused(fmt.Sprintf("the check %s failed on pull request #%d's head %s; it cannot merge", failed,
+			number, reviewed)), nil
+	}
+	if len(running) > 0 {
+		return s.holdUntilSettled(ctx, fmt.Sprintf("the checks on pull request #%d are still running (%s)", number,
+			strings.Join(running, ", "))), nil
 	}
 	return s.squashMerge(ctx, number, reviewed)
 }
 
-// DefaultMergeablePollInterval is how often merge_pr reads a PR again while GitHub has not said whether it can merge.
-const DefaultMergeablePollInterval = 5 * time.Second
-
-// DefaultMergeableWaitLimit is how long merge_pr reads a PR again while its mergeability is unknown before it refuses.
-const DefaultMergeableWaitLimit = time.Minute
-
-// awaitMergeable reads PR number again while it is open and GitHub has not worked out whether it can merge, up to the
-// wait limit, and answers the last read. GitHub works that out lazily after every move of the base branch, so it is
-// unknown for a few seconds after each merge into main.
-func (s ToolSet) awaitMergeable(ctx context.Context, number int) (github.PullRequest, error) {
-	interval := cmp.Or(s.runner.MergeablePollInterval, DefaultMergeablePollInterval)
-	limit := time.NewTimer(cmp.Or(s.runner.MergeableWaitLimit, DefaultMergeableWaitLimit))
-	defer limit.Stop()
-	for {
-		poll := time.NewTimer(interval)
-		select {
-		case <-ctx.Done():
-			poll.Stop()
-			return github.PullRequest{}, ctx.Err()
-		case <-poll.C:
+// checkVerdict is the name of the first failed check among checks, "" when none failed, and the names of those still
+// running.
+func checkVerdict(checks []github.Check) (failed string, running []string) {
+	for _, c := range checks {
+		// GitHub may send a check without a name; it must still count, as "" here means none failed.
+		name := cmp.Or(c.Name, "(unnamed)")
+		if c.Failed && failed == "" {
+			failed = name
 		}
-		pr, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
-		if err != nil || !mergeabilityUnknown(pr) {
-			return pr, err
-		}
-		select {
-		case <-limit.C:
-			return pr, nil
-		default:
+		if c.Pending {
+			running = append(running, name)
 		}
 	}
-}
-
-func alreadyMerged(number int) ToolResult {
-	return ToolResult{Text: fmt.Sprintf("Pull request #%d is already merged. Now call finish.", number)}
-}
-
-func mergeabilityUnknown(pr github.PullRequest) bool {
-	return pr.State == "open" && !pr.Merged && pr.Mergeable == nil && pr.MergeableState != "dirty"
-}
-
-// DefaultCheckPollInterval is how often merge_pr reads the checks on a PR's head while some still run.
-const DefaultCheckPollInterval = 20 * time.Second
-
-// DefaultCheckWaitLimit is how long merge_pr waits for running checks on a PR's head before it refuses.
-const DefaultCheckWaitLimit = 10 * time.Minute
-
-// awaitChecks waits while a check on head of PR number runs, and answers why it must not merge: a failed check, checks
-// still running at the wait limit, or checks that cannot be read; "" when every check passed or there are none.
-func (s ToolSet) awaitChecks(ctx context.Context, number int, head string) (string, error) {
-	interval := cmp.Or(s.runner.CheckPollInterval, DefaultCheckPollInterval)
-	limit := time.NewTimer(cmp.Or(s.runner.CheckWaitLimit, DefaultCheckWaitLimit))
-	defer limit.Stop()
-	for {
-		checks, err := s.runner.Pulls.Checks(ctx, s.run.Repo, head)
-		if err != nil {
-			return fmt.Sprintf("merge_pr could not read the checks on pull request #%d: %s", number,
-				firstLine(err.Error(), err)), nil
-		}
-		var running []string
-		for _, c := range checks {
-			if c.Failed {
-				return fmt.Sprintf("the check %s failed on pull request #%d's head %s; it cannot merge", c.Name, number,
-					head), nil
-			}
-			if c.Pending {
-				running = append(running, c.Name)
-			}
-		}
-		if len(running) == 0 {
-			return "", nil
-		}
-		poll := time.NewTimer(interval)
-		select {
-		case <-ctx.Done():
-			poll.Stop()
-			return "", ctx.Err()
-		case <-limit.C:
-			poll.Stop()
-			return fmt.Sprintf("the checks on pull request #%d are still running (%s); call merge_pr again once they "+
-				"finish", number, strings.Join(running, ", ")), nil
-		case <-poll.C:
-		}
-	}
+	return failed, running
 }
 
 // requiresApproval reports whether a person must approve the work item's PR before it merges. The create_issue
@@ -284,33 +234,109 @@ const baseModifiedRetries = 3
 
 // squashMerge squash-merges PR number pinned to head and keeps its branch. Only GitHub's 405 "Base branch was
 // modified" is retried: any other refusal, such as 409 for a head pushed after the gates, means what merges would not
-// be what was checked. Recreates GuardedMerge and MergeService.mergeReady of the old engine at 723c29a5.
+// be what was checked. No merge is asked, and no retry waits, when ctx's deadline cannot hold the wait, the merge
+// request and the read of the merge state after it, checked again after each retry's wait, which may end late. A 5xx
+// answer, like no answer, may hide an applied merge. Recreates GuardedMerge and MergeService.mergeReady of the old engine at 723c29a5.
 func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (ToolResult, error) {
 	delay := s.runner.MergeRetryDelay
 	if delay == 0 {
 		delay = DefaultMergeRetryDelay
 	}
+	var refusal ToolResult
 	for attempt := 0; ; attempt++ {
-		answer, err := s.runner.Pulls.MergePullRequest(ctx, s.run.Repo, number, head)
+		if !s.roomFor(ctx, 0) {
+			if attempt > 0 {
+				return refusal, nil
+			}
+			return mergeRefused(fmt.Sprintf("pull request #%d was not merged: merge_pr's %s had too little left to ask "+
+				"the merge and read its state after it; nothing was asked. Call merge_pr again", number,
+				s.mergePRLimit())), nil
+		}
+		reqCtx := s.githubCtx(ctx)
+		answer, err := s.runner.Pulls.MergePullRequest(reqCtx, s.run.Repo, number, head)
+		// GitHub's answer that it merged holds even when the budget ran out as it arrived.
+		if err == nil && answer.Merged {
+			return merged(number), nil
+		}
+		if spent(ctx) {
+			return mergeRefused(fmt.Sprintf("pull request #%d may not be merged: merge_pr ran out of its %s while "+
+				"GitHub was asked to merge it. Call merge_pr again, which reads the merge state first", number,
+				s.mergePRLimit())), nil
+		}
+		if ctx.Err() != nil {
+			return ToolResult{}, ctx.Err()
+		}
+		if s.timedOut(ctx, err) {
+			return s.mergeUnanswered(ctx, number, fmt.Sprintf("GitHub gave no answer to the merge within %s",
+				s.githubTimeout()))
+		}
 		if err != nil {
 			return mergeRefused(fmt.Sprintf("pull request #%d was not merged: merge_pr could not reach GitHub: %s",
 				number, firstLine(err.Error(), err))), nil
 		}
-		if answer.Merged {
-			return ToolResult{Text: fmt.Sprintf("Merged pull request #%d by squash; its branch is kept. Now call "+
-				"finish.", number)}, nil
+		if answer.Status >= http.StatusInternalServerError {
+			return s.mergeUnanswered(ctx, number, fmt.Sprintf("GitHub answered the merge with %d %s", answer.Status,
+				strings.TrimSuffix(answer.Message, ".")))
 		}
+		refusal = mergeRefused(fmt.Sprintf("pull request #%d was not merged: GitHub refused the merge: %d %s", number,
+			answer.Status, strings.TrimSuffix(answer.Message, ".")))
 		if !baseModified(answer) || attempt == baseModifiedRetries {
-			return mergeRefused(fmt.Sprintf("pull request #%d was not merged: GitHub refused the merge: %d %s", number,
-				answer.Status, strings.TrimSuffix(answer.Message, "."))), nil
+			return refusal, nil
+		}
+		if !s.roomFor(ctx, delay) {
+			return refusal, nil
 		}
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
+			if spent(ctx) {
+				return refusal, nil
+			}
 			return ToolResult{}, ctx.Err()
 		case <-timer.C:
 		}
+	}
+}
+
+func merged(number int) ToolResult {
+	return ToolResult{Text: fmt.Sprintf("Merged pull request #%d by squash; its branch is kept. Now call finish.", number)}
+}
+
+// roomFor reports whether ctx's deadline leaves room for wait, a merge request and the read of the merge state after it.
+func (s ToolSet) roomFor(ctx context.Context, wait time.Duration) bool {
+	deadline, ok := ctx.Deadline()
+	return !ok || time.Until(deadline) >= wait+2*s.githubTimeout()
+}
+
+// mergeUnanswered answers a merge of PR number that GitHub may or may not have applied, as noAnswer says why, by
+// reading the PR once so the agent is told whether it merged rather than left to guess. A read that answered wins over
+// the budget running out after it; an open PR may still merge from the unanswered request.
+func (s ToolSet) mergeUnanswered(ctx context.Context, number int, noAnswer string) (ToolResult, error) {
+	reqCtx := s.githubCtx(ctx)
+	pr, err := s.runner.Pulls.PullRequest(reqCtx, s.run.Repo, number)
+	switch {
+	case err == nil && pr.Merged:
+		return merged(number), nil
+	case err == nil && pr.State == "open":
+		return mergeRefused(fmt.Sprintf("pull request #%d may not be merged: %s, and the pull request was still open "+
+			"when read after it. Call merge_pr again, which reads the merge state first", number, noAnswer)), nil
+	case err == nil:
+		return mergeRefused(fmt.Sprintf("pull request #%d was not merged: %s, and the pull request is %s without "+
+			"merging", number, noAnswer, pr.State)), nil
+	case spent(ctx):
+		return mergeRefused(fmt.Sprintf("pull request #%d may not be merged: %s, and merge_pr ran out of its %s "+
+			"before its merge state could be read. Call merge_pr again, which reads the merge state first", number,
+			noAnswer, s.mergePRLimit())), nil
+	case ctx.Err() != nil:
+		return ToolResult{}, ctx.Err()
+	default:
+		why := firstLine(err.Error(), err)
+		if s.timedOut(ctx, err) {
+			why = fmt.Sprintf("the request for pull request #%d got no answer within %s", number, s.githubTimeout())
+		}
+		return mergeRefused(fmt.Sprintf("pull request #%d may not be merged: %s, and its merge state could not be "+
+			"read: %s. Call merge_pr again, which reads the merge state first", number, noAnswer, why)), nil
 	}
 }
 
@@ -325,9 +351,9 @@ func (s ToolSet) latestReviewedHead(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	latest, ok := LatestReview(runs, func(station string) bool {
-		_, st, ok := s.runner.findStation(s.run.Factory, station)
-		return ok && st.IsReviewStation()
+	latest, ok := LatestReview(runs, func(r Run) bool {
+		_, st, ok := s.runner.findStation(s.run.Factory, r.Station)
+		return ok && IsReview(st, r)
 	})
 	if !ok {
 		return "", nil
@@ -335,16 +361,22 @@ func (s ToolSet) latestReviewedHead(ctx context.Context) (string, error) {
 	return latest.Finish.ReviewedHead, nil
 }
 
-// LatestReview is the done run among runs, spawned or on the main line, at a station isReview accepts that ended last,
-// and false when there is none. An older review that saw a later head does not count.
+// IsReview reports whether r, a run at station st, is a review: a run at a review station, but not one on the main line
+// at a station that lists merge_pr, as that run merges or is held for its merge and approves no head.
+func IsReview(st definition.Station, r Run) bool {
+	return st.IsReviewStation() && (r.SpawnedBy != nil || !st.Merges())
+}
+
+// LatestReview is the done run among runs, spawned or on the main line, that isReview accepts and that ended last, and
+// false when there is none. An older review that saw a later head does not count.
 // Recreates RunQueries.reviewedHead of the old engine at 723c29a5.
-func LatestReview(runs []Run, isReview func(station string) bool) (Run, bool) {
+func LatestReview(runs []Run, isReview func(r Run) bool) (Run, bool) {
 	var latest *Run
 	for i, r := range runs {
 		if r.Status != Done || (latest != nil && r.EndedAt.Before(latest.EndedAt)) {
 			continue
 		}
-		if isReview(r.Station) {
+		if isReview(r) {
 			latest = &runs[i]
 		}
 	}
@@ -384,14 +416,20 @@ func (s ToolSet) holdForAPerson(why string) ToolResult {
 
 // holdForApproval ends the run held until a trusted person approves PR number at its head, its exit the station
 // itself, so a new run there calls merge_pr again once the approval is in.
-func (s ToolSet) holdForApproval(number int) ToolResult {
+func (s ToolSet) holdForApproval(ctx context.Context, number int) ToolResult {
+	// A spawned run's end goes back to its spawner and never holds the work item, so nothing would bring merge back.
+	if s.run.Spawner != nil {
+		return mergeRefused(fmt.Sprintf("Pull request #%d needs a person's approval at its head commit; nothing was "+
+			"merged. A spawned run is not held for the approval: call merge_pr again once a person has approved it",
+			number))
+	}
 	box, ok := s.runner.finishBox(s.run.ID)
 	if !ok {
 		return runEnded
 	}
 	why := fmt.Sprintf("Pull request #%d needs a person's approval at its head commit", number)
 	f := Finish{
-		Summary: withNextLine(why+"; it merges once a person approves it on GitHub.", s.station.Name),
+		Summary: withNextLine(s.withHandoff(ctx, why+"; it merges once a person approves it on GitHub."), s.station.Name),
 		Short:   "waits for a person's approval", Next: s.station.Name, HoldFor: WaitPersonApproval,
 	}
 	if !box.set(f) {
@@ -399,6 +437,47 @@ func (s ToolSet) holdForApproval(number int) ToolResult {
 	}
 	return ToolResult{Text: fmt.Sprintf("Not merged yet: %s. It merges once a person approves it on GitHub. The run is "+
 		"over and the work item waits for the approval: end your turn without another tool call.", why)}
+}
+
+// holdUntilSettled ends the run held until GitHub has finished with the PR's head, as why says it has not, its exit the
+// station itself, so a new run there calls merge_pr again once it has. No agent waits out the checks inside a tool
+// call, whose answer the station cuts off after 300 seconds.
+func (s ToolSet) holdUntilSettled(ctx context.Context, why string) ToolResult {
+	// A spawned run's end goes back to its spawner and never holds the work item, so nothing would bring merge back.
+	if s.run.Spawner != nil {
+		return mergeRefused(why + "; nothing was merged. A spawned run is not held until they finish: call merge_pr " +
+			"again once they have")
+	}
+	box, ok := s.runner.finishBox(s.run.ID)
+	if !ok {
+		return runEnded
+	}
+	f := Finish{
+		Summary: withNextLine(s.withHandoff(ctx, why+"; merge runs again once GitHub has finished."), s.station.Name),
+		Short:   "waits for GitHub", Next: s.station.Name, HoldFor: WaitPRSettled,
+	}
+	if !box.set(f) {
+		return runEnded
+	}
+	return mergeRefused(why + ". The run is over and the work item waits until GitHub has finished, then merge runs " +
+		"again: end your turn without another tool call")
+}
+
+// withHandoff is summary followed by the summary the run was handed, so the agent that runs after a hold back at the
+// station still gets what the earlier agents recorded, such as a pixel-diff result the merge station requires.
+func (s ToolSet) withHandoff(ctx context.Context, summary string) string {
+	// ctx may be merge_pr's spent time budget; this local read must still run.
+	earlier, err := s.runner.Store.EarlierAgents(context.WithoutCancel(ctx), s.run.Letter, s.run.Number)
+	if err != nil {
+		s.runner.Logger.Error("read the handoff to keep across a hold", "work_item",
+			workitem.Ref(s.run.Letter, s.run.Number), "err", err)
+		return summary
+	}
+	h, ok := newHandoff(earlier)
+	if !ok {
+		return summary
+	}
+	return summary + "\n\nHanded on from " + h.From + ":\n" + nextLine.ReplaceAllString(h.Text, "")
 }
 
 // holdExit is the outcome and station a work item held for a hand merge at station moves to once merged: its one
@@ -430,8 +509,7 @@ func mergeBlocker(pr github.PullRequest) string {
 	case (pr.Mergeable != nil && !*pr.Mergeable) || pr.MergeableState == "dirty":
 		return "it has conflicts with its base"
 	case pr.Mergeable == nil:
-		return "GitHub never reported whether it can merge, though merge_pr asked again for a while; call merge_pr " +
-			"again later"
+		return "GitHub has not said yet whether it can merge"
 	case pr.HeadSHA == "":
 		return "GitHub gave no head commit to pin the merge to"
 	}
@@ -445,33 +523,89 @@ func isWorkItemBranch(branch, ref string) bool {
 }
 
 // repoSettings are the run's repo's settings from repo.yaml on the default branch, with why the factory may not merge
-// its pull requests, or why the settings cannot be read; both "" when it may. They are read on every call, never from
-// a pull request's branch, so a PR cannot change them.
-func (s ToolSet) repoSettings(ctx context.Context) (settings repoyaml.Settings, why, unreadable string) {
+// its pull requests, "" when it may, or the error that kept them from being read. They are read on every call, never
+// from a pull request's branch, so a PR cannot change them.
+func (s ToolSet) repoSettings(ctx context.Context) (settings repoyaml.Settings, why string, err error) {
 	repo := s.run.Repo
 	if !s.runner.mayMerge(repo) {
-		return settings, "the server's may_merge does not list " + repo, ""
+		return settings, "the server's may_merge does not list " + repo, nil
 	}
-	base, err := s.runner.Pulls.DefaultBranch(ctx, repo)
+	reqCtx := s.githubCtx(ctx)
+	base, err := s.runner.Pulls.DefaultBranch(reqCtx, repo)
 	if err != nil {
-		return settings, "", firstLine(err.Error(), err)
+		return settings, "", err
 	}
-	content, found, err := s.runner.Pulls.FileAt(ctx, repo, repoyaml.Path, base)
+	reqCtx = s.githubCtx(ctx)
+	content, found, err := s.runner.Pulls.FileAt(reqCtx, repo, repoyaml.Path, base)
 	if err != nil {
-		return settings, "", firstLine(err.Error(), err)
+		return settings, "", err
 	}
 	if !found {
 		return settings, fmt.Sprintf("%s has no %s on %s to say merge: %s", repo, repoyaml.Path, base,
-			repoyaml.MergeFactory), ""
+			repoyaml.MergeFactory), nil
 	}
 	settings, err = repoyaml.Parse(repo, []byte(content))
 	if err != nil {
-		return settings, "", err.Error()
+		return settings, "", err
 	}
 	if settings.Merge != repoyaml.MergeFactory {
-		return settings, fmt.Sprintf("the %s of %s on %s says merge: %s", repoyaml.Path, repo, base, settings.Merge), ""
+		return settings, fmt.Sprintf("the %s of %s on %s says merge: %s", repoyaml.Path, repo, base, settings.Merge), nil
 	}
-	return settings, "", ""
+	return settings, "", nil
+}
+
+// DefaultGitHubRequestTimeout is how long each GitHub request merge_pr makes may take, well under the station's tool
+// limit, so a request that hangs ends in an answer.
+const DefaultGitHubRequestTimeout = 20 * time.Second
+
+func (s ToolSet) githubTimeout() time.Duration {
+	return cmp.Or(s.runner.GitHubRequestTimeout, DefaultGitHubRequestTimeout)
+}
+
+// githubCtx is ctx under which each HTTP exchange of a GitHub request, a page included, gets the request timeout.
+func (s ToolSet) githubCtx(ctx context.Context) context.Context {
+	return github.WithExchangeTimeout(ctx, s.githubTimeout())
+}
+
+// timedOut reports whether err is a GitHub request's own timeout, not the end of the run's ctx.
+func (s ToolSet) timedOut(ctx context.Context, err error) bool {
+	return errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil
+}
+
+// noAnswer is the refusal for a read of what that got no answer before its timeout; no merge was asked yet.
+func (s ToolSet) noAnswer(what string) string {
+	return fmt.Sprintf("merge_pr could not read GitHub: the request for %s got no answer within %s; nothing was "+
+		"merged. Call merge_pr again", what, s.githubTimeout())
+}
+
+func (s ToolSet) mergePRLimit() time.Duration {
+	return cmp.Or(s.runner.MergePRLimit, DefaultMergePRLimit)
+}
+
+// spent reports whether ctx ended at merge_pr's time budget, not because the run stopped.
+func spent(ctx context.Context) bool {
+	return errors.Is(context.Cause(ctx), errBudgetSpent)
+}
+
+// outOfTime is the refusal for a read of what cut short by merge_pr's time budget; no merge was asked yet.
+func (s ToolSet) outOfTime(what string) string {
+	return fmt.Sprintf("merge_pr ran out of its %s while reading %s; nothing was merged. Call merge_pr again",
+		s.mergePRLimit(), what)
+}
+
+// readFailed answers err from a GitHub read of what before any merge: outOfTime when the time budget ran out, ctx's
+// error once the run stopped, noAnswer when the request timed out, otherwise prefix and the error's first line.
+func (s ToolSet) readFailed(ctx context.Context, err error, what, prefix string) (ToolResult, error) {
+	if spent(ctx) {
+		return mergeRefused(s.outOfTime(what)), nil
+	}
+	if ctx.Err() != nil {
+		return ToolResult{}, ctx.Err()
+	}
+	if s.timedOut(ctx, err) {
+		return mergeRefused(s.noAnswer(what)), nil
+	}
+	return mergeRefused(prefix + ": " + firstLine(err.Error(), err)), nil
 }
 
 // mayMerge reports whether MayMerge lists repo, matched case-insensitively as GitHub matches repository names.

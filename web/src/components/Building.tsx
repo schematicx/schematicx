@@ -21,7 +21,7 @@ interface Props {
   /** Opens a work item's page by its floor key and work item id. */
   onWorkItem: (floorKey: string, workItemId: string) => void;
   /** The zoom and offset the building starts at, in place of the hash's zoom at rest. */
-  initial?: Viewport;
+  initial?: Viewport | undefined;
   /** Hears the zoom and offset at mount and after every change. */
   onViewport?: (viewport: Viewport) => void;
 }

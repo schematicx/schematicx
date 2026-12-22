@@ -16,6 +16,8 @@ type faultStore struct {
 	addRunEntry     func(ctx context.Context, runID int64, e run.Entry) (int64, error)
 	endRunWithEntry func(ctx context.Context, runID int64, last run.Entry, status run.Status, reason string,
 		finish run.Finish, at time.Time) (int64, int64, error)
+	endRunWithHistory func(ctx context.Context, runID int64, last run.Entry, status run.Status, reason string,
+		finish run.Finish, at time.Time, history *workitem.HistoryEntry) (int64, int64, error)
 	markBranchMade          func(ctx context.Context, runID int64) error
 	setRunMCPTokenHash      func(ctx context.Context, runID int64, hash string) error
 	parkRun                 func(ctx context.Context, runID int64, question run.Entry, text string) (int64, int64, error)
@@ -52,10 +54,14 @@ func (f *faultStore) EndRunWithEntry(ctx context.Context, runID int64, last run.
 	return f.Store.EndRunWithEntry(ctx, runID, last, status, reason, finish, at)
 }
 
-// EndRunWithHistory goes through the endRunWithEntry hook when there is no history to add.
+// EndRunWithHistory goes through its own hook when set, else through the endRunWithEntry hook when there is no history
+// to add.
 func (f *faultStore) EndRunWithHistory(ctx context.Context, runID int64, last run.Entry, status run.Status,
 	reason string, finish run.Finish, at time.Time, history *workitem.HistoryEntry,
 ) (int64, int64, error) {
+	if f.endRunWithHistory != nil {
+		return f.endRunWithHistory(ctx, runID, last, status, reason, finish, at, history)
+	}
 	if history == nil {
 		return f.EndRunWithEntry(ctx, runID, last, status, reason, finish, at)
 	}

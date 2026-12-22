@@ -16,7 +16,7 @@ interface Props {
   // Stops revealing where it is, for a reply that was cut short.
   halted?: boolean;
   // Called once the last word has fully resolved.
-  onHandoff?: () => void;
+  onHandoff?: (() => void) | undefined;
 }
 
 // The same elements show the draft and the finished message, so nothing remounts or restyles when the stored text arrives.

@@ -90,7 +90,7 @@ describe("Activity page", () => {
     expect(bar(13).querySelector(".ac-bl")!.textContent).toBe("Mon");
     expect(bar(12).className).not.toContain("now");
     expect(bar(11).className).toContain("zero");
-    expect((bar(11).querySelector(".ac-stick i") as HTMLElement).style.height).toBe("3px");
+    expect(bar(11).querySelector<HTMLElement>(".ac-stick i")!.style.height).toBe("3px");
     expect(barCount(11)).toBe("");
   });
 
@@ -385,7 +385,7 @@ describe("Activity search", () => {
     event(at(22, 11), { workItem: "t140", number: 140, title: "Export invoices as CSV", kind: "fail", text: "failed at build" }),
     event(at(21, 10), { workItem: "t39", number: 39, title: "Snap guides", factory: "bugs" }),
   ];
-  const search = () => screen.getByTestId("activity-search") as HTMLInputElement;
+  const search = () => screen.getByTestId<HTMLInputElement>("activity-search");
 
   it("Given the page When invoices is typed one key at a time Then the same input keeps focus after each key and the rows narrow to #140's", () => {
     // Given
@@ -428,7 +428,7 @@ describe("Activity search", () => {
     // Then
     expect(screen.getByTestId("activity-empty").textContent).toBe("Nothing matches.");
     expect(rows()).toHaveLength(0);
-    expect(bars().every((b) => b.className.split(" ").includes("zero") && (b.querySelector(".ac-stick i") as HTMLElement).style.height === "3px")).toBe(true);
+    expect(bars().every((b) => b.className.split(" ").includes("zero") && b.querySelector<HTMLElement>(".ac-stick i")!.style.height === "3px")).toBe(true);
   });
 
   const ONE = [event(at(23, 9), { workItem: "t140", number: 140, title: "Export invoices as CSV", kind: "fail", text: "failed at build" })];
@@ -514,7 +514,7 @@ describe("Activity filter menus", () => {
     // Then
     expect(screen.getByTestId("activity-floor-menu")).toBeTruthy();
     expect([checked("activity-floor-bugs"), checked("activity-floor-core")]).toEqual(["false", "true"]);
-    expect(FLOORS.map((f) => (screen.getByTestId(`activity-floor-${f.key}`).querySelector(".fr-dot") as HTMLElement).style.backgroundColor)).toEqual(["red", "blue"]);
+    expect(FLOORS.map((f) => screen.getByTestId(`activity-floor-${f.key}`).querySelector<HTMLElement>(".fr-dot")!.style.backgroundColor)).toEqual(["red", "blue"]);
     expect(FLOORS.map((f) => screen.getByTestId(`activity-floor-label-${f.key}`).textContent)).toEqual(["bugs", "core"]);
     expect(floorCounts()).toEqual(["3", "2"]);
     expect(buttonName("activity-floor")).toBe("Floor core");
@@ -652,7 +652,7 @@ describe("Activity filter menus", () => {
 
     // Then
     const nonZero = Array.from({ length: 30 }, (_, i) => barCount(i)).filter((n) => n !== "").reverse().map(Number);
-    expect(nonZero).toEqual(dayLabels().map((label) => rowsUnder(label!).length));
+    expect(nonZero).toEqual(dayLabels().map((label) => rowsUnder(label).length));
     expect(barTotal(30)).toBe(rows().length);
     expect(rows()).toHaveLength(3);
   });
@@ -735,6 +735,7 @@ describe("Activity filter menus", () => {
   it("Given the route picks an event kind the page has no name for When rendered Then the Event button names that kind by its key", () => {
     // Given
     // The hash parser drops unknown kinds, so only a route built in code can carry one.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a kind outside ActivityKind is the input
     const start: Partial<ActivityRoute> = { events: ["archived" as ActivityKind] };
 
     // When

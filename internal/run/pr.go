@@ -70,6 +70,8 @@ type Trust interface {
 	TokenLogin() string
 	// IsOwnComment reports whether the comment by author with body is one schematicx wrote.
 	IsOwnComment(author, body string) bool
+	// Resolved is the trust with the token's login read once now with ctx, so its lookups ask GitHub nothing more.
+	Resolved(ctx context.Context) *github.Trust
 }
 
 const openPRName = "open_pr"

@@ -5,7 +5,7 @@ import { PullRequestsPage } from "../components/PullRequestsPage";
 import type { FactoryWire, MapEdgeWire, MapStationWire, WorkItemWire } from "../types";
 import { inboxItems } from "./inbox";
 import { buildingFloors, floorSnapshot, issueFloors, issueWorkItems } from "./issueItems";
-import { floorIssueRows, mergedPullRequest, openPullRequest, pillOf } from "./issues";
+import { floorIssueRows, issueReason, mergedPullRequest, openPullRequest, pillOf } from "./issues";
 import { PRS_START } from "./pullRequests";
 
 afterEach(cleanup);
@@ -108,6 +108,20 @@ describe("issueWorkItems", () => {
     expect([pillOf(row!.workItem), row?.workItem.waitingOn, row?.workItem.waitingPr]).toEqual(["need", "github", 40]);
   });
 
+  it("Given a work item held while its PR's checks run When adapted Then nobody is asked and its line names the checks", () => {
+    // Given
+    const items = [wire("4", { status: "needs-input", waitingOn: "github", waitingFor: "pr_settled", waitingPr: 40 })];
+
+    // When
+    const rows = issueWorkItems(items, [factory("core")]);
+
+    // Then
+    const [row] = rows;
+    expect([pillOf(row!.workItem), issueReason(row!.workItem), inboxItems(rows).length]).toEqual([
+      null, "Waiting for the checks on PR #40", 0,
+    ]);
+  });
+
   it("Given a work item held for the person's approval of its PR When adapted Then it keeps what it waits for", () => {
     // Given
     const items = [wire("4", { status: "needs-input", waitingOn: "github", waitingFor: "person_approval", waitingPr: 40 })];
@@ -193,7 +207,7 @@ describe("issueWorkItems with pull requests", () => {
     );
 
     // Then
-    const rows = [...document.querySelectorAll("[data-testid^='pr-row-']")].map((el) => el.getAttribute("data-testid"));
+    const rows = [...document.querySelectorAll("[data-testid^='pr-row-']")].map((el) => el.getAttribute("data-testid")!);
     expect(rows.sort()).toEqual(["pr-row-141", "pr-row-18"]);
     expect(screen.getByTestId("pr-row-141").textContent).toContain("+214 −38");
   });
@@ -238,6 +252,20 @@ describe("issueWorkItems in the Inbox", () => {
   it("Given a running work item whose spawn at ux_probe asks the person When the Inbox is derived Then the line names Ux probe", () => {
     // Given
     const items = [wire("7", { title: "Prorate", status: "running", agentNumber: 1, askingStation: "ux_probe" })];
+
+    // When
+    const [item] = inboxItems(issueWorkItems(items, [core]));
+
+    // Then
+    expect(item?.line).toBe("Prorate is waiting for your answer to Ux probe.");
+  });
+
+  it("Given a work item held while its checks run whose spawn at ux_probe asks the person When the Inbox is derived Then it names Ux probe", () => {
+    // Given
+    const items = [wire("7", {
+      title: "Prorate", status: "needs-input", agentNumber: 1, waitingOn: "github", waitingFor: "pr_settled", waitingPr: 40,
+      askingStation: "ux_probe",
+    })];
 
     // When
     const [item] = inboxItems(issueWorkItems(items, [core]));
@@ -292,9 +320,9 @@ describe("buildingFloors", () => {
 
     // Then
     expect(floors.map((f) => f.key)).toEqual(["bugs", "core"]);
-    expect(snapshots.bugs).toEqual({ stations: [{ name: "triage", title: "Triage", agent: true }], workItems: [] });
-    expect(snapshots.core?.stations.map((s) => [s.name, s.agent])).toEqual([["build", true], ["merged", false]]);
-    expect(snapshots.core?.workItems.map((w) => w.id)).toEqual(["1"]);
+    expect(snapshots['bugs']).toEqual({ stations: [{ name: "triage", title: "Triage", agent: true }], workItems: [] });
+    expect(snapshots['core']?.stations.map((s) => [s.name, s.agent])).toEqual([["build", true], ["merged", false]]);
+    expect(snapshots['core']?.workItems.map((w) => w.id)).toEqual(["1"]);
   });
 });
 

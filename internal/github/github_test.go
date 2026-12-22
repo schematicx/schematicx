@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,7 +36,7 @@ type fakeGitHub struct {
 
 func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
-	f.requests = append(f.requests, r.Clone(context.Background()))
+	f.requests = append(f.requests, r.Clone(context.WithoutCancel(r.Context())))
 	f.mu.Unlock()
 	page := r.URL.Query().Get("page")
 	if next, ok := f.next[page]; ok {
@@ -172,10 +173,10 @@ func TestListOpenIssues_FailsOnANon200Answer(t *testing.T) {
 }
 
 // fakeGH writes a gh script printing token to stdout and returns its path.
-func fakeGH(t *testing.T, token string) string {
+func fakeGH(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "gh")
-	script := "#!/bin/sh\n[ \"$1 $2\" = \"auth token\" ] || exit 1\necho '" + token + "'\n"
+	script := "#!/bin/sh\n[ \"$1 $2\" = \"auth token\" ] || exit 1\necho 'from-gh'\n"
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +194,7 @@ func TestEnvOrGH_PrefersGITHUB_TOKENOverGH(t *testing.T) {
 	// Given GITHUB_TOKEN set and a gh printing another token
 	source := github.EnvOrGH{
 		LookupEnv: envOf(map[string]string{"GITHUB_TOKEN": "from-env"}),
-		GHToken:   github.GHAuthToken(fakeGH(t, "from-gh")),
+		GHToken:   github.GHAuthToken(fakeGH(t)),
 	}
 
 	// When asking for a token
@@ -207,7 +208,7 @@ func TestEnvOrGH_PrefersGITHUB_TOKENOverGH(t *testing.T) {
 
 func TestEnvOrGH_UsesTheTrimmedGHTokenWhenGITHUB_TOKENIsUnset(t *testing.T) {
 	// Given no GITHUB_TOKEN and a gh printing a token and a newline
-	source := github.EnvOrGH{LookupEnv: envOf(nil), GHToken: github.GHAuthToken(fakeGH(t, "from-gh"))}
+	source := github.EnvOrGH{LookupEnv: envOf(nil), GHToken: github.GHAuthToken(fakeGH(t))}
 
 	// When asking for a token
 	got, err := source.Token(t.Context())
@@ -249,7 +250,7 @@ func TestClient_SendsTheTokenSourcesChoiceToGitHub(t *testing.T) {
 			fake := &fakeGitHub{}
 			server := httptest.NewServer(fake)
 			defer server.Close()
-			tokens := github.EnvOrGH{LookupEnv: envOf(tc.env), GHToken: github.GHAuthToken(fakeGH(t, "from-gh"))}
+			tokens := github.EnvOrGH{LookupEnv: envOf(tc.env), GHToken: github.GHAuthToken(fakeGH(t))}
 			client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: tokens}
 
 			// When listing the open issues
@@ -281,7 +282,7 @@ func TestListOpenIssues_A401SaysWhichSourceGaveTheRefusedToken(t *testing.T) {
 				http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
 			}))
 			defer server.Close()
-			tokens := github.EnvOrGH{LookupEnv: envOf(tc.env), GHToken: github.GHAuthToken(fakeGH(t, "from-gh"))}
+			tokens := github.EnvOrGH{LookupEnv: envOf(tc.env), GHToken: github.GHAuthToken(fakeGH(t))}
 			client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: tokens}
 
 			// When listing the open issues
@@ -324,7 +325,10 @@ func TestListOpenIssues_ABodyThatStallsPastTheClientTimeoutGivesABodyReadError(t
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`[{"number": 7, "title": "Iss`))
-		w.(http.Flusher).Flush()
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Errorf("flush the partial body: %v", err)
+			return
+		}
 		select {
 		case <-release:
 		case <-r.Context().Done():
@@ -617,6 +621,56 @@ func TestLogin_IsUnknownWhenGraphQLAnswersErrors(t *testing.T) {
 	}
 }
 
+func TestTokenTrust_ResolvedReadsTheLoginAgainAfterAKeptReadThatNamedNoLogin(t *testing.T) {
+	tests := []struct {
+		name  string
+		first string
+	}{
+		{name: "a GraphQL error", first: `{"errors":[{"message":"Something went wrong"}]}`},
+		{name: "a 403 refusal", first: "403"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given token trust whose viewer read answered the case's failure, kept by a lookup, and GitHub then
+			// answering login factory-bot
+			fake := &loginGitHub{logins: []string{tt.first, "factory-bot"}}
+			server := httptest.NewServer(fake)
+			defer server.Close()
+			client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+			trust := github.NewTokenTrust(t.Context(), client, nil)
+			if own := trust.TokenLogin(); own != "" {
+				t.Fatalf("first TokenLogin = %q, want unknown", own)
+			}
+
+			// When resolving it
+			resolved := trust.Resolved(t.Context())
+
+			// Then the resolved token's login is factory-bot
+			if own := resolved.TokenLogin(); own != "factory-bot" {
+				t.Errorf("resolved TokenLogin = %q, want factory-bot", own)
+			}
+		})
+	}
+}
+
+func TestTokenTrust_KeepsAReadThatNamedNoLoginForItsLookups(t *testing.T) {
+	// Given token trust whose viewer read answered a GraphQL error, and GitHub then answering login factory-bot
+	fake := &loginGitHub{logins: []string{`{"errors":[{"message":"Something went wrong"}]}`, "factory-bot"}}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+	trust := github.NewTokenTrust(t.Context(), client, nil)
+	trust.TokenLogin()
+
+	// When looking the token's login up again
+	own := trust.TokenLogin()
+
+	// Then it is still unknown, so lookups outside Resolved ask GitHub no more
+	if own != "" {
+		t.Errorf("TokenLogin = %q, want unknown", own)
+	}
+}
+
 func TestLogin_IsUnknownWhenViewerIsRefusedAndTheClientStillServesOtherCalls(t *testing.T) {
 	// Given a fake GitHub refusing /graphql with 403, but listing issues
 	fake := &loginGitHub{logins: []string{"403"}}
@@ -833,5 +887,31 @@ func TestTrust_TrustsTheListedLoginsInAnyCaseBesideTheTokensLogin(t *testing.T) 
 				t.Errorf("Trusted(%q) with login %q = %v, want %v", tc.asked, tc.login, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestTokenTrust_ResolvedReadsTheLoginOnceEvenWhenGitHubCannotBeReached(t *testing.T) {
+	// Given token trust over a client whose /graphql drops every connection without an answer, and alice listed
+	var reads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		reads.Add(1)
+		panic(http.ErrAbortHandler)
+	}))
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+	trust := github.NewTokenTrust(t.Context(), client, []string{"alice"})
+
+	// When resolving it and then asking about two unlisted logins, the token's own login and alice
+	resolved := trust.Resolved(t.Context())
+	mallory, bob, own, alice := resolved.Trusted("mallory"), resolved.Trusted("bob"), resolved.TokenLogin(),
+		resolved.Trusted("alice")
+
+	// Then GitHub was asked for the login once, only alice is trusted and the token's login is unknown
+	if got := reads.Load(); got != 1 {
+		t.Errorf("/graphql reads = %d, want 1", got)
+	}
+	if mallory || bob || own != "" || !alice {
+		t.Errorf("Trusted(mallory) = %t, Trusted(bob) = %t, TokenLogin = %q, Trusted(alice) = %t; want false, false, "+
+			"\"\", true", mallory, bob, own, alice)
 	}
 }

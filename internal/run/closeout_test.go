@@ -77,7 +77,7 @@ func closed(t *testing.T, gh *subIssuesGitHub) map[string]string {
 // assertDoneAtEnd fails unless G-1's latest run is done toward end and G-1 waits for nothing.
 func assertDoneAtEnd(t *testing.T, f fixture) {
 	t.Helper()
-	visits := visitsOf(t, f, "G", 1)
+	visits := visitsOf(t, f, 1)
 	last := visits[len(visits)-1]
 	if d := detail(t, f.store); last.Status != run.Done || last.Next != run.End || d.WaitFor != "" {
 		t.Errorf("G-1's latest run %+v waiting for %q, want done toward end and no wait", last, d.WaitFor)
@@ -131,7 +131,7 @@ func TestFinish_LeavesTheMergeStationForEndOnceThePRIsMerged(t *testing.T) {
 		t.Errorf("answer = %+v, want finish accepted", answer)
 	}
 	want := []visit{{Station: "implement", Number: 1, Status: run.Done, Next: run.End}}
-	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 }
@@ -152,7 +152,7 @@ func TestFinish_LeavesAStationThatIsNotTheMergeStationForEndWithThePROpen(t *tes
 		t.Errorf("answer = %+v, want finish accepted", answer)
 	}
 	want := []visit{{Station: "docs", Number: 1, Status: run.Done, Next: run.End}}
-	if diff := cmp.Diff(want, visitsOf(t, f, "G", 1)); diff != "" {
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 }
@@ -254,9 +254,9 @@ func TestRunOnce_ClosesOutAWorkItemThatReachesEndThroughAStationAfterTheMerge(t 
 	// Given G-1 at implement, the merge station, which leads to verify and verify to end, with its reviewed open PR #5
 	// in a repo the factory merges without approval, and issue #7 with an open sub-issue #8 and a closed one #9
 	f, _ := mergeApprovalFixture(t, mergesWithoutReview, nil, "")
-	stations := f.runner.Definition.Current().Factories[0].Stations
-	stations[0].Next = to("verify")
-	f.runner.Definition.Current().Factories[0].Stations = append(stations,
+	factory := &f.runner.Definition.Current().Factories[0]
+	factory.Stations[0].Next = to("verify")
+	factory.Stations = append(factory.Stations,
 		definition.Station{Name: "verify", Prompt: "Verify the merge.", Next: to(run.End)})
 	gh, labels := withCloseOut(t, f)
 

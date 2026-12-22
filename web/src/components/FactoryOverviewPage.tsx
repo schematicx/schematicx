@@ -26,7 +26,7 @@ import type { FloorSnapshot, StationFiles, WorkItem } from "../issueTypes";
 import type { SaveBy } from "../types";
 
 /** The calls of Go's API the floor and its editor make. */
-export type FloorApi = LayoutApi & Pick<Api, "getStations" | "checkEdit" | "saveEdit">;
+type FloorApi = LayoutApi & Pick<Api, "getStations" | "checkEdit" | "saveEdit">;
 
 interface Props {
   snapshot: FloorSnapshot;
@@ -39,7 +39,7 @@ interface Props {
   onBuilding?: () => void;
 }
 
-const copyOf = (files: StationFiles): StationFiles => JSON.parse(JSON.stringify(files)) as StationFiles;
+const copyOf = (files: StationFiles): StationFiles => structuredClone(files);
 
 // The station, zoom and edit state a route names for this factory, so a direct link opens them.
 function bootRoute(factoryKey: string): {
@@ -66,11 +66,11 @@ function bootRoute(factoryKey: string): {
     zoom: (ours ? route.zoom : null) ?? 100,
     line: editing ? route.line : null,
     raw,
-    allTools: editing && route?.allTools === true,
+    allTools: editing && route.allTools,
     connect: station !== null && !raw && route?.connect === true,
     promptEdit: station !== null && !raw && route?.promptEdit === true,
-    draftAdd: editing && route?.draft === "add",
-    problems: editing && route?.problems === true,
+    draftAdd: editing && route.draft === "add",
+    problems: editing && route.problems,
     saved: ours && route.saved,
   };
 }
@@ -168,6 +168,8 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   const keyRef = useRef(factoryKey);
   keyRef.current = factoryKey;
   const liveNames = useMemo(() => new Set([...stations.map((s) => s.name), final.name]), [stations, final]);
+  const liveNamesRef = useRef(liveNames);
+  liveNamesRef.current = liveNames;
   const {
     layout,
     setLayout,
@@ -223,7 +225,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
         if (kept !== null && restored !== null) {
           const draftNames = new Set(restored.stations.map((s) => s.name));
           const positions = Object.fromEntries(
-            Object.entries(kept.positions).filter(([name]) => draftNames.has(name) && !liveNames.has(name)),
+            Object.entries(kept.positions).filter(([name]) => draftNames.has(name) && !liveNamesRef.current.has(name)),
           );
           setDraftPos((all) => ({ ...all, [factoryKey]: positions }));
         }
@@ -241,7 +243,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
     return () => {
       live = false;
     };
-  }, [editing, factoryKey, api, boot.draftAdd]);
+  }, [editing, factoryKey, api, boot.draftAdd, setDraftPos]);
 
   // A link left in the address bar must not reopen edit mode when the page is shown again later.
   // A hash that already moved elsewhere (Back to #overview) is left alone, or the floor would reopen.
@@ -379,8 +381,8 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey && !e.metaKey) {
         // A plain wheel or trackpad scroll over the map pans it; over a toolbar or the station panel it scrolls that as usual.
-        const target = e.target as HTMLElement;
-        if (target !== canvas && !target.closest(".map")) return;
+        const target = e.target;
+        if (!(target instanceof Element) || (target !== canvas && !target.closest(".map"))) return;
         e.preventDefault();
         setView((v) => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }));
         return;
@@ -403,8 +405,8 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   useEffect(() => () => stopPan.current?.(), []);
   const startPan = (e: ReactMouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
-    const target = e.target as HTMLElement;
-    if (target.closest(".station")) return;
+    const target = e.target;
+    if (!(target instanceof Element) || target.closest(".station")) return;
     if (target !== e.currentTarget && !target.closest(".map")) return;
     if (!target.closest(".fe-line-hit, .edge-label, .lo-h")) setSelectedLine(null);
     stopPan.current?.();
@@ -425,11 +427,12 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   const graph = useMemo(() => (draft ? draftGraph(draft) : { stations, edges, final }), [draft, stations, edges, final]);
   const [endDrag, setEndDrag] = useState<Rect | null>(null);
   const drag = useWindowDrag(DRAG_THRESHOLD);
+  const releaseDrag = drag.release;
   const justDragged = useRef(false);
   // Leaving edit mode mid-drag releases the card where it is shown, so the read-only map matches what is saved.
   useEffect(() => {
-    if (!editing) drag.release();
-  }, [editing]);
+    if (!editing) releaseDrag();
+  }, [editing, releaseDrag]);
   const startDrag = (e: ReactMouseEvent, card: MapCard) => {
     if (!editing || e.button !== 0) return;
     justDragged.current = false;
@@ -440,8 +443,8 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
       (dx, dy) => {
         const next: [number, number] = [Math.max(0, Math.round(card.x + dx / scale)), Math.max(0, Math.round(card.y + dy / scale))];
         at = next;
-        if (liveNames.has(card.name)) setLayout((prev) => ({ pos: { ...(prev?.pos ?? {}), [card.name]: next }, lines: prev?.lines ?? {} }));
-        else setDraftPos((all) => ({ ...all, [factoryKey]: { ...(all[factoryKey] ?? {}), [card.name]: next } }));
+        if (liveNames.has(card.name)) setLayout((prev) => ({ pos: { ...prev?.pos, [card.name]: next }, lines: prev?.lines ?? {} }));
+        else setDraftPos((all) => ({ ...all, [factoryKey]: { ...all[factoryKey], [card.name]: next } }));
       },
       () => {
         if (at === null) return;
@@ -544,7 +547,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
             : moveEnd(d, a, b, handle.kind, dx, dy);
         latest = shape;
         if (handle.kind !== "seg") setEndDrag(handle.kind === "a0" ? a : b);
-        setLayout((prev) => ({ pos: prev?.pos ?? {}, lines: { ...(prev?.lines ?? {}), [key]: shape } }));
+        setLayout((prev) => ({ pos: prev?.pos ?? {}, lines: { ...prev?.lines, [key]: shape } }));
       },
       () => {
         setEndDrag(null);
@@ -552,6 +555,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
       },
     );
   };
+  const resetEndOnDoubleClick = (which: "a0" | "a1") => () => resetHandleEnd(which);
   const resetHandleEnd = (which: "a0" | "a1") => {
     const source = lineArrow ? map.cards.find((c) => c.name === lineArrow.from) : undefined;
     if (!lineArrow || !lineTarget || !source) return;
@@ -968,7 +972,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
               title={h.kind === "seg" ? HANDLE_TITLE_SEG : HANDLE_TITLE_END}
               style={{ left: h.x, top: h.y }}
               onMouseDown={(e) => startHandleDrag(e, h)}
-              onDoubleClick={h.kind === "seg" ? undefined : () => resetHandleEnd(h.kind as "a0" | "a1")}
+              onDoubleClick={h.kind === "seg" ? undefined : resetEndOnDoubleClick(h.kind)}
             />
           ))}
         </div>
@@ -976,7 +980,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
           <StationEditPanel
             file={draftFiles.get(selectedCard.name)}
             title={selectedCard.title}
-            terminal={selectedCard.terminal === true}
+            terminal={selectedCard.terminal}
             targets={[...(draft?.stations ?? []).map((f) => f.name).filter((n) => n !== selectedCard.name), END.name]}
             connectOpen={connectOpen}
             onToggleConnect={toggleConnect}

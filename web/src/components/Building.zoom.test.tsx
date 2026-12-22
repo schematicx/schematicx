@@ -120,7 +120,7 @@ describe("Building", () => {
       mount();
 
       // Then
-      const zoom = parseInt(zoomValue() ?? "", 10);
+      const zoom = parseInt(zoomValue(), 10);
       expect(zoom).toBeGreaterThanOrEqual(50);
       expect(zoom).toBeLessThanOrEqual(200);
     });

@@ -48,10 +48,12 @@ const setup = (box = makeBox()) => {
   return { ...hook, box };
 };
 
-const wheel = (deltaY: number) => ({ deltaY }) as WheelEvent;
-const key = (name: string) => ({ key: name }) as KeyboardEvent;
-const pointer = (target: EventTarget, offsetX: number) =>
-  ({ target, nativeEvent: { offsetX } }) as unknown as PointerEvent<HTMLDivElement>;
+// React's synthetic events cannot be built outside React; the handlers read only the fields given here.
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a partial stand-in for a synthetic event
+const syntheticEvent = <E>(fields: Partial<Record<keyof E, unknown>>): E => fields as E;
+const wheel = (deltaY: number) => syntheticEvent<WheelEvent>({ deltaY });
+const key = (name: string) => syntheticEvent<KeyboardEvent>({ key: name });
+const pointer = (target: EventTarget, offsetX: number) => syntheticEvent<PointerEvent<HTMLDivElement>>({ target, nativeEvent: { offsetX } });
 
 const appendContent = (hook: ReturnType<typeof setup>, extra = 1000) => {
   (hook.box as { scrollHeight: number }).scrollHeight += extra;

@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { createApi } from "../api";
+import { createApi, type Fetcher } from "../api";
 import { CORE_LAYOUT } from "../fixtures/oldFloors";
 import { deleteLine, fetchFactoryLayout, layoutFrom, resetFactoryLayout, saveLine, saveStationPosition } from "./factoryLayout";
 
-const answer = (body: unknown, status = 200) => vi.fn(() => Promise.resolve(new Response(JSON.stringify(body), { status }))) as unknown as typeof fetch;
+const answer = (body: unknown, status = 200) => vi.fn<Fetcher>(() => Promise.resolve(new Response(JSON.stringify(body), { status })));
+const sentBody = (init: RequestInit | undefined) => (typeof init?.body === "string" ? init.body : "");
 
 describe("saveStationPosition", () => {
   it("Given a position When saved Then a PUT with [x, y] goes to the station's layout path", async () => {
@@ -15,10 +16,10 @@ describe("saveStationPosition", () => {
 
     // Then
     expect(ok).toBe(true);
-    const [url, init] = (fetcher as unknown as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    const [url, init] = vi.mocked(fetcher).mock.calls[0]!;
     expect(url).toBe("/api/factories/a%20b/layout/pos/fix");
-    expect(init.method).toBe("PUT");
-    expect(init.body).toBe("[640,372]");
+    expect(init?.method).toBe("PUT");
+    expect(sentBody(init)).toBe("[640,372]");
   });
 
   it("Given a server refusal When saved Then it reports failure", async () => {
@@ -34,7 +35,7 @@ describe("saveStationPosition", () => {
 
   it("Given a request that throws When saved Then it reports failure without throwing", async () => {
     // Given
-    const fetcher = vi.fn(() => Promise.reject(new Error("offline"))) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>(() => Promise.reject(new Error("offline")));
 
     // When
     const ok = await saveStationPosition("core", "fix", 1, 2, fetcher);
@@ -52,8 +53,8 @@ describe("saveStationPosition", () => {
     const ok = await api.saveStationPosition("core", "review", 320, 140);
 
     // Then
-    const [url, init] = (fetcher as unknown as ReturnType<typeof vi.fn>).mock.calls[0]!;
-    expect([ok, url, init.method, JSON.parse(init.body)]).toEqual([true, "/api/factories/core/layout/pos/review", "PUT", [320, 140]]);
+    const [url, init] = vi.mocked(fetcher).mock.calls[0]!;
+    expect([ok, url, init?.method, JSON.parse(sentBody(init))]).toEqual([true, "/api/factories/core/layout/pos/review", "PUT", [320, 140]]);
   });
 
   it("Given Go's client and a server that answers 400 When Review of core is moved Then the save gives false", async () => {
@@ -80,10 +81,10 @@ describe("saveLine", () => {
 
     // Then
     expect(ok).toBe(true);
-    const [url, init] = (fetcher as unknown as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    const [url, init] = vi.mocked(fetcher).mock.calls[0]!;
     expect(url).toBe("/api/factories/a%20b/layout/lines/merge%3Ebuild");
-    expect(init.method).toBe("PUT");
-    expect(JSON.parse(init.body)).toEqual(line);
+    expect(init?.method).toBe("PUT");
+    expect(JSON.parse(sentBody(init))).toEqual(line);
   });
 
   it("Given a server refusal When a line is saved Then it reports failure", async () => {
@@ -99,7 +100,7 @@ describe("saveLine", () => {
 
   it("Given a request that throws When a line is saved Then it reports failure without throwing", async () => {
     // Given
-    const fetcher = vi.fn(() => Promise.reject(new Error("offline"))) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>(() => Promise.reject(new Error("offline")));
 
     // When
     const ok = await saveLine("core", "merge>build", line, fetcher);
@@ -119,9 +120,9 @@ describe("deleteLine", () => {
 
     // Then
     expect(ok).toBe(true);
-    const [url, init] = (fetcher as unknown as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    const [url, init] = vi.mocked(fetcher).mock.calls[0]!;
     expect(url).toBe("/api/factories/a%20b/layout/lines/merge%3Ebuild");
-    expect(init.method).toBe("DELETE");
+    expect(init?.method).toBe("DELETE");
   });
 
   it("Given a server refusal When a line is deleted Then it reports failure", async () => {
@@ -137,7 +138,7 @@ describe("deleteLine", () => {
 
   it("Given a request that throws When a line is deleted Then it reports failure without throwing", async () => {
     // Given
-    const fetcher = vi.fn(() => Promise.reject(new Error("offline"))) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>(() => Promise.reject(new Error("offline")));
 
     // When
     const ok = await deleteLine("core", "merge>build", fetcher);
@@ -157,9 +158,9 @@ describe("resetFactoryLayout", () => {
 
     // Then
     expect(ok).toBe(true);
-    const [url, init] = (fetcher as unknown as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    const [url, init] = vi.mocked(fetcher).mock.calls[0]!;
     expect(url).toBe("/api/factories/a%20b/layout");
-    expect(init.method).toBe("DELETE");
+    expect(init?.method).toBe("DELETE");
   });
 
   it("Given a server refusal When reset Then it reports failure", async () => {
@@ -175,7 +176,7 @@ describe("resetFactoryLayout", () => {
 
   it("Given a request that throws When reset Then it reports failure without throwing", async () => {
     // Given
-    const fetcher = vi.fn(() => Promise.reject(new Error("offline"))) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>(() => Promise.reject(new Error("offline")));
 
     // When
     const ok = await resetFactoryLayout("core", fetcher);
@@ -232,7 +233,7 @@ describe("fetchFactoryLayout", () => {
 
   it("Given a request that fails When fetched Then there is no layout and nothing is thrown", async () => {
     // Given
-    const fetcher = vi.fn(() => Promise.reject(new Error("offline"))) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>(() => Promise.reject(new Error("offline")));
 
     // When
     const layout = await fetchFactoryLayout("core", fetcher);
@@ -377,7 +378,7 @@ describe("request encoding", () => {
 describe("fetchFactoryLayout failures", () => {
   it("Given a body that is not JSON When fetched Then there is no layout", async () => {
     // Given
-    const fetcher = vi.fn(() => Promise.resolve(new Response("not json", { status: 200 }))) as unknown as typeof fetch;
+    const fetcher = vi.fn<Fetcher>(() => Promise.resolve(new Response("not json", { status: 200 })));
 
     // When
     const layout = await fetchFactoryLayout("core", fetcher);

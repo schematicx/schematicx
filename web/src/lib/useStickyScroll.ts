@@ -28,6 +28,7 @@ export function useStickyScroll<T extends HTMLElement>(content: unknown, initial
     following.current = false;
     // Fonts swapping in after the first layout move the offset through scroll anchoring, so set it again once they're in.
     let active = true;
+    // oxlint-disable-next-line typescript/no-unnecessary-condition -- jsdom has no document.fonts
     void document.fonts?.ready.then(() => {
       if (active) apply();
     });

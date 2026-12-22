@@ -14,7 +14,7 @@ export interface TimelineRow {
   /** The row is an agent another agent spawned; it sits indented right after its spawner. */
   spawned: boolean;
   /** The label of the agent that spawned this one; absent on the work item's own agents. */
-  from?: string;
+  from?: string | undefined;
   startedAt: number;
   state: AgentState;
   duration: string;
@@ -28,11 +28,11 @@ export interface Timeline {
   count: number;
   done: boolean;
   /** When the Merge visit started; set only for a finished ticket that has one. */
-  finish?: number;
+  finish?: number | undefined;
   /** First visit's start to the end of the Merge visit, like `1h 05m`; empty when unknown. */
   total: string;
   /** Number of the last merged non-spec pull request. */
-  mergedPr?: number;
+  mergedPr?: number | undefined;
 }
 
 const SECOND = 1000;
@@ -84,7 +84,7 @@ function durationOf(state: AgentState, startedAt: number, finishedAt: number | u
 }
 
 /** The span of a finished ticket as `47m` or `1h 05m`; an end before the start counts as the next day. */
-export function totalText(start: number | undefined, end: number | undefined): string {
+function totalText(start: number | undefined, end: number | undefined): string {
   if (start === undefined || end === undefined) return "";
   const span = end < start ? end + DAY - start : end - start;
   const minutes = Math.floor(Math.round(span / SECOND) / 60);

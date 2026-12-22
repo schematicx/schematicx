@@ -19,6 +19,7 @@ import {
   type ActivityFilter,
   type ActivityRoute,
 } from "./activity";
+import { settle } from "../test/settle";
 
 // Mon 23 Nov 2026, 14:40 in the browser's local time.
 const NOW = new Date(2026, 10, 23, 14, 40).getTime();
@@ -632,7 +633,7 @@ describe("useActivity", () => {
   it("Given the engine answers two events When loaded Then the hook holds them", async () => {
     // Given
     const events = [event(at(23, 14), { workItem: "C-1" }), event(at(23, 9), { workItem: "C-1" })];
-    const api = createApi(async () => answer(events));
+    const api = createApi(() => Promise.resolve(answer(events)));
 
     // When
     const { result } = renderHook(() => useActivity(api));
@@ -644,16 +645,16 @@ describe("useActivity", () => {
   it("Given the engine answers 500 When loaded Then the events stay empty", async () => {
     // Given
     const answered: Response[] = [];
-    const api = createApi(async () => {
+    const api = createApi(() => {
       const response = json({ message: "broken" }, 500);
       answered.push(response);
-      return response;
+      return Promise.resolve(response);
     });
 
     // When
     const { result } = renderHook(() => useActivity(api));
     await waitFor(() => expect(answered).toHaveLength(1));
-    await act(async () => undefined);
+    await settle();
 
     // Then
     expect(result.current.events).toEqual([]);
@@ -664,7 +665,7 @@ describe("useActivity", () => {
     const later = event(at(23, 14), { workItem: "C-1" });
     const answers = [[], [later]];
     let calls = 0;
-    const api = createApi(async () => answer(answers[Math.min(calls++, 1)]!));
+    const api = createApi(() => Promise.resolve(answer(answers[Math.min(calls++, 1)]!)));
     const { result } = renderHook(() => useActivity(api));
     await waitFor(() => expect(calls).toBe(1));
 
@@ -679,14 +680,14 @@ describe("useActivity", () => {
     // Given
     const shown = event(at(23, 14), { workItem: "C-1" });
     let calls = 0;
-    const api = createApi(async () => (calls++ === 0 ? answer([shown]) : json({ message: "broken" }, 500)));
+    const api = createApi(() => Promise.resolve(calls++ === 0 ? answer([shown]) : json({ message: "broken" }, 500)));
     const { result } = renderHook(() => useActivity(api));
     await waitFor(() => expect(result.current.events).toEqual([shown]));
 
     // When
     act(() => result.current.reload());
     await waitFor(() => expect(calls).toBe(2));
-    await act(async () => undefined);
+    await settle();
 
     // Then
     expect(result.current.events).toEqual([shown]);
@@ -696,17 +697,14 @@ describe("useActivity", () => {
     // Given
     const shown = event(at(23, 14), { workItem: "C-1" });
     let calls = 0;
-    const api = createApi(async () => {
-      if (calls++ === 0) return answer([shown]);
-      throw new TypeError("Failed to fetch");
-    });
+    const api = createApi(() => (calls++ === 0 ? Promise.resolve(answer([shown])) : Promise.reject(new TypeError("Failed to fetch"))));
     const { result } = renderHook(() => useActivity(api));
     await waitFor(() => expect(result.current.events).toEqual([shown]));
 
     // When
     act(() => result.current.reload());
     await waitFor(() => expect(calls).toBe(2));
-    await act(async () => undefined);
+    await settle();
 
     // Then
     expect(result.current.events).toEqual([shown]);

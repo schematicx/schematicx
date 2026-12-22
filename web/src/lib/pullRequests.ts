@@ -15,7 +15,7 @@ export interface PrRow {
 
 function stateOf(pr: PullRequestLink, workItem: WorkItem): PrState {
   if (pr.merged) return "merged";
-  return pr.number === workItem.waitingPr ? "needs-you" : "in-review";
+  return pr.number === workItem.waitingPr && workItem.waitingFor !== "pr_settled" ? "needs-you" : "in-review";
 }
 
 const rowsOf = (workItem: WorkItem): PrRow[] =>
@@ -66,7 +66,7 @@ export interface PrFloor {
 }
 
 /** The rows of the floor with that key; every row when the key is null. */
-export function prsOnFloor<R extends FloorPrRow>(rows: R[], floor: string | null): R[] {
+function prsOnFloor<R extends FloorPrRow>(rows: R[], floor: string | null): R[] {
   return floor === null ? rows : rows.filter((row) => row.floor === floor);
 }
 

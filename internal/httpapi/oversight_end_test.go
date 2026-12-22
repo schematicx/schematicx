@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -74,7 +75,7 @@ func TestEndWorkItemTool_RefusesNamingTheChecksWhenThePRAndTheIssueAreOpenAndRec
 	if r := latestRun(t, c.f); r.Status != run.Failed || r.Station != "implement" {
 		t.Errorf("latest run %+v, want still failed at implement", r)
 	}
-	if history := historyOf(t, c.f, "G", 1); len(history) != 0 {
+	if history := historyOfG1(t, c.f); len(history) != 0 {
 		t.Errorf("history = %+v, want none", history)
 	}
 }
@@ -138,14 +139,91 @@ func TestEndWorkItemTool_RefusesWhileARunIsRunningNamingItAndRecordsNothing(t *t
 	// When it ends G-1
 	result := c.callWith(token, "end_work_item", `{"ref":"G-1","reason":"The issue was closed by hand"}`)
 
-	// Then the call answers a tool error naming the running run, which goes on, and G-1 has no history
-	if !result.IsError || !strings.Contains(result.Content[0].Text, "implement 1 is running") {
-		t.Errorf("end_work_item = %+v, want a tool error naming the running run", result)
+	// Then the call answers a tool error naming the running run and saying to stop it first, the run goes on, and G-1
+	// has no history
+	text := result.Content[0].Text
+	if !result.IsError || !strings.Contains(text, "implement 1 is running") ||
+		!strings.Contains(text, "stop that run first") {
+		t.Errorf("end_work_item = %+v, want a tool error naming the running run and saying to stop it", result)
 	}
 	if status := latestRunStatus(t, c.f); status != run.Running {
 		t.Errorf("latest run is %s, want still running", status)
 	}
-	if history := historyOf(t, c.f, "G", 1); len(history) != 0 {
+	if history := historyOfG1(t, c.f); len(history) != 0 {
 		t.Errorf("history = %+v, want none", history)
+	}
+}
+
+// newWaitingEndServer serves G-1 with its issue #7 closed and a run at implement that park moves to waiting, and
+// returns a client and a token of a connection given end_work_item.
+func newWaitingEndServer(t *testing.T, park func(f fixture, runID int64)) (c oauthClient, token string) {
+	t.Helper()
+	c = newOAuthServer(t)
+	server := httptest.NewServer(endGitHub{issueState: "closed"})
+	t.Cleanup(server.Close)
+	c.f.runner.IssueReader = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: factoryToken("t1")}
+	park(c.f, startActivityRun(t, c.f, "G", start))
+	return c, c.connectWith([]string{"end_work_item"})
+}
+
+func TestEndWorkItemTool_AdvisesReplyingToARunWaitingForThePersonRatherThanStoppingIt(t *testing.T) {
+	// Given G-1 whose run at implement waits for the person's reply
+	c, token := newWaitingEndServer(t, func(f fixture, runID int64) {
+		asked := entry(t, run.KindQuestion, run.QuestionData{Text: "Which label?", At: start.Format(time.RFC3339)}, start)
+		if _, _, err := f.store.ParkRun(t.Context(), runID, asked, "Which label?"); err != nil {
+			t.Fatalf("park run: %v", err)
+		}
+	})
+
+	// When it ends G-1
+	result := c.callWith(token, "end_work_item", `{"ref":"G-1","reason":"The issue was closed by hand"}`)
+
+	// Then the refusal advises answering the run with reply and does not advise stopping it
+	text := result.Content[0].Text
+	if !result.IsError || !strings.Contains(text, "reply") || strings.Contains(text, "stop") {
+		t.Errorf("end_work_item = %+v, want a tool error advising reply and not stopping the run", result)
+	}
+}
+
+func TestEndWorkItemTool_AdvisesWaitingForTheSpawnsOfARunWaitingOnThem(t *testing.T) {
+	// Given G-1 whose run at implement waits for the agents it spawned
+	c, token := newWaitingEndServer(t, func(f fixture, runID int64) {
+		if _, err := f.store.ParkRunOnSpawns(t.Context(), runID); err != nil {
+			t.Fatalf("park run on spawns: %v", err)
+		}
+	})
+
+	// When it ends G-1
+	result := c.callWith(token, "end_work_item", `{"ref":"G-1","reason":"The issue was closed by hand"}`)
+
+	// Then the refusal advises waiting for its spawned agents and neither stopping it nor replying to it
+	text := result.Content[0].Text
+	if !result.IsError || !strings.Contains(text, "spawned") || strings.Contains(text, "stop that run") ||
+		strings.Contains(text, "reply") {
+		t.Errorf("end_work_item = %+v, want a tool error advising to wait for the spawned agents", result)
+	}
+}
+
+func TestEndWorkItemTool_AdvisesWaitingForARepliedRunToGoOnRatherThanReplyingAgain(t *testing.T) {
+	// Given G-1 whose run at implement has the person's reply and waits for the runner to resume it
+	c, token := newWaitingEndServer(t, func(f fixture, runID int64) {
+		asked := entry(t, run.KindQuestion, run.QuestionData{Text: "Which label?", At: start.Format(time.RFC3339)}, start)
+		if _, _, err := f.store.ParkRun(t.Context(), runID, asked, "Which label?"); err != nil {
+			t.Fatalf("park run: %v", err)
+		}
+		replied := entry(t, run.KindReply, run.MessageData{Text: "Save"}, start)
+		if _, _, err := f.store.ReplyToRun(t.Context(), "G", 1, "implement", 1, replied, "Save", nil); err != nil {
+			t.Fatalf("reply to run: %v", err)
+		}
+	})
+
+	// When it ends G-1
+	result := c.callWith(token, "end_work_item", `{"ref":"G-1","reason":"The issue was closed by hand"}`)
+
+	// Then the refusal advises waiting for the run to go on and neither replying to it nor stopping it
+	text := result.Content[0].Text
+	if !result.IsError || !strings.Contains(text, "goes on") || strings.Contains(text, "with reply") ||
+		strings.Contains(text, "stop that run") {
+		t.Errorf("end_work_item = %+v, want a tool error advising to wait for the replied run to go on", result)
 	}
 }

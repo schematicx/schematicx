@@ -91,7 +91,7 @@ func TestGrantReviewRoundTool_RefusesAWorkItemThatFailedForAnotherReasonAndRecor
 	if granted := grantedAtImplement(t, c); granted != 0 {
 		t.Errorf("granted = %d, want 0", granted)
 	}
-	if history := historyOf(t, c.f, "G", 1); len(history) != 0 {
+	if history := historyOfG1(t, c.f); len(history) != 0 {
 		t.Errorf("history = %+v, want none", history)
 	}
 }
@@ -116,7 +116,7 @@ func TestGrantReviewRoundTool_RefusesAWorkItemWhoseRunIsRunningAndRecordsNothing
 	if granted := grantedAtImplement(t, c); granted != 0 {
 		t.Errorf("granted = %d, want 0", granted)
 	}
-	if history := historyOf(t, c.f, "G", 1); len(history) != 0 {
+	if history := historyOfG1(t, c.f); len(history) != 0 {
 		t.Errorf("history = %+v, want none", history)
 	}
 }

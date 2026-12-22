@@ -246,7 +246,7 @@ func lockHome(home string) (*homeLock, error) {
 		return nil, fmt.Errorf("create home %s: %w", home, err)
 	}
 	path := filepath.Join(home, ".init.lock")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // the lock file sits in the home the operator names
 	if err != nil {
 		return nil, fmt.Errorf("open init lock %s: %w", path, err)
 	}
@@ -305,7 +305,7 @@ func createFolders(home, definitionFolder string, logger *slog.Logger) error {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return fmt.Errorf("create home %s: %w", home, err)
 	}
-	if err := os.MkdirAll(definitionFolder, 0o755); err != nil {
+	if err := os.MkdirAll(definitionFolder, 0o755); err != nil { //nolint:gosec // the definition is a git repo people and tools read
 		return fmt.Errorf("create definition folder %s: %w", definitionFolder, err)
 	}
 	return nil
@@ -432,7 +432,7 @@ func copyExampleViaStaging(example, dest string) (err error) {
 			err = errors.Join(err, os.RemoveAll(staging))
 		}
 	}()
-	if err := os.Chmod(staging, 0o755); err != nil {
+	if err := os.Chmod(staging, 0o755); err != nil { //nolint:gosec // the definition folder is a git repo people and tools read
 		return err
 	}
 	if err := copyTree(example, staging); err != nil {
@@ -442,7 +442,7 @@ func copyExampleViaStaging(example, dest string) (err error) {
 		return err
 	}
 	if err := os.Rename(staging, dest); err != nil {
-		return errors.Join(err, os.Mkdir(dest, 0o755))
+		return errors.Join(err, os.Mkdir(dest, 0o755)) //nolint:gosec // the definition folder is a git repo people and tools read
 	}
 	return nil
 }
@@ -455,12 +455,12 @@ func copyTree(example, dest string) error {
 		rel := strings.TrimPrefix(strings.TrimPrefix(path, example), "/")
 		target := filepath.Join(dest, filepath.FromSlash(rel))
 		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
+			return os.MkdirAll(target, 0o755) //nolint:gosec // the definition folder is a git repo people and tools read
 		}
 		data, err := fs.ReadFile(exampleFS, path)
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(target, data, 0o644)
+		return os.WriteFile(target, data, 0o644) //nolint:gosec // definition files are repo files people and tools read
 	})
 }

@@ -532,7 +532,7 @@ describe("Factory overview page", () => {
       fireEvent.click(screen.getByTestId("zoom-fit"));
 
       // Then
-      const percent = parseInt(screen.getByTestId("zoom-value").textContent!, 10);
+      const percent = parseInt(screen.getByTestId("zoom-value").textContent, 10);
       expect(percent).toBeLessThan(100);
       expect(percent).toBeGreaterThanOrEqual(50);
     });

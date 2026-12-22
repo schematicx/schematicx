@@ -238,7 +238,7 @@ func callGetWorkItem(ctx context.Context, o *Oversight, args json.RawMessage) (r
 	if err != nil {
 		return run.ToolResult{}, fmt.Errorf("get work item: %w", err)
 	}
-	item := store.WorkItemRun{Item: d.Item, Run: d.Run, WaitFor: d.WaitFor, PR: d.PR}
+	item := store.WorkItemRun{Item: d.Item, Run: d.Run, WaitFor: d.WaitFor, PR: d.PR, AskingStation: d.AskingStation}
 	a := workItemAnswer{
 		Ref: d.Item.Ref(), Floor: d.Item.Factory, Repo: d.Item.Repo, Issue: d.Item.Issue, Title: d.Item.Title,
 		Station: d.Item.Station, State: stateNames[stateOf(item)], Runs: make([]runListed, 0, len(runs)),
@@ -259,7 +259,7 @@ func callGetWorkItem(ctx context.Context, o *Oversight, args json.RawMessage) (r
 	if d.PR != nil {
 		a.PullRequest, a.CI = o.pullRequestAndCI(ctx, d.Item.Repo, *d.PR)
 	}
-	if review, ok := run.LatestReview(runs, o.isReviewStation(d.Item.Factory)); ok {
+	if review, ok := run.LatestReview(runs, o.isReview(d.Item.Factory)); ok {
 		a.LastReview = &reviewOutcome{
 			Station: review.Station, Number: review.Number, Outcome: review.Finish.Outcome,
 			ReviewedHead: review.Finish.ReviewedHead, EndedAt: formatTime(review.EndedAt),
@@ -316,15 +316,15 @@ func (o *Oversight) pullRequestAndCI(ctx context.Context, repo string, stored st
 	return pr, ci
 }
 
-func (o *Oversight) isReviewStation(factory string) func(station string) bool {
-	return func(station string) bool {
+func (o *Oversight) isReview(factory string) func(r run.Run) bool {
+	return func(r run.Run) bool {
 		for _, f := range o.definition.Current().Factories {
 			if f.Key != factory {
 				continue
 			}
 			for _, st := range f.Stations {
-				if st.Name == station {
-					return st.IsReviewStation()
+				if st.Name == r.Station {
+					return run.IsReview(st, r)
 				}
 			}
 		}

@@ -44,7 +44,7 @@ const shutdownTimeout = 5 * time.Second
 // home cannot fail the first one's live runs or remove their worktrees.
 func lockServer(home string) (unlock func(), err error) {
 	path := filepath.Join(home, ".server.lock")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // the lock file sits in the home the operator names
 	if err != nil {
 		return nil, fmt.Errorf("open server lock %s: %w", path, err)
 	}
@@ -177,6 +177,9 @@ func (l *laterTrust) Trusted(login string) bool { return l.trust.Load().Trusted(
 
 // TokenLogin returns the token's login once the poller's trust is set, "" until then.
 func (l *laterTrust) TokenLogin() string { return l.trust.Load().TokenLogin() }
+
+// Resolved is the poller's trust with the token's login read once with ctx, nil before the poller's trust is set.
+func (l *laterTrust) Resolved(ctx context.Context) *github.Trust { return l.trust.Load().Resolved(ctx) }
 
 // IsOwnComment reports whether schematicx wrote the comment, false before the poller's trust is set.
 func (l *laterTrust) IsOwnComment(author, body string) bool {

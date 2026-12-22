@@ -18,7 +18,7 @@ export interface ActivityEvent {
   ref: string;
   repo: string;
   /** The issue number; absent for a work item without an issue. */
-  number?: number;
+  number?: number | undefined;
   title: string;
   /** The key of the work item's floor. */
   factory: string;
@@ -50,12 +50,12 @@ export const PERIODS: { key: Period; button: string; words: string }[] = [
   { key: "max", button: "Max", words: "Everything" },
 ];
 
-export const DEFAULT_PERIOD: Period = "14d";
+const DEFAULT_PERIOD: Period = "14d";
 
 /** The most rows the list shows; the bars still count every event of the period. */
-export const LIST_LIMIT = 150;
+const LIST_LIMIT = 150;
 
-export interface ActivityBar {
+interface ActivityBar {
   /** The first moment of the bar's hour, day, week or month. */
   start: number;
   /** The first moment after the bar. */
@@ -68,7 +68,7 @@ export interface ActivityBar {
   events: ActivityEvent[];
 }
 
-export interface ActivityDay {
+interface ActivityDay {
   /** "Today", "Yesterday", else a weekday and date such as "Sat 21 Nov". */
   label: string;
   /** Every event of the day in the period, including those past the list's limit. */
@@ -125,11 +125,6 @@ export function timeOfDay(at: number): string {
   return `${String(moment.getHours()).padStart(2, "0")}:${String(moment.getMinutes()).padStart(2, "0")}`;
 }
 
-/** A period in words, such as "Last 2 weeks". */
-export function periodWords(period: Period): string {
-  return PERIODS.find((p) => p.key === period)?.words ?? "";
-}
-
 // The bars' edges, oldest first: n bars have n + 1 edges, the last being the end of the period.
 function edges(period: Period, events: ActivityEvent[], now: number): number[] {
   switch (period) {
@@ -142,7 +137,9 @@ function edges(period: Period, events: ActivityEvent[], now: number): number[] {
       const months = monthIndex(now) - monthIndex(first) + 1;
       return Array.from({ length: months + 1 }, (_, i) => monthStart(first, i));
     }
-    default: {
+    case "7d":
+    case "14d":
+    case "30d": {
       const days = DAY_COUNTS[period];
       return Array.from({ length: days + 1 }, (_, i) => dayStart(now, i - days + 1));
     }
@@ -160,7 +157,8 @@ function barLabel(period: Period, start: number, index: number, count: number): 
       return (count - 1 - index) % 2 === 0 ? `${MONTHS[day.getMonth()]} ${day.getDate()}` : "";
     case "max":
       return MONTHS[day.getMonth()]!;
-    default:
+    case "7d":
+    case "14d":
       return WEEKDAYS[day.getDay()]!;
   }
 }
@@ -287,7 +285,7 @@ export interface ActivityRoute {
   menu: ActivityMenu | null;
 }
 
-export const ACTIVITY_KINDS: ActivityKind[] = ["merged", "moved", "need", "fail"];
+const ACTIVITY_KINDS: ActivityKind[] = ["merged", "moved", "need", "fail"];
 
 const isKind = (value: string): value is ActivityKind => ACTIVITY_KINDS.some((kind) => kind === value);
 

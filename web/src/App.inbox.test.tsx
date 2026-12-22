@@ -84,7 +84,7 @@ function sendSnapshot() {
   act(() => streams.at(-1)!.emit("work-items", snapshot()));
 }
 
-const listedInboxRows = () => within(screen.getByTestId("page-inbox")).queryAllByTestId(/^inbox-row-/).map((row) => row.dataset.testid);
+const listedInboxRows = () => within(screen.getByTestId("page-inbox")).queryAllByTestId(/^inbox-row-/).map((row) => row.dataset['testid']!);
 const currentNavRows = () => ["nav-overview", "nav-issues", "nav-prs"].filter((id) => screen.getByTestId(id).getAttribute("aria-current") === "true");
 const overviewShown = () => screen.queryByRole("region", { name: "Status" }) !== null;
 const openInbox = async () => {
@@ -93,7 +93,7 @@ const openInbox = async () => {
 };
 const search = async (text: string) => {
   fireEvent.change(screen.getByTestId("inbox-search"), { target: { value: text } });
-  await waitFor(() => expect((screen.getByTestId("inbox-search") as HTMLInputElement).value).toBe(text));
+  await waitFor(() => expect(screen.getByTestId<HTMLInputElement>("inbox-search").value).toBe(text));
 };
 
 describe("the Inbox", () => {
@@ -382,7 +382,7 @@ describe("the Inbox", () => {
     await openInbox();
 
     // Then
-    expect((screen.getByTestId("inbox-search") as HTMLInputElement).value).toBe("ticket 2");
+    expect(screen.getByTestId<HTMLInputElement>("inbox-search").value).toBe("ticket 2");
   });
 
   it("Given the Inbox is open When a row is clicked Then that ticket opens with no nav row and no Inbox tile current", async () => {

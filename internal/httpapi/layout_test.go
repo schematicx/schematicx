@@ -38,9 +38,9 @@ func sendAuthed(t *testing.T, f fixture, method, path, body string) (int, string
 	return resp.StatusCode, strings.TrimSpace(string(answer))
 }
 
-func putLayout(t *testing.T, f fixture, key, body string) {
+func putLayout(t *testing.T, f fixture, body string) {
 	t.Helper()
-	if code, answer := sendAuthed(t, f, http.MethodPut, "/api/factories/"+key+"/layout", body); code != http.StatusOK {
+	if code, answer := sendAuthed(t, f, http.MethodPut, "/api/factories/full/layout", body); code != http.StatusOK {
 		t.Fatalf("PUT layout = %d %s, want 200", code, answer)
 	}
 }
@@ -100,11 +100,11 @@ func TestPutLayout_AnswersTheStoredLayoutWhichGetThenReturns(t *testing.T) {
 func TestPutLayout_ReplacesTheStoredLayoutWhole(t *testing.T) {
 	// Given a stored layout
 	f := newFactoriesServer(t)
-	putLayout(t, f, "full", storedLayout)
+	putLayout(t, f, storedLayout)
 	second := `{"pos":{"merge":[1,2]},"lines":{}}`
 
 	// When putting a second one
-	putLayout(t, f, "full", second)
+	putLayout(t, f, second)
 
 	// Then the get returns the second and nothing of the first
 	if diff := cmp.Diff(decodeJSON(t, second), layoutOf(t, f, "full")); diff != "" {
@@ -115,7 +115,7 @@ func TestPutLayout_ReplacesTheStoredLayoutWhole(t *testing.T) {
 func TestPutLayout_LeavesOtherFactoriesEmpty(t *testing.T) {
 	// Given a layout stored for full
 	f := newFactoriesServer(t)
-	putLayout(t, f, "full", storedLayout)
+	putLayout(t, f, storedLayout)
 
 	// When getting the layout of assembly
 	got := layoutOf(t, f, "assembly")
@@ -132,7 +132,7 @@ func TestPutLayout_KeepsEntriesForStationsTheDefinitionLacks(t *testing.T) {
 	stray := `{"pos":{"ghost":[-5,7.25]},"lines":{"ghost>phantom":` + otherLine + `}}`
 
 	// When putting it
-	putLayout(t, f, "full", stray)
+	putLayout(t, f, stray)
 
 	// Then the get returns it unchanged
 	if diff := cmp.Diff(decodeJSON(t, stray), layoutOf(t, f, "full")); diff != "" {
@@ -180,7 +180,7 @@ func TestPutLayout_RefusesAnInvalidLayoutWith400AndKeepsTheStoredOne(t *testing.
 		t.Run(tc.name, func(t *testing.T) {
 			// Given a stored layout
 			f := newFactoriesServer(t)
-			putLayout(t, f, "full", storedLayout)
+			putLayout(t, f, storedLayout)
 
 			// When putting a body with a(n) <case>
 			code, answer := sendAuthed(t, f, http.MethodPut, "/api/factories/full/layout", tc.body)
@@ -203,7 +203,7 @@ func TestDeleteLayoutLine_RemovesThatLineAndKeepsThePositionsAndOtherLines(t *te
 	// Given a stored layout with the lines intake>review and review>intake
 	f := newFactoriesServer(t)
 	two := `{"pos":{"intake":[10,20.5]},"lines":{"intake>review":` + otherLine + `,"review>intake":` + otherLine + `}}`
-	putLayout(t, f, "full", two)
+	putLayout(t, f, two)
 
 	// When deleting the line intake>review, sent as intake%3Ereview
 	code, _ := sendAuthed(t, f, http.MethodDelete, "/api/factories/full/layout/lines/intake%3Ereview", "")
@@ -221,7 +221,7 @@ func TestDeleteLayoutLine_RemovesThatLineAndKeepsThePositionsAndOtherLines(t *te
 func TestDeleteLayoutLine_Answers204AndKeepsTheLayoutWhenTheLineIsNotStored(t *testing.T) {
 	// Given a stored layout without the line x>y
 	f := newFactoriesServer(t)
-	putLayout(t, f, "full", storedLayout)
+	putLayout(t, f, storedLayout)
 
 	// When deleting the line x>y
 	code, _ := sendAuthed(t, f, http.MethodDelete, "/api/factories/full/layout/lines/x%3Ey", "")
@@ -254,7 +254,7 @@ func TestDeleteLayoutLine_Answers204AndStoresNothingWhenNothingIsStored(t *testi
 func TestPutLayoutPosition_ChangesOnlyThatPosition(t *testing.T) {
 	// Given a stored layout with the positions intake and review and the line intake>review
 	f := newFactoriesServer(t)
-	putLayout(t, f, "full", storedLayout)
+	putLayout(t, f, storedLayout)
 
 	// When putting [10, 20] as the position of review
 	code, answer := sendAuthed(t, f, http.MethodPut, "/api/factories/full/layout/pos/review", `[10, 20]`)
@@ -277,7 +277,7 @@ func TestPutLayoutLine_ChangesOnlyThatLine(t *testing.T) {
 	// Given a stored layout with the line intake>review and the line a>b
 	f := newFactoriesServer(t)
 	two := `{"pos":{"intake":[10,20.5]},"lines":{"intake>review":` + otherLine + `,"a>b":` + otherLine + `}}`
-	putLayout(t, f, "full", two)
+	putLayout(t, f, two)
 	shaped := `{"c":[[1,2],[3,4]],"a0":{"side":"r","t":0.25},"a1":{"side":"l","t":1}}`
 
 	// When putting a new shape for the line a>b, sent as a%3Eb
@@ -351,7 +351,7 @@ func TestPutLayoutItem_RefusesABadBodyWith400AndKeepsTheStoredLayoutByteForByte(
 		t.Run(tc.name, func(t *testing.T) {
 			// Given a stored layout
 			f := newFactoriesServer(t)
-			putLayout(t, f, "full", storedLayout)
+			putLayout(t, f, storedLayout)
 			_, before := getAuthed(t, f, "/api/factories/full/layout")
 
 			// When putting one entry with a(n) <case>
@@ -384,7 +384,7 @@ func TestDeleteLayout_Answers204AndTheGetThenReturnsTheEmptyLayout(t *testing.T)
 			// Given a factory with or without a stored layout
 			f := newFactoriesServer(t)
 			if tc.stored != "" {
-				putLayout(t, f, "full", tc.stored)
+				putLayout(t, f, tc.stored)
 			}
 
 			// When deleting its layout

@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { createApi } from "../api";
+import { createApi, type Fetcher } from "../api";
 import type { MergedPullRequestWire, UsageFactoryWire } from "../types";
 import { useUsage, type MergedPullRequest } from "./usage";
 
@@ -23,12 +23,23 @@ const wire = ({ floor, mergedAt, ...rest }: MergedPullRequest): MergedPullReques
 
 const usageBody = (prs: MergedPullRequest[]) => ({ factories: [feature], pullRequests: prs.map(wire) });
 
-const answer = (status: number, body: unknown) => ({ ok: status >= 200 && status < 300, status, json: () => Promise.resolve(body) }) as Response;
+const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
 const answering = (...answers: Response[]) => {
   let call = 0;
   return createApi(() => Promise.resolve(answers[call++]!));
 };
+
+// A response whose body arrives when the test delivers it.
+class LateResponse extends Response {
+  constructor(private readonly later: Promise<unknown>) {
+    super(null, { status: 200 });
+  }
+
+  override json(): Promise<unknown> {
+    return this.later;
+  }
+}
 
 // A macrotask runs only after every pending promise callback, so the hook has handled the answer by then.
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
@@ -36,10 +47,10 @@ const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve
 describe("useUsage", () => {
   it("Given a fetch that must be called unbound like the browser's When the page opens Then it loads the merged PRs", async () => {
     // Given
-    const fetcher = function (this: unknown) {
+    const fetcher: Fetcher = function (this: unknown) {
       if (this !== undefined) throw new TypeError("Illegal invocation");
       return Promise.resolve(new Response(JSON.stringify(usageBody([pr]))));
-    } as unknown as typeof fetch;
+    };
     const api = createApi(fetcher);
 
     // When
@@ -85,7 +96,7 @@ describe("useUsage", () => {
     const body = new Promise<unknown>((resolve) => {
       deliver = resolve;
     });
-    const api = createApi(() => Promise.resolve({ ok: true, status: 200, json: () => body } as Response));
+    const api = createApi(() => Promise.resolve(new LateResponse(body)));
     const { result, rerender } = renderHook(({ active }) => useUsage(active, api), { initialProps: { active: true } });
 
     // When

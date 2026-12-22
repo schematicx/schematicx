@@ -38,6 +38,6 @@ func (t *Trust) IsOwnComment(author, body string) bool {
 	if !markerLinePattern.MatchString(lastLine) {
 		return false
 	}
-	login := t.tokenLogin()
+	login := t.tokenLogin(t.ctx)
 	return login != "" && strings.EqualFold(login, author)
 }

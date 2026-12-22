@@ -201,7 +201,7 @@ func TestRead_ABadToolStillChecksTheStationsOtherKeys(t *testing.T) {
 	_, err := definition.Read(dir)
 
 	// Then it reports the tools key and the next key, and nothing else
-	var problems definition.Problems
+	var problems definition.ProblemErrors
 	if !errors.As(err, &problems) {
 		t.Fatalf("Read error = %v, want problems", err)
 	}
@@ -392,7 +392,7 @@ func TestRead_RefusesAMalformedFile(t *testing.T) {
 			_, err := definition.Read(dir)
 
 			// Then it reports exactly that one problem, naming the file and the key
-			var problems definition.Problems
+			var problems definition.ProblemErrors
 			if !errors.As(err, &problems) || len(problems) != 1 {
 				t.Fatalf("Read error = %v, want exactly one problem", err)
 			}
@@ -481,7 +481,7 @@ func TestRead_RefusesAnInconsistentFactory(t *testing.T) {
 			_, err := definition.Read(dir)
 
 			// Then it reports exactly that one problem, naming the file and the key
-			var problems definition.Problems
+			var problems definition.ProblemErrors
 			if !errors.As(err, &problems) || len(problems) != 1 {
 				t.Fatalf("Read error = %v, want exactly one problem", err)
 			}
@@ -503,7 +503,7 @@ func TestRead_DuplicateLabelNamesTheOtherStation(t *testing.T) {
 	_, err := definition.Read(dir)
 
 	// Then the problem on the second station names the first
-	var problems definition.Problems
+	var problems definition.ProblemErrors
 	if !errors.As(err, &problems) || len(problems) != 1 || !strings.Contains(problems[0].Message, "first") {
 		t.Errorf("Read error = %v, want one problem naming station first", err)
 	}
@@ -521,7 +521,7 @@ func TestRead_DuplicateLetterNamesTheOtherFactory(t *testing.T) {
 	_, err := definition.Read(dir)
 
 	// Then the problem on the second factory names the first
-	var problems definition.Problems
+	var problems definition.ProblemErrors
 	if !errors.As(err, &problems) || len(problems) != 1 || !strings.Contains(problems[0].Message, "feature") {
 		t.Errorf("Read error = %v, want one problem naming factory feature", err)
 	}
@@ -539,7 +539,7 @@ func TestRead_RefusesLettersThatDifferOnlyInCase(t *testing.T) {
 	_, err := definition.Read(dir)
 
 	// Then one letter problem names factory feature
-	var problems definition.Problems
+	var problems definition.ProblemErrors
 	if !errors.As(err, &problems) || len(problems) != 1 || problems[0].Key != "letter" ||
 		!strings.Contains(problems[0].Message, "feature") {
 		t.Errorf("Read error = %v, want one letter problem naming factory feature", err)
@@ -621,7 +621,7 @@ func TestRead_RefusesAPushingToolWithoutAWorktree(t *testing.T) {
 			_, err := definition.Read(dir)
 
 			// Then exactly one problem names the station file and tools
-			var problems definition.Problems
+			var problems definition.ProblemErrors
 			if !errors.As(err, &problems) || len(problems) != 1 {
 				t.Fatalf("Read error = %v, want exactly one problem", err)
 			}
@@ -696,11 +696,11 @@ func TestRead_RefusesAWaitsForValueItCannotWaitFor(t *testing.T) {
 			_, err := definition.Read(dir)
 
 			// Then exactly one problem names waits_for with the message
-			var problems definition.Problems
+			var problems definition.ProblemErrors
 			if !errors.As(err, &problems) {
 				t.Fatalf("Read error = %v, want problems", err)
 			}
-			want := definition.Problems{{File: "factories/minimal/stations/answer.md", Key: "waits_for", Message: tc.wantMessage}}
+			want := definition.ProblemErrors{{File: "factories/minimal/stations/answer.md", Key: "waits_for", Message: tc.wantMessage}}
 			if diff := cmp.Diff(want, problems); diff != "" {
 				t.Errorf("problems mismatch (-want +got):\n%s", diff)
 			}
@@ -756,7 +756,7 @@ func TestRead_RefusesAWaitStationWithAgentSettings(t *testing.T) {
 			_, err := definition.Read(dir)
 
 			// Then exactly one problem names the key and says a wait station has no agent
-			var problems definition.Problems
+			var problems definition.ProblemErrors
 			if !errors.As(err, &problems) || len(problems) != 1 {
 				t.Fatalf("Read error = %v, want exactly one problem", err)
 			}
@@ -865,11 +865,11 @@ func TestRead_RefusesSpawnsThatCannotWork(t *testing.T) {
 			_, err := definition.Read(dir)
 
 			// Then exactly one problem names the station's file, the key and the message
-			var problems definition.Problems
+			var problems definition.ProblemErrors
 			if !errors.As(err, &problems) {
-				t.Fatalf("Read error = %v, want Problems", err)
+				t.Fatalf("Read error = %v, want ProblemErrors", err)
 			}
-			want := definition.Problems{{
+			want := definition.ProblemErrors{{
 				File:    "factories/minimal/stations/" + tc.station + ".md",
 				Key:     tc.wantKey,
 				Message: tc.wantMessage,
@@ -908,11 +908,11 @@ func TestRead_ReportsEveryProblemAcrossFiles(t *testing.T) {
 	_, err := definition.Read(dir)
 
 	// Then both problems are reported
-	var problems definition.Problems
+	var problems definition.ProblemErrors
 	if !errors.As(err, &problems) {
 		t.Fatalf("Read error = %v, want problems", err)
 	}
-	want := definition.Problems{
+	want := definition.ProblemErrors{
 		{File: "factories/minimal/factory.yaml", Key: "color", Message: "required key is missing"},
 		{File: "factories/minimal/stations/answer.md", Key: "next", Message: "required key is missing"},
 	}
@@ -940,7 +940,7 @@ func TestRead_ReadsStationsInAFolderWhoseNameHasGlobCharacters(t *testing.T) {
 
 func assertProblem(t *testing.T, err error, file, key string) {
 	t.Helper()
-	var problems definition.Problems
+	var problems definition.ProblemErrors
 	if !errors.As(err, &problems) {
 		t.Fatalf("Read error = %v, want problems", err)
 	}

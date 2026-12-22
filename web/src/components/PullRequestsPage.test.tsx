@@ -52,7 +52,7 @@ const mountFloors = (tickets: FactoryWorkItem[], onSelect = vi.fn(), start: Part
 };
 const mount = (tickets: WorkItem[], onSelect = vi.fn(), start: Partial<PrsRoute> = {}) => mountFloors(tickets.map((t) => ({ factory: "core", workItem: t })), onSelect, start);
 const rowOf = (n: number) => screen.getByTestId(`pr-row-${n}`);
-const order = () => [...document.querySelectorAll("[data-testid^='pr-row-']")].map((el) => el.getAttribute("data-testid"));
+const order = () => [...document.querySelectorAll("[data-testid^='pr-row-']")].map((el) => el.getAttribute("data-testid")!);
 const type = (text: string) => fireEvent.change(screen.getByTestId("prs-search"), { target: { value: text } });
 const menuCounts = () => ["open", "need", "merged", "all"].map((key) => Number(screen.getByTestId(`prs-status-count-${key}`).textContent));
 

@@ -89,8 +89,10 @@ type Store interface {
 	// SetRunProvider stores the CLI run runID's agent runs on, a definition.Provider value, and the model it is given.
 	SetRunProvider(ctx context.Context, runID int64, provider, model string) error
 	// MoveReviewedHead replaces run runID's reviewed head oldHead with newHead; a run whose reviewed head is not
-	// oldHead answers ErrStatusDiffers and nothing changes.
-	MoveReviewedHead(ctx context.Context, runID int64, oldHead, newHead string, history *workitem.HistoryEntry) error
+	// oldHead answers ErrStatusDiffers, and one that is not LatestReview of its work item's runs by isReview answers a
+	// *NewerReviewError, and nothing changes.
+	MoveReviewedHead(ctx context.Context, runID int64, oldHead, newHead string, isReview func(r Run) bool,
+		history *workitem.HistoryEntry) error
 	// BranchMade reports whether an earlier run of run runID's work item made its branch; MarkBranchMade records it.
 	BranchMade(ctx context.Context, runID int64) (bool, error)
 	MarkBranchMade(ctx context.Context, runID int64) error
@@ -244,17 +246,11 @@ type Runner struct {
 	// MergeRetryDelay is the wait before merge_pr retries a merge GitHub refused because the base branch moved; zero
 	// means DefaultMergeRetryDelay.
 	MergeRetryDelay time.Duration
-	// CheckPollInterval is how often merge_pr reads the checks on a PR's head while some still run; zero means
-	// DefaultCheckPollInterval.
-	CheckPollInterval time.Duration
-	// CheckWaitLimit is how long merge_pr waits for running checks before it refuses; zero means DefaultCheckWaitLimit.
-	CheckWaitLimit time.Duration
-	// MergeablePollInterval is how often merge_pr reads a PR again while GitHub has not worked out whether it can
-	// merge; zero means DefaultMergeablePollInterval.
-	MergeablePollInterval time.Duration
-	// MergeableWaitLimit is how long merge_pr reads a PR again while its mergeability is unknown before it refuses;
-	// zero means DefaultMergeableWaitLimit.
-	MergeableWaitLimit time.Duration
+	// MergePRLimit is how long one merge_pr call may take in all; zero means DefaultMergePRLimit.
+	MergePRLimit time.Duration
+	// GitHubRequestTimeout is how long each GitHub request merge_pr makes may take before it gives up; zero means
+	// DefaultGitHubRequestTimeout.
+	GitHubRequestTimeout time.Duration
 	// PRSummaryLimit is how long claude may take to write a PR's summary; zero means DefaultPRSummaryLimit.
 	PRSummaryLimit time.Duration
 	// CodexCommand is the codex program a codex station runs; empty means codex on PATH.
@@ -625,6 +621,9 @@ func (r *Runner) RefreshIssue(ctx context.Context, letter string, number int, hi
 	if err != nil {
 		return false, fmt.Errorf("refresh issue of %s: %w", ref, err)
 	}
+	if changed {
+		r.Events.Changed(ref)
+	}
 	return changed, nil
 }
 
@@ -836,7 +835,9 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 	// The box stays open until the run has ended, so a finish call in between answers that the run has ended.
 	defer r.closeFinishBox(runID)
 	var failedWith string
-	defer func() { r.forgetStop(runID, failedWith) }()
+	var endErr error
+	endFailed := func(reason string) error { return end(context.WithoutCancel(ctx), reason, nil) }
+	defer func() { r.forgetStop(runID, failedWith, endErr, endFailed) }()
 	var reason string
 	var finish *Finish
 	if !found {
@@ -852,15 +853,15 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 			if ctx.Err() != nil {
 				return err
 			}
-			reason := "Could not store the run's output: " + err.Error()
-			return errors.Join(err, end(context.WithoutCancel(ctx), reason, nil))
+			endErr = endFailed("Could not store the run's output: " + err.Error())
+			return errors.Join(err, endErr)
 		}
 		if reason != "" && ctx.Err() != nil {
 			return ctx.Err()
 		}
 	}
-	if err := end(context.WithoutCancel(ctx), reason, finish); err != nil {
-		return err
+	if endErr = end(context.WithoutCancel(ctx), reason, finish); endErr != nil {
+		return endErr
 	}
 	if finish == nil {
 		failedWith = reason
@@ -1061,7 +1062,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	defer cancel()
 	// A codex run without a thread starts a fresh exec with the resume prompt; claude cannot go on without its session.
 	if start.resume != nil && start.resume.session == "" && provider != definition.ProviderCodex {
-		return "the run has no claude session to resume", nil, nil
+		return orStopped(runCtx, "the run has no claude session to resume"), nil, nil
 	}
 	// A waiting run's resumed turn goes on in the worktree the parking turn left, re-added when it is gone.
 	switch {
@@ -1094,14 +1095,14 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 
 	token, err := newMCPToken()
 	if err != nil {
-		return fmt.Sprintf("Could not make the run's MCP token: %v", err), nil, nil
+		return orStopped(runCtx, fmt.Sprintf("Could not make the run's MCP token: %v", err)), nil, nil
 	}
 	if err := r.Store.SetRunMCPTokenHash(storeCtx, runID, hashToken(token)); err != nil {
 		return "", nil, err
 	}
 	mcpConfig, err := r.mcpConfig(token)
 	if err != nil {
-		return fmt.Sprintf("Could not write the MCP config: %v", err), nil, nil
+		return orStopped(runCtx, fmt.Sprintf("Could not write the MCP config: %v", err)), nil, nil
 	}
 	procCtx, stop := context.WithCancelCause(runCtx)
 	defer stop(nil)
@@ -1154,7 +1155,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			return "", nil, err
 		}
 		if end.startFailure != "" {
-			return end.startFailure, nil, nil
+			return orStopped(runCtx, end.startFailure), nil, nil
 		}
 		if box.hasAsked() {
 			return "", nil, nil
@@ -1340,7 +1341,7 @@ type turnEnd struct {
 func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, total *Usage) (turnEnd, error) {
 	procCtx, kill := context.WithCancelCause(procCtx)
 	defer kill(nil)
-	cmd := exec.CommandContext(procCtx, t.program, args...)
+	cmd := exec.CommandContext(procCtx, t.program, args...) //nolint:gosec // program is the configured claude or codex binary from agentProgram; arguments are built here, no shell
 	cmd.Dir = t.dir
 	cmd.Env = t.env
 	if t.provider == definition.ProviderCodex {
@@ -1785,7 +1786,10 @@ var errCloneBusy = errors.New("waited for another run's git calls in the clone")
 // lockClone waits for clone's slot in cloneLocks and returns its release, or errCloneBusy when ctx ends first.
 func lockClone(ctx context.Context, clone string) (func(), error) {
 	held, _ := cloneLocks.LoadOrStore(clone, make(chan struct{}, 1))
-	lock := held.(chan struct{})
+	lock, ok := held.(chan struct{})
+	if !ok {
+		panic(fmt.Sprintf("cloneLocks holds %T for %s, want chan struct{}", held, clone))
+	}
 	select {
 	case lock <- struct{}{}:
 		return func() { <-lock }, nil
@@ -1799,14 +1803,11 @@ func lockClone(ctx context.Context, clone string) (func(), error) {
 // git refuses a branch of that name that is already there, as it is not this work item's.
 func addWorktree(ctx context.Context, clone, branch, worktree string, branchMade bool) (string, error) {
 	// Two first visits fetching and adding in one clone at once fail on git's ref locks.
-	held, _ := cloneLocks.LoadOrStore(clone, make(chan struct{}, 1))
-	lock := held.(chan struct{})
-	select {
-	case lock <- struct{}{}:
-	case <-ctx.Done():
-		return "", fmt.Errorf("%w: %w", errCloneBusy, context.Cause(ctx))
+	unlock, err := lockClone(ctx, clone)
+	if err != nil {
+		return "", err
 	}
-	defer func() { <-lock }()
+	defer unlock()
 	if branchMade {
 		if _, err := git(ctx, clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
 			return git(ctx, clone, "worktree", "add", worktree, branch)
@@ -1839,7 +1840,7 @@ func branchOf(ctx context.Context, clone string, w workitem.WorkItem, branchMade
 
 // git runs git in dir in its own process group, killed whole when ctx ends, so a hanging hook and its children go too.
 func git(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) //nolint:gosec // git with arguments the program builds, no shell
 	killGroupOnCancel(cmd)
 	cmd.WaitDelay = drainDelay
 	out, err := cmd.CombinedOutput()
