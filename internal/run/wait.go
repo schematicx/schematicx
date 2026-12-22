@@ -51,8 +51,9 @@ func (r *Runner) atWaitStation(w Wait) bool {
 // waitOver reports whether what w waits for has happened, with the event entry's data saying what did and, for a
 // reply, the threads needing one. A merged PR ends a pr_merged or person_approval wait, as merging by hand is the
 // strongest approval, but not a person_reply wait: only a reply ends that. A pr_settled wait ends once GitHub has
-// finished with the PR's head, whether its checks passed or failed, or once the PR is closed: merge, run again, decides. Requested changes, or a trusted reviewer's thread to answer, end only a wait whose exit
-// is its own agent station, as merge_pr's hold is: moving a forward exit on them would skip the approval.
+// finished with the PR's head, whether its checks passed or failed, or once the PR is closed: merge, run again,
+// decides. Requested changes, or a trusted reviewer's thread to answer, end only a wait whose exit is its own agent
+// station, as merge_pr's hold is: moving a forward exit on them would skip the approval.
 func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.ReviewThread, bool) {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR)
 	if w.WaitFor != WaitPRMerged && w.WaitFor != WaitPersonApproval && w.WaitFor != WaitPersonReply &&
@@ -124,8 +125,15 @@ func (r *Runner) approvalVerdict(ctx context.Context, w Wait, headSHA string, lo
 	if changesRequested && backToOwnStation {
 		return r.event(EventChangesRequested, w), true
 	}
-	if backToOwnStation && r.threadsOpen(ctx, w, log) {
-		return r.event(EventThreadsOpen, w), true
+	if backToOwnStation {
+		open, err := r.threadsOpen(ctx, w)
+		if err != nil {
+			log.Error("read review threads of a waiting work item's PR", "err", err)
+			return EventData{}, false
+		}
+		if open {
+			return r.event(EventThreadsOpen, w), true
+		}
 	}
 	if approved {
 		return r.event(EventApproved, w), true
@@ -133,15 +141,14 @@ func (r *Runner) approvalVerdict(ctx context.Context, w Wait, headSHA string, lo
 	return EventData{}, false
 }
 
-// threadsOpen reports whether w's PR has a thread a trusted reviewer left for the factory to answer, false when
-// reading them fails. A reviewer such as CodeRabbit withholds its approval until those are resolved.
-func (r *Runner) threadsOpen(ctx context.Context, w Wait, log *slog.Logger) bool {
+// threadsOpen reports whether w's PR has a thread a trusted reviewer left for the factory to answer. A reviewer such as
+// CodeRabbit withholds its approval until those are resolved.
+func (r *Runner) threadsOpen(ctx context.Context, w Wait) (bool, error) {
 	threads, err := r.Pulls.ReviewThreads(ctx, w.Item.Repo, w.PR)
 	if err != nil {
-		log.Error("read review threads of a waiting work item's PR", "err", err)
-		return false
+		return false, fmt.Errorf("read review threads of PR #%d: %w", w.PR, err)
 	}
-	return len(threadsNeedingReply(threads, r.trusted, r.tokenLogin(), r.isOwnComment)) > 0
+	return len(threadsNeedingReply(threads, r.trusted, r.tokenLogin(), r.isOwnComment)) > 0, nil
 }
 
 func (r *Runner) isOwnComment(author, body string) bool {

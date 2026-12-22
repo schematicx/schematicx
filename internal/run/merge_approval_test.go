@@ -536,3 +536,52 @@ func TestCheckWaits_SettlesAPRHeldForApprovalAsApprovedWhenNoThreadIsOpen(t *tes
 		t.Errorf("merges asked (-want +got):\n%s", diff)
 	}
 }
+
+func TestCheckWaits_KeepsAnApprovedPRHeldWhenTheReviewThreadsCannotBeRead(t *testing.T) {
+	// Given G-1 held at implement for a person's approval, then alice approving its head abc while GitHub fails the
+	// threads read
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	mergeRunOnce(t, f)
+	before := visitsOf(t, f, 1)
+	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
+	gh.mu.Lock()
+	gh.threadsDown = true
+	gh.mu.Unlock()
+
+	// When the runner checks the waits
+	checkWaits(t, f.runner)
+
+	// Then G-1 is still held at implement for the approval, with no new visit
+	d := detail(t, f.store)
+	if d.Item.Station != "implement" || d.WaitFor != run.WaitPersonApproval {
+		t.Errorf("G-1 at %q waiting for %q, want implement waiting for person_approval", d.Item.Station, d.WaitFor)
+	}
+	if diff := cmp.Diff(before, visitsOf(t, f, 1)); diff != "" {
+		t.Errorf("visits (-before +after):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_SettlesAsThreadsOpenOnceTheThreadsCanBeReadAgain(t *testing.T) {
+	// Given G-1 held at implement for a person's approval, alice's approval of its head abc and her open thread, and a
+	// pass of the waits that failed to read the threads
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	mergeRunOnce(t, f)
+	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
+	gh.setThreads(threadsAnswer(false, ghComment("alice", "Why this name?")))
+	gh.mu.Lock()
+	gh.threadsDown = true
+	gh.mu.Unlock()
+	checkWaits(t, f.runner)
+	gh.mu.Lock()
+	gh.threadsDown = false
+	gh.mu.Unlock()
+
+	// When the runner checks the waits again
+	checkWaits(t, f.runner)
+
+	// Then the held run ended with the threads_open event of PR #5, not the approved one
+	want := map[string]any{"event": "threads_open", "pr": 5.0, "at": now.UTC().Format(time.RFC3339)}
+	if diff := cmp.Diff(want, heldEvent(t, f)); diff != "" {
+		t.Errorf("event data (-want +got):\n%s", diff)
+	}
+}

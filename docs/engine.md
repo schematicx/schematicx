@@ -175,8 +175,9 @@ a trusted login other than the token's own has `CHANGES_REQUESTED` as its latest
 token's own and is not the factory's own comment: a reviewer such as CodeRabbit may post a `COMMENTED` review and
 withhold its approval until its threads are answered. A thread the factory answered last does not settle it; the hold
 stays until the reviewer answers, resolves the thread or approves. Requested changes come first, then open threads,
-then the approval. A wait whose exit is past the station, at a wait station or an agent one, keeps waiting on either,
-as that exit is past the approval.
+then the approval; while the threads cannot be read, it keeps waiting even on an approval, and the next pass tries
+again. A wait whose exit is past the station, at a wait station or an agent one, keeps waiting on either, as that exit
+is past the approval.
 `person_reply` settles on an unresolved review thread whose last comment is by a trusted login other than the token's
 own and is not schematicx's own comment; a merged PR does not settle it. At a wait station it moves on as above. At an
 agent station the work item does not move: in one change the engine ends the hold, queues a run of the same agent that
