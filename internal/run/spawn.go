@@ -129,12 +129,13 @@ func (r *Runner) spawnLimit(ctx context.Context, sr StationRun, station string) 
 	if tally.Uncollected >= maxWaitingSpawns {
 		return fmt.Sprintf("Not spawned: at most %d spawns may wait at once per agent.", maxWaitingSpawns), nil
 	}
-	if r.isReviewStation(sr.Factory, station) {
+	isReview := r.reviewStations(sr.Factory)
+	if isReview[station] {
 		return "", nil
 	}
 	others := 0
 	for name, n := range tally.ByStation {
-		if !r.isReviewStation(sr.Factory, name) {
+		if !isReview[name] {
 			others += n
 		}
 	}
@@ -144,9 +145,21 @@ func (r *Runner) spawnLimit(ctx context.Context, sr StationRun, station string) 
 	return "", nil
 }
 
-func (r *Runner) isReviewStation(factory, station string) bool {
-	_, st, ok := r.findStation(factory, station)
-	return ok && st.IsReviewStation()
+// reviewStations is the set of factory's review stations in one read of the definition, so a reload cannot mix two
+// definitions in one spawn decision.
+func (r *Runner) reviewStations(factory string) map[string]bool {
+	review := map[string]bool{}
+	for _, f := range r.Definition.Current().Factories {
+		if f.Key != factory {
+			continue
+		}
+		for _, st := range f.Stations {
+			if st.IsReviewStation() {
+				review[st.Name] = true
+			}
+		}
+	}
+	return review
 }
 
 const (

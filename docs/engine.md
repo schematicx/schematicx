@@ -303,7 +303,8 @@ order, and stores no run:
 
 A review station is an agent station with `read_pr` and none of `Edit`, `Write` and `Bash` (see
 [What follows from the tools](definition.md#what-follows-from-the-tools)). Spawns at a review station have no limit of
-their own and do not count toward the 12, but they still count toward the depth and waiting limits.
+their own and do not count toward the 12, but they still count toward the depth and waiting limits. Whether a station
+is a review station is read from the definition current at the `spawn` call, for the new spawn and the counted ones.
 
 The count and the new run are stored under the work item's lock, so two spawn calls cannot both pass a limit.
 

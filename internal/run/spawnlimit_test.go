@@ -267,3 +267,51 @@ func TestSpawn_RefusesTheThirteenthOtherSpawnWhateverTheReviews(t *testing.T) {
 		t.Errorf("implement runs = %d, want 12", n)
 	}
 }
+
+func TestSpawn_RefusesAReviewSpawnAtDepthTwo(t *testing.T) {
+	// Given G-1 at build, which spawns a plan agent; the plan agent spawns a check agent, which tries to spawn a review
+	f := newFixture(t, "")
+	withStations(t, f,
+		definition.Station{Name: "build", Next: to(run.End), Spawns: []string{"plan"}},
+		definition.Station{Name: "plan", Next: to(run.End), Spawns: []string{"check"}},
+		definition.Station{Name: "check", Next: to(run.End), Spawns: []string{"review"}},
+		definition.Station{Name: "review", Next: to(run.End), Tools: []definition.Tool{{Name: "read_pr"}}},
+	)
+	depthTwo := filepath.Join(t.TempDir(), "depth2")
+	spawningClaude(t, spawnCall("plan", "Plan", "")+"\nfinish_ok", `case "$prompt" in
+*'At station plan.'*) `+spawnCall("check", "Check", "")+`
+finish_ok ;;
+*) `+spawnCall("review", "Review", depthTwo)+`
+finish_ok ;;
+esac`)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the depth-2 spawn's review is refused naming depth 2 and no review run is stored
+	wantAnswer(t, "depth-2 review", depthTwo, depthRefusal)
+	if n := runsAt(t, f, "review"); n != 0 {
+		t.Errorf("review runs = %d, want 0", n)
+	}
+}
+
+func TestSpawn_RefusesAFifthWaitingReview(t *testing.T) {
+	// Given G-1 at build, whose agent spawns four reviews and, without waiting, a fifth
+	f := newFixture(t, "")
+	withReviewSpawns(t, f)
+	fifth := filepath.Join(t.TempDir(), "fifth")
+	turnsClaude(t, spawnCalls("review", 4)+"\n"+spawnCall("review", "Part 5", fifth)+"\nfinish_ok")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the fifth review is refused by the waiting limit and four review runs are stored
+	wantAnswer(t, "fifth waiting review", fifth, waitingRefusal)
+	if n := runsAt(t, f, "review"); n != 4 {
+		t.Errorf("review runs = %d, want 4", n)
+	}
+}
