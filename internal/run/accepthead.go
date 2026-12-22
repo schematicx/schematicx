@@ -16,6 +16,15 @@ type NotAcceptedError struct {
 
 func (e *NotAcceptedError) Error() string { return e.Why }
 
+// NewerReviewError is MoveReviewedHead's refusal when a review other than the one to move is the latest finished.
+type NewerReviewError struct {
+	Latest Run
+}
+
+func (e *NewerReviewError) Error() string {
+	return fmt.Sprintf("%s %d is the latest finished review", e.Latest.Station, e.Latest.Number)
+}
+
 // AcceptedHead is what AcceptHead moved: the passing review of PR moved from head Old to head New, both with Tree.
 type AcceptedHead struct {
 	PR   int
@@ -89,13 +98,6 @@ func (r *Runner) AcceptHead(ctx context.Context, letter string, number int, hist
 		return AcceptedHead{}, &NotAcceptedError{Why: fmt.Sprintf("PR #%d's head %s has tree %s, not the tree %s of "+
 			"the reviewed head %s", pr, head, headTree, reviewedTree, reviewed)}
 	}
-	if runs, err = r.Store.Runs(ctx, letter, number); err != nil {
-		return AcceptedHead{}, fmt.Errorf("accept head of %s: %w", ref, err)
-	}
-	if latest, _ := LatestReview(runs, isReview); latest.ID != review.ID {
-		return AcceptedHead{}, &NotAcceptedError{Why: fmt.Sprintf("its latest finished review, %s %d, finished after "+
-			"%s %d while accepting", latest.Station, latest.Number, review.Station, review.Number)}
-	}
 	history, err = withDetail(history, struct {
 		OldHead string `json:"oldHead"`
 		NewHead string `json:"newHead"`
@@ -103,7 +105,11 @@ func (r *Runner) AcceptHead(ctx context.Context, letter string, number int, hist
 	if err != nil {
 		return AcceptedHead{}, fmt.Errorf("accept head of %s: %w", ref, err)
 	}
-	err = r.Store.MoveReviewedHead(ctx, review.ID, reviewed, head, history)
+	err = r.Store.MoveReviewedHead(ctx, review.ID, reviewed, head, isReview, history)
+	if newer := (*NewerReviewError)(nil); errors.As(err, &newer) {
+		return AcceptedHead{}, &NotAcceptedError{Why: fmt.Sprintf("its latest finished review, %s %d, finished after "+
+			"%s %d while accepting", newer.Latest.Station, newer.Latest.Number, review.Station, review.Number)}
+	}
 	if errors.Is(err, ErrStatusDiffers) {
 		return AcceptedHead{}, &NotAcceptedError{Why: fmt.Sprintf("the reviewed head of %s %d changed from %s while "+
 			"accepting", review.Station, review.Number, reviewed)}

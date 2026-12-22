@@ -75,16 +75,21 @@ func (s *Store) EndWorkItem(ctx context.Context, letter string, number int, last
 
 // MoveReviewedHead replaces run runID's reviewed head oldHead with newHead and adds history, when not nil, to its work
 // item's history, in one transaction. A run whose reviewed head is not oldHead, or no such run, answers
-// run.ErrStatusDiffers and nothing changes.
+// run.ErrStatusDiffers; one that is not run.LatestReview of its work item's runs by isReview answers a
+// *run.NewerReviewError; and nothing changes.
 func (s *Store) MoveReviewedHead(ctx context.Context, runID int64, oldHead, newHead string,
-	history *workitem.HistoryEntry,
+	isReview func(station string) bool, history *workitem.HistoryEntry,
 ) error {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("move reviewed head of run %d to %s: %w", runID, newHead, err)
 	}
 	q := New(tx)
-	n, err := q.MoveRunReviewedHead(ctx, MoveRunReviewedHeadParams{NewHead: newHead, ID: runID, OldHead: oldHead})
+	err = latestReviewIs(ctx, q, runID, isReview)
+	var n int64
+	if err == nil {
+		n, err = q.MoveRunReviewedHead(ctx, MoveRunReviewedHeadParams{NewHead: newHead, ID: runID, OldHead: oldHead})
+	}
 	if err == nil && n == 0 {
 		err = run.ErrStatusDiffers
 	}
@@ -96,6 +101,34 @@ func (s *Store) MoveReviewedHead(ctx context.Context, runID int64, oldHead, newH
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("move reviewed head of run %d to %s: commit: %w", runID, newHead, err)
+	}
+	return nil
+}
+
+// latestReviewIs checks, inside the write, that run runID is still its work item's latest finished review: a review
+// that ends goes through the same writer, so none can finish between this check and the move.
+func latestReviewIs(ctx context.Context, q *Queries, runID int64, isReview func(station string) bool) error {
+	workItemID, err := q.WorkItemIDOfRun(ctx, runID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return run.ErrStatusDiffers
+	}
+	if err != nil {
+		return err
+	}
+	rows, err := q.ListRunsOfWorkItem(ctx, workItemID)
+	if err != nil {
+		return err
+	}
+	runs := make([]run.Run, 0, len(rows))
+	for _, row := range rows {
+		r, err := toRun(row)
+		if err != nil {
+			return err
+		}
+		runs = append(runs, r)
+	}
+	if latest, ok := run.LatestReview(runs, isReview); ok && latest.ID != runID {
+		return &run.NewerReviewError{Latest: latest}
 	}
 	return nil
 }
