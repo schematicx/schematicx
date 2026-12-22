@@ -43,9 +43,9 @@ function currentStationAgents(wire: WorkItemWire, status: WorkItemWire["status"]
 
 // An answered question waits only for its agent to resume on the reply, so the work item runs; a spawn's question
 // leaves Go's work item running, where the old snapshot had it need input.
-// Go reads a hold for running checks as needs-input, but nobody has to act on it, so the work item is idle here.
+// Go reads a hold for running checks as needs-input, but nobody has to act on it unless a spawn asks, so it is idle here.
 export function workItemStatus(wire: WorkItemWire, status: WorkItemWire["status"]): WorkItemStatus {
-  return status === "needs-input" && wire.waitingFor === "pr_settled" ? "idle" : status;
+  return status === "needs-input" && wire.waitingFor === "pr_settled" && wire.askingStation === undefined ? "idle" : status;
 }
 
 export function statusOf(wire: WorkItemWire): WorkItemWire["status"] {
@@ -110,7 +110,7 @@ function toWorkItem(wire: WorkItemWire, factory: FactoryWire | undefined): WorkI
     subIssues: [],
   };
   if (wire.issue !== 0) workItem.number = wire.issue;
-  if (status === "needs-input") workItem.waitingOn = wire.waitingOn ?? "person";
+  if (status === "needs-input") workItem.waitingOn = wire.askingStation === undefined ? wire.waitingOn ?? "person" : "person";
   if (status === "needs-input" && wire.askingStation !== undefined) Object.assign(workItem, askingSpawn(wire, wire.askingStation, since));
   if (wire.waitingFor !== undefined) workItem.waitingFor = wire.waitingFor;
   if (wire.waitingPr !== undefined) workItem.waitingPr = wire.waitingPr;
