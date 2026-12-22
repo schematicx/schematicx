@@ -95,6 +95,17 @@ func TestFactoryStatus_CountsEachFactorysWorkItemsByState(t *testing.T) {
 // answers the store and the first review's run.
 func buildWaitingOnTwoReviews(t *testing.T) (*store.Store, int64) {
 	t.Helper()
+	s, review, build := buildWithTwoReviews(t)
+	if _, err := s.ParkRunOnSpawns(t.Context(), build); err != nil {
+		t.Fatalf("park on spawns: %v", err)
+	}
+	return s, review
+}
+
+// buildWithTwoReviews stores G-1 of gizmo whose build runs on beside its two spawned reviews, both running, and
+// answers the store, the first review's run and the build's run.
+func buildWithTwoReviews(t *testing.T) (*store.Store, int64, int64) {
+	t.Helper()
 	s, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -122,10 +133,7 @@ func buildWaitingOnTwoReviews(t *testing.T) (*store.Store, int64) {
 		}
 		reviews = append(reviews, id)
 	}
-	if _, err := s.ParkRunOnSpawns(t.Context(), build); err != nil {
-		t.Fatalf("park on spawns: %v", err)
-	}
-	return s, reviews[0]
+	return s, reviews[0], build
 }
 
 func newEntry(t *testing.T, kind string, data any) run.Entry {
@@ -180,6 +188,35 @@ func TestFactoryStatus_CountsAWorkItemWhoseSpawnedAgentAsksThePersonAsWaitingOnT
 	}
 }
 
+func TestFactoryStatus_CountsAWorkItemWhoseSpawnedAgentAsksWhileItsSpawnerRunsAsWaitingOnThePerson(t *testing.T) {
+	// Given G-1 whose build runs on beside its reviews, the first of which asks the person
+	s, review, _ := buildWithTwoReviews(t)
+	askThePerson(t, s, review)
+
+	// When calling factory_status
+	got := callFactoryStatus(t, s)
+
+	// Then gizmo counts G-1 as waiting on the person and not as running
+	want := []oversight.FactoryStatus{{Key: "gizmo", Name: "Gizmo", WaitingOnPerson: 1}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("factories (-want +got):\n%s", diff)
+	}
+}
+
+func TestGetWorkItem_ShowsAWorkItemWhoseSpawnedAgentAsksWhileItsSpawnerRunsAsWaiting(t *testing.T) {
+	// Given G-1 whose build runs on beside its reviews, the first of which asks the person
+	s, review, _ := buildWithTwoReviews(t)
+	askThePerson(t, s, review)
+
+	// When getting G-1
+	got := getWorkItemState(t, s)
+
+	// Then G-1 is shown as waiting
+	if got != "waiting" {
+		t.Errorf("state = %q, want waiting", got)
+	}
+}
+
 func TestFactoryStatus_CountsAWorkItemWhoseSpawnedAgentsAllRunAsRunning(t *testing.T) {
 	// Given G-1 whose build waits on its reviews, both running
 	s, _ := buildWaitingOnTwoReviews(t)
@@ -225,24 +262,30 @@ func TestGetWorkItem_ShowsAWorkItemWhoseSpawnedAgentAsksThePersonAsWaiting(t *te
 	// Given G-1 whose build waits on its reviews, the first of which asks the person
 	s, review := buildWaitingOnTwoReviews(t)
 	askThePerson(t, s, review)
-	tools := oversight.New(s, gizmo, nil, nil, time.Now).For("My laptop", []string{"get_work_item"})
 
 	// When getting G-1
+	got := getWorkItemState(t, s)
+
+	// Then G-1 is shown as waiting
+	if got != "waiting" {
+		t.Errorf("state = %q, want waiting", got)
+	}
+}
+
+func getWorkItemState(t *testing.T, s *store.Store) string {
+	t.Helper()
+	tools := oversight.New(s, gizmo, nil, nil, time.Now).For("My laptop", []string{"get_work_item"})
 	result, err := tools.Call(t.Context(), "get_work_item", json.RawMessage(`{"ref":"G-1"}`))
 	if err != nil || result.IsError {
 		t.Fatalf("get_work_item = %+v, %v", result, err)
 	}
-
-	// Then G-1 is shown as waiting
 	var got struct {
 		State string `json:"state"`
 	}
 	if err := json.Unmarshal([]byte(result.Text), &got); err != nil {
 		t.Fatalf("decode %s: %v", result.Text, err)
 	}
-	if got.State != "waiting" {
-		t.Errorf("state = %q, want waiting", got.State)
-	}
+	return got.State
 }
 
 func TestToolSet_RefusesAToolTheConnectionWasNotGiven(t *testing.T) {

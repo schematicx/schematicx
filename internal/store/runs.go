@@ -828,6 +828,10 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 		}
 		detail.Agents = append(detail.Agents, r)
 	}
+	detail.AskingStation, err = q.AskingSpawnStationOfWorkItem(ctx, row.ID)
+	if err != nil {
+		return WorkItemDetail{}, fmt.Errorf("read work item %s: asking spawn: %w", ref, err)
+	}
 	runRow, err := q.LatestRunOfWorkItem(ctx, row.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return detail, nil
@@ -850,10 +854,6 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 			return WorkItemDetail{}, fmt.Errorf("read work item %s: spawns: %w", ref, err)
 		}
 		detail.WaitingOnSpawns = int(n)
-		detail.AskingStation, err = q.AskingSpawnStationOfWorkItem(ctx, row.ID)
-		if err != nil {
-			return WorkItemDetail{}, fmt.Errorf("read work item %s: asking spawn: %w", ref, err)
-		}
 	}
 	return detail, nil
 }
