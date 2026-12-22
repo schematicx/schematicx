@@ -177,8 +177,9 @@ withhold its approval until its threads are answered. A thread the factory answe
 resolving a thread does not settle it either: with no thread left to answer, the hold stays until a trusted login other
 than the token's own approves the head, or answers in a thread again. Requested changes come first, then open threads,
 then the approval; while the threads cannot be read, it keeps waiting even on an approval, and the next pass tries
-again: an open thread may be what the read missed, and `merge_pr` refuses a failed read of the threads too. A wait whose exit is past the station, at a wait station or an agent one, keeps waiting on either, as that exit
-is past the approval.
+again: an open thread may be what the read missed, and `merge_pr` refuses a failed read of the threads too. A wait
+whose exit is past the station, at a wait station or an agent one, keeps waiting on either, as that exit is past the
+approval.
 `person_reply` settles on an unresolved review thread whose last comment is by a trusted login other than the token's
 own and is not schematicx's own comment; a merged PR does not settle it. At a wait station it moves on as above. At an
 agent station the work item does not move: in one change the engine ends the hold, queues a run of the same agent that
