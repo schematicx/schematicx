@@ -203,3 +203,27 @@ func TestEndWorkItemTool_AdvisesWaitingForTheSpawnsOfARunWaitingOnThem(t *testin
 		t.Errorf("end_work_item = %+v, want a tool error advising to wait for the spawned agents", result)
 	}
 }
+
+func TestEndWorkItemTool_AdvisesWaitingForARepliedRunToGoOnRatherThanReplyingAgain(t *testing.T) {
+	// Given G-1 whose run at implement has the person's reply and waits for the runner to resume it
+	c, token := newWaitingEndServer(t, func(f fixture, runID int64) {
+		asked := entry(t, run.KindQuestion, run.QuestionData{Text: "Which label?", At: start.Format(time.RFC3339)}, start)
+		if _, _, err := f.store.ParkRun(t.Context(), runID, asked, "Which label?"); err != nil {
+			t.Fatalf("park run: %v", err)
+		}
+		replied := entry(t, run.KindReply, run.MessageData{Text: "Save"}, start)
+		if _, _, err := f.store.ReplyToRun(t.Context(), "G", 1, "implement", 1, replied, "Save", nil); err != nil {
+			t.Fatalf("reply to run: %v", err)
+		}
+	})
+
+	// When it ends G-1
+	result := c.callWith(token, "end_work_item", `{"ref":"G-1","reason":"The issue was closed by hand"}`)
+
+	// Then the refusal advises waiting for the run to go on and neither replying to it nor stopping it
+	text := result.Content[0].Text
+	if !result.IsError || !strings.Contains(text, "goes on") || strings.Contains(text, "with reply") ||
+		strings.Contains(text, "stop that run") {
+		t.Errorf("end_work_item = %+v, want a tool error advising to wait for the replied run to go on", result)
+	}
+}

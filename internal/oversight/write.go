@@ -366,6 +366,8 @@ func liveRunHint(live *run.LiveRunError) string {
 		return "stop that run once it has started"
 	case live.Status == run.Waiting && live.WaitsOnSpawns:
 		return "it waits for the agents it spawned and goes on once they have ended; end it after it finishes"
+	case live.Status == run.Waiting && live.Replied:
+		return "it has the person's reply and goes on once the runner resumes it; end it after it finishes"
 	case live.Status == run.Waiting:
 		return "answer its question with reply so it can go on and finish, then end it"
 	default:

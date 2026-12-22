@@ -13,14 +13,16 @@ import (
 const endedShort = "ended by override"
 
 // LiveRunError is EndWorkItem's answer for a work item with a run that has not ended: the agent at Station numbered
-// Number, whose run is Status. Spawned is whether that agent was spawned by another, and WaitsOnSpawns whether a
-// waiting run waits for the agents it spawned rather than for the person.
+// Number, whose run is Status. Spawned is whether that agent was spawned by another, WaitsOnSpawns whether a
+// waiting run waits for the agents it spawned rather than for the person, and Replied whether it has the person's
+// reply and waits to be resumed on it.
 type LiveRunError struct {
 	Station       string
 	Number        int
 	Status        Status
 	Spawned       bool
 	WaitsOnSpawns bool
+	Replied       bool
 }
 
 func (e *LiveRunError) Error() string {
@@ -90,7 +92,7 @@ func liveRun(runs []Run) *LiveRunError {
 		if run.Status == Queued || run.Status == Running || run.Status == Waiting {
 			return &LiveRunError{
 				Station: run.Station, Number: run.Number, Status: run.Status, Spawned: run.SpawnedBy != nil,
-				WaitsOnSpawns: run.WaitsOnSpawns,
+				WaitsOnSpawns: run.WaitsOnSpawns, Replied: run.Replied,
 			}
 		}
 	}

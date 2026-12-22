@@ -951,6 +951,7 @@ func toRun(row Run) (run.Run, error) {
 		SessionID:     row.SessionID,
 		Question:      row.Question,
 		WaitsOnSpawns: row.WaitsOnSpawns != 0,
+		Replied:       row.Status == string(run.Waiting) && row.RepliedAt.Valid,
 		SpawnTitle:    row.SpawnTitle,
 		Depth:         int(row.Depth),
 	}
