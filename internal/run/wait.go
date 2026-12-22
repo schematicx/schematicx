@@ -52,8 +52,8 @@ func (r *Runner) atWaitStation(w Wait) bool {
 // reply, the threads needing one. A merged PR ends a pr_merged or person_approval wait, as merging by hand is the
 // strongest approval, but not a person_reply wait: only a reply ends that. A pr_settled wait ends once GitHub has
 // finished with the PR's head, whether its checks passed or failed, or once the PR is closed: merge, run again,
-// decides. Requested changes, or a trusted reviewer's thread to answer, end only a wait whose exit is its own agent
-// station, as merge_pr's hold is: moving a forward exit on them would skip the approval.
+// decides. Requested changes on the head, or a trusted reviewer's thread to answer, end only a wait whose exit is its
+// own agent station, as merge_pr's hold is: moving a forward exit on them would skip the approval.
 func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.ReviewThread, bool) {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR)
 	if w.WaitFor != WaitPRMerged && w.WaitFor != WaitPersonApproval && w.WaitFor != WaitPersonReply &&
@@ -120,9 +120,10 @@ func (r *Runner) approvalVerdict(ctx context.Context, w Wait, headSHA string, lo
 		log.Error("read reviews of a waiting work item's PR", "err", err)
 		return EventData{}, false
 	}
-	approved, changesRequested := verdictOf(reviews, headSHA, r.trusted, r.tokenLogin())
+	verdict := verdictOf(reviews, headSHA, r.trusted, r.tokenLogin())
 	backToOwnStation := w.Next == w.Item.Station && !r.atWaitStation(w)
-	if changesRequested && backToOwnStation {
+	// Changes requested on an older commit settle nothing, so the hold waits for that reviewer's new review of the head.
+	if verdict == changesRequestedAtHead && backToOwnStation {
 		return r.event(EventChangesRequested, w), true
 	}
 	if backToOwnStation {
@@ -135,7 +136,7 @@ func (r *Runner) approvalVerdict(ctx context.Context, w Wait, headSHA string, lo
 			return r.event(EventThreadsOpen, w), true
 		}
 	}
-	if approved {
+	if verdict == approvedAtHead {
 		return r.event(EventApproved, w), true
 	}
 	return EventData{}, false
@@ -229,12 +230,21 @@ func threadsNeedingReply(threads []github.ReviewThread, trusted func(string) boo
 	return needing
 }
 
-// verdictOf judges the latest APPROVED or CHANGES_REQUESTED review of each trusted login other than tokenLogin: approved
-// when none requests changes and one approves headSHA, changesRequested when one requests changes. A COMMENTED review
-// does not replace an earlier verdict. Recreates approvalFrom of the old engine at 723c29a5.
-func verdictOf(reviews []github.Review, headSHA string, trusted func(login string) bool, tokenLogin string) (
-	approved, changesRequested bool,
-) {
+// reviewVerdict is what trusted logins' latest reviews say of a PR's head, as approvalFrom of engine 723c29a5 did.
+type reviewVerdict int
+
+const (
+	// notApproved: no latest verdict requests changes and none approves the head.
+	notApproved reviewVerdict = iota
+	approvedAtHead
+	changesRequestedAtHead
+	// changesRequestedEarlier: some latest verdict requests changes, none of them on the head.
+	changesRequestedEarlier
+)
+
+// verdictOf judges each trusted login's latest verdict but tokenLogin's; a COMMENTED review replaces none.
+func verdictOf(reviews []github.Review, headSHA string, trusted func(login string) bool, tokenLogin string,
+) reviewVerdict {
 	latest := map[string]github.Review{}
 	for _, rv := range reviews {
 		if rv.State != reviewApproved && rv.State != reviewChangesRequested {
@@ -245,15 +255,18 @@ func verdictOf(reviews []github.Review, headSHA string, trusted func(login strin
 		}
 		latest[strings.ToLower(rv.Author)] = rv
 	}
+	verdict := notApproved
 	for _, rv := range latest {
-		if rv.State == reviewChangesRequested {
-			return false, true
-		}
-		if rv.CommitID == headSHA {
-			approved = true
+		switch {
+		case rv.State == reviewChangesRequested && rv.CommitID == headSHA:
+			return changesRequestedAtHead
+		case rv.State == reviewChangesRequested:
+			verdict = changesRequestedEarlier
+		case rv.CommitID == headSHA && verdict == notApproved:
+			verdict = approvedAtHead
 		}
 	}
-	return approved, false
+	return verdict
 }
 
 const (
