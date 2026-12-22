@@ -212,7 +212,10 @@ GitHub refuses it should the head move between the gates and the merge.
 setting says: by origin. Any other work item, or one whose origin sets nothing, follows `review` in the repository's
 `.factory/repo.yaml`. When approval is needed, a trusted login other than the token's own must approve the PR's head
 commit, and no trusted login's latest verdict may request changes; while the token's own login cannot be read, no
-approval counts. Without the approval, `merge_pr` ends the run held
+approval counts. An unresolved review thread whose last comment is by a trusted login other than the token's own, and
+is not the factory's own comment, makes `merge_pr` refuse, naming each such thread by `path:line` and the author of its
+last comment, even when the head is approved: the reviewer may withhold the approval until the thread is answered.
+Without the approval and with no such thread, `merge_pr` ends the run held
 for `person_approval` with the merge station itself as its exit (see "Holding for a merge"): once a person approves,
 the work item moves to the merge station again, and its next agent there calls `merge_pr` again. A requested change
 brings it back to the merge station too: `merge_pr` then refuses with the requested changes, and the station's rules
