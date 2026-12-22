@@ -18,21 +18,25 @@ import (
 )
 
 // answerThreadGitHub is a fake GitHub with PR #12 in the state the test chooses, whose review thread PRRT_1 on
-// made.txt:1 holds alice's question, and PR #13 whose thread PRRT_9 does. A reply mutation is added to its thread as
-// a comment by factory-bot; comments on the PR's conversation are recorded apart.
+// made.txt:1 holds alice's question and PRRT_2 a finding by the bot coderabbitai, and PR #13 whose thread PRRT_9 holds
+// alice's question. A reply mutation is added to its thread as a comment by factory-bot, a resolve mutation marks its
+// thread resolved; comments on the PR's conversation are recorded apart.
 type answerThreadGitHub struct {
-	state  string
-	merged bool
+	state       string
+	merged      bool
+	failResolve bool
 
 	mu       sync.Mutex
 	threads  map[float64][]answerThread
 	replies  []answerReply
+	resolves []string
 	comments []string
 }
 
 type answerThread struct {
 	id       string
 	comments []map[string]any
+	resolved bool
 }
 
 type answerReply struct {
@@ -44,8 +48,11 @@ func newAnswerThreadGitHub(state string, merged bool) *answerThreadGitHub {
 	question := func(id string) []map[string]any {
 		return []map[string]any{{"id": id, "author": map[string]any{"login": "alice"}, "body": "Why this name?"}}
 	}
+	finding := []map[string]any{{
+		"id": "C2", "author": map[string]any{"__typename": "Bot", "login": "coderabbitai"}, "body": "Check the error.",
+	}}
 	return &answerThreadGitHub{state: state, merged: merged, threads: map[float64][]answerThread{
-		12: {{id: "PRRT_1", comments: question("C1")}},
+		12: {{id: "PRRT_1", comments: question("C1")}, {id: "PRRT_2", comments: finding}},
 		13: {{id: "PRRT_9", comments: question("C9")}},
 	}}
 }
@@ -78,6 +85,10 @@ func (g *answerThreadGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			g.reply(w, in.Variables.Thread, in.Variables.Body)
 			return
 		}
+		if strings.Contains(in.Query, "resolveReviewThread") {
+			g.resolve(w, in.Variables.Thread)
+			return
+		}
 		g.writeThreads(w, in.Variables.Number)
 	default:
 		http.NotFound(w, r)
@@ -101,17 +112,41 @@ func (g *answerThreadGitHub) reply(w http.ResponseWriter, threadID, body string)
 	_, _ = w.Write([]byte(`{"data":null,"errors":[{"message":"Could not resolve to a node"}]}`))
 }
 
+func (g *answerThreadGitHub) resolve(w http.ResponseWriter, threadID string) {
+	if g.failResolve {
+		_, _ = w.Write([]byte(`{"data":null,"errors":[{"message":"Resource not accessible by integration"}]}`))
+		return
+	}
+	for number, threads := range g.threads {
+		for i, t := range threads {
+			if t.id == threadID {
+				g.threads[number][i].resolved = true
+				g.resolves = append(g.resolves, threadID)
+				_, _ = w.Write([]byte(`{"data":{"resolveReviewThread":{"thread":{"id":"` + threadID + `"}}}}`))
+				return
+			}
+		}
+	}
+	_, _ = w.Write([]byte(`{"data":null,"errors":[{"message":"Could not resolve to a node"}]}`))
+}
+
 func (g *answerThreadGitHub) writeThreads(w http.ResponseWriter, number float64) {
 	nodes := []map[string]any{}
 	for _, t := range g.threads[number] {
 		nodes = append(nodes, map[string]any{
-			"id": t.id, "path": "made.txt", "line": 1, "isResolved": false,
+			"id": t.id, "path": "made.txt", "line": 1, "isResolved": t.resolved,
 			"comments": map[string]any{"nodes": t.comments},
 		})
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": map[string]any{
 		"pullRequest": map[string]any{"reviewThreads": map[string]any{"nodes": nodes}},
 	}}})
+}
+
+func (g *answerThreadGitHub) resolved() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]string(nil), g.resolves...)
 }
 
 func (g *answerThreadGitHub) posted() (replies []answerReply, comments []string) {
@@ -153,6 +188,15 @@ func answerThreadRun(t *testing.T, f fixture, args ...string) toolAnswer {
 func threadArgs(t *testing.T, thread, text string) string {
 	t.Helper()
 	raw, err := json.Marshal(map[string]string{"thread": thread, "text": text})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func resolveArgs(t *testing.T, thread, text string) string {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"thread": thread, "text": text, "resolve": true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,4 +351,91 @@ func answerThreadBody(t *testing.T, text string) string {
 		t.Fatalf("replies = %+v, want one", replies)
 	}
 	return replies[0].Body
+}
+
+func TestAnswerThread_WithResolveRepliesAndResolvesAThreadABotStarted(t *testing.T) {
+	// Given a station listing answer_thread whose work item's open PR #12 has PRRT_2, started by a bot
+	gh := newAnswerThreadGitHub("open", false)
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_2 with resolve
+	answer := answerThreadRun(t, f, resolveArgs(t, "PRRT_2", "Fixed in the last commit."))
+
+	// Then the reply lands in PRRT_2 and PRRT_2 is resolved
+	if answer.IsError {
+		t.Errorf("answer = %+v, want a non-error", answer)
+	}
+	replies, _ := gh.posted()
+	want := []answerReply{{Thread: "PRRT_2", Body: "Fixed in the last commit.\n\n" + threadAnswerMarker(t)}}
+	if diff := cmp.Diff(want, replies); diff != "" {
+		t.Errorf("replies (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"PRRT_2"}, gh.resolved()); diff != "" {
+		t.Errorf("resolved threads (-want +got):\n%s", diff)
+	}
+}
+
+func TestAnswerThread_WithResolveIsRefusedOnAThreadAPersonStarted(t *testing.T) {
+	// Given a station listing answer_thread whose work item's open PR #12 has PRRT_1, started by alice
+	gh := newAnswerThreadGitHub("open", false)
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_1 with resolve
+	answer := answerThreadRun(t, f, resolveArgs(t, "PRRT_1", "Renamed it."))
+
+	// Then the answer is an error saying a person started the thread, and neither a reply nor a resolve is sent
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "a person started") {
+		t.Errorf("answer = %+v, want an error saying a person started the thread", answer)
+	}
+	if replies, comments := gh.posted(); len(replies) != 0 || len(comments) != 0 {
+		t.Errorf("replies = %+v, comments = %q, want none", replies, comments)
+	}
+	if resolved := gh.resolved(); len(resolved) != 0 {
+		t.Errorf("resolved threads = %q, want none", resolved)
+	}
+}
+
+func TestAnswerThread_WithResolveSendsNothingMoreWhenRepeated(t *testing.T) {
+	// Given a station listing answer_thread whose work item's open PR #12 has PRRT_2, started by a bot
+	gh := newAnswerThreadGitHub("open", false)
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent answers and resolves PRRT_2 twice with the same text
+	args := resolveArgs(t, "PRRT_2", "Fixed in the last commit.")
+	answer := answerThreadRun(t, f, args, args)
+
+	// Then the second answer is a success, and one reply and one resolve are sent in total
+	if answer.IsError {
+		t.Errorf("answer = %+v, want a non-error", answer)
+	}
+	if replies, _ := gh.posted(); len(replies) != 1 {
+		t.Errorf("replies = %+v, want one", replies)
+	}
+	if resolved := gh.resolved(); len(resolved) != 1 {
+		t.Errorf("resolved threads = %q, want one", resolved)
+	}
+}
+
+func TestAnswerThread_WithResolveSaysTheAnswerWasPostedWhenTheResolveFails(t *testing.T) {
+	// Given a station listing answer_thread whose PR #12 has PRRT_2, started by a bot, and a GitHub that fails resolves
+	gh := newAnswerThreadGitHub("open", false)
+	gh.failResolve = true
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_2 with resolve
+	answer := answerThreadRun(t, f, resolveArgs(t, "PRRT_2", "Fixed in the last commit."))
+
+	// Then the reply lands in PRRT_2, and the answer is an error saying it was posted and the resolve failed
+	if replies, _ := gh.posted(); len(replies) != 1 {
+		t.Errorf("replies = %+v, want one", replies)
+	}
+	text := answer.Content[0].Text
+	if !answer.IsError || !strings.Contains(text, "posted the answer") ||
+		!strings.Contains(text, "Resource not accessible by integration") {
+		t.Errorf("answer = %+v, want an error saying the answer was posted and naming GitHub's message", answer)
+	}
 }

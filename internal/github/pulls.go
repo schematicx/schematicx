@@ -267,24 +267,43 @@ const replyToReviewThreadMutation = `mutation($thread: ID!, $body: String!) {
 // ReplyToReviewThread posts body as a reply inside the review thread whose node id is threadID, through GitHub's
 // GraphQL API; GraphQL errors are an error.
 func (c *Client) ReplyToReviewThread(ctx context.Context, threadID, body string) error {
-	request := map[string]any{
-		"query":     replyToReviewThreadMutation,
-		"variables": map[string]any{"thread": threadID, "body": body},
+	err := c.mutate(ctx, replyToReviewThreadMutation, map[string]any{"thread": threadID, "body": body})
+	if err != nil {
+		return fmt.Errorf("reply to review thread %s: %w", threadID, err)
 	}
+	return nil
+}
+
+const resolveReviewThreadMutation = `mutation($thread: ID!) {
+  resolveReviewThread(input: {threadId: $thread}) { thread { id isResolved } }
+}`
+
+// ResolveReviewThread marks the review thread whose node id is threadID as resolved, through GitHub's GraphQL API;
+// GraphQL errors are an error.
+func (c *Client) ResolveReviewThread(ctx context.Context, threadID string) error {
+	if err := c.mutate(ctx, resolveReviewThreadMutation, map[string]any{"thread": threadID}); err != nil {
+		return fmt.Errorf("resolve review thread %s: %w", threadID, err)
+	}
+	return nil
+}
+
+// mutate posts the GraphQL mutation with variables, failing on a transport error or on any GraphQL error.
+func (c *Client) mutate(ctx context.Context, mutation string, variables map[string]any) error {
+	request := map[string]any{"query": mutation, "variables": variables}
 	var wire struct {
 		Errors []struct {
 			Message string `json:"message"`
 		} `json:"errors"`
 	}
 	if _, err := c.send(ctx, http.MethodPost, c.base()+"/graphql", request, &wire); err != nil {
-		return fmt.Errorf("reply to review thread %s: %w", threadID, err)
+		return err
 	}
 	if len(wire.Errors) > 0 {
 		messages := make([]string, 0, len(wire.Errors))
 		for _, e := range wire.Errors {
 			messages = append(messages, e.Message)
 		}
-		return fmt.Errorf("reply to review thread %s: GraphQL: %s", threadID, strings.Join(messages, "; "))
+		return fmt.Errorf("GraphQL: %s", strings.Join(messages, "; "))
 	}
 	return nil
 }
