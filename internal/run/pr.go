@@ -497,7 +497,13 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 		return ToolResult{}, fmt.Errorf("answer thread of run %d: %w", s.run.ID, err)
 	}
 	body := in.Text + "\n\n" + marker
-	if !s.alreadyAnswered(thread, body) {
+	answered, known := s.alreadyAnswered(ctx, thread, body)
+	if !known {
+		return refused(fmt.Sprintf("answer_thread could not read the token's login from GitHub, so it cannot tell "+
+			"whether the last comment of the review thread on %s is its own answer; call it again later.",
+			threadPlace(thread))), nil
+	}
+	if !answered {
 		// A reply GitHub may already hold must reach the history even when the agent's call is canceled meanwhile.
 		ctx = context.WithoutCancel(ctx)
 		if err := s.runner.Pulls.ReplyToReviewThread(ctx, thread.ID, body); err != nil {
@@ -529,14 +535,21 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 }
 
 // alreadyAnswered reports whether thread's last comment is body by the token's login, so a retry posts it only once.
-func (s ToolSet) alreadyAnswered(thread github.ReviewThread, body string) bool {
+// The login is read afresh when the body matches, and known is false while it stays unknown: posting then could
+// duplicate the answer.
+func (s ToolSet) alreadyAnswered(ctx context.Context, thread github.ReviewThread, body string) (answered, known bool) {
 	if s.runner.Trust == nil || len(thread.Comments) == 0 {
-		return false
+		return false, true
 	}
-	login := s.runner.Trust.TokenLogin()
 	last := thread.Comments[len(thread.Comments)-1]
-	return login != "" && strings.EqualFold(last.Author, login) &&
-		strings.TrimRight(last.Body, " \t\r\n") == strings.TrimRight(body, " \t\r\n")
+	if strings.TrimRight(last.Body, " \t\r\n") != strings.TrimRight(body, " \t\r\n") {
+		return false, true
+	}
+	login := s.runner.Trust.Resolved(ctx).TokenLogin()
+	if login == "" {
+		return false, false
+	}
+	return strings.EqualFold(last.Author, login), true
 }
 
 func threadPlace(t github.ReviewThread) string {

@@ -236,8 +236,6 @@ type ToolCall struct {
 type QuestionData struct {
 	Text string `json:"text"`
 	At   string `json:"at"`
-	// Thread is the path:line of the review thread the comment answers, "" for a comment in the PR's conversation.
-	Thread string `json:"thread,omitempty"`
 }
 
 // ReplyData is a reply entry's data: the person's reply to the agent's question and when it came.

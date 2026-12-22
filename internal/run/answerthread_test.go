@@ -1,6 +1,7 @@
 package run_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -437,5 +438,61 @@ func TestAnswerThread_WithResolveSaysTheAnswerWasPostedWhenTheResolveFails(t *te
 	if !answer.IsError || !strings.Contains(text, "posted the answer") ||
 		!strings.Contains(text, "Resource not accessible by integration") {
 		t.Errorf("answer = %+v, want an error saying the answer was posted and naming GitHub's message", answer)
+	}
+}
+
+// staleLoginTrust is a trust whose kept read of the token's login failed, so it names none, and whose fresh read
+// answers fresh.
+type staleLoginTrust struct {
+	fresh string
+}
+
+func (s staleLoginTrust) Trusted(login string) bool { return strings.EqualFold(login, "alice") }
+
+func (s staleLoginTrust) TokenLogin() string { return "" }
+
+func (s staleLoginTrust) IsOwnComment(_, _ string) bool { return false }
+
+func (s staleLoginTrust) Resolved(context.Context) *github.Trust {
+	return github.NewTrust(s.fresh, []string{"alice"})
+}
+
+func TestAnswerThread_PostsOnceWhenTheKeptLoginReadFailedAndAFreshReadNamesIt(t *testing.T) {
+	// Given an open PR #12 with the review thread PRRT_1, and a token login whose kept read failed but reads again
+	gh := newAnswerThreadGitHub("open", false)
+	f := answerThreadFixture(t, gh)
+	f.runner.Trust = staleLoginTrust{fresh: "factory-bot"}
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_1 twice with the same text
+	args := threadArgs(t, "PRRT_1", "Renamed it.")
+	answer := answerThreadRun(t, f, args, args)
+
+	// Then the second answer is a success and one reply is posted in total
+	if answer.IsError {
+		t.Errorf("answer = %+v, want a non-error", answer)
+	}
+	if replies, _ := gh.posted(); len(replies) != 1 {
+		t.Errorf("replies = %+v, want one", replies)
+	}
+}
+
+func TestAnswerThread_IsRefusedWithoutPostingAgainWhileTheTokensLoginStaysUnknown(t *testing.T) {
+	// Given an open PR #12 with the review thread PRRT_1, and a token login GitHub cannot name
+	gh := newAnswerThreadGitHub("open", false)
+	f := answerThreadFixture(t, gh)
+	f.runner.Trust = staleLoginTrust{}
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_1 twice with the same text
+	args := threadArgs(t, "PRRT_1", "Renamed it.")
+	answer := answerThreadRun(t, f, args, args)
+
+	// Then the second answer is refused naming the login, and one reply is posted in total
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "login") {
+		t.Errorf("answer = %+v, want an error naming the login", answer)
+	}
+	if replies, _ := gh.posted(); len(replies) != 1 {
+		t.Errorf("replies = %+v, want one", replies)
 	}
 }
