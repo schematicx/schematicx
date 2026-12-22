@@ -181,11 +181,13 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 // running.
 func checkVerdict(checks []github.Check) (failed string, running []string) {
 	for _, c := range checks {
+		// GitHub may send a check without a name; it must still count, as "" here means none failed.
+		name := cmp.Or(c.Name, "(unnamed)")
 		if c.Failed && failed == "" {
-			failed = c.Name
+			failed = name
 		}
 		if c.Pending {
-			running = append(running, c.Name)
+			running = append(running, name)
 		}
 	}
 	return failed, running

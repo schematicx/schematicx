@@ -362,3 +362,26 @@ func TestMergePR_TellsASpawnedRunThatNothingHoldsItWhileChecksStillRun(t *testin
 		t.Errorf("answer = %+v, want the error %q", answer, want)
 	}
 }
+
+func TestCheckWaits_BringsAWorkItemWhoseUnnamedCheckFailedWhileHeldBackToMergeWhichRefusesIt(t *testing.T) {
+	// Given G-1 held at implement while a check without a name ran, and that check then failing
+	gh := &mergeGitHub{checkRuns: [][]map[string]any{
+		{checkRun("", "in_progress", "")},
+		{checkRun("", "completed", "failure")},
+	}}
+	f := queuedChecksFixture(t, gh)
+	mergeRunOnce(t, f)
+
+	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.runner)
+	answer := mergeRunOnce(t, f)
+
+	// Then merge_pr is refused for a failed check, and no merge was asked of GitHub
+	want := "the check (unnamed) failed on pull request #5's head abc; it cannot merge. Do not work around this."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+	if len(gh.mergesAsked()) != 0 {
+		t.Errorf("merges asked = %v, want none", gh.mergesAsked())
+	}
+}
