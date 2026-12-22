@@ -466,8 +466,8 @@ func (s ToolSet) holdUntilSettled(ctx context.Context, why, short string) ToolRe
 		"again: end your turn without another tool call")
 }
 
-// mergeStateWaitLimit is how long merge holds a work item while GitHub has not worked out whether its PR can merge,
-// counted from the first such hold, before the run that finds it still unknown fails.
+// mergeStateWaitLimit is how long merge holds a work item while GitHub has not worked out whether its PR can merge
+// before the hold settles as unreported, so the next merge_pr that still finds it unknown fails the run.
 const mergeStateWaitLimit = 10 * time.Minute
 
 // mergeStateHoldShort is the finish short of a run held for an unknown mergeability, which tells those holds apart from
@@ -480,15 +480,18 @@ func mergeStateUnknown(pr github.PullRequest) bool {
 	return pr.State == "open" && !pr.Merged && !pr.Draft && pr.Mergeable == nil && pr.MergeableState != "dirty"
 }
 
-// holdForMergeState holds the work item until GitHub has worked out whether PR number can merge, or fails the run once
-// the holds for it have lasted mergeStateWaitLimit.
+// holdForMergeState holds the work item until GitHub has worked out whether PR number can merge, or fails the run when
+// the hold just before it settled as unreported.
 func (s ToolSet) holdForMergeState(ctx, runCtx context.Context, number int) (ToolResult, error) {
 	runs, err := s.runner.Store.Runs(runCtx, s.run.Letter, s.run.Number)
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("read the runs of %s: %w", workitem.Ref(s.run.Letter, s.run.Number), err)
 	}
-	since, held := mergeStateHeldSince(runs, s.station.Name)
-	if held && s.runner.now().Sub(since) >= mergeStateWaitLimit {
+	unreported, err := s.runner.unreportedHold(runCtx, runs, s.station.Name)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if unreported {
 		reason := fmt.Sprintf("GitHub never reported whether pull request #%d can merge, though merge asked it again "+
 			"for %d minutes", number, int(mergeStateWaitLimit.Minutes()))
 		box, ok := s.runner.finishBox(s.run.ID)
@@ -502,19 +505,37 @@ func (s ToolSet) holdForMergeState(ctx, runCtx context.Context, number int) (Too
 		number), mergeStateHoldShort), nil
 }
 
-// mergeStateHeldSince is when the unbroken line of holds for an unknown mergeability at station began, the end of its
-// first run, when the latest ended main-line run among runs is such a hold.
-func mergeStateHeldSince(runs []Run, station string) (since time.Time, held bool) {
-	for _, r := range slices.Backward(runs) {
-		if r.SpawnedBy != nil || r.EndedAt.IsZero() {
+// unreportedHold reports whether the latest ended main-line run among runs is a hold for an unknown mergeability at
+// station whose wait settled because GitHub never reported it, rather than because GitHub answered.
+func (r *Runner) unreportedHold(ctx context.Context, runs []Run, station string) (bool, error) {
+	for _, prev := range slices.Backward(runs) {
+		if prev.SpawnedBy != nil || prev.EndedAt.IsZero() {
 			continue
 		}
-		if r.Station != station || r.Status != Done || r.Finish.Short != mergeStateHoldShort {
-			break
+		if !isMergeStateHold(prev, station) {
+			return false, nil
 		}
-		since, held = r.EndedAt, true
+		entries, err := r.Store.RunEntries(ctx, prev.ID)
+		if err != nil {
+			return false, fmt.Errorf("read the entries of run %d: %w", prev.ID, err)
+		}
+		for _, e := range slices.Backward(entries) {
+			if e.Kind != KindEvent {
+				continue
+			}
+			var data EventData
+			if err := json.Unmarshal(e.Data, &data); err != nil {
+				return false, fmt.Errorf("read the event of run %d: %w", prev.ID, err)
+			}
+			return data.Unreported, nil
+		}
+		return false, nil
 	}
-	return since, held
+	return false, nil
+}
+
+func isMergeStateHold(r Run, station string) bool {
+	return r.Station == station && r.Status == Done && r.Finish.Short == mergeStateHoldShort
 }
 
 // withHandoff is summary followed by the summary the run was handed, so the agent that runs after a hold back at the

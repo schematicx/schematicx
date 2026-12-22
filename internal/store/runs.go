@@ -915,6 +915,11 @@ func agentRun(ctx context.Context, q *Queries, letter string, number int, statio
 	return AgentRun{Run: r, Entries: entries}, nil
 }
 
+// RunEntries returns the entries of run runID in the order they were added.
+func (s *Store) RunEntries(ctx context.Context, runID int64) ([]run.Entry, error) {
+	return runEntries(ctx, New(s.reader), runID)
+}
+
 func runEntries(ctx context.Context, q *Queries, runID int64) ([]run.Entry, error) {
 	rows, err := q.ListRunEntries(ctx, runID)
 	if err != nil {

@@ -117,6 +117,8 @@ type Store interface {
 	UnmeasuredPullRequests(ctx context.Context, repos []string) (map[string][]int, error)
 	// Runs returns every run of the work item letter-number, oldest first.
 	Runs(ctx context.Context, letter string, number int) ([]Run, error)
+	// RunEntries returns the entries of run runID in the order they were added.
+	RunEntries(ctx context.Context, runID int64) ([]Entry, error)
 	// EndRunWithEntry appends last and ends the running run with status in one change, returning both seqs.
 	// finish is what the agent handed in, zero for a failed run.
 	EndRunWithEntry(ctx context.Context, runID int64, last Entry, status Status, reason string, finish Finish,

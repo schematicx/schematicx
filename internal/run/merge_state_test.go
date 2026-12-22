@@ -130,3 +130,52 @@ func TestMergePR_FailsTheRunWhenGitHubNeverReportsWhetherThePRCanMerge(t *testin
 		t.Errorf("merges asked = %v, want none", gh.mergesAsked())
 	}
 }
+
+func TestMergePR_HoldsAgainRatherThanFailingWhenGitHubAnsweredTheEarlierHoldAndTheStateIsUnknownAgain(t *testing.T) {
+	// Given G-1 held at implement for an unknown mergeability, GitHub reporting it mergeable at once, G-1's next agent
+	// starting eleven minutes later, and the base branch having moved so the PR reads unknown again
+	gh := &mergeGitHub{}
+	f := unknownMergeStateFixture(t, gh)
+	mergeRunOnce(t, f)
+	gh.setPull(mergePull(branch, "open", false))
+	checkWaits(t, f.runner)
+	advanceClock(f, 11*time.Minute)
+	gh.setPull(unknownMergeState())
+
+	// When that agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then it holds G-1 again instead of failing the run
+	if !answer.IsError || answer.Content[0].Text != mergeStateHold {
+		t.Errorf("answer = %+v, want the error %q", answer, mergeStateHold)
+	}
+	if d := detail(t, f.store); d.WaitFor != run.WaitPRSettled || d.Run == nil || d.Run.Status != run.Done {
+		t.Errorf("G-1 waits for %q with run %+v, want a done run held for pr_settled", d.WaitFor, d.Run)
+	}
+}
+
+func TestCheckWaits_MergesAfterASecondUnknownMergeStateHoldOnceGitHubReportsThePRCanMerge(t *testing.T) {
+	// Given G-1 held for an unknown mergeability that GitHub answered, then held again eleven minutes later as the PR
+	// read unknown once more, and GitHub then reporting it mergeable
+	gh := &mergeGitHub{}
+	f := unknownMergeStateFixture(t, gh)
+	mergeRunOnce(t, f)
+	gh.setPull(mergePull(branch, "open", false))
+	checkWaits(t, f.runner)
+	advanceClock(f, 11*time.Minute)
+	gh.setPull(unknownMergeState())
+	mergeRunOnce(t, f)
+	gh.setPull(mergePull(branch, "open", false))
+
+	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.runner)
+	answer := mergeRunOnce(t, f)
+
+	// Then PR #5 merged pinned to abc
+	if answer.IsError || answer.Content[0].Text != mergedAnswer {
+		t.Errorf("answer = %+v, want %q", answer, mergedAnswer)
+	}
+	if diff := cmp.Diff([]map[string]string{{"merge_method": "squash", "sha": "abc"}}, gh.mergesAsked()); diff != "" {
+		t.Errorf("merges asked (-want +got):\n%s", diff)
+	}
+}

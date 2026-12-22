@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -95,7 +96,8 @@ func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.Revi
 		threads := r.repliedThreads(ctx, w, log)
 		return r.event(EventReplied, w), threads, len(threads) > 0
 	case WaitPRSettled:
-		return r.event(EventSettled, w), nil, r.settled(ctx, w, pr, log)
+		event, over := r.settled(ctx, w, pr, log)
+		return event, nil, over
 	}
 	return EventData{}, nil, false
 }
@@ -127,25 +129,31 @@ func (r *Runner) approvalVerdict(ctx context.Context, w Wait, headSHA string, lo
 	return EventData{}, false
 }
 
-// settled reports whether GitHub has finished with w's PR as read in pr: for a hold for its mergeability, GitHub has
-// worked that out or mergeStateWaitLimit has passed, so merge runs again and fails; else no check on its head still
-// runs. A failed read is not settled.
-func (r *Runner) settled(ctx context.Context, w Wait, pr github.PullRequest, log *slog.Logger) bool {
+// settled reports whether GitHub has finished with w's PR as read in pr, with the settled event. A hold for its
+// mergeability is over once GitHub has worked that out, or, marked unreported, once mergeStateWaitLimit has passed since
+// the hold began. Any other is over once no check on the PR's head still runs. A failed read is not settled.
+func (r *Runner) settled(ctx context.Context, w Wait, pr github.PullRequest, log *slog.Logger) (EventData, bool) {
+	event := r.event(EventSettled, w)
 	runs, err := r.Store.Runs(ctx, w.Item.Letter, w.Item.Number)
 	if err != nil {
 		log.Error("read runs of a waiting work item", "err", err)
-		return false
+		return EventData{}, false
 	}
-	if since, held := mergeStateHeldSince(runs, w.Item.Station); held {
-		return !mergeStateUnknown(pr) || r.now().Sub(since) >= mergeStateWaitLimit
+	if i := slices.IndexFunc(runs, func(h Run) bool { return h.ID == w.RunID }); i >= 0 &&
+		isMergeStateHold(runs[i], w.Item.Station) {
+		if !mergeStateUnknown(pr) {
+			return event, true
+		}
+		event.Unreported = true
+		return event, r.now().Sub(runs[i].EndedAt) >= mergeStateWaitLimit
 	}
 	checks, err := r.Pulls.Checks(ctx, w.Item.Repo, pr.HeadSHA)
 	if err != nil {
 		log.Error("read checks of a waiting work item's PR", "err", err)
-		return false
+		return EventData{}, false
 	}
 	_, running := checkVerdict(checks)
-	return len(running) == 0
+	return event, len(running) == 0
 }
 
 // repliedThreads returns the threads of w's PR that a trusted person replied on with a comment not answered yet, none
