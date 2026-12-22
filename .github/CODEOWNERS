@@ -1,6 +1,4 @@
-# These files decide what a pull request must pass before it merges, so a change to them needs the owner's approval,
-# not only CodeRabbit's. go.mod, go.sum and the package-lock.json files are left out on purpose: the checks and
-# CodeRabbit decide on those.
+# These files decide what a pull request must pass before it merges, so a change needs the owner's approval.
 /.github/ @joachimwedin
 /.factory/ @joachimwedin
 /.coderabbit.yaml @joachimwedin
