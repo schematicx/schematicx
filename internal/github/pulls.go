@@ -260,6 +260,35 @@ func (c *Client) ReviewThreads(ctx context.Context, repo string, number int) ([]
 	return out, nil
 }
 
+const replyToReviewThreadMutation = `mutation($thread: ID!, $body: String!) {
+  addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $thread, body: $body}) { comment { id } }
+}`
+
+// ReplyToReviewThread posts body as a reply inside the review thread whose node id is threadID, through GitHub's
+// GraphQL API; GraphQL errors are an error.
+func (c *Client) ReplyToReviewThread(ctx context.Context, threadID, body string) error {
+	request := map[string]any{
+		"query":     replyToReviewThreadMutation,
+		"variables": map[string]any{"thread": threadID, "body": body},
+	}
+	var wire struct {
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if _, err := c.send(ctx, http.MethodPost, c.base()+"/graphql", request, &wire); err != nil {
+		return fmt.Errorf("reply to review thread %s: %w", threadID, err)
+	}
+	if len(wire.Errors) > 0 {
+		messages := make([]string, 0, len(wire.Errors))
+		for _, e := range wire.Errors {
+			messages = append(messages, e.Message)
+		}
+		return fmt.Errorf("reply to review thread %s: GraphQL: %s", threadID, strings.Join(messages, "; "))
+	}
+	return nil
+}
+
 var errNoPullRequest = errors.New("GitHub answered no such pull request")
 
 // Review is one review of a pull request; Author is "" for a deleted account.

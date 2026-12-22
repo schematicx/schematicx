@@ -260,6 +260,49 @@ func TestReviewThreads_FailsInsteadOfCuttingTheList(t *testing.T) {
 	}
 }
 
+func TestReplyToReviewThread_PostsTheMutationForTheThreadToGraphQL(t *testing.T) {
+	// Given a fake GitHub that answers the reply mutation
+	fake := &pullGitHub{answer: `{"data":{"addPullRequestReviewThreadReply":{"comment":{"id":"C9"}}}}`}
+	client := newPullClient(t, fake)
+
+	// When replying "Fixed." in thread PRRT_1
+	err := client.ReplyToReviewThread(t.Context(), "PRRT_1", "Fixed.")
+	// Then one POST to /graphql sends addPullRequestReviewThreadReply with the thread and the body
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.requests) != 1 || fake.requests[0].Method != http.MethodPost || fake.requests[0].Path != "/graphql" {
+		t.Fatalf("requests = %+v, want one POST /graphql", fake.requests)
+	}
+	var body struct {
+		Query     string         `json:"query"`
+		Variables map[string]any `json:"variables"`
+	}
+	if err := json.Unmarshal([]byte(fake.requests[0].Body), &body); err != nil {
+		t.Fatalf("body %q: %v", fake.requests[0].Body, err)
+	}
+	if !strings.Contains(body.Query, "addPullRequestReviewThreadReply") {
+		t.Errorf("query = %q, want the addPullRequestReviewThreadReply mutation", body.Query)
+	}
+	if diff := cmp.Diff(map[string]any{"thread": "PRRT_1", "body": "Fixed."}, body.Variables); diff != "" {
+		t.Errorf("variables (-want +got):\n%s", diff)
+	}
+}
+
+func TestReplyToReviewThread_FailsOnGraphQLErrors(t *testing.T) {
+	// Given a fake GitHub whose GraphQL answer is an error
+	fake := &pullGitHub{answer: `{"data":null,"errors":[{"message":"Could not resolve to a node"}]}`}
+	client := newPullClient(t, fake)
+
+	// When replying in thread PRRT_9
+	err := client.ReplyToReviewThread(t.Context(), "PRRT_9", "Fixed.")
+
+	// Then the answer is an error naming GitHub's message
+	if err == nil || !strings.Contains(err.Error(), "Could not resolve to a node") {
+		t.Errorf("ReplyToReviewThread = %v, want an error containing GitHub's message", err)
+	}
+}
+
 func TestReviews_AnswersEachReviewsAuthorStateCommitAndTimeAcrossPages(t *testing.T) {
 	// Given a fake GitHub with one review of PR #12 on page 1 and one by a deleted account on page 2
 	mux := http.NewServeMux()
