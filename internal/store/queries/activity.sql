@@ -2,7 +2,8 @@
 -- One row per event, newest first. detail is the move's next station, the failure reason, the question's text or the
 -- hold's wait_for, by kind. A spawned run's moves, failures and holds are left out: they go back to its spawner and
 -- tell nothing new about the work item. Its questions are told: only the person can answer them. A hold that has
--- cleared leaves no row: Go keeps only a work item's current wait.
+-- cleared leaves no row: Go keeps only a work item's current wait. Neither does a pr_settled hold: it waits for checks,
+-- not for a person.
 SELECT CAST(CASE r.status WHEN 'failed' THEN 'fail' ELSE 'moved' END AS TEXT) AS kind,
     CAST(r.ended_at AS TEXT) AS at, r.id AS event_id, r.station AS station,
     CAST(CASE r.status WHEN 'failed' THEN r.failure_reason ELSE r.finish_next END AS TEXT) AS detail,
@@ -31,6 +32,6 @@ SELECT 'hold', r.ended_at, r.id, w.station, w.wait_for, 0,
     w.factory, w.letter, w.number, w.repo, w.issue_number, w.title
 FROM work_items w
 JOIN runs r ON r.id = w.wait_run_id
-WHERE w.wait_for <> '' AND r.parent_run_id IS NULL AND r.ended_at IS NOT NULL AND r.ended_at >= sqlc.arg(since)
+WHERE w.wait_for NOT IN ('', 'pr_settled') AND r.parent_run_id IS NULL AND r.ended_at IS NOT NULL AND r.ended_at >= sqlc.arg(since)
 ORDER BY at DESC, event_id DESC, kind
 LIMIT sqlc.arg(max_events);

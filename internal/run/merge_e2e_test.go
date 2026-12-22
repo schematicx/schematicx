@@ -86,3 +86,57 @@ func TestMergeStation_DoesNotMergeAHeadPushedAfterTheReview(t *testing.T) {
 		t.Errorf("issues closed = %v, want none", got)
 	}
 }
+
+func TestMergeStation_SendsAWorkItemWhoseChecksFailedWhileHeldBackToBuild(t *testing.T) {
+	// Given G-1 at review with PR #5 at head abc in a repo the factory may merge without approval, its test check
+	// running on the first read and failed on the next, and a merge station whose check_failed outcome leads to build
+	pull := mergePull(branch, "open", false)
+	gh := &mergeGitHub{
+		pull: pull, files: map[string]string{"main": mergesWithoutReview},
+		checkRuns: [][]map[string]any{
+			{checkRun("test", "in_progress", "")},
+			{checkRun("test", "completed", "failure")},
+		},
+	}
+	f := newFixture(t, "")
+	f.runner.Pulls = githubClient(t, gh)
+	f.runner.MayMerge = []string{"acme/widgets"}
+	withStations(t, f,
+		reviewStation("merge", "build"),
+		definition.Station{
+			Name: "merge", Tools: []definition.Tool{{Name: "merge_pr"}},
+			Next: definition.Next{Outcomes: map[string]string{"merged": run.End, "check_failed": "build"}},
+		},
+		definition.Station{Name: "build", Next: to("review")},
+	)
+	setPR(t, f, 5)
+	scriptedClaude(t, "finish '"+passArgs+"'", "tool merge_pr '{}'", "tool merge_pr '{}'\n"+finishWith("check_failed"))
+
+	// When the review agent passes, the merge agent's merge_pr finds the check running, the runner checks the waits
+	// once it failed, and the next merge agent's merge_pr is refused for it and finishes with check_failed
+	runOnce(t, f.runner)
+	runOnce(t, f.runner)
+	checkWaits(t, f.runner)
+	runOnce(t, f.runner)
+
+	// Then G-1 was held at merge with no agent, came back to merge under a second agent, and went on to build with
+	// nothing merged
+	want := []visit{
+		{Station: "review", Number: 1, Status: run.Done, Outcome: "pass", Next: "merge"},
+		{Station: "merge", Number: 1, Status: run.Done, Next: "merge"},
+		{Station: "merge", Number: 2, Status: run.Done, Outcome: "check_failed", Next: "build"},
+	}
+	visits := visitsOf(t, f, 1)
+	if len(visits) < len(want) {
+		t.Fatalf("runs = %+v, want at least %d", visits, len(want))
+	}
+	if diff := cmp.Diff(want, visits[:len(want)]); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+	if d := detail(t, f.store); d.Item.Station != "build" || d.WaitFor != "" {
+		t.Errorf("G-1 at %s waiting for %q, want at build with no wait", d.Item.Station, d.WaitFor)
+	}
+	if got := gh.mergesAsked(); len(got) != 0 {
+		t.Errorf("merges asked = %v, want none", got)
+	}
+}

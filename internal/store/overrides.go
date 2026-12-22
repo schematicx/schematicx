@@ -78,7 +78,7 @@ func (s *Store) EndWorkItem(ctx context.Context, letter string, number int, last
 // run.ErrStatusDiffers; one that is not run.LatestReview of its work item's runs by isReview answers a
 // *run.NewerReviewError; and nothing changes.
 func (s *Store) MoveReviewedHead(ctx context.Context, runID int64, oldHead, newHead string,
-	isReview func(station string) bool, history *workitem.HistoryEntry,
+	isReview func(r run.Run) bool, history *workitem.HistoryEntry,
 ) error {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
@@ -107,7 +107,7 @@ func (s *Store) MoveReviewedHead(ctx context.Context, runID int64, oldHead, newH
 
 // latestReviewIs checks, inside the write, that run runID is still its work item's latest finished review: a review
 // that ends goes through the same writer, so none can finish between this check and the move.
-func latestReviewIs(ctx context.Context, q *Queries, runID int64, isReview func(station string) bool) error {
+func latestReviewIs(ctx context.Context, q *Queries, runID int64, isReview func(r run.Run) bool) error {
 	workItemID, err := q.WorkItemIDOfRun(ctx, runID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return run.ErrStatusDiffers

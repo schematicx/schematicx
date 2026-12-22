@@ -24,14 +24,22 @@ import (
 // reviews. It answers the nth read of the head's check runs with the nth of checkRuns, the last one again once they
 // run out, none when there are none, and the head's commit statuses with statuses. It answers the
 // nth merge of PR #5 with the nth of merges, the last one again once they run out, and a merge when there are none;
-// a merge leaves pull merged. It records each request's method, path and query, and each merge's body.
+// a merge leaves pull merged. It records each request's method, path and query, and each merge's body. A request for a
+// path in hangs gets no answer until the client gives up on it, and one for a path in hangsAfterMerge does so once a
+// merge was asked. A merge answered with a 5xx still merges pull when appliedBehind5xx is set. A merge is never
+// answered when mergeLost is set: mergeApplied merges pull first, mergeClosed closes
+// it without merging and mergeIgnored leaves it.
 type mergeGitHub struct {
-	mu      sync.Mutex
-	pull    map[string]any
-	files   map[string]string
-	changed []map[string]string
-	reviews []map[string]any
-	merges  []mergeReply
+	mu               sync.Mutex
+	hangs            map[string]bool
+	hangsAfterMerge  map[string]bool
+	mergeLost        lostMerge
+	appliedBehind5xx bool
+	pull             map[string]any
+	files            map[string]string
+	changed          []map[string]string
+	reviews          []map[string]any
+	merges           []mergeReply
 	// checkRuns and statuses are GitHub's check runs and commit statuses as its JSON has them.
 	checkRuns  [][]map[string]any
 	statuses   []map[string]any
@@ -39,6 +47,16 @@ type mergeGitHub struct {
 	requests   []string
 	puts       []map[string]string
 }
+
+// lostMerge is how a merge request that gets no answer ends on GitHub.
+type lostMerge int
+
+const (
+	mergeAnswered lostMerge = iota
+	mergeApplied
+	mergeClosed
+	mergeIgnored
+)
 
 // mergeReply is GitHub's answer to a merge: its status and message.
 type mergeReply struct {
@@ -48,8 +66,28 @@ type mergeReply struct {
 
 func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	g.requests = append(g.requests, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
+	hang := g.hangs[r.URL.Path] || (len(g.puts) > 0 && g.hangsAfterMerge[r.URL.Path])
+	if r.URL.Path == "/repos/acme/widgets/pulls/5/merge" && g.mergeLost != mergeAnswered {
+		// The server notices the client giving up only once the request body has been read.
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		g.puts = append(g.puts, body)
+		if g.mergeLost == mergeApplied && g.pull != nil {
+			g.pull["state"], g.pull["merged_at"] = "closed", "2026-12-01T10:00:00Z"
+		}
+		if g.mergeLost == mergeClosed && g.pull != nil {
+			g.pull["state"] = "closed"
+		}
+		hang = true
+	}
+	g.mu.Unlock()
+	if hang {
+		<-r.Context().Done()
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	switch r.URL.Path {
 	case "/repos/acme/widgets/pulls/5/merge":
 		var body map[string]string
@@ -59,7 +97,7 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if len(g.merges) > 0 {
 			reply = g.merges[min(len(g.puts), len(g.merges))-1]
 		}
-		if reply.status == http.StatusOK && g.pull != nil {
+		if (reply.status == http.StatusOK || g.appliedBehind5xx && reply.status >= 500) && g.pull != nil {
 			g.pull["state"], g.pull["merged_at"] = "closed", "2026-12-01T10:00:00Z"
 		}
 		w.WriteHeader(reply.status)

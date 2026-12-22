@@ -200,7 +200,7 @@ The merge station is the station that lists `merge_pr`; its agent merges the wor
 [definition.md](definition.md) lists in order under "Pull request tools". Who may merge at all is set by `may_merge` in
 the home's `config.yaml` and by `.factory/repo.yaml` on the repository's default branch.
 
-**Review gate.** When a review station (an agent station with `read_pr` and none of `Edit`, `Write` and `Bash`)
+**Review gate.** When a review station (an agent station with `read_pr` and none of `Edit`, `Write`, `Bash` and `merge_pr`)
 finishes toward the merge station, or a spawned review finishes with a pass, `finish` reads the PR's head commit and
 stores it on the run as its reviewed head; while the head cannot be read, `finish` is refused, to be called again.
 `merge_pr` takes the reviewed head of the work item's latest finished review run, spawned or on the main line, and
@@ -211,16 +211,24 @@ GitHub refuses it should the head move between the gates and the merge.
 **Approval gate.** A work item filed by a station's `create_issue` needs a person's approval as that tool's `approval`
 setting says: by origin. Any other work item, or one whose origin sets nothing, follows `review` in the repository's
 `.factory/repo.yaml`. When approval is needed, a trusted login other than the token's own must approve the PR's head
-commit, and no trusted login's latest verdict may request changes. Without the approval, `merge_pr` ends the run held
+commit, and no trusted login's latest verdict may request changes; while the token's own login cannot be read, no
+approval counts. Without the approval, `merge_pr` ends the run held
 for `person_approval` with the merge station itself as its exit (see "Holding for a merge"): once a person approves,
 the work item moves to the merge station again, and its next agent there calls `merge_pr` again. A requested change
 brings it back to the merge station too: `merge_pr` then refuses with the requested changes, and the station's rules
 send the work item back.
 
-**Check gate.** `merge_pr` reads the check runs and commit statuses on the reviewed head. A failed one refuses the
-merge. While some still run, it reads them again every 20 seconds, and after 10 minutes it refuses, naming the running
-checks, so the agent calls `merge_pr` again later. No checks at all count as green. The `check` in
-`.factory/repo.yaml` is stored only; the engine does not run it.
+**Check gate.** `merge_pr` reads the check runs and commit statuses on the reviewed head once and answers at once; it
+never waits for checks inside the call, whose answer the station cuts off after 300 seconds. Every check passed, or
+there are none: it merges. A failed one refuses the merge. Some still running: it refuses naming them and ends the run
+held for `pr_settled` with the merge station itself as its exit, so no agent runs while the checks do. Each wait pass
+reads the checks on the PR's head again, and once none runs, whether they passed or failed, the hold settles with
+`{ event: "settled" }` and the work item moves to the merge station again, whose next agent calls `merge_pr` again: it
+merges, or refuses the failed check, and the station's rules send the work item back to build. A merged PR settles the
+hold too. `pr_settled` is the engine's own hold for GitHub not having finished with the PR's head, not a `waits_for` a
+station can set. A whole `merge_pr` call answers within 4 minutes: every exchange with GitHub it makes, each page of a
+listing included, gives up after 20 seconds of its own, and no merge retry starts that the budget cannot hold. The `check` in `.factory/repo.yaml`
+is stored only; the engine does not run it.
 
 **Close-out at end.** At the merge station, `finish` toward `end` is refused while the PR is not merged, or when the
 work item has none. When a work item reaches `end` with its PR merged, in a factory with a merge station, whether
@@ -283,8 +291,8 @@ order, and stores no run:
 3. At most 12 spawns in all, collected ones too: `Not spawned: an agent may make at most 12 spawns in all.`
 4. At most 4 spawns at a review station, so a build and its review cannot loop forever:
    `Not spawned: an agent may spawn <station> at most 4 times. Call finish with outcome failed and say in the summary
-   why the review still fails.` A review station is an agent station that lists `read_pr` and none of `Edit`, `Write`
-   and `Bash` (see "What follows from the tools" in [definition.md](definition.md)).
+   why the review still fails.` A review station is an agent station that lists `read_pr` and none of `Edit`, `Write`,
+   `Bash` and `merge_pr` (see "What follows from the tools" in [definition.md](definition.md)).
 
 The count and the new run are stored under the work item's lock, so two spawn calls cannot both pass a limit.
 

@@ -603,6 +603,11 @@ func (s Station) IsReviewStation() bool {
 	return !s.lists("Edit") && !s.lists("Write") && !s.lists("Bash")
 }
 
+// Merges reports whether the station lists merge_pr.
+func (s Station) Merges() bool {
+	return s.lists("merge_pr")
+}
+
 func (s Station) lists(tool string) bool {
 	return slices.ContainsFunc(s.Tools, func(t Tool) bool { return t.Name == tool })
 }
@@ -610,7 +615,7 @@ func (s Station) lists(tool string) bool {
 // MergeStation returns the factory's station that lists merge_pr, false when none does.
 func MergeStation(factory Factory) (Station, bool) {
 	for _, station := range factory.Stations {
-		if station.lists("merge_pr") {
+		if station.Merges() {
 			return station, true
 		}
 	}
