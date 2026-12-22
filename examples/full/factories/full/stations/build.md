@@ -118,6 +118,7 @@ This applies when the hand-off carries the review's findings between `<handoff>`
 
 - Check each finding against the code first. Resolve the ones that are right with the smallest change, tests first when behavior changes. A finding you disagree with gets no change and a sentence of reasoning in your closing summary; the reviewer decides.
 - Commit on the current branch, run the repo's check, then call `open_pr` to push.
+- A finding that is an open review thread is answered in its thread, as under "Review threads to answer" below: after the push, call `answer_thread` with the thread's `id`, resolving a fixed one a bot started, and giving your reasoning, without `resolve`, for one you disagree with.
 - If a finding needs a decision the issue and spec leave out, stop with "I stopped:" and say why.
 
 ## Conflict with main
