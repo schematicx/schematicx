@@ -238,7 +238,7 @@ func callGetWorkItem(ctx context.Context, o *Oversight, args json.RawMessage) (r
 	if err != nil {
 		return run.ToolResult{}, fmt.Errorf("get work item: %w", err)
 	}
-	item := store.WorkItemRun{Item: d.Item, Run: d.Run, WaitFor: d.WaitFor, PR: d.PR}
+	item := store.WorkItemRun{Item: d.Item, Run: d.Run, WaitFor: d.WaitFor, PR: d.PR, AskingStation: d.AskingStation}
 	a := workItemAnswer{
 		Ref: d.Item.Ref(), Floor: d.Item.Factory, Repo: d.Item.Repo, Issue: d.Item.Issue, Title: d.Item.Title,
 		Station: d.Item.Station, State: stateNames[stateOf(item)], Runs: make([]runListed, 0, len(runs)),

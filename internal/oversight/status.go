@@ -92,7 +92,7 @@ func stateOf(item store.WorkItemRun) state {
 	switch {
 	case item.Item.Ended:
 		return stateEnded
-	case item.WaitFor != "":
+	case item.WaitFor != "", item.AskingStation != "":
 		return stateWaitingOnPerson
 	case r == nil:
 		return stateRunning

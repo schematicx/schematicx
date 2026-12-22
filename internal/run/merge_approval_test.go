@@ -236,7 +236,7 @@ func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhenATrustedPer
 		t.Errorf("event data (-want +got):\n%s", diff)
 	}
 	var implement []visit
-	for _, v := range visitsOf(t, f, "G", 1) {
+	for _, v := range visitsOf(t, f, 1) {
 		if v.Station == "implement" {
 			implement = append(implement, v)
 		}
@@ -263,7 +263,7 @@ func TestCheckWaits_KeepsAPRHeldForApprovalWhenChangesAreRequestedByAnUntrustedL
 			// Given G-1 held at implement for a person's approval, and the case's login requesting changes at abc
 			f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
 			mergeRunOnce(t, f)
-			before := visitsOf(t, f, "G", 1)
+			before := visitsOf(t, f, 1)
 			gh.setReviews(ghReview(login, "CHANGES_REQUESTED", "abc"))
 
 			// When the runner checks the waits
@@ -274,7 +274,7 @@ func TestCheckWaits_KeepsAPRHeldForApprovalWhenChangesAreRequestedByAnUntrustedL
 			if d.Item.Station != "implement" || d.WaitFor != "person_approval" {
 				t.Errorf("G-1 at %q waiting for %q, want implement waiting for person_approval", d.Item.Station, d.WaitFor)
 			}
-			if diff := cmp.Diff(before, visitsOf(t, f, "G", 1)); diff != "" {
+			if diff := cmp.Diff(before, visitsOf(t, f, 1)); diff != "" {
 				t.Errorf("visits (-before +after):\n%s", diff)
 			}
 		})

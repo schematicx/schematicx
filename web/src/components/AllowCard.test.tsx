@@ -82,7 +82,7 @@ test("Given Read only picked When the picker opens Then it offers the write and 
   expect(within(menu).getByText("Write")).toBeTruthy();
   expect(within(menu).getByText("Overrides")).toBeTruthy();
   expect(within(menu).queryByText("Read")).toBeNull();
-  expect(within(menu).getByText("Only when its PR is merged or its issue is closed.")).toBeTruthy();
+  expect(within(menu).getByText("Only when its PR is merged or its issue is closed, and none of its runs is queued, running or waiting.")).toBeTruthy();
   expect(within(menu).getByText("One more review round past the limit.")).toBeTruthy();
   expect(within(menu).getByText("Only when the new commit's tree matches the reviewed one.")).toBeTruthy();
 });
@@ -252,4 +252,26 @@ test("Given an answer that is not taken When Deny is clicked Then the card stays
   // Then Deny can be clicked again and no end page shows
   await expect.poll(() => screen.getByTestId<HTMLButtonElement>("allow-deny").disabled).toBe(false);
   expect(screen.queryByTestId("allow-denied")).toBeNull();
+});
+
+test("Given Read only sent and its answer pending When Read and write and a new name are picked Then the confirmation shows what was sent", async () => {
+  // Given Read only allowed as Claude Code, with the answer held back
+  const sent: AllowAnswer[] = [];
+  let take: (taken: boolean) => void = () => {};
+  open((answer) => {
+    sent.push(answer);
+    return new Promise<boolean>((resolve) => (take = resolve));
+  });
+  fireEvent.click(screen.getByTestId("allow-level-read"));
+  fireEvent.click(allow());
+
+  // When Read and write and another name are picked before the answer is taken
+  fireEvent.click(screen.getByTestId("allow-level-write"));
+  fireEvent.change(screen.getByTestId("allow-name"), { target: { value: "Someone else" } });
+  take(true);
+
+  // Then the confirmation names the sent name and the five read permissions
+  const confirmation = await screen.findByTestId("allow-allowed");
+  expect(sent).toEqual([{ allow: true, name: "Claude Code", tools: READ, days: 30 }]);
+  expect(confirmation.textContent).toContain("As Claude Code, with 5 permissions,");
 });

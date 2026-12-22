@@ -25,6 +25,20 @@ func (q *Queries) AddAnsweredComment(ctx context.Context, arg AddAnsweredComment
 	return err
 }
 
+const askingSpawnStationOfWorkItem = `-- name: AskingSpawnStationOfWorkItem :one
+SELECT CAST(COALESCE(MIN(station), '') AS TEXT) AS station
+FROM runs
+WHERE work_item_id = ? AND parent_run_id IS NOT NULL AND status = 'waiting' AND waits_on_spawns = 0
+    AND replied_at IS NULL
+`
+
+func (q *Queries) AskingSpawnStationOfWorkItem(ctx context.Context, workItemID int64) (string, error) {
+	row := q.db.QueryRowContext(ctx, askingSpawnStationOfWorkItem, workItemID)
+	var station string
+	err := row.Scan(&station)
+	return station, err
+}
+
 const bumpWorkItemSeqForRun = `-- name: BumpWorkItemSeqForRun :one
 UPDATE work_items SET seq = seq + 1
 WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?)

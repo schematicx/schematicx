@@ -16,6 +16,15 @@ type NotAcceptedError struct {
 
 func (e *NotAcceptedError) Error() string { return e.Why }
 
+// NewerReviewError is MoveReviewedHead's refusal when a review other than the one to move is the latest finished.
+type NewerReviewError struct {
+	Latest Run
+}
+
+func (e *NewerReviewError) Error() string {
+	return fmt.Sprintf("%s %d is the latest finished review", e.Latest.Station, e.Latest.Number)
+}
+
 // AcceptedHead is what AcceptHead moved: the passing review of PR moved from head Old to head New, both with Tree.
 type AcceptedHead struct {
 	PR   int
@@ -50,10 +59,11 @@ func (r *Runner) AcceptHead(ctx context.Context, letter string, number int, hist
 	if pr == 0 {
 		return AcceptedHead{}, &NotAcceptedError{Why: "it has no PR"}
 	}
-	review, ok := LatestReview(runs, func(station string) bool {
+	isReview := func(station string) bool {
 		_, st, ok := r.findStation(w.Factory, station)
 		return ok && st.IsReviewStation()
-	})
+	}
+	review, ok := LatestReview(runs, isReview)
 	if !ok {
 		return AcceptedHead{}, &NotAcceptedError{Why: "no review of it has finished"}
 	}
@@ -95,7 +105,11 @@ func (r *Runner) AcceptHead(ctx context.Context, letter string, number int, hist
 	if err != nil {
 		return AcceptedHead{}, fmt.Errorf("accept head of %s: %w", ref, err)
 	}
-	err = r.Store.MoveReviewedHead(ctx, review.ID, reviewed, head, history)
+	err = r.Store.MoveReviewedHead(ctx, review.ID, reviewed, head, isReview, history)
+	if newer := (*NewerReviewError)(nil); errors.As(err, &newer) {
+		return AcceptedHead{}, &NotAcceptedError{Why: fmt.Sprintf("its latest finished review, %s %d, finished after "+
+			"%s %d while accepting", newer.Latest.Station, newer.Latest.Number, review.Station, review.Number)}
+	}
 	if errors.Is(err, ErrStatusDiffers) {
 		return AcceptedHead{}, &NotAcceptedError{Why: fmt.Sprintf("the reviewed head of %s %d changed from %s while "+
 			"accepting", review.Station, review.Number, reviewed)}
