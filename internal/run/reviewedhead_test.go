@@ -437,3 +437,23 @@ sed -n '$p' '`+testdataPath(t, "codex/success.jsonl")+`'`)
 	wantAnswer(t, "second finish", second, "cannot pass the review: you read "+checkoutCommit(t, f)+
 		" but pull request #12 is now at def456; call read_pr to read the new diff, then finish again")
 }
+
+func TestReview_HoldsACodexReviewRemindedWithoutAThreadToItsCheckoutCommitNotItsEarlierReadPR(t *testing.T) {
+	// Given G-1's codex review, whose first turn reads PR #12 after its head moved past the checkout to def456 and ends
+	// without finish or a thread, and whose fresh reminder exec passes without read_pr
+	f := newFixture(t, "")
+	headFile := withMainLineReview(t, f, 0)
+	codexStation(f, "")
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{{Name: "read_pr"}}
+	second := filepath.Join(t.TempDir(), "second")
+	countingCodex(t, `if [ "$n" -eq 1 ]; then echo def456 > '`+headFile+`'; tool read_pr '{}'
+else finish '`+passArgs+`' '`+second+`'; fi
+sed -n '$p' '`+testdataPath(t, "codex/success.jsonl")+`'`)
+
+	// When the runner runs once
+	runOnce(t, f.runner)
+
+	// Then the fresh exec's pass is refused for its checkout commit, which is not the PR's head
+	wantAnswer(t, "second finish", second, "cannot pass the review: you read "+checkoutCommit(t, f)+
+		" but pull request #12 is now at def456; call read_pr to read the new diff, then finish again")
+}

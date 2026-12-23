@@ -1210,6 +1210,11 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			// A fresh thread holds none of the turn's work, so it gets the turn's prompt before the reminder.
 			t.stdin = prompt + "\n\n" + finishReminder
 			args = codexArgs(r.mcpURL(token), limit, model, "")
+			if station.IsReviewStation() {
+				if err := r.storeCheckoutHead(storeCtx, runID, worktree, log); err != nil {
+					return "", nil, err
+				}
+			}
 		case provider == definition.ProviderCodex:
 			t.stdin = finishReminder
 			args = codexArgs(r.mcpURL(token), limit, model, session)
