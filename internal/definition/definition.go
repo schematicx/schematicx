@@ -375,7 +375,7 @@ func (r *reader) checkOutcomes(file string, outcomes *yaml.Node, visited map[*ya
 	}
 	visited[outcomes] = true
 	for i := 0; i+1 < len(outcomes.Content); i += 2 {
-		key, value := "next."+outcomes.Content[i].Value, resolve(outcomes.Content[i+1])
+		key, value := "next."+resolve(outcomes.Content[i]).Value, resolve(outcomes.Content[i+1])
 		switch {
 		case outcomes.Content[i].Tag == "!!merge":
 			merged := []*yaml.Node{value}
@@ -407,7 +407,7 @@ func (r *reader) checkExit(file, key string, node *yaml.Node) {
 func (r *reader) checkDuplicates(file string, root *yaml.Node) {
 	seen := map[string]bool{}
 	for i := 0; i+1 < len(root.Content); i += 2 {
-		key := root.Content[i].Value
+		key := resolve(root.Content[i]).Value
 		if seen[key] {
 			r.add(file, key, fmt.Sprintf("line %d: key appears more than once", root.Content[i].Line))
 		}
@@ -467,7 +467,7 @@ func (r *reader) decode(file string, data []byte, allowed keys, required []strin
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		pair := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: root.Content[i : i+2]}
 		if err := pair.Decode(out); err != nil {
-			r.add(file, root.Content[i].Value, err.Error())
+			r.add(file, resolve(root.Content[i]).Value, err.Error())
 		}
 	}
 	return root
@@ -475,7 +475,7 @@ func (r *reader) decode(file string, data []byte, allowed keys, required []strin
 
 func (r *reader) checkKeys(file string, node *yaml.Node, allowed keys, prefix string) {
 	for i := 0; i+1 < len(node.Content); i += 2 {
-		key, value := node.Content[i].Value, resolve(node.Content[i+1])
+		key, value := resolve(node.Content[i]).Value, resolve(node.Content[i+1])
 		below, ok := allowed[key]
 		if !ok {
 			r.add(file, prefix+key, "unknown key")
@@ -956,7 +956,7 @@ func isEmpty(node *yaml.Node) bool {
 
 func mapValue(node *yaml.Node, key string) *yaml.Node {
 	for i := 0; i+1 < len(node.Content); i += 2 {
-		if node.Content[i].Value == key {
+		if resolve(node.Content[i]).Value == key {
 			return resolve(node.Content[i+1])
 		}
 	}
