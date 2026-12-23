@@ -334,21 +334,26 @@ func TestCheckWaits_KeepsAPersonReplyStationWaitingWhenThePRIsMergedWithoutARepl
 }
 
 func TestCheckWaits_LeavesAPersonReplyStationWaitingOnTheFactorysAnswerWhenTheKeptLoginReadFailed(t *testing.T) {
-	// Given G-1 held at review for person_reply, a thread ending with factory-bot's answer, and a trust listing
-	// factory-bot whose kept read of the token's login failed and whose fresh read names factory-bot
-	gh := &replyGitHub{}
-	f, starts := personReplyFixture(t, gh)
-	f.runner.Trust = listedLoginTrust{fresh: "factory-bot"}
-	gh.set(threadsAnswer(false, ghComment("alice", "Rename this."),
-		ghComment("factory-bot", answerThreadBody(t, "Renamed it."))))
+	tests := map[string]string{"a fresh read names the login": "factory-bot", "the login stays unknown": ""}
+	for name, fresh := range tests {
+		t.Run(name, func(t *testing.T) {
+			// Given G-1 held at review for person_reply, a thread ending with factory-bot's answer, and a trust listing
+			// factory-bot whose kept read of the token's login failed
+			gh := &replyGitHub{}
+			f, starts := personReplyFixture(t, gh)
+			f.runner.Trust = listedLoginTrust{fresh: fresh}
+			gh.set(threadsAnswer(false, ghComment("alice", "Rename this."),
+				ghComment("factory-bot", answerThreadBody(t, "Renamed it."))))
 
-	// When the waits are checked and the runner runs once
-	checkWaits(t, f.runner)
-	runOnce(t, f.runner)
+			// When the waits are checked and the runner runs once
+			checkWaits(t, f.runner)
+			runOnce(t, f.runner)
 
-	// Then claude started no more and G-1 still waits at review
-	if _, prompts := starts(); len(prompts) != 1 {
-		t.Errorf("claude started %d times, want once", len(prompts))
+			// Then claude started no more and G-1 still waits at review
+			if _, prompts := starts(); len(prompts) != 1 {
+				t.Errorf("claude started %d times, want once", len(prompts))
+			}
+			assertHeldForReply(t, f, 1)
+		})
 	}
-	assertHeldForReply(t, f, 1)
 }

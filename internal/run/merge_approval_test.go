@@ -839,21 +839,35 @@ func TestCheckWaits_KeepsAPRHeldOnTheFactorysAnswerWhenTheKeptLoginReadFailed(t 
 	}
 }
 
-func TestCheckWaits_KeepsAPRHeldForApprovalOnTheTokensOwnApprovalWhenTheKeptLoginReadFailed(t *testing.T) {
-	// Given G-1 held at implement for a person's approval, no thread, factory-bot's approval of the head abc, and a
-	// trust listing factory-bot whose kept read of the token's login failed and whose fresh read names factory-bot
-	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
-	mergeRunOnce(t, f)
-	f.runner.Trust = listedLoginTrust{fresh: "factory-bot"}
-	gh.setReviews(ghReview("factory-bot", "APPROVED", "abc"))
-	gh.setThreads(noThreads)
+func TestCheckWaits_KeepsAPRHeldForApprovalOnTheTokensOwnReviewWhenTheKeptLoginReadFailed(t *testing.T) {
+	tests := []struct {
+		name   string
+		fresh  string
+		review string
+	}{
+		{name: "a fresh read names the login and it approved", fresh: "factory-bot", review: "APPROVED"},
+		{name: "the login stays unknown and it approved", review: "APPROVED"},
+		{name: "the login stays unknown and it requested changes", review: "CHANGES_REQUESTED"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given G-1 held at implement for a person's approval, no thread, factory-bot's review of the head abc, and
+			// a trust listing factory-bot whose kept read of the token's login failed
+			f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+			mergeRunOnce(t, f)
+			f.runner.Trust = listedLoginTrust{fresh: tt.fresh}
+			gh.setReviews(ghReview("factory-bot", tt.review, "abc"))
+			gh.setThreads(noThreads)
 
-	// When the runner checks the waits
-	checkWaits(t, f.runner)
+			// When the runner checks the waits
+			checkWaits(t, f.runner)
 
-	// Then G-1 stays held for the approval
-	if d := detail(t, f.store); d.WaitFor != run.WaitPersonApproval {
-		t.Errorf("G-1 waits for %q, want person_approval", d.WaitFor)
+			// Then G-1 stays held at implement for the approval
+			if d := detail(t, f.store); d.Item.Station != "implement" || d.WaitFor != run.WaitPersonApproval {
+				t.Errorf("G-1 at %q waiting for %q, want implement waiting for person_approval", d.Item.Station,
+					d.WaitFor)
+			}
+		})
 	}
 }
 
