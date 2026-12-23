@@ -339,11 +339,12 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 			return "", &UnauthorizedError{Source: source, Detail: detail}
 		}
 		return "", &StatusError{
-			Method: method, Path: req.URL.Path, Code: resp.StatusCode, Status: resp.Status, Detail: detail,
+			Method: method, Path: req.URL.Path, Code: resp.StatusCode, Status: withoutToken(resp.Status, token),
+			Detail: detail,
 		}
 	}
 	if read == nil || resp.StatusCode == http.StatusNoContent {
-		return resp.Header.Get("Link"), nil
+		return withoutToken(resp.Header.Get("Link"), token), nil
 	}
 	answer, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -352,7 +353,7 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	if err := read(bytes.NewReader(answerWithoutToken(answer, token)), req.URL.Path); err != nil {
 		return "", err
 	}
-	return resp.Header.Get("Link"), nil
+	return withoutToken(resp.Header.Get("Link"), token), nil
 }
 
 // answerWithoutToken is answer with token taken out, as a GraphQL answer's error messages may echo the request's
@@ -401,6 +402,14 @@ func nextLink(header string) string {
 }
 
 const refusalDetailBytes = 512
+
+// withoutToken is text with token taken out, such as a status line's reason phrase that echoes it.
+func withoutToken(text, token string) string {
+	if len(token) < minRedactedToken {
+		return text
+	}
+	return strings.ReplaceAll(text, token, "[token]")
+}
 
 // minRedactedToken is shorter than any real GitHub token: taking a shorter one out would only cut letters out of words.
 const minRedactedToken = 8

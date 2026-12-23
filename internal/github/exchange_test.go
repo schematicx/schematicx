@@ -1,8 +1,11 @@
 package github_test
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -169,6 +172,37 @@ func TestGraphQL_FailsWithoutTheTokenWhenTheAnswerBreaksOffAfterEchoingIt(t *tes
 	// Then it fails, and its error does not hold the token
 	if err == nil {
 		t.Fatal("ReplyToReviewThread succeeded, want an error")
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Errorf("err = %q, holds the token", err)
+	}
+}
+
+func TestExchange_KeepsTheTokenOutOfTheErrorWhenTheReasonPhraseEchoesIt(t *testing.T) {
+	// Given a GitHub whose 403 to the login read has an empty body and a reason phrase echoing the request's token
+	token := "ghs_reason_3f7b19"
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = http.ReadRequest(bufio.NewReader(conn))
+		_, _ = io.WriteString(conn, "HTTP/1.1 403 Refused Bearer "+token+"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+	}()
+	client := &github.Client{BaseURL: "http://" + listener.Addr().String(), Tokens: staticToken(token)}
+
+	// When reading the token's login
+	_, err = client.Login(t.Context())
+
+	// Then it fails, and its error does not hold the token
+	if err == nil {
+		t.Fatal("Login succeeded, want an error")
 	}
 	if strings.Contains(err.Error(), token) {
 		t.Errorf("err = %q, holds the token", err)
