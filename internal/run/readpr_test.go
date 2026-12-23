@@ -1,34 +1,59 @@
 package run_test
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/run"
 )
 
-const readPRDiff = "diff --git a/made.txt b/made.txt\n+made\n"
+const (
+	readPRDiff = "diff --git a/made.txt b/made.txt\n+made\n"
+	// readPRBase is the base commit of the fake PRs that read_pr reads.
+	readPRBase = "base000"
+)
 
-// readPRGitHub is a fake GitHub that opens PRs as pullsGitHub does, answers PR #12's diff with readPRDiff and the
-// GraphQL review threads query with threads.
+// readPRGitHub's liveDiff is PR #12's own diff, which follows its branch; abc123's pinned diff is always readPRDiff.
 type readPRGitHub struct {
-	pulls   pullsGitHub
-	threads string
+	pulls         pullsGitHub
+	threads       string
+	mu            sync.Mutex
+	headAfterDiff string
+	diffRead      bool
+	liveDiff      string
 }
 
 func (g *readPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	switch {
-	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/12":
-		if r.Header.Get("Accept") != "application/vnd.github.diff" {
-			http.Error(w, "want the diff media type", http.StatusUnsupportedMediaType)
-			return
-		}
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/compare/"+readPRBase+"...abc123" &&
+		r.Header.Get("Accept") == "application/vnd.github.diff":
+		g.diffRead = true
 		_, _ = w.Write([]byte(readPRDiff))
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/12" &&
+		r.Header.Get("Accept") == "application/vnd.github.diff":
+		_, _ = w.Write([]byte(g.liveDiff))
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/12":
+		pr := ghPull(12, "open", false)
+		pr["head"] = map[string]any{"sha": "abc123"}
+		pr["base"] = map[string]any{"sha": readPRBase}
+		if g.diffRead && g.headAfterDiff != "" {
+			pr["head"] = map[string]any{"sha": g.headAfterDiff}
+		}
+		_ = json.NewEncoder(w).Encode(pr)
 	case r.Method == http.MethodPost && r.URL.Path == "/graphql":
 		_, _ = w.Write([]byte(g.threads))
 	default:
@@ -273,5 +298,113 @@ func TestReadPR_ShowsAThreadCommentByAnIdentitysLogin(t *testing.T) {
 		if !strings.Contains(answer.Content[0].Text, want) {
 			t.Errorf("answer %q does not contain %q", answer.Content[0].Text, want)
 		}
+	}
+}
+
+func TestReadPR_NamesThePRsHeadCommit(t *testing.T) {
+	// Given a PR at head abc123
+	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer()})
+
+	// When the agent opens the PR and calls read_pr
+	answer := readPRRun(t, f, openPRScript(t), "{}")
+
+	// Then the answer's first line names the head commit
+	if answer.IsError || !strings.HasPrefix(answer.Content[0].Text, "Head commit: abc123\n") {
+		t.Errorf("answer = %+v, want it to start with the head commit abc123", answer)
+	}
+}
+
+func TestReadPR_RefusesWhenThePRHeadMovedWhileReadingTheDiff(t *testing.T) {
+	// Given the work item's PR #12 at head abc123 before its diff is read and def456 after
+	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer(), headAfterDiff: "def456"})
+	setPR(t, f, 12)
+	out := filepath.Join(t.TempDir(), "answer")
+	fakeClaudeStream(t, "success.jsonl", "[ -e '"+out+"' ] || tool read_pr '{}' '"+out+"'")
+
+	// When the agent calls read_pr once
+	runOnce(t, f.runner)
+
+	// Then the answer is an error naming both heads and asking to call read_pr again
+	answer := readToolAnswer(t, out)
+	want := "read_pr: pull request #12's head moved from abc123 to def456 while reading it; call read_pr again."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+}
+
+func TestReadPR_AnswersTheDiffOfTheHeadItNamesWhileTheBranchMovesAndReturns(t *testing.T) {
+	// Given PR #12 at head abc123 before and after the read, whose own diff shows a commit pushed and taken back meanwhile
+	pushed := "diff --git a/pushed.txt b/pushed.txt\n+pushed\n"
+	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer(), liveDiff: pushed})
+	setPR(t, f, 12)
+	out := filepath.Join(t.TempDir(), "answer")
+	fakeClaudeStream(t, "success.jsonl", "[ -e '"+out+"' ] || tool read_pr '{}' '"+out+"'")
+
+	// When the agent calls read_pr
+	runOnce(t, f.runner)
+
+	// Then the answer names abc123 and shows abc123's diff, not the one of the commit that came and went
+	text := readToolAnswer(t, out).Content[0].Text
+	if !strings.HasPrefix(text, "Head commit: abc123\n") || !strings.Contains(text, "<pr_diff>\n"+readPRDiff) {
+		t.Errorf("answer %q, want head abc123 with its diff %q", text, readPRDiff)
+	}
+	if strings.Contains(text, "pushed.txt") {
+		t.Errorf("answer %q shows the diff of a commit other than abc123", text)
+	}
+}
+
+func TestReadPR_KeepsTheEarlierReadHeadWhenTheCallIsCanceledWhileItsWriteWaits(t *testing.T) {
+	// Given a run of G-1 that read old000, its PR #12 now at abc123, and a read_pr call canceled while its write waits
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f := newFaultFixture(t, func(fs *faultStore) {
+		fs.setReadHead = func(ctx context.Context, runID int64, head string) error {
+			cancel()
+			return fs.Store.SetReadHead(ctx, runID, head)
+		}
+	})
+	station := &f.runner.Definition.Current().Factories[0].Stations[0]
+	station.Tools = append(station.Tools, definition.Tool{Name: "read_pr"})
+	server := httptest.NewServer(&readPRGitHub{threads: reviewThreadsAnswer()})
+	t.Cleanup(server.Close)
+	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	f.runner.Trust = github.NewTrust("", []string{"alice"})
+	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID, _, err := f.store.StartRun(t.Context(), "G", 1, now.Add(-time.Minute), issue)
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if err := f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.SetReadHead(t.Context(), runID, "old000"); err != nil {
+		t.Fatal(err)
+	}
+	const token = "read-token"
+	sum := sha256.Sum256([]byte(token))
+	if err := f.store.SetRunMCPTokenHash(t.Context(), runID, hex.EncodeToString(sum[:])); err != nil {
+		t.Fatal(err)
+	}
+	tools, ok, err := f.runner.MCPTools(t.Context(), token)
+	if err != nil || !ok {
+		t.Fatalf("MCPTools = %t, %v; want the run's tools", ok, err)
+	}
+
+	// When the agent calls read_pr
+	answer, err := tools.Call(ctx, "read_pr", json.RawMessage(`{}`))
+
+	// Then the call gives no diff and the run's read head is still old000, so a pass at abc123 stays refused
+	if err == nil && !answer.IsError {
+		t.Errorf("Call read_pr = %+v, want it to fail", answer)
+	}
+	head, err := f.store.ReadHead(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if head != "old000" {
+		t.Errorf("read head = %q, want old000", head)
 	}
 }

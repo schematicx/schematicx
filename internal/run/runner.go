@@ -200,6 +200,10 @@ type Store interface {
 	CollectSpawns(ctx context.Context, runID int64) (Collected, error)
 	// SetSpawnBranch stores branch as the branch the spawned run runID works on.
 	SetSpawnBranch(ctx context.Context, runID int64, branch string) error
+	// SetReadHead stores head as the commit run runID last read: its checkout's HEAD or the PR head of a read_pr.
+	SetReadHead(ctx context.Context, runID int64, head string) error
+	// ReadHead returns the commit run runID last read, "" while it has read none.
+	ReadHead(ctx context.Context, runID int64) (string, error)
 }
 
 // RestartReason is the failure reason of a run that a restart found running.
@@ -1102,6 +1106,13 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			killProcessesIn(worktree, log)
 		}
 	}()
+	// A codex resume without a thread is a fresh exec, which holds no earlier reading but its checkout's.
+	freshAgent := start.resume == nil || start.resume.session == ""
+	if station.IsReviewStation() && freshAgent {
+		if err := r.storeCheckoutHead(storeCtx, runID, worktree, log); err != nil {
+			return "", nil, err
+		}
+	}
 
 	token, err := newMCPToken()
 	if err != nil {
@@ -1208,6 +1219,11 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			// A fresh thread holds none of the turn's work, so it gets the turn's prompt before the reminder.
 			t.stdin = prompt + "\n\n" + finishReminder
 			args = codexArgs(r.mcpURL(token), limit, model, "")
+			if station.IsReviewStation() {
+				if err := r.storeCheckoutHead(storeCtx, runID, worktree, log); err != nil {
+					return "", nil, err
+				}
+			}
 		case provider == definition.ProviderCodex:
 			t.stdin = finishReminder
 			args = codexArgs(r.mcpURL(token), limit, model, session)
@@ -1268,6 +1284,18 @@ func (r *Runner) addRunWorktree(ctx, runCtx context.Context, runID int64, w work
 		}
 	}
 	return "", nil
+}
+
+// storeCheckoutHead stores the HEAD of worktree as run runID's read head, so a review that reads its checkout and never
+// calls read_pr passes for that commit; a read_pr later overwrites it. A HEAD git cannot read clears the read head, which
+// leaves the pass to ask for read_pr. Its error is only a failing store.
+func (r *Runner) storeCheckoutHead(ctx context.Context, runID int64, worktree string, log *slog.Logger) error {
+	out, gitErr := git(ctx, worktree, "rev-parse", "HEAD")
+	if gitErr == nil {
+		return r.Store.SetReadHead(ctx, runID, strings.TrimSpace(out))
+	}
+	log.Error("read checkout head", "err", gitErr, "output", out)
+	return r.Store.SetReadHead(ctx, runID, "")
 }
 
 // finishReminder is the prompt of the one extra turn an agent gets when it ends its turn without calling finish.

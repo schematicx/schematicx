@@ -13,8 +13,8 @@ import (
 	"github.com/schematicx/schematicx/internal/run"
 )
 
-// headGitHub is a fake GitHub for acme/widgets with PR #12 open at head, and each commit of trees with that tree.
-// onCommitTree, when not nil, runs once, before the first commit's tree is answered.
+// headGitHub is a fake GitHub for acme/widgets with PR #12 open at head with no review threads, and each commit of
+// trees with that tree. onCommitTree, when not nil, runs once, before the first commit's tree is answered.
 type headGitHub struct {
 	mu           sync.Mutex
 	head         string
@@ -33,7 +33,12 @@ func (g *headGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "/repos/acme/widgets/pulls/12":
 		pr := ghPull(12, "open", false)
 		pr["head"] = map[string]any{"sha": g.head}
+		pr["base"] = map[string]any{"sha": readPRBase}
 		_ = json.NewEncoder(w).Encode(pr)
+	case path == "/repos/acme/widgets/compare/"+readPRBase+"..."+g.head:
+		_, _ = w.Write([]byte(readPRDiff))
+	case path == "/graphql":
+		_, _ = w.Write([]byte(reviewThreadsAnswer()))
 	case path == "/repos/acme/widgets/pulls/12/reviews":
 		_, _ = w.Write([]byte(`[]`))
 	case strings.HasPrefix(path, "/repos/acme/widgets/git/commits/"):
@@ -61,7 +66,7 @@ func acceptFixture(t *testing.T, reviewArgs, head string) fixture {
 	return f
 }
 
-// acceptFixtureOn is G-1 with PR #12, whose main-line review finished with reviewArgs while PR #12's head was abc123
+// acceptFixtureOn is G-1 with PR #12, whose main-line review read it and finished with reviewArgs at head abc123
 // (tree t1); afterwards the head is head. Commit def456 has tree t1 and commit fff999 tree t2.
 func acceptFixtureOn(t *testing.T, reviewArgs, head string) (fixture, *headGitHub) {
 	t.Helper()
@@ -69,7 +74,7 @@ func acceptFixtureOn(t *testing.T, reviewArgs, head string) (fixture, *headGitHu
 	withMainLineReview(t, f, 0)
 	gh := &headGitHub{head: "abc123", trees: map[string]string{"abc123": "t1", "def456": "t1", "fff999": "t2"}}
 	f.runner.Pulls = githubClient(t, gh)
-	scriptedClaude(t, "finish '"+reviewArgs+"'", "finish_ok")
+	scriptedClaude(t, "tool read_pr '{}'\nfinish '"+reviewArgs+"'", "finish_ok")
 	runOnce(t, f.runner)
 	gh.moveHead(head)
 	return f, gh

@@ -22,6 +22,14 @@ type faultStore struct {
 	setRunMCPTokenHash      func(ctx context.Context, runID int64, hash string) error
 	parkRun                 func(ctx context.Context, runID int64, question run.Entry, text string) (int64, int64, error)
 	listCollectableSpawners func(ctx context.Context) ([]run.WaitingSpawner, error)
+	setReadHead             func(ctx context.Context, runID int64, head string) error
+}
+
+func (f *faultStore) SetReadHead(ctx context.Context, runID int64, head string) error {
+	if f.setReadHead != nil {
+		return f.setReadHead(ctx, runID, head)
+	}
+	return f.Store.SetReadHead(ctx, runID, head)
 }
 
 func (f *faultStore) SetRunMCPTokenHash(ctx context.Context, runID int64, hash string) error {

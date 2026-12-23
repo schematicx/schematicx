@@ -91,6 +91,10 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if strings.HasPrefix(r.URL.Path, "/repos/acme/widgets/compare/"+readPRBase+"...") {
+		_, _ = w.Write([]byte(readPRDiff))
+		return
+	}
 	switch r.URL.Path {
 	case "/repos/acme/widgets/pulls/5/merge":
 		var body map[string]string
@@ -196,6 +200,7 @@ func (g *mergeGitHub) recorded() []string {
 func mergePull(headRef, state string, merged bool) map[string]any {
 	pr := ghPull(5, state, merged)
 	pr["head"] = map[string]any{"sha": "abc", "ref": headRef}
+	pr["base"] = map[string]any{"sha": readPRBase}
 	pr["draft"] = false
 	pr["mergeable"] = true
 	pr["mergeable_state"] = "clean"
