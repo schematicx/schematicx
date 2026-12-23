@@ -57,6 +57,9 @@ func reviewLogin(auth string) string {
 	if auth == "Bearer altair-token" {
 		return "altair-bot"
 	}
+	if auth == "Bearer vega-token" {
+		return "vega-bot"
+	}
 	return "schematicx-bot"
 }
 
@@ -693,5 +696,40 @@ func TestReviewPR_LinksEachRunsOwnLostReviewWhenTwoRunsRetryInReverse(t *testing
 		if err != nil || !found || stored.ReviewID != want {
 			t.Errorf("run %d stored %+v, %t, %v; want review %d", runID, stored, found, err, want)
 		}
+	}
+}
+
+func TestReviewPR_LinksALostReviewByTheLoginItWasPostedAsAfterPostsAsChanged(t *testing.T) {
+	// Given a run of G-1 at a station posting as altair whose review GitHub took as 80 but answered with no body, and a
+	// reload that makes the station post as vega
+	t.Setenv("VEGA_GITHUB_TOKEN", "vega-token")
+	gh := &reviewPRGitHub{head: "aaa111", loseAnswer: true}
+	f := reviewPRFixture(t, gh, "altair")
+	runID, tools := startReviewRun(t, f)
+	readPR(t, tools)
+	call(t, tools, "review_pr", requestChangesArgs)
+	altair, ok := f.runner.Posters["altair"].(*github.Client)
+	if !ok {
+		t.Fatal("altair is not a *github.Client")
+	}
+	f.runner.Posters["vega"] = &github.Client{
+		BaseURL: altair.BaseURL, HTTP: altair.HTTP,
+		Tokens: github.EnvToken{Name: "VEGA_GITHUB_TOKEN", LookupEnv: os.LookupEnv},
+	}
+	f.runner.Definition.Current().Factories[0].Stations[0].PostsAs = "vega"
+
+	// When the run, with its tools looked up again, calls review_pr again
+	again := call(t, runTools(t, f, runID), "review_pr", requestChangesArgs)
+
+	// Then it links and stores review 80, and GitHub saw one post
+	if again.IsError || !strings.Contains(again.Text, "pullrequestreview-80") {
+		t.Errorf("review_pr again = %+v, want review 80's URL", again)
+	}
+	if reviews := gh.posted(); len(reviews) != 1 {
+		t.Errorf("posted %d reviews, want 1", len(reviews))
+	}
+	stored, found, err := f.store.RunReview(t.Context(), runID, "aaa111")
+	if err != nil || !found || stored.ReviewID != 80 || stored.Login != "altair-bot" {
+		t.Errorf("stored review = %+v, %t, %v; want review 80 by altair-bot", stored, found, err)
 	}
 }

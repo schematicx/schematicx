@@ -253,7 +253,7 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 		return ToolResult{}, err
 	}
 	if stored && first.ReviewID == 0 {
-		landed, refusal := s.landedReview(ctx, number, read, login, signature)
+		landed, refusal := s.landedReview(ctx, number, read, first.Login, signature)
 		if refusal != "" {
 			return refused(refusal), nil
 		}
