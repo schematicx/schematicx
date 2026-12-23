@@ -79,7 +79,9 @@ is refused naming the identity when it gives both `token_env` and `token_command
 engine runs the program itself, without a shell, so `$X`, `;` and quotes reach it as plain text. Its standard output,
 trimmed, is the token; empty output fails the request. The token is kept for 50 minutes, as an installation token
 lasts an hour, and the program runs again for the first request after that. When GitHub answers 401, the kept token
-is dropped, the program runs again and the request is sent once more; a second 401 fails the request. A failed run
+that request sent is dropped, the program runs again and the request is sent once more; a second 401 fails the
+request, and a late 401 for an older token keeps a newer one. A token other than the one sent before it makes the
+engine read the identity's login from GitHub again, as it may belong to another account. A failed run
 fails the request naming the program and its exit status, never its output, as either stream may hold a token.
 The token never appears in a log, a history entry or an error, even when an answer from GitHub echoes it.
 
@@ -91,7 +93,8 @@ A station with `posts_as: altair` posts its `comment_pr` comments with altair's 
 and resolves review threads with it too, telling its own earlier answer by altair's login, read from GitHub at each
 call. Everything else it does keeps the main token: reading the pull request and its review threads, opening, pushing
 and merging it, labels, issues and sub-issues. A station without `posts_as` posts with the main token. `start` refuses a definition whose
-`posts_as` names an identity `config.yaml` does not have, and a reload with one keeps the last good definition.
+`posts_as` names an identity `config.yaml` does not have, and a reload with one keeps the last good definition; `check
+--home` and a factory edit refuse it too.
 
 The engine tells an identity's comments, threads and reviews apart by its login, which `start` reads from GitHub as
 it reads the main token's. An identity's login must differ, ignoring case, from the main login and from every other
