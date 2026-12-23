@@ -22,11 +22,12 @@ type Trust struct {
 	gate func() bool
 }
 
-// identityLogin reads an identity's login, "" while it is unknown; fresh reads it again after a kept failed read, and
-// earlier, nil for a fixed login, gives every login it has had, as a token_command may change accounts.
+// identityLogin reads an identity's login, "" while it is unknown; current reads it from GitHub now with the token the
+// identity would send now, and earlier, nil for a fixed login, gives every login it has had, as a token_command may
+// change accounts without a 401.
 type identityLogin struct {
-	read, fresh func(ctx context.Context) string
-	earlier     func() []string
+	read, current func(ctx context.Context) string
+	earlier       func() []string
 }
 
 // WithIdentities is t that also reads, as an identity's, the login each client's token has, through client.Login.
@@ -38,12 +39,8 @@ func (t *Trust) WithIdentities(clients ...*Client) *Trust {
 			login, _ := client.Login(ctx)
 			return login
 		}
-		fresh := func(ctx context.Context) string {
-			client.forgetFailedLogin()
-			return read(ctx)
-		}
 		withIdentities.identities = append(withIdentities.identities,
-			identityLogin{read: read, fresh: fresh, earlier: client.everyReadLogin})
+			identityLogin{read: read, current: client.CurrentLogin, earlier: client.everyReadLogin})
 	}
 	return &withIdentities
 }
@@ -62,18 +59,18 @@ func (t *Trust) WithIdentityLogins(logins ...string) *Trust {
 	withIdentities.identities = slices.Clone(t.identities)
 	for _, login := range logins {
 		read := func(context.Context) string { return login }
-		withIdentities.identities = append(withIdentities.identities, identityLogin{read: read, fresh: read})
+		withIdentities.identities = append(withIdentities.identities, identityLogin{read: read, current: read})
 	}
 	return &withIdentities
 }
 
-// identityLogins reads each identity's login, "" for one that is unknown.
-func (t *Trust) identityLogins(ctx context.Context, fresh bool) []string {
+// identityLogins reads each identity's login, "" for one that is unknown; current reads each from GitHub now.
+func (t *Trust) identityLogins(ctx context.Context, current bool) []string {
 	logins := make([]string, 0, len(t.identities))
 	for _, identity := range t.identities {
 		read := identity.read
-		if fresh {
-			read = identity.fresh
+		if current {
+			read = identity.current
 		}
 		logins = append(logins, read(ctx))
 	}
@@ -120,8 +117,10 @@ func NewTokenTrust(ctx context.Context, client *Client, listed []string) *Trust 
 }
 
 // Resolved is t with the token's and the identities' logins read once now, with ctx, so its lookups ask GitHub nothing
-// more; nil for nil. A kept read that named no login is read again first, so a failure GitHub has recovered from does
-// not last. A login still unknown then stays unknown in it, and so does the identity it belongs to.
+// more; nil for nil. A kept read of the token's login that named no login is read again first, so a failure GitHub has
+// recovered from does not last. Each identity's login is read from GitHub now, with the token it would send now, so an
+// account its token_command changed to without a 401 counts as the identity's. A login still unknown then stays
+// unknown in it, and so does the identity it belongs to.
 func (t *Trust) Resolved(ctx context.Context) *Trust {
 	if t == nil {
 		return nil

@@ -111,8 +111,11 @@ An identity is read like a trusted login but is not a person. Its comments show 
 whose last comment is an identity's unmarked comment needs an answer. A label it adds starts no work and its approval
 never meets `person_approval`, even when its login is also in `trusted_logins`. While an identity's login can't be
 read, no label starts work and no approval meets `person_approval`, since any trusted login may be that identity's;
-the login is read again at each poll, and both work again once it is. A marked comment posted as an identity is the factory's own, like one posted
-with the main token, so it asks for no answer.
+the login is read again at each poll, and both work again once it is. Before each such check (a poll, a wait for
+`person_approval`, a `merge_pr`) the engine reads each identity's login from GitHub with the token it would send then,
+fetching a new one when the kept one is older than 50 minutes, so an account a `token_command` changed to without a 401
+counts as the identity's before the identity posts with it. A marked comment posted as an identity is the factory's
+own, like one posted with the main token, so it asks for no answer.
 
 ## Running a codex station
 

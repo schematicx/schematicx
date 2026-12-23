@@ -349,6 +349,22 @@ func TestTrust_ExcludesBothAccountsOfAnIdentityWhoseTokenChangedAccounts(t *test
 	}
 }
 
+func TestTrust_ExcludesTheAccountAnIdentitysRefetchedTokenHasBeforeItPostsWithIt(t *testing.T) {
+	// Given trust listing app-b, with an identity whose client read app-a and whose token is refetchable as app-b's
+	client, clock := rotatingAccountsClient(t)
+	trust := github.NewTrust("factory-bot", []string{"app-b"}).WithIdentities(client)
+	_ = trust.Resolved(t.Context())
+	clock.now = clock.now.Add(50 * time.Minute)
+
+	// When resolving trust again, with nothing posted since
+	resolved := trust.Resolved(t.Context())
+
+	// Then app-b, the account the identity's token now belongs to, may not start work or approve
+	if resolved.MayStart("app-b") {
+		t.Error(`MayStart("app-b") = true, want false for the account the identity's token now has`)
+	}
+}
+
 func TestTrust_ExcludesAnAccountTheIdentityOnlyPostedWithBetweenTwoLoginReads(t *testing.T) {
 	// Given trust listing app-b, with an identity that read app-a, posted with app-b's tok-2 and then got app-a's tok-3
 	client, clock := rotatingAccountsClient(t)
