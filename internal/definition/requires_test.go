@@ -147,6 +147,10 @@ func TestRead_RefusesAnExitMapNamingItsFaultyKey(t *testing.T) {
 			"next.merged.requires.checks_passed_typo",
 		},
 		{"unknown key in an exit", "next: { merged: { to: end, when: x } }", "next.merged.when"},
+		{
+			"unknown key in an outcome repeated through an alias",
+			"next: { &p pass: end, *p : { to: end, requires: { typo: true } } }", "next.pass.requires.typo",
+		},
 		{"unknown key a merge key brings into a single exit", "next: { <<: { to: end, requires: {}, when: x } }", "next.when"},
 		{
 			"unknown key a merge key brings into a single exit's requires",
