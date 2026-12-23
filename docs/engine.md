@@ -81,7 +81,8 @@ trimmed, is the token; empty output fails the request. The token is kept for 50 
 lasts an hour, and the program runs again for the first request after that. When GitHub answers 401, the kept token
 that request sent is dropped, the program runs again and the request is sent once more; a second 401 fails the
 request, and a late 401 for an older token keeps a newer one. A token other than the one sent before it makes the
-engine read the identity's login from GitHub again, as it may belong to another account. A failed run
+engine read the identity's login from GitHub again, as it may belong to another account; every login an identity
+has had stays an identity's, so none of them starts work or meets `person_approval`. A failed run
 fails the request naming the program and its exit status, never its output, as either stream may hold a token.
 The token never appears in a log, a history entry or an error, even when an answer from GitHub echoes it.
 

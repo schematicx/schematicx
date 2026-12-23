@@ -285,8 +285,10 @@ func TestClient_SendsOnceAfterA401WhenTheSourceKeepsNoToken(t *testing.T) {
 	}
 }
 
-func TestClient_ReadsTheLoginAgainAfterTheCommandTokenChangesAccounts(t *testing.T) {
-	// Given a client whose token_command gives tok-1 of app-a and, once refetched, tok-2 of app-b, that has read app-a
+// rotatingAccountsClient is a client whose token_command gives tok-1 of app-a and, once refetched 50 minutes on by
+// the returned clock, tok-2 of app-b, against a GitHub that answers each token's viewer and creates any comment.
+func rotatingAccountsClient(t *testing.T) (*github.Client, *fakeClock) {
+	t.Helper()
 	script, _ := countingTokenScript(t, "tok")
 	clock := &fakeClock{now: time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)}
 	logins := map[string]string{"Bearer tok-1": "app-a", "Bearer tok-2": "app-b"}
@@ -300,7 +302,12 @@ func TestClient_ReadsTheLoginAgainAfterTheCommandTokenChangesAccounts(t *testing
 	}))
 	t.Cleanup(server.Close)
 	tokens := &github.CommandToken{Argv: []string{script}, Now: clock.Now}
-	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: tokens}
+	return &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: tokens}, clock
+}
+
+func TestClient_ReadsTheLoginAgainAfterTheCommandTokenChangesAccounts(t *testing.T) {
+	// Given a client whose token_command gives tok-1 of app-a and, once refetched, tok-2 of app-b, that has read app-a
+	client, clock := rotatingAccountsClient(t)
 	if login, err := client.Login(t.Context()); err != nil || login != "app-a" {
 		t.Fatalf("first Login = %q, %v; want app-a", login, err)
 	}
@@ -315,5 +322,28 @@ func TestClient_ReadsTheLoginAgainAfterTheCommandTokenChangesAccounts(t *testing
 	// Then the login is app-b's, the account the token now in use belongs to
 	if err != nil || login != "app-b" {
 		t.Errorf("Login = %q, %v; want app-b", login, err)
+	}
+}
+
+func TestTrust_ExcludesBothAccountsOfAnIdentityWhoseTokenChangedAccounts(t *testing.T) {
+	// Given trust listing app-a and app-b, with an identity whose client read app-a and then sent app-b's tok-2
+	client, clock := rotatingAccountsClient(t)
+	trust := github.NewTrust("factory-bot", []string{"app-a", "app-b"}).WithIdentities(client)
+	if may := trust.Resolved(t.Context()).MayStart("app-a"); may {
+		t.Fatal("app-a may start before the change, want it excluded as the identity")
+	}
+	clock.now = clock.now.Add(50 * time.Minute)
+	if err := client.CreateComment(t.Context(), "acme/widgets", 12, "Looks good"); err != nil {
+		t.Fatalf("CreateComment: %v", err)
+	}
+
+	// When resolving trust again
+	resolved := trust.Resolved(t.Context())
+
+	// Then neither account may start work or approve, the earlier one included
+	for _, login := range []string{"app-a", "app-b"} {
+		if resolved.MayStart(login) {
+			t.Errorf("MayStart(%q) = true, want false for an account the identity has had", login)
+		}
 	}
 }

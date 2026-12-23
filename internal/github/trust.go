@@ -22,9 +22,11 @@ type Trust struct {
 	gate func() bool
 }
 
-// identityLogin reads an identity's login, "" while it is unknown; fresh reads it again after a kept failed read.
+// identityLogin reads an identity's login, "" while it is unknown; fresh reads it again after a kept failed read, and
+// earlier, nil for a fixed login, gives every login it has had, as a token_command may change accounts.
 type identityLogin struct {
 	read, fresh func(ctx context.Context) string
+	earlier     func() []string
 }
 
 // WithIdentities is t that also reads, as an identity's, the login each client's token has, through client.Login.
@@ -40,7 +42,8 @@ func (t *Trust) WithIdentities(clients ...*Client) *Trust {
 			client.forgetFailedLogin()
 			return read(ctx)
 		}
-		withIdentities.identities = append(withIdentities.identities, identityLogin{read: read, fresh: fresh})
+		withIdentities.identities = append(withIdentities.identities,
+			identityLogin{read: read, fresh: fresh, earlier: client.everyReadLogin})
 	}
 	return &withIdentities
 }
@@ -77,10 +80,21 @@ func (t *Trust) identityLogins(ctx context.Context, fresh bool) []string {
 	return logins
 }
 
+// everyReadIdentityLogin gives every login a read of an identity's login has named, under any of its tokens.
+func (t *Trust) everyReadIdentityLogin() []string {
+	var logins []string
+	for _, identity := range t.identities {
+		if identity.earlier != nil {
+			logins = append(logins, identity.earlier()...)
+		}
+	}
+	return logins
+}
+
+// isIdentity reports whether login is an identity's, now or under an earlier token.
 func (t *Trust) isIdentity(login string) bool {
-	return slices.ContainsFunc(t.identityLogins(t.ctx, false), func(l string) bool {
-		return l != "" && strings.EqualFold(l, login)
-	})
+	logins := append(t.identityLogins(t.ctx, false), t.everyReadIdentityLogin()...)
+	return slices.ContainsFunc(logins, func(l string) bool { return l != "" && strings.EqualFold(l, login) })
 }
 
 // NewTrust trusts login, the token's login, and every login in listed; an empty login adds nobody.
@@ -116,7 +130,8 @@ func (t *Trust) Resolved(ctx context.Context) *Trust {
 	if t.freshLogin != nil {
 		login = t.freshLogin
 	}
-	resolved := NewTrust(login(ctx), t.listed).WithIdentityLogins(t.identityLogins(ctx, true)...)
+	identities := t.identityLogins(ctx, true)
+	resolved := NewTrust(login(ctx), t.listed).WithIdentityLogins(append(identities, t.everyReadIdentityLogin()...)...)
 	resolved.gate = t.gate
 	return resolved
 }
@@ -145,18 +160,17 @@ func (t *Trust) Trusted(login string) bool {
 	return strings.EqualFold(t.tokenLogin(t.ctx), login) || t.isIdentity(login)
 }
 
-// MayStart reports whether login is trusted and no identity's login, so its labels may start work and its approvals
-// count. An identity's login is refused even when it is also listed, and while an identity's login is unknown every
+// MayStart reports whether login is trusted and no identity's login, now or under an earlier token, so its labels may
+// start work and its approvals count. An identity's login is refused even when it is also listed, and while an identity's login is unknown every
 // login is refused, since any listed login may be that identity's.
 func (t *Trust) MayStart(login string) bool {
 	if !t.Trusted(login) || (t.gate != nil && !t.gate()) {
 		return false
 	}
-	logins := t.identityLogins(t.ctx, false)
-	if slices.Contains(logins, "") {
+	if slices.Contains(t.identityLogins(t.ctx, false), "") {
 		return false
 	}
-	return !slices.ContainsFunc(logins, func(l string) bool { return strings.EqualFold(l, login) })
+	return !t.isIdentity(login)
 }
 
 // TokenLogin returns the token's own login, "" while it is unknown.

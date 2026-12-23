@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -30,8 +31,18 @@ func (c *Client) Login(ctx context.Context) (string, error) {
 	if final && generation == c.loginGeneration {
 		c.loginRead, c.login, c.loginErr = true, login, err
 	}
+	if login != "" && !slices.ContainsFunc(c.readLogins, func(l string) bool { return strings.EqualFold(l, login) }) {
+		c.readLogins = append(c.readLogins, login)
+	}
 	c.cacheMu.Unlock()
 	return login, err
+}
+
+// everyReadLogin returns every login a Login read has named, the current one and any an earlier token had.
+func (c *Client) everyReadLogin() []string {
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
+	return slices.Clone(c.readLogins)
 }
 
 // CurrentLogin reads the token's login from GitHub now, even when a login is kept, and keeps it; "" while it is

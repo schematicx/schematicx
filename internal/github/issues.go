@@ -52,6 +52,8 @@ type Client struct {
 	// sentToken is the SHA-256 of the token last sent; a different one drops the kept login, as it may be another
 	// account's.
 	sentToken [sha256.Size]byte
+	// readLogins is every login a read has named, kept across token changes.
+	readLogins []string
 }
 
 type issueWire struct {
