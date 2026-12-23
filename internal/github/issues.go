@@ -297,7 +297,13 @@ func (c *Client) request(ctx context.Context, method, reqURL, accept string, bod
 // the Authorization header, which no error holds.
 func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, encoded []byte,
 	read func(r io.Reader, path string) error,
-) (string, error) {
+) (link string, err error) {
+	var token, path string
+	defer func() {
+		if err != nil {
+			err = tokenFree(err, method, path, token)
+		}
+	}()
 	if d, ok := ctx.Value(exchangeTimeoutKey{}).(time.Duration); ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, d)
@@ -319,6 +325,7 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	if err != nil {
 		return "", err
 	}
+	path = req.URL.Path
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", accept)
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
@@ -331,7 +338,7 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return "", transportError(err, method, req.URL.Path, token)
+		return "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
@@ -417,9 +424,9 @@ func urlHoldsToken(rawURL, token string) bool {
 	return err != nil || strings.Contains(rawURL, token) || strings.Contains(decoded, token)
 }
 
-// transportError is err, the HTTP client's failure, or when its text may hold token, such as a quoted Location header
-// GitHub sent, err under a text that leaves it out. It still unwraps to err, so its type tells what failed.
-func transportError(err error, method, path, token string) error {
+// tokenFree is err, or when its text may hold token, such as a header or trailer GitHub sent that the HTTP client
+// quotes, err under a text that leaves it out. It still unwraps to err, so its type tells what failed.
+func tokenFree(err error, method, path, token string) error {
 	if len(token) < minRedactedToken {
 		return err
 	}
@@ -429,7 +436,7 @@ func transportError(err error, method, path, token string) error {
 	}
 	return &tokenFreeError{
 		err:  err,
-		text: fmt.Sprintf("%s %s: GitHub could not be read; the HTTP client's error is left out, as it may hold the token", method, path),
+		text: fmt.Sprintf("%s %s: GitHub could not be read; the error is left out, as it may hold the token", method, path),
 	}
 }
 

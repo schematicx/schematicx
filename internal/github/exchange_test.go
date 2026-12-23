@@ -293,3 +293,36 @@ func TestExchange_KeepsTheTokenOutOfATransportErrorQuotingARedirectThatEchoesIt(
 		})
 	}
 }
+
+func TestExchange_KeepsTheTokenOutOfABodyReadErrorQuotingATrailerThatEchoesIt(t *testing.T) {
+	// Given a GitHub that answers the login read 200 chunked, ending in a malformed trailer that echoes the token
+	token := "ghs_trailer_2b8e57"
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = http.ReadRequest(bufio.NewReader(conn))
+		_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"+
+			"2\r\n{}\r\n0\r\n"+token+"\r\n\r\n")
+	}()
+	client := &github.Client{BaseURL: "http://" + listener.Addr().String(), Tokens: staticToken(token)}
+
+	// When reading the token's login
+	_, err = client.Login(t.Context())
+
+	// Then it fails as a body that broke off, and its error does not hold the token
+	var bodyErr *github.BodyReadError
+	if !errors.As(err, &bodyErr) {
+		t.Fatalf("err = %v, want a *github.BodyReadError", err)
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Errorf("err = %q, holds the token", err)
+	}
+}
