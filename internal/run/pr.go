@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/schematicx/schematicx/internal/definition"
@@ -49,6 +50,10 @@ type Pulls interface {
 	ReplyToReviewThread(ctx context.Context, threadID, body string) error
 	// ResolveReviewThread marks the review thread whose node id is threadID as resolved.
 	ResolveReviewThread(ctx context.Context, threadID string) error
+	// CreateReview posts a review with event APPROVE, REQUEST_CHANGES or COMMENT, body and comments on PR number in
+	// repo, given on commit commitID.
+	CreateReview(ctx context.Context, repo string, number int, commitID, event, body string,
+		comments []github.ReviewLineComment) (github.CreatedReview, error)
 }
 
 // Poster posts on GitHub as one identity; *github.Client is one.
@@ -59,6 +64,10 @@ type Poster interface {
 	ReplyToReviewThread(ctx context.Context, threadID, body string) error
 	// ResolveReviewThread marks the review thread whose node id is threadID as resolved.
 	ResolveReviewThread(ctx context.Context, threadID string) error
+	// CreateReview posts a review with event APPROVE, REQUEST_CHANGES or COMMENT, body and comments on PR number in
+	// repo, given on commit commitID.
+	CreateReview(ctx context.Context, repo string, number int, commitID, event, body string,
+		comments []github.ReviewLineComment) (github.CreatedReview, error)
 }
 
 // Identity is a config.yaml identity a station's posts_as may name: it posts with its own token; *github.Client is one.
@@ -472,6 +481,162 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 		return ToolResult{}, fmt.Errorf("record comment on PR #%d of run %d: %w", number, s.run.ID, err)
 	}
 	return ToolResult{Text: fmt.Sprintf("Commented on pull request #%d.", number)}, nil
+}
+
+const reviewPRName = "review_pr"
+
+var reviewPRTool = mcpTool{
+	name:   reviewPRName,
+	listed: true,
+	info: func(definition.Station) ToolInfo {
+		return ToolInfo{
+			Name: reviewPRName,
+			Description: "Post one review on the work item's pull request, on the commit your last read_pr read: " +
+				"approve, request_changes or comment, with a text and comments on lines of the diff's new side. It " +
+				"only posts; finish still decides where the work item goes.",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{` +
+				`"verdict":{"type":"string","enum":["approve","request_changes","comment"]},` +
+				`"text":{"type":"string","description":"The review's text, plain Markdown."},` +
+				`"comments":{"type":"array","items":{"type":"object","properties":{` +
+				`"path":{"type":"string","description":"The file, as the diff names it."},` +
+				`"line":{"type":"integer","minimum":1,"description":"The line on the diff's new side."},` +
+				`"text":{"type":"string"}},"required":["path","line","text"],"additionalProperties":false}}},` +
+				`"required":["verdict","text"],"additionalProperties":false}`),
+		}
+	},
+	call: callReviewPR,
+}
+
+// reviewEvents are GitHub's review events of review_pr's verdicts.
+var reviewEvents = map[string]string{
+	"approve":         "APPROVE",
+	"request_changes": "REQUEST_CHANGES",
+	"comment":         "COMMENT",
+}
+
+// PostedReview is a review a run posted on its work item's PR, as the engine keeps it: GitHub may dismiss its own copy
+// once the PR moves on.
+type PostedReview struct {
+	// Identity is the posts_as name it was posted as, "" for the main token.
+	Identity string
+	Login    string
+	// Verdict is review_pr's: approve, request_changes or comment.
+	Verdict  string
+	Commit   string
+	ReviewID int64
+	URL      string
+	At       time.Time
+}
+
+type reviewPRInput struct {
+	Verdict  string `json:"verdict"`
+	Text     string `json:"text"`
+	Comments []struct {
+		Path string `json:"path"`
+		Line int    `json:"line"`
+		Text string `json:"text"`
+	} `json:"comments"`
+}
+
+// reviewPRArgs reads review_pr's arguments, or why they are refused.
+func reviewPRArgs(args json.RawMessage) (reviewPRInput, string) {
+	var in reviewPRInput
+	if err := json.Unmarshal(args, &in); err != nil {
+		return reviewPRInput{}, "review_pr: the arguments are malformed; it takes {\"verdict\": string, \"text\": " +
+			"string, \"comments\": [{\"path\", \"line\", \"text\"}]}: " + err.Error()
+	}
+	return in, ""
+}
+
+func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
+	in, refusal := reviewPRArgs(args)
+	if refusal != "" {
+		return refused(refusal), nil
+	}
+	event, ok := reviewEvents[in.Verdict]
+	if !ok {
+		return refused(fmt.Sprintf("review_pr: the verdict %q is none of approve, request_changes and comment.",
+			in.Verdict)), nil
+	}
+	if s.runner.Pulls == nil {
+		return refused("review_pr cannot reach GitHub: no GitHub client is set up."), nil
+	}
+	poster, ok := s.poster()
+	if !ok {
+		return refused(fmt.Sprintf("review_pr cannot post as %s: no such identity is set up.", s.station.PostsAs)), nil
+	}
+	if s.identityUnchecked() {
+		return refused(fmt.Sprintf("review_pr cannot post as %s yet: %s", s.station.PostsAs, uncheckedIdentities)), nil
+	}
+	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if number == 0 {
+		return refused("review_pr: the work item has no pull request yet."), nil
+	}
+	read, err := s.runner.Store.ReadHead(ctx, s.run.ID)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if read == "" {
+		return refused(fmt.Sprintf("review_pr: no commit of pull request #%d is known to be the one you read; call "+
+			"read_pr first to read its diff, then review_pr again.", number)), nil
+	}
+	pr, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
+	if err != nil {
+		return refused("review_pr could not reach GitHub: " + firstLine(err.Error(), err)), nil
+	}
+	if pr.HeadSHA != read {
+		return refused(fmt.Sprintf("review_pr: you read %s but pull request #%d is now at %s; call read_pr to read "+
+			"the new diff, then review_pr again.", read, number, pr.HeadSHA)), nil
+	}
+	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	marker, err := github.CommentMarker("review", ref)
+	if err != nil {
+		return ToolResult{}, fmt.Errorf("review PR #%d of run %d: %w", number, s.run.ID, err)
+	}
+	comments := make([]github.ReviewLineComment, 0, len(in.Comments))
+	for _, c := range in.Comments {
+		comments = append(comments, github.ReviewLineComment{Path: c.Path, Line: c.Line, Body: c.Text})
+	}
+	// A review GitHub may already hold must reach the store even when the agent's call is canceled meanwhile.
+	ctx = context.WithoutCancel(ctx)
+	created, err := poster.CreateReview(ctx, s.run.Repo, number, read, event, in.Text+"\n\n"+marker, comments)
+	if err != nil {
+		return refused("review_pr could not reach GitHub: " + firstLine(err.Error(), err)), nil
+	}
+	at := s.runner.now()
+	review := PostedReview{
+		Identity: s.station.PostsAs, Login: s.posterLogin(ctx), Verdict: in.Verdict, Commit: read,
+		ReviewID: created.ID, URL: created.URL, At: at,
+	}
+	if err := s.runner.Store.AddRunReview(ctx, s.run.ID, review); err != nil {
+		return ToolResult{}, err
+	}
+	entry, err := NewEntry(KindComment, CommentData{PR: number, Text: in.Text, At: formatTime(at)}, at)
+	if err != nil {
+		return ToolResult{}, fmt.Errorf("record review of PR #%d of run %d: %w", number, s.run.ID, err)
+	}
+	if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, s.run.spawnAgent()); err != nil {
+		return ToolResult{}, fmt.Errorf("record review of PR #%d of run %d: %w", number, s.run.ID, err)
+	}
+	return ToolResult{Text: fmt.Sprintf("Posted your review of pull request #%d on commit %s: %s", number, read,
+		created.URL)}, nil
+}
+
+// posterLogin is the login the run posts as: the posts_as identity's, else the token's; "" while it is unknown.
+func (s ToolSet) posterLogin(ctx context.Context) string {
+	if s.station.PostsAs != "" {
+		if identity, ok := s.runner.Posters[s.station.PostsAs]; ok {
+			return identity.IdentityLogin(ctx)
+		}
+		return ""
+	}
+	if s.runner.Trust == nil {
+		return ""
+	}
+	return s.runner.Trust.TokenLogin()
 }
 
 const answerThreadName = "answer_thread"

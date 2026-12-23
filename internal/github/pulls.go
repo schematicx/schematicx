@@ -379,6 +379,54 @@ func (c *Client) Reviews(ctx context.Context, repo string, number int) ([]Review
 	return reviews, nil
 }
 
+// ReviewLineComment is one comment of a review being posted, on line Line of the diff's new side of the file Path.
+type ReviewLineComment struct {
+	Path string
+	Line int
+	Body string
+}
+
+// CreatedReview is a review GitHub took: its id and the URL of its page.
+type CreatedReview struct {
+	ID  int64
+	URL string
+}
+
+type reviewLineCommentWire struct {
+	Path string `json:"path"`
+	Line int    `json:"line"`
+	Side string `json:"side"`
+	Body string `json:"body"`
+}
+
+// CreateReview posts a review with event APPROVE, REQUEST_CHANGES or COMMENT, body and comments on pull request number
+// of repo (owner/repo), given on commit commitID, and returns GitHub's id and URL of it.
+func (c *Client) CreateReview(ctx context.Context, repo string, number int, commitID, event, body string,
+	comments []ReviewLineComment,
+) (CreatedReview, error) {
+	request := struct {
+		CommitID string                  `json:"commit_id"`
+		Event    string                  `json:"event"`
+		Body     string                  `json:"body"`
+		Comments []reviewLineCommentWire `json:"comments"`
+	}{CommitID: commitID, Event: event, Body: body, Comments: []reviewLineCommentWire{}}
+	for _, cm := range comments {
+		request.Comments = append(request.Comments, reviewLineCommentWire{
+			Path: cm.Path, Line: cm.Line, Side: "RIGHT", Body: cm.Body,
+		})
+	}
+	var wire struct {
+		ID      int64  `json:"id"`
+		HTMLURL string `json:"html_url"`
+	}
+	_, err := c.send(ctx, http.MethodPost, c.base()+"/repos/"+repo+"/pulls/"+strconv.Itoa(number)+"/reviews", request,
+		&wire)
+	if err != nil {
+		return CreatedReview{}, fmt.Errorf("review PR #%d in %s on %s: %w", number, repo, commitID, err)
+	}
+	return CreatedReview{ID: wire.ID, URL: wire.HTMLURL}, nil
+}
+
 // PullRequestFile is one file a pull request changes; PreviousFilename is the old name of a renamed file, else "".
 type PullRequestFile struct {
 	Filename         string
