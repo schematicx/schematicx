@@ -102,7 +102,8 @@ const ghTimeout = 10 * time.Second
 // fetches a fresh one.
 type ForgettingTokenSource interface {
 	TokenSource
-	Forget()
+	// Forget drops the kept token when it is rejected, the token GitHub refused, and keeps any other.
+	Forget(rejected string)
 }
 
 // CommandTokenKeep is how long a CommandToken keeps a token: an app installation token lasts an hour.
@@ -136,11 +137,14 @@ func (s *CommandToken) Token(ctx context.Context) (string, error) {
 	return token, nil
 }
 
-// Forget drops the kept token, so the next Token runs the command.
-func (s *CommandToken) Forget() {
+// Forget drops the kept token when it is rejected, so the next Token runs the command. A newer token is kept: a late
+// 401 for a request sent with an older token says nothing about it.
+func (s *CommandToken) Forget(rejected string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.token = ""
+	if s.token == rejected {
+		s.token = ""
+	}
 }
 
 func (s *CommandToken) now() time.Time {

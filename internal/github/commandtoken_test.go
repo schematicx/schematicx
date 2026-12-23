@@ -97,6 +97,30 @@ func TestCommandToken_RunsTheCommandAgainAfterFiftyMinutes(t *testing.T) {
 	}
 }
 
+func TestCommandToken_KeepsANewerTokenWhenAnOlderOneIsForgotten(t *testing.T) {
+	// Given a CommandToken that fetched tok-1, forgot it after a 401 and fetched tok-2
+	script, count := countingTokenScript(t, "tok")
+	source := &github.CommandToken{Argv: []string{script}}
+	if _, err := source.Token(t.Context()); err != nil {
+		t.Fatalf("first Token: %v", err)
+	}
+	source.Forget("tok-1")
+	if _, err := source.Token(t.Context()); err != nil {
+		t.Fatalf("second Token: %v", err)
+	}
+
+	// When a late 401 for a request sent with tok-1 forgets tok-1 again
+	source.Forget("tok-1")
+	token, err := source.Token(t.Context())
+	// Then tok-2 is still given and the script did not run a third time
+	if err != nil {
+		t.Fatalf("third Token: %v", err)
+	}
+	if runs := runsOf(t, count); runs != 2 || token != "tok-2" {
+		t.Errorf("runs = %d, token %q; want 2 and tok-2", runs, token)
+	}
+}
+
 func TestCommandToken_PassesShellTextAsOneLiteralArgument(t *testing.T) {
 	// Given a CommandToken whose argument holds shell syntax
 	script, count := countingTokenScript(t, "tok")

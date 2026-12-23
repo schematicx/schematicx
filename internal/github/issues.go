@@ -285,21 +285,21 @@ func (c *Client) request(ctx context.Context, method, reqURL, accept string, bod
 			return "", fmt.Errorf("encode %s %s: %w", method, reqURL, err)
 		}
 	}
-	link, err := c.exchange(ctx, method, reqURL, accept, encoded, read)
+	link, sent, err := c.exchange(ctx, method, reqURL, accept, encoded, read)
 	var unauthorized *UnauthorizedError
 	if forgetting, ok := c.Tokens.(ForgettingTokenSource); ok && errors.As(err, &unauthorized) {
-		forgetting.Forget()
-		return c.exchange(ctx, method, reqURL, accept, encoded, read)
+		forgetting.Forget(sent)
+		link, _, err = c.exchange(ctx, method, reqURL, accept, encoded, read)
 	}
 	return link, err
 }
 
-// exchange is one HTTP exchange of request, with encoded as the JSON body when it is not nil. The token goes only into
-// the Authorization header, which no error holds.
+// exchange is one HTTP exchange of request, with encoded as the JSON body when it is not nil, and answers the token it
+// sent. The token goes only into the Authorization header, which no error holds.
 func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, encoded []byte,
 	read func(r io.Reader, path string) error,
-) (link string, err error) {
-	var token, path string
+) (link, token string, err error) {
+	var path string
 	defer func() {
 		if err != nil {
 			err = tokenFree(err, method, path, token)
@@ -312,11 +312,11 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	}
 	token, source, err := c.token(ctx)
 	if err != nil {
-		return "", err
+		return "", token, err
 	}
 	if urlHoldsToken(reqURL, token) {
 		// The URL goes into errors and logs, and a next-page link GitHub sent may hold the token, even percent-encoded.
-		return "", fmt.Errorf("%s: refused a request whose URL may hold the token", method)
+		return "", token, fmt.Errorf("%s: refused a request whose URL may hold the token", method)
 	}
 	var reqBody io.Reader
 	if encoded != nil {
@@ -324,7 +324,7 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	}
 	req, err := http.NewRequestWithContext(ctx, method, reqURL, reqBody)
 	if err != nil {
-		return "", err
+		return "", token, err
 	}
 	path = req.URL.Path
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -339,7 +339,7 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return "", err
+		return "", token, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
@@ -348,24 +348,24 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 		detail := refusalDetail(resp.Body, token)
 		if resp.StatusCode == http.StatusUnauthorized {
 			c.forgetLogin()
-			return "", &UnauthorizedError{Source: source, Detail: detail}
+			return "", token, &UnauthorizedError{Source: source, Detail: detail}
 		}
-		return "", &StatusError{
+		return "", token, &StatusError{
 			Method: method, Path: req.URL.Path, Code: resp.StatusCode, Status: withoutToken(resp.Status, token),
 			Detail: detail,
 		}
 	}
 	if read == nil || resp.StatusCode == http.StatusNoContent {
-		return withoutToken(resp.Header.Get("Link"), token), nil
+		return withoutToken(resp.Header.Get("Link"), token), token, nil
 	}
 	answer, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", &BodyReadError{Method: method, Path: req.URL.Path, Err: err}
+		return "", token, &BodyReadError{Method: method, Path: req.URL.Path, Err: err}
 	}
 	if err := read(bytes.NewReader(answerWithoutToken(answer, token)), req.URL.Path); err != nil {
-		return "", err
+		return "", token, err
 	}
-	return withoutToken(resp.Header.Get("Link"), token), nil
+	return withoutToken(resp.Header.Get("Link"), token), token, nil
 }
 
 // answerWithoutToken is answer with token taken out, as a GraphQL answer's error messages may echo the request's
