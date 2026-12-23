@@ -777,6 +777,11 @@ func (r *reader) checkWaits(file string, station Station) {
 	if station.Model != "" {
 		r.add(file, "model", "a wait station has no agent to run a model")
 	}
+	if requires := station.Next.ExitRequires(""); station.WaitsFor == "person_reply" && requires != nil &&
+		requires.ThreadsAnswered {
+		r.add(file, "next.requires.threads_answered", "a wait for a person's reply ends on a thread that waits for an "+
+			"answer, so threads_answered could never hold when it ends")
+	}
 }
 
 // checkSpawns refuses spawns no helper agent could run at, and spawn or wait listed as tools, as spawns gives them.

@@ -149,6 +149,21 @@ func TestRead_RefusesAnExitMapNamingItsFaultyKey(t *testing.T) {
 	}
 }
 
+func TestRead_RefusesAPersonReplyWaitStationWhoseExitRequiresAnsweredThreads(t *testing.T) {
+	// Given a wait station for a person's reply whose exit requires answered threads
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/answer.md", "---\nstarts_on: { label: ready }\nnext: build\n---\nA.\n")
+	writeFile(t, dir, "factories/minimal/stations/build.md",
+		"---\nwaits_for: person_reply\nnext: { to: end, requires: { threads_answered: true } }\n---\n")
+
+	// When reading the definition
+	_, err := definition.Read(dir)
+
+	// Then it is refused at next.requires.threads_answered of build.md
+	assertProblem(t, err, "factories/minimal/stations/build.md", "next.requires.threads_answered")
+}
+
 func TestCheckIdentities_RefusesAnApprovedNameThatIsNeitherAnIdentityNorAnOutsideReviewerNorPerson(t *testing.T) {
 	// Given a station whose done exit requires approval from altair, coderabbit, person and vega, with only altair
 	// configured as an identity and coderabbit as an outside reviewer
