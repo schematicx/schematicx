@@ -11,35 +11,56 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 )
 
+// exitHold is what finish holds the work item for instead of refusing it: why and the waits_for value; none when why
+// is "".
+type exitHold struct {
+	why     string
+	waitFor string
+}
+
 // unmetRequires is why finish through the exit of outcome ("" for the single exit) is refused: each condition of its
-// requires that does not hold, or "" when all do or it has none. hold is set instead when the only unmet condition is
-// checks still running on GitHub, which the factory waits out rather than acts on. Person is not yet evaluated. The
-// error is only a failing store or the run's end.
-func (s ToolSet) unmetRequires(ctx context.Context, outcome string) (refusal, hold string, err error) {
+// requires that does not hold, or "" when all do or it has none. hold is set instead when the only unmet conditions are
+// what the factory waits out rather than acts on: checks still running on GitHub, or else approvals on GitHub from
+// outside reviewers or a person not given yet. The error is only a failing store or the run's end.
+func (s ToolSet) unmetRequires(ctx context.Context, outcome string) (refusal string, hold exitHold, err error) {
 	requires := s.station.Next.ExitRequires(outcome)
 	if requires == nil {
-		return "", "", nil
+		return "", exitHold{}, nil
 	}
 	unmet, err := s.unmetApprovals(ctx, requires.Approved)
 	if err != nil {
-		return "", "", err
+		return "", exitHold{}, err
 	}
 	unpassed, err := s.unmetPasses(ctx, requires.Passed)
 	if err != nil {
-		return "", "", err
+		return "", exitHold{}, err
 	}
 	unmet = append(unmet, unpassed...)
 	onGitHub, running, err := s.unmetOnGitHub(ctx, requires)
 	if err != nil {
-		return "", "", err
+		return "", exitHold{}, err
 	}
 	unmet = append(unmet, onGitHub...)
-	if len(unmet) == 0 {
-		return "", running, nil
+	changed, missing, err := s.unmetGitHubApprovals(ctx, requires.Approved)
+	if err != nil {
+		return "", exitHold{}, err
+	}
+	unmet = append(unmet, changed...)
+	switch {
+	case len(unmet) == 0 && running != "":
+		return "", exitHold{why: running, waitFor: WaitPRSettled}, nil
+	case len(unmet) == 0 && len(missing) > 0:
+		return "", exitHold{
+			why:     "approvals on GitHub are missing:\n" + strings.Join(missing, "\n"),
+			waitFor: WaitGitHubApprovals,
+		}, nil
+	case len(unmet) == 0:
+		return "", exitHold{}, nil
 	}
 	if running != "" {
 		unmet = append(unmet, "- "+running)
 	}
+	unmet = append(unmet, missing...)
 	exit := "its exit"
 	if outcome != "" {
 		exit = fmt.Sprintf("the outcome `%s`", outcome)
@@ -49,7 +70,7 @@ func (s ToolSet) unmetRequires(ctx context.Context, outcome string) (refusal, ho
 	if others := otherOutcomeLines(s.station, outcome); others != "" {
 		text += "\nThe other outcomes of " + s.station.Name + " are:\n" + others
 	}
-	return text, "", nil
+	return text, exitHold{}, nil
 }
 
 // unmetOnGitHub is a line for each of threads_answered and checks_passed of requires that does not hold on the work
@@ -155,29 +176,36 @@ func (s ToolSet) unreadOnGitHub(ctx context.Context, err error, what string) (st
 		what, why), nil
 }
 
-// holdForChecks ends the run held at its own station until GitHub has finished the checks why names, so a new run
-// there calls finish again once they have. A spawned run's end goes back to its spawner, so it is refused instead.
-func (s ToolSet) holdForChecks(ctx context.Context, why string) ToolResult {
+// holdForRequires ends the run held at its own station for what hold waits for, so a new run there calls finish again
+// once it is over. A hold for approvals keeps outcome, whose exit names them, so it survives a restart. A spawned run's
+// end goes back to its spawner, so it is refused instead.
+func (s ToolSet) holdForRequires(ctx context.Context, hold exitHold, outcome string) ToolResult {
+	until, short, holdOutcome, sep := "GitHub has finished", "waits for checks", "", ". "
+	if hold.waitFor == WaitGitHubApprovals {
+		until, short, holdOutcome, sep = "they have all approved or one requests changes", "waits for approvals",
+			outcome, "\n"
+	}
 	if s.run.Spawner != nil {
-		return refused(why + "; a spawned run is not held until they finish: call finish again once they have")
+		return refused(hold.why + sep + "A spawned run is not held: call finish again once " + until)
 	}
 	box, ok := s.runner.finishBox(s.run.ID)
 	if !ok {
 		return runEnded
 	}
 	f := Finish{
-		Summary: withNextLine(s.withHandoff(ctx, why+"; the station's agent runs again once GitHub has finished."),
+		Summary: withNextLine(s.withHandoff(ctx, hold.why+sep+"The station's agent runs again once "+until+"."),
 			s.station.Name),
-		Short: "waits for checks", Next: s.station.Name, HoldFor: WaitPRSettled,
+		Short: short, Outcome: holdOutcome, Next: s.station.Name, HoldFor: hold.waitFor,
 	}
 	if !box.set(f) {
 		return runEnded
 	}
-	return refused(why + ". The run is over and the work item waits until GitHub has finished, then this station's " +
+	return refused(hold.why + sep + "The run is over and the work item waits until " + until + ", then this station's " +
 		"agent runs again: end your turn without another tool call")
 }
 
-// unmetApprovals is a line for each name of approved, but person, whose latest review did not approve.
+// unmetApprovals is a line for each identity of approved whose latest review did not approve; the names that approve
+// on GitHub are left to unmetGitHubApprovals.
 func (s ToolSet) unmetApprovals(ctx context.Context, approved []string) ([]string, error) {
 	if len(approved) == 0 {
 		return nil, nil
@@ -188,7 +216,7 @@ func (s ToolSet) unmetApprovals(ctx context.Context, approved []string) ([]strin
 	}
 	var unmet []string
 	for _, name := range approved {
-		if name == definition.PersonApprover {
+		if slices.Contains(s.runner.githubApprovers(approved), name) {
 			continue
 		}
 		switch verdicts[name] {

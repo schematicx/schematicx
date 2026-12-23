@@ -268,6 +268,8 @@ type Runner struct {
 	SubIssues SubIssues
 	// Trust tells whose review comments read_pr shows; nil trusts nobody.
 	Trust Trust
+	// OutsideReviewers are the GitHub logins of the reviewers outside the factory an exit's approved may name, by name.
+	OutsideReviewers map[string]string
 	// MayMerge are the repositories, as owner/repo, whose pull requests merge_pr may merge; nil lets it merge none.
 	MayMerge []string
 	// MergeRetryDelay is the wait before merge_pr retries a merge GitHub refused because the base branch moved; zero

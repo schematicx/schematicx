@@ -112,14 +112,15 @@ type Next struct {
 
 // Requires is what must hold before a work item may leave through an exit.
 type Requires struct {
-	// Approved names the identities whose latest review must approve; person is the person.
+	// Approved names the identities and outside reviewers whose latest review must approve; person is the person.
 	Approved        []string `yaml:"approved"`
 	Passed          []string `yaml:"passed"`
 	ThreadsAnswered bool     `yaml:"threads_answered"`
 	ChecksPassed    bool     `yaml:"checks_passed"`
 }
 
-// PersonApprover is the name in approved that stands for the person rather than a config.yaml identity.
+// PersonApprover is the name in approved that stands for the person rather than a config.yaml identity or outside
+// reviewer.
 const PersonApprover = "person"
 
 // ExitRequires returns the conditions on the exit of outcome, "" for the single exit, and nil when it has no requires.
@@ -593,9 +594,9 @@ func CheckRepos(def Definition, served []string) ProblemErrors {
 	return problems
 }
 
-// CheckIdentities refuses a posts_as or an approved name of an exit's requires naming an identity that is not among
-// identities, the names config.yaml gives; approved may also name person.
-func CheckIdentities(def Definition, identities []string) ProblemErrors {
+// CheckIdentities refuses a posts_as naming an identity that is not among identities, the names config.yaml gives, and
+// an approved name of an exit's requires that is neither person nor among identities or outsideReviewers.
+func CheckIdentities(def Definition, identities, outsideReviewers []string) ProblemErrors {
 	var problems ProblemErrors
 	for _, factory := range def.Factories {
 		for _, station := range factory.Stations {
@@ -608,13 +609,13 @@ func CheckIdentities(def Definition, identities []string) ProblemErrors {
 						"name: add it to identities in config.yaml", station.Name, factory.Key, station.PostsAs),
 				})
 			}
-			problems = append(problems, checkApprovers(file, station.Next, identities)...)
+			problems = append(problems, checkApprovers(file, station.Next, identities, outsideReviewers)...)
 		}
 	}
 	return problems
 }
 
-func checkApprovers(file string, next Next, identities []string) ProblemErrors {
+func checkApprovers(file string, next Next, identities, outsideReviewers []string) ProblemErrors {
 	var problems ProblemErrors
 	for _, outcome := range slices.Sorted(maps.Keys(next.Requires)) {
 		key := "next.requires.approved"
@@ -622,13 +623,13 @@ func checkApprovers(file string, next Next, identities []string) ProblemErrors {
 			key = "next." + outcome + ".requires.approved"
 		}
 		for _, name := range next.Requires[outcome].Approved {
-			if name == PersonApprover || slices.Contains(identities, name) {
+			if name == PersonApprover || slices.Contains(identities, name) || slices.Contains(outsideReviewers, name) {
 				continue
 			}
 			problems = append(problems, Problem{
 				File: file, Key: key,
-				Message: fmt.Sprintf("approved names %s, which is neither person nor an identity config.yaml names: "+
-					"add it to identities in config.yaml", name),
+				Message: fmt.Sprintf("approved names %s, which is neither person nor an identity or outside reviewer "+
+					"config.yaml names: add it to identities or outside_reviewers in config.yaml", name),
 			})
 		}
 	}

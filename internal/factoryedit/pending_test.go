@@ -71,7 +71,7 @@ func TestPendingEdits_IsEmptyWithoutAGitHubCallForAFolderSavedDefinition(t *test
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)
 	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: token("t1")}
-	editor := factoryedit.New(dir, nil, nil, t.TempDir(), client)
+	editor := factoryedit.New(dir, nil, nil, nil, t.TempDir(), client)
 
 	// When listing the pending edits
 	pending, err := editor.PendingEdits(t.Context())

@@ -25,11 +25,12 @@ type checkOptions struct {
 }
 
 // checkSettings are what a home's config adds to check: the zone schedules run in, and the served repos and the
-// identity names when known.
+// identity and outside reviewer names when known.
 type checkSettings struct {
 	zone       *time.Location
 	served     []string
 	identities []string
+	outside    []string
 	hasCfg     bool
 }
 
@@ -53,6 +54,7 @@ func loadCheckSettings(flagHome string) (checkSettings, error) {
 	settings.hasCfg = true
 	settings.served = servedRepos(cfg)
 	settings.identities = identityNames(cfg)
+	settings.outside = outsideReviewerNames(cfg)
 	return settings, nil
 }
 
@@ -80,7 +82,7 @@ func check(opts checkOptions, folders []string, stdout, stderr io.Writer, logger
 		def, err := definition.Read(folder)
 		if err == nil && settings.hasCfg {
 			problems := append(definition.CheckRepos(def, settings.served),
-				definition.CheckIdentities(def, settings.identities)...)
+				definition.CheckIdentities(def, settings.identities, settings.outside)...)
 			if len(problems) > 0 {
 				err = problems
 			}

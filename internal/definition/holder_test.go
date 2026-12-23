@@ -31,7 +31,7 @@ func write(t *testing.T, path, content string) {
 
 func holder(t *testing.T, dir string, logs *bytes.Buffer) *definition.Holder {
 	t.Helper()
-	h, err := definition.NewHolder(dir, nil, nil, slog.New(slog.NewTextHandler(logs, nil)))
+	h, err := definition.NewHolder(dir, nil, nil, nil, slog.New(slog.NewTextHandler(logs, nil)))
 	if err != nil {
 		t.Fatalf("NewHolder: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestNewHolder_RefusesAFolderWithProblems(t *testing.T) {
 	write(t, station, "---\nstarts_on: { label: ready }\nnext: missing\n---\nAnswer.\n")
 
 	// When holding it
-	_, err := definition.NewHolder(dir, nil, nil, slog.New(slog.DiscardHandler))
+	_, err := definition.NewHolder(dir, nil, nil, nil, slog.New(slog.DiscardHandler))
 
 	// Then it is refused naming the missing station
 	if err == nil || !strings.Contains(err.Error(), "missing") {
@@ -181,7 +181,7 @@ func TestNewHolder_RefusesAPostsAsNamingAnIdentityConfigDoesNotHave(t *testing.T
 	write(t, station, vegaStation)
 
 	// When holding it
-	_, err := definition.NewHolder(dir, nil, []string{"altair"}, slog.New(slog.DiscardHandler))
+	_, err := definition.NewHolder(dir, nil, []string{"altair"}, nil, slog.New(slog.DiscardHandler))
 
 	// Then it is refused naming the station and the identity
 	if err == nil || !strings.Contains(err.Error(), "answer") || !strings.Contains(err.Error(), "vega") {
@@ -195,7 +195,7 @@ func TestNewHolder_TakesAPostsAsNamingAnIdentityConfigHas(t *testing.T) {
 	write(t, station, vegaStation)
 
 	// When holding it
-	h, err := definition.NewHolder(dir, nil, []string{"vega"}, slog.New(slog.DiscardHandler))
+	h, err := definition.NewHolder(dir, nil, []string{"vega"}, nil, slog.New(slog.DiscardHandler))
 	// Then it holds the station posting as vega
 	if err != nil {
 		t.Fatalf("NewHolder: %v", err)
@@ -209,7 +209,7 @@ func TestHolderReload_KeepsTheLastGoodDefinitionWhenAPostsAsNamesAnUnknownIdenti
 	// Given a holder of the minimal example, with config naming only altair
 	dir, station := minimalCopy(t)
 	var logs bytes.Buffer
-	h, err := definition.NewHolder(dir, nil, []string{"altair"}, slog.New(slog.NewTextHandler(&logs, nil)))
+	h, err := definition.NewHolder(dir, nil, []string{"altair"}, nil, slog.New(slog.NewTextHandler(&logs, nil)))
 	if err != nil {
 		t.Fatalf("NewHolder: %v", err)
 	}

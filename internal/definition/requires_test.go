@@ -124,16 +124,18 @@ func TestRead_RefusesAnExitMapNamingItsFaultyKey(t *testing.T) {
 	}
 }
 
-func TestCheckIdentities_RefusesAnApprovedNameThatIsNeitherAnIdentityNorPerson(t *testing.T) {
-	// Given a station whose done exit requires approval from altair, person and vega, with only altair configured
-	station, err := readStation(t, "next: { done: { to: end, requires: { approved: [altair, person, vega] } } }")
+func TestCheckIdentities_RefusesAnApprovedNameThatIsNeitherAnIdentityNorAnOutsideReviewerNorPerson(t *testing.T) {
+	// Given a station whose done exit requires approval from altair, coderabbit, person and vega, with only altair
+	// configured as an identity and coderabbit as an outside reviewer
+	station, err := readStation(t,
+		"next: { done: { to: end, requires: { approved: [altair, coderabbit, person, vega] } } }")
 	if err != nil {
 		t.Fatalf("Read: %v", err)
 	}
 	def := definition.Definition{Factories: []definition.Factory{{Key: "minimal", Stations: []definition.Station{station}}}}
 
-	// When checking its identities against altair
-	problems := definition.CheckIdentities(def, []string{"altair"})
+	// When checking its identities against altair and coderabbit
+	problems := definition.CheckIdentities(def, []string{"altair"}, []string{"coderabbit"})
 
 	// Then only vega is refused, under the exit's approved key in the station's file
 	if len(problems) != 1 {
@@ -143,5 +145,22 @@ func TestCheckIdentities_RefusesAnApprovedNameThatIsNeitherAnIdentityNorPerson(t
 	if p.File != "factories/minimal/stations/answer.md" || p.Key != "next.done.requires.approved" ||
 		!strings.Contains(p.Message, "vega") {
 		t.Errorf("problem = %+v, want vega under next.done.requires.approved of answer.md", p)
+	}
+}
+
+func TestCheckIdentities_RefusesAPostsAsNamingAnOutsideReviewer(t *testing.T) {
+	// Given a station that posts as coderabbit, which config.yaml names as an outside reviewer
+	station, err := readStation(t, "posts_as: coderabbit\nnext: end")
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	def := definition.Definition{Factories: []definition.Factory{{Key: "minimal", Stations: []definition.Station{station}}}}
+
+	// When checking its identities against no identity and the outside reviewer coderabbit
+	problems := definition.CheckIdentities(def, nil, []string{"coderabbit"})
+
+	// Then its posts_as is refused, as the factory holds no token to post as an outside reviewer
+	if len(problems) != 1 || problems[0].Key != "posts_as" || !strings.Contains(problems[0].Message, "coderabbit") {
+		t.Errorf("problems = %v, want one under posts_as naming coderabbit", problems)
 	}
 }
