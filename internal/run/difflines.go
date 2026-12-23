@@ -1,0 +1,86 @@
+package run
+
+import (
+	"strconv"
+	"strings"
+)
+
+// newSideLines reads a unified diff as git renders it and answers, for each file the diff names by its new path, the
+// lines of its new side a review comment can be on: the added and context lines of its hunks. A file the diff names
+// with no hunk, such as a pure rename, maps to an empty set; a deleted file is left out, as it has no new side.
+func newSideLines(diff string) map[string]map[int]bool {
+	files := map[string]map[int]bool{}
+	var lines map[int]bool
+	var path string
+	line, oldLeft, newLeft := 0, 0, 0
+	for _, text := range strings.Split(diff, "\n") {
+		if oldLeft > 0 || newLeft > 0 {
+			switch {
+			case strings.HasPrefix(text, "+"):
+				lines[line] = true
+				line++
+				newLeft--
+			case strings.HasPrefix(text, "-"):
+				oldLeft--
+			case strings.HasPrefix(text, " "), text == "":
+				lines[line] = true
+				line++
+				oldLeft--
+				newLeft--
+			}
+			continue
+		}
+		switch {
+		case strings.HasPrefix(text, "diff --git "):
+			lines = map[int]bool{}
+			_, path, _ = strings.Cut(text, " b/")
+			files[path] = lines
+		case strings.HasPrefix(text, "rename to "), strings.HasPrefix(text, "+++ b/"):
+			delete(files, path)
+			path = strings.TrimPrefix(strings.TrimPrefix(text, "rename to "), "+++ b/")
+			files[path] = lines
+		case strings.HasPrefix(text, "deleted file mode"), text == "+++ /dev/null":
+			delete(files, path)
+		case strings.HasPrefix(text, "@@ ") && lines != nil:
+			var ok bool
+			if line, oldLeft, newLeft, ok = hunkHeader(text); !ok {
+				oldLeft, newLeft = 0, 0
+			}
+		}
+	}
+	return files
+}
+
+// hunkHeader reads "@@ -a,b +c,d @@" into the new side's first line c and the old and new sides' lengths b and d,
+// each 1 when left out, as git leaves it out for a one-line side.
+func hunkHeader(text string) (start, oldCount, newCount int, ok bool) {
+	ranges, _, found := strings.Cut(strings.TrimPrefix(text, "@@ "), " @@")
+	if !found {
+		return 0, 0, 0, false
+	}
+	oldRange, newRange, found := strings.Cut(ranges, " ")
+	if !found || !strings.HasPrefix(oldRange, "-") || !strings.HasPrefix(newRange, "+") {
+		return 0, 0, 0, false
+	}
+	_, oldCount, ok = hunkRange(oldRange[1:])
+	if !ok {
+		return 0, 0, 0, false
+	}
+	start, newCount, ok = hunkRange(newRange[1:])
+	return start, oldCount, newCount, ok
+}
+
+func hunkRange(text string) (start, count int, ok bool) {
+	first, length, hasLength := strings.Cut(text, ",")
+	start, err := strconv.Atoi(first)
+	if err != nil {
+		return 0, 0, false
+	}
+	count = 1
+	if hasLength {
+		if count, err = strconv.Atoi(length); err != nil {
+			return 0, 0, false
+		}
+	}
+	return start, count, true
+}
