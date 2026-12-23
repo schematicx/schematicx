@@ -309,7 +309,7 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	}
 	if urlHoldsToken(reqURL, token) {
 		// The URL goes into errors and logs, and a next-page link GitHub sent may hold the token, even percent-encoded.
-		return "", fmt.Errorf("%s: refused a request whose URL holds the token", method)
+		return "", fmt.Errorf("%s: refused a request whose URL may hold the token", method)
 	}
 	var reqBody io.Reader
 	if encoded != nil {
@@ -407,17 +407,14 @@ func nextLink(header string) string {
 
 const refusalDetailBytes = 512
 
-// urlHoldsToken reports whether rawURL holds token as written or once percent-decoded.
+// urlHoldsToken reports whether rawURL may hold token: as written, once percent-decoded, or when it does not decode.
 func urlHoldsToken(rawURL, token string) bool {
 	if len(token) < minRedactedToken {
 		return false
 	}
-	if strings.Contains(rawURL, token) {
-		return true
-	}
-	// A URL that does not decode is refused by http.NewRequest, whose error holds it only as written.
+	// A URL that does not decode whole counts as holding it: net/http may still decode a part of it, such as the path.
 	decoded, err := url.PathUnescape(rawURL)
-	return err == nil && strings.Contains(decoded, token)
+	return err != nil || strings.Contains(rawURL, token) || strings.Contains(decoded, token)
 }
 
 // withoutToken is text with token taken out, such as a status line's reason phrase that echoes it.

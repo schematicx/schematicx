@@ -211,14 +211,23 @@ func TestExchange_KeepsTheTokenOutOfTheErrorWhenTheReasonPhraseEchoesIt(t *testi
 }
 
 func TestListOpenIssues_RefusesANextLinkHoldingTheTokenPercentEncodedWithoutNamingIt(t *testing.T) {
-	// Given a GitHub whose first page of issues links its next page through a path holding the token percent-encoded,
-	// and that answers that page 403
+	for name, next := range map[string]string{
+		"in its path": "/ghs%5Fpaged_5a90c3",
+		"in its path, with a query that does not decode": "/ghs%5Fpaged_5a90c3?x=%zz",
+	} {
+		t.Run(name, func(t *testing.T) { refusesANextLinkHoldingTheToken(t, next) })
+	}
+}
+
+func refusesANextLinkHoldingTheToken(t *testing.T, next string) {
+	// Given a GitHub whose first page of issues links its next page through next, which holds the token
+	// percent-encoded, and that answers that page 403
 	token := "ghs_paged_5a90c3"
 	var served *httptest.Server
 	var nextAsked atomic.Bool
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /repos/acme/widgets/issues", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Link", `<`+served.URL+`/ghs%5Fpaged_5a90c3>; rel="next"`)
+		w.Header().Set("Link", `<`+served.URL+next+`>; rel="next"`)
 		_, _ = w.Write([]byte(`[]`))
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
