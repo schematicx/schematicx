@@ -529,14 +529,14 @@ func limitResult(ctx context.Context, s ToolSet, box *finishBox, outcome, arrive
 }
 
 // full reports whether station has max_visits and the work item's visits to it that count, the visit at s.visiting
-// among them, have reached it, raised by one for each visit granted past it. End and stations without max_visits are
-// never full.
+// among them, have reached it, raised by one for each visit granted past it. End, stations without max_visits and
+// s.continuing are never full.
 func (s ToolSet) full(ctx context.Context, station string) (maxVisits int, full bool, err error) {
 	if station == End {
 		return 0, false, nil
 	}
 	_, st, ok := s.runner.findStation(s.run.Factory, station)
-	if !ok || st.MaxVisits <= 0 {
+	if !ok || st.MaxVisits <= 0 || station == s.continuing {
 		return 0, false, nil
 	}
 	visits, granted, err := s.runner.Store.CountedVisits(ctx, s.run.ID, station, limitReason(station))
