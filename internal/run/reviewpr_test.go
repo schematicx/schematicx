@@ -33,11 +33,19 @@ type postedReview struct {
 	} `json:"comments"`
 }
 
-// reviewPRGitHub is a fake GitHub whose open PR #12 is at head, with no review threads. It answers the main token's
-// viewer as schematicx-bot and altair's as altair-bot, and records each review posted on #12, answering it as review 80.
+// reviewPRDiff changes only made.txt, whose new side has the context line 1 and the added lines 2 and 3.
+const reviewPRDiff = "diff --git a/made.txt b/made.txt\nindex 1111111..2222222 100644\n--- a/made.txt\n" +
+	"+++ b/made.txt\n@@ -1 +1,3 @@\n made\n+again\n+more\n"
+
+// reviewPRGitHub is a fake GitHub whose PR #12 is at head, open unless closed or merged, with reviewPRDiff and no
+// review threads. It answers the main token's viewer as schematicx-bot and altair's as altair-bot, and records each
+// review posted on #12, answering it as review 80, or, with reject set, 422 with reject as GitHub's message.
 type reviewPRGitHub struct {
 	mu      sync.Mutex
 	head    string
+	closed  bool
+	merged  bool
+	reject  string
 	reviews []postedReview
 }
 
@@ -46,12 +54,16 @@ func (g *reviewPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer g.mu.Unlock()
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/12":
-		pr := ghPull(12, "open", false)
+		state := "open"
+		if g.closed || g.merged {
+			state = "closed"
+		}
+		pr := ghPull(12, state, g.merged)
 		pr["head"] = map[string]any{"sha": g.head}
 		pr["base"] = map[string]any{"sha": readPRBase}
 		_ = json.NewEncoder(w).Encode(pr)
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/widgets/compare/"+readPRBase+"..."):
-		_, _ = w.Write([]byte(readPRDiff))
+		_, _ = w.Write([]byte(reviewPRDiff))
 	case r.Method == http.MethodPost && r.URL.Path == "/graphql":
 		query, _ := io.ReadAll(r.Body)
 		if !strings.Contains(string(query), "viewer") {
@@ -68,6 +80,11 @@ func (g *reviewPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var review postedReview
 		_ = json.NewDecoder(r.Body).Decode(&review)
 		review.Auth = r.Header.Get("Authorization")
+		if g.reject != "" {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"message":"` + g.reject + `"}`))
+			return
+		}
 		g.reviews = append(g.reviews, review)
 		_, _ = w.Write([]byte(`{"id":80,"html_url":"https://github.com/acme/widgets/pull/12#pullrequestreview-80"}`))
 	default:
@@ -355,5 +372,125 @@ func TestReviewPR_IsNotOfferedAtAStationThatDoesNotListIt(t *testing.T) {
 	}
 	if reviews := gh.posted(); len(reviews) != 0 {
 		t.Errorf("posted %d reviews, want none", len(reviews))
+	}
+}
+
+func TestReviewPR_RefusesACallGitHubWouldRejectOrThatIsMalformedAndPostsNothing(t *testing.T) {
+	tests := []struct {
+		name   string
+		closed bool
+		merged bool
+		reject string
+		args   string
+		want   []string
+	}{
+		{
+			name: "a comment on a line outside the diff",
+			args: `{"verdict":"comment","text":"Notes.","comments":[{"path":"made.txt","line":2,"text":"Fine."},` +
+				`{"path":"made.txt","line":4,"text":"Not in the diff."}]}`,
+			want: []string{"made.txt:4", "not a line on the new side"},
+		},
+		{
+			name: "a comment on a file the PR does not change",
+			args: `{"verdict":"comment","text":"Notes.","comments":[{"path":"other.txt","line":1,"text":"Hm."}]}`,
+			want: []string{"other.txt:1", "does not change"},
+		},
+		{
+			name:   "a closed pull request",
+			closed: true,
+			args:   `{"verdict":"approve","text":"Good."}`,
+			want:   []string{"pull request #12 is closed."},
+		},
+		{
+			name:   "a merged pull request",
+			merged: true,
+			args:   `{"verdict":"approve","text":"Good."}`,
+			want:   []string{"pull request #12 is merged."},
+		},
+		{
+			name: "an empty text",
+			args: `{"verdict":"approve","text":""}`,
+			want: []string{"the text is empty"},
+		},
+		{
+			name: "a whitespace-only text",
+			args: `{"verdict":"approve","text":" \n\t"}`,
+			want: []string{"the text is empty"},
+		},
+		{
+			name: "an unknown verdict",
+			args: `{"verdict":"lgtm","text":"Good."}`,
+			want: []string{`"lgtm"`, "approve", "request_changes", "comment"},
+		},
+		{
+			name: "an unknown property",
+			args: `{"verdict":"approve","text":"Good.","severity":"high"}`,
+			want: []string{"malformed", `"severity"`},
+		},
+		{
+			name: "an unknown property of a comment",
+			args: `{"verdict":"comment","text":"Notes.","comments":[{"path":"made.txt","line":2,"text":"A.","side":"LEFT"}]}`,
+			want: []string{"malformed", `"side"`},
+		},
+		{
+			name: "a line given as a string",
+			args: `{"verdict":"comment","text":"Notes.","comments":[{"path":"made.txt","line":"2","text":"A."}]}`,
+			want: []string{"malformed", "line"},
+		},
+		{
+			name: "a verdict that is not a string",
+			args: `{"verdict":1,"text":"Good."}`,
+			want: []string{"malformed", "verdict"},
+		},
+		{
+			name: "a comment with no path",
+			args: `{"verdict":"comment","text":"Notes.","comments":[{"path":"","line":2,"text":"A."}]}`,
+			want: []string{"comment 1 (:2) has no path"},
+		},
+		{
+			name: "a comment on line 0",
+			args: `{"verdict":"comment","text":"Notes.","comments":[{"path":"made.txt","line":1,"text":"A."},` +
+				`{"path":"made.txt","line":0,"text":"B."}]}`,
+			want: []string{"comment 2 (made.txt:0) has a line less than 1"},
+		},
+		{
+			name: "a comment with an empty text",
+			args: `{"verdict":"comment","text":"Notes.","comments":[{"path":"made.txt","line":2,"text":" "}]}`,
+			want: []string{"comment 1 (made.txt:2) has an empty text"},
+		},
+		{
+			name:   "a review GitHub answers with 422",
+			reject: "Unprocessable Entity: pull request review thread line must be part of the diff",
+			args:   `{"verdict":"comment","text":"Notes.","comments":[{"path":"made.txt","line":2,"text":"A."}]}`,
+			want:   []string{"line must be part of the diff"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a run of G-1 that read PR #12 at aaa111
+			gh := &reviewPRGitHub{head: "aaa111", closed: tt.closed, merged: tt.merged, reject: tt.reject}
+			f := reviewPRFixture(t, gh, "")
+			runID, tools := startReviewRun(t, f)
+			readPR(t, tools)
+
+			// When it calls review_pr with the arguments
+			answer := call(t, tools, "review_pr", tt.args)
+
+			// Then the answer is an error saying why, GitHub saw no review posted, and no review is stored
+			if !answer.IsError {
+				t.Errorf("review_pr = %+v, want an error", answer)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(answer.Text, want) {
+					t.Errorf("review_pr = %q, want it to contain %q", answer.Text, want)
+				}
+			}
+			if reviews := gh.posted(); len(reviews) != 0 {
+				t.Errorf("posted %d reviews, want none", len(reviews))
+			}
+			if _, found, err := f.store.RunReview(t.Context(), runID, "aaa111"); err != nil || found {
+				t.Errorf("stored review = %t, %v; want none", found, err)
+			}
+		})
 	}
 }

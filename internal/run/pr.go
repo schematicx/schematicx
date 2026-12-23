@@ -529,23 +529,135 @@ type PostedReview struct {
 }
 
 type reviewPRInput struct {
-	Verdict  string `json:"verdict"`
-	Text     string `json:"text"`
-	Comments []struct {
-		Path string `json:"path"`
-		Line int    `json:"line"`
-		Text string `json:"text"`
-	} `json:"comments"`
+	Verdict  string
+	Text     string
+	Comments []reviewPRComment
 }
 
-// reviewPRArgs reads review_pr's arguments, or why they are refused.
+type reviewPRComment struct {
+	Path string
+	Line int
+	Text string
+}
+
+const reviewPRShape = "it takes {\"verdict\": string, \"text\": string, \"comments\": [{\"path\": string, " +
+	"\"line\": integer, \"text\": string}]}"
+
+// reviewPRArgs reads review_pr's arguments as its schema allows, or why they are refused: its keys exactly, each of
+// its type, the verdict one of three, a text that is not blank, and each comment a path, a line of at least 1 and a
+// text.
 func reviewPRArgs(args json.RawMessage) (reviewPRInput, string) {
-	var in reviewPRInput
-	if err := json.Unmarshal(args, &in); err != nil {
-		return reviewPRInput{}, "review_pr: the arguments are malformed; it takes {\"verdict\": string, \"text\": " +
-			"string, \"comments\": [{\"path\", \"line\", \"text\"}]}: " + err.Error()
+	in, err := decodeReviewPRArgs(args)
+	if err != nil {
+		return reviewPRInput{}, fmt.Sprintf("review_pr: the arguments are malformed (%v); %s.", err, reviewPRShape)
+	}
+	if _, ok := reviewEvents[in.Verdict]; !ok {
+		return reviewPRInput{}, fmt.Sprintf("review_pr: the verdict %q is none of approve, request_changes and "+
+			"comment.", in.Verdict)
+	}
+	if strings.TrimSpace(in.Text) == "" {
+		return reviewPRInput{}, "review_pr: the text is empty; the review needs a text."
+	}
+	var problems []string
+	for i, c := range in.Comments {
+		place := fmt.Sprintf("comment %d (%s:%d)", i+1, c.Path, c.Line)
+		switch {
+		case c.Path == "":
+			problems = append(problems, place+" has no path")
+		case c.Line < 1:
+			problems = append(problems, place+" has a line less than 1")
+		case strings.TrimSpace(c.Text) == "":
+			problems = append(problems, place+" has an empty text")
+		}
+	}
+	if len(problems) > 0 {
+		return reviewPRInput{}, "review_pr: " + strings.Join(problems, "; ") + ". Nothing was posted."
 	}
 	return in, ""
+}
+
+// decodeReviewPRArgs decodes args by their keys as sent: decoding into a struct would ignore unknown keys and match
+// keys in another case.
+func decodeReviewPRArgs(args json.RawMessage) (reviewPRInput, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(args, &fields); err != nil {
+		return reviewPRInput{}, err
+	}
+	var in reviewPRInput
+	for key, value := range fields {
+		var err error
+		switch key {
+		case "verdict":
+			err = json.Unmarshal(value, &in.Verdict)
+		case "text":
+			err = json.Unmarshal(value, &in.Text)
+		case "comments":
+			var comments []json.RawMessage
+			if err = json.Unmarshal(value, &comments); err != nil {
+				break
+			}
+			for i, raw := range comments {
+				c, cerr := decodeReviewPRComment(raw)
+				if cerr != nil {
+					err = fmt.Errorf("comment %d: %w", i+1, cerr)
+					break
+				}
+				in.Comments = append(in.Comments, c)
+			}
+		default:
+			return reviewPRInput{}, fmt.Errorf("it takes no property %q", key)
+		}
+		if err != nil {
+			return reviewPRInput{}, fmt.Errorf("%s: %w", key, err)
+		}
+	}
+	return in, nil
+}
+
+func decodeReviewPRComment(raw json.RawMessage) (reviewPRComment, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return reviewPRComment{}, err
+	}
+	if fields == nil {
+		return reviewPRComment{}, errors.New("it is null")
+	}
+	var c reviewPRComment
+	for key, value := range fields {
+		var err error
+		switch key {
+		case "path":
+			err = json.Unmarshal(value, &c.Path)
+		case "line":
+			err = json.Unmarshal(value, &c.Line)
+		case "text":
+			err = json.Unmarshal(value, &c.Text)
+		default:
+			return reviewPRComment{}, fmt.Errorf("it takes no property %q", key)
+		}
+		if err != nil {
+			return reviewPRComment{}, fmt.Errorf("%s: %w", key, err)
+		}
+	}
+	return c, nil
+}
+
+// outsideDiff names each comment of comments that is not on a new-side line of diff, the diff of commit read.
+func outsideDiff(comments []reviewPRComment, diff, read string) []string {
+	files := newSideLines(diff)
+	var problems []string
+	for i, c := range comments {
+		lines, changed := files[c.Path]
+		switch {
+		case !changed:
+			problems = append(problems, fmt.Sprintf("comment %d is on %s:%d, a file the diff of %s does not change",
+				i+1, c.Path, c.Line, read))
+		case !lines[c.Line]:
+			problems = append(problems, fmt.Sprintf("comment %d is on %s:%d, not a line on the new side of the "+
+				"diff of %s", i+1, c.Path, c.Line, read))
+		}
+	}
+	return problems
 }
 
 func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
@@ -553,11 +665,7 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 	if refusal != "" {
 		return refused(refusal), nil
 	}
-	event, ok := reviewEvents[in.Verdict]
-	if !ok {
-		return refused(fmt.Sprintf("review_pr: the verdict %q is none of approve, request_changes and comment.",
-			in.Verdict)), nil
-	}
+	event := reviewEvents[in.Verdict]
 	if s.runner.Pulls == nil {
 		return refused("review_pr cannot reach GitHub: no GitHub client is set up."), nil
 	}
@@ -587,9 +695,25 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 	if err != nil {
 		return refused("review_pr could not reach GitHub: " + firstLine(err.Error(), err)), nil
 	}
+	if pr.Merged {
+		return refused(fmt.Sprintf("review_pr: pull request #%d is merged.", number)), nil
+	}
+	if pr.State != "open" {
+		return refused(fmt.Sprintf("review_pr: pull request #%d is closed.", number)), nil
+	}
 	if pr.HeadSHA != read {
 		return refused(fmt.Sprintf("review_pr: you read %s but pull request #%d is now at %s; call read_pr to read "+
 			"the new diff, then review_pr again.", read, number, pr.HeadSHA)), nil
+	}
+	if len(in.Comments) > 0 {
+		diff, err := s.runner.Pulls.CompareDiff(ctx, s.run.Repo, pr.BaseSHA, read)
+		if err != nil {
+			return refused("review_pr could not read the diff from GitHub: " + firstLine(err.Error(), err)), nil
+		}
+		if problems := outsideDiff(in.Comments, diff, read); len(problems) > 0 {
+			return refused("review_pr: " + strings.Join(problems, "; ") + ". Comments go on added or context " +
+				"lines of the diff's new side; nothing was posted."), nil
+		}
 	}
 	ref := workitem.Ref(s.run.Letter, s.run.Number)
 	marker, err := github.CommentMarker("review", ref)
