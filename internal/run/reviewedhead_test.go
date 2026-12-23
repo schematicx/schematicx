@@ -106,7 +106,7 @@ func mainLineReviewClaude(t *testing.T, review string) {
 	scriptedClaude(t, review, "finish_ok")
 }
 
-// movedHeadReview reads the PR, moves its head in headFile to def456, passes, then reads and passes again, answers in dir.
+// movedHeadReview reads the PR, moves its head to def456 and passes, then reads and passes again.
 func movedHeadReview(dir, headFile string) string {
 	return "tool read_pr '{}' '" + filepath.Join(dir, "read1") + "'\necho def456 > '" + headFile + "'\n" +
 		"finish '" + passArgs + "' '" + filepath.Join(dir, "first") + "'\n" +

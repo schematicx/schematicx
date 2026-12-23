@@ -20,10 +20,7 @@ const (
 	readPRBase = "base000"
 )
 
-// readPRGitHub is a fake GitHub that opens PRs as pullsGitHub does, answers the diff of abc123 against readPRBase
-// with readPRDiff and the GraphQL review threads query with threads.
-// PR #12 is open at head abc123, which moves to headAfterDiff, when set, once a diff is read. PR #12's own diff,
-// which follows its branch, is liveDiff.
+// readPRGitHub's liveDiff is PR #12's own diff, which follows its branch; abc123's pinned diff is always readPRDiff.
 type readPRGitHub struct {
 	pulls         pullsGitHub
 	threads       string
