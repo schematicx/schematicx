@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -86,6 +87,7 @@ func (r *Runner) prSummary(ctx context.Context, in prSummaryInput, log *slog.Log
 	cmd := exec.CommandContext(ctx, claude, "-p", r.prSummaryPrompt(in, diff, stat), "--output-format", "text", //nolint:gosec // claude is found on PATH; arguments are built here, no shell
 		"--tools", "", "--strict-mcp-config")
 	cmd.Dir = in.worktree
+	cmd.Env = withoutEnv(os.Environ(), r.TokenEnvs...)
 	killGroupOnCancel(cmd)
 	cmd.WaitDelay = drainDelay
 	out, err := cmd.Output()

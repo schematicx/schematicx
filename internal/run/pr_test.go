@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -815,5 +816,29 @@ func TestOpenPR_TellsTheSubscribersOfEveryWorkItemThatTheWorkItemChanged(t *test
 	// Then G-1 was told as changed once, for its PR
 	if diff := cmp.Diff([]string{"G-1"}, changes()); diff != "" {
 		t.Errorf("changed work items (-want +got):\n%s", diff)
+	}
+}
+
+func TestOpenPR_KeepsTheIdentitiesTokenEnvOutOfTheSummaryClaudesEnvironment(t *testing.T) {
+	// Given altair configured with ALTAIR_GITHUB_TOKEN set in the engine's environment, an unrelated variable, and a
+	// summary claude that records its environment
+	t.Setenv("ALTAIR_GITHUB_TOKEN", "altair-token")
+	t.Setenv("UNRELATED_SETTING", "kept")
+	gh := &pullsGitHub{}
+	f := prFixture(t, gh)
+	f.runner.TokenEnvs = []string{"ALTAIR_GITHUB_TOKEN"}
+	envFile := filepath.Join(t.TempDir(), "env")
+	fakePRSummary(t, `env > '`+envFile+`'; echo Summary.`)
+
+	// When the agent commits a file and calls open_pr
+	openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
+
+	// Then the summary claude's environment has no ALTAIR_GITHUB_TOKEN but still has the unrelated variable
+	env := strings.Split(readFileTrimmed(t, envFile), "\n")
+	if i := slices.IndexFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "ALTAIR_GITHUB_TOKEN=") }); i >= 0 {
+		t.Errorf("summary claude env holds %q, want no ALTAIR_GITHUB_TOKEN", env[i])
+	}
+	if !slices.Contains(env, "UNRELATED_SETTING=kept") {
+		t.Errorf("summary claude env lacks UNRELATED_SETTING=kept")
 	}
 }
