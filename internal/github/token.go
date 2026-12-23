@@ -3,7 +3,6 @@
 package github
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -121,7 +120,7 @@ type CommandToken struct {
 }
 
 // Token returns the kept token while it is younger than CommandTokenKeep, else runs the command again. A failed run
-// is an error naming the command, its exit status and the end of its standard error, never its standard output.
+// is an error naming the command and its exit status, never its output: either stream may hold a token.
 func (s *CommandToken) Token(ctx context.Context) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -161,11 +160,8 @@ func (s *CommandToken) run(ctx context.Context) (string, error) {
 	cmd := exec.CommandContext(ctx, name, s.Argv[1:]...) //nolint:gosec // the operator's token_command from config.yaml, no shell
 	// A grandchild holding stdout open must not keep Wait blocked past the timeout.
 	cmd.WaitDelay = time.Second
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		// The error is built from the status and stderr only: stdout may hold a token.
 		var exitErr *exec.ExitError
 		status := "could not run"
 		if errors.As(err, &exitErr) {
@@ -176,9 +172,6 @@ func (s *CommandToken) run(ctx context.Context) (string, error) {
 		if ctx.Err() != nil {
 			status += " (" + ctx.Err().Error() + ")"
 		}
-		if tail := stderrTail(stderr.Bytes()); tail != "" {
-			return "", fmt.Errorf("no GitHub token: token_command %s: %s: %s", name, status, tail)
-		}
 		return "", fmt.Errorf("no GitHub token: token_command %s: %s", name, status)
 	}
 	token := strings.TrimSpace(string(out))
@@ -186,14 +179,4 @@ func (s *CommandToken) run(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("no GitHub token: token_command %s printed nothing", name)
 	}
 	return token, nil
-}
-
-const stderrTailBytes = 200
-
-func stderrTail(stderr []byte) string {
-	text := strings.TrimSpace(string(stderr))
-	if len(text) > stderrTailBytes {
-		text = "…" + strings.ToValidUTF8(text[len(text)-stderrTailBytes:], "")
-	}
-	return text
 }

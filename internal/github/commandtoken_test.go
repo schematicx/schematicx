@@ -134,10 +134,10 @@ func TestCommandToken_RefusesEmptyOutput(t *testing.T) {
 	}
 }
 
-func TestCommandToken_AFailedRunNamesTheCommandAndStatusWithoutItsStdout(t *testing.T) {
-	// Given a command that prints a token to stdout, a complaint to stderr, and exits 3
+func TestCommandToken_AFailedRunNamesTheCommandAndStatusWithoutItsOutput(t *testing.T) {
+	// Given a command that prints a token to stdout and to stderr, and exits 3
 	script := filepath.Join(t.TempDir(), "mint-token")
-	body := "#!/bin/sh\necho stdout-token-5f2a91\necho 'installation not found' >&2\nexit 3\n"
+	body := "#!/bin/sh\necho stdout-token-5f2a91\necho 'minted stderr-token-8c3d07, then failed' >&2\nexit 3\n"
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -146,17 +146,19 @@ func TestCommandToken_AFailedRunNamesTheCommandAndStatusWithoutItsStdout(t *test
 	// When asking for the token
 	_, err := source.Token(t.Context())
 
-	// Then the error names the command, its status and stderr, and holds none of stdout
+	// Then the error names the command and its status, and holds neither stdout nor stderr
 	if err == nil {
 		t.Fatal("Token succeeded, want an error")
 	}
-	for _, want := range []string{script, "exit status 3", "installation not found"} {
+	for _, want := range []string{script, "exit status 3"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %q, want it to contain %q", err, want)
 		}
 	}
-	if strings.Contains(err.Error(), "stdout-token-5f2a91") {
-		t.Errorf("err = %q, holds the command's stdout", err)
+	for _, token := range []string{"stdout-token-5f2a91", "stderr-token-8c3d07"} {
+		if strings.Contains(err.Error(), token) {
+			t.Errorf("err = %q, holds the command's output %q", err, token)
+		}
 	}
 }
 

@@ -80,7 +80,7 @@ engine runs the program itself, without a shell, so `$X`, `;` and quotes reach i
 trimmed, is the token; empty output fails the request. The token is kept for 50 minutes, as an installation token
 lasts an hour, and the program runs again for the first request after that. When GitHub answers 401, the kept token
 is dropped, the program runs again and the request is sent once more; a second 401 fails the request. A failed run
-fails the request naming the program, its exit status and the end of its standard error, never its standard output.
+fails the request naming the program and its exit status, never its output, as either stream may hold a token.
 The token never appears in a log, a history entry or an error.
 
 An agent never gets a token, as the engine posts for it: every identity's `token_env` variable is taken out of the
