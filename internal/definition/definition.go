@@ -50,6 +50,8 @@ type Station struct {
 	Context  string   `yaml:"context"`
 	Model    string   `yaml:"model"`
 	Provider string   `yaml:"provider"`
+	// PostsAs names the config.yaml identity whose token posts the station's PR comments; empty for the main token.
+	PostsAs string `yaml:"posts_as"`
 	// ProviderSet is whether the station's front matter has the provider key, even with no value.
 	ProviderSet bool          `yaml:"-"`
 	TimeLimit   time.Duration `yaml:"time_limit"`
@@ -162,6 +164,7 @@ var (
 		"provider":   nil,
 		"time_limit": nil,
 		"max_visits": nil,
+		"posts_as":   nil,
 	}
 	toolSettingKeys = keys{"max_open": nil, "approval": nil, "into": nil}
 
@@ -479,6 +482,25 @@ func CheckRepos(def Definition, served []string) ProblemErrors {
 					})
 				}
 			}
+		}
+	}
+	return problems
+}
+
+// CheckIdentities refuses a posts_as naming an identity that is not among identities, the names config.yaml gives.
+func CheckIdentities(def Definition, identities []string) ProblemErrors {
+	var problems ProblemErrors
+	for _, factory := range def.Factories {
+		for _, station := range factory.Stations {
+			if station.PostsAs == "" || slices.Contains(identities, station.PostsAs) {
+				continue
+			}
+			problems = append(problems, Problem{
+				File: "factories/" + factory.Key + "/stations/" + station.Name + ".md",
+				Key:  "posts_as",
+				Message: fmt.Sprintf("station %s of factory %s posts as identity %s, which config.yaml does not name: "+
+					"add it to identities in config.yaml", station.Name, factory.Key, station.PostsAs),
+			})
 		}
 	}
 	return problems

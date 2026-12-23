@@ -66,6 +66,23 @@ func (s EnvOrGH) SourcedToken(ctx context.Context) (token, source string, err er
 	return token, SourceGH, nil
 }
 
+// EnvToken is an identity's token: the environment variable Name, trimmed.
+type EnvToken struct {
+	Name string
+	// LookupEnv reads an environment variable, like os.LookupEnv.
+	LookupEnv func(key string) (string, bool)
+}
+
+// Token returns the trimmed value of the variable Name, and an error naming the variable when it is unset or blank.
+func (s EnvToken) Token(context.Context) (string, error) {
+	if s.LookupEnv != nil {
+		if v, ok := s.LookupEnv(s.Name); ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v), nil
+		}
+	}
+	return "", fmt.Errorf("no GitHub token: %s is unset or blank", s.Name)
+}
+
 // GHAuthToken returns a func running `<gh> auth token`, where gh is the gh binary's name or path.
 func GHAuthToken(gh string) func(ctx context.Context) ([]byte, error) {
 	return func(ctx context.Context) ([]byte, error) {

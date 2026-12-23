@@ -455,3 +455,88 @@ func TestLoad_RejectsAnUnknownScheduleZoneNamingTheKey(t *testing.T) {
 		t.Errorf("load error = %v, want one naming schedule_zone", err)
 	}
 }
+
+func TestLoad_ReadsTheIdentities(t *testing.T) {
+	// Given a config file naming an identity by its token variable
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	content := "identities:\n  altair:\n    token_env: ALTAIR_GITHUB_TOKEN\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When loading it
+	got, err := Load(path)
+	// Then it holds the identity with its variable
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	want := map[string]Identity{"altair": {TokenEnv: "ALTAIR_GITHUB_TOKEN"}}
+	if diff := cmp.Diff(want, got.Identities); diff != "" {
+		t.Errorf("identities (-want +got):\n%s", diff)
+	}
+}
+
+func TestLoad_ReadsNoIdentitiesWhenTheKeyIsMissing(t *testing.T) {
+	// Given a config file without identities
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("definition: /srv/home/definition\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When loading it
+	got, err := Load(path)
+	// Then it holds no identities
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got.Identities != nil {
+		t.Errorf("identities = %v, want none", got.Identities)
+	}
+}
+
+func TestLoad_RejectsAnIdentityThatIsNotOneTokenSource(t *testing.T) {
+	cases := []struct {
+		name     string
+		identity string
+		want     string
+	}{
+		{"both", "token_env: ALTAIR_GITHUB_TOKEN\n    token_command: [vault, read, altair]", "both token_env and token_command"},
+		{"neither", "{}", "neither token_env nor token_command"},
+		{"an empty command", "token_command: []", "token_command is an empty list"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// Given a config file whose identity altair has the case's settings
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			content := "identities:\n  altair:\n    " + c.identity + "\n"
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			// When loading it
+			_, err := Load(path)
+
+			// Then it fails naming the identity and the reason
+			if err == nil || !strings.Contains(err.Error(), "altair") || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("load error = %v, want one naming altair and %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestLoad_RejectsAMisspeltIdentityKey(t *testing.T) {
+	// Given a config file whose identity has token_envv instead of token_env
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	content := "identities:\n  altair:\n    token_envv: ALTAIR_GITHUB_TOKEN\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When loading it
+	_, err := Load(path)
+
+	// Then it fails naming the key
+	if err == nil || !strings.Contains(err.Error(), "token_envv") {
+		t.Errorf("load error = %v, want one naming token_envv", err)
+	}
+}

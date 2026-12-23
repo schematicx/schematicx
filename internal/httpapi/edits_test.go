@@ -61,7 +61,7 @@ func newEditServer(t *testing.T) editFixture {
 	t.Helper()
 	dir := copyFullExample(t)
 	tempRoot := t.TempDir()
-	holder, err := definition.NewHolder(dir, testWorkItems.Repos, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	holder, err := definition.NewHolder(dir, testWorkItems.Repos, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("NewHolder: %v", err)
 	}

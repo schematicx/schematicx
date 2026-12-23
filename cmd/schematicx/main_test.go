@@ -420,3 +420,30 @@ func TestRun_PrintsUsageWithoutASubcommand(t *testing.T) {
 		t.Errorf("run = %d, stderr %q; want 2 and usage", code, stderr)
 	}
 }
+
+func TestStart_RefusesAStationPostingAsAnIdentityTheConfigDoesNotName(t *testing.T) {
+	// Given a home whose config names identity altair and whose station posts as vega
+	home := t.TempDir()
+	definitionDir := filepath.Join(home, "definition")
+	cfg := config.Config{
+		Repos:           []config.Repo{{Path: t.TempDir(), GitHub: "acme/widgets"}},
+		Definition:      definitionDir,
+		SessionIdleDays: 90,
+		MaxWorking:      2,
+		Identities:      map[string]config.Identity{"altair": {TokenEnv: "ALTAIR_GITHUB_TOKEN"}},
+	}
+	if err := config.Write(filepath.Join(home, "config.yaml"), cfg); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, definitionDir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolor: red\n")
+	writeFile(t, definitionDir, "factories/minimal/stations/review.md",
+		"---\nstarts_on: { label: ready }\nnext: end\nposts_as: vega\n---\nR.\n")
+
+	// When starting the home
+	code, _, stderr := runCommand("start", "--home", home)
+
+	// Then it exits non-zero naming the station and vega
+	if code == 0 || !strings.Contains(stderr, "station review") || !strings.Contains(stderr, "vega") {
+		t.Errorf("start = %d, stderr %q; want non-zero naming station review and vega", code, stderr)
+	}
+}

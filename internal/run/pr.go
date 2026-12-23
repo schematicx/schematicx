@@ -51,6 +51,25 @@ type Pulls interface {
 	ResolveReviewThread(ctx context.Context, threadID string) error
 }
 
+// Poster posts on GitHub as one identity; *github.Client is one.
+type Poster interface {
+	// CreateComment posts body as a comment on issue or PR number in repo.
+	CreateComment(ctx context.Context, repo string, number int, body string) error
+	// ReplyToReviewThread posts body as a reply inside the review thread whose node id is threadID.
+	ReplyToReviewThread(ctx context.Context, threadID, body string) error
+	// ResolveReviewThread marks the review thread whose node id is threadID as resolved.
+	ResolveReviewThread(ctx context.Context, threadID string) error
+}
+
+// poster is who posts the run's comments: the identity its station's posts_as names, else Pulls with the main token.
+func (s ToolSet) poster() (Poster, bool) {
+	if s.station.PostsAs == "" {
+		return s.runner.Pulls, true
+	}
+	poster, ok := s.runner.Posters[s.station.PostsAs]
+	return poster, ok
+}
+
 // SubIssues files and lists the sub-issues of an issue on GitHub; *github.Client is one.
 type SubIssues interface {
 	// CreateIssue opens an issue in repo (owner/repo) and answers its number and id.
@@ -386,6 +405,10 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	if s.runner.Pulls == nil {
 		return refused("comment_pr cannot reach GitHub: no GitHub client is set up."), nil
 	}
+	poster, ok := s.poster()
+	if !ok {
+		return refused(fmt.Sprintf("comment_pr cannot post as %s: no such identity is set up.", s.station.PostsAs)), nil
+	}
 	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
 	if err != nil {
 		return ToolResult{}, err
@@ -405,7 +428,7 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	}
 	// A comment GitHub may already hold must reach the history even when the agent's call is canceled meanwhile.
 	ctx = context.WithoutCancel(ctx)
-	if err := s.runner.Pulls.CreateComment(ctx, s.run.Repo, number, in.Text); err != nil {
+	if err := poster.CreateComment(ctx, s.run.Repo, number, in.Text); err != nil {
 		return refused("comment_pr could not reach GitHub: " + firstLine(err.Error(), err)), nil
 	}
 	at := s.runner.now()

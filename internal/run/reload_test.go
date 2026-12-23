@@ -42,7 +42,7 @@ func newLiveDefinition(t *testing.T, f fixture, implementNext string) liveDefini
 	live.write(t, "stations/implement.md",
 		"---\nstarts_on: { label: ready }\nnext: "+implementNext+"\n---\nAt station implement.\n")
 	live.write(t, "stations/review.md", stationFile(run.End))
-	holder, err := definition.NewHolder(dir, nil, slog.New(slog.NewTextHandler(live.logs, nil)))
+	holder, err := definition.NewHolder(dir, nil, nil, slog.New(slog.NewTextHandler(live.logs, nil)))
 	if err != nil {
 		t.Fatalf("NewHolder: %v", err)
 	}

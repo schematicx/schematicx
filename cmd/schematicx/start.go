@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -197,7 +198,25 @@ func newGitHubClient(opts startOptions) *github.Client {
 	if tokens == nil {
 		tokens = github.EnvOrGH{LookupEnv: os.LookupEnv, GHToken: github.GHAuthToken("gh")}
 	}
+	return newGitHubClientWith(opts, tokens)
+}
+
+// newGitHubClientWith reads GitHub at opts' address with the token from tokens.
+func newGitHubClientWith(opts startOptions, tokens github.TokenSource) *github.Client {
 	return &github.Client{BaseURL: opts.githubURL, HTTP: &http.Client{Timeout: 30 * time.Second}, Tokens: tokens}
+}
+
+// identityPosters posts as each identity of cfg that has a token_env, reading its token from that variable.
+func identityPosters(opts startOptions, cfg config.Config) map[string]agentrun.Poster {
+	posters := make(map[string]agentrun.Poster, len(cfg.Identities))
+	for name, identity := range cfg.Identities {
+		// token_command is not read yet, so such an identity has no poster and comment_pr refuses to post as it.
+		if identity.TokenEnv == "" {
+			continue
+		}
+		posters[name] = newGitHubClientWith(opts, github.EnvToken{Name: identity.TokenEnv, LookupEnv: os.LookupEnv})
+	}
+	return posters
 }
 
 func servedRepos(cfg config.Config) []string {
@@ -227,7 +246,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	def, err := definition.NewHolder(cfg.Definition, servedRepos(cfg), logger)
+	def, err := definition.NewHolder(cfg.Definition, servedRepos(cfg), slices.Sorted(maps.Keys(cfg.Identities)), logger)
 	if err != nil {
 		printDefinitionError(stderr, cfg.Definition, err)
 		return 2
@@ -265,7 +284,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
 		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
 		Issues: client, IssueReader: client, Labels: client, Pulls: client, SubIssues: client, Trust: trust,
-		CodexCommand: cfg.CodexCommand, MayMerge: cfg.MayMerge,
+		CodexCommand: cfg.CodexCommand, MayMerge: cfg.MayMerge, Posters: identityPosters(opts, cfg),
 	}
 	if err := runner.Recover(ctx); err != nil {
 		_ = listener.Close()
