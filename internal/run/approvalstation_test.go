@@ -16,14 +16,16 @@ import (
 )
 
 // approvalGitHub is a fake GitHub with PR #12 of acme/widgets at head abc123, or at the commit written in headFile
-// when it is set, and the reviews and the GraphQL answer of review threads set on it.
+// when it is set, and the reviews and the GraphQL answer of review threads set on it. It conflicts with its base when
+// conflicting is set.
 type approvalGitHub struct {
-	mu       sync.Mutex
-	state    string
-	merged   bool
-	reviews  []map[string]any
-	threads  string
-	headFile string
+	mu          sync.Mutex
+	state       string
+	merged      bool
+	conflicting bool
+	reviews     []map[string]any
+	threads     string
+	headFile    string
 }
 
 func (g *approvalGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -37,6 +39,9 @@ func (g *approvalGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		pr := ghPull(12, g.state, g.merged)
 		pr["head"] = map[string]any{"sha": g.head()}
 		pr["base"] = map[string]any{"sha": readPRBase}
+		if g.conflicting {
+			pr["mergeable"], pr["mergeable_state"] = false, "dirty"
+		}
 		_ = json.NewEncoder(w).Encode(pr)
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/12/reviews":
 		reviews := g.reviews
@@ -202,23 +207,50 @@ func TestCheckWaits_KeepsAnAgentStationsApprovalWaitWithAForwardExitWhenATrusted
 	assertAtApprove(t, f)
 }
 
-func TestCheckWaits_KeepsAnApprovalWaitPastTheMergeStationWhenATrustedReviewerOpensAThread(t *testing.T) {
-	tests := map[string]func(t *testing.T, gh *approvalGitHub) fixture{
-		"a wait station": approvalFixture,
-		"an agent station with a forward exit": func(t *testing.T, gh *approvalGitHub) fixture {
-			f := newFixture(t, "")
-			approve := station("approve", to("deploy"))
-			approve.WaitsFor = run.WaitPersonApproval
-			withStations(t, f, approve, station("deploy", to(run.End)))
-			setPR(t, f, 12)
-			f.runner.Pulls = githubClient(t, gh)
-			f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
-			scriptedClaude(t, "finish_ok")
-			runOnce(t, f.runner)
-			return f
-		},
+// approvalHolds are the holds for person_approval that move G-1 on from approve to deploy: a wait station's, and an
+// agent station's with a forward exit.
+var approvalHolds = map[string]func(t *testing.T, gh *approvalGitHub) fixture{
+	"a wait station": approvalFixture,
+	"an agent station with a forward exit": func(t *testing.T, gh *approvalGitHub) fixture {
+		f := newFixture(t, "")
+		approve := station("approve", to("deploy"))
+		approve.WaitsFor = run.WaitPersonApproval
+		withStations(t, f, approve, station("deploy", to(run.End)))
+		setPR(t, f, 12)
+		f.runner.Pulls = githubClient(t, gh)
+		f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
+		scriptedClaude(t, "finish_ok")
+		runOnce(t, f.runner)
+		return f
+	},
+}
+
+func TestCheckWaits_KeepsAnApprovalWaitPastTheMergeStationWhenThePRConflictsWithItsBase(t *testing.T) {
+	for name, setUp := range approvalHolds {
+		t.Run(name, func(t *testing.T) {
+			// Given G-1 with PR #12 held at approve for person_approval by the case's station, which leads to deploy,
+			// and the PR then conflicting with its base
+			gh := &approvalGitHub{state: "open"}
+			f := setUp(t, gh)
+			before := visitsOf(t, f, 1)
+			gh.mu.Lock()
+			gh.conflicting = true
+			gh.mu.Unlock()
+
+			// When the waits are checked
+			checkWaits(t, f.runner)
+
+			// Then G-1 still waits at approve, with no run settled or started
+			assertAtApprove(t, f)
+			if diff := cmp.Diff(before, visitsOf(t, f, 1)); diff != "" {
+				t.Errorf("visits (-before +after):\n%s", diff)
+			}
+		})
 	}
-	for name, setUp := range tests {
+}
+
+func TestCheckWaits_KeepsAnApprovalWaitPastTheMergeStationWhenATrustedReviewerOpensAThread(t *testing.T) {
+	for name, setUp := range approvalHolds {
 		t.Run(name, func(t *testing.T) {
 			// Given G-1 with PR #12 held at approve for person_approval by the case's station, which leads to deploy,
 			// and alice then posting a COMMENTED review with an open thread
