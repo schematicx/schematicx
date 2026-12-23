@@ -251,7 +251,8 @@ Each unmet condition is one line, and they come in three kinds:
 ### Failure
 
 A station's `max_visits` caps how often a work item may enter it; `end` has no limit. Its visits are the done runs at
-it, counted from the latest Retry of a run that failed with its limit reached. The limit applies where a finish's
+it, counted from the latest Retry of a run that failed with its limit reached, and a finishing run counts its own
+visit, so skips that lead back to its station cannot enter it past the limit. The limit applies where a finish's
 move arrives, after the stations it passes by through their `skip` (see [Skipping a station](#skipping-a-station)): a
 station passed by is not entered. When the station at the end of the skips has reached its `max_visits`, the move stops
 at the last station before it on the way that has not. At a station that waits_for something, the arrival is judged as
@@ -283,8 +284,8 @@ station is no visit, so it does not count toward its `max_visits`. When the skip
 its `max_visits`, the work item stops at the last station on the way that has not, as under [Failure](#failure). A
 settled wait has no run to fail, so when every station on its way is full the work item stays held, and a later check
 moves it once a skip opens the way, for example when a reviewer approves again. A wait that leads back to the station
-holding it is not held up by that station's limit. A review station's
-finish counts as its latest review when the skips after it are judged, so `passed: [<that station>]` sees the pass or
+holding it is not held up by that station's limit, also when that station's skip leads to full stations: it goes on
+with its visit there. A review station's finish counts as its latest review when the skips after it are judged, so `passed: [<that station>]` sees the pass or
 the changes it hands in. A condition that is unmet, would hold, or cannot be read from GitHub lets the station run: an
 extra review is better than a missed one. A spawned agent is never skipped: `spawn` at a station with a `skip` always
 starts its agent.
