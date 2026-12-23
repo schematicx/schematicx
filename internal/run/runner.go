@@ -241,6 +241,9 @@ type Runner struct {
 	Pulls Pulls
 	// Posters post as the config.yaml identity each is named after, for a station whose posts_as names it.
 	Posters map[string]Identity
+	// PostersChecked, when set, must report true before anything is posted as an identity: until then an identity's
+	// login may still turn out to repeat the main login or another identity's, which refuses the start.
+	PostersChecked func() bool
 	// TokenEnvs are the environment variables holding the identities' tokens; no agent's process gets them, as the
 	// engine posts for it.
 	TokenEnvs []string

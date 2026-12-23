@@ -416,6 +416,9 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	if !ok {
 		return refused(fmt.Sprintf("comment_pr cannot post as %s: no such identity is set up.", s.station.PostsAs)), nil
 	}
+	if s.identityUnchecked() {
+		return refused(fmt.Sprintf("comment_pr cannot post as %s yet: %s", s.station.PostsAs, uncheckedIdentities)), nil
+	}
 	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
 	if err != nil {
 		return ToolResult{}, err
@@ -539,6 +542,10 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 		return refused(fmt.Sprintf("answer_thread cannot post as %s: no such identity is set up.",
 			s.station.PostsAs)), nil
 	}
+	if s.identityUnchecked() {
+		return refused(fmt.Sprintf("answer_thread cannot post as %s yet: %s", s.station.PostsAs,
+			uncheckedIdentities)), nil
+	}
 	answered, last, known := alreadyAnswered(thread, body, login)
 	if !known {
 		return refused(fmt.Sprintf("answer_thread could not read %s login from GitHub, so it cannot tell "+
@@ -658,6 +665,14 @@ func (s ToolSet) recordAnswer(ctx context.Context, data CommentData, posted bool
 		return err
 	}
 	return s.runner.addRunEntry(ctx, s.run.ID, workitem.Ref(s.run.Letter, s.run.Number), entry, s.run.spawnAgent())
+}
+
+const uncheckedIdentities = "the identities' GitHub logins are not yet checked to differ from the main login and " +
+	"from each other; call it again later."
+
+// identityUnchecked reports whether the station posts as an identity while the identities' logins are not yet checked.
+func (s ToolSet) identityUnchecked() bool {
+	return s.station.PostsAs != "" && s.runner.PostersChecked != nil && !s.runner.PostersChecked()
 }
 
 // answerer is who answers review threads, its login read from GitHub again and how a refusal names that login: the

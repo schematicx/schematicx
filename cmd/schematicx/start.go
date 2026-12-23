@@ -368,12 +368,15 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	client := newGitHubClient(opts)
 	identities := identityClients(opts, cfg)
 	trust := &laterTrust{}
+	// Set once every identity's login is read and none repeats the main login or another's; until then nothing is
+	// posted as an identity, nobody starts work and no approval counts.
+	var identitiesChecked atomic.Bool
 	runner := &agentrun.Runner{
 		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
 		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
 		Issues: client, IssueReader: client, Labels: client, Pulls: client, SubIssues: client, Trust: trust,
 		CodexCommand: cfg.CodexCommand, MayMerge: cfg.MayMerge, Posters: identityPosters(identities),
-		TokenEnvs: identityTokenEnvs(cfg),
+		TokenEnvs: identityTokenEnvs(cfg), PostersChecked: identitiesChecked.Load,
 	}
 	if err := runner.Recover(ctx); err != nil {
 		_ = listener.Close()
@@ -419,11 +422,11 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 			return
 		}
 		tokenTrust = tokenTrust.WithIdentities(slices.Collect(maps.Values(identities))...)
+		identitiesChecked.Store(checked || len(identities) == 0)
 		if !checked && len(identities) > 0 {
-			// A login read later may still repeat another, so nobody starts work or approves until the check, run
-			// again after each pass, has found every login and no repeat.
-			var verified atomic.Bool
-			tokenTrust = tokenTrust.WithGate(verified.Load)
+			// A login read later may still repeat another, so the check runs again after each pass until it has found
+			// every login and no repeat.
+			tokenTrust = tokenTrust.WithGate(identitiesChecked.Load)
 			afterPass := poller.AfterPass
 			poller.AfterPass = func(ctx context.Context) {
 				if afterPass != nil {
@@ -440,7 +443,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 					refused <- err
 					stopPolling()
 				case checked:
-					verified.Store(true)
+					identitiesChecked.Store(true)
 				}
 			}
 		}

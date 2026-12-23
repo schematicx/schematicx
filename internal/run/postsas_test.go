@@ -201,3 +201,22 @@ func TestCommentPR_KeepsATokenCommandsTokensOutOfTheHistoryAndLog(t *testing.T) 
 		t.Errorf("a token reached the history %s or the log %s", recorded, logs.String())
 	}
 }
+
+func TestCommentPR_RefusesToPostAsAnIdentityBeforeTheIdentitiesLoginsAreChecked(t *testing.T) {
+	// Given a station posting as altair whose PR #12 is open, while the identities' logins are not yet checked
+	gh := &authGitHub{}
+	f := postsAsFixture(t, gh, "altair")
+	f.runner.PostersChecked = func() bool { return false }
+	setPR(t, f, 12)
+
+	// When the agent calls comment_pr
+	answer := commentPRRun(t, f, textArgs(t, "@coderabbitai review"))
+
+	// Then it is refused naming altair and nothing is posted
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "altair") {
+		t.Errorf("answer = %+v, want a refusal naming altair", answer)
+	}
+	if got := gh.authOf(http.MethodPost, "/repos/acme/widgets/issues/12/comments"); len(got) != 0 {
+		t.Errorf("comments posted with %q, want none", got)
+	}
+}

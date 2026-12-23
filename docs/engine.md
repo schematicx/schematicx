@@ -104,8 +104,9 @@ it reads the main token's. An identity's login must differ, ignoring case, from 
 identity's: `start` refuses one that repeats either, naming the identities and the login. It also refuses an identity
 whose token GitHub answers 401, naming the identity and never the token. When GitHub cannot be reached, `start` warns
 on stderr and keeps running; the check runs again after each poll until every login is known, and a repeat found then
-ends the engine with the same refusal. Until the check has passed, no label starts work and no approval meets
-`person_approval`.
+ends the engine with the same refusal. Until the check has passed, no label starts work, no approval meets
+`person_approval`, and `comment_pr` and `answer_thread` refuse to post as an identity, so an agent calls them again
+later; runs that post with the main token go on.
 
 An identity is read like a trusted login but is not a person. Its comments show in `read_pr`, and a review thread
 whose last comment is an identity's unmarked comment needs an answer. A label it adds starts no work and its approval

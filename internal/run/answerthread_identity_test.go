@@ -110,3 +110,22 @@ func TestAnswerThread_RefusesWhenTheIdentityTheStationPostsAsIsNotSetUp(t *testi
 		t.Errorf("replies = %+v, want none", replies)
 	}
 }
+
+func TestAnswerThread_RefusesToPostAsAnIdentityBeforeTheIdentitiesLoginsAreChecked(t *testing.T) {
+	// Given a station posting as altair whose PR #12 has the thread PRRT_1, while the identities' logins are not checked
+	gh := newAnswerThreadGitHub("open", false)
+	f := answerThreadAsAltairFixture(t, gh)
+	f.runner.PostersChecked = func() bool { return false }
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_1
+	answer := answerThreadRun(t, f, threadArgs(t, "PRRT_1", "Renamed it."))
+
+	// Then it is refused naming altair, and nothing is posted
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "altair") {
+		t.Errorf("answer = %+v, want a refusal naming altair", answer)
+	}
+	if replies, _ := gh.posted(); len(replies) != 0 {
+		t.Errorf("replies = %+v, want none", replies)
+	}
+}

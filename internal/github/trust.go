@@ -117,7 +117,7 @@ func NewTokenTrust(ctx context.Context, client *Client, listed []string) *Trust 
 }
 
 // Resolved is t with the token's and the identities' logins read once now, with ctx, so its lookups ask GitHub nothing
-// more; nil for nil. A kept read of the token's login that named no login is read again first, so a failure GitHub has
+// more, while every login an identity's client reads later still counts as the identity's; nil for nil. A kept read of the token's login that named no login is read again first, so a failure GitHub has
 // recovered from does not last. Each identity's login is read from GitHub now, with the token it would send now, so an
 // account its token_command changed to without a 401 counts as the identity's. A login still unknown then stays
 // unknown in it, and so does the identity it belongs to.
@@ -129,9 +129,13 @@ func (t *Trust) Resolved(ctx context.Context) *Trust {
 	if t.freshLogin != nil {
 		login = t.freshLogin
 	}
-	identities := t.identityLogins(ctx, true)
-	resolved := NewTrust(login(ctx), t.listed).WithIdentityLogins(append(identities, t.everyReadIdentityLogin()...)...)
+	resolved := NewTrust(login(ctx), t.listed)
 	resolved.gate = t.gate
+	for i, current := range t.identityLogins(ctx, true) {
+		fixed := func(context.Context) string { return current }
+		resolved.identities = append(resolved.identities,
+			identityLogin{read: fixed, current: fixed, earlier: t.identities[i].earlier})
+	}
 	return resolved
 }
 
