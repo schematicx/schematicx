@@ -443,13 +443,13 @@ func (c *Client) readLoginOfNewToken(ctx context.Context, token, source string) 
 }
 
 // answerWithoutToken is answer with token taken out, as a GraphQL answer's error messages may echo the request's
-// Authorization header and those messages go into errors. No real answer holds the token. A JSON answer is written
-// again first, which undoes escapes such as \u005f that would hide the token from a plain replacement.
+// Authorization header and those messages go into errors. No real answer holds the token. A JSON answer that holds it
+// once escapes such as \u005f are undone is written again first; any other answer is kept as GitHub sent it.
 func answerWithoutToken(answer []byte, token string) []byte {
 	if len(token) < minRedactedToken {
 		return answer
 	}
-	if plain, ok := jsonWithoutEscapes(answer); ok {
+	if plain, ok := jsonWithoutEscapes(answer); ok && bytes.Contains(plain, []byte(token)) {
 		answer = plain
 	}
 	return bytes.ReplaceAll(answer, []byte(token), []byte("[token]"))
@@ -488,6 +488,22 @@ func nextLink(header string) string {
 }
 
 const refusalDetailBytes = 512
+
+const jsonEscapeBytes = 6
+
+var jsonEscape = regexp.MustCompile(`\\u[0-9a-fA-F]{4}|\\["\\/]`)
+
+// withoutJSONEscapes is text with each JSON escape of one character written as that character, so that a token a
+// refusal's JSON body echoes escaped is found by a plain search; other text is kept as GitHub sent it.
+func withoutJSONEscapes(text string) string {
+	return jsonEscape.ReplaceAllStringFunc(text, func(escape string) string {
+		if escape[1] != 'u' {
+			return escape[1:]
+		}
+		r, _ := strconv.ParseUint(escape[2:], 16, 32)
+		return string(rune(r))
+	})
+}
 
 // urlHoldsToken reports whether rawURL may hold token: as written, once percent-decoded, or when it does not decode.
 func urlHoldsToken(rawURL, token string) bool {
@@ -593,8 +609,9 @@ func refusalDetail(body io.Reader, token string) string {
 	if len(token) < minRedactedToken {
 		token = ""
 	}
-	raw, _ := io.ReadAll(io.LimitReader(body, int64(refusalDetailBytes+len(token))))
-	text := string(raw)
+	// An escape such as \u005f writes a byte of the token in up to 6, so the read covers a fully escaped token.
+	raw, _ := io.ReadAll(io.LimitReader(body, int64(refusalDetailBytes+jsonEscapeBytes*len(token))))
+	text := withoutJSONEscapes(string(raw))
 	end := min(len(text), refusalDetailBytes)
 	if token != "" {
 		for from := 0; ; {

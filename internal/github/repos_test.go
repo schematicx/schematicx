@@ -148,6 +148,28 @@ func TestFileAt_AsksForTheRawFileAtTheRefAndAnswersItsContent(t *testing.T) {
 	}
 }
 
+func TestFileAt_AnswersAJSONShapedFileAsGitHubSentIt(t *testing.T) {
+	// Given a fake GitHub whose trunk holds a JSON-shaped .factory/repo.yaml with spacing, a repeated key and an escape,
+	// read with a token long enough to be redacted
+	const file = "{ \"merge\": \"factory\",\n  \"merge\": \"\\u0066actory\" }\n"
+	server := httptest.NewServer(&routedGitHub{routes: map[string]string{
+		"/repos/acme/widgets/contents/.factory/repo.yaml?ref=trunk": file,
+	}})
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("long-token-3f9a1c")}
+
+	// When reading the file at trunk
+	content, found, err := client.FileAt(t.Context(), "acme/widgets", ".factory/repo.yaml", "trunk")
+
+	// Then its content is the bytes GitHub sent
+	if err != nil || !found {
+		t.Fatalf("FileAt = %t, %v; want the file", found, err)
+	}
+	if diff := cmp.Diff(file, content); diff != "" {
+		t.Errorf("content (-want +got):\n%s", diff)
+	}
+}
+
 func TestFileAt_AnswersNotFoundWhenTheRefHasNoSuchFile(t *testing.T) {
 	// Given a fake GitHub without the file
 	client := newRoutedClient(t, &routedGitHub{})

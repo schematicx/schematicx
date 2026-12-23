@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -85,6 +86,58 @@ func TestExchange_KeepsTheTokenOutOfTheErrorWhenGitHubEchoesItInTheBody(t *testi
 				t.Errorf("err = %q, holds the token", err)
 			}
 		})
+	}
+}
+
+func TestExchange_KeepsAJSONEscapedTokenOutOfTheErrorOfARefusal(t *testing.T) {
+	// Given a GitHub that answers 403 with a body echoing the token with its underscores written as \u005f
+	token := "ghs_escaped_token_5d2a"
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /repos/acme/widgets/issues/5/comments", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"refused Bearer ` + strings.ReplaceAll(token, "_", `\u005f`) + `"}`))
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken(token)}
+
+	// When posting a comment on #5
+	err := client.CreateComment(t.Context(), "acme/widgets", 5, "Hello")
+
+	// Then the call fails, and its error holds the token neither as written nor escaped
+	if err == nil {
+		t.Fatal("CreateComment succeeded, want an error")
+	}
+	if strings.Contains(err.Error(), "escaped") {
+		t.Errorf("err = %q, holds the token", err)
+	}
+}
+
+func TestExchange_KeepsAJSONEscapedTokenCrossingTheCutOfTheBodyOutOfTheError(t *testing.T) {
+	// Given a GitHub that answers 403 with 500 bytes of text and then the token fully \u-escaped, crossing the cut
+	token := "ghs_crossing_token_7e31"
+	var escaped strings.Builder
+	for _, r := range token {
+		fmt.Fprintf(&escaped, `\u%04x`, r)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /repos/acme/widgets/issues/5/comments", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"` + strings.Repeat("x", 400) + escaped.String() + `"}`))
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken(token)}
+
+	// When posting a comment on #5
+	err := client.CreateComment(t.Context(), "acme/widgets", 5, "Hello")
+
+	// Then the error holds no escaped part of the token, nor the token
+	if err == nil {
+		t.Fatal("CreateComment succeeded, want an error")
+	}
+	if strings.Contains(err.Error(), `\u0067\u0068\u0073`) || strings.Contains(err.Error(), "crossing") {
+		t.Errorf("err = %q, holds part of the token", err)
 	}
 }
 
