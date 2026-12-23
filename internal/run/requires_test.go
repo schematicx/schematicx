@@ -18,9 +18,9 @@ type keptReview struct {
 	identity, verdict, commit string
 }
 
-// keepReviews stores each review as posted by its own earlier run of G-1 at station, oldest first and each a minute
-// after the one before, and leaves G-1 queued at station.
-func keepReviews(t *testing.T, f fixture, station string, reviews ...keptReview) {
+// keepReviews stores each review as posted by its own earlier run of G-1 at check, oldest first and each a minute
+// after the one before, and leaves G-1 queued at check.
+func keepReviews(t *testing.T, f fixture, reviews ...keptReview) {
 	t.Helper()
 	for i, r := range reviews {
 		at := now.Add(time.Duration(i-len(reviews)) * time.Minute)
@@ -47,7 +47,7 @@ func keepReviews(t *testing.T, f fixture, station string, reviews ...keptReview)
 		if err != nil {
 			t.Fatal(err)
 		}
-		finish := run.Finish{Summary: "Reviewed.", Short: "reviewed", Next: station}
+		finish := run.Finish{Summary: "Reviewed.", Short: "reviewed", Next: "check"}
 		if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, run.WaitStation{}, at); err != nil {
 			t.Fatalf("finish run %d: %v", i, err)
 		}
@@ -77,7 +77,7 @@ func TestFinish_RefusesAnExitWhoseApprovalIsMissingNamingOnlyTheMissingIdentity(
 	// an agent that finishes with done, then stops
 	f := newFixture(t, "")
 	requiringStations(t, f, "altair", "polaris")
-	keepReviews(t, f, "check", keptReview{"altair", "approve", "aaa"})
+	keepReviews(t, f, keptReview{"altair", "approve", "aaa"})
 	out := filepath.Join(t.TempDir(), "answer")
 	scriptedClaude(t, `finish '{"outcome":"done","summary":"Did it.","short":"did it"}' '`+out+"'")
 
@@ -158,7 +158,7 @@ func TestFinish_KeepsAnApprovalOnAnEarlierCommitAfterThePRMoved(t *testing.T) {
 	// commit aaa and a later review by vega on the new head bbb, and an agent that finishes
 	f := newFixture(t, "")
 	singleExitToMerge(t, f)
-	keepReviews(t, f, "check", keptReview{"altair", "approve", "aaa"}, keptReview{"vega", "comment", "bbb"})
+	keepReviews(t, f, keptReview{"altair", "approve", "aaa"}, keptReview{"vega", "comment", "bbb"})
 	scriptedClaude(t, "finish_ok", "finish_ok")
 
 	// When the runner runs once
@@ -181,7 +181,7 @@ func TestFinish_RefusesAnExitOnceTheApproverLaterRequestedChanges(t *testing.T) 
 	// then its request_changes on bbb kept, and an agent that finishes, then stops
 	f := newFixture(t, "")
 	singleExitToMerge(t, f)
-	keepReviews(t, f, "check", keptReview{"altair", "approve", "aaa"}, keptReview{"altair", "request_changes", "bbb"})
+	keepReviews(t, f, keptReview{"altair", "approve", "aaa"}, keptReview{"altair", "request_changes", "bbb"})
 	out := filepath.Join(t.TempDir(), "answer")
 	scriptedClaude(t, `finish '`+`{"summary":"Did it.","short":"did it"}`+`' '`+out+"'")
 
