@@ -65,7 +65,7 @@ The prompt.
 |---|---|
 | `starts_on` | Makes this a starting station. `label`: an open issue with this label and `factory:<key>` starts a work item here. `schedule`: each tick starts one, on every repo or those in `repos`. `manual`: a person can start one from the page. |
 | `tools` | The tools the agent may use. `Read`, `Grep` and `Glob` are always given, as are `report` and `finish`. A tool's settings follow it as a map. |
-| `next` | Where the work item goes when the agent finishes: a station name, `end`, or a map from outcome to station. With a map, the agent names its outcome when it calls `finish`. |
+| `next` | Where the work item goes when the agent finishes: one exit, or a map from outcome to exit. With a map, the agent names its outcome when it calls `finish`. An exit is a station name, `end`, or `{to, requires}`, which also sets the conditions that must hold before the work item leaves through it (see [Exits and conditions](#exits-and-conditions)). |
 | `waits_for` | After the agent finishes, wait for this before following `next`: `pr_merged`, `person_approval` or `person_reply`. `spec_pr_merged` and `spec_pr_approved` are not implemented yet, and `check` refuses them. |
 | `spawns` | Stations this station's agent may start helper agents at, and wait for: the agent gets the `spawn` and `wait` tools. They come only from `spawns`, so `check` refuses `spawn` or `wait` listed under `tools`. `check` also refuses a station that spawns itself, a target that is not a station of the factory, a target that is a wait station (it has no agent), a target listed twice, and `spawns` on a wait station. |
 | `context` | `fresh` (default): every visit starts a new agent session. `resume`: when the work item comes back to this station, its last session continues. |
@@ -76,6 +76,64 @@ The prompt.
 | `max_visits` | How many times one work item may enter this station. |
 
 **Station kinds.** An agent station has a prompt: an agent runs there, and it may have any of the keys above, `waits_for` included, in which case the wait comes after the agent finishes. A wait station has `waits_for` and no prompt (front matter only): no agent runs there, the work item only waits. So a wait station has exactly one `next`, a station name or `end`, never an outcome map, and no `tools`, `starts_on`, `model`, `provider` or `spawns`; `check` refuses each of these naming its key.
+
+### Exits and conditions
+
+An exit is written either as the station it leads to or as a map with `to`, that station, and `requires`, what must hold before a work item leaves through it. Both forms work for the single exit under `next:` and for each outcome, and the two can be mixed in one map:
+
+```yaml
+# review.md: the single exit
+next:
+  to: merge
+  requires:
+    approved: [altair]
+
+# merge.md: one exit per outcome
+next:
+  merged:
+    to: end
+    requires:
+      approved: [coderabbit, person]
+      passed: [review]
+      threads_answered: true
+      checks_passed: true
+  conflict: build
+  check_failed: build
+```
+
+| Condition | Met when |
+|---|---|
+| `approved` | Each name approved. An identity (from `identities` in `config.yaml`) is met when its latest `approve` or `request_changes` review on the work item, as the engine recorded it with `review_pr`, is `approve`, on any commit. An outside reviewer (`outside_reviewers`) is met by its login's latest verdict on GitHub, and `person` by the latest verdicts of the trusted people (see [Outside reviewers and the person](#outside-reviewers-and-the-person)). |
+| `passed` | Each named review station's latest finished review, on the main line or spawned, passed: it recorded the PR head it read. The PR may have moved on since. |
+| `threads_answered` | No unresolved review thread on the PR has, as its last comment, one by a trusted login other than the token's own that is not the factory's own comment. |
+| `checks_passed` | Every check run on the PR's head concluded `success`, `neutral` or `skipped`, every commit status is `success`, and none still runs. Any other conclusion, such as `stale` or `cancelled`, counts as failed. |
+
+`requires: {}` sets no conditions, which is the same as a plain station name, except at a merge station's exit to `end`, which must state its conditions.
+
+`finish` judges the conditions of the exit the agent chose before it moves the work item, and `merge_pr` judges those of the merge station's exit to `end` before it merges (see [Exits and conditions](engine.md#exits-and-conditions) in engine.md). An unmet condition is one of two kinds:
+
+- **Refused:** an identity that has not approved or requested changes, a review station that did not pass, a thread to answer, a failed check, changes requested on the PR's head by an outside reviewer or the person, or GitHub that cannot be read. `finish` is refused naming each, with the station's other outcomes, so the agent picks another exit or fixes what it can; `merge_pr` refuses the merge.
+- **Held:** when nothing is refused, checks still running hold the work item for `pr_settled`, and approvals on GitHub from outside reviewers or the person not given yet hold it for `github_approvals`. No agent runs while it is held; once the wait is over, the station's agent runs again and calls `finish` or `merge_pr` again.
+
+`check` refuses, naming the key:
+
+- a key in an exit other than `to` and `requires`, and one under `requires` other than the four conditions: `unknown key`, as at `next.merged.when` or `next.merged.requires.foo`;
+- an exit written as a map without `to`: `an exit written as a map needs to: the station it leads to`;
+- a `to` that names no station of the factory, as for a plain station name;
+- a `passed` name that is no station of the factory, or a station that is not a review station (an agent station that lists `read_pr` and none of `Edit`, `Write` and `Bash`);
+- an `approved` name that is neither `person` nor an identity or outside reviewer `config.yaml` names. `check` reads this only with `--home`; `start` and a reload always do, and a reload keeps the last good definition.
+
+**The merge station's exit to end.** The exit to `end` of the station that lists `merge_pr` must have `requires`, as `merge_pr` has no conditions of its own beyond who merges and whether GitHub can merge (see `merge_pr` under "Pull request tools"); `requires: {}` states there are none. Without the key, `check` refuses the station under `next` (or `next.<outcome>`) with the three conditions that come closest to `merge_pr`'s old rules, ready to paste, `passed` naming the factory's review station (`review` when it has none):
+
+```
+the exit to end of a merge station needs requires, the conditions that must hold before it merges (requires: {} for none). The conditions closest to the built-in rules, ready to paste:
+next:
+  to: end
+  requires:
+    passed: [review]
+    threads_answered: true
+    checks_passed: true
+```
 
 ## Schedules
 
@@ -107,7 +165,7 @@ The engine works these out, so a station never states them:
 
 - **Workspace:** a station with `Edit`, `Write` or `Bash` runs in its own worktree. Any other station gets a read-only checkout, of the PR branch when there is one.
 - **Checks before `finish`:** `open_pr` needs an open or merged PR, `open_spec_pr` a spec PR, `push_branch` a pushed branch, `create_subissue` at least one sub-issue, `start_subissue` all sub-issues done.
-- **The merge station** is the one with `merge_pr`. When a person must approve, the wait comes before it. Its exit to `end` must have `requires`, written as `{to: end, requires: {…}}`, and `requires: {}` means no conditions. When the key is left out, the definition is refused with the conditions closest to the built-in rules, ready to paste: `passed` naming the factory's review station (`review` when it has none), `threads_answered: true` and `checks_passed: true`.
+- **The merge station** is the one with `merge_pr`. When a person must approve, the wait comes before it. Its exit to `end` must have `requires` (see [The merge station's exit to end](#exits-and-conditions)).
 - **A review station** is an agent station with `read_pr` and none of `Edit`, `Write` and `Bash`: it reads the PR and cannot change it. When it also lists `merge_pr`, only its spawned runs count as reviews: a run on the main line there merges, or is held for its merge, and approves no head.
 
 ## Tool settings
@@ -139,6 +197,18 @@ An identity's login (see [Identities](engine.md#identities)) is read like a trus
 # config.yaml
 trusted_logins: [alice, bob]
 ```
+
+### Outside reviewers and the person
+
+Reviewers outside the factory, such as CodeRabbit, approve on GitHub rather than through `review_pr`. `outside_reviewers` in the home's `config.yaml` names each by its GitHub login, so an exit's `requires.approved` may name it:
+
+```yaml
+# config.yaml
+outside_reviewers:
+  coderabbit: coderabbitai[bot]
+```
+
+An outside reviewer is met by its login's latest approving or requesting-changes review, on any commit. `person` in `approved` stands for a person: it is met by the latest verdicts of the logins that may start work (the token's login and `trusted_logins`) other than the token's own and the outside reviewers'. For both, a review GitHub dismissed counts as the latest verdict and approves nothing, and changes requested on an older commit count as an approval not given yet. `config.yaml` is refused naming the name when an outside reviewer has an empty login, when a name is both an identity and an outside reviewer, and when `person` is an identity's or an outside reviewer's name.
 
 ## Who merges
 
@@ -242,19 +312,24 @@ The prompt that writes the description of each PR the factory opens. Optional: w
 
 ## Outcomes
 
-When an agent names an outcome `next` doesn't list, `finish` is refused with the valid ones. Close matches (case, quotes, trailing punctuation) are accepted. After two refusals the run stops, and a person can retry it from the page.
+When an agent names an outcome `next` doesn't list, `finish` is refused with the valid ones. Close matches (case, quotes, trailing punctuation) are accepted. After two refusals the run stops, and a person can retry it from the page. Each outcome's exit may have its own `requires` (see [Exits and conditions](#exits-and-conditions)); a refusal for unmet conditions lists the station's other outcomes and does not count toward the two.
 
 ## Example: the feature factory
 
 - `triage`: `xs` and `s` go to `build`, `m` to `plan`, `l` and `xl` to `spec`.
 - `spec` waits for its PR to merge, then `plan`, then `build`. (`spec_pr_merged` is not implemented yet, so `check` refuses this station today.)
 - `build` goes to `review`. `review`: `pass` goes to `merge`, `changes` back to `build`.
-- `merge`: `merged` goes to the end, `conflict`, `check_failed` and `threads_open` back to `build`. A work item held at `merge`
-  for a person's approval comes back to `merge` when its PR gets a conflict with its base, so `merge_pr` refuses it and
-  the agent chooses `conflict`.
+- `merge`: `merged` goes to the end once `review` passed, CodeRabbit and a person approved on GitHub, the review threads
+  are answered and the checks passed; `conflict`, `check_failed` and `threads_open` go back to `build`. A work item held
+  at `merge` for a person's approval comes back to `merge` when its PR gets a conflict with its base, so `merge_pr`
+  refuses it and the agent chooses `conflict`. A commit pushed after the review does not stop the merge by itself.
 
 
 ```yaml
+# config.yaml
+outside_reviewers:
+  coderabbit: coderabbitai[bot]
+
 # factory.yaml
 model: claude-opus-5-5
 
@@ -291,7 +366,17 @@ next: { pass: merge, changes: build }
 # merge.md
 tools: [merge_pr]
 model: claude-sonnet-5-5
-next: { merged: end, conflict: build, check_failed: build, threads_open: build }
+next:
+  merged:
+    to: end
+    requires:
+      approved: [coderabbit, person]
+      passed: [review]
+      threads_answered: true
+      checks_passed: true
+  conflict: build
+  check_failed: build
+  threads_open: build
 ```
 
 When review asks for changes, the work item goes back to build, which resumes its session and so remembers what it built and why.
