@@ -56,7 +56,7 @@ func savingServer(t *testing.T) (*httptest.Server, string, *workitem.Poller, *ht
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	repos := []string{"acme/widgets"}
-	def, err := definition.NewHolder(dir, repos, logger)
+	def, err := definition.NewHolder(dir, repos, nil, logger)
 	if err != nil {
 		t.Fatalf("NewHolder: %v", err)
 	}

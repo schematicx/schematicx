@@ -54,6 +54,7 @@ spawns: [implement]
 context: resume
 model: claude-sonnet-5-5
 provider: claude
+posts_as: altair
 time_limit: 2h
 max_visits: 3
 ---
@@ -70,6 +71,7 @@ The prompt.
 | `context` | `fresh` (default): every visit starts a new agent session. `resume`: when the work item comes back to this station, its last session continues. |
 | `model` | Overrides the factory's model. It goes to whichever CLI the station runs on as `--model`. |
 | `provider` | The CLI the agent runs on: `claude` (default) or `codex`. A codex station's `tools` list is not passed to codex, which runs read-only, so `check` refuses a codex station that lists `Edit`, `Write` or `Bash`, and any value other than `claude` or `codex`, an empty one included: leave the key out for the default. |
+| `posts_as` | The identity, from `identities` in the home's `config.yaml`, whose token posts the station's `comment_pr` comments, so two reviewer stations can be told apart on GitHub. Every other GitHub call keeps the main token. Left out, the station posts with the main token. `check` without a home does not read it; `start` and a reload refuse a `posts_as` naming an identity `config.yaml` does not have, naming the station and the identity. See [Identities](engine.md#identities). |
 | `time_limit` | How long one run may take, such as `90m` or `2h`. Default `1h`. |
 | `max_visits` | How many times one work item may enter this station. |
 

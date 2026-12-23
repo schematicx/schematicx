@@ -14,9 +14,10 @@ import (
 // Holder is the current definition of a folder, safe for concurrent use. It keeps the last good definition when a
 // reload finds problems.
 type Holder struct {
-	dir    string
-	served []string
-	logger *slog.Logger
+	dir        string
+	served     []string
+	identities []string
+	logger     *slog.Logger
 
 	current atomic.Pointer[Definition]
 	// mu serialises reloads, so a slower read never replaces a newer one.
@@ -24,10 +25,11 @@ type Holder struct {
 	fingerprint string
 }
 
-// NewHolder reads dir with Read and CheckRepos against served, the GitHub owner/repo of each served repository, and
-// holds the result; it returns the error of either when the definition does not load. Reloads log through logger.
-func NewHolder(dir string, served []string, logger *slog.Logger) (*Holder, error) {
-	h := &Holder{dir: dir, served: served, logger: logger}
+// NewHolder reads dir with Read, CheckRepos against served, the GitHub owner/repo of each served repository, and
+// CheckIdentities against identities, the identity names config.yaml gives, and holds the result; it returns the error
+// of any of them when the definition does not load. Reloads log through logger.
+func NewHolder(dir string, served, identities []string, logger *slog.Logger) (*Holder, error) {
+	h := &Holder{dir: dir, served: served, identities: identities, logger: logger}
 	fingerprint, fingerprintErr := Fingerprint(dir)
 	def, err := h.read()
 	if err != nil {
@@ -101,6 +103,9 @@ func (h *Holder) read() (Definition, error) {
 		return Definition{}, err
 	}
 	if problems := CheckRepos(def, h.served); len(problems) > 0 {
+		return Definition{}, problems
+	}
+	if problems := CheckIdentities(def, h.identities); len(problems) > 0 {
 		return Definition{}, problems
 	}
 	return def, nil

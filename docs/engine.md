@@ -56,6 +56,30 @@ Schematicx never handles provider credentials:
 - A new provider adds one page under [docs/providers/](providers/README.md), the way [claude.md](providers/claude.md)
   does, and a link to that page in [docs/providers/README.md](providers/README.md).
 
+## Identities
+
+Everything the factory posts on GitHub comes from the main token, unless a station's `posts_as` names an identity.
+The home's `config.yaml` names each identity and where its token comes from:
+
+```yaml
+# config.yaml
+identities:
+  altair:
+    token_env: ALTAIR_GITHUB_TOKEN
+  vega:
+    token_env: VEGA_GITHUB_TOKEN
+```
+
+`token_env` is the environment variable that holds the identity's token, read at each request and trimmed; an unset
+or blank variable fails the request naming the variable. An identity gives exactly one token source: `config.yaml`
+is refused naming the identity when it gives both `token_env` and `token_command`, or neither, and when
+`token_command` is an empty list. `token_command` is not implemented yet.
+
+A station with `posts_as: altair` posts its `comment_pr` comments with altair's token. Everything else it does keeps
+the main token: reading the pull request, opening, pushing and merging it, labels, issues, sub-issues and
+`answer_thread`. A station without `posts_as` posts with the main token. `start` refuses a definition whose
+`posts_as` names an identity `config.yaml` does not have, and a reload with one keeps the last good definition.
+
 ## Running a codex station
 
 A station with `provider: codex` runs OpenAI's Codex CLI instead of `claude`, read-only. There is no fallback: when
