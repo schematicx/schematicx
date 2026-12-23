@@ -295,6 +295,10 @@ func freshLogin(ctx context.Context, client *github.Client) (string, error) {
 	return client.Login(ctx)
 }
 
+func identityNames(cfg config.Config) []string {
+	return slices.Sorted(maps.Keys(cfg.Identities))
+}
+
 func servedRepos(cfg config.Config) []string {
 	served := make([]string, len(cfg.Repos))
 	for i, repo := range cfg.Repos {
@@ -322,7 +326,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	def, err := definition.NewHolder(cfg.Definition, servedRepos(cfg), slices.Sorted(maps.Keys(cfg.Identities)), logger)
+	def, err := definition.NewHolder(cfg.Definition, servedRepos(cfg), identityNames(cfg), logger)
 	if err != nil {
 		printDefinitionError(stderr, cfg.Definition, err)
 		return 2
@@ -379,7 +383,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	}
 	workItems := workItemsSettings(cfg, def)
 	workItems.Pulls = client
-	workItems.Editor = factoryedit.New(cfg.Definition, servedRepos(cfg), "", client)
+	workItems.Editor = factoryedit.New(cfg.Definition, servedRepos(cfg), identityNames(cfg), "", client)
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	server := &http.Server{
 		Handler: httpapi.New(logger, s, events, listener.Addr().String(), cfg.SessionIdleDays, time.Now,

@@ -149,7 +149,7 @@ func newPullRequestEditServerWith(t *testing.T, tweak func(*httpapi.WorkItems)) 
 	}
 	workItems := testWorkItems
 	workItems.Definition = holder
-	workItems.Editor = factoryedit.New(dir, testWorkItems.Repos, tempRoot, client)
+	workItems.Editor = factoryedit.New(dir, testWorkItems.Repos, nil, tempRoot, client)
 	tweak(&workItems)
 	return pullRequestEditFixture{
 		editFixture: editFixture{fixture: newServerWith(t, workItems), dir: dir, tempRoot: tempRoot, definition: holder},

@@ -44,7 +44,7 @@ func copyFullExample(t *testing.T) string {
 func newStationsServer(t *testing.T, dir string) fixture {
 	t.Helper()
 	workItems := testWorkItems
-	workItems.Editor = factoryedit.New(dir, nil, "", nil)
+	workItems.Editor = factoryedit.New(dir, nil, nil, "", nil)
 	// The full example as loaded; dir may hold files the loader refuses, which the editor still lists.
 	def, err := definition.Read(filepath.Join("..", "..", "examples", "full"))
 	if err != nil {
