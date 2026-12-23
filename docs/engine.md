@@ -251,14 +251,17 @@ Each unmet condition is one line, and they come in three kinds:
 ### Failure
 
 A station's `max_visits` caps how often a work item may enter it; `end` has no limit. Its visits are the done runs at
-it, counted from the latest Retry of a run that failed with its limit reached. The limit applies to the station a
-finish arrives at, after any stations it passes by through their `skip` (see [Skipping a station](#skipping-a-station)):
-a station passed by is not entered. When the chosen exit arrives at a station that has reached its `max_visits`:
+it, counted from the latest Retry of a run that failed with its limit reached. The limit applies where a finish's
+move arrives, after the stations it passes by through their `skip` (see [Skipping a station](#skipping-a-station)): a
+station passed by is not entered. When the station at the end of the skips has reached its `max_visits`, the move stops
+at the last station before it on the way that has not. At a station that waits_for something, the arrival is judged as
+of the finish, and judged again when the wait settles. When every station on the chosen outcome's way has reached its
+`max_visits`:
 
-- while another exit of the station (another outcome's station, or `end`) arrives at one that has not, finish is refused with an error
-  naming the full station and telling the agent to choose another exit; the run keeps running;
-- when every exit has, the run fails with the reason `<Station> limit reached` and the work item does not move. A Retry
-  reruns the agent with a fresh allowance for that station.
+- while another outcome of the station arrives at a station that has not, finish is refused with an error naming the
+  full station and telling the agent to choose another outcome; the run keeps running;
+- when every outcome's way has, the run fails with the reason `<Station> limit reached` and the work item does not
+  move. A Retry reruns the agent with a fresh allowance for that station.
 
 The work item's event stream sends the done entry, then `{"type":"moved","seq":n,"station":"review","number":1}` for a
 move, and stays open for the next visit's entries. It ends after the status `done` at `end`, or `failed`.
@@ -275,11 +278,13 @@ as for any move into one (see [Wait stations](#wait-stations)).
 
 The whole move is one change: the finishing run's done entry, or the held run's event entry for a settled wait, then a
 `skipped` event entry naming each station passed over, in order, then the move to where the chain ends. A skipped
-station is no visit, so it does not count toward its `max_visits`. A skip whose `to` has reached its own
-`max_visits` is not taken: the station runs. A review station's finish counts as its latest review when the skips
-after it are judged, so `passed: [<that station>]` sees the pass or the changes it hands in. A condition that is unmet, would hold, or cannot be
-read from GitHub lets the station run: an extra review is better than a missed one. A spawned agent is never skipped:
-`spawn` at a station with a `skip` always starts its agent.
+station is no visit, so it does not count toward its `max_visits`. When the skips end at a station that has reached
+its `max_visits`, the work item stops at the last station on the way that has not, as under [Failure](#failure); a
+settled wait has no run to fail, so when every station on its way is full it moves on regardless. A review station's
+finish counts as its latest review when the skips after it are judged, so `passed: [<that station>]` sees the pass or
+the changes it hands in. A condition that is unmet, would hold, or cannot be read from GitHub lets the station run: an
+extra review is better than a missed one. A spawned agent is never skipped: `spawn` at a station with a `skip` always
+starts its agent.
 
 Two reviewers in a row, each passed over once it has approved:
 

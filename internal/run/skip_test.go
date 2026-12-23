@@ -441,3 +441,98 @@ func TestFinish_RunsAStationWhoseSkipRequiresAPassWhenTheFinishingReviewFindsCha
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 }
+
+func TestFinish_FollowsTheSkipOfAStationThatHasReachedItsMaxVisits(t *testing.T) {
+	// Given G-1 at build of build → review-altair → review-polaris (max_visits 1, run twice) → ship, each review
+	// skipped when its reviewer approved, with both approves kept, and agents that finish
+	f := newFixture(t, "")
+	altair := station("review-altair", to("review-polaris"))
+	altair.Skip = &definition.Skip{When: &definition.Requires{Approved: []string{"altair"}}, To: "review-polaris"}
+	polaris := station("review-polaris", to("ship"))
+	polaris.Skip = &definition.Skip{When: &definition.Requires{Approved: []string{"polaris"}}, To: "ship"}
+	polaris.MaxVisits = 1
+	withStations(t, f, station("build", to("review-altair")), altair, polaris, station("ship", to(run.End)))
+	setStation(t, f, "review-polaris")
+	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"}, keptReview{"polaris", "approve", "aaa"})
+	scriptedClaude(t, "finish_ok", "finish_ok", "finish_ok")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then build's finish passed both reviews by, on to ship
+	want := []visit{
+		{Station: "build", Number: 1, Status: run.Done, Next: "review-altair"},
+		{Station: "ship", Number: 1, Status: run.Done, Next: run.End},
+	}
+	if diff := cmp.Diff(want, mainRuns(t, f, 2)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+	buildRun := runsOfG1(t, f)[2].ID
+	if diff := cmp.Diff([]string{"review-altair", "review-polaris"}, skippedStations(t, f, buildRun)); diff != "" {
+		t.Errorf("skipped entries of the build run (-want +got):\n%s", diff)
+	}
+}
+
+func TestFinish_RefusesAnOutcomeIntoAFullStationWhileAnotherOutcomeToItIsSkippedPast(t *testing.T) {
+	// Given G-1 at review, whose pass and changes both lead to check (max_visits 1), skipped on to ship when review
+	// passed; a review that finds changes, check, and ship sending G-1 back; then a review that tries changes, which
+	// would enter check a second time, and passes after the refusal
+	f := newFixture(t, "")
+	skippedCheck(t, f)
+	f.runner.Definition.Current().Factories[0].Stations[0].MaxVisits = 1
+	setStation(t, f, "review")
+	scriptedClaude(t, finishWith("changes"), "finish_ok", finishWith("back"),
+		finishWith("changes")+"\ntool read_pr '{}'\nfinish '"+passArgs+"'", finishWith("done"))
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the second review's changes were refused rather than failing the run, and its pass went past check to ship
+	want := []visit{
+		{Station: "review", Number: 1, Status: run.Done, Outcome: "changes", Next: "check"},
+		{Station: "check", Number: 1, Status: run.Done, Next: "ship"},
+		{Station: "ship", Number: 1, Status: run.Done, Outcome: "back", Next: "review"},
+		{Station: "review", Number: 2, Status: run.Done, Outcome: "pass", Next: "check"},
+		{Station: "ship", Number: 2, Status: run.Done, Outcome: "done", Next: run.End},
+	}
+	if diff := cmp.Diff(want, mainRuns(t, f, 0)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+}
+
+func TestFinish_HoldsAtAWaitingStationWhoseOnlyExitIsFullButSkippedPast(t *testing.T) {
+	// Given G-1 at review, which waits for pr_merged and leads to review-altair (max_visits 1, run once), skipped on
+	// to review-polaris when altair approved, with altair's approve kept, PR #12 open, and an agent that finishes
+	f := newFixture(t, "")
+	review := station("review", to("review-altair"))
+	review.WaitsFor = run.WaitPRMerged
+	altair := station("review-altair", to("review-polaris"))
+	altair.Skip = &definition.Skip{When: &definition.Requires{Approved: []string{"altair"}}, To: "review-polaris"}
+	altair.MaxVisits = 1
+	withStations(t, f, review, altair, station("review-polaris", to(run.End)))
+	setStation(t, f, "review-altair")
+	keepReviewsAt(t, f, "review", keptReview{"altair", "approve", "aaa"})
+	setPR(t, f, 12)
+	gh := &prGitHub{}
+	gh.set("open", false, 0)
+	f.runner.Pulls = githubClient(t, gh)
+	scriptedClaude(t, "finish_ok")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the review run ended done and G-1 is held at review, waiting for its PR to merge
+	want := []visit{{Station: "review", Number: 1, Status: run.Done, Next: "review-altair"}}
+	if diff := cmp.Diff(want, mainRuns(t, f, 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+	if d := detail(t, f.store); d.Item.Station != "review" || d.WaitFor != run.WaitPRMerged {
+		t.Errorf("G-1 at %q waiting for %q, want review waiting for pr_merged", d.Item.Station, d.WaitFor)
+	}
+}

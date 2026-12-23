@@ -360,9 +360,14 @@ func (r *Runner) settle(ctx context.Context, w Wait, data EventData) error {
 		return fmt.Errorf("settle wait of %s: %w", w.Item.Ref(), err)
 	}
 	// Outside lockRef, as judging a skip may read GitHub.
-	to, err := r.moveToolSet(w.Item, w.RunID).arrival(ctx, w.Next)
+	to, full, err := r.moveToolSet(w.Item, w.RunID).arrival(ctx, w.Next)
 	if err != nil {
 		return fmt.Errorf("settle wait of %s: %w", w.Item.Ref(), err)
+	}
+	if full {
+		// A settled wait has no agent to choose another exit and no run to fail, so it moves on regardless.
+		r.Logger.Warn("a settled wait moves a work item to a station at its max_visits", "work_item", w.Item.Ref(),
+			"station", to.Station)
 	}
 	if err := r.settleLocked(ctx, w, entry, to, at); err != nil {
 		return err

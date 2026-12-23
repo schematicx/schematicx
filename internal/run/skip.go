@@ -25,12 +25,9 @@ func (r *Runner) moveToolSet(w workitem.WorkItem, runID int64) ToolSet {
 }
 
 // finishArrival is where a finish with outcome toward next takes the work item, its own review counted as the latest
-// of its station. A station that waits_for something holds the work item instead, and its settled wait judges the
-// skips of next then.
-func (s ToolSet) finishArrival(ctx context.Context, outcome, next string) (Arrival, error) {
-	if s.station.WaitsFor != "" && next != s.station.Name {
-		return Arrival{Station: next}, nil
-	}
+// of its station, and whether every station on the way has reached its max_visits. A station that waits_for something
+// holds the work item instead, and its settled wait judges the skips of next again then.
+func (s ToolSet) finishArrival(ctx context.Context, outcome, next string) (to Arrival, full bool, err error) {
 	judge := s
 	if s.station.IsReviewStation() && !s.station.Merges() {
 		judge.pending = &pendingReview{station: s.station.Name, passes: s.approvesHead(outcome, next)}
@@ -40,30 +37,46 @@ func (s ToolSet) finishArrival(ctx context.Context, outcome, next string) (Arriv
 
 // arrival is where a move of s's work item by s's run into station takes it: past each station whose skip conditions
 // all hold for that run, judged as the station's exit conditions are, on to that skip's target, whose own skip is
-// judged next. A station already passed over stops the chain there, so skips that lead in a circle cannot loop.
-func (s ToolSet) arrival(ctx context.Context, station string) (Arrival, error) {
+// judged next. A station already passed over stops the chain there, so skips that lead in a circle cannot loop. When
+// the chain's last station has reached its max_visits, the move stops at the last station before it that has not, and
+// full reports that none on the chain is open, the move then going to the last. The error is only a failing store.
+func (s ToolSet) arrival(ctx context.Context, station string) (to Arrival, full bool, err error) {
+	chain := []string{station}
 	var skipped []Entry
-	var passed []string
-	for station != End && !slices.Contains(passed, station) {
-		to, ok := s.skipTo(ctx, station)
+	for station != End && !slices.Contains(chain[:len(chain)-1], station) {
+		next, ok := s.skipTo(ctx, station)
 		if !ok {
 			break
 		}
 		at := s.runner.now()
 		entry, err := NewEntry(KindEvent, EventData{Event: EventSkipped, At: formatTime(at), Station: station}, at)
 		if err != nil {
-			return Arrival{}, fmt.Errorf("skip %s for %s: %w", station, workitem.Ref(s.run.Letter, s.run.Number), err)
+			return Arrival{}, false, fmt.Errorf("skip %s for %s: %w", station, workitem.Ref(s.run.Letter, s.run.Number), err)
 		}
 		skipped = append(skipped, entry)
-		passed = append(passed, station)
-		station = to
+		station = next
+		chain = append(chain, station)
 	}
-	return Arrival{Station: station, Wait: s.runner.waitStation(s.run.Factory, station), Skipped: skipped}, nil
+	stop := len(chain) - 1
+	for ; stop >= 0; stop-- {
+		_, stationFull, err := s.full(ctx, chain[stop])
+		if err != nil {
+			return Arrival{}, false, err
+		}
+		if !stationFull {
+			break
+		}
+	}
+	if full = stop < 0; full {
+		stop = len(chain) - 1
+	}
+	station = chain[stop]
+	return Arrival{Station: station, Wait: s.runner.waitStation(s.run.Factory, station), Skipped: skipped[:stop]}, full,
+		nil
 }
 
-// skipTo is the station station's skip leads to, when its conditions all hold for s's run now and that station has
-// not reached its max_visits. A condition that fails to be judged, does not hold or still waits on GitHub, or a full
-// target, lets the station run.
+// skipTo is the station station's skip leads to, when its conditions all hold for s's run now. A condition that fails
+// to be judged, does not hold or still waits on GitHub lets the station run.
 func (s ToolSet) skipTo(ctx context.Context, station string) (string, bool) {
 	_, st, found := s.runner.findStation(s.run.Factory, station)
 	if !found || st.Skip == nil || st.Skip.When == nil {
@@ -78,10 +91,6 @@ func (s ToolSet) skipTo(ctx context.Context, station string) (string, bool) {
 	if err == nil {
 		unmet, hold, err = judge.requiresOn(ctx, st.Skip.When, pr)
 	}
-	var full bool
-	if err == nil && len(unmet) == 0 && hold.waitFor == "" {
-		_, full, err = s.full(ctx, st.Skip.To)
-	}
 	switch {
 	case err != nil:
 		log.Error("judge the skip conditions of a station; the station runs", "err", err)
@@ -91,9 +100,6 @@ func (s ToolSet) skipTo(ctx context.Context, station string) (string, bool) {
 		return "", false
 	case hold.waitFor != "":
 		log.Info("the skip conditions of the station wait for GitHub; the station runs", "why", hold.why)
-		return "", false
-	case full:
-		log.Info("the station a skip leads to has reached its max_visits; the station runs", "to", st.Skip.To)
 		return "", false
 	}
 	return st.Skip.To, true

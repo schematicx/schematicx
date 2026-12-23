@@ -270,11 +270,11 @@ func callFinish(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		}
 		return s.holdForRequires(ctx, hold, outcome), nil
 	}
-	to, err := s.finishArrival(ctx, outcome, next)
+	to, full, err := s.finishArrival(ctx, outcome, next)
 	if err != nil {
 		return ToolResult{}, err
 	}
-	if result, limited, err := limitResult(ctx, s, box, outcome, to.Station); err != nil || limited {
+	if result, limited, err := limitResult(ctx, s, box, outcome, to.Station, full); err != nil || limited {
 		return result, err
 	}
 	summary := strings.TrimSpace(stringField(in, "summary"))
@@ -490,34 +490,29 @@ func refuseOutcome(box *finishBox, station definition.Station, given string) Too
 		"%s before the run fails.", problem, outcomeLines(station), tries), IsError: true}
 }
 
-// limitResult answers a finish with outcome whose move arrives, past its skips, at arrives when that station has used
-// up its max_visits: a refusal naming it while another exit of the station arrives at a station that has not, else the
-// run failed with limitReason. limited is false when arrives is open. The error is only a failing store.
-func limitResult(ctx context.Context, s ToolSet, box *finishBox, outcome, arrives string) (result ToolResult,
-	limited bool, err error,
+// limitResult answers a finish with outcome whose move arrives at arrives when every station on its way there,
+// skipped or not, has used up its max_visits (full): a refusal naming arrives while another outcome of the station
+// arrives at a station that has not, else the run failed with limitReason. limited is false when the move is open.
+// The error is only a failing store.
+func limitResult(ctx context.Context, s ToolSet, box *finishBox, outcome, arrives string, full bool) (
+	result ToolResult, limited bool, err error,
 ) {
-	maxVisits, full, err := s.full(ctx, arrives)
-	if err != nil || !full {
-		return ToolResult{}, false, err
+	if !full {
+		return ToolResult{}, false, nil
 	}
-	next := s.station.Next.Station
-	if len(s.station.Next.Outcomes) > 0 {
-		next = s.station.Next.Outcomes[outcome]
+	maxVisits, _, err := s.full(ctx, arrives)
+	if err != nil {
+		return ToolResult{}, true, err
 	}
 	for _, other := range slices.Sorted(maps.Keys(s.station.Next.Outcomes)) {
-		exit := s.station.Next.Outcomes[other]
-		if exit == next {
+		if other == outcome {
 			continue
 		}
-		to, err := s.finishArrival(ctx, other, exit)
+		_, otherFull, err := s.finishArrival(ctx, other, s.station.Next.Outcomes[other])
 		if err != nil {
 			return ToolResult{}, true, err
 		}
-		_, exitFull, err := s.full(ctx, to.Station)
-		if err != nil {
-			return ToolResult{}, true, err
-		}
-		if !exitFull {
+		if !otherFull {
 			return ToolResult{Text: limitRefusal(s.station, arrives, maxVisits), IsError: true}, true, nil
 		}
 	}

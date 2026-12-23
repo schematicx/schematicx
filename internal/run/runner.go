@@ -917,7 +917,7 @@ func (r *Runner) end(ctx context.Context, runID int64, w workitem.WorkItem, reas
 		to, ok := r.finishedArrival(runID, finish.Next)
 		if !ok {
 			var err error
-			if to, err = r.moveToolSet(w, runID).arrival(ctx, finish.Next); err != nil {
+			if to, _, err = r.moveToolSet(w, runID).arrival(ctx, finish.Next); err != nil {
 				return err
 			}
 		}
