@@ -337,29 +337,49 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	if read == nil || resp.StatusCode == http.StatusNoContent {
 		return resp.Header.Get("Link"), nil
 	}
-	if err := read(answerWithoutToken(resp.Body, token), req.URL.Path); err != nil {
+	answer, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", &BodyReadError{Method: method, Path: req.URL.Path, Err: err}
+	}
+	if err := read(bytes.NewReader(answerWithoutToken(answer, token)), req.URL.Path); err != nil {
 		return "", err
 	}
 	return resp.Header.Get("Link"), nil
 }
 
-// answerWithoutToken is body with token taken out, as a GraphQL answer's error messages may echo the request's
-// Authorization header and those messages go into errors. No real answer holds the token.
-func answerWithoutToken(body io.Reader, token string) io.Reader {
+// answerWithoutToken is answer with token taken out, as a GraphQL answer's error messages may echo the request's
+// Authorization header and those messages go into errors. No real answer holds the token. A JSON answer is written
+// again first, which undoes escapes such as \u005f that would hide the token from a plain replacement.
+func answerWithoutToken(answer []byte, token string) []byte {
 	if len(token) < minRedactedToken {
-		return body
+		return answer
 	}
-	read, err := io.ReadAll(body)
-	if err != nil {
-		return io.MultiReader(bytes.NewReader(read), errReader{err})
+	if plain, ok := jsonWithoutEscapes(answer); ok {
+		answer = plain
 	}
-	return bytes.NewReader(bytes.ReplaceAll(read, []byte(token), []byte("[token]")))
+	return bytes.ReplaceAll(answer, []byte(token), []byte("[token]"))
 }
 
-// errReader fails every read with err, so a body that broke off still fails its decode.
-type errReader struct{ err error }
-
-func (r errReader) Read([]byte) (int, error) { return 0, r.err }
+// jsonWithoutEscapes is answer, one JSON value, decoded and encoded again with its numbers kept as written, so that
+// every character a token may hold is written as itself; false when answer is not one JSON value.
+func jsonWithoutEscapes(answer []byte) ([]byte, bool) {
+	dec := json.NewDecoder(bytes.NewReader(answer))
+	dec.UseNumber()
+	var value any
+	if err := dec.Decode(&value); err != nil {
+		return nil, false
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, false
+	}
+	var plain bytes.Buffer
+	enc := json.NewEncoder(&plain)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(value); err != nil {
+		return nil, false
+	}
+	return plain.Bytes(), true
+}
 
 var nextRel = regexp.MustCompile(`<([^>]+)>\s*;\s*rel="next"`)
 
