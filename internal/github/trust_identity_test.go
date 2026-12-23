@@ -1,0 +1,71 @@
+package github_test
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/schematicx/schematicx/internal/github"
+)
+
+func TestTrust_ReadsAnIdentitysLoginButNeverLetsItStartWorkEvenWhenListed(t *testing.T) {
+	tests := []struct {
+		login           string
+		trusted, starts bool
+	}{
+		{login: "alice", trusted: true, starts: true},
+		{login: "factory-bot", trusted: true, starts: true},
+		{login: "Reviewer-Bot", trusted: true},
+		{login: "helper-bot", trusted: true},
+		{login: "mallory"},
+	}
+	trust := github.NewTrust("factory-bot", []string{"alice", "reviewer-bot"}).
+		WithIdentityLogins("reviewer-bot", "helper-bot")
+	for _, tt := range tests {
+		t.Run(tt.login, func(t *testing.T) {
+			// Given the token's login factory-bot, listed alice and reviewer-bot, and identities reviewer-bot and
+			// helper-bot
+
+			// When asking about the case's login
+			trusted, starts := trust.Trusted(tt.login), trust.MayStart(tt.login)
+
+			// Then it is read and may start work as the case says
+			if trusted != tt.trusted || starts != tt.starts {
+				t.Errorf("Trusted = %t, MayStart = %t; want %t, %t", trusted, starts, tt.trusted, tt.starts)
+			}
+		})
+	}
+}
+
+func TestTrust_IsOwnCommentForAMarkedCommentByAnIdentitysLogin(t *testing.T) {
+	// Given the token's login factory-bot and the identity reviewer-bot
+	trust := github.NewTrust("factory-bot", nil).WithIdentityLogins("reviewer-bot")
+
+	// When asking about a marked and an unmarked comment by Reviewer-Bot
+	marked, unmarked := trust.IsOwnComment("Reviewer-Bot", "Done.\n"+ownMarker), trust.IsOwnComment("Reviewer-Bot", "Done.")
+
+	// Then only the marked one is the factory's own
+	if !marked || unmarked {
+		t.Errorf("IsOwnComment marked = %t, unmarked = %t; want true, false", marked, unmarked)
+	}
+}
+
+func TestTrust_ResolvedKeepsTheLoginAnIdentitysClientReads(t *testing.T) {
+	// Given a token trust with an identity whose client's token has the login reviewer-bot
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"data":{"viewer":{"login":"reviewer-bot"}}}`)
+	}))
+	defer server.Close()
+	identity := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t2")}
+	trust := github.NewTrust("factory-bot", nil).WithIdentities(identity)
+
+	// When resolving it and asking about reviewer-bot
+	resolved := trust.Resolved(t.Context())
+
+	// Then reviewer-bot is read but may not start work
+	if !resolved.Trusted("reviewer-bot") || resolved.MayStart("reviewer-bot") {
+		t.Errorf("Trusted = %t, MayStart = %t; want true, false",
+			resolved.Trusted("reviewer-bot"), resolved.MayStart("reviewer-bot"))
+	}
+}

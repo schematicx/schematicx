@@ -244,7 +244,7 @@ func (labelledIssues) LabelAdders(context.Context, string, int) (map[string]stri
 
 type trustEveryone struct{}
 
-func (trustEveryone) Trusted(string) bool { return true }
+func (trustEveryone) MayStart(string) bool { return true }
 
 func TestWorkItemsStream_SendsASnapshotWithinASecondOfThePollerAdmittingAnIssue(t *testing.T) {
 	// Given a stream open on no work items, and a poller wired to the events that sees issue #7 labelled for gizmo

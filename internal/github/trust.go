@@ -2,10 +2,12 @@ package github
 
 import (
 	"context"
+	"slices"
 	"strings"
 )
 
-// Trust holds the logins whose labels may start work: the token's own login and the listed logins.
+// Trust holds the logins whose words are read: the token's own login, the listed logins and the identities' logins.
+// An identity is not a person: its labels start no work and its approvals count for nothing.
 type Trust struct {
 	tokenLogin func(ctx context.Context) string
 	// freshLogin is tokenLogin asking GitHub again when the kept read named no login; nil for a fixed login.
@@ -13,8 +15,61 @@ type Trust struct {
 	// currentLogin is tokenLogin read from GitHub again even after a read that named a login; nil for a fixed login.
 	currentLogin func(ctx context.Context) string
 	// ctx is what Trusted, TokenLogin and IsOwnComment read the token's login with.
-	ctx    context.Context
-	listed []string
+	ctx        context.Context
+	listed     []string
+	identities []identityLogin
+}
+
+// identityLogin reads an identity's login, "" while it is unknown; fresh reads it again after a kept failed read.
+type identityLogin struct {
+	read, fresh func(ctx context.Context) string
+}
+
+// WithIdentities is t that also reads, as an identity's, the login each client's token has, through client.Login.
+func (t *Trust) WithIdentities(clients ...*Client) *Trust {
+	withIdentities := *t
+	withIdentities.identities = slices.Clone(t.identities)
+	for _, client := range clients {
+		read := func(ctx context.Context) string {
+			login, _ := client.Login(ctx)
+			return login
+		}
+		fresh := func(ctx context.Context) string {
+			client.forgetFailedLogin()
+			return read(ctx)
+		}
+		withIdentities.identities = append(withIdentities.identities, identityLogin{read: read, fresh: fresh})
+	}
+	return &withIdentities
+}
+
+// WithIdentityLogins is t that also reads each of logins as an identity's login.
+func (t *Trust) WithIdentityLogins(logins ...string) *Trust {
+	withIdentities := *t
+	withIdentities.identities = slices.Clone(t.identities)
+	for _, login := range logins {
+		read := func(context.Context) string { return login }
+		withIdentities.identities = append(withIdentities.identities, identityLogin{read: read, fresh: read})
+	}
+	return &withIdentities
+}
+
+func (t *Trust) identityLogins(ctx context.Context, fresh bool) []string {
+	logins := make([]string, 0, len(t.identities))
+	for _, identity := range t.identities {
+		read := identity.read
+		if fresh {
+			read = identity.fresh
+		}
+		if login := read(ctx); login != "" {
+			logins = append(logins, login)
+		}
+	}
+	return logins
+}
+
+func (t *Trust) isIdentity(login string) bool {
+	return slices.ContainsFunc(t.identityLogins(t.ctx, false), func(l string) bool { return strings.EqualFold(l, login) })
 }
 
 // NewTrust trusts login, the token's login, and every login in listed; an empty login adds nobody.
@@ -42,17 +97,18 @@ func NewTokenTrust(ctx context.Context, client *Client, listed []string) *Trust 
 	}
 }
 
-// Resolved is t with the token's login read once now, with ctx, so its lookups ask GitHub nothing more; nil for nil.
-// A kept read that named no login is read again first, so a failure GitHub has recovered from does not last. A login
-// still unknown then stays unknown in it: only the listed logins are trusted.
+// Resolved is t with the token's and the identities' logins read once now, with ctx, so its lookups ask GitHub nothing
+// more; nil for nil. A kept read that named no login is read again first, so a failure GitHub has recovered from does
+// not last. A login still unknown then stays unknown in it.
 func (t *Trust) Resolved(ctx context.Context) *Trust {
 	if t == nil {
 		return nil
 	}
+	login := t.tokenLogin
 	if t.freshLogin != nil {
-		return NewTrust(t.freshLogin(ctx), t.listed)
+		login = t.freshLogin
 	}
-	return NewTrust(t.tokenLogin(ctx), t.listed)
+	return NewTrust(login(ctx), t.listed).WithIdentityLogins(t.identityLogins(ctx, true)...)
 }
 
 // CurrentLogin reads the token's login from GitHub now, even when a login is kept, and keeps it; "" while it is
@@ -67,17 +123,22 @@ func (t *Trust) CurrentLogin(ctx context.Context) string {
 	return t.tokenLogin(ctx)
 }
 
-// Trusted reports whether login is trusted, ignoring case as GitHub does.
+// Trusted reports whether login's words are read: a listed login, the token's login or an identity's login, ignoring
+// case as GitHub does.
 func (t *Trust) Trusted(login string) bool {
 	if t == nil || login == "" {
 		return false
 	}
-	for _, l := range t.listed {
-		if strings.EqualFold(l, login) {
-			return true
-		}
+	if slices.ContainsFunc(t.listed, func(l string) bool { return strings.EqualFold(l, login) }) {
+		return true
 	}
-	return strings.EqualFold(t.tokenLogin(t.ctx), login)
+	return strings.EqualFold(t.tokenLogin(t.ctx), login) || t.isIdentity(login)
+}
+
+// MayStart reports whether login is trusted and no identity's login, so its labels may start work and its approvals
+// count. An identity's login is refused even when it is also listed.
+func (t *Trust) MayStart(login string) bool {
+	return t.Trusted(login) && !t.isIdentity(login)
 }
 
 // TokenLogin returns the token's own login, "" while it is unknown.
