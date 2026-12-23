@@ -500,8 +500,8 @@ func withoutJSONEscapes(text string) string {
 		if escape[1] != 'u' {
 			return escape[1:]
 		}
-		r, _ := strconv.ParseUint(escape[2:], 16, 32)
-		return string(rune(r))
+		r, _ := strconv.ParseInt(escape[2:], 16, 32)
+		return string(rune(int32(r)))
 	})
 }
 
