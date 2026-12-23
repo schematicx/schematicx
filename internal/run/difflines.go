@@ -33,11 +33,15 @@ func newSideLines(diff string) map[string]map[int]bool {
 		switch {
 		case strings.HasPrefix(text, "diff --git "):
 			lines = map[int]bool{}
-			_, path, _ = strings.Cut(text, " b/")
+			path = gitHeaderNewPath(strings.TrimPrefix(text, "diff --git "))
 			files[path] = lines
-		case strings.HasPrefix(text, "rename to "), strings.HasPrefix(text, "+++ b/"):
+		case strings.HasPrefix(text, "rename to "):
 			delete(files, path)
-			path = strings.TrimPrefix(strings.TrimPrefix(text, "rename to "), "+++ b/")
+			path = gitPath(strings.TrimPrefix(text, "rename to "))
+			files[path] = lines
+		case strings.HasPrefix(text, "+++ b/"), strings.HasPrefix(text, `+++ "b/`):
+			delete(files, path)
+			path = strings.TrimPrefix(gitPath(strings.TrimPrefix(text, "+++ ")), "b/")
 			files[path] = lines
 		case strings.HasPrefix(text, "deleted file mode"), text == "+++ /dev/null":
 			delete(files, path)
@@ -49,6 +53,29 @@ func newSideLines(diff string) map[string]map[int]bool {
 		}
 	}
 	return files
+}
+
+// gitHeaderNewPath is the new path in the "a/<old> b/<new>" of a "diff --git" line, either path quoted or not.
+func gitHeaderNewPath(paths string) string {
+	if strings.HasSuffix(paths, `"`) {
+		if i := strings.LastIndex(paths, ` "b/`); i >= 0 {
+			return strings.TrimPrefix(gitPath(paths[i+1:]), "b/")
+		}
+	}
+	_, path, _ := strings.Cut(paths, " b/")
+	return path
+}
+
+// gitPath decodes a path git quoted, as it quotes one with a byte outside printable ASCII, a quote or a backslash, in
+// C's escapes, which Go's string literals share; an unquoted path is answered as it is.
+func gitPath(path string) string {
+	if !strings.HasPrefix(path, `"`) {
+		return path
+	}
+	if decoded, err := strconv.Unquote(path); err == nil {
+		return decoded
+	}
+	return path
 }
 
 // hunkHeader reads "@@ -a,b +c,d @@" into the new side's first line c and the old and new sides' lengths b and d,

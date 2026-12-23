@@ -96,3 +96,25 @@ func TestNewSideLines_ReadsAHunkLineThatLooksLikeAFileHeaderAsContent(t *testing
 		t.Errorf("new-side lines (-want +got):\n%s", diff)
 	}
 }
+
+func TestNewSideLines_DecodesThePathsGitQuotes(t *testing.T) {
+	// Given a diff that edits café.txt and renames a file to naïve.md, each path quoted with octal escapes as git does
+	diff := `diff --git "a/caf\303\251.txt" "b/caf\303\251.txt"` + "\n" +
+		"index 1111111..2222222 100644\n" +
+		`--- "a/caf\303\251.txt"` + "\n" +
+		`+++ "b/caf\303\251.txt"` + "\n" +
+		"@@ -1 +1 @@\n-old\n+new\n" +
+		`diff --git a/plain.md "b/na\303\257ve.md"` + "\n" +
+		"similarity index 100%\n" +
+		"rename from plain.md\n" +
+		`rename to "na\303\257ve.md"` + "\n"
+
+	// When its new-side lines are worked out
+	got := newSideLines(diff)
+
+	// Then each file is named by its decoded new path
+	want := map[string]map[int]bool{"café.txt": {1: true}, "naïve.md": {}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("new-side lines (-want +got):\n%s", diff)
+	}
+}
