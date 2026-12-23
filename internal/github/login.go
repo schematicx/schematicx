@@ -33,7 +33,8 @@ func (c *Client) Login(ctx context.Context) (string, error) {
 		if c.identityLogin == "" {
 			c.identityLogin = login
 		} else if !strings.EqualFold(login, c.identityLogin) {
-			login, err = "", &AccountChangedError{Identity: c.Identity, Login: c.identityLogin, Other: login}
+			// Not kept: the identity's own login is read again once its token is that login's again.
+			login, err, final = "", &AccountChangedError{Identity: c.Identity, Login: c.identityLogin, Other: login}, false
 		}
 	}
 	if final && generation == c.loginGeneration {
@@ -60,6 +61,10 @@ func (e *AccountChangedError) Error() string {
 		"started; nothing was sent with it. Restart the factory for %s to post as %s", e.Identity, e.Other, e.Login,
 		e.Identity, e.Other)
 }
+
+// IdentityLogin is the identity's login, the first one read for it, which stays the same while the factory runs; ""
+// while none could be read yet, and then it is read again. Without Identity it is the token's login.
+func (c *Client) IdentityLogin(ctx context.Context) string { return c.knownIdentityLogin(ctx, true) }
 
 // knownIdentityLogin is the identity's first login once read, else the login Login reads; "" while it is unknown. When
 // fresh, a kept read that named no login is read again first.

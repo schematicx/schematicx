@@ -64,8 +64,8 @@ type Poster interface {
 // Identity is a config.yaml identity a station's posts_as may name: it posts with its own token; *github.Client is one.
 type Identity interface {
 	Poster
-	// Login returns the identity's login, which stays the same while the factory runs, or why it is unknown.
-	Login(ctx context.Context) (string, error)
+	// IdentityLogin returns the identity's login, which stays the same while the factory runs; "" while it is unknown.
+	IdentityLogin(ctx context.Context) string
 }
 
 // poster is who posts the run's comments: the identity its station's posts_as names, else Pulls with the main token.
@@ -707,8 +707,7 @@ func (s ToolSet) answerer(ctx context.Context) (poster Poster, login, whose stri
 	if !ok {
 		return nil, "", "", false
 	}
-	login, _ = identity.Login(ctx)
-	return identity, login, s.station.PostsAs + "'s", true
+	return identity, identity.IdentityLogin(ctx), s.station.PostsAs + "'s", true
 }
 
 // currentLogin is the token's login read from GitHub again, "" while it stays unknown or without a trust.

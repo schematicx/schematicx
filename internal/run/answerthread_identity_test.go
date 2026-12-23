@@ -1,8 +1,10 @@
 package run_test
 
 import (
+	"context"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -127,5 +129,80 @@ func TestAnswerThread_RefusesToPostAsAnIdentityBeforeTheIdentitiesLoginsAreCheck
 	}
 	if replies, _ := gh.posted(); len(replies) != 0 {
 		t.Errorf("replies = %+v, want none", replies)
+	}
+}
+
+// switchableToken is a token source whose token a test changes between calls.
+type switchableToken struct{ token atomic.Pointer[string] }
+
+func (s *switchableToken) Token(context.Context) (string, error) { return *s.token.Load(), nil }
+
+func (s *switchableToken) set(token string) { s.token.Store(&token) }
+
+// answerThreadAsSwitchingAltairFixture is answerThreadAsAltairFixture whose altair client is identity altair's, with a
+// token the returned source switches; altair-token is altair's and other-token app-b's.
+func answerThreadAsSwitchingAltairFixture(t *testing.T, gh *answerThreadGitHub) (fixture, *switchableToken) {
+	t.Helper()
+	gh.viewers = map[string]string{"Bearer altair-token": "altair", "Bearer other-token": "app-b"}
+	f := answerThreadAsAltairFixture(t, gh)
+	tokens := &switchableToken{}
+	tokens.set("altair-token")
+	server := httptest.NewServer(gh)
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: tokens, Identity: "altair"}
+	if login, err := client.Login(t.Context()); err != nil || login != "altair" {
+		t.Fatalf("Login = %q, %v; want altair", login, err)
+	}
+	f.runner.Posters = map[string]run.Identity{"altair": client}
+	return f, tokens
+}
+
+func TestAnswerThread_RefusesNamingBothLoginsWhenTheIdentitysTokenBelongsToAnotherLogin(t *testing.T) {
+	// Given a station posting as altair, whose token now belongs to app-b, and PR #12's bot thread PRRT_2
+	gh := newAnswerThreadGitHub("open", false)
+	f, tokens := answerThreadAsSwitchingAltairFixture(t, gh)
+	tokens.set("other-token")
+	setPR(t, f, 12)
+
+	// When the agent answers and resolves PRRT_2
+	answer := answerThreadRun(t, f, resolveArgs(t, "PRRT_2", "Fixed."))
+
+	// Then it is refused naming altair, app-b and the restart, and nothing is posted
+	if !answer.IsError {
+		t.Fatalf("answer = %+v, want a refusal", answer)
+	}
+	for _, want := range []string{"altair", "app-b", "Restart the factory"} {
+		if !strings.Contains(answer.Content[0].Text, want) {
+			t.Errorf("answer = %q, want it to name %q", answer.Content[0].Text, want)
+		}
+	}
+	if replies, _ := gh.posted(); len(replies) != 0 {
+		t.Errorf("replies = %+v, want none", replies)
+	}
+}
+
+func TestAnswerThread_AnswersAndResolvesOnceTheIdentitysTokenIsItsLoginsAgain(t *testing.T) {
+	// Given a station posting as altair whose comment was refused while its token was app-b's, and is altair's again
+	gh := newAnswerThreadGitHub("open", false)
+	f, tokens := answerThreadAsSwitchingAltairFixture(t, gh)
+	tokens.set("other-token")
+	if err := f.runner.Posters["altair"].CreateComment(t.Context(), "acme/widgets", 12, "Hi"); err == nil {
+		t.Fatal("CreateComment with app-b's token succeeded, want it refused")
+	}
+	tokens.set("altair-token")
+	setPR(t, f, 12)
+
+	// When the agent answers and resolves PRRT_2 again
+	answer := answerThreadRun(t, f, resolveArgs(t, "PRRT_2", "Fixed."))
+
+	// Then the reply and the resolve are sent with altair's token
+	if answer.IsError {
+		t.Fatalf("answer = %+v, want it accepted", answer)
+	}
+	if diff := cmp.Diff([]string{"Bearer altair-token"}, gh.authsOf("reply")); diff != "" {
+		t.Errorf("reply auth (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"Bearer altair-token"}, gh.authsOf("resolve")); diff != "" {
+		t.Errorf("resolve auth (-want +got):\n%s", diff)
 	}
 }
