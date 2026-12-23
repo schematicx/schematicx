@@ -89,6 +89,11 @@ func TestRead_ReadsExitsWrittenAsNamesAndAsMapsWithRequires(t *testing.T) {
 			want:  definition.Next{Station: "merge"},
 		},
 		{
+			name:  "a single exit whose merged map repeats requires through an alias, where the first wins",
+			front: "next: { to: end, <<: { &r requires: {}, *r : { typo: true } } }",
+			want:  definition.Next{Station: "end", Requires: map[string]*definition.Requires{"": {}}},
+		},
+		{
 			name: "every key of requires",
 			front: "next: { to: merge, requires: { approved: [person], passed: [review], threads_answered: true, " +
 				"checks_passed: true } }",

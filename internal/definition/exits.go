@@ -65,8 +65,9 @@ func isExitMap(node *yaml.Node) bool {
 
 // mergedPairs returns the key and value nodes of the mapping node, with the keys its YAML merge keys bring in, as
 // decoding reads them: a key written in the map wins over a merged one, and an earlier merged map over a later one.
-// A key a map repeats, such as one written again through an alias, gives every pair, so each is checked: decoding
-// keeps the last. A map merged through an alias cycle is read once.
+// A key the map itself repeats, such as one written again through an alias, gives every pair, so each is checked, as
+// decoding keeps the last; in a merged map decoding keeps the first, so only that one is given. A map merged through an
+// alias cycle is read once.
 func mergedPairs(node *yaml.Node) [][2]*yaml.Node {
 	var pairs [][2]*yaml.Node
 	seen := map[string]bool{}
@@ -86,6 +87,9 @@ func mergedPairs(node *yaml.Node) [][2]*yaml.Node {
 			}
 			if key := resolve(m.Content[i]).Value; !seen[key] {
 				own[key] = true
+				if m != node {
+					seen[key] = true
+				}
 				pairs = append(pairs, [2]*yaml.Node{m.Content[i], m.Content[i+1]})
 			}
 		}
