@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -203,6 +204,40 @@ func TestExchange_KeepsTheTokenOutOfTheErrorWhenTheReasonPhraseEchoesIt(t *testi
 	// Then it fails, and its error does not hold the token
 	if err == nil {
 		t.Fatal("Login succeeded, want an error")
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Errorf("err = %q, holds the token", err)
+	}
+}
+
+func TestListOpenIssues_RefusesANextLinkHoldingTheTokenPercentEncodedWithoutNamingIt(t *testing.T) {
+	// Given a GitHub whose first page of issues links its next page through a path holding the token percent-encoded,
+	// and that answers that page 403
+	token := "ghs_paged_5a90c3"
+	var served *httptest.Server
+	var nextAsked atomic.Bool
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /repos/acme/widgets/issues", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Link", `<`+served.URL+`/ghs%5Fpaged_5a90c3>; rel="next"`)
+		_, _ = w.Write([]byte(`[]`))
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		nextAsked.Store(true)
+		w.WriteHeader(http.StatusForbidden)
+	})
+	served = httptest.NewServer(mux)
+	t.Cleanup(served.Close)
+	client := &github.Client{BaseURL: served.URL, HTTP: served.Client(), Tokens: staticToken(token)}
+
+	// When listing the open issues
+	_, err := client.ListOpenIssues(t.Context(), "acme/widgets", "factory:g")
+
+	// Then it fails without asking for the next page, and its error does not hold the token
+	if err == nil {
+		t.Fatal("ListOpenIssues succeeded, want an error")
+	}
+	if nextAsked.Load() {
+		t.Error("the next page was asked for, want it refused before sending")
 	}
 	if strings.Contains(err.Error(), token) {
 		t.Errorf("err = %q, holds the token", err)
