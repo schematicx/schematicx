@@ -24,6 +24,8 @@ type PullRequest struct {
 	HeadSHA string
 	// HeadRef is the name of the PR's branch.
 	HeadRef string
+	// BaseSHA is the commit of the base branch GitHub compares the PR's head with.
+	BaseSHA string
 	Draft   bool
 	// Mergeable is nil while GitHub has not worked it out yet.
 	Mergeable *bool
@@ -46,6 +48,9 @@ type pullWire struct {
 		SHA string `json:"sha"`
 		Ref string `json:"ref"`
 	} `json:"head"`
+	Base struct {
+		SHA string `json:"sha"`
+	} `json:"base"`
 	Draft          bool   `json:"draft"`
 	Mergeable      *bool  `json:"mergeable"`
 	MergeableState string `json:"mergeable_state"`
@@ -58,7 +63,7 @@ type pullWire struct {
 func (w pullWire) pullRequest() PullRequest {
 	return PullRequest{
 		Number: w.Number, URL: w.HTMLURL, State: w.State, Merged: w.MergedAt != nil,
-		HeadSHA: w.Head.SHA, HeadRef: w.Head.Ref, Draft: w.Draft, Mergeable: w.Mergeable,
+		HeadSHA: w.Head.SHA, HeadRef: w.Head.Ref, BaseSHA: w.Base.SHA, Draft: w.Draft, Mergeable: w.Mergeable,
 		MergeableState: w.MergeableState, ChangedFiles: w.ChangedFiles, Title: w.Title, Additions: w.Additions,
 		Deletions: w.Deletions,
 	}
@@ -128,11 +133,13 @@ func (c *Client) OpenPullRequest(ctx context.Context, repo, title, head, base, b
 	return wire.pullRequest(), nil
 }
 
-// PullRequestDiff returns the diff of pull request number in repo (owner/repo) as GitHub renders it.
-func (c *Client) PullRequestDiff(ctx context.Context, repo string, number int) (string, error) {
-	diff, err := c.getRaw(ctx, c.base()+"/repos/"+repo+"/pulls/"+strconv.Itoa(number), "application/vnd.github.diff")
+// CompareDiff returns the diff of head against its merge base with base in repo (owner/repo), as GitHub renders a pull
+// request's diff. Unlike the pull request's own diff, it cannot change while it is read when both are commit SHAs.
+func (c *Client) CompareDiff(ctx context.Context, repo, base, head string) (string, error) {
+	compareURL := c.base() + "/repos/" + repo + "/compare/" + url.PathEscape(base) + "..." + url.PathEscape(head)
+	diff, err := c.getRaw(ctx, compareURL, "application/vnd.github.diff")
 	if err != nil {
-		return "", fmt.Errorf("read diff of PR #%d in %s: %w", number, repo, err)
+		return "", fmt.Errorf("read diff of %s...%s in %s: %w", base, head, repo, err)
 	}
 	return diff, nil
 }

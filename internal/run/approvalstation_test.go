@@ -3,6 +3,8 @@ package run_test
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -13,23 +15,28 @@ import (
 	"github.com/schematicx/schematicx/internal/run"
 )
 
-// approvalGitHub is a fake GitHub with PR #12 of acme/widgets at head abc123 and the reviews and the GraphQL answer
-// of review threads set on it.
+// approvalGitHub is a fake GitHub with PR #12 of acme/widgets at head abc123, or at the commit written in headFile
+// when it is set, and the reviews and the GraphQL answer of review threads set on it.
 type approvalGitHub struct {
-	mu      sync.Mutex
-	state   string
-	merged  bool
-	reviews []map[string]any
-	threads string
+	mu       sync.Mutex
+	state    string
+	merged   bool
+	reviews  []map[string]any
+	threads  string
+	headFile string
 }
 
 func (g *approvalGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/compare/"+readPRBase+"..."+g.head() &&
+		r.Header.Get("Accept") == "application/vnd.github.diff":
+		_, _ = w.Write([]byte(readPRDiff))
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/12":
 		pr := ghPull(12, g.state, g.merged)
-		pr["head"] = map[string]any{"sha": "abc123"}
+		pr["head"] = map[string]any{"sha": g.head()}
+		pr["base"] = map[string]any{"sha": readPRBase}
 		_ = json.NewEncoder(w).Encode(pr)
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/12/reviews":
 		reviews := g.reviews
@@ -42,6 +49,17 @@ func (g *approvalGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (g *approvalGitHub) head() string {
+	if g.headFile == "" {
+		return "abc123"
+	}
+	head, err := os.ReadFile(g.headFile)
+	if err != nil {
+		return "abc123"
+	}
+	return strings.TrimSpace(string(head))
 }
 
 func (g *approvalGitHub) review(login, state, commit string) {

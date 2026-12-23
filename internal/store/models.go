@@ -120,6 +120,7 @@ type Run struct {
 	CacheCreationTokens int64
 	IssueUpdated        int64
 	RetryNote           string
+	ReadHead            string
 }
 
 type RunEntry struct {

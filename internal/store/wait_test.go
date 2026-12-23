@@ -361,3 +361,52 @@ func TestResumeHeldRun_RecordsTheAnsweredCommentsForTheNextWaitOfTheWorkItem(t *
 		t.Errorf("answered (-want +got):\n%s", diff)
 	}
 }
+
+func TestResumeHeldRun_CarriesTheReadHeadIntoTheRunResumingTheSession(t *testing.T) {
+	// Given G-1 held by its run in session S that last read commit abc
+	s := openRunStore(t)
+	runID, _ := heldG1(t, s)
+	if err := s.SetRunSession(t.Context(), runID, "S"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetReadHead(t.Context(), runID, "abc"); err != nil {
+		t.Fatal(err)
+	}
+
+	// When the held run is resumed and the resumed run starts
+	if _, _, err := s.ResumeHeldRun(t.Context(), runID, eventEntry(t), "Answer.", nil, admitted); err != nil {
+		t.Fatalf("ResumeHeldRun: %v", err)
+	}
+	resumed, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start resumed run: %v", err)
+	}
+
+	// Then the resumed run's read head is abc
+	if head, err := s.ReadHead(t.Context(), resumed); err != nil || head != "abc" {
+		t.Errorf("read head = %q, %v; want abc", head, err)
+	}
+}
+
+func TestResumeHeldRun_LeavesTheReadHeadEmptyForARunWithoutASessionToResume(t *testing.T) {
+	// Given G-1 held by its run without a session that last read commit abc
+	s := openRunStore(t)
+	runID, _ := heldG1(t, s)
+	if err := s.SetReadHead(t.Context(), runID, "abc"); err != nil {
+		t.Fatal(err)
+	}
+
+	// When the held run is resumed and the resumed run starts
+	if _, _, err := s.ResumeHeldRun(t.Context(), runID, eventEntry(t), "Answer.", nil, admitted); err != nil {
+		t.Fatalf("ResumeHeldRun: %v", err)
+	}
+	resumed, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start resumed run: %v", err)
+	}
+
+	// Then the resumed run has read no commit
+	if head, err := s.ReadHead(t.Context(), resumed); err != nil || head != "" {
+		t.Errorf("read head = %q, %v; want none", head, err)
+	}
+}
