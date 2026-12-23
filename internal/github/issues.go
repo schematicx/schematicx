@@ -3,6 +3,7 @@ package github
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,6 +49,9 @@ type Client struct {
 	login           string
 	loginErr        error
 	loginGeneration uint64
+	// sentToken is the SHA-256 of the token last sent; a different one drops the kept login, as it may be another
+	// account's.
+	sentToken [sha256.Size]byte
 }
 
 type issueWire struct {
@@ -314,6 +318,7 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	if err != nil {
 		return "", token, err
 	}
+	c.noteSentToken(token)
 	if urlHoldsToken(reqURL, token) {
 		// The URL goes into errors and logs, and a next-page link GitHub sent may hold the token, even percent-encoded.
 		return "", token, fmt.Errorf("%s: refused a request whose URL may hold the token", method)
@@ -366,6 +371,19 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 		return "", token, err
 	}
 	return withoutToken(resp.Header.Get("Link"), token), token, nil
+}
+
+// noteSentToken drops the kept login when token differs from the token sent before it: a token_command, or gh, may
+// give another account's token without any 401.
+func (c *Client) noteSentToken(token string) {
+	sum := sha256.Sum256([]byte(token))
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
+	if c.sentToken != [sha256.Size]byte{} && c.sentToken != sum {
+		c.loginRead, c.login, c.loginErr = false, "", nil
+		c.loginGeneration++
+	}
+	c.sentToken = sum
 }
 
 // answerWithoutToken is answer with token taken out, as a GraphQL answer's error messages may echo the request's

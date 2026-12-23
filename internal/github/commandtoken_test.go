@@ -284,3 +284,36 @@ func TestClient_SendsOnceAfterA401WhenTheSourceKeepsNoToken(t *testing.T) {
 		t.Errorf("err = %v after %d requests, want an *UnauthorizedError after 1", err, len(gh.auths))
 	}
 }
+
+func TestClient_ReadsTheLoginAgainAfterTheCommandTokenChangesAccounts(t *testing.T) {
+	// Given a client whose token_command gives tok-1 of app-a and, once refetched, tok-2 of app-b, that has read app-a
+	script, _ := countingTokenScript(t, "tok")
+	clock := &fakeClock{now: time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)}
+	logins := map[string]string{"Bearer tok-1": "app-a", "Bearer tok-2": "app-b"}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/graphql" {
+			_, _ = io.WriteString(w, `{"data":{"viewer":{"login":"`+logins[r.Header.Get("Authorization")]+`"}}}`)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"id":1}`)
+	}))
+	t.Cleanup(server.Close)
+	tokens := &github.CommandToken{Argv: []string{script}, Now: clock.Now}
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: tokens}
+	if login, err := client.Login(t.Context()); err != nil || login != "app-a" {
+		t.Fatalf("first Login = %q, %v; want app-a", login, err)
+	}
+
+	// When a comment is posted 50 minutes later, with the refetched tok-2, and the login is asked for again
+	clock.now = clock.now.Add(50 * time.Minute)
+	if err := client.CreateComment(t.Context(), "acme/widgets", 12, "Looks good"); err != nil {
+		t.Fatalf("CreateComment: %v", err)
+	}
+	login, err := client.Login(t.Context())
+
+	// Then the login is app-b's, the account the token now in use belongs to
+	if err != nil || login != "app-b" {
+		t.Errorf("Login = %q, %v; want app-b", login, err)
+	}
+}
