@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -366,5 +367,47 @@ func TestReview_RefusesAPassWithNeitherACheckoutCommitNorAReadPR(t *testing.T) {
 				t.Errorf("reviewed head = %q, want none", got)
 			}
 		})
+	}
+}
+
+func TestReview_HoldsACodexReviewResumedWithoutAThreadToItsCheckoutCommit(t *testing.T) {
+	// Given G-1's codex review, held at review for person_reply after a pass from a turn that named no thread, then
+	// alice's reply on PR #12, whose head stays at the checkout commit, and a fresh exec that passes without read_pr
+	f := newFixture(t, "")
+	review := reviewStation("merge_pr", "build")
+	review.Provider, review.WaitsFor = definition.ProviderCodex, run.WaitPersonReply
+	withStations(t, f, review,
+		definition.Station{Name: "merge_pr", Next: to(run.End), Tools: []definition.Tool{{Name: "merge_pr"}}},
+		station("build", to(run.End)),
+	)
+	f.runner.Definition.Current().Factories[0].Model = ""
+	setPR(t, f, 12)
+	headFile := filepath.Join(t.TempDir(), "head")
+	if err := os.WriteFile(headFile, []byte(checkoutCommit(t, f)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gh := &approvalGitHub{state: "open", threads: reviewThreadsAnswer(), headFile: headFile}
+	f.runner.Pulls = githubClient(t, gh)
+	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
+	second := filepath.Join(t.TempDir(), "second")
+	countingCodex(t, `if [ "$n" -eq 1 ]; then finish '`+passArgs+`'; else finish '`+passArgs+`' '`+second+`'; fi
+sed -n '$p' '`+testdataPath(t, "codex/success.jsonl")+`'`)
+	runOnce(t, f.runner)
+	gh.mu.Lock()
+	gh.threads = reviewThreadsAnswer(ghComment("alice", "Check the label too."))
+	gh.mu.Unlock()
+
+	// When the waits are checked and the runner runs once
+	checkWaits(t, f.runner)
+	runOnce(t, f.runner)
+
+	// Then the resumed review's pass is accepted for the checkout commit
+	if out := readFile(t, second); strings.Contains(out, "cannot pass") {
+		t.Errorf("second finish = %q, want it accepted", out)
+	}
+	runs := runsOfG1(t, f)
+	head, err := f.store.ReviewedHead(t.Context(), runs[len(runs)-1].ID)
+	if err != nil || head != checkoutCommit(t, f) {
+		t.Errorf("reviewed head of the resumed run = %q, %v; want %s", head, err, checkoutCommit(t, f))
 	}
 }

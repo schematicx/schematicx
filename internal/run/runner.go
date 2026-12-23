@@ -1098,7 +1098,9 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			killProcessesIn(worktree, log)
 		}
 	}()
-	if station.IsReviewStation() && start.resume == nil {
+	// A codex resume without a thread is a fresh exec, which holds no earlier reading but its checkout's.
+	freshAgent := start.resume == nil || (start.resume.session == "" && !start.resume.inPlace)
+	if station.IsReviewStation() && freshAgent {
 		if err := r.storeCheckoutHead(storeCtx, runID, worktree, log); err != nil {
 			return "", nil, err
 		}
