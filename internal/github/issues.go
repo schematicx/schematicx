@@ -609,8 +609,7 @@ func refusalDetail(body io.Reader, token string) string {
 	if len(token) < minRedactedToken {
 		token = ""
 	}
-	// An escape such as \u005f writes a character in up to 6 bytes, so the read covers the cut and a token crossing it
-	// even when all of the text before them is escaped.
+	// An escape such as \u005f takes up to 6 bytes a character, so an escaped cut and token are still read whole.
 	raw, _ := io.ReadAll(io.LimitReader(body, int64(jsonEscapeBytes*(refusalDetailBytes+len(token)))))
 	text := withoutJSONEscapes(string(raw))
 	end := min(len(text), refusalDetailBytes)

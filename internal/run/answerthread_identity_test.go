@@ -13,8 +13,7 @@ import (
 	"github.com/schematicx/schematicx/internal/run"
 )
 
-// answerThreadAsAltairFixture is answerThreadFixture whose station posts as altair, an identity with altair-token, whose
-// login GitHub answers as altair; the main token stays factory-bot's.
+// answerThreadAsAltairFixture is answerThreadFixture posting as altair, with altair-token, beside the main token.
 func answerThreadAsAltairFixture(t *testing.T, gh *answerThreadGitHub) fixture {
 	t.Helper()
 	f := answerThreadFixture(t, gh)
@@ -139,8 +138,7 @@ func (s *switchableToken) Token(context.Context) (string, error) { return *s.tok
 
 func (s *switchableToken) set(token string) { s.token.Store(&token) }
 
-// answerThreadAsSwitchingAltairFixture is answerThreadAsAltairFixture whose altair client is identity altair's, with a
-// token the returned source switches; altair-token is altair's and other-token app-b's.
+// answerThreadAsSwitchingAltairFixture gives altair a switchable token: altair-token is altair's, other-token app-b's.
 func answerThreadAsSwitchingAltairFixture(t *testing.T, gh *answerThreadGitHub) (fixture, *switchableToken) {
 	t.Helper()
 	gh.viewers = map[string]string{"Bearer altair-token": "altair", "Bearer other-token": "app-b"}
