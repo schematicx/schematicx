@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -99,24 +100,93 @@ func (t *Tool) UnmarshalYAML(node *yaml.Node) error {
 	}
 }
 
-// Next is where a work item goes when the agent finishes: one station (or "end"), or a station per outcome.
+// Next is where a work item goes when the agent finishes: one exit, or an exit per outcome. An exit is a station name
+// (or "end"), or a map {to, requires} that also sets what must hold before a work item leaves through it.
 type Next struct {
 	Station  string
 	Outcomes map[string]string
+	// Requires holds the conditions of each exit that has a requires key, by its outcome, "" for the single exit. An
+	// exit without the key is absent; one written requires: {} holds an empty Requires.
+	Requires map[string]*Requires
 }
 
-// UnmarshalYAML reads next written as a station name or as a map from outcome to station.
-func (n *Next) UnmarshalYAML(node *yaml.Node) error {
+// Requires is what must hold before a work item may leave through an exit.
+type Requires struct {
+	// Approved names the identities whose latest review must approve; person is the person.
+	Approved        []string `yaml:"approved"`
+	Passed          []string `yaml:"passed"`
+	ThreadsAnswered bool     `yaml:"threads_answered"`
+	ChecksPassed    bool     `yaml:"checks_passed"`
+}
+
+// PersonApprover is the name in approved that stands for the person rather than a config.yaml identity.
+const PersonApprover = "person"
+
+// ExitRequires returns the conditions on the exit of outcome, "" for the single exit, and nil when it has no requires.
+func (n Next) ExitRequires(outcome string) *Requires {
+	return n.Requires[outcome]
+}
+
+type exit struct {
+	To       string    `yaml:"to"`
+	Requires *Requires `yaml:"requires"`
+}
+
+func (e *exit) UnmarshalYAML(node *yaml.Node) error {
 	switch node.Kind {
 	case yaml.ScalarNode:
-		n.Station = node.Value
+		e.To = node.Value
 		return nil
 	case yaml.MappingNode:
-		return node.Decode(&n.Outcomes)
+		type plain exit
+		return node.Decode((*plain)(e))
 	case yaml.DocumentNode, yaml.SequenceNode, yaml.AliasNode:
 		fallthrough
 	default:
-		return fmt.Errorf("line %d: next is a station name or a map from outcome to station", node.Line)
+		return fmt.Errorf("line %d: an exit is a station name or a map with to and requires", node.Line)
+	}
+}
+
+// isExitMap reports whether a next map is one exit written {to, requires} rather than a map from outcome to exit.
+func isExitMap(node *yaml.Node) bool {
+	return mapValue(node, "to") != nil || mapValue(node, "requires") != nil
+}
+
+// UnmarshalYAML reads next written as one exit or as a map from outcome to exit.
+func (n *Next) UnmarshalYAML(node *yaml.Node) error {
+	node = resolve(node)
+	switch {
+	case node.Kind == yaml.ScalarNode:
+		n.Station = node.Value
+		return nil
+	case node.Kind == yaml.MappingNode && isExitMap(node):
+		var e exit
+		if err := node.Decode(&e); err != nil {
+			return err
+		}
+		n.Station = e.To
+		if e.Requires != nil {
+			n.Requires = map[string]*Requires{"": e.Requires}
+		}
+		return nil
+	case node.Kind == yaml.MappingNode:
+		var exits map[string]exit
+		if err := node.Decode(&exits); err != nil {
+			return err
+		}
+		n.Outcomes = make(map[string]string, len(exits))
+		for outcome, e := range exits {
+			n.Outcomes[outcome] = e.To
+			if e.Requires != nil {
+				if n.Requires == nil {
+					n.Requires = map[string]*Requires{}
+				}
+				n.Requires[outcome] = e.Requires
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("line %d: next is one exit or a map from outcome to exit", node.Line)
 	}
 }
 
@@ -167,6 +237,10 @@ var (
 		"posts_as":   nil,
 	}
 	toolSettingKeys = keys{"max_open": nil, "approval": nil, "into": nil}
+	exitKeys        = keys{
+		"to":       nil,
+		"requires": {"approved": nil, "passed": nil, "threads_answered": nil, "checks_passed": nil},
+	}
 
 	requiredFactoryKeys = []string{"name", "letter", "color"}
 	requiredStationKeys = []string{"next"}
@@ -275,8 +349,37 @@ func (r *reader) readStation(file, path string) Station {
 	station.Prompt = string(body)
 	if root := r.decode(file, front, stationKeys, requiredStationKeys, &station); root != nil {
 		station.ProviderSet = mapValue(root, "provider") != nil
+		r.checkNext(file, mapValue(root, "next"))
 	}
 	return station
+}
+
+// checkNext refuses an exit that names no station, and one written as a map that has an unknown key.
+func (r *reader) checkNext(file string, next *yaml.Node) {
+	if next == nil || next.Kind != yaml.MappingNode {
+		return
+	}
+	if isExitMap(next) {
+		r.checkExit(file, "next", next)
+		return
+	}
+	for i := 0; i+1 < len(next.Content); i += 2 {
+		key, value := "next."+next.Content[i].Value, resolve(next.Content[i+1])
+		switch {
+		case next.Content[i].Tag == "!!merge":
+		case value.Kind == yaml.MappingNode:
+			r.checkExit(file, key, value)
+		case isEmpty(value):
+			r.add(file, key, "an outcome needs the station it leads to")
+		}
+	}
+}
+
+func (r *reader) checkExit(file, key string, node *yaml.Node) {
+	r.checkKeys(file, node, exitKeys, key+".")
+	if to := mapValue(node, "to"); to == nil || isEmpty(to) {
+		r.add(file, key+".to", "an exit written as a map needs to: the station it leads to")
+	}
 }
 
 // decode checks the keys of a YAML map before decoding it, so a fault names its key rather than only a line.
@@ -400,7 +503,8 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 		}
 		sort.Strings(outcomes)
 		for _, outcome := range outcomes {
-			if target := station.Next.Outcomes[outcome]; !names[target] {
+			// checkNext refuses an exit that names no station.
+			if target := station.Next.Outcomes[outcome]; target != "" && !names[target] {
 				r.add(file, "next."+outcome, fmt.Sprintf("no station %s in factory %s", target, factory.Key))
 			}
 		}
@@ -488,19 +592,42 @@ func CheckRepos(def Definition, served []string) ProblemErrors {
 	return problems
 }
 
-// CheckIdentities refuses a posts_as naming an identity that is not among identities, the names config.yaml gives.
+// CheckIdentities refuses a posts_as or an approved name of an exit's requires naming an identity that is not among
+// identities, the names config.yaml gives; approved may also name person.
 func CheckIdentities(def Definition, identities []string) ProblemErrors {
 	var problems ProblemErrors
 	for _, factory := range def.Factories {
 		for _, station := range factory.Stations {
-			if station.PostsAs == "" || slices.Contains(identities, station.PostsAs) {
+			file := "factories/" + factory.Key + "/stations/" + station.Name + ".md"
+			if station.PostsAs != "" && !slices.Contains(identities, station.PostsAs) {
+				problems = append(problems, Problem{
+					File: file,
+					Key:  "posts_as",
+					Message: fmt.Sprintf("station %s of factory %s posts as identity %s, which config.yaml does not "+
+						"name: add it to identities in config.yaml", station.Name, factory.Key, station.PostsAs),
+				})
+			}
+			problems = append(problems, checkApprovers(file, station.Next, identities)...)
+		}
+	}
+	return problems
+}
+
+func checkApprovers(file string, next Next, identities []string) ProblemErrors {
+	var problems ProblemErrors
+	for _, outcome := range slices.Sorted(maps.Keys(next.Requires)) {
+		key := "next.requires.approved"
+		if outcome != "" {
+			key = "next." + outcome + ".requires.approved"
+		}
+		for _, name := range next.Requires[outcome].Approved {
+			if name == PersonApprover || slices.Contains(identities, name) {
 				continue
 			}
 			problems = append(problems, Problem{
-				File: "factories/" + factory.Key + "/stations/" + station.Name + ".md",
-				Key:  "posts_as",
-				Message: fmt.Sprintf("station %s of factory %s posts as identity %s, which config.yaml does not name: "+
-					"add it to identities in config.yaml", station.Name, factory.Key, station.PostsAs),
+				File: file, Key: key,
+				Message: fmt.Sprintf("approved names %s, which is neither person nor an identity config.yaml names: "+
+					"add it to identities in config.yaml", name),
 			})
 		}
 	}

@@ -365,6 +365,24 @@ func TestCheck_WithAHomeRefusesAPostsAsTheConfigDoesNotName(t *testing.T) {
 	}
 }
 
+func TestCheck_WithAHomeRefusesAnApprovedNameTheConfigDoesNotName(t *testing.T) {
+	// Given a home naming no identities and a station whose exit requires vega's approval
+	home := writeCheckHome(t, "")
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolor: red\n")
+	writeFile(t, dir, "factories/minimal/stations/review.md",
+		"---\nstarts_on: { label: ready }\nnext: { to: end, requires: { approved: [vega] } }\n---\nR.\n")
+
+	// When checking it with the home
+	code, stdout, stderr := runCommand("check", "--home", home, dir)
+
+	// Then it prints the problem under the exit's approved key naming vega, and exits 1
+	prefix := filepath.Join(dir, "factories/minimal/stations/review.md") + ": next.requires.approved: "
+	if code != 1 || stdout != "" || !strings.HasPrefix(stderr, prefix) || !strings.Contains(stderr, "vega") {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 1 naming vega under %q", code, stdout, stderr, prefix)
+	}
+}
+
 func TestCheck_PrintsTheNextThreeRunsInTheHomesScheduleZone(t *testing.T) {
 	// Given a home with schedule_zone Europe/Stockholm and a station that runs at nine
 	home := writeCheckHome(t, "Europe/Stockholm")

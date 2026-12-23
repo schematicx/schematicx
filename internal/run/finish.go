@@ -226,6 +226,9 @@ func callFinish(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	if next == "" {
 		return refuseOutcome(box, s.station, stringField(in, "outcome")), nil
 	}
+	if refusal, err := s.unmetRequires(ctx, outcome); err != nil || refusal != "" {
+		return refused(refusal), err
+	}
 	if result, limited, err := limitResult(ctx, s, box, next); err != nil || limited {
 		return result, err
 	}
@@ -523,10 +526,13 @@ func limitRefusal(station definition.Station, full string, maxVisits int) string
 func outcomeLines(station definition.Station) string {
 	lines := make([]string, 0, len(station.Next.Outcomes))
 	for _, outcome := range slices.Sorted(maps.Keys(station.Next.Outcomes)) {
-		lines = append(lines, fmt.Sprintf("- `%s`: the ticket goes to **%s**.", outcome,
-			stationTitle(station.Next.Outcomes[outcome])))
+		lines = append(lines, outcomeLine(outcome, station.Next.Outcomes[outcome]))
 	}
 	return strings.Join(lines, "\n")
+}
+
+func outcomeLine(outcome, next string) string {
+	return fmt.Sprintf("- `%s`: the ticket goes to **%s**.", outcome, stationTitle(next))
 }
 
 // shortProblem is why short is not acceptable, worded for the agent to fix, or "" when it is.
