@@ -221,7 +221,7 @@ func finishNewerReview(t *testing.T, f fixture) {
 		return
 	}
 	finish := run.Finish{Summary: "Changes needed.", Short: "changes", Next: run.End}
-	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, run.WaitStation{},
+	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, run.Arrival{Station: finish.Next},
 		at.Add(time.Minute)); err != nil {
 		t.Errorf("finish newer review: %v", err)
 	}

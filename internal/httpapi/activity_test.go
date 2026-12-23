@@ -114,7 +114,7 @@ func TestActivity_AnswersAFailureAndAMoveNewestFirstWithEveryField(t *testing.T)
 	moved := start.Add(-time.Hour)
 	built := run.Finish{Summary: "Built.", Short: "built it", Outcome: "built", Next: "review"}
 	done := entry(t, run.KindDone, run.EndData{At: moved.Format(time.RFC3339), Text: built.Short}, moved)
-	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, built, run.WaitStation{}, moved); err != nil {
+	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, built, run.Arrival{Station: built.Next}, moved); err != nil {
 		t.Fatalf("finish build: %v", err)
 	}
 
@@ -368,7 +368,7 @@ func TestActivity_AnswersAWorkItemHeldAtAWaitStationAsANeedEventAtTheRunsEnd(t *
 	finish := run.Finish{Summary: "Built.", Short: "built", Outcome: "built", Next: "merge"}
 	done := entry(t, run.KindDone, run.EndData{At: ended.Format(time.RFC3339), Text: finish.Short}, ended)
 	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish,
-		run.WaitStation{WaitFor: run.WaitPRMerged, Next: "deploy"}, ended); err != nil {
+		run.Arrival{Station: finish.Next, Wait: run.WaitStation{WaitFor: run.WaitPRMerged, Next: "deploy"}}, ended); err != nil {
 		t.Fatalf("finish build: %v", err)
 	}
 

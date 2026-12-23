@@ -111,7 +111,7 @@ func seedReadTools(t *testing.T, f fixture) {
 func moveRun(t *testing.T, f fixture, runID int64, finish run.Finish, at time.Time) {
 	t.Helper()
 	done := entry(t, run.KindDone, run.EndData{At: at.Format(time.RFC3339), Text: finish.Short}, at)
-	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, run.WaitStation{}, at); err != nil {
+	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, run.Arrival{Station: finish.Next}, at); err != nil {
 		t.Fatalf("finish run %d: %v", runID, err)
 	}
 }

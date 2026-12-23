@@ -305,7 +305,7 @@ func TestEndRunWithEntry_StoresNoEntryWhenTheRunAlreadyEnded(t *testing.T) {
 func finishAndMove(t *testing.T, s *Store, runID int64, next string) (newRunID int64, moved *run.Move) {
 	t.Helper()
 	_, _, moved, err := s.FinishRunAndMove(t.Context(), runID, newEntry(t, run.KindDone), run.Finish{Next: next},
-		run.WaitStation{}, admitted)
+		run.Arrival{Station: next}, admitted)
 	if err != nil {
 		t.Fatalf("FinishRunAndMove to %s: %v", next, err)
 	}
@@ -355,7 +355,7 @@ func TestFinishRunAndMove_EndsTheRunDoneAndQueuesAnAgentAtTheNextStation(t *test
 	// When it finishes with the outcome approve leading to review
 	finish := run.Finish{Summary: "Done.\nNext: **Review**", Short: "done", Outcome: "approve", Next: "review"}
 	entrySeq, endSeq, moved, err := s.FinishRunAndMove(t.Context(), runID, newEntry(t, run.KindDone), finish,
-		run.WaitStation{}, admitted)
+		run.Arrival{Station: finish.Next}, admitted)
 	if err != nil {
 		t.Fatalf("FinishRunAndMove: %v", err)
 	}
@@ -436,7 +436,7 @@ func TestFinishRunAndMove_MovesNothingWhenTheRunAlreadyEnded(t *testing.T) {
 
 	// When storing the finish leading to review
 	_, _, _, err = s.FinishRunAndMove(t.Context(), runID, newEntry(t, run.KindDone), run.Finish{Next: "review"},
-		run.WaitStation{}, admitted)
+		run.Arrival{Station: "review"}, admitted)
 
 	// Then it answers ErrNotFound, G-1 stays at implement and no run is queued
 	if !errors.Is(err, ErrNotFound) {
@@ -545,7 +545,7 @@ func TestEarlierAgents_ListsTheOtherAgentsInStartOrderWithTheirLatestRunsFinishA
 	}
 	built := run.Finish{Summary: "Built it.\nNext: **Review**", Short: "built it", Next: "review"}
 	if _, _, _, err := s.FinishRunAndMove(t.Context(), implementRun, newEntry(t, run.KindDone), built,
-		run.WaitStation{}, admitted); err != nil {
+		run.Arrival{Station: built.Next}, admitted); err != nil {
 		t.Fatalf("finish implement: %v", err)
 	}
 	reviewRun, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
@@ -559,7 +559,7 @@ func TestEarlierAgents_ListsTheOtherAgentsInStartOrderWithTheirLatestRunsFinishA
 		Summary: "Needs tests.\nNext: **Implement**", Short: "needs tests", Outcome: "changes", Next: "implement",
 	}
 	if _, _, _, err := s.FinishRunAndMove(t.Context(), reviewRun, newEntry(t, run.KindDone), reviewed,
-		run.WaitStation{}, admitted.Add(time.Minute)); err != nil {
+		run.Arrival{Station: reviewed.Next}, admitted.Add(time.Minute)); err != nil {
 		t.Fatalf("finish review: %v", err)
 	}
 	againRun, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
@@ -619,7 +619,7 @@ func buildReviewBuild(t *testing.T, s *Store) (first, review, second int64) {
 	}
 	built := run.Finish{Summary: "Built it.\nNext: **Review**", Short: "built it", Next: "review"}
 	if _, _, _, err := s.FinishRunAndMove(t.Context(), first, newEntry(t, run.KindDone), built,
-		run.WaitStation{}, admitted.Add(time.Minute)); err != nil {
+		run.Arrival{Station: built.Next}, admitted.Add(time.Minute)); err != nil {
 		t.Fatalf("finish implement: %v", err)
 	}
 	review, _, err = s.StartRun(t.Context(), "g", 1, admitted.Add(2*time.Minute), newEntry(t, run.KindIssue))
@@ -630,7 +630,7 @@ func buildReviewBuild(t *testing.T, s *Store) (first, review, second int64) {
 		Summary: "Needs tests.\nNext: **Implement**", Short: "needs tests", Outcome: "changes", Next: "implement",
 	}
 	if _, _, _, err := s.FinishRunAndMove(t.Context(), review, newEntry(t, run.KindDone), reviewed,
-		run.WaitStation{}, admitted.Add(3*time.Minute)); err != nil {
+		run.Arrival{Station: reviewed.Next}, admitted.Add(3*time.Minute)); err != nil {
 		t.Fatalf("finish review: %v", err)
 	}
 	second, _, err = s.StartRun(t.Context(), "g", 1, admitted.Add(4*time.Minute), newEntry(t, run.KindIssue))

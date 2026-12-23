@@ -204,7 +204,7 @@ func TestFinishRunAndMove_IntoAWaitStationQueuesNoRunAndHoldsTheWorkItemThere(t 
 	// When it finishes to merge, a wait station for pr_merged that leads to deploy
 	wait := run.WaitStation{WaitFor: run.WaitPRMerged, Next: "deploy"}
 	entrySeq, endSeq, moved, err := s.FinishRunAndMove(t.Context(), runID, newEntry(t, run.KindDone),
-		run.Finish{Short: "built", Next: "merge"}, wait, admitted)
+		run.Finish{Short: "built", Next: "merge"}, run.Arrival{Station: "merge", Wait: wait}, admitted)
 	if err != nil {
 		t.Fatalf("FinishRunAndMove: %v", err)
 	}
