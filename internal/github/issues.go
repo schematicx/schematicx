@@ -279,7 +279,8 @@ func WithExchangeTimeout(ctx context.Context, d time.Duration) context.Context {
 
 // request makes the request send describes with accept as its Accept header and hands a successful answer's body to
 // read when it is not nil. When GitHub answers 401 and the token source can forget its token, it forgets it and sends
-// the request once more with a freshly fetched token.
+// the request once more with a freshly fetched token. A login read the request makes for a new token shares that one
+// retry, so a call never sends more than twice after 401s.
 func (c *Client) request(ctx context.Context, method, reqURL, accept string, body any,
 	read func(r io.Reader, path string) error,
 ) (string, error) {
@@ -290,9 +291,16 @@ func (c *Client) request(ctx context.Context, method, reqURL, accept string, bod
 			return "", fmt.Errorf("encode %s %s: %w", method, reqURL, err)
 		}
 	}
+	retries, nested := ctx.Value(retryBudgetKey{}).(*int)
+	if !nested {
+		retries = new(int)
+		*retries = 1
+		ctx = context.WithValue(ctx, retryBudgetKey{}, retries)
+	}
 	link, sent, err := c.exchange(ctx, method, reqURL, accept, encoded, read)
 	var unauthorized *UnauthorizedError
-	if forgetting, ok := c.Tokens.(ForgettingTokenSource); ok && errors.As(err, &unauthorized) {
+	if forgetting, ok := c.Tokens.(ForgettingTokenSource); ok && errors.As(err, &unauthorized) && *retries > 0 {
+		*retries--
 		forgetting.Forget(sent)
 		link, _, err = c.exchange(ctx, method, reqURL, accept, encoded, read)
 	}
@@ -321,7 +329,7 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	}
 	if sent, ok := ctx.Value(loginReadKey{}).(*[sha256.Size]byte); ok {
 		*sent = sha256.Sum256([]byte(token))
-	} else if err := c.readLoginOfNewToken(ctx, token); err != nil {
+	} else if token, source, err = c.readLoginOfNewToken(ctx, token, source); err != nil {
 		return "", token, err
 	}
 	if urlHoldsToken(reqURL, token) {
@@ -382,10 +390,14 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 // it sent.
 type loginReadKey struct{}
 
+// retryBudgetKey holds, in the context of a request, how many more times a 401 may be answered by sending again.
+type retryBudgetKey struct{}
+
 // readLoginOfNewToken reads the login of token from GitHub when it is another token than the kept login was read with,
 // before anything is sent with it: a token_command, or gh, may give another account's token without any 401, and
-// every account a client posts as must be known as its own. It fails when that login cannot be read.
-func (c *Client) readLoginOfNewToken(ctx context.Context, token string) error {
+// every account a client posts as must be known as its own. It answers the token to send, the one whose login was
+// read, which is a refetched one when GitHub refused token, and fails when no login could be read.
+func (c *Client) readLoginOfNewToken(ctx context.Context, token, source string) (string, string, error) {
 	sum := sha256.Sum256([]byte(token))
 	c.cacheMu.Lock()
 	known := c.loginToken == [sha256.Size]byte{} || c.loginToken == sum
@@ -395,12 +407,25 @@ func (c *Client) readLoginOfNewToken(ctx context.Context, token string) error {
 	}
 	c.cacheMu.Unlock()
 	if known {
-		return nil
+		return token, source, nil
 	}
 	if _, err := c.Login(ctx); err != nil {
-		return fmt.Errorf("read the login of a new token before sending with it: %w", err)
+		return token, source, fmt.Errorf("read the login of a new token before sending with it: %w", err)
 	}
-	return nil
+	c.cacheMu.Lock()
+	read := c.loginToken
+	c.cacheMu.Unlock()
+	if read == sum {
+		return token, source, nil
+	}
+	token, source, err := c.token(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	if sha256.Sum256([]byte(token)) != read {
+		return token, source, errors.New("the token changed while its login was read; nothing was sent")
+	}
+	return token, source, nil
 }
 
 // answerWithoutToken is answer with token taken out, as a GraphQL answer's error messages may echo the request's

@@ -411,3 +411,89 @@ func TestClient_RefusesToSendWithANewTokenWhoseLoginCannotBeRead(t *testing.T) {
 		t.Errorf("CreateComment = %v with %d comments sent, want an error and none", err, comments)
 	}
 }
+
+// viewerGitHub answers the viewer of each token in viewers with its login, or 401 when that is "", and creates any
+// comment, recording each request's Authorization header and each comment's.
+type viewerGitHub struct {
+	viewers map[string]string
+
+	mu       sync.Mutex
+	requests []string
+	comments []string
+}
+
+func (g *viewerGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	auth := r.Header.Get("Authorization")
+	g.mu.Lock()
+	g.requests = append(g.requests, auth)
+	if r.URL.Path != "/graphql" {
+		g.comments = append(g.comments, auth)
+	}
+	g.mu.Unlock()
+	if r.URL.Path != "/graphql" {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"id":1}`)
+		return
+	}
+	login := g.viewers[auth]
+	if login == "" {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"message":"Bad credentials"}`)
+		return
+	}
+	_, _ = io.WriteString(w, `{"data":{"viewer":{"login":"`+login+`"}}}`)
+}
+
+// primedViewerClient is a client on a fake clock whose token_command gives tok-1, tok-2, … at each fetch, that has read
+// tok-1's login and is 50 minutes on, so its next request fetches tok-2.
+func primedViewerClient(t *testing.T, gh *viewerGitHub) *github.Client {
+	t.Helper()
+	script, _ := countingTokenScript(t, "tok")
+	clock := &fakeClock{now: time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)}
+	server := httptest.NewServer(gh)
+	t.Cleanup(server.Close)
+	tokens := &github.CommandToken{Argv: []string{script}, Now: clock.Now}
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: tokens}
+	if login, err := client.Login(t.Context()); err != nil || login != gh.viewers["Bearer tok-1"] {
+		t.Fatalf("Login = %q, %v; want %s", login, err, gh.viewers["Bearer tok-1"])
+	}
+	clock.now = clock.now.Add(50 * time.Minute)
+	gh.mu.Lock()
+	gh.requests = nil
+	gh.mu.Unlock()
+	return client
+}
+
+func TestClient_PostsWithTheTokenWhoseLoginWasReadAfterTheNewTokensViewerIs401(t *testing.T) {
+	// Given a primed client whose new tok-2 GitHub refuses, and whose refetched tok-3 is app-c's
+	gh := &viewerGitHub{viewers: map[string]string{"Bearer tok-1": "app-a", "Bearer tok-3": "app-c"}}
+	client := primedViewerClient(t, gh)
+
+	// When posting a comment
+	err := client.CreateComment(t.Context(), "acme/widgets", 12, "Looks good")
+	// Then the comment is posted once, with tok-3, the token whose login was read
+	if err != nil {
+		t.Fatalf("CreateComment: %v", err)
+	}
+	if diff := cmp.Diff([]string{"Bearer tok-3"}, gh.comments); diff != "" {
+		t.Errorf("comment Authorization headers (-want +got):\n%s", diff)
+	}
+}
+
+func TestClient_StopsAfterTwoRequestsWhenTheNewTokensViewerIs401Twice(t *testing.T) {
+	// Given a primed client whose new tok-2 and refetched tok-3 GitHub both refuse
+	gh := &viewerGitHub{viewers: map[string]string{"Bearer tok-1": "app-a"}}
+	client := primedViewerClient(t, gh)
+
+	// When posting a comment
+	err := client.CreateComment(t.Context(), "acme/widgets", 12, "Looks good")
+
+	// Then it fails unauthorized after the two viewer reads, and no comment is sent
+	var unauthorized *github.UnauthorizedError
+	if !errors.As(err, &unauthorized) {
+		t.Errorf("err = %v, want an *UnauthorizedError", err)
+	}
+	if diff := cmp.Diff([]string{"Bearer tok-2", "Bearer tok-3"}, gh.requests); diff != "" {
+		t.Errorf("requests' Authorization headers (-want +got):\n%s", diff)
+	}
+}

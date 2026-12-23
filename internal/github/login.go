@@ -32,9 +32,10 @@ func (c *Client) Login(ctx context.Context) (string, error) {
 	c.cacheMu.Lock()
 	if final && generation == c.loginGeneration {
 		c.loginRead, c.login, c.loginErr = true, login, err
-		if login != "" {
-			c.loginToken = sent
-		}
+	}
+	// Taken even when a 401 inside this read dropped the kept login: the read still names the login of the token sent.
+	if login != "" {
+		c.loginToken = sent
 	}
 	if login != "" && !slices.ContainsFunc(c.readLogins, func(l string) bool { return strings.EqualFold(l, login) }) {
 		c.readLogins = append(c.readLogins, login)

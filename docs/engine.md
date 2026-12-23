@@ -82,7 +82,8 @@ lasts an hour, and the program runs again for the first request after that. When
 that request sent is dropped, the program runs again and the request is sent once more; a second 401 fails the
 request, and a late 401 for an older token keeps a newer one. Before anything is sent with a token other than the
 one its login was read with, the engine reads that token's login from GitHub, as it may belong to another account,
-and the request fails when the login cannot be read. Every login an identity has had stays an identity's, so none of
+and the request fails when the login cannot be read. That read shares the request's one retry after a 401, and the
+request is sent with the token whose login it read. Every login an identity has had stays an identity's, so none of
 them starts work or meets `person_approval`. A failed run
 fails the request naming the program and its exit status, never its output, as either stream may hold a token.
 The token never appears in a log, a history entry or an error, even when an answer from GitHub echoes it.
