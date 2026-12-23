@@ -280,10 +280,7 @@ func WithExchangeTimeout(ctx context.Context, d time.Duration) context.Context {
 	return context.WithValue(ctx, exchangeTimeoutKey{}, d)
 }
 
-// request makes the request send describes with accept as its Accept header and hands a successful answer's body to
-// read when it is not nil. When GitHub answers 401 and the token source can forget its token, it forgets it, at every
-// 401, and sends the request once more with a freshly fetched token. A login read the request makes for a new token shares that one
-// retry, so a call never sends more than twice after 401s.
+// request sends once more with a new token after a 401, forgetting every refused token; its login reads share that retry.
 func (c *Client) request(ctx context.Context, method, reqURL, accept string, body any,
 	read func(r io.Reader, path string) error,
 ) (string, error) {

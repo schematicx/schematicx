@@ -267,8 +267,7 @@ func TestClient_FailsUnauthorizedAfterExactlyTwoRequestsWhenBothAre401(t *testin
 }
 
 func TestClient_SendsTheNextCallWithANewTokenAfterBothTokensOfACallAre401(t *testing.T) {
-	// Given a client with a CommandToken whose first call was refused with both its tokens, against a GitHub that then
-	// creates comments
+	// Given a client whose command tokens GitHub refused both of on its first call, and then accepts
 	script, _ := countingTokenScript(t, "ghs-token")
 	gh := &unauthorizedGitHub{refuse: 2}
 	server := httptest.NewServer(gh)
