@@ -513,6 +513,7 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 		r.checkSpawns(file, station, factory)
 		r.checkProvider(file, station)
 		r.checkPostsAs(file, station)
+		r.checkPassed(file, station.Next, factory)
 		on := station.StartsOn
 		on.Label, on.Schedule = strings.TrimSpace(on.Label), strings.TrimSpace(on.Schedule)
 		if on.Label != "" || on.Schedule != "" || on.Manual {
@@ -745,6 +746,27 @@ func (r *reader) checkPostsAs(file string, station Station) {
 	if station.lists("review_pr") && station.PostsAs == "" {
 		r.add(file, "posts_as", "review_pr needs posts_as: GitHub refuses an approve or request_changes review "+
 			"from the login that opened the pull request, which the main token is")
+	}
+}
+
+// checkPassed refuses a passed name of an exit's requires that is not a review station of the factory: only a review
+// records a pass.
+func (r *reader) checkPassed(file string, next Next, factory Factory) {
+	for _, outcome := range slices.Sorted(maps.Keys(next.Requires)) {
+		key := "next.requires.passed"
+		if outcome != "" {
+			key = "next." + outcome + ".requires.passed"
+		}
+		for _, name := range next.Requires[outcome].Passed {
+			i := slices.IndexFunc(factory.Stations, func(s Station) bool { return s.Name == name })
+			switch {
+			case i < 0:
+				r.add(file, key, fmt.Sprintf("passed names %s, which is no station of factory %s", name, factory.Key))
+			case !factory.Stations[i].IsReviewStation():
+				r.add(file, key, fmt.Sprintf("passed names %s, which is not a review station: it lists read_pr and "+
+					"none of Edit, Write and Bash", name))
+			}
+		}
 	}
 }
 
