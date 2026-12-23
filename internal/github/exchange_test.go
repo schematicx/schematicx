@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,5 +51,57 @@ func TestWithExchangeTimeout_EndsAnExchangeThatTakesLongerThanItsTimeout(t *test
 	// Then the read fails with the exchange's deadline
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("PullRequest = %v, want context.DeadlineExceeded", err)
+	}
+}
+
+func TestExchange_KeepsTheTokenOutOfTheErrorWhenGitHubEchoesItInTheBody(t *testing.T) {
+	for _, code := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			// Given a GitHub that answers the comment with code and a body echoing the request's Authorization header
+			token := "echoed-token-71c4e2"
+			mux := http.NewServeMux()
+			mux.HandleFunc("POST /repos/acme/widgets/issues/5/comments", func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(code)
+				_, _ = w.Write([]byte(`{"message":"refused ` + r.Header.Get("Authorization") + `"}`))
+			})
+			server := httptest.NewServer(mux)
+			t.Cleanup(server.Close)
+			client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken(token)}
+
+			// When posting a comment on #5
+			err := client.CreateComment(t.Context(), "acme/widgets", 5, "Hello")
+
+			// Then the call fails, and its error does not hold the token
+			if err == nil {
+				t.Fatal("CreateComment succeeded, want an error")
+			}
+			if strings.Contains(err.Error(), token) {
+				t.Errorf("err = %q, holds the token", err)
+			}
+		})
+	}
+}
+
+func TestExchange_KeepsNoPartOfTheTokenOutOfTheErrorWhenItCrossesTheCutOfTheBody(t *testing.T) {
+	// Given a GitHub that answers 403 with 500 bytes of text and then the token, which crosses the body's 512-byte cut
+	token := "crossing-token-9b1f36"
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /repos/acme/widgets/issues/5/comments", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(strings.Repeat("x", 500) + token + strings.Repeat("y", 100)))
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken(token)}
+
+	// When posting a comment on #5
+	err := client.CreateComment(t.Context(), "acme/widgets", 5, "Hello")
+
+	// Then the error holds not even the token's first 12 bytes
+	if err == nil {
+		t.Fatal("CreateComment succeeded, want an error")
+	}
+	if strings.Contains(err.Error(), token[:12]) {
+		t.Errorf("err = %q, holds part of the token", err)
 	}
 }

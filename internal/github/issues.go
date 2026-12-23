@@ -325,14 +325,13 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusCreated, http.StatusNoContent:
 	default:
-		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		detail := refusalDetail(resp.Body, token)
 		if resp.StatusCode == http.StatusUnauthorized {
 			c.forgetLogin()
-			return "", &UnauthorizedError{Source: source, Detail: strings.TrimSpace(string(detail))}
+			return "", &UnauthorizedError{Source: source, Detail: detail}
 		}
 		return "", &StatusError{
-			Method: method, Path: req.URL.Path, Code: resp.StatusCode, Status: resp.Status,
-			Detail: strings.TrimSpace(string(detail)),
+			Method: method, Path: req.URL.Path, Code: resp.StatusCode, Status: resp.Status, Detail: detail,
 		}
 	}
 	if read == nil || resp.StatusCode == http.StatusNoContent {
@@ -353,4 +352,28 @@ func nextLink(header string) string {
 		}
 	}
 	return ""
+}
+
+const refusalDetailBytes = 512
+
+// refusalDetail is the start of a refused request's body with token taken out, as a proxy or server may echo the
+// Authorization header back. A token across the cut is kept whole so that it is taken out too.
+func refusalDetail(body io.Reader, token string) string {
+	raw, _ := io.ReadAll(io.LimitReader(body, int64(refusalDetailBytes+len(token))))
+	text := string(raw)
+	end := min(len(text), refusalDetailBytes)
+	if token != "" {
+		for from := 0; ; {
+			at := strings.Index(text[from:], token)
+			if at < 0 || from+at >= end {
+				break
+			}
+			end = max(end, from+at+len(token))
+			from += at + len(token)
+		}
+		text = strings.ReplaceAll(text[:end], token, "[token]")
+	} else {
+		text = text[:end]
+	}
+	return strings.TrimSpace(strings.ToValidUTF8(text, ""))
 }
