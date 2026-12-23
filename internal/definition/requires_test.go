@@ -111,6 +111,10 @@ func TestRead_RefusesAnExitMapNamingItsFaultyKey(t *testing.T) {
 		},
 		{"an outcome with a binary tag", "next: { !!binary bWVyZ2Vk: end }", "next.bWVyZ2Vk"},
 		{
+			"an outcome tagged as a merge key", "next: { !!merge merged: { to: end, requires: { to: end } } }",
+			"next.merged",
+		},
+		{
 			"unknown key under an exit a merge key brings in",
 			"next: { <<: { merged: { to: end, requires: { checks_passed_typo: true } } } }",
 			"next.merged.requires.checks_passed_typo",

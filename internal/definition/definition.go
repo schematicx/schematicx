@@ -378,9 +378,7 @@ func (r *reader) checkOutcomes(file string, outcomes *yaml.Node, visited map[*ya
 		keyNode, value := resolve(outcomes.Content[i]), resolve(outcomes.Content[i+1])
 		key := "next." + keyNode.Value
 		switch {
-		case keyNode.ShortTag() != "!!str" && keyNode.ShortTag() != "!!merge":
-			r.add(file, key, fmt.Sprintf("an outcome is a plain string, not %s", keyNode.ShortTag()))
-		case outcomes.Content[i].Tag == "!!merge":
+		case isMergeKey(outcomes.Content[i]):
 			merged := []*yaml.Node{value}
 			if value.Kind == yaml.SequenceNode {
 				merged = value.Content
@@ -390,6 +388,8 @@ func (r *reader) checkOutcomes(file string, outcomes *yaml.Node, visited map[*ya
 					r.checkOutcomes(file, m, visited)
 				}
 			}
+		case keyNode.ShortTag() != "!!str":
+			r.add(file, key, fmt.Sprintf("an outcome is a plain string, not %s", keyNode.ShortTag()))
 		case value.Kind == yaml.MappingNode:
 			r.checkExit(file, key, value)
 		case isEmpty(value):
@@ -481,7 +481,7 @@ func (r *reader) checkKeys(file string, node *yaml.Node, allowed keys, prefix st
 		keyNode, value := resolve(node.Content[i]), resolve(node.Content[i+1])
 		key := keyNode.Value
 		// A tag such as !!binary makes decoding read another name than the one checked here.
-		if keyNode.ShortTag() != "!!str" && keyNode.ShortTag() != "!!merge" {
+		if keyNode.ShortTag() != "!!str" && !isMergeKey(node.Content[i]) {
 			r.add(file, prefix+key, fmt.Sprintf("a key is a plain string, not %s", keyNode.ShortTag()))
 			continue
 		}
@@ -939,6 +939,11 @@ func LabelNames(def Definition) []string {
 }
 
 // resolve follows a YAML alias to its anchored node, so a rule sees the value an alias stands for.
+// isMergeKey reports whether key is a YAML merge key, which decoding takes only as a plain << written in place.
+func isMergeKey(key *yaml.Node) bool {
+	return key.Kind == yaml.ScalarNode && key.Value == "<<" && key.ShortTag() == "!!merge"
+}
+
 func resolve(node *yaml.Node) *yaml.Node {
 	for node.Kind == yaml.AliasNode && node.Alias != nil {
 		node = node.Alias
