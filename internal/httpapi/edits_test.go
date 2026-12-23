@@ -170,6 +170,9 @@ func TestEditFactory_AnswersTheLoadersProblemsWith422AndLeavesEveryDefinitionFil
 				}}}
 			},
 			want: []editProblemWire{{
+				File: mergePath, Station: "merge", Key: "next.merged.requires.passed",
+				Message: "passed names review, which is not a review station: it lists read_pr and none of Edit, Write and Bash",
+			}, {
 				File: reviewPath, Station: "review", Key: "provider",
 				Message: "provider codex runs read-only, so tools cannot list Bash",
 			}},

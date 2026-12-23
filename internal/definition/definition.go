@@ -538,6 +538,38 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 	if !started {
 		r.add(rel+"/factory.yaml", "starts_on", "no station has starts_on, so nothing can start the factory")
 	}
+	r.checkMergeRequires(rel, factory)
+}
+
+// checkMergeRequires refuses a merge station's exit to end that leaves out requires, so the conditions of a merge are
+// written in the definition rather than built into merge_pr; requires: {} states that there are none.
+func (r *reader) checkMergeRequires(rel string, factory Factory) {
+	station, ok := MergeStation(factory)
+	if !ok {
+		return
+	}
+	file := rel + "/stations/" + station.Name + ".md"
+	review := "review"
+	isReview := func(s Station) bool { return s.Name == review && s.IsReviewStation() }
+	if i := slices.IndexFunc(factory.Stations, Station.IsReviewStation); i >= 0 && !slices.ContainsFunc(factory.Stations, isReview) {
+		review = factory.Stations[i].Name
+	}
+	block := func(exit, indent string) string {
+		return "next:\n" + exit + indent + "to: end\n" + indent + "requires:\n" +
+			indent + "  passed: [" + review + "]\n" + indent + "  threads_answered: true\n" + indent + "  checks_passed: true"
+	}
+	message := func(block string) string {
+		return "the exit to end of a merge station needs requires, the conditions that must hold before it merges " +
+			"(requires: {} for none). The conditions closest to the built-in rules, ready to paste:\n" + block
+	}
+	if station.Next.Station == "end" && station.Next.ExitRequires("") == nil {
+		r.add(file, "next", message(block("", "  ")))
+	}
+	for _, outcome := range slices.Sorted(maps.Keys(station.Next.Outcomes)) {
+		if station.Next.Outcomes[outcome] == "end" && station.Next.ExitRequires(outcome) == nil {
+			r.add(file, "next."+outcome, message(block("  "+outcome+":\n", "    ")))
+		}
+	}
 }
 
 const (
