@@ -2,6 +2,7 @@ package definition_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -368,5 +369,93 @@ func TestRead_RefusesNextThatMergesItself(t *testing.T) {
 	if !errors.As(err, &problems) || len(problems) != 1 || problems[0].File != "factories/minimal/stations/build.md" ||
 		problems[0].Key != "next" {
 		t.Errorf("Read error = %v, want one problem at next of build.md", err)
+	}
+}
+
+func TestRead_KeepsTheOutcomeOfTheFirstMapOfAMergeSequence(t *testing.T) {
+	// Given a next that merges two maps setting the same outcome, the first to end and the second to nothing
+	front := "next: { <<: [{pass: end}, {pass: null}] }"
+
+	// When reading the definition
+	got, err := readStation(t, front)
+	// Then it reads, with the outcome leading where the first map sends it
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if diff := cmp.Diff(map[string]string{"pass": "end"}, got.Next.Outcomes); diff != "" {
+		t.Errorf("outcomes (-want +got):\n%s", diff)
+	}
+}
+
+func TestRead_RefusesAMergeSequenceWhoseFirstMapLeavesAnOutcomeEmpty(t *testing.T) {
+	// Given a next that merges two maps setting the same outcome, the first to nothing and the second to end
+	front := "next: { <<: [{pass: null}, {pass: end}] }"
+
+	// When reading the definition
+	_, err := readStation(t, front)
+
+	// Then it is refused at next.pass
+	assertProblem(t, err, "factories/minimal/stations/answer.md", "next.pass")
+}
+
+func TestRead_RefusesOutcomesBesideToSayingToAndRequiresAreNoOutcomeNames(t *testing.T) {
+	tests := []struct{ name, front string }{
+		{"an outcome named to beside another", "next: { to: end, other: build }"},
+		{"an outcome named requires", "next: { requires: end }"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a next map that uses to or requires as an outcome name
+			front := tt.front
+
+			// When reading the definition
+			_, err := readStation(t, front)
+
+			// Then a problem at next says that to and requires make next one exit
+			var problems definition.ProblemErrors
+			if !errors.As(err, &problems) || !slices.ContainsFunc(problems, func(p definition.Problem) bool {
+				return p.Key == "next" && strings.Contains(p.Message, "to and requires are no outcome names")
+			}) {
+				t.Errorf("Read error = %v, want a problem at next saying to and requires are no outcome names", err)
+			}
+		})
+	}
+}
+
+// readPassingMerge reads a factory whose station answer requires that its merge station merge passed, with build
+// written as buildFront, and returns the error.
+func readPassingMerge(t *testing.T, buildFront string) error {
+	t.Helper()
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/answer.md",
+		"---\nstarts_on: { label: ready }\nnext: { to: build, requires: { passed: [merge] } }\n---\nA.\n")
+	writeFile(t, dir, "factories/minimal/stations/build.md", "---\n"+buildFront+"\n---\nB.\n")
+	writeFile(t, dir, "factories/minimal/stations/merge.md",
+		"---\ntools: [read_pr, merge_pr]\nnext: { to: end, requires: {} }\n---\nM.\n")
+	_, err := definition.Read(dir)
+	return err
+}
+
+func TestRead_RefusesPassedNamingAMergeStationNoStationSpawns(t *testing.T) {
+	// Given a factory where passed names a merge station that no station spawns
+	build := "next: end"
+
+	// When reading the definition
+	err := readPassingMerge(t, build)
+
+	// Then it is refused at next.requires.passed of answer.md
+	assertProblem(t, err, "factories/minimal/stations/answer.md", "next.requires.passed")
+}
+
+func TestRead_ReadsPassedNamingAMergeStationAStationSpawns(t *testing.T) {
+	// Given a factory where passed names a merge station that build spawns
+	build := "spawns: [merge]\nnext: end"
+
+	// When reading the definition
+	err := readPassingMerge(t, build)
+	// Then it reads
+	if err != nil {
+		t.Errorf("Read: %v", err)
 	}
 }

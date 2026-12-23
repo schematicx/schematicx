@@ -79,7 +79,7 @@ The prompt.
 
 ### Exits and conditions
 
-An exit is written either as the station it leads to or as a map with `to`, that station, and `requires`, what must hold before a work item leaves through it. Both forms work for the single exit under `next:` and for each outcome, and the two can be mixed in one map:
+An exit is written either as the station it leads to or as a map with `to`, that station, and `requires`, what must hold before a work item leaves through it. Both forms work for the single exit under `next:` and for each outcome, and the two can be mixed in one map. A `next` map with a `to` or `requires` key is the single exit, so `to` and `requires` cannot be outcome names:
 
 ```yaml
 # review.md: the single exit
@@ -121,7 +121,8 @@ next:
 - a key in an exit other than `to` and `requires`, and one under `requires` other than the four conditions: `unknown key`, as at `next.merged.when` or `next.merged.requires.foo`;
 - an exit written as a map without `to`: `an exit written as a map needs to: the station it leads to`;
 - a `to` that names no station of the factory, as for a plain station name;
-- a `passed` name that is no station of the factory, or a station that is not a review station (an agent station that lists `read_pr` and none of `Edit`, `Write` and `Bash`);
+- a `passed` name that is no station of the factory, a station that is not a review station (an agent station that lists `read_pr` and none of `Edit`, `Write` and `Bash`), or a merge station that no station spawns, as only a spawned review at a merge station records a pass;
+- a `next` map with `to` or `requires` beside another key, or with `requires` set to a name: such a map is one exit, so `to` and `requires` are no outcome names, and a factory with an outcome called either renames it: `next with to or requires is one exit`;
 - `threads_answered` on the exit of a wait station that `waits_for: person_reply`, as a reply that ends that wait leaves a thread waiting for an answer, so the condition could never hold when the wait ends;
 - an `approved` name that is neither `person` nor an identity or outside reviewer `config.yaml` names. `check` reads this only with `--home`; `start` and a reload always do, and a reload keeps the last good definition.
 

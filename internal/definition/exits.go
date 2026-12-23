@@ -107,10 +107,54 @@ func (r *reader) checkNext(file string, next *yaml.Node) {
 		return
 	}
 	if isExitMap(next) {
+		if namesOutcomes(next) {
+			r.add(file, "next", "next with to or requires is one exit, so to and requires are no outcome names: "+
+				"rename the outcome called to or requires")
+		}
 		r.checkExit(file, "next", next)
 		return
 	}
 	r.checkOutcomes(file, next, map[string]bool{}, map[*yaml.Node]bool{})
+}
+
+// namesOutcomes reports whether an exit map reads as outcomes instead: it has a key besides to and requires, a to
+// that is a map or a requires that is a name.
+func namesOutcomes(exitMap *yaml.Node) bool {
+	for i := 0; i+1 < len(exitMap.Content); i += 2 {
+		key, value := resolve(exitMap.Content[i]), resolve(exitMap.Content[i+1])
+		switch {
+		case isMergeKey(exitMap.Content[i]):
+		case key.Value == "to" && value.Kind == yaml.MappingNode,
+			key.Value == "requires" && value.Kind == yaml.ScalarNode && !isEmpty(value),
+			key.Value != "to" && key.Value != "requires":
+			return true
+		}
+	}
+	return false
+}
+
+// outcomeKeys adds to names the outcomes outcomes sets, also those its merge keys bring in.
+func outcomeKeys(outcomes *yaml.Node, visited map[*yaml.Node]bool, names map[string]bool) {
+	if visited[outcomes] {
+		return
+	}
+	visited[outcomes] = true
+	for i := 0; i+1 < len(outcomes.Content); i += 2 {
+		if !isMergeKey(outcomes.Content[i]) {
+			names[resolve(outcomes.Content[i]).Value] = true
+			continue
+		}
+		value := resolve(outcomes.Content[i+1])
+		merged := []*yaml.Node{value}
+		if value.Kind == yaml.SequenceNode {
+			merged = value.Content
+		}
+		for _, m := range merged {
+			if m = resolve(m); m.Kind == yaml.MappingNode {
+				outcomeKeys(m, visited, names)
+			}
+		}
+	}
 }
 
 // checkOutcomes checks each outcome's exit of outcomes, also those a YAML merge key brings in, which decoding keeps.
@@ -136,9 +180,12 @@ func (r *reader) checkOutcomes(file string, outcomes *yaml.Node, set map[string]
 			if value.Kind == yaml.SequenceNode {
 				merged = value.Content
 			}
+			// In a merge sequence an earlier map's outcome wins over a later one's, as in YAML.
+			earlier := maps.Clone(own)
 			for _, m := range merged {
 				if m = resolve(m); m.Kind == yaml.MappingNode {
-					r.checkOutcomes(file, m, own, visited)
+					r.checkOutcomes(file, m, earlier, visited)
+					outcomeKeys(m, map[*yaml.Node]bool{}, earlier)
 				}
 			}
 		case set[keyNode.Value]:
@@ -254,8 +301,8 @@ func checkApprovers(file string, next Next, identities, outsideReviewers []strin
 	return problems
 }
 
-// checkPassed refuses a passed name of an exit's requires that is not a review station of the factory: only a review
-// records a pass.
+// checkPassed refuses a passed name of an exit's requires that is not a review station of the factory, or that is a
+// merge station no station spawns: only a review records a pass, and at a merge station only a spawned one.
 func (r *reader) checkPassed(file string, next Next, factory Factory) {
 	for _, outcome := range slices.Sorted(maps.Keys(next.Requires)) {
 		key := "next.requires.passed"
@@ -270,6 +317,11 @@ func (r *reader) checkPassed(file string, next Next, factory Factory) {
 			case !factory.Stations[i].IsReviewStation():
 				r.add(file, key, fmt.Sprintf("passed names %s, which is not a review station: it lists read_pr and "+
 					"none of Edit, Write and Bash", name))
+			case factory.Stations[i].Merges() && !slices.ContainsFunc(factory.Stations, func(s Station) bool {
+				return slices.Contains(s.Spawns, name)
+			}):
+				r.add(file, key, fmt.Sprintf("passed names %s, a merge station that no station spawns: only a spawned "+
+					"run at a merge station records a pass, so the exit could never be taken", name))
 			}
 		}
 	}
