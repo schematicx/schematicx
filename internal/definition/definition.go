@@ -375,8 +375,11 @@ func (r *reader) checkOutcomes(file string, outcomes *yaml.Node, visited map[*ya
 	}
 	visited[outcomes] = true
 	for i := 0; i+1 < len(outcomes.Content); i += 2 {
-		key, value := "next."+resolve(outcomes.Content[i]).Value, resolve(outcomes.Content[i+1])
+		keyNode, value := resolve(outcomes.Content[i]), resolve(outcomes.Content[i+1])
+		key := "next." + keyNode.Value
 		switch {
+		case keyNode.ShortTag() != "!!str" && keyNode.ShortTag() != "!!merge":
+			r.add(file, key, fmt.Sprintf("an outcome is a plain string, not %s", keyNode.ShortTag()))
 		case outcomes.Content[i].Tag == "!!merge":
 			merged := []*yaml.Node{value}
 			if value.Kind == yaml.SequenceNode {
@@ -475,7 +478,13 @@ func (r *reader) decode(file string, data []byte, allowed keys, required []strin
 
 func (r *reader) checkKeys(file string, node *yaml.Node, allowed keys, prefix string) {
 	for i := 0; i+1 < len(node.Content); i += 2 {
-		key, value := resolve(node.Content[i]).Value, resolve(node.Content[i+1])
+		keyNode, value := resolve(node.Content[i]), resolve(node.Content[i+1])
+		key := keyNode.Value
+		// A tag such as !!binary makes decoding read another name than the one checked here.
+		if keyNode.ShortTag() != "!!str" && keyNode.ShortTag() != "!!merge" {
+			r.add(file, prefix+key, fmt.Sprintf("a key is a plain string, not %s", keyNode.ShortTag()))
+			continue
+		}
 		below, ok := allowed[key]
 		if !ok {
 			r.add(file, prefix+key, "unknown key")
