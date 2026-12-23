@@ -264,18 +264,19 @@ move, and stays open for the next visit's entries. It ends after the status `don
 
 ### Skipping a station
 
-A station's `skip` is judged each time a `finish` is about to send a work item into it. Its `when` is judged for the
-finishing run as an exit's `requires` are (see [Exits and conditions](#exits-and-conditions)). When every condition
-holds, no agent starts there and the work item goes on to the skip's `to`, whose own `skip` is judged next, and so on
-until a station whose conditions do not hold, or `end`. A station already passed over in the chain ends it there, so
-skips that lead in a circle cannot loop. When the last station is a wait station, the work item is held there as for
-any move into one (see [Wait stations](#wait-stations)).
+A station's `skip` is judged each time a work item is about to enter it: when a `finish` sends it there, and when a
+settled wait moves it there (see [Wait stations](#wait-stations)). Its `when` is judged for the finishing run, or the
+run that held the wait, as an exit's `requires` are (see [Exits and conditions](#exits-and-conditions)). When every
+condition holds, no agent starts there and the work item goes on to the skip's `to`, whose own `skip` is judged next,
+and so on until a station whose conditions do not hold, or `end`. A station already passed over in the chain ends it
+there, so skips that lead in a circle cannot loop. When the last station is a wait station, the work item is held there
+as for any move into one (see [Wait stations](#wait-stations)).
 
-The whole move is one change: the finishing run's done entry, then a `skipped` event entry naming each station passed
-over, in order, then the move to where the chain ends. A skipped station is no visit, so it does not count toward its
-`max_visits`. A condition that is unmet, would hold, or cannot be read from GitHub lets the station run: an extra
-review is better than a missed one. A spawned agent is never skipped: `spawn` at a station with a `skip` always starts
-its agent.
+The whole move is one change: the finishing run's done entry, or the held run's event entry for a settled wait, then a
+`skipped` event entry naming each station passed over, in order, then the move to where the chain ends. A skipped
+station is no visit, so it does not count toward its `max_visits`. A condition that is unmet, would hold, or cannot be
+read from GitHub lets the station run: an extra review is better than a missed one. A spawned agent is never skipped:
+`spawn` at a station with a `skip` always starts its agent.
 
 Two reviewers in a row, each passed over once it has approved:
 

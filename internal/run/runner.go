@@ -147,10 +147,10 @@ type Store interface {
 		entrySeq, endSeq int64, err error)
 	// ListGitHubWaits returns every held work item that is not settled yet.
 	ListGitHubWaits(ctx context.Context) ([]Wait, error)
-	// SettleWait appends event to the held run runID, clears its work item's wait and moves it to the stored exit as
-	// FinishRunAndMove does with wait, in one change. A work item no longer held by the run answers an error and nothing
-	// changes.
-	SettleWait(ctx context.Context, runID int64, event Entry, wait WaitStation, at time.Time) (eventSeq, endSeq int64,
+	// SettleWait appends event, then the skipped entries of to, to the held run runID, clears its work item's wait and
+	// moves it to to.Station as FinishRunAndMove does, in one change. A work item no longer held by the run answers an
+	// error and nothing changes.
+	SettleWait(ctx context.Context, runID int64, event Entry, to Arrival, at time.Time) (eventSeq, endSeq int64,
 		moved *Move, err error)
 	// ResumeHeldRun clears the wait of the work item held by run runID, queues a run of the same agent that resumes the
 	// held run's claude session with prompt, appends event to that queued run and records the answered review comment

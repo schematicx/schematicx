@@ -103,3 +103,29 @@ func TestFinishRunAndMove_KeepsNeitherTheDoneNorTheSkippedEntryWhenTheRunAlready
 		t.Errorf("item at %q, seq %d; want implement, seq %d", d.Item.Station, d.Seq, before.Seq)
 	}
 }
+
+func TestSettleWait_KeepsNeitherTheEventNorTheSkippedEntryWhenTheRunNoLongerHoldsTheWorkItem(t *testing.T) {
+	// Given G-1 whose held run's wait was settled already
+	s := openRunStore(t)
+	runID, _ := heldG1(t, s)
+	if _, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), toReview, admitted); err != nil {
+		t.Fatalf("first SettleWait: %v", err)
+	}
+	before := readG1(t, s)
+	lines := entryLines(t, s, runID)
+
+	// When settling it again into review-altair, skipped on to review-polaris
+	to := run.Arrival{Station: "review-polaris", Skipped: []run.Entry{skippedEntry(t, "review-altair")}}
+	_, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), to, admitted)
+
+	// Then it answers ErrNotFound, the run's entries and G-1's seq are as before, and G-1 stays at review
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("SettleWait = %v, want ErrNotFound", err)
+	}
+	if diff := cmp.Diff(lines, entryLines(t, s, runID)); diff != "" {
+		t.Errorf("entries (-before +after):\n%s", diff)
+	}
+	if d := readG1(t, s); d.Item.Station != "review" || d.Seq != before.Seq {
+		t.Errorf("item at %q, seq %d; want review, seq %d", d.Item.Station, d.Seq, before.Seq)
+	}
+}

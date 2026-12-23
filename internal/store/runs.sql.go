@@ -2053,17 +2053,6 @@ func (q *Queries) StartQueuedSpawn(ctx context.Context, arg StartQueuedSpawnPara
 	return result.RowsAffected()
 }
 
-const waitNextOfRun = `-- name: WaitNextOfRun :one
-SELECT wait_next FROM work_items WHERE wait_run_id = ?1 AND wait_for != ''
-`
-
-func (q *Queries) WaitNextOfRun(ctx context.Context, runID sql.NullInt64) (string, error) {
-	row := q.db.QueryRowContext(ctx, waitNextOfRun, runID)
-	var wait_next string
-	err := row.Scan(&wait_next)
-	return wait_next, err
-}
-
 const workItemBranchMadeForRun = `-- name: WorkItemBranchMadeForRun :one
 SELECT work_items.branch_made FROM work_items
 JOIN runs ON runs.work_item_id = work_items.id
