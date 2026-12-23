@@ -536,3 +536,34 @@ func TestFinish_HoldsAtAWaitingStationWhoseOnlyExitIsFullButSkippedPast(t *testi
 		t.Errorf("G-1 at %q waiting for %q, want review waiting for pr_merged", d.Item.Station, d.WaitFor)
 	}
 }
+
+func TestFinish_StopsAtTheSkippedStationWhenItsSkipLeadsBackToTheFinishingStationAtItsMaxVisits(t *testing.T) {
+	// Given G-1 at its first visit of build (max_visits 1), whose next station review-altair is skipped back to
+	// build when altair approved, with altair's approve kept, and agents that finish
+	f := newFixture(t, "")
+	build := station("build", to("review-altair"))
+	build.MaxVisits = 1
+	altair := station("review-altair", to(run.End))
+	altair.Skip = &definition.Skip{When: &definition.Requires{Approved: []string{"altair"}}, To: "build"}
+	withStations(t, f, build, altair, station("ship", to(run.End)))
+	setStation(t, f, "ship")
+	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"})
+	scriptedClaude(t, "finish_ok", "finish_ok")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then build's visit counted toward its limit, so G-1 ran at review-altair and the build run holds no skipped entry
+	want := []visit{
+		{Station: "build", Number: 1, Status: run.Done, Next: "review-altair"},
+		{Station: "review-altair", Number: 1, Status: run.Done, Next: run.End},
+	}
+	if diff := cmp.Diff(want, mainRuns(t, f, 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+	if got := skippedStations(t, f, runsOfG1(t, f)[1].ID); len(got) != 0 {
+		t.Errorf("skipped entries of the build run = %v, want none", got)
+	}
+}

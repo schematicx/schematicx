@@ -25,10 +25,12 @@ func (r *Runner) moveToolSet(w workitem.WorkItem, runID int64) ToolSet {
 }
 
 // finishArrival is where a finish with outcome toward next takes the work item, its own review counted as the latest
-// of its station, and whether every station on the way has reached its max_visits. A station that waits_for something
-// holds the work item instead, and its settled wait judges the skips of next again then.
+// of its station and its own visit toward that station's max_visits, and whether every station on the way has reached
+// its max_visits. A station that waits_for something holds the work item instead, and its settled wait judges the
+// skips of next again then.
 func (s ToolSet) finishArrival(ctx context.Context, outcome, next string) (to Arrival, full bool, err error) {
 	judge := s
+	judge.visiting = s.station.Name
 	if s.station.IsReviewStation() && !s.station.Merges() {
 		judge.pending = &pendingReview{station: s.station.Name, passes: s.approvesHead(outcome, next)}
 	}
