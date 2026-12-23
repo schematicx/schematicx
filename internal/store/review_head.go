@@ -69,15 +69,6 @@ func (s *Store) DeleteRunReview(ctx context.Context, runID int64, commit string)
 	return nil
 }
 
-// ReviewIDStored reports whether any run stored GitHub's review reviewID as its own.
-func (s *Store) ReviewIDStored(ctx context.Context, reviewID int64) (bool, error) {
-	stored, err := New(s.reader).ReviewIDStored(ctx, reviewID)
-	if err != nil {
-		return false, fmt.Errorf("look up review %d: %w", reviewID, err)
-	}
-	return stored, nil
-}
-
 // RunReview returns the review run runID posted, or is posting, on commit, and false when it stored none there.
 func (s *Store) RunReview(ctx context.Context, runID int64, commit string) (run.PostedReview, bool, error) {
 	row, err := New(s.reader).RunReview(ctx, RunReviewParams{RunID: runID, CommitSha: commit})

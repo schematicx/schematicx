@@ -245,22 +245,21 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("review PR #%d of run %d: %w", number, s.run.ID, err)
 	}
+	// The run's line tells its own review apart on GitHub from another run's on the same commit by the same login.
+	signature := fmt.Sprintf("<!-- schematicx run=%d -->\n%s", s.run.ID, marker)
 	login := s.posterLogin(ctx)
 	first, stored, err := s.runner.Store.RunReview(ctx, s.run.ID, read)
 	if err != nil {
 		return ToolResult{}, err
 	}
 	if stored && first.ReviewID == 0 {
-		landed, refusal, err := s.landedReview(ctx, number, read, login, marker)
-		if err != nil {
-			return ToolResult{}, err
-		}
+		landed, refusal := s.landedReview(ctx, number, read, login, signature)
 		if refusal != "" {
 			return refused(refusal), nil
 		}
 		if landed != nil {
 			first.ReviewID, first.URL = landed.ID, landed.URL
-			text := strings.TrimSpace(strings.TrimSuffix(strings.TrimRight(landed.Body, " \t\r\n"), marker))
+			text := strings.TrimSpace(strings.TrimSuffix(strings.TrimRight(landed.Body, " \t\r\n"), signature))
 			if err := s.keepReview(ctx, number, ref, first, text); err != nil {
 				return ToolResult{}, err
 			}
@@ -294,7 +293,7 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 	if err := s.runner.Store.SaveRunReview(ctx, s.run.ID, review); err != nil {
 		return ToolResult{}, err
 	}
-	created, err := poster.CreateReview(ctx, s.run.Repo, number, read, event, in.Text+"\n\n"+marker, comments)
+	created, err := poster.CreateReview(ctx, s.run.Repo, number, read, event, in.Text+"\n\n"+signature, comments)
 	if err != nil {
 		// A 4xx means GitHub created nothing; after any other failure the review may exist, and the next call looks.
 		var status *github.StatusError
@@ -313,30 +312,23 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 		created.URL)}, nil
 }
 
-// landedReview is the review GitHub holds on commit of PR number by login ending with marker that no run stored yet,
-// nil when there is none, or why GitHub's reviews could not be read. It finds a review whose posting answered no id.
-func (s ToolSet) landedReview(ctx context.Context, number int, commit, login, marker string) (*github.Review, string,
-	error,
+// landedReview is the review GitHub holds on commit of PR number by login whose body ends with signature, nil when
+// there is none, or why GitHub's reviews could not be read. It finds a review whose posting answered no id.
+func (s ToolSet) landedReview(ctx context.Context, number int, commit, login, signature string) (*github.Review,
+	string,
 ) {
 	reviews, err := s.runner.Pulls.Reviews(ctx, s.run.Repo, number)
 	if err != nil {
 		return nil, "review_pr could not check whether your last review reached GitHub: " + firstLine(err.Error(), err) +
-			"; call review_pr again.", nil
+			"; call review_pr again."
 	}
 	for _, r := range reviews {
-		if r.CommitID != commit || login == "" || !strings.EqualFold(r.Author, login) ||
-			!strings.HasSuffix(strings.TrimRight(r.Body, " \t\r\n"), marker) {
-			continue
-		}
-		taken, err := s.runner.Store.ReviewIDStored(ctx, r.ID)
-		if err != nil {
-			return nil, "", err
-		}
-		if !taken {
-			return &r, "", nil
+		if r.CommitID == commit && login != "" && strings.EqualFold(r.Author, login) &&
+			strings.HasSuffix(strings.TrimRight(r.Body, " \t\r\n"), signature) {
+			return &r, ""
 		}
 	}
-	return nil, "", nil
+	return nil, ""
 }
 
 // keepReview stores review, which GitHub holds, as the run's, and records text as posted on PR number of ref.

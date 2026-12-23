@@ -211,8 +211,6 @@ type Store interface {
 	RunReview(ctx context.Context, runID int64, commit string) (PostedReview, bool, error)
 	// DeleteRunReview forgets the review run runID stored on commit, if any.
 	DeleteRunReview(ctx context.Context, runID int64, commit string) error
-	// ReviewIDStored reports whether any run stored GitHub's review reviewID as its own.
-	ReviewIDStored(ctx context.Context, reviewID int64) (bool, error)
 }
 
 // RestartReason is the failure reason of a run that a restart found running.

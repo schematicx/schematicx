@@ -12,6 +12,3 @@ WHERE run_id = ? AND commit_sha = ?;
 
 -- name: DeleteRunReview :exec
 DELETE FROM run_reviews WHERE run_id = ? AND commit_sha = ?;
-
--- name: ReviewIDStored :one
-SELECT EXISTS (SELECT 1 FROM run_reviews WHERE review_id = ?);

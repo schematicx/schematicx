@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -242,18 +243,19 @@ func TestReviewPR_EndsTheBodyWithTheReviewMarker(t *testing.T) {
 	// Given a run of G-1 that read PR #12
 	gh := &reviewPRGitHub{head: "aaa111"}
 	f := reviewPRFixture(t, gh, "")
-	_, tools := startReviewRun(t, f)
+	runID, tools := startReviewRun(t, f)
 	readPR(t, tools)
 
 	// When it calls review_pr
 	call(t, tools, "review_pr", `{"verdict":"approve","text":"Looks right."}`)
 
-	// Then the body is the text, a blank line and the review marker of G-1
+	// Then the body is the text, a blank line, the run's line and the review marker of G-1, which ends it
 	reviews := gh.posted()
 	if len(reviews) != 1 {
 		t.Fatalf("posted %d reviews, want 1", len(reviews))
 	}
-	if want := "Looks right.\n\n<!-- schematicx kind=review ref=G-1 -->"; reviews[0].Body != want {
+	want := fmt.Sprintf("Looks right.\n\n<!-- schematicx run=%d -->\n<!-- schematicx kind=review ref=G-1 -->", runID)
+	if reviews[0].Body != want {
 		t.Errorf("body = %q, want %q", reviews[0].Body, want)
 	}
 }
@@ -660,34 +662,36 @@ func TestReviewPR_LinksAReviewWhoseAnswerWasLostInsteadOfPostingAgain(t *testing
 	}
 }
 
-func TestReviewPR_PostsAgainWhenAnEarlierPostThatFailedReachedNoReviewOnGitHub(t *testing.T) {
-	// Given a run of G-1 that read PR #12 at aaa111 and whose review GitHub took but answered with no body, and a
-	// second run of G-1 that holds that review as its own
+func TestReviewPR_LinksEachRunsOwnLostReviewWhenTwoRunsRetryInReverse(t *testing.T) {
+	// Given two runs of G-1 that read PR #12 at aaa111 and posted as the same login, an approval GitHub took as 80 and
+	// a change request it took as 81, both answered with no body
 	gh := &reviewPRGitHub{head: "aaa111", loseAnswer: true}
 	f := reviewPRFixture(t, gh, "")
-	_, tools := startReviewRun(t, f)
-	readPR(t, tools)
-	call(t, tools, "review_pr", requestChangesArgs)
-	otherID, _ := startReviewRun(t, f)
-	taken := run.PostedReview{
-		Login: "schematicx-bot", Verdict: "request_changes", Commit: "aaa111", ReviewID: 80,
-		URL: "https://github.com/acme/widgets/pull/12#pullrequestreview-80", At: now,
-	}
-	if err := f.store.SaveRunReview(t.Context(), otherID, taken); err != nil {
-		t.Fatal(err)
-	}
-	gh.mu.Lock()
-	gh.loseAnswer = false
-	gh.mu.Unlock()
+	firstID, first := startReviewRun(t, f)
+	readPR(t, first)
+	call(t, first, "review_pr", `{"verdict":"approve","text":"Fine."}`)
+	secondID, second := startReviewRun(t, f)
+	readPR(t, second)
+	call(t, second, "review_pr", requestChangesArgs)
 
-	// When the first run calls review_pr again
-	again := call(t, tools, "review_pr", requestChangesArgs)
+	// When the second run retries first, then the first run
+	secondAgain := call(t, second, "review_pr", requestChangesArgs)
+	firstAgain := call(t, first, "review_pr", `{"verdict":"approve","text":"Fine."}`)
 
-	// Then it posts a second review instead of claiming the other run's
-	if again.IsError {
-		t.Errorf("second review_pr = %+v, want it posted", again)
+	// Then each links and stores its own review, and GitHub saw no more posts
+	if !strings.Contains(secondAgain.Text, "pullrequestreview-81") {
+		t.Errorf("second run's retry = %+v, want review 81", secondAgain)
+	}
+	if !strings.Contains(firstAgain.Text, "pullrequestreview-80") {
+		t.Errorf("first run's retry = %+v, want review 80", firstAgain)
 	}
 	if reviews := gh.posted(); len(reviews) != 2 {
 		t.Errorf("posted %d reviews, want 2", len(reviews))
+	}
+	for runID, want := range map[int64]int64{firstID: 80, secondID: 81} {
+		stored, found, err := f.store.RunReview(t.Context(), runID, "aaa111")
+		if err != nil || !found || stored.ReviewID != want {
+			t.Errorf("run %d stored %+v, %t, %v; want review %d", runID, stored, found, err, want)
+		}
 	}
 }

@@ -23,17 +23,6 @@ func (q *Queries) DeleteRunReview(ctx context.Context, arg DeleteRunReviewParams
 	return err
 }
 
-const reviewIDStored = `-- name: ReviewIDStored :one
-SELECT EXISTS (SELECT 1 FROM run_reviews WHERE review_id = ?)
-`
-
-func (q *Queries) ReviewIDStored(ctx context.Context, reviewID int64) (bool, error) {
-	row := q.db.QueryRowContext(ctx, reviewIDStored, reviewID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
 const runReview = `-- name: RunReview :one
 SELECT identity, login, verdict, commit_sha, review_id, url, created_at
 FROM run_reviews
