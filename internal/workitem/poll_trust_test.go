@@ -283,3 +283,23 @@ func TestPollOnce_LogsASkippedIssueAgainWhenItsLabelSetChangesFromAbToAAndB(t *t
 		t.Errorf("skip log lines = %d in %q, want 2", got, f.logs.String())
 	}
 }
+
+func TestPollOnce_AdmitsNoIssueWhoseStartingLabelAnIdentityAddedEvenWhenItsLoginIsListed(t *testing.T) {
+	// Given trusted logins alice and reviewer-bot, reviewer-bot also an identity's login, #7's ready added by
+	// reviewer-bot and #8's ready added by alice
+	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {
+		{number: 7, labels: []string{"factory:g", "ready"}, addedBy: map[string]string{"factory:g": "alice", "ready": "reviewer-bot"}},
+		{number: 8, labels: []string{"factory:g", "ready"}, addedBy: map[string]string{"factory:g": "alice", "ready": "alice"}},
+	}}})
+	f.poller.Trust = github.NewTrust(botLogin, []string{"alice", "reviewer-bot"}).WithIdentityLogins("Reviewer-Bot")
+
+	// When polling once
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then only #8, labelled by the person, is admitted
+	if diff := cmp.Diff([]int{8}, f.issues(t)); diff != "" {
+		t.Errorf("admitted issues (-want +got):\n%s", diff)
+	}
+}

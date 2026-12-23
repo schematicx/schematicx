@@ -27,7 +27,8 @@ func CommentMarker(kind, ref string) (string, error) {
 }
 
 // IsOwnComment reports whether a comment is one schematicx wrote: its body's last line, ignoring trailing whitespace,
-// is a CommentMarker line and author is the token's login in any case. It is false while the token's login is unknown.
+// is a CommentMarker line and author is the token's login or an identity's login in any case. It is false for the
+// token's login while that is unknown.
 // Like the Kotlin engine's FactoryBot marker check, the marker alone is not enough, since anyone can type it.
 func (t *Trust) IsOwnComment(author, body string) bool {
 	if t == nil || author == "" {
@@ -39,5 +40,5 @@ func (t *Trust) IsOwnComment(author, body string) bool {
 		return false
 	}
 	login := t.tokenLogin(t.ctx)
-	return login != "" && strings.EqualFold(login, author)
+	return (login != "" && strings.EqualFold(login, author)) || t.isIdentity(author)
 }

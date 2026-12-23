@@ -380,6 +380,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 			}
 			return
 		}
+		tokenTrust = tokenTrust.WithIdentities(slices.Collect(maps.Values(identities))...)
 		trust.set(tokenTrust)
 		poller.Trust = tokenTrust
 		poller.Run(pollCtx)

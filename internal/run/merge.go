@@ -149,7 +149,7 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 			return mergeRefused(fmt.Sprintf("the token's own login could not be read, so an approval of pull request "+
 				"#%d cannot be told apart from the factory's own; nothing was merged. Call merge_pr again", number)), nil
 		}
-		verdict := verdictOf(reviews, pr.HeadSHA, trust.Trusted, trust.TokenLogin())
+		verdict := verdictOf(reviews, pr.HeadSHA, trust.MayStart, trust.TokenLogin())
 		if verdict == changesRequestedAtHead {
 			return mergeRefused(fmt.Sprintf("a person requested changes on pull request #%d, so it is not approved",
 				number)), nil

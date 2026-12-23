@@ -118,7 +118,7 @@ func (r *Runner) approvalVerdict(ctx context.Context, w Wait, headSHA string, lo
 		log.Error("read reviews of a waiting work item's PR", "err", err)
 		return EventData{}, false
 	}
-	verdict := verdictOf(reviews, headSHA, trust.Trusted, trust.TokenLogin())
+	verdict := verdictOf(reviews, headSHA, trust.MayStart, trust.TokenLogin())
 	backToOwnStation := w.Next == w.Item.Station && !r.atWaitStation(w)
 	// Changes requested on an older commit settle nothing, so the hold waits for that reviewer's new review of the head.
 	if verdict == changesRequestedAtHead && backToOwnStation {
@@ -258,15 +258,15 @@ const (
 	changesRequestedEarlier
 )
 
-// verdictOf judges each trusted login's latest verdict but tokenLogin's; a COMMENTED review replaces none.
-func verdictOf(reviews []github.Review, headSHA string, trusted func(login string) bool, tokenLogin string,
+// verdictOf judges the latest verdict of each login person passes but tokenLogin; a COMMENTED review replaces none.
+func verdictOf(reviews []github.Review, headSHA string, person func(login string) bool, tokenLogin string,
 ) reviewVerdict {
 	latest := map[string]github.Review{}
 	for _, rv := range reviews {
 		if rv.State != reviewApproved && rv.State != reviewChangesRequested {
 			continue
 		}
-		if !trusted(rv.Author) || (tokenLogin != "" && strings.EqualFold(rv.Author, tokenLogin)) {
+		if !person(rv.Author) || (tokenLogin != "" && strings.EqualFold(rv.Author, tokenLogin)) {
 			continue
 		}
 		latest[strings.ToLower(rv.Author)] = rv

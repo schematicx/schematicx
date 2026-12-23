@@ -893,3 +893,61 @@ func TestMergePR_RefusesOnAnUnknownLoginRatherThanCountingTheFactorysAnswerAsARe
 		t.Errorf("merges asked = %v, want none", asked)
 	}
 }
+
+func TestCheckWaits_KeepsAHoldForApprovalOnAnIdentitysApprovalAndReleasesItOnAPersonsApproval(t *testing.T) {
+	// Given G-1 held at implement for a person's approval, with reviewer-bot an identity's login also listed as trusted
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice", "reviewer-bot"}).WithIdentityLogins("reviewer-bot")
+	mergeRunOnce(t, f)
+
+	// When reviewer-bot approves the head and the waits are checked, then alice approves it too and they are checked
+	gh.setReviews(ghReview("reviewer-bot", "APPROVED", "abc"))
+	checkWaits(t, f.runner)
+	waitAfterIdentity := detail(t, f.store).WaitFor
+	gh.setReviews(ghReview("reviewer-bot", "APPROVED", "abc"), ghReview("alice", "APPROVED", "abc"))
+	checkWaits(t, f.runner)
+
+	// Then G-1 still waits for person_approval after the identity's approval, and the hold settles once alice approved
+	if waitAfterIdentity != run.WaitPersonApproval {
+		t.Errorf("G-1 waits for %q after the identity's approval, want person_approval", waitAfterIdentity)
+	}
+	if event := heldEvent(t, f)["event"]; event != "approved" {
+		t.Errorf("held run's event = %v, want approved", event)
+	}
+}
+
+func TestCheckWaits_SettlesAsThreadsOpenOnAnIdentitysUnmarkedReviewCommentButNotOnItsMarkedOne(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		open bool
+	}{
+		{name: "an unmarked review comment", body: "Why this name?", open: true},
+		{name: "a marked comment posted as the identity", body: answerThreadBody(t, "Renamed it.")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given G-1 held at implement for a person's approval, reviewer-bot an identity's login, and then
+			// reviewer-bot's COMMENTED review with a thread ending in the case's comment by reviewer-bot
+			f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+			f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"}).WithIdentityLogins("reviewer-bot")
+			mergeRunOnce(t, f)
+			gh.setReviews(ghReview("reviewer-bot", "COMMENTED", "abc"))
+			gh.setThreads(threadsAnswer(false, ghComment("alice", "Rename this."), ghComment("reviewer-bot", tt.body)))
+
+			// When the runner checks the waits
+			checkWaits(t, f.runner)
+
+			// Then the hold settles as threads_open on the unmarked comment and stays on the marked one
+			if !tt.open {
+				if d := detail(t, f.store); d.WaitFor != run.WaitPersonApproval {
+					t.Errorf("G-1 waits for %q, want person_approval", d.WaitFor)
+				}
+				return
+			}
+			if event := heldEvent(t, f)["event"]; event != "threads_open" {
+				t.Errorf("held run's event = %v, want threads_open", event)
+			}
+		})
+	}
+}

@@ -94,6 +94,11 @@ identity's: `start` refuses one that repeats either, naming the identities and t
 whose token GitHub answers 401, naming the identity and never the token. When GitHub cannot be reached, `start` warns
 on stderr and reads the login again when it is next needed.
 
+An identity is read like a trusted login but is not a person. Its comments show in `read_pr`, and a review thread
+whose last comment is an identity's unmarked comment needs an answer. A label it adds starts no work and its approval
+never meets `person_approval`, even when its login is also in `trusted_logins`. A marked comment posted as an identity
+is the factory's own, like one posted with the main token, so it asks for no answer.
+
 ## Running a codex station
 
 A station with `provider: codex` runs OpenAI's Codex CLI instead of `claude`, read-only. There is no fallback: when

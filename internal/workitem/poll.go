@@ -30,7 +30,7 @@ type Issues interface {
 
 // Trust says whether a GitHub login may start work by labelling an issue.
 type Trust interface {
-	Trusted(login string) bool
+	MayStart(login string) bool
 }
 
 // Store keeps work items.
@@ -257,7 +257,7 @@ func (p *Poller) pollFactory(ctx context.Context, def *definition.Definition, re
 	return nil
 }
 
-// labelledByTrusted reports whether the latest adders of station's trigger label and of f's label are both trusted,
+// labelledByTrusted reports whether the latest adders of station's trigger label and of f's label both may start work,
 // logging the first that is not once per issue and label set. A label never seen added counts as untrusted.
 func (p *Poller) labelledByTrusted(ctx context.Context, repo string, issue github.Issue, station string,
 	f definition.Factory,
@@ -268,7 +268,7 @@ func (p *Poller) labelledByTrusted(ctx context.Context, repo string, issue githu
 	}
 	for _, label := range []string{triggerLabel(f, station), FactoryLabelPrefix + f.Key} {
 		login := adders[label]
-		if p.Trust != nil && p.Trust.Trusted(login) {
+		if p.Trust != nil && p.Trust.MayStart(login) {
 			continue
 		}
 		if p.firstUntrustedLog(untrustedKey(repo, issue)) {
