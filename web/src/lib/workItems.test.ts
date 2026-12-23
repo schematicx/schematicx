@@ -382,6 +382,7 @@ test.each([
   ["replied", "Replied on PR #12"],
   ["changes_requested", "Changes requested on PR #12"],
   ["threads_open", "Review threads to answer on PR #12"],
+  ["conflict", "Conflicts with its base on PR #12"],
   ["closed", "Closed PR #12"],
 ] as const)("Given a run's %s event entry When shown as a chat Then it reads as one line naming the PR", (event, text) => {
   // Given

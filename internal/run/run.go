@@ -251,6 +251,7 @@ const (
 	EventApproved         = "approved"
 	EventChangesRequested = "changes_requested"
 	EventThreadsOpen      = "threads_open"
+	EventConflict         = "conflict"
 	EventReplied          = "replied"
 	EventSettled          = "settled"
 	EventClosed           = "closed"

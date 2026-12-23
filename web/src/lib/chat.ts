@@ -86,6 +86,8 @@ function eventLine(payload: Record<string, unknown>, stationTitle: (name: string
       return pr === undefined ? "Changes requested on the PR" : `Changes requested on PR #${pr}`;
     case "threads_open":
       return pr === undefined ? "Review threads to answer on the PR" : `Review threads to answer on PR #${pr}`;
+    case "conflict":
+      return pr === undefined ? "The PR has conflicts with its base" : `PR #${pr} has conflicts with its base`;
     case "settled":
       return pr === undefined ? "GitHub finished the checks on the PR" : `GitHub finished the checks on PR #${pr}`;
     case "closed":

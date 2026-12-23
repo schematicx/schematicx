@@ -239,12 +239,17 @@ withhold its approval until its threads are answered. Each thread carries the id
 `answer_thread` takes; its reply ends with the factory's comment marker, so it is the factory's own comment, and the
 thread is no longer open to the hold until the reviewer replies in it again. A thread the factory answered last does
 not settle it, and resolving a thread does not settle it either: with no thread left to answer, the hold stays until a
-trusted login other than the token's own approves the head, or answers in a thread again. Requested changes come first, then open threads,
+trusted login other than the token's own approves the head, or answers in a thread again. Such a hold also settles,
+with `{ event: "conflict" }`, when the PR has conflicts with its base by `merge_pr`'s own rule (`mergeable` false, or
+`mergeable_state` `dirty`), so the next agent's `merge_pr` refuses it and the agent picks its exit: GitHub will not merge
+it, and no approval can help. The conflict comes first, before requested changes, threads and the approval, and needs no
+readable reviews, threads or token login; a PR whose mergeability GitHub has not worked out yet is not treated as a
+conflict, so the conflict check does not end the hold. Requested changes come next, then open threads,
 then the approval; while the threads cannot be read, it keeps waiting even on an approval, and the next pass tries
 again: an open thread may be what the read missed, and `merge_pr` refuses a failed read of the threads too. As
 `merge_pr` does, each pass reads the token's login again when its kept read failed, once, for both the verdict and the
 threads check, and while it stays unknown the factory's own reviews and answers cannot be told apart, so the hold keeps
-waiting, whatever its exit and even on an approval, and the next pass tries again. A wait whose exit is past the station, at a wait station or an agent one, settles on neither, as that exit is past the
+waiting, whatever its exit and even on an approval, and the next pass tries again. A wait whose exit is past the station, at a wait station or an agent one, settles on none of these, nor on a conflict, as that exit is past the
 approval: it reads no threads, so an approval of the head settles it even with a thread open, and requested changes
 keep it waiting. A latest `CHANGES_REQUESTED` on an older commit settles nothing: the hold stays, with no agent running,
 until that reviewer approves the head, which settles it as `approved`, or someone requests changes on the head.

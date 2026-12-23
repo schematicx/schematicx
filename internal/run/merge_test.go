@@ -49,6 +49,8 @@ type mergeGitHub struct {
 	// threads is the GraphQL answer to a review-threads read, one with no threads when "", and a 500 when threadsDown.
 	threads     string
 	threadsDown bool
+	// reviewsDown answers a reviews read with a 500.
+	reviewsDown bool
 }
 
 // lostMerge is how a merge request that gets no answer ends on GitHub.
@@ -135,6 +137,10 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(threads))
 		return
 	case "/repos/acme/widgets/pulls/5/reviews":
+		if g.reviewsDown {
+			http.Error(w, `{"message":"Server Error"}`, http.StatusInternalServerError)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(append([]map[string]any{}, g.reviews...))
 		return
 	case "/repos/acme/widgets/pulls/5/files":

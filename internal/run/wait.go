@@ -53,7 +53,8 @@ func (r *Runner) atWaitStation(w Wait) bool {
 // strongest approval, but not a person_reply wait: only a reply ends that. A pr_settled wait ends once GitHub has
 // finished with the PR's head, whether its checks passed or failed, or once the PR is closed: merge, run again,
 // decides. Requested changes on the head, or a trusted reviewer's thread to answer, end only a wait whose exit is its
-// own agent station, as merge_pr's hold is: moving a forward exit on them would skip the approval.
+// own agent station, as merge_pr's hold is: moving a forward exit on them would skip the approval. A conflict with the
+// base ends such a hold too, and comes first, as merge_pr then refuses and its agent picks the exit.
 func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.ReviewThread, bool) {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR)
 	if w.WaitFor != WaitPRMerged && w.WaitFor != WaitPersonApproval && w.WaitFor != WaitPersonReply &&
@@ -91,7 +92,7 @@ func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.Revi
 	}
 	switch w.WaitFor {
 	case WaitPersonApproval:
-		event, over := r.approvalVerdict(ctx, w, pr.HeadSHA, log)
+		event, over := r.approvalVerdict(ctx, w, pr, log)
 		return event, nil, over
 	case WaitPersonReply:
 		threads := r.repliedThreads(ctx, w, log)
@@ -107,7 +108,12 @@ func (r *Runner) event(kind string, w Wait) EventData {
 	return EventData{Event: kind, PR: w.PR, At: formatTime(r.now())}
 }
 
-func (r *Runner) approvalVerdict(ctx context.Context, w Wait, headSHA string, log *slog.Logger) (EventData, bool) {
+func (r *Runner) approvalVerdict(ctx context.Context, w Wait, pr github.PullRequest, log *slog.Logger) (EventData, bool) {
+	backToOwnStation := w.Next == w.Item.Station && !r.atWaitStation(w)
+	// GitHub will not merge a conflicting PR, so no approval, review or login can help the hold.
+	if backToOwnStation && hasConflicts(pr) {
+		return r.event(EventConflict, w), true
+	}
 	// One read of the token's login serves the verdict and the thread check, so both tell the factory's own the same way.
 	trust, known := r.resolvedTrust(ctx, log)
 	if !known {
@@ -118,8 +124,7 @@ func (r *Runner) approvalVerdict(ctx context.Context, w Wait, headSHA string, lo
 		log.Error("read reviews of a waiting work item's PR", "err", err)
 		return EventData{}, false
 	}
-	verdict := verdictOf(reviews, headSHA, trust.MayStart, trust.TokenLogin())
-	backToOwnStation := w.Next == w.Item.Station && !r.atWaitStation(w)
+	verdict := verdictOf(reviews, pr.HeadSHA, trust.MayStart, trust.TokenLogin())
 	// Changes requested on an older commit settle nothing, so the hold waits for that reviewer's new review of the head.
 	if verdict == changesRequestedAtHead && backToOwnStation {
 		return r.event(EventChangesRequested, w), true
