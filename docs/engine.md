@@ -243,8 +243,8 @@ trusted login other than the token's own approves the head, or answers in a thre
 with `{ event: "conflict" }`, when the PR has conflicts with its base by `merge_pr`'s own rule (`mergeable` false, or
 `mergeable_state` `dirty`), so the next agent's `merge_pr` refuses it and the agent picks its exit: GitHub will not merge
 it, and no approval can help. The conflict comes first, before requested changes, threads and the approval, and needs no
-readable reviews, threads or token login; a PR whose mergeability GitHub has not worked out yet is no conflict, and the
-hold keeps waiting. Requested changes come next, then open threads,
+readable reviews, threads or token login; a PR whose mergeability GitHub has not worked out yet is not treated as a
+conflict, so the conflict check does not end the hold. Requested changes come next, then open threads,
 then the approval; while the threads cannot be read, it keeps waiting even on an approval, and the next pass tries
 again: an open thread may be what the read missed, and `merge_pr` refuses a failed read of the threads too. As
 `merge_pr` does, each pass reads the token's login again when its kept read failed, once, for both the verdict and the
