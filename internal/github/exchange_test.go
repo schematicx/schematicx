@@ -57,12 +57,12 @@ func TestWithExchangeTimeout_EndsAnExchangeThatTakesLongerThanItsTimeout(t *test
 func TestExchange_KeepsTheTokenOutOfTheErrorWhenGitHubEchoesItInTheBody(t *testing.T) {
 	for _, code := range []int{http.StatusUnauthorized, http.StatusForbidden} {
 		t.Run(http.StatusText(code), func(t *testing.T) {
-			// Given a GitHub that answers the comment with code and a body echoing the request's Authorization header
+			// Given a GitHub that answers the comment with code and a body echoing the Authorization header it was sent
 			token := "echoed-token-71c4e2"
 			mux := http.NewServeMux()
-			mux.HandleFunc("POST /repos/acme/widgets/issues/5/comments", func(w http.ResponseWriter, r *http.Request) {
+			mux.HandleFunc("POST /repos/acme/widgets/issues/5/comments", func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(code)
-				_, _ = w.Write([]byte(`{"message":"refused ` + r.Header.Get("Authorization") + `"}`))
+				_, _ = w.Write([]byte(`{"message":"refused Bearer ` + token + `"}`))
 			})
 			server := httptest.NewServer(mux)
 			t.Cleanup(server.Close)
