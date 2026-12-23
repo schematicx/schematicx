@@ -310,6 +310,24 @@ test("Given Merge held on GitHub until a person approves its PR When the Overvie
   });
 });
 
+test("Given a station without a role held on GitHub for approvals When the Overview's banner is read Then it asks for approvals on GitHub", () => {
+  // Given
+  const held: WorkItem = { ...MERGE_HELD, waitingFor: "github_approvals" };
+  const stations: StationInfo[] = [{ name: "merge", title: "Merge", agent: true, waitsFor: "github_approvals" }];
+
+  // When
+  const banner = overviewBanner(held, stations);
+
+  // Then
+  expect(banner).toEqual({
+    tone: "need",
+    title: "Merge is waiting for approvals",
+    body: "Merge's exit needs approvals on PR #141 that are not given yet. Merge runs again once they are, or once a reviewer requests changes.",
+    primary: { kind: "pr", label: "Open PR #141", url: "https://github.com/example-org/schematicx/pull/141" },
+    secondary: { kind: "open", label: "Open Merge", station: "merge", agent: 1 },
+  });
+});
+
 test("Given Merge held on GitHub for a reply on its PR When the Overview's banner is read Then it asks for a reply on GitHub", () => {
   // Given
   const held: WorkItem = { ...MERGE_HELD, waitingFor: "person_reply" };
