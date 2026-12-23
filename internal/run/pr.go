@@ -29,8 +29,8 @@ type Pulls interface {
 	DefaultBranch(ctx context.Context, repo string) (string, error)
 	// FileAt returns the content of the file at path in repo at ref, and false when ref has no such file.
 	FileAt(ctx context.Context, repo, path, ref string) (string, bool, error)
-	// PullRequestDiff returns the diff of PR number in repo.
-	PullRequestDiff(ctx context.Context, repo string, number int) (string, error)
+	// CompareDiff returns the diff of commit head against its merge base with commit base in repo.
+	CompareDiff(ctx context.Context, repo, base, head string) (string, error)
 	// ReviewThreads returns the review threads of PR number in repo, failing rather than cutting a long list.
 	ReviewThreads(ctx context.Context, repo string, number int) ([]github.ReviewThread, error)
 	// Reviews returns every review of PR number in repo, oldest first.
@@ -343,7 +343,12 @@ func callReadPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	if err != nil {
 		return refused("read_pr could not read GitHub: " + firstLine(err.Error(), err)), nil
 	}
-	diff, err := s.runner.Pulls.PullRequestDiff(ctx, s.run.Repo, number)
+	if before.HeadSHA == "" || before.BaseSHA == "" {
+		return refused(fmt.Sprintf("read_pr: GitHub named no head or base commit for pull request #%d; call read_pr "+
+			"again.", number)), nil
+	}
+	// Pinned to the SHAs, the diff is the one of the head stored below even if the branch moves and returns meanwhile.
+	diff, err := s.runner.Pulls.CompareDiff(ctx, s.run.Repo, before.BaseSHA, before.HeadSHA)
 	if err != nil {
 		return refused("read_pr could not read GitHub: " + firstLine(err.Error(), err)), nil
 	}
@@ -360,10 +365,10 @@ func callReadPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		return refused("read_pr could not read GitHub: " + firstLine(err.Error(), err)), nil
 	}
 	// The head a review read must be stored even when the agent's call is canceled meanwhile.
-	if err := s.runner.Store.SetReadHead(context.WithoutCancel(ctx), s.run.ID, after.HeadSHA); err != nil {
+	if err := s.runner.Store.SetReadHead(context.WithoutCancel(ctx), s.run.ID, before.HeadSHA); err != nil {
 		return ToolResult{}, err
 	}
-	return ToolResult{Text: "Head commit: " + after.HeadSHA + "\n" + prReading(diff, threads, s.runner.trusted)}, nil
+	return ToolResult{Text: "Head commit: " + before.HeadSHA + "\n" + prReading(diff, threads, s.runner.trusted)}, nil
 }
 
 const (

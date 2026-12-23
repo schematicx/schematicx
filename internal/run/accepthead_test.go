@@ -33,7 +33,10 @@ func (g *headGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "/repos/acme/widgets/pulls/12":
 		pr := ghPull(12, "open", false)
 		pr["head"] = map[string]any{"sha": g.head}
+		pr["base"] = map[string]any{"sha": readPRBase}
 		_ = json.NewEncoder(w).Encode(pr)
+	case path == "/repos/acme/widgets/compare/"+readPRBase+"..."+g.head:
+		_, _ = w.Write([]byte(readPRDiff))
 	case path == "/graphql":
 		_, _ = w.Write([]byte(reviewThreadsAnswer()))
 	case path == "/repos/acme/widgets/pulls/12/reviews":

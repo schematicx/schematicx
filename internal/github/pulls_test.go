@@ -138,11 +138,12 @@ func TestPullRequest_GetsThePRByNumberAndAnswersItsStateMergeAndHead(t *testing.
 	}
 }
 
-func TestPullRequestDiff_AsksForTheDiffMediaTypeAndAnswersTheRawText(t *testing.T) {
-	// Given a fake GitHub that answers PR #12's diff only when asked for the diff media type
+func TestCompareDiff_AsksForTheDiffMediaTypeAndAnswersTheRawText(t *testing.T) {
+	// Given a fake GitHub that answers the diff of base111...head222 only when asked for the diff media type
 	const diff = "diff --git a/x.go b/x.go\n+added\n"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/repos/acme/widgets/pulls/12" || r.Header.Get("Accept") != "application/vnd.github.diff" {
+		if r.URL.Path != "/repos/acme/widgets/compare/base111...head222" ||
+			r.Header.Get("Accept") != "application/vnd.github.diff" {
 			http.Error(w, "unexpected request", http.StatusNotFound)
 			return
 		}
@@ -151,8 +152,8 @@ func TestPullRequestDiff_AsksForTheDiffMediaTypeAndAnswersTheRawText(t *testing.
 	t.Cleanup(server.Close)
 	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
 
-	// When reading PR #12's diff
-	got, err := client.PullRequestDiff(t.Context(), "acme/widgets", 12)
+	// When reading the diff of head222 against base111
+	got, err := client.CompareDiff(t.Context(), "acme/widgets", "base111", "head222")
 	// Then the answer is the diff's text as GitHub sent it
 	if err != nil {
 		t.Fatal(err)

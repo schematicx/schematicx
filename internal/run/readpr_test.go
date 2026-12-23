@@ -14,31 +14,40 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 )
 
-const readPRDiff = "diff --git a/made.txt b/made.txt\n+made\n"
+const (
+	readPRDiff = "diff --git a/made.txt b/made.txt\n+made\n"
+	// readPRBase is the base commit of the fake PRs that read_pr reads.
+	readPRBase = "base000"
+)
 
-// readPRGitHub is a fake GitHub that opens PRs as pullsGitHub does, answers PR #12's diff with readPRDiff and the
-// GraphQL review threads query with threads. PR #12 is open at head abc123, which moves to headAfterDiff, when set,
-// once its diff is read.
+// readPRGitHub is a fake GitHub that opens PRs as pullsGitHub does, answers the diff of abc123 against readPRBase
+// with readPRDiff and the GraphQL review threads query with threads.
+// PR #12 is open at head abc123, which moves to headAfterDiff, when set, once a diff is read. PR #12's own diff,
+// which follows its branch, is liveDiff.
 type readPRGitHub struct {
 	pulls         pullsGitHub
 	threads       string
 	mu            sync.Mutex
 	headAfterDiff string
 	diffRead      bool
+	liveDiff      string
 }
 
 func (g *readPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/compare/"+readPRBase+"...abc123" &&
+		r.Header.Get("Accept") == "application/vnd.github.diff":
+		g.diffRead = true
+		_, _ = w.Write([]byte(readPRDiff))
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/12" &&
+		r.Header.Get("Accept") == "application/vnd.github.diff":
+		_, _ = w.Write([]byte(g.liveDiff))
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/12":
-		if r.Header.Get("Accept") == "application/vnd.github.diff" {
-			g.diffRead = true
-			_, _ = w.Write([]byte(readPRDiff))
-			return
-		}
 		pr := ghPull(12, "open", false)
 		pr["head"] = map[string]any{"sha": "abc123"}
+		pr["base"] = map[string]any{"sha": readPRBase}
 		if g.diffRead && g.headAfterDiff != "" {
 			pr["head"] = map[string]any{"sha": g.headAfterDiff}
 		}
@@ -297,5 +306,26 @@ func TestReadPR_RefusesWhenThePRHeadMovedWhileReadingTheDiff(t *testing.T) {
 	want := "read_pr: pull request #12's head moved from abc123 to def456 while reading it; call read_pr again."
 	if !answer.IsError || answer.Content[0].Text != want {
 		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+}
+
+func TestReadPR_AnswersTheDiffOfTheHeadItNamesWhileTheBranchMovesAndReturns(t *testing.T) {
+	// Given PR #12 at head abc123 before and after the read, whose own diff shows a commit pushed and taken back meanwhile
+	pushed := "diff --git a/pushed.txt b/pushed.txt\n+pushed\n"
+	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer(), liveDiff: pushed})
+	setPR(t, f, 12)
+	out := filepath.Join(t.TempDir(), "answer")
+	fakeClaudeStream(t, "success.jsonl", "[ -e '"+out+"' ] || tool read_pr '{}' '"+out+"'")
+
+	// When the agent calls read_pr
+	runOnce(t, f.runner)
+
+	// Then the answer names abc123 and shows abc123's diff, not the one of the commit that came and went
+	text := readToolAnswer(t, out).Content[0].Text
+	if !strings.HasPrefix(text, "Head commit: abc123\n") || !strings.Contains(text, "<pr_diff>\n"+readPRDiff) {
+		t.Errorf("answer %q, want head abc123 with its diff %q", text, readPRDiff)
+	}
+	if strings.Contains(text, "pushed.txt") {
+		t.Errorf("answer %q shows the diff of a commit other than abc123", text)
 	}
 }

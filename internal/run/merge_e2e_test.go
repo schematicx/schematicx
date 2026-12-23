@@ -35,8 +35,7 @@ func mergeLineFixture(t *testing.T, reviewHead string) (fixture, *mergeGitHub, *
 	return f, gh, subs, labels
 }
 
-// reviewThenMerge runs G-1's review agent, which reads the PR and passes, then sets PR #5's head to abc and runs G-1's merge agent,
-// which calls merge_pr and then finish.
+// reviewThenMerge runs G-1's review, which reads PR #5 and passes, then its merge agent, which calls merge_pr.
 func reviewThenMerge(t *testing.T, f fixture, gh *mergeGitHub) {
 	t.Helper()
 	scriptedClaude(t, "tool read_pr '{}'\nfinish '"+passArgs+"'", "tool merge_pr '{}'\nfinish_ok")

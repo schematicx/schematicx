@@ -20,7 +20,7 @@ const (
 	changesArgs = `{"outcome":"changes","summary":"The label is wrong.","short":"asked for changes"}`
 )
 
-// failingGitHub is approvalGitHub with PR #12 at the head in its headFile that answers its first failures PR reads with a 500.
+// failingGitHub is approvalGitHub answering its first failures PR reads with a 500.
 type failingGitHub struct {
 	approvalGitHub
 	mu       sync.Mutex
@@ -106,8 +106,7 @@ func mainLineReviewClaude(t *testing.T, review string) {
 	scriptedClaude(t, review, "finish_ok")
 }
 
-// movedHeadReview is a claude script that reads the PR at the checkout commit, moves its head in headFile to def456 and finishes pass, then
-// reads it again and finishes pass again, with the answers in the files first and second in dir.
+// movedHeadReview reads the PR, moves its head in headFile to def456, passes, then reads and passes again, answers in dir.
 func movedHeadReview(dir, headFile string) string {
 	return "tool read_pr '{}' '" + filepath.Join(dir, "read1") + "'\necho def456 > '" + headFile + "'\n" +
 		"finish '" + passArgs + "' '" + filepath.Join(dir, "first") + "'\n" +

@@ -223,7 +223,8 @@ commit is known to be the one it read, the pass is refused asking for `read_pr`;
 `finish` is refused, to be called again. `merge_pr` takes the reviewed head of the work item's latest finished review
 run, spawned or on the main line, and merges only that head, and only when it is the PR's head now. A review that
 stored no head, such as one that asked for changes, means no merge; so does a commit pushed after the review, which
-needs a new review. The merge itself is pinned to that head, so GitHub refuses it should the head move between the
+needs a new review, unless its tree is exactly the reviewed head's and a person moves the pass to it with the factory
+MCP's `accept_head`. The merge itself is pinned to that head, so GitHub refuses it should the head move between the
 gates and the merge.
 
 **Approval gate.** A work item filed by a station's `create_issue` needs a person's approval as that tool's `approval`
