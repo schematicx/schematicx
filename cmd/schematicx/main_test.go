@@ -459,20 +459,37 @@ func TestStart_RefusesAStationPostingAsAnIdentityTheConfigDoesNotName(t *testing
 // from logins and 401 to any other token. It returns once start returns, or stops it once it lists issues.
 func startWithIdentities(t *testing.T, identities, env, logins map[string]string) startResult {
 	t.Helper()
-	return startWithIdentitiesUntil(t, identities, env, logins, nil, 1)
+	return startWithIdentitiesUntil(t, identities, env, logins, identityStart{lists: 1}).startResult
 }
 
-// startWithIdentitiesUntil is startWithIdentities whose viewer answers 503 to the first read of each token in
-// downOnce, and which stops start once it has listed issues lists times.
-func startWithIdentitiesUntil(t *testing.T, identities, env, logins map[string]string, downOnce map[string]bool,
-	lists int,
-) startResult {
+// identityStart is how startWithIdentitiesUntil's fake GitHub differs from startWithIdentities'.
+type identityStart struct {
+	// downOnce holds the tokens whose first viewer read is answered 503.
+	downOnce map[string]bool
+	// lists is how many issue listings start is let make before it is stopped.
+	lists int
+	// aliceIssue lists #7, labelled factory:minimal and ready by alice, a trusted login.
+	aliceIssue bool
+}
+
+// identityStartResult is a start's result and the writes it sent to GitHub's repos, as "METHOD path".
+type identityStartResult struct {
+	startResult
+	writes []string
+}
+
+// startWithIdentitiesUntil is startWithIdentities with the fake GitHub that how describes.
+func startWithIdentitiesUntil(t *testing.T, identities, env, logins map[string]string, how identityStart,
+) identityStartResult {
 	t.Helper()
 	var mu sync.Mutex
-	down := maps.Clone(downOnce)
+	down := maps.Clone(how.downOnce)
+	var writes []string
+	lists := how.lists
 	home := t.TempDir()
 	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
 	rewriteConfig(t, home, func(cfg *config.Config) {
+		cfg.TrustedLogins = []string{"alice"}
 		cfg.Identities = map[string]config.Identity{}
 		for name, variable := range identities {
 			cfg.Identities[name] = config.Identity{TokenEnv: variable}
@@ -510,6 +527,20 @@ func startWithIdentitiesUntil(t *testing.T, identities, env, logins map[string]s
 			case listed <- struct{}{}:
 			default:
 			}
+			if how.aliceIssue {
+				_, _ = io.WriteString(w, `[{"number":7,"title":"T","labels":[{"name":"factory:minimal"},{"name":"ready"}]}]`)
+				return
+			}
+		case "/repos/acme/widgets/issues/7/events":
+			_, _ = io.WriteString(w, `[`+
+				`{"event":"labeled","label":{"name":"factory:minimal"},"actor":{"login":"alice"},"created_at":"2026-01-01T00:00:00Z"},`+
+				`{"event":"labeled","label":{"name":"ready"},"actor":{"login":"alice"},"created_at":"2026-01-01T00:00:00Z"}]`)
+			return
+		}
+		if r.Method != http.MethodGet && r.URL.Path != "/graphql" {
+			mu.Lock()
+			writes = append(writes, r.Method+" "+r.URL.Path)
+			mu.Unlock()
 		}
 		_, _ = io.WriteString(w, "[]")
 	}))
@@ -532,16 +563,23 @@ func startWithIdentitiesUntil(t *testing.T, identities, env, logins map[string]s
 		done <- serveHome(ctx, opts, func(string) (net.Listener, error) { return listener, nil }, &out, &errOut,
 			slog.New(slog.NewTextHandler(io.Discard, nil)))
 	}()
+	result := func(code int) identityStartResult {
+		mu.Lock()
+		defer mu.Unlock()
+		return identityStartResult{
+			startResult: startResult{code: code, stdout: out.String(), stderr: errOut.String()},
+			writes:      slices.Clone(writes),
+		}
+	}
 	for range lists {
 		select {
 		case code := <-done:
-			return startResult{code: code, stdout: out.String(), stderr: errOut.String()}
+			return result(code)
 		case <-listed:
 		}
 	}
 	cancel()
-	code := <-done
-	return startResult{code: code, stdout: out.String(), stderr: errOut.String()}
+	return result(<-done)
 }
 
 func TestStart_RefusesAnIdentityWhoseLoginIsTheMainLogin(t *testing.T) {
@@ -614,7 +652,8 @@ func TestStart_RefusesOnceAnIdentitysLoginReadLaterIsTheMainLogin(t *testing.T) 
 	logins := map[string]string{"main-token": "factory-bot", "altair-token": "factory-bot"}
 
 	// When starting and letting it poll a few times
-	result := startWithIdentitiesUntil(t, identities, env, logins, map[string]bool{"altair-token": true}, 5)
+	result := startWithIdentitiesUntil(t, identities, env, logins,
+		identityStart{downOnce: map[string]bool{"altair-token": true}, lists: 5})
 
 	// Then it warns of the unknown login, and exits non-zero naming altair and the login once it is read
 	if !strings.Contains(result.stderr, "could not learn identity altair") {
@@ -632,10 +671,48 @@ func TestStart_KeepsRunningOnceAnIdentitysLoginReadLaterIsDistinct(t *testing.T)
 	logins := map[string]string{"main-token": "factory-bot", "altair-token": "altair-bot"}
 
 	// When starting and letting it poll a few times
-	result := startWithIdentitiesUntil(t, identities, env, logins, map[string]bool{"altair-token": true}, 5)
+	result := startWithIdentitiesUntil(t, identities, env, logins,
+		identityStart{downOnce: map[string]bool{"altair-token": true}, lists: 5})
 
 	// Then it is still running when stopped and exits 0, having only warned of the unknown login
 	if result.code != 0 || strings.Contains(result.stderr, "refuse") {
 		t.Errorf("start = %d, stderr %q; want 0 without a refusal", result.code, result.stderr)
+	}
+}
+
+func TestStart_StartsNoWorkOnAPersonsLabelWhenAnIdentitysLoginReadLaterIsTheMainLogin(t *testing.T) {
+	// Given #7 labelled by trusted alice, and identity altair whose login GitHub first answers 503 for, and then as
+	// the main token's login
+	identities := map[string]string{"altair": "ALTAIR_GITHUB_TOKEN"}
+	env := map[string]string{"ALTAIR_GITHUB_TOKEN": "altair-token"}
+	logins := map[string]string{"main-token": "factory-bot", "altair-token": "factory-bot"}
+
+	// When starting and letting it poll a few times
+	result := startWithIdentitiesUntil(t, identities, env, logins,
+		identityStart{downOnce: map[string]bool{"altair-token": true}, lists: 5, aliceIssue: true})
+
+	// Then it refuses naming altair, having written nothing to GitHub for #7
+	if result.code == 0 || !strings.Contains(result.stderr, "identity altair has the GitHub login factory-bot") {
+		t.Errorf("start = %d, stderr %q; want non-zero naming altair and factory-bot", result.code, result.stderr)
+	}
+	if len(result.writes) != 0 {
+		t.Errorf("writes to GitHub = %q, want none", result.writes)
+	}
+}
+
+func TestStart_StartsWorkOnAPersonsLabelOnceAnIdentitysLoginReadLaterIsDistinct(t *testing.T) {
+	// Given #7 labelled by trusted alice, and identity altair whose login GitHub first answers 503 for, and then as
+	// altair-bot
+	identities := map[string]string{"altair": "ALTAIR_GITHUB_TOKEN"}
+	env := map[string]string{"ALTAIR_GITHUB_TOKEN": "altair-token"}
+	logins := map[string]string{"main-token": "factory-bot", "altair-token": "altair-bot"}
+
+	// When starting and letting it poll a few times
+	result := startWithIdentitiesUntil(t, identities, env, logins,
+		identityStart{downOnce: map[string]bool{"altair-token": true}, lists: 5, aliceIssue: true})
+
+	// Then #7 is admitted, which puts its station's label on it
+	if !slices.Contains(result.writes, "POST /repos/acme/widgets/issues/7/labels") {
+		t.Errorf("writes to GitHub = %q, want #7's labels written", result.writes)
 	}
 }

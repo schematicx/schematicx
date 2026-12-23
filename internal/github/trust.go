@@ -18,6 +18,8 @@ type Trust struct {
 	ctx        context.Context
 	listed     []string
 	identities []identityLogin
+	// gate, when set, must report true for MayStart to let anyone start work.
+	gate func() bool
 }
 
 // identityLogin reads an identity's login, "" while it is unknown; fresh reads it again after a kept failed read.
@@ -41,6 +43,14 @@ func (t *Trust) WithIdentities(clients ...*Client) *Trust {
 		withIdentities.identities = append(withIdentities.identities, identityLogin{read: read, fresh: fresh})
 	}
 	return &withIdentities
+}
+
+// WithGate is t whose MayStart refuses every login while open reports false, as when the identities' logins are not yet
+// known to differ; Resolved keeps the gate.
+func (t *Trust) WithGate(open func() bool) *Trust {
+	gated := *t
+	gated.gate = open
+	return &gated
 }
 
 // WithIdentityLogins is t that also reads each of logins as an identity's login.
@@ -106,7 +116,9 @@ func (t *Trust) Resolved(ctx context.Context) *Trust {
 	if t.freshLogin != nil {
 		login = t.freshLogin
 	}
-	return NewTrust(login(ctx), t.listed).WithIdentityLogins(t.identityLogins(ctx, true)...)
+	resolved := NewTrust(login(ctx), t.listed).WithIdentityLogins(t.identityLogins(ctx, true)...)
+	resolved.gate = t.gate
+	return resolved
 }
 
 // CurrentLogin reads the token's login from GitHub now, even when a login is kept, and keeps it; "" while it is
@@ -137,7 +149,7 @@ func (t *Trust) Trusted(login string) bool {
 // count. An identity's login is refused even when it is also listed, and while an identity's login is unknown every
 // login is refused, since any listed login may be that identity's.
 func (t *Trust) MayStart(login string) bool {
-	if !t.Trusted(login) {
+	if !t.Trusted(login) || (t.gate != nil && !t.gate()) {
 		return false
 	}
 	logins := t.identityLogins(t.ctx, false)

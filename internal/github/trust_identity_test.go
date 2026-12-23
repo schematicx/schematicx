@@ -125,3 +125,19 @@ func TestTrust_LetsAPersonStartWorkOnceTheIdentitysLoginIsReadAfterAFailure(t *t
 			resolved.MayStart("alice"), resolved.MayStart("reviewer-bot"))
 	}
 }
+
+func TestTrust_LetsNobodyStartWorkThroughAResolvedTrustWhileItsGateIsClosed(t *testing.T) {
+	// Given listed alice and an identity reviewer-bot, behind a gate that is closed
+	var open atomic.Bool
+	trust := github.NewTrust("factory-bot", []string{"alice"}).WithIdentityLogins("reviewer-bot").WithGate(open.Load)
+
+	// When resolving it and asking whether alice may start work, before and after the gate opens
+	closed := trust.Resolved(t.Context()).MayStart("alice")
+	open.Store(true)
+	opened := trust.Resolved(t.Context()).MayStart("alice")
+
+	// Then she may not while it is closed, and may once it is open
+	if closed || !opened {
+		t.Errorf("MayStart alice closed = %t, open = %t; want false, true", closed, opened)
+	}
+}

@@ -408,10 +408,11 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 			return
 		}
 		tokenTrust = tokenTrust.WithIdentities(slices.Collect(maps.Values(identities))...)
-		trust.set(tokenTrust)
-		poller.Trust = tokenTrust
 		if !checked && len(identities) > 0 {
-			// A login read later may still repeat another, so the check runs again after each pass until all are known.
+			// A login read later may still repeat another, so nobody starts work or approves until the check, run
+			// again after each pass, has found every login and no repeat.
+			var verified atomic.Bool
+			tokenTrust = tokenTrust.WithGate(verified.Load)
 			afterPass := poller.AfterPass
 			poller.AfterPass = func(ctx context.Context) {
 				if afterPass != nil {
@@ -422,13 +423,18 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 				}
 				mainLogin := tokenTrust.Resolved(ctx).TokenLogin()
 				checked, err = checkIdentityLogins(ctx, mainLogin, identities, io.Discard, logger, freshLogin)
-				if err != nil && ctx.Err() == nil {
+				switch {
+				case err != nil && ctx.Err() == nil:
 					checked = true
 					refused <- err
 					stopPolling()
+				case checked:
+					verified.Store(true)
 				}
 			}
 		}
+		trust.set(tokenTrust)
+		poller.Trust = tokenTrust
 		poller.Run(pollCtx)
 	}()
 	defer func() {
