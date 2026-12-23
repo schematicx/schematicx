@@ -2,6 +2,7 @@ package github_test
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -400,6 +401,93 @@ func TestReviews_AnswersEachReviewsAuthorStateCommitAndTimeAcrossPages(t *testin
 	}
 	if diff := cmp.Diff(want, reviews); diff != "" {
 		t.Errorf("reviews (-want +got):\n%s", diff)
+	}
+}
+
+func TestReviews_AnswersEachReviewsIDBodyAndURL(t *testing.T) {
+	// Given a fake GitHub with review 80 of PR #12
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /repos/acme/widgets/pulls/12/reviews", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{"id":80,"user":{"login":"alice"},"body":"Fine.","state":"APPROVED",` +
+			`"html_url":"https://github.com/acme/widgets/pull/12#pullrequestreview-80","commit_id":"abc123"}]`))
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When reading the reviews of PR #12
+	reviews, err := client.Reviews(t.Context(), "acme/widgets", 12)
+	// Then the review carries its id, body and URL
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []github.Review{{
+		ID: 80, Author: "alice", Body: "Fine.", URL: "https://github.com/acme/widgets/pull/12#pullrequestreview-80",
+		State: "APPROVED", CommitID: "abc123",
+	}}
+	if diff := cmp.Diff(want, reviews); diff != "" {
+		t.Errorf("reviews (-want +got):\n%s", diff)
+	}
+}
+
+func TestCreateReview_PostsTheReviewOnTheCommitWithItsCommentsOnTheNewSide(t *testing.T) {
+	// Given a fake GitHub that takes a review of PR #12 as review 80
+	mux := http.NewServeMux()
+	var bodies []string
+	mux.HandleFunc("POST /repos/acme/widgets/pulls/12/reviews", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(body))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"id":80,"html_url":"https://github.com/acme/widgets/pull/12#pullrequestreview-80"}`))
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When requesting changes on abc123 with one comment on made.txt line 3
+	review, err := client.CreateReview(t.Context(), "acme/widgets", 12, "abc123", "REQUEST_CHANGES", "Fix it.",
+		[]github.ReviewLineComment{{Path: "made.txt", Line: 3, Body: "Rename this."}})
+	// Then one review is posted on abc123 with the comment on the RIGHT side, and GitHub's id and URL are answered
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bodies) != 1 {
+		t.Fatalf("posted %d reviews, want 1", len(bodies))
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(bodies[0]), &got); err != nil {
+		t.Fatalf("review body %s: %v", bodies[0], err)
+	}
+	want := map[string]any{
+		"commit_id": "abc123", "event": "REQUEST_CHANGES", "body": "Fix it.",
+		"comments": []any{map[string]any{"path": "made.txt", "line": 3.0, "side": "RIGHT", "body": "Rename this."}},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("review body (-want +got):\n%s", diff)
+	}
+	wantReview := github.CreatedReview{ID: 80, URL: "https://github.com/acme/widgets/pull/12#pullrequestreview-80"}
+	if diff := cmp.Diff(wantReview, review); diff != "" {
+		t.Errorf("review (-want +got):\n%s", diff)
+	}
+}
+
+func TestCreateReview_IsAnErrorNamingThePRWhenGitHubRefusesIt(t *testing.T) {
+	// Given a fake GitHub that answers 422 to a review of PR #12
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /repos/acme/widgets/pulls/12/reviews", func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"message":"Validation Failed"}`, http.StatusUnprocessableEntity)
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When approving abc123
+	_, err := client.CreateReview(t.Context(), "acme/widgets", 12, "abc123", "APPROVE", "Good.", nil)
+
+	// Then the error names the PR and wraps GitHub's status
+	var status *github.StatusError
+	if !errors.As(err, &status) || status.Code != http.StatusUnprocessableEntity || !strings.Contains(err.Error(), "#12") {
+		t.Errorf("err = %v, want a 422 StatusError naming #12", err)
 	}
 }
 

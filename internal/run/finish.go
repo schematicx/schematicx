@@ -347,19 +347,32 @@ func (s ToolSet) reviewedHead(ctx context.Context) (head, refusal string, err er
 	if pr.HeadSHA == "" {
 		return "", fmt.Sprintf(refusalText, fmt.Sprintf("GitHub named no head commit for PR #%d", number)), nil
 	}
-	read, err := s.runner.Store.ReadHead(ctx, s.run.ID)
+	_, unread, err := s.readHeadIs(ctx, number, pr.HeadSHA)
+	if err != nil {
+		return "", "", err
+	}
+	if unread != "" {
+		return "", "cannot pass the review: " + unread + ", then finish again", nil
+	}
+	return pr.HeadSHA, "", nil
+}
+
+// readHeadIs returns the run's read head (its checkout's commit or its last read_pr's) when it is head, the head commit
+// of PR number, or else why not, a clause that ends telling the agent to call read_pr. The error is a failing store.
+func (s ToolSet) readHeadIs(ctx context.Context, number int, head string) (read, unread string, err error) {
+	read, err = s.runner.Store.ReadHead(ctx, s.run.ID)
 	if err != nil {
 		return "", "", err
 	}
 	if read == "" {
-		return "", fmt.Sprintf("cannot pass the review: no commit of pull request #%d is known to be the one you "+
-			"read; call read_pr to read its diff, then finish again", number), nil
+		return "", fmt.Sprintf("no commit of pull request #%d is known to be the one you read; call read_pr to read "+
+			"its diff", number), nil
 	}
-	if read != pr.HeadSHA {
-		return "", fmt.Sprintf("cannot pass the review: you read %s but pull request #%d is now at %s; call read_pr "+
-			"to read the new diff, then finish again", read, number, pr.HeadSHA), nil
+	if read != head {
+		return "", fmt.Sprintf("you read %s but pull request #%d is now at %s; call read_pr to read the new diff",
+			read, number, head), nil
 	}
-	return pr.HeadSHA, "", nil
+	return read, "", nil
 }
 
 // exitFor is the outcome, as the definition writes it, and the station the run's exit leads to, or why finish is

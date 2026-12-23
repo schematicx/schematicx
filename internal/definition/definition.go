@@ -408,6 +408,7 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 		r.checkWaits(file, station)
 		r.checkSpawns(file, station, factory)
 		r.checkProvider(file, station)
+		r.checkPostsAs(file, station)
 		on := station.StartsOn
 		on.Label, on.Schedule = strings.TrimSpace(on.Label), strings.TrimSpace(on.Schedule)
 		if on.Label != "" || on.Schedule != "" || on.Manual {
@@ -608,6 +609,15 @@ func (r *reader) checkProvider(file string, station Station) {
 		}
 	default:
 		r.add(file, "provider", "provider must be claude or codex, not "+station.Provider)
+	}
+}
+
+// checkPostsAs refuses review_pr without posts_as, as the main token's login opened the PR and GitHub refuses
+// that login's approve or request_changes review.
+func (r *reader) checkPostsAs(file string, station Station) {
+	if station.lists("review_pr") && station.PostsAs == "" {
+		r.add(file, "posts_as", "review_pr needs posts_as: GitHub refuses an approve or request_changes review "+
+			"from the login that opened the pull request, which the main token is")
 	}
 }
 

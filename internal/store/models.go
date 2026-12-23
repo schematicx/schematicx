@@ -132,6 +132,18 @@ type RunEntry struct {
 	CreatedAt string
 }
 
+type RunReview struct {
+	ID        int64
+	RunID     int64
+	Identity  string
+	Login     string
+	Verdict   string
+	CommitSha string
+	ReviewID  int64
+	Url       string
+	CreatedAt string
+}
+
 type ScheduledTick struct {
 	Factory  string
 	Station  string

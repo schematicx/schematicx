@@ -139,6 +139,24 @@ func TestCheck_FailsOnAStationThatOpensAPRWithoutAWorktree(t *testing.T) {
 	}
 }
 
+func TestCheck_FailsOnAStationThatListsReviewPRWithoutPostsAs(t *testing.T) {
+	// Given a review station listing review_pr with no posts_as
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolor: red\n")
+	writeFile(t, dir, "factories/minimal/stations/review.md",
+		"---\nstarts_on: { label: ready }\ntools: [read_pr, review_pr]\nnext: end\n---\nR.\n")
+
+	// When checking it without a home
+	code, stdout, stderr := runCommand("check", dir)
+
+	// Then it names the station file and posts_as with the reason on stderr, and exits 1
+	prefix := filepath.Join(dir, "factories/minimal/stations/review.md") + ": posts_as: review_pr needs posts_as"
+	if code != 1 || stdout != "" || !strings.HasPrefix(stderr, prefix) ||
+		!strings.Contains(stderr, "login that opened the pull request") {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 1 with prefix %q and the reason", code, stdout, stderr, prefix)
+	}
+}
+
 func TestCheck_FailsNamingAFolderThatDoesNotExist(t *testing.T) {
 	// Given a folder that does not exist
 	dir := filepath.Join(t.TempDir(), "does-not-exist")

@@ -49,6 +49,10 @@ type Pulls interface {
 	ReplyToReviewThread(ctx context.Context, threadID, body string) error
 	// ResolveReviewThread marks the review thread whose node id is threadID as resolved.
 	ResolveReviewThread(ctx context.Context, threadID string) error
+	// CreateReview posts a review with event APPROVE, REQUEST_CHANGES or COMMENT, body and comments on PR number in
+	// repo, given on commit commitID.
+	CreateReview(ctx context.Context, repo string, number int, commitID, event, body string,
+		comments []github.ReviewLineComment) (github.CreatedReview, error)
 }
 
 // Poster posts on GitHub as one identity; *github.Client is one.
@@ -59,6 +63,10 @@ type Poster interface {
 	ReplyToReviewThread(ctx context.Context, threadID, body string) error
 	// ResolveReviewThread marks the review thread whose node id is threadID as resolved.
 	ResolveReviewThread(ctx context.Context, threadID string) error
+	// CreateReview posts a review with event APPROVE, REQUEST_CHANGES or COMMENT, body and comments on PR number in
+	// repo, given on commit commitID.
+	CreateReview(ctx context.Context, repo string, number int, commitID, event, body string,
+		comments []github.ReviewLineComment) (github.CreatedReview, error)
 }
 
 // Identity is a config.yaml identity a station's posts_as may name: it posts with its own token; *github.Client is one.
