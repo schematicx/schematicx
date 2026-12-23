@@ -213,14 +213,6 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 	if number == 0 {
 		return refused("review_pr: the work item has no pull request yet."), nil
 	}
-	read, err := s.runner.Store.ReadHead(ctx, s.run.ID)
-	if err != nil {
-		return ToolResult{}, err
-	}
-	if read == "" {
-		return refused(fmt.Sprintf("review_pr: no commit of pull request #%d is known to be the one you read; call "+
-			"read_pr first to read its diff, then review_pr again.", number)), nil
-	}
 	pr, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
 	if err != nil {
 		return refused("review_pr could not reach GitHub: " + firstLine(err.Error(), err)), nil
@@ -231,9 +223,16 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 	if pr.State != "open" {
 		return refused(fmt.Sprintf("review_pr: pull request #%d is closed.", number)), nil
 	}
-	if pr.HeadSHA != read {
-		return refused(fmt.Sprintf("review_pr: you read %s but pull request #%d is now at %s; call read_pr to read "+
-			"the new diff, then review_pr again.", read, number, pr.HeadSHA)), nil
+	if pr.HeadSHA == "" {
+		return refused(fmt.Sprintf("review_pr: GitHub named no head commit for pull request #%d; call review_pr "+
+			"again.", number)), nil
+	}
+	read, unread, err := s.readHeadIs(ctx, number, pr.HeadSHA)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if unread != "" {
+		return refused("review_pr: " + unread + ", then review_pr again."), nil
 	}
 	unlock := s.runner.lockRef(fmt.Sprintf("review_pr %d", s.run.ID))
 	defer unlock()
