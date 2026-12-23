@@ -364,11 +364,16 @@ func (r *reader) checkNext(file string, next *yaml.Node) {
 		r.checkExit(file, "next", next)
 		return
 	}
-	r.checkOutcomes(file, next)
+	r.checkOutcomes(file, next, map[*yaml.Node]bool{})
 }
 
 // checkOutcomes checks each outcome's exit of outcomes, also those a YAML merge key brings in, which decoding keeps.
-func (r *reader) checkOutcomes(file string, outcomes *yaml.Node) {
+// visited holds the maps already checked, so a map that merges itself through an alias is not followed forever.
+func (r *reader) checkOutcomes(file string, outcomes *yaml.Node, visited map[*yaml.Node]bool) {
+	if visited[outcomes] {
+		return
+	}
+	visited[outcomes] = true
 	for i := 0; i+1 < len(outcomes.Content); i += 2 {
 		key, value := "next."+outcomes.Content[i].Value, resolve(outcomes.Content[i+1])
 		switch {
@@ -379,7 +384,7 @@ func (r *reader) checkOutcomes(file string, outcomes *yaml.Node) {
 			}
 			for _, m := range merged {
 				if m = resolve(m); m.Kind == yaml.MappingNode {
-					r.checkOutcomes(file, m)
+					r.checkOutcomes(file, m, visited)
 				}
 			}
 		case value.Kind == yaml.MappingNode:

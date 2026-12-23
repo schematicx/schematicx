@@ -276,3 +276,21 @@ func TestRead_ReadsRequiresOnAWaitStationsExit(t *testing.T) {
 		t.Errorf("approve next = %q, requires (-want +got):\n%s", approve.Next.Station, diff)
 	}
 }
+
+func TestRead_RefusesNextThatMergesItself(t *testing.T) {
+	// Given a station whose next merges itself through an alias
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/build.md",
+		"---\nstarts_on: { label: ready }\nnext: &exits {<<: *exits, merged: end}\n---\nB.\n")
+
+	// When reading the definition
+	_, err := definition.Read(dir)
+
+	// Then it is refused at next of build.md
+	var problems definition.ProblemErrors
+	if !errors.As(err, &problems) || len(problems) != 1 || problems[0].File != "factories/minimal/stations/build.md" ||
+		problems[0].Key != "next" {
+		t.Errorf("Read error = %v, want one problem at next of build.md", err)
+	}
+}
