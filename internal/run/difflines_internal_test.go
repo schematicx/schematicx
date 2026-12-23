@@ -118,3 +118,26 @@ func TestNewSideLines_DecodesThePathsGitQuotes(t *testing.T) {
 		t.Errorf("new-side lines (-want +got):\n%s", diff)
 	}
 }
+
+func TestNewSideLines_LeavesOutTheTabGitPutsAfterANameWithASpace(t *testing.T) {
+	// Given a diff that edits "space name.txt" and "spaced é.md", whose file headers git ends with a TAB
+	diff := "diff --git a/space name.txt b/space name.txt\n" +
+		"index 1111111..2222222 100644\n" +
+		"--- a/space name.txt\t\n" +
+		"+++ b/space name.txt\t\n" +
+		"@@ -1 +1 @@\n-old\n+new\n" +
+		`diff --git "a/spaced \303\251.md" "b/spaced \303\251.md"` + "\n" +
+		"index 3333333..4444444 100644\n" +
+		`--- "a/spaced \303\251.md"` + "\t\n" +
+		`+++ "b/spaced \303\251.md"` + "\t\n" +
+		"@@ -1 +1 @@\n-old\n+new\n"
+
+	// When its new-side lines are worked out
+	got := newSideLines(diff)
+
+	// Then each file is named by its path without the TAB
+	want := map[string]map[int]bool{"space name.txt": {1: true}, "spaced é.md": {1: true}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("new-side lines (-want +got):\n%s", diff)
+	}
+}

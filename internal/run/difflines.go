@@ -41,7 +41,8 @@ func newSideLines(diff string) map[string]map[int]bool {
 			files[path] = lines
 		case strings.HasPrefix(text, "+++ b/"), strings.HasPrefix(text, `+++ "b/`):
 			delete(files, path)
-			path = strings.TrimPrefix(gitPath(strings.TrimPrefix(text, "+++ ")), "b/")
+			// Git ends a "+++" name holding a space with a TAB; a name never ends in a real one, as git would quote it.
+			path = strings.TrimPrefix(gitPath(strings.TrimSuffix(strings.TrimPrefix(text, "+++ "), "\t")), "b/")
 			files[path] = lines
 		case strings.HasPrefix(text, "deleted file mode"), text == "+++ /dev/null":
 			delete(files, path)
