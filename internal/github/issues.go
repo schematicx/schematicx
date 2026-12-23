@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -425,7 +426,9 @@ func urlHoldsToken(rawURL, token string) bool {
 }
 
 // tokenFree is err, or when its text may hold token, such as a header or trailer GitHub sent that the HTTP client
-// quotes, err under a text that leaves it out. It still unwraps to err, so its type tells what failed.
+// quotes, an error of the same kind that holds none of err's text: a *BodyReadError, *url.Error, *StatusError or
+// *UnauthorizedError stays one, and the cause it wraps still answers errors.Is for the context's and io's end errors
+// and Timeout, so callers tell what failed as before.
 func tokenFree(err error, method, path, token string) error {
 	if len(token) < minRedactedToken {
 		return err
@@ -434,20 +437,53 @@ func tokenFree(err error, method, path, token string) error {
 	if !strings.Contains(text, token) && !strings.Contains(percentDecoded(text), token) {
 		return err
 	}
-	return &tokenFreeError{
-		err:  err,
-		text: fmt.Sprintf("%s %s: GitHub could not be read; the error is left out, as it may hold the token", method, path),
+	cause := leftOutCause(err)
+	var bodyErr *BodyReadError
+	var urlErr *url.Error
+	var status *StatusError
+	var unauthorized *UnauthorizedError
+	switch {
+	case errors.As(err, &bodyErr):
+		return &BodyReadError{Method: method, Path: path, Err: cause}
+	case errors.As(err, &urlErr):
+		return &url.Error{Op: urlErr.Op, URL: path, Err: cause}
+	case errors.As(err, &status):
+		return &StatusError{
+			Method: method, Path: path, Code: status.Code,
+			Status: fmt.Sprintf("%d %s", status.Code, http.StatusText(status.Code)), Detail: cause.Error(),
+		}
+	case errors.As(err, &unauthorized):
+		return &UnauthorizedError{Source: unauthorized.Source, Detail: cause.Error()}
 	}
+	return fmt.Errorf("%s %s: %w", method, path, cause)
 }
 
-// tokenFreeError is err shown as text.
-type tokenFreeError struct {
-	err  error
-	text string
+// leftOutError stands for an error whose text was left out because it may hold the token. It is the end errors and
+// the timeout the left-out error was, so errors.Is and a Timeout check still see them.
+type leftOutError struct {
+	ends    []error
+	timeout bool
 }
 
-func (e *tokenFreeError) Error() string { return e.text }
-func (e *tokenFreeError) Unwrap() error { return e.err }
+func leftOutCause(err error) *leftOutError {
+	cause := &leftOutError{}
+	for _, end := range []error{context.Canceled, context.DeadlineExceeded, io.EOF, io.ErrUnexpectedEOF} {
+		if errors.Is(err, end) {
+			cause.ends = append(cause.ends, end)
+		}
+	}
+	var timeout interface{ Timeout() bool }
+	cause.timeout = errors.As(err, &timeout) && timeout.Timeout()
+	return cause
+}
+
+func (e *leftOutError) Error() string {
+	return "GitHub could not be read; the error is left out, as it may hold the token"
+}
+
+func (e *leftOutError) Is(target error) bool { return slices.Contains(e.ends, target) }
+
+func (e *leftOutError) Timeout() bool { return e.timeout }
 
 // percentDecoded is text with each valid %XX escape decoded and every other byte kept, unlike url.PathUnescape, which
 // gives up on the first escape that is not valid.

@@ -287,8 +287,10 @@ func TestExchange_KeepsTheTokenOutOfATransportErrorQuotingARedirectThatEchoesIt(
 			if !errors.As(err, &urlErr) {
 				t.Fatalf("err = %v, want a *url.Error", err)
 			}
-			if strings.Contains(err.Error(), token) || strings.Contains(err.Error(), "ghs%5Fredirect_71c4e2") {
-				t.Errorf("err = %q, holds the token", err)
+			for _, e := range unwrapChain(err) {
+				if strings.Contains(e.Error(), token) || strings.Contains(e.Error(), "ghs%5Fredirect_71c4e2") {
+					t.Errorf("error %q in the chain holds the token", e)
+				}
 			}
 		})
 	}
@@ -317,12 +319,23 @@ func TestExchange_KeepsTheTokenOutOfABodyReadErrorQuotingATrailerThatEchoesIt(t 
 	// When reading the token's login
 	_, err = client.Login(t.Context())
 
-	// Then it fails as a body that broke off, and its error does not hold the token
+	// Then it fails as a body that broke off, and no error in its chain holds the token
 	var bodyErr *github.BodyReadError
 	if !errors.As(err, &bodyErr) {
 		t.Fatalf("err = %v, want a *github.BodyReadError", err)
 	}
-	if strings.Contains(err.Error(), token) {
-		t.Errorf("err = %q, holds the token", err)
+	for _, e := range unwrapChain(err) {
+		if strings.Contains(e.Error(), token) {
+			t.Errorf("error %q in the chain holds the token", e)
+		}
 	}
+}
+
+// unwrapChain is err and every error errors.Unwrap finds under it, one by one.
+func unwrapChain(err error) []error {
+	var chain []error
+	for ; err != nil; err = errors.Unwrap(err) {
+		chain = append(chain, err)
+	}
+	return chain
 }
