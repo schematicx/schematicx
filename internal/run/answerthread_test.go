@@ -746,3 +746,34 @@ func TestAnswerThread_PostsTheAnswerWhenOnlyAnotherLoginHoldsTheSameText(t *test
 		t.Errorf("replies = %+v, want one", replies)
 	}
 }
+
+func TestAnswerThread_WithResolveNeitherPostsNorResolvesWhenTheBotCommentedAfterTheEarlierAnswer(t *testing.T) {
+	// Given PR #12 whose bot thread PRRT_2 holds factory-bot's answer, posted by a call whose response was lost, and
+	// then the bot's reply that the finding still stands
+	gh := newAnswerThreadGitHub("open", false)
+	gh.threads[12][1].comments = append(gh.threads[12][1].comments,
+		map[string]any{
+			"id": "R", "author": map[string]any{"login": "factory-bot"},
+			"body": "Fixed.\n\n" + threadAnswerMarker(t),
+		},
+		map[string]any{
+			"id": "C3", "author": map[string]any{"__typename": "Bot", "login": "coderabbitai"}, "body": "Still broken.",
+		},
+	)
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent retries the answer with the same text and resolve
+	answer := answerThreadRun(t, f, resolveArgs(t, "PRRT_2", "Fixed."))
+
+	// Then nothing is posted or resolved, and the answer says a comment follows the earlier answer
+	if replies, _ := gh.posted(); len(replies) != 0 {
+		t.Errorf("replies = %+v, want none", replies)
+	}
+	if resolved := gh.resolved(); len(resolved) != 0 {
+		t.Errorf("resolved = %v, want none", resolved)
+	}
+	if answer.IsError || !strings.Contains(answer.Content[0].Text, "a comment follows it") {
+		t.Errorf("answer = %+v, want a success saying a comment follows the earlier answer", answer)
+	}
+}

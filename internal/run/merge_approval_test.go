@@ -809,11 +809,13 @@ func (l listedLoginTrust) CurrentLogin(context.Context) string { return l.fresh 
 
 func TestCheckWaits_KeepsAPRHeldOnTheFactorysAnswerWhenTheKeptLoginReadFailed(t *testing.T) {
 	tests := []struct {
-		name  string
-		fresh string
+		name   string
+		fresh  string
+		review string
 	}{
-		{name: "a fresh read names the login", fresh: "factory-bot"},
-		{name: "the login stays unknown"},
+		{name: "a fresh read names the login", fresh: "factory-bot", review: "COMMENTED"},
+		{name: "the login stays unknown", review: "COMMENTED"},
+		{name: "the login stays unknown and alice approved the head", review: "APPROVED"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -822,7 +824,7 @@ func TestCheckWaits_KeepsAPRHeldOnTheFactorysAnswerWhenTheKeptLoginReadFailed(t 
 			f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
 			mergeRunOnce(t, f)
 			f.runner.Trust = listedLoginTrust{fresh: tt.fresh}
-			gh.setReviews(ghReview("alice", "COMMENTED", "abc"))
+			gh.setReviews(ghReview("alice", tt.review, "abc"))
 			gh.setThreads(threadsAnswer(false, ghComment("alice", "Why this name?"),
 				ghComment("factory-bot", answerThreadBody(t, "Renamed it."))))
 
@@ -834,5 +836,28 @@ func TestCheckWaits_KeepsAPRHeldOnTheFactorysAnswerWhenTheKeptLoginReadFailed(t 
 				t.Errorf("G-1 waits for %q, want person_approval", d.WaitFor)
 			}
 		})
+	}
+}
+
+func TestMergePR_RefusesOnAnUnknownLoginRatherThanCountingTheFactorysAnswerAsAReviewersThread(t *testing.T) {
+	// Given a repo that needs a person's approval, alice's approval of the head abc, a thread ending with factory-bot's
+	// answer, and a trust listing factory-bot whose token's login cannot be read
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	f.runner.Trust = listedLoginTrust{}
+	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
+	gh.setThreads(threadsAnswer(false, ghComment("alice", "Why this name?"),
+		ghComment("factory-bot", answerThreadBody(t, "Renamed it."))))
+
+	// When the agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then it is refused saying the token's login is unknown, and no merge was asked of GitHub
+	want := "the token's own login could not be read, so an approval of pull request #5 cannot be told apart from " +
+		"the factory's own; nothing was merged. Call merge_pr again. Do not work around this."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+	if asked := gh.mergesAsked(); len(asked) != 0 {
+		t.Errorf("merges asked = %v, want none", asked)
 	}
 }

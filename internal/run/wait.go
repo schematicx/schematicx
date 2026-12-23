@@ -127,9 +127,9 @@ func (r *Runner) approvalVerdict(ctx context.Context, w Wait, headSHA string, lo
 		return r.event(EventChangesRequested, w), true
 	}
 	if backToOwnStation {
-		open, err := r.threadsOpen(ctx, w, log)
+		open, err := r.threadsOpen(ctx, w)
 		if err != nil {
-			log.Error("read review threads of a waiting work item's PR", "err", err)
+			log.Error("check review threads of a waiting work item's PR", "err", err)
 			return EventData{}, false
 		}
 		if open {
@@ -144,8 +144,8 @@ func (r *Runner) approvalVerdict(ctx context.Context, w Wait, headSHA string, lo
 
 // threadsOpen reports whether w's PR has a thread a trusted reviewer left for the factory to answer. A reviewer such as
 // CodeRabbit withholds its approval until those are resolved. A failed read of the token's login is read again first,
-// as merge_pr does; while it stays unknown, the factory's own answers cannot be told apart, so none is open.
-func (r *Runner) threadsOpen(ctx context.Context, w Wait, log *slog.Logger) (bool, error) {
+// as merge_pr does; while it stays unknown, the factory's own answers cannot be told apart, which is an error.
+func (r *Runner) threadsOpen(ctx context.Context, w Wait) (bool, error) {
 	threads, err := r.Pulls.ReviewThreads(ctx, w.Item.Repo, w.PR)
 	if err != nil {
 		return false, fmt.Errorf("read review threads of PR #%d: %w", w.PR, err)
@@ -155,8 +155,7 @@ func (r *Runner) threadsOpen(ctx context.Context, w Wait, log *slog.Logger) (boo
 	}
 	trust := r.Trust.Resolved(ctx)
 	if trust.TokenLogin() == "" {
-		log.Warn("the token's login could not be read, so the review threads are checked on the next pass")
-		return false, nil
+		return false, fmt.Errorf("check review threads of PR #%d: the token's login could not be read", w.PR)
 	}
 	return len(threadsNeedingReply(threads, trust.Trusted, trust.TokenLogin(), trust.IsOwnComment)) > 0, nil
 }

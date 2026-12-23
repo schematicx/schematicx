@@ -525,9 +525,10 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	if err := s.recordAnswer(ctx, data, !answered); err != nil {
 		return ToolResult{}, fmt.Errorf("record answer on PR #%d of run %d: %w", number, s.run.ID, err)
 	}
-	if answered && !last && !in.Resolve {
+	// A comment after the earlier answer may say the finding still stands, so the thread is not resolved over it.
+	if answered && !last {
 		return ToolResult{Text: fmt.Sprintf("The review thread on %s of pull request #%d already holds this answer "+
-			"and a comment follows it, so nothing was posted again; answer that comment with a new text.",
+			"and a comment follows it, so nothing was posted or resolved again; answer that comment with a new text.",
 			threadPlace(thread), number)}, nil
 	}
 	if !in.Resolve {

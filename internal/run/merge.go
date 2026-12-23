@@ -143,6 +143,12 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 			reqCtx = s.githubCtx(ctx)
 			trust = s.runner.Trust.Resolved(reqCtx)
 		}
+		// An unknown login counts nobody as the factory itself, so a listed token owner's own approval or marked answer
+		// would count as a reviewer's.
+		if trust.TokenLogin() == "" {
+			return mergeRefused(fmt.Sprintf("the token's own login could not be read, so an approval of pull request "+
+				"#%d cannot be told apart from the factory's own; nothing was merged. Call merge_pr again", number)), nil
+		}
 		verdict := verdictOf(reviews, pr.HeadSHA, trust.Trusted, trust.TokenLogin())
 		if verdict == changesRequestedAtHead {
 			return mergeRefused(fmt.Sprintf("a person requested changes on pull request #%d, so it is not approved",
@@ -167,11 +173,6 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 		if verdict != approvedAtHead {
 			return s.holdForApproval(ctx, number, fmt.Sprintf("Pull request #%d needs a person's approval at its head "+
 				"commit", number)), nil
-		}
-		// An unknown login counts nobody as the factory itself, so a listed token owner's own approval would pass.
-		if trust.TokenLogin() == "" {
-			return mergeRefused(fmt.Sprintf("the token's own login could not be read, so an approval of pull request "+
-				"#%d cannot be told apart from the factory's own; nothing was merged. Call merge_pr again", number)), nil
 		}
 	}
 	reqCtx = s.githubCtx(ctx)
