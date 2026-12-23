@@ -754,7 +754,7 @@ func TestAnswerThread_WithResolveNeitherPostsNorResolvesWhenTheBotCommentedAfter
 	gh.threads[12][1].comments = append(gh.threads[12][1].comments,
 		map[string]any{
 			"id": "R", "author": map[string]any{"login": "factory-bot"},
-			"body": "Fixed.\n\n" + threadAnswerMarker(t),
+			"body": answerThreadBody(t, "Fixed."),
 		},
 		map[string]any{
 			"id": "C3", "author": map[string]any{"__typename": "Bot", "login": "coderabbitai"}, "body": "Still broken.",
