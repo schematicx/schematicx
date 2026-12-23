@@ -57,6 +57,7 @@ provider: claude
 posts_as: altair
 time_limit: 2h
 max_visits: 3
+skip: { when: { approved: [altair] }, to: merge }
 ---
 The prompt.
 ```
@@ -74,6 +75,7 @@ The prompt.
 | `posts_as` | The identity, from `identities` in the home's `config.yaml`, whose token posts the station's `comment_pr` comments, its `review_pr` reviews and its `answer_thread` replies and resolves, so two reviewer stations can be told apart on GitHub. Every other GitHub call keeps the main token. Left out, the station posts with the main token. A station that lists `review_pr` needs `posts_as`, as GitHub refuses an approve or request_changes review from the login that opened the pull request, which the main token is; `check` refuses it without, with or without a home. `check` without a home does not read it; `start` and a reload refuse a `posts_as` naming an identity `config.yaml` does not have, naming the station and the identity. See [Identities](engine.md#identities). |
 | `time_limit` | How long one run may take, such as `90m` or `2h`. Default `1h`. |
 | `max_visits` | How many times one work item may enter this station. |
+| `skip` | Passes over the station: when every condition under `when` holds as a work item is about to enter it, it goes on to `to` instead, with no agent started (see [Skipping a station](#skipping-a-station)). |
 
 **Station kinds.** An agent station has a prompt: an agent runs there, and it may have any of the keys above, `waits_for` included, in which case the wait comes after the agent finishes. A wait station has `waits_for` and no prompt (front matter only): no agent runs there, the work item only waits. So a wait station has exactly one `next`, a station name or `end`, never an outcome map, and no `tools`, `starts_on`, `model`, `provider` or `spawns`; `check` refuses each of these naming its key.
 
@@ -137,6 +139,27 @@ next:
     threads_answered: true
     checks_passed: true
 ```
+
+### Skipping a station
+
+A station's `skip` has two keys, both required: `when`, conditions written as an exit's `requires` (see [Exits and conditions](#exits-and-conditions)), and `to`, the station the work item goes on to while they all hold. How and when the engine judges them is in [Skipping a station](engine.md#skipping-a-station) in engine.md. Two reviewers in a row, each passed over once it has approved:
+
+```yaml
+# review-altair.md
+next: review-polaris
+skip: { when: { approved: [altair] }, to: review-polaris }
+
+# review-polaris.md
+next: merge
+skip: { when: { approved: [polaris] }, to: merge }
+```
+
+`check` refuses, naming the key:
+
+- a skip without `when`, or with a `when` that sets no condition: `skip.when`;
+- a skip without `to`, with `to: end` (a skip leads to a station, not to the end), or with a `to` that names no station of the factory: `skip.to`;
+- skips that lead round in a circle, a station skipping to itself included, once in each station file of the circle: `skip leads round in a circle: review-a → review-b → review-a` under `skip.to`;
+- under `when`, what it refuses under an exit's `requires`: an unknown key, a `passed` name that is no review station (`skip.when.passed`), and an `approved` name that is neither `person` nor an identity or outside reviewer `config.yaml` names (`skip.when.approved`, read only with `--home`).
 
 ## Schedules
 
