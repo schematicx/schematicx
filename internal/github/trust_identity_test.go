@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/schematicx/schematicx/internal/github"
@@ -67,5 +68,60 @@ func TestTrust_ResolvedKeepsTheLoginAnIdentitysClientReads(t *testing.T) {
 	if !resolved.Trusted("reviewer-bot") || resolved.MayStart("reviewer-bot") {
 		t.Errorf("Trusted = %t, MayStart = %t; want true, false",
 			resolved.Trusted("reviewer-bot"), resolved.MayStart("reviewer-bot"))
+	}
+}
+
+// flakyViewer answers GraphQL's viewer 503 while down is set, and reviewer-bot after.
+type flakyViewer struct{ down atomic.Bool }
+
+func (v *flakyViewer) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+	if v.down.Load() {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	_, _ = io.WriteString(w, `{"data":{"viewer":{"login":"reviewer-bot"}}}`)
+}
+
+func TestTrust_LetsNobodyStartWorkWhileAnIdentitysLoginIsUnknown(t *testing.T) {
+	// Given listed alice and reviewer-bot, and an identity whose login GitHub answers 503 for
+	viewer := &flakyViewer{}
+	viewer.down.Store(true)
+	server := httptest.NewServer(viewer)
+	defer server.Close()
+	identity := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t2")}
+	trust := github.NewTrust("factory-bot", []string{"alice", "reviewer-bot"}).WithIdentities(identity)
+
+	// When resolving it and asking whether alice and reviewer-bot may start work
+	resolved := trust.Resolved(t.Context())
+
+	// Then neither may, as reviewer-bot may be the identity, while both are still read
+	if resolved.MayStart("alice") || resolved.MayStart("reviewer-bot") {
+		t.Errorf("MayStart alice = %t, reviewer-bot = %t; want false, false",
+			resolved.MayStart("alice"), resolved.MayStart("reviewer-bot"))
+	}
+	if !resolved.Trusted("alice") || !resolved.Trusted("reviewer-bot") {
+		t.Errorf("Trusted alice = %t, reviewer-bot = %t; want true, true",
+			resolved.Trusted("alice"), resolved.Trusted("reviewer-bot"))
+	}
+}
+
+func TestTrust_LetsAPersonStartWorkOnceTheIdentitysLoginIsReadAfterAFailure(t *testing.T) {
+	// Given listed alice and reviewer-bot, and an identity whose login GitHub answered 503 for once and now answers
+	viewer := &flakyViewer{}
+	viewer.down.Store(true)
+	server := httptest.NewServer(viewer)
+	defer server.Close()
+	identity := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t2")}
+	trust := github.NewTrust("factory-bot", []string{"alice", "reviewer-bot"}).WithIdentities(identity)
+	_ = trust.Resolved(t.Context())
+	viewer.down.Store(false)
+
+	// When resolving it again
+	resolved := trust.Resolved(t.Context())
+
+	// Then alice may start work and reviewer-bot, now known as the identity, may not
+	if !resolved.MayStart("alice") || resolved.MayStart("reviewer-bot") {
+		t.Errorf("MayStart alice = %t, reviewer-bot = %t; want true, false",
+			resolved.MayStart("alice"), resolved.MayStart("reviewer-bot"))
 	}
 }

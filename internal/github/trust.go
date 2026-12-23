@@ -54,6 +54,7 @@ func (t *Trust) WithIdentityLogins(logins ...string) *Trust {
 	return &withIdentities
 }
 
+// identityLogins reads each identity's login, "" for one that is unknown.
 func (t *Trust) identityLogins(ctx context.Context, fresh bool) []string {
 	logins := make([]string, 0, len(t.identities))
 	for _, identity := range t.identities {
@@ -61,15 +62,15 @@ func (t *Trust) identityLogins(ctx context.Context, fresh bool) []string {
 		if fresh {
 			read = identity.fresh
 		}
-		if login := read(ctx); login != "" {
-			logins = append(logins, login)
-		}
+		logins = append(logins, read(ctx))
 	}
 	return logins
 }
 
 func (t *Trust) isIdentity(login string) bool {
-	return slices.ContainsFunc(t.identityLogins(t.ctx, false), func(l string) bool { return strings.EqualFold(l, login) })
+	return slices.ContainsFunc(t.identityLogins(t.ctx, false), func(l string) bool {
+		return l != "" && strings.EqualFold(l, login)
+	})
 }
 
 // NewTrust trusts login, the token's login, and every login in listed; an empty login adds nobody.
@@ -96,7 +97,7 @@ func NewTokenTrust(ctx context.Context, client *Client, listed []string) *Trust 
 
 // Resolved is t with the token's and the identities' logins read once now, with ctx, so its lookups ask GitHub nothing
 // more; nil for nil. A kept read that named no login is read again first, so a failure GitHub has recovered from does
-// not last. A login still unknown then stays unknown in it.
+// not last. A login still unknown then stays unknown in it, and so does the identity it belongs to.
 func (t *Trust) Resolved(ctx context.Context) *Trust {
 	if t == nil {
 		return nil
@@ -133,9 +134,17 @@ func (t *Trust) Trusted(login string) bool {
 }
 
 // MayStart reports whether login is trusted and no identity's login, so its labels may start work and its approvals
-// count. An identity's login is refused even when it is also listed.
+// count. An identity's login is refused even when it is also listed, and while an identity's login is unknown every
+// login is refused, since any listed login may be that identity's.
 func (t *Trust) MayStart(login string) bool {
-	return t.Trusted(login) && !t.isIdentity(login)
+	if !t.Trusted(login) {
+		return false
+	}
+	logins := t.identityLogins(t.ctx, false)
+	if slices.Contains(logins, "") {
+		return false
+	}
+	return !slices.ContainsFunc(logins, func(l string) bool { return strings.EqualFold(l, login) })
 }
 
 // TokenLogin returns the token's own login, "" while it is unknown.

@@ -100,8 +100,10 @@ on stderr and reads the login again when it is next needed.
 
 An identity is read like a trusted login but is not a person. Its comments show in `read_pr`, and a review thread
 whose last comment is an identity's unmarked comment needs an answer. A label it adds starts no work and its approval
-never meets `person_approval`, even when its login is also in `trusted_logins`. A marked comment posted as an identity
-is the factory's own, like one posted with the main token, so it asks for no answer.
+never meets `person_approval`, even when its login is also in `trusted_logins`. While an identity's login can't be
+read, no label starts work and no approval meets `person_approval`, since any trusted login may be that identity's;
+both work again once the login is read. A marked comment posted as an identity is the factory's own, like one posted
+with the main token, so it asks for no answer.
 
 ## Running a codex station
 

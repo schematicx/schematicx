@@ -359,6 +359,10 @@ const refusalDetailBytes = 512
 // refusalDetail is the start of a refused request's body with token taken out, as a proxy or server may echo the
 // Authorization header back. A token across the cut is kept whole so that it is taken out too.
 func refusalDetail(body io.Reader, token string) string {
+	// Shorter than any real GitHub token, so taking it out would only cut letters out of the words around it.
+	if len(token) < 8 {
+		token = ""
+	}
 	raw, _ := io.ReadAll(io.LimitReader(body, int64(refusalDetailBytes+len(token))))
 	text := string(raw)
 	end := min(len(text), refusalDetailBytes)
