@@ -127,6 +127,14 @@ type WaitStation struct {
 	Next    string
 }
 
+// Arrival is where a finish moves its work item: Station, which may be End, with Wait describing it when it is a wait
+// station, and an event entry for each station skipped on the way there, in order.
+type Arrival struct {
+	Station string
+	Wait    WaitStation
+	Skipped []Entry
+}
+
 // End is the exit that ends a work item's way through its factory.
 const End = "end"
 
@@ -256,6 +264,7 @@ const (
 	EventSettled          = "settled"
 	EventClosed           = "closed"
 	EventIssueUpdated     = "issue_updated"
+	EventSkipped          = "skipped"
 )
 
 // EventData is an event entry's data: what happened that a held work item waited for, the PR it happened to, if any,
@@ -266,6 +275,8 @@ type EventData struct {
 	At    string `json:"at"`
 	// Unreported is set on the settled event of a hold for a PR's mergeability that GitHub never reported in time.
 	Unreported bool `json:"unreported,omitempty"`
+	// Station is the station a skipped event passed over.
+	Station string `json:"station,omitempty"`
 }
 
 // The actions a subissue entry records.

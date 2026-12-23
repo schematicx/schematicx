@@ -443,15 +443,19 @@ func (s *Store) SetRunSession(ctx context.Context, runID int64, session string) 
 	return nil
 }
 
-// FinishRunAndMove appends the run's done entry and ends it done with finish, in one transaction, and unless
-// finish.Next is run.End moves its work item to finish.Next with a queued run there, numbered one above the highest
-// number of the work item's earlier runs at that station. When finish.Next is a wait station, which wait describes, it
-// holds the work item there as moveWorkItem does instead. At run.End nothing is queued and the work item stays at its
-// last station. It returns the seq of the entry, the seq after the whole change and the move, nil at run.End. A run
-// already ended answers ErrNotFound and nothing changes.
-func (s *Store) FinishRunAndMove(ctx context.Context, runID int64, last run.Entry, finish run.Finish,
-	wait run.WaitStation, at time.Time,
+// FinishRunAndMove appends the run's done entry, then the skipped entries of to at the seqs following it, and ends
+// the run done with finish, in one transaction, and unless to.Station is run.End moves its work item to to.Station
+// with a queued run there, numbered one above the highest number of the work item's earlier runs at that station.
+// When to.Station is a wait station, which to.Wait describes, it holds the work item there as moveWorkItem does
+// instead. At run.End nothing is queued and the work item stays at its last station. It returns the seq of the done
+// entry, the seq after the whole change and the move, nil at run.End. A run already ended answers ErrNotFound and
+// nothing changes.
+func (s *Store) FinishRunAndMove(ctx context.Context, runID int64, last run.Entry, finish run.Finish, to run.Arrival,
+	at time.Time,
 ) (entrySeq, endSeq int64, moved *run.Move, err error) {
+	if to.Station == "" {
+		return 0, 0, nil, fmt.Errorf("finish run %d: no station to move to", runID)
+	}
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, 0, nil, fmt.Errorf("finish run %d: %w", runID, err)
@@ -462,18 +466,24 @@ func (s *Store) FinishRunAndMove(ctx context.Context, runID int64, last run.Entr
 		return 0, 0, nil, errors.Join(fmt.Errorf("finish run %d: add %s entry: %w", runID, last.Kind, err),
 			tx.Rollback())
 	}
+	for _, skipped := range to.Skipped {
+		if _, err := addEntry(ctx, q, runID, skipped); err != nil {
+			return 0, 0, nil, errors.Join(fmt.Errorf("finish run %d: add %s entry: %w", runID, skipped.Kind, err),
+				tx.Rollback())
+		}
+	}
 	endSeq, err = finishRun(ctx, q, runID, run.Done, "", finish, at)
 	if err != nil {
 		return 0, 0, nil, errors.Join(fmt.Errorf("finish run %d: %w", runID, err), tx.Rollback())
 	}
-	if finish.Next == run.End {
+	if to.Station == run.End {
 		if err := q.EndWorkItemForRun(ctx, runID); err != nil {
 			return 0, 0, nil, errors.Join(fmt.Errorf("finish run %d: end work item: %w", runID, err), tx.Rollback())
 		}
 	} else {
-		moved, endSeq, err = moveWorkItem(ctx, q, runID, finish.Next, wait, at)
+		moved, endSeq, err = moveWorkItem(ctx, q, runID, to.Station, to.Wait, at)
 		if err != nil {
-			return 0, 0, nil, errors.Join(fmt.Errorf("finish run %d: move to %s: %w", runID, finish.Next, err),
+			return 0, 0, nil, errors.Join(fmt.Errorf("finish run %d: move to %s: %w", runID, to.Station, err),
 				tx.Rollback())
 		}
 	}

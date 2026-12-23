@@ -560,6 +560,18 @@ describe("event lines", () => {
     expect(lineTexts(entries)).toEqual([`Issue text updated from GitHub · ${clockTime(at)}`]);
   });
 
+  it("Given a skipped event for station review-altair When building Then it reads that the station was skipped", () => {
+    // Given
+    seq = 0;
+    const title = (name: string) => (name === "review-altair" ? "Review Altair" : name);
+
+    // When
+    const { entries } = transcriptOf([eventAt0({ kind: "skipped", station: "review-altair" })], {}, title);
+
+    // Then
+    expect(lineTexts(entries)).toEqual(["Skipped Review Altair: its conditions were met"]);
+  });
+
   it("Given an event line with a time When building Then the time follows the text", () => {
     // Given
     seq = 0;

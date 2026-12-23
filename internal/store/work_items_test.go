@@ -253,7 +253,7 @@ func startRun(t *testing.T, s *Store, number int) int64 {
 func finishToEnd(t *testing.T, s *Store, runID int64) {
 	t.Helper()
 	_, _, _, err := s.FinishRunAndMove(t.Context(), runID, newEntry(t, run.KindDone), run.Finish{Next: run.End},
-		run.WaitStation{}, admitted)
+		run.Arrival{Station: run.End}, admitted)
 	if err != nil {
 		t.Fatalf("finish run %d to end: %v", runID, err)
 	}

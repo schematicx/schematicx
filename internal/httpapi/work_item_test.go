@@ -532,7 +532,7 @@ func TestGetWorkItem_ShowsAWorkItemAtAWaitStationAsNeedsInputWithNoAgentThere(t 
 	}
 	done := entry(t, run.KindDone, run.EndData{At: "2026-12-16T09:00:00Z", Text: "Done.", Next: "merge"}, start)
 	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, run.Finish{Short: "done", Next: "merge"},
-		run.WaitStation{WaitFor: run.WaitPRMerged, Next: "deploy"}, start); err != nil {
+		run.Arrival{Station: "merge", Wait: run.WaitStation{WaitFor: run.WaitPRMerged, Next: "deploy"}}, start); err != nil {
 		t.Fatalf("move: %v", err)
 	}
 

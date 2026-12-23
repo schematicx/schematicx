@@ -56,7 +56,15 @@ type Station struct {
 	ProviderSet bool          `yaml:"-"`
 	TimeLimit   time.Duration `yaml:"time_limit"`
 	MaxVisits   int           `yaml:"max_visits"`
-	Prompt      string        `yaml:"-"`
+	// Skip, when set, passes over the station for a work item a finish sends there while its conditions hold.
+	Skip   *Skip  `yaml:"skip"`
+	Prompt string `yaml:"-"`
+}
+
+// Skip is when a finish that sends a work item to a station sends it on to To instead, with no agent started there.
+type Skip struct {
+	When *Requires `yaml:"when"`
+	To   string    `yaml:"to"`
 }
 
 // StartsOn says what starts a work item at a station.
@@ -144,6 +152,10 @@ var (
 		"time_limit": nil,
 		"max_visits": nil,
 		"posts_as":   nil,
+		"skip": {
+			"when": {"approved": nil, "passed": nil, "threads_answered": nil, "checks_passed": nil},
+			"to":   nil,
+		},
 	}
 	toolSettingKeys = keys{"max_open": nil, "approval": nil, "into": nil}
 	exitKeys        = keys{

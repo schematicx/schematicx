@@ -89,7 +89,7 @@ export function chatEventsOf(run: RunWire, number: number): ChatEvent[] {
         push("failed", { reason: entry.text }, at(entry.at));
         return;
       case "event":
-        push("event", { kind: entry.event, ...(entry.pr !== undefined && { pr: entry.pr }) }, at(entry.at));
+        push("event", { kind: entry.event, ...(entry.pr !== undefined && { pr: entry.pr }), ...(entry.station !== undefined && { station: entry.station }) }, at(entry.at));
         return;
       case "subissue":
         push("subissue", { number: entry.number, state: entry.action, title: entry.title }, at(entry.at));
