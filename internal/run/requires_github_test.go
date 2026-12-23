@@ -118,6 +118,34 @@ func TestFinish_RefusesAnExitRequiringPassedChecksNamingTheFailedCheck(t *testin
 	}
 }
 
+func TestFinish_RefusesToHoldForRunningChecksWhileThePushingWorktreeHasUncommittedChanges(t *testing.T) {
+	// Given G-1 at check, which lists push_branch and whose done requires passed checks, with build running on the
+	// head, and an agent that leaves an uncommitted file before it finishes with done
+	f := newFixture(t, "")
+	githubRequiring(t, f, definition.Requires{ChecksPassed: true}, &mergeGitHub{
+		checkRuns: [][]map[string]any{{checkRun("build", "in_progress", "")}},
+	})
+	check := &f.runner.Definition.Current().Factories[0].Stations[0]
+	check.Tools = append(check.Tools, definition.Tool{Name: "push_branch"})
+	out := filepath.Join(t.TempDir(), "answer")
+	scriptedClaude(t, "echo made > made.txt\n"+
+		`finish '{"outcome":"done","summary":"Did it.","short":"did it"}' '`+out+"'")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then finish is refused naming the uncommitted changes, and G-1 is not held
+	answer := readToolAnswer(t, out)
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "uncommitted changes") {
+		t.Errorf("answer = %+v, want isError naming the uncommitted changes", answer)
+	}
+	if d := detail(t, f.store); d.WaitFor != "" {
+		t.Errorf("G-1 waits for %q, want not held", d.WaitFor)
+	}
+}
+
 func TestFinish_HoldsTheWorkItemWhileTheChecksAnExitRequiresStillRunThenRunsItsAgentAgain(t *testing.T) {
 	// Given G-1 at check, whose done requires passed checks, with build running on the head and later succeeding
 	f := newFixture(t, "")

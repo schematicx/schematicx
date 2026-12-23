@@ -231,6 +231,10 @@ func callFinish(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		return refused(refusal), err
 	}
 	if hold.why != "" {
+		// A hold ends the run, and its worktree goes with it, so unpushed work is refused first as at any finish.
+		if refusal := s.needsPush(ctx); refusal != "" {
+			return refused(refusal), nil
+		}
 		return s.holdForRequires(ctx, hold, outcome), nil
 	}
 	if result, limited, err := limitResult(ctx, s, box, next); err != nil || limited {
