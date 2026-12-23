@@ -266,6 +266,30 @@ func TestClient_FailsUnauthorizedAfterExactlyTwoRequestsWhenBothAre401(t *testin
 	}
 }
 
+func TestClient_SendsTheNextCallWithANewTokenAfterBothTokensOfACallAre401(t *testing.T) {
+	// Given a client with a CommandToken whose first call was refused with both its tokens, against a GitHub that then
+	// creates comments
+	script, _ := countingTokenScript(t, "ghs-token")
+	gh := &unauthorizedGitHub{refuse: 2}
+	server := httptest.NewServer(gh)
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: &github.CommandToken{Argv: []string{script}}}
+	if err := client.CreateComment(t.Context(), "acme/widgets", 12, "Looks good"); err == nil {
+		t.Fatal("first CreateComment succeeded, want it refused")
+	}
+
+	// When posting another comment
+	err := client.CreateComment(t.Context(), "acme/widgets", 12, "Still good")
+	// Then it is sent once, with a third token, and not with the refused second one
+	if err != nil {
+		t.Fatalf("second CreateComment: %v", err)
+	}
+	want := []string{"Bearer ghs-token-1", "Bearer ghs-token-2", "Bearer ghs-token-3"}
+	if diff := cmp.Diff(want, gh.auths); diff != "" {
+		t.Errorf("auths (-want +got):\n%s", diff)
+	}
+}
+
 func TestClient_SendsOnceAfterA401WhenTheSourceKeepsNoToken(t *testing.T) {
 	// Given a client with an EnvToken against a GitHub that refuses the first request
 	gh := &unauthorizedGitHub{refuse: 1}

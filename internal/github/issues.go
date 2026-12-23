@@ -281,8 +281,8 @@ func WithExchangeTimeout(ctx context.Context, d time.Duration) context.Context {
 }
 
 // request makes the request send describes with accept as its Accept header and hands a successful answer's body to
-// read when it is not nil. When GitHub answers 401 and the token source can forget its token, it forgets it and sends
-// the request once more with a freshly fetched token. A login read the request makes for a new token shares that one
+// read when it is not nil. When GitHub answers 401 and the token source can forget its token, it forgets it, at every
+// 401, and sends the request once more with a freshly fetched token. A login read the request makes for a new token shares that one
 // retry, so a call never sends more than twice after 401s.
 func (c *Client) request(ctx context.Context, method, reqURL, accept string, body any,
 	read func(r io.Reader, path string) error,
@@ -300,14 +300,20 @@ func (c *Client) request(ctx context.Context, method, reqURL, accept string, bod
 		*retries = 1
 		ctx = context.WithValue(ctx, retryBudgetKey{}, retries)
 	}
-	link, sent, err := c.exchange(ctx, method, reqURL, accept, encoded, read)
-	var unauthorized *UnauthorizedError
-	if forgetting, ok := c.Tokens.(ForgettingTokenSource); ok && errors.As(err, &unauthorized) && *retries > 0 {
-		*retries--
+	forgetting, forgets := c.Tokens.(ForgettingTokenSource)
+	for {
+		link, sent, err := c.exchange(ctx, method, reqURL, accept, encoded, read)
+		var unauthorized *UnauthorizedError
+		if !forgets || !errors.As(err, &unauthorized) {
+			return link, err
+		}
+		// Forgotten even when no retry is left, so the next call does not send a token GitHub refused.
 		forgetting.Forget(sent)
-		link, _, err = c.exchange(ctx, method, reqURL, accept, encoded, read)
+		if *retries == 0 {
+			return link, err
+		}
+		*retries--
 	}
-	return link, err
 }
 
 // exchange is one HTTP exchange of request, with encoded as the JSON body when it is not nil, and answers the token it
