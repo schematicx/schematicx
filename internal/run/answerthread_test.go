@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -864,5 +865,72 @@ func TestAnswerThread_WithResolveDoesNotResolveOverAReplyThatArrivesDuringARetry
 	}
 	if answer.IsError || !strings.Contains(answer.Content[0].Text, "did not resolve it") {
 		t.Errorf("answer = %+v, want a success saying the thread was not resolved", answer)
+	}
+}
+
+func TestAnswerThread_WithResolveIsRefusedBeforePostingWhileTheTokensLoginIsUnknown(t *testing.T) {
+	// Given an open PR #12 with the bot thread PRRT_2, and a token login GitHub cannot name
+	gh := newAnswerThreadGitHub("open", false)
+	f := answerThreadFixture(t, gh)
+	f.runner.Trust = staleLoginTrust{}
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_2 with resolve
+	answer := answerThreadRun(t, f, resolveArgs(t, "PRRT_2", "Fixed."))
+
+	// Then the answer is refused naming the login, and nothing is posted or resolved
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "login") {
+		t.Errorf("answer = %+v, want an error naming the login", answer)
+	}
+	if replies, _ := gh.posted(); len(replies) != 0 {
+		t.Errorf("replies = %+v, want none", replies)
+	}
+	if resolved := gh.resolved(); len(resolved) != 0 {
+		t.Errorf("resolved = %v, want none", resolved)
+	}
+}
+
+// recoveringLoginTrust is a trust whose first fresh read of the token's login names none and later ones factory-bot.
+type recoveringLoginTrust struct {
+	reads *atomic.Int32
+}
+
+func (r recoveringLoginTrust) Trusted(login string) bool { return strings.EqualFold(login, "alice") }
+
+func (r recoveringLoginTrust) TokenLogin() string { return "" }
+
+func (r recoveringLoginTrust) IsOwnComment(_, _ string) bool { return false }
+
+func (r recoveringLoginTrust) Resolved(context.Context) *github.Trust {
+	return github.NewTrust("factory-bot", []string{"alice"})
+}
+
+func (r recoveringLoginTrust) CurrentLogin(context.Context) string {
+	if r.reads.Add(1) == 1 {
+		return ""
+	}
+	return "factory-bot"
+}
+
+func TestAnswerThread_WithResolvePostsAndResolvesOnceWhenRetriedAfterTheTokensLoginReadsAgain(t *testing.T) {
+	// Given an open PR #12 with the bot thread PRRT_2, and a token login GitHub names only from its second read on
+	gh := newAnswerThreadGitHub("open", false)
+	f := answerThreadFixture(t, gh)
+	f.runner.Trust = recoveringLoginTrust{reads: &atomic.Int32{}}
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_2 with resolve twice with the same text
+	args := resolveArgs(t, "PRRT_2", "Fixed.")
+	answer := answerThreadRun(t, f, args, args)
+
+	// Then the retry is a success, and one reply and one resolve are sent in total
+	if answer.IsError {
+		t.Errorf("answer = %+v, want a non-error", answer)
+	}
+	if replies, _ := gh.posted(); len(replies) != 1 {
+		t.Errorf("replies = %+v, want one", replies)
+	}
+	if diff := cmp.Diff([]string{"PRRT_2"}, gh.resolved()); diff != "" {
+		t.Errorf("resolved threads (-want +got):\n%s", diff)
 	}
 }

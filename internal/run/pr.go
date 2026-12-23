@@ -511,6 +511,11 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 			"whether the last comment of the review thread on %s is its own answer; call it again later.",
 			threadPlace(thread))), nil
 	}
+	if in.Resolve && login == "" {
+		return refused(fmt.Sprintf("answer_thread could not read the token's login from GitHub, so it cannot tell "+
+			"whether the review thread on %s ends with its own answer before resolving it; nothing was posted, call it "+
+			"again later.", threadPlace(thread))), nil
+	}
 	data := CommentData{PR: number, Text: in.Text, Thread: threadPlace(thread), ThreadID: thread.ID}
 	if !answered && len(thread.Comments) >= github.ReviewThreadMaxComments {
 		return refused(fmt.Sprintf("answer_thread: the review thread on %s has %d comments; past %d a thread is "+
