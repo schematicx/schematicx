@@ -16,7 +16,7 @@ func TestRunReview_AnswersTheReviewARunPostedOnACommit(t *testing.T) {
 		Identity: "altair", Login: "altair-bot", Verdict: "request_changes", Commit: "abc123", ReviewID: 80,
 		URL: "https://github.com/acme/widgets/pull/12#pullrequestreview-80", At: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC),
 	}
-	if err := s.AddRunReview(t.Context(), runID, posted); err != nil {
+	if err := s.SaveRunReview(t.Context(), runID, posted); err != nil {
 		t.Fatalf("add review: %v", err)
 	}
 

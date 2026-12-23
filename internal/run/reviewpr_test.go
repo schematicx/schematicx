@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -39,14 +40,23 @@ const reviewPRDiff = "diff --git a/made.txt b/made.txt\nindex 1111111..2222222 1
 
 // reviewPRGitHub is a fake GitHub whose PR #12 is at head, open unless closed or merged, with reviewPRDiff and no
 // review threads. It answers the main token's viewer as schematicx-bot and altair's as altair-bot, and records each
-// review posted on #12, answering it as review 80, or, with reject set, 422 with reject as GitHub's message.
+// review posted on #12, answering it as review 80, or, with reject set, 422 with reject as GitHub's message, or, with
+// loseAnswer set, an empty body. It lists the reviews posted as 80, 81 and on.
 type reviewPRGitHub struct {
-	mu      sync.Mutex
-	head    string
-	closed  bool
-	merged  bool
-	reject  string
-	reviews []postedReview
+	mu         sync.Mutex
+	head       string
+	closed     bool
+	merged     bool
+	reject     string
+	loseAnswer bool
+	reviews    []postedReview
+}
+
+func reviewLogin(auth string) string {
+	if auth == "Bearer altair-token" {
+		return "altair-bot"
+	}
+	return "schematicx-bot"
 }
 
 func (g *reviewPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -71,11 +81,18 @@ func (g *reviewPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				`{"hasNextPage":false},"nodes":[]}}}}}`))
 			return
 		}
-		login := "schematicx-bot"
-		if r.Header.Get("Authorization") == "Bearer altair-token" {
-			login = "altair-bot"
+		_, _ = w.Write([]byte(`{"data":{"viewer":{"login":"` + reviewLogin(r.Header.Get("Authorization")) + `"}}}`))
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/12/reviews":
+		listed := make([]map[string]any, 0, len(g.reviews))
+		for i, review := range g.reviews {
+			id := 80 + i
+			listed = append(listed, map[string]any{
+				"id": id, "user": map[string]any{"login": reviewLogin(review.Auth)}, "body": review.Body,
+				"commit_id": review.CommitID, "state": "COMMENTED",
+				"html_url": "https://github.com/acme/widgets/pull/12#pullrequestreview-" + strconv.Itoa(id),
+			})
 		}
-		_, _ = w.Write([]byte(`{"data":{"viewer":{"login":"` + login + `"}}}`))
+		_ = json.NewEncoder(w).Encode(listed)
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/pulls/12/reviews":
 		var review postedReview
 		_ = json.NewDecoder(r.Body).Decode(&review)
@@ -86,6 +103,9 @@ func (g *reviewPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		g.reviews = append(g.reviews, review)
+		if g.loseAnswer {
+			return
+		}
 		_, _ = w.Write([]byte(`{"id":80,"html_url":"https://github.com/acme/widgets/pull/12#pullrequestreview-80"}`))
 	default:
 		http.NotFound(w, r)
@@ -459,6 +479,11 @@ func TestReviewPR_RefusesACallGitHubWouldRejectOrThatIsMalformedAndPostsNothing(
 			want: []string{"comment 1 (made.txt:2) has an empty text"},
 		},
 		{
+			name: "comments given as null",
+			args: `{"verdict":"comment","text":"Notes.","comments":null}`,
+			want: []string{"malformed", "comments"},
+		},
+		{
 			name:   "a review GitHub answers with 422",
 			reject: "Unprocessable Entity: pull request review thread line must be part of the diff",
 			args:   `{"verdict":"comment","text":"Notes.","comments":[{"path":"made.txt","line":2,"text":"A."}]}`,
@@ -603,6 +628,64 @@ func TestReviewPR_IsNotBlockedByAnotherRunsReviewOfTheSameCommit(t *testing.T) {
 	// Then its review is posted too
 	if answer.IsError {
 		t.Fatalf("review_pr = %+v, want it accepted", answer)
+	}
+	if reviews := gh.posted(); len(reviews) != 2 {
+		t.Errorf("posted %d reviews, want 2", len(reviews))
+	}
+}
+
+func TestReviewPR_LinksAReviewWhoseAnswerWasLostInsteadOfPostingAgain(t *testing.T) {
+	// Given a run of G-1 that read PR #12 at aaa111 and posted a review GitHub took as 80 but answered with no body
+	gh := &reviewPRGitHub{head: "aaa111", loseAnswer: true}
+	f := reviewPRFixture(t, gh, "")
+	runID, tools := startReviewRun(t, f)
+	readPR(t, tools)
+	if lost := call(t, tools, "review_pr", requestChangesArgs); !lost.IsError {
+		t.Fatalf("review_pr = %+v, want an error for the lost answer", lost)
+	}
+
+	// When it calls review_pr again
+	again := call(t, tools, "review_pr", requestChangesArgs)
+
+	// Then GitHub saw one review, the answer links review 80, and the store holds it
+	if again.IsError || !strings.Contains(again.Text, "pullrequestreview-80") {
+		t.Errorf("second review_pr = %+v, want review 80's URL", again)
+	}
+	if reviews := gh.posted(); len(reviews) != 1 {
+		t.Errorf("posted %d reviews, want 1", len(reviews))
+	}
+	stored, found, err := f.store.RunReview(t.Context(), runID, "aaa111")
+	if err != nil || !found || stored.ReviewID != 80 || stored.Verdict != "request_changes" {
+		t.Errorf("stored review = %+v, %t, %v; want review 80 requesting changes", stored, found, err)
+	}
+}
+
+func TestReviewPR_PostsAgainWhenAnEarlierPostThatFailedReachedNoReviewOnGitHub(t *testing.T) {
+	// Given a run of G-1 that read PR #12 at aaa111 and whose review GitHub took but answered with no body, and a
+	// second run of G-1 that holds that review as its own
+	gh := &reviewPRGitHub{head: "aaa111", loseAnswer: true}
+	f := reviewPRFixture(t, gh, "")
+	_, tools := startReviewRun(t, f)
+	readPR(t, tools)
+	call(t, tools, "review_pr", requestChangesArgs)
+	otherID, _ := startReviewRun(t, f)
+	taken := run.PostedReview{
+		Login: "schematicx-bot", Verdict: "request_changes", Commit: "aaa111", ReviewID: 80,
+		URL: "https://github.com/acme/widgets/pull/12#pullrequestreview-80", At: now,
+	}
+	if err := f.store.SaveRunReview(t.Context(), otherID, taken); err != nil {
+		t.Fatal(err)
+	}
+	gh.mu.Lock()
+	gh.loseAnswer = false
+	gh.mu.Unlock()
+
+	// When the first run calls review_pr again
+	again := call(t, tools, "review_pr", requestChangesArgs)
+
+	// Then it posts a second review instead of claiming the other run's
+	if again.IsError {
+		t.Errorf("second review_pr = %+v, want it posted", again)
 	}
 	if reviews := gh.posted(); len(reviews) != 2 {
 		t.Errorf("posted %d reviews, want 2", len(reviews))

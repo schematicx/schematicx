@@ -122,6 +122,10 @@ func decodeReviewPRArgs(args json.RawMessage) (reviewPRInput, error) {
 		case "text":
 			err = json.Unmarshal(value, &in.Text)
 		case "comments":
+			if strings.TrimSpace(string(value)) == "null" {
+				err = errors.New("it is null, not a list")
+				break
+			}
 			var comments []json.RawMessage
 			if err = json.Unmarshal(value, &comments); err != nil {
 				break
@@ -236,11 +240,33 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 	}
 	unlock := s.runner.lockRef(fmt.Sprintf("review_pr %d", s.run.ID))
 	defer unlock()
-	first, reviewed, err := s.runner.Store.RunReview(ctx, s.run.ID, read)
+	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	marker, err := github.CommentMarker("review", ref)
+	if err != nil {
+		return ToolResult{}, fmt.Errorf("review PR #%d of run %d: %w", number, s.run.ID, err)
+	}
+	login := s.posterLogin(ctx)
+	first, stored, err := s.runner.Store.RunReview(ctx, s.run.ID, read)
 	if err != nil {
 		return ToolResult{}, err
 	}
-	if reviewed {
+	if stored && first.ReviewID == 0 {
+		landed, refusal, err := s.landedReview(ctx, number, read, login, marker)
+		if err != nil {
+			return ToolResult{}, err
+		}
+		if refusal != "" {
+			return refused(refusal), nil
+		}
+		if landed != nil {
+			first.ReviewID, first.URL = landed.ID, landed.URL
+			text := strings.TrimSpace(strings.TrimSuffix(strings.TrimRight(landed.Body, " \t\r\n"), marker))
+			if err := s.keepReview(ctx, number, ref, first, text); err != nil {
+				return ToolResult{}, err
+			}
+		}
+	}
+	if stored && first.ReviewID != 0 {
 		return ToolResult{Text: fmt.Sprintf("You already reviewed commit %s of pull request #%d (%s): %s; nothing "+
 			"was posted. Call read_pr once the PR has a new commit to review that one.", read, number,
 			first.Verdict, first.URL)}, nil
@@ -255,38 +281,77 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 				"lines of the diff's new side; nothing was posted."), nil
 		}
 	}
-	ref := workitem.Ref(s.run.Letter, s.run.Number)
-	marker, err := github.CommentMarker("review", ref)
-	if err != nil {
-		return ToolResult{}, fmt.Errorf("review PR #%d of run %d: %w", number, s.run.ID, err)
-	}
 	comments := make([]github.ReviewLineComment, 0, len(in.Comments))
 	for _, c := range in.Comments {
 		comments = append(comments, github.ReviewLineComment{Path: c.Path, Line: c.Line, Body: c.Text})
 	}
 	// A review GitHub may already hold must reach the store even when the agent's call is canceled meanwhile.
 	ctx = context.WithoutCancel(ctx)
-	created, err := poster.CreateReview(ctx, s.run.Repo, number, read, event, in.Text+"\n\n"+marker, comments)
-	if err != nil {
-		return refused("review_pr could not reach GitHub: " + firstLine(err.Error(), err)), nil
-	}
-	at := s.runner.now()
 	review := PostedReview{
-		Identity: s.station.PostsAs, Login: s.posterLogin(ctx), Verdict: in.Verdict, Commit: read,
-		ReviewID: created.ID, URL: created.URL, At: at,
+		Identity: s.station.PostsAs, Login: login, Verdict: in.Verdict, Commit: read, At: s.runner.now(),
 	}
-	if err := s.runner.Store.AddRunReview(ctx, s.run.ID, review); err != nil {
+	// Stored before posting, so that a review GitHub created but whose answer was lost is found on the next call.
+	if err := s.runner.Store.SaveRunReview(ctx, s.run.ID, review); err != nil {
 		return ToolResult{}, err
 	}
-	entry, err := NewEntry(KindComment, CommentData{PR: number, Text: in.Text, At: formatTime(at)}, at)
+	created, err := poster.CreateReview(ctx, s.run.Repo, number, read, event, in.Text+"\n\n"+marker, comments)
 	if err != nil {
-		return ToolResult{}, fmt.Errorf("record review of PR #%d of run %d: %w", number, s.run.ID, err)
+		// A 4xx means GitHub created nothing; after any other failure the review may exist, and the next call looks.
+		var status *github.StatusError
+		if errors.As(err, &status) && status.Code < 500 {
+			if err := s.runner.Store.DeleteRunReview(ctx, s.run.ID, read); err != nil {
+				return ToolResult{}, err
+			}
+		}
+		return refused("review_pr could not reach GitHub: " + firstLine(err.Error(), err)), nil
 	}
-	if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, s.run.spawnAgent()); err != nil {
-		return ToolResult{}, fmt.Errorf("record review of PR #%d of run %d: %w", number, s.run.ID, err)
+	review.ReviewID, review.URL = created.ID, created.URL
+	if err := s.keepReview(ctx, number, ref, review, in.Text); err != nil {
+		return ToolResult{}, err
 	}
 	return ToolResult{Text: fmt.Sprintf("Posted your review of pull request #%d on commit %s: %s", number, read,
 		created.URL)}, nil
+}
+
+// landedReview is the review GitHub holds on commit of PR number by login ending with marker that no run stored yet,
+// nil when there is none, or why GitHub's reviews could not be read. It finds a review whose posting answered no id.
+func (s ToolSet) landedReview(ctx context.Context, number int, commit, login, marker string) (*github.Review, string,
+	error,
+) {
+	reviews, err := s.runner.Pulls.Reviews(ctx, s.run.Repo, number)
+	if err != nil {
+		return nil, "review_pr could not check whether your last review reached GitHub: " + firstLine(err.Error(), err) +
+			"; call review_pr again.", nil
+	}
+	for _, r := range reviews {
+		if r.CommitID != commit || login == "" || !strings.EqualFold(r.Author, login) ||
+			!strings.HasSuffix(strings.TrimRight(r.Body, " \t\r\n"), marker) {
+			continue
+		}
+		taken, err := s.runner.Store.ReviewIDStored(ctx, r.ID)
+		if err != nil {
+			return nil, "", err
+		}
+		if !taken {
+			return &r, "", nil
+		}
+	}
+	return nil, "", nil
+}
+
+// keepReview stores review, which GitHub holds, as the run's, and records text as posted on PR number of ref.
+func (s ToolSet) keepReview(ctx context.Context, number int, ref string, review PostedReview, text string) error {
+	if err := s.runner.Store.SaveRunReview(ctx, s.run.ID, review); err != nil {
+		return err
+	}
+	entry, err := NewEntry(KindComment, CommentData{PR: number, Text: text, At: formatTime(review.At)}, review.At)
+	if err != nil {
+		return fmt.Errorf("record review of PR #%d of run %d: %w", number, s.run.ID, err)
+	}
+	if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, s.run.spawnAgent()); err != nil {
+		return fmt.Errorf("record review of PR #%d of run %d: %w", number, s.run.ID, err)
+	}
+	return nil
 }
 
 // posterLogin is the login the run posts as: the posts_as identity's, else the token's; "" while it is unknown.

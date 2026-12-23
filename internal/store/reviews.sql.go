@@ -9,34 +9,29 @@ import (
 	"context"
 )
 
-const insertRunReview = `-- name: InsertRunReview :exec
-INSERT INTO run_reviews (run_id, identity, login, verdict, commit_sha, review_id, url, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+const deleteRunReview = `-- name: DeleteRunReview :exec
+DELETE FROM run_reviews WHERE run_id = ? AND commit_sha = ?
 `
 
-type InsertRunReviewParams struct {
+type DeleteRunReviewParams struct {
 	RunID     int64
-	Identity  string
-	Login     string
-	Verdict   string
 	CommitSha string
-	ReviewID  int64
-	Url       string
-	CreatedAt string
 }
 
-func (q *Queries) InsertRunReview(ctx context.Context, arg InsertRunReviewParams) error {
-	_, err := q.db.ExecContext(ctx, insertRunReview,
-		arg.RunID,
-		arg.Identity,
-		arg.Login,
-		arg.Verdict,
-		arg.CommitSha,
-		arg.ReviewID,
-		arg.Url,
-		arg.CreatedAt,
-	)
+func (q *Queries) DeleteRunReview(ctx context.Context, arg DeleteRunReviewParams) error {
+	_, err := q.db.ExecContext(ctx, deleteRunReview, arg.RunID, arg.CommitSha)
 	return err
+}
+
+const reviewIDStored = `-- name: ReviewIDStored :one
+SELECT EXISTS (SELECT 1 FROM run_reviews WHERE review_id = ?)
+`
+
+func (q *Queries) ReviewIDStored(ctx context.Context, reviewID int64) (bool, error) {
+	row := q.db.QueryRowContext(ctx, reviewIDStored, reviewID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const runReview = `-- name: RunReview :one
@@ -73,4 +68,37 @@ func (q *Queries) RunReview(ctx context.Context, arg RunReviewParams) (RunReview
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const saveRunReview = `-- name: SaveRunReview :exec
+INSERT INTO run_reviews (run_id, identity, login, verdict, commit_sha, review_id, url, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (run_id, commit_sha) DO UPDATE SET
+    identity = excluded.identity, login = excluded.login, verdict = excluded.verdict,
+    review_id = excluded.review_id, url = excluded.url, created_at = excluded.created_at
+`
+
+type SaveRunReviewParams struct {
+	RunID     int64
+	Identity  string
+	Login     string
+	Verdict   string
+	CommitSha string
+	ReviewID  int64
+	Url       string
+	CreatedAt string
+}
+
+func (q *Queries) SaveRunReview(ctx context.Context, arg SaveRunReviewParams) error {
+	_, err := q.db.ExecContext(ctx, saveRunReview,
+		arg.RunID,
+		arg.Identity,
+		arg.Login,
+		arg.Verdict,
+		arg.CommitSha,
+		arg.ReviewID,
+		arg.Url,
+		arg.CreatedAt,
+	)
+	return err
 }

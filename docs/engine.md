@@ -126,6 +126,11 @@ URL, with the time in UTC. The engine relies on this record, not on GitHub's cop
 under it: a ruleset that dismisses stale approvals turns the approval into a dismissed review after the next push,
 while the engine still needs to know which commit its station approved and as whom.
 
+The record is written before the review is posted, without GitHub's id, and completed once GitHub answers. When
+GitHub refuses the post (a 4xx), the record is dropped. When the answer is lost, the record stays without an id, and
+the run's next `review_pr` on that commit looks for the review on GitHub before it posts again (see
+[`review_pr`](definition.md)).
+
 ## Running a codex station
 
 A station with `provider: codex` runs OpenAI's Codex CLI instead of `claude`, read-only. There is no fallback: when

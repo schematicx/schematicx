@@ -204,10 +204,15 @@ type Store interface {
 	SetReadHead(ctx context.Context, runID int64, head string) error
 	// ReadHead returns the commit run runID last read, "" while it has read none.
 	ReadHead(ctx context.Context, runID int64) (string, error)
-	// AddRunReview stores review as one run runID posted on its work item's PR.
-	AddRunReview(ctx context.Context, runID int64, review PostedReview) error
-	// RunReview returns the review run runID posted on commit, and false when it posted none there.
+	// SaveRunReview stores review as one run runID posted on its work item's PR, or is about to post when its ReviewID
+	// is 0, replacing what the run stored on the same commit.
+	SaveRunReview(ctx context.Context, runID int64, review PostedReview) error
+	// RunReview returns the review run runID posted, or is posting, on commit, and false when it stored none there.
 	RunReview(ctx context.Context, runID int64, commit string) (PostedReview, bool, error)
+	// DeleteRunReview forgets the review run runID stored on commit, if any.
+	DeleteRunReview(ctx context.Context, runID int64, commit string) error
+	// ReviewIDStored reports whether any run stored GitHub's review reviewID as its own.
+	ReviewIDStored(ctx context.Context, reviewID int64) (bool, error)
 }
 
 // RestartReason is the failure reason of a run that a restart found running.

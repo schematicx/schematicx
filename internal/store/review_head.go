@@ -48,19 +48,37 @@ func (s *Store) ReadHead(ctx context.Context, runID int64) (string, error) {
 	return head, nil
 }
 
-// AddRunReview stores review as one run runID posted.
-func (s *Store) AddRunReview(ctx context.Context, runID int64, review run.PostedReview) error {
-	err := New(s.writer).InsertRunReview(ctx, InsertRunReviewParams{
+// SaveRunReview stores review as one run runID posted, or is about to post when its ReviewID is 0, replacing what the
+// run stored on the same commit.
+func (s *Store) SaveRunReview(ctx context.Context, runID int64, review run.PostedReview) error {
+	err := New(s.writer).SaveRunReview(ctx, SaveRunReviewParams{
 		RunID: runID, Identity: review.Identity, Login: review.Login, Verdict: review.Verdict, CommitSha: review.Commit,
 		ReviewID: review.ReviewID, Url: review.URL, CreatedAt: formatTime(review.At),
 	})
 	if err != nil {
-		return fmt.Errorf("add review of run %d on %s: %w", runID, review.Commit, err)
+		return fmt.Errorf("save review of run %d on %s: %w", runID, review.Commit, err)
 	}
 	return nil
 }
 
-// RunReview returns the review run runID posted on commit, and false when it posted none there.
+// DeleteRunReview forgets the review run runID stored on commit, if any.
+func (s *Store) DeleteRunReview(ctx context.Context, runID int64, commit string) error {
+	if err := New(s.writer).DeleteRunReview(ctx, DeleteRunReviewParams{RunID: runID, CommitSha: commit}); err != nil {
+		return fmt.Errorf("delete review of run %d on %s: %w", runID, commit, err)
+	}
+	return nil
+}
+
+// ReviewIDStored reports whether any run stored GitHub's review reviewID as its own.
+func (s *Store) ReviewIDStored(ctx context.Context, reviewID int64) (bool, error) {
+	stored, err := New(s.reader).ReviewIDStored(ctx, reviewID)
+	if err != nil {
+		return false, fmt.Errorf("look up review %d: %w", reviewID, err)
+	}
+	return stored, nil
+}
+
+// RunReview returns the review run runID posted, or is posting, on commit, and false when it stored none there.
 func (s *Store) RunReview(ctx context.Context, runID int64, commit string) (run.PostedReview, bool, error) {
 	row, err := New(s.reader).RunReview(ctx, RunReviewParams{RunID: runID, CommitSha: commit})
 	if errors.Is(err, sql.ErrNoRows) {

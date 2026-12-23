@@ -340,7 +340,10 @@ var errNoPullRequest = errors.New("GitHub answered no such pull request")
 
 // Review is one review of a pull request; Author is "" for a deleted account.
 type Review struct {
+	ID     int64
 	Author string
+	Body   string
+	URL    string
 	// State is APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED or PENDING.
 	State string
 	// CommitID is the commit the review was given on.
@@ -352,6 +355,9 @@ type reviewWire struct {
 	User *struct {
 		Login string `json:"login"`
 	} `json:"user"`
+	ID          int64  `json:"id"`
+	Body        string `json:"body"`
+	HTMLURL     string `json:"html_url"`
 	State       string `json:"state"`
 	CommitID    string `json:"commit_id"`
 	SubmittedAt string `json:"submitted_at"`
@@ -368,7 +374,9 @@ func (c *Client) Reviews(ctx context.Context, repo string, number int) ([]Review
 			return nil, fmt.Errorf("read reviews of PR #%d in %s: %w", number, repo, err)
 		}
 		for _, w := range page {
-			review := Review{State: w.State, CommitID: w.CommitID, SubmittedAt: w.SubmittedAt}
+			review := Review{
+				ID: w.ID, Body: w.Body, URL: w.HTMLURL, State: w.State, CommitID: w.CommitID, SubmittedAt: w.SubmittedAt,
+			}
 			if w.User != nil {
 				review.Author = w.User.Login
 			}

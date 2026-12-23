@@ -404,6 +404,32 @@ func TestReviews_AnswersEachReviewsAuthorStateCommitAndTimeAcrossPages(t *testin
 	}
 }
 
+func TestReviews_AnswersEachReviewsIDBodyAndURL(t *testing.T) {
+	// Given a fake GitHub with review 80 of PR #12
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /repos/acme/widgets/pulls/12/reviews", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{"id":80,"user":{"login":"alice"},"body":"Fine.","state":"APPROVED",` +
+			`"html_url":"https://github.com/acme/widgets/pull/12#pullrequestreview-80","commit_id":"abc123"}]`))
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When reading the reviews of PR #12
+	reviews, err := client.Reviews(t.Context(), "acme/widgets", 12)
+	// Then the review carries its id, body and URL
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []github.Review{{
+		ID: 80, Author: "alice", Body: "Fine.", URL: "https://github.com/acme/widgets/pull/12#pullrequestreview-80",
+		State: "APPROVED", CommitID: "abc123",
+	}}
+	if diff := cmp.Diff(want, reviews); diff != "" {
+		t.Errorf("reviews (-want +got):\n%s", diff)
+	}
+}
+
 func TestCreateReview_PostsTheReviewOnTheCommitWithItsCommentsOnTheNewSide(t *testing.T) {
 	// Given a fake GitHub that takes a review of PR #12 as review 80
 	mux := http.NewServeMux()
