@@ -107,27 +107,22 @@ func (r *Runner) event(kind string, w Wait) EventData {
 	return EventData{Event: kind, PR: w.PR, At: formatTime(r.now())}
 }
 
-func (r *Runner) tokenLogin() string {
-	if r.Trust == nil {
-		return ""
-	}
-	return r.Trust.TokenLogin()
-}
-
 func (r *Runner) approvalVerdict(ctx context.Context, w Wait, headSHA string, log *slog.Logger) (EventData, bool) {
 	reviews, err := r.Pulls.Reviews(ctx, w.Item.Repo, w.PR)
 	if err != nil {
 		log.Error("read reviews of a waiting work item's PR", "err", err)
 		return EventData{}, false
 	}
-	verdict := verdictOf(reviews, headSHA, r.trusted, r.tokenLogin())
+	// One read of the token's login serves the verdict and the thread check, so both tell the factory's own the same way.
+	trust := r.resolvedTrust(ctx)
+	verdict := verdictOf(reviews, headSHA, trust.Trusted, trust.TokenLogin())
 	backToOwnStation := w.Next == w.Item.Station && !r.atWaitStation(w)
 	// Changes requested on an older commit settle nothing, so the hold waits for that reviewer's new review of the head.
 	if verdict == changesRequestedAtHead && backToOwnStation {
 		return r.event(EventChangesRequested, w), true
 	}
 	if backToOwnStation {
-		open, err := r.threadsOpen(ctx, w)
+		open, err := r.threadsOpen(ctx, w, trust)
 		if err != nil {
 			log.Error("check review threads of a waiting work item's PR", "err", err)
 			return EventData{}, false
@@ -142,26 +137,29 @@ func (r *Runner) approvalVerdict(ctx context.Context, w Wait, headSHA string, lo
 	return EventData{}, false
 }
 
-// threadsOpen reports whether w's PR has a thread a trusted reviewer left for the factory to answer. A reviewer such as
-// CodeRabbit withholds its approval until those are resolved. A failed read of the token's login is read again first,
-// as merge_pr does; while it stays unknown, the factory's own answers cannot be told apart, which is an error.
-func (r *Runner) threadsOpen(ctx context.Context, w Wait) (bool, error) {
+// resolvedTrust is r's trust with the token's login read once now, a failed read read again; nil without a trust.
+func (r *Runner) resolvedTrust(ctx context.Context) *github.Trust {
+	if r.Trust == nil {
+		return nil
+	}
+	return r.Trust.Resolved(ctx)
+}
+
+// threadsOpen reports whether w's PR has a thread a trusted reviewer left for the factory to answer, as trust, resolved
+// by the caller, tells logins apart. A reviewer such as CodeRabbit withholds its approval until those are resolved.
+// While the token's login is unknown, the factory's own answers cannot be told apart, which is an error.
+func (r *Runner) threadsOpen(ctx context.Context, w Wait, trust *github.Trust) (bool, error) {
 	threads, err := r.Pulls.ReviewThreads(ctx, w.Item.Repo, w.PR)
 	if err != nil {
 		return false, fmt.Errorf("read review threads of PR #%d: %w", w.PR, err)
 	}
-	if r.Trust == nil {
+	if trust == nil {
 		return false, nil
 	}
-	trust := r.Trust.Resolved(ctx)
 	if trust.TokenLogin() == "" {
 		return false, fmt.Errorf("check review threads of PR #%d: the token's login could not be read", w.PR)
 	}
 	return len(threadsNeedingReply(threads, trust.Trusted, trust.TokenLogin(), trust.IsOwnComment)) > 0, nil
-}
-
-func (r *Runner) isOwnComment(author, body string) bool {
-	return r.Trust != nil && r.Trust.IsOwnComment(author, body)
 }
 
 // settled reports whether GitHub has finished with w's PR as read in pr, with the settled event. A hold for its
@@ -203,8 +201,9 @@ func (r *Runner) repliedThreads(ctx context.Context, w Wait, log *slog.Logger) [
 	for _, id := range w.Answered {
 		answered[id] = true
 	}
+	trust := r.resolvedTrust(ctx)
 	var fresh []github.ReviewThread
-	for _, t := range threadsNeedingReply(threads, r.trusted, r.tokenLogin(), r.isOwnComment) {
+	for _, t := range threadsNeedingReply(threads, trust.Trusted, trust.TokenLogin(), trust.IsOwnComment) {
 		if !answered[lastCommentID(t)] {
 			fresh = append(fresh, t)
 		}

@@ -839,6 +839,24 @@ func TestCheckWaits_KeepsAPRHeldOnTheFactorysAnswerWhenTheKeptLoginReadFailed(t 
 	}
 }
 
+func TestCheckWaits_KeepsAPRHeldForApprovalOnTheTokensOwnApprovalWhenTheKeptLoginReadFailed(t *testing.T) {
+	// Given G-1 held at implement for a person's approval, no thread, factory-bot's approval of the head abc, and a
+	// trust listing factory-bot whose kept read of the token's login failed and whose fresh read names factory-bot
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	mergeRunOnce(t, f)
+	f.runner.Trust = listedLoginTrust{fresh: "factory-bot"}
+	gh.setReviews(ghReview("factory-bot", "APPROVED", "abc"))
+	gh.setThreads(noThreads)
+
+	// When the runner checks the waits
+	checkWaits(t, f.runner)
+
+	// Then G-1 stays held for the approval
+	if d := detail(t, f.store); d.WaitFor != run.WaitPersonApproval {
+		t.Errorf("G-1 waits for %q, want person_approval", d.WaitFor)
+	}
+}
+
 func TestMergePR_RefusesOnAnUnknownLoginRatherThanCountingTheFactorysAnswerAsAReviewersThread(t *testing.T) {
 	// Given a repo that needs a person's approval, alice's approval of the head abc, a thread ending with factory-bot's
 	// answer, and a trust listing factory-bot whose token's login cannot be read
