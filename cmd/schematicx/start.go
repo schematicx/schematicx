@@ -239,27 +239,29 @@ func identityPosters(clients map[string]*github.Client) map[string]agentrun.Iden
 	return posters
 }
 
-// checkIdentityLogins reads each identity's login and refuses one GitHub refuses the token of, one that is mainLogin,
-// and one shared by two identities, comparing logins without case: the engine tells an identity's posts apart by its
-// login. A login that cannot be read is warned of on stderr and left for its client to read later; mainLogin "" is
-// unknown. It returns ctx's error once ctx is done.
+// checkIdentityLogins reads each identity's login with read and refuses one GitHub refuses the token of, one that is
+// mainLogin, and one shared by two identities, comparing logins without case: the engine tells an identity's posts
+// apart by its login. A login that cannot be read is warned of on stderr and left for its client to read later;
+// mainLogin "" is unknown. checked is whether every login was known. It returns ctx's error once ctx is done.
 func checkIdentityLogins(ctx context.Context, mainLogin string, identities map[string]*github.Client,
-	stderr io.Writer, logger *slog.Logger,
-) error {
+	stderr io.Writer, logger *slog.Logger, read func(context.Context, *github.Client) (string, error),
+) (checked bool, err error) {
 	byLogin := map[string][]string{}
 	var problems []string
+	checked = mainLogin != ""
 	for _, name := range slices.Sorted(maps.Keys(identities)) {
-		login, err := identities[name].Login(ctx)
+		login, err := read(ctx, identities[name])
 		var unauthorized *github.UnauthorizedError
 		switch {
 		case errors.As(err, &unauthorized):
 			problems = append(problems, fmt.Sprintf("identity %s: GitHub refused its token (401 Unauthorized)", name))
 			continue
 		case login == "" && ctx.Err() != nil:
-			return fmt.Errorf("read identity %s's login: %w", name, ctx.Err())
+			return false, fmt.Errorf("read identity %s's login: %w", name, ctx.Err())
 		case login == "":
 			logger.Info("read an identity's GitHub login", "identity", name, "err", err)
 			fmt.Fprintf(stderr, "warning: could not learn identity %s's GitHub login; it is read again later\n", name)
+			checked = false
 			continue
 		}
 		if mainLogin != "" && strings.EqualFold(login, mainLogin) {
@@ -275,10 +277,22 @@ func checkIdentityLogins(ctx context.Context, mainLogin string, identities map[s
 		}
 	}
 	if len(problems) > 0 {
-		return fmt.Errorf("refuse to start: an identity's login must differ from the main login and from "+
+		return false, fmt.Errorf("refuse to start: an identity's login must differ from the main login and from "+
 			"the other identities':\n  %s", strings.Join(problems, "\n  "))
 	}
-	return nil
+	return checked, nil
+}
+
+// keptLogin is client's login as Login keeps it.
+func keptLogin(ctx context.Context, client *github.Client) (string, error) { return client.Login(ctx) }
+
+// freshLogin is client's login, read from GitHub again when the kept read named none.
+func freshLogin(ctx context.Context, client *github.Client) (string, error) {
+	if login, err := client.Login(ctx); login != "" {
+		return login, err
+	}
+	client.CurrentLogin(ctx)
+	return client.Login(ctx)
 }
 
 func servedRepos(cfg config.Config) []string {
@@ -386,7 +400,8 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		defer close(polled)
 		tokenTrust := trustTokensLogin(pollCtx, client, cfg.TrustedLogins, stderr, logger)
 		mainLogin, _ := client.Login(pollCtx)
-		if err := checkIdentityLogins(pollCtx, mainLogin, identities, stderr, logger); err != nil {
+		checked, err := checkIdentityLogins(pollCtx, mainLogin, identities, stderr, logger, keptLogin)
+		if err != nil {
 			if pollCtx.Err() == nil {
 				refused <- err
 			}
@@ -395,6 +410,25 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		tokenTrust = tokenTrust.WithIdentities(slices.Collect(maps.Values(identities))...)
 		trust.set(tokenTrust)
 		poller.Trust = tokenTrust
+		if !checked && len(identities) > 0 {
+			// A login read later may still repeat another, so the check runs again after each pass until all are known.
+			afterPass := poller.AfterPass
+			poller.AfterPass = func(ctx context.Context) {
+				if afterPass != nil {
+					afterPass(ctx)
+				}
+				if checked {
+					return
+				}
+				mainLogin := tokenTrust.Resolved(ctx).TokenLogin()
+				checked, err = checkIdentityLogins(ctx, mainLogin, identities, io.Discard, logger, freshLogin)
+				if err != nil && ctx.Err() == nil {
+					checked = true
+					refused <- err
+					stopPolling()
+				}
+			}
+		}
 		poller.Run(pollCtx)
 	}()
 	defer func() {

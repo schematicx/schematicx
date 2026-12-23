@@ -96,13 +96,14 @@ The engine tells an identity's comments, threads and reviews apart by its login,
 it reads the main token's. An identity's login must differ, ignoring case, from the main login and from every other
 identity's: `start` refuses one that repeats either, naming the identities and the login. It also refuses an identity
 whose token GitHub answers 401, naming the identity and never the token. When GitHub cannot be reached, `start` warns
-on stderr and reads the login again when it is next needed.
+on stderr and keeps running; the check runs again after each poll until every login is known, and a repeat found then
+ends the engine with the same refusal.
 
 An identity is read like a trusted login but is not a person. Its comments show in `read_pr`, and a review thread
 whose last comment is an identity's unmarked comment needs an answer. A label it adds starts no work and its approval
 never meets `person_approval`, even when its login is also in `trusted_logins`. While an identity's login can't be
 read, no label starts work and no approval meets `person_approval`, since any trusted login may be that identity's;
-both work again once the login is read. A marked comment posted as an identity is the factory's own, like one posted
+the login is read again at each poll, and both work again once it is. A marked comment posted as an identity is the factory's own, like one posted
 with the main token, so it asks for no answer.
 
 ## Running a codex station

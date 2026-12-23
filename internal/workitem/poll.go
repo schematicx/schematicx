@@ -33,6 +33,11 @@ type Trust interface {
 	MayStart(login string) bool
 }
 
+// resolvingTrust is a Trust that can read again the logins it failed to read, as *github.Trust does.
+type resolvingTrust interface {
+	Resolved(ctx context.Context) *github.Trust
+}
+
 // Store keeps work items.
 type Store interface {
 	HasWorkItem(ctx context.Context, repo string, issue int) (bool, error)
@@ -266,9 +271,14 @@ func (p *Poller) labelledByTrusted(ctx context.Context, repo string, issue githu
 	if err != nil {
 		return false, err
 	}
+	// A login read that failed is kept until a 401, so it is read again here, or one 503 would refuse every label.
+	trust := p.Trust
+	if resolving, ok := p.Trust.(resolvingTrust); ok {
+		trust = resolving.Resolved(ctx)
+	}
 	for _, label := range []string{triggerLabel(f, station), FactoryLabelPrefix + f.Key} {
 		login := adders[label]
-		if p.Trust != nil && p.Trust.MayStart(login) {
+		if trust != nil && trust.MayStart(login) {
 			continue
 		}
 		if p.firstUntrustedLog(untrustedKey(repo, issue)) {

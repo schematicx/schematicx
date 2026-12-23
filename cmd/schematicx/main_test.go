@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -457,6 +459,17 @@ func TestStart_RefusesAStationPostingAsAnIdentityTheConfigDoesNotName(t *testing
 // from logins and 401 to any other token. It returns once start returns, or stops it once it lists issues.
 func startWithIdentities(t *testing.T, identities, env, logins map[string]string) startResult {
 	t.Helper()
+	return startWithIdentitiesUntil(t, identities, env, logins, nil, 1)
+}
+
+// startWithIdentitiesUntil is startWithIdentities whose viewer answers 503 to the first read of each token in
+// downOnce, and which stops start once it has listed issues lists times.
+func startWithIdentitiesUntil(t *testing.T, identities, env, logins map[string]string, downOnce map[string]bool,
+	lists int,
+) startResult {
+	t.Helper()
+	var mu sync.Mutex
+	down := maps.Clone(downOnce)
 	home := t.TempDir()
 	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
 	rewriteConfig(t, home, func(cfg *config.Config) {
@@ -468,14 +481,23 @@ func startWithIdentities(t *testing.T, identities, env, logins map[string]string
 	for variable, token := range env {
 		t.Setenv(variable, token)
 	}
-	listed := make(chan struct{}, 1)
+	listed := make(chan struct{}, lists)
 	fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/graphql":
 			fields := strings.Fields(r.Header.Get("Authorization"))
 			login, ok := "", len(fields) > 0
 			if ok {
-				login, ok = logins[fields[len(fields)-1]]
+				token := fields[len(fields)-1]
+				mu.Lock()
+				wasDown := down[token]
+				delete(down, token)
+				mu.Unlock()
+				if wasDown {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				login, ok = logins[token]
 			}
 			if !ok {
 				http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
@@ -510,13 +532,15 @@ func startWithIdentities(t *testing.T, identities, env, logins map[string]string
 		done <- serveHome(ctx, opts, func(string) (net.Listener, error) { return listener, nil }, &out, &errOut,
 			slog.New(slog.NewTextHandler(io.Discard, nil)))
 	}()
-	var code int
-	select {
-	case code = <-done:
-	case <-listed:
-		cancel()
-		code = <-done
+	for range lists {
+		select {
+		case code := <-done:
+			return startResult{code: code, stdout: out.String(), stderr: errOut.String()}
+		case <-listed:
+		}
 	}
+	cancel()
+	code := <-done
 	return startResult{code: code, stdout: out.String(), stderr: errOut.String()}
 }
 
@@ -580,5 +604,38 @@ func TestStart_RefusesAnIdentityWhoseTokenGitHubRefusesWithoutPrintingTheToken(t
 	if result.code == 0 || !strings.Contains(result.stderr, "altair") ||
 		strings.Contains(result.stderr, "altair-secret-token") {
 		t.Errorf("start = %d, stderr %q; want non-zero naming altair without its token", result.code, result.stderr)
+	}
+}
+
+func TestStart_RefusesOnceAnIdentitysLoginReadLaterIsTheMainLogin(t *testing.T) {
+	// Given identity altair whose login GitHub first answers 503 for, and then as the main token's login
+	identities := map[string]string{"altair": "ALTAIR_GITHUB_TOKEN"}
+	env := map[string]string{"ALTAIR_GITHUB_TOKEN": "altair-token"}
+	logins := map[string]string{"main-token": "factory-bot", "altair-token": "factory-bot"}
+
+	// When starting and letting it poll a few times
+	result := startWithIdentitiesUntil(t, identities, env, logins, map[string]bool{"altair-token": true}, 5)
+
+	// Then it warns of the unknown login, and exits non-zero naming altair and the login once it is read
+	if !strings.Contains(result.stderr, "could not learn identity altair") {
+		t.Errorf("stderr %q, want the warning naming altair", result.stderr)
+	}
+	if result.code == 0 || !strings.Contains(result.stderr, "identity altair has the GitHub login factory-bot") {
+		t.Errorf("start = %d, stderr %q; want non-zero naming altair and factory-bot", result.code, result.stderr)
+	}
+}
+
+func TestStart_KeepsRunningOnceAnIdentitysLoginReadLaterIsDistinct(t *testing.T) {
+	// Given identity altair whose login GitHub first answers 503 for, and then as altair-bot
+	identities := map[string]string{"altair": "ALTAIR_GITHUB_TOKEN"}
+	env := map[string]string{"ALTAIR_GITHUB_TOKEN": "altair-token"}
+	logins := map[string]string{"main-token": "factory-bot", "altair-token": "altair-bot"}
+
+	// When starting and letting it poll a few times
+	result := startWithIdentitiesUntil(t, identities, env, logins, map[string]bool{"altair-token": true}, 5)
+
+	// Then it is still running when stopped and exits 0, having only warned of the unknown login
+	if result.code != 0 || strings.Contains(result.stderr, "refuse") {
+		t.Errorf("start = %d, stderr %q; want 0 without a refusal", result.code, result.stderr)
 	}
 }
