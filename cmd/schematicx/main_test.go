@@ -328,6 +328,25 @@ func TestCheck_WithAHomeRefusesARepoTheConfigDoesNotServe(t *testing.T) {
 	}
 }
 
+func TestCheck_WithAHomeRefusesAPostsAsTheConfigDoesNotName(t *testing.T) {
+	// Given a home naming no identities and a station posting as vega
+	home := writeCheckHome(t, "")
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolor: red\n")
+	writeFile(t, dir, "factories/minimal/stations/review.md",
+		"---\nstarts_on: { label: ready }\nnext: end\nposts_as: vega\n---\nR.\n")
+
+	// When checking it with the home
+	code, stdout, stderr := runCommand("check", "--home", home, dir)
+
+	// Then it prints the problem under posts_as naming the station and the identity, and exits 1
+	prefix := filepath.Join(dir, "factories/minimal/stations/review.md") + ": posts_as: "
+	if code != 1 || stdout != "" || !strings.HasPrefix(stderr, prefix) || !strings.Contains(stderr, "review") ||
+		!strings.Contains(stderr, "vega") {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 1 naming review and vega", code, stdout, stderr)
+	}
+}
+
 func TestCheck_PrintsTheNextThreeRunsInTheHomesScheduleZone(t *testing.T) {
 	// Given a home with schedule_zone Europe/Stockholm and a station that runs at nine
 	home := writeCheckHome(t, "Europe/Stockholm")
