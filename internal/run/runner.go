@@ -214,6 +214,9 @@ type Store interface {
 	RunReview(ctx context.Context, runID int64, commit string) (PostedReview, bool, error)
 	// DeleteRunReview forgets the review run runID stored on commit, if any.
 	DeleteRunReview(ctx context.Context, runID int64, commit string) error
+	// ReviewVerdicts returns, by identity, the latest approve or request_changes kept on the work item of run runID,
+	// on any commit and from any of its runs; comments and reviews still being posted are left out.
+	ReviewVerdicts(ctx context.Context, runID int64) (map[string]string, error)
 }
 
 // RestartReason is the failure reason of a run that a restart found running.

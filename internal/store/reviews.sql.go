@@ -23,6 +23,53 @@ func (q *Queries) DeleteRunReview(ctx context.Context, arg DeleteRunReviewParams
 	return err
 }
 
+const latestReviewVerdicts = `-- name: LatestReviewVerdicts :many
+SELECT rr.identity, rr.verdict
+FROM run_reviews rr
+JOIN runs r ON r.id = rr.run_id
+WHERE r.work_item_id = (SELECT work_item_id FROM runs WHERE runs.id = ?1)
+    AND rr.review_id != 0 AND rr.verdict IN ('approve', 'request_changes')
+    AND NOT EXISTS (
+        SELECT 1
+        FROM run_reviews later
+        JOIN runs lr ON lr.id = later.run_id
+        WHERE lr.work_item_id = r.work_item_id AND later.identity = rr.identity
+            AND later.review_id != 0 AND later.verdict IN ('approve', 'request_changes')
+            AND (later.created_at > rr.created_at OR (later.created_at = rr.created_at AND later.id > rr.id))
+    )
+ORDER BY rr.identity
+`
+
+type LatestReviewVerdictsRow struct {
+	Identity string
+	Verdict  string
+}
+
+// The latest approve or request_changes each identity posted on the work item of run run_id, across its runs and commits;
+// a comment, or a review still being posted (review_id 0), decides nothing.
+func (q *Queries) LatestReviewVerdicts(ctx context.Context, runID int64) ([]LatestReviewVerdictsRow, error) {
+	rows, err := q.db.QueryContext(ctx, latestReviewVerdicts, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LatestReviewVerdictsRow
+	for rows.Next() {
+		var i LatestReviewVerdictsRow
+		if err := rows.Scan(&i.Identity, &i.Verdict); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const runReview = `-- name: RunReview :one
 SELECT identity, login, verdict, commit_sha, review_id, url, created_at
 FROM run_reviews
