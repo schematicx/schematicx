@@ -324,7 +324,7 @@ func (r *Runner) isMergeStation(factory, station string) bool {
 }
 
 // reviewedHead is the head commit of the work item's PR, which a passing review approves, or why finish is refused
-// while it cannot be read. The error is only a failing store.
+// while it cannot be read or has moved since the run's last read_pr. The error is only a failing store.
 // Recreates readReviewedHead of the old engine's FactoryTools at 723c29a5.
 func (s ToolSet) reviewedHead(ctx context.Context) (head, refusal string, err error) {
 	const refusalText = "cannot finish the review yet: the pull request's head commit could not be read (%s); " +
@@ -345,6 +345,14 @@ func (s ToolSet) reviewedHead(ctx context.Context) (head, refusal string, err er
 	}
 	if pr.HeadSHA == "" {
 		return "", fmt.Sprintf(refusalText, fmt.Sprintf("GitHub named no head commit for PR #%d", number)), nil
+	}
+	read, err := s.runner.Store.ReadHead(ctx, s.run.ID)
+	if err != nil {
+		return "", "", err
+	}
+	if read != "" && read != pr.HeadSHA {
+		return "", fmt.Sprintf("cannot pass the review: you read %s but pull request #%d is now at %s; call read_pr "+
+			"to read the new diff, then finish again", read, number, pr.HeadSHA), nil
 	}
 	return pr.HeadSHA, "", nil
 }

@@ -1,11 +1,13 @@
 package run_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/schematicx/schematicx/internal/definition"
@@ -15,20 +17,32 @@ import (
 const readPRDiff = "diff --git a/made.txt b/made.txt\n+made\n"
 
 // readPRGitHub is a fake GitHub that opens PRs as pullsGitHub does, answers PR #12's diff with readPRDiff and the
-// GraphQL review threads query with threads.
+// GraphQL review threads query with threads. PR #12 is open at head abc123, which moves to headAfterDiff, when set,
+// once its diff is read.
 type readPRGitHub struct {
-	pulls   pullsGitHub
-	threads string
+	pulls         pullsGitHub
+	threads       string
+	mu            sync.Mutex
+	headAfterDiff string
+	diffRead      bool
 }
 
 func (g *readPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/12":
-		if r.Header.Get("Accept") != "application/vnd.github.diff" {
-			http.Error(w, "want the diff media type", http.StatusUnsupportedMediaType)
+		if r.Header.Get("Accept") == "application/vnd.github.diff" {
+			g.diffRead = true
+			_, _ = w.Write([]byte(readPRDiff))
 			return
 		}
-		_, _ = w.Write([]byte(readPRDiff))
+		pr := ghPull(12, "open", false)
+		pr["head"] = map[string]any{"sha": "abc123"}
+		if g.diffRead && g.headAfterDiff != "" {
+			pr["head"] = map[string]any{"sha": g.headAfterDiff}
+		}
+		_ = json.NewEncoder(w).Encode(pr)
 	case r.Method == http.MethodPost && r.URL.Path == "/graphql":
 		_, _ = w.Write([]byte(g.threads))
 	default:
@@ -252,5 +266,36 @@ func TestReadPR_SaysHowManyCommentsOfALongThreadItSkipped(t *testing.T) {
 	want := `started_by="person" skipped="148">`
 	if answer.IsError || !strings.Contains(answer.Content[0].Text, want) {
 		t.Errorf("answer = %+v, want it to contain %s", answer, want)
+	}
+}
+
+func TestReadPR_NamesThePRsHeadCommit(t *testing.T) {
+	// Given a PR at head abc123
+	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer()})
+
+	// When the agent opens the PR and calls read_pr
+	answer := readPRRun(t, f, openPRScript(t), "{}")
+
+	// Then the answer's first line names the head commit
+	if answer.IsError || !strings.HasPrefix(answer.Content[0].Text, "Head commit: abc123\n") {
+		t.Errorf("answer = %+v, want it to start with the head commit abc123", answer)
+	}
+}
+
+func TestReadPR_RefusesWhenThePRHeadMovedWhileReadingTheDiff(t *testing.T) {
+	// Given the work item's PR #12 at head abc123 before its diff is read and def456 after
+	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer(), headAfterDiff: "def456"})
+	setPR(t, f, 12)
+	out := filepath.Join(t.TempDir(), "answer")
+	fakeClaudeStream(t, "success.jsonl", "[ -e '"+out+"' ] || tool read_pr '{}' '"+out+"'")
+
+	// When the agent calls read_pr once
+	runOnce(t, f.runner)
+
+	// Then the answer is an error naming both heads and asking to call read_pr again
+	answer := readToolAnswer(t, out)
+	want := "read_pr: pull request #12's head moved from abc123 to def456 while reading it; call read_pr again."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
 	}
 }

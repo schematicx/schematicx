@@ -339,15 +339,31 @@ func callReadPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	if number == 0 {
 		return refused("read_pr: the work item has no pull request yet."), nil
 	}
+	before, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
+	if err != nil {
+		return refused("read_pr could not read GitHub: " + firstLine(err.Error(), err)), nil
+	}
 	diff, err := s.runner.Pulls.PullRequestDiff(ctx, s.run.Repo, number)
 	if err != nil {
 		return refused("read_pr could not read GitHub: " + firstLine(err.Error(), err)), nil
+	}
+	after, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
+	if err != nil {
+		return refused("read_pr could not read GitHub: " + firstLine(err.Error(), err)), nil
+	}
+	if before.HeadSHA != after.HeadSHA {
+		return refused(fmt.Sprintf("read_pr: pull request #%d's head moved from %s to %s while reading it; call "+
+			"read_pr again.", number, before.HeadSHA, after.HeadSHA)), nil
 	}
 	threads, err := s.runner.Pulls.ReviewThreads(ctx, s.run.Repo, number)
 	if err != nil {
 		return refused("read_pr could not read GitHub: " + firstLine(err.Error(), err)), nil
 	}
-	return ToolResult{Text: prReading(diff, threads, s.runner.trusted)}, nil
+	// The head a review read must be stored even when the agent's call is canceled meanwhile.
+	if err := s.runner.Store.SetReadHead(context.WithoutCancel(ctx), s.run.ID, after.HeadSHA); err != nil {
+		return ToolResult{}, err
+	}
+	return ToolResult{Text: "Head commit: " + after.HeadSHA + "\n" + prReading(diff, threads, s.runner.trusted)}, nil
 }
 
 const (
