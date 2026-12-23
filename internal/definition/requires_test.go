@@ -62,6 +62,11 @@ func TestRead_ReadsExitsWrittenAsNamesAndAsMapsWithRequires(t *testing.T) {
 			want:  definition.Next{Outcomes: map[string]string{"pass": "merge"}},
 		},
 		{
+			name:  "an outcome a merge key brings in that the map sets itself",
+			front: "next: { <<: { pass: null, other: { to: build, when: x } }, pass: end, other: build }",
+			want:  definition.Next{Outcomes: map[string]string{"pass": "end", "other": "build"}},
+		},
+		{
 			name: "every key of requires",
 			front: "next: { to: merge, requires: { approved: [person], passed: [review], threads_answered: true, " +
 				"checks_passed: true } }",
