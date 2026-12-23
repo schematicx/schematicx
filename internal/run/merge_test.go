@@ -95,6 +95,14 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if r.URL.Path == "/repos/acme/widgets/commits/"+g.headSHA()+"/check-runs" {
+		g.serveCheckRuns(w)
+		return
+	}
+	if r.URL.Path == "/repos/acme/widgets/commits/"+g.headSHA()+"/status" {
+		_ = json.NewEncoder(w).Encode(map[string]any{"state": "success", "statuses": append([]map[string]any{}, g.statuses...)})
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/repos/acme/widgets/compare/"+readPRBase+"...") {
 		_, _ = w.Write([]byte(readPRDiff))
 		return
@@ -115,21 +123,6 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"merged": reply.status == http.StatusOK, "message": reply.message, "sha": "merged1",
 		})
-		return
-	case "/repos/acme/widgets/commits/abc/check-runs":
-		if g.checksDown {
-			http.Error(w, `{"message":"Server Error"}`, http.StatusInternalServerError)
-			return
-		}
-		g.checkReads++
-		runs := []map[string]any{}
-		if len(g.checkRuns) > 0 {
-			runs = g.checkRuns[min(g.checkReads, len(g.checkRuns))-1]
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(runs), "check_runs": runs})
-		return
-	case "/repos/acme/widgets/commits/abc/status":
-		_ = json.NewEncoder(w).Encode(map[string]any{"state": "success", "statuses": append([]map[string]any{}, g.statuses...)})
 		return
 	case "/graphql":
 		if g.threadsDown {
@@ -202,6 +195,27 @@ func (g *mergeGitHub) checkRunReads() int {
 	return g.checkReads
 }
 
+// headSHA is the sha of pull's head, "" when there is none; g.mu is held.
+func (g *mergeGitHub) headSHA() string {
+	head, _ := g.pull["head"].(map[string]any)
+	sha, _ := head["sha"].(string)
+	return sha
+}
+
+// serveCheckRuns answers a read of the head's check runs; g.mu is held.
+func (g *mergeGitHub) serveCheckRuns(w http.ResponseWriter) {
+	if g.checksDown {
+		http.Error(w, `{"message":"Server Error"}`, http.StatusInternalServerError)
+		return
+	}
+	g.checkReads++
+	runs := []map[string]any{}
+	if len(g.checkRuns) > 0 {
+		runs = g.checkRuns[min(g.checkReads, len(g.checkRuns))-1]
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(runs), "check_runs": runs})
+}
+
 func (g *mergeGitHub) recorded() []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -226,15 +240,23 @@ func mergePRFixture(t *testing.T, gh *mergeGitHub, mayMerge ...string) fixture {
 	return withMergePR(t, newFixture(t, ""), gh, mayMerge...)
 }
 
-// withMergePR is f with its implement station listing merge_pr, reading gh, with mayMerge as the server's may_merge.
+// mergeConditions are the conditions the examples put on a merge station's exit to end.
+func mergeConditions() map[string]*definition.Requires {
+	return map[string]*definition.Requires{"": {Passed: []string{"review"}, ThreadsAnswered: true, ChecksPassed: true}}
+}
+
+// withMergePR is f with its implement station listing merge_pr, its exit to end requiring mergeConditions, reading gh,
+// with mayMerge as the server's may_merge.
 func withMergePR(t *testing.T, f fixture, gh *mergeGitHub, mayMerge ...string) fixture {
 	t.Helper()
 	station := &f.runner.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, definition.Tool{Name: "merge_pr"})
+	station.Next.Requires = mergeConditions()
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
 	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
 	f.runner.MayMerge = mayMerge
+	f.runner.Trust = github.NewTrust("factory-bot", nil)
 	return f
 }
 
@@ -411,17 +433,17 @@ func TestMergePR_ReadsTheRepoSettingsFromTheDefaultBranchNotThePRsBranch(t *test
 }
 
 func TestMergePR_GetsPastThePolicyCheckWhenTheServerAndTheRepoLetTheFactoryMerge(t *testing.T) {
-	// Given a repo in may_merge whose default branch says merge: factory, and the work item's open PR #5, never
-	// reviewed
-	gh := &mergeGitHub{pull: mergePull(branch, "open", false), files: map[string]string{"main": factoryMerges}}
+	// Given a repo in may_merge whose default branch says merge: factory with no review, and the work item's open PR
+	// #5, never reviewed, at a station whose exit to end requires that review passed
+	gh := &mergeGitHub{pull: mergePull(branch, "open", false), files: map[string]string{"main": mergesWithoutReview}}
 	f := mergePRFixture(t, gh, "acme/widgets")
 
 	// When the agent calls merge_pr
 	answer := callMergePR(t, f, 5, "{}")
 
-	// Then it is refused by the review gate, past the policy check
-	if !answer.IsError || !strings.HasPrefix(answer.Text, "no review approved") {
-		t.Errorf("answer = %+v, want the review gate's refusal", answer)
+	// Then it is refused by the exit's condition that review passed, past the policy check
+	if !answer.IsError || !strings.HasPrefix(answer.Text, "review has not finished a review") {
+		t.Errorf("answer = %+v, want the refusal for the review condition", answer)
 	}
 }
 
@@ -609,12 +631,12 @@ func TestMergePR_DoesNotHoldAPRWhoseFilesLeaveRepoYAMLAlone(t *testing.T) {
 	// When the agent calls merge_pr and ends its turn
 	answer := mergeRunOnce(t, f)
 
-	// Then the answer is not the hold, and G-1 is not held
+	// Then the answer is not the hold, and G-1 is not held for a person to merge it
 	if answer.Content[0].Text == repoYAMLHold {
 		t.Errorf("answer = %+v, want no hold", answer)
 	}
-	if d := detail(t, f.store); d.WaitFor != "" {
-		t.Errorf("G-1 waits for %q, want nothing", d.WaitFor)
+	if d := detail(t, f.store); d.WaitFor == run.WaitPRMerged {
+		t.Errorf("G-1 waits for %q, want no wait for a hand merge", d.WaitFor)
 	}
 }
 

@@ -107,24 +107,14 @@ func approverName(name string) string {
 	return name
 }
 
-// unmetGitHubApprovals judges the names of approved that approve on GitHub against the work item's PR: changed is a
-// line for each that requested changes on its head, or one line saying why they could not be judged, and missing a
-// line for each that has not approved yet, which the factory waits for rather than acts on.
-func (s ToolSet) unmetGitHubApprovals(ctx context.Context, approved []string) (changed, missing []string, err error) {
-	names := s.runner.githubApprovers(approved)
+// unmetGitHubApprovals judges names, of an exit's approved that approve on GitHub, against pr: changed is a line for
+// each that requested changes on its head and missing a line for each that has not approved yet, which the factory
+// waits for rather than acts on. A failed read is a *githubUnreadError or *unknownTokenLoginError error.
+func (s ToolSet) unmetGitHubApprovals(ctx context.Context, names []string, pr prOnGitHub) (changed, missing []string,
+	err error,
+) {
 	if len(names) == 0 {
 		return nil, nil, nil
-	}
-	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
-	if err != nil {
-		return nil, nil, err
-	}
-	if number == 0 {
-		return []string{"- the work item has no pull request, so approvals on GitHub cannot be read"}, nil, nil
-	}
-	if s.runner.Pulls == nil {
-		return []string{fmt.Sprintf("- pull request #%d cannot be read, as no GitHub client is set up", number)}, nil,
-			nil
 	}
 	var trust *github.Trust
 	if slices.Contains(names, definition.PersonApprover) {
@@ -132,28 +122,21 @@ func (s ToolSet) unmetGitHubApprovals(ctx context.Context, approved []string) (c
 			trust = s.runner.Trust.Resolved(s.githubCtx(ctx))
 		}
 		if trust.TokenLogin() == "" {
-			return []string{"- the token's own login could not be read, so a person's approval cannot be told apart " +
-				"from the factory's own; no condition counts as met. Call finish again"}, nil, ctx.Err()
+			return nil, nil, &unknownTokenLoginError{what: "a person's approval cannot be told apart from the factory's own"}
 		}
 	}
-	pr, err := s.runner.Pulls.PullRequest(s.githubCtx(ctx), s.run.Repo, number)
+	reviews, err := s.runner.Pulls.Reviews(s.githubCtx(ctx), s.run.Repo, pr.number)
 	if err != nil {
-		line, err := s.unreadOnGitHub(ctx, err, fmt.Sprintf("pull request #%d", number))
-		return []string{line}, nil, err
+		return nil, nil, &githubUnreadError{what: fmt.Sprintf("the reviews of pull request #%d", pr.number), err: err}
 	}
-	reviews, err := s.runner.Pulls.Reviews(s.githubCtx(ctx), s.run.Repo, number)
-	if err != nil {
-		line, err := s.unreadOnGitHub(ctx, err, fmt.Sprintf("the reviews of pull request #%d", number))
-		return []string{line}, nil, err
-	}
-	missingNames, changedNames := s.runner.judgeApprovals(reviews, pr.HeadSHA, names, trust)
+	missingNames, changedNames := s.runner.judgeApprovals(reviews, pr.head, names, trust)
 	for _, name := range changedNames {
 		changed = append(changed, fmt.Sprintf("- %s requested changes on pull request #%d's head %s", approverName(name),
-			number, pr.HeadSHA))
+			pr.number, pr.head))
 	}
 	for _, name := range missingNames {
 		missing = append(missing, fmt.Sprintf("- %s has not approved pull request #%d on GitHub", approverName(name),
-			number))
+			pr.number))
 	}
 	return changed, missing, nil
 }

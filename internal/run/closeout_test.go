@@ -103,6 +103,7 @@ func assertClosedOut(t *testing.T, gh *subIssuesGitHub, labels *fakeLabeler) {
 func TestFinish_RefusesLeavingTheMergeStationForEndWhileThePRIsOpen(t *testing.T) {
 	// Given G-1 at implement, the merge station, which leads to end, with its PR #5 open
 	f := mergePRFixture(t, &mergeGitHub{pull: mergePull(branch, "open", false)}, "acme/widgets")
+	withoutExitConditions(f)
 	out := filepath.Join(t.TempDir(), "finish.json")
 
 	// When the agent calls finish without merging
@@ -121,6 +122,7 @@ func TestFinish_RefusesLeavingTheMergeStationForEndWhileThePRIsOpen(t *testing.T
 func TestFinish_LeavesTheMergeStationForEndOnceThePRIsMerged(t *testing.T) {
 	// Given G-1 at implement, the merge station, which leads to end, with its PR #5 merged
 	f := mergePRFixture(t, &mergeGitHub{pull: mergePull(branch, "closed", true)}, "acme/widgets")
+	withoutExitConditions(f)
 	out := filepath.Join(t.TempDir(), "finish.json")
 
 	// When the agent calls finish
@@ -208,6 +210,7 @@ func TestCheckWaits_ClosesOutAWorkItemHeldForApprovalOnceAPersonMergesItAndTheSt
 func TestFinish_RefusesLeavingTheMergeStationForEndWithoutAPR(t *testing.T) {
 	// Given G-1 at implement, the merge station, which leads to end, with no PR
 	f := mergePRFixture(t, &mergeGitHub{}, "acme/widgets")
+	withoutExitConditions(f)
 	gh, _ := withCloseOut(t, f)
 	out := filepath.Join(t.TempDir(), "finish.json")
 	scriptedClaude(t, finishInto(out))
@@ -285,4 +288,9 @@ func TestRunOnce_DoesNotCloseOutAWorkItemThatReachesEndWithItsPROpen(t *testing.
 	if got := closed(t, gh); len(got) != 0 {
 		t.Errorf("issues closed = %v, want none", got)
 	}
+}
+
+// withoutExitConditions drops the conditions on the exit of f's implement station, so finish judges only the merge.
+func withoutExitConditions(f fixture) {
+	f.runner.Definition.Current().Factories[0].Stations[0].Next.Requires = nil
 }

@@ -28,7 +28,10 @@ func mergeLineFixture(t *testing.T, reviewHead string) (fixture, *mergeGitHub, *
 	f.runner.MayMerge = []string{"acme/widgets"}
 	withStations(t, f,
 		reviewStation("merge", "review"),
-		definition.Station{Name: "merge", Tools: []definition.Tool{{Name: "merge_pr"}}, Next: to(run.End)},
+		definition.Station{
+			Name: "merge", Tools: []definition.Tool{{Name: "merge_pr"}},
+			Next: definition.Next{Station: run.End, Requires: mergeConditions()},
+		},
 	)
 	setPR(t, f, 5)
 	subs, labels := withCloseOut(t, f)
@@ -100,11 +103,15 @@ func TestMergeStation_SendsAWorkItemWhoseChecksFailedWhileHeldBackToBuild(t *tes
 	f := newFixture(t, "")
 	f.runner.Pulls = githubClient(t, gh)
 	f.runner.MayMerge = []string{"acme/widgets"}
+	f.runner.Trust = github.NewTrust("factory-bot", nil)
 	withStations(t, f,
 		reviewStation("merge", "build"),
 		definition.Station{
 			Name: "merge", Tools: []definition.Tool{{Name: "merge_pr"}},
-			Next: definition.Next{Outcomes: map[string]string{"merged": run.End, "check_failed": "build"}},
+			Next: definition.Next{
+				Outcomes: map[string]string{"merged": run.End, "check_failed": "build"},
+				Requires: map[string]*definition.Requires{"merged": mergeConditions()[""]},
+			},
 		},
 		definition.Station{Name: "build", Next: to("review")},
 	)
