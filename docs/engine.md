@@ -80,21 +80,24 @@ engine runs the program itself, without a shell, so `$X`, `;` and quotes reach i
 trimmed, is the token; empty output fails the request. The token is kept for 50 minutes, as an installation token
 lasts an hour, and the program runs again for the first request after that. When GitHub answers 401, the kept token
 that request sent is dropped, the program runs again and the request is sent once more; a second 401 fails the
-request, and a late 401 for an older token keeps a newer one. Before anything is sent with a token other than the
-one its login was read with, or with an identity's first token when its login read at start failed, the engine reads that token's login from GitHub, as it may belong to another account,
-and the request fails when the login cannot be read. That read shares the request's one retry after a 401, and the
-request is sent with the token whose login it read. Every login an identity has had stays an identity's, so none of
-them starts work or meets `person_approval`. A failed run
-fails the request naming the program and its exit status, never its output, as either stream may hold a token.
+request, and a late 401 for an older token keeps a newer one. A failed run fails the request naming the program and
+its exit status, never its output, as either stream may hold a token.
+
+An identity's account doesn't change while the factory runs: the first login read for it is its login until the
+factory restarts. Before anything is sent with an identity's token other than the one its login was read with, its
+first token included, the engine reads that token's login from GitHub, and the request fails when the login cannot be
+read. That read shares the request's one retry after a 401, and the request is sent with the token whose login it
+read. A new token of the same login is used. A new token of another login sends nothing, for reads and posts alike,
+and after a 401 too: the request fails with an error that names the identity and both logins and says that the
+factory needs a restart, and the other login is not taken as the identity's.
 The token never appears in a log, a history entry or an error, even when an answer from GitHub echoes it.
 
-An agent never gets a token, as the engine posts for it: every identity's `token_env` variable is taken out of the
-environment of each claude and codex the engine starts, at every station, whether it has `posts_as` or not, and of the
-claude that writes a pull request's summary.
+An agent never gets an identity's token, as the engine posts for it: every identity's `token_env` variable is taken
+out of the environment of each claude and codex the engine starts, at every station, whether it has `posts_as` or not,
+and of the claude that writes a pull request's summary. The main token's variable, `GITHUB_TOKEN`, is not taken out.
 
 A station with `posts_as: altair` posts its `comment_pr` comments with altair's token, and `answer_thread` replies in
-and resolves review threads with it too, telling its own earlier answer by altair's login, read from GitHub at each
-call. Everything else it does keeps the main token: reading the pull request and its review threads, opening, pushing
+and resolves review threads with it too, telling its own earlier answer by altair's login. Everything else it does keeps the main token: reading the pull request and its review threads, opening, pushing
 and merging it, labels, issues and sub-issues. A station without `posts_as` posts with the main token. `start` refuses a definition whose
 `posts_as` names an identity `config.yaml` does not have, and a reload with one keeps the last good definition; `check
 --home` and a factory edit refuse it too.
@@ -112,10 +115,7 @@ An identity is read like a trusted login but is not a person. Its comments show 
 whose last comment is an identity's unmarked comment needs an answer. A label it adds starts no work and its approval
 never meets `person_approval`, even when its login is also in `trusted_logins`. While an identity's login can't be
 read, no label starts work and no approval meets `person_approval`, since any trusted login may be that identity's;
-the login is read again at each poll, and both work again once it is. Before each such check (a poll, a wait for
-`person_approval`, a `merge_pr`) the engine reads each identity's login from GitHub with the token it would send then,
-fetching a new one when the kept one is older than 50 minutes, so an account a `token_command` changed to without a 401
-counts as the identity's before the identity posts with it. A marked comment posted as an identity is the factory's
+the login is read again at each poll, and both work again once it is. A marked comment posted as an identity is the factory's
 own, like one posted with the main token, so it asks for no answer.
 
 ## Running a codex station

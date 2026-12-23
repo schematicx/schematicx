@@ -22,25 +22,19 @@ type Trust struct {
 	gate func() bool
 }
 
-// identityLogin reads an identity's login, "" while it is unknown; current reads it from GitHub now with the token the
-// identity would send now, and earlier, nil for a fixed login, gives every login it has had, as a token_command may
-// change accounts without a 401.
+// identityLogin reads an identity's login, "" while it is unknown; fresh reads it again when a kept read named none.
 type identityLogin struct {
-	read, current func(ctx context.Context) string
-	earlier       func() []string
+	read, fresh func(ctx context.Context) string
 }
 
-// WithIdentities is t that also reads, as an identity's, the login each client's token has, through client.Login.
+// WithIdentities is t that also reads, as an identity's, the login each client's token was first read to have.
 func (t *Trust) WithIdentities(clients ...*Client) *Trust {
 	withIdentities := *t
 	withIdentities.identities = slices.Clone(t.identities)
 	for _, client := range clients {
-		read := func(ctx context.Context) string {
-			login, _ := client.Login(ctx)
-			return login
-		}
-		withIdentities.identities = append(withIdentities.identities,
-			identityLogin{read: read, current: client.CurrentLogin, earlier: client.everyReadLogin})
+		read := func(ctx context.Context) string { return client.knownIdentityLogin(ctx, false) }
+		fresh := func(ctx context.Context) string { return client.knownIdentityLogin(ctx, true) }
+		withIdentities.identities = append(withIdentities.identities, identityLogin{read: read, fresh: fresh})
 	}
 	return &withIdentities
 }
@@ -59,39 +53,28 @@ func (t *Trust) WithIdentityLogins(logins ...string) *Trust {
 	withIdentities.identities = slices.Clone(t.identities)
 	for _, login := range logins {
 		read := func(context.Context) string { return login }
-		withIdentities.identities = append(withIdentities.identities, identityLogin{read: read, current: read})
+		withIdentities.identities = append(withIdentities.identities, identityLogin{read: read, fresh: read})
 	}
 	return &withIdentities
 }
 
-// identityLogins reads each identity's login, "" for one that is unknown; current reads each from GitHub now.
-func (t *Trust) identityLogins(ctx context.Context, current bool) []string {
+// identityLogins reads each identity's login, "" for one that is unknown; fresh reads again a kept read that named none.
+func (t *Trust) identityLogins(ctx context.Context, fresh bool) []string {
 	logins := make([]string, 0, len(t.identities))
 	for _, identity := range t.identities {
 		read := identity.read
-		if current {
-			read = identity.current
+		if fresh {
+			read = identity.fresh
 		}
 		logins = append(logins, read(ctx))
 	}
 	return logins
 }
 
-// everyReadIdentityLogin gives every login a read of an identity's login has named, under any of its tokens.
-func (t *Trust) everyReadIdentityLogin() []string {
-	var logins []string
-	for _, identity := range t.identities {
-		if identity.earlier != nil {
-			logins = append(logins, identity.earlier()...)
-		}
-	}
-	return logins
-}
-
-// isIdentity reports whether login is an identity's, now or under an earlier token.
+// isIdentity reports whether login is an identity's.
 func (t *Trust) isIdentity(login string) bool {
-	logins := append(t.identityLogins(t.ctx, false), t.everyReadIdentityLogin()...)
-	return slices.ContainsFunc(logins, func(l string) bool { return l != "" && strings.EqualFold(l, login) })
+	return slices.ContainsFunc(t.identityLogins(t.ctx, false),
+		func(l string) bool { return l != "" && strings.EqualFold(l, login) })
 }
 
 // NewTrust trusts login, the token's login, and every login in listed; an empty login adds nobody.
@@ -117,11 +100,8 @@ func NewTokenTrust(ctx context.Context, client *Client, listed []string) *Trust 
 }
 
 // Resolved is t with the token's and the identities' logins read once now, with ctx, so its lookups ask GitHub nothing
-// more, while every login an identity's client reads later still counts as the identity's; nil for nil. A kept read
-// of the token's login that named no login is read again first, so a failure GitHub has recovered from does not last.
-// Each identity's login is read from GitHub now, with the token it would send now, so an account its token_command
-// changed to without a 401 counts as the identity's. A login still unknown then stays unknown in it, and so does the
-// identity it belongs to.
+// more; nil for nil. A kept read that named no login is read again first, so a failure GitHub has recovered from does
+// not last. A login still unknown then stays unknown in it, and so does the identity it belongs to.
 func (t *Trust) Resolved(ctx context.Context) *Trust {
 	if t == nil {
 		return nil
@@ -132,10 +112,9 @@ func (t *Trust) Resolved(ctx context.Context) *Trust {
 	}
 	resolved := NewTrust(login(ctx), t.listed)
 	resolved.gate = t.gate
-	for i, current := range t.identityLogins(ctx, true) {
-		fixed := func(context.Context) string { return current }
-		resolved.identities = append(resolved.identities,
-			identityLogin{read: fixed, current: fixed, earlier: t.identities[i].earlier})
+	for _, login := range t.identityLogins(ctx, true) {
+		fixed := func(context.Context) string { return login }
+		resolved.identities = append(resolved.identities, identityLogin{read: fixed, fresh: fixed})
 	}
 	return resolved
 }
@@ -164,9 +143,9 @@ func (t *Trust) Trusted(login string) bool {
 	return strings.EqualFold(t.tokenLogin(t.ctx), login) || t.isIdentity(login)
 }
 
-// MayStart reports whether login is trusted and no identity's login, now or under an earlier token, so its labels may
-// start work and its approvals count. An identity's login is refused even when it is also listed, and while an
-// identity's login is unknown every login is refused, since any listed login may be that identity's.
+// MayStart reports whether login is trusted and no identity's login, so its labels may start work and its approvals
+// count. An identity's login is refused even when it is also listed, and while an identity's login is unknown every
+// login is refused, since any listed login may be that identity's.
 func (t *Trust) MayStart(login string) bool {
 	if !t.Trusted(login) || (t.gate != nil && !t.gate()) {
 		return false

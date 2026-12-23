@@ -218,7 +218,7 @@ func identityTokenEnvs(cfg config.Config) []string {
 }
 
 // identityClients reads GitHub as each identity of cfg, with the token from its token_env or its token_command, and
-// reads each token's login before posting with it, so every account an identity posts as is known as its own.
+// reads each new token's login before posting with it, so an identity only ever posts as its first login.
 func identityClients(opts startOptions, cfg config.Config) map[string]*github.Client {
 	clients := make(map[string]*github.Client, len(cfg.Identities))
 	for name, identity := range cfg.Identities {
@@ -232,7 +232,7 @@ func identityClients(opts startOptions, cfg config.Config) map[string]*github.Cl
 			continue
 		}
 		client := newGitHubClientWith(opts, tokens)
-		client.VerifyLogins = true
+		client.Identity = name
 		clients[name] = client
 	}
 	return clients

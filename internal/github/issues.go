@@ -41,9 +41,10 @@ type Client struct {
 	HTTP *http.Client
 	// Tokens is asked before every request.
 	Tokens TokenSource
-	// VerifyLogins, when set, reads the login of a token before anything else is sent with it, the first token too, so
-	// every account the client sends as is known; an identity's client sets it.
-	VerifyLogins bool
+	// Identity, when set, is the config.yaml identity the client sends as. The login of each new token is then read
+	// before anything else is sent with it, the first token too. The first login read is the identity's until the
+	// factory restarts: a token of another login is never sent, as each of an identity's posts must be its own.
+	Identity string
 
 	// loginMu lets one Login read at a time; cacheMu guards the kept login, which a 401 on any call drops.
 	loginMu         sync.Mutex
@@ -54,8 +55,8 @@ type Client struct {
 	loginGeneration uint64
 	// loginToken is the SHA-256 of the token the last kept login was read with; zero before the first.
 	loginToken [sha256.Size]byte
-	// readLogins is every login a read has named, kept across token changes.
-	readLogins []string
+	// identityLogin is the first login read for Identity, "" before one is read.
+	identityLogin string
 }
 
 type issueWire struct {
@@ -399,14 +400,17 @@ type loginReadKey struct{}
 // retryBudgetKey holds, in the context of a request, how many more times a 401 may be answered by sending again.
 type retryBudgetKey struct{}
 
-// readLoginOfNewToken reads the login of token from GitHub when it is another token than the kept login was read with,
-// before anything is sent with it: a token_command, or gh, may give another account's token without any 401, and
-// every account a client posts as must be known as its own. It answers the token to send, the one whose login was
-// read, which is a refetched one when GitHub refused token, and fails when no login could be read.
+// readLoginOfNewToken reads the login of an identity's token from GitHub when it is another token than the kept login
+// was read with, before anything is sent with it: a token_command may give another account's token without any 401. It
+// answers the token to send, the one whose login was read, which is a refetched one when GitHub refused token, and
+// fails when no login could be read or the login is not the identity's.
 func (c *Client) readLoginOfNewToken(ctx context.Context, token, source string) (string, string, error) {
+	if c.Identity == "" {
+		return token, source, nil
+	}
 	sum := sha256.Sum256([]byte(token))
 	c.cacheMu.Lock()
-	known := c.loginToken == sum || (c.loginToken == [sha256.Size]byte{} && !c.VerifyLogins)
+	known := c.loginToken == sum
 	if !known {
 		c.loginRead, c.login, c.loginErr = false, "", nil
 		c.loginGeneration++
@@ -416,6 +420,10 @@ func (c *Client) readLoginOfNewToken(ctx context.Context, token, source string) 
 		return token, source, nil
 	}
 	if _, err := c.Login(ctx); err != nil {
+		var changed *AccountChangedError
+		if errors.As(err, &changed) {
+			return token, source, changed
+		}
 		return token, source, fmt.Errorf("read the login of a new token before sending with it: %w", err)
 	}
 	c.cacheMu.Lock()

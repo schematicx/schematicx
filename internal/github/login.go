@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 )
 
@@ -30,6 +29,13 @@ func (c *Client) Login(ctx context.Context) (string, error) {
 	var sent [sha256.Size]byte
 	login, err, final := c.readLogin(context.WithValue(ctx, loginReadKey{}, &sent))
 	c.cacheMu.Lock()
+	if c.Identity != "" && login != "" {
+		if c.identityLogin == "" {
+			c.identityLogin = login
+		} else if !strings.EqualFold(login, c.identityLogin) {
+			login, err = "", &AccountChangedError{Identity: c.Identity, Login: c.identityLogin, Other: login}
+		}
+	}
 	if final && generation == c.loginGeneration {
 		c.loginRead, c.login, c.loginErr = true, login, err
 	}
@@ -37,22 +43,42 @@ func (c *Client) Login(ctx context.Context) (string, error) {
 	if login != "" {
 		c.loginToken = sent
 	}
-	if login != "" && !slices.ContainsFunc(c.readLogins, func(l string) bool { return strings.EqualFold(l, login) }) {
-		c.readLogins = append(c.readLogins, login)
-	}
 	c.cacheMu.Unlock()
 	return login, err
 }
 
-// everyReadLogin returns every login a Login read has named, the current one and any an earlier token had.
-func (c *Client) everyReadLogin() []string {
+// AccountChangedError is the refusal of an identity's token that belongs to another login than the identity's first.
+type AccountChangedError struct {
+	// Identity is the identity's name in config.yaml.
+	Identity string
+	// Login is the identity's login, the first one read; Other is the new token's.
+	Login, Other string
+}
+
+func (e *AccountChangedError) Error() string {
+	return fmt.Sprintf("identity %s's new token belongs to the GitHub login %s, not %s, its login since the factory "+
+		"started; nothing was sent with it. Restart the factory for %s to post as %s", e.Identity, e.Other, e.Login,
+		e.Identity, e.Other)
+}
+
+// knownIdentityLogin is the identity's first login once read, else the login Login reads; "" while it is unknown. When
+// fresh, a kept read that named no login is read again first.
+func (c *Client) knownIdentityLogin(ctx context.Context, fresh bool) string {
 	c.cacheMu.Lock()
-	defer c.cacheMu.Unlock()
-	return slices.Clone(c.readLogins)
+	pinned := c.identityLogin
+	c.cacheMu.Unlock()
+	if pinned != "" {
+		return pinned
+	}
+	if fresh {
+		c.forgetFailedLogin()
+	}
+	login, _ := c.Login(ctx)
+	return login
 }
 
 // CurrentLogin reads the token's login from GitHub now, even when a login is kept, and keeps it; "" while it is
-// unknown. A token from a command can change accounts without a 401, which would leave the kept login stale.
+// unknown.
 func (c *Client) CurrentLogin(ctx context.Context) string {
 	c.forgetLogin()
 	login, _ := c.Login(ctx)

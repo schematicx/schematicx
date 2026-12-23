@@ -308,124 +308,87 @@ func TestClient_SendsOnceAfterA401WhenTheSourceKeepsNoToken(t *testing.T) {
 	}
 }
 
-// rotatingAccountsClient is a client whose token_command gives tok-1 of app-a and, at each refetch 50 minutes on by
-// the returned clock, tok-2 of app-b and then tok-3 of app-a again, against a GitHub that answers each token's viewer
-// and creates any comment.
-func rotatingAccountsClient(t *testing.T) (*github.Client, *fakeClock) {
+// rotatingAccountsClient is identity altair's client whose token_command gives tok-1 of app-a and, at each refetch 50
+// minutes on by the returned clock, tok-2 of app-b and then tok-3 of app-a again, against a GitHub that answers each
+// token's viewer and creates any comment, counting the comments.
+func rotatingAccountsClient(t *testing.T) (*github.Client, *fakeClock, *viewerGitHub) {
 	t.Helper()
 	script, _ := countingTokenScript(t, "tok")
 	clock := &fakeClock{now: time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)}
-	logins := map[string]string{"Bearer tok-1": "app-a", "Bearer tok-2": "app-b", "Bearer tok-3": "app-a"}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/graphql" {
-			_, _ = io.WriteString(w, `{"data":{"viewer":{"login":"`+logins[r.Header.Get("Authorization")]+`"}}}`)
-			return
-		}
-		w.WriteHeader(http.StatusCreated)
-		_, _ = io.WriteString(w, `{"id":1}`)
-	}))
+	gh := &viewerGitHub{viewers: map[string]string{"Bearer tok-1": "app-a", "Bearer tok-2": "app-b", "Bearer tok-3": "app-a"}}
+	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
 	tokens := &github.CommandToken{Argv: []string{script}, Now: clock.Now}
-	return &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: tokens}, clock
+	return &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: tokens, Identity: "altair"}, clock, gh
 }
 
-func TestClient_ReadsTheLoginAgainAfterTheCommandTokenChangesAccounts(t *testing.T) {
-	// Given a client whose token_command gives tok-1 of app-a and, once refetched, tok-2 of app-b, that has read app-a
-	client, clock := rotatingAccountsClient(t)
+func TestClient_RefusesAnIdentitysNewTokenOfAnotherLoginNamingTheIdentityAndBothLogins(t *testing.T) {
+	// Given identity altair's client that read app-a, whose token_command gives app-b's tok-2 once refetched
+	client, clock, gh := rotatingAccountsClient(t)
 	if login, err := client.Login(t.Context()); err != nil || login != "app-a" {
 		t.Fatalf("first Login = %q, %v; want app-a", login, err)
 	}
 
-	// When a comment is posted 50 minutes later, with the refetched tok-2, and the login is asked for again
+	// When a comment is posted 50 minutes later, with the refetched tok-2
 	clock.now = clock.now.Add(50 * time.Minute)
-	if err := client.CreateComment(t.Context(), "acme/widgets", 12, "Looks good"); err != nil {
-		t.Fatalf("CreateComment: %v", err)
-	}
-	login, err := client.Login(t.Context())
+	err := client.CreateComment(t.Context(), "acme/widgets", 12, "Looks good")
 
-	// Then the login is app-b's, the account the token now in use belongs to
-	if err != nil || login != "app-b" {
-		t.Errorf("Login = %q, %v; want app-b", login, err)
+	// Then no comment is sent, and the error names altair, both logins and the restart
+	var changed *github.AccountChangedError
+	if !errors.As(err, &changed) {
+		t.Fatalf("err = %v, want an *AccountChangedError", err)
 	}
-}
-
-func TestTrust_ExcludesBothAccountsOfAnIdentityWhoseTokenChangedAccounts(t *testing.T) {
-	// Given trust listing app-a and app-b, with an identity whose client read app-a and then sent app-b's tok-2
-	client, clock := rotatingAccountsClient(t)
-	trust := github.NewTrust("factory-bot", []string{"app-a", "app-b"}).WithIdentities(client)
-	if may := trust.Resolved(t.Context()).MayStart("app-a"); may {
-		t.Fatal("app-a may start before the change, want it excluded as the identity")
-	}
-	clock.now = clock.now.Add(50 * time.Minute)
-	if err := client.CreateComment(t.Context(), "acme/widgets", 12, "Looks good"); err != nil {
-		t.Fatalf("CreateComment: %v", err)
-	}
-
-	// When resolving trust again
-	resolved := trust.Resolved(t.Context())
-
-	// Then neither account may start work or approve, the earlier one included
-	for _, login := range []string{"app-a", "app-b"} {
-		if resolved.MayStart(login) {
-			t.Errorf("MayStart(%q) = true, want false for an account the identity has had", login)
+	for _, want := range []string{"altair", "app-a", "app-b", "Restart the factory"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %q, want it to name %q", err, want)
 		}
 	}
-}
-
-func TestTrust_ExcludesTheAccountAnIdentitysRefetchedTokenHasBeforeItPostsWithIt(t *testing.T) {
-	// Given trust listing app-b, with an identity whose client read app-a and whose token is refetchable as app-b's
-	client, clock := rotatingAccountsClient(t)
-	trust := github.NewTrust("factory-bot", []string{"app-b"}).WithIdentities(client)
-	_ = trust.Resolved(t.Context())
-	clock.now = clock.now.Add(50 * time.Minute)
-
-	// When resolving trust again, with nothing posted since
-	resolved := trust.Resolved(t.Context())
-
-	// Then app-b, the account the identity's token now belongs to, may not start work or approve
-	if resolved.MayStart("app-b") {
-		t.Error(`MayStart("app-b") = true, want false for the account the identity's token now has`)
+	if len(gh.comments) != 0 {
+		t.Errorf("%d comments sent, want none", len(gh.comments))
 	}
 }
 
-func TestTrust_ResolvedExcludesAnAccountTheIdentityPostsWithAfterTheResolve(t *testing.T) {
-	// Given trust listing app-b, resolved while the identity's client had read only app-a
-	client, clock := rotatingAccountsClient(t)
-	trust := github.NewTrust("factory-bot", []string{"app-b"}).WithIdentities(client)
-	resolved := trust.Resolved(t.Context())
-
-	// When the identity then posts with its refetched tok-2, app-b's
+func TestClient_PostsWithAnIdentitysNewTokenOfTheSameLogin(t *testing.T) {
+	// Given identity altair's client that read app-a and was refused app-b's tok-2, whose next refetch is app-a's tok-3
+	client, clock, gh := rotatingAccountsClient(t)
+	if login, err := client.Login(t.Context()); err != nil || login != "app-a" {
+		t.Fatalf("first Login = %q, %v; want app-a", login, err)
+	}
 	clock.now = clock.now.Add(50 * time.Minute)
-	if err := client.CreateComment(t.Context(), "acme/widgets", 12, "Looks good"); err != nil {
+	_ = client.CreateComment(t.Context(), "acme/widgets", 12, "Looks good")
+
+	// When a comment is posted 50 minutes later, with tok-3
+	clock.now = clock.now.Add(50 * time.Minute)
+	err := client.CreateComment(t.Context(), "acme/widgets", 12, "Still good")
+
+	// Then it is posted with tok-3
+	if err != nil {
 		t.Fatalf("CreateComment: %v", err)
 	}
-
-	// Then the earlier resolved trust no longer lets app-b start work or approve
-	if resolved.MayStart("app-b") {
-		t.Error(`MayStart("app-b") = true, want false once the identity posted as app-b`)
+	if diff := cmp.Diff([]string{"Bearer tok-3"}, gh.comments); diff != "" {
+		t.Errorf("comment Authorization headers (-want +got):\n%s", diff)
 	}
 }
 
-func TestTrust_ExcludesAnAccountTheIdentityOnlyPostedWithBetweenTwoLoginReads(t *testing.T) {
-	// Given trust listing app-b, with an identity that read app-a, posted with app-b's tok-2 and then got app-a's tok-3
-	client, clock := rotatingAccountsClient(t)
-	trust := github.NewTrust("factory-bot", []string{"app-b"}).WithIdentities(client)
-	_ = trust.Resolved(t.Context())
-	clock.now = clock.now.Add(50 * time.Minute)
-	if err := client.CreateComment(t.Context(), "acme/widgets", 12, "Looks good"); err != nil {
-		t.Fatalf("CreateComment: %v", err)
+func TestTrust_KeepsAnIdentitysFirstLoginAfterRefusingATokenOfAnotherLogin(t *testing.T) {
+	// Given trust listing app-a and app-b, with identity altair's client that read app-a and was refused app-b's tok-2
+	client, clock, _ := rotatingAccountsClient(t)
+	trust := github.NewTrust("factory-bot", []string{"app-a", "app-b"}).WithIdentities(client)
+	if login, err := client.Login(t.Context()); err != nil || login != "app-a" {
+		t.Fatalf("first Login = %q, %v; want app-a", login, err)
 	}
 	clock.now = clock.now.Add(50 * time.Minute)
-	if err := client.CreateComment(t.Context(), "acme/widgets", 12, "Still good"); err != nil {
-		t.Fatalf("second CreateComment: %v", err)
-	}
+	_ = client.CreateComment(t.Context(), "acme/widgets", 12, "Looks good")
 
 	// When resolving trust
 	resolved := trust.Resolved(t.Context())
 
-	// Then app-b, whose token the identity posted with, may not start work or approve
-	if resolved.MayStart("app-b") {
-		t.Error(`MayStart("app-b") = true, want false for the account the identity posted with`)
+	// Then app-a stays the identity's, refused to start work, and app-b is not recorded as the identity's
+	if resolved.MayStart("app-a") {
+		t.Error(`MayStart("app-a") = true, want false for the identity's login`)
+	}
+	if !resolved.MayStart("app-b") {
+		t.Error(`MayStart("app-b") = false, want true for a listed login that is not the identity's`)
 	}
 }
 
@@ -452,7 +415,7 @@ func TestClient_RefusesToSendWithANewTokenWhoseLoginCannotBeRead(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	tokens := &github.CommandToken{Argv: []string{script}, Now: clock.Now}
-	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: tokens}
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: tokens, Identity: "altair"}
 	if login, err := client.Login(t.Context()); err != nil || login != "app-a" {
 		t.Fatalf("Login = %q, %v; want app-a", login, err)
 	}
@@ -501,7 +464,7 @@ func (g *viewerGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, `{"data":{"viewer":{"login":"`+login+`"}}}`)
 }
 
-// primedViewerClient is a client on a fake clock whose token_command gives tok-1, tok-2, … at each fetch, that has read
+// primedViewerClient is identity altair's client on a fake clock whose token_command gives tok-1, tok-2, … at each fetch, that has read
 // tok-1's login and is 50 minutes on, so its next request fetches tok-2.
 func primedViewerClient(t *testing.T, gh *viewerGitHub) *github.Client {
 	t.Helper()
@@ -510,7 +473,7 @@ func primedViewerClient(t *testing.T, gh *viewerGitHub) *github.Client {
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
 	tokens := &github.CommandToken{Argv: []string{script}, Now: clock.Now}
-	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: tokens}
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: tokens, Identity: "altair"}
 	if login, err := client.Login(t.Context()); err != nil || login != gh.viewers["Bearer tok-1"] {
 		t.Fatalf("Login = %q, %v; want %s", login, err, gh.viewers["Bearer tok-1"])
 	}
@@ -522,8 +485,8 @@ func primedViewerClient(t *testing.T, gh *viewerGitHub) *github.Client {
 }
 
 func TestClient_PostsWithTheTokenWhoseLoginWasReadAfterTheNewTokensViewerIs401(t *testing.T) {
-	// Given a primed client whose new tok-2 GitHub refuses, and whose refetched tok-3 is app-c's
-	gh := &viewerGitHub{viewers: map[string]string{"Bearer tok-1": "app-a", "Bearer tok-3": "app-c"}}
+	// Given a primed client whose new tok-2 GitHub refuses, and whose refetched tok-3 is app-a's too
+	gh := &viewerGitHub{viewers: map[string]string{"Bearer tok-1": "app-a", "Bearer tok-3": "app-a"}}
 	client := primedViewerClient(t, gh)
 
 	// When posting a comment
@@ -534,6 +497,24 @@ func TestClient_PostsWithTheTokenWhoseLoginWasReadAfterTheNewTokensViewerIs401(t
 	}
 	if diff := cmp.Diff([]string{"Bearer tok-3"}, gh.comments); diff != "" {
 		t.Errorf("comment Authorization headers (-want +got):\n%s", diff)
+	}
+}
+
+func TestClient_SendsNothingWhenTheTokenRefetchedAfterA401BelongsToAnotherLogin(t *testing.T) {
+	// Given a primed client of app-a whose new tok-2 GitHub refuses, and whose refetched tok-3 is app-c's
+	gh := &viewerGitHub{viewers: map[string]string{"Bearer tok-1": "app-a", "Bearer tok-3": "app-c"}}
+	client := primedViewerClient(t, gh)
+
+	// When posting a comment
+	err := client.CreateComment(t.Context(), "acme/widgets", 12, "Looks good")
+
+	// Then it fails as an account change, and no comment is sent
+	var changed *github.AccountChangedError
+	if !errors.As(err, &changed) || changed.Login != "app-a" || changed.Other != "app-c" {
+		t.Errorf("err = %v, want an *AccountChangedError from app-a to app-c", err)
+	}
+	if len(gh.comments) != 0 {
+		t.Errorf("%d comments sent, want none", len(gh.comments))
 	}
 }
 
@@ -552,27 +533,5 @@ func TestClient_StopsAfterTwoRequestsWhenTheNewTokensViewerIs401Twice(t *testing
 	}
 	if diff := cmp.Diff([]string{"Bearer tok-2", "Bearer tok-3"}, gh.requests); diff != "" {
 		t.Errorf("requests' Authorization headers (-want +got):\n%s", diff)
-	}
-}
-
-func TestTrust_ExcludesTheAccountAnIdentityFirstPostedWithBeforeItsLoginWasRead(t *testing.T) {
-	// Given trust listing app-a, with an identity client that verifies logins and has read none yet
-	client, clock := rotatingAccountsClient(t)
-	client.VerifyLogins = true
-	trust := github.NewTrust("factory-bot", []string{"app-a"}).WithIdentities(client)
-
-	// When it posts with app-a's tok-1, and trust is resolved once its token_command gives app-b's tok-2
-	if err := client.CreateComment(t.Context(), "acme/widgets", 12, "Looks good"); err != nil {
-		t.Fatalf("CreateComment: %v", err)
-	}
-	clock.now = clock.now.Add(50 * time.Minute)
-	if err := client.CreateComment(t.Context(), "acme/widgets", 12, "Still good"); err != nil {
-		t.Fatalf("second CreateComment: %v", err)
-	}
-	resolved := trust.Resolved(t.Context())
-
-	// Then app-a, the account of its first post, may not start work or approve
-	if resolved.MayStart("app-a") {
-		t.Error(`MayStart("app-a") = true, want false for the account the identity first posted with`)
 	}
 }
