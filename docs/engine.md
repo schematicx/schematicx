@@ -180,14 +180,14 @@ not settle it, and resolving a thread does not settle it either: with no thread 
 trusted login other than the token's own approves the head, or answers in a thread again. Requested changes come first, then open threads,
 then the approval; while the threads cannot be read, it keeps waiting even on an approval, and the next pass tries
 again: an open thread may be what the read missed, and `merge_pr` refuses a failed read of the threads too. As
-`merge_pr` does, the threads check reads the token's login again when its kept read failed, and while it stays unknown
-the factory's own answers cannot be told apart, so it keeps waiting, even on an approval, and the next pass tries
+`merge_pr` does, each pass reads the token's login again when its kept read failed, once, for both the verdict and the
+threads check, and while it stays unknown the factory's own answers cannot be told apart, so it keeps waiting, even on an approval, and the next pass tries
 again. A wait whose exit is past the station, at a wait station or an agent one, settles on neither, as that exit is past the
 approval: it reads no threads, so an approval of the head settles it even with a thread open, and requested changes
 keep it waiting. A latest `CHANGES_REQUESTED` on an older commit settles nothing: the hold stays, with no agent running,
 until that reviewer approves the head, which settles it as `approved`, or someone requests changes on the head.
 `person_reply` settles on an unresolved review thread whose last comment is by a trusted login other than the token's
-own and is not schematicx's own comment; a merged PR does not settle it. At a wait station it moves on as above. At an
+own and is not schematicx's own comment, with the token's login read again as above; a merged PR does not settle it. At a wait station it moves on as above. At an
 agent station the work item does not move: in one change the engine ends the hold, queues a run of the same agent that
 resumes its claude session with the replies inside `<review_threads>`, puts the `{ event: "replied" }` entry first on
 that run so the agent's chat shows it, and records the replied comments, which never wake that work item again. A new
