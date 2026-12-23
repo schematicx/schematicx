@@ -364,7 +364,12 @@ func (r *reader) checkKeys(file string, node *yaml.Node, allowed keys, prefix st
 			r.add(file, prefix+key, "unknown key")
 			continue
 		}
-		if below != nil && value.Kind == yaml.MappingNode {
+		switch {
+		case below == nil || value.Kind != yaml.MappingNode:
+		case prefix == "" && key == "skip":
+			// Decoding follows merge keys in skip as in an exit, whose conditions skip.when shares.
+			r.checkMergedKeys(file, value, below, key+".")
+		default:
 			r.checkKeys(file, value, below, prefix+key+".")
 		}
 	}

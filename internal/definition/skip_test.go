@@ -27,6 +27,23 @@ func TestRead_ReadsAStationsSkipWithItsConditionsAndTarget(t *testing.T) {
 	}
 }
 
+func TestRead_ReadsSkipConditionsAMergeKeyBringsIn(t *testing.T) {
+	// Given a station whose skip conditions come in through a YAML merge key
+	front := "next: end\nskip: { when: { <<: { checks_passed: true } }, to: review }"
+
+	// When reading the definition
+	got, err := readStation(t, front)
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+
+	// Then the skip holds the merged condition
+	want := &definition.Skip{When: &definition.Requires{ChecksPassed: true}, To: "review"}
+	if diff := cmp.Diff(want, got.Skip); diff != "" {
+		t.Errorf("skip (-want +got):\n%s", diff)
+	}
+}
+
 func TestRead_RefusesAnUnknownKeyUnderSkip(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -35,6 +52,7 @@ func TestRead_RefusesAnUnknownKeyUnderSkip(t *testing.T) {
 	}{
 		{"beside when and to", "next: end\nskip: { when: { approved: [a] }, to: build, unless: x }", "skip.unless"},
 		{"under when", "next: end\nskip: { when: { approved: [a], foo: 1 }, to: build }", "skip.when.foo"},
+		{"brought in by a merge key", "next: end\nskip: { when: { <<: { foo: 1 } }, to: build }", "skip.when.foo"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
