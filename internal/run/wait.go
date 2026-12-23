@@ -28,7 +28,7 @@ func (r *Runner) CheckWaits(ctx context.Context) error {
 			return err
 		}
 		event, threads, over := r.waitOver(ctx, w)
-		if !over {
+		if !over || (event.Event != EventMerged && !r.waitStationExitAllows(ctx, w)) {
 			continue
 		}
 		if event.Event == EventReplied && !r.atWaitStation(w) {
@@ -41,6 +41,42 @@ func (r *Runner) CheckWaits(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// waitStationExitAllows reports whether the conditions on the exit of w's wait station hold, as no agent there calls
+// finish to have them judged. Unmet, only waited for or unread, the work item keeps waiting for the next pass, logged.
+// Any other wait is judged by its agent's finish.
+func (r *Runner) waitStationExitAllows(ctx context.Context, w Wait) bool {
+	_, st, found := r.findStation(w.Item.Factory, w.Item.Station)
+	if !found || !st.IsWaitStation() || st.Next.ExitRequires("") == nil {
+		return true
+	}
+	requires := st.Next.ExitRequires("")
+	s := ToolSet{run: StationRun{
+		RunningRun: RunningRun{ID: w.RunID, Letter: w.Item.Letter, Number: w.Item.Number, Repo: w.Item.Repo},
+		Factory:    w.Item.Factory, Station: w.Item.Station, RunStation: w.Item.Station, Issue: w.Item.Issue,
+	}, station: st, runner: r}
+	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR)
+	pr, err := s.workItemPR(ctx, requires)
+	var unmet []string
+	var hold exitHold
+	if err == nil {
+		unmet, hold, err = s.requiresOn(ctx, requires, pr)
+	}
+	switch {
+	case err != nil:
+		log.Error("judge the conditions of a wait station's exit; the work item keeps waiting", "err", err)
+		return false
+	case len(unmet) > 0:
+		log.Info("the conditions of the wait station's exit are not met; the work item keeps waiting",
+			"unmet", strings.Join(unmet, "; "))
+		return false
+	case hold.waitFor != "":
+		log.Info("the conditions of the wait station's exit wait for GitHub; the work item keeps waiting",
+			"why", hold.why)
+		return false
+	}
+	return true
 }
 
 func (r *Runner) atWaitStation(w Wait) bool {

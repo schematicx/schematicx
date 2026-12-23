@@ -113,6 +113,7 @@ next:
 `finish` judges the conditions of the exit the agent chose before it moves the work item, and `merge_pr` judges those of the merge station's exit to `end`, or of its only exit when none leads to `end`, before it merges (see [Exits and conditions](engine.md#exits-and-conditions) in engine.md). An unmet condition is one of two kinds:
 
 - **Refused:** an identity that has not approved or requested changes, a review station that did not pass, a thread to answer, a failed check, changes requested on the PR's head by an outside reviewer or the person, or GitHub that cannot be read. `finish` is refused naming each, with the station's other outcomes, so the agent picks another exit or fixes what it can; `merge_pr` refuses the merge.
+- **At a wait station**, where no agent calls `finish`, the conditions of its exit are judged once its wait is over, on each pass: while any is unmet, only waited for, or cannot be read, the work item keeps waiting there, and it moves on once they all hold. A PR merged by hand moves it on regardless, as it does any wait.
 - **Held:** when nothing is refused, checks still running hold the work item for `pr_settled`, and approvals on GitHub from outside reviewers or the person not given yet hold it for `github_approvals`. No agent runs while it is held; once the wait is over, the station's agent runs again and calls `finish` or `merge_pr` again.
 
 `check` refuses, naming the key:
@@ -121,7 +122,6 @@ next:
 - an exit written as a map without `to`: `an exit written as a map needs to: the station it leads to`;
 - a `to` that names no station of the factory, as for a plain station name;
 - a `passed` name that is no station of the factory, or a station that is not a review station (an agent station that lists `read_pr` and none of `Edit`, `Write` and `Bash`);
-- `requires` on a wait station's exit, under `next.requires`, as no agent there calls `finish` to have them judged: the conditions go on the exit of the station the work item goes to next;
 - an `approved` name that is neither `person` nor an identity or outside reviewer `config.yaml` names. `check` reads this only with `--home`; `start` and a reload always do, and a reload keeps the last good definition.
 
 **The merge station's exit to end.** `merge_pr` judges the conditions before the agent names its outcome, so every station that lists `merge_pr` has one exit for it: its exit to `end`, or, when none leads to `end`, its only exit (as a merge station that leads to a `verify` station does). `check` refuses under `next` a merge station with two exits to `end`, and one with several exits none of which leads to `end`; `merge_pr` refuses to merge for either too. That exit must have `requires`, as `merge_pr` has no conditions of its own beyond who merges and whether GitHub can merge (see `merge_pr` under "Pull request tools"); `requires: {}` states there are none. Without the key, `check` refuses each merge station under `next` (or `next.<outcome>`) with the three conditions that come closest to `merge_pr`'s old rules, ready to paste, `passed` naming the factory's review station (`review` when it has none):

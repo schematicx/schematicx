@@ -725,10 +725,6 @@ func (r *reader) checkWaits(file string, station Station) {
 	if len(station.Next.Outcomes) > 0 {
 		r.add(file, "next", "a wait station has no agent to name an outcome: next is one station or end")
 	}
-	if station.Next.ExitRequires("") != nil {
-		r.add(file, "next.requires", "a wait station has no agent to call finish, so nothing would check requires: "+
-			"put the conditions on the exit of the station the work item goes to next")
-	}
 	if len(station.Tools) > 0 {
 		r.add(file, "tools", "a wait station has no agent to use tools")
 	}

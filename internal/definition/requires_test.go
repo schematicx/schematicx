@@ -247,8 +247,8 @@ func TestRead_RefusesAMergeStationWithTwoExitsToEnd(t *testing.T) {
 	}
 }
 
-func TestRead_RefusesRequiresOnAWaitStationsExit(t *testing.T) {
-	// Given a wait station for a person's approval whose exit to end requires altair's approval
+func TestRead_ReadsRequiresOnAWaitStationsExit(t *testing.T) {
+	// Given a wait station for a person's approval whose exit to end requires a person's approval
 	dir := t.TempDir()
 	writeMinimalFactory(t, dir)
 	writeFile(t, dir, "factories/minimal/stations/build.md", "---\nstarts_on: { label: ready }\nnext: approve\n---\nB.\n")
@@ -256,15 +256,18 @@ func TestRead_RefusesRequiresOnAWaitStationsExit(t *testing.T) {
 		"---\nwaits_for: person_approval\nnext: { to: end, requires: { approved: [person] } }\n---\n")
 
 	// When reading the definition
-	_, err := definition.Read(dir)
+	def, err := definition.Read(dir)
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
 
-	// Then it refuses next.requires of approve.md
-	want := definition.ProblemErrors{{
-		File: "factories/minimal/stations/approve.md", Key: "next.requires",
-		Message: "a wait station has no agent to call finish, so nothing would check requires: put the conditions " +
-			"on the exit of the station the work item goes to next",
-	}}
-	if diff := cmp.Diff(want, err); diff != "" {
-		t.Errorf("Read error (-want +got):\n%s", diff)
+	// Then approve's exit leads to end and requires a person's approval
+	approve := def.Factories[0].Stations[0]
+	if approve.Name != "approve" {
+		approve = def.Factories[0].Stations[1]
+	}
+	want := &definition.Requires{Approved: []string{"person"}}
+	if diff := cmp.Diff(want, approve.Next.ExitRequires("")); approve.Next.Station != "end" || diff != "" {
+		t.Errorf("approve next = %q, requires (-want +got):\n%s", approve.Next.Station, diff)
 	}
 }

@@ -291,6 +291,11 @@ of each held work item:
   merging the PR ends it;
 - GitHub failing: logged; the next pass tries again.
 
+At a wait station whose exit has `requires`, a wait that is over settles only once those conditions hold too, judged
+as `finish` judges them (see [Exits and conditions](#exits-and-conditions)), since no agent there calls `finish`. While
+one is unmet, only waited for, or cannot be read, the work item keeps waiting and the next pass judges again, logged. A
+merged PR settles it regardless.
+
 `person_approval` settles the same way, with `{ event: "approved" }`, once a trusted login other than the token's own
 approves the PR's head commit and no trusted login's latest verdict requests changes; a merged PR settles it too. Held
 by `merge_pr`, with the agent station itself as its exit, it also settles, with `{ event: "changes_requested" }`, when
