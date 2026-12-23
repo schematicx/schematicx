@@ -2,7 +2,8 @@
 // address to listen on, how long sessions last, how many agents run at once, the hosts fetch_design may download
 // design files from (design_hosts) and the GitHub logins, besides the token's own, whose labels start work
 // (trusted_logins), the repositories whose pull requests the factory may merge (may_merge), the zone schedules run
-// in (schedule_zone) and the GitHub identities stations may post as (identities).
+// in (schedule_zone), the GitHub identities stations may post as (identities) and the reviewers outside the factory
+// whose approvals an exit may require (outside_reviewers).
 package config
 
 import (
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -48,7 +50,13 @@ type Config struct {
 	ScheduleZone string `yaml:"schedule_zone,omitempty"`
 	// Identities are the GitHub identities a station's posts_as may name, by name.
 	Identities map[string]Identity `yaml:"identities,omitempty"`
+	// OutsideReviewers are the reviewers outside the factory, such as CodeRabbit, whose approval on GitHub an exit's
+	// requires may name, each a GitHub login by name. No name is both an identity and an outside reviewer, nor person.
+	OutsideReviewers map[string]string `yaml:"outside_reviewers,omitempty"`
 }
+
+// PersonName is the name requires gives the person, so no identity or outside reviewer may take it.
+const PersonName = "person"
 
 // Identity is a GitHub identity the factory may post as, holding exactly one of its two token sources.
 type Identity struct {
@@ -116,17 +124,18 @@ func writeAndClose(f *os.File, data []byte) error {
 
 // fileConfig is Config as decoded from the file, keeping the numbers raw so a missing key differs from 0.
 type fileConfig struct {
-	Repos           []Repo                  `yaml:"repos"`
-	Definition      string                  `yaml:"definition"`
-	Listen          string                  `yaml:"listen"`
-	SessionIdleDays yaml.Node               `yaml:"session_idle_days"`
-	MaxWorking      yaml.Node               `yaml:"max_working"`
-	DesignHosts     []string                `yaml:"design_hosts"`
-	TrustedLogins   yaml.Node               `yaml:"trusted_logins"`
-	MayMerge        yaml.Node               `yaml:"may_merge"`
-	CodexCommand    string                  `yaml:"codex_command"`
-	ScheduleZone    string                  `yaml:"schedule_zone"`
-	Identities      map[string]fileIdentity `yaml:"identities"`
+	Repos            []Repo                  `yaml:"repos"`
+	Definition       string                  `yaml:"definition"`
+	Listen           string                  `yaml:"listen"`
+	SessionIdleDays  yaml.Node               `yaml:"session_idle_days"`
+	MaxWorking       yaml.Node               `yaml:"max_working"`
+	DesignHosts      []string                `yaml:"design_hosts"`
+	TrustedLogins    yaml.Node               `yaml:"trusted_logins"`
+	MayMerge         yaml.Node               `yaml:"may_merge"`
+	CodexCommand     string                  `yaml:"codex_command"`
+	ScheduleZone     string                  `yaml:"schedule_zone"`
+	Identities       map[string]fileIdentity `yaml:"identities"`
+	OutsideReviewers map[string]string       `yaml:"outside_reviewers"`
 }
 
 // fileIdentity is Identity as decoded from the file, keeping token_command raw so an empty list differs from none.
@@ -186,6 +195,10 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("read config %s: %w", path, err)
 	}
+	c.OutsideReviewers, err = outsideReviewers(f.OutsideReviewers, c.Identities)
+	if err != nil {
+		return Config{}, fmt.Errorf("read config %s: %w", path, err)
+	}
 	return c, nil
 }
 
@@ -213,6 +226,30 @@ func identities(file map[string]fileIdentity) (map[string]Identity, error) {
 		out[name] = Identity{TokenEnv: f.TokenEnv, TokenCommand: command}
 	}
 	return out, nil
+}
+
+// outsideReviewers checks that each outside reviewer has a login and a name neither person nor one of identities',
+// giving nil when there are none.
+func outsideReviewers(file map[string]string, identities map[string]Identity) (map[string]string, error) {
+	if _, ok := identities[PersonName]; ok {
+		return nil, fmt.Errorf("identities names %s, which stands for the person in requires; pick another name",
+			PersonName)
+	}
+	if len(file) == 0 {
+		return nil, nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(file)) {
+		switch _, isIdentity := identities[name]; {
+		case name == PersonName:
+			return nil, fmt.Errorf("outside_reviewers names %s, which stands for the person in requires; pick another "+
+				"name", PersonName)
+		case isIdentity:
+			return nil, fmt.Errorf("%s is named in both identities and outside_reviewers; give it only one", name)
+		case strings.TrimSpace(file[name]) == "":
+			return nil, fmt.Errorf("outside reviewer %s has an empty login; give its GitHub login", name)
+		}
+	}
+	return file, nil
 }
 
 // stringList decodes the value of key as a list of strings, giving nil when the key is missing.

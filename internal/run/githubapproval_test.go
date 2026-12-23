@@ -1,0 +1,216 @@
+package run_test
+
+import (
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/store"
+)
+
+// coderabbitLogin is the GitHub login of the outside reviewer coderabbit.
+const coderabbitLogin = "coderabbitai[bot]"
+
+// approvalsRequiring is githubRequiring with done requiring approved, coderabbit an outside reviewer, and trust that
+// lists alice, the identity login altair-bot and coderabbit's login.
+func approvalsRequiring(t *testing.T, f fixture, gh *mergeGitHub, approved ...string) {
+	t.Helper()
+	githubRequiring(t, f, definition.Requires{Approved: approved}, gh)
+	f.runner.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
+	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice", "altair-bot", coderabbitLogin}).
+		WithIdentityLogins("altair-bot")
+}
+
+// heldForApprovals is G-1's runs after its agent was held at check for the approvals its done requires.
+var heldForApprovals = visit{Station: "check", Number: 1, Status: run.Done, Outcome: "done", Next: "check"}
+
+func assertHeldForApprovals(t *testing.T, f fixture) {
+	t.Helper()
+	if d := detail(t, f.store); d.Item.Station != "check" || d.WaitFor != run.WaitGitHubApprovals {
+		t.Fatalf("G-1 at %s waits for %q, want held at check for %s", d.Item.Station, d.WaitFor,
+			run.WaitGitHubApprovals)
+	}
+	if diff := cmp.Diff([]visit{heldForApprovals}, visitsOf(t, f, 1)); diff != "" {
+		t.Fatalf("runs (-want +got):\n%s", diff)
+	}
+}
+
+func TestFinish_HoldsTheWorkItemWhileAnOutsideReviewersApprovalIsMissingThenGoesOnOnceItApproves(t *testing.T) {
+	// Given G-1 at check, whose done requires coderabbit's approval, held after its agent finished with no reviews
+	f := newFixture(t, "")
+	gh := &mergeGitHub{}
+	approvalsRequiring(t, f, gh, "coderabbit")
+	answer := finishDoneOnce(t, f)
+	if !strings.Contains(answer.Content[0].Text, "coderabbit has not approved") {
+		t.Errorf("answer = %+v, want it to name coderabbit's missing approval", answer)
+	}
+	checkWaits(t, f.runner)
+	assertHeldForApprovals(t, f)
+
+	// When coderabbit approves, the runner checks the waits and runs G-1's next agent, which finishes with done
+	gh.setReviews(ghReview(coderabbitLogin, "APPROVED", "abc"))
+	checkWaits(t, f.runner)
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the held run led back to check, and a second agent there left through done
+	want := []visit{heldForApprovals, {Station: "check", Number: 2, Status: run.Done, Outcome: "done", Next: run.End}}
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_ARestartedRunnerEndsAHoldForAnOutsideReviewersApproval(t *testing.T) {
+	// Given G-1 held at check by one runner for coderabbit's approval its done requires, which coderabbit then gave
+	f := newFixture(t, "")
+	gh := &mergeGitHub{}
+	approvalsRequiring(t, f, gh, "coderabbit")
+	finishDoneOnce(t, f)
+	gh.setReviews(ghReview(coderabbitLogin, "APPROVED", "abc"))
+
+	// When a new runner on a newly opened store of the same database recovers and checks the waits once
+	s, err := store.Open(t.Context(), f.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	restarted := &run.Runner{
+		Store: s, Definition: f.runner.Definition, Repos: f.runner.Repos, Home: f.runner.Home,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.runner.Now, Pulls: f.runner.Pulls,
+		Trust: f.runner.Trust, OutsideReviewers: f.runner.OutsideReviewers,
+	}
+	if err := restarted.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	checkWaits(t, restarted)
+
+	// Then G-1 is back at check with a queued run of its agent
+	want := []visit{heldForApprovals, {Station: "check", Number: 2, Status: run.Queued}}
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_RunsTheStationsAgentAgainWhenAnOutsideReviewerRequestsChangesDuringTheHold(t *testing.T) {
+	// Given G-1 held at check for coderabbit's approval its done requires
+	f := newFixture(t, "")
+	gh := &mergeGitHub{}
+	approvalsRequiring(t, f, gh, "coderabbit")
+	finishDoneOnce(t, f)
+
+	// When coderabbit requests changes on the head and the runner checks the waits
+	gh.setReviews(ghReview(coderabbitLogin, "CHANGES_REQUESTED", "abc"))
+	checkWaits(t, f.runner)
+
+	// Then G-1 is back at check with a queued run of its agent
+	want := []visit{heldForApprovals, {Station: "check", Number: 2, Status: run.Queued}}
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_KeepsTheHoldWhileAnOutsideReviewersChangesAreOnAnOlderCommit(t *testing.T) {
+	// Given G-1 held at check for coderabbit's approval its done requires
+	f := newFixture(t, "")
+	gh := &mergeGitHub{}
+	approvalsRequiring(t, f, gh, "coderabbit")
+	finishDoneOnce(t, f)
+
+	// When coderabbit's latest review requests changes on an older commit and the runner checks the waits
+	gh.setReviews(ghReview(coderabbitLogin, "CHANGES_REQUESTED", "old1"))
+	checkWaits(t, f.runner)
+
+	// Then G-1 is still held, with no agent queued
+	assertHeldForApprovals(t, f)
+}
+
+func TestFinish_RefusesAnExitWhileAnOutsideReviewerRequestsChangesOnTheHead(t *testing.T) {
+	// Given G-1 at check, whose done requires coderabbit's approval, and coderabbit's changes requested on the head
+	f := newFixture(t, "")
+	gh := &mergeGitHub{}
+	approvalsRequiring(t, f, gh, "coderabbit")
+	gh.setReviews(ghReview(coderabbitLogin, "CHANGES_REQUESTED", "abc"))
+
+	// When G-1's agent finishes with done
+	answer := finishDoneOnce(t, f)
+
+	// Then finish is refused naming coderabbit's requested changes, and G-1 stays at check, not held
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "coderabbit requested changes") {
+		t.Errorf("answer = %+v, want isError naming coderabbit's requested changes", answer)
+	}
+	if d := detail(t, f.store); d.Item.Station != "check" || d.WaitFor != "" {
+		t.Errorf("G-1 at %q waiting for %q, want at check, not waiting", d.Item.Station, d.WaitFor)
+	}
+}
+
+func TestFinish_CountsNoOutsideReviewersApprovalGitHubDismissedUntilItApprovesAgain(t *testing.T) {
+	// Given G-1 at check, whose done requires coderabbit's approval, whose one approval GitHub dismissed
+	f := newFixture(t, "")
+	gh := &mergeGitHub{}
+	approvalsRequiring(t, f, gh, "coderabbit")
+	gh.setReviews(ghReview(coderabbitLogin, "DISMISSED", "abc"))
+	finishDoneOnce(t, f)
+	checkWaits(t, f.runner)
+	assertHeldForApprovals(t, f)
+
+	// When coderabbit approves again, the runner checks the waits and runs G-1's next agent, which finishes with done
+	gh.setReviews(ghReview(coderabbitLogin, "DISMISSED", "abc"), ghReview(coderabbitLogin, "APPROVED", "abc"))
+	checkWaits(t, f.runner)
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the second agent left through done
+	want := []visit{heldForApprovals, {Station: "check", Number: 2, Status: run.Done, Outcome: "done", Next: run.End}}
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+}
+
+func TestFinish_LeavesThroughAnExitRequiringApprovalsOnGitHubOnlyWhenTheRightLoginApproved(t *testing.T) {
+	tests := []struct {
+		name     string
+		approved string
+		review   map[string]any
+		met      bool
+	}{
+		{"coderabbit approved the head", "coderabbit", ghReview(coderabbitLogin, "APPROVED", "abc"), true},
+		{"coderabbit approved an older commit", "coderabbit", ghReview(coderabbitLogin, "APPROVED", "old1"), true},
+		{"another login approved for coderabbit", "coderabbit", ghReview("alice", "APPROVED", "abc"), false},
+		{"a trusted person approved", "person", ghReview("alice", "APPROVED", "abc"), true},
+		{"an identity approved for person", "person", ghReview("altair-bot", "APPROVED", "abc"), false},
+		{"the main login approved for person", "person", ghReview("factory-bot", "APPROVED", "abc"), false},
+		{"an outside reviewer approved for person", "person", ghReview(coderabbitLogin, "APPROVED", "abc"), false},
+		{"an untrusted login approved for person", "person", ghReview("mallory", "APPROVED", "abc"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given G-1 at check, whose done requires the case's approval, and the case's review on its PR
+			f := newFixture(t, "")
+			gh := &mergeGitHub{}
+			approvalsRequiring(t, f, gh, tt.approved)
+			gh.setReviews(tt.review)
+
+			// When G-1's agent finishes with done
+			answer := finishDoneOnce(t, f)
+
+			// Then it leaves through done to end when the approval counts, and is otherwise held at check for it
+			d := detail(t, f.store)
+			leftForEnd := []visit{{Station: "check", Number: 1, Status: run.Done, Outcome: "done", Next: run.End}}
+			if diff := cmp.Diff(leftForEnd, visitsOf(t, f, 1)); tt.met && (answer.IsError || diff != "") {
+				t.Errorf("answer = %+v, runs (-want +got):\n%s", answer, diff)
+			}
+			if !tt.met && (d.Item.Station != "check" || d.WaitFor != run.WaitGitHubApprovals) {
+				t.Errorf("G-1 at %q waiting for %q; want it held at check for %s", d.Item.Station, d.WaitFor,
+					run.WaitGitHubApprovals)
+			}
+		})
+	}
+}

@@ -88,7 +88,7 @@ func (e *Editor) Check(key string, edit Edit) ([]EditProblem, error) {
 	case err != nil:
 		return nil, fmt.Errorf("check edit of factory %s: %w", key, err)
 	default:
-		problems = append(definition.CheckRepos(def, e.served), definition.CheckIdentities(def, e.identities)...)
+		problems = append(definition.CheckRepos(def, e.served), definition.CheckIdentities(def, e.identities, e.outside)...)
 	}
 	out := make([]EditProblem, 0, len(problems))
 	for _, p := range problems {

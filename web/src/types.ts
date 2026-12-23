@@ -46,7 +46,7 @@ export interface WorkItemWire {
   /** Who a work item held at its station waits on; absent unless it is held. */
   waitingOn?: "github";
   /** The held station's `waits_for` value. */
-  waitingFor?: "pr_merged" | "person_approval" | "person_reply" | "pr_settled";
+  waitingFor?: "pr_merged" | "person_approval" | "person_reply" | "pr_settled" | "github_approvals";
   /** The number of the PR a held work item waits on. */
   waitingPr?: number;
   /** The station of a spawned agent waiting for the person's reply while the work item runs on; absent otherwise. */

@@ -12,6 +12,7 @@ const GITHUB_WAIT_TITLES: Record<GithubWait, string> = {
   person_approval: "Waiting for you to approve PR",
   person_reply: "Waiting for you to answer on PR",
   pr_settled: "Waiting for GitHub to finish the checks on PR",
+  github_approvals: "Waiting for the approvals on PR",
 };
 
 /** What a work item held on GitHub waits for, naming its PR: `Waiting for you to approve PR #12`. */

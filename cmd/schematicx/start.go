@@ -311,6 +311,10 @@ func identityNames(cfg config.Config) []string {
 	return slices.Sorted(maps.Keys(cfg.Identities))
 }
 
+func outsideReviewerNames(cfg config.Config) []string {
+	return slices.Sorted(maps.Keys(cfg.OutsideReviewers))
+}
+
 func servedRepos(cfg config.Config) []string {
 	served := make([]string, len(cfg.Repos))
 	for i, repo := range cfg.Repos {
@@ -338,7 +342,8 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	def, err := definition.NewHolder(cfg.Definition, servedRepos(cfg), identityNames(cfg), logger)
+	def, err := definition.NewHolder(cfg.Definition, servedRepos(cfg), identityNames(cfg), outsideReviewerNames(cfg),
+		logger)
 	if err != nil {
 		printDefinitionError(stderr, cfg.Definition, err)
 		return 2
@@ -381,7 +386,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
 		Issues: client, IssueReader: client, Labels: client, Pulls: client, SubIssues: client, Trust: trust,
 		CodexCommand: cfg.CodexCommand, MayMerge: cfg.MayMerge, Posters: identityPosters(identities),
-		TokenEnvs: identityTokenEnvs(cfg), PostersChecked: identitiesChecked.Load,
+		TokenEnvs: identityTokenEnvs(cfg), PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
 	}
 	if err := runner.Recover(ctx); err != nil {
 		_ = listener.Close()
@@ -398,7 +403,8 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	}
 	workItems := workItemsSettings(cfg, def)
 	workItems.Pulls = client
-	workItems.Editor = factoryedit.New(cfg.Definition, servedRepos(cfg), identityNames(cfg), "", client)
+	workItems.Editor = factoryedit.New(cfg.Definition, servedRepos(cfg), identityNames(cfg), outsideReviewerNames(cfg), "",
+		client)
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	server := &http.Server{
 		Handler: httpapi.New(logger, s, events, listener.Addr().String(), cfg.SessionIdleDays, time.Now,

@@ -118,6 +118,30 @@ read, no label starts work and no approval meets `person_approval`, since any tr
 the login is read again at each poll, and both work again once it is. A marked comment posted as an identity is the factory's
 own, like one posted with the main token, so it asks for no answer.
 
+### Outside reviewers
+
+Reviewers outside the factory, such as CodeRabbit, approve on GitHub. `config.yaml` names each by its GitHub login, so
+an exit's `requires.approved` may name it:
+
+```yaml
+# config.yaml
+outside_reviewers:
+  coderabbit: coderabbitai[bot]
+```
+
+`config.yaml` is refused naming the name when an outside reviewer has an empty login, when a name is both an identity
+and an outside reviewer, and when `person` is an identity's or an outside reviewer's name, as `approved` uses it for
+the person. An outside reviewer is met by its login's latest approving or requesting-changes review, on any commit; a
+review GitHub dismissed counts as that latest verdict and approves nothing. `person` is met by the latest verdict of a
+login that may start work and is not the token's own or an outside reviewer's.
+
+When finish would leave through an exit whose only unmet conditions are such approvals not given yet, the run ends
+held for `github_approvals` with the station itself as its exit, keeping the chosen outcome, so no agent runs while it
+waits and the hold survives a restart. Each wait pass reads the PR's reviews; once they are all in, or one of them
+requests changes on the head, the station's agent runs again and calls finish again. Changes requested on the head are
+something the factory acts on, so finish refuses them outright; changes requested on an older commit count as a
+missing approval. Checks still running come first: the run is held for `pr_settled` until they finish.
+
 ## Reviews
 
 Each review an agent posts with `review_pr` is kept with its run: the identity it posted as (the `posts_as` name, empty

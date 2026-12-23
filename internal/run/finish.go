@@ -230,8 +230,8 @@ func callFinish(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	if err != nil || refusal != "" {
 		return refused(refusal), err
 	}
-	if hold != "" {
-		return s.holdForChecks(ctx, hold), nil
+	if hold.why != "" {
+		return s.holdForRequires(ctx, hold, outcome), nil
 	}
 	if result, limited, err := limitResult(ctx, s, box, next); err != nil || limited {
 		return result, err

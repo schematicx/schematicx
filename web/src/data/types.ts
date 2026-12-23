@@ -5,7 +5,7 @@ export type WorkItemStatus = 'running' | 'waiting' | 'done' | 'failed';
 
 /** One row of the Work items list. */
 /** What a work item held on GitHub waits for: its station's `waits_for` value. */
-export type GithubWait = "pr_merged" | "person_approval" | "person_reply" | "pr_settled";
+export type GithubWait = "pr_merged" | "person_approval" | "person_reply" | "pr_settled" | "github_approvals";
 
 export interface WorkItemSummary {
   id: string;
