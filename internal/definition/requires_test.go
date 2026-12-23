@@ -68,6 +68,27 @@ func TestRead_ReadsExitsWrittenAsNamesAndAsMapsWithRequires(t *testing.T) {
 			want:  definition.Next{Outcomes: map[string]string{"pass": "end", "other": "build"}},
 		},
 		{
+			name:  "a single exit whose requires a merge key brings in",
+			front: "next: { <<: { requires: { approved: [altair] } }, to: merge }",
+			want: definition.Next{
+				Station:  "merge",
+				Requires: map[string]*definition.Requires{"": {Approved: []string{"altair"}}},
+			},
+		},
+		{
+			name:  "a single exit only a merge key brings in",
+			front: "next: { <<: { to: merge, requires: { checks_passed: true } } }",
+			want: definition.Next{
+				Station:  "merge",
+				Requires: map[string]*definition.Requires{"": {ChecksPassed: true}},
+			},
+		},
+		{
+			name:  "a single exit's to that wins over the one a merge key brings in",
+			front: "next: { <<: { to: build }, to: merge }",
+			want:  definition.Next{Station: "merge"},
+		},
+		{
 			name: "every key of requires",
 			front: "next: { to: merge, requires: { approved: [person], passed: [review], threads_answered: true, " +
 				"checks_passed: true } }",
@@ -126,6 +147,11 @@ func TestRead_RefusesAnExitMapNamingItsFaultyKey(t *testing.T) {
 			"next.merged.requires.checks_passed_typo",
 		},
 		{"unknown key in an exit", "next: { merged: { to: end, when: x } }", "next.merged.when"},
+		{"unknown key a merge key brings into a single exit", "next: { <<: { to: end, requires: {}, when: x } }", "next.when"},
+		{
+			"unknown key a merge key brings into a single exit's requires",
+			"next: { to: end, requires: { <<: { foo: 1 } } }", "next.requires.foo",
+		},
 		{"an outcome exit without to", "next: { merged: { requires: { approved: [altair] } } }", "next.merged.to"},
 		{"a single exit without to", "next: { requires: { approved: [altair] } }", "next.to"},
 		{"to naming no station", "next: { merged: { to: nowhere } }", "next.merged"},
@@ -423,8 +449,8 @@ func TestRead_RefusesOutcomesBesideToSayingToAndRequiresAreNoOutcomeNames(t *tes
 }
 
 // readPassingMerge reads a factory whose station answer requires that its merge station merge passed, with build
-// written as buildFront, and returns the error.
-func readPassingMerge(t *testing.T, buildFront string) error {
+// written as buildFront and merge's next as mergeNext, and returns the error.
+func readPassingMerge(t *testing.T, buildFront, mergeNext string) error {
 	t.Helper()
 	dir := t.TempDir()
 	writeMinimalFactory(t, dir)
@@ -432,28 +458,41 @@ func readPassingMerge(t *testing.T, buildFront string) error {
 		"---\nstarts_on: { label: ready }\nnext: { to: build, requires: { passed: [merge] } }\n---\nA.\n")
 	writeFile(t, dir, "factories/minimal/stations/build.md", "---\n"+buildFront+"\n---\nB.\n")
 	writeFile(t, dir, "factories/minimal/stations/merge.md",
-		"---\ntools: [read_pr, merge_pr]\nnext: { to: end, requires: {} }\n---\nM.\n")
+		"---\ntools: [read_pr, merge_pr]\nnext: "+mergeNext+"\n---\nM.\n")
 	_, err := definition.Read(dir)
 	return err
 }
 
+const mergeWithPass = "{ pass: { to: end, requires: {} }, changes: build }"
+
 func TestRead_RefusesPassedNamingAMergeStationNoStationSpawns(t *testing.T) {
-	// Given a factory where passed names a merge station that no station spawns
+	// Given a factory where passed names a merge station with a pass outcome that no station spawns
 	build := "next: end"
 
 	// When reading the definition
-	err := readPassingMerge(t, build)
+	err := readPassingMerge(t, build, mergeWithPass)
 
 	// Then it is refused at next.requires.passed of answer.md
 	assertProblem(t, err, "factories/minimal/stations/answer.md", "next.requires.passed")
 }
 
-func TestRead_ReadsPassedNamingAMergeStationAStationSpawns(t *testing.T) {
-	// Given a factory where passed names a merge station that build spawns
+func TestRead_RefusesPassedNamingASpawnedMergeStationWithoutAPassOutcome(t *testing.T) {
+	// Given a factory where passed names a merge station that build spawns, whose single exit is no pass outcome
+	mergeNext := "{ to: end, requires: {} }"
+
+	// When reading the definition
+	err := readPassingMerge(t, "spawns: [merge]\nnext: end", mergeNext)
+
+	// Then it is refused at next.requires.passed of answer.md
+	assertProblem(t, err, "factories/minimal/stations/answer.md", "next.requires.passed")
+}
+
+func TestRead_ReadsPassedNamingASpawnedMergeStationWithAPassOutcome(t *testing.T) {
+	// Given a factory where passed names a merge station with a pass outcome that build spawns
 	build := "spawns: [merge]\nnext: end"
 
 	// When reading the definition
-	err := readPassingMerge(t, build)
+	err := readPassingMerge(t, build, mergeWithPass)
 	// Then it reads
 	if err != nil {
 		t.Errorf("Read: %v", err)

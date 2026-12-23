@@ -60,7 +60,77 @@ func (e *exit) UnmarshalYAML(node *yaml.Node) error {
 
 // isExitMap reports whether a next map is one exit written {to, requires} rather than a map from outcome to exit.
 func isExitMap(node *yaml.Node) bool {
-	return mapValue(node, "to") != nil || mapValue(node, "requires") != nil
+	return mergedValue(node, "to") != nil || mergedValue(node, "requires") != nil
+}
+
+// mergedPairs returns the key and value nodes of the mapping node, with the keys its YAML merge keys bring in, as
+// decoding reads them: a key written in the map wins over a merged one, and an earlier merged map over a later one.
+// A map merged through an alias cycle is read once.
+func mergedPairs(node *yaml.Node) [][2]*yaml.Node {
+	var pairs [][2]*yaml.Node
+	seen := map[string]bool{}
+	visited := map[*yaml.Node]bool{}
+	var walk func(m *yaml.Node)
+	walk = func(m *yaml.Node) {
+		if visited[m] {
+			return
+		}
+		visited[m] = true
+		var merges []*yaml.Node
+		for i := 0; i+1 < len(m.Content); i += 2 {
+			if isMergeKey(m.Content[i]) {
+				merges = append(merges, resolve(m.Content[i+1]))
+				continue
+			}
+			if key := resolve(m.Content[i]).Value; !seen[key] {
+				seen[key] = true
+				pairs = append(pairs, [2]*yaml.Node{m.Content[i], m.Content[i+1]})
+			}
+		}
+		for _, value := range merges {
+			merged := []*yaml.Node{value}
+			if value.Kind == yaml.SequenceNode {
+				merged = value.Content
+			}
+			for _, sub := range merged {
+				if sub = resolve(sub); sub.Kind == yaml.MappingNode {
+					walk(sub)
+				}
+			}
+		}
+	}
+	walk(node)
+	return pairs
+}
+
+// mergedValue is the value of key in the mapping node, also when a merge key brings it in; nil when it is absent.
+func mergedValue(node *yaml.Node, key string) *yaml.Node {
+	for _, pair := range mergedPairs(node) {
+		if resolve(pair[0]).Value == key {
+			return resolve(pair[1])
+		}
+	}
+	return nil
+}
+
+// checkMergedKeys is checkKeys for a map whose merge keys decoding follows, so a merged key is checked like one
+// written in place.
+func (r *reader) checkMergedKeys(file string, node *yaml.Node, allowed keys, prefix string) {
+	for _, pair := range mergedPairs(node) {
+		keyNode, value := resolve(pair[0]), resolve(pair[1])
+		if keyNode.ShortTag() != "!!str" {
+			r.add(file, prefix+keyNode.Value, fmt.Sprintf("a key is a plain string, not %s", keyNode.ShortTag()))
+			continue
+		}
+		below, ok := allowed[keyNode.Value]
+		if !ok {
+			r.add(file, prefix+keyNode.Value, "unknown key")
+			continue
+		}
+		if below != nil && value.Kind == yaml.MappingNode {
+			r.checkMergedKeys(file, value, below, prefix+keyNode.Value+".")
+		}
+	}
 }
 
 // UnmarshalYAML reads next written as one exit or as a map from outcome to exit.
@@ -120,10 +190,9 @@ func (r *reader) checkNext(file string, next *yaml.Node) {
 // namesOutcomes reports whether an exit map reads as outcomes instead: it has a key besides to and requires, a to
 // that is a map or a requires that is a name.
 func namesOutcomes(exitMap *yaml.Node) bool {
-	for i := 0; i+1 < len(exitMap.Content); i += 2 {
-		key, value := resolve(exitMap.Content[i]), resolve(exitMap.Content[i+1])
+	for _, pair := range mergedPairs(exitMap) {
+		key, value := resolve(pair[0]), resolve(pair[1])
 		switch {
-		case isMergeKey(exitMap.Content[i]):
 		case key.Value == "to" && value.Kind == yaml.MappingNode,
 			key.Value == "requires" && value.Kind == yaml.ScalarNode && !isEmpty(value),
 			key.Value != "to" && key.Value != "requires":
@@ -200,8 +269,8 @@ func (r *reader) checkOutcomes(file string, outcomes *yaml.Node, set map[string]
 }
 
 func (r *reader) checkExit(file, key string, node *yaml.Node) {
-	r.checkKeys(file, node, exitKeys, key+".")
-	if to := mapValue(node, "to"); to == nil || isEmpty(to) {
+	r.checkMergedKeys(file, node, exitKeys, key+".")
+	if to := mergedValue(node, "to"); to == nil || isEmpty(to) {
 		r.add(file, key+".to", "an exit written as a map needs to: the station it leads to")
 	}
 }
@@ -302,7 +371,8 @@ func checkApprovers(file string, next Next, identities, outsideReviewers []strin
 }
 
 // checkPassed refuses a passed name of an exit's requires that is not a review station of the factory, or that is a
-// merge station no station spawns: only a review records a pass, and at a merge station only a spawned one.
+// merge station no station spawns or without a pass outcome: only a review records a pass, and at a merge station
+// only a spawned run that finishes with outcome pass.
 func (r *reader) checkPassed(file string, next Next, factory Factory) {
 	for _, outcome := range slices.Sorted(maps.Keys(next.Requires)) {
 		key := "next.requires.passed"
@@ -322,6 +392,10 @@ func (r *reader) checkPassed(file string, next Next, factory Factory) {
 			}):
 				r.add(file, key, fmt.Sprintf("passed names %s, a merge station that no station spawns: only a spawned "+
 					"run at a merge station records a pass, so the exit could never be taken", name))
+			case factory.Stations[i].Merges() && factory.Stations[i].Next.Outcomes["pass"] == "":
+				r.add(file, key, fmt.Sprintf("passed names %s, a merge station without a pass outcome: only a run "+
+					"at a merge station that finishes with outcome pass records a pass, so the exit could never be "+
+					"taken", name))
 			}
 		}
 	}
