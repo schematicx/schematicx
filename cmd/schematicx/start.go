@@ -249,7 +249,8 @@ func identityPosters(clients map[string]*github.Client) map[string]agentrun.Iden
 // checkIdentityLogins reads each identity's login with read and refuses one GitHub refuses the token of, one that is
 // mainLogin, and one shared by two identities, comparing logins without case: the engine tells an identity's posts
 // apart by its login. A login that cannot be read is warned of on stderr and left for its client to read later;
-// mainLogin "" is unknown. checked is whether every login was known. It returns ctx's error once ctx is done.
+// mainLogin "" is unknown. An identity whose new token is another login's counts with its first login. checked is
+// whether every login was known. It returns ctx's error once ctx is done.
 func checkIdentityLogins(ctx context.Context, mainLogin string, identities map[string]*github.Client,
 	stderr io.Writer, logger *slog.Logger, read func(context.Context, *github.Client) (string, error),
 ) (checked bool, err error) {
@@ -259,7 +260,11 @@ func checkIdentityLogins(ctx context.Context, mainLogin string, identities map[s
 	for _, name := range slices.Sorted(maps.Keys(identities)) {
 		login, err := read(ctx, identities[name])
 		var unauthorized *github.UnauthorizedError
+		var changed *github.AccountChangedError
 		switch {
+		case errors.As(err, &changed):
+			// Its first login stays its own; the new token is refused at each send, not here.
+			login = changed.Login
 		case errors.As(err, &unauthorized):
 			problems = append(problems, fmt.Sprintf("identity %s: GitHub refused its token (401 Unauthorized)", name))
 			continue

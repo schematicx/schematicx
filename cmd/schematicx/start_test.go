@@ -23,6 +23,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
@@ -922,4 +923,24 @@ func labelEventsBy(login string) string {
 		`"created_at":"2026-12-01T10:00:00Z"},` +
 		`{"event":"labeled","label":{"name":"ready"},"actor":{"login":"` + login + `"},` +
 		`"created_at":"2026-12-01T10:00:00Z"}]`
+}
+
+func TestCheckIdentityLogins_CountsAnIdentityWhoseNewTokenIsAnotherLoginAsChecked(t *testing.T) {
+	// Given identity altair, first read as altair-bot, whose new token is vega-bot's, and identity vega as vega-bot
+	identities := map[string]*github.Client{"altair": {Identity: "altair"}, "vega": {Identity: "vega"}}
+	read := func(_ context.Context, client *github.Client) (string, error) {
+		if client.Identity == "altair" {
+			return "", &github.AccountChangedError{Identity: "altair", Login: "altair-bot", Other: "vega-bot"}
+		}
+		return "vega-bot", nil
+	}
+
+	// When checking the identities' logins
+	checked, err := checkIdentityLogins(t.Context(), "factory-bot", identities, io.Discard,
+		slog.New(slog.NewTextHandler(io.Discard, nil)), read)
+
+	// Then every login is known by its first read, with no repeat
+	if !checked || err != nil {
+		t.Errorf("checkIdentityLogins = %v, %v; want true, nil", checked, err)
+	}
 }
