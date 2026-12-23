@@ -1,6 +1,15 @@
 ---
 tools: [merge_pr]
-next: { merged: end, conflict: build, check_failed: build, threads_open: build }
+next:
+  merged:
+    to: end
+    requires:
+      passed: [review]
+      threads_answered: true
+      checks_passed: true
+  conflict: build
+  check_failed: build
+  threads_open: build
 ---
 # Merge
 

@@ -107,7 +107,7 @@ The engine works these out, so a station never states them:
 
 - **Workspace:** a station with `Edit`, `Write` or `Bash` runs in its own worktree. Any other station gets a read-only checkout, of the PR branch when there is one.
 - **Checks before `finish`:** `open_pr` needs an open or merged PR, `open_spec_pr` a spec PR, `push_branch` a pushed branch, `create_subissue` at least one sub-issue, `start_subissue` all sub-issues done.
-- **The merge station** is the one with `merge_pr`. When a person must approve, the wait comes before it.
+- **The merge station** is the one with `merge_pr`. When a person must approve, the wait comes before it. Its exit to `end` must have `requires`, written as `{to: end, requires: {…}}`, and `requires: {}` means no conditions. When the key is left out, the definition is refused with the conditions closest to the built-in rules, ready to paste: `passed` naming the factory's review station (`review` when it has none), `threads_answered: true` and `checks_passed: true`.
 - **A review station** is an agent station with `read_pr` and none of `Edit`, `Write` and `Bash`: it reads the PR and cannot change it. When it also lists `merge_pr`, only its spawned runs count as reviews: a run on the main line there merges, or is held for its merge, and approves no head.
 
 ## Tool settings
