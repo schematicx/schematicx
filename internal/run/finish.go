@@ -265,7 +265,7 @@ func callFinish(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	f := Finish{
 		Summary: withNextLine(truncateRunes(summary, summaryLimit), next), Short: short, Outcome: outcome, Next: next,
 	}
-	if s.leadsToMerge(next) {
+	if s.approvesHead(outcome, next) {
 		head, refusal, err := s.reviewedHead(ctx)
 		if err != nil || refusal != "" {
 			return refused(refusal), err
@@ -279,11 +279,14 @@ func callFinish(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		"Stop now: end your turn without another tool call.", stationTitle(s.station.Name), stationTitle(next))}, nil
 }
 
-// leadsToMerge reports whether the run is a review on the main line whose exit to next leads to the factory's merge
-// station, so it approves the PR's head.
-func (s ToolSet) leadsToMerge(next string) bool {
-	if !s.station.IsReviewStation() {
+// approvesHead reports whether the run is a review on the main line that passes the PR's head: its outcome is pass, as
+// a spawned review's is, or its exit to next leads to the factory's merge station. A station that merges approves none.
+func (s ToolSet) approvesHead(outcome, next string) bool {
+	if !s.station.IsReviewStation() || s.station.Merges() {
 		return false
+	}
+	if outcome == "pass" {
+		return true
 	}
 	factory, _, _ := s.runner.findStation(s.run.Factory, s.station.Name)
 	merge, ok := definition.MergeStation(factory)

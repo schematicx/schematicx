@@ -69,24 +69,26 @@ func TestMergeStation_MergesTheReviewedHeadAndClosesOutTheWorkItem(t *testing.T)
 	assertClosedOut(t, subs, labels)
 }
 
-func TestMergeStation_DoesNotMergeAHeadPushedAfterTheReview(t *testing.T) {
-	// Given G-1 at review with PR #5 at an earlier head old, approved by a person at abc with green checks
-	f, gh, subs, _ := mergeLineFixture(t, "old")
+func TestMergeStation_MergesAHeadPushedAfterTheReviewOnceAPersonApprovesIt(t *testing.T) {
+	// Given G-1 at review with PR #5 at an earlier head old, and a person's approval and green checks at abc
+	f, gh, subs, labels := mergeLineFixture(t, "old")
+	scriptedClaude(t, "tool read_pr '{}'\nfinish '"+passArgs+"'", "tool merge_pr '{}'\nfinish_ok",
+		"tool merge_pr '{}'\nfinish_ok")
 
-	// When the review agent passes, the PR's head moves to abc, and the merge agent calls merge_pr, then finish
-	reviewThenMerge(t, f, gh)
+	// When the review agent passes old, merge is held for an approval at old, and the PR's head then moves to abc
+	runOnce(t, f.runner)
+	gh.setPull(mergePull(branch, "open", false))
+	if err := f.runner.CheckWaits(t.Context()); err != nil {
+		t.Fatalf("CheckWaits: %v", err)
+	}
+	runOnce(t, f.runner)
 
-	// Then no merge was asked of GitHub, G-1's merge run did not reach end, and no issue was closed
-	if got := gh.mergesAsked(); len(got) != 0 {
-		t.Errorf("merges asked = %v, want none", got)
+	// Then PR #5 was squash-merged pinned to abc, G-1 is done at end, and #7 and #8 are closed
+	if diff := cmp.Diff([]map[string]string{{"merge_method": "squash", "sha": "abc"}}, gh.mergesAsked()); diff != "" {
+		t.Errorf("merges asked (-want +got):\n%s", diff)
 	}
-	visits := visitsOf(t, f, 1)
-	if last := visits[len(visits)-1]; last.Station != "merge" || last.Next == run.End {
-		t.Errorf("G-1's latest run = %+v, want a merge run not toward end", last)
-	}
-	if got := closed(t, subs); len(got) != 0 {
-		t.Errorf("issues closed = %v, want none", got)
-	}
+	assertDoneAtEnd(t, f)
+	assertClosedOut(t, subs, labels)
 }
 
 func TestMergeStation_SendsAWorkItemWhoseChecksFailedWhileHeldBackToBuild(t *testing.T) {

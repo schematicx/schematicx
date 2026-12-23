@@ -315,6 +315,28 @@ func TestFinish_LeavesThroughAnExitRequiringAPassOnceTheReviewPassed(t *testing.
 	}
 }
 
+func TestFinish_CountsAMainLineReviewThatPassedTowardAStationBeforeMerge(t *testing.T) {
+	// Given G-1 at review, whose pass leads to check, whose exit requires that review passed, with PR #12 at head aaa
+	f := newFixture(t, "")
+	passingStations(t, f, "aaa")
+	setStation(t, f, "review")
+	scriptedClaude(t, "tool read_pr '{}'\nfinish '"+passArgs+"'", "finish_ok", "finish_ok")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then check's run went on to merge
+	want := []visit{
+		{Station: "check", Number: 1, Status: run.Done, Next: "merge"},
+		{Station: "merge", Number: 1, Status: run.Done, Next: run.End},
+	}
+	if diff := cmp.Diff(want, checkRuns(t, f)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+}
+
 func TestFinish_KeepsAPassOnAnEarlierCommitAfterThePRMoved(t *testing.T) {
 	// Given G-1 at check, whose exit requires that review passed, with a review that passed on aaa while PR #12's
 	// head is now bbb, and an agent that finishes
