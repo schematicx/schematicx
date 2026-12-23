@@ -1,6 +1,9 @@
 package run_test
 
 import (
+	"bytes"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,6 +26,8 @@ type authRequest struct {
 // a comment on #12 as created, and leaves the rest to pullsGitHub.
 type authGitHub struct {
 	pulls pullsGitHub
+	// refuseComments is how many comment posts are answered 401 before one is created.
+	refuseComments int
 
 	mu       sync.Mutex
 	requests []authRequest
@@ -31,8 +36,16 @@ type authGitHub struct {
 func (g *authGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	g.requests = append(g.requests, authRequest{Method: r.Method, Path: r.URL.Path, Auth: r.Header.Get("Authorization")})
+	refuse := r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/issues/12/comments" &&
+		g.refuseComments > 0
+	if refuse {
+		g.refuseComments--
+	}
 	g.mu.Unlock()
 	switch {
+	case refuse:
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"message":"Bad credentials"}`))
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/12":
 		(&commentPRGitHub{state: "open"}).ServeHTTP(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/issues/12/comments":
@@ -142,5 +155,49 @@ func TestCommentPR_RefusesWhenTheIdentityTheStationPostsAsIsNotSetUp(t *testing.
 	}
 	if got := gh.authOf(http.MethodPost, "/repos/acme/widgets/issues/12/comments"); len(got) != 0 {
 		t.Errorf("comments posted with %q, want none", got)
+	}
+}
+
+func TestCommentPR_KeepsATokenCommandsTokensOutOfTheHistoryAndLog(t *testing.T) {
+	// Given a station posting as altair, whose token_command prints a new token at each run, a GitHub that refuses the
+	// first comment, and a runner logging at debug level
+	gh := &authGitHub{refuseComments: 1}
+	f := postsAsFixture(t, gh, "altair")
+	dir := t.TempDir()
+	script, count := filepath.Join(dir, "mint-token"), filepath.Join(dir, "count")
+	body := "#!/bin/sh\necho run >> '" + count + "'\necho \"ghs-altair-7c41-$(wc -l < '" + count + "' | tr -d ' ')\"\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(gh)
+	t.Cleanup(server.Close)
+	f.runner.Posters["altair"] = &github.Client{
+		BaseURL: server.URL, HTTP: server.Client(), Tokens: &github.CommandToken{Argv: []string{script}},
+	}
+	var logs bytes.Buffer
+	f.runner.Logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	setPR(t, f, 12)
+
+	// When the agent calls comment_pr
+	answer := commentPRRun(t, f, textArgs(t, "@coderabbitai review"))
+
+	// Then the comment is posted with the second token, and no token is in the answer, the history or the log
+	if answer.IsError {
+		t.Fatalf("comment_pr answer = %+v, want it accepted", answer)
+	}
+	if diff := cmp.Diff([]string{"Bearer ghs-altair-7c41-1", "Bearer ghs-altair-7c41-2"},
+		gh.authOf(http.MethodPost, "/repos/acme/widgets/issues/12/comments")); diff != "" {
+		t.Errorf("comment auth (-want +got):\n%s", diff)
+	}
+	history, err := f.store.WorkItemHistory(t.Context(), "G", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded := fmt.Sprintf("%+v %+v %+v", answer, history, detail(t, f.store))
+	if !strings.Contains(recorded, "@coderabbitai review") {
+		t.Errorf("history = %s, want it to hold the comment", recorded)
+	}
+	if strings.Contains(recorded, "ghs-altair-7c41") || strings.Contains(logs.String(), "ghs-altair-7c41") {
+		t.Errorf("a token reached the history %s or the log %s", recorded, logs.String())
 	}
 }

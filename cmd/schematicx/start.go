@@ -206,15 +206,16 @@ func newGitHubClientWith(opts startOptions, tokens github.TokenSource) *github.C
 	return &github.Client{BaseURL: opts.githubURL, HTTP: &http.Client{Timeout: 30 * time.Second}, Tokens: tokens}
 }
 
-// identityPosters posts as each identity of cfg that has a token_env, reading its token from that variable.
+// identityPosters posts as each identity of cfg, with the token from its token_env or its token_command.
 func identityPosters(opts startOptions, cfg config.Config) map[string]agentrun.Poster {
 	posters := make(map[string]agentrun.Poster, len(cfg.Identities))
 	for name, identity := range cfg.Identities {
-		// token_command is not read yet, so such an identity has no poster and comment_pr refuses to post as it.
-		if identity.TokenEnv == "" {
-			continue
+		switch {
+		case identity.TokenEnv != "":
+			posters[name] = newGitHubClientWith(opts, github.EnvToken{Name: identity.TokenEnv, LookupEnv: os.LookupEnv})
+		case len(identity.TokenCommand) > 0:
+			posters[name] = newGitHubClientWith(opts, &github.CommandToken{Argv: identity.TokenCommand})
 		}
-		posters[name] = newGitHubClientWith(opts, github.EnvToken{Name: identity.TokenEnv, LookupEnv: os.LookupEnv})
 	}
 	return posters
 }

@@ -73,7 +73,15 @@ identities:
 `token_env` is the environment variable that holds the identity's token, read at each request and trimmed; an unset
 or blank variable fails the request naming the variable. An identity gives exactly one token source: `config.yaml`
 is refused naming the identity when it gives both `token_env` and `token_command`, or neither, and when
-`token_command` is an empty list. `token_command` is not implemented yet.
+`token_command` is an empty list.
+
+`token_command` is a program and its arguments, such as `[mint-token, polaris]` for an app installation token. The
+engine runs the program itself, without a shell, so `$X`, `;` and quotes reach it as plain text. Its standard output,
+trimmed, is the token; empty output fails the request. The token is kept for 50 minutes, as an installation token
+lasts an hour, and the program runs again for the first request after that. When GitHub answers 401, the kept token
+is dropped, the program runs again and the request is sent once more; a second 401 fails the request. A failed run
+fails the request naming the program, its exit status and the end of its standard error, never its standard output.
+The token never appears in a log, a history entry or an error.
 
 A station with `posts_as: altair` posts its `comment_pr` comments with altair's token. Everything else it does keeps
 the main token: reading the pull request, opening, pushing and merging it, labels, issues, sub-issues and
