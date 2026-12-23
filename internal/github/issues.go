@@ -41,6 +41,9 @@ type Client struct {
 	HTTP *http.Client
 	// Tokens is asked before every request.
 	Tokens TokenSource
+	// VerifyLogins, when set, reads the login of a token before anything else is sent with it, the first token too, so
+	// every account the client sends as is known; an identity's client sets it.
+	VerifyLogins bool
 
 	// loginMu lets one Login read at a time; cacheMu guards the kept login, which a 401 on any call drops.
 	loginMu         sync.Mutex
@@ -400,7 +403,7 @@ type retryBudgetKey struct{}
 func (c *Client) readLoginOfNewToken(ctx context.Context, token, source string) (string, string, error) {
 	sum := sha256.Sum256([]byte(token))
 	c.cacheMu.Lock()
-	known := c.loginToken == [sha256.Size]byte{} || c.loginToken == sum
+	known := c.loginToken == sum || (c.loginToken == [sha256.Size]byte{} && !c.VerifyLogins)
 	if !known {
 		c.loginRead, c.login, c.loginErr = false, "", nil
 		c.loginGeneration++

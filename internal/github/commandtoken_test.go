@@ -497,3 +497,25 @@ func TestClient_StopsAfterTwoRequestsWhenTheNewTokensViewerIs401Twice(t *testing
 		t.Errorf("requests' Authorization headers (-want +got):\n%s", diff)
 	}
 }
+
+func TestTrust_ExcludesTheAccountAnIdentityFirstPostedWithBeforeItsLoginWasRead(t *testing.T) {
+	// Given trust listing app-a, with an identity client that verifies logins and has read none yet
+	client, clock := rotatingAccountsClient(t)
+	client.VerifyLogins = true
+	trust := github.NewTrust("factory-bot", []string{"app-a"}).WithIdentities(client)
+
+	// When it posts with app-a's tok-1, and trust is resolved once its token_command gives app-b's tok-2
+	if err := client.CreateComment(t.Context(), "acme/widgets", 12, "Looks good"); err != nil {
+		t.Fatalf("CreateComment: %v", err)
+	}
+	clock.now = clock.now.Add(50 * time.Minute)
+	if err := client.CreateComment(t.Context(), "acme/widgets", 12, "Still good"); err != nil {
+		t.Fatalf("second CreateComment: %v", err)
+	}
+	resolved := trust.Resolved(t.Context())
+
+	// Then app-a, the account of its first post, may not start work or approve
+	if resolved.MayStart("app-a") {
+		t.Error(`MayStart("app-a") = true, want false for the account the identity first posted with`)
+	}
+}
