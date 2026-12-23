@@ -200,9 +200,9 @@ type Store interface {
 	CollectSpawns(ctx context.Context, runID int64) (Collected, error)
 	// SetSpawnBranch stores branch as the branch the spawned run runID works on.
 	SetSpawnBranch(ctx context.Context, runID int64, branch string) error
-	// SetReadHead stores head as the PR head commit run runID last read through read_pr.
+	// SetReadHead stores head as the commit run runID last read: its checkout's HEAD or the PR head of a read_pr.
 	SetReadHead(ctx context.Context, runID int64, head string) error
-	// ReadHead returns the PR head commit run runID last read through read_pr, "" while it has read none.
+	// ReadHead returns the commit run runID last read, "" while it has read none.
 	ReadHead(ctx context.Context, runID int64) (string, error)
 }
 
