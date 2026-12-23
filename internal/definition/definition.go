@@ -412,7 +412,11 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 		r.checkSpawns(file, station, factory)
 		r.checkProvider(file, station)
 		r.checkPostsAs(file, station)
-		r.checkPassed(file, station.Next, factory)
+		keys, requires := conditions(station)
+		for i, key := range keys {
+			r.checkPassed(file, key, requires[i], factory)
+		}
+		r.checkSkip(file, station, names, factory.Key)
 		on := station.StartsOn
 		on.Label, on.Schedule = strings.TrimSpace(on.Label), strings.TrimSpace(on.Schedule)
 		if on.Label != "" || on.Schedule != "" || on.Manual {
@@ -437,6 +441,55 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 		r.add(rel+"/factory.yaml", "starts_on", "no station has starts_on, so nothing can start the factory")
 	}
 	r.checkMergeRequires(rel, factory)
+	r.checkSkipCircles(rel, factory)
+}
+
+// checkSkip refuses a skip the engine cannot follow: one without conditions or without a station to lead to.
+func (r *reader) checkSkip(file string, station Station, names map[string]bool, factory string) {
+	skip := station.Skip
+	if skip == nil {
+		return
+	}
+	if when := skip.When; when == nil ||
+		len(when.Approved) == 0 && len(when.Passed) == 0 && !when.ThreadsAnswered && !when.ChecksPassed {
+		r.add(file, "skip.when", "a skip needs when: the conditions under which the station is passed over")
+	}
+	switch {
+	case skip.To == "":
+		r.add(file, "skip.to", "a skip needs to: the station the work item goes on to")
+	case skip.To == "end":
+		r.add(file, "skip.to", "a skip leads to a station, not to end")
+	case !names[skip.To]:
+		r.add(file, "skip.to", fmt.Sprintf("no station %s in factory %s", skip.To, factory))
+	}
+}
+
+// checkSkipCircles refuses skips that lead round in a circle, once on each station file of the circle.
+func (r *reader) checkSkipCircles(rel string, factory Factory) {
+	skipTo := map[string]string{}
+	for _, station := range factory.Stations {
+		if station.Skip != nil && station.Skip.To != "" {
+			skipTo[station.Name] = station.Skip.To
+		}
+	}
+	seen := map[string]bool{}
+	for _, station := range factory.Stations {
+		var path []string
+		for name := station.Name; name != "" && !seen[name]; name = skipTo[name] {
+			if i := slices.Index(path, name); i >= 0 {
+				circle := append(slices.Clone(path[i:]), name)
+				message := "skip leads round in a circle: " + strings.Join(circle, " → ")
+				for _, member := range path[i:] {
+					r.add(rel+"/stations/"+member+".md", "skip.to", message)
+				}
+				break
+			}
+			path = append(path, name)
+		}
+		for _, name := range path {
+			seen[name] = true
+		}
+	}
 }
 
 const (
@@ -494,7 +547,8 @@ func CheckRepos(def Definition, served []string) ProblemErrors {
 }
 
 // CheckIdentities refuses a posts_as naming an identity that is not among identities, the names config.yaml gives, and
-// an approved name of an exit's requires that is neither person nor among identities or outsideReviewers.
+// an approved name of an exit's requires or a skip's when that is neither person nor among identities or
+// outsideReviewers.
 func CheckIdentities(def Definition, identities, outsideReviewers []string) ProblemErrors {
 	var problems ProblemErrors
 	for _, factory := range def.Factories {
@@ -508,7 +562,10 @@ func CheckIdentities(def Definition, identities, outsideReviewers []string) Prob
 						"name: add it to identities in config.yaml", station.Name, factory.Key, station.PostsAs),
 				})
 			}
-			problems = append(problems, checkApprovers(file, station.Next, identities, outsideReviewers)...)
+			keys, requires := conditions(station)
+			for i, key := range keys {
+				problems = append(problems, checkApprovers(file, key, requires[i], identities, outsideReviewers)...)
+			}
 		}
 	}
 	return problems
