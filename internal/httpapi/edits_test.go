@@ -61,13 +61,13 @@ func newEditServer(t *testing.T) editFixture {
 	t.Helper()
 	dir := copyFullExample(t)
 	tempRoot := t.TempDir()
-	holder, err := definition.NewHolder(dir, testWorkItems.Repos, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	holder, err := definition.NewHolder(dir, testWorkItems.Repos, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("NewHolder: %v", err)
 	}
 	workItems := testWorkItems
 	workItems.Definition = holder
-	workItems.Editor = factoryedit.New(dir, testWorkItems.Repos, tempRoot, nil)
+	workItems.Editor = factoryedit.New(dir, testWorkItems.Repos, nil, tempRoot, nil)
 	return editFixture{fixture: newServerWith(t, workItems), dir: dir, tempRoot: tempRoot, definition: holder}
 }
 
@@ -241,6 +241,20 @@ func TestEditFactory_AnswersTheLoadersProblemsWith422AndLeavesEveryDefinitionFil
 			want: []editProblemWire{{
 				File: triagePath, Station: "triage", Key: "starts_on.repos",
 				Message: "repo acme/elsewhere is not served: add it to repos in config.yaml",
+			}},
+		},
+		{
+			name: "a posts_as naming an identity config.yaml does not name",
+			change: func(t *testing.T, dir string) editBody {
+				live := liveFile(t, dir, reviewPath)
+				return editBody{Changes: []fileChange{{
+					Path: reviewPath, Content: strings.Replace(live, "max_visits: 3", "max_visits: 3\nposts_as: vega", 1),
+				}}}
+			},
+			want: []editProblemWire{{
+				File: reviewPath, Station: "review", Key: "posts_as",
+				Message: "station review of factory full posts as identity vega, which config.yaml does not name: " +
+					"add it to identities in config.yaml",
 			}},
 		},
 	}

@@ -515,6 +515,33 @@ func TestLogin_ReadsTheLoginFromViewerOnce(t *testing.T) {
 	}
 }
 
+func TestCurrentLogin_ReadsTheLoginFromGitHubAgainAfterAKeptLogin(t *testing.T) {
+	// Given a client that kept login vega, whose token then belongs to altair
+	var mu sync.Mutex
+	login := "vega"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		_, _ = io.WriteString(w, `{"data":{"viewer":{"login":"`+login+`"}}}`)
+	}))
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+	if _, err := client.Login(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	login = "altair"
+	mu.Unlock()
+
+	// When asking for the current login
+	got := client.CurrentLogin(t.Context())
+
+	// Then it is altair
+	if got != "altair" {
+		t.Errorf("CurrentLogin = %q, want altair", got)
+	}
+}
+
 func TestLogin_A401IsAnUnauthorizedError(t *testing.T) {
 	// Given a fake GitHub that refuses every token
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -913,5 +940,31 @@ func TestTokenTrust_ResolvedReadsTheLoginOnceEvenWhenGitHubCannotBeReached(t *te
 	if mallory || bob || own != "" || !alice {
 		t.Errorf("Trusted(mallory) = %t, Trusted(bob) = %t, TokenLogin = %q, Trusted(alice) = %t; want false, false, "+
 			"\"\", true", mallory, bob, own, alice)
+	}
+}
+
+func TestLogin_ReturnsTheContextsErrorWhileAnotherReadIsWaitedOn(t *testing.T) {
+	// Given a fake GitHub that holds a first login read until the test ends
+	arrived := make(chan struct{})
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(arrived)
+		<-release
+		_, _ = io.WriteString(w, `{"data":{"viewer":{"login":"factory-bot"}}}`)
+	}))
+	defer server.Close()
+	defer close(release)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+	go func() { _, _ = client.Login(context.WithoutCancel(t.Context())) }()
+	<-arrived
+
+	// When a second read asks for the login with a context that is already done
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := client.Login(ctx)
+
+	// Then it returns the context's error without waiting for the first read
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
 	}
 }

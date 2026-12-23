@@ -3,6 +3,7 @@ package github
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,14 +41,23 @@ type Client struct {
 	HTTP *http.Client
 	// Tokens is asked before every request.
 	Tokens TokenSource
+	// Identity, when set, is the config.yaml identity the client sends as. The login of each new token is then read
+	// before anything else is sent with it, the first token too. The first login read is the identity's until the
+	// factory restarts: a token of another login is never sent, as each of an identity's posts must be its own.
+	Identity string
 
-	// loginMu lets one Login read at a time; cacheMu guards the kept login, which a 401 on any call drops.
-	loginMu         sync.Mutex
+	// loginSlot lets one Login read at a time, made on first use under cacheMu; cacheMu guards the kept login, which
+	// a 401 on any call drops.
+	loginSlot       chan struct{}
 	cacheMu         sync.Mutex
 	loginRead       bool
 	login           string
 	loginErr        error
 	loginGeneration uint64
+	// loginToken is the SHA-256 of the token the last kept login was read with; zero before the first.
+	loginToken [sha256.Size]byte
+	// identityLogin is the first login read for Identity, "" before one is read.
+	identityLogin string
 }
 
 type issueWire struct {
@@ -227,7 +238,15 @@ func (c *Client) send(ctx context.Context, method, reqURL string, body, into any
 	var decode func(r io.Reader, path string) error
 	if into != nil {
 		decode = func(r io.Reader, path string) error {
-			if err := json.NewDecoder(r).Decode(into); err != nil {
+			answer, err := io.ReadAll(r)
+			if err == nil && len(bytes.TrimSpace(answer)) == 0 {
+				err = io.EOF
+			}
+			if err != nil {
+				return &BodyReadError{Method: method, Path: path, Err: err}
+			}
+			// Unmarshal, unlike a Decoder, refuses data after the value, as answerWithoutToken does.
+			if err := json.Unmarshal(answer, into); err != nil {
 				var syntax *json.SyntaxError
 				var typeErr *json.UnmarshalTypeError
 				if errors.As(err, &syntax) || errors.As(err, &typeErr) {
@@ -263,11 +282,50 @@ func WithExchangeTimeout(ctx context.Context, d time.Duration) context.Context {
 	return context.WithValue(ctx, exchangeTimeoutKey{}, d)
 }
 
-// request makes the request send describes with accept as its Accept header and hands a successful answer's body to
-// read when it is not nil.
+// request sends once more with a new token after a 401, forgetting each refused token; login reads share that retry.
 func (c *Client) request(ctx context.Context, method, reqURL, accept string, body any,
 	read func(r io.Reader, path string) error,
 ) (string, error) {
+	var encoded []byte
+	if body != nil {
+		var err error
+		if encoded, err = json.Marshal(body); err != nil {
+			return "", fmt.Errorf("encode %s %s: %w", method, reqURL, err)
+		}
+	}
+	retries, nested := ctx.Value(retryBudgetKey{}).(*int)
+	if !nested {
+		retries = new(int)
+		*retries = 1
+		ctx = context.WithValue(ctx, retryBudgetKey{}, retries)
+	}
+	forgetting, forgets := c.Tokens.(ForgettingTokenSource)
+	for {
+		link, sent, err := c.exchange(ctx, method, reqURL, accept, encoded, read)
+		var unauthorized *UnauthorizedError
+		if !forgets || !errors.As(err, &unauthorized) {
+			return link, err
+		}
+		// Forgotten even when no retry is left, so the next call does not send a token GitHub refused.
+		forgetting.Forget(sent)
+		if *retries == 0 {
+			return link, err
+		}
+		*retries--
+	}
+}
+
+// exchange is one HTTP exchange of request, with encoded as the JSON body when it is not nil, and answers the token it
+// sent. The token goes only into the Authorization header, which no error holds.
+func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, encoded []byte,
+	read func(r io.Reader, path string) error,
+) (link, token string, err error) {
+	var path string
+	defer func() {
+		if err != nil {
+			err = tokenFree(err, method, path, token)
+		}
+	}()
 	if d, ok := ctx.Value(exchangeTimeoutKey{}).(time.Duration); ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, d)
@@ -275,24 +333,30 @@ func (c *Client) request(ctx context.Context, method, reqURL, accept string, bod
 	}
 	token, source, err := c.token(ctx)
 	if err != nil {
-		return "", err
+		return "", token, err
+	}
+	if sent, ok := ctx.Value(loginReadKey{}).(*[sha256.Size]byte); ok {
+		*sent = sha256.Sum256([]byte(token))
+	} else if token, source, err = c.readLoginOfNewToken(ctx, token, source); err != nil {
+		return "", token, err
+	}
+	if urlHoldsToken(reqURL, token) {
+		// The URL goes into errors and logs, and a next-page link GitHub sent may hold the token, even percent-encoded.
+		return "", token, fmt.Errorf("%s: refused a request whose URL may hold the token", method)
 	}
 	var reqBody io.Reader
-	if body != nil {
-		encoded, err := json.Marshal(body)
-		if err != nil {
-			return "", fmt.Errorf("encode %s %s: %w", method, reqURL, err)
-		}
+	if encoded != nil {
 		reqBody = bytes.NewReader(encoded)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, reqURL, reqBody)
 	if err != nil {
-		return "", err
+		return "", token, err
 	}
+	path = req.URL.Path
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", accept)
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	if body != nil {
+	if encoded != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	httpClient := c.HTTP
@@ -301,29 +365,116 @@ func (c *Client) request(ctx context.Context, method, reqURL, accept string, bod
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return "", err
+		return "", token, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusCreated, http.StatusNoContent:
 	default:
-		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		detail := refusalDetail(resp.Body, token)
 		if resp.StatusCode == http.StatusUnauthorized {
 			c.forgetLogin()
-			return "", &UnauthorizedError{Source: source, Detail: strings.TrimSpace(string(detail))}
+			return "", token, &UnauthorizedError{Source: source, Detail: detail}
 		}
-		return "", &StatusError{
-			Method: method, Path: req.URL.Path, Code: resp.StatusCode, Status: resp.Status,
-			Detail: strings.TrimSpace(string(detail)),
+		return "", token, &StatusError{
+			Method: method, Path: req.URL.Path, Code: resp.StatusCode, Status: withoutToken(resp.Status, token),
+			Detail: detail,
 		}
 	}
 	if read == nil || resp.StatusCode == http.StatusNoContent {
-		return resp.Header.Get("Link"), nil
+		return withoutToken(resp.Header.Get("Link"), token), token, nil
 	}
-	if err := read(resp.Body, req.URL.Path); err != nil {
-		return "", err
+	answer, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", token, &BodyReadError{Method: method, Path: req.URL.Path, Err: err}
 	}
-	return resp.Header.Get("Link"), nil
+	if err := read(bytes.NewReader(answerWithoutToken(answer, token)), req.URL.Path); err != nil {
+		return "", token, err
+	}
+	return withoutToken(resp.Header.Get("Link"), token), token, nil
+}
+
+// loginReadKey marks the context of a login read; its value is where the read's exchange puts the SHA-256 of the token
+// it sent.
+type loginReadKey struct{}
+
+// retryBudgetKey holds, in the context of a request, how many more times a 401 may be answered by sending again.
+type retryBudgetKey struct{}
+
+// readLoginOfNewToken reads the login of an identity's token from GitHub when it is another token than the kept login
+// was read with, before anything is sent with it: a token_command may give another account's token without any 401. It
+// answers the token to send, the one whose login was read, which is a refetched one when GitHub refused token, and
+// fails when no login could be read or the login is not the identity's.
+func (c *Client) readLoginOfNewToken(ctx context.Context, token, source string) (string, string, error) {
+	if c.Identity == "" {
+		return token, source, nil
+	}
+	sum := sha256.Sum256([]byte(token))
+	c.cacheMu.Lock()
+	known := c.loginToken == sum
+	if !known {
+		c.loginRead, c.login, c.loginErr = false, "", nil
+		c.loginGeneration++
+	}
+	c.cacheMu.Unlock()
+	if known {
+		return token, source, nil
+	}
+	if _, err := c.Login(ctx); err != nil {
+		var changed *AccountChangedError
+		if errors.As(err, &changed) {
+			return token, source, changed
+		}
+		return token, source, fmt.Errorf("read the login of a new token before sending with it: %w", err)
+	}
+	c.cacheMu.Lock()
+	read := c.loginToken
+	c.cacheMu.Unlock()
+	if read == sum {
+		return token, source, nil
+	}
+	token, source, err := c.token(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	if sha256.Sum256([]byte(token)) != read {
+		return token, source, errors.New("the token changed while its login was read; nothing was sent")
+	}
+	return token, source, nil
+}
+
+// answerWithoutToken is answer with token taken out, as a GraphQL answer's error messages may echo the request's
+// Authorization header and those messages go into errors. No real answer holds the token. A JSON answer that holds it
+// once escapes such as \u005f are undone is written again first; any other answer is kept as GitHub sent it.
+func answerWithoutToken(answer []byte, token string) []byte {
+	if len(token) < minRedactedToken {
+		return answer
+	}
+	if plain, ok := jsonWithoutEscapes(answer); ok && bytes.Contains(plain, []byte(token)) {
+		answer = plain
+	}
+	return bytes.ReplaceAll(answer, []byte(token), []byte("[token]"))
+}
+
+// jsonWithoutEscapes is answer, one JSON value, decoded and encoded again with its numbers kept as written, so that
+// every character a token may hold is written as itself; false when answer is not one JSON value.
+func jsonWithoutEscapes(answer []byte) ([]byte, bool) {
+	dec := json.NewDecoder(bytes.NewReader(answer))
+	dec.UseNumber()
+	var value any
+	if err := dec.Decode(&value); err != nil {
+		return nil, false
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, false
+	}
+	var plain bytes.Buffer
+	enc := json.NewEncoder(&plain)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(value); err != nil {
+		return nil, false
+	}
+	return plain.Bytes(), true
 }
 
 var nextRel = regexp.MustCompile(`<([^>]+)>\s*;\s*rel="next"`)
@@ -335,4 +486,146 @@ func nextLink(header string) string {
 		}
 	}
 	return ""
+}
+
+const refusalDetailBytes = 512
+
+const jsonEscapeBytes = 6
+
+var jsonEscape = regexp.MustCompile(`\\u[0-9a-fA-F]{4}|\\["\\/]`)
+
+// withoutJSONEscapes is text with each JSON escape of one character written as that character, so that a token a
+// refusal's JSON body echoes escaped is found by a plain search; other text is kept as GitHub sent it.
+func withoutJSONEscapes(text string) string {
+	return jsonEscape.ReplaceAllStringFunc(text, func(escape string) string {
+		if escape[1] != 'u' {
+			return escape[1:]
+		}
+		r, _ := strconv.ParseInt(escape[2:], 16, 32)
+		return string(rune(int32(r)))
+	})
+}
+
+// urlHoldsToken reports whether rawURL may hold token: as written, once percent-decoded, or when it does not decode.
+func urlHoldsToken(rawURL, token string) bool {
+	if len(token) < minRedactedToken {
+		return false
+	}
+	// A URL that does not decode whole counts as holding it: net/http may still decode a part of it, such as the path.
+	decoded, err := url.PathUnescape(rawURL)
+	return err != nil || strings.Contains(rawURL, token) || strings.Contains(decoded, token)
+}
+
+// tokenFree is err, or when its text may hold token, such as a header or trailer GitHub sent that the HTTP client
+// quotes, an error of the same kind that holds none of err's text: a *BodyReadError, *url.Error, *StatusError or
+// *UnauthorizedError stays one, and the cause it wraps still answers errors.Is for the context's and io's end errors
+// and Timeout, so callers tell what failed as before.
+func tokenFree(err error, method, path, token string) error {
+	if len(token) < minRedactedToken {
+		return err
+	}
+	text := err.Error()
+	if !strings.Contains(text, token) && !strings.Contains(percentDecoded(text), token) {
+		return err
+	}
+	cause := leftOutCause(err)
+	var bodyErr *BodyReadError
+	var urlErr *url.Error
+	var status *StatusError
+	var unauthorized *UnauthorizedError
+	switch {
+	case errors.As(err, &bodyErr):
+		return &BodyReadError{Method: method, Path: path, Err: cause}
+	case errors.As(err, &urlErr):
+		return &url.Error{Op: urlErr.Op, URL: path, Err: cause}
+	case errors.As(err, &status):
+		return &StatusError{
+			Method: method, Path: path, Code: status.Code,
+			Status: fmt.Sprintf("%d %s", status.Code, http.StatusText(status.Code)), Detail: cause.Error(),
+		}
+	case errors.As(err, &unauthorized):
+		return &UnauthorizedError{Source: unauthorized.Source, Detail: cause.Error()}
+	}
+	return fmt.Errorf("%s %s: %w", method, path, cause)
+}
+
+// leftOutError stands for an error whose text was left out because it may hold the token. It is the end errors and
+// the timeout the left-out error was, so errors.Is and a Timeout check still see them.
+type leftOutError struct {
+	ends    []error
+	timeout bool
+}
+
+func leftOutCause(err error) *leftOutError {
+	cause := &leftOutError{}
+	for _, end := range []error{context.Canceled, context.DeadlineExceeded, io.EOF, io.ErrUnexpectedEOF} {
+		if errors.Is(err, end) {
+			cause.ends = append(cause.ends, end)
+		}
+	}
+	var timeout interface{ Timeout() bool }
+	cause.timeout = errors.As(err, &timeout) && timeout.Timeout()
+	return cause
+}
+
+func (e *leftOutError) Error() string {
+	return "GitHub could not be read; the error is left out, as it may hold the token"
+}
+
+func (e *leftOutError) Is(target error) bool { return slices.Contains(e.ends, target) }
+
+func (e *leftOutError) Timeout() bool { return e.timeout }
+
+// percentDecoded is text with each valid %XX escape decoded and every other byte kept, unlike url.PathUnescape, which
+// gives up on the first escape that is not valid.
+func percentDecoded(text string) string {
+	var out strings.Builder
+	for i := 0; i < len(text); i++ {
+		if text[i] == '%' && i+2 < len(text) {
+			if b, err := strconv.ParseUint(text[i+1:i+3], 16, 8); err == nil {
+				out.WriteByte(byte(b))
+				i += 2
+				continue
+			}
+		}
+		out.WriteByte(text[i])
+	}
+	return out.String()
+}
+
+// withoutToken is text with token taken out, such as a status line's reason phrase that echoes it.
+func withoutToken(text, token string) string {
+	if len(token) < minRedactedToken {
+		return text
+	}
+	return strings.ReplaceAll(text, token, "[token]")
+}
+
+// minRedactedToken is shorter than any real GitHub token: taking a shorter one out would only cut letters out of words.
+const minRedactedToken = 8
+
+// refusalDetail is the start of a refused request's body with token taken out, as a proxy or server may echo the
+// Authorization header back. A token across the cut is kept whole so that it is taken out too.
+func refusalDetail(body io.Reader, token string) string {
+	if len(token) < minRedactedToken {
+		token = ""
+	}
+	// An escape such as \u005f takes up to 6 bytes a character, so an escaped cut and token are still read whole.
+	raw, _ := io.ReadAll(io.LimitReader(body, int64(jsonEscapeBytes*(refusalDetailBytes+len(token)))))
+	text := withoutJSONEscapes(string(raw))
+	end := min(len(text), refusalDetailBytes)
+	if token != "" {
+		for from := 0; ; {
+			at := strings.Index(text[from:], token)
+			if at < 0 || from+at >= end {
+				break
+			}
+			end = max(end, from+at+len(token))
+			from += at + len(token)
+		}
+		text = strings.ReplaceAll(text[:end], token, "[token]")
+	} else {
+		text = text[:end]
+	}
+	return strings.TrimSpace(strings.ToValidUTF8(text, ""))
 }

@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -281,5 +282,67 @@ func TestPollOnce_LogsASkippedIssueAgainWhenItsLabelSetChangesFromAbToAAndB(t *t
 	// Then the skip was logged twice: once per label set
 	if got := strings.Count(f.logs.String(), "login=mallory"); got != 2 {
 		t.Errorf("skip log lines = %d in %q, want 2", got, f.logs.String())
+	}
+}
+
+func TestPollOnce_AdmitsNoIssueWhoseStartingLabelAnIdentityAddedEvenWhenItsLoginIsListed(t *testing.T) {
+	// Given trusted logins alice and reviewer-bot, reviewer-bot also an identity's login, #7's ready added by
+	// reviewer-bot and #8's ready added by alice
+	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {
+		{number: 7, labels: []string{"factory:g", "ready"}, addedBy: map[string]string{"factory:g": "alice", "ready": "reviewer-bot"}},
+		{number: 8, labels: []string{"factory:g", "ready"}, addedBy: map[string]string{"factory:g": "alice", "ready": "alice"}},
+	}}})
+	f.poller.Trust = github.NewTrust(botLogin, []string{"alice", "reviewer-bot"}).WithIdentityLogins("Reviewer-Bot")
+
+	// When polling once
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then only #8, labelled by the person, is admitted
+	if diff := cmp.Diff([]int{8}, f.issues(t)); diff != "" {
+		t.Errorf("admitted issues (-want +got):\n%s", diff)
+	}
+}
+
+// downThenUpViewer answers GraphQL's viewer 503 while down is set, and reviewer-bot after.
+type downThenUpViewer struct{ down atomic.Bool }
+
+func (v *downThenUpViewer) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+	if v.down.Load() {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	_, _ = w.Write([]byte(`{"data":{"viewer":{"login":"reviewer-bot"}}}`))
+}
+
+func TestPollOnce_AdmitsAPersonsIssueOnTheNextPassOnceAnIdentitysLoginReadsAgainAfterA503(t *testing.T) {
+	// Given #8 labelled by trusted alice, and an identity whose login GitHub answers 503 for in the first pass only
+	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {
+		{number: 8, labels: []string{"factory:g", "ready"}, addedBy: map[string]string{"factory:g": "alice", "ready": "alice"}},
+	}}})
+	viewer := &downThenUpViewer{}
+	viewer.down.Store(true)
+	server := httptest.NewServer(viewer)
+	t.Cleanup(server.Close)
+	identity := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t2")}
+	f.poller.Trust = github.NewTrust(botLogin, []string{"alice"}).WithIdentities(identity)
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	admittedWhileDown := f.issues(t)
+
+	// When GitHub answers the identity's login again and polling once more
+	viewer.down.Store(false)
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then #8 waited while the login was unknown and is admitted on the second pass
+	if len(admittedWhileDown) != 0 {
+		t.Errorf("admitted while the login was unknown = %v, want none", admittedWhileDown)
+	}
+	if diff := cmp.Diff([]int{8}, f.issues(t)); diff != "" {
+		t.Errorf("admitted issues (-want +got):\n%s", diff)
 	}
 }

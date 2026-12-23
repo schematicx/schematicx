@@ -1,8 +1,8 @@
 // Package config reads and writes the home's config.yaml: the repositories to work on, the definition folder, the
 // address to listen on, how long sessions last, how many agents run at once, the hosts fetch_design may download
 // design files from (design_hosts) and the GitHub logins, besides the token's own, whose labels start work
-// (trusted_logins), the repositories whose pull requests the factory may merge (may_merge) and the zone schedules run
-// in (schedule_zone).
+// (trusted_logins), the repositories whose pull requests the factory may merge (may_merge), the zone schedules run
+// in (schedule_zone) and the GitHub identities stations may post as (identities).
 package config
 
 import (
@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -44,6 +46,16 @@ type Config struct {
 	CodexCommand string `yaml:"codex_command,omitempty"`
 	// ScheduleZone is the IANA zone every starts_on schedule of the server runs in; DefaultScheduleZone when left out.
 	ScheduleZone string `yaml:"schedule_zone,omitempty"`
+	// Identities are the GitHub identities a station's posts_as may name, by name.
+	Identities map[string]Identity `yaml:"identities,omitempty"`
+}
+
+// Identity is a GitHub identity the factory may post as, holding exactly one of its two token sources.
+type Identity struct {
+	// TokenEnv names the environment variable holding the identity's token.
+	TokenEnv string `yaml:"token_env,omitempty"`
+	// TokenCommand is a program and its arguments whose output is the identity's token.
+	TokenCommand []string `yaml:"token_command,omitempty"`
 }
 
 // ScheduleLocation is the zone named by ScheduleZone, UTC when it is empty or names no zone.
@@ -104,16 +116,23 @@ func writeAndClose(f *os.File, data []byte) error {
 
 // fileConfig is Config as decoded from the file, keeping the numbers raw so a missing key differs from 0.
 type fileConfig struct {
-	Repos           []Repo    `yaml:"repos"`
-	Definition      string    `yaml:"definition"`
-	Listen          string    `yaml:"listen"`
-	SessionIdleDays yaml.Node `yaml:"session_idle_days"`
-	MaxWorking      yaml.Node `yaml:"max_working"`
-	DesignHosts     []string  `yaml:"design_hosts"`
-	TrustedLogins   yaml.Node `yaml:"trusted_logins"`
-	MayMerge        yaml.Node `yaml:"may_merge"`
-	CodexCommand    string    `yaml:"codex_command"`
-	ScheduleZone    string    `yaml:"schedule_zone"`
+	Repos           []Repo                  `yaml:"repos"`
+	Definition      string                  `yaml:"definition"`
+	Listen          string                  `yaml:"listen"`
+	SessionIdleDays yaml.Node               `yaml:"session_idle_days"`
+	MaxWorking      yaml.Node               `yaml:"max_working"`
+	DesignHosts     []string                `yaml:"design_hosts"`
+	TrustedLogins   yaml.Node               `yaml:"trusted_logins"`
+	MayMerge        yaml.Node               `yaml:"may_merge"`
+	CodexCommand    string                  `yaml:"codex_command"`
+	ScheduleZone    string                  `yaml:"schedule_zone"`
+	Identities      map[string]fileIdentity `yaml:"identities"`
+}
+
+// fileIdentity is Identity as decoded from the file, keeping token_command raw so an empty list differs from none.
+type fileIdentity struct {
+	TokenEnv     string    `yaml:"token_env"`
+	TokenCommand yaml.Node `yaml:"token_command"`
 }
 
 // Load reads the config at path, rejecting unknown keys. It fills DefaultListen where listen is left out, and where
@@ -163,7 +182,37 @@ func Load(path string) (Config, error) {
 	if _, err := time.LoadLocation(c.ScheduleZone); err != nil {
 		return Config{}, fmt.Errorf("read config %s: schedule_zone %q is not an IANA time zone: %w", path, c.ScheduleZone, err)
 	}
+	c.Identities, err = identities(f.Identities)
+	if err != nil {
+		return Config{}, fmt.Errorf("read config %s: %w", path, err)
+	}
 	return c, nil
+}
+
+// identities checks that each identity has exactly one token source, giving nil when there are none.
+func identities(file map[string]fileIdentity) (map[string]Identity, error) {
+	if len(file) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]Identity, len(file))
+	for _, name := range slices.Sorted(maps.Keys(file)) {
+		f := file[name]
+		command, err := stringList(f.TokenCommand, "identity "+name+": token_command")
+		if err != nil {
+			return nil, err
+		}
+		hasCommand := f.TokenCommand.Kind != 0
+		switch {
+		case hasCommand && len(command) == 0:
+			return nil, fmt.Errorf("identity %s: token_command is an empty list; name the program to run", name)
+		case f.TokenEnv != "" && hasCommand:
+			return nil, fmt.Errorf("identity %s has both token_env and token_command; give only one", name)
+		case f.TokenEnv == "" && !hasCommand:
+			return nil, fmt.Errorf("identity %s has neither token_env nor token_command; give one", name)
+		}
+		out[name] = Identity{TokenEnv: f.TokenEnv, TokenCommand: command}
+	}
+	return out, nil
 }
 
 // stringList decodes the value of key as a list of strings, giving nil when the key is missing.

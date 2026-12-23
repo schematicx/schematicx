@@ -56,6 +56,68 @@ Schematicx never handles provider credentials:
 - A new provider adds one page under [docs/providers/](providers/README.md), the way [claude.md](providers/claude.md)
   does, and a link to that page in [docs/providers/README.md](providers/README.md).
 
+## Identities
+
+Everything the factory posts on GitHub comes from the main token, unless a station's `posts_as` names an identity.
+The home's `config.yaml` names each identity and where its token comes from:
+
+```yaml
+# config.yaml
+identities:
+  altair:
+    token_env: ALTAIR_GITHUB_TOKEN
+  vega:
+    token_env: VEGA_GITHUB_TOKEN
+```
+
+`token_env` is the environment variable that holds the identity's token, read at each request and trimmed; an unset
+or blank variable fails the request naming the variable. An identity gives exactly one token source: `config.yaml`
+is refused naming the identity when it gives both `token_env` and `token_command`, or neither, and when
+`token_command` is an empty list.
+
+`token_command` is a program and its arguments, such as `[mint-token, polaris]` for an app installation token. The
+engine runs the program itself, without a shell, so `$X`, `;` and quotes reach it as plain text. Its standard output,
+trimmed, is the token; empty output fails the request. The token is kept for 50 minutes, as an installation token
+lasts an hour, and the program runs again for the first request after that. When GitHub answers 401, the kept token
+that request sent is dropped, the program runs again and the request is sent once more; a second 401 fails the
+request, and a late 401 for an older token keeps a newer one. A failed run fails the request naming the program and
+its exit status, never its output, as either stream may hold a token.
+
+An identity's account doesn't change while the factory runs: the first login read for it is its login until the
+factory restarts. Before anything is sent with an identity's token other than the one its login was read with, its
+first token included, the engine reads that token's login from GitHub, and the request fails when the login cannot be
+read. That read shares the request's one retry after a 401, and the request is sent with the token whose login it
+read. A new token of the same login is used. A new token of another login sends nothing, for reads and posts alike,
+and after a 401 too: the request fails with an error that names the identity and both logins and says that the
+factory needs a restart, and the other login is not taken as the identity's.
+The token never appears in a log, a history entry or an error, even when an answer from GitHub echoes it.
+
+An agent never gets an identity's token, as the engine posts for it: every identity's `token_env` variable is taken
+out of the environment of each claude and codex the engine starts, at every station, whether it has `posts_as` or not,
+and of the claude that writes a pull request's summary. The main token's variable, `GITHUB_TOKEN`, is not taken out.
+
+A station with `posts_as: altair` posts its `comment_pr` comments with altair's token, and `answer_thread` replies in
+and resolves review threads with it too, telling its own earlier answer by altair's login. Everything else it does keeps the main token: reading the pull request and its review threads, opening, pushing
+and merging it, labels, issues and sub-issues. A station without `posts_as` posts with the main token. `start` refuses a definition whose
+`posts_as` names an identity `config.yaml` does not have, and a reload with one keeps the last good definition; `check
+--home` and a factory edit refuse it too.
+
+The engine tells an identity's comments, threads and reviews apart by its login, which `start` reads from GitHub as
+it reads the main token's. An identity's login must differ, ignoring case, from the main login and from every other
+identity's: `start` refuses one that repeats either, naming the identities and the login. It also refuses an identity
+whose token GitHub answers 401, naming the identity and never the token. When GitHub cannot be reached, `start` warns
+on stderr and keeps running; the check runs again after each poll until every login is known, and a repeat found then
+ends the engine with the same refusal. Until the check has passed, no label starts work, no approval meets
+`person_approval`, and `comment_pr` and `answer_thread` refuse to post as an identity, so an agent calls them again
+later; runs that post with the main token go on.
+
+An identity is read like a trusted login but is not a person. Its comments show in `read_pr`, and a review thread
+whose last comment is an identity's unmarked comment needs an answer. A label it adds starts no work and its approval
+never meets `person_approval`, even when its login is also in `trusted_logins`. While an identity's login can't be
+read, no label starts work and no approval meets `person_approval`, since any trusted login may be that identity's;
+the login is read again at each poll, and both work again once it is. A marked comment posted as an identity is the factory's
+own, like one posted with the main token, so it asks for no answer.
+
 ## Running a codex station
 
 A station with `provider: codex` runs OpenAI's Codex CLI instead of `claude`, read-only. There is no fallback: when

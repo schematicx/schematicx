@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 )
@@ -191,12 +192,12 @@ func codexArgs(mcpURL string, limit time.Duration, model, thread string) []strin
 	return append(args, "-")
 }
 
-// withoutEnv is env without the variable name. codex prefers an API key in its environment over the login of
-// `codex login`, which is what a codex station runs on.
-func withoutEnv(env []string, name string) []string {
+// withoutEnv is env without the variables names.
+func withoutEnv(env []string, names ...string) []string {
 	kept := make([]string, 0, len(env))
 	for _, kv := range env {
-		if !strings.HasPrefix(kv, name+"=") {
+		name, _, _ := strings.Cut(kv, "=")
+		if !slices.Contains(names, name) {
 			kept = append(kept, kv)
 		}
 	}

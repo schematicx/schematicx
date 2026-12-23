@@ -280,6 +280,27 @@ func TestReadPR_SaysHowManyCommentsOfALongThreadItSkipped(t *testing.T) {
 	}
 }
 
+func TestReadPR_ShowsAThreadCommentByAnIdentitysLogin(t *testing.T) {
+	// Given a PR whose thread has a comment by reviewer-bot, an identity's login that is not listed as trusted
+	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer(
+		`{"author":{"login":"reviewer-bot"},"body":"Check the nil case."}`,
+	)})
+	f.runner.Trust = github.NewTrust("", []string{"alice"}).WithIdentityLogins("reviewer-bot")
+
+	// When the agent opens the PR and calls read_pr
+	answer := readPRRun(t, f, openPRScript(t), "{}")
+
+	// Then the answer shows reviewer-bot's comment
+	if answer.IsError {
+		t.Fatalf("answer = %+v, want the PR's reading", answer)
+	}
+	for _, want := range []string{"reviewer-bot", "Check the nil case."} {
+		if !strings.Contains(answer.Content[0].Text, want) {
+			t.Errorf("answer %q does not contain %q", answer.Content[0].Text, want)
+		}
+	}
+}
+
 func TestReadPR_NamesThePRsHeadCommit(t *testing.T) {
 	// Given a PR at head abc123
 	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer()})

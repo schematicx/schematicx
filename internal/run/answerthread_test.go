@@ -29,6 +29,9 @@ type answerThreadGitHub struct {
 	failResolve bool
 	// viewer is the token's login GitHub answers, and the author of each reply; "" answers factory-bot.
 	viewer string
+	// viewers is the login answered, and authoring replies, for a request with that Authorization header, over viewer;
+	// "" answers the viewer read with a GraphQL error.
+	viewers map[string]string
 	// afterReply is a comment added to a thread right after a reply to it, as a reviewer's reply arriving then.
 	afterReply map[string]any
 	// afterRead is a comment added to PRRT_2 once a read of the threads is answered, as a reviewer's reply then.
@@ -39,6 +42,8 @@ type answerThreadGitHub struct {
 	replies  []answerReply
 	resolves []string
 	comments []string
+	// auths is the Authorization header of each GraphQL request by its operation: reply, resolve, viewer or threads.
+	auths map[string][]string
 }
 
 type answerThread struct {
@@ -89,33 +94,56 @@ func (g *answerThreadGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			} `json:"variables"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
+		auth := r.Header.Get("Authorization")
 		if strings.Contains(in.Query, "addPullRequestReviewThreadReply") {
-			g.reply(w, in.Variables.Thread, in.Variables.Body)
+			g.recordAuth("reply", auth)
+			g.reply(w, in.Variables.Thread, in.Variables.Body, g.author(auth))
 			return
 		}
 		if strings.Contains(in.Query, "viewer") {
-			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"viewer": map[string]any{
-				"login": g.author(),
-			}}})
+			g.recordAuth("viewer", auth)
+			if login := g.author(auth); login != "" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"viewer": map[string]any{
+					"login": login,
+				}}})
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":null,"errors":[{"message":"Something went wrong"}]}`))
 			return
 		}
 		if strings.Contains(in.Query, "resolveReviewThread") {
+			g.recordAuth("resolve", auth)
 			g.resolve(w, in.Variables.Thread)
 			return
 		}
+		g.recordAuth("threads", auth)
 		g.writeThreads(w, in.Variables.Number)
 	default:
 		http.NotFound(w, r)
 	}
 }
 
-func (g *answerThreadGitHub) reply(w http.ResponseWriter, threadID, body string) {
+func (g *answerThreadGitHub) recordAuth(operation, auth string) {
+	if g.auths == nil {
+		g.auths = map[string][]string{}
+	}
+	g.auths[operation] = append(g.auths[operation], auth)
+}
+
+// authsOf is the Authorization header of each GraphQL request for operation, in order.
+func (g *answerThreadGitHub) authsOf(operation string) []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]string(nil), g.auths[operation]...)
+}
+
+func (g *answerThreadGitHub) reply(w http.ResponseWriter, threadID, body, author string) {
 	for number, threads := range g.threads {
 		for i, t := range threads {
 			if t.id == threadID {
 				thread := &g.threads[number][i]
 				thread.comments = append(thread.comments, map[string]any{
-					"id": "R", "author": map[string]any{"login": g.author()}, "body": body,
+					"id": "R", "author": map[string]any{"login": author}, "body": body,
 				})
 				g.replies = append(g.replies, answerReply{Thread: threadID, Body: body})
 				if g.afterReply != nil {
@@ -130,7 +158,10 @@ func (g *answerThreadGitHub) reply(w http.ResponseWriter, threadID, body string)
 	_, _ = w.Write([]byte(`{"data":null,"errors":[{"message":"Could not resolve to a node"}]}`))
 }
 
-func (g *answerThreadGitHub) author() string {
+func (g *answerThreadGitHub) author(auth string) string {
+	if login, ok := g.viewers[auth]; ok {
+		return login
+	}
 	if g.viewer == "" {
 		return "factory-bot"
 	}

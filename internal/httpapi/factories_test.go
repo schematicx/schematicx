@@ -84,7 +84,7 @@ func newFactoriesServer(t *testing.T) fixture {
 	}
 	workItems := testWorkItems
 	workItems.Definition = definition.Fixed(definition.Definition{Factories: append(def.Factories, assembly)})
-	workItems.Editor = factoryedit.New(copyFullExample(t), nil, "", nil)
+	workItems.Editor = factoryedit.New(copyFullExample(t), nil, nil, "", nil)
 	return newServerWith(t, workItems)
 }
 
@@ -141,7 +141,7 @@ func TestListFactories_NamesEachFactorysStationsWithTheirKindInDefinitionOrder(t
 	}
 	workItems := testWorkItems
 	workItems.Definition = definition.Fixed(definition.Definition{Factories: []definition.Factory{shop}})
-	workItems.Editor = factoryedit.New(copyFullExample(t), nil, "", nil)
+	workItems.Editor = factoryedit.New(copyFullExample(t), nil, nil, "", nil)
 	f := newServerWith(t, workItems)
 
 	// When getting the factories

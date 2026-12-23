@@ -51,6 +51,32 @@ type Pulls interface {
 	ResolveReviewThread(ctx context.Context, threadID string) error
 }
 
+// Poster posts on GitHub as one identity; *github.Client is one.
+type Poster interface {
+	// CreateComment posts body as a comment on issue or PR number in repo.
+	CreateComment(ctx context.Context, repo string, number int, body string) error
+	// ReplyToReviewThread posts body as a reply inside the review thread whose node id is threadID.
+	ReplyToReviewThread(ctx context.Context, threadID, body string) error
+	// ResolveReviewThread marks the review thread whose node id is threadID as resolved.
+	ResolveReviewThread(ctx context.Context, threadID string) error
+}
+
+// Identity is a config.yaml identity a station's posts_as may name: it posts with its own token; *github.Client is one.
+type Identity interface {
+	Poster
+	// IdentityLogin returns the identity's login, which stays the same while the factory runs; "" while it is unknown.
+	IdentityLogin(ctx context.Context) string
+}
+
+// poster is who posts the run's comments: the identity its station's posts_as names, else Pulls with the main token.
+func (s ToolSet) poster() (Poster, bool) {
+	if s.station.PostsAs == "" {
+		return s.runner.Pulls, true
+	}
+	poster, ok := s.runner.Posters[s.station.PostsAs]
+	return poster, ok
+}
+
 // SubIssues files and lists the sub-issues of an issue on GitHub; *github.Client is one.
 type SubIssues interface {
 	// CreateIssue opens an issue in repo (owner/repo) and answers its number and id.
@@ -407,6 +433,13 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	if s.runner.Pulls == nil {
 		return refused("comment_pr cannot reach GitHub: no GitHub client is set up."), nil
 	}
+	poster, ok := s.poster()
+	if !ok {
+		return refused(fmt.Sprintf("comment_pr cannot post as %s: no such identity is set up.", s.station.PostsAs)), nil
+	}
+	if s.identityUnchecked() {
+		return refused(fmt.Sprintf("comment_pr cannot post as %s yet: %s", s.station.PostsAs, uncheckedIdentities)), nil
+	}
 	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
 	if err != nil {
 		return ToolResult{}, err
@@ -426,7 +459,7 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	}
 	// A comment GitHub may already hold must reach the history even when the agent's call is canceled meanwhile.
 	ctx = context.WithoutCancel(ctx)
-	if err := s.runner.Pulls.CreateComment(ctx, s.run.Repo, number, in.Text); err != nil {
+	if err := poster.CreateComment(ctx, s.run.Repo, number, in.Text); err != nil {
 		return refused("comment_pr could not reach GitHub: " + firstLine(err.Error(), err)), nil
 	}
 	at := s.runner.now()
@@ -525,17 +558,25 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	}
 	body := in.Text + "\n\n" + marker
 	// Read before a first answer too: the kept login is what merge_pr and the hold for approval tell its answer by.
-	login := s.currentLogin(ctx)
+	poster, login, whose, ok := s.answerer(ctx)
+	if !ok {
+		return refused(fmt.Sprintf("answer_thread cannot post as %s: no such identity is set up.",
+			s.station.PostsAs)), nil
+	}
+	if s.identityUnchecked() {
+		return refused(fmt.Sprintf("answer_thread cannot post as %s yet: %s", s.station.PostsAs,
+			uncheckedIdentities)), nil
+	}
 	answered, last, known := alreadyAnswered(thread, body, login)
 	if !known {
-		return refused(fmt.Sprintf("answer_thread could not read the token's login from GitHub, so it cannot tell "+
+		return refused(fmt.Sprintf("answer_thread could not read %s login from GitHub, so it cannot tell "+
 			"whether the last comment of the review thread on %s is its own answer; call it again later.",
-			threadPlace(thread))), nil
+			whose, threadPlace(thread))), nil
 	}
 	if in.Resolve && login == "" {
-		return refused(fmt.Sprintf("answer_thread could not read the token's login from GitHub, so it cannot tell "+
+		return refused(fmt.Sprintf("answer_thread could not read %s login from GitHub, so it cannot tell "+
 			"whether the review thread on %s ends with its own answer before resolving it; nothing was posted, call it "+
-			"again later.", threadPlace(thread))), nil
+			"again later.", whose, threadPlace(thread))), nil
 	}
 	data := CommentData{PR: number, Text: in.Text, Thread: threadPlace(thread), ThreadID: thread.ID}
 	if !answered && len(thread.Comments) >= github.ReviewThreadMaxComments {
@@ -546,7 +587,7 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	if !answered {
 		// A reply GitHub may already hold must reach the history even when the agent's call is canceled meanwhile.
 		ctx = context.WithoutCancel(ctx)
-		if err := s.runner.Pulls.ReplyToReviewThread(ctx, thread.ID, body); err != nil {
+		if err := poster.ReplyToReviewThread(ctx, thread.ID, body); err != nil {
 			return refused("answer_thread could not reach GitHub: " + firstLine(err.Error(), err)), nil
 		}
 	}
@@ -577,7 +618,7 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	}
 	thread = again[i]
 	if !thread.Resolved {
-		if err := s.runner.Pulls.ResolveReviewThread(ctx, thread.ID); err != nil {
+		if err := poster.ResolveReviewThread(ctx, thread.ID); err != nil {
 			return refused(fmt.Sprintf("answer_thread posted the answer in the review thread on %s, but could not "+
 				"resolve it: %s", threadPlace(thread), firstLine(err.Error(), err))), nil
 		}
@@ -645,6 +686,28 @@ func (s ToolSet) recordAnswer(ctx context.Context, data CommentData, posted bool
 		return err
 	}
 	return s.runner.addRunEntry(ctx, s.run.ID, workitem.Ref(s.run.Letter, s.run.Number), entry, s.run.spawnAgent())
+}
+
+const uncheckedIdentities = "the identities' GitHub logins are not yet checked to differ from the main login and " +
+	"from each other; call it again later."
+
+// identityUnchecked reports whether the station posts as an identity while the identities' logins are not yet checked.
+func (s ToolSet) identityUnchecked() bool {
+	return s.station.PostsAs != "" && s.runner.PostersChecked != nil && !s.runner.PostersChecked()
+}
+
+// answerer is who answers review threads, its login and how a refusal names that login: the identity its station's
+// posts_as names, else Pulls with the main token, whose login is read from GitHub again. ok is false for an identity
+// not set up.
+func (s ToolSet) answerer(ctx context.Context) (poster Poster, login, whose string, ok bool) {
+	if s.station.PostsAs == "" {
+		return s.runner.Pulls, s.currentLogin(ctx), "the token's", true
+	}
+	identity, ok := s.runner.Posters[s.station.PostsAs]
+	if !ok {
+		return nil, "", "", false
+	}
+	return identity, identity.IdentityLogin(ctx), s.station.PostsAs + "'s", true
 }
 
 // currentLogin is the token's login read from GitHub again, "" while it stays unknown or without a trust.

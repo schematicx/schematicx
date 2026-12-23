@@ -30,7 +30,12 @@ type Issues interface {
 
 // Trust says whether a GitHub login may start work by labelling an issue.
 type Trust interface {
-	Trusted(login string) bool
+	MayStart(login string) bool
+}
+
+// resolvingTrust is a Trust that can read again the logins it failed to read, as *github.Trust does.
+type resolvingTrust interface {
+	Resolved(ctx context.Context) *github.Trust
 }
 
 // Store keeps work items.
@@ -257,7 +262,7 @@ func (p *Poller) pollFactory(ctx context.Context, def *definition.Definition, re
 	return nil
 }
 
-// labelledByTrusted reports whether the latest adders of station's trigger label and of f's label are both trusted,
+// labelledByTrusted reports whether the latest adders of station's trigger label and of f's label both may start work,
 // logging the first that is not once per issue and label set. A label never seen added counts as untrusted.
 func (p *Poller) labelledByTrusted(ctx context.Context, repo string, issue github.Issue, station string,
 	f definition.Factory,
@@ -266,9 +271,14 @@ func (p *Poller) labelledByTrusted(ctx context.Context, repo string, issue githu
 	if err != nil {
 		return false, err
 	}
+	// A login read that failed is kept until a 401, so it is read again here, or one 503 would refuse every label.
+	trust := p.Trust
+	if resolving, ok := p.Trust.(resolvingTrust); ok {
+		trust = resolving.Resolved(ctx)
+	}
 	for _, label := range []string{triggerLabel(f, station), FactoryLabelPrefix + f.Key} {
 		login := adders[label]
-		if p.Trust != nil && p.Trust.Trusted(login) {
+		if trust != nil && trust.MayStart(login) {
 			continue
 		}
 		if p.firstUntrustedLog(untrustedKey(repo, issue)) {
