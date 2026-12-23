@@ -914,9 +914,12 @@ func (r *Runner) end(ctx context.Context, runID int64, w workitem.WorkItem, reas
 			return r.endHeld(ctx, runID, w.Ref(), *finish, st.WaitsFor, at)
 		}
 		// Outside lockRef: GitHub may be slow, and a failed GitHub call must not hold up or fail the move.
-		to, err := r.arrival(ctx, w, runID, finish.Next)
-		if err != nil {
-			return err
+		to, ok := r.finishedArrival(runID, finish.Next)
+		if !ok {
+			var err error
+			if to, err = r.moveToolSet(w, runID).arrival(ctx, finish.Next); err != nil {
+				return err
+			}
 		}
 		if err := r.endDone(ctx, runID, w.Ref(), *finish, to, at); err != nil {
 			return err

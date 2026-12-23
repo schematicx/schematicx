@@ -149,6 +149,8 @@ type ToolSet struct {
 	run     StationRun
 	station definition.Station
 	runner  *Runner
+	// pending is a review handed in but not stored yet, which counts as the latest of its station; nil for none.
+	pending *pendingReview
 }
 
 // worktree is where the run works: its work item's worktree on the main line, its own checkout when spawned.

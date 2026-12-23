@@ -360,7 +360,7 @@ func (r *Runner) settle(ctx context.Context, w Wait, data EventData) error {
 		return fmt.Errorf("settle wait of %s: %w", w.Item.Ref(), err)
 	}
 	// Outside lockRef, as judging a skip may read GitHub.
-	to, err := r.arrival(ctx, w.Item, w.RunID, w.Next)
+	to, err := r.moveToolSet(w.Item, w.RunID).arrival(ctx, w.Next)
 	if err != nil {
 		return fmt.Errorf("settle wait of %s: %w", w.Item.Ref(), err)
 	}

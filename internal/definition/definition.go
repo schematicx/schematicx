@@ -270,6 +270,10 @@ func (r *reader) readStation(file, path string) Station {
 	station.Prompt = string(body)
 	if root := r.decode(file, front, stationKeys, requiredStationKeys, &station); root != nil {
 		station.ProviderSet = mapValue(root, "provider") != nil
+		if mapValue(root, "skip") != nil && station.Skip == nil {
+			// A bare or null skip: decodes to no skip, which would hide its missing when and to.
+			station.Skip = &Skip{}
+		}
 		r.checkNext(file, mapValue(root, "next"))
 	}
 	return station

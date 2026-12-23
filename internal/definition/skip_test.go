@@ -58,6 +58,9 @@ func TestRead_RefusesASkipTheEngineCannotFollow(t *testing.T) {
 		wantMessage string
 	}{
 		{"without when", "{ to: build }", "skip.when", "needs when"},
+		{"bare, so without when", "", "skip.when", "needs when"},
+		{"bare, so without to", "", "skip.to", "needs to"},
+		{"null, so without when", "null", "skip.when", "needs when"},
 		{"with an empty when", "{ when: {}, to: build }", "skip.when", "needs when"},
 		{"without to", "{ when: { approved: [altair] } }", "skip.to", "needs to"},
 		{"to end", "{ when: { approved: [altair] }, to: end }", "skip.to", "not to end"},

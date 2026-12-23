@@ -36,8 +36,10 @@ var (
 // finishBox holds what the agent of one run handed in through finish, why finish failed the run, or that the agent
 // asked the person through ask_person; done is closed once one of them is known.
 type finishBox struct {
-	mu       sync.Mutex
-	finish   *Finish
+	mu     sync.Mutex
+	finish *Finish
+	// arrival is where finish's move takes the work item past its skips, judged when the agent finished.
+	arrival  *Arrival
 	failure  string
 	refusals int
 	// asking is set while an ask_person call parks the run, asked once it has.
@@ -61,6 +63,28 @@ func (b *finishBox) set(f Finish) bool {
 	b.finish = &f
 	close(b.done)
 	return true
+}
+
+// setArriving keeps f as set does, with to as where its move takes the work item.
+func (b *finishBox) setArriving(f Finish, to Arrival) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.ended() {
+		return false
+	}
+	b.finish, b.arrival = &f, &to
+	close(b.done)
+	return true
+}
+
+// arrivalTo is where the kept finish's move toward next takes the work item, and false when none was judged for it.
+func (b *finishBox) arrivalTo(next string) (Arrival, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.finish == nil || b.arrival == nil || b.finish.Next != next {
+		return Arrival{}, false
+	}
+	return *b.arrival, true
 }
 
 // refuseOutcome counts a finish refused for its outcome and answers the tries left; at none it fails the run with
@@ -171,6 +195,15 @@ func (r *Runner) closeFinishBox(runID int64) {
 	delete(r.finishes, runID)
 }
 
+// finishedArrival is where run runID's finish toward next takes its work item, as judged when its agent finished.
+func (r *Runner) finishedArrival(runID int64, next string) (Arrival, bool) {
+	box, ok := r.finishBox(runID)
+	if !ok {
+		return Arrival{}, false
+	}
+	return box.arrivalTo(next)
+}
+
 func (r *Runner) finishBox(runID int64) (*finishBox, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -237,7 +270,11 @@ func callFinish(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		}
 		return s.holdForRequires(ctx, hold, outcome), nil
 	}
-	if result, limited, err := limitResult(ctx, s, box, next); err != nil || limited {
+	to, err := s.finishArrival(ctx, outcome, next)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if result, limited, err := limitResult(ctx, s, box, outcome, to.Station); err != nil || limited {
 		return result, err
 	}
 	summary := strings.TrimSpace(stringField(in, "summary"))
@@ -276,7 +313,7 @@ func callFinish(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		}
 		f.ReviewedHead = head
 	}
-	if !box.set(f) {
+	if !box.setArriving(f, to) {
 		return runEnded, nil
 	}
 	return ToolResult{Text: fmt.Sprintf("Done. Your work at %s is finished and goes on to %s. "+
@@ -453,35 +490,44 @@ func refuseOutcome(box *finishBox, station definition.Station, given string) Too
 		"%s before the run fails.", problem, outcomeLines(station), tries), IsError: true}
 }
 
-// limitResult answers a finish whose exit leads to next when next's station has used up its max_visits: a refusal
-// naming it while another exit of the station is open, else the run failed with limitReason. limited is false when
-// next is open. The error is only a failing store.
-func limitResult(ctx context.Context, s ToolSet, box *finishBox, next string) (result ToolResult, limited bool,
-	err error,
+// limitResult answers a finish with outcome whose move arrives, past its skips, at arrives when that station has used
+// up its max_visits: a refusal naming it while another exit of the station arrives at a station that has not, else the
+// run failed with limitReason. limited is false when arrives is open. The error is only a failing store.
+func limitResult(ctx context.Context, s ToolSet, box *finishBox, outcome, arrives string) (result ToolResult,
+	limited bool, err error,
 ) {
-	maxVisits, full, err := s.full(ctx, next)
+	maxVisits, full, err := s.full(ctx, arrives)
 	if err != nil || !full {
 		return ToolResult{}, false, err
 	}
-	for _, exit := range exits(s.station) {
+	next := s.station.Next.Station
+	if len(s.station.Next.Outcomes) > 0 {
+		next = s.station.Next.Outcomes[outcome]
+	}
+	for _, other := range slices.Sorted(maps.Keys(s.station.Next.Outcomes)) {
+		exit := s.station.Next.Outcomes[other]
 		if exit == next {
 			continue
 		}
-		_, exitFull, err := s.full(ctx, exit)
+		to, err := s.finishArrival(ctx, other, exit)
+		if err != nil {
+			return ToolResult{}, true, err
+		}
+		_, exitFull, err := s.full(ctx, to.Station)
 		if err != nil {
 			return ToolResult{}, true, err
 		}
 		if !exitFull {
-			return ToolResult{Text: limitRefusal(s.station, next, maxVisits), IsError: true}, true, nil
+			return ToolResult{Text: limitRefusal(s.station, arrives, maxVisits), IsError: true}, true, nil
 		}
 	}
-	reason := limitReason(next)
+	reason := limitReason(arrives)
 	if !box.fail(reason) {
 		return runEnded, true, nil
 	}
 	return ToolResult{
 		Text: fmt.Sprintf("%s has reached its limit, and so has every other exit of %s, so the run has failed with %q. "+
-			"Stop now: end your turn without another tool call.", stationTitle(next), stationTitle(s.station.Name),
+			"Stop now: end your turn without another tool call.", stationTitle(arrives), stationTitle(s.station.Name),
 			reason),
 		IsError: true,
 	}, true, nil
@@ -502,14 +548,6 @@ func (s ToolSet) full(ctx context.Context, station string) (maxVisits int, full 
 		return 0, false, err
 	}
 	return st.MaxVisits + granted, visits >= st.MaxVisits+granted, nil
-}
-
-// exits are the stations station's exits lead to, sorted and each once.
-func exits(station definition.Station) []string {
-	if len(station.Next.Outcomes) == 0 {
-		return []string{station.Next.Station}
-	}
-	return slices.Compact(slices.Sorted(maps.Values(station.Next.Outcomes)))
 }
 
 // limitReason is the failure reason of a run whose every exit was full, next among them. A Retry of such a run gives

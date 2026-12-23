@@ -297,3 +297,147 @@ func TestFinish_EndsASkipChainThatLeadsInACircleAtAStationOfTheChain(t *testing.
 		t.Errorf("skipped entries of the build run (-want +got):\n%s", diff)
 	}
 }
+
+func TestFinish_SkipsAStationThatHasReachedItsMaxVisitsWhenItsConditionsAreMet(t *testing.T) {
+	// Given G-1 whose build finished into review-altair (max_visits 1), which ran once, whose agent at review-polaris
+	// then failed, and altair's approve kept since
+	f := newFixture(t, "")
+	skippingReviews(t, f, 1)
+	f.runner.Definition.Current().Factories[0].Stations[2].Next = definition.Next{
+		Outcomes: map[string]string{"pass": run.End, "changes": "build"},
+	}
+	scriptedClaude(t, "finish_ok", "finish_ok", "exit 1", finishWith("changes"), "finish_ok", finishWith("pass"))
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	runs := runsOfG1(t, f)
+	review := run.PostedReview{
+		Identity: "altair", Login: "altair-bot", Verdict: "approve", Commit: "aaa", ReviewID: 200,
+		URL: "https://github.com/acme/widgets/pull/12", At: now,
+	}
+	if err := f.store.SaveRunReview(t.Context(), runs[1].ID, review); err != nil {
+		t.Fatalf("save review: %v", err)
+	}
+
+	// When retrying review-polaris, whose agent sends G-1 back to build, which finishes into review-altair again
+	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then build's second finish passed review-altair by, on to review-polaris, rather than failing at its limit
+	want := []visit{
+		{Station: "build", Number: 1, Status: run.Done, Next: "review-altair"},
+		{Station: "review-altair", Number: 1, Status: run.Done, Next: "review-polaris"},
+		{Station: "review-polaris", Number: 1, Status: run.Failed},
+		{Station: "review-polaris", Number: 1, Status: run.Done, Outcome: "changes", Next: "build"},
+		{Station: "build", Number: 2, Status: run.Done, Next: "review-altair"},
+		{Station: "review-polaris", Number: 2, Status: run.Done, Outcome: "pass", Next: run.End},
+	}
+	if diff := cmp.Diff(want, mainRuns(t, f, 0)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+}
+
+func TestFinish_RunsASkippableStationWhoseSkipLeadsToAStationThatHasReachedItsMaxVisits(t *testing.T) {
+	// Given G-1 whose build went through review-altair to review-polaris (max_visits 1), which sent it back to build,
+	// whose agent then failed, and altair's approve kept since
+	f := newFixture(t, "")
+	skippingReviews(t, f, 0)
+	polaris := &f.runner.Definition.Current().Factories[0].Stations[2]
+	polaris.MaxVisits = 1
+	polaris.Next = definition.Next{Outcomes: map[string]string{"pass": run.End, "changes": "build"}}
+	scriptedClaude(t, "finish_ok", "finish_ok", finishWith("changes"), "exit 1", "finish_ok", "finish_ok")
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	runs := runsOfG1(t, f)
+	review := run.PostedReview{
+		Identity: "altair", Login: "altair-bot", Verdict: "approve", Commit: "aaa", ReviewID: 200,
+		URL: "https://github.com/acme/widgets/pull/12", At: now,
+	}
+	if err := f.store.SaveRunReview(t.Context(), runs[1].ID, review); err != nil {
+		t.Fatalf("save review: %v", err)
+	}
+
+	// When retrying build, which finishes into review-altair again
+	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then an agent ran at review-altair after the retried build, which holds no skipped entry
+	got := mainRuns(t, f, 0)
+	if len(got) < 6 || got[4].Station != "build" || got[5].Station != "review-altair" {
+		t.Fatalf("runs = %+v, want the retried build followed by a run at review-altair", got)
+	}
+	if skipped := skippedStations(t, f, runsOfG1(t, f)[4].ID); len(skipped) != 0 {
+		t.Errorf("skipped entries of the retried build run = %v, want none", skipped)
+	}
+}
+
+// skippedCheck makes f's factory review → check → ship, check skipped on to ship when review passed, and ship ending
+// G-1 with done or sending it back to review with back, with PR #12 at head aaa.
+func skippedCheck(t *testing.T, f fixture) {
+	t.Helper()
+	check := station("check", to("ship"))
+	check.Skip = &definition.Skip{When: &definition.Requires{Passed: []string{"review"}}, To: "ship"}
+	ship := station("ship", definition.Next{Outcomes: map[string]string{"done": run.End, "back": "review"}})
+	passingStations(t, f, "aaa")
+	withStations(t, f, check, reviewStation("check", "check"), ship)
+}
+
+func TestFinish_CountsTheFinishingReviewTowardASkipThatRequiresItsPass(t *testing.T) {
+	// Given G-1 at review, which has not reviewed before, whose exits lead to check, skipped on to ship when review
+	// passed, and a review agent that passes
+	f := newFixture(t, "")
+	skippedCheck(t, f)
+	setStation(t, f, "review")
+	scriptedClaude(t, "tool read_pr '{}'\nfinish '"+passArgs+"'", finishWith("done"))
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then review's pass passed check by, on to ship
+	want := []visit{
+		{Station: "review", Number: 1, Status: run.Done, Outcome: "pass", Next: "check"},
+		{Station: "ship", Number: 1, Status: run.Done, Outcome: "done", Next: run.End},
+	}
+	if diff := cmp.Diff(want, mainRuns(t, f, 0)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+}
+
+func TestFinish_RunsAStationWhoseSkipRequiresAPassWhenTheFinishingReviewFindsChanges(t *testing.T) {
+	// Given G-1 at review, whose exits lead to check, skipped on to ship when review passed, a review agent that
+	// passes, an agent at ship that sends G-1 back to review, a review agent that then finds changes, and agents that
+	// finish
+	f := newFixture(t, "")
+	skippedCheck(t, f)
+	setStation(t, f, "review")
+	scriptedClaude(t, "tool read_pr '{}'\nfinish '"+passArgs+"'", finishWith("back"), finishWith("changes"),
+		"finish_ok", finishWith("done"))
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the changes found, not the earlier pass, are review's latest review, so an agent ran at check
+	want := []visit{
+		{Station: "review", Number: 1, Status: run.Done, Outcome: "pass", Next: "check"},
+		{Station: "ship", Number: 1, Status: run.Done, Outcome: "back", Next: "review"},
+		{Station: "review", Number: 2, Status: run.Done, Outcome: "changes", Next: "check"},
+		{Station: "check", Number: 1, Status: run.Done, Next: "ship"},
+		{Station: "ship", Number: 2, Status: run.Done, Outcome: "done", Next: run.End},
+	}
+	if diff := cmp.Diff(want, mainRuns(t, f, 0)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+}
