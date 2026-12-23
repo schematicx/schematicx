@@ -360,7 +360,6 @@ func TestClient_PostsWithAnIdentitysNewTokenOfTheSameLogin(t *testing.T) {
 	// When a comment is posted 50 minutes later, with tok-3
 	clock.now = clock.now.Add(50 * time.Minute)
 	err := client.CreateComment(t.Context(), "acme/widgets", 12, "Still good")
-
 	// Then it is posted with tok-3
 	if err != nil {
 		t.Fatalf("CreateComment: %v", err)
