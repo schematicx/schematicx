@@ -240,7 +240,7 @@ type Runner struct {
 	// Pulls finds and opens the work item's PR for open_pr and the finish check; nil answers both an error.
 	Pulls Pulls
 	// Posters post as the config.yaml identity each is named after, for a station whose posts_as names it.
-	Posters map[string]Poster
+	Posters map[string]Identity
 	// SubIssues files and lists the sub-issues of the work item's issue; nil answers the sub-issue tools an error.
 	SubIssues SubIssues
 	// Trust tells whose review comments read_pr shows; nil trusts nobody.

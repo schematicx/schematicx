@@ -34,6 +34,14 @@ func (c *Client) Login(ctx context.Context) (string, error) {
 	return login, err
 }
 
+// CurrentLogin reads the token's login from GitHub now, even when a login is kept, and keeps it; "" while it is
+// unknown. A token from a command can change accounts without a 401, which would leave the kept login stale.
+func (c *Client) CurrentLogin(ctx context.Context) string {
+	c.forgetLogin()
+	login, _ := c.Login(ctx)
+	return login
+}
+
 // readLogin reads the token's login and reports whether GitHub answered, so the outcome may be kept.
 func (c *Client) readLogin(ctx context.Context) (login string, err error, final bool) {
 	request := map[string]any{"query": "{ viewer { login } }"}

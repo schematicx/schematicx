@@ -29,6 +29,9 @@ type answerThreadGitHub struct {
 	failResolve bool
 	// viewer is the token's login GitHub answers, and the author of each reply; "" answers factory-bot.
 	viewer string
+	// viewers is the login answered, and authoring replies, for a request with that Authorization header, over viewer;
+	// "" answers the viewer read with a GraphQL error.
+	viewers map[string]string
 	// afterReply is a comment added to a thread right after a reply to it, as a reviewer's reply arriving then.
 	afterReply map[string]any
 	// afterRead is a comment added to PRRT_2 once a read of the threads is answered, as a reviewer's reply then.
@@ -39,6 +42,8 @@ type answerThreadGitHub struct {
 	replies  []answerReply
 	resolves []string
 	comments []string
+	// auths is the Authorization header of each GraphQL request by its operation: reply, resolve, viewer or threads.
+	auths map[string][]string
 }
 
 type answerThread struct {
@@ -89,33 +94,56 @@ func (g *answerThreadGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			} `json:"variables"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
+		auth := r.Header.Get("Authorization")
 		if strings.Contains(in.Query, "addPullRequestReviewThreadReply") {
-			g.reply(w, in.Variables.Thread, in.Variables.Body)
+			g.recordAuth("reply", auth)
+			g.reply(w, in.Variables.Thread, in.Variables.Body, g.author(auth))
 			return
 		}
 		if strings.Contains(in.Query, "viewer") {
-			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"viewer": map[string]any{
-				"login": g.author(),
-			}}})
+			g.recordAuth("viewer", auth)
+			if login := g.author(auth); login != "" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"viewer": map[string]any{
+					"login": login,
+				}}})
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":null,"errors":[{"message":"Something went wrong"}]}`))
 			return
 		}
 		if strings.Contains(in.Query, "resolveReviewThread") {
+			g.recordAuth("resolve", auth)
 			g.resolve(w, in.Variables.Thread)
 			return
 		}
+		g.recordAuth("threads", auth)
 		g.writeThreads(w, in.Variables.Number)
 	default:
 		http.NotFound(w, r)
 	}
 }
 
-func (g *answerThreadGitHub) reply(w http.ResponseWriter, threadID, body string) {
+func (g *answerThreadGitHub) recordAuth(operation, auth string) {
+	if g.auths == nil {
+		g.auths = map[string][]string{}
+	}
+	g.auths[operation] = append(g.auths[operation], auth)
+}
+
+// authsOf is the Authorization header of each GraphQL request for operation, in order.
+func (g *answerThreadGitHub) authsOf(operation string) []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]string(nil), g.auths[operation]...)
+}
+
+func (g *answerThreadGitHub) reply(w http.ResponseWriter, threadID, body, author string) {
 	for number, threads := range g.threads {
 		for i, t := range threads {
 			if t.id == threadID {
 				thread := &g.threads[number][i]
 				thread.comments = append(thread.comments, map[string]any{
-					"id": "R", "author": map[string]any{"login": g.author()}, "body": body,
+					"id": "R", "author": map[string]any{"login": author}, "body": body,
 				})
 				g.replies = append(g.replies, answerReply{Thread: threadID, Body: body})
 				if g.afterReply != nil {
@@ -130,7 +158,10 @@ func (g *answerThreadGitHub) reply(w http.ResponseWriter, threadID, body string)
 	_, _ = w.Write([]byte(`{"data":null,"errors":[{"message":"Could not resolve to a node"}]}`))
 }
 
-func (g *answerThreadGitHub) author() string {
+func (g *answerThreadGitHub) author(auth string) string {
+	if login, ok := g.viewers[auth]; ok {
+		return login
+	}
 	if g.viewer == "" {
 		return "factory-bot"
 	}
@@ -932,5 +963,105 @@ func TestAnswerThread_WithResolvePostsAndResolvesOnceWhenRetriedAfterTheTokensLo
 	}
 	if diff := cmp.Diff([]string{"PRRT_2"}, gh.resolved()); diff != "" {
 		t.Errorf("resolved threads (-want +got):\n%s", diff)
+	}
+}
+
+// answerThreadAsAltairFixture is answerThreadFixture whose station posts as altair, an identity with altair-token, whose
+// login GitHub answers as altair; the main token stays factory-bot's.
+func answerThreadAsAltairFixture(t *testing.T, gh *answerThreadGitHub) fixture {
+	t.Helper()
+	f := answerThreadFixture(t, gh)
+	f.runner.Definition.Current().Factories[0].Stations[0].PostsAs = "altair"
+	if gh.viewers == nil {
+		gh.viewers = map[string]string{"Bearer altair-token": "altair"}
+	}
+	server := httptest.NewServer(gh)
+	t.Cleanup(server.Close)
+	f.runner.Posters = map[string]run.Identity{
+		"altair": &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("altair-token")},
+	}
+	return f
+}
+
+func TestAnswerThread_RepliesAndResolvesWithTheTokenOfTheIdentityTheStationPostsAs(t *testing.T) {
+	// Given a station posting as altair whose work item's open PR #12 has the bot's review thread PRRT_2
+	gh := newAnswerThreadGitHub("open", false)
+	f := answerThreadAsAltairFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent answers and resolves PRRT_2
+	answer := answerThreadRun(t, f, resolveArgs(t, "PRRT_2", "Fixed."))
+
+	// Then the reply and the resolve are sent with altair's token, and the threads read with the main token
+	if answer.IsError {
+		t.Fatalf("answer = %+v, want it accepted", answer)
+	}
+	if diff := cmp.Diff([]string{"Bearer altair-token"}, gh.authsOf("reply")); diff != "" {
+		t.Errorf("reply auth (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"Bearer altair-token"}, gh.authsOf("resolve")); diff != "" {
+		t.Errorf("resolve auth (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"Bearer t", "Bearer t"}, gh.authsOf("threads")); diff != "" {
+		t.Errorf("threads auth (-want +got):\n%s", diff)
+	}
+}
+
+func TestAnswerThread_PostsNothingNewWhenTheThreadEndsWithTheIdentitysMarkedAnswer(t *testing.T) {
+	// Given a station posting as altair whose PR #12's thread PRRT_2 already ends with the marked answer by altair
+	gh := newAnswerThreadGitHub("open", false)
+	gh.threads[12][1].comments = append(gh.threads[12][1].comments, map[string]any{
+		"id": "R0", "author": map[string]any{"login": "altair"}, "body": "Fixed.\n\n" + threadAnswerMarker(t),
+	})
+	f := answerThreadAsAltairFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_2 with the same text
+	answer := answerThreadRun(t, f, threadArgs(t, "PRRT_2", "Fixed."))
+
+	// Then it succeeds and no reply is posted
+	if answer.IsError {
+		t.Fatalf("answer = %+v, want it accepted", answer)
+	}
+	if replies, _ := gh.posted(); len(replies) != 0 {
+		t.Errorf("replies = %+v, want none", replies)
+	}
+}
+
+func TestAnswerThread_RefusesNamingTheIdentityWhenItsLoginCannotBeRead(t *testing.T) {
+	// Given a station posting as altair, whose login GitHub does not answer, and PR #12's bot thread PRRT_2
+	gh := newAnswerThreadGitHub("open", false)
+	gh.viewers = map[string]string{"Bearer altair-token": ""}
+	f := answerThreadAsAltairFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent answers and resolves PRRT_2
+	answer := answerThreadRun(t, f, resolveArgs(t, "PRRT_2", "Fixed."))
+
+	// Then it is refused naming altair's login, and nothing is posted
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "altair's login") {
+		t.Errorf("answer = %+v, want a refusal naming altair's login", answer)
+	}
+	if replies, _ := gh.posted(); len(replies) != 0 {
+		t.Errorf("replies = %+v, want none", replies)
+	}
+}
+
+func TestAnswerThread_RefusesWhenTheIdentityTheStationPostsAsIsNotSetUp(t *testing.T) {
+	// Given a station posting as vega, an identity that is not set up, whose PR #12 has the thread PRRT_1
+	gh := newAnswerThreadGitHub("open", false)
+	f := answerThreadAsAltairFixture(t, gh)
+	f.runner.Definition.Current().Factories[0].Stations[0].PostsAs = "vega"
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_1
+	answer := answerThreadRun(t, f, threadArgs(t, "PRRT_1", "Renamed it."))
+
+	// Then it is refused naming vega, and nothing is posted
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "vega") {
+		t.Errorf("answer = %+v, want a refusal naming vega", answer)
+	}
+	if replies, _ := gh.posted(); len(replies) != 0 {
+		t.Errorf("replies = %+v, want none", replies)
 	}
 }

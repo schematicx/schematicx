@@ -81,7 +81,7 @@ func postsAsFixture(t *testing.T, gh *authGitHub, postsAs string) fixture {
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
 	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("main-token")}
-	f.runner.Posters = map[string]run.Poster{"altair": &github.Client{
+	f.runner.Posters = map[string]run.Identity{"altair": &github.Client{
 		BaseURL: server.URL, HTTP: server.Client(),
 		Tokens: github.EnvToken{Name: "ALTAIR_GITHUB_TOKEN", LookupEnv: os.LookupEnv},
 	}}
