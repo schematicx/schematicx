@@ -53,11 +53,11 @@ func (g *replyGitHub) set(threads string) {
 	g.threads = threads
 }
 
-// threadsAnswer is a GraphQL answer with one thread on made.txt line 1, resolved or not, holding comments, each a JSON
-// object of author and body.
+// threadsAnswer is a GraphQL answer with one thread PRRT_1 on made.txt line 1, resolved or not, holding comments,
+// each a JSON object of author and body.
 func threadsAnswer(resolved bool, comments ...string) string {
 	return `{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[` +
-		`{"path":"made.txt","line":1,"isResolved":` + strconv.FormatBool(resolved) + `,"comments":{"nodes":[` +
+		`{"id":"PRRT_1","path":"made.txt","line":1,"isResolved":` + strconv.FormatBool(resolved) + `,"comments":{"nodes":[` +
 		strings.Join(comments, ",") + `]}}]}}}}}`
 }
 
@@ -176,7 +176,8 @@ func TestCheckWaits_ResumesTheSameAgentsSessionWithATrustedReplyAtAPersonReplySt
 	if !strings.HasPrefix(prompts[1], opening) {
 		t.Errorf("prompt = %q, want it to start with %q", prompts[1], opening)
 	}
-	threads := "<review_threads>\n<thread path=\"made.txt\" line=\"1\" resolved=\"false\">\n" +
+	threads := "<review_threads>\n<thread id=\"PRRT_1\" path=\"made.txt\" line=\"1\" resolved=\"false\" " +
+		"started_by=\"person\">\n" +
 		"<comment author=\"alice\">\nUse &lt;b&gt;bold&lt;/b&gt; here.\n</comment>\n</thread>\n</review_threads>"
 	if !strings.Contains(prompts[1], threads) {
 		t.Errorf("prompt = %q, want it to hold %q", prompts[1], threads)
@@ -330,4 +331,29 @@ func TestCheckWaits_KeepsAPersonReplyStationWaitingWhenThePRIsMergedWithoutARepl
 		t.Errorf("claude started %d times, want 1", len(prompts))
 	}
 	assertHeldForReply(t, f, 1)
+}
+
+func TestCheckWaits_LeavesAPersonReplyStationWaitingOnTheFactorysAnswerWhenTheKeptLoginReadFailed(t *testing.T) {
+	tests := map[string]string{"a fresh read names the login": "factory-bot", "the login stays unknown": ""}
+	for name, fresh := range tests {
+		t.Run(name, func(t *testing.T) {
+			// Given G-1 held at review for person_reply, a thread ending with factory-bot's answer, and a trust listing
+			// factory-bot whose kept read of the token's login failed
+			gh := &replyGitHub{}
+			f, starts := personReplyFixture(t, gh)
+			f.runner.Trust = listedLoginTrust{fresh: fresh}
+			gh.set(threadsAnswer(false, ghComment("alice", "Rename this."),
+				ghComment("factory-bot", answerThreadBody(t, "Renamed it."))))
+
+			// When the waits are checked and the runner runs once
+			checkWaits(t, f.runner)
+			runOnce(t, f.runner)
+
+			// Then claude started no more and G-1 still waits at review
+			if _, prompts := starts(); len(prompts) != 1 {
+				t.Errorf("claude started %d times, want once", len(prompts))
+			}
+			assertHeldForReply(t, f, 1)
+		})
+	}
 }

@@ -219,3 +219,18 @@ func TestCheckWaits_KeepsAnApprovalWaitPastTheMergeStationWhenATrustedReviewerOp
 		})
 	}
 }
+
+func TestCheckWaits_KeepsAnApprovalWaitStationWaitingOnTheTokensOwnApprovalWhileItsLoginIsUnknown(t *testing.T) {
+	// Given G-1 with PR #12 held at the wait station approve, which leads to deploy, a trust listing factory-bot whose
+	// token's login cannot be read, and factory-bot then approving head abc123
+	gh := &approvalGitHub{state: "open"}
+	f := approvalFixture(t, gh)
+	f.runner.Trust = listedLoginTrust{}
+	gh.review("factory-bot", "APPROVED", "abc123")
+
+	// When the waits are checked
+	checkWaits(t, f.runner)
+
+	// Then G-1 still waits at approve
+	assertAtApprove(t, f)
+}

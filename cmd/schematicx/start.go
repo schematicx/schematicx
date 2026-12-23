@@ -181,6 +181,11 @@ func (l *laterTrust) TokenLogin() string { return l.trust.Load().TokenLogin() }
 // Resolved is the poller's trust with the token's login read once with ctx, nil before the poller's trust is set.
 func (l *laterTrust) Resolved(ctx context.Context) *github.Trust { return l.trust.Load().Resolved(ctx) }
 
+// CurrentLogin reads the set trust's token login from GitHub now, "" while it is unknown.
+func (l *laterTrust) CurrentLogin(ctx context.Context) string {
+	return l.trust.Load().CurrentLogin(ctx)
+}
+
 // IsOwnComment reports whether schematicx wrote the comment, false before the poller's trust is set.
 func (l *laterTrust) IsOwnComment(author, body string) bool {
 	return l.trust.Load().IsOwnComment(author, body)

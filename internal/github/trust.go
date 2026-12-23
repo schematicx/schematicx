@@ -10,6 +10,8 @@ type Trust struct {
 	tokenLogin func(ctx context.Context) string
 	// freshLogin is tokenLogin asking GitHub again when the kept read named no login; nil for a fixed login.
 	freshLogin func(ctx context.Context) string
+	// currentLogin is tokenLogin read from GitHub again even after a read that named a login; nil for a fixed login.
+	currentLogin func(ctx context.Context) string
 	// ctx is what Trusted, TokenLogin and IsOwnComment read the token's login with.
 	ctx    context.Context
 	listed []string
@@ -31,7 +33,13 @@ func NewTokenTrust(ctx context.Context, client *Client, listed []string) *Trust 
 		client.forgetFailedLogin()
 		return tokenLogin(ctx)
 	}
-	return &Trust{tokenLogin: tokenLogin, freshLogin: freshLogin, ctx: ctx, listed: listed}
+	currentLogin := func(ctx context.Context) string {
+		client.forgetLogin()
+		return tokenLogin(ctx)
+	}
+	return &Trust{
+		tokenLogin: tokenLogin, freshLogin: freshLogin, currentLogin: currentLogin, ctx: ctx, listed: listed,
+	}
 }
 
 // Resolved is t with the token's login read once now, with ctx, so its lookups ask GitHub nothing more; nil for nil.
@@ -45,6 +53,18 @@ func (t *Trust) Resolved(ctx context.Context) *Trust {
 		return NewTrust(t.freshLogin(ctx), t.listed)
 	}
 	return NewTrust(t.tokenLogin(ctx), t.listed)
+}
+
+// CurrentLogin reads the token's login from GitHub now, even when a login is kept, and keeps it; "" while it is
+// unknown. A token taken from gh can change accounts without a 401, which would leave the kept login stale.
+func (t *Trust) CurrentLogin(ctx context.Context) string {
+	if t == nil {
+		return ""
+	}
+	if t.currentLogin != nil {
+		return t.currentLogin(ctx)
+	}
+	return t.tokenLogin(ctx)
 }
 
 // Trusted reports whether login is trusted, ignoring case as GitHub does.

@@ -6,11 +6,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/definition"
 )
 
 func runCommand(args ...string) (code int, stdout, stderr string) {
@@ -42,6 +44,75 @@ func TestCheck_PrintsOkForAFolderThatReads(t *testing.T) {
 	if code != 0 || stdout != want {
 		t.Errorf("check = %d, %q; want 0, %q", code, stdout, want)
 	}
+}
+
+func TestCheck_PassesTheFullExampleWhoseBuildStationAnswersReviewThreads(t *testing.T) {
+	// Given the full example folder
+	dir := filepath.Join("..", "..", "examples", "full")
+
+	// When checking it and reading its build station
+	code, stdout, stderr := runCommand("check", dir)
+	def, err := definition.Read(dir)
+
+	// Then the check passes and build may answer inside a review thread
+	if code != 0 || !strings.HasPrefix(stdout, "ok "+dir+"\n") {
+		t.Fatalf("check = %d, stdout %q, stderr %q; want 0 and ok", code, stdout, stderr)
+	}
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	var tools []string
+	for _, factory := range def.Factories {
+		for _, station := range factory.Stations {
+			if factory.Key == "full" && station.Name == "build" {
+				for _, tool := range station.Tools {
+					tools = append(tools, tool.Name)
+				}
+			}
+		}
+	}
+	if !slices.Contains(tools, "answer_thread") {
+		t.Errorf("build tools = %v; want answer_thread among them", tools)
+	}
+}
+
+func TestFullExample_BuildAnswersTheThreadsAReviewSendsBackAndReviewSkipsThreadsItAnswered(t *testing.T) {
+	// Given the full example's definition
+	def, err := definition.Read(filepath.Join("..", "..", "examples", "full"))
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+
+	// When reading build's section for a review's findings and review's instructions
+	var build, review string
+	for _, factory := range def.Factories {
+		for _, station := range factory.Stations {
+			if factory.Key == "full" && station.Name == "build" {
+				build = promptSection(station.Prompt, "## Changes requested by review")
+			}
+			if factory.Key == "full" && station.Name == "review" {
+				review = station.Prompt
+			}
+		}
+	}
+
+	// Then build answers the threads a review sends back, and review counts no thread the factory answered last
+	if !strings.Contains(build, "`answer_thread`") {
+		t.Errorf("build's section for a review's findings = %q; want it to answer threads with answer_thread", build)
+	}
+	if !strings.Contains(review, "kind=thread-answer") {
+		t.Errorf("review's prompt names no thread-answer marker; want it to skip threads the factory answered last")
+	}
+}
+
+// promptSection returns the part of prompt from heading up to the next heading of the same level.
+func promptSection(prompt, heading string) string {
+	_, rest, found := strings.Cut(prompt, heading+"\n")
+	if !found {
+		return ""
+	}
+	section, _, _ := strings.Cut(rest, "\n## ")
+	return section
 }
 
 func TestCheck_FailsOnAStationThatOpensAPRWithoutAWorktree(t *testing.T) {

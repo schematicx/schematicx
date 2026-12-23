@@ -1,6 +1,7 @@
 package run_test
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -586,6 +587,88 @@ func TestCheckWaits_SettlesAsThreadsOpenOnceTheThreadsCanBeReadAgain(t *testing.
 	}
 }
 
+func TestMergePR_DoesNotCountAThreadTheFactoryAnsweredUntilTheReviewerRepliesAgain(t *testing.T) {
+	answer := answerThreadBody(t, "Renamed it.")
+	tests := []struct {
+		name     string
+		comments []string
+		want     string
+	}{
+		{
+			name:     "the factory's answer is last",
+			comments: []string{ghComment("alice", "Why this name?"), ghComment("factory-bot", answer)},
+			want:     approvalHold,
+		},
+		{
+			name: "alice replied after the factory's answer",
+			comments: []string{
+				ghComment("alice", "Why this name?"), ghComment("factory-bot", answer), ghComment("alice", "Not yet."),
+			},
+			want: "a trusted reviewer left review threads to answer on pull request #5: made.txt:1 by alice. " +
+				"Do not work around this.",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a repo that needs a person's approval, no approval, and alice's open thread with the case's comments
+			f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+			gh.setThreads(threadsAnswer(false, tt.comments...))
+
+			// When the agent calls merge_pr
+			got := mergeRunOnce(t, f)
+
+			// Then it is held for approval while the answer is last, and refused for the thread once alice replied
+			if got.Content[0].Text != tt.want {
+				t.Errorf("answer = %+v, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCheckWaits_DoesNotSettleAsThreadsOpenOnAThreadTheFactoryAnsweredUntilTheReviewerRepliesAgain(t *testing.T) {
+	answer := answerThreadBody(t, "Renamed it.")
+	tests := []struct {
+		name     string
+		comments []string
+		open     bool
+	}{
+		{
+			name:     "the factory's answer is last",
+			comments: []string{ghComment("alice", "Why this name?"), ghComment("factory-bot", answer)},
+		},
+		{
+			name: "alice replied after the factory's answer",
+			comments: []string{
+				ghComment("alice", "Why this name?"), ghComment("factory-bot", answer), ghComment("alice", "Not yet."),
+			},
+			open: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given G-1 held at implement for a person's approval, then alice's COMMENTED review and the case's thread
+			f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+			mergeRunOnce(t, f)
+			gh.setReviews(ghReview("alice", "COMMENTED", "abc"))
+			gh.setThreads(threadsAnswer(false, tt.comments...))
+
+			// When the runner checks the waits
+			checkWaits(t, f.runner)
+
+			// Then G-1 stays held while the answer is last, and the hold settles as threads_open once alice replied
+			if !tt.open {
+				if d := detail(t, f.store); d.WaitFor != run.WaitPersonApproval {
+					t.Errorf("G-1 waits for %q, want person_approval", d.WaitFor)
+				}
+				return
+			}
+			if event := heldEvent(t, f)["event"]; event != "threads_open" {
+				t.Errorf("held run's event = %v, want threads_open", event)
+			}
+		})
+	}
+}
+
 // staleChangesHold is merge_pr's answer when PR #5's only requested changes are on an older commit than its head.
 const staleChangesHold = "Not merged yet: Pull request #5 has changes requested on an older commit and needs a new " +
 	"review of its head commit. It merges once a person approves it on GitHub. The run is over and the work item " +
@@ -698,6 +781,113 @@ func TestCheckWaits_BringsAPRHeldOnChangesRequestedOnAnOlderCommitBackWhenThatPe
 	refusal := "a person requested changes on pull request #5, so it is not approved. Do not work around this."
 	if !answer.IsError || answer.Content[0].Text != refusal {
 		t.Errorf("answer = %+v, want the error %q", answer, refusal)
+	}
+	if asked := gh.mergesAsked(); len(asked) != 0 {
+		t.Errorf("merges asked = %v, want none", asked)
+	}
+}
+
+// listedLoginTrust is a trust that lists alice and the token's login factory-bot, whose kept read of the token's login
+// failed, and whose fresh read answers fresh.
+type listedLoginTrust struct {
+	fresh string
+}
+
+func (l listedLoginTrust) Trusted(login string) bool {
+	return strings.EqualFold(login, "alice") || strings.EqualFold(login, "factory-bot")
+}
+
+func (l listedLoginTrust) TokenLogin() string { return "" }
+
+func (l listedLoginTrust) IsOwnComment(_, _ string) bool { return false }
+
+func (l listedLoginTrust) Resolved(context.Context) *github.Trust {
+	return github.NewTrust(l.fresh, []string{"alice", "factory-bot"})
+}
+
+func (l listedLoginTrust) CurrentLogin(context.Context) string { return l.fresh }
+
+func TestCheckWaits_KeepsAPRHeldOnTheFactorysAnswerWhenTheKeptLoginReadFailed(t *testing.T) {
+	tests := []struct {
+		name   string
+		fresh  string
+		review string
+	}{
+		{name: "a fresh read names the login", fresh: "factory-bot", review: "COMMENTED"},
+		{name: "the login stays unknown", review: "COMMENTED"},
+		{name: "the login stays unknown and alice approved the head", review: "APPROVED"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given G-1 held at implement for a person's approval, a thread ending with factory-bot's answer, and a
+			// trust listing factory-bot whose kept read of the token's login failed
+			f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+			mergeRunOnce(t, f)
+			f.runner.Trust = listedLoginTrust{fresh: tt.fresh}
+			gh.setReviews(ghReview("alice", tt.review, "abc"))
+			gh.setThreads(threadsAnswer(false, ghComment("alice", "Why this name?"),
+				ghComment("factory-bot", answerThreadBody(t, "Renamed it."))))
+
+			// When the runner checks the waits
+			checkWaits(t, f.runner)
+
+			// Then G-1 stays held for the approval
+			if d := detail(t, f.store); d.WaitFor != run.WaitPersonApproval {
+				t.Errorf("G-1 waits for %q, want person_approval", d.WaitFor)
+			}
+		})
+	}
+}
+
+func TestCheckWaits_KeepsAPRHeldForApprovalOnTheTokensOwnReviewWhenTheKeptLoginReadFailed(t *testing.T) {
+	tests := []struct {
+		name   string
+		fresh  string
+		review string
+	}{
+		{name: "a fresh read names the login and it approved", fresh: "factory-bot", review: "APPROVED"},
+		{name: "the login stays unknown and it approved", review: "APPROVED"},
+		{name: "the login stays unknown and it requested changes", review: "CHANGES_REQUESTED"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given G-1 held at implement for a person's approval, no thread, factory-bot's review of the head abc, and
+			// a trust listing factory-bot whose kept read of the token's login failed
+			f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+			mergeRunOnce(t, f)
+			f.runner.Trust = listedLoginTrust{fresh: tt.fresh}
+			gh.setReviews(ghReview("factory-bot", tt.review, "abc"))
+			gh.setThreads(noThreads)
+
+			// When the runner checks the waits
+			checkWaits(t, f.runner)
+
+			// Then G-1 stays held at implement for the approval
+			if d := detail(t, f.store); d.Item.Station != "implement" || d.WaitFor != run.WaitPersonApproval {
+				t.Errorf("G-1 at %q waiting for %q, want implement waiting for person_approval", d.Item.Station,
+					d.WaitFor)
+			}
+		})
+	}
+}
+
+func TestMergePR_RefusesOnAnUnknownLoginRatherThanCountingTheFactorysAnswerAsAReviewersThread(t *testing.T) {
+	// Given a repo that needs a person's approval, alice's approval of the head abc, a thread ending with factory-bot's
+	// answer, and a trust listing factory-bot whose token's login cannot be read
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	f.runner.Trust = listedLoginTrust{}
+	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
+	gh.setThreads(threadsAnswer(false, ghComment("alice", "Why this name?"),
+		ghComment("factory-bot", answerThreadBody(t, "Renamed it."))))
+
+	// When the agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then it is refused saying the token's login is unknown, and no merge was asked of GitHub
+	want := "the token's own login could not be read, so an approval of pull request #5 cannot be told apart from " +
+		"the factory's own; nothing was merged. Call merge_pr again. Do not work around this."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
 	}
 	if asked := gh.mergesAsked(); len(asked) != 0 {
 		t.Errorf("merges asked = %v, want none", asked)

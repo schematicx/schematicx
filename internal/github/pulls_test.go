@@ -196,6 +196,55 @@ func TestReviewThreads_PostsTheQueryToGraphQLAndAnswersEachThreadWithItsComments
 	}
 }
 
+func TestReviewThreads_AnswersTheThreadIDAndWhetherEachAuthorIsABot(t *testing.T) {
+	// Given a fake GitHub whose thread PRRT_1 has a comment by a Bot and then one by a User
+	fake := &pullGitHub{answer: `{"data":{"repository":{"pullRequest":{"reviewThreads":{` +
+		`"pageInfo":{"hasNextPage":false},"nodes":[{"id":"PRRT_1","path":"x.go","line":4,"isResolved":false,` +
+		`"comments":{"nodes":[{"id":"C1","author":{"__typename":"Bot","login":"coderabbitai"},"body":"Rename."},` +
+		`{"id":"C2","author":{"__typename":"User","login":"alice"},"body":"Done."}]}}]}}}}}`}
+	client := newPullClient(t, fake)
+
+	// When reading PR #12's review threads
+	threads, err := client.ReviewThreads(t.Context(), "acme/widgets", 12)
+	// Then the thread carries its id, the bot's comment is marked a bot's and the user's is not
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []github.ReviewThread{{ID: "PRRT_1", Path: "x.go", Line: 4, Comments: []github.ReviewComment{
+		{ID: "C1", Author: "coderabbitai", AuthorIsBot: true, Body: "Rename."},
+		{ID: "C2", Author: "alice", Body: "Done."},
+	}}}
+	if diff := cmp.Diff(want, threads); diff != "" {
+		t.Errorf("threads (-want +got):\n%s", diff)
+	}
+}
+
+func TestReviewThreads_ReadsTheFirstAndTheLastCommentsOfAThreadOfMoreThan100(t *testing.T) {
+	// Given a fake GitHub whose thread PRRT_1 has 150 comments, of which it answers the first and the last two
+	fake := &pullGitHub{answer: `{"data":{"repository":{"pullRequest":{"reviewThreads":{` +
+		`"pageInfo":{"hasNextPage":false},"nodes":[{"id":"PRRT_1","path":"x.go","line":4,"isResolved":false,` +
+		`"firstComment":{"nodes":[{"id":"C1","author":{"__typename":"Bot","login":"coderabbitai"},"body":"Rename."}]},` +
+		`"comments":{"totalCount":150,"pageInfo":{"hasPreviousPage":true},"nodes":[` +
+		`{"id":"C149","author":{"__typename":"User","login":"alice"},"body":"Still?"},` +
+		`{"id":"C150","author":{"__typename":"User","login":"factory-bot"},"body":"Done."}]}}]}}}}}`}
+	client := newPullClient(t, fake)
+
+	// When reading PR #12's review threads
+	threads, err := client.ReviewThreads(t.Context(), "acme/widgets", 12)
+	// Then the thread holds its first comment and its last two, and says 147 between them were skipped
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []github.ReviewThread{{ID: "PRRT_1", Path: "x.go", Line: 4, Skipped: 147, Comments: []github.ReviewComment{
+		{ID: "C1", Author: "coderabbitai", AuthorIsBot: true, Body: "Rename."},
+		{ID: "C149", Author: "alice", Body: "Still?"},
+		{ID: "C150", Author: "factory-bot", Body: "Done."},
+	}}}
+	if diff := cmp.Diff(want, threads); diff != "" {
+		t.Errorf("threads (-want +got):\n%s", diff)
+	}
+}
+
 func TestReviewThreads_FailsInsteadOfCuttingTheList(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -207,13 +256,6 @@ func TestReviewThreads_FailsInsteadOfCuttingTheList(t *testing.T) {
 			answer: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":true},` +
 				`"nodes":[]}}}}}`,
 			want: "more than 100 review threads",
-		},
-		{
-			name: "more than 100 comments on one thread",
-			answer: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false},` +
-				`"nodes":[{"path":"x.go","line":4,"isResolved":false,"comments":{"pageInfo":{"hasNextPage":true},` +
-				`"nodes":[{"author":{"login":"alice"},"body":"one"}]}}]}}}}}`,
-			want: "a thread on x.go has more than 100 comments",
 		},
 		{
 			name:   "GraphQL errors",
@@ -234,6 +276,92 @@ func TestReviewThreads_FailsInsteadOfCuttingTheList(t *testing.T) {
 				t.Errorf("ReviewThreads = %+v, %v, want an error containing %q", threads, err, tt.want)
 			}
 		})
+	}
+}
+
+func TestReplyToReviewThread_PostsTheMutationForTheThreadToGraphQL(t *testing.T) {
+	// Given a fake GitHub that answers the reply mutation
+	fake := &pullGitHub{answer: `{"data":{"addPullRequestReviewThreadReply":{"comment":{"id":"C9"}}}}`}
+	client := newPullClient(t, fake)
+
+	// When replying "Fixed." in thread PRRT_1
+	err := client.ReplyToReviewThread(t.Context(), "PRRT_1", "Fixed.")
+	// Then one POST to /graphql sends addPullRequestReviewThreadReply with the thread and the body
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.requests) != 1 || fake.requests[0].Method != http.MethodPost || fake.requests[0].Path != "/graphql" {
+		t.Fatalf("requests = %+v, want one POST /graphql", fake.requests)
+	}
+	var body struct {
+		Query     string         `json:"query"`
+		Variables map[string]any `json:"variables"`
+	}
+	if err := json.Unmarshal([]byte(fake.requests[0].Body), &body); err != nil {
+		t.Fatalf("body %q: %v", fake.requests[0].Body, err)
+	}
+	if !strings.Contains(body.Query, "addPullRequestReviewThreadReply") {
+		t.Errorf("query = %q, want the addPullRequestReviewThreadReply mutation", body.Query)
+	}
+	if diff := cmp.Diff(map[string]any{"thread": "PRRT_1", "body": "Fixed."}, body.Variables); diff != "" {
+		t.Errorf("variables (-want +got):\n%s", diff)
+	}
+}
+
+func TestReplyToReviewThread_FailsOnGraphQLErrors(t *testing.T) {
+	// Given a fake GitHub whose GraphQL answer is an error
+	fake := &pullGitHub{answer: `{"data":null,"errors":[{"message":"Could not resolve to a node"}]}`}
+	client := newPullClient(t, fake)
+
+	// When replying in thread PRRT_9
+	err := client.ReplyToReviewThread(t.Context(), "PRRT_9", "Fixed.")
+
+	// Then the answer is an error naming GitHub's message
+	if err == nil || !strings.Contains(err.Error(), "Could not resolve to a node") {
+		t.Errorf("ReplyToReviewThread = %v, want an error containing GitHub's message", err)
+	}
+}
+
+func TestResolveReviewThread_PostsTheMutationForTheThreadToGraphQL(t *testing.T) {
+	// Given a fake GitHub that answers the resolve mutation
+	fake := &pullGitHub{answer: `{"data":{"resolveReviewThread":{"thread":{"id":"PRRT_1","isResolved":true}}}}`}
+	client := newPullClient(t, fake)
+
+	// When resolving thread PRRT_1
+	err := client.ResolveReviewThread(t.Context(), "PRRT_1")
+	// Then one POST to /graphql sends resolveReviewThread with the thread
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.requests) != 1 || fake.requests[0].Method != http.MethodPost || fake.requests[0].Path != "/graphql" {
+		t.Fatalf("requests = %+v, want one POST /graphql", fake.requests)
+	}
+	var body struct {
+		Query     string         `json:"query"`
+		Variables map[string]any `json:"variables"`
+	}
+	if err := json.Unmarshal([]byte(fake.requests[0].Body), &body); err != nil {
+		t.Fatalf("body %q: %v", fake.requests[0].Body, err)
+	}
+	if !strings.Contains(body.Query, "resolveReviewThread") {
+		t.Errorf("query = %q, want the resolveReviewThread mutation", body.Query)
+	}
+	if diff := cmp.Diff(map[string]any{"thread": "PRRT_1"}, body.Variables); diff != "" {
+		t.Errorf("variables (-want +got):\n%s", diff)
+	}
+}
+
+func TestResolveReviewThread_FailsOnGraphQLErrors(t *testing.T) {
+	// Given a fake GitHub whose GraphQL answer is an error
+	fake := &pullGitHub{answer: `{"data":null,"errors":[{"message":"Resource not accessible by integration"}]}`}
+	client := newPullClient(t, fake)
+
+	// When resolving thread PRRT_9
+	err := client.ResolveReviewThread(t.Context(), "PRRT_9")
+
+	// Then the answer is an error naming GitHub's message
+	if err == nil || !strings.Contains(err.Error(), "Resource not accessible by integration") {
+		t.Errorf("ResolveReviewThread = %v, want an error containing GitHub's message", err)
 	}
 }
 

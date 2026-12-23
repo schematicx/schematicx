@@ -15,6 +15,7 @@ The issue, the spec, and what the previous station said arrive between `<issue>`
 
 - Re-check the code from scratch on every visit, even when you reviewed this ticket before and your session remembers it. The code has changed since: do not rely on your earlier outcome or on the handoff's claim that something was fixed.
 - Call `read_pr` first for the diff and the threads (open threads of the owner are findings too). Read the changed files in full where the diff is not enough.
+- An open thread whose last comment is the factory's answer, ending in its `schematicx kind=thread-answer` marker, has been answered: it is not a finding until its reviewer replies. Judge the code it is about as any other.
 - Run the deep review below on this change, with the test guidelines and the comment guidelines as part of the project's rules.
 - Judge the change against the issue, the spec and the repository's written conventions: correctness, tests that can fail, and design. A few findings you can back with a quote of a written rule or a concrete input that gives a wrong result beat a long list. A finding you cannot back that way is a judgement call: leave it out unless it matters.
 - When the issue's "Done when" names a pixel-diff command, read the hand-off for the recorded exit code and states. Exit code 0 counts as met: say in the review that you relied on the recorded result and did not run it, since you have no shell. No recorded result, or a non-zero exit code, is a finding: send the ticket back so the work runs the check. Do not stop at it.
