@@ -607,7 +607,7 @@ func mergeBlocker(pr github.PullRequest) string {
 		return fmt.Sprintf("it is %s, not open", pr.State)
 	case pr.Draft:
 		return "it is still a draft"
-	case (pr.Mergeable != nil && !*pr.Mergeable) || pr.MergeableState == "dirty":
+	case hasConflicts(pr):
 		return "it has conflicts with its base"
 	case pr.Mergeable == nil:
 		return "GitHub has not said yet whether it can merge"
@@ -615,6 +615,11 @@ func mergeBlocker(pr github.PullRequest) string {
 		return "GitHub gave no head commit to pin the merge to"
 	}
 	return ""
+}
+
+// hasConflicts reports whether GitHub says pr conflicts with its base; unknown mergeability is no conflict.
+func hasConflicts(pr github.PullRequest) bool {
+	return (pr.Mergeable != nil && !*pr.Mergeable) || pr.MergeableState == "dirty"
 }
 
 // isWorkItemBranch reports whether branch is the work item ref's own branch: its prefix, and not a spawn's.
