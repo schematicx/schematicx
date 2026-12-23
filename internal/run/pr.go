@@ -503,7 +503,7 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 		return ToolResult{}, fmt.Errorf("answer thread of run %d: %w", s.run.ID, err)
 	}
 	body := in.Text + "\n\n" + marker
-	answered, known := s.alreadyAnswered(ctx, thread, body)
+	answered, last, known := s.alreadyAnswered(ctx, thread, body)
 	if !known {
 		return refused(fmt.Sprintf("answer_thread could not read the token's login from GitHub, so it cannot tell "+
 			"whether the last comment of the review thread on %s is its own answer; call it again later.",
@@ -511,8 +511,8 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	}
 	data := CommentData{PR: number, Text: in.Text, Thread: threadPlace(thread), ThreadID: thread.ID}
 	if !answered && len(thread.Comments) >= github.ReviewThreadMaxComments {
-		return refused(fmt.Sprintf("answer_thread: the review thread on %s has %d comments; another would make "+
-			"its threads unreadable, as at most %d comments of a thread are read.", threadPlace(thread),
+		return refused(fmt.Sprintf("answer_thread: the review thread on %s has %d comments; past %d a thread is "+
+			"not read whole, so a retry could not find this answer again.", threadPlace(thread),
 			len(thread.Comments), github.ReviewThreadMaxComments)), nil
 	}
 	if !answered {
@@ -524,6 +524,11 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	}
 	if err := s.recordAnswer(ctx, data, !answered); err != nil {
 		return ToolResult{}, fmt.Errorf("record answer on PR #%d of run %d: %w", number, s.run.ID, err)
+	}
+	if answered && !last && !in.Resolve {
+		return ToolResult{Text: fmt.Sprintf("The review thread on %s of pull request #%d already holds this answer "+
+			"and a comment follows it, so nothing was posted again; answer that comment with a new text.",
+			threadPlace(thread), number)}, nil
 	}
 	if !in.Resolve {
 		return ToolResult{Text: fmt.Sprintf("Answered the review thread on %s of pull request #%d.",
@@ -600,23 +605,28 @@ func (s ToolSet) recordAnswer(ctx context.Context, data CommentData, posted bool
 	return s.runner.addRunEntry(ctx, s.run.ID, workitem.Ref(s.run.Letter, s.run.Number), entry, s.run.spawnAgent())
 }
 
-// alreadyAnswered reports whether thread's last comment is body by the token's login, so a retry posts it only once.
-// The login is read from GitHub again, and known is false while it stays unknown and the body matches: posting then
-// could duplicate the answer.
-func (s ToolSet) alreadyAnswered(ctx context.Context, thread github.ReviewThread, body string) (answered, known bool) {
+// alreadyAnswered reports whether a comment of thread is body by the token's login, so a retry posts it only once, and
+// whether that answer is the thread's last comment. The login is read from GitHub again, and known is false while it
+// stays unknown and a comment's body matches: posting then could duplicate the answer.
+func (s ToolSet) alreadyAnswered(ctx context.Context, thread github.ReviewThread, body string) (answered, last,
+	known bool,
+) {
 	if s.runner.Trust == nil || len(thread.Comments) == 0 {
-		return false, true
+		return false, false, true
 	}
 	// Read before a first answer too: the kept login is what merge_pr and the hold for approval tell its answer by.
 	login := s.runner.Trust.CurrentLogin(ctx)
-	last := thread.Comments[len(thread.Comments)-1]
-	if strings.TrimRight(last.Body, " \t\r\n") != strings.TrimRight(body, " \t\r\n") {
-		return false, true
+	matched := false
+	for i, c := range thread.Comments {
+		if strings.TrimRight(c.Body, " \t\r\n") != strings.TrimRight(body, " \t\r\n") {
+			continue
+		}
+		matched = true
+		if login != "" && strings.EqualFold(c.Author, login) {
+			return true, i == len(thread.Comments)-1, true
+		}
 	}
-	if login == "" {
-		return false, false
-	}
-	return strings.EqualFold(last.Author, login), true
+	return false, false, !matched || login != ""
 }
 
 func threadPlace(t github.ReviewThread) string {
@@ -659,8 +669,12 @@ func writeReviewThreads(b *strings.Builder, threads []github.ReviewThread, trust
 		if t.Comments[0].AuthorIsBot {
 			startedBy = "bot"
 		}
-		fmt.Fprintf(b, "<thread id=\"%s\" path=\"%s\" line=\"%d\" resolved=\"%t\" started_by=\"%s\">\n",
+		fmt.Fprintf(b, "<thread id=\"%s\" path=\"%s\" line=\"%d\" resolved=\"%t\" started_by=\"%s\"",
 			attrEscaper.Replace(t.ID), attrEscaper.Replace(t.Path), t.Line, t.Resolved, startedBy)
+		if t.Skipped > 0 {
+			fmt.Fprintf(b, " skipped=\"%d\"", t.Skipped)
+		}
+		b.WriteString(">\n")
 		for _, c := range kept {
 			fmt.Fprintf(b, "<comment author=\"%s\">\n%s\n</comment>\n", attrEscaper.Replace(c.Author),
 				tagEscaper.Replace(c.Body))

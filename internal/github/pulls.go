@@ -145,7 +145,10 @@ type ReviewThread struct {
 	// Line is the line of the diff's new side the thread is on, 0 when GitHub gives none.
 	Line     int
 	Resolved bool
+	// Comments are the thread's comments in order; of a thread longer than ReviewThreadMaxComments, its first and
+	// its last ReviewThreadMaxComments, with the Skipped ones between them left out.
 	Comments []ReviewComment
+	Skipped  int
 }
 
 // ReviewComment is one comment of a review thread; Author is "" for a deleted account. ID is GitHub's node id.
@@ -164,12 +167,33 @@ const reviewThreadsQuery = `query($owner: String!, $name: String!, $number: Int!
         pageInfo { hasNextPage }
         nodes {
           id path line isResolved
-          comments(first: 100) { pageInfo { hasNextPage } nodes { id author { __typename login } body } }
+          firstComment: comments(first: 1) { nodes { id author { __typename login } body } }
+          comments(last: 100) {
+            totalCount pageInfo { hasPreviousPage } nodes { id author { __typename login } body }
+          }
         }
       }
     }
   }
 }`
+
+type reviewCommentWire struct {
+	ID     string `json:"id"`
+	Author *struct {
+		Typename string `json:"__typename"`
+		Login    string `json:"login"`
+	} `json:"author"`
+	Body string `json:"body"`
+}
+
+func (cm reviewCommentWire) comment() ReviewComment {
+	comment := ReviewComment{ID: cm.ID, Body: cm.Body}
+	if cm.Author != nil {
+		comment.Author = cm.Author.Login
+		comment.AuthorIsBot = cm.Author.Typename == "Bot"
+	}
+	return comment
+}
 
 type reviewThreadsWire struct {
 	Data struct {
@@ -180,22 +204,19 @@ type reviewThreadsWire struct {
 						HasNextPage bool `json:"hasNextPage"`
 					} `json:"pageInfo"`
 					Nodes []struct {
-						ID         string `json:"id"`
-						Path       string `json:"path"`
-						Line       *int   `json:"line"`
-						IsResolved bool   `json:"isResolved"`
-						Comments   struct {
-							PageInfo struct {
-								HasNextPage bool `json:"hasNextPage"`
+						ID           string `json:"id"`
+						Path         string `json:"path"`
+						Line         *int   `json:"line"`
+						IsResolved   bool   `json:"isResolved"`
+						FirstComment struct {
+							Nodes []reviewCommentWire `json:"nodes"`
+						} `json:"firstComment"`
+						Comments struct {
+							TotalCount int `json:"totalCount"`
+							PageInfo   struct {
+								HasPreviousPage bool `json:"hasPreviousPage"`
 							} `json:"pageInfo"`
-							Nodes []struct {
-								ID     string `json:"id"`
-								Author *struct {
-									Typename string `json:"__typename"`
-									Login    string `json:"login"`
-								} `json:"author"`
-								Body string `json:"body"`
-							} `json:"nodes"`
+							Nodes []reviewCommentWire `json:"nodes"`
 						} `json:"comments"`
 					} `json:"nodes"`
 				} `json:"reviewThreads"`
@@ -207,7 +228,7 @@ type reviewThreadsWire struct {
 	} `json:"errors"`
 }
 
-// ReviewThreadMaxComments is how many comments of one review thread ReviewThreads reads; a longer thread is an error.
+// ReviewThreadMaxComments is how many of the last comments of one review thread ReviewThreads reads, besides its first.
 const ReviewThreadMaxComments = 100
 
 // ReviewThreads returns the review threads of pull request number in repo (owner/repo) through GitHub's GraphQL API.
@@ -242,21 +263,18 @@ func (c *Client) ReviewThreads(ctx context.Context, repo string, number int) ([]
 	}
 	out := make([]ReviewThread, 0, len(threads.Nodes))
 	for _, n := range threads.Nodes {
-		if n.Comments.PageInfo.HasNextPage {
-			return nil, fmt.Errorf("read review threads of PR #%d in %s: a thread on %s has more than %d comments",
-				number, repo, n.Path, ReviewThreadMaxComments)
-		}
 		thread := ReviewThread{ID: n.ID, Path: n.Path, Resolved: n.IsResolved}
 		if n.Line != nil {
 			thread.Line = *n.Line
 		}
+		// A thread is read from its end, as its last comment tells whether it needs an answer, and from its start,
+		// as its first tells who started it.
+		if n.Comments.PageInfo.HasPreviousPage && len(n.FirstComment.Nodes) > 0 {
+			thread.Comments = append(thread.Comments, n.FirstComment.Nodes[0].comment())
+			thread.Skipped = n.Comments.TotalCount - len(n.Comments.Nodes) - 1
+		}
 		for _, cm := range n.Comments.Nodes {
-			comment := ReviewComment{ID: cm.ID, Body: cm.Body}
-			if cm.Author != nil {
-				comment.Author = cm.Author.Login
-				comment.AuthorIsBot = cm.Author.Typename == "Bot"
-			}
-			thread.Comments = append(thread.Comments, comment)
+			thread.Comments = append(thread.Comments, cm.comment())
 		}
 		out = append(out, thread)
 	}

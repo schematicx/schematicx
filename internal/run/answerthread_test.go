@@ -702,3 +702,47 @@ func TestAnswerThread_FirstAnswerCountsAsTheFactorysOwnAfterTheTokensAccountChan
 		t.Errorf("IsOwnComment(bot-b, reply) = false, want true")
 	}
 }
+
+func TestAnswerThread_PostsNothingAgainWhenAReviewerCommentedAfterTheEarlierAnswer(t *testing.T) {
+	// Given PR #12 whose thread PRRT_1 holds factory-bot's answer, posted by a call whose response was lost, and then
+	// alice's reply
+	gh := newAnswerThreadGitHub("open", false)
+	gh.threads[12][0].comments = append(gh.threads[12][0].comments,
+		map[string]any{
+			"id": "R", "author": map[string]any{"login": "factory-bot"},
+			"body": "Renamed it.\n\n" + threadAnswerMarker(t),
+		},
+		map[string]any{"id": "C3", "author": map[string]any{"login": "alice"}, "body": "Not yet."},
+	)
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent retries the answer with the same text
+	answer := answerThreadRun(t, f, threadArgs(t, "PRRT_1", "Renamed it."))
+
+	// Then nothing is posted, and the answer says a comment follows the earlier answer
+	if replies, _ := gh.posted(); len(replies) != 0 {
+		t.Errorf("replies = %+v, want none", replies)
+	}
+	if answer.IsError || !strings.Contains(answer.Content[0].Text, "a comment follows it") {
+		t.Errorf("answer = %+v, want a success saying a comment follows the earlier answer", answer)
+	}
+}
+
+func TestAnswerThread_PostsTheAnswerWhenOnlyAnotherLoginHoldsTheSameText(t *testing.T) {
+	// Given PR #12 whose thread PRRT_1 holds alice's copy of the factory's answer, marker and all
+	gh := newAnswerThreadGitHub("open", false)
+	gh.threads[12][0].comments = append(gh.threads[12][0].comments, map[string]any{
+		"id": "C3", "author": map[string]any{"login": "alice"}, "body": "Renamed it.\n\n" + threadAnswerMarker(t),
+	})
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_1 with that text
+	answerThreadRun(t, f, threadArgs(t, "PRRT_1", "Renamed it."))
+
+	// Then the answer is posted
+	if replies, _ := gh.posted(); len(replies) != 1 {
+		t.Errorf("replies = %+v, want one", replies)
+	}
+}

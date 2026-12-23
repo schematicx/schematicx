@@ -1,6 +1,7 @@
 package run_test
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -783,5 +784,55 @@ func TestCheckWaits_BringsAPRHeldOnChangesRequestedOnAnOlderCommitBackWhenThatPe
 	}
 	if asked := gh.mergesAsked(); len(asked) != 0 {
 		t.Errorf("merges asked = %v, want none", asked)
+	}
+}
+
+// listedLoginTrust is a trust that lists alice and the token's login factory-bot, whose kept read of the token's login
+// failed, and whose fresh read answers fresh.
+type listedLoginTrust struct {
+	fresh string
+}
+
+func (l listedLoginTrust) Trusted(login string) bool {
+	return strings.EqualFold(login, "alice") || strings.EqualFold(login, "factory-bot")
+}
+
+func (l listedLoginTrust) TokenLogin() string { return "" }
+
+func (l listedLoginTrust) IsOwnComment(_, _ string) bool { return false }
+
+func (l listedLoginTrust) Resolved(context.Context) *github.Trust {
+	return github.NewTrust(l.fresh, []string{"alice", "factory-bot"})
+}
+
+func (l listedLoginTrust) CurrentLogin(context.Context) string { return l.fresh }
+
+func TestCheckWaits_KeepsAPRHeldOnTheFactorysAnswerWhenTheKeptLoginReadFailed(t *testing.T) {
+	tests := []struct {
+		name  string
+		fresh string
+	}{
+		{name: "a fresh read names the login", fresh: "factory-bot"},
+		{name: "the login stays unknown"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given G-1 held at implement for a person's approval, a thread ending with factory-bot's answer, and a
+			// trust listing factory-bot whose kept read of the token's login failed
+			f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+			mergeRunOnce(t, f)
+			f.runner.Trust = listedLoginTrust{fresh: tt.fresh}
+			gh.setReviews(ghReview("alice", "COMMENTED", "abc"))
+			gh.setThreads(threadsAnswer(false, ghComment("alice", "Why this name?"),
+				ghComment("factory-bot", answerThreadBody(t, "Renamed it."))))
+
+			// When the runner checks the waits
+			checkWaits(t, f.runner)
+
+			// Then G-1 stays held for the approval
+			if d := detail(t, f.store); d.WaitFor != run.WaitPersonApproval {
+				t.Errorf("G-1 waits for %q, want person_approval", d.WaitFor)
+			}
+		})
 	}
 }

@@ -179,7 +179,9 @@ thread is no longer open to the hold until the reviewer replies in it again. A t
 not settle it, and resolving a thread does not settle it either: with no thread left to answer, the hold stays until a
 trusted login other than the token's own approves the head, or answers in a thread again. Requested changes come first, then open threads,
 then the approval; while the threads cannot be read, it keeps waiting even on an approval, and the next pass tries
-again: an open thread may be what the read missed, and `merge_pr` refuses a failed read of the threads too. A wait
+again: an open thread may be what the read missed, and `merge_pr` refuses a failed read of the threads too. As
+`merge_pr` does, the threads check reads the token's login again when its kept read failed, and while it stays unknown
+the factory's own answers cannot be told apart, so it keeps waiting and the next pass tries again. A wait
 whose exit is past the station, at a wait station or an agent one, settles on neither, as that exit is past the
 approval: it reads no threads, so an approval of the head settles it even with a thread open, and requested changes
 keep it waiting. A latest `CHANGES_REQUESTED` on an older commit settles nothing: the hold stays, with no agent running,

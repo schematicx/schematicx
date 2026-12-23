@@ -219,6 +219,32 @@ func TestReviewThreads_AnswersTheThreadIDAndWhetherEachAuthorIsABot(t *testing.T
 	}
 }
 
+func TestReviewThreads_ReadsTheFirstAndTheLastCommentsOfAThreadOfMoreThan100(t *testing.T) {
+	// Given a fake GitHub whose thread PRRT_1 has 150 comments, of which it answers the first and the last two
+	fake := &pullGitHub{answer: `{"data":{"repository":{"pullRequest":{"reviewThreads":{` +
+		`"pageInfo":{"hasNextPage":false},"nodes":[{"id":"PRRT_1","path":"x.go","line":4,"isResolved":false,` +
+		`"firstComment":{"nodes":[{"id":"C1","author":{"__typename":"Bot","login":"coderabbitai"},"body":"Rename."}]},` +
+		`"comments":{"totalCount":150,"pageInfo":{"hasPreviousPage":true},"nodes":[` +
+		`{"id":"C149","author":{"__typename":"User","login":"alice"},"body":"Still?"},` +
+		`{"id":"C150","author":{"__typename":"User","login":"factory-bot"},"body":"Done."}]}}]}}}}}`}
+	client := newPullClient(t, fake)
+
+	// When reading PR #12's review threads
+	threads, err := client.ReviewThreads(t.Context(), "acme/widgets", 12)
+	// Then the thread holds its first comment and its last two, and says 147 between them were skipped
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []github.ReviewThread{{ID: "PRRT_1", Path: "x.go", Line: 4, Skipped: 147, Comments: []github.ReviewComment{
+		{ID: "C1", Author: "coderabbitai", AuthorIsBot: true, Body: "Rename."},
+		{ID: "C149", Author: "alice", Body: "Still?"},
+		{ID: "C150", Author: "factory-bot", Body: "Done."},
+	}}}
+	if diff := cmp.Diff(want, threads); diff != "" {
+		t.Errorf("threads (-want +got):\n%s", diff)
+	}
+}
+
 func TestReviewThreads_FailsInsteadOfCuttingTheList(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -230,13 +256,6 @@ func TestReviewThreads_FailsInsteadOfCuttingTheList(t *testing.T) {
 			answer: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":true},` +
 				`"nodes":[]}}}}}`,
 			want: "more than 100 review threads",
-		},
-		{
-			name: "more than 100 comments on one thread",
-			answer: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false},` +
-				`"nodes":[{"path":"x.go","line":4,"isResolved":false,"comments":{"pageInfo":{"hasNextPage":true},` +
-				`"nodes":[{"author":{"login":"alice"},"body":"one"}]}}]}}}}}`,
-			want: "a thread on x.go has more than 100 comments",
 		},
 		{
 			name:   "GraphQL errors",

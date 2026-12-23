@@ -236,3 +236,21 @@ func TestReadPR_EscapesAThreadIDsMarkup(t *testing.T) {
 		t.Errorf("answer = %+v, want it to contain %s", answer, want)
 	}
 }
+
+func TestReadPR_SaysHowManyCommentsOfALongThreadItSkipped(t *testing.T) {
+	// Given a PR whose thread has 150 comments, of which GitHub answers the first and the last
+	f := readPRFixture(t, &readPRGitHub{threads: `{"data":{"repository":{"pullRequest":{"reviewThreads":{` +
+		`"pageInfo":{"hasNextPage":false},"nodes":[{"id":"PRRT_1","path":"made.txt","line":1,"isResolved":false,` +
+		`"firstComment":{"nodes":[{"author":{"__typename":"User","login":"alice"},"body":"Rename this."}]},` +
+		`"comments":{"totalCount":150,"pageInfo":{"hasPreviousPage":true},"nodes":[` +
+		`{"author":{"__typename":"User","login":"alice"},"body":"Still?"}]}}]}}}}}`})
+
+	// When the agent opens the PR and calls read_pr
+	answer := readPRRun(t, f, openPRScript(t), "{}")
+
+	// Then the thread says 148 comments between its first and its last were skipped
+	want := `started_by="person" skipped="148">`
+	if answer.IsError || !strings.Contains(answer.Content[0].Text, want) {
+		t.Errorf("answer = %+v, want it to contain %s", answer, want)
+	}
+}
