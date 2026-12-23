@@ -2,8 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -445,5 +449,136 @@ func TestStart_RefusesAStationPostingAsAnIdentityTheConfigDoesNotName(t *testing
 	// Then it exits non-zero naming the station and vega
 	if code == 0 || !strings.Contains(stderr, "station review") || !strings.Contains(stderr, "vega") {
 		t.Errorf("start = %d, stderr %q; want non-zero naming station review and vega", code, stderr)
+	}
+}
+
+// startWithIdentities starts a fresh home on acme/widgets whose main token is "main-token" and whose identities read
+// their tokens from the named environment variables, against a fake GitHub whose viewer answers each token's login
+// from logins and 401 to any other token. It returns once start returns, or stops it once it lists issues.
+func startWithIdentities(t *testing.T, identities, env, logins map[string]string) startResult {
+	t.Helper()
+	home := t.TempDir()
+	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+	rewriteConfig(t, home, func(cfg *config.Config) {
+		cfg.Identities = map[string]config.Identity{}
+		for name, variable := range identities {
+			cfg.Identities[name] = config.Identity{TokenEnv: variable}
+		}
+	})
+	for variable, token := range env {
+		t.Setenv(variable, token)
+	}
+	listed := make(chan struct{}, 1)
+	fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/graphql":
+			fields := strings.Fields(r.Header.Get("Authorization"))
+			login, ok := "", len(fields) > 0
+			if ok {
+				login, ok = logins[fields[len(fields)-1]]
+			}
+			if !ok {
+				http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
+				return
+			}
+			_, _ = io.WriteString(w, `{"data":{"viewer":{"login":"`+login+`"}}}`)
+			return
+		case "/repos/acme/widgets/issues":
+			select {
+			case listed <- struct{}{}:
+			default:
+			}
+		}
+		_, _ = io.WriteString(w, "[]")
+	}))
+	t.Cleanup(fakeGitHub.Close)
+	var lc net.ListenConfig
+	listener, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	opts := startOptions{
+		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("main-token"),
+		pollInterval: 10 * time.Millisecond,
+	}
+	var out, errOut bytes.Buffer
+	done := make(chan int, 1)
+	go func() {
+		done <- serveHome(ctx, opts, func(string) (net.Listener, error) { return listener, nil }, &out, &errOut,
+			slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}()
+	var code int
+	select {
+	case code = <-done:
+	case <-listed:
+		cancel()
+		code = <-done
+	}
+	return startResult{code: code, stdout: out.String(), stderr: errOut.String()}
+}
+
+func TestStart_RefusesAnIdentityWhoseLoginIsTheMainLogin(t *testing.T) {
+	// Given identity altair whose token's login is the main token's login in another case
+	identities := map[string]string{"altair": "ALTAIR_GITHUB_TOKEN"}
+	env := map[string]string{"ALTAIR_GITHUB_TOKEN": "altair-token"}
+	logins := map[string]string{"main-token": "factory-bot", "altair-token": "Factory-Bot"}
+
+	// When starting
+	result := startWithIdentities(t, identities, env, logins)
+
+	// Then it exits non-zero with stderr naming altair and the login
+	if result.code == 0 || !strings.Contains(result.stderr, "altair") ||
+		!strings.Contains(result.stderr, "Factory-Bot") {
+		t.Errorf("start = %d, stderr %q; want non-zero naming altair and Factory-Bot", result.code, result.stderr)
+	}
+}
+
+func TestStart_RefusesTwoIdentitiesSharingALoginInDifferentCase(t *testing.T) {
+	// Given identities altair and vega whose tokens' logins are review-bot and Review-Bot
+	identities := map[string]string{"altair": "ALTAIR_GITHUB_TOKEN", "vega": "VEGA_GITHUB_TOKEN"}
+	env := map[string]string{"ALTAIR_GITHUB_TOKEN": "altair-token", "VEGA_GITHUB_TOKEN": "vega-token"}
+	logins := map[string]string{"main-token": "factory-bot", "altair-token": "review-bot", "vega-token": "Review-Bot"}
+
+	// When starting
+	result := startWithIdentities(t, identities, env, logins)
+
+	// Then it exits non-zero with stderr naming both identities and the login
+	if result.code == 0 || !strings.Contains(result.stderr, "altair") || !strings.Contains(result.stderr, "vega") ||
+		!strings.Contains(strings.ToLower(result.stderr), "review-bot") {
+		t.Errorf("start = %d, stderr %q; want non-zero naming altair, vega and review-bot", result.code, result.stderr)
+	}
+}
+
+func TestStart_StartsWithIdentitiesOfDistinctLogins(t *testing.T) {
+	// Given identities altair and vega whose tokens' logins differ from each other and from the main login
+	identities := map[string]string{"altair": "ALTAIR_GITHUB_TOKEN", "vega": "VEGA_GITHUB_TOKEN"}
+	env := map[string]string{"ALTAIR_GITHUB_TOKEN": "altair-token", "VEGA_GITHUB_TOKEN": "vega-token"}
+	logins := map[string]string{"main-token": "factory-bot", "altair-token": "altair-bot", "vega-token": "vega-bot"}
+
+	// When starting until it polls GitHub's issues
+	result := startWithIdentities(t, identities, env, logins)
+
+	// Then it exits 0 once stopped, with nothing on stderr
+	if result.code != 0 || result.stderr != "" {
+		t.Errorf("start = %d, stderr %q; want 0 and empty stderr", result.code, result.stderr)
+	}
+}
+
+func TestStart_RefusesAnIdentityWhoseTokenGitHubRefusesWithoutPrintingTheToken(t *testing.T) {
+	// Given identity altair whose token GitHub answers 401
+	identities := map[string]string{"altair": "ALTAIR_GITHUB_TOKEN"}
+	env := map[string]string{"ALTAIR_GITHUB_TOKEN": "altair-secret-token"}
+	logins := map[string]string{"main-token": "factory-bot"}
+
+	// When starting
+	result := startWithIdentities(t, identities, env, logins)
+
+	// Then it exits non-zero naming altair, and stderr does not hold the token
+	if result.code == 0 || !strings.Contains(result.stderr, "altair") ||
+		strings.Contains(result.stderr, "altair-secret-token") {
+		t.Errorf("start = %d, stderr %q; want non-zero naming altair without its token", result.code, result.stderr)
 	}
 }
