@@ -113,3 +113,17 @@ func (s *Store) RunReview(ctx context.Context, runID int64, commit string) (run.
 		URL: row.Url, At: at,
 	}, true, nil
 }
+
+// ReviewVerdicts returns, by identity, the latest approve or request_changes kept on the work item of run runID, on
+// any commit and from any of its runs; comments and reviews still being posted are left out.
+func (s *Store) ReviewVerdicts(ctx context.Context, runID int64) (map[string]string, error) {
+	rows, err := New(s.reader).LatestReviewVerdicts(ctx, runID)
+	if err != nil {
+		return nil, fmt.Errorf("read review verdicts of the work item of run %d: %w", runID, err)
+	}
+	verdicts := make(map[string]string, len(rows))
+	for _, row := range rows {
+		verdicts[row.Identity] = row.Verdict
+	}
+	return verdicts, nil
+}

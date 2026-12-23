@@ -214,6 +214,9 @@ type Store interface {
 	RunReview(ctx context.Context, runID int64, commit string) (PostedReview, bool, error)
 	// DeleteRunReview forgets the review run runID stored on commit, if any.
 	DeleteRunReview(ctx context.Context, runID int64, commit string) error
+	// ReviewVerdicts returns, by identity, the latest approve or request_changes kept on the work item of run runID,
+	// on any commit and from any of its runs; comments and reviews still being posted are left out.
+	ReviewVerdicts(ctx context.Context, runID int64) (map[string]string, error)
 }
 
 // RestartReason is the failure reason of a run that a restart found running.
@@ -265,6 +268,8 @@ type Runner struct {
 	SubIssues SubIssues
 	// Trust tells whose review comments read_pr shows; nil trusts nobody.
 	Trust Trust
+	// OutsideReviewers are the GitHub logins of the reviewers outside the factory an exit's approved may name, by name.
+	OutsideReviewers map[string]string
 	// MayMerge are the repositories, as owner/repo, whose pull requests merge_pr may merge; nil lets it merge none.
 	MayMerge []string
 	// MergeRetryDelay is the wait before merge_pr retries a merge GitHub refused because the base branch moved; zero

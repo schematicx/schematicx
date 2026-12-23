@@ -12,6 +12,7 @@ const GITHUB_WAIT_TITLES: Record<GithubWait, string> = {
   person_approval: "Waiting for you to approve PR",
   person_reply: "Waiting for you to answer on PR",
   pr_settled: "Waiting for GitHub to finish the checks on PR",
+  github_approvals: "Waiting for the approvals on PR",
 };
 
 /** What a work item held on GitHub waits for, naming its PR: `Waiting for you to approve PR #12`. */
@@ -169,6 +170,11 @@ export function overviewBanner(workItem: WorkItem, stations: StationInfo[]): Ban
     const number = workItem.waitingPr;
     const s = newestName(waitingInfo.name);
     return banner("run", `${s} is waiting for GitHub`, `The checks on ${number === undefined ? "the PR" : `PR #${number}`} are still running. ${s} runs again once they finish; nothing is needed from you.`, pr(number), open(waitingInfo.name));
+  }
+  if (waitingInfo !== undefined && workItem.waitingOn === "github" && waitingInfo.waitsFor === "github_approvals") {
+    const number = workItem.waitingPr;
+    const s = newestName(waitingInfo.name);
+    return banner("need", `${s} is waiting for approvals`, `${s}'s exit needs approvals on ${number === undefined ? "the PR" : `PR #${number}`} that are not given yet. ${s} runs again once they are, or once a reviewer requests changes.`, pr(number), open(waitingInfo.name));
   }
   if (waitingInfo !== undefined && ((waitingInfo.waitsFor !== undefined && APPROVAL_WAITS.has(waitingInfo.waitsFor)) || waitingInfo.role === "merge")) {
     const number = workItem.waitingPr;

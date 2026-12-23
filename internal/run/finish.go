@@ -226,6 +226,17 @@ func callFinish(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	if next == "" {
 		return refuseOutcome(box, s.station, stringField(in, "outcome")), nil
 	}
+	refusal, hold, err := s.unmetRequires(ctx, outcome)
+	if err != nil || refusal != "" {
+		return refused(refusal), err
+	}
+	if hold.why != "" {
+		// A hold ends the run, and its worktree goes with it, so unpushed work is refused first as at any finish.
+		if refusal := s.needsPush(ctx); refusal != "" {
+			return refused(refusal), nil
+		}
+		return s.holdForRequires(ctx, hold, outcome), nil
+	}
 	if result, limited, err := limitResult(ctx, s, box, next); err != nil || limited {
 		return result, err
 	}
@@ -258,7 +269,7 @@ func callFinish(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	f := Finish{
 		Summary: withNextLine(truncateRunes(summary, summaryLimit), next), Short: short, Outcome: outcome, Next: next,
 	}
-	if s.leadsToMerge(next) {
+	if s.approvesHead(outcome, next) {
 		head, refusal, err := s.reviewedHead(ctx)
 		if err != nil || refusal != "" {
 			return refused(refusal), err
@@ -272,11 +283,14 @@ func callFinish(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		"Stop now: end your turn without another tool call.", stationTitle(s.station.Name), stationTitle(next))}, nil
 }
 
-// leadsToMerge reports whether the run is a review on the main line whose exit to next leads to the factory's merge
-// station, so it approves the PR's head.
-func (s ToolSet) leadsToMerge(next string) bool {
-	if !s.station.IsReviewStation() {
+// approvesHead reports whether the run is a review on the main line that passes the PR's head: its outcome is pass, as
+// a spawned review's is, or its exit to next leads to the factory's merge station. A station that merges approves none.
+func (s ToolSet) approvesHead(outcome, next string) bool {
+	if !s.station.IsReviewStation() || s.station.Merges() {
 		return false
+	}
+	if outcome == "pass" {
+		return true
 	}
 	factory, _, _ := s.runner.findStation(s.run.Factory, s.station.Name)
 	merge, ok := definition.MergeStation(factory)
@@ -523,10 +537,13 @@ func limitRefusal(station definition.Station, full string, maxVisits int) string
 func outcomeLines(station definition.Station) string {
 	lines := make([]string, 0, len(station.Next.Outcomes))
 	for _, outcome := range slices.Sorted(maps.Keys(station.Next.Outcomes)) {
-		lines = append(lines, fmt.Sprintf("- `%s`: the ticket goes to **%s**.", outcome,
-			stationTitle(station.Next.Outcomes[outcome])))
+		lines = append(lines, outcomeLine(outcome, station.Next.Outcomes[outcome]))
 	}
 	return strings.Join(lines, "\n")
+}
+
+func outcomeLine(outcome, next string) string {
+	return fmt.Sprintf("- `%s`: the ticket goes to **%s**.", outcome, stationTitle(next))
 }
 
 // shortProblem is why short is not acceptable, worded for the agent to fix, or "" when it is.

@@ -17,6 +17,7 @@ type Holder struct {
 	dir        string
 	served     []string
 	identities []string
+	outside    []string
 	logger     *slog.Logger
 
 	current atomic.Pointer[Definition]
@@ -26,10 +27,11 @@ type Holder struct {
 }
 
 // NewHolder reads dir with Read, CheckRepos against served, the GitHub owner/repo of each served repository, and
-// CheckIdentities against identities, the identity names config.yaml gives, and holds the result; it returns the error
-// of any of them when the definition does not load. Reloads log through logger.
-func NewHolder(dir string, served, identities []string, logger *slog.Logger) (*Holder, error) {
-	h := &Holder{dir: dir, served: served, identities: identities, logger: logger}
+// CheckIdentities against identities and outsideReviewers, the identity and outside reviewer names config.yaml gives,
+// and holds the result; it returns the error of any of them when the definition does not load. Reloads log through
+// logger.
+func NewHolder(dir string, served, identities, outsideReviewers []string, logger *slog.Logger) (*Holder, error) {
+	h := &Holder{dir: dir, served: served, identities: identities, outside: outsideReviewers, logger: logger}
 	fingerprint, fingerprintErr := Fingerprint(dir)
 	def, err := h.read()
 	if err != nil {
@@ -105,7 +107,7 @@ func (h *Holder) read() (Definition, error) {
 	if problems := CheckRepos(def, h.served); len(problems) > 0 {
 		return Definition{}, problems
 	}
-	if problems := CheckIdentities(def, h.identities); len(problems) > 0 {
+	if problems := CheckIdentities(def, h.identities, h.outside); len(problems) > 0 {
 		return Definition{}, problems
 	}
 	return def, nil

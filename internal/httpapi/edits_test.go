@@ -61,13 +61,13 @@ func newEditServer(t *testing.T) editFixture {
 	t.Helper()
 	dir := copyFullExample(t)
 	tempRoot := t.TempDir()
-	holder, err := definition.NewHolder(dir, testWorkItems.Repos, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	holder, err := definition.NewHolder(dir, testWorkItems.Repos, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("NewHolder: %v", err)
 	}
 	workItems := testWorkItems
 	workItems.Definition = holder
-	workItems.Editor = factoryedit.New(dir, testWorkItems.Repos, nil, tempRoot, nil)
+	workItems.Editor = factoryedit.New(dir, testWorkItems.Repos, nil, nil, tempRoot, nil)
 	return editFixture{fixture: newServerWith(t, workItems), dir: dir, tempRoot: tempRoot, definition: holder}
 }
 
@@ -170,6 +170,9 @@ func TestEditFactory_AnswersTheLoadersProblemsWith422AndLeavesEveryDefinitionFil
 				}}}
 			},
 			want: []editProblemWire{{
+				File: mergePath, Station: "merge", Key: "next.merged.requires.passed",
+				Message: "passed names review, which is not a review station: it lists read_pr and none of Edit, Write and Bash",
+			}, {
 				File: reviewPath, Station: "review", Key: "provider",
 				Message: "provider codex runs read-only, so tools cannot list Bash",
 			}},

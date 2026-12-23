@@ -28,7 +28,7 @@ func (r *Runner) CheckWaits(ctx context.Context) error {
 			return err
 		}
 		event, threads, over := r.waitOver(ctx, w)
-		if !over {
+		if !over || !r.waitStationExitAllows(ctx, w) {
 			continue
 		}
 		if event.Event == EventReplied && !r.atWaitStation(w) {
@@ -43,6 +43,42 @@ func (r *Runner) CheckWaits(ctx context.Context) error {
 	return nil
 }
 
+// waitStationExitAllows reports whether the conditions on the exit of w's wait station hold, as no agent there calls
+// finish to have them judged. Unmet, only waited for or unread, the work item keeps waiting for the next pass, logged.
+// Any other wait is judged by its agent's finish.
+func (r *Runner) waitStationExitAllows(ctx context.Context, w Wait) bool {
+	_, st, found := r.findStation(w.Item.Factory, w.Item.Station)
+	if !found || !st.IsWaitStation() || st.Next.ExitRequires("") == nil {
+		return true
+	}
+	requires := st.Next.ExitRequires("")
+	s := ToolSet{run: StationRun{
+		RunningRun: RunningRun{ID: w.RunID, Letter: w.Item.Letter, Number: w.Item.Number, Repo: w.Item.Repo},
+		Factory:    w.Item.Factory, Station: w.Item.Station, RunStation: w.Item.Station, Issue: w.Item.Issue,
+	}, station: st, runner: r}
+	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR)
+	pr, err := s.workItemPR(ctx, requires)
+	var unmet []string
+	var hold exitHold
+	if err == nil {
+		unmet, hold, err = s.requiresOn(ctx, requires, pr)
+	}
+	switch {
+	case err != nil:
+		log.Error("judge the conditions of a wait station's exit; the work item keeps waiting", "err", err)
+		return false
+	case len(unmet) > 0:
+		log.Info("the conditions of the wait station's exit are not met; the work item keeps waiting",
+			"unmet", strings.Join(unmet, "; "))
+		return false
+	case hold.waitFor != "":
+		log.Info("the conditions of the wait station's exit wait for GitHub; the work item keeps waiting",
+			"why", hold.why)
+		return false
+	}
+	return true
+}
+
 func (r *Runner) atWaitStation(w Wait) bool {
 	_, st, found := r.findStation(w.Item.Factory, w.Item.Station)
 	return found && st.IsWaitStation()
@@ -54,11 +90,12 @@ func (r *Runner) atWaitStation(w Wait) bool {
 // finished with the PR's head, whether its checks passed or failed, or once the PR is closed: merge, run again,
 // decides. Requested changes on the head, or a trusted reviewer's thread to answer, end only a wait whose exit is its
 // own agent station, as merge_pr's hold is: moving a forward exit on them would skip the approval. A conflict with the
-// base ends such a hold too, and comes first, as merge_pr then refuses and its agent picks the exit.
+// base ends such a hold too, and comes first, as merge_pr then refuses and its agent picks the exit. A github_approvals
+// wait ends as approvalsOver says.
 func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.ReviewThread, bool) {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR)
 	if w.WaitFor != WaitPRMerged && w.WaitFor != WaitPersonApproval && w.WaitFor != WaitPersonReply &&
-		w.WaitFor != WaitPRSettled {
+		w.WaitFor != WaitPRSettled && w.WaitFor != WaitGitHubApprovals {
 		log.Error("cannot check the wait: unknown waits_for value")
 		return EventData{}, nil, false
 	}
@@ -100,6 +137,9 @@ func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.Revi
 	case WaitPRSettled:
 		event, over := r.settled(ctx, w, pr, log)
 		return event, nil, over
+	case WaitGitHubApprovals:
+		event, over := r.approvalsOver(ctx, w, pr, log)
+		return event, nil, over
 	}
 	return EventData{}, nil, false
 }
@@ -124,12 +164,12 @@ func (r *Runner) approvalVerdict(ctx context.Context, w Wait, pr github.PullRequ
 		log.Error("read reviews of a waiting work item's PR", "err", err)
 		return EventData{}, false
 	}
-	verdict := verdictOf(reviews, pr.HeadSHA, trust.MayStart, trust.TokenLogin())
+	verdict := verdictOf(reviews, pr.HeadSHA, r.personApproves(trust), trust.TokenLogin())
 	// Changes requested on an older commit settle nothing, so the hold waits for that reviewer's new review of the head.
 	if verdict == changesRequestedAtHead && backToOwnStation {
 		return r.event(EventChangesRequested, w), true
 	}
-	if backToOwnStation {
+	if backToOwnStation && r.requiresAnsweredThreads(w) {
 		open, err := r.threadsOpen(ctx, w, trust)
 		if err != nil {
 			log.Error("check review threads of a waiting work item's PR", "err", err)
@@ -143,6 +183,21 @@ func (r *Runner) approvalVerdict(ctx context.Context, w Wait, pr github.PullRequ
 		return r.event(EventApproved, w), true
 	}
 	return EventData{}, false
+}
+
+// requiresAnsweredThreads reports whether the merge exit of w's station requires answered threads, so an open thread
+// is the factory's to answer rather than something the hold waits out.
+func (r *Runner) requiresAnsweredThreads(w Wait) bool {
+	_, st, found := r.findStation(w.Item.Factory, w.Item.Station)
+	if !found {
+		return false
+	}
+	outcome, err := st.MergeExit()
+	if err != nil {
+		return false
+	}
+	requires := st.Next.ExitRequires(outcome)
+	return requires != nil && requires.ThreadsAnswered
 }
 
 // resolvedTrust is r's trust with the token's login read once now, a failed read read again; nil without a trust.

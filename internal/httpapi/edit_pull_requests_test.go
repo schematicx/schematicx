@@ -143,13 +143,13 @@ func newPullRequestEditServerWith(t *testing.T, tweak func(*httpapi.WorkItems)) 
 	t.Cleanup(gh.Close)
 	client := &github.Client{BaseURL: gh.URL, HTTP: gh.Client(), Tokens: factoryToken("t1")}
 	tempRoot := t.TempDir()
-	holder, err := definition.NewHolder(dir, testWorkItems.Repos, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	holder, err := definition.NewHolder(dir, testWorkItems.Repos, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("NewHolder: %v", err)
 	}
 	workItems := testWorkItems
 	workItems.Definition = holder
-	workItems.Editor = factoryedit.New(dir, testWorkItems.Repos, nil, tempRoot, client)
+	workItems.Editor = factoryedit.New(dir, testWorkItems.Repos, nil, nil, tempRoot, client)
 	tweak(&workItems)
 	return pullRequestEditFixture{
 		editFixture: editFixture{fixture: newServerWith(t, workItems), dir: dir, tempRoot: tempRoot, definition: holder},

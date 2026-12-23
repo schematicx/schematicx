@@ -42,6 +42,7 @@ const NEEDS_YOU_TEXT: Record<Exclude<NonNullable<WorkItem["waitingFor"]>, "pr_se
   pr_merged: STATE_TEXT["needs-you"],
   person_approval: "Waiting for you to approve",
   person_reply: "Waiting for your reply",
+  github_approvals: "Waiting for approvals",
 };
 
 const stateText = (state: PrState, workItem: WorkItem) => {

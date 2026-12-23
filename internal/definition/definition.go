@@ -99,27 +99,6 @@ func (t *Tool) UnmarshalYAML(node *yaml.Node) error {
 	}
 }
 
-// Next is where a work item goes when the agent finishes: one station (or "end"), or a station per outcome.
-type Next struct {
-	Station  string
-	Outcomes map[string]string
-}
-
-// UnmarshalYAML reads next written as a station name or as a map from outcome to station.
-func (n *Next) UnmarshalYAML(node *yaml.Node) error {
-	switch node.Kind {
-	case yaml.ScalarNode:
-		n.Station = node.Value
-		return nil
-	case yaml.MappingNode:
-		return node.Decode(&n.Outcomes)
-	case yaml.DocumentNode, yaml.SequenceNode, yaml.AliasNode:
-		fallthrough
-	default:
-		return fmt.Errorf("line %d: next is a station name or a map from outcome to station", node.Line)
-	}
-}
-
 // Problem is one fault in a definition: the file it is in, relative to the definition folder, and the key at fault.
 type Problem struct {
 	File    string
@@ -167,6 +146,10 @@ var (
 		"posts_as":   nil,
 	}
 	toolSettingKeys = keys{"max_open": nil, "approval": nil, "into": nil}
+	exitKeys        = keys{
+		"to":       nil,
+		"requires": {"approved": nil, "passed": nil, "threads_answered": nil, "checks_passed": nil},
+	}
 
 	requiredFactoryKeys = []string{"name", "letter", "color"}
 	requiredStationKeys = []string{"next"}
@@ -275,6 +258,7 @@ func (r *reader) readStation(file, path string) Station {
 	station.Prompt = string(body)
 	if root := r.decode(file, front, stationKeys, requiredStationKeys, &station); root != nil {
 		station.ProviderSet = mapValue(root, "provider") != nil
+		r.checkNext(file, mapValue(root, "next"))
 	}
 	return station
 }
@@ -284,7 +268,7 @@ func (r *reader) readStation(file, path string) Station {
 func (r *reader) checkDuplicates(file string, root *yaml.Node) {
 	seen := map[string]bool{}
 	for i := 0; i+1 < len(root.Content); i += 2 {
-		key := root.Content[i].Value
+		key := resolve(root.Content[i]).Value
 		if seen[key] {
 			r.add(file, key, fmt.Sprintf("line %d: key appears more than once", root.Content[i].Line))
 		}
@@ -344,7 +328,7 @@ func (r *reader) decode(file string, data []byte, allowed keys, required []strin
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		pair := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: root.Content[i : i+2]}
 		if err := pair.Decode(out); err != nil {
-			r.add(file, root.Content[i].Value, err.Error())
+			r.add(file, resolve(root.Content[i]).Value, err.Error())
 		}
 	}
 	return root
@@ -352,7 +336,13 @@ func (r *reader) decode(file string, data []byte, allowed keys, required []strin
 
 func (r *reader) checkKeys(file string, node *yaml.Node, allowed keys, prefix string) {
 	for i := 0; i+1 < len(node.Content); i += 2 {
-		key, value := node.Content[i].Value, resolve(node.Content[i+1])
+		keyNode, value := resolve(node.Content[i]), resolve(node.Content[i+1])
+		key := keyNode.Value
+		// A tag such as !!binary makes decoding read another name than the one checked here.
+		if keyNode.ShortTag() != "!!str" && !isMergeKey(node.Content[i]) {
+			r.add(file, prefix+key, fmt.Sprintf("a key is a plain string, not %s", keyNode.ShortTag()))
+			continue
+		}
 		below, ok := allowed[key]
 		if !ok {
 			r.add(file, prefix+key, "unknown key")
@@ -400,7 +390,8 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 		}
 		sort.Strings(outcomes)
 		for _, outcome := range outcomes {
-			if target := station.Next.Outcomes[outcome]; !names[target] {
+			// checkNext refuses an exit that names no station.
+			if target := station.Next.Outcomes[outcome]; target != "" && !names[target] {
 				r.add(file, "next."+outcome, fmt.Sprintf("no station %s in factory %s", target, factory.Key))
 			}
 		}
@@ -409,6 +400,7 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 		r.checkSpawns(file, station, factory)
 		r.checkProvider(file, station)
 		r.checkPostsAs(file, station)
+		r.checkPassed(file, station.Next, factory)
 		on := station.StartsOn
 		on.Label, on.Schedule = strings.TrimSpace(on.Label), strings.TrimSpace(on.Schedule)
 		if on.Label != "" || on.Schedule != "" || on.Manual {
@@ -432,6 +424,7 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 	if !started {
 		r.add(rel+"/factory.yaml", "starts_on", "no station has starts_on, so nothing can start the factory")
 	}
+	r.checkMergeRequires(rel, factory)
 }
 
 const (
@@ -488,20 +481,22 @@ func CheckRepos(def Definition, served []string) ProblemErrors {
 	return problems
 }
 
-// CheckIdentities refuses a posts_as naming an identity that is not among identities, the names config.yaml gives.
-func CheckIdentities(def Definition, identities []string) ProblemErrors {
+// CheckIdentities refuses a posts_as naming an identity that is not among identities, the names config.yaml gives, and
+// an approved name of an exit's requires that is neither person nor among identities or outsideReviewers.
+func CheckIdentities(def Definition, identities, outsideReviewers []string) ProblemErrors {
 	var problems ProblemErrors
 	for _, factory := range def.Factories {
 		for _, station := range factory.Stations {
-			if station.PostsAs == "" || slices.Contains(identities, station.PostsAs) {
-				continue
+			file := "factories/" + factory.Key + "/stations/" + station.Name + ".md"
+			if station.PostsAs != "" && !slices.Contains(identities, station.PostsAs) {
+				problems = append(problems, Problem{
+					File: file,
+					Key:  "posts_as",
+					Message: fmt.Sprintf("station %s of factory %s posts as identity %s, which config.yaml does not "+
+						"name: add it to identities in config.yaml", station.Name, factory.Key, station.PostsAs),
+				})
 			}
-			problems = append(problems, Problem{
-				File: "factories/" + factory.Key + "/stations/" + station.Name + ".md",
-				Key:  "posts_as",
-				Message: fmt.Sprintf("station %s of factory %s posts as identity %s, which config.yaml does not name: "+
-					"add it to identities in config.yaml", station.Name, factory.Key, station.PostsAs),
-			})
+			problems = append(problems, checkApprovers(file, station.Next, identities, outsideReviewers)...)
 		}
 	}
 	return problems
@@ -537,6 +532,11 @@ func (r *reader) checkWaits(file string, station Station) {
 	}
 	if station.Model != "" {
 		r.add(file, "model", "a wait station has no agent to run a model")
+	}
+	if requires := station.Next.ExitRequires(""); station.WaitsFor == "person_reply" && requires != nil &&
+		requires.ThreadsAnswered {
+		r.add(file, "next.requires.threads_answered", "a wait for a person's reply ends on a thread that waits for an "+
+			"answer, so threads_answered could never hold when it ends")
 	}
 }
 
@@ -693,7 +693,6 @@ func LabelNames(def Definition) []string {
 	return names
 }
 
-// resolve follows a YAML alias to its anchored node, so a rule sees the value an alias stands for.
 func resolve(node *yaml.Node) *yaml.Node {
 	for node.Kind == yaml.AliasNode && node.Alias != nil {
 		node = node.Alias
@@ -720,7 +719,7 @@ func isEmpty(node *yaml.Node) bool {
 
 func mapValue(node *yaml.Node, key string) *yaml.Node {
 	for i := 0; i+1 < len(node.Content); i += 2 {
-		if node.Content[i].Value == key {
+		if resolve(node.Content[i]).Value == key {
 			return resolve(node.Content[i+1])
 		}
 	}

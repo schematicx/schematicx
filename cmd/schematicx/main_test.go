@@ -157,6 +157,61 @@ func TestCheck_FailsOnAStationThatListsReviewPRWithoutPostsAs(t *testing.T) {
 	}
 }
 
+// writeMergeFactory writes a factory whose station check reviews and whose station merge lists merge_pr with next.
+func writeMergeFactory(t *testing.T, dir, next string) {
+	t.Helper()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolor: red\n")
+	writeFile(t, dir, "factories/minimal/stations/check.md",
+		"---\nstarts_on: { label: ready }\ntools: [read_pr]\nnext: merge\n---\nC.\n")
+	writeFile(t, dir, "factories/minimal/stations/merge.md", "---\ntools: [merge_pr]\n"+next+"\n---\nM.\n")
+}
+
+func TestCheck_FailsOnAMergeStationWhoseExitToEndHasNoRequiresAndPrintsTheConditions(t *testing.T) {
+	// Given a merge station whose exit to end leaves out requires, in a factory whose review station is check
+	dir := t.TempDir()
+	writeMergeFactory(t, dir, "next: { merged: end, conflict: check }")
+
+	// When checking it
+	code, stdout, stderr := runCommand("check", dir)
+
+	// Then it names the file and key and prints the three conditions ready to paste, and exits 1
+	prefix := filepath.Join(dir, "factories/minimal/stations/merge.md") + ": next.merged: "
+	block := "next:\n  merged:\n    to: end\n    requires:\n      passed: [check]\n      threads_answered: true\n" +
+		"      checks_passed: true\n"
+	if code != 1 || stdout != "" || !strings.HasPrefix(stderr, prefix) || !strings.HasSuffix(stderr, block) {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 1 with prefix %q and ending %q", code, stdout, stderr, prefix, block)
+	}
+}
+
+func TestCheck_PassesAMergeStationOnceThePrintedConditionsArePasted(t *testing.T) {
+	// Given a merge station whose exit to end carries the conditions check printed
+	dir := t.TempDir()
+	writeMergeFactory(t, dir, "next:\n  merged:\n    to: end\n    requires:\n      passed: [check]\n"+
+		"      threads_answered: true\n      checks_passed: true\n  conflict: check")
+
+	// When checking it
+	code, stdout, stderr := runCommand("check", dir)
+
+	// Then it passes
+	if code != 0 || !strings.HasPrefix(stdout, "ok "+dir+"\n") {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 0 and ok", code, stdout, stderr)
+	}
+}
+
+func TestCheck_PassesAMergeStationWhoseExitToEndHasAnEmptyRequires(t *testing.T) {
+	// Given a merge station whose single exit to end is written with requires: {}
+	dir := t.TempDir()
+	writeMergeFactory(t, dir, "next: { to: end, requires: {} }")
+
+	// When checking it
+	code, stdout, stderr := runCommand("check", dir)
+
+	// Then it passes
+	if code != 0 || !strings.HasPrefix(stdout, "ok "+dir+"\n") {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 0 and ok", code, stdout, stderr)
+	}
+}
+
 func TestCheck_FailsNamingAFolderThatDoesNotExist(t *testing.T) {
 	// Given a folder that does not exist
 	dir := filepath.Join(t.TempDir(), "does-not-exist")
@@ -362,6 +417,24 @@ func TestCheck_WithAHomeRefusesAPostsAsTheConfigDoesNotName(t *testing.T) {
 	if code != 1 || stdout != "" || !strings.HasPrefix(stderr, prefix) || !strings.Contains(stderr, "review") ||
 		!strings.Contains(stderr, "vega") {
 		t.Errorf("check = %d, stdout %q, stderr %q; want 1 naming review and vega", code, stdout, stderr)
+	}
+}
+
+func TestCheck_WithAHomeRefusesAnApprovedNameTheConfigDoesNotName(t *testing.T) {
+	// Given a home naming no identities and a station whose exit requires vega's approval
+	home := writeCheckHome(t, "")
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolor: red\n")
+	writeFile(t, dir, "factories/minimal/stations/review.md",
+		"---\nstarts_on: { label: ready }\nnext: { to: end, requires: { approved: [vega] } }\n---\nR.\n")
+
+	// When checking it with the home
+	code, stdout, stderr := runCommand("check", "--home", home, dir)
+
+	// Then it prints the problem under the exit's approved key naming vega, and exits 1
+	prefix := filepath.Join(dir, "factories/minimal/stations/review.md") + ": next.requires.approved: "
+	if code != 1 || stdout != "" || !strings.HasPrefix(stderr, prefix) || !strings.Contains(stderr, "vega") {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 1 naming vega under %q", code, stdout, stderr, prefix)
 	}
 }
 

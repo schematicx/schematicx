@@ -540,3 +540,59 @@ func TestLoad_RejectsAMisspeltIdentityKey(t *testing.T) {
 		t.Errorf("load error = %v, want one naming token_envv", err)
 	}
 }
+
+func TestLoad_ReadsTheOutsideReviewers(t *testing.T) {
+	// Given a config file naming coderabbit as an outside reviewer by its login
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	content := "outside_reviewers:\n  coderabbit: coderabbitai[bot]\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When loading it
+	got, err := Load(path)
+	// Then it holds coderabbit with its login
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	want := map[string]string{"coderabbit": "coderabbitai[bot]"}
+	if diff := cmp.Diff(want, got.OutsideReviewers); diff != "" {
+		t.Errorf("outside reviewers (-want +got):\n%s", diff)
+	}
+}
+
+func TestLoad_RejectsABadOutsideReviewer(t *testing.T) {
+	cases := []struct {
+		name    string
+		content string
+		want    []string
+	}{
+		{"an empty login", "outside_reviewers:\n  coderabbit: \"\"\n", []string{"coderabbit", "login"}},
+		{
+			"a name that is also an identity",
+			"identities:\n  vega:\n    token_env: VEGA_TOKEN\noutside_reviewers:\n  vega: vega-bot\n",
+			[]string{"vega", "identities", "outside_reviewers"},
+		},
+		{"person as an outside reviewer", "outside_reviewers:\n  person: someone\n", []string{"person", "outside_reviewers"}},
+		{"person as an identity", "identities:\n  person:\n    token_env: PERSON_TOKEN\n", []string{"person", "identities"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// Given a config file with the case's names
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(c.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			// When loading it
+			_, err := Load(path)
+
+			// Then it fails naming the name and the keys
+			for _, want := range c.want {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("load error = %v, want one naming %q", err, want)
+				}
+			}
+		})
+	}
+}

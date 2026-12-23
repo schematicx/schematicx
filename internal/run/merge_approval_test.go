@@ -327,7 +327,7 @@ func TestMergePR_RefusesAnUnapprovedPRWithAThreadATrustedReviewerLeftOpen(t *tes
 	answer := mergeRunOnce(t, f)
 
 	// Then it is refused naming the thread and its author, nothing merged, and G-1 is not held for an approval
-	want := "a trusted reviewer left review threads to answer on pull request #5: made.txt:1 by alice. " +
+	want := "a trusted reviewer left review threads to answer on pull request #5: made.txt:1 by alice; it cannot merge. " +
 		"Do not work around this."
 	if !answer.IsError || answer.Content[0].Text != want {
 		t.Errorf("answer = %+v, want the error %q", answer, want)
@@ -350,7 +350,7 @@ func TestMergePR_RefusesAnApprovedPRWithAThreadATrustedReviewerLeftOpen(t *testi
 	answer := mergeRunOnce(t, f)
 
 	// Then it is refused naming the thread, and nothing merged
-	want := "a trusted reviewer left review threads to answer on pull request #5: made.txt:1 by alice. " +
+	want := "a trusted reviewer left review threads to answer on pull request #5: made.txt:1 by alice; it cannot merge. " +
 		"Do not work around this."
 	if !answer.IsError || answer.Content[0].Text != want {
 		t.Errorf("answer = %+v, want the error %q", answer, want)
@@ -420,7 +420,7 @@ func TestMergePR_RefusesAnApprovalRequiredMergeWhenTheReviewThreadsCannotBeRead(
 	answer := mergeRunOnce(t, f)
 
 	// Then it is refused saying the review threads could not be read, and nothing merged
-	prefix := "merge_pr could not read the pull request's review threads: "
+	prefix := "merge_pr could not read the review threads of pull request #5: "
 	if !answer.IsError || !strings.HasPrefix(answer.Content[0].Text, prefix) {
 		t.Errorf("answer = %+v, want an error starting %q", answer, prefix)
 	}
@@ -468,7 +468,7 @@ func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhenATrustedRev
 		implement[1].Number != 2 {
 		t.Errorf("implement visits = %+v, want the held one leading back to implement and a second agent", implement)
 	}
-	refusal := "a trusted reviewer left review threads to answer on pull request #5: made.txt:1 by alice. " +
+	refusal := "a trusted reviewer left review threads to answer on pull request #5: made.txt:1 by alice; it cannot merge. " +
 		"Do not work around this."
 	if !answer.IsError || answer.Content[0].Text != refusal {
 		t.Errorf("answer = %+v, want the error %q", answer, refusal)
@@ -604,7 +604,7 @@ func TestMergePR_DoesNotCountAThreadTheFactoryAnsweredUntilTheReviewerRepliesAga
 			comments: []string{
 				ghComment("alice", "Why this name?"), ghComment("factory-bot", answer), ghComment("alice", "Not yet."),
 			},
-			want: "a trusted reviewer left review threads to answer on pull request #5: made.txt:1 by alice. " +
+			want: "a trusted reviewer left review threads to answer on pull request #5: made.txt:1 by alice; it cannot merge. " +
 				"Do not work around this.",
 		},
 	}

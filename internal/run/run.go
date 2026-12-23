@@ -310,6 +310,11 @@ const WaitPersonApproval = "person_approval"
 // station itself, so merge runs again.
 const WaitPRSettled = "pr_settled"
 
+// WaitGitHubApprovals is the waits_for value finish holds a work item with, once its agent's run ended, until the
+// approvals on GitHub its chosen exit requires, from outside reviewers or a person, are all in or one requests changes.
+// Engine-only, no station's waits_for; the hold's exit is the station itself and its outcome the exit chosen.
+const WaitGitHubApprovals = "github_approvals"
+
 // WaitPersonReply is the waits_for value of a station that holds a work item, once its agent finished, until a trusted
 // person replies on an unresolved review thread of its PR.
 const WaitPersonReply = "person_reply"
@@ -318,7 +323,7 @@ const WaitPersonReply = "person_reply"
 // value it does not know.
 func WaitingOn(waitFor string) string {
 	switch waitFor {
-	case WaitPRMerged, WaitPersonApproval, WaitPersonReply, WaitPRSettled:
+	case WaitPRMerged, WaitPersonApproval, WaitPersonReply, WaitPRSettled, WaitGitHubApprovals:
 		return "github"
 	}
 	return ""

@@ -38,18 +38,22 @@ type Editor struct {
 	dir        string
 	served     []string
 	identities []string
+	outside    []string
 	tempRoot   string
 	github     PullRequests
 	saving     sync.Mutex
 }
 
 // New returns an editor of the definition folder dir. served is the GitHub owner/repo of each served repository, which
-// a station's starts_on repos must be among, and identities the identity names config.yaml gives, which a station's
-// posts_as must be among. A check copies the definition into a new folder under tempRoot, or under
+// a station's starts_on repos must be among, identities the identity names config.yaml gives, which a station's
+// posts_as must be among, and outsideReviewers its outside reviewer names, which with identities and person an exit's
+// approved must be among. A check copies the definition into a new folder under tempRoot, or under
 // the system's temporary folder when tempRoot is "". gh opens the pull request of a pull-request save; it may be nil
 // when saves only write the folder.
-func New(dir string, served, identities []string, tempRoot string, gh PullRequests) *Editor {
-	return &Editor{dir: dir, served: served, identities: identities, tempRoot: tempRoot, github: gh}
+func New(dir string, served, identities, outsideReviewers []string, tempRoot string, gh PullRequests) *Editor {
+	return &Editor{
+		dir: dir, served: served, identities: identities, outside: outsideReviewers, tempRoot: tempRoot, github: gh,
+	}
 }
 
 // StationFile is one station's file: its name, its path relative to the definition folder with / separators, its front

@@ -117,7 +117,7 @@ func newDefinitionClone(t *testing.T) definitionClone {
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)
 	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: token("t1")}
-	editor := factoryedit.New(dir, []string{"acme/widgets", "acme/gadgets"}, nil, t.TempDir(), client)
+	editor := factoryedit.New(dir, []string{"acme/widgets", "acme/gadgets"}, nil, nil, t.TempDir(), client)
 	return definitionClone{clone: clone, dir: dir, bare: bare, github: fake, editor: editor}
 }
 
