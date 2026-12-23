@@ -11,8 +11,7 @@ import (
 	"github.com/schematicx/schematicx/internal/run"
 )
 
-// movingHeadGitHub is mergeGitHub with PR #5's head at the commit written in headFile, which a claude script may
-// overwrite to push a commit.
+// movingHeadGitHub is mergeGitHub with PR #5's head read from headFile, which a claude script overwrites to push.
 type movingHeadGitHub struct {
 	*mergeGitHub
 	headFile string
@@ -29,8 +28,7 @@ func (g movingHeadGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mergeGitHub.ServeHTTP(w, r)
 }
 
-// movedHeadFixture is G-1 with its PR #5 open at abc in a repo the factory may merge without approval, on a fake
-// GitHub that reads the PR's head from the returned file.
+// movedHeadFixture is G-1 with PR #5 open at abc, mergeable without approval, its head in the returned file.
 func movedHeadFixture(t *testing.T, stations ...definition.Station) (fixture, *mergeGitHub, string) {
 	t.Helper()
 	headFile := filepath.Join(t.TempDir(), "head")
@@ -64,16 +62,14 @@ func withSpawnedReviewBeforeMerge(t *testing.T) (fixture, *mergeGitHub, string) 
 	)
 }
 
-// spawnedReviewThenMergeClaude makes the build agent spawn a review that runs review and finish once collected, and
-// the merge agent run merge.
+// spawnedReviewThenMergeClaude makes build spawn a review running review, then finish, and the merge agent run merge.
 func spawnedReviewThenMergeClaude(t *testing.T, review, merge string) {
 	t.Helper()
 	spawningClaude(t, "case \"$prompt\" in\n'At station merge.'*)\n"+merge+"\n;;\n*)\n"+
 		`if [ -n "$resume" ]; then finish_ok; else tool spawn '`+spawnArgs+`'; tool wait '{}'; fi`+"\n;;\nesac", review)
 }
 
-// pushedBeforePassReview is a claude script that reads PR #5 at abc, pushes def456 and finishes pass, with the answer
-// in refused, then asks for changes.
+// pushedBeforePassReview reads PR #5 at abc, pushes def456, passes (answer in refused), then asks for changes.
 func pushedBeforePassReview(headFile, refused string) string {
 	return "tool read_pr '{}'\necho def456 > '" + headFile + "'\nfinish '" + passArgs + "' '" + refused + "'\n" +
 		"finish '" + changesArgs + "'"

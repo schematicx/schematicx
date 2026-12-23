@@ -62,8 +62,7 @@ func withMainLineReview(t *testing.T, f fixture, failures int) string {
 	return reviewGitHub(t, f, failures)
 }
 
-// reviewGitHub opens PR #12 at the review's checkout commit with no review threads on a fake GitHub for f, and answers
-// the file holding the PR's head, which a claude script may overwrite to move it.
+// reviewGitHub opens PR #12 at the review's checkout commit and answers the file holding its head, to move it.
 func reviewGitHub(t *testing.T, f fixture, failures int) string {
 	t.Helper()
 	setPR(t, f, 12)
