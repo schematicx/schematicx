@@ -331,7 +331,7 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return "", err
+		return "", transportError(err, method, req.URL.Path, token)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
@@ -415,6 +415,48 @@ func urlHoldsToken(rawURL, token string) bool {
 	// A URL that does not decode whole counts as holding it: net/http may still decode a part of it, such as the path.
 	decoded, err := url.PathUnescape(rawURL)
 	return err != nil || strings.Contains(rawURL, token) || strings.Contains(decoded, token)
+}
+
+// transportError is err, the HTTP client's failure, or when its text may hold token, such as a quoted Location header
+// GitHub sent, err under a text that leaves it out. It still unwraps to err, so its type tells what failed.
+func transportError(err error, method, path, token string) error {
+	if len(token) < minRedactedToken {
+		return err
+	}
+	text := err.Error()
+	if !strings.Contains(text, token) && !strings.Contains(percentDecoded(text), token) {
+		return err
+	}
+	return &tokenFreeError{
+		err:  err,
+		text: fmt.Sprintf("%s %s: GitHub could not be read; the HTTP client's error is left out, as it may hold the token", method, path),
+	}
+}
+
+// tokenFreeError is err shown as text.
+type tokenFreeError struct {
+	err  error
+	text string
+}
+
+func (e *tokenFreeError) Error() string { return e.text }
+func (e *tokenFreeError) Unwrap() error { return e.err }
+
+// percentDecoded is text with each valid %XX escape decoded and every other byte kept, unlike url.PathUnescape, which
+// gives up on the first escape that is not valid.
+func percentDecoded(text string) string {
+	var out strings.Builder
+	for i := 0; i < len(text); i++ {
+		if text[i] == '%' && i+2 < len(text) {
+			if b, err := strconv.ParseUint(text[i+1:i+3], 16, 8); err == nil {
+				out.WriteByte(byte(b))
+				i += 2
+				continue
+			}
+		}
+		out.WriteByte(text[i])
+	}
+	return out.String()
 }
 
 // withoutToken is text with token taken out, such as a status line's reason phrase that echoes it.

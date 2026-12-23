@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -250,5 +251,45 @@ func refusesANextLinkHoldingTheToken(t *testing.T, next string) {
 	}
 	if strings.Contains(err.Error(), token) {
 		t.Errorf("err = %q, holds the token", err)
+	}
+}
+
+func TestExchange_KeepsTheTokenOutOfATransportErrorQuotingARedirectThatEchoesIt(t *testing.T) {
+	for name, location := range map[string]string{
+		"as written":      "/ghs_redirect_71c4e2/%zz",
+		"percent-encoded": "/ghs%5Fredirect_71c4e2/%zz",
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Given a GitHub that answers the login read 302 to a Location echoing the token that does not parse
+			token := "ghs_redirect_71c4e2"
+			listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = listener.Close() })
+			go func() {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				defer func() { _ = conn.Close() }()
+				_, _ = http.ReadRequest(bufio.NewReader(conn))
+				_, _ = io.WriteString(conn, "HTTP/1.1 302 Found\r\nLocation: "+location+
+					"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+			}()
+			client := &github.Client{BaseURL: "http://" + listener.Addr().String(), Tokens: staticToken(token)}
+
+			// When reading the token's login
+			_, err = client.Login(t.Context())
+
+			// Then it fails as GitHub not being reached, and its error holds the token in no form
+			var urlErr *url.Error
+			if !errors.As(err, &urlErr) {
+				t.Fatalf("err = %v, want a *url.Error", err)
+			}
+			if strings.Contains(err.Error(), token) || strings.Contains(err.Error(), "ghs%5Fredirect_71c4e2") {
+				t.Errorf("err = %q, holds the token", err)
+			}
+		})
 	}
 }
