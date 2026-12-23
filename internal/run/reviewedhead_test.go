@@ -1,6 +1,7 @@
 package run_test
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -19,7 +20,7 @@ const (
 	changesArgs = `{"outcome":"changes","summary":"The label is wrong.","short":"asked for changes"}`
 )
 
-// failingGitHub is approvalGitHub with PR #12 at head abc123 that answers its first failures PR reads with a 500.
+// failingGitHub is approvalGitHub with PR #12 at the head in its headFile that answers its first failures PR reads with a 500.
 type failingGitHub struct {
 	approvalGitHub
 	mu       sync.Mutex
@@ -61,19 +62,25 @@ func withMainLineReview(t *testing.T, f fixture, failures int) string {
 	return reviewGitHub(t, f, failures)
 }
 
-// reviewGitHub opens PR #12 at head abc123 with no review threads on a fake GitHub for f, and answers the file holding
-// the PR's head, which a claude script may overwrite to move it.
+// reviewGitHub opens PR #12 at the review's checkout commit with no review threads on a fake GitHub for f, and answers
+// the file holding the PR's head, which a claude script may overwrite to move it.
 func reviewGitHub(t *testing.T, f fixture, failures int) string {
 	t.Helper()
 	setPR(t, f, 12)
 	headFile := filepath.Join(t.TempDir(), "head")
-	if err := os.WriteFile(headFile, []byte("abc123\n"), 0o600); err != nil {
+	if err := os.WriteFile(headFile, []byte(checkoutCommit(t, f)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	gh := &failingGitHub{failures: failures}
 	gh.state, gh.threads, gh.headFile = "open", reviewThreadsAnswer(), headFile
 	f.runner.Pulls = githubClient(t, gh)
 	return headFile
+}
+
+// checkoutCommit is the commit a review of G-1 checks out: the one commit of f's clone, where G-1's branch starts.
+func checkoutCommit(t *testing.T, f fixture) string {
+	t.Helper()
+	return strings.TrimSpace(gitIn(t, f.clone, "rev-parse", "main"))
 }
 
 // withSpawnedReview makes f's factory a build station that may spawn at review, whose outcomes lead to end and build,
@@ -99,7 +106,7 @@ func mainLineReviewClaude(t *testing.T, review string) {
 	scriptedClaude(t, review, "finish_ok")
 }
 
-// movedHeadReview is a claude script that reads the PR, moves its head in headFile to def456 and finishes pass, then
+// movedHeadReview is a claude script that reads the PR at the checkout commit, moves its head in headFile to def456 and finishes pass, then
 // reads it again and finishes pass again, with the answers in the files first and second in dir.
 func movedHeadReview(dir, headFile string) string {
 	return "tool read_pr '{}' '" + filepath.Join(dir, "read1") + "'\necho def456 > '" + headFile + "'\n" +
@@ -149,13 +156,13 @@ func TestSpawnedReview_StoresThePRHeadWhenItPassesAndNoneOnChanges(t *testing.T)
 		args string
 		want string
 	}{
-		{name: "Pass", args: passArgs, want: "abc123"},
+		{name: "Pass", args: passArgs, want: "checkout"},
 		{name: "Changes", args: changesArgs, want: ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Given G-1 at build, whose agent spawns a review, which finishes with the case's outcome while PR #12's
-			// head is abc123
+			// Given G-1 at build, whose agent spawns a review, which finishes with the case's outcome without calling
+			// read_pr while PR #12's head is the review's checkout commit
 			f := newFixture(t, "")
 			withSpawnedReview(t, f)
 			spawnedReviewClaude(t, "finish '"+tt.args+"'")
@@ -164,8 +171,12 @@ func TestSpawnedReview_StoresThePRHeadWhenItPassesAndNoneOnChanges(t *testing.T)
 			runOnce(t, f.runner)
 
 			// Then the review's run row holds the case's reviewed head
-			if got := reviewedHeadOfReview(t, f); got != tt.want {
-				t.Errorf("reviewed head = %q, want %q", got, tt.want)
+			want := tt.want
+			if want == "checkout" {
+				want = checkoutCommit(t, f)
+			}
+			if got := reviewedHeadOfReview(t, f); got != want {
+				t.Errorf("reviewed head = %q, want %q", got, want)
 			}
 		})
 	}
@@ -177,12 +188,13 @@ func TestMainLineReview_StoresThePRHeadOnAnExitToTheMergeStationAndNoneBackToBui
 		args string
 		want string
 	}{
-		{name: "PassToMergePR", args: passArgs, want: "abc123"},
+		{name: "PassToMergePR", args: passArgs, want: "checkout"},
 		{name: "ChangesToBuild", args: changesArgs, want: ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Given G-1 at review, whose agent finishes with the case's outcome while PR #12's head is abc123
+			// Given G-1 at review, whose agent finishes with the case's outcome without calling read_pr while PR #12's
+			// head is the review's checkout commit
 			f := newFixture(t, "")
 			withMainLineReview(t, f, 0)
 			scriptedClaude(t, "finish '"+tt.args+"'", "finish_ok")
@@ -191,8 +203,12 @@ func TestMainLineReview_StoresThePRHeadOnAnExitToTheMergeStationAndNoneBackToBui
 			runOnce(t, f.runner)
 
 			// Then the review's run row holds the case's reviewed head
-			if got := reviewedHeadOfReview(t, f); got != tt.want {
-				t.Errorf("reviewed head = %q, want %q", got, tt.want)
+			want := tt.want
+			if want == "checkout" {
+				want = checkoutCommit(t, f)
+			}
+			if got := reviewedHeadOfReview(t, f); got != want {
+				t.Errorf("reviewed head = %q, want %q", got, want)
 			}
 		})
 	}
@@ -219,15 +235,15 @@ func TestMainLineReview_RefusesFinishWhileThePRHeadCannotBeReadAndAcceptsItOnceG
 	wantAnswer(t, "first finish", first, "cannot finish the review yet: the pull request's head commit could not be "+
 		"read ("+githubErr.Error()+"); call finish again")
 	wantAnswer(t, "second finish", second, "")
-	if got := reviewedHeadOfReview(t, f); got != "abc123" {
-		t.Errorf("reviewed head = %q, want abc123", got)
+	if got, want := reviewedHeadOfReview(t, f), checkoutCommit(t, f); got != want {
+		t.Errorf("reviewed head = %q, want %q", got, want)
 	}
 }
 
 func TestReview_StoresTheReadHeadWhenItPassesWithThePRUnchanged(t *testing.T) {
 	for _, path := range reviewPaths {
 		t.Run(path.name, func(t *testing.T) {
-			// Given G-1's review, which calls read_pr and finishes pass while PR #12's head stays abc123
+			// Given G-1's review, which calls read_pr and finishes pass while PR #12's head stays at the checkout commit
 			f := newFixture(t, "")
 			path.setUp(t, f)
 			dir := t.TempDir()
@@ -237,14 +253,15 @@ func TestReview_StoresTheReadHeadWhenItPassesWithThePRUnchanged(t *testing.T) {
 			// When the runner runs once
 			runOnce(t, f.runner)
 
-			// Then read_pr names the head, the pass is accepted and the review stores abc123 as its reviewed head
+			// Then read_pr names the head, the pass is accepted and the review stores it as its reviewed head
+			head := checkoutCommit(t, f)
 			if answer := readToolAnswer(t, read); answer.IsError ||
-				!strings.HasPrefix(answer.Content[0].Text, "Head commit: abc123\n") {
-				t.Errorf("read_pr answer = %+v, want it to start with the head commit abc123", answer)
+				!strings.HasPrefix(answer.Content[0].Text, "Head commit: "+head+"\n") {
+				t.Errorf("read_pr answer = %+v, want it to start with the head commit %s", answer, head)
 			}
 			wantAnswer(t, "finish", finished, "")
-			if got := reviewedHeadOfReview(t, f); got != "abc123" {
-				t.Errorf("reviewed head = %q, want abc123", got)
+			if got := reviewedHeadOfReview(t, f); got != head {
+				t.Errorf("reviewed head = %q, want %q", got, head)
 			}
 		})
 	}
@@ -253,8 +270,8 @@ func TestReview_StoresTheReadHeadWhenItPassesWithThePRUnchanged(t *testing.T) {
 func TestReview_RefusesAPassAfterThePRHeadMovedAndAcceptsItAfterANewReadPR(t *testing.T) {
 	for _, path := range reviewPaths {
 		t.Run(path.name, func(t *testing.T) {
-			// Given G-1's review, which reads PR #12 at abc123, sees its head move to def456 and finishes pass, then
-			// reads it again and finishes pass again
+			// Given G-1's review, which reads PR #12 at the checkout commit, sees its head move to def456 and finishes
+			// pass, then reads it again and finishes pass again
 			f := newFixture(t, "")
 			headFile := path.setUp(t, f)
 			dir := t.TempDir()
@@ -264,8 +281,9 @@ func TestReview_RefusesAPassAfterThePRHeadMovedAndAcceptsItAfterANewReadPR(t *te
 			runOnce(t, f.runner)
 
 			// Then the first pass is refused naming both commits, the second is accepted and stores def456
-			wantAnswer(t, "first finish", filepath.Join(dir, "first"), "cannot pass the review: you read abc123 but "+
-				"pull request #12 is now at def456; call read_pr to read the new diff, then finish again")
+			wantAnswer(t, "first finish", filepath.Join(dir, "first"), "cannot pass the review: you read "+
+				checkoutCommit(t, f)+" but pull request #12 is now at def456; call read_pr to read the new diff, then "+
+				"finish again")
 			wantAnswer(t, "second finish", filepath.Join(dir, "second"), "")
 			if got := reviewedHeadOfReview(t, f); got != "def456" {
 				t.Errorf("reviewed head = %q, want def456", got)
@@ -277,7 +295,7 @@ func TestReview_RefusesAPassAfterThePRHeadMovedAndAcceptsItAfterANewReadPR(t *te
 func TestReview_FinishesWithChangesAfterThePRHeadMovedAndStoresNoReviewedHead(t *testing.T) {
 	for _, path := range reviewPaths {
 		t.Run(path.name, func(t *testing.T) {
-			// Given G-1's review, which reads PR #12 at abc123, sees its head move to def456 and asks for changes
+			// Given G-1's review, which reads PR #12 at the checkout commit, sees its head move to def456 and asks for changes
 			f := newFixture(t, "")
 			headFile := path.setUp(t, f)
 			finished := filepath.Join(t.TempDir(), "finish")
@@ -288,6 +306,64 @@ func TestReview_FinishesWithChangesAfterThePRHeadMovedAndStoresNoReviewedHead(t 
 
 			// Then the finish is accepted and the review stores no reviewed head
 			wantAnswer(t, "finish", finished, "")
+			if got := reviewedHeadOfReview(t, f); got != "" {
+				t.Errorf("reviewed head = %q, want none", got)
+			}
+		})
+	}
+}
+
+func TestReview_RefusesAPassWithoutReadPRAfterThePRHeadMovedPastTheCheckout(t *testing.T) {
+	tests := []struct {
+		name string
+		then string
+		want string
+	}{
+		{name: "ThenReadPRAndPass", then: "tool read_pr '{}'\nfinish '" + passArgs + "'", want: "def456"},
+		{name: "ThenChanges", then: "finish '" + changesArgs + "'", want: ""},
+	}
+	for _, path := range reviewPaths {
+		for _, tt := range tests {
+			t.Run(path.name+"/"+tt.name, func(t *testing.T) {
+				// Given G-1's review, which never calls read_pr before PR #12's head moves past its checkout commit to
+				// def456 and it finishes pass, then goes on as the case says
+				f := newFixture(t, "")
+				headFile := path.setUp(t, f)
+				first := filepath.Join(t.TempDir(), "first")
+				path.run(t, "echo def456 > '"+headFile+"'\nfinish '"+passArgs+"' '"+first+"'\n"+tt.then)
+
+				// When the runner runs once
+				runOnce(t, f.runner)
+
+				// Then the pass is refused naming both commits, and the review stores only the case's reviewed head
+				wantAnswer(t, "first finish", first, "cannot pass the review: you read "+checkoutCommit(t, f)+
+					" but pull request #12 is now at def456; call read_pr to read the new diff, then finish again")
+				if got := reviewedHeadOfReview(t, f); got != tt.want {
+					t.Errorf("reviewed head = %q, want %q", got, tt.want)
+				}
+			})
+		}
+	}
+}
+
+func TestReview_RefusesAPassWithNeitherACheckoutCommitNorAReadPR(t *testing.T) {
+	for _, path := range reviewPaths {
+		t.Run(path.name, func(t *testing.T) {
+			// Given G-1's review, whose store keeps no read head, which finishes pass without calling read_pr while
+			// PR #12 is at its checkout commit, then asks for changes
+			f := newFaultFixture(t, func(fs *faultStore) {
+				fs.setReadHead = func(context.Context, int64, string) error { return nil }
+			})
+			path.setUp(t, f)
+			first := filepath.Join(t.TempDir(), "first")
+			path.run(t, "finish '"+passArgs+"' '"+first+"'\nfinish '"+changesArgs+"'")
+
+			// When the runner runs once
+			runOnce(t, f.runner)
+
+			// Then the pass is refused asking for read_pr, and the review stores no reviewed head
+			wantAnswer(t, "first finish", first, "cannot pass the review: no commit of pull request #12 is known to "+
+				"be the one you read; call read_pr to read its diff, then finish again")
 			if got := reviewedHeadOfReview(t, f); got != "" {
 				t.Errorf("reviewed head = %q, want none", got)
 			}
