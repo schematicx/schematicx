@@ -88,6 +88,12 @@ the main token: reading the pull request, opening, pushing and merging it, label
 `answer_thread`. A station without `posts_as` posts with the main token. `start` refuses a definition whose
 `posts_as` names an identity `config.yaml` does not have, and a reload with one keeps the last good definition.
 
+The engine tells an identity's comments, threads and reviews apart by its login, which `start` reads from GitHub as
+it reads the main token's. An identity's login must differ, ignoring case, from the main login and from every other
+identity's: `start` refuses one that repeats either, naming the identities and the login. It also refuses an identity
+whose token GitHub answers 401, naming the identity and never the token. When GitHub cannot be reached, `start` warns
+on stderr and reads the login again when it is next needed.
+
 ## Running a codex station
 
 A station with `provider: codex` runs OpenAI's Codex CLI instead of `claude`, read-only. There is no fallback: when

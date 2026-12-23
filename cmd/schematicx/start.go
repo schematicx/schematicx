@@ -206,18 +206,68 @@ func newGitHubClientWith(opts startOptions, tokens github.TokenSource) *github.C
 	return &github.Client{BaseURL: opts.githubURL, HTTP: &http.Client{Timeout: 30 * time.Second}, Tokens: tokens}
 }
 
-// identityPosters posts as each identity of cfg, with the token from its token_env or its token_command.
-func identityPosters(opts startOptions, cfg config.Config) map[string]agentrun.Poster {
-	posters := make(map[string]agentrun.Poster, len(cfg.Identities))
+// identityClients reads GitHub as each identity of cfg, with the token from its token_env or its token_command.
+func identityClients(opts startOptions, cfg config.Config) map[string]*github.Client {
+	clients := make(map[string]*github.Client, len(cfg.Identities))
 	for name, identity := range cfg.Identities {
 		switch {
 		case identity.TokenEnv != "":
-			posters[name] = newGitHubClientWith(opts, github.EnvToken{Name: identity.TokenEnv, LookupEnv: os.LookupEnv})
+			clients[name] = newGitHubClientWith(opts, github.EnvToken{Name: identity.TokenEnv, LookupEnv: os.LookupEnv})
 		case len(identity.TokenCommand) > 0:
-			posters[name] = newGitHubClientWith(opts, &github.CommandToken{Argv: identity.TokenCommand})
+			clients[name] = newGitHubClientWith(opts, &github.CommandToken{Argv: identity.TokenCommand})
 		}
 	}
+	return clients
+}
+
+func identityPosters(clients map[string]*github.Client) map[string]agentrun.Poster {
+	posters := make(map[string]agentrun.Poster, len(clients))
+	for name, client := range clients {
+		posters[name] = client
+	}
 	return posters
+}
+
+// checkIdentityLogins reads each identity's login and refuses one GitHub refuses the token of, one that is mainLogin,
+// and one shared by two identities, comparing logins without case: the engine tells an identity's posts apart by its
+// login. A login that cannot be read is warned of on stderr and left for its client to read later; mainLogin "" is
+// unknown. It returns ctx's error once ctx is done.
+func checkIdentityLogins(ctx context.Context, mainLogin string, identities map[string]*github.Client,
+	stderr io.Writer, logger *slog.Logger,
+) error {
+	byLogin := map[string][]string{}
+	var problems []string
+	for _, name := range slices.Sorted(maps.Keys(identities)) {
+		login, err := identities[name].Login(ctx)
+		var unauthorized *github.UnauthorizedError
+		switch {
+		case errors.As(err, &unauthorized):
+			problems = append(problems, fmt.Sprintf("identity %s: GitHub refused its token (401 Unauthorized)", name))
+			continue
+		case login == "" && ctx.Err() != nil:
+			return fmt.Errorf("read identity %s's login: %w", name, ctx.Err())
+		case login == "":
+			logger.Info("read an identity's GitHub login", "identity", name, "err", err)
+			fmt.Fprintf(stderr, "warning: could not learn identity %s's GitHub login; it is read again later\n", name)
+			continue
+		}
+		if mainLogin != "" && strings.EqualFold(login, mainLogin) {
+			problems = append(problems, fmt.Sprintf("identity %s has the GitHub login %s, the main token's login", name, login))
+		}
+		key := strings.ToLower(login)
+		byLogin[key] = append(byLogin[key], name+" ("+login+")")
+	}
+	for _, key := range slices.Sorted(maps.Keys(byLogin)) {
+		if names := byLogin[key]; len(names) > 1 {
+			problems = append(problems, fmt.Sprintf("identities %s share the GitHub login %s",
+				strings.Join(names, ", "), key))
+		}
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("refuse to start: an identity's login must differ from the main login and from "+
+			"the other identities':\n  %s", strings.Join(problems, "\n  "))
+	}
+	return nil
 }
 
 func servedRepos(cfg config.Config) []string {
@@ -280,12 +330,13 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	}
 	// One client, so a 401 on any call makes the poller's trust read the token's login again.
 	client := newGitHubClient(opts)
+	identities := identityClients(opts, cfg)
 	trust := &laterTrust{}
 	runner := &agentrun.Runner{
 		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
 		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
 		Issues: client, IssueReader: client, Labels: client, Pulls: client, SubIssues: client, Trust: trust,
-		CodexCommand: cfg.CodexCommand, MayMerge: cfg.MayMerge, Posters: identityPosters(opts, cfg),
+		CodexCommand: cfg.CodexCommand, MayMerge: cfg.MayMerge, Posters: identityPosters(identities),
 	}
 	if err := runner.Recover(ctx); err != nil {
 		_ = listener.Close()
@@ -318,9 +369,17 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	defer runner.WaitMeasures()
 	pollCtx, stopPolling := context.WithCancel(ctx)
 	polled := make(chan struct{})
+	refused := make(chan error, 1)
 	go func() {
 		defer close(polled)
 		tokenTrust := trustTokensLogin(pollCtx, client, cfg.TrustedLogins, stderr, logger)
+		mainLogin, _ := client.Login(pollCtx)
+		if err := checkIdentityLogins(pollCtx, mainLogin, identities, stderr, logger); err != nil {
+			if pollCtx.Err() == nil {
+				refused <- err
+			}
+			return
+		}
 		trust.set(tokenTrust)
 		poller.Trust = tokenTrust
 		poller.Run(pollCtx)
@@ -349,10 +408,14 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		<-measured
 	}()
 	fmt.Fprintln(stdout, browserURL(listener.Addr()))
+	code := 0
 	select {
 	case err := <-served:
 		fmt.Fprintf(stderr, "serve on %s: %v\n", listener.Addr(), err)
 		return 1
+	case err := <-refused:
+		fmt.Fprintln(stderr, err)
+		code = 1
 	case <-ctx.Done():
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
@@ -365,5 +428,5 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		fmt.Fprintf(stderr, "serve on %s: %v\n", listener.Addr(), err)
 		return 1
 	}
-	return 0
+	return code
 }
