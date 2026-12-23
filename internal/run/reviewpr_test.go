@@ -494,3 +494,117 @@ func TestReviewPR_RefusesACallGitHubWouldRejectOrThatIsMalformedAndPostsNothing(
 		})
 	}
 }
+
+func TestReviewPR_AnswersASecondCallOnTheSameCommitWithTheFirstReviewAndPostsNothing(t *testing.T) {
+	// Given a run of G-1 that read PR #12 at aaa111 and reviewed it
+	gh := &reviewPRGitHub{head: "aaa111"}
+	f := reviewPRFixture(t, gh, "")
+	runID, tools := startReviewRun(t, f)
+	readPR(t, tools)
+	call(t, tools, "review_pr", requestChangesArgs)
+
+	// When it calls review_pr again on the same commit
+	again := call(t, tools, "review_pr", `{"verdict":"approve","text":"Fine after all."}`)
+
+	// Then nothing more is posted, the store keeps the first review, and the answer links it
+	if again.IsError || !strings.Contains(again.Text, "pullrequestreview-80") ||
+		!strings.Contains(again.Text, "request_changes") {
+		t.Errorf("second review_pr = %+v, want the first review's verdict and URL", again)
+	}
+	if reviews := gh.posted(); len(reviews) != 1 {
+		t.Errorf("posted %d reviews, want 1", len(reviews))
+	}
+	stored, found, err := f.store.RunReview(t.Context(), runID, "aaa111")
+	if err != nil || !found || stored.Verdict != "request_changes" {
+		t.Errorf("stored review = %+v, %t, %v; want the first, requesting changes", stored, found, err)
+	}
+}
+
+func TestReviewPR_PostsOnceWhenOneRunCallsItTwiceAtTheSameTime(t *testing.T) {
+	// Given a run of G-1 that read PR #12 at aaa111
+	gh := &reviewPRGitHub{head: "aaa111"}
+	f := reviewPRFixture(t, gh, "")
+	_, tools := startReviewRun(t, f)
+	readPR(t, tools)
+
+	// When it calls review_pr twice concurrently
+	var wg sync.WaitGroup
+	answers := make([]run.ToolResult, 2)
+	errs := make([]error, 2)
+	for i := range answers {
+		wg.Go(func() {
+			answers[i], errs[i] = tools.Call(t.Context(), "review_pr", json.RawMessage(requestChangesArgs))
+		})
+	}
+	wg.Wait()
+
+	// Then exactly one review is posted and both answers link it
+	for i := range answers {
+		if errs[i] != nil || answers[i].IsError || !strings.Contains(answers[i].Text, "pullrequestreview-80") {
+			t.Errorf("review_pr %d = %+v, %v; want the review's URL", i+1, answers[i], errs[i])
+		}
+	}
+	if reviews := gh.posted(); len(reviews) != 1 {
+		t.Errorf("posted %d reviews, want 1", len(reviews))
+	}
+}
+
+func TestReviewPR_PostsANewReviewAfterTheHeadMovedAndWasReadAgain(t *testing.T) {
+	// Given a run of G-1 that reviewed PR #12 at aaa111, whose head then moved to bbb222
+	gh := &reviewPRGitHub{head: "aaa111"}
+	f := reviewPRFixture(t, gh, "")
+	runID, tools := startReviewRun(t, f)
+	readPR(t, tools)
+	call(t, tools, "review_pr", requestChangesArgs)
+	gh.setHead("bbb222")
+
+	// When it calls read_pr and review_pr again
+	readPR(t, tools)
+	answer := call(t, tools, "review_pr", `{"verdict":"approve","text":"Fixed."}`)
+
+	// Then a review is posted on bbb222 and the store holds both reviews
+	if answer.IsError {
+		t.Fatalf("review_pr = %+v, want it accepted", answer)
+	}
+	var commits []string
+	for _, r := range gh.posted() {
+		commits = append(commits, r.CommitID)
+	}
+	if diff := cmp.Diff([]string{"aaa111", "bbb222"}, commits); diff != "" {
+		t.Errorf("posted commits (-want +got):\n%s", diff)
+	}
+	for _, commit := range []string{"aaa111", "bbb222"} {
+		if _, found, err := f.store.RunReview(t.Context(), runID, commit); err != nil || !found {
+			t.Errorf("stored review on %s = %t, %v; want one", commit, found, err)
+		}
+	}
+}
+
+func TestReviewPR_IsNotBlockedByAnotherRunsReviewOfTheSameCommit(t *testing.T) {
+	// Given a run of G-1 that reviewed PR #12 at aaa111, and a run spawned from it that read the PR
+	gh := &reviewPRGitHub{head: "aaa111"}
+	f := reviewPRFixture(t, gh, "")
+	parentID, parentTools := startReviewRun(t, f)
+	readPR(t, parentTools)
+	call(t, parentTools, "review_pr", requestChangesArgs)
+	spawnID, _, err := f.store.SpawnRun(t.Context(), parentID, "implement", "Review it", "Review the PR.", now)
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if err := f.store.StartQueuedSpawn(t.Context(), spawnID, now); err != nil {
+		t.Fatalf("start spawn: %v", err)
+	}
+	tools := runTools(t, f, spawnID)
+	readPR(t, tools)
+
+	// When the spawned run calls review_pr on aaa111
+	answer := call(t, tools, "review_pr", `{"verdict":"approve","text":"Good."}`)
+
+	// Then its review is posted too
+	if answer.IsError {
+		t.Fatalf("review_pr = %+v, want it accepted", answer)
+	}
+	if reviews := gh.posted(); len(reviews) != 2 {
+		t.Errorf("posted %d reviews, want 2", len(reviews))
+	}
+}

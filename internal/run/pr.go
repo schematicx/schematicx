@@ -705,6 +705,17 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 		return refused(fmt.Sprintf("review_pr: you read %s but pull request #%d is now at %s; call read_pr to read "+
 			"the new diff, then review_pr again.", read, number, pr.HeadSHA)), nil
 	}
+	unlock := s.runner.lockRef(fmt.Sprintf("review_pr %d", s.run.ID))
+	defer unlock()
+	first, reviewed, err := s.runner.Store.RunReview(ctx, s.run.ID, read)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if reviewed {
+		return ToolResult{Text: fmt.Sprintf("You already reviewed commit %s of pull request #%d (%s): %s; nothing "+
+			"was posted. Call read_pr once the PR has a new commit to review that one.", read, number,
+			first.Verdict, first.URL)}, nil
+	}
 	if len(in.Comments) > 0 {
 		diff, err := s.runner.Pulls.CompareDiff(ctx, s.run.Repo, pr.BaseSHA, read)
 		if err != nil {
