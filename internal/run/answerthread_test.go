@@ -28,6 +28,10 @@ type answerThreadGitHub struct {
 	failResolve bool
 	// viewer is the token's login GitHub answers, and the author of each reply; "" answers factory-bot.
 	viewer string
+	// afterReply is a comment added to a thread right after a reply to it, as a reviewer's reply arriving then.
+	afterReply map[string]any
+	// afterRead is a comment added to PRRT_2 once a read of the threads is answered, as a reviewer's reply then.
+	afterRead map[string]any
 
 	mu       sync.Mutex
 	threads  map[float64][]answerThread
@@ -113,6 +117,10 @@ func (g *answerThreadGitHub) reply(w http.ResponseWriter, threadID, body string)
 					"id": "R", "author": map[string]any{"login": g.author()}, "body": body,
 				})
 				g.replies = append(g.replies, answerReply{Thread: threadID, Body: body})
+				if g.afterReply != nil {
+					thread.comments = append(thread.comments, g.afterReply)
+					g.afterReply = nil
+				}
 				_, _ = w.Write([]byte(`{"data":{"addPullRequestReviewThreadReply":{"comment":{"id":"R"}}}}`))
 				return
 			}
@@ -163,6 +171,10 @@ func (g *answerThreadGitHub) writeThreads(w http.ResponseWriter, number float64)
 	_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": map[string]any{
 		"pullRequest": map[string]any{"reviewThreads": map[string]any{"nodes": nodes}},
 	}}})
+	if g.afterRead != nil {
+		g.threads[12][1].comments = append(g.threads[12][1].comments, g.afterRead)
+		g.afterRead = nil
+	}
 }
 
 func (g *answerThreadGitHub) resolved() []string {
@@ -775,5 +787,82 @@ func TestAnswerThread_WithResolveNeitherPostsNorResolvesWhenTheBotCommentedAfter
 	}
 	if answer.IsError || !strings.Contains(answer.Content[0].Text, "a comment follows it") {
 		t.Errorf("answer = %+v, want a success saying a comment follows the earlier answer", answer)
+	}
+}
+
+func TestAnswerThread_WithResolveResolvesWhenTheThreadEndsWithTheSameAnswerPostedAgainAfterAReply(t *testing.T) {
+	// Given PR #12 whose bot thread PRRT_2 holds factory-bot's answer, the bot's reply, and the same answer again
+	answer := answerThreadBody(t, "Fixed.")
+	gh := newAnswerThreadGitHub("open", false)
+	gh.threads[12][1].comments = append(gh.threads[12][1].comments,
+		map[string]any{"id": "R1", "author": map[string]any{"login": "factory-bot"}, "body": answer},
+		map[string]any{
+			"id": "C3", "author": map[string]any{"__typename": "Bot", "login": "coderabbitai"}, "body": "Still broken.",
+		},
+		map[string]any{"id": "R2", "author": map[string]any{"login": "factory-bot"}, "body": answer},
+	)
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent retries the answer with the same text and resolve
+	answerThreadRun(t, f, resolveArgs(t, "PRRT_2", "Fixed."))
+
+	// Then nothing is posted again and PRRT_2 is resolved
+	if replies, _ := gh.posted(); len(replies) != 0 {
+		t.Errorf("replies = %+v, want none", replies)
+	}
+	if diff := cmp.Diff([]string{"PRRT_2"}, gh.resolved()); diff != "" {
+		t.Errorf("resolved threads (-want +got):\n%s", diff)
+	}
+}
+
+func TestAnswerThread_WithResolveDoesNotResolveOverAReplyThatFollowsTheNewAnswer(t *testing.T) {
+	// Given PR #12 whose bot thread PRRT_2 gets the bot's reply right after the factory's answer lands
+	gh := newAnswerThreadGitHub("open", false)
+	gh.afterReply = map[string]any{
+		"id": "C3", "author": map[string]any{"__typename": "Bot", "login": "coderabbitai"}, "body": "Still broken.",
+	}
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_2 with resolve
+	answer := answerThreadRun(t, f, resolveArgs(t, "PRRT_2", "Fixed."))
+
+	// Then the answer is posted, PRRT_2 is not resolved, and the answer says so
+	if replies, _ := gh.posted(); len(replies) != 1 {
+		t.Errorf("replies = %+v, want one", replies)
+	}
+	if resolved := gh.resolved(); len(resolved) != 0 {
+		t.Errorf("resolved = %v, want none", resolved)
+	}
+	if answer.IsError || !strings.Contains(answer.Content[0].Text, "did not resolve it") {
+		t.Errorf("answer = %+v, want a success saying the thread was not resolved", answer)
+	}
+}
+
+func TestAnswerThread_WithResolveDoesNotResolveOverAReplyThatArrivesDuringARetry(t *testing.T) {
+	// Given PR #12 whose bot thread PRRT_2 ends with factory-bot's answer, and the bot's reply arriving once the
+	// threads are read
+	gh := newAnswerThreadGitHub("open", false)
+	gh.threads[12][1].comments = append(gh.threads[12][1].comments,
+		map[string]any{"id": "R", "author": map[string]any{"login": "factory-bot"}, "body": answerThreadBody(t, "Fixed.")})
+	gh.afterRead = map[string]any{
+		"id": "C3", "author": map[string]any{"__typename": "Bot", "login": "coderabbitai"}, "body": "Still broken.",
+	}
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent retries the answer with the same text and resolve
+	answer := answerThreadRun(t, f, resolveArgs(t, "PRRT_2", "Fixed."))
+
+	// Then nothing is posted or resolved, and the answer says the thread was not resolved
+	if replies, _ := gh.posted(); len(replies) != 0 {
+		t.Errorf("replies = %+v, want none", replies)
+	}
+	if resolved := gh.resolved(); len(resolved) != 0 {
+		t.Errorf("resolved = %v, want none", resolved)
+	}
+	if answer.IsError || !strings.Contains(answer.Content[0].Text, "did not resolve it") {
+		t.Errorf("answer = %+v, want a success saying the thread was not resolved", answer)
 	}
 }

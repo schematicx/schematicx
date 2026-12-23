@@ -503,7 +503,9 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 		return ToolResult{}, fmt.Errorf("answer thread of run %d: %w", s.run.ID, err)
 	}
 	body := in.Text + "\n\n" + marker
-	answered, last, known := s.alreadyAnswered(ctx, thread, body)
+	// Read before a first answer too: the kept login is what merge_pr and the hold for approval tell its answer by.
+	login := s.currentLogin(ctx)
+	answered, last, known := alreadyAnswered(thread, body, login)
 	if !known {
 		return refused(fmt.Sprintf("answer_thread could not read the token's login from GitHub, so it cannot tell "+
 			"whether the last comment of the review thread on %s is its own answer; call it again later.",
@@ -535,6 +537,19 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 		return ToolResult{Text: fmt.Sprintf("Answered the review thread on %s of pull request #%d.",
 			threadPlace(thread), number)}, nil
 	}
+	again, err := s.runner.Pulls.ReviewThreads(ctx, s.run.Repo, number)
+	if err != nil {
+		return refused(fmt.Sprintf("answer_thread posted the answer in the review thread on %s, but could not read "+
+			"it again to resolve it: %s", threadPlace(thread), firstLine(err.Error(), err))), nil
+	}
+	// A reply can still land between this read and the resolve: GitHub resolves by the thread's id alone.
+	i = slices.IndexFunc(again, func(t github.ReviewThread) bool { return t.ID == thread.ID })
+	if i < 0 || !endsWithAnswer(again[i], body, login) {
+		return ToolResult{Text: fmt.Sprintf("Answered the review thread on %s of pull request #%d, but did not "+
+			"resolve it: its last comment is no longer this answer; read it with read_pr and answer it.",
+			threadPlace(thread), number)}, nil
+	}
+	thread = again[i]
 	if !thread.Resolved {
 		if err := s.runner.Pulls.ResolveReviewThread(ctx, thread.ID); err != nil {
 			return refused(fmt.Sprintf("answer_thread posted the answer in the review thread on %s, but could not "+
@@ -606,20 +621,22 @@ func (s ToolSet) recordAnswer(ctx context.Context, data CommentData, posted bool
 	return s.runner.addRunEntry(ctx, s.run.ID, workitem.Ref(s.run.Letter, s.run.Number), entry, s.run.spawnAgent())
 }
 
-// alreadyAnswered reports whether a comment of thread is body by the token's login, so a retry posts it only once, and
-// whether that answer is the thread's last comment. The login is read from GitHub again, and known is false while it
-// stays unknown and a comment's body matches: posting then could duplicate the answer.
-func (s ToolSet) alreadyAnswered(ctx context.Context, thread github.ReviewThread, body string) (answered, last,
-	known bool,
-) {
-	if s.runner.Trust == nil || len(thread.Comments) == 0 {
-		return false, false, true
+// currentLogin is the token's login read from GitHub again, "" while it stays unknown or without a trust.
+func (s ToolSet) currentLogin(ctx context.Context) string {
+	if s.runner.Trust == nil {
+		return ""
 	}
-	// Read before a first answer too: the kept login is what merge_pr and the hold for approval tell its answer by.
-	login := s.runner.Trust.CurrentLogin(ctx)
+	return s.runner.Trust.CurrentLogin(ctx)
+}
+
+// alreadyAnswered reports whether a comment of thread is body by login, so a retry posts it only once, and whether the
+// newest such comment is the thread's last. known is false while login is "" and a comment's body matches: posting
+// then could duplicate the answer.
+func alreadyAnswered(thread github.ReviewThread, body, login string) (answered, last, known bool) {
 	matched := false
-	for i, c := range thread.Comments {
-		if strings.TrimRight(c.Body, " \t\r\n") != strings.TrimRight(body, " \t\r\n") {
+	for i := len(thread.Comments) - 1; i >= 0; i-- {
+		c := thread.Comments[i]
+		if !sameBody(c.Body, body) {
 			continue
 		}
 		matched = true
@@ -628,6 +645,19 @@ func (s ToolSet) alreadyAnswered(ctx context.Context, thread github.ReviewThread
 		}
 	}
 	return false, false, !matched || login != ""
+}
+
+// endsWithAnswer reports whether thread's last comment is body by login; false while login is "".
+func endsWithAnswer(thread github.ReviewThread, body, login string) bool {
+	if login == "" || len(thread.Comments) == 0 {
+		return false
+	}
+	c := thread.Comments[len(thread.Comments)-1]
+	return strings.EqualFold(c.Author, login) && sameBody(c.Body, body)
+}
+
+func sameBody(a, b string) bool {
+	return strings.TrimRight(a, " \t\r\n") == strings.TrimRight(b, " \t\r\n")
 }
 
 func threadPlace(t github.ReviewThread) string {
