@@ -326,12 +326,12 @@ thread after a reply or for the finish reminder, reads its checkout's commit aga
 and, when it is that commit, stores it on the run as its reviewed head. When the PR's head is another commit, the pass
 is refused, naming both commits, and the reviewer calls `read_pr` to read the new diff before finishing again; when no
 commit is known to be the one it read, the pass is refused asking for `read_pr`; while the head cannot be read, `finish`
-is refused, to be called again. `merge_pr` takes the reviewed head of the work item's latest finished review run,
-spawned or on the main line, and merges only that head, and only when it is the PR's head now. A review that stored no
-head, such as one that asked for changes, means no merge; so does a commit pushed after the review, which needs a new
-review, unless its tree is exactly the reviewed head's and a person moves the pass to it with the factory MCP's
-`accept_head`. The merge itself is pinned to that head, so GitHub refuses it should the head move between the gates and
-the merge.
+is refused, to be called again. `merge_pr` has no review rule of its own: it reads the PR's head once and judges the
+conditions on the merge station's exit to `end` (its `requires`) on that head, as `finish` does. An unmet condition, such
+as `passed` naming a review whose latest run stored no head, refuses the merge naming each one; checks still running or
+approvals on GitHub not given yet hold the work item; a failed read of GitHub refuses. A commit pushed after a passed
+review does not stop the merge by itself. The merge itself is pinned to the head the conditions were judged on, so
+GitHub refuses it should the head move between the gates and the merge.
 
 **Approval gate.** A work item filed by a station's `create_issue` needs a person's approval as that tool's `approval`
 setting says: by origin. Any other work item, or one whose origin sets nothing, follows `review` in the repository's
@@ -351,9 +351,9 @@ for changes does not end the hold. A requested change on the head brings it back
 then refuses with the requested changes, and the station's rules send the work item back. So does a trusted reviewer's
 thread to answer: `merge_pr` then refuses, naming the threads.
 
-**Check gate.** `merge_pr` reads the check runs and commit statuses on the reviewed head once and answers at once; it
-never waits for checks inside the call, whose answer the station cuts off after 300 seconds. Every check passed, or
-there are none: it merges. A failed one refuses the merge. Some still running: it refuses naming them and ends the run
+**Check gate.** With `checks_passed` on the exit to `end`, `merge_pr` reads the check runs and commit statuses on the
+PR's head once and answers at once; it never waits for checks inside the call, whose answer the station cuts off after
+300 seconds. Every check passed, or there are none: it merges. A failed one refuses the merge. Some still running: it refuses naming them and ends the run
 held for `pr_settled` with the merge station itself as its exit, so no agent runs while the checks do. Each wait pass
 reads the checks on the PR's head again, and once none runs, whether they passed or failed, the hold settles with
 `{ event: "settled" }` and the work item moves to the merge station again, whose next agent calls `merge_pr` again: it

@@ -115,18 +115,6 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 	if blocker := mergeBlocker(pr); blocker != "" {
 		return mergeRefused(fmt.Sprintf("pull request #%d cannot be merged now: %s", number, blocker)), nil
 	}
-	reviewed, err := s.latestReviewedHead(runCtx)
-	if err != nil {
-		return ToolResult{}, err
-	}
-	if reviewed == "" {
-		return mergeRefused(fmt.Sprintf("no review approved a recorded head commit of pull request #%d, so it cannot "+
-			"be known that what merges was approved", number)), nil
-	}
-	if reviewed != pr.HeadSHA {
-		return mergeRefused(fmt.Sprintf("pull request #%d changed after the review (reviewed %s, now %s); it needs "+
-			"a new review", number, reviewed, pr.HeadSHA)), nil
-	}
 	required, err := s.requiresApproval(runCtx, settings)
 	if err != nil {
 		return ToolResult{}, err
@@ -175,22 +163,44 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 				"commit", number)), nil
 		}
 	}
-	reqCtx = s.githubCtx(ctx)
-	checks, err := s.runner.Pulls.Checks(reqCtx, s.run.Repo, reviewed)
-	if err != nil {
-		return s.readFailed(ctx, err, fmt.Sprintf("the checks on pull request #%d", number),
-			fmt.Sprintf("merge_pr could not read the checks on pull request #%d", number))
+	return s.mergeWhenExitAllows(ctx, number, pr.HeadSHA)
+}
+
+// mergeWhenExitAllows squash-merges PR number pinned to head once the conditions of the station's exit to End hold on
+// head: an unmet one refuses naming it, checks still running or approvals on GitHub not yet given hold the work item,
+// and a failed read refuses, so what merges is the commit the conditions were judged on.
+func (s ToolSet) mergeWhenExitAllows(ctx context.Context, number int, head string) (ToolResult, error) {
+	outcome, next := holdExit(s.station)
+	var requires *definition.Requires
+	if next == End {
+		requires = s.station.Next.ExitRequires(outcome)
 	}
-	failed, running := checkVerdict(checks)
-	if failed != "" {
-		return mergeRefused(fmt.Sprintf("the check %s failed on pull request #%d's head %s; it cannot merge", failed,
-			number, reviewed)), nil
+	if requires == nil {
+		return s.squashMerge(ctx, number, head)
 	}
-	if len(running) > 0 {
-		return s.holdUntilSettled(ctx, fmt.Sprintf("the checks on pull request #%d are still running (%s)", number,
-			strings.Join(running, ", ")), "waits for GitHub"), nil
+	unmet, hold, err := s.requiresOn(ctx, requires, prOnGitHub{number: number, head: head})
+	var unread *githubUnreadError
+	var noLogin *unknownTokenLoginError
+	switch {
+	case errors.As(err, &unread):
+		return s.readFailed(ctx, unread.err, unread.what, "merge_pr could not read "+unread.what)
+	case errors.As(err, &noLogin):
+		return mergeRefused(noLogin.Error() + "; nothing was merged. Call merge_pr again"), nil
+	case err != nil && spent(ctx):
+		return mergeRefused(s.outOfTime("the conditions of the exit to end")), nil
+	case err != nil:
+		return ToolResult{}, err
+	case len(unmet) > 0:
+		for i, line := range unmet {
+			unmet[i] = strings.TrimPrefix(line, "- ")
+		}
+		return mergeRefused(strings.Join(unmet, "; ") + "; it cannot merge"), nil
+	case hold.waitFor == WaitPRSettled:
+		return s.holdUntilSettled(ctx, hold.why, "waits for GitHub"), nil
+	case hold.waitFor != "":
+		return s.holdForRequires(ctx, hold, outcome), nil
 	}
-	return s.squashMerge(ctx, number, reviewed)
+	return s.squashMerge(ctx, number, head)
 }
 
 // threadNames names each thread by its path:line and the author of its last comment, comma-separated.
@@ -373,23 +383,6 @@ func (s ToolSet) mergeUnanswered(ctx context.Context, number int, noAnswer strin
 
 func baseModified(answer github.MergeAnswer) bool {
 	return answer.Status == http.StatusMethodNotAllowed && strings.Contains(answer.Message, "Base branch was modified")
-}
-
-// latestReviewedHead is the head commit the work item's latest finished review, spawned or on the main line,
-// approved; "" when there is none or it approved none.
-func (s ToolSet) latestReviewedHead(ctx context.Context) (string, error) {
-	runs, err := s.runner.Store.Runs(ctx, s.run.Letter, s.run.Number)
-	if err != nil {
-		return "", err
-	}
-	latest, ok := LatestReview(runs, func(r Run) bool {
-		_, st, ok := s.runner.findStation(s.run.Factory, r.Station)
-		return ok && IsReview(st, r)
-	})
-	if !ok {
-		return "", nil
-	}
-	return latest.Finish.ReviewedHead, nil
 }
 
 // IsReview reports whether r, a run at station st, is a review: a run at a review station, but not one on the main line

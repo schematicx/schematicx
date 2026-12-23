@@ -7,7 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -39,12 +42,16 @@ func movedHeadFixture(t *testing.T, stations ...definition.Station) (fixture, *m
 	f := newFixture(t, "")
 	f.runner.Pulls = githubClient(t, movingHeadGitHub{mergeGitHub: gh, headFile: headFile})
 	f.runner.MayMerge = []string{"acme/widgets"}
+	f.runner.Trust = github.NewTrust("factory-bot", nil)
 	withStations(t, f, stations...)
 	setPR(t, f, 5)
 	return f, gh, headFile
 }
 
-var mergeStation = definition.Station{Name: "merge", Tools: []definition.Tool{{Name: "merge_pr"}}, Next: to(run.End)}
+var mergeStation = definition.Station{
+	Name: "merge", Tools: []definition.Tool{{Name: "merge_pr"}},
+	Next: definition.Next{Station: run.End, Requires: mergeConditions()},
+}
 
 // withMainLineReviewBeforeMerge is movedHeadFixture with G-1 at review, whose pass leads to merge and changes to build.
 func withMainLineReviewBeforeMerge(t *testing.T) (fixture, *mergeGitHub, string) {
@@ -109,11 +116,10 @@ func TestMergeStation_DoesNotMergeWhenASpawnedReviewsPassIsRefusedForACommitPush
 	runOnce(t, f.runner)
 	runOnce(t, f.runner)
 
-	// Then the pass was refused naming both commits, merge_pr was refused as no review approved a head, and no merge
-	// was asked
+	// Then the pass was refused naming both commits, merge_pr was refused as review did not pass, and no merge was
+	// asked
 	wantAnswer(t, "pass", refused, refusedPassAtDef456)
-	want := "no review approved a recorded head commit of pull request #5, so it cannot be known that what merges " +
-		"was approved. Do not work around this."
+	want := "review did not pass in its latest review; it cannot merge. Do not work around this."
 	if answer := readToolAnswer(t, merged); !answer.IsError || answer.Content[0].Text != want {
 		t.Errorf("merge_pr answer = %+v, want the error %q", answer, want)
 	}
@@ -122,7 +128,7 @@ func TestMergeStation_DoesNotMergeWhenASpawnedReviewsPassIsRefusedForACommitPush
 	}
 }
 
-func TestMergePR_RefusesACommitPushedAfterTheReviewPassed(t *testing.T) {
+func TestMergePR_MergesACommitPushedAfterTheReviewPassedPinnedToIt(t *testing.T) {
 	paths := []struct {
 		name   string
 		setUp  func(t *testing.T) (fixture, *mergeGitHub, string)
@@ -148,15 +154,14 @@ func TestMergePR_RefusesACommitPushedAfterTheReviewPassed(t *testing.T) {
 			runOnce(t, f.runner)
 			runOnce(t, f.runner)
 
-			// Then the pass was accepted, merge_pr was refused naming both commits, and no merge was asked
+			// Then the pass was accepted, and merge_pr merged by one squash merge pinned to def456
 			wantAnswer(t, "pass", passed, "")
-			want := "pull request #5 changed after the review (reviewed abc, now def456); it needs a new review. " +
-				"Do not work around this."
-			if answer := readToolAnswer(t, merged); !answer.IsError || answer.Content[0].Text != want {
-				t.Errorf("merge_pr answer = %+v, want the error %q", answer, want)
+			want := "Merged pull request #5 by squash; its branch is kept. Now call finish."
+			if answer := readToolAnswer(t, merged); answer.IsError || answer.Content[0].Text != want {
+				t.Errorf("merge_pr answer = %+v, want %q", answer, want)
 			}
-			if got := gh.mergesAsked(); len(got) != 0 {
-				t.Errorf("merges asked = %v, want none", got)
+			if diff := cmp.Diff([]map[string]string{{"merge_method": "squash", "sha": "def456"}}, gh.mergesAsked()); diff != "" {
+				t.Errorf("merges asked (-want +got):\n%s", diff)
 			}
 		})
 	}

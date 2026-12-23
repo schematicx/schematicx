@@ -48,36 +48,25 @@ func reviewedAt(t *testing.T, f fixture, heads ...string) {
 	setStation(t, f, "implement")
 }
 
-func TestMergePR_RefusesAPRWhoseHeadNoLatestReviewApproved(t *testing.T) {
+func TestMergePR_RefusesAPRWhoseLatestReviewDidNotPass(t *testing.T) {
 	tests := []struct {
 		name    string
 		reviews []string
 		want    string
 	}{
 		{
-			name: "head moved after the review", reviews: []string{"old1"},
-			want: "pull request #5 changed after the review (reviewed old1, now abc); it needs a new review. " +
-				"Do not work around this.",
-		},
-		{
-			name: "an older review saw the head but the latest saw an earlier one", reviews: []string{"abc", "old1"},
-			want: "pull request #5 changed after the review (reviewed old1, now abc); it needs a new review. " +
-				"Do not work around this.",
-		},
-		{
 			name: "the latest review recorded no head", reviews: []string{"abc", ""},
-			want: "no review approved a recorded head commit of pull request #5, so it cannot be known that what " +
-				"merges was approved. Do not work around this.",
+			want: "review did not pass in its latest review; it cannot merge. Do not work around this.",
 		},
 		{
 			name: "no review",
-			want: "no review approved a recorded head commit of pull request #5, so it cannot be known that what " +
-				"merges was approved. Do not work around this.",
+			want: "review has not finished a review; it cannot merge. Do not work around this.",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Given a repo the factory may merge, the work item's open PR #5 at head abc and the case's reviews
+			// Given a repo the factory may merge, the work item's open PR #5 at head abc, the case's reviews, and an
+			// exit to end that requires review passed
 			gh := &mergeGitHub{pull: mergePull(branch, "open", false), files: map[string]string{"main": mergesWithoutReview}}
 			f := mergePRFixture(t, gh, "acme/widgets")
 			reviewedAt(t, f, tt.reviews...)
@@ -225,10 +214,11 @@ func TestMergePR_MergesWhenAMainLineRunAtAMergingStationEndedAfterThePass(t *tes
 }
 
 func TestMergePR_RefusesWhenASpawnedReviewAtAMergingStationAskedForChangesAfterThePass(t *testing.T) {
-	// Given PR #5 reviewed at its head abc, then a spawned run at a station listing read_pr and merge_pr that asked
-	// for changes
+	// Given PR #5 reviewed at its head abc, then a spawned run at recheck, a station listing read_pr and merge_pr,
+	// that asked for changes, and an exit to end that requires review and recheck passed
 	gh := &mergeGitHub{pull: mergePull(branch, "open", false), files: map[string]string{"main": mergesWithoutReview}}
 	f := mergePRFixture(t, gh, "acme/widgets")
+	f.runner.Definition.Current().Factories[0].Stations[0].Next.Requires[""].Passed = []string{"review", "recheck"}
 	reviewedAt(t, f, "abc")
 	mergingStation(f)
 	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
@@ -251,9 +241,8 @@ func TestMergePR_RefusesWhenASpawnedReviewAtAMergingStationAskedForChangesAfterT
 	// When the agent calls merge_pr
 	answer := callMergePR(t, f, 5, "{}")
 
-	// Then it is refused as no latest review approved a head, and no merge was asked of GitHub
-	want := "no review approved a recorded head commit of pull request #5, so it cannot be known that what merges " +
-		"was approved. Do not work around this."
+	// Then it is refused as recheck did not pass, and no merge was asked of GitHub
+	want := "recheck did not pass in its latest review; it cannot merge. Do not work around this."
 	if !answer.IsError || answer.Text != want {
 		t.Errorf("answer = %+v, want the error %q", answer, want)
 	}

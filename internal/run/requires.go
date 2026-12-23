@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -27,40 +28,21 @@ func (s ToolSet) unmetRequires(ctx context.Context, outcome string) (refusal str
 	if requires == nil {
 		return "", exitHold{}, nil
 	}
-	unmet, err := s.unmetApprovals(ctx, requires.Approved)
+	pr, err := s.workItemPR(ctx, requires)
+	var unmet []string
+	if err == nil {
+		unmet, hold, err = s.requiresOn(ctx, requires, pr)
+	}
 	if err != nil {
-		return "", exitHold{}, err
+		line, err := s.unreadLine(ctx, err)
+		if err != nil {
+			return "", exitHold{}, err
+		}
+		unmet, hold = []string{line}, exitHold{}
 	}
-	unpassed, err := s.unmetPasses(ctx, requires.Passed)
-	if err != nil {
-		return "", exitHold{}, err
+	if len(unmet) == 0 {
+		return "", hold, nil
 	}
-	unmet = append(unmet, unpassed...)
-	onGitHub, running, err := s.unmetOnGitHub(ctx, requires)
-	if err != nil {
-		return "", exitHold{}, err
-	}
-	unmet = append(unmet, onGitHub...)
-	changed, missing, err := s.unmetGitHubApprovals(ctx, requires.Approved)
-	if err != nil {
-		return "", exitHold{}, err
-	}
-	unmet = append(unmet, changed...)
-	switch {
-	case len(unmet) == 0 && running != "":
-		return "", exitHold{why: running, waitFor: WaitPRSettled}, nil
-	case len(unmet) == 0 && len(missing) > 0:
-		return "", exitHold{
-			why:     "approvals on GitHub are missing:\n" + strings.Join(missing, "\n"),
-			waitFor: WaitGitHubApprovals,
-		}, nil
-	case len(unmet) == 0:
-		return "", exitHold{}, nil
-	}
-	if running != "" {
-		unmet = append(unmet, "- "+running)
-	}
-	unmet = append(unmet, missing...)
 	exit := "its exit"
 	if outcome != "" {
 		exit = fmt.Sprintf("the outcome `%s`", outcome)
@@ -73,94 +55,177 @@ func (s ToolSet) unmetRequires(ctx context.Context, outcome string) (refusal str
 	return text, exitHold{}, nil
 }
 
-// unmetOnGitHub is a line for each of threads_answered and checks_passed of requires that does not hold on the work
-// item's PR, and running, when no check failed but some still run, saying which. A PR that cannot be read gives one
-// line saying so and no running, so nothing unread counts as met or as only waiting.
-func (s ToolSet) unmetOnGitHub(ctx context.Context, requires *definition.Requires) (unmet []string, running string,
-	err error,
-) {
-	if !requires.ThreadsAnswered && !requires.ChecksPassed {
-		return nil, "", nil
+// prOnGitHub is the work item's PR as the conditions on GitHub are judged on it: its number and the head commit its
+// checks and approvals are read for, or, in unread, the line saying why it cannot be read.
+type prOnGitHub struct {
+	number int
+	head   string
+	unread string
+}
+
+// githubUnreadError is a GitHub read of what that failed with err, so no condition counts as met.
+type githubUnreadError struct {
+	what string
+	err  error
+}
+
+func (e *githubUnreadError) Error() string { return fmt.Sprintf("read %s: %v", e.what, e.err) }
+
+func (e *githubUnreadError) Unwrap() error { return e.err }
+
+// unknownTokenLoginError is the token's own login not being readable, so what says what cannot be told apart from the
+// factory's own.
+type unknownTokenLoginError struct {
+	what string
+}
+
+func (e *unknownTokenLoginError) Error() string {
+	return "the token's own login could not be read, so " + e.what
+}
+
+// unreadLine is the line for err, a *githubUnreadError or *unknownTokenLoginError, or err itself for any other error.
+func (s ToolSet) unreadLine(ctx context.Context, err error) (string, error) {
+	var unread *githubUnreadError
+	if errors.As(err, &unread) {
+		return s.unreadOnGitHub(ctx, unread.err, unread.what)
+	}
+	var noLogin *unknownTokenLoginError
+	if errors.As(err, &noLogin) {
+		return "- " + noLogin.Error() + "; no condition counts as met. Call finish again", ctx.Err()
+	}
+	return "", err
+}
+
+// workItemPR is the work item's PR as finish judges requires on it, its head read only when requires needs it.
+func (s ToolSet) workItemPR(ctx context.Context, requires *definition.Requires) (prOnGitHub, error) {
+	names := s.runner.githubApprovers(requires.Approved)
+	if !requires.ThreadsAnswered && !requires.ChecksPassed && len(names) == 0 {
+		return prOnGitHub{}, nil
 	}
 	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
 	if err != nil {
-		return nil, "", err
+		return prOnGitHub{}, err
 	}
 	if number == 0 {
-		return []string{"- the work item has no pull request, so its review threads and checks cannot be read"}, "", nil
+		return prOnGitHub{unread: "- the work item has no pull request, so its review threads, checks and approvals " +
+			"on GitHub cannot be read"}, nil
 	}
 	if s.runner.Pulls == nil {
-		return []string{fmt.Sprintf("- pull request #%d cannot be read, as no GitHub client is set up", number)}, "",
-			nil
+		return prOnGitHub{unread: fmt.Sprintf("- pull request #%d cannot be read, as no GitHub client is set up",
+			number)}, nil
 	}
+	if !requires.ChecksPassed && len(names) == 0 {
+		return prOnGitHub{number: number}, nil
+	}
+	pr, err := s.runner.Pulls.PullRequest(s.githubCtx(ctx), s.run.Repo, number)
+	if err != nil {
+		return prOnGitHub{}, &githubUnreadError{what: fmt.Sprintf("pull request #%d", number), err: err}
+	}
+	return prOnGitHub{number: number, head: pr.HeadSHA}, nil
+}
+
+// requiresOn judges requires with those on GitHub judged on pr: unmet is a line for each condition that does not hold,
+// hold what is only waited for when nothing else is unmet. A GitHub read that fails ends the judging with a
+// *githubUnreadError or *unknownTokenLoginError error, so nothing unread counts as met or as only waiting.
+func (s ToolSet) requiresOn(ctx context.Context, requires *definition.Requires, pr prOnGitHub) (unmet []string,
+	hold exitHold, err error,
+) {
+	unmet, err = s.unmetApprovals(ctx, requires.Approved)
+	if err != nil {
+		return nil, exitHold{}, err
+	}
+	unpassed, err := s.unmetPasses(ctx, requires.Passed)
+	if err != nil {
+		return nil, exitHold{}, err
+	}
+	unmet = append(unmet, unpassed...)
+	names := s.runner.githubApprovers(requires.Approved)
+	if !requires.ThreadsAnswered && !requires.ChecksPassed && len(names) == 0 {
+		return unmet, exitHold{}, nil
+	}
+	if pr.unread != "" {
+		return append(unmet, pr.unread), exitHold{}, nil
+	}
+	var running string
 	if requires.ThreadsAnswered {
-		line, unread, err := s.unansweredThreads(ctx, number)
-		if err != nil || unread {
-			return []string{line}, "", err
+		line, err := s.unansweredThreads(ctx, pr.number)
+		if err != nil {
+			return nil, exitHold{}, err
 		}
 		if line != "" {
 			unmet = append(unmet, line)
 		}
 	}
 	if requires.ChecksPassed {
-		line, runningChecks, unread, err := s.unpassedChecks(ctx, number)
-		if err != nil || unread {
-			return []string{line}, "", err
+		line, pending, err := s.unpassedChecks(ctx, pr)
+		if err != nil {
+			return nil, exitHold{}, err
 		}
 		if line != "" {
 			unmet = append(unmet, line)
 		}
-		running = runningChecks
+		running = pending
 	}
-	return unmet, running, nil
+	changed, missing, err := s.unmetGitHubApprovals(ctx, names, pr)
+	if err != nil {
+		return nil, exitHold{}, err
+	}
+	unmet = append(unmet, changed...)
+	switch {
+	case len(unmet) == 0 && running != "":
+		return nil, exitHold{why: running, waitFor: WaitPRSettled}, nil
+	case len(unmet) == 0 && len(missing) > 0:
+		return nil, exitHold{
+			why:     "approvals on GitHub are missing:\n" + strings.Join(missing, "\n"),
+			waitFor: WaitGitHubApprovals,
+		}, nil
+	case len(unmet) == 0:
+		return nil, exitHold{}, nil
+	}
+	if running != "" {
+		unmet = append(unmet, "- "+running)
+	}
+	return append(unmet, missing...), exitHold{}, nil
 }
 
-// unansweredThreads is a line naming the threads a trusted reviewer left on PR number for the factory to answer, ""
-// when there are none, or, with unread set, why they could not be told.
-func (s ToolSet) unansweredThreads(ctx context.Context, number int) (line string, unread bool, err error) {
+// unansweredThreads is a line naming the threads a trusted reviewer left on PR number for the factory to answer, or ""
+// when there are none.
+func (s ToolSet) unansweredThreads(ctx context.Context, number int) (string, error) {
 	var trust *github.Trust
 	if s.runner.Trust != nil {
 		trust = s.runner.Trust.Resolved(s.githubCtx(ctx))
 	}
 	// An unknown login counts nobody as the factory itself, so its own answers would count as a reviewer's threads.
 	if trust.TokenLogin() == "" {
-		return "- the token's own login could not be read, so a reviewer's thread cannot be told apart from the " +
-			"factory's own answers; no condition counts as met. Call finish again", true, ctx.Err()
+		return "", &unknownTokenLoginError{what: "a reviewer's thread cannot be told apart from the factory's own answers"}
 	}
 	threads, err := s.runner.Pulls.ReviewThreads(s.githubCtx(ctx), s.run.Repo, number)
 	if err != nil {
-		line, err := s.unreadOnGitHub(ctx, err, fmt.Sprintf("the review threads of pull request #%d", number))
-		return line, true, err
+		return "", &githubUnreadError{what: fmt.Sprintf("the review threads of pull request #%d", number), err: err}
 	}
 	if open := threadsNeedingReply(threads, trust.Trusted, trust.TokenLogin(), trust.IsOwnComment); len(open) > 0 {
 		return fmt.Sprintf("- a trusted reviewer left review threads to answer on pull request #%d: %s", number,
-			threadNames(open)), false, nil
+			threadNames(open)), nil
 	}
-	return "", false, nil
+	return "", nil
 }
 
-// unpassedChecks is a line naming the first failed check on PR number's head, "" when none failed, and running naming
-// those still running; or, with unread set, why they could not be read.
-func (s ToolSet) unpassedChecks(ctx context.Context, number int) (line, running string, unread bool, err error) {
-	pr, err := s.runner.Pulls.PullRequest(s.githubCtx(ctx), s.run.Repo, number)
+// unpassedChecks is a line naming the first failed check on pr's head, "" when none failed, and running naming those
+// still running.
+func (s ToolSet) unpassedChecks(ctx context.Context, pr prOnGitHub) (line, running string, err error) {
+	checks, err := s.runner.Pulls.Checks(s.githubCtx(ctx), s.run.Repo, pr.head)
 	if err != nil {
-		line, err := s.unreadOnGitHub(ctx, err, fmt.Sprintf("pull request #%d", number))
-		return line, "", true, err
-	}
-	checks, err := s.runner.Pulls.Checks(s.githubCtx(ctx), s.run.Repo, pr.HeadSHA)
-	if err != nil {
-		line, err := s.unreadOnGitHub(ctx, err, fmt.Sprintf("the checks on pull request #%d", number))
-		return line, "", true, err
+		return "", "", &githubUnreadError{what: fmt.Sprintf("the checks on pull request #%d", pr.number), err: err}
 	}
 	failed, pending := checkVerdict(checks)
 	if failed != "" {
-		line = fmt.Sprintf("- the check %s failed on pull request #%d's head %s", failed, number, pr.HeadSHA)
+		line = fmt.Sprintf("- the check %s failed on pull request #%d's head %s", failed, pr.number, pr.head)
 	}
 	if len(pending) > 0 {
-		running = fmt.Sprintf("the checks on pull request #%d are still running (%s)", number,
+		running = fmt.Sprintf("the checks on pull request #%d are still running (%s)", pr.number,
 			strings.Join(pending, ", "))
 	}
-	return line, running, false, nil
+	return line, running, nil
 }
 
 // unreadOnGitHub is the line for what a GitHub read failed with err to read, or ctx's error once the run has ended.
