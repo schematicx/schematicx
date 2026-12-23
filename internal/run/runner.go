@@ -1098,6 +1098,11 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			killProcessesIn(worktree, log)
 		}
 	}()
+	if station.IsReviewStation() && start.resume == nil {
+		if err := r.storeCheckoutHead(storeCtx, runID, worktree, log); err != nil {
+			return "", nil, err
+		}
+	}
 
 	token, err := newMCPToken()
 	if err != nil {
@@ -1263,6 +1268,18 @@ func (r *Runner) addRunWorktree(ctx, runCtx context.Context, runID int64, w work
 		}
 	}
 	return "", nil
+}
+
+// storeCheckoutHead stores the HEAD of worktree as run runID's read head, so a review that reads its checkout and never
+// calls read_pr passes for that commit; a read_pr later overwrites it. A HEAD git cannot read stores nothing, which
+// leaves the pass to ask for read_pr. Its error is only a failing store.
+func (r *Runner) storeCheckoutHead(ctx context.Context, runID int64, worktree string, log *slog.Logger) error {
+	out, gitErr := git(ctx, worktree, "rev-parse", "HEAD")
+	if gitErr == nil {
+		return r.Store.SetReadHead(ctx, runID, strings.TrimSpace(out))
+	}
+	log.Error("read checkout head", "err", gitErr, "output", out)
+	return nil
 }
 
 // finishReminder is the prompt of the one extra turn an agent gets when it ends its turn without calling finish.
