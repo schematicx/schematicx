@@ -273,3 +273,52 @@ func TestCheckWaits_EntersTheSkippableStationASettledWaitSendsTheWorkItemToWhenI
 		t.Errorf("event entries of the held run (-want +got):\n%s", diff)
 	}
 }
+
+func TestCheckWaits_KeepsWaitingWhileTheWayIsFullAndSettlesOnceASkipOpensIt(t *testing.T) {
+	// Given G-1 held at the wait station merged, whose exit review-altair (max_visits 1) ran once and is skipped on
+	// to review-polaris when altair approved, with altair's latest review a request_changes, and PR #12 merged
+	f := newFixture(t, "")
+	merged := station("merged", to("review-altair"))
+	merged.WaitsFor = run.WaitPRMerged
+	altair := station("review-altair", to("review-polaris"))
+	altair.Skip = &definition.Skip{When: &definition.Requires{Approved: []string{"altair"}}, To: "review-polaris"}
+	altair.MaxVisits = 1
+	withStations(t, f, station("build", to("merged")), merged, altair, station("review-polaris", to(run.End)))
+	f.runner.Definition.Current().Factories[0].Stations[1].Prompt = ""
+	setStation(t, f, "review-altair")
+	keepReviewsAt(t, f, "build", keptReview{"altair", "request_changes", "aaa"})
+	setPR(t, f, 12)
+	gh := &prGitHub{}
+	gh.set("open", false, 0)
+	f.runner.Pulls = githubClient(t, gh)
+	scriptedClaude(t, "finish_ok")
+	runOnce(t, f.runner)
+	gh.set("closed", true, 0)
+
+	// When the waits are checked, altair then approves, and the waits are checked again
+	checkWaits(t, f.runner)
+	kept := detail(t, f.store)
+	held := runsOfG1(t, f)[1].ID
+	review := run.PostedReview{
+		Identity: "altair", Login: "altair-bot", Verdict: "approve", Commit: "bbb", ReviewID: 300,
+		URL: "https://github.com/acme/widgets/pull/12", At: now,
+	}
+	if err := f.store.SaveRunReview(t.Context(), held, review); err != nil {
+		t.Fatalf("save review: %v", err)
+	}
+	checkWaits(t, f.runner)
+
+	// Then G-1 was still held at merged after the first check, and after the second it is at review-polaris with a run
+	// queued there and none at review-altair
+	if kept.Item.Station != "merged" || kept.WaitFor != run.WaitPRMerged {
+		t.Errorf("after the first check G-1 at %q waiting for %q, want merged waiting for pr_merged",
+			kept.Item.Station, kept.WaitFor)
+	}
+	want := []visit{
+		{Station: "build", Number: 1, Status: run.Done, Next: "merged"},
+		{Station: "review-polaris", Number: 1, Status: run.Queued},
+	}
+	if diff := cmp.Diff(want, mainRuns(t, f, 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+}
