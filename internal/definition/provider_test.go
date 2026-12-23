@@ -167,3 +167,44 @@ func TestRead_RefusesAnEmptyProviderOnAWaitStation(t *testing.T) {
 		t.Errorf("problems mismatch (-want +got):\n%s", diff)
 	}
 }
+
+func TestRead_RefusesAStationListingReviewPRWithoutPostsAs(t *testing.T) {
+	// Given a review station listing review_pr with no posts_as
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/answer.md",
+		"---\nstarts_on: { label: ready }\ntools: [read_pr, review_pr]\nnext: end\n---\nA.\n")
+
+	// When reading it
+	_, err := definition.Read(dir)
+
+	// Then exactly one problem under posts_as gives the reason
+	var problems definition.ProblemErrors
+	if !errors.As(err, &problems) {
+		t.Fatalf("Read error = %v, want problems", err)
+	}
+	want := definition.ProblemErrors{{
+		File: "factories/minimal/stations/answer.md",
+		Key:  "posts_as",
+		Message: "review_pr needs posts_as: GitHub refuses an approve or request_changes review from the login " +
+			"that opened the pull request, which the main token is",
+	}}
+	if diff := cmp.Diff(want, problems); diff != "" {
+		t.Errorf("problems mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestRead_AcceptsAStationListingReviewPRWithPostsAs(t *testing.T) {
+	// Given a review station listing review_pr and posting as vega
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/answer.md",
+		"---\nstarts_on: { label: ready }\ntools: [read_pr, review_pr]\nposts_as: vega\nnext: end\n---\nA.\n")
+
+	// When reading it without a home
+	_, err := definition.Read(dir)
+	// Then there are no problems
+	if err != nil {
+		t.Errorf("Read error = %v, want none", err)
+	}
+}
