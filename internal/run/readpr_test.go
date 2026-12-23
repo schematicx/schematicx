@@ -1,6 +1,9 @@
 package run_test
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,9 +12,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/run"
 )
 
 const (
@@ -324,5 +329,61 @@ func TestReadPR_AnswersTheDiffOfTheHeadItNamesWhileTheBranchMovesAndReturns(t *t
 	}
 	if strings.Contains(text, "pushed.txt") {
 		t.Errorf("answer %q shows the diff of a commit other than abc123", text)
+	}
+}
+
+func TestReadPR_KeepsTheEarlierReadHeadWhenTheCallIsCanceledWhileItsWriteWaits(t *testing.T) {
+	// Given a run of G-1 that read old000, its PR #12 now at abc123, and a read_pr call canceled while its write waits
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f := newFaultFixture(t, func(fs *faultStore) {
+		fs.setReadHead = func(ctx context.Context, runID int64, head string) error {
+			cancel()
+			return fs.Store.SetReadHead(ctx, runID, head)
+		}
+	})
+	station := &f.runner.Definition.Current().Factories[0].Stations[0]
+	station.Tools = append(station.Tools, definition.Tool{Name: "read_pr"})
+	server := httptest.NewServer(&readPRGitHub{threads: reviewThreadsAnswer()})
+	t.Cleanup(server.Close)
+	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	f.runner.Trust = github.NewTrust("", []string{"alice"})
+	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID, _, err := f.store.StartRun(t.Context(), "G", 1, now.Add(-time.Minute), issue)
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if err := f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.SetReadHead(t.Context(), runID, "old000"); err != nil {
+		t.Fatal(err)
+	}
+	const token = "read-token"
+	sum := sha256.Sum256([]byte(token))
+	if err := f.store.SetRunMCPTokenHash(t.Context(), runID, hex.EncodeToString(sum[:])); err != nil {
+		t.Fatal(err)
+	}
+	tools, ok, err := f.runner.MCPTools(t.Context(), token)
+	if err != nil || !ok {
+		t.Fatalf("MCPTools = %t, %v; want the run's tools", ok, err)
+	}
+
+	// When the agent calls read_pr
+	answer, err := tools.Call(ctx, "read_pr", json.RawMessage(`{}`))
+
+	// Then the call gives no diff and the run's read head is still old000, so a pass at abc123 stays refused
+	if err == nil && !answer.IsError {
+		t.Errorf("Call read_pr = %+v, want it to fail", answer)
+	}
+	head, err := f.store.ReadHead(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if head != "old000" {
+		t.Errorf("read head = %q, want old000", head)
 	}
 }

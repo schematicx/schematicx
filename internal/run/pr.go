@@ -364,8 +364,8 @@ func callReadPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	if err != nil {
 		return refused("read_pr could not read GitHub: " + firstLine(err.Error(), err)), nil
 	}
-	// The head a review read must be stored even when the agent's call is canceled meanwhile.
-	if err := s.runner.Store.SetReadHead(context.WithoutCancel(ctx), s.run.ID, before.HeadSHA); err != nil {
+	// A canceled call stores no head: its agent never gets this diff, so a pass must not be for its head.
+	if err := s.runner.Store.SetReadHead(ctx, s.run.ID, before.HeadSHA); err != nil {
 		return ToolResult{}, err
 	}
 	return ToolResult{Text: "Head commit: " + before.HeadSHA + "\n" + prReading(diff, threads, s.runner.trusted)}, nil
