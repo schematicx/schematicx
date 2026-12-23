@@ -411,3 +411,29 @@ sed -n '$p' '`+testdataPath(t, "codex/success.jsonl")+`'`)
 		t.Errorf("reviewed head of the resumed run = %q, %v; want %s", head, err, checkoutCommit(t, f))
 	}
 }
+
+func TestReview_HoldsACodexReviewRepliedToWithoutAThreadToItsCheckoutCommitNotItsEarlierReadPR(t *testing.T) {
+	// Given G-1's codex review, whose first turn reads PR #12 after its head moved past the checkout to def456 and asks
+	// the person without naming a thread, then a reply and a fresh exec that passes without read_pr
+	f := newFixture(t, "")
+	headFile := withMainLineReview(t, f, 0)
+	codexStation(f, "")
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{
+		{Name: "read_pr"}, {Name: "ask_person"},
+	}
+	second := filepath.Join(t.TempDir(), "second")
+	countingCodex(t, `if [ "$n" -eq 1 ]; then echo def456 > '`+headFile+`'; tool read_pr '{}'
+tool ask_person '{"question":"Which label?"}'; else finish '`+passArgs+`' '`+second+`'; fi
+sed -n '$p' '`+testdataPath(t, "codex/success.jsonl")+`'`)
+	parkG1(t, f)
+
+	// When the person replies and the runner runs once
+	if err := f.runner.Reply(t.Context(), "G", 1, "review", 1, "Blue", nil); err != nil {
+		t.Fatalf("Reply: %v", err)
+	}
+	runOnce(t, f.runner)
+
+	// Then the fresh exec's pass is refused for its checkout commit, which is not the PR's head
+	wantAnswer(t, "second finish", second, "cannot pass the review: you read "+checkoutCommit(t, f)+
+		" but pull request #12 is now at def456; call read_pr to read the new diff, then finish again")
+}

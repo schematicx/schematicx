@@ -1099,7 +1099,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		}
 	}()
 	// A codex resume without a thread is a fresh exec, which holds no earlier reading but its checkout's.
-	freshAgent := start.resume == nil || (start.resume.session == "" && !start.resume.inPlace)
+	freshAgent := start.resume == nil || start.resume.session == ""
 	if station.IsReviewStation() && freshAgent {
 		if err := r.storeCheckoutHead(storeCtx, runID, worktree, log); err != nil {
 			return "", nil, err
@@ -1273,7 +1273,7 @@ func (r *Runner) addRunWorktree(ctx, runCtx context.Context, runID int64, w work
 }
 
 // storeCheckoutHead stores the HEAD of worktree as run runID's read head, so a review that reads its checkout and never
-// calls read_pr passes for that commit; a read_pr later overwrites it. A HEAD git cannot read stores nothing, which
+// calls read_pr passes for that commit; a read_pr later overwrites it. A HEAD git cannot read clears the read head, which
 // leaves the pass to ask for read_pr. Its error is only a failing store.
 func (r *Runner) storeCheckoutHead(ctx context.Context, runID int64, worktree string, log *slog.Logger) error {
 	out, gitErr := git(ctx, worktree, "rev-parse", "HEAD")
@@ -1281,7 +1281,7 @@ func (r *Runner) storeCheckoutHead(ctx context.Context, runID int64, worktree st
 		return r.Store.SetReadHead(ctx, runID, strings.TrimSpace(out))
 	}
 	log.Error("read checkout head", "err", gitErr, "output", out)
-	return nil
+	return r.Store.SetReadHead(ctx, runID, "")
 }
 
 // finishReminder is the prompt of the one extra turn an agent gets when it ends its turn without calling finish.
