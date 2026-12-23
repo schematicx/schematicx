@@ -184,7 +184,7 @@ func (r *reader) checkNext(file string, next *yaml.Node) {
 		r.checkExit(file, "next", next)
 		return
 	}
-	r.checkOutcomes(file, next, map[string]bool{}, map[*yaml.Node]bool{})
+	r.checkOutcomes(file, next)
 }
 
 // namesOutcomes reports whether an exit map reads as outcomes instead: it has a key besides to and requires, a to
@@ -202,62 +202,12 @@ func namesOutcomes(exitMap *yaml.Node) bool {
 	return false
 }
 
-// outcomeKeys adds to names the outcomes outcomes sets, also those its merge keys bring in.
-func outcomeKeys(outcomes *yaml.Node, visited map[*yaml.Node]bool, names map[string]bool) {
-	if visited[outcomes] {
-		return
-	}
-	visited[outcomes] = true
-	for i := 0; i+1 < len(outcomes.Content); i += 2 {
-		if !isMergeKey(outcomes.Content[i]) {
-			names[resolve(outcomes.Content[i]).Value] = true
-			continue
-		}
-		value := resolve(outcomes.Content[i+1])
-		merged := []*yaml.Node{value}
-		if value.Kind == yaml.SequenceNode {
-			merged = value.Content
-		}
-		for _, m := range merged {
-			if m = resolve(m); m.Kind == yaml.MappingNode {
-				outcomeKeys(m, visited, names)
-			}
-		}
-	}
-}
-
 // checkOutcomes checks each outcome's exit of outcomes, also those a YAML merge key brings in, which decoding keeps.
-// An outcome in set is skipped: a map that merges this one sets it, and YAML lets that key win. visited holds the maps
-// already checked, so a map that merges itself through an alias is not followed forever.
-func (r *reader) checkOutcomes(file string, outcomes *yaml.Node, set map[string]bool, visited map[*yaml.Node]bool) {
-	if visited[outcomes] {
-		return
-	}
-	visited[outcomes] = true
-	own := maps.Clone(set)
-	for i := 0; i+1 < len(outcomes.Content); i += 2 {
-		if !isMergeKey(outcomes.Content[i]) {
-			own[resolve(outcomes.Content[i]).Value] = true
-		}
-	}
-	for i := 0; i+1 < len(outcomes.Content); i += 2 {
-		keyNode, value := resolve(outcomes.Content[i]), resolve(outcomes.Content[i+1])
+func (r *reader) checkOutcomes(file string, outcomes *yaml.Node) {
+	for _, pair := range mergedPairs(outcomes) {
+		keyNode, value := resolve(pair[0]), resolve(pair[1])
 		key := "next." + keyNode.Value
 		switch {
-		case isMergeKey(outcomes.Content[i]):
-			merged := []*yaml.Node{value}
-			if value.Kind == yaml.SequenceNode {
-				merged = value.Content
-			}
-			// In a merge sequence an earlier map's outcome wins over a later one's, as in YAML.
-			earlier := maps.Clone(own)
-			for _, m := range merged {
-				if m = resolve(m); m.Kind == yaml.MappingNode {
-					r.checkOutcomes(file, m, earlier, visited)
-					outcomeKeys(m, map[*yaml.Node]bool{}, earlier)
-				}
-			}
-		case set[keyNode.Value]:
 		case keyNode.ShortTag() != "!!str":
 			r.add(file, key, fmt.Sprintf("an outcome is a plain string, not %s", keyNode.ShortTag()))
 		case value.Kind == yaml.MappingNode:
