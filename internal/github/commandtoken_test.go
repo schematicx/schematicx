@@ -285,13 +285,14 @@ func TestClient_SendsOnceAfterA401WhenTheSourceKeepsNoToken(t *testing.T) {
 	}
 }
 
-// rotatingAccountsClient is a client whose token_command gives tok-1 of app-a and, once refetched 50 minutes on by
-// the returned clock, tok-2 of app-b, against a GitHub that answers each token's viewer and creates any comment.
+// rotatingAccountsClient is a client whose token_command gives tok-1 of app-a and, at each refetch 50 minutes on by
+// the returned clock, tok-2 of app-b and then tok-3 of app-a again, against a GitHub that answers each token's viewer
+// and creates any comment.
 func rotatingAccountsClient(t *testing.T) (*github.Client, *fakeClock) {
 	t.Helper()
 	script, _ := countingTokenScript(t, "tok")
 	clock := &fakeClock{now: time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)}
-	logins := map[string]string{"Bearer tok-1": "app-a", "Bearer tok-2": "app-b"}
+	logins := map[string]string{"Bearer tok-1": "app-a", "Bearer tok-2": "app-b", "Bearer tok-3": "app-a"}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/graphql" {
 			_, _ = io.WriteString(w, `{"data":{"viewer":{"login":"`+logins[r.Header.Get("Authorization")]+`"}}}`)
@@ -345,5 +346,68 @@ func TestTrust_ExcludesBothAccountsOfAnIdentityWhoseTokenChangedAccounts(t *test
 		if resolved.MayStart(login) {
 			t.Errorf("MayStart(%q) = true, want false for an account the identity has had", login)
 		}
+	}
+}
+
+func TestTrust_ExcludesAnAccountTheIdentityOnlyPostedWithBetweenTwoLoginReads(t *testing.T) {
+	// Given trust listing app-b, with an identity that read app-a, posted with app-b's tok-2 and then got app-a's tok-3
+	client, clock := rotatingAccountsClient(t)
+	trust := github.NewTrust("factory-bot", []string{"app-b"}).WithIdentities(client)
+	_ = trust.Resolved(t.Context())
+	clock.now = clock.now.Add(50 * time.Minute)
+	if err := client.CreateComment(t.Context(), "acme/widgets", 12, "Looks good"); err != nil {
+		t.Fatalf("CreateComment: %v", err)
+	}
+	clock.now = clock.now.Add(50 * time.Minute)
+	if err := client.CreateComment(t.Context(), "acme/widgets", 12, "Still good"); err != nil {
+		t.Fatalf("second CreateComment: %v", err)
+	}
+
+	// When resolving trust
+	resolved := trust.Resolved(t.Context())
+
+	// Then app-b, whose token the identity posted with, may not start work or approve
+	if resolved.MayStart("app-b") {
+		t.Error(`MayStart("app-b") = true, want false for the account the identity posted with`)
+	}
+}
+
+func TestClient_RefusesToSendWithANewTokenWhoseLoginCannotBeRead(t *testing.T) {
+	// Given a client that read its login with tok-1, whose GitHub cannot answer the viewer of tok-2
+	script, _ := countingTokenScript(t, "tok")
+	clock := &fakeClock{now: time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)}
+	var mu sync.Mutex
+	var comments int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/graphql" {
+			if r.Header.Get("Authorization") != "Bearer tok-1" {
+				_, _ = io.WriteString(w, `{"errors":[{"message":"Something went wrong"}]}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"data":{"viewer":{"login":"app-a"}}}`)
+			return
+		}
+		mu.Lock()
+		comments++
+		mu.Unlock()
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"id":1}`)
+	}))
+	t.Cleanup(server.Close)
+	tokens := &github.CommandToken{Argv: []string{script}, Now: clock.Now}
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: tokens}
+	if login, err := client.Login(t.Context()); err != nil || login != "app-a" {
+		t.Fatalf("Login = %q, %v; want app-a", login, err)
+	}
+
+	// When posting a comment 50 minutes later, with the refetched tok-2
+	clock.now = clock.now.Add(50 * time.Minute)
+	err := client.CreateComment(t.Context(), "acme/widgets", 12, "Looks good")
+
+	// Then the call fails and no comment reached GitHub
+	mu.Lock()
+	defer mu.Unlock()
+	if err == nil || comments != 0 {
+		t.Errorf("CreateComment = %v with %d comments sent, want an error and none", err, comments)
 	}
 }

@@ -80,9 +80,10 @@ engine runs the program itself, without a shell, so `$X`, `;` and quotes reach i
 trimmed, is the token; empty output fails the request. The token is kept for 50 minutes, as an installation token
 lasts an hour, and the program runs again for the first request after that. When GitHub answers 401, the kept token
 that request sent is dropped, the program runs again and the request is sent once more; a second 401 fails the
-request, and a late 401 for an older token keeps a newer one. A token other than the one sent before it makes the
-engine read the identity's login from GitHub again, as it may belong to another account; every login an identity
-has had stays an identity's, so none of them starts work or meets `person_approval`. A failed run
+request, and a late 401 for an older token keeps a newer one. Before anything is sent with a token other than the
+one its login was read with, the engine reads that token's login from GitHub, as it may belong to another account,
+and the request fails when the login cannot be read. Every login an identity has had stays an identity's, so none of
+them starts work or meets `person_approval`. A failed run
 fails the request naming the program and its exit status, never its output, as either stream may hold a token.
 The token never appears in a log, a history entry or an error, even when an answer from GitHub echoes it.
 

@@ -49,9 +49,8 @@ type Client struct {
 	login           string
 	loginErr        error
 	loginGeneration uint64
-	// sentToken is the SHA-256 of the token last sent; a different one drops the kept login, as it may be another
-	// account's.
-	sentToken [sha256.Size]byte
+	// loginToken is the SHA-256 of the token the last kept login was read with; zero before the first.
+	loginToken [sha256.Size]byte
 	// readLogins is every login a read has named, kept across token changes.
 	readLogins []string
 }
@@ -320,7 +319,11 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	if err != nil {
 		return "", token, err
 	}
-	c.noteSentToken(token)
+	if sent, ok := ctx.Value(loginReadKey{}).(*[sha256.Size]byte); ok {
+		*sent = sha256.Sum256([]byte(token))
+	} else if err := c.readLoginOfNewToken(ctx, token); err != nil {
+		return "", token, err
+	}
 	if urlHoldsToken(reqURL, token) {
 		// The URL goes into errors and logs, and a next-page link GitHub sent may hold the token, even percent-encoded.
 		return "", token, fmt.Errorf("%s: refused a request whose URL may hold the token", method)
@@ -375,17 +378,29 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	return withoutToken(resp.Header.Get("Link"), token), token, nil
 }
 
-// noteSentToken drops the kept login when token differs from the token sent before it: a token_command, or gh, may
-// give another account's token without any 401.
-func (c *Client) noteSentToken(token string) {
+// loginReadKey marks the context of a login read; its value is where the read's exchange puts the SHA-256 of the token
+// it sent.
+type loginReadKey struct{}
+
+// readLoginOfNewToken reads the login of token from GitHub when it is another token than the kept login was read with,
+// before anything is sent with it: a token_command, or gh, may give another account's token without any 401, and
+// every account a client posts as must be known as its own. It fails when that login cannot be read.
+func (c *Client) readLoginOfNewToken(ctx context.Context, token string) error {
 	sum := sha256.Sum256([]byte(token))
 	c.cacheMu.Lock()
-	defer c.cacheMu.Unlock()
-	if c.sentToken != [sha256.Size]byte{} && c.sentToken != sum {
+	known := c.loginToken == [sha256.Size]byte{} || c.loginToken == sum
+	if !known {
 		c.loginRead, c.login, c.loginErr = false, "", nil
 		c.loginGeneration++
 	}
-	c.sentToken = sum
+	c.cacheMu.Unlock()
+	if known {
+		return nil
+	}
+	if _, err := c.Login(ctx); err != nil {
+		return fmt.Errorf("read the login of a new token before sending with it: %w", err)
+	}
+	return nil
 }
 
 // answerWithoutToken is answer with token taken out, as a GraphQL answer's error messages may echo the request's

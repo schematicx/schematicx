@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,10 +27,14 @@ func (c *Client) Login(ctx context.Context) (string, error) {
 	generation := c.loginGeneration
 	c.cacheMu.Unlock()
 
-	login, err, final := c.readLogin(ctx)
+	var sent [sha256.Size]byte
+	login, err, final := c.readLogin(context.WithValue(ctx, loginReadKey{}, &sent))
 	c.cacheMu.Lock()
 	if final && generation == c.loginGeneration {
 		c.loginRead, c.login, c.loginErr = true, login, err
+		if login != "" {
+			c.loginToken = sent
+		}
 	}
 	if login != "" && !slices.ContainsFunc(c.readLogins, func(l string) bool { return strings.EqualFold(l, login) }) {
 		c.readLogins = append(c.readLogins, login)
