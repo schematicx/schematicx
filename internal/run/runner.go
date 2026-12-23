@@ -241,6 +241,9 @@ type Runner struct {
 	Pulls Pulls
 	// Posters post as the config.yaml identity each is named after, for a station whose posts_as names it.
 	Posters map[string]Identity
+	// TokenEnvs are the environment variables holding the identities' tokens; no agent's process gets them, as the
+	// engine posts for it.
+	TokenEnvs []string
 	// SubIssues files and lists the sub-issues of the work item's issue; nil answers the sub-issue tools an error.
 	SubIssues SubIssues
 	// Trust tells whose review comments read_pr shows; nil trusts nobody.
@@ -1115,7 +1118,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		program: program, provider: provider, dir: worktree, runID: runID, ref: ref, log: log,
 		session: &sessionStore{}, agent: spawnAgent(start.spawn),
 		// claude's own MCP call timeout would otherwise end a long tool call before the run's time limit does.
-		env: append(os.Environ(), fmt.Sprintf("MCP_TOOL_TIMEOUT=%d", limit.Milliseconds())),
+		env: append(withoutEnv(os.Environ(), r.TokenEnvs...), fmt.Sprintf("MCP_TOOL_TIMEOUT=%d", limit.Milliseconds())),
 	}
 	var prompt, session string
 	switch {
@@ -1140,7 +1143,8 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	}
 	var args []string
 	if provider == definition.ProviderCodex {
-		t.env = withoutEnv(os.Environ(), "OPENAI_API_KEY")
+		// codex prefers an API key in its environment over the login of `codex login`, which a codex station runs on.
+		t.env = withoutEnv(os.Environ(), append([]string{"OPENAI_API_KEY"}, r.TokenEnvs...)...)
 		t.stdin = prompt
 		args = codexArgs(r.mcpURL(token), limit, model, session)
 	} else {

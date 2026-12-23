@@ -83,6 +83,9 @@ is dropped, the program runs again and the request is sent once more; a second 4
 fails the request naming the program, its exit status and the end of its standard error, never its standard output.
 The token never appears in a log, a history entry or an error.
 
+An agent never gets a token, as the engine posts for it: every identity's `token_env` variable is taken out of the
+environment of each claude and codex the engine starts, at every station, whether it has `posts_as` or not.
+
 A station with `posts_as: altair` posts its `comment_pr` comments with altair's token, and `answer_thread` replies in
 and resolves review threads with it too, telling its own earlier answer by altair's login, read from GitHub at each
 call. Everything else it does keeps the main token: reading the pull request and its review threads, opening, pushing

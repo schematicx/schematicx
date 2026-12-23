@@ -206,6 +206,17 @@ func newGitHubClientWith(opts startOptions, tokens github.TokenSource) *github.C
 	return &github.Client{BaseURL: opts.githubURL, HTTP: &http.Client{Timeout: 30 * time.Second}, Tokens: tokens}
 }
 
+// identityTokenEnvs are the token_env names of cfg's identities.
+func identityTokenEnvs(cfg config.Config) []string {
+	var names []string
+	for _, identity := range cfg.Identities {
+		if identity.TokenEnv != "" {
+			names = append(names, identity.TokenEnv)
+		}
+	}
+	return names
+}
+
 // identityClients reads GitHub as each identity of cfg, with the token from its token_env or its token_command.
 func identityClients(opts startOptions, cfg config.Config) map[string]*github.Client {
 	clients := make(map[string]*github.Client, len(cfg.Identities))
@@ -337,6 +348,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
 		Issues: client, IssueReader: client, Labels: client, Pulls: client, SubIssues: client, Trust: trust,
 		CodexCommand: cfg.CodexCommand, MayMerge: cfg.MayMerge, Posters: identityPosters(identities),
+		TokenEnvs: identityTokenEnvs(cfg),
 	}
 	if err := runner.Recover(ctx); err != nil {
 		_ = listener.Close()
