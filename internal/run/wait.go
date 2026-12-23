@@ -28,7 +28,7 @@ func (r *Runner) CheckWaits(ctx context.Context) error {
 			return err
 		}
 		event, threads, over := r.waitOver(ctx, w)
-		if !over || (event.Event != EventMerged && !r.waitStationExitAllows(ctx, w)) {
+		if !over || !r.waitStationExitAllows(ctx, w) {
 			continue
 		}
 		if event.Event == EventReplied && !r.atWaitStation(w) {

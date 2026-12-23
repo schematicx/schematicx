@@ -364,10 +364,24 @@ func (r *reader) checkNext(file string, next *yaml.Node) {
 		r.checkExit(file, "next", next)
 		return
 	}
-	for i := 0; i+1 < len(next.Content); i += 2 {
-		key, value := "next."+next.Content[i].Value, resolve(next.Content[i+1])
+	r.checkOutcomes(file, next)
+}
+
+// checkOutcomes checks each outcome's exit of outcomes, also those a YAML merge key brings in, which decoding keeps.
+func (r *reader) checkOutcomes(file string, outcomes *yaml.Node) {
+	for i := 0; i+1 < len(outcomes.Content); i += 2 {
+		key, value := "next."+outcomes.Content[i].Value, resolve(outcomes.Content[i+1])
 		switch {
-		case next.Content[i].Tag == "!!merge":
+		case outcomes.Content[i].Tag == "!!merge":
+			merged := []*yaml.Node{value}
+			if value.Kind == yaml.SequenceNode {
+				merged = value.Content
+			}
+			for _, m := range merged {
+				if m = resolve(m); m.Kind == yaml.MappingNode {
+					r.checkOutcomes(file, m)
+				}
+			}
 		case value.Kind == yaml.MappingNode:
 			r.checkExit(file, key, value)
 		case isEmpty(value):

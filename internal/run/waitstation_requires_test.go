@@ -8,8 +8,8 @@ import (
 	"github.com/schematicx/schematicx/internal/run"
 )
 
-// approveRequiring gives the exit of f's approve wait station, which leads to deploy, requires.
-func approveRequiring(f fixture, requires definition.Requires) {
+// waitStationRequiring gives the exit of f's wait station, its second station, which leads to deploy, requires.
+func waitStationRequiring(f fixture, requires definition.Requires) {
 	f.runner.Definition.Current().Factories[0].Stations[1].Next = definition.Next{
 		Station: "deploy", Requires: map[string]*definition.Requires{"": &requires},
 	}
@@ -35,7 +35,7 @@ func TestCheckWaits_KeepsAnApprovalWaitStationWaitingWhileItsExitsIdentityHasNot
 	// Given G-1 waiting at approve, whose exit requires altair's approval, and alice's approval of the head
 	gh := &approvalGitHub{}
 	f := approvalFixture(t, gh)
-	approveRequiring(f, definition.Requires{Approved: []string{"altair"}})
+	waitStationRequiring(f, definition.Requires{Approved: []string{"altair"}})
 	gh.review("alice", "APPROVED", "abc123")
 
 	// When the runner checks the waits
@@ -50,7 +50,7 @@ func TestCheckWaits_MovesFromAnApprovalWaitStationOnceItsExitsIdentityApprovedTo
 	// approval kept in the store
 	gh := &approvalGitHub{}
 	f := approvalFixture(t, gh)
-	approveRequiring(f, definition.Requires{Approved: []string{"altair"}})
+	waitStationRequiring(f, definition.Requires{Approved: []string{"altair"}})
 	gh.review("alice", "APPROVED", "abc123")
 	keepIdentityVerdict(t, f, "altair", "approve")
 
@@ -68,7 +68,7 @@ func TestCheckWaits_KeepsAnApprovalWaitStationWaitingWhileItsExitsConditionsCann
 	// that cannot answer for the review threads
 	gh := &approvalGitHub{}
 	f := approvalFixture(t, gh)
-	approveRequiring(f, definition.Requires{ThreadsAnswered: true})
+	waitStationRequiring(f, definition.Requires{ThreadsAnswered: true})
 	gh.review("alice", "APPROVED", "abc123")
 
 	// When the runner checks the waits
@@ -76,4 +76,39 @@ func TestCheckWaits_KeepsAnApprovalWaitStationWaitingWhileItsExitsConditionsCann
 
 	// Then G-1 still waits at approve
 	assertAtApprove(t, f)
+}
+
+func TestCheckWaits_KeepsAPRMergedWaitStationWaitingOnTheMergeWhileItsExitsIdentityHasNotApproved(t *testing.T) {
+	// Given G-1 waiting at merge, a wait station for pr_merged whose exit requires altair's approval, and PR #12
+	// merged
+	gh := &prGitHub{}
+	f, _, _ := waitStationFixture(t, gh, true)
+	runOnce(t, f.runner)
+	waitStationRequiring(f, definition.Requires{Approved: []string{"altair"}})
+	gh.set("closed", true, 0)
+
+	// When the runner checks the waits
+	checkWaits(t, f.runner)
+
+	// Then G-1 still waits at merge
+	assertAtWaitStation(t, f)
+}
+
+func TestCheckWaits_MovesFromAPRMergedWaitStationOnceThePRMergedAndItsExitsIdentityApproved(t *testing.T) {
+	// Given G-1 waiting at merge, a wait station for pr_merged whose exit requires altair's approval, altair's
+	// approval kept in the store, and PR #12 merged
+	gh := &prGitHub{}
+	f, _, _ := waitStationFixture(t, gh, true)
+	runOnce(t, f.runner)
+	waitStationRequiring(f, definition.Requires{Approved: []string{"altair"}})
+	keepIdentityVerdict(t, f, "altair", "approve")
+	gh.set("closed", true, 0)
+
+	// When the runner checks the waits
+	checkWaits(t, f.runner)
+
+	// Then G-1 moved on to deploy
+	if d := detail(t, f.store); d.Item.Station != "deploy" {
+		t.Errorf("G-1 at %q, want deploy", d.Item.Station)
+	}
 }

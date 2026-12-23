@@ -113,7 +113,7 @@ next:
 `finish` judges the conditions of the exit the agent chose before it moves the work item, and `merge_pr` judges those of the merge station's exit to `end`, or of its only exit when none leads to `end`, before it merges (see [Exits and conditions](engine.md#exits-and-conditions) in engine.md). An unmet condition is one of two kinds:
 
 - **Refused:** an identity that has not approved or requested changes, a review station that did not pass, a thread to answer, a failed check, changes requested on the PR's head by an outside reviewer or the person, or GitHub that cannot be read. `finish` is refused naming each, with the station's other outcomes, so the agent picks another exit or fixes what it can; `merge_pr` refuses the merge.
-- **At a wait station**, where no agent calls `finish`, the conditions of its exit are judged once its wait is over, on each pass: while any is unmet, only waited for, or cannot be read, the work item keeps waiting there, and it moves on once they all hold. A PR merged by hand moves it on regardless, as it does any wait.
+- **At a wait station**, where no agent calls `finish`, the conditions of its exit are judged once its wait is over, on each pass: while any is unmet, only waited for, or cannot be read, the work item keeps waiting there, and it moves on once they all hold. This holds for every wait, a merged PR included.
 - **Held:** when nothing is refused, checks still running hold the work item for `pr_settled`, and approvals on GitHub from outside reviewers or the person not given yet hold it for `github_approvals`. No agent runs while it is held; once the wait is over, the station's agent runs again and calls `finish` or `merge_pr` again.
 
 `check` refuses, naming the key:
