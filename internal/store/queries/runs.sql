@@ -225,8 +225,9 @@ UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_run
 WHERE wait_run_id = sqlc.arg(run_id) AND wait_for != '';
 
 -- name: QueueResumeOfRun :one
-INSERT INTO runs (work_item_id, status, started_at, station, agent_number, session_id, resume_prompt)
-SELECT work_item_id, 'queued', sqlc.arg(started_at), station, agent_number, session_id, sqlc.arg(resume_prompt)
+INSERT INTO runs (work_item_id, status, started_at, station, agent_number, session_id, resume_prompt, read_head)
+SELECT work_item_id, 'queued', sqlc.arg(started_at), station, agent_number, session_id, sqlc.arg(resume_prompt),
+    CASE WHEN session_id != '' THEN read_head ELSE '' END
 FROM runs WHERE runs.id = sqlc.arg(run_id)
 RETURNING id;
 

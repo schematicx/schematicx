@@ -216,7 +216,8 @@ the home's `config.yaml` and by `.factory/repo.yaml` on the repository's default
 
 **Review gate.** When a review station (an agent station with `read_pr` and none of `Edit`, `Write`, `Bash` and `merge_pr`)
 finishes toward the merge station, or a spawned review finishes with a pass, the pass is for the commit the review
-read: the head its last `read_pr` showed, else the commit its checkout was on. `finish` reads the PR's head commit and,
+read: the head its last `read_pr` showed, else the commit its checkout was on. A run that resumes the review's claude
+session after a person's reply keeps what that session read. `finish` reads the PR's head commit and,
 when it is that commit, stores it on the run as its reviewed head. When the PR's head is another commit, the pass is
 refused, naming both commits, and the reviewer calls `read_pr` to read the new diff before finishing again; when no
 commit is known to be the one it read, the pass is refused asking for `read_pr`; while the head cannot be read,
