@@ -353,7 +353,7 @@ const (
 // settle ends w's wait with an event entry holding data and moves its work item on, past each station whose skip
 // holds as for a finish, publishing the entry, then each skipped entry, then the move, followed by the waiting status
 // when it arrives at a wait station, or the done status at End. When every station on the way has reached its
-// max_visits, the wait is left as it is, for a later check to settle.
+// max_visits and the way leads away from w's station, the wait is left as it is, for a later check to settle.
 func (r *Runner) settle(ctx context.Context, w Wait, data EventData) error {
 	at := r.now()
 	entry, err := NewEntry(KindEvent, data, at)
@@ -365,8 +365,9 @@ func (r *Runner) settle(ctx context.Context, w Wait, data EventData) error {
 	if err != nil {
 		return fmt.Errorf("settle wait of %s: %w", w.Item.Ref(), err)
 	}
-	if full {
+	if full && to.Station != w.Item.Station {
 		// No agent is left to choose another exit and no run to fail, so the wait goes on until a skip opens the way.
+		// A hold that returns to its own station continues the visit it held, so its limit does not apply.
 		r.Logger.Info("every station a settled wait leads to has reached its max_visits; the work item keeps waiting",
 			"work_item", w.Item.Ref(), "station", to.Station)
 		return nil

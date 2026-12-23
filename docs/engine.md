@@ -255,8 +255,9 @@ it, counted from the latest Retry of a run that failed with its limit reached. T
 move arrives, after the stations it passes by through their `skip` (see [Skipping a station](#skipping-a-station)): a
 station passed by is not entered. When the station at the end of the skips has reached its `max_visits`, the move stops
 at the last station before it on the way that has not. At a station that waits_for something, the arrival is judged as
-of the finish, and judged again when the wait settles; a wait whose way is full by then goes on waiting. When every
-station on the chosen outcome's way has reached its `max_visits`:
+of the finish, and judged again when the wait settles; a wait whose way is full by then goes on waiting, unless it
+leads back to its own station, as a hold of `merge_pr` does, which continues the visit it held. When every station on
+the chosen outcome's way has reached its `max_visits`:
 
 - while another outcome of the station arrives at a station that has not, finish is refused with an error naming the
   full station and telling the agent to choose another outcome; the run keeps running;
@@ -281,7 +282,8 @@ The whole move is one change: the finishing run's done entry, or the held run's 
 station is no visit, so it does not count toward its `max_visits`. When the skips end at a station that has reached
 its `max_visits`, the work item stops at the last station on the way that has not, as under [Failure](#failure). A
 settled wait has no run to fail, so when every station on its way is full the work item stays held, and a later check
-moves it once a skip opens the way, for example when a reviewer approves again. A review station's
+moves it once a skip opens the way, for example when a reviewer approves again. A wait that leads back to the station
+holding it is not held up by that station's limit. A review station's
 finish counts as its latest review when the skips after it are judged, so `passed: [<that station>]` sees the pass or
 the changes it hands in. A condition that is unmet, would hold, or cannot be read from GitHub lets the station run: an
 extra review is better than a missed one. A spawned agent is never skipped: `spawn` at a station with a `skip` always
