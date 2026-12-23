@@ -141,6 +141,30 @@ func TestExchange_KeepsAJSONEscapedTokenCrossingTheCutOfTheBodyOutOfTheError(t *
 	}
 }
 
+func TestExchange_KeepsTheTokenOutOfTheErrorWhenEscapesBeforeItPushItPastTheReadOfTheBody(t *testing.T) {
+	// Given a GitHub that answers 403 with 116 escaped letters, five plain ones and then a 40-byte token
+	token := "ghs_" + strings.Repeat("k", 36)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /repos/acme/widgets/issues/5/comments", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"` + strings.Repeat(`\u0061`, 116) + "abcde" + token + `"}`))
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken(token)}
+
+	// When posting a comment on #5
+	err := client.CreateComment(t.Context(), "acme/widgets", 5, "Hello")
+
+	// Then the error holds not even the token's first 8 bytes
+	if err == nil {
+		t.Fatal("CreateComment succeeded, want an error")
+	}
+	if strings.Contains(err.Error(), token[:8]) {
+		t.Errorf("err = %q, holds part of the token", err)
+	}
+}
+
 func TestExchange_KeepsNoPartOfTheTokenOutOfTheErrorWhenItCrossesTheCutOfTheBody(t *testing.T) {
 	// Given a GitHub that answers 403 with 500 bytes of text and then the token, which crosses the body's 512-byte cut
 	token := "crossing-token-9b1f36"
