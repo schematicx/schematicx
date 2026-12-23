@@ -280,7 +280,7 @@ func WithExchangeTimeout(ctx context.Context, d time.Duration) context.Context {
 	return context.WithValue(ctx, exchangeTimeoutKey{}, d)
 }
 
-// request sends once more with a new token after a 401, forgetting every refused token; its login reads share that retry.
+// request sends once more with a new token after a 401, forgetting each refused token; login reads share that retry.
 func (c *Client) request(ctx context.Context, method, reqURL, accept string, body any,
 	read func(r io.Reader, path string) error,
 ) (string, error) {
