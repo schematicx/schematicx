@@ -120,27 +120,10 @@ own, like one posted with the main token, so it asks for no answer.
 
 ### Outside reviewers
 
-Reviewers outside the factory, such as CodeRabbit, approve on GitHub. `config.yaml` names each by its GitHub login, so
-an exit's `requires.approved` may name it:
-
-```yaml
-# config.yaml
-outside_reviewers:
-  coderabbit: coderabbitai[bot]
-```
-
-`config.yaml` is refused naming the name when an outside reviewer has an empty login, when a name is both an identity
-and an outside reviewer, and when `person` is an identity's or an outside reviewer's name, as `approved` uses it for
-the person. An outside reviewer is met by its login's latest approving or requesting-changes review, on any commit; a
-review GitHub dismissed counts as that latest verdict and approves nothing. `person` is met by the latest verdict of a
-login that may start work and is not the token's own or an outside reviewer's.
-
-When finish would leave through an exit whose only unmet conditions are such approvals not given yet, the run ends
-held for `github_approvals` with the station itself as its exit, keeping the chosen outcome, so no agent runs while it
-waits and the hold survives a restart. Each wait pass reads the PR's reviews; once they are all in, or one of them
-requests changes on the head, the station's agent runs again and calls finish again. Changes requested on the head are
-something the factory acts on, so finish refuses them outright; changes requested on an older commit count as a
-missing approval. Checks still running come first: the run is held for `pr_settled` until they finish.
+Reviewers outside the factory, such as CodeRabbit, are not identities: the factory posts nothing as them. They approve
+on GitHub, and `outside_reviewers` in `config.yaml` names each by its login so an exit's `requires.approved` may name it
+(see [Outside reviewers and the person](definition.md#outside-reviewers-and-the-person)). How their approvals are read
+is in [Exits and conditions](#exits-and-conditions).
 
 ## Reviews
 
@@ -223,6 +206,48 @@ At `end` no run is queued: the work item stays at its last station and reads don
 When the run already ended before the finish was stored, at the time limit or by a restart, the finish is dropped and
 the work item does not move.
 
+### Exits and conditions
+
+Before it moves the work item, `finish` judges the `requires` of the exit the agent chose (see
+[Exits and conditions](definition.md#exits-and-conditions)); `merge_pr` judges those of the merge station's exit to
+`end` the same way before it merges. An exit without `requires`, or with `requires: {}`, leaves at once. A spawned run's
+finish leaves through no exit, so it judges none.
+
+Where each condition is read from:
+
+- `approved`, an identity: from the store, not GitHub. Its latest `approve` or `request_changes` review on the work
+  item, from any of its runs and on any commit, is the verdict (see [Reviews](#reviews)); a review still being posted
+  does not count. GitHub's copy is not read, so a ruleset that dismisses the approval after a push does not undo it.
+- `approved`, an outside reviewer or `person`: from the PR's reviews on GitHub. An outside reviewer is its login's
+  latest approving, requesting-changes or dismissed review; `person` is the latest such review of each login that may
+  start work, other than the token's own and the outside reviewers'. An approval of any commit counts, but a dismissed
+  review is a verdict that approves nothing, so an approval GitHub dismissed counts no more. Changes requested on the
+  head are refused; changes requested on an older commit count as an approval not given yet. While the token's own
+  login cannot be read, `person` is not judged, as a person's approval cannot be told apart from the factory's own.
+- `passed`: from the store. The named review station's latest finished review, on the main line or spawned, passed
+  when it stored a reviewed head (see "Review gate" under [Merging](#merging)); one that sent the work item back stored
+  none. The head it passed is not compared with the PR's head now.
+- `threads_answered`: the PR's review threads on GitHub, as the hold for approval reads them: an unresolved thread
+  whose last comment is by a trusted login other than the token's own, and is not the factory's own comment, is
+  unmet, named by `path:line` and the author of its last comment. While the token's own login cannot be read, nothing
+  is judged.
+- `checks_passed`: the check runs and commit statuses on the PR's head, read once.
+
+Each unmet condition is one line, and they come in three kinds:
+
+- **Refused.** An identity not approving, a review not passed, a thread to answer, a failed check or changes
+  requested on the head. `finish` is refused with `cannot leave <Station> through its exit yet, as conditions it
+  requires are not met:` (or `through the outcome` and its name), a line for each, and the station's other
+  outcomes; the run goes on, so the agent can choose another exit. `merge_pr` refuses the merge naming each, ending
+  `; it cannot merge`.
+- **Held.** When nothing is refused, checks still running hold the work item for `pr_settled`, and approvals on GitHub
+  not given yet hold it for `github_approvals`, checks first. The run ends held with the station itself as its exit,
+  so no agent runs while it waits (see [Holding for a merge](#holding-for-a-merge)). A spawned run is not held: its
+  finish is refused, to be called again later.
+- **GitHub unreadable.** A work item with no PR, no GitHub client, a failed read of the PR, its threads, checks or
+  reviews, or a token login that cannot be read makes no condition count as met, and refuses rather than holds:
+  `<what> could not be read from GitHub (<why>), so no condition counts as met. Call finish again`.
+
 ### Failure
 
 A station's `max_visits` caps how often a work item may enter it; `end` has no limit. Its visits are the done runs at
@@ -297,6 +322,14 @@ resumes its claude session with the replies inside `<review_threads>`, puts the 
 that run so the agent's chat shows it, and records the replied comments, which never wake that work item again. A new
 comment does.
 
+`github_approvals` is the engine's own hold for an exit's `requires.approved` (see
+[Exits and conditions](#exits-and-conditions)), not a `waits_for` a station can set. When `finish` or `merge_pr` finds
+that the only unmet conditions are approvals on GitHub from outside reviewers or the person not given yet, the run ends
+held with the station itself as its exit, keeping the chosen outcome, so the hold survives a restart. Each wait pass
+reads the PR's reviews; once every name is met, or one of them requests changes on the head, the hold settles and the
+station's agent runs again and calls `finish` (or `merge_pr`) again, which then leaves or refuses. A dismissed approval
+is not met, so the hold goes on until that reviewer approves again.
+
 ### Wait stations
 
 A station with `waits_for` and no prompt is a wait station: no agent runs there, it only waits, and it has a single
@@ -326,12 +359,25 @@ thread after a reply or for the finish reminder, reads its checkout's commit aga
 and, when it is that commit, stores it on the run as its reviewed head. When the PR's head is another commit, the pass
 is refused, naming both commits, and the reviewer calls `read_pr` to read the new diff before finishing again; when no
 commit is known to be the one it read, the pass is refused asking for `read_pr`; while the head cannot be read, `finish`
-is refused, to be called again. `merge_pr` has no review rule of its own: it reads the PR's head once and judges the
-conditions on the merge station's exit to `end` (its `requires`) on that head, as `finish` does. An unmet condition, such
-as `passed` naming a review whose latest run stored no head, refuses the merge naming each one; checks still running or
-approvals on GitHub not given yet hold the work item; a failed read of GitHub refuses. A commit pushed after a passed
-review does not stop the merge by itself. The merge itself is pinned to the head the conditions were judged on, so
+is refused, to be called again.
+
+**What merge_pr checks.** `merge_pr` still checks, in its own order, that the PR is the work item's own and open, who
+merges (`may_merge` and `.factory/repo.yaml`), that the PR does not change `.factory/repo.yaml`, that GitHub can merge
+it (no draft, no conflict, mergeability known), and the approval gate below when `review` or `create_issue` asks for a
+person. It has no review, thread or check rule of its own: those are the conditions on the merge station's exit to
+`end`. It reads the PR's head once and judges those conditions on that head, as `finish` does (see
+[Exits and conditions](#exits-and-conditions)). An unmet condition, such as `passed` naming a review whose latest run
+stored no head, refuses the merge naming each one; checks still running or approvals on GitHub not given yet hold the
+work item; a failed read of GitHub refuses. The merge itself is pinned to the head the conditions were judged on, so
 GitHub refuses it should the head move between the gates and the merge.
+
+A commit pushed after a review no longer stops the merge by itself: a `passed` review counts for the work item, not
+for one commit, and an identity's approval is read from the store, on any commit. Only the approval gate still asks
+for the head: a person's approval there must be of the head commit. A repository that wants every push
+to need a new approval turns on GitHub's
+[dismiss stale pull request approvals when new commits are pushed](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#dismiss-stale-pull-request-approvals-when-new-commits-are-pushed)
+in its branch protection or ruleset, and names the reviewers whose approval must be fresh in `approved` as outside
+reviewers or `person`: a dismissed approval on GitHub counts no more, so the work item waits for a new one.
 
 **Approval gate.** A work item filed by a station's `create_issue` needs a person's approval as that tool's `approval`
 setting says: by origin. Any other work item, or one whose origin sets nothing, follows `review` in the repository's
