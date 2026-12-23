@@ -44,6 +44,8 @@ type mergeGitHub struct {
 	checkRuns  [][]map[string]any
 	statuses   []map[string]any
 	checkReads int
+	// checksDown answers a check runs read with a 500.
+	checksDown bool
 	requests   []string
 	puts       []map[string]string
 	// threads is the GraphQL answer to a review-threads read, one with no threads when "", and a 500 when threadsDown.
@@ -115,6 +117,10 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	case "/repos/acme/widgets/commits/abc/check-runs":
+		if g.checksDown {
+			http.Error(w, `{"message":"Server Error"}`, http.StatusInternalServerError)
+			return
+		}
 		g.checkReads++
 		runs := []map[string]any{}
 		if len(g.checkRuns) > 0 {

@@ -226,8 +226,12 @@ func callFinish(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	if next == "" {
 		return refuseOutcome(box, s.station, stringField(in, "outcome")), nil
 	}
-	if refusal, err := s.unmetRequires(ctx, outcome); err != nil || refusal != "" {
+	refusal, hold, err := s.unmetRequires(ctx, outcome)
+	if err != nil || refusal != "" {
 		return refused(refusal), err
+	}
+	if hold != "" {
+		return s.holdForChecks(ctx, hold), nil
 	}
 	if result, limited, err := limitResult(ctx, s, box, next); err != nil || limited {
 		return result, err
