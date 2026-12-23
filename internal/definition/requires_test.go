@@ -249,6 +249,25 @@ func TestRead_RefusesAMergeStationsExitWithoutRequiresLeavingOutPassedWithoutARe
 	}
 }
 
+func TestRead_RefusesAMergeStationsExitWithoutRequiresNotNamingAMergingStationInPassed(t *testing.T) {
+	// Given a factory whose only station that reads the PR is its merge station, whose exit to end has no requires
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/merge.md",
+		"---\nstarts_on: { label: ready }\ntools: [read_pr, merge_pr]\nnext: end\n---\nM.\n")
+
+	// When reading the definition
+	_, err := definition.Read(dir)
+
+	// Then the printed conditions leave passed out, as a merging station's runs never count as reviews
+	var problems definition.ProblemErrors
+	if !errors.As(err, &problems) || len(problems) != 1 ||
+		!strings.Contains(problems[0].Message, "The factory has no review station") ||
+		strings.Contains(problems[0].Message, "passed: [merge]") {
+		t.Errorf("Read error = %v, want one problem leaving passed out", err)
+	}
+}
+
 func TestRead_RefusesEveryMergeStationsExitToEndWithoutRequires(t *testing.T) {
 	// Given a factory with two merge stations, the first one's exit to end requiring nothing and the second one's
 	// leaving out requires

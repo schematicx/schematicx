@@ -581,11 +581,12 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 // requires, so the conditions of a merge are written in the definition rather than built into merge_pr; requires: {}
 // states that there are none.
 func (r *reader) checkMergeRequires(rel string, factory Factory) {
-	isReview := func(s Station) bool { return s.Name == "review" && s.IsReviewStation() }
+	// A station that merges reviews nothing on the main line, so passed could never name it.
+	reviews := func(s Station) bool { return s.IsReviewStation() && !s.Merges() }
 	review := ""
-	if slices.ContainsFunc(factory.Stations, isReview) {
+	if slices.ContainsFunc(factory.Stations, func(s Station) bool { return s.Name == "review" && reviews(s) }) {
 		review = "review"
-	} else if i := slices.IndexFunc(factory.Stations, Station.IsReviewStation); i >= 0 {
+	} else if i := slices.IndexFunc(factory.Stations, reviews); i >= 0 {
 		review = factory.Stations[i].Name
 	}
 	for _, station := range factory.Stations {
