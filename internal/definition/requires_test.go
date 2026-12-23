@@ -190,7 +190,29 @@ func TestCheckIdentities_RefusesAPostsAsNamingAnOutsideReviewer(t *testing.T) {
 	}
 }
 
-func TestRead_RefusesAMergeStationsSingleExitToEndWithoutRequiresNamingReview(t *testing.T) {
+func TestRead_RefusesAMergeStationsSingleExitToEndWithoutRequiresNamingItsReviewStation(t *testing.T) {
+	// Given a factory whose review station is check and whose merge station's single exit to end has no requires
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/merge.md", "---\nstarts_on: { label: ready }\ntools: [merge_pr]\nnext: end\n---\nM.\n")
+	writeFile(t, dir, "factories/minimal/stations/check.md", "---\ntools: [read_pr]\nnext: merge\n---\nC.\n")
+
+	// When reading the definition
+	_, err := definition.Read(dir)
+
+	// Then it refuses next of merge.md with the conditions, passed naming check
+	want := definition.ProblemErrors{{
+		File: "factories/minimal/stations/merge.md", Key: "next",
+		Message: "the exit to end of a merge station needs requires, the conditions that must hold before it merges " +
+			"(requires: {} for none). The conditions closest to the built-in rules, ready to paste:\n" +
+			"next:\n  to: end\n  requires:\n    passed: [check]\n    threads_answered: true\n    checks_passed: true",
+	}}
+	if diff := cmp.Diff(want, err); diff != "" {
+		t.Errorf("Read error (-want +got):\n%s", diff)
+	}
+}
+
+func TestRead_RefusesAMergeStationsExitWithoutRequiresLeavingOutPassedWithoutAReviewStation(t *testing.T) {
 	// Given a factory with no review station whose merge station's single exit to end has no requires
 	dir := t.TempDir()
 	writeMinimalFactory(t, dir)
@@ -199,12 +221,13 @@ func TestRead_RefusesAMergeStationsSingleExitToEndWithoutRequiresNamingReview(t 
 	// When reading the definition
 	_, err := definition.Read(dir)
 
-	// Then it refuses next of merge.md with the conditions, passed naming review
+	// Then it refuses next of merge.md with the two other conditions, saying why passed is left out
 	want := definition.ProblemErrors{{
 		File: "factories/minimal/stations/merge.md", Key: "next",
 		Message: "the exit to end of a merge station needs requires, the conditions that must hold before it merges " +
-			"(requires: {} for none). The conditions closest to the built-in rules, ready to paste:\n" +
-			"next:\n  to: end\n  requires:\n    passed: [review]\n    threads_answered: true\n    checks_passed: true",
+			"(requires: {} for none). The factory has no review station, so passed is left out: add one and name it " +
+			"in passed: [<station>]. The conditions closest to the built-in rules, ready to paste:\n" +
+			"next:\n  to: end\n  requires:\n    threads_answered: true\n    checks_passed: true",
 	}}
 	if diff := cmp.Diff(want, err); diff != "" {
 		t.Errorf("Read error (-want +got):\n%s", diff)

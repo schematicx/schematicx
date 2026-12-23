@@ -581,9 +581,11 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 // requires, so the conditions of a merge are written in the definition rather than built into merge_pr; requires: {}
 // states that there are none.
 func (r *reader) checkMergeRequires(rel string, factory Factory) {
-	review := "review"
-	isReview := func(s Station) bool { return s.Name == review && s.IsReviewStation() }
-	if i := slices.IndexFunc(factory.Stations, Station.IsReviewStation); i >= 0 && !slices.ContainsFunc(factory.Stations, isReview) {
+	isReview := func(s Station) bool { return s.Name == "review" && s.IsReviewStation() }
+	review := ""
+	if slices.ContainsFunc(factory.Stations, isReview) {
+		review = "review"
+	} else if i := slices.IndexFunc(factory.Stations, Station.IsReviewStation); i >= 0 {
 		review = factory.Stations[i].Name
 	}
 	for _, station := range factory.Stations {
@@ -611,9 +613,14 @@ func (r *reader) checkMergeRequires(rel string, factory Factory) {
 		if to != "end" {
 			which = "the exit to " + to + " of a merge station without an exit to end"
 		}
+		passed, note := indent+"  passed: ["+review+"]\n", ""
+		if review == "" {
+			passed, note = "", " The factory has no review station, so passed is left out: add one and name it in "+
+				"passed: [<station>]."
+		}
 		r.add(file, key, which+" needs requires, the conditions that must hold before it merges (requires: {} for "+
-			"none). The conditions closest to the built-in rules, ready to paste:\nnext:\n"+exit+indent+"to: "+to+"\n"+indent+"requires:\n"+indent+"  passed: ["+review+"]\n"+
-			indent+"  threads_answered: true\n"+indent+"  checks_passed: true")
+			"none)."+note+" The conditions closest to the built-in rules, ready to paste:\nnext:\n"+exit+indent+"to: "+
+			to+"\n"+indent+"requires:\n"+passed+indent+"  threads_answered: true\n"+indent+"  checks_passed: true")
 	}
 }
 
