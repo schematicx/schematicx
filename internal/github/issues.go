@@ -337,11 +337,29 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	if read == nil || resp.StatusCode == http.StatusNoContent {
 		return resp.Header.Get("Link"), nil
 	}
-	if err := read(resp.Body, req.URL.Path); err != nil {
+	if err := read(answerWithoutToken(resp.Body, token), req.URL.Path); err != nil {
 		return "", err
 	}
 	return resp.Header.Get("Link"), nil
 }
+
+// answerWithoutToken is body with token taken out, as a GraphQL answer's error messages may echo the request's
+// Authorization header and those messages go into errors. No real answer holds the token.
+func answerWithoutToken(body io.Reader, token string) io.Reader {
+	if len(token) < minRedactedToken {
+		return body
+	}
+	read, err := io.ReadAll(body)
+	if err != nil {
+		return io.MultiReader(bytes.NewReader(read), errReader{err})
+	}
+	return bytes.NewReader(bytes.ReplaceAll(read, []byte(token), []byte("[token]")))
+}
+
+// errReader fails every read with err, so a body that broke off still fails its decode.
+type errReader struct{ err error }
+
+func (r errReader) Read([]byte) (int, error) { return 0, r.err }
 
 var nextRel = regexp.MustCompile(`<([^>]+)>\s*;\s*rel="next"`)
 
@@ -356,11 +374,13 @@ func nextLink(header string) string {
 
 const refusalDetailBytes = 512
 
+// minRedactedToken is shorter than any real GitHub token: taking a shorter one out would only cut letters out of words.
+const minRedactedToken = 8
+
 // refusalDetail is the start of a refused request's body with token taken out, as a proxy or server may echo the
 // Authorization header back. A token across the cut is kept whole so that it is taken out too.
 func refusalDetail(body io.Reader, token string) string {
-	// Shorter than any real GitHub token, so taking it out would only cut letters out of the words around it.
-	if len(token) < 8 {
+	if len(token) < minRedactedToken {
 		token = ""
 	}
 	raw, _ := io.ReadAll(io.LimitReader(body, int64(refusalDetailBytes+len(token))))

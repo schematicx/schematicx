@@ -105,3 +105,40 @@ func TestExchange_KeepsNoPartOfTheTokenOutOfTheErrorWhenItCrossesTheCutOfTheBody
 		t.Errorf("err = %q, holds part of the token", err)
 	}
 }
+
+func TestGraphQL_KeepsTheTokenOutOfTheErrorWhenAnAnswersErrorsEchoIt(t *testing.T) {
+	token := "graphql-token-4e8a0d"
+	tests := []struct {
+		name string
+		call func(c *github.Client) error
+	}{
+		{name: "login", call: func(c *github.Client) error {
+			_, err := c.Login(t.Context())
+			return err
+		}},
+		{name: "thread reply", call: func(c *github.Client) error {
+			return c.ReplyToReviewThread(t.Context(), "PRRT_1", "Fixed.")
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a GitHub that answers GraphQL 200 with an error message echoing the request's token
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"data":null,"errors":[{"message":"refused Bearer ` + token + `"}]}`))
+			}))
+			t.Cleanup(server.Close)
+			client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken(token)}
+
+			// When making the call
+			err := tt.call(client)
+
+			// Then it fails, and its error does not hold the token
+			if err == nil {
+				t.Fatal("call succeeded, want an error")
+			}
+			if strings.Contains(err.Error(), token) {
+				t.Errorf("err = %q, holds the token", err)
+			}
+		})
+	}
+}

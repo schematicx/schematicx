@@ -81,7 +81,7 @@ trimmed, is the token; empty output fails the request. The token is kept for 50 
 lasts an hour, and the program runs again for the first request after that. When GitHub answers 401, the kept token
 is dropped, the program runs again and the request is sent once more; a second 401 fails the request. A failed run
 fails the request naming the program and its exit status, never its output, as either stream may hold a token.
-The token never appears in a log, a history entry or an error.
+The token never appears in a log, a history entry or an error, even when an answer from GitHub echoes it.
 
 An agent never gets a token, as the engine posts for it: every identity's `token_env` variable is taken out of the
 environment of each claude and codex the engine starts, at every station, whether it has `posts_as` or not, and of the
