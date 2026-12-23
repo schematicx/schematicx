@@ -9,7 +9,7 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 )
 
-// readStation reads a factory with build, merge and the station answer written with front, and returns answer.
+// readStation reads a factory with build, merge, the review station review and the station answer written with front, and returns answer.
 func readStation(t *testing.T, front string) (definition.Station, error) {
 	t.Helper()
 	dir := t.TempDir()
@@ -17,6 +17,7 @@ func readStation(t *testing.T, front string) (definition.Station, error) {
 	writeFile(t, dir, "factories/minimal/stations/answer.md", "---\nstarts_on: { label: ready }\n"+front+"\n---\nA.\n")
 	writeFile(t, dir, "factories/minimal/stations/build.md", "---\nnext: end\n---\nB.\n")
 	writeFile(t, dir, "factories/minimal/stations/merge.md", "---\nnext: end\n---\nM.\n")
+	writeFile(t, dir, "factories/minimal/stations/review.md", "---\ntools: [read_pr]\nnext: end\n---\nR.\n")
 	def, err := definition.Read(dir)
 	for _, s := range def.Factories[0].Stations {
 		if s.Name == "answer" {
@@ -61,10 +62,10 @@ func TestRead_ReadsExitsWrittenAsNamesAndAsMapsWithRequires(t *testing.T) {
 		},
 		{
 			name: "every key of requires",
-			front: "next: { to: merge, requires: { approved: [person], passed: [build], threads_answered: true, " +
+			front: "next: { to: merge, requires: { approved: [person], passed: [review], threads_answered: true, " +
 				"checks_passed: true } }",
 			want: definition.Next{Station: "merge", Requires: map[string]*definition.Requires{"": {
-				Approved: []string{"person"}, Passed: []string{"build"}, ThreadsAnswered: true, ChecksPassed: true,
+				Approved: []string{"person"}, Passed: []string{"review"}, ThreadsAnswered: true, ChecksPassed: true,
 			}}},
 		},
 	}
@@ -103,6 +104,11 @@ func TestRead_RefusesAnExitMapNamingItsFaultyKey(t *testing.T) {
 		{"a single exit without to", "next: { requires: { approved: [altair] } }", "next.to"},
 		{"to naming no station", "next: { merged: { to: nowhere } }", "next.merged"},
 		{"single to naming no station", "next: { to: nowhere, requires: {} }", "next"},
+		{"passed naming no station", "next: { to: merge, requires: { passed: [nosuch] } }", "next.requires.passed"},
+		{
+			"passed naming a station that is not a review station",
+			"next: { done: { to: merge, requires: { passed: [build] } } }", "next.done.requires.passed",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
