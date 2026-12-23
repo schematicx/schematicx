@@ -333,16 +333,19 @@ func (s ToolSet) landedReview(ctx context.Context, number int, commit, login, si
 
 // keepReview stores review, which GitHub holds, as the run's, and records text as posted on PR number of ref.
 func (s ToolSet) keepReview(ctx context.Context, number int, ref string, review PostedReview, text string) error {
-	if err := s.runner.Store.SaveRunReview(ctx, s.run.ID, review); err != nil {
-		return err
-	}
 	entry, err := NewEntry(KindComment, CommentData{PR: number, Text: text, At: formatTime(review.At)}, review.At)
 	if err != nil {
 		return fmt.Errorf("record review of PR #%d of run %d: %w", number, s.run.ID, err)
 	}
-	if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, s.run.spawnAgent()); err != nil {
+	// One change, so that a failure leaves the review unrecorded and the next call finds it on GitHub and records it.
+	unlock := s.runner.lockRef(ref)
+	defer unlock()
+	seq, err := s.runner.Store.KeepRunReview(ctx, s.run.ID, review, entry)
+	if err != nil {
 		return fmt.Errorf("record review of PR #%d of run %d: %w", number, s.run.ID, err)
 	}
+	entry.Seq = seq
+	s.runner.Events.Publish(Event{WorkItem: ref, Seq: seq, Entry: &entry, Agent: s.run.spawnAgent()})
 	return nil
 }
 

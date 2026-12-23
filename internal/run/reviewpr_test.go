@@ -1,9 +1,11 @@
 package run_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -132,8 +134,13 @@ func (g *reviewPRGitHub) posted() []postedReview {
 // with main-token, with an identity altair reading gh with altair-token.
 func reviewPRFixture(t *testing.T, gh *reviewPRGitHub, postsAs string) fixture {
 	t.Helper()
+	return withReviewPR(t, newFixture(t, ""), gh, postsAs)
+}
+
+// withReviewPR offers f's station read_pr and review_pr, posting as postsAs, against the GitHub gh fakes.
+func withReviewPR(t *testing.T, f fixture, gh *reviewPRGitHub, postsAs string) fixture {
+	t.Helper()
 	t.Setenv("ALTAIR_GITHUB_TOKEN", "altair-token")
-	f := newFixture(t, "")
 	station := &f.runner.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, definition.Tool{Name: "read_pr"}, definition.Tool{Name: "review_pr"})
 	station.PostsAs = postsAs
@@ -731,5 +738,54 @@ func TestReviewPR_LinksALostReviewByTheLoginItWasPostedAsAfterPostsAsChanged(t *
 	stored, found, err := f.store.RunReview(t.Context(), runID, "aaa111")
 	if err != nil || !found || stored.ReviewID != 80 || stored.Login != "altair-bot" {
 		t.Errorf("stored review = %+v, %t, %v; want review 80 by altair-bot", stored, found, err)
+	}
+}
+
+func TestReviewPR_RecordsAReviewWhoseRecordingFailedOnTheNextCallWithoutPostingAgain(t *testing.T) {
+	// Given a run of G-1 whose review of PR #12 at aaa111 reached GitHub but failed to be recorded once
+	gh := &reviewPRGitHub{head: "aaa111"}
+	failed := false
+	f := withReviewPR(t, newFaultFixture(t, func(fs *faultStore) {
+		fs.keepRunReview = func(ctx context.Context, runID int64, review run.PostedReview, e run.Entry) (int64, error) {
+			if !failed {
+				failed = true
+				return 0, errors.New("disk full")
+			}
+			return fs.Store.KeepRunReview(ctx, runID, review, e)
+		}
+	}), gh, "")
+	runID, tools := startReviewRun(t, f)
+	readPR(t, tools)
+	if _, err := tools.Call(t.Context(), "review_pr", json.RawMessage(requestChangesArgs)); err == nil {
+		t.Fatal("first review_pr succeeded, want the recording's error")
+	}
+
+	// When it calls review_pr again
+	again := call(t, tools, "review_pr", requestChangesArgs)
+
+	// Then GitHub saw one review, the store holds it, and the run's history holds its text once
+	if reviews := gh.posted(); len(reviews) != 1 {
+		t.Errorf("posted %d reviews, want 1", len(reviews))
+	}
+	stored, found, err := f.store.RunReview(t.Context(), runID, "aaa111")
+	if err != nil || !found || stored.ReviewID == 0 {
+		t.Errorf("stored review = %+v, %t, %v; want the posted review; answer %+v", stored, found, err, again)
+	}
+	entries, err := f.store.RunEntries(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for _, e := range entries {
+		if e.Kind == run.KindComment {
+			var data run.CommentData
+			if err := json.Unmarshal(e.Data, &data); err != nil {
+				t.Fatal(err)
+			}
+			texts = append(texts, data.Text)
+		}
+	}
+	if diff := cmp.Diff([]string{"Two things to fix."}, texts); diff != "" {
+		t.Errorf("comment entries (-want +got):\n%s", diff)
 	}
 }

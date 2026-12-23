@@ -23,6 +23,16 @@ type faultStore struct {
 	parkRun                 func(ctx context.Context, runID int64, question run.Entry, text string) (int64, int64, error)
 	listCollectableSpawners func(ctx context.Context) ([]run.WaitingSpawner, error)
 	setReadHead             func(ctx context.Context, runID int64, head string) error
+	keepRunReview           func(ctx context.Context, runID int64, review run.PostedReview, e run.Entry) (int64, error)
+}
+
+func (f *faultStore) KeepRunReview(ctx context.Context, runID int64, review run.PostedReview, e run.Entry) (int64,
+	error,
+) {
+	if f.keepRunReview != nil {
+		return f.keepRunReview(ctx, runID, review, e)
+	}
+	return f.Store.KeepRunReview(ctx, runID, review, e)
 }
 
 func (f *faultStore) SetReadHead(ctx context.Context, runID int64, head string) error {

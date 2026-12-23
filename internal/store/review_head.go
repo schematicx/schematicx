@@ -61,6 +61,31 @@ func (s *Store) SaveRunReview(ctx context.Context, runID int64, review run.Poste
 	return nil
 }
 
+// KeepRunReview stores review, which GitHub holds, as one run runID posted, and adds e to the run in the same change,
+// returning e's seq. When either fails neither is kept, so the review stays one whose posting is still to be found.
+func (s *Store) KeepRunReview(ctx context.Context, runID int64, review run.PostedReview, e run.Entry) (int64, error) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("keep review of run %d on %s: %w", runID, review.Commit, err)
+	}
+	err = New(tx).SaveRunReview(ctx, SaveRunReviewParams{
+		RunID: runID, Identity: review.Identity, Login: review.Login, Verdict: review.Verdict, CommitSha: review.Commit,
+		ReviewID: review.ReviewID, Url: review.URL, CreatedAt: formatTime(review.At),
+	})
+	if err != nil {
+		return 0, errors.Join(fmt.Errorf("keep review of run %d on %s: %w", runID, review.Commit, err), tx.Rollback())
+	}
+	seq, err := addEntry(ctx, New(tx), runID, e)
+	if err != nil {
+		return 0, errors.Join(fmt.Errorf("keep review of run %d on %s: add entry: %w", runID, review.Commit, err),
+			tx.Rollback())
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("keep review of run %d on %s: commit: %w", runID, review.Commit, err)
+	}
+	return seq, nil
+}
+
 // DeleteRunReview forgets the review run runID stored on commit, if any.
 func (s *Store) DeleteRunReview(ctx context.Context, runID int64, commit string) error {
 	if err := New(s.writer).DeleteRunReview(ctx, DeleteRunReviewParams{RunID: runID, CommitSha: commit}); err != nil {
