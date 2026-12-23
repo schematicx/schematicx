@@ -189,3 +189,111 @@ func TestSpawn_StartsAnAgentAtASkippableStationWhileItsConditionsHold(t *testing
 		t.Errorf("spawned runs (-want +got):\n%s", diff)
 	}
 }
+
+// twoReviewers makes f's factory build → review-altair → review-polaris → merge → end, review-altair skipped on to
+// review-polaris when altair approved, review-polaris skipped on to merge when polaris approved, and merge a wait
+// station for pr_merged, with G-1 at build.
+func twoReviewers(t *testing.T, f fixture) {
+	t.Helper()
+	altair := station("review-altair", to("review-polaris"))
+	altair.Skip = &definition.Skip{When: &definition.Requires{Approved: []string{"altair"}}, To: "review-polaris"}
+	polaris := station("review-polaris", to("merge"))
+	polaris.Skip = &definition.Skip{When: &definition.Requires{Approved: []string{"polaris"}}, To: "merge"}
+	merge := station("merge", to(run.End))
+	merge.WaitsFor = run.WaitPRMerged
+	withStations(t, f, station("build", to("review-altair")), altair, polaris, merge)
+	f.runner.Definition.Current().Factories[0].Stations[3].Prompt = ""
+}
+
+func TestFinish_FollowsSkipsThroughBothReviewStationsToMerge(t *testing.T) {
+	// Given G-1 at build of build → review-altair → review-polaris → merge, each review skipped when its reviewer
+	// approved, with altair's and polaris's approves kept, and an agent that finishes
+	f := newFixture(t, "")
+	twoReviewers(t, f)
+	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"}, keptReview{"polaris", "approve", "aaa"})
+	starts := scriptedClaude(t, "finish_ok", "finish_ok", "finish_ok")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then G-1 waits at merge, only the build run ran, and it holds skipped entries for review-altair then
+	// review-polaris
+	if d := detail(t, f.store); d.Item.Station != "merge" || d.WaitFor != run.WaitPRMerged {
+		t.Errorf("G-1 at %q waiting for %q, want merge waiting for pr_merged", d.Item.Station, d.WaitFor)
+	}
+	want := []visit{{Station: "build", Number: 2, Status: run.Done, Next: "review-altair"}}
+	if diff := cmp.Diff(want, mainRuns(t, f, 2)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"build"}, starts()); diff != "" {
+		t.Errorf("agents started at (-want +got):\n%s", diff)
+	}
+	buildRun := runsOfG1(t, f)[2].ID
+	if diff := cmp.Diff([]string{"review-altair", "review-polaris"}, skippedStations(t, f, buildRun)); diff != "" {
+		t.Errorf("skipped entries of the build run (-want +got):\n%s", diff)
+	}
+}
+
+func TestFinish_StopsTheSkipChainAtTheFirstStationWhoseConditionsAreNotMet(t *testing.T) {
+	// Given G-1 at build of build → review-altair → review-polaris → merge, each review skipped when its reviewer
+	// approved, with only altair's approve kept, and agents that finish
+	f := newFixture(t, "")
+	twoReviewers(t, f)
+	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"})
+	starts := scriptedClaude(t, "finish_ok", "finish_ok", "finish_ok")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the build run skipped only review-altair, and G-1's next run was queued and run at review-polaris
+	want := []visit{
+		{Station: "build", Number: 2, Status: run.Done, Next: "review-altair"},
+		{Station: "review-polaris", Number: 1, Status: run.Done, Next: "merge"},
+	}
+	if diff := cmp.Diff(want, mainRuns(t, f, 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"build", "review-polaris"}, starts()); diff != "" {
+		t.Errorf("agents started at (-want +got):\n%s", diff)
+	}
+	buildRun := runsOfG1(t, f)[1].ID
+	if diff := cmp.Diff([]string{"review-altair"}, skippedStations(t, f, buildRun)); diff != "" {
+		t.Errorf("skipped entries of the build run (-want +got):\n%s", diff)
+	}
+}
+
+func TestFinish_EndsASkipChainThatLeadsInACircleAtAStationOfTheChain(t *testing.T) {
+	// Given G-1 at build of build → review-altair ⇄ review-polaris, each review skipped to the other when altair
+	// approved, a circle the definition check would refuse, with altair's approve kept, and agents that finish
+	f := newFixture(t, "")
+	when := &definition.Requires{Approved: []string{"altair"}}
+	altair := station("review-altair", to(run.End))
+	altair.Skip = &definition.Skip{When: when, To: "review-polaris"}
+	polaris := station("review-polaris", to(run.End))
+	polaris.Skip = &definition.Skip{When: when, To: "review-altair"}
+	withStations(t, f, station("build", to("review-altair")), altair, polaris)
+	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"})
+	scriptedClaude(t, "finish_ok", "finish_ok", "finish_ok")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the build run skipped each review once and G-1's next run was at review-altair, where the chain began
+	want := []visit{
+		{Station: "build", Number: 2, Status: run.Done, Next: "review-altair"},
+		{Station: "review-altair", Number: 1, Status: run.Done, Next: run.End},
+	}
+	if diff := cmp.Diff(want, mainRuns(t, f, 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+	buildRun := runsOfG1(t, f)[1].ID
+	if diff := cmp.Diff([]string{"review-altair", "review-polaris"}, skippedStations(t, f, buildRun)); diff != "" {
+		t.Errorf("skipped entries of the build run (-want +got):\n%s", diff)
+	}
+}
