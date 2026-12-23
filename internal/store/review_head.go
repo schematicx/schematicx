@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
+
+	"github.com/schematicx/schematicx/internal/run"
 )
 
 // ReviewedHead returns the PR head commit run runID's passing review approved, "" for any other run; an unknown run
@@ -43,4 +46,36 @@ func (s *Store) ReadHead(ctx context.Context, runID int64) (string, error) {
 		return "", fmt.Errorf("read read head of run %d: %w", runID, err)
 	}
 	return head, nil
+}
+
+// AddRunReview stores review as one run runID posted.
+func (s *Store) AddRunReview(ctx context.Context, runID int64, review run.PostedReview) error {
+	err := New(s.writer).InsertRunReview(ctx, InsertRunReviewParams{
+		RunID: runID, Identity: review.Identity, Login: review.Login, Verdict: review.Verdict, CommitSha: review.Commit,
+		ReviewID: review.ReviewID, Url: review.URL, CreatedAt: formatTime(review.At),
+	})
+	if err != nil {
+		return fmt.Errorf("add review of run %d on %s: %w", runID, review.Commit, err)
+	}
+	return nil
+}
+
+// RunReview returns the review run runID posted on commit, and false when it posted none there.
+func (s *Store) RunReview(ctx context.Context, runID int64, commit string) (run.PostedReview, bool, error) {
+	row, err := New(s.reader).RunReview(ctx, RunReviewParams{RunID: runID, CommitSha: commit})
+	if errors.Is(err, sql.ErrNoRows) {
+		return run.PostedReview{}, false, nil
+	}
+	if err != nil {
+		return run.PostedReview{}, false, fmt.Errorf("read review of run %d on %s: %w", runID, commit, err)
+	}
+	at, err := time.Parse(time.RFC3339, row.CreatedAt)
+	if err != nil {
+		return run.PostedReview{}, false, fmt.Errorf("review of run %d on %s created_at %q: %w", runID, commit,
+			row.CreatedAt, err)
+	}
+	return run.PostedReview{
+		Identity: row.Identity, Login: row.Login, Verdict: row.Verdict, Commit: row.CommitSha, ReviewID: row.ReviewID,
+		URL: row.Url, At: at,
+	}, true, nil
 }

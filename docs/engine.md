@@ -96,7 +96,7 @@ An agent never gets an identity's token, as the engine posts for it: every ident
 out of the environment of each claude and codex the engine starts, at every station, whether it has `posts_as` or not,
 and of the claude that writes a pull request's summary. The main token's variable, `GITHUB_TOKEN`, is not taken out.
 
-A station with `posts_as: altair` posts its `comment_pr` comments with altair's token, and `answer_thread` replies in
+A station with `posts_as: altair` posts its `comment_pr` comments and `review_pr` reviews with altair's token, and `answer_thread` replies in
 and resolves review threads with it too, telling its own earlier answer by altair's login. Everything else it does keeps the main token: reading the pull request and its review threads, opening, pushing
 and merging it, labels, issues and sub-issues. A station without `posts_as` posts with the main token. `start` refuses a definition whose
 `posts_as` names an identity `config.yaml` does not have, and a reload with one keeps the last good definition; `check
@@ -108,7 +108,7 @@ identity's: `start` refuses one that repeats either, naming the identities and t
 whose token GitHub answers 401, naming the identity and never the token. When GitHub cannot be reached, `start` warns
 on stderr and keeps running; the check runs again after each poll until every login is known, and a repeat found then
 ends the engine with the same refusal. Until the check has passed, no label starts work, no approval meets
-`person_approval`, and `comment_pr` and `answer_thread` refuse to post as an identity, so an agent calls them again
+`person_approval`, and `comment_pr`, `review_pr` and `answer_thread` refuse to post as an identity, so an agent calls them again
 later; runs that post with the main token go on.
 
 An identity is read like a trusted login but is not a person. Its comments show in `read_pr`, and a review thread
@@ -117,6 +117,14 @@ never meets `person_approval`, even when its login is also in `trusted_logins`. 
 read, no label starts work and no approval meets `person_approval`, since any trusted login may be that identity's;
 the login is read again at each poll, and both work again once it is. A marked comment posted as an identity is the factory's
 own, like one posted with the main token, so it asks for no answer.
+
+## Reviews
+
+Each review an agent posts with `review_pr` is kept with its run: the identity it posted as (the `posts_as` name, empty
+for the main token), that identity's GitHub login, the verdict, the commit it was given on, GitHub's review id and its
+URL, with the time in UTC. The engine relies on this record, not on GitHub's copy, because GitHub's copy changes
+under it: a ruleset that dismisses stale approvals turns the approval into a dismissed review after the next push,
+while the engine still needs to know which commit its station approved and as whom.
 
 ## Running a codex station
 

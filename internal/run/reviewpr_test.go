@@ -1,0 +1,359 @@
+package run_test
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/run"
+)
+
+type postedReview struct {
+	Auth     string
+	CommitID string `json:"commit_id"`
+	Event    string `json:"event"`
+	Body     string `json:"body"`
+	Comments []struct {
+		Path string `json:"path"`
+		Line int    `json:"line"`
+		Side string `json:"side"`
+		Body string `json:"body"`
+	} `json:"comments"`
+}
+
+// reviewPRGitHub is a fake GitHub whose open PR #12 is at head, with no review threads. It answers the main token's
+// viewer as schematicx-bot and altair's as altair-bot, and records each review posted on #12, answering it as review 80.
+type reviewPRGitHub struct {
+	mu      sync.Mutex
+	head    string
+	reviews []postedReview
+}
+
+func (g *reviewPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/12":
+		pr := ghPull(12, "open", false)
+		pr["head"] = map[string]any{"sha": g.head}
+		pr["base"] = map[string]any{"sha": readPRBase}
+		_ = json.NewEncoder(w).Encode(pr)
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/widgets/compare/"+readPRBase+"..."):
+		_, _ = w.Write([]byte(readPRDiff))
+	case r.Method == http.MethodPost && r.URL.Path == "/graphql":
+		query, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(query), "viewer") {
+			_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":` +
+				`{"hasNextPage":false},"nodes":[]}}}}}`))
+			return
+		}
+		login := "schematicx-bot"
+		if r.Header.Get("Authorization") == "Bearer altair-token" {
+			login = "altair-bot"
+		}
+		_, _ = w.Write([]byte(`{"data":{"viewer":{"login":"` + login + `"}}}`))
+	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/pulls/12/reviews":
+		var review postedReview
+		_ = json.NewDecoder(r.Body).Decode(&review)
+		review.Auth = r.Header.Get("Authorization")
+		g.reviews = append(g.reviews, review)
+		_, _ = w.Write([]byte(`{"id":80,"html_url":"https://github.com/acme/widgets/pull/12#pullrequestreview-80"}`))
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (g *reviewPRGitHub) setHead(head string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.head = head
+}
+
+func (g *reviewPRGitHub) posted() []postedReview {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.reviews)
+}
+
+// reviewPRFixture is a fixture whose implement station lists read_pr and review_pr and posts as postsAs, reading gh
+// with main-token, with an identity altair reading gh with altair-token.
+func reviewPRFixture(t *testing.T, gh *reviewPRGitHub, postsAs string) fixture {
+	t.Helper()
+	t.Setenv("ALTAIR_GITHUB_TOKEN", "altair-token")
+	f := newFixture(t, "")
+	station := &f.runner.Definition.Current().Factories[0].Stations[0]
+	station.Tools = append(station.Tools, definition.Tool{Name: "read_pr"}, definition.Tool{Name: "review_pr"})
+	station.PostsAs = postsAs
+	server := httptest.NewServer(gh)
+	t.Cleanup(server.Close)
+	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("main-token")}
+	f.runner.Trust = github.NewTrust("schematicx-bot", nil)
+	f.runner.Posters = map[string]run.Identity{"altair": &github.Client{
+		BaseURL: server.URL, HTTP: server.Client(),
+		Tokens: github.EnvToken{Name: "ALTAIR_GITHUB_TOKEN", LookupEnv: os.LookupEnv},
+	}}
+	return f
+}
+
+// runTools gives run runID the MCP token named after it and answers the tools it is offered.
+func runTools(t *testing.T, f fixture, runID int64) run.ToolSet {
+	t.Helper()
+	token := "token-" + strings.Repeat("r", int(runID))
+	sum := sha256.Sum256([]byte(token))
+	if err := f.store.SetRunMCPTokenHash(t.Context(), runID, hex.EncodeToString(sum[:])); err != nil {
+		t.Fatal(err)
+	}
+	tools, ok, err := f.runner.MCPTools(t.Context(), token)
+	if err != nil || !ok {
+		t.Fatalf("MCPTools = %t, %v; want the run's tools", ok, err)
+	}
+	return tools
+}
+
+// startReviewRun starts a run of G-1, whose PR is #12, and answers its id and tools.
+func startReviewRun(t *testing.T, f fixture) (int64, run.ToolSet) {
+	t.Helper()
+	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID, _, err := f.store.StartRun(t.Context(), "G", 1, now.Add(-time.Minute), issue)
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if err := f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
+		t.Fatal(err)
+	}
+	return runID, runTools(t, f, runID)
+}
+
+func call(t *testing.T, tools run.ToolSet, name, args string) run.ToolResult {
+	t.Helper()
+	answer, err := tools.Call(t.Context(), name, json.RawMessage(args))
+	if err != nil {
+		t.Fatalf("Call %s: %v", name, err)
+	}
+	return answer
+}
+
+func readPR(t *testing.T, tools run.ToolSet) {
+	t.Helper()
+	if answer := call(t, tools, "read_pr", "{}"); answer.IsError {
+		t.Fatalf("read_pr = %+v, want the PR's reading", answer)
+	}
+}
+
+const requestChangesArgs = `{"verdict":"request_changes","text":"Two things to fix.","comments":[` +
+	`{"path":"made.txt","line":1,"text":"Rename this."},{"path":"made.txt","line":2,"text":"And this."}]}`
+
+func TestReviewPR_PostsOneReviewOnTheReadCommitAndStoresIt(t *testing.T) {
+	// Given a run of G-1 that read PR #12 at commit aaa111
+	gh := &reviewPRGitHub{head: "aaa111"}
+	f := reviewPRFixture(t, gh, "")
+	runID, tools := startReviewRun(t, f)
+	readPR(t, tools)
+
+	// When it calls review_pr requesting changes with two comments
+	answer := call(t, tools, "review_pr", requestChangesArgs)
+
+	// Then one review requesting changes is posted on aaa111 with both comments on the RIGHT side, and the store
+	// holds it with GitHub's review id
+	if answer.IsError || !strings.Contains(answer.Text, "pullrequestreview-80") {
+		t.Fatalf("review_pr = %+v, want the review's URL", answer)
+	}
+	reviews := gh.posted()
+	if len(reviews) != 1 {
+		t.Fatalf("posted %d reviews, want 1", len(reviews))
+	}
+	got := reviews[0]
+	if got.CommitID != "aaa111" || got.Event != "REQUEST_CHANGES" {
+		t.Errorf("review on %q with %q, want on aaa111 with REQUEST_CHANGES", got.CommitID, got.Event)
+	}
+	var places []string
+	for _, c := range got.Comments {
+		places = append(places, c.Path+":"+c.Side+":"+c.Body)
+	}
+	if diff := cmp.Diff([]string{"made.txt:RIGHT:Rename this.", "made.txt:RIGHT:And this."}, places); diff != "" {
+		t.Errorf("comments (-want +got):\n%s", diff)
+	}
+	stored, found, err := f.store.RunReview(t.Context(), runID, "aaa111")
+	if err != nil || !found {
+		t.Fatalf("stored review = %t, %v; want one", found, err)
+	}
+	want := run.PostedReview{
+		Login: "schematicx-bot", Verdict: "request_changes", Commit: "aaa111", ReviewID: 80,
+		URL: "https://github.com/acme/widgets/pull/12#pullrequestreview-80", At: now.UTC(),
+	}
+	if diff := cmp.Diff(want, stored); diff != "" {
+		t.Errorf("stored review (-want +got):\n%s", diff)
+	}
+}
+
+func TestReviewPR_EndsTheBodyWithTheReviewMarker(t *testing.T) {
+	// Given a run of G-1 that read PR #12
+	gh := &reviewPRGitHub{head: "aaa111"}
+	f := reviewPRFixture(t, gh, "")
+	_, tools := startReviewRun(t, f)
+	readPR(t, tools)
+
+	// When it calls review_pr
+	call(t, tools, "review_pr", `{"verdict":"approve","text":"Looks right."}`)
+
+	// Then the body is the text, a blank line and the review marker of G-1
+	reviews := gh.posted()
+	if len(reviews) != 1 {
+		t.Fatalf("posted %d reviews, want 1", len(reviews))
+	}
+	if want := "Looks right.\n\n<!-- schematicx kind=review ref=G-1 -->"; reviews[0].Body != want {
+		t.Errorf("body = %q, want %q", reviews[0].Body, want)
+	}
+}
+
+func TestReviewPR_RefusesWhenThePRMovedPastTheReadCommitUntilItIsReadAgain(t *testing.T) {
+	// Given a run of G-1 that read PR #12 at aaa111, whose head is now bbb222
+	gh := &reviewPRGitHub{head: "aaa111"}
+	f := reviewPRFixture(t, gh, "")
+	_, tools := startReviewRun(t, f)
+	readPR(t, tools)
+	gh.setHead("bbb222")
+
+	// When it calls review_pr, then read_pr and review_pr again
+	moved := call(t, tools, "review_pr", requestChangesArgs)
+	postedBefore := gh.posted()
+	readPR(t, tools)
+	again := call(t, tools, "review_pr", requestChangesArgs)
+
+	// Then the first call posts nothing and names both commits, and the second posts the review on bbb222
+	if !moved.IsError || !strings.Contains(moved.Text, "aaa111") || !strings.Contains(moved.Text, "bbb222") ||
+		!strings.Contains(moved.Text, "read_pr") {
+		t.Errorf("first review_pr = %+v, want an error naming aaa111, bbb222 and read_pr", moved)
+	}
+	if len(postedBefore) != 0 {
+		t.Errorf("first call posted %d reviews, want none", len(postedBefore))
+	}
+	if again.IsError {
+		t.Fatalf("second review_pr = %+v, want it accepted", again)
+	}
+	if reviews := gh.posted(); len(reviews) != 1 || reviews[0].CommitID != "bbb222" {
+		t.Errorf("reviews = %+v, want one on bbb222", reviews)
+	}
+}
+
+func TestReviewPR_RefusesBeforeAnyReadPRAndPostsNothing(t *testing.T) {
+	// Given a run of G-1 with PR #12 that has not called read_pr
+	gh := &reviewPRGitHub{head: "aaa111"}
+	f := reviewPRFixture(t, gh, "")
+	runID, tools := startReviewRun(t, f)
+
+	// When it calls review_pr
+	answer := call(t, tools, "review_pr", requestChangesArgs)
+
+	// Then the answer tells it to call read_pr, and nothing is posted or stored
+	if !answer.IsError || !strings.Contains(answer.Text, "call read_pr") {
+		t.Errorf("review_pr = %+v, want an error telling to call read_pr", answer)
+	}
+	if reviews := gh.posted(); len(reviews) != 0 {
+		t.Errorf("posted %d reviews, want none", len(reviews))
+	}
+	if _, found, err := f.store.RunReview(t.Context(), runID, "aaa111"); err != nil || found {
+		t.Errorf("stored review = %t, %v; want none", found, err)
+	}
+}
+
+func TestReviewPR_PostsAsTheIdentityTheStationPostsAs(t *testing.T) {
+	// Given a run of G-1 at a station posting as altair that read PR #12
+	gh := &reviewPRGitHub{head: "aaa111"}
+	f := reviewPRFixture(t, gh, "altair")
+	runID, tools := startReviewRun(t, f)
+	readPR(t, tools)
+
+	// When it calls review_pr
+	call(t, tools, "review_pr", `{"verdict":"comment","text":"A note."}`)
+
+	// Then the review is posted with altair's token, and the store names altair and its login
+	if reviews := gh.posted(); len(reviews) != 1 || reviews[0].Auth != "Bearer altair-token" {
+		t.Fatalf("reviews = %+v, want one posted with altair-token", reviews)
+	}
+	stored, found, err := f.store.RunReview(t.Context(), runID, "aaa111")
+	if err != nil || !found {
+		t.Fatalf("stored review = %t, %v; want one", found, err)
+	}
+	if stored.Identity != "altair" || stored.Login != "altair-bot" {
+		t.Errorf("stored identity %q login %q, want altair and altair-bot", stored.Identity, stored.Login)
+	}
+}
+
+func toolNames(tools run.ToolSet) []string {
+	var names []string
+	for _, info := range tools.List() {
+		names = append(names, info.Name)
+	}
+	return names
+}
+
+func TestReviewPR_IsOfferedToASpawnedAgentWhichReviewsTheCommitItRead(t *testing.T) {
+	// Given a spawned run at the station listing review_pr, of G-1 whose PR #12 is at aaa111
+	gh := &reviewPRGitHub{head: "aaa111"}
+	f := reviewPRFixture(t, gh, "")
+	parentID, _ := startReviewRun(t, f)
+	spawnID, _, err := f.store.SpawnRun(t.Context(), parentID, "implement", "Review it", "Review the PR.", now)
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if err := f.store.StartQueuedSpawn(t.Context(), spawnID, now); err != nil {
+		t.Fatalf("start spawn: %v", err)
+	}
+	tools := runTools(t, f, spawnID)
+
+	// When the spawned agent lists its tools, reads the PR and calls review_pr
+	names := toolNames(tools)
+	readPR(t, tools)
+	answer := call(t, tools, "review_pr", `{"verdict":"approve","text":"Good."}`)
+
+	// Then it is offered review_pr and the review is posted on aaa111
+	if !slices.Contains(names, "review_pr") {
+		t.Errorf("tools = %q, want review_pr among them", names)
+	}
+	if answer.IsError {
+		t.Fatalf("review_pr = %+v, want it accepted", answer)
+	}
+	if reviews := gh.posted(); len(reviews) != 1 || reviews[0].CommitID != "aaa111" {
+		t.Errorf("reviews = %+v, want one on aaa111", reviews)
+	}
+}
+
+func TestReviewPR_IsNotOfferedAtAStationThatDoesNotListIt(t *testing.T) {
+	// Given a run of G-1 at a station listing read_pr but not review_pr
+	gh := &reviewPRGitHub{head: "aaa111"}
+	f := reviewPRFixture(t, gh, "")
+	station := &f.runner.Definition.Current().Factories[0].Stations[0]
+	station.Tools = slices.DeleteFunc(station.Tools, func(tool definition.Tool) bool { return tool.Name == "review_pr" })
+	_, tools := startReviewRun(t, f)
+
+	// When the agent lists its tools and calls review_pr
+	names := toolNames(tools)
+	answer := call(t, tools, "review_pr", `{"verdict":"approve","text":"Good."}`)
+
+	// Then review_pr is neither listed nor callable, and nothing is posted
+	if slices.Contains(names, "review_pr") {
+		t.Errorf("tools = %q, want no review_pr", names)
+	}
+	if !answer.IsError || !strings.Contains(answer.Text, "not offered") {
+		t.Errorf("review_pr = %+v, want it not offered", answer)
+	}
+	if reviews := gh.posted(); len(reviews) != 0 {
+		t.Errorf("posted %d reviews, want none", len(reviews))
+	}
+}
