@@ -1,0 +1,260 @@
+package github_test
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/schematicx/schematicx/internal/github"
+)
+
+// countingTokenScript writes a script that appends a line to count at each run, writes its argument count and
+// arguments to count.args, and prints "<prefix>-<run number>".
+func countingTokenScript(t *testing.T, prefix string) (script, count string) {
+	t.Helper()
+	dir := t.TempDir()
+	script, count = filepath.Join(dir, "mint-token"), filepath.Join(dir, "count")
+	body := "#!/bin/sh\n" +
+		"echo run >> '" + count + "'\n" +
+		"{ echo \"$#\"; for a in \"$@\"; do echo \"$a\"; done; } > '" + count + ".args'\n" +
+		"echo \"" + prefix + "-$(wc -l < '" + count + "' | tr -d ' ')\"\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return script, count
+}
+
+func runsOf(t *testing.T, count string) int {
+	t.Helper()
+	raw, err := os.ReadFile(count)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(raw), "\n")
+}
+
+type fakeClock struct{ now time.Time }
+
+func (c *fakeClock) Now() time.Time { return c.now }
+
+func TestCommandToken_RunsTheCommandOnceForTwoCallsWithinFiftyMinutes(t *testing.T) {
+	// Given a CommandToken whose script counts its runs, on a fake clock
+	script, count := countingTokenScript(t, "tok")
+	clock := &fakeClock{now: time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)}
+	source := &github.CommandToken{Argv: []string{script}, Now: clock.Now}
+
+	// When asking for the token, and again 49 minutes later
+	first, err := source.Token(t.Context())
+	if err != nil {
+		t.Fatalf("first Token: %v", err)
+	}
+	clock.now = clock.now.Add(49 * time.Minute)
+	second, err := source.Token(t.Context())
+	if err != nil {
+		t.Fatalf("second Token: %v", err)
+	}
+
+	// Then the script ran once and both calls gave its token
+	if runs := runsOf(t, count); runs != 1 {
+		t.Errorf("runs = %d, want 1", runs)
+	}
+	if first != "tok-1" || second != "tok-1" {
+		t.Errorf("tokens = %q, %q; want tok-1 twice", first, second)
+	}
+}
+
+func TestCommandToken_RunsTheCommandAgainAfterFiftyMinutes(t *testing.T) {
+	// Given a CommandToken that has fetched its token once, on a fake clock
+	script, count := countingTokenScript(t, "tok")
+	clock := &fakeClock{now: time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)}
+	source := &github.CommandToken{Argv: []string{script}, Now: clock.Now}
+	if _, err := source.Token(t.Context()); err != nil {
+		t.Fatalf("first Token: %v", err)
+	}
+
+	// When asking again 50 minutes later
+	clock.now = clock.now.Add(50 * time.Minute)
+	token, err := source.Token(t.Context())
+	// Then the script ran again and its new token is given
+	if err != nil {
+		t.Fatalf("second Token: %v", err)
+	}
+	if runs := runsOf(t, count); runs != 2 || token != "tok-2" {
+		t.Errorf("runs = %d, token %q; want 2 and tok-2", runs, token)
+	}
+}
+
+func TestCommandToken_PassesShellTextAsOneLiteralArgument(t *testing.T) {
+	// Given a CommandToken whose argument holds shell syntax
+	script, count := countingTokenScript(t, "tok")
+	source := &github.CommandToken{Argv: []string{script, "$HOME; echo x"}}
+
+	// When asking for the token
+	if _, err := source.Token(t.Context()); err != nil {
+		t.Fatalf("Token: %v", err)
+	}
+
+	// Then the script got exactly one argument, the text as written
+	raw, err := os.ReadFile(count + ".args")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff("1\n$HOME; echo x\n", string(raw)); diff != "" {
+		t.Errorf("arguments (-want +got):\n%s", diff)
+	}
+}
+
+func TestCommandToken_RefusesEmptyOutput(t *testing.T) {
+	// Given a command that prints only space
+	script := filepath.Join(t.TempDir(), "mint-token")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho '  '\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	source := &github.CommandToken{Argv: []string{script}}
+
+	// When asking for the token
+	_, err := source.Token(t.Context())
+
+	// Then it fails naming the command
+	if err == nil || !strings.Contains(err.Error(), script) {
+		t.Errorf("err = %v, want one naming %s", err, script)
+	}
+}
+
+func TestCommandToken_AFailedRunNamesTheCommandAndStatusWithoutItsStdout(t *testing.T) {
+	// Given a command that prints a token to stdout, a complaint to stderr, and exits 3
+	script := filepath.Join(t.TempDir(), "mint-token")
+	body := "#!/bin/sh\necho stdout-token-5f2a91\necho 'installation not found' >&2\nexit 3\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	source := &github.CommandToken{Argv: []string{script}}
+
+	// When asking for the token
+	_, err := source.Token(t.Context())
+
+	// Then the error names the command, its status and stderr, and holds none of stdout
+	if err == nil {
+		t.Fatal("Token succeeded, want an error")
+	}
+	for _, want := range []string{script, "exit status 3", "installation not found"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %q, want it to contain %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "stdout-token-5f2a91") {
+		t.Errorf("err = %q, holds the command's stdout", err)
+	}
+}
+
+// unauthorizedGitHub answers the first refuse requests 401 and the rest as a created comment, recording each
+// request's Authorization header and body.
+type unauthorizedGitHub struct {
+	refuse int
+
+	mu     sync.Mutex
+	auths  []string
+	bodies []string
+}
+
+func (g *unauthorizedGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	g.mu.Lock()
+	g.auths = append(g.auths, r.Header.Get("Authorization"))
+	g.bodies = append(g.bodies, string(body))
+	refused := len(g.auths) <= g.refuse
+	g.mu.Unlock()
+	if refused {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"message":"Bad credentials"}`))
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+	_, _ = w.Write([]byte(`{"id":1}`))
+}
+
+func TestClient_FetchesTheCommandTokenAgainAndResendsAfterA401(t *testing.T) {
+	// Given a client with a CommandToken against a GitHub that refuses the first request
+	script, count := countingTokenScript(t, "ghs-retry-token")
+	gh := &unauthorizedGitHub{refuse: 1}
+	server := httptest.NewServer(gh)
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: &github.CommandToken{Argv: []string{script}}}
+
+	// When posting a comment
+	err := client.CreateComment(t.Context(), "acme/widgets", 12, "Looks good")
+	// Then the command ran twice and the call succeeded, resending the same body with the new token
+	if err != nil {
+		t.Fatalf("CreateComment: %v", err)
+	}
+	if runs := runsOf(t, count); runs != 2 {
+		t.Errorf("runs = %d, want 2", runs)
+	}
+	if diff := cmp.Diff([]string{"Bearer ghs-retry-token-1", "Bearer ghs-retry-token-2"}, gh.auths); diff != "" {
+		t.Errorf("auths (-want +got):\n%s", diff)
+	}
+	if len(gh.bodies) != 2 || gh.bodies[1] != gh.bodies[0] || !strings.Contains(gh.bodies[1], "Looks good") {
+		t.Errorf("bodies = %q, want the comment sent twice alike", gh.bodies)
+	}
+}
+
+func TestClient_FailsUnauthorizedAfterExactlyTwoRequestsWhenBothAre401(t *testing.T) {
+	// Given a client with a CommandToken against a GitHub that refuses every request, and a debug-level logger
+	script, _ := countingTokenScript(t, "ghs-refused-token")
+	gh := &unauthorizedGitHub{refuse: 1 << 30}
+	server := httptest.NewServer(gh)
+	t.Cleanup(server.Close)
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: &github.CommandToken{Argv: []string{script}}}
+
+	// When posting a comment, logging its error as a caller would
+	err := client.CreateComment(t.Context(), "acme/widgets", 12, "Looks good")
+	logger.Debug("comment failed", "err", err)
+
+	// Then it is an *UnauthorizedError after two requests, and neither it nor the log holds a token
+	var unauthorized *github.UnauthorizedError
+	if !errors.As(err, &unauthorized) {
+		t.Fatalf("err = %v, want an *UnauthorizedError", err)
+	}
+	if len(gh.auths) != 2 {
+		t.Errorf("requests = %d, want 2", len(gh.auths))
+	}
+	for _, token := range []string{"ghs-refused-token-1", "ghs-refused-token-2"} {
+		if strings.Contains(err.Error(), token) || strings.Contains(logs.String(), token) {
+			t.Errorf("err %q or log %q holds %s", err, logs.String(), token)
+		}
+	}
+}
+
+func TestClient_SendsOnceAfterA401WhenTheSourceKeepsNoToken(t *testing.T) {
+	// Given a client with an EnvToken against a GitHub that refuses the first request
+	gh := &unauthorizedGitHub{refuse: 1}
+	server := httptest.NewServer(gh)
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: github.EnvToken{
+		Name: "ALTAIR_GITHUB_TOKEN", LookupEnv: lookupFrom(map[string]string{"ALTAIR_GITHUB_TOKEN": "altair-token"}),
+	}}
+
+	// When posting a comment
+	err := client.CreateComment(t.Context(), "acme/widgets", 12, "Looks good")
+
+	// Then it fails unauthorized after the one request
+	var unauthorized *github.UnauthorizedError
+	if !errors.As(err, &unauthorized) || len(gh.auths) != 1 {
+		t.Errorf("err = %v after %d requests, want an *UnauthorizedError after 1", err, len(gh.auths))
+	}
+}

@@ -264,8 +264,30 @@ func WithExchangeTimeout(ctx context.Context, d time.Duration) context.Context {
 }
 
 // request makes the request send describes with accept as its Accept header and hands a successful answer's body to
-// read when it is not nil.
+// read when it is not nil. When GitHub answers 401 and the token source can forget its token, it forgets it and sends
+// the request once more with a freshly fetched token.
 func (c *Client) request(ctx context.Context, method, reqURL, accept string, body any,
+	read func(r io.Reader, path string) error,
+) (string, error) {
+	var encoded []byte
+	if body != nil {
+		var err error
+		if encoded, err = json.Marshal(body); err != nil {
+			return "", fmt.Errorf("encode %s %s: %w", method, reqURL, err)
+		}
+	}
+	link, err := c.exchange(ctx, method, reqURL, accept, encoded, read)
+	var unauthorized *UnauthorizedError
+	if forgetting, ok := c.Tokens.(ForgettingTokenSource); ok && errors.As(err, &unauthorized) {
+		forgetting.Forget()
+		return c.exchange(ctx, method, reqURL, accept, encoded, read)
+	}
+	return link, err
+}
+
+// exchange is one HTTP exchange of request, with encoded as the JSON body when it is not nil. The token goes only into
+// the Authorization header, which no error holds.
+func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, encoded []byte,
 	read func(r io.Reader, path string) error,
 ) (string, error) {
 	if d, ok := ctx.Value(exchangeTimeoutKey{}).(time.Duration); ok {
@@ -278,11 +300,7 @@ func (c *Client) request(ctx context.Context, method, reqURL, accept string, bod
 		return "", err
 	}
 	var reqBody io.Reader
-	if body != nil {
-		encoded, err := json.Marshal(body)
-		if err != nil {
-			return "", fmt.Errorf("encode %s %s: %w", method, reqURL, err)
-		}
+	if encoded != nil {
 		reqBody = bytes.NewReader(encoded)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, reqURL, reqBody)
@@ -292,7 +310,7 @@ func (c *Client) request(ctx context.Context, method, reqURL, accept string, bod
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", accept)
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	if body != nil {
+	if encoded != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	httpClient := c.HTTP
