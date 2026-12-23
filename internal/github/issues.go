@@ -46,8 +46,9 @@ type Client struct {
 	// factory restarts: a token of another login is never sent, as each of an identity's posts must be its own.
 	Identity string
 
-	// loginMu lets one Login read at a time; cacheMu guards the kept login, which a 401 on any call drops.
-	loginMu         sync.Mutex
+	// loginSlot lets one Login read at a time, made on first use under cacheMu; cacheMu guards the kept login, which
+	// a 401 on any call drops.
+	loginSlot       chan struct{}
 	cacheMu         sync.Mutex
 	loginRead       bool
 	login           string

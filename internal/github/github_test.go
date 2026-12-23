@@ -942,3 +942,29 @@ func TestTokenTrust_ResolvedReadsTheLoginOnceEvenWhenGitHubCannotBeReached(t *te
 			"\"\", true", mallory, bob, own, alice)
 	}
 }
+
+func TestLogin_ReturnsTheContextsErrorWhileAnotherReadIsWaitedOn(t *testing.T) {
+	// Given a fake GitHub that holds a first login read until the test ends
+	arrived := make(chan struct{})
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(arrived)
+		<-release
+		_, _ = io.WriteString(w, `{"data":{"viewer":{"login":"factory-bot"}}}`)
+	}))
+	defer server.Close()
+	defer close(release)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+	go func() { _, _ = client.Login(context.WithoutCancel(t.Context())) }()
+	<-arrived
+
+	// When a second read asks for the login with a context that is already done
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := client.Login(ctx)
+
+	// Then it returns the context's error without waiting for the first read
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+}

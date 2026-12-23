@@ -13,10 +13,20 @@ import (
 // Login returns the login of the token's account, read from GraphQL's viewer: the user's login for a personal token,
 // "<app>[bot]" for an App installation token. When GitHub answers with GraphQL errors or no login, the login is
 // unknown: "" with the error. An answered read is kept until a call answers 401; one that could not reach GitHub is
-// tried again on the next call.
+// tried again on the next call. A call waiting for another's read returns ctx's error once ctx is done.
 func (c *Client) Login(ctx context.Context) (string, error) {
-	c.loginMu.Lock()
-	defer c.loginMu.Unlock()
+	c.cacheMu.Lock()
+	if c.loginSlot == nil {
+		c.loginSlot = make(chan struct{}, 1)
+	}
+	slot := c.loginSlot
+	c.cacheMu.Unlock()
+	select {
+	case slot <- struct{}{}:
+	case <-ctx.Done():
+		return "", fmt.Errorf("read the token's login: %w", ctx.Err())
+	}
+	defer func() { <-slot }()
 	c.cacheMu.Lock()
 	if c.loginRead {
 		login, err := c.login, c.loginErr
