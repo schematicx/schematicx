@@ -109,7 +109,12 @@ func TestExchange_KeepsNoPartOfTheTokenOutOfTheErrorWhenItCrossesTheCutOfTheBody
 
 func TestGraphQL_KeepsTheTokenOutOfTheErrorWhenAnAnswersErrorsEchoIt(t *testing.T) {
 	token := "ghs_graphql_4e8a0d"
-	echoes := map[string]string{"literally": token, "with JSON escapes": `ghs\u005fgraphql\u005f4e8a0d`}
+	answer := func(echo string) string { return `{"data":null,"errors":[{"message":"refused Bearer ` + echo + `"}]}` }
+	answers := map[string]string{
+		"literally":                            answer(token),
+		"with JSON escapes":                    answer(`ghs\u005fgraphql\u005f4e8a0d`),
+		"with JSON escapes and a second value": answer(`ghs\u005fgraphql\u005f4e8a0d`) + `{}`,
+	}
 	tests := []struct {
 		name string
 		call func(c *github.Client) error
@@ -123,11 +128,11 @@ func TestGraphQL_KeepsTheTokenOutOfTheErrorWhenAnAnswersErrorsEchoIt(t *testing.
 		}},
 	}
 	for _, tt := range tests {
-		for how, echo := range echoes {
+		for how, body := range answers {
 			t.Run(tt.name+" "+how, func(t *testing.T) {
 				// Given a GitHub that answers GraphQL 200 with an error message echoing the request's token
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-					_, _ = w.Write([]byte(`{"data":null,"errors":[{"message":"refused Bearer ` + echo + `"}]}`))
+					_, _ = w.Write([]byte(body))
 				}))
 				t.Cleanup(server.Close)
 				client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken(token)}

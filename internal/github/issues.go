@@ -227,7 +227,15 @@ func (c *Client) send(ctx context.Context, method, reqURL string, body, into any
 	var decode func(r io.Reader, path string) error
 	if into != nil {
 		decode = func(r io.Reader, path string) error {
-			if err := json.NewDecoder(r).Decode(into); err != nil {
+			answer, err := io.ReadAll(r)
+			if err == nil && len(bytes.TrimSpace(answer)) == 0 {
+				err = io.EOF
+			}
+			if err != nil {
+				return &BodyReadError{Method: method, Path: path, Err: err}
+			}
+			// Unmarshal, unlike a Decoder, refuses data after the value, as answerWithoutToken does.
+			if err := json.Unmarshal(answer, into); err != nil {
 				var syntax *json.SyntaxError
 				var typeErr *json.UnmarshalTypeError
 				if errors.As(err, &syntax) || errors.As(err, &typeErr) {
