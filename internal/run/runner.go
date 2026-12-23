@@ -200,6 +200,10 @@ type Store interface {
 	CollectSpawns(ctx context.Context, runID int64) (Collected, error)
 	// SetSpawnBranch stores branch as the branch the spawned run runID works on.
 	SetSpawnBranch(ctx context.Context, runID int64, branch string) error
+	// SetReadHead stores head as the PR head commit run runID last read through read_pr.
+	SetReadHead(ctx context.Context, runID int64, head string) error
+	// ReadHead returns the PR head commit run runID last read through read_pr, "" while it has read none.
+	ReadHead(ctx context.Context, runID int64) (string, error)
 }
 
 // RestartReason is the failure reason of a run that a restart found running.
