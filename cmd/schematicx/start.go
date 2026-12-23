@@ -220,8 +220,8 @@ func identityClients(opts startOptions, cfg config.Config) map[string]*github.Cl
 	return clients
 }
 
-func identityPosters(clients map[string]*github.Client) map[string]agentrun.Poster {
-	posters := make(map[string]agentrun.Poster, len(clients))
+func identityPosters(clients map[string]*github.Client) map[string]agentrun.Identity {
+	posters := make(map[string]agentrun.Identity, len(clients))
 	for name, client := range clients {
 		posters[name] = client
 	}

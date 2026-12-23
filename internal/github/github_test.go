@@ -515,6 +515,33 @@ func TestLogin_ReadsTheLoginFromViewerOnce(t *testing.T) {
 	}
 }
 
+func TestCurrentLogin_ReadsTheLoginFromGitHubAgainAfterAKeptLogin(t *testing.T) {
+	// Given a client that kept login vega, whose token then belongs to altair
+	var mu sync.Mutex
+	login := "vega"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		_, _ = io.WriteString(w, `{"data":{"viewer":{"login":"`+login+`"}}}`)
+	}))
+	defer server.Close()
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+	if _, err := client.Login(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	login = "altair"
+	mu.Unlock()
+
+	// When asking for the current login
+	got := client.CurrentLogin(t.Context())
+
+	// Then it is altair
+	if got != "altair" {
+		t.Errorf("CurrentLogin = %q, want altair", got)
+	}
+}
+
 func TestLogin_A401IsAnUnauthorizedError(t *testing.T) {
 	// Given a fake GitHub that refuses every token
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

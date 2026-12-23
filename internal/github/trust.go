@@ -88,10 +88,7 @@ func NewTokenTrust(ctx context.Context, client *Client, listed []string) *Trust 
 		client.forgetFailedLogin()
 		return tokenLogin(ctx)
 	}
-	currentLogin := func(ctx context.Context) string {
-		client.forgetLogin()
-		return tokenLogin(ctx)
-	}
+	currentLogin := client.CurrentLogin
 	return &Trust{
 		tokenLogin: tokenLogin, freshLogin: freshLogin, currentLogin: currentLogin, ctx: ctx, listed: listed,
 	}

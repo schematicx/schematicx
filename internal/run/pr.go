@@ -61,6 +61,13 @@ type Poster interface {
 	ResolveReviewThread(ctx context.Context, threadID string) error
 }
 
+// Identity is a config.yaml identity a station's posts_as may name: it posts with its own token; *github.Client is one.
+type Identity interface {
+	Poster
+	// CurrentLogin reads the token's login from GitHub now, even when one is kept; "" while it is unknown.
+	CurrentLogin(ctx context.Context) string
+}
+
 // poster is who posts the run's comments: the identity its station's posts_as names, else Pulls with the main token.
 func (s ToolSet) poster() (Poster, bool) {
 	if s.station.PostsAs == "" {
@@ -527,17 +534,21 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	}
 	body := in.Text + "\n\n" + marker
 	// Read before a first answer too: the kept login is what merge_pr and the hold for approval tell its answer by.
-	login := s.currentLogin(ctx)
+	poster, login, whose, ok := s.answerer(ctx)
+	if !ok {
+		return refused(fmt.Sprintf("answer_thread cannot post as %s: no such identity is set up.",
+			s.station.PostsAs)), nil
+	}
 	answered, last, known := alreadyAnswered(thread, body, login)
 	if !known {
-		return refused(fmt.Sprintf("answer_thread could not read the token's login from GitHub, so it cannot tell "+
+		return refused(fmt.Sprintf("answer_thread could not read %s login from GitHub, so it cannot tell "+
 			"whether the last comment of the review thread on %s is its own answer; call it again later.",
-			threadPlace(thread))), nil
+			whose, threadPlace(thread))), nil
 	}
 	if in.Resolve && login == "" {
-		return refused(fmt.Sprintf("answer_thread could not read the token's login from GitHub, so it cannot tell "+
+		return refused(fmt.Sprintf("answer_thread could not read %s login from GitHub, so it cannot tell "+
 			"whether the review thread on %s ends with its own answer before resolving it; nothing was posted, call it "+
-			"again later.", threadPlace(thread))), nil
+			"again later.", whose, threadPlace(thread))), nil
 	}
 	data := CommentData{PR: number, Text: in.Text, Thread: threadPlace(thread), ThreadID: thread.ID}
 	if !answered && len(thread.Comments) >= github.ReviewThreadMaxComments {
@@ -548,7 +559,7 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	if !answered {
 		// A reply GitHub may already hold must reach the history even when the agent's call is canceled meanwhile.
 		ctx = context.WithoutCancel(ctx)
-		if err := s.runner.Pulls.ReplyToReviewThread(ctx, thread.ID, body); err != nil {
+		if err := poster.ReplyToReviewThread(ctx, thread.ID, body); err != nil {
 			return refused("answer_thread could not reach GitHub: " + firstLine(err.Error(), err)), nil
 		}
 	}
@@ -579,7 +590,7 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	}
 	thread = again[i]
 	if !thread.Resolved {
-		if err := s.runner.Pulls.ResolveReviewThread(ctx, thread.ID); err != nil {
+		if err := poster.ResolveReviewThread(ctx, thread.ID); err != nil {
 			return refused(fmt.Sprintf("answer_thread posted the answer in the review thread on %s, but could not "+
 				"resolve it: %s", threadPlace(thread), firstLine(err.Error(), err))), nil
 		}
@@ -647,6 +658,19 @@ func (s ToolSet) recordAnswer(ctx context.Context, data CommentData, posted bool
 		return err
 	}
 	return s.runner.addRunEntry(ctx, s.run.ID, workitem.Ref(s.run.Letter, s.run.Number), entry, s.run.spawnAgent())
+}
+
+// answerer is who answers review threads, its login read from GitHub again and how a refusal names that login: the
+// identity its station's posts_as names, else Pulls with the main token. ok is false for an identity not set up.
+func (s ToolSet) answerer(ctx context.Context) (poster Poster, login, whose string, ok bool) {
+	if s.station.PostsAs == "" {
+		return s.runner.Pulls, s.currentLogin(ctx), "the token's", true
+	}
+	identity, ok := s.runner.Posters[s.station.PostsAs]
+	if !ok {
+		return nil, "", "", false
+	}
+	return identity, identity.CurrentLogin(ctx), s.station.PostsAs + "'s", true
 }
 
 // currentLogin is the token's login read from GitHub again, "" while it stays unknown or without a trust.
