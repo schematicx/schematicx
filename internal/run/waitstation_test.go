@@ -2,12 +2,14 @@ package run_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -172,5 +174,102 @@ func TestRunOnce_FailsAQueuedRunAtAWaitStationWithoutStartingClaude(t *testing.T
 	d := detail(t, f.store)
 	if d.Run == nil || d.Run.Status != run.Failed || !strings.Contains(d.Run.FailureReason, "wait station") {
 		t.Errorf("latest run %+v, want failed as merge is a wait station", d.Run)
+	}
+}
+
+// waitIntoSkippingReview is G-1 held at the wait station merged, waiting for pr_merged on PR #12, after build finished
+// into it, in a factory build → merged → review-altair → review-polaris → end, review-altair skipped on to
+// review-polaris when altair approved, with reviews kept; the returned func sets PR #12 merged.
+func waitIntoSkippingReview(t *testing.T, reviews ...keptReview) (fixture, func()) {
+	t.Helper()
+	f := newFixture(t, "")
+	merged := station("merged", to("review-altair"))
+	merged.WaitsFor = run.WaitPRMerged
+	altair := station("review-altair", to("review-polaris"))
+	altair.Skip = &definition.Skip{When: &definition.Requires{Approved: []string{"altair"}}, To: "review-polaris"}
+	withStations(t, f, station("build", to("merged")), merged, altair, station("review-polaris", to(run.End)))
+	f.runner.Definition.Current().Factories[0].Stations[1].Prompt = ""
+	keepReviewsAt(t, f, "build", reviews...)
+	setPR(t, f, 12)
+	gh := &prGitHub{}
+	gh.set("open", false, 0)
+	f.runner.Pulls = githubClient(t, gh)
+	scriptedClaude(t, "finish_ok")
+	runOnce(t, f.runner)
+	return f, func() { gh.set("closed", true, 0) }
+}
+
+// eventsOf are the events of the run runID's event entries, each with the station it names, in order.
+func eventsOf(t *testing.T, f fixture, runID int64) []string {
+	t.Helper()
+	entries, err := f.store.RunEntries(t.Context(), runID)
+	if err != nil {
+		t.Fatalf("entries of run %d: %v", runID, err)
+	}
+	var events []string
+	for _, e := range entries {
+		if e.Kind != run.KindEvent {
+			continue
+		}
+		var data run.EventData
+		if err := json.Unmarshal(e.Data, &data); err != nil {
+			t.Fatalf("event entry %s: %v", e.Data, err)
+		}
+		events = append(events, strings.TrimSpace(data.Event+" "+data.Station))
+	}
+	return events
+}
+
+func TestCheckWaits_SkipsTheStationASettledWaitSendsTheWorkItemToWhenItsSkipConditionsAreMet(t *testing.T) {
+	// Given G-1 held at merged, whose exit review-altair is skipped to review-polaris when altair approved, with
+	// altair's approve kept, and PR #12 merged
+	f, merge := waitIntoSkippingReview(t, keptReview{"altair", "approve", "aaa"})
+	merge()
+
+	// When the waits are checked
+	checkWaits(t, f.runner)
+
+	// Then G-1 is at review-polaris with a run queued there and none at review-altair, and the held build run holds
+	// the merged event entry followed by a skipped entry naming review-altair
+	want := []visit{
+		{Station: "build", Number: 2, Status: run.Done, Next: "merged"},
+		{Station: "review-polaris", Number: 1, Status: run.Queued},
+	}
+	if diff := cmp.Diff(want, mainRuns(t, f, 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+	if d := detail(t, f.store); d.Item.Station != "review-polaris" || d.WaitFor != "" {
+		t.Errorf("G-1 at %q waiting for %q, want review-polaris, not waiting", d.Item.Station, d.WaitFor)
+	}
+	held := runsOfG1(t, f)[1].ID
+	if diff := cmp.Diff([]string{run.EventMerged, "skipped review-altair"}, eventsOf(t, f, held)); diff != "" {
+		t.Errorf("event entries of the held run (-want +got):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_EntersTheSkippableStationASettledWaitSendsTheWorkItemToWhenItsSkipConditionsAreNotMet(
+	t *testing.T,
+) {
+	// Given G-1 held at merged, whose exit review-altair is skipped to review-polaris when altair approved, with only
+	// vega's approve kept, and PR #12 merged
+	f, merge := waitIntoSkippingReview(t, keptReview{"vega", "approve", "aaa"})
+	merge()
+
+	// When the waits are checked
+	checkWaits(t, f.runner)
+
+	// Then G-1 is at review-altair with a run queued there, and the held build run holds no skipped entry
+	want := []visit{
+		{Station: "build", Number: 2, Status: run.Done, Next: "merged"},
+		{Station: "review-altair", Number: 1, Status: run.Queued},
+	}
+	if diff := cmp.Diff(want, mainRuns(t, f, 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+	if d := detail(t, f.store); d.Item.Station != "review-altair" {
+		t.Errorf("G-1 at %q, want review-altair", d.Item.Station)
+	}
+	if diff := cmp.Diff([]string{run.EventMerged}, eventsOf(t, f, runsOfG1(t, f)[1].ID)); diff != "" {
+		t.Errorf("event entries of the held run (-want +got):\n%s", diff)
 	}
 }

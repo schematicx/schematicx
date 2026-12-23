@@ -350,35 +350,45 @@ const (
 	reviewChangesRequested = "CHANGES_REQUESTED"
 )
 
-// settle ends w's wait with an event entry holding data and moves its work item on, publishing the entry, then the
-// move, followed by the waiting status when the exit is a wait station, or the done status when the exit is End.
+// settle ends w's wait with an event entry holding data and moves its work item on, past each station whose skip
+// holds as for a finish, publishing the entry, then each skipped entry, then the move, followed by the waiting status
+// when it arrives at a wait station, or the done status at End.
 func (r *Runner) settle(ctx context.Context, w Wait, data EventData) error {
 	at := r.now()
 	entry, err := NewEntry(KindEvent, data, at)
 	if err != nil {
 		return fmt.Errorf("settle wait of %s: %w", w.Item.Ref(), err)
 	}
-	if err := r.settleLocked(ctx, w, entry, at); err != nil {
+	// Outside lockRef, as judging a skip may read GitHub.
+	to, err := r.arrival(ctx, w.Item, w.RunID, w.Next)
+	if err != nil {
+		return fmt.Errorf("settle wait of %s: %w", w.Item.Ref(), err)
+	}
+	if err := r.settleLocked(ctx, w, entry, to, at); err != nil {
 		return err
 	}
 	// Outside lockRef: GitHub may be slow, and a failed label call must not hold up or fail the move.
-	r.moveLabels(ctx, w.Item, w.Next)
-	r.closeOutOnEnd(ctx, w.Item, w.RunID, w.Next)
-	r.measureOnEnd(ctx, w.Item, w.RunID, w.Next)
+	r.moveLabels(ctx, w.Item, to.Station)
+	r.closeOutOnEnd(ctx, w.Item, w.RunID, to.Station)
+	r.measureOnEnd(ctx, w.Item, w.RunID, to.Station)
 	r.Wake()
 	return nil
 }
 
-func (r *Runner) settleLocked(ctx context.Context, w Wait, entry Entry, at time.Time) error {
+func (r *Runner) settleLocked(ctx context.Context, w Wait, entry Entry, to Arrival, at time.Time) error {
 	ref := w.Item.Ref()
 	unlock := r.lockRef(ref)
 	defer unlock()
-	eventSeq, endSeq, moved, err := r.Store.SettleWait(ctx, w.RunID, entry, r.waitStation(w.Item.Factory, w.Next), at)
+	eventSeq, endSeq, moved, err := r.Store.SettleWait(ctx, w.RunID, entry, to, at)
 	if err != nil {
 		return fmt.Errorf("settle wait of %s: %w", ref, err)
 	}
 	entry.Seq = eventSeq
 	r.Events.Publish(Event{WorkItem: ref, Seq: eventSeq, Entry: &entry})
+	for i := range to.Skipped {
+		to.Skipped[i].Seq = eventSeq + 1 + int64(i)
+		r.Events.Publish(Event{WorkItem: ref, Seq: to.Skipped[i].Seq, Entry: &to.Skipped[i]})
+	}
 	r.publishMove(ref, endSeq, moved)
 	return nil
 }

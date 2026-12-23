@@ -9,6 +9,9 @@ import (
 	"github.com/schematicx/schematicx/internal/run"
 )
 
+// toReview is the arrival at review, G-1's stored exit in heldG1, with no station skipped.
+var toReview = run.Arrival{Station: "review"}
+
 // heldG1 is G-1 with PR #12, its run at implement finished through the outcome approve to review and held for
 // pr_merged.
 func heldG1(t *testing.T, s *Store) (runID int64, finish run.Finish) {
@@ -93,7 +96,7 @@ func TestSettleWait_StoresTheEventThenMovesToTheStoredExitWithAQueuedRun(t *test
 	runID, _ := heldG1(t, s)
 
 	// When settling the wait with a merged event
-	eventSeq, endSeq, moved, err := s.SettleWait(t.Context(), runID, eventEntry(t), run.WaitStation{}, admitted)
+	eventSeq, endSeq, moved, err := s.SettleWait(t.Context(), runID, eventEntry(t), toReview, admitted)
 	if err != nil {
 		t.Fatalf("SettleWait: %v", err)
 	}
@@ -138,7 +141,7 @@ func TestSettleWait_AtEndMovesNothingAndLeavesTheWorkItemDone(t *testing.T) {
 	}
 
 	// When settling the wait
-	eventSeq, endSeq, moved, err := s.SettleWait(t.Context(), runID, eventEntry(t), run.WaitStation{}, admitted)
+	eventSeq, endSeq, moved, err := s.SettleWait(t.Context(), runID, eventEntry(t), run.Arrival{Station: run.End}, admitted)
 	if err != nil {
 		t.Fatalf("SettleWait: %v", err)
 	}
@@ -158,13 +161,13 @@ func TestSettleWait_RefusesAWaitAlreadySettledAndChangesNothing(t *testing.T) {
 	// Given G-1 held for pr_merged and settled once
 	s := openRunStore(t)
 	runID, _ := heldG1(t, s)
-	if _, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), run.WaitStation{}, admitted); err != nil {
+	if _, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), toReview, admitted); err != nil {
 		t.Fatalf("first SettleWait: %v", err)
 	}
 	before := readG1(t, s)
 
 	// When settling it again
-	_, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), run.WaitStation{}, admitted)
+	_, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), toReview, admitted)
 
 	// Then the answer is ErrNotFound and the seq and runs are as they were
 	if !errors.Is(err, ErrNotFound) {
@@ -239,7 +242,7 @@ func TestSettleWait_IntoAWaitStationHoldsTheWorkItemThereAgainWithoutARun(t *tes
 
 	// When settling the wait, with review a wait station for pr_merged that leads to end
 	_, _, moved, err := s.SettleWait(t.Context(), runID, eventEntry(t),
-		run.WaitStation{WaitFor: run.WaitPRMerged, Next: run.End}, admitted)
+		run.Arrival{Station: "review", Wait: run.WaitStation{WaitFor: run.WaitPRMerged, Next: run.End}}, admitted)
 	if err != nil {
 		t.Fatalf("SettleWait: %v", err)
 	}
@@ -292,7 +295,7 @@ func TestResumeHeldRun_RefusesARunNoLongerHoldingTheWorkItemAndChangesNothing(t 
 	// Given G-1 whose held run's wait was settled already
 	s := openRunStore(t)
 	runID, _ := heldG1(t, s)
-	if _, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), run.WaitStation{}, admitted); err != nil {
+	if _, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), toReview, admitted); err != nil {
 		t.Fatal(err)
 	}
 	before := readG1(t, s)

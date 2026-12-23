@@ -354,7 +354,7 @@ func TestHasOpenScheduled_IsOpenUntilTheLatestItemReachesEnd(t *testing.T) {
 				run.Finish{Next: run.End}, "pr_merged", admitted); err != nil {
 				t.Fatalf("finish and hold: %v", err)
 			}
-			if _, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), run.WaitStation{},
+			if _, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), run.Arrival{Station: run.End},
 				admitted); err != nil {
 				t.Fatalf("settle wait: %v", err)
 			}
