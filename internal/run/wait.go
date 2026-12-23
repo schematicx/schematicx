@@ -128,12 +128,12 @@ func (r *Runner) approvalVerdict(ctx context.Context, w Wait, pr github.PullRequ
 		log.Error("read reviews of a waiting work item's PR", "err", err)
 		return EventData{}, false
 	}
-	verdict := verdictOf(reviews, pr.HeadSHA, trust.MayStart, trust.TokenLogin())
+	verdict := verdictOf(reviews, pr.HeadSHA, r.personApproves(trust), trust.TokenLogin())
 	// Changes requested on an older commit settle nothing, so the hold waits for that reviewer's new review of the head.
 	if verdict == changesRequestedAtHead && backToOwnStation {
 		return r.event(EventChangesRequested, w), true
 	}
-	if backToOwnStation {
+	if backToOwnStation && r.requiresAnsweredThreads(w) {
 		open, err := r.threadsOpen(ctx, w, trust)
 		if err != nil {
 			log.Error("check review threads of a waiting work item's PR", "err", err)
@@ -147,6 +147,21 @@ func (r *Runner) approvalVerdict(ctx context.Context, w Wait, pr github.PullRequ
 		return r.event(EventApproved, w), true
 	}
 	return EventData{}, false
+}
+
+// requiresAnsweredThreads reports whether the merge exit of w's station requires answered threads, so an open thread
+// is the factory's to answer rather than something the hold waits out.
+func (r *Runner) requiresAnsweredThreads(w Wait) bool {
+	_, st, found := r.findStation(w.Item.Factory, w.Item.Station)
+	if !found {
+		return false
+	}
+	outcome, err := st.MergeExit()
+	if err != nil {
+		return false
+	}
+	requires := st.Next.ExitRequires(outcome)
+	return requires != nil && requires.ThreadsAnswered
 }
 
 // resolvedTrust is r's trust with the token's login read once now, a failed read read again; nil without a trust.

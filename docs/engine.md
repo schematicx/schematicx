@@ -294,10 +294,12 @@ of each held work item:
 `person_approval` settles the same way, with `{ event: "approved" }`, once a trusted login other than the token's own
 approves the PR's head commit and no trusted login's latest verdict requests changes; a merged PR settles it too. Held
 by `merge_pr`, with the agent station itself as its exit, it also settles, with `{ event: "changes_requested" }`, when
-a trusted login other than the token's own has `CHANGES_REQUESTED` on the head commit as its latest verdict, and, with
-`{ event: "threads_open" }`, on an unresolved review thread whose last comment is by a trusted login other than the
-token's own and is not the factory's own comment: a reviewer such as CodeRabbit may post a `COMMENTED` review and
-withhold its approval until its threads are answered. Each thread carries the id `read_pr` shows (`PRRT_…`), which
+a trusted login other than the token's own has `CHANGES_REQUESTED` on the head commit as its latest verdict, and, when
+the merge exit requires `threads_answered`, with `{ event: "threads_open" }`, on an unresolved review thread whose
+last comment is by a trusted login other than the token's own and is not the factory's own comment: a reviewer such as
+CodeRabbit may post a `COMMENTED` review and withhold its approval until its threads are answered. Without
+`threads_answered`, an open thread is not the hold's business, so it waits on for the approval. A login that
+`outside_reviewers` names is never a person here, even when it is trusted. Each thread carries the id `read_pr` shows (`PRRT_…`), which
 `answer_thread` takes; its reply ends with the factory's comment marker, so it is the factory's own comment, and the
 thread is no longer open to the hold until the reviewer replies in it again. A thread the factory answered last does
 not settle it, and resolving a thread does not settle it either: with no thread left to answer, the hold stays until a
@@ -365,7 +367,8 @@ is refused, to be called again.
 merges (`may_merge` and `.factory/repo.yaml`), that the PR does not change `.factory/repo.yaml`, that GitHub can merge
 it (no draft, no conflict, mergeability known), and the approval gate below when `review` or `create_issue` asks for a
 person. It has no review, thread or check rule of its own: those are the conditions on the merge station's exit to
-`end`. It reads the PR's head once and judges those conditions on that head, as `finish` does (see
+`end`, or on its only exit when none leads to `end`; without `requires` there, or without one such exit, it refuses
+to merge. It reads the PR's head once and judges those conditions on that head, as `finish` does (see
 [Exits and conditions](#exits-and-conditions)). An unmet condition, such as `passed` naming a review whose latest run
 stored no head, refuses the merge naming each one; checks still running or approvals on GitHub not given yet hold the
 work item; a failed read of GitHub refuses. The merge itself is pinned to the head the conditions were judged on, so
@@ -384,18 +387,19 @@ setting says: by origin. Any other work item, or one whose origin sets nothing, 
 `.factory/repo.yaml`. When approval is needed, a trusted login other than the token's own must approve the PR's head
 commit, and no trusted login's latest verdict may request changes; while the token's own login cannot be read, no
 approval counts. Requested changes on the head commit make `merge_pr` refuse. A latest request for changes only on an
-older commit does not: the head passed a factory review, so the request waits for that reviewer's new review of the
-head, and `merge_pr` holds as for a missing approval. An unresolved review thread whose last comment is by a trusted
-login other than the token's own, and is not the factory's own comment, makes `merge_pr` refuse, naming each such thread
-by `path:line` and the author of its last comment, even when the head is approved: the reviewer may withhold the
-approval until the thread is answered. The agent that answers it reads each thread's id from `read_pr` and replies with
-`answer_thread`: that reply is the factory's own comment, so the thread no longer makes `merge_pr` refuse until the
-reviewer replies in it again. Without the approval and with no such thread, `merge_pr` ends the run held for
-`person_approval` with the merge station itself as its exit (see "Holding for a merge"): once a person approves the
-head, the work item moves to the merge station again, and its next agent there calls `merge_pr` again. The old request
-for changes does not end the hold. A requested change on the head brings it back to the merge station too: `merge_pr`
-then refuses with the requested changes, and the station's rules send the work item back. So does a trusted reviewer's
-thread to answer: `merge_pr` then refuses, naming the threads.
+older commit does not: the request waits for that reviewer's new review of the head, and `merge_pr` holds as for a
+missing approval. A login that `outside_reviewers` names never counts as a person, even when it is trusted. Open
+review threads are no part of the gate: they refuse the merge only through `threads_answered` on the merge exit, naming
+each such thread by `path:line` and the author of its last comment, even when the head is approved. The agent that
+answers it reads each thread's id from `read_pr` and replies with `answer_thread`: that reply is the factory's own
+comment, so the thread no longer counts until the reviewer replies in it again. The exit's conditions are judged before
+the gate holds, so a thread to answer or a failed check sends the work item back rather than waiting for a person.
+Without the approval and with nothing refused, `merge_pr` ends the run held for `person_approval` with the merge
+station itself as its exit (see "Holding for a merge"): once a person approves the head, the work item moves to the
+merge station again, and its next agent there calls `merge_pr` again. The old request for changes does not end the
+hold. A requested change on the head brings it back to the merge station too: `merge_pr` then refuses with the
+requested changes, and the station's rules send the work item back. With `threads_answered`, so does a trusted
+reviewer's thread to answer: `merge_pr` then refuses, naming the threads.
 
 **Check gate.** With `checks_passed` on the exit to `end`, `merge_pr` reads the check runs and commit statuses on the
 PR's head once and answers at once; it never waits for checks inside the call, whose answer the station cuts off after

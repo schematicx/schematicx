@@ -119,6 +119,8 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 	if err != nil {
 		return ToolResult{}, err
 	}
+	// approvalWanted says why a person still has to approve, "" when no approval is wanted or it is given.
+	var approvalWanted string
 	if required {
 		reqCtx := s.githubCtx(ctx)
 		reviews, err := s.runner.Pulls.Reviews(reqCtx, s.run.Repo, number)
@@ -137,46 +139,35 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 			return mergeRefused(fmt.Sprintf("the token's own login could not be read, so an approval of pull request "+
 				"#%d cannot be told apart from the factory's own; nothing was merged. Call merge_pr again", number)), nil
 		}
-		verdict := verdictOf(reviews, pr.HeadSHA, trust.MayStart, trust.TokenLogin())
-		if verdict == changesRequestedAtHead {
+		verdict := verdictOf(reviews, pr.HeadSHA, s.runner.personApproves(trust), trust.TokenLogin())
+		switch verdict {
+		case changesRequestedAtHead:
 			return mergeRefused(fmt.Sprintf("a person requested changes on pull request #%d, so it is not approved",
 				number)), nil
-		}
-		reqCtx = s.githubCtx(ctx)
-		threads, err := s.runner.Pulls.ReviewThreads(reqCtx, s.run.Repo, number)
-		if err != nil {
-			return s.readFailed(ctx, err, fmt.Sprintf("the review threads of pull request #%d", number),
-				"merge_pr could not read the pull request's review threads")
-		}
-		// An approval does not outweigh an open thread: the reviewer may hold back changes until it is answered.
-		if open := threadsNeedingReply(threads, trust.Trusted, trust.TokenLogin(), trust.IsOwnComment); len(open) > 0 {
-			return mergeRefused(fmt.Sprintf("a trusted reviewer left review threads to answer on pull request #%d: %s",
-				number, threadNames(open))), nil
-		}
-		// The head passed a factory review, so a request on an older commit waits for that reviewer's new review.
-		if verdict == changesRequestedEarlier {
-			return s.holdForApproval(ctx, number, fmt.Sprintf("Pull request #%d has changes requested on an older "+
-				"commit and needs a new review of its head commit", number)), nil
-		}
-		if verdict != approvedAtHead {
-			return s.holdForApproval(ctx, number, fmt.Sprintf("Pull request #%d needs a person's approval at its head "+
-				"commit", number)), nil
+		case approvedAtHead:
+		case changesRequestedEarlier:
+			approvalWanted = fmt.Sprintf("Pull request #%d has changes requested on an older commit and needs a new "+
+				"review of its head commit", number)
+		case notApproved:
+			approvalWanted = fmt.Sprintf("Pull request #%d needs a person's approval at its head commit", number)
 		}
 	}
-	return s.mergeWhenExitAllows(ctx, number, pr.HeadSHA)
+	return s.mergeWhenExitAllows(ctx, number, pr.HeadSHA, approvalWanted)
 }
 
-// mergeWhenExitAllows squash-merges PR number pinned to head once the conditions of the station's exit to End hold on
-// head: an unmet one refuses naming it, checks still running or approvals on GitHub not yet given hold the work item,
-// and a failed read refuses, so what merges is the commit the conditions were judged on.
-func (s ToolSet) mergeWhenExitAllows(ctx context.Context, number int, head string) (ToolResult, error) {
-	outcome, next := holdExit(s.station)
-	var requires *definition.Requires
-	if next == End {
-		requires = s.station.Next.ExitRequires(outcome)
+// mergeWhenExitAllows squash-merges PR number pinned to head once the conditions of the station's merge exit (its exit
+// to End, else its only exit) hold on head: an unmet one refuses naming it, then a person's approval that approvalWanted says is missing, checks still
+// running or approvals on GitHub not yet given hold the work item, and a failed read refuses, so what merges is the
+// commit the conditions were judged on. A station without such an exit, or one without requires, merges nothing.
+func (s ToolSet) mergeWhenExitAllows(ctx context.Context, number int, head, approvalWanted string) (ToolResult, error) {
+	outcome, err := s.station.MergeExit()
+	if err != nil {
+		return mergeRefused(fmt.Sprintf("station %s: %v, so nothing is merged", s.station.Name, err)), nil
 	}
+	requires := s.station.Next.ExitRequires(outcome)
 	if requires == nil {
-		return s.squashMerge(ctx, number, head)
+		return mergeRefused(fmt.Sprintf("the exit of station %s that merge_pr judges has no requires, so nothing is "+
+			"merged: state its conditions, requires: {} for none", s.station.Name)), nil
 	}
 	unmet, hold, err := s.requiresOn(ctx, requires, prOnGitHub{number: number, head: head})
 	var unread *githubUnreadError
@@ -195,6 +186,8 @@ func (s ToolSet) mergeWhenExitAllows(ctx context.Context, number int, head strin
 			unmet[i] = strings.TrimPrefix(line, "- ")
 		}
 		return mergeRefused(strings.Join(unmet, "; ") + "; it cannot merge"), nil
+	case approvalWanted != "":
+		return s.holdForApproval(ctx, number, approvalWanted), nil
 	case hold.waitFor == WaitPRSettled:
 		return s.holdUntilSettled(ctx, hold.why, "waits for GitHub"), nil
 	case hold.waitFor != "":

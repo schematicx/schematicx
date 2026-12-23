@@ -541,35 +541,70 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 	r.checkMergeRequires(rel, factory)
 }
 
-// checkMergeRequires refuses a merge station's exit to end that leaves out requires, so the conditions of a merge are
-// written in the definition rather than built into merge_pr; requires: {} states that there are none.
+// checkMergeRequires refuses a merge station without one exit for merge_pr to judge, and that exit when it leaves out
+// requires, so the conditions of a merge are written in the definition rather than built into merge_pr; requires: {}
+// states that there are none.
 func (r *reader) checkMergeRequires(rel string, factory Factory) {
-	station, ok := MergeStation(factory)
-	if !ok {
-		return
-	}
-	file := rel + "/stations/" + station.Name + ".md"
 	review := "review"
 	isReview := func(s Station) bool { return s.Name == review && s.IsReviewStation() }
 	if i := slices.IndexFunc(factory.Stations, Station.IsReviewStation); i >= 0 && !slices.ContainsFunc(factory.Stations, isReview) {
 		review = factory.Stations[i].Name
 	}
-	block := func(exit, indent string) string {
-		return "next:\n" + exit + indent + "to: end\n" + indent + "requires:\n" +
-			indent + "  passed: [" + review + "]\n" + indent + "  threads_answered: true\n" + indent + "  checks_passed: true"
+	for _, station := range factory.Stations {
+		if !station.Merges() {
+			continue
+		}
+		file := rel + "/stations/" + station.Name + ".md"
+		outcome, err := station.MergeExit()
+		if err != nil {
+			r.add(file, "next", err.Error())
+			continue
+		}
+		if station.Next.ExitRequires(outcome) != nil {
+			continue
+		}
+		key, exit, indent := "next", "", "  "
+		if outcome != "" {
+			key, exit, indent = "next."+outcome, "  "+outcome+":\n", "    "
+		}
+		to := station.Next.Station
+		if outcome != "" {
+			to = station.Next.Outcomes[outcome]
+		}
+		which := "the exit to end of a merge station"
+		if to != "end" {
+			which = "the exit to " + to + " of a merge station without an exit to end"
+		}
+		r.add(file, key, which+" needs requires, the conditions that must hold before it merges (requires: {} for "+
+			"none). The conditions closest to the built-in rules, ready to paste:\nnext:\n"+exit+indent+"to: "+to+"\n"+indent+"requires:\n"+indent+"  passed: ["+review+"]\n"+
+			indent+"  threads_answered: true\n"+indent+"  checks_passed: true")
 	}
-	message := func(block string) string {
-		return "the exit to end of a merge station needs requires, the conditions that must hold before it merges " +
-			"(requires: {} for none). The conditions closest to the built-in rules, ready to paste:\n" + block
+}
+
+// MergeExit is the outcome of the exit whose conditions merge_pr judges, "" for a single exit: the exit to end, else
+// the station's only exit. merge_pr judges them before the agent names an outcome, so there is exactly one such exit;
+// the error says why there is none.
+func (s Station) MergeExit() (string, error) {
+	if s.Next.Station != "" {
+		return "", nil
 	}
-	if station.Next.Station == "end" && station.Next.ExitRequires("") == nil {
-		r.add(file, "next", message(block("", "  ")))
-	}
-	for _, outcome := range slices.Sorted(maps.Keys(station.Next.Outcomes)) {
-		if station.Next.Outcomes[outcome] == "end" && station.Next.ExitRequires(outcome) == nil {
-			r.add(file, "next."+outcome, message(block("  "+outcome+":\n", "    ")))
+	keys := slices.Sorted(maps.Keys(s.Next.Outcomes))
+	var toEnd []string
+	for _, key := range keys {
+		if s.Next.Outcomes[key] == "end" {
+			toEnd = append(toEnd, key)
 		}
 	}
+	switch {
+	case len(toEnd) == 1:
+		return toEnd[0], nil
+	case len(toEnd) > 1:
+		return "", fmt.Errorf("a merge station has one exit to end, as merge_pr checks its conditions before the "+
+			"outcome is named; %s all lead to end", strings.Join(toEnd, ", "))
+	case len(keys) == 1:
+		return keys[0], nil
+	}
+	return "", errors.New("a merge station needs an exit to end, or a single exit, whose conditions merge_pr checks")
 }
 
 const (
@@ -689,6 +724,10 @@ func (r *reader) checkWaits(file string, station Station) {
 	}
 	if len(station.Next.Outcomes) > 0 {
 		r.add(file, "next", "a wait station has no agent to name an outcome: next is one station or end")
+	}
+	if station.Next.ExitRequires("") != nil {
+		r.add(file, "next.requires", "a wait station has no agent to call finish, so nothing would check requires: "+
+			"put the conditions on the exit of the station the work item goes to next")
 	}
 	if len(station.Tools) > 0 {
 		r.add(file, "tools", "a wait station has no agent to use tools")

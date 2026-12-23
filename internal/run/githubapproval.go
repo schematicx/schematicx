@@ -36,6 +36,12 @@ func (r *Runner) githubApprovers(approved []string) []string {
 	return names
 }
 
+// personApproves reports whether a review by login is a person's: a login trust lets start work, which is no
+// identity's, that is no outside reviewer's either. The token's own login is the caller's to leave out.
+func (r *Runner) personApproves(trust *github.Trust) func(login string) bool {
+	return func(login string) bool { return trust.MayStart(login) && !r.isOutsideReviewer(login) }
+}
+
 func (r *Runner) isOutsideReviewer(login string) bool {
 	for _, l := range r.OutsideReviewers {
 		if strings.EqualFold(l, login) {
@@ -55,9 +61,8 @@ func (r *Runner) judgeApprovals(reviews []github.Review, headSHA string, names [
 	for _, name := range names {
 		counts := func(login string) bool { return strings.EqualFold(login, r.OutsideReviewers[name]) }
 		if name == definition.PersonApprover {
-			counts = func(login string) bool {
-				return trust.MayStart(login) && !strings.EqualFold(login, trust.TokenLogin()) && !r.isOutsideReviewer(login)
-			}
+			person := r.personApproves(trust)
+			counts = func(login string) bool { return person(login) && !strings.EqualFold(login, trust.TokenLogin()) }
 		}
 		switch approvalOf(reviews, headSHA, counts) {
 		case approvalGiven:

@@ -1,6 +1,7 @@
 package definition_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -180,6 +181,88 @@ func TestRead_RefusesAMergeStationsSingleExitToEndWithoutRequiresNamingReview(t 
 		Message: "the exit to end of a merge station needs requires, the conditions that must hold before it merges " +
 			"(requires: {} for none). The conditions closest to the built-in rules, ready to paste:\n" +
 			"next:\n  to: end\n  requires:\n    passed: [review]\n    threads_answered: true\n    checks_passed: true",
+	}}
+	if diff := cmp.Diff(want, err); diff != "" {
+		t.Errorf("Read error (-want +got):\n%s", diff)
+	}
+}
+
+func TestRead_RefusesEveryMergeStationsExitToEndWithoutRequires(t *testing.T) {
+	// Given a factory with two merge stations, the first one's exit to end requiring nothing and the second one's
+	// leaving out requires
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/merge.md",
+		"---\nstarts_on: { label: ready }\ntools: [merge_pr]\nnext: { to: end, requires: {} }\n---\nM.\n")
+	writeFile(t, dir, "factories/minimal/stations/merge2.md", "---\ntools: [merge_pr]\nnext: end\n---\nM.\n")
+
+	// When reading the definition
+	_, err := definition.Read(dir)
+
+	// Then it refuses next of merge2.md
+	var problems definition.ProblemErrors
+	if !errors.As(err, &problems) || len(problems) != 1 || problems[0].File != "factories/minimal/stations/merge2.md" ||
+		problems[0].Key != "next" {
+		t.Errorf("Read error = %v, want one problem at next of merge2.md", err)
+	}
+}
+
+func TestRead_RefusesAMergeStationsSingleExitToAnotherStationWithoutRequires(t *testing.T) {
+	// Given a merge station whose only exit leads to verify, which leads to end, with requires left out
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/merge.md",
+		"---\nstarts_on: { label: ready }\ntools: [merge_pr]\nnext: verify\n---\nM.\n")
+	writeFile(t, dir, "factories/minimal/stations/verify.md", "---\nnext: end\n---\nV.\n")
+
+	// When reading the definition
+	_, err := definition.Read(dir)
+
+	// Then it refuses next of merge.md
+	var problems definition.ProblemErrors
+	if !errors.As(err, &problems) || len(problems) != 1 || problems[0].File != "factories/minimal/stations/merge.md" ||
+		problems[0].Key != "next" {
+		t.Errorf("Read error = %v, want one problem at next of merge.md", err)
+	}
+}
+
+func TestRead_RefusesAMergeStationWithTwoExitsToEnd(t *testing.T) {
+	// Given a merge station whose outcomes merged and skipped both lead to end, each with requires: {}
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/merge.md", "---\nstarts_on: { label: ready }\ntools: [merge_pr]\n"+
+		"next: { merged: { to: end, requires: {} }, skipped: { to: end, requires: {} } }\n---\nM.\n")
+
+	// When reading the definition
+	_, err := definition.Read(dir)
+
+	// Then it refuses next of merge.md, naming both outcomes
+	want := definition.ProblemErrors{{
+		File: "factories/minimal/stations/merge.md", Key: "next",
+		Message: "a merge station has one exit to end, as merge_pr checks its conditions before the outcome is " +
+			"named; merged, skipped all lead to end",
+	}}
+	if diff := cmp.Diff(want, err); diff != "" {
+		t.Errorf("Read error (-want +got):\n%s", diff)
+	}
+}
+
+func TestRead_RefusesRequiresOnAWaitStationsExit(t *testing.T) {
+	// Given a wait station for a person's approval whose exit to end requires altair's approval
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/build.md", "---\nstarts_on: { label: ready }\nnext: approve\n---\nB.\n")
+	writeFile(t, dir, "factories/minimal/stations/approve.md",
+		"---\nwaits_for: person_approval\nnext: { to: end, requires: { approved: [person] } }\n---\n")
+
+	// When reading the definition
+	_, err := definition.Read(dir)
+
+	// Then it refuses next.requires of approve.md
+	want := definition.ProblemErrors{{
+		File: "factories/minimal/stations/approve.md", Key: "next.requires",
+		Message: "a wait station has no agent to call finish, so nothing would check requires: put the conditions " +
+			"on the exit of the station the work item goes to next",
 	}}
 	if diff := cmp.Diff(want, err); diff != "" {
 		t.Errorf("Read error (-want +got):\n%s", diff)
