@@ -64,16 +64,30 @@ func freshPrompt(station definition.Station, w workitem.WorkItem, handoff *Hando
 	return prompt + finishSection(station)
 }
 
+// earlierInstructions is what a resumed session last got: the issue text it started with and the station prompt, which
+// is unknown unless promptKnown.
+type earlierInstructions struct {
+	issue       IssueText
+	prompt      string
+	promptKnown bool
+}
+
 // returnPrompt is the prompt of the turn that resumes a context: resume station's earlier session when w comes back to
-// it: what happened since, w's issue when it differs from earlier, the issue text that session started with, and the
-// finish section. The station's prompt is in the session already.
-func returnPrompt(station definition.Station, w workitem.WorkItem, earlier IssueText, handoff *HandoffData) string {
+// it: what happened since, the station's current prompt when it differs from the one the session got earlier or that
+// one is unknown, w's issue when it differs from the issue text that session started with, and the finish section.
+func returnPrompt(station definition.Station, w workitem.WorkItem, earlier earlierInstructions,
+	handoff *HandoffData,
+) string {
 	prompt := "The work item is back at this station. You worked on it here before; your session goes on from " +
 		"there, in a fresh checkout of the branch's current head.\n\n"
 	if handoff != nil {
 		prompt += handoffBlock(*handoff) + "\n\n"
 	}
-	if w.Title != earlier.Title || w.Body != earlier.Body {
+	if !earlier.promptKnown || earlier.prompt != station.Prompt {
+		prompt += "These are the station's current instructions. They replace the instructions you got earlier in " +
+			"this session:\n\n" + station.Prompt + "\n\n"
+	}
+	if w.Title != earlier.issue.Title || w.Body != earlier.issue.Body {
 		prompt += "The issue changed since then. It now reads:\n\n" + issueBlock(w)
 	}
 	return prompt + finishSection(station)

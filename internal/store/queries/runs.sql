@@ -90,6 +90,9 @@ UPDATE runs SET input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, cach
 -- name: SetRunProvider :execrows
 UPDATE runs SET provider = ?, model = ? WHERE id = ?;
 
+-- name: SetRunStationPrompt :execrows
+UPDATE runs SET station_prompt = ? WHERE id = ?;
+
 -- name: ListRunningRuns :many
 SELECT runs.id, work_items.letter, work_items.number, work_items.repo,
     CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id FROM runs
@@ -391,7 +394,8 @@ SELECT r.session_id,
     CAST(COALESCE((SELECT json_extract(e.data, '$.title') FROM run_entries e
         WHERE e.run_id = r.id AND e.kind = 'issue' ORDER BY e.seq LIMIT 1), '') AS TEXT) AS issue_title,
     CAST(COALESCE((SELECT json_extract(e.data, '$.body') FROM run_entries e
-        WHERE e.run_id = r.id AND e.kind = 'issue' ORDER BY e.seq LIMIT 1), '') AS TEXT) AS issue_body
+        WHERE e.run_id = r.id AND e.kind = 'issue' ORDER BY e.seq LIMIT 1), '') AS TEXT) AS issue_body,
+    r.station_prompt
 FROM runs r
 JOIN work_items w ON w.id = r.work_item_id
 WHERE w.letter = sqlc.arg(letter) AND w.number = sqlc.arg(number)

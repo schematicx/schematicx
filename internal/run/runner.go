@@ -75,6 +75,8 @@ type Store interface {
 		text *IssueText, history *workitem.HistoryEntry) (int64, error)
 	// SetIssueText stores text as the work item's issue title and body for its next run.
 	SetIssueText(ctx context.Context, letter string, number int, text IssueText, history *workitem.HistoryEntry) error
+	// SetRunStationPrompt stores prompt as the station prompt run runID's agent was given or its session already held.
+	SetRunStationPrompt(ctx context.Context, runID int64, prompt string) error
 	// AddWorkItemHistory adds h to the history of the work item letter-number.
 	AddWorkItemHistory(ctx context.Context, letter string, number int, h workitem.HistoryEntry) error
 	// StartRun starts the work item's queued run, or a new one when it has none, with first and more as its first
@@ -852,6 +854,7 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agen
 		}
 		return runID, agentStart{returning: &returnVisit{
 			session: returning.Session, provider: returning.Provider, issue: returning.Issue, handoff: handoff,
+			prompt: returning.Prompt, promptKnown: returning.PromptKnown,
 		}}, nil
 	case hasHandoff:
 		return runID, agentStart{handoff: &data, thread: resume.Session, note: resume.Note}, nil
@@ -891,7 +894,7 @@ func returnStart(station definition.Station, w workitem.WorkItem, v returnVisit)
 		return agentStart{handoff: v.handoff}
 	}
 	return agentStart{resume: &resumeTurn{
-		session: v.session, prompt: returnPrompt(station, w, v.issue, v.handoff),
+		session: v.session, prompt: returnPrompt(station, w, v.earlierInstructions(), v.handoff),
 		fallback: freshPrompt(station, w, v.handoff, ""),
 	}}
 }
@@ -1109,13 +1112,19 @@ type agentStart struct {
 	note string
 }
 
-// returnVisit is the earlier session a return visit chose on provider, the issue that session last read, and the
-// visit's handoff.
+// returnVisit is the earlier session a return visit chose on provider, the issue that session last read, the station
+// prompt it last got when promptKnown, and the visit's handoff.
 type returnVisit struct {
-	session  string
-	provider string
-	issue    IssueText
-	handoff  *HandoffData
+	session     string
+	provider    string
+	issue       IssueText
+	prompt      string
+	promptKnown bool
+	handoff     *HandoffData
+}
+
+func (v returnVisit) earlierInstructions() earlierInstructions {
+	return earlierInstructions{issue: v.issue, prompt: v.prompt, promptKnown: v.promptKnown}
 }
 
 // resumeTurn resumes claude's session with prompt, adding to usage, the tokens the run used so far. inPlace goes on
@@ -1245,6 +1254,13 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		if provider == definition.ProviderCodex {
 			session = start.thread
 			t.session.stored = session != ""
+		}
+	}
+	// A plain resume goes on with a session whose prompt this run never saw; a return visit's prompt or fallback gives
+	// the session the current prompt when it lacked it.
+	if start.spawn == nil && (start.resume == nil || start.resume.fallback != "") {
+		if err := r.Store.SetRunStationPrompt(storeCtx, runID, station.Prompt); err != nil {
+			return "", nil, err
 		}
 	}
 	var args []string

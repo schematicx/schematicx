@@ -668,6 +668,21 @@ func (s *Store) SetRunTokens(ctx context.Context, runID int64, usage run.Usage) 
 	return nil
 }
 
+// SetRunStationPrompt stores prompt as the station prompt run runID's agent was given or already held; an unknown run
+// answers ErrNotFound.
+func (s *Store) SetRunStationPrompt(ctx context.Context, runID int64, prompt string) error {
+	n, err := New(s.writer).SetRunStationPrompt(ctx, SetRunStationPromptParams{
+		StationPrompt: sql.NullString{String: prompt, Valid: true}, ID: runID,
+	})
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("set station prompt of run %d: %w", runID, err)
+	}
+	return nil
+}
+
 // SetRunProvider stores the CLI run runID's agent runs on and its model; an unknown run answers ErrNotFound.
 func (s *Store) SetRunProvider(ctx context.Context, runID int64, provider, model string) error {
 	n, err := New(s.writer).SetRunProvider(ctx, SetRunProviderParams{Provider: provider, Model: model, ID: runID})

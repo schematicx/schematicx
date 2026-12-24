@@ -121,6 +121,7 @@ type Run struct {
 	IssueUpdated        int64
 	RetryNote           string
 	ReadHead            string
+	StationPrompt       sql.NullString
 }
 
 type RunEntry struct {

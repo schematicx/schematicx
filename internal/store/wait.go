@@ -211,7 +211,7 @@ func (s *Store) QueuedResume(ctx context.Context, letter string, number int) (ru
 }
 
 // EarlierSession returns the session of the work item letter-number's latest done main-line run at station, with the
-// title and body of that run's issue entry. It answers false when there is no such run, when it ran on another provider
+// title and body of that run's issue entry and the station prompt that run stored. It answers false when there is no such run, when it ran on another provider
 // or stored no session, or when the work item's latest started main-line run is a failed one at station, as a Retry is.
 func (s *Store) EarlierSession(ctx context.Context, letter string, number int, station, provider string) (
 	run.EarlierSession, bool, error,
@@ -228,6 +228,7 @@ func (s *Store) EarlierSession(ctx context.Context, letter string, number int, s
 	}
 	return run.EarlierSession{
 		Session: row.SessionID, Issue: run.IssueText{Title: row.IssueTitle, Body: row.IssueBody},
+		Prompt: row.StationPrompt.String, PromptKnown: row.StationPrompt.Valid,
 	}, true, nil
 }
 

@@ -4,12 +4,14 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/store"
 )
 
 // The session the recorded success stream names.
@@ -444,5 +446,148 @@ func TestRunOnce_AThirdVisitStartsFreshWhenTheSecondVisitStoredNoSession(t *test
 	// Then the third build starts a fresh session instead of the first build's
 	if third := got[5]; third.resume != "" {
 		t.Errorf("third build's --resume = %q, want none", third.resume)
+	}
+}
+
+const (
+	changedBuildPrompt = "At station build, with tests first."
+	replacesEarlier    = "They replace the instructions you got earlier in this session"
+)
+
+// newFixtureWithChangedBuildPrompt is a fixture whose build prompt becomes changedBuildPrompt each time a return visit
+// finds an earlier session, as a reload landing between that lookup and the run's start would.
+func newFixtureWithChangedBuildPrompt(t *testing.T) fixture {
+	t.Helper()
+	var f fixture
+	f = newFixtureWithStore(t, "", "The save button has no label.", func(s *store.Store) run.Store {
+		return reloadingStore{Store: s, reload: func() {
+			def := *f.runner.Definition.Current()
+			factory := def.Factories[0]
+			factory.Stations = slices.Clone(factory.Stations)
+			factory.Stations[0].Prompt = changedBuildPrompt
+			def.Factories = append([]definition.Factory{factory}, def.Factories[1:]...)
+			f.runner.Definition = definition.Fixed(def)
+		}}
+	})
+	return f
+}
+
+func TestRunOnce_AResumedReturnVisitGetsTheStationsCurrentPromptWhenItChanged(t *testing.T) {
+	// Given G-1 at a context: resume build station whose review sends it back once, and build's prompt changed in the
+	// definition before the return visit starts
+	f := newFixtureWithChangedBuildPrompt(t)
+	buildAndReview(t, f, "resume")
+	starts := recordedClaude(t, sentBackOnce()...)
+
+	// When the runner runs once
+	runOnce(t, f.runner)
+
+	// Then the second build resumes the first build's session with the current prompt, saying it replaces the earlier one
+	second := starts()[2]
+	if second.resume != recordedSession {
+		t.Errorf("second build's --resume = %q, want %q", second.resume, recordedSession)
+	}
+	for _, want := range []string{replacesEarlier, changedBuildPrompt} {
+		if !strings.Contains(second.prompt, want) {
+			t.Errorf("second build's prompt lacks %q:\n%s", want, second.prompt)
+		}
+	}
+}
+
+func TestRunOnce_AResumedReturnVisitLeavesTheStationPromptOutWhenItDidNotChange(t *testing.T) {
+	// Given G-1 at a context: resume build station whose review sends it back once, build's prompt unchanged
+	f := newFixture(t, "")
+	buildAndReview(t, f, "resume")
+	starts := recordedClaude(t, sentBackOnce()...)
+
+	// When the runner runs once
+	runOnce(t, f.runner)
+
+	// Then the second build resumes the session without the station's prompt
+	second := starts()[2]
+	if second.resume != recordedSession {
+		t.Errorf("second build's --resume = %q, want %q", second.resume, recordedSession)
+	}
+	if strings.Contains(second.prompt, "At station build.") || strings.Contains(second.prompt, replacesEarlier) {
+		t.Errorf("second build's prompt holds the station's prompt:\n%s", second.prompt)
+	}
+}
+
+func TestRunOnce_AThirdVisitLeavesOutAChangedPromptTheSecondVisitAlreadyGot(t *testing.T) {
+	// Given G-1 at a context: resume build station whose review sends it back twice, and build's prompt changed before
+	// the second build, which resumed with it
+	f := newFixtureWithChangedBuildPrompt(t)
+	buildAndReview(t, f, "resume")
+	starts := recordedClaude(t, "finish_ok", finishWith("changes"), "finish_ok", finishWith("changes"), "finish_ok",
+		finishWith("pass"))
+
+	// When the runner runs once
+	runOnce(t, f.runner)
+
+	// Then the second build's prompt holds the changed prompt and the third build's does not
+	got := starts()
+	if len(got) != 6 {
+		t.Fatalf("claude started %d times, want 6", len(got))
+	}
+	if !strings.Contains(got[2].prompt, changedBuildPrompt) {
+		t.Errorf("second build's prompt lacks the changed prompt:\n%s", got[2].prompt)
+	}
+	if third := got[4]; third.resume != recordedSession || strings.Contains(third.prompt, changedBuildPrompt) {
+		t.Errorf("third build's start = %+v, want --resume %s without the station's prompt", third, recordedSession)
+	}
+}
+
+func TestRunOnce_AResumedReturnVisitGetsTheStationsPromptWhenTheEarlierRunsPromptIsUnknown(t *testing.T) {
+	// Given G-1 at a context: resume build station that finished, a review that failed, the build run's prompt unknown
+	// as for a run from before prompts were stored, and the review retried
+	f := newFixture(t, "")
+	buildAndReview(t, f, "resume")
+	starts := recordedClaude(t, "finish_ok", "exit 1", finishWith("changes"), "finish_ok", finishWith("pass"))
+	runOnce(t, f.runner)
+	execSQL(t, f, "UPDATE runs SET station_prompt = NULL WHERE station = 'build'")
+	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+
+	// When the runner runs once more and the review sends G-1 back
+	runOnce(t, f.runner)
+
+	// Then the resumed build's prompt holds the station's prompt, saying it replaces the earlier one
+	got := starts()
+	if len(got) != 5 {
+		t.Fatalf("claude started %d times, want 5", len(got))
+	}
+	resumed := got[3]
+	if resumed.resume != recordedSession {
+		t.Errorf("second build's --resume = %q, want %q", resumed.resume, recordedSession)
+	}
+	for _, want := range []string{replacesEarlier, "At station build."} {
+		if !strings.Contains(resumed.prompt, want) {
+			t.Errorf("second build's prompt lacks %q:\n%s", want, resumed.prompt)
+		}
+	}
+}
+
+func TestRunOnce_AThirdVisitLeavesTheStationPromptOutAfterTheSecondFellBackToAFreshSession(t *testing.T) {
+	// Given G-1 at a context: resume build station whose review sends it back twice, and a claude that refuses to
+	// resume the second build's session but finishes in a fresh one
+	f := newFixture(t, "")
+	buildAndReview(t, f, "resume")
+	starts := recordedClaude(t, "finish_ok", finishWith("changes"), refusesResume("finish_ok"), "finish_ok",
+		finishWith("changes"), "finish_ok", finishWith("pass"))
+
+	// When the runner runs once
+	runOnce(t, f.runner)
+
+	// Then the third build resumes the fresh session without the station's prompt
+	got := starts()
+	if len(got) != 7 {
+		t.Fatalf("claude started %d times, want 7", len(got))
+	}
+	if fresh := got[3]; fresh.resume != "" || !strings.Contains(fresh.prompt, "At station build.") {
+		t.Errorf("second build's fallback start = %+v, want a fresh start with the full prompt", fresh)
+	}
+	if third := got[5]; third.resume != recordedSession || strings.Contains(third.prompt, "At station build.") {
+		t.Errorf("third build's start = %+v, want --resume %s without the station's prompt", third, recordedSession)
 	}
 }
