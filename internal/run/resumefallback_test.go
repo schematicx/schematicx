@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
 )
@@ -162,13 +163,23 @@ func (s reloadingStore) EarlierSession(ctx context.Context, letter string, numbe
 	return earlier, ok, err
 }
 
+// withBuildContext is def with a new factory and station list whose first station has context value, leaving def's own
+// lists as they are, as a reload publishes a new definition and never changes the one it replaces.
+func withBuildContext(def definition.Definition, value string) definition.Definition {
+	factory := def.Factories[0]
+	factory.Stations = slices.Clone(factory.Stations)
+	factory.Stations[0].Context = value
+	def.Factories = append([]definition.Factory{factory}, def.Factories[1:]...)
+	return def
+}
+
 func TestRunOnce_AReturnVisitWhoseStationIsReloadedToFreshStartsAFreshSessionWithTheFullPrompt(t *testing.T) {
 	// Given G-1 at a context: resume build station whose review sends it back once, and a reload that makes build
 	// context: fresh just after the return visit found its earlier session
 	var f fixture
 	f = newFixtureWithStore(t, "", "The save button has no label.", func(s *store.Store) run.Store {
 		return reloadingStore{Store: s, reload: func() {
-			f.runner.Definition.Current().Factories[0].Stations[0].Context = "fresh"
+			f.runner.Definition = definition.Fixed(withBuildContext(*f.runner.Definition.Current(), "fresh"))
 		}}
 	})
 	buildAndReview(t, f, "resume")
