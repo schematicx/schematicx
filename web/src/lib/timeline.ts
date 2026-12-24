@@ -150,11 +150,35 @@ export function timelineOf(workItem: WorkItem, now: number, stations: StationInf
   };
 }
 
-/** How many leading and trailing items (Done row included) show, and how many visits the gap hides. */
-export function visibleRows(timeline: Timeline, expanded: boolean): { head: number; hidden: number; tail: number } {
-  const total = timeline.rows.length + (timeline.done ? 1 : 0);
-  if (expanded || total <= MAX_ROWS) return { head: total, hidden: 0, tail: 0 };
-  return { head: HEAD, hidden: total - HEAD - TAIL, tail: TAIL };
+/**
+ * How many leading and trailing items (Done row included) show, and what the gap hides: `hidden` visits (own agents)
+ * and `hiddenSpawned` agents they spawned. The fold works on groups, an own agent with everything it spawned, so it
+ * never parts a spawned agent from its spawner: the head takes whole groups until it has HEAD rows, the tail until it
+ * has TAIL. When that leaves nothing to hide, everything shows.
+ */
+export function visibleRows(
+  timeline: Timeline,
+  expanded: boolean,
+): { head: number; hidden: number; hiddenSpawned: number; tail: number } {
+  const sizes: number[] = [];
+  for (const row of timeline.rows) {
+    const last = sizes.length - 1;
+    if (row.depth === 0 || last < 0) sizes.push(1);
+    else sizes[last] = sizes[last]! + 1;
+  }
+  if (timeline.done) sizes.push(1);
+  const total = sizes.reduce((a, n) => a + n, 0);
+  const all = { head: total, hidden: 0, hiddenSpawned: 0, tail: 0 };
+  if (expanded || total <= MAX_ROWS) return all;
+  let head = 0;
+  let headGroups = 0;
+  while (headGroups < sizes.length && head < HEAD) head += sizes[headGroups++]!;
+  let tail = 0;
+  let tailGroups = 0;
+  while (tailGroups < sizes.length - headGroups && tail < TAIL) tail += sizes[sizes.length - 1 - tailGroups++]!;
+  if (headGroups + tailGroups >= sizes.length) return all;
+  const middle = timeline.rows.slice(head, total - tail);
+  return { head, hidden: middle.filter((r) => r.depth === 0).length, hiddenSpawned: middle.filter((r) => r.depth > 0).length, tail };
 }
 
 /** The Timeline's open or collapsed flag, one for all tickets, kept in localStorage. */
