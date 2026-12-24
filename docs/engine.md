@@ -165,8 +165,9 @@ new run that carries the failed run's thread and resumes it with the prompt a fr
 new session.
 
 At a codex station with `context: resume`, a visit that brings the work item back resumes the thread of the station's
-latest done run with `resume <thread id>`, the return prompt on stdin, and falls back to a fresh `exec` with the full
-prompt when codex cannot resume the thread, as [Returning to a resume station](#returning-to-a-resume-station) says.
+latest done main-line run with `resume <thread id>`, the return prompt on stdin, and falls back to a fresh `exec` with
+the full prompt when codex cannot resume the thread, as [Returning to a resume station](#returning-to-a-resume-station)
+says.
 
 codex runs on the login `codex login` made on the machine. The engine removes `OPENAI_API_KEY` from codex's
 environment, so a key meant for something else is never billed, and it neither reads nor sets codex's own settings
@@ -494,17 +495,22 @@ branch is kept. Like the station labels, GitHub only mirrors the store, so a fai
 ## Returning to a resume station
 
 At a station with `context: resume`, a visit that brings the work item back to the station, also through an exit of
-the station that leads to itself, goes on with the claude session, or the codex thread, of the station's latest done run
-of the work item instead of starting a new one. The new run stores the session its stream names as its own, so a reply
-to it, a `wait` for its spawns and the station's next visit go on with it. A first
-visit, a station whose earlier run stored no session, and one whose earlier run ran on another provider than the
-station's `provider` now, starts fresh with the full prompt. The run builds its prompt from the station as it reads it
-when its agent starts, so a definition reload since the session was chosen that makes the station `fresh` or moves it
-to another provider starts it fresh as well. The resumed agent:
+the station that leads to itself, goes on with the claude session, or the codex thread, of the station's latest done
+main-line run of the work item instead of starting a new one; a spawned agent's run is never resumed this way. The
+new run stores the session its stream names as its own, so a reply to it, a `wait` for its spawns and the station's
+next visit go on with it. A first visit, a station whose earlier run stored no session, and one whose earlier run ran
+on another provider than the station's `provider` now, starts fresh with the full prompt. The run builds its prompt
+from the station as it reads it when its agent starts, so a definition reload since the session was chosen that makes
+the station `fresh` or moves it to another provider starts it fresh as well. The resumed agent:
 
 - is told the work item is back at this station, then gets the `<handoff>` block of what happened since, the issue's
-  title and body only when they differ from the text the earlier run started with, and How to finish; the station's
-  `prompt` is left out, as the session holds it already;
+  title and body only when they differ from the text the earlier run started with, and How to finish;
+- gets the station's current `prompt`, under a sentence saying it replaces the instructions the session got earlier,
+  when it differs from the prompt the session last got or that one is unknown, as for a run from before the engine
+  stored it; otherwise the `prompt` is left out, as the session holds it already. A main-line run that starts its
+  agent fresh or as a return visit stores the station's prompt then, so a later visit compares with the prompt the
+  session last got; a run that resumes a held run's session after its wait keeps the prompt that run stored, and one
+  that has no session to resume, as a codex exec for a reply when the earlier turn named no thread, stores it as unknown;
 - works in a fresh worktree at `<home>/worktrees/<ref>`, checked out at the branch's current head, so commits made after
   its earlier visit are there; the path is the same on every visit, as claude keeps its sessions per working directory;
 - gets a new MCP token and the station's `time_limit` afresh, and its run counts only its own tokens;

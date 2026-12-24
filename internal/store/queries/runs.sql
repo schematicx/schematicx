@@ -90,6 +90,9 @@ UPDATE runs SET input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, cach
 -- name: SetRunProvider :execrows
 UPDATE runs SET provider = ?, model = ? WHERE id = ?;
 
+-- name: SetRunStationPrompt :execrows
+UPDATE runs SET station_prompt = ? WHERE id = ?;
+
 -- name: ListRunningRuns :many
 SELECT runs.id, work_items.letter, work_items.number, work_items.repo,
     CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id FROM runs
@@ -222,9 +225,10 @@ UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_run
 WHERE wait_run_id = sqlc.arg(run_id) AND wait_for != '';
 
 -- name: QueueResumeOfRun :one
-INSERT INTO runs (work_item_id, status, started_at, station, agent_number, session_id, resume_prompt, read_head)
+INSERT INTO runs (work_item_id, status, started_at, station, agent_number, session_id, resume_prompt, read_head,
+    station_prompt)
 SELECT work_item_id, 'queued', sqlc.arg(started_at), station, agent_number, session_id, sqlc.arg(resume_prompt),
-    CASE WHEN session_id != '' THEN read_head ELSE '' END
+    CASE WHEN session_id != '' THEN read_head ELSE '' END, station_prompt
 FROM runs WHERE runs.id = sqlc.arg(run_id)
 RETURNING id;
 
@@ -391,7 +395,8 @@ SELECT r.session_id,
     CAST(COALESCE((SELECT json_extract(e.data, '$.title') FROM run_entries e
         WHERE e.run_id = r.id AND e.kind = 'issue' ORDER BY e.seq LIMIT 1), '') AS TEXT) AS issue_title,
     CAST(COALESCE((SELECT json_extract(e.data, '$.body') FROM run_entries e
-        WHERE e.run_id = r.id AND e.kind = 'issue' ORDER BY e.seq LIMIT 1), '') AS TEXT) AS issue_body
+        WHERE e.run_id = r.id AND e.kind = 'issue' ORDER BY e.seq LIMIT 1), '') AS TEXT) AS issue_body,
+    r.station_prompt
 FROM runs r
 JOIN work_items w ON w.id = r.work_item_id
 WHERE w.letter = sqlc.arg(letter) AND w.number = sqlc.arg(number)

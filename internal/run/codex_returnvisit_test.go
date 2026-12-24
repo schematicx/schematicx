@@ -176,3 +176,93 @@ func TestRunOnce_AReturnVisitToAStationNowOnClaudeStartsFreshWhenItsEarlierVisit
 		}
 	}
 }
+
+func TestRunOnce_AReturnVisitToACodexResumeStationGetsTheStationsCurrentPromptOnStdinWhenItChanged(t *testing.T) {
+	// Given G-1 at a context: resume codex build station whose codex review sends it back once, and build's prompt
+	// changed in the definition before the return visit starts
+	f := newFixtureWithChangedBuildPrompt(t)
+	buildAndReview(t, f, "resume")
+	onProvider(f, "build", definition.ProviderCodex)
+	onProvider(f, "review", definition.ProviderCodex)
+	starts := countingCodex(t, codexScripts(t, sentBackOnce()...))
+
+	// When the runner runs once
+	runOnce(t, f.runner)
+
+	// Then the second build resumes the thread with the current prompt on stdin, saying it replaces the earlier one
+	calls := starts()
+	if len(calls) != 4 {
+		t.Fatalf("codex started %d times, want 4", len(calls))
+	}
+	second := calls[2]
+	if !resumesThread(second.args) {
+		t.Errorf("second build's args = %q, want them to end resume %s -", second.args, codexThread)
+	}
+	for _, want := range []string{replacesEarlier, changedBuildPrompt} {
+		if !strings.Contains(second.stdin, want) {
+			t.Errorf("second build's stdin lacks %q:\n%s", want, second.stdin)
+		}
+	}
+}
+
+func TestRunOnce_AReturnVisitToACodexResumeStationLeavesTheStationPromptOutWhenItDidNotChange(t *testing.T) {
+	// Given G-1 at a context: resume codex build station whose codex review sends it back once, build's prompt unchanged
+	f := newFixture(t, "")
+	buildAndReview(t, f, "resume")
+	onProvider(f, "build", definition.ProviderCodex)
+	onProvider(f, "review", definition.ProviderCodex)
+	starts := countingCodex(t, codexScripts(t, sentBackOnce()...))
+
+	// When the runner runs once
+	runOnce(t, f.runner)
+
+	// Then the second build resumes the thread without the station's prompt on stdin
+	calls := starts()
+	if len(calls) != 4 {
+		t.Fatalf("codex started %d times, want 4", len(calls))
+	}
+	second := calls[2]
+	if !resumesThread(second.args) {
+		t.Errorf("second build's args = %q, want them to end resume %s -", second.args, codexThread)
+	}
+	if strings.Contains(second.stdin, "At station build.") || strings.Contains(second.stdin, replacesEarlier) {
+		t.Errorf("second build's stdin holds the station's prompt:\n%s", second.stdin)
+	}
+}
+
+func TestRunOnce_AReturnVisitGetsTheStationPromptWhenItsThreadBeganInAFreshExecWithOnlyTheReply(t *testing.T) {
+	// Given G-1 at a context: resume codex build station listing ask_person, whose first codex start asks the person
+	// without naming a thread, so the reply runs a fresh exec that names one, and whose codex review sends it back once
+	f := newFixture(t, "")
+	buildAndReview(t, f, "resume")
+	onProvider(f, "build", definition.ProviderCodex)
+	onProvider(f, "review", definition.ProviderCodex)
+	withAskPerson(f)
+	starts := countingCodex(t, codexScripts(t,
+		`tool ask_person '{"question":"Which colour?"}'
+sed -n '$p' '`+testdataPath(t, "codex/success.jsonl")+`'
+exit 0`,
+		"finish_ok", finishWith("changes"), "finish_ok", finishWith("pass")))
+	parkG1(t, f)
+	if err := f.runner.Reply(t.Context(), "G", 1, "build", 1, "Blue", nil); err != nil {
+		t.Fatalf("Reply: %v", err)
+	}
+
+	// When the runner runs once
+	runOnce(t, f.runner)
+
+	// Then the second build resumes the thread the reply's exec began, with the station's prompt on stdin
+	calls := starts()
+	if len(calls) != 5 {
+		t.Fatalf("codex started %d times, want 5", len(calls))
+	}
+	second := calls[3]
+	if !resumesThread(second.args) {
+		t.Errorf("second build's args = %q, want them to end resume %s -", second.args, codexThread)
+	}
+	for _, want := range []string{replacesEarlier, "At station build."} {
+		if !strings.Contains(second.stdin, want) {
+			t.Errorf("second build's stdin lacks %q:\n%s", want, second.stdin)
+		}
+	}
+}
