@@ -498,7 +498,9 @@ the station that leads to itself, goes on with the claude session, or the codex 
 of the work item instead of starting a new one. The new run stores the session its stream names as its own, so a reply
 to it, a `wait` for its spawns and the station's next visit go on with it. A first
 visit, a station whose earlier run stored no session, and one whose earlier run ran on another provider than the
-station's `provider` now, starts fresh with the full prompt. The resumed agent:
+station's `provider` now, starts fresh with the full prompt. The run builds its prompt from the station as it reads it
+when its agent starts, so a definition reload since the session was chosen that makes the station `fresh` or moves it
+to another provider starts it fresh as well. The resumed agent:
 
 - is told the work item is back at this station, then gets the `<handoff>` block of what happened since, the issue's
   title and body only when they differ from the text the earlier run started with, and How to finish; the station's

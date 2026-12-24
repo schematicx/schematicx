@@ -95,7 +95,7 @@ function eventLine(payload: Record<string, unknown>, stationTitle: (name: string
     case "issue_updated":
       return "Issue text updated from GitHub";
     case "session_not_resumed":
-      return "Could not resume the last session; started a fresh one";
+      return "Could not resume the last session; attempting a fresh start";
     case "skipped":
       return skippedText(cleanText(stationTitle(str(payload['station']) ?? "")));
     case null:

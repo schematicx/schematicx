@@ -850,10 +850,8 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agen
 		if hasHandoff {
 			handoff = &data
 		}
-		_, station, _ := r.findStation(w.Factory, w.Station)
-		return runID, agentStart{resume: &resumeTurn{
-			session: returning.Session, prompt: returnPrompt(station, w, returning.Issue, handoff),
-			fallback: freshPrompt(station, w, handoff, ""),
+		return runID, agentStart{returning: &returnVisit{
+			session: returning.Session, provider: returning.Provider, issue: returning.Issue, handoff: handoff,
 		}}, nil
 	case hasHandoff:
 		return runID, agentStart{handoff: &data, thread: resume.Session, note: resume.Note}, nil
@@ -864,18 +862,38 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agen
 // returningSession is the earlier visit's session or thread a new visit of w to a context: resume station goes on with,
 // nil when the visit starts fresh: at another station, a first visit, an earlier visit on another provider, a Retry of
 // the visit's own run, or a queued run that resumes a session of its own.
-func (r *Runner) returningSession(ctx context.Context, w workitem.WorkItem, resume QueuedResume) (*EarlierSession,
+func (r *Runner) returningSession(ctx context.Context, w workitem.WorkItem, resume QueuedResume) (*returningSession,
 	error,
 ) {
 	_, station, found := r.findStation(w.Factory, w.Station)
 	if !found || station.Context != "resume" || resume.Session != "" || resume.Prompt != "" {
 		return nil, nil
 	}
-	earlier, ok, err := r.Store.EarlierSession(ctx, w.Letter, w.Number, w.Station, station.RunsOn())
+	provider := station.RunsOn()
+	earlier, ok, err := r.Store.EarlierSession(ctx, w.Letter, w.Number, w.Station, provider)
 	if err != nil || !ok {
 		return nil, err
 	}
-	return &earlier, nil
+	return &returningSession{EarlierSession: earlier, Provider: provider}, nil
+}
+
+// returningSession is an earlier session a return visit goes on with, and the provider it was chosen for.
+type returningSession struct {
+	EarlierSession
+	Provider string
+}
+
+// returnStart is how the return visit v of w to station starts: resuming v's session, or as a fresh start when a reload
+// since v was chosen made station context: fresh or moved it to another provider. Its prompts are built from station,
+// the same snapshot the run executes with.
+func returnStart(station definition.Station, w workitem.WorkItem, v returnVisit) agentStart {
+	if station.Context != "resume" || station.RunsOn() != v.provider {
+		return agentStart{handoff: v.handoff}
+	}
+	return agentStart{resume: &resumeTurn{
+		session: v.session, prompt: returnPrompt(station, w, v.issue, v.handoff),
+		fallback: freshPrompt(station, w, v.handoff, ""),
+	}}
 }
 
 // runStarted runs the agent of the started run runID of w as start says, and ends the run. Its error is only a failing
@@ -889,6 +907,9 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 	factory, station, found := r.findStation(w.Factory, stationName)
 	if start.spawn != nil {
 		station = spawnedStation(station)
+	}
+	if start.returning != nil {
+		start = returnStart(station, w, *start.returning)
 	}
 	end := func(ctx context.Context, reason string, finish *Finish) error {
 		if start.spawn != nil {
@@ -1080,10 +1101,21 @@ type agentStart struct {
 	handoff *HandoffData
 	resume  *resumeTurn
 	spawn   *QueuedSpawn
+	// returning is a return visit to a context: resume station, which runStarted turns into a resume or a fresh start.
+	returning *returnVisit
 	// thread is the codex thread a fresh start resumes with its prompt: a codex retry's, the failed run's thread.
 	thread string
 	// note is the person's note on the retry that queued a fresh start.
 	note string
+}
+
+// returnVisit is the earlier session a return visit chose on provider, the issue that session last read, and the
+// visit's handoff.
+type returnVisit struct {
+	session  string
+	provider string
+	issue    IssueText
+	handoff  *HandoffData
 }
 
 // resumeTurn resumes claude's session with prompt, adding to usage, the tokens the run used so far. inPlace goes on

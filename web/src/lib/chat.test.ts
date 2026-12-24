@@ -569,7 +569,7 @@ describe("event lines", () => {
     const { entries } = transcriptOf([event("event", { kind: "session_not_resumed" }, at)]);
 
     // Then
-    expect(lineTexts(entries)).toEqual([`Could not resume the last session; started a fresh one · ${clockTime(at)}`]);
+    expect(lineTexts(entries)).toEqual([`Could not resume the last session; attempting a fresh start · ${clockTime(at)}`]);
   });
 
   it("Given a skipped event for station review-altair When building Then it reads that the station was skipped", () => {

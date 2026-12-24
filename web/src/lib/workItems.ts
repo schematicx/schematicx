@@ -28,7 +28,7 @@ const EVENT_VERBS = {
 
 const ISSUE_UPDATED_TEXT = "Issue text updated from GitHub";
 
-const SESSION_NOT_RESUMED_TEXT = "Could not resume the last session; started a fresh one";
+const SESSION_NOT_RESUMED_TEXT = "Could not resume the last session; attempting a fresh start";
 
 const SUBISSUE_VERBS = {
   planned: "Planned",

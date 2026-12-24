@@ -433,7 +433,7 @@ test("Given a run's session_not_resumed event entry When shown as a chat Then it
 
   // Then
   expect(chat).toEqual([
-    { kind: "event", event: "session_not_resumed", text: "Could not resume the last session; started a fresh one", label: "14:30" },
+    { kind: "event", event: "session_not_resumed", text: "Could not resume the last session; attempting a fresh start", label: "14:30" },
   ]);
 });
 

@@ -245,8 +245,8 @@ the first entry of the run that resumes the same agent. A `conflict` event ends 
 when the PR has conflicts with its base, and leads back to the merge station. An `issue_updated` event, without a PR, is the entry after
 `issue` in a retried run whose issue title or body changed on GitHub since the run before; the client shows it as
 "Issue text updated from GitHub". A `session_not_resumed` event, without a PR, is in a return visit's run to a
-`context: resume` station whose earlier session or thread the provider could not resume, before the fresh session it started instead;
-the client shows it as "Could not resume the last session; started a fresh one".
+`context: resume` station whose earlier session or thread the provider could not resume, before the fresh session it then attempts;
+the client shows it as "Could not resume the last session; attempting a fresh start".
 
 ## The event stream
 

@@ -1,6 +1,7 @@
 package run_test
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/store"
 )
 
 // refusesResume is a fake claude start that, given --resume, exits 1 as claude does for a session it no longer has,
@@ -140,5 +142,52 @@ sed -n 3p '`+stream+`'`))
 	}
 	if got := strings.Count(readFile(t, calls), "call"); got != 2 {
 		t.Errorf("claude started %d times, want 2", got)
+	}
+}
+
+// reloadingStore is a run store that calls reload once an EarlierSession lookup finds a session, as a definition reload
+// landing between that lookup and the run's start would.
+type reloadingStore struct {
+	*store.Store
+	reload func()
+}
+
+func (s reloadingStore) EarlierSession(ctx context.Context, letter string, number int, station, provider string) (
+	run.EarlierSession, bool, error,
+) {
+	earlier, ok, err := s.Store.EarlierSession(ctx, letter, number, station, provider)
+	if ok && err == nil {
+		s.reload()
+	}
+	return earlier, ok, err
+}
+
+func TestRunOnce_AReturnVisitWhoseStationIsReloadedToFreshStartsAFreshSessionWithTheFullPrompt(t *testing.T) {
+	// Given G-1 at a context: resume build station whose review sends it back once, and a reload that makes build
+	// context: fresh just after the return visit found its earlier session
+	var f fixture
+	f = newFixtureWithStore(t, "", "The save button has no label.", func(s *store.Store) run.Store {
+		return reloadingStore{Store: s, reload: func() {
+			f.runner.Definition.Current().Factories[0].Stations[0].Context = "fresh"
+		}}
+	})
+	buildAndReview(t, f, "resume")
+	starts := recordedClaude(t, "finish_ok", finishWith("changes"), "finish_ok", finishWith("pass"))
+
+	// When the runner runs once
+	runOnce(t, f.runner)
+
+	// Then the second build starts claude without --resume and with the full prompt
+	got := starts()
+	if len(got) != 4 {
+		t.Fatalf("claude started %d times, want 4", len(got))
+	}
+	if got[2].resume != "" {
+		t.Errorf("second build's --resume = %q, want none", got[2].resume)
+	}
+	for _, want := range []string{"At station build.", "# Label the button", "<handoff>", "## How to finish"} {
+		if !strings.Contains(got[2].prompt, want) {
+			t.Errorf("second build's prompt lacks %q:\n%s", want, got[2].prompt)
+		}
 	}
 }
