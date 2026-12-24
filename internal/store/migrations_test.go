@@ -236,7 +236,7 @@ func TestHeldAtMigration_StartsAHoldNoEarlierThanTheMigration(t *testing.T) {
 	}
 
 	// When opening it with every migration
-	migrated := time.Now().UTC().Truncate(time.Second)
+	migrated := time.Now().UTC()
 	s, _ = openFS(t, path, migrationFiles)
 
 	// Then G-1's hold began no earlier than the migration, as the move into its station may have come after admitted

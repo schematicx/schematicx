@@ -3,5 +3,5 @@
 ALTER TABLE work_items ADD COLUMN held_at TEXT;
 
 -- Earlier versions recorded no time for a move into a wait station, so a hold's start is unknown; the migration's
--- time is never earlier than it, so no review request comes before a full interval.
-UPDATE work_items SET held_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE wait_run_id IS NOT NULL;
+-- time, rounded up to the next second, is never earlier than it, so no review request comes before a full interval.
+UPDATE work_items SET held_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 second') WHERE wait_run_id IS NOT NULL;
