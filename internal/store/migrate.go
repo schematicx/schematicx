@@ -86,8 +86,8 @@ func loadMigrations(fsys fs.FS) ([]migration, error) {
 }
 
 // migrate refuses, with a *NewerDatabaseError and before applying anything, a database at a migration above the
-// highest in fsys. Otherwise it applies, in order, each migration numbered above the highest one recorded, each in its own transaction,
-// and returns how many it applied.
+// highest in fsys. Otherwise it applies, in order, each migration numbered above the highest one recorded, each in its
+// own transaction, and returns how many it applied.
 func migrate(ctx context.Context, db *sql.DB, fsys fs.FS) (int, error) {
 	ms, err := loadMigrations(fsys)
 	if err != nil {
