@@ -219,9 +219,11 @@ An issue starts work only when its factory label and its station's starting labe
 
 An identity's login (see [Identities](engine.md#identities)) is read like a trusted login: its comments show in `read_pr` and its review threads need an answer. But an identity is not a person: a label it adds starts no work, and its approval never meets `person_approval`, even when its login is also in `trusted_logins`.
 
+A GitHub App is listed by its login with `[bot]`, such as `coderabbitai[bot]`, both in `trusted_logins` and for an identity: review-thread comments by an app are read under the login REST and `viewer` give it, `<app-slug>[bot]`, although GraphQL names it without the suffix. A name without `[bot]` no longer matches the app's review comments; it names a person's account of that name, which is not the app.
+
 ```yaml
 # config.yaml
-trusted_logins: [alice, bob]
+trusted_logins: [alice, bob, "coderabbitai[bot]"]
 ```
 
 ### Outside reviewers and the person
