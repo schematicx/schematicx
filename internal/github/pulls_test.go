@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -21,10 +22,18 @@ type pullRequest struct {
 	Body   string
 }
 
-// pullGitHub records each request and answers it with answer.
+// pullGitHub records each request and answers it with answer, or, when pages is set, with the page keyed by the
+// GraphQL request's after variable ("" when it is null).
 type pullGitHub struct {
 	answer   string
+	pages    map[string]pullPage
 	requests []pullRequest
+}
+
+// pullPage is one GraphQL answer of pullGitHub; a zero status is 200.
+type pullPage struct {
+	status int
+	body   string
 }
 
 func (f *pullGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -32,6 +41,28 @@ func (f *pullGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.requests = append(f.requests, pullRequest{
 		Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Body: string(body),
 	})
+	if f.pages != nil {
+		var request struct {
+			Variables struct {
+				After *string `json:"after"`
+			} `json:"variables"`
+		}
+		_ = json.Unmarshal(body, &request)
+		after := ""
+		if request.Variables.After != nil {
+			after = *request.Variables.After
+		}
+		page, ok := f.pages[after]
+		if !ok {
+			http.Error(w, "no page after "+after, http.StatusNotFound)
+			return
+		}
+		if page.status != 0 {
+			w.WriteHeader(page.status)
+		}
+		_, _ = w.Write([]byte(page.body))
+		return
+	}
 	if r.Method == http.MethodPost {
 		w.WriteHeader(http.StatusCreated)
 	}
@@ -173,7 +204,7 @@ func TestReviewThreads_PostsTheQueryToGraphQLAndAnswersEachThreadWithItsComments
 
 	// When reading PR #12's review threads
 	threads, err := client.ReviewThreads(t.Context(), "acme/widgets", 12)
-	// Then one POST to /graphql names the repo and PR, and the answer is the thread with both comments
+	// Then one POST to /graphql names the repo, PR and no cursor, and the answer is the thread with both comments
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +217,7 @@ func TestReviewThreads_PostsTheQueryToGraphQLAndAnswersEachThreadWithItsComments
 	if err := json.Unmarshal([]byte(fake.requests[0].Body), &body); err != nil {
 		t.Fatalf("body %q: %v", fake.requests[0].Body, err)
 	}
-	wantVars := map[string]any{"owner": "acme", "name": "widgets", "number": float64(12)}
+	wantVars := map[string]any{"owner": "acme", "name": "widgets", "number": float64(12), "after": nil}
 	if diff := cmp.Diff(wantVars, body.Variables); diff != "" {
 		t.Errorf("variables (-want +got):\n%s", diff)
 	}
@@ -247,35 +278,95 @@ func TestReviewThreads_ReadsTheFirstAndTheLastCommentsOfAThreadOfMoreThan100(t *
 	}
 }
 
-func TestReviewThreads_FailsInsteadOfCuttingTheList(t *testing.T) {
+func TestReviewThreads_FailsOnGraphQLErrors(t *testing.T) {
+	// Given a fake GitHub whose GraphQL answer is an error
+	client := newPullClient(t, &pullGitHub{answer: `{"data":null,"errors":[{"message":"Could not resolve to a PullRequest"}]}`})
+
+	// When reading PR #12's review threads
+	threads, err := client.ReviewThreads(t.Context(), "acme/widgets", 12)
+
+	// Then the answer is an error naming the reason and no threads
+	if err == nil || !strings.Contains(err.Error(), "Could not resolve to a PullRequest") || threads != nil {
+		t.Errorf("ReviewThreads = %+v, %v, want an error naming the GraphQL error", threads, err)
+	}
+}
+
+// threadsPage is a GraphQL page of review threads, one unresolved thread per id, saying whether a next page follows
+// and its cursor.
+func threadsPage(hasNext bool, cursor string, resolved bool, ids ...string) string {
+	nodes := make([]string, 0, len(ids))
+	for _, id := range ids {
+		nodes = append(nodes, `{"id":"`+id+`","path":"x.go","line":1,"isResolved":`+strconv.FormatBool(resolved)+
+			`,"comments":{"nodes":[{"author":{"login":"alice"},"body":"`+id+`"}]}}`)
+	}
+	return `{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":` +
+		strconv.FormatBool(hasNext) + `,"endCursor":"` + cursor + `"},"nodes":[` + strings.Join(nodes, ",") + `]}}}}}`
+}
+
+func TestReviewThreads_ReadsEveryPageOfThreadsInOrder(t *testing.T) {
+	// Given a fake GitHub with a first page of two open threads and a second, after cursor c1, of a resolved one
+	fake := &pullGitHub{pages: map[string]pullPage{
+		"":   {body: threadsPage(true, "c1", false, "PRRT_1", "PRRT_2")},
+		"c1": {body: threadsPage(false, "c2", true, "PRRT_3")},
+	}}
+	client := newPullClient(t, fake)
+
+	// When reading PR #12's review threads
+	threads, err := client.ReviewThreads(t.Context(), "acme/widgets", 12)
+	if err != nil {
+		t.Fatalf("ReviewThreads: %v", err)
+	}
+
+	// Then the threads of both pages come back in order, the resolved one included, the second asked after c1
+	ids := make([]string, 0, len(threads))
+	for _, th := range threads {
+		ids = append(ids, th.ID+":"+strconv.FormatBool(th.Resolved))
+	}
+	if diff := cmp.Diff([]string{"PRRT_1:false", "PRRT_2:false", "PRRT_3:true"}, ids); diff != "" {
+		t.Errorf("threads (-want +got):\n%s", diff)
+	}
+	if len(fake.requests) != 2 || !strings.Contains(fake.requests[1].Body, `"after":"c1"`) {
+		t.Errorf("requests = %+v, want a second one after c1", fake.requests)
+	}
+}
+
+func TestReviewThreads_FailsWhenALaterPageFails(t *testing.T) {
 	tests := []struct {
 		name   string
-		answer string
+		second pullPage
 		want   string
 	}{
 		{
-			name: "more than 100 threads",
-			answer: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":true},` +
-				`"nodes":[]}}}}}`,
-			want: "more than 100 review threads",
+			name:   "GraphQL errors",
+			second: pullPage{body: `{"data":null,"errors":[{"message":"Something went wrong"}]}`},
+			want:   "Something went wrong",
 		},
 		{
-			name:   "GraphQL errors",
-			answer: `{"data":null,"errors":[{"message":"Could not resolve to a PullRequest"}]}`,
-			want:   "Could not resolve to a PullRequest",
+			name:   "HTTP 500",
+			second: pullPage{status: http.StatusInternalServerError, body: `{"message":"Server Error"}`},
+			want:   "500",
+		},
+		{
+			name:   "a next page without a cursor",
+			second: pullPage{body: threadsPage(true, "", false, "PRRT_2")},
+			want:   "no cursor",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Given a fake GitHub whose GraphQL answer is the case's
-			client := newPullClient(t, &pullGitHub{answer: tt.answer})
+			// Given a fake GitHub whose first page of threads is good and whose second is the case's
+			client := newPullClient(t, &pullGitHub{pages: map[string]pullPage{
+				"":   {body: threadsPage(true, "c1", false, "PRRT_1")},
+				"c1": tt.second,
+			}})
 
 			// When reading PR #12's review threads
 			threads, err := client.ReviewThreads(t.Context(), "acme/widgets", 12)
 
-			// Then the answer is an error naming the reason and no threads
-			if err == nil || !strings.Contains(err.Error(), tt.want) || threads != nil {
-				t.Errorf("ReviewThreads = %+v, %v, want an error containing %q", threads, err, tt.want)
+			// Then the answer is an error naming the reason and the page, and no threads
+			if err == nil || !strings.Contains(err.Error(), tt.want) || !strings.Contains(err.Error(), "page 2") ||
+				threads != nil {
+				t.Errorf("ReviewThreads = %+v, %v, want an error on page 2 containing %q", threads, err, tt.want)
 			}
 		})
 	}

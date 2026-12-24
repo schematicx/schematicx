@@ -167,11 +167,11 @@ type ReviewComment struct {
 	Body        string
 }
 
-const reviewThreadsQuery = `query($owner: String!, $name: String!, $number: Int!) {
+const reviewThreadsQuery = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      reviewThreads(first: 100) {
-        pageInfo { hasNextPage }
+      reviewThreads(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
         nodes {
           id path line isResolved
           firstComment: comments(first: 1) { nodes { id author { __typename login } body } }
@@ -208,7 +208,8 @@ type reviewThreadsWire struct {
 			PullRequest *struct {
 				ReviewThreads struct {
 					PageInfo struct {
-						HasNextPage bool `json:"hasNextPage"`
+						HasNextPage bool   `json:"hasNextPage"`
+						EndCursor   string `json:"endCursor"`
 					} `json:"pageInfo"`
 					Nodes []struct {
 						ID           string `json:"id"`
@@ -238,36 +239,56 @@ type reviewThreadsWire struct {
 // ReviewThreadMaxComments is how many of the last comments of one review thread ReviewThreads reads, besides its first.
 const ReviewThreadMaxComments = 100
 
-// ReviewThreads returns the review threads of pull request number in repo (owner/repo) through GitHub's GraphQL API.
-// A PR with more than 100 threads is an error rather than a cut list, as are GraphQL errors.
+// ReviewThreads returns the review threads of pull request number in repo (owner/repo) through GitHub's GraphQL API,
+// reading every page of them. A page that cannot be read, or answers GraphQL errors, fails the whole read rather than
+// cutting the list.
 func (c *Client) ReviewThreads(ctx context.Context, repo string, number int) ([]ReviewThread, error) {
 	owner, name, ok := strings.Cut(repo, "/")
 	if !ok {
 		return nil, fmt.Errorf("read review threads of PR #%d: repo %q is not owner/repo", number, repo)
 	}
+	var out []ReviewThread
+	var after *string
+	for page := 1; ; page++ {
+		threads, next, err := c.reviewThreadsPage(ctx, owner, name, number, after)
+		if err != nil {
+			return nil, fmt.Errorf("read review threads of PR #%d in %s, page %d: %w", number, repo, page, err)
+		}
+		out = append(out, threads...)
+		if next == nil {
+			if out == nil {
+				out = []ReviewThread{}
+			}
+			return out, nil
+		}
+		after = next
+	}
+}
+
+// reviewThreadsPage reads the page of review threads after the cursor after (nil for the first page) and returns its
+// threads and the cursor of the next page, nil when it is the last.
+func (c *Client) reviewThreadsPage(
+	ctx context.Context, owner, name string, number int, after *string,
+) ([]ReviewThread, *string, error) {
 	request := map[string]any{
 		"query":     reviewThreadsQuery,
-		"variables": map[string]any{"owner": owner, "name": name, "number": number},
+		"variables": map[string]any{"owner": owner, "name": name, "number": number, "after": after},
 	}
 	var wire reviewThreadsWire
 	if _, err := c.send(ctx, http.MethodPost, c.base()+"/graphql", request, &wire); err != nil {
-		return nil, fmt.Errorf("read review threads of PR #%d in %s: %w", number, repo, err)
+		return nil, nil, err
 	}
 	if len(wire.Errors) > 0 {
 		messages := make([]string, 0, len(wire.Errors))
 		for _, e := range wire.Errors {
 			messages = append(messages, e.Message)
 		}
-		return nil, fmt.Errorf("read review threads of PR #%d in %s: GraphQL: %s", number, repo,
-			strings.Join(messages, "; "))
+		return nil, nil, fmt.Errorf("GraphQL: %s", strings.Join(messages, "; "))
 	}
 	if wire.Data.Repository == nil || wire.Data.Repository.PullRequest == nil {
-		return nil, fmt.Errorf("read review threads of PR #%d in %s: %w", number, repo, errNoPullRequest)
+		return nil, nil, errNoPullRequest
 	}
 	threads := wire.Data.Repository.PullRequest.ReviewThreads
-	if threads.PageInfo.HasNextPage {
-		return nil, fmt.Errorf("read review threads of PR #%d in %s: more than 100 review threads", number, repo)
-	}
 	out := make([]ReviewThread, 0, len(threads.Nodes))
 	for _, n := range threads.Nodes {
 		thread := ReviewThread{ID: n.ID, Path: n.Path, Resolved: n.IsResolved}
@@ -285,7 +306,13 @@ func (c *Client) ReviewThreads(ctx context.Context, repo string, number int) ([]
 		}
 		out = append(out, thread)
 	}
-	return out, nil
+	if !threads.PageInfo.HasNextPage {
+		return out, nil, nil
+	}
+	if threads.PageInfo.EndCursor == "" {
+		return nil, nil, errors.New("GitHub says more review threads follow but gives no cursor to them")
+	}
+	return out, &threads.PageInfo.EndCursor, nil
 }
 
 const replyToReviewThreadMutation = `mutation($thread: ID!, $body: String!) {
