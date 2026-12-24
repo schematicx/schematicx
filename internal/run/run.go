@@ -366,6 +366,13 @@ type QueuedResume struct {
 	Note string
 }
 
+// EarlierSession is the claude session of a work item's latest done run at a station on an earlier visit, and the
+// issue text that run started with.
+type EarlierSession struct {
+	Session string
+	Issue   IssueText
+}
+
 // IssueText is an issue's title and body.
 type IssueText struct {
 	Title string

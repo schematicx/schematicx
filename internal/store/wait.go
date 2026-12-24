@@ -210,6 +210,27 @@ func (s *Store) QueuedResume(ctx context.Context, letter string, number int) (ru
 	}, nil
 }
 
+// EarlierSession returns the claude session of the work item letter-number's latest done main-line run at station that
+// has one, with the title and body of that run's issue entry. It answers false when there is none, or when the work
+// item's latest started main-line run is at station, as a Retry of the visit's own run is.
+func (s *Store) EarlierSession(ctx context.Context, letter string, number int, station string) (
+	run.EarlierSession, bool, error,
+) {
+	row, err := New(s.reader).EarlierVisitSession(ctx, EarlierVisitSessionParams{
+		Letter: workitem.NormalLetter(letter), Number: int64(number), Station: station,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return run.EarlierSession{}, false, nil
+	}
+	if err != nil {
+		return run.EarlierSession{}, false, fmt.Errorf("read earlier session of %s at %s: %w",
+			workitem.Ref(letter, number), station, err)
+	}
+	return run.EarlierSession{
+		Session: row.SessionID, Issue: run.IssueText{Title: row.IssueTitle, Body: row.IssueBody},
+	}, true, nil
+}
+
 func moveToWaitStation(ctx context.Context, q *Queries, runID int64, station string, wait run.WaitStation) (
 	*run.Move, int64, error,
 ) {

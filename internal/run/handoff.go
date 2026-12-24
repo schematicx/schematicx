@@ -3,6 +3,9 @@ package run
 import (
 	"fmt"
 	"strings"
+
+	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // newHandoff is what a work item's earlier agents, in start order, hand to its next agent: the latest done agent's
@@ -46,4 +49,19 @@ func handoffBlock(h HandoffData) string {
 	}
 	b.WriteString("</handoff>")
 	return b.String()
+}
+
+// returnPrompt is the prompt of the turn that resumes a context: resume station's earlier session when w comes back to
+// it: what happened since, w's issue when it differs from earlier, the issue text that session started with, and the
+// finish section. The station's prompt is in the session already.
+func returnPrompt(station definition.Station, w workitem.WorkItem, earlier IssueText, handoff *HandoffData) string {
+	prompt := "The work item is back at this station. You worked on it here before; your session goes on from " +
+		"there, in a fresh checkout of the branch's current head.\n\n"
+	if handoff != nil {
+		prompt += handoffBlock(*handoff) + "\n\n"
+	}
+	if w.Title != earlier.Title || w.Body != earlier.Body {
+		prompt += "The issue changed since then. It now reads:\n\n" + issueBlock(w)
+	}
+	return prompt + finishSection(station)
 }

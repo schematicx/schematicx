@@ -385,3 +385,18 @@ JOIN runs s ON s.parent_run_id IS NOT NULL AND s.work_item_id = agent.work_item_
 WHERE agent.id = (SELECT MAX(r.id) FROM runs r WHERE r.work_item_id = agent.work_item_id AND r.parent_run_id IS NULL)
     AND s.collected = 0 AND s.status NOT IN ('done', 'failed')
 ORDER BY s.id;
+
+-- name: EarlierVisitSession :one
+SELECT r.session_id,
+    CAST(COALESCE((SELECT json_extract(e.data, '$.title') FROM run_entries e
+        WHERE e.run_id = r.id AND e.kind = 'issue' ORDER BY e.seq LIMIT 1), '') AS TEXT) AS issue_title,
+    CAST(COALESCE((SELECT json_extract(e.data, '$.body') FROM run_entries e
+        WHERE e.run_id = r.id AND e.kind = 'issue' ORDER BY e.seq LIMIT 1), '') AS TEXT) AS issue_body
+FROM runs r
+JOIN work_items w ON w.id = r.work_item_id
+WHERE w.letter = sqlc.arg(letter) AND w.number = sqlc.arg(number) AND r.station = sqlc.arg(station)
+    AND r.parent_run_id IS NULL AND r.status = 'done' AND r.session_id != ''
+    AND COALESCE((SELECT p.station FROM runs p
+        WHERE p.work_item_id = r.work_item_id AND p.parent_run_id IS NULL AND p.status != 'queued'
+        ORDER BY p.id DESC LIMIT 1), '') != sqlc.arg(station)
+ORDER BY r.id DESC LIMIT 1;
