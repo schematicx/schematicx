@@ -198,7 +198,7 @@ describe("spawned agents in the timeline", () => {
     expect(rows.map((r) => `${r.station}${r.agent}`)).toEqual(["plan1", "review1", "build1", "coder1"]);
   });
 
-  it("Given Build spawned a Coder When labelling Then the spawn reads Coder · <task> from Build, indented, and Build is not", () => {
+  it("Given Build spawned a Coder When labelling Then the spawn is named Coder with its task, hangs one step in from Build, and Build is not", () => {
     // Given
     const t = ticket([entry("build", 1, 5, "running"), spawned("coder", 1, 6, "Round\u0000 credits")]);
 
@@ -206,10 +206,67 @@ describe("spawned agents in the timeline", () => {
     const rows = timelineOf(t, 0, STATIONS).rows;
 
     // Then
-    expect(rows.map((r) => [r.label, r.from, r.spawned])).toEqual([
-      ["Build", undefined, false],
-      ["Coder · Round credits", "Build", true],
+    expect(rows.map((r) => [r.name, r.task, r.from, r.depth])).toEqual([
+      ["Build", undefined, undefined, 0],
+      ["Coder", "Round credits", "Build", 1],
     ]);
+  });
+
+  it("Given a Coder spawned by a Coder that Build spawned When ordering Then the inner Coder has depth 2", () => {
+    // Given
+    const inner: AgentView = { ...entry("coder", 2, 7), state: "running", parent: { station: "coder", number: 1 }, title: "Inner" };
+    const t = ticket([entry("build", 1, 5, "running"), spawned("coder", 1, 6, "Outer"), inner]);
+
+    // When
+    const rows = timelineOf(t, 0, STATIONS).rows;
+
+    // Then
+    expect(rows.map((r) => `${r.station}${r.agent}:${r.depth}`)).toEqual(["build1:0", "coder1:1", "coder2:2"]);
+  });
+
+  it("Given Plan spawned one agent and Build spawned two When counting Then each spawner shows its own spawned count", () => {
+    // Given
+    const fromPlan: AgentView = { ...entry("coder", 1, 2), parent: { station: "plan", number: 1 }, title: "Look" };
+    const t = ticket([entry("plan", 1, 1), fromPlan, entry("build", 1, 5, "running"), spawned("coder", 2, 6, "One"), spawned("coder", 3, 7, "Two")]);
+
+    // When
+    const rows = timelineOf(t, 0, STATIONS).rows;
+
+    // Then
+    expect(rows.map((r) => `${r.station}${r.agent}:${r.spawnedCount}`)).toEqual(["plan1:1", "coder1:0", "build1:2", "coder2:0", "coder3:0"]);
+  });
+
+  it("Given Build spawned a running and a queued Coder When counting Then the queued one counts toward Build's spawned count", () => {
+    // Given
+    const t = ticket([entry("build", 1, 5, "running"), spawned("coder", 1, 6, "Now"), spawned("coder", 2, 7, "Later", "queued")]);
+
+    // When
+    const build = timelineOf(t, 0, STATIONS).rows.find((r) => r.station === "build");
+
+    // Then
+    expect(build?.spawnedCount).toBe(2);
+  });
+
+  it("Given a spawned Coder whose spawner is not listed When ordering Then it is a depth-0 row of its own", () => {
+    // Given
+    const t = ticket([entry("plan", 1, 1), spawned("coder", 1, 6, "Orphan")]);
+
+    // When
+    const rows = timelineOf(t, 0, STATIONS).rows;
+
+    // Then
+    expect(rows.map((r) => `${r.station}${r.agent}:${r.depth}`)).toEqual(["plan1:0", "coder1:0"]);
+  });
+
+  it("Given Build spawned two Coders When counting the visits Then only the own agents count", () => {
+    // Given
+    const t = ticket([entry("plan", 1, 1), entry("build", 1, 5, "running"), spawned("coder", 1, 6, "One"), spawned("coder", 2, 7, "Two")]);
+
+    // When
+    const timeline = timelineOf(t, 0, STATIONS);
+
+    // Then
+    expect(timeline.count).toBe(2);
   });
 
   it("Given two Coder spawns and no own Coder agent When labelling Then neither row carries a number and no label reads Implementer", () => {

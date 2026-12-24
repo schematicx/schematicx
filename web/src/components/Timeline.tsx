@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useState, type CSSProperties } from "react";
 import { stationSlug } from "../lib/building";
 import { cleanText, clockTime } from "../lib/text";
 import { collapsed, timelineOf, visibleRows, type TimelineRow } from "../lib/timeline";
@@ -16,6 +16,14 @@ interface Props {
 
 type IconKind = "done" | "run" | "need" | "fail" | "queued" | "final" | "pastfail";
 interface RailEnds {
+  top: boolean;
+  bottom: boolean;
+  /** Spawned rows: how far in the icon sits, and the branch lines that pass the row, by level (1 is the first branch). */
+  depth?: number;
+  branches?: Branch[];
+}
+interface Branch {
+  level: number;
   top: boolean;
   bottom: boolean;
 }
@@ -42,14 +50,43 @@ function Icon({ kind }: { kind: IconKind }) {
   );
 }
 
-function Rail({ kind, top, bottom }: RailEnds & { kind: IconKind }) {
+// The main line runs at the rail's left; a spawned agent's icon sits one step (22px) in per depth, joined to the line
+// it hangs from by an elbow, like the Issues tree.
+function Rail({ kind, top, bottom, depth = 0, branches = [] }: RailEnds & { kind: IconKind }) {
+  const stepped: CSSProperties & { "--depth": number } = { "--depth": depth };
   return (
-    <span className="tl-rail" aria-hidden="true">
+    <span className="tl-rail" style={depth > 0 ? stepped : undefined} aria-hidden="true">
       {top && <span className="tl-seg top" />}
+      {branches.map((b) => (
+        <Fragment key={b.level}>
+          {b.top && <span className="tl-seg top" style={{ left: 7 + 22 * b.level }} />}
+          {b.bottom && <span className="tl-seg bottom" style={{ left: 7 + 22 * b.level }} />}
+        </Fragment>
+      ))}
+      {depth > 0 && <span className="tl-elbow" />}
       <Icon kind={kind} />
       {bottom && <span className="tl-seg bottom" />}
     </span>
   );
+}
+
+// The branch lines at row i. Level 0 is the main line (the rail's own top and bottom); level L ≥ 1 runs down from a
+// depth-L agent's icon to the last agent it spawned. A depth-d row hangs from level d − 1 and passes the lines above it.
+function branchesAt(rows: TimelineRow[], i: number): Branch[] {
+  const below = (level: number) => {
+    for (let j = i + 1; j < rows.length; j++) {
+      const depth = rows[j]!.depth;
+      if (depth <= level) return false;
+      if (depth === level + 1) return true;
+    }
+    return false;
+  };
+  const d = rows[i]!.depth;
+  const out: Branch[] = [];
+  for (let level = 1; level < d - 1; level++) if (below(level)) out.push({ level, top: true, bottom: true });
+  if (d >= 2) out.push({ level: d - 1, top: true, bottom: below(d - 1) });
+  if (d >= 1 && rows[i + 1]?.depth === d + 1) out.push({ level: d, top: false, bottom: true });
+  return out;
 }
 
 // Re-renders every second while a run is going, so its elapsed time counts up.
@@ -75,6 +112,7 @@ export function Timeline({ workItem, stations, expanded, onExpand, onOpenStation
   };
 
   const item = (row: TimelineRow, rail: RailEnds) => {
+    const failed = row.pastFailure || (row.state === "failed" && row.spawned);
     const title = cleanText(row.label);
     const kind = row.pastFailure ? "pastfail" : ICON_CLASS[row.state];
     return (
@@ -89,10 +127,12 @@ export function Timeline({ workItem, stations, expanded, onExpand, onOpenStation
         <span className="tl-when">{clockTime(row.startedAt)}</span>
         <Rail kind={kind} {...rail} />
         <span className="tl-name">
-          {title}
+          <span className="tl-station">{row.name}</span>
+          {row.task !== undefined && <span className="tl-task">{row.task}</span>}
           {row.from !== undefined && <span className="tl-from">← {cleanText(row.from)}</span>}
+          {row.spawnedCount > 0 && <span className="tl-spawned">spawned {row.spawnedCount}</span>}
         </span>
-        <span className={`tl-dur${row.pastFailure ? " failed" : ""}`}>{row.pastFailure ? `failed · ${row.duration}` : row.duration}</span>
+        <span className={`tl-dur${failed ? " failed" : ""}`}>{failed ? `${row.duration} · failed` : row.duration}</span>
       </button>
     );
   };
@@ -115,7 +155,7 @@ export function Timeline({ workItem, stations, expanded, onExpand, onOpenStation
       top: i > 0 && !(hidden > 0 && i === rendered.length - tail),
       bottom: i < rendered.length - 1 && !(hidden > 0 && i === head - 1),
     };
-    return entry === "done" ? doneRow(rail) : item(entry, rail);
+    return entry === "done" ? doneRow(rail) : item(entry, { ...rail, depth: entry.depth, branches: branchesAt(timeline.rows, i) });
   });
 
   return (
