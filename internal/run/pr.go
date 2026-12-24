@@ -406,12 +406,19 @@ func callReadPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	if err != nil {
 		return refused("read_pr could not read GitHub: " + firstLine(err.Error(), err)), nil
 	}
+	ownLogin := s.currentLogin(ctx)
+	shown, leftReviews := latestReviews(reviews, ownLogin, s.runner.trusted)
+	// A listed login may be the token's own, so while the token's login is unknown its own review could be shown.
+	if ownLogin == "" && len(shown) > 0 {
+		return refused("read_pr could not read the token's GitHub login, so it cannot leave out the factory's own " +
+			"reviews; call read_pr again."), nil
+	}
 	// A canceled call stores no head: its agent never gets this diff, so a pass must not be for its head.
 	if err := s.runner.Store.SetReadHead(ctx, s.run.ID, before.HeadSHA); err != nil {
 		return ToolResult{}, err
 	}
 	reading := prReading(diff, threads, reviewsReading{
-		reviews: reviews, head: before.HeadSHA, ownLogin: s.currentLogin(ctx),
+		shown: shown, left: leftReviews, head: before.HeadSHA,
 	}, s.runner.trusted)
 	return ToolResult{Text: "Head commit: " + before.HeadSHA + "\n" + reading}, nil
 }
@@ -782,54 +789,64 @@ func (r *Runner) trusted(login string) bool {
 	return r.Trust != nil && r.Trust.Trusted(login)
 }
 
-// prReading answers diff, the trusted comments of threads and the trusted reviews' texts inside tags, escaping their
-// text so it cannot close them.
+// prReading answers diff, the trusted comments of threads and the reviews' texts inside tags, escaping their text so
+// it cannot close them.
 func prReading(diff string, threads []github.ReviewThread, reviews reviewsReading, trusted func(string) bool) string {
 	var b strings.Builder
 	b.WriteString("<pr_diff>\n")
 	b.WriteString(tagEscaper.Replace(diff))
 	b.WriteString("\n</pr_diff>\n")
 	left := writeReviewThreads(&b, threads, trusted)
-	leftReviews := writeReviews(&b, reviews, trusted)
+	writeReviews(&b, reviews)
 	fmt.Fprintf(&b, "%d %s by untrusted logins left out.\n", left, plural(left, "comment", "comments"))
-	fmt.Fprintf(&b, "%d %s by untrusted logins left out.", leftReviews, plural(leftReviews, "review", "reviews"))
+	fmt.Fprintf(&b, "%d %s by untrusted logins left out.", reviews.left, plural(reviews.left, "review", "reviews"))
 	return b.String()
 }
 
-// reviewsReading is a PR's reviews, oldest first, read at the PR's head by the token whose login is ownLogin.
+// reviewsReading is the reviews read_pr shows of a PR whose head is head, and how many it left out as untrusted.
 type reviewsReading struct {
-	reviews  []github.Review
-	head     string
-	ownLogin string
+	shown []github.Review
+	head  string
+	left  int
 }
 
-// writeReviews writes, inside a reviews tag, each trusted author's latest review with a text, leaving out the token's
-// own, and returns how many authors' reviews it left out as untrusted.
-func writeReviews(b *strings.Builder, r reviewsReading, trusted func(string) bool) int {
+// latestReviews answers, of reviews oldest first, each trusted author's latest review with a text, in the order the
+// authors first gave one, leaving out ownLogin's, and how many reviews with a text it left out as untrusted. Logins are
+// compared ignoring case, as GitHub does.
+func latestReviews(reviews []github.Review, ownLogin string, trusted func(string) bool) ([]github.Review, int) {
 	var authors []string
 	latest := map[string]github.Review{}
-	for _, review := range r.reviews {
+	left := 0
+	for _, review := range reviews {
 		if strings.TrimSpace(review.Body) == "" {
 			continue
 		}
-		if r.ownLogin != "" && strings.EqualFold(review.Author, r.ownLogin) {
+		if ownLogin != "" && strings.EqualFold(review.Author, ownLogin) {
 			continue
 		}
-		if _, seen := latest[review.Author]; !seen {
-			authors = append(authors, review.Author)
-		}
-		latest[review.Author] = review
-	}
-	b.WriteString("<reviews>\n")
-	left := 0
-	for _, author := range authors {
-		if !trusted(author) {
+		if !trusted(review.Author) {
 			left++
 			continue
 		}
-		review := latest[author]
+		key := strings.ToLower(review.Author)
+		if _, seen := latest[key]; !seen {
+			authors = append(authors, key)
+		}
+		latest[key] = review
+	}
+	shown := make([]github.Review, 0, len(authors))
+	for _, key := range authors {
+		shown = append(shown, latest[key])
+	}
+	return shown, left
+}
+
+// writeReviews writes r's shown reviews inside a reviews tag, escaping their text so it cannot close the tags.
+func writeReviews(b *strings.Builder, r reviewsReading) {
+	b.WriteString("<reviews>\n")
+	for _, review := range r.shown {
 		fmt.Fprintf(b, "<review author=\"%s\" state=\"%s\" commit=\"%s\" on_head=\"%t\"",
-			attrEscaper.Replace(author), attrEscaper.Replace(strings.ToLower(review.State)),
+			attrEscaper.Replace(review.Author), attrEscaper.Replace(strings.ToLower(review.State)),
 			attrEscaper.Replace(review.CommitID), review.CommitID == r.head)
 		body, cut := cutReviewText(review.Body)
 		if cut > 0 {
@@ -838,7 +855,6 @@ func writeReviews(b *strings.Builder, r reviewsReading, trusted func(string) boo
 		fmt.Fprintf(b, ">\n%s\n</review>\n", tagEscaper.Replace(body))
 	}
 	b.WriteString("</reviews>\n")
-	return left
 }
 
 // maxReviewText is how many characters of a review's text read_pr shows, so a long report cannot crowd out the diff.
