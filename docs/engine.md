@@ -509,7 +509,8 @@ the station `fresh` or moves it to another provider starts it fresh as well. The
   when it differs from the prompt the session last got or that one is unknown, as for a run from before the engine
   stored it; otherwise the `prompt` is left out, as the session holds it already. A main-line run that starts its
   agent fresh or as a return visit stores the station's prompt then, so a later visit compares with the prompt the
-  session last got; a run that resumes a held run's session after its wait keeps the prompt that run stored;
+  session last got; a run that resumes a held run's session after its wait keeps the prompt that run stored, and one
+  that has no session to resume, as a codex exec for a reply when the earlier turn named no thread, stores it as unknown;
 - works in a fresh worktree at `<home>/worktrees/<ref>`, checked out at the branch's current head, so commits made after
   its earlier visit are there; the path is the same on every visit, as claude keeps its sessions per working directory;
 - gets a new MCP token and the station's `time_limit` afresh, and its run counts only its own tokens;

@@ -77,6 +77,8 @@ type Store interface {
 	SetIssueText(ctx context.Context, letter string, number int, text IssueText, history *workitem.HistoryEntry) error
 	// SetRunStationPrompt stores prompt as the station prompt run runID's agent was given or its session already held.
 	SetRunStationPrompt(ctx context.Context, runID int64, prompt string) error
+	// ForgetRunStationPrompt marks the station prompt run runID's session holds as unknown.
+	ForgetRunStationPrompt(ctx context.Context, runID int64) error
 	// AddWorkItemHistory adds h to the history of the work item letter-number.
 	AddWorkItemHistory(ctx context.Context, letter string, number int, h workitem.HistoryEntry) error
 	// StartRun starts the work item's queued run, or a new one when it has none, with first and more as its first
@@ -852,10 +854,7 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agen
 		if hasHandoff {
 			handoff = &data
 		}
-		return runID, agentStart{returning: &returnVisit{
-			session: returning.Session, provider: returning.Provider, issue: returning.Issue, handoff: handoff,
-			prompt: returning.Prompt, promptKnown: returning.PromptKnown,
-		}}, nil
+		return runID, agentStart{returning: &returnVisit{earlier: *returning, handoff: handoff}}, nil
 	case hasHandoff:
 		return runID, agentStart{handoff: &data, thread: resume.Session, note: resume.Note}, nil
 	}
@@ -890,11 +889,11 @@ type returningSession struct {
 // since v was chosen made station context: fresh or moved it to another provider. Its prompts are built from station,
 // the same snapshot the run executes with.
 func returnStart(station definition.Station, w workitem.WorkItem, v returnVisit) agentStart {
-	if station.Context != "resume" || station.RunsOn() != v.provider {
+	if station.Context != "resume" || station.RunsOn() != v.earlier.Provider {
 		return agentStart{handoff: v.handoff}
 	}
 	return agentStart{resume: &resumeTurn{
-		session: v.session, prompt: returnPrompt(station, w, v.earlierInstructions(), v.handoff),
+		session: v.earlier.Session, prompt: returnPrompt(station, w, v.earlier.EarlierSession, v.handoff),
 		fallback: freshPrompt(station, w, v.handoff, ""),
 	}}
 }
@@ -1112,19 +1111,23 @@ type agentStart struct {
 	note string
 }
 
-// returnVisit is the earlier session a return visit chose on provider, the issue that session last read, the station
-// prompt it last got when promptKnown, and the visit's handoff.
+// returnVisit is the earlier session a return visit chose and the visit's handoff.
 type returnVisit struct {
-	session     string
-	provider    string
-	issue       IssueText
-	prompt      string
-	promptKnown bool
-	handoff     *HandoffData
+	earlier returningSession
+	handoff *HandoffData
 }
 
-func (v returnVisit) earlierInstructions() earlierInstructions {
-	return earlierInstructions{issue: v.issue, prompt: v.prompt, promptKnown: v.promptKnown}
+// storeStationPrompt stores what station prompt the session of main-line run runID holds once its turn starts as
+// resume says. A fresh start, a return visit's prompt and its fallback give it prompt; a plain resume of a session
+// keeps what the run stored; one without a session to resume begins a session that never got the station prompt.
+func (r *Runner) storeStationPrompt(ctx context.Context, runID int64, resume *resumeTurn, prompt string) error {
+	switch {
+	case resume == nil || resume.fallback != "":
+		return r.Store.SetRunStationPrompt(ctx, runID, prompt)
+	case resume.session == "":
+		return r.Store.ForgetRunStationPrompt(ctx, runID)
+	}
+	return nil
 }
 
 // resumeTurn resumes claude's session with prompt, adding to usage, the tokens the run used so far. inPlace goes on
@@ -1256,10 +1259,8 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			t.session.stored = session != ""
 		}
 	}
-	// A plain resume goes on with a session whose prompt this run never saw; a return visit's prompt or fallback gives
-	// the session the current prompt when it lacked it.
-	if start.spawn == nil && (start.resume == nil || start.resume.fallback != "") {
-		if err := r.Store.SetRunStationPrompt(storeCtx, runID, station.Prompt); err != nil {
+	if start.spawn == nil {
+		if err := r.storeStationPrompt(storeCtx, runID, start.resume, station.Prompt); err != nil {
 			return "", nil, err
 		}
 	}

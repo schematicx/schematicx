@@ -307,6 +307,18 @@ func (q *Queries) EndWorkItemForRun(ctx context.Context, id int64) error {
 	return err
 }
 
+const forgetRunStationPrompt = `-- name: ForgetRunStationPrompt :execrows
+UPDATE runs SET station_prompt = NULL WHERE id = ?
+`
+
+func (q *Queries) ForgetRunStationPrompt(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, forgetRunStationPrompt, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getWorkItemByRef = `-- name: GetWorkItemByRef :one
 SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made, pr_number, pr_url, wait_for, wait_next, wait_outcome, wait_run_id, scheduled_by, ended, origin_factory, origin_station, start_station, pr_title, pr_additions, pr_deletions FROM work_items WHERE letter = ? AND number = ?
 `

@@ -93,6 +93,9 @@ UPDATE runs SET provider = ?, model = ? WHERE id = ?;
 -- name: SetRunStationPrompt :execrows
 UPDATE runs SET station_prompt = ? WHERE id = ?;
 
+-- name: ForgetRunStationPrompt :execrows
+UPDATE runs SET station_prompt = NULL WHERE id = ?;
+
 -- name: ListRunningRuns :many
 SELECT runs.id, work_items.letter, work_items.number, work_items.repo,
     CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id FROM runs
