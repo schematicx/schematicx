@@ -28,6 +28,8 @@ const EVENT_VERBS = {
 
 const ISSUE_UPDATED_TEXT = "Issue text updated from GitHub";
 
+const SESSION_NOT_RESUMED_TEXT = "Could not resume the last session; started a fresh one";
+
 const SUBISSUE_VERBS = {
   planned: "Planned",
   started: "Started",
@@ -101,6 +103,8 @@ function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): Cha
       const text =
         entry.event === "issue_updated"
           ? ISSUE_UPDATED_TEXT
+          : entry.event === "session_not_resumed"
+            ? SESSION_NOT_RESUMED_TEXT
           : entry.event === "skipped"
             ? skippedText(entry.station ?? "the station")
             : `${EVENT_VERBS[entry.event]} ${entry.pr === undefined ? "the PR" : `PR #${entry.pr}`}`;

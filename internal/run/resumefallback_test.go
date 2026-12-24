@@ -1,0 +1,144 @@
+package run_test
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/schematicx/schematicx/internal/run"
+)
+
+// refusesResume is a fake claude start that, given --resume, exits 1 as claude does for a session it no longer has,
+// and otherwise runs then.
+func refusesResume(then string) string {
+	return `if [ -n "$resume" ]; then
+  echo "No conversation found with session ID: $resume" >&2
+  exit 1
+fi
+` + then
+}
+
+// runEvents are the events of the event entries of run runID.
+func runEvents(t *testing.T, f fixture, runID int64) []string {
+	t.Helper()
+	entries, err := f.store.RunEntries(t.Context(), runID)
+	if err != nil {
+		t.Fatalf("entries of run %d: %v", runID, err)
+	}
+	var events []string
+	for _, e := range entries {
+		if e.Kind != run.KindEvent {
+			continue
+		}
+		var data run.EventData
+		if err := json.Unmarshal(e.Data, &data); err != nil {
+			t.Fatalf("event entry %s: %v", e.Data, err)
+		}
+		events = append(events, data.Event)
+	}
+	return events
+}
+
+// secondBuildRun is G-1's second run at build.
+func secondBuildRun(t *testing.T, f fixture) run.Run {
+	t.Helper()
+	runs, err := f.store.Runs(t.Context(), "G", 1)
+	if err != nil {
+		t.Fatalf("runs of G-1: %v", err)
+	}
+	for _, r := range runs {
+		if r.Station == "build" && r.Number == 2 {
+			return r
+		}
+	}
+	t.Fatalf("G-1 has no second build run in %+v", runs)
+	return run.Run{}
+}
+
+func TestRunOnce_AReturnVisitWhoseSessionIsGoneStartsAFreshSessionWithTheFullPrompt(t *testing.T) {
+	// Given G-1 at a context: resume build station whose review sends it back once, and a claude that refuses to
+	// resume the second build's stored session but finishes in a fresh one
+	f := newFixture(t, "")
+	buildAndReview(t, f, "resume")
+	starts := recordedClaude(t, "finish_ok", finishWith("changes"), refusesResume("finish_ok"), refusesResume("finish_ok"),
+		finishWith("pass"))
+
+	// When the runner runs once
+	runOnce(t, f.runner)
+
+	// Then the second build ends done after a second claude call without --resume and with the full prompt, and its
+	// history holds the fallback event
+	got := starts()
+	if len(got) != 5 {
+		t.Fatalf("claude started %d times, want 5", len(got))
+	}
+	if got[2].resume != recordedSession {
+		t.Errorf("second build's first --resume = %q, want %q", got[2].resume, recordedSession)
+	}
+	fallback := got[3]
+	if fallback.resume != "" {
+		t.Errorf("fallback's --resume = %q, want none", fallback.resume)
+	}
+	for _, want := range []string{"At station build.", "# Label the button", "<handoff>", "## How to finish"} {
+		if !strings.Contains(fallback.prompt, want) {
+			t.Errorf("fallback's prompt lacks %q:\n%s", want, fallback.prompt)
+		}
+	}
+	build := secondBuildRun(t, f)
+	if build.Status != run.Done {
+		t.Errorf("second build = %s (%q), want done", build.Status, build.FailureReason)
+	}
+	if events := runEvents(t, f, build.ID); !slices.Contains(events, run.EventSessionNotResumed) {
+		t.Errorf("second build's events = %v, want one %s", events, run.EventSessionNotResumed)
+	}
+}
+
+func TestRunOnce_FailsAReturnVisitWhoseFreshFallbackAlsoFailsWithoutAThirdCall(t *testing.T) {
+	// Given G-1 at a context: resume build station whose review sends it back once, and a claude that refuses to
+	// resume the second build's session and then fails the fresh one
+	f := newFixture(t, "")
+	buildAndReview(t, f, "resume")
+	starts := recordedClaude(t, "finish_ok", finishWith("changes"), refusesResume("finish_ok"),
+		"echo 'Out of credit' >&2\nexit 1", "finish_ok")
+
+	// When the runner runs once
+	runOnce(t, f.runner)
+
+	// Then the second build failed with the fresh turn's reason after two calls of claude
+	if got := starts(); len(got) != 4 {
+		t.Fatalf("claude started %d times, want 4", len(got))
+	}
+	build := secondBuildRun(t, f)
+	if build.Status != run.Failed || build.FailureReason != "Out of credit" {
+		t.Errorf("second build = %s (%q), want failed with Out of credit", build.Status, build.FailureReason)
+	}
+}
+
+func TestReply_FailsAsBeforeWhenClaudeRefusesTheParkedSession(t *testing.T) {
+	// Given G-1's agent asked the person and waits, and a claude that refuses to resume its session
+	f := newFixture(t, "")
+	withAskPerson(f)
+	calls := filepath.Join(t.TempDir(), "calls")
+	stream := testdataPath(t, "success.jsonl")
+	fakeClaudeScript(t, "echo call >> '"+calls+"'\n"+refusesResume(`sed -n 1p '`+stream+`'
+tool ask_person '{"question":"Which colour?"}'
+sed -n 3p '`+stream+`'`))
+	parkG1(t, f)
+
+	// When the person replies and the runner runs once
+	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue", nil); err != nil {
+		t.Fatalf("Reply: %v", err)
+	}
+	runOnce(t, f.runner)
+
+	// Then the run failed with claude's error and claude was not started fresh
+	if d := detail(t, f.store); d.Run.Status != run.Failed ||
+		!strings.HasPrefix(d.Run.FailureReason, "No conversation found with session ID:") {
+		t.Errorf("G-1 run = %s (%q), want failed with claude's error", d.Run.Status, d.Run.FailureReason)
+	}
+	if got := strings.Count(readFile(t, calls), "call"); got != 2 {
+		t.Errorf("claude started %d times, want 2", got)
+	}
+}

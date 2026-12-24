@@ -850,8 +850,10 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agen
 			handoff = &data
 		}
 		_, station, _ := r.findStation(w.Factory, w.Station)
-		prompt := returnPrompt(station, w, returning.Issue, handoff)
-		return runID, agentStart{resume: &resumeTurn{session: returning.Session, prompt: prompt}}, nil
+		return runID, agentStart{resume: &resumeTurn{
+			session: returning.Session, prompt: returnPrompt(station, w, returning.Issue, handoff),
+			fallback: freshPrompt(station, w, handoff, ""),
+		}}, nil
 	case hasHandoff:
 		return runID, agentStart{handoff: &data, thread: resume.Session, note: resume.Note}, nil
 	}
@@ -1085,12 +1087,14 @@ type agentStart struct {
 }
 
 // resumeTurn resumes claude's session with prompt, adding to usage, the tokens the run used so far. inPlace goes on
-// in the worktree the run's earlier turn left, as a waiting run does; else the turn gets a fresh worktree.
+// in the worktree the run's earlier turn left, as a waiting run does; else the turn gets a fresh worktree. A fallback
+// other than "" is the prompt of a fresh session the run starts instead when claude cannot resume session.
 type resumeTurn struct {
-	session string
-	prompt  string
-	usage   Usage
-	inPlace bool
+	session  string
+	prompt   string
+	usage    Usage
+	inPlace  bool
+	fallback string
 }
 
 // runAgent runs claude for w in a fresh worktree, or in the waiting run's own one when resuming it, and stores its
@@ -1203,14 +1207,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	case start.spawn != nil:
 		prompt = spawnedPrompt(station, *start.spawn)
 	default:
-		prompt = station.Prompt + "\n\n" + issueBlock(w)
-		if start.handoff != nil {
-			prompt += handoffBlock(*start.handoff) + "\n\n"
-		}
-		if start.note != "" {
-			prompt += "A person's note on this retry: " + start.note + "\n\n"
-		}
-		prompt += finishSection(station)
+		prompt = freshPrompt(station, w, start.handoff, start.note)
 		if provider == definition.ProviderCodex {
 			session = start.thread
 			t.session.stored = session != ""
@@ -1229,10 +1226,11 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		}
 	}
 	var total Usage
+	var fallback string
 	if start.resume != nil {
-		total = start.resume.usage
+		total, fallback = start.resume.usage, start.resume.fallback
 	}
-	for reminded := false; ; reminded = true {
+	for reminded := false; ; {
 		end, err := r.runTurn(ctx, procCtx, t, args, &total)
 		if err != nil {
 			return "", nil, err
@@ -1253,6 +1251,29 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			return why, nil, nil
 		}
 		_, sawResult := end.parser.Result()
+		if fallback != "" && end.waitErr != nil && !sawResult && end.parser.SessionID() == "" &&
+			end.parser.ResultError() == "" && !errors.Is(context.Cause(runCtx), errTimeLimit) {
+			log.Warn("could not resume the station's last session; starting a fresh one", "session", session,
+				"reason", exitReason(end.stderr, end.waitErr))
+			at := r.now()
+			event, err := NewEntry(KindEvent, EventData{Event: EventSessionNotResumed, At: formatTime(at)}, at)
+			if err != nil {
+				return "", nil, fmt.Errorf("fall back from session %s: %w", session, err)
+			}
+			if err := r.addRunEntry(storeCtx, runID, ref, event, t.agent); err != nil {
+				return "", nil, err
+			}
+			if station.IsReviewStation() {
+				if err := r.storeCheckoutHead(storeCtx, runID, worktree, log); err != nil {
+					return "", nil, err
+				}
+			}
+			prompt, session, fallback = fallback, "", ""
+			t.session.stored = false
+			args = claudeArgs(prompt, factory, station, mcpConfig)
+			continue
+		}
+		fallback = ""
 		switch {
 		case errors.Is(context.Cause(runCtx), errTimeLimit):
 			return "stopped at the time limit of " + formatLimit(limit), nil, nil
@@ -1291,6 +1312,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		default:
 			args = append(claudeArgs(finishReminder, factory, station, mcpConfig), "--resume", session)
 		}
+		reminded = true
 	}
 }
 

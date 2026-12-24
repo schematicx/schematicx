@@ -560,6 +560,18 @@ describe("event lines", () => {
     expect(lineTexts(entries)).toEqual([`Issue text updated from GitHub · ${clockTime(at)}`]);
   });
 
+  it("Given a session_not_resumed event When building Then it reads that a fresh session started", () => {
+    // Given
+    seq = 0;
+    const at = new Date(2026, 10, 2, 9, 5).getTime();
+
+    // When
+    const { entries } = transcriptOf([event("event", { kind: "session_not_resumed" }, at)]);
+
+    // Then
+    expect(lineTexts(entries)).toEqual([`Could not resume the last session; started a fresh one · ${clockTime(at)}`]);
+  });
+
   it("Given a skipped event for station review-altair When building Then it reads that the station was skipped", () => {
     // Given
     seq = 0;
