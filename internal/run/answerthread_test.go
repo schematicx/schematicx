@@ -158,7 +158,7 @@ func (g *answerThreadGitHub) reply(w http.ResponseWriter, threadID, body, author
 			if t.id == threadID {
 				thread := &g.threads[number][i]
 				thread.comments = append(thread.comments, map[string]any{
-					"id": "R", "author": map[string]any{"login": author}, "body": body,
+					"id": "R", "author": graphQLAuthor(author), "body": body,
 				})
 				g.replies = append(g.replies, answerReply{Thread: threadID, Body: body})
 				if g.afterReply != nil {

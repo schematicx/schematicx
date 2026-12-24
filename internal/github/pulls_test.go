@@ -244,11 +244,47 @@ func TestReviewThreads_AnswersTheThreadIDAndWhetherEachAuthorIsABot(t *testing.T
 		t.Fatal(err)
 	}
 	want := []github.ReviewThread{{ID: "PRRT_1", Path: "x.go", Line: 4, Comments: []github.ReviewComment{
-		{ID: "C1", Author: "coderabbitai", AuthorIsBot: true, Body: "Rename."},
+		{ID: "C1", Author: "coderabbitai[bot]", AuthorIsBot: true, Body: "Rename."},
 		{ID: "C2", Author: "alice", Body: "Done."},
 	}}}
 	if diff := cmp.Diff(want, threads); diff != "" {
 		t.Errorf("threads (-want +got):\n%s", diff)
+	}
+}
+
+func TestReviewThreads_AnswersEachAuthorByTheLoginRESTGives(t *testing.T) {
+	tests := []struct {
+		name   string
+		author string
+		want   string
+	}{
+		{name: "an app gets [bot]", author: `{"__typename":"Bot","login":"coderabbitai"}`, want: "coderabbitai[bot]"},
+		{name: "an app already named with [bot]", author: `{"__typename":"Bot","login":"x[bot]"}`, want: "x[bot]"},
+		{name: "an app named with [BOT]", author: `{"__typename":"Bot","login":"x[BOT]"}`, want: "x[BOT]"},
+		{name: "a user named like an app", author: `{"__typename":"User","login":"coderabbitai"}`, want: "coderabbitai"},
+		{name: "a deleted account", author: `null`, want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a fake GitHub whose one thread has a comment by the author as GraphQL names it
+			fake := &pullGitHub{answer: `{"data":{"repository":{"pullRequest":{"reviewThreads":{` +
+				`"pageInfo":{"hasNextPage":false},"nodes":[{"id":"PRRT_1","path":"x.go","line":4,` +
+				`"comments":{"nodes":[{"id":"C1","author":` + tt.author + `,"body":"Rename."}]}}]}}}}}`}
+			client := newPullClient(t, fake)
+
+			// When reading PR #12's review threads
+			threads, err := client.ReviewThreads(t.Context(), "acme/widgets", 12)
+			// Then the comment's author is the login REST gives
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(threads) != 1 || len(threads[0].Comments) != 1 {
+				t.Fatalf("threads = %+v, want one thread with one comment", threads)
+			}
+			if got := threads[0].Comments[0].Author; got != tt.want {
+				t.Errorf("author = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -269,7 +305,7 @@ func TestReviewThreads_ReadsTheFirstAndTheLastCommentsOfAThreadOfMoreThan100(t *
 		t.Fatal(err)
 	}
 	want := []github.ReviewThread{{ID: "PRRT_1", Path: "x.go", Line: 4, Skipped: 147, Comments: []github.ReviewComment{
-		{ID: "C1", Author: "coderabbitai", AuthorIsBot: true, Body: "Rename."},
+		{ID: "C1", Author: "coderabbitai[bot]", AuthorIsBot: true, Body: "Rename."},
 		{ID: "C149", Author: "alice", Body: "Still?"},
 		{ID: "C150", Author: "factory-bot", Body: "Done."},
 	}}}

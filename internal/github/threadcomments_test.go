@@ -49,6 +49,24 @@ func TestReviewThreadComments_ReadsEveryPageOfCommentsInOrder(t *testing.T) {
 	}
 }
 
+func TestReviewThreadComments_AnswersAnAppsCommentWithItsLoginAndBot(t *testing.T) {
+	// Given a fake GitHub whose thread PRRT_1 has one comment by the app coderabbitai, named without [bot]
+	fake := &pullGitHub{answer: `{"data":{"node":{"comments":{"pageInfo":{"hasNextPage":false},"nodes":[` +
+		`{"id":"C1","author":{"__typename":"Bot","login":"coderabbitai"},"body":"Rename."}]}}}}`}
+	client := newPullClient(t, fake)
+
+	// When reading PRRT_1's comments
+	comments, err := client.ReviewThreadComments(t.Context(), "PRRT_1")
+	// Then the comment's author is coderabbitai[bot], as REST names it
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []github.ReviewComment{{ID: "C1", Author: "coderabbitai[bot]", AuthorIsBot: true, Body: "Rename."}}
+	if diff := cmp.Diff(want, comments); diff != "" {
+		t.Errorf("comments (-want +got):\n%s", diff)
+	}
+}
+
 func TestReviewThreadComments_FailsWhenALaterPageFails(t *testing.T) {
 	tests := []struct {
 		name   string
