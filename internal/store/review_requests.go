@@ -6,18 +6,60 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/schematicx/schematicx/internal/run"
 )
 
-// AddReviewRequest records that a review request was posted, or tried, at at on repo's PR of the work item held by
-// run waitRunID. The rows stay after the hold ends.
-func (s *Store) AddReviewRequest(ctx context.Context, waitRunID int64, repo string, at time.Time) error {
+// AddReviewRequest records that request was posted, or tried, on the PR of the work item held by run waitRunID. The
+// rows stay after the hold ends.
+func (s *Store) AddReviewRequest(ctx context.Context, waitRunID int64, request run.ReviewRequestPost) error {
 	err := New(s.writer).AddReviewRequest(ctx, AddReviewRequestParams{
-		WaitRunID: waitRunID, Repo: repo, PostedAt: formatTime(at),
+		WaitRunID: waitRunID, Repo: request.Repo, PostedAt: formatTime(request.At), Reviewer: request.Reviewer,
+		Tries: int64(request.Tries), EverySeconds: int64(request.Every / time.Second),
 	})
 	if err != nil {
 		return fmt.Errorf("add review request of run %d: %w", waitRunID, err)
 	}
 	return nil
+}
+
+// AddReviewerVerdict records that reviewer was seen at at to have given a verdict on head of the PR of the work item
+// held by run waitRunID, once per head.
+func (s *Store) AddReviewerVerdict(ctx context.Context, waitRunID int64, reviewer, head string, at time.Time) error {
+	err := New(s.writer).AddReviewerVerdict(ctx, AddReviewerVerdictParams{
+		WaitRunID: waitRunID, Reviewer: reviewer, HeadSha: head, SeenAt: formatTime(at),
+	})
+	if err != nil {
+		return fmt.Errorf("add reviewer verdict of run %d: %w", waitRunID, err)
+	}
+	return nil
+}
+
+// ReviewAskings returns the ReviewAsking of each run in waitRunIDs whose hold got a review request.
+func (s *Store) ReviewAskings(ctx context.Context, waitRunIDs []int64) (map[int64]run.ReviewAsking, error) {
+	return reviewAskings(ctx, New(s.reader), waitRunIDs)
+}
+
+func reviewAskings(ctx context.Context, q *Queries, waitRunIDs []int64) (map[int64]run.ReviewAsking, error) {
+	askings := make(map[int64]run.ReviewAsking, len(waitRunIDs))
+	if len(waitRunIDs) == 0 {
+		return askings, nil
+	}
+	rows, err := q.ListReviewAskingOfHolds(ctx, waitRunIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list review askings: %w", err)
+	}
+	for _, row := range rows {
+		last, err := time.Parse(time.RFC3339, row.PostedAt)
+		if err != nil {
+			return nil, fmt.Errorf("list review askings: run %d: parse %q: %w", row.WaitRunID, row.PostedAt, err)
+		}
+		askings[row.WaitRunID] = run.ReviewAsking{
+			Reviewer: row.Reviewer, Asked: int(row.Asked), Tries: int(row.Tries),
+			Every: time.Duration(row.EverySeconds) * time.Second, LastAsked: last, Reviewed: row.Reviewed,
+		}
+	}
+	return askings, nil
 }
 
 // ReviewRequests returns when the review requests recorded for the hold of run waitRunID were posted, oldest first.

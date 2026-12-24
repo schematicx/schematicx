@@ -764,6 +764,8 @@ type WorkItemDetail struct {
 	// and has none yet, "" and 0 when none does.
 	AskingStation string
 	AskingNumber  int
+	// ReviewAsking is how the reviewer of the work item's hold was asked again, nil when it is not held or was not asked.
+	ReviewAsking *run.ReviewAsking
 }
 
 // PullRequest is the number and URL of a work item's pull request, and whether its size was recorded at its merge,
@@ -831,6 +833,15 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 			return WorkItemDetail{}, fmt.Errorf("read work item %s: merged: %w", ref, err)
 		}
 		detail.PR = workItemPullRequest(row, merged)
+	}
+	if row.WaitFor != "" && row.WaitRunID.Valid {
+		askings, err := reviewAskings(ctx, q, []int64{row.WaitRunID.Int64})
+		if err != nil {
+			return WorkItemDetail{}, fmt.Errorf("read work item %s: %w", ref, err)
+		}
+		if asking, ok := askings[row.WaitRunID.Int64]; ok {
+			detail.ReviewAsking = &asking
+		}
 	}
 	agentRows, err := q.ListAgentRuns(ctx, row.ID)
 	if err != nil {

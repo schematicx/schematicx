@@ -5,7 +5,14 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/run"
 )
+
+// request is a review request posted at at in acme/widgets asking CodeRabbit, two tries an hour apart.
+func request(at time.Time) run.ReviewRequestPost {
+	return run.ReviewRequestPost{Repo: "acme/widgets", Reviewer: "coderabbitai[bot]", Tries: 2, Every: time.Hour, At: at}
+}
 
 func TestListGitHubWaits_SaysTheHoldBeganWhenTheHeldRunEnded(t *testing.T) {
 	// Given G-1 held after its run ended at admitted
@@ -29,7 +36,7 @@ func TestReviewRequests_ListsTheRequestsRecordedForTheHoldOldestFirst(t *testing
 	runID, _ := heldG1(t, s)
 	later, earlier := admitted.Add(2*time.Hour), admitted.Add(time.Hour)
 	for _, at := range []time.Time{later, earlier} {
-		if err := s.AddReviewRequest(t.Context(), runID, "acme/widgets", at); err != nil {
+		if err := s.AddReviewRequest(t.Context(), runID, request(at)); err != nil {
 			t.Fatalf("AddReviewRequest: %v", err)
 		}
 	}
@@ -50,7 +57,7 @@ func TestReviewRequests_KeepsTheRequestsAfterTheHoldEnds(t *testing.T) {
 	s := openRunStore(t)
 	runID, _ := heldG1(t, s)
 	at := admitted.Add(time.Hour)
-	if err := s.AddReviewRequest(t.Context(), runID, "acme/widgets", at); err != nil {
+	if err := s.AddReviewRequest(t.Context(), runID, request(at)); err != nil {
 		t.Fatalf("AddReviewRequest: %v", err)
 	}
 
@@ -75,7 +82,7 @@ func TestLatestReviewRequest_IsTheLatestInTheRepoEvenAfterItsHoldEnded(t *testin
 	runID, _ := heldG1(t, s)
 	earlier, later := admitted.Add(time.Hour), admitted.Add(2*time.Hour)
 	for _, at := range []time.Time{later, earlier} {
-		if err := s.AddReviewRequest(t.Context(), runID, "acme/widgets", at); err != nil {
+		if err := s.AddReviewRequest(t.Context(), runID, request(at)); err != nil {
 			t.Fatalf("AddReviewRequest: %v", err)
 		}
 	}
@@ -98,7 +105,7 @@ func TestLatestReviewRequest_FindsNoneInARepoWithoutRequests(t *testing.T) {
 	// Given G-1 held with one review request recorded in acme/widgets
 	s := openRunStore(t)
 	runID, _ := heldG1(t, s)
-	if err := s.AddReviewRequest(t.Context(), runID, "acme/widgets", admitted.Add(time.Hour)); err != nil {
+	if err := s.AddReviewRequest(t.Context(), runID, request(admitted.Add(time.Hour))); err != nil {
 		t.Fatalf("AddReviewRequest: %v", err)
 	}
 
@@ -110,5 +117,103 @@ func TestLatestReviewRequest_FindsNoneInARepoWithoutRequests(t *testing.T) {
 	}
 	if found {
 		t.Error("found a request in acme/gadgets, want none")
+	}
+}
+
+func TestReviewAskings_CountsTheHoldsRequestsAndKeepsTheLatestsSettings(t *testing.T) {
+	// Given G-1 held with two review requests recorded, the later naming three tries every 30 minutes
+	s := openRunStore(t)
+	runID, _ := heldG1(t, s)
+	first, last := admitted.Add(time.Hour), admitted.Add(2*time.Hour)
+	if err := s.AddReviewRequest(t.Context(), runID, request(first)); err != nil {
+		t.Fatalf("AddReviewRequest: %v", err)
+	}
+	later := run.ReviewRequestPost{Repo: "acme/widgets", Reviewer: "alice", Tries: 3, Every: 30 * time.Minute, At: last}
+	if err := s.AddReviewRequest(t.Context(), runID, later); err != nil {
+		t.Fatalf("AddReviewRequest: %v", err)
+	}
+
+	// When reading the hold's asking
+	got, err := s.ReviewAskings(t.Context(), []int64{runID})
+	// Then it was asked twice, the last at the later request with its reviewer, tries and interval, and not reviewed
+	if err != nil {
+		t.Fatalf("ReviewAskings: %v", err)
+	}
+	want := map[int64]run.ReviewAsking{runID: {
+		Reviewer: "alice", Asked: 2, Tries: 3, Every: 30 * time.Minute, LastAsked: last,
+	}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("askings (-want +got):\n%s", diff)
+	}
+}
+
+func TestReviewAskings_SaysReviewedOnceAVerdictIsSeenAfterTheLastRequest(t *testing.T) {
+	// Given G-1 held with one review request, and the reviewer's verdict seen on its head an hour later
+	s := openRunStore(t)
+	runID, _ := heldG1(t, s)
+	at := admitted.Add(time.Hour)
+	if err := s.AddReviewRequest(t.Context(), runID, request(at)); err != nil {
+		t.Fatalf("AddReviewRequest: %v", err)
+	}
+	if err := s.AddReviewerVerdict(t.Context(), runID, "coderabbitai[bot]", "abc", at.Add(time.Hour)); err != nil {
+		t.Fatalf("AddReviewerVerdict: %v", err)
+	}
+
+	// When reading the hold's asking
+	got, err := s.ReviewAskings(t.Context(), []int64{runID})
+	// Then it is reviewed
+	if err != nil {
+		t.Fatalf("ReviewAskings: %v", err)
+	}
+	if !got[runID].Reviewed {
+		t.Errorf("asking = %+v, want it reviewed", got[runID])
+	}
+}
+
+func TestReviewAskings_LeavesOutAHoldNeverAsked(t *testing.T) {
+	// Given G-1 held with no review request
+	s := openRunStore(t)
+	runID, _ := heldG1(t, s)
+
+	// When reading the hold's asking
+	got, err := s.ReviewAskings(t.Context(), []int64{runID})
+	// Then there is none
+	if err != nil {
+		t.Fatalf("ReviewAskings: %v", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("askings = %+v, want none", got)
+	}
+}
+
+func TestWorkItemDetail_CarriesTheReviewAskingOfTheHold(t *testing.T) {
+	// Given G-1 held with one review request
+	s := openRunStore(t)
+	runID, _ := heldG1(t, s)
+	at := admitted.Add(time.Hour)
+	if err := s.AddReviewRequest(t.Context(), runID, request(at)); err != nil {
+		t.Fatalf("AddReviewRequest: %v", err)
+	}
+
+	// When reading G-1 and listing the work items
+	d, err := s.WorkItemDetail(t.Context(), "G", 1)
+	if err != nil {
+		t.Fatalf("WorkItemDetail: %v", err)
+	}
+	items, err := s.ListWorkItemsWithRuns(t.Context())
+	if err != nil {
+		t.Fatalf("ListWorkItemsWithRuns: %v", err)
+	}
+
+	// Then both carry the asking: once, of two tries, an hour apart
+	want := &run.ReviewAsking{Reviewer: "coderabbitai[bot]", Asked: 1, Tries: 2, Every: time.Hour, LastAsked: at}
+	if diff := cmp.Diff(want, d.ReviewAsking); diff != "" {
+		t.Errorf("detail asking (-want +got):\n%s", diff)
+	}
+	if len(items) != 1 {
+		t.Fatalf("items = %+v, want G-1", items)
+	}
+	if diff := cmp.Diff(want, items[0].ReviewAsking); diff != "" {
+		t.Errorf("list asking (-want +got):\n%s", diff)
 	}
 }

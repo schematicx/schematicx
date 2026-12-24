@@ -13,12 +13,13 @@ import (
 
 // askReviewersAgain posts the review_request comment of each repo's .factory/repo.yaml on the PR of a wait held for
 // approval whose reviewer has given no verdict on the PR's head, once every has passed since its last request, or
-// since the hold began before the first. A reviewer such as CodeRabbit refuses a review at its rate limit and never
-// asks itself again, so a pass posts at most one request per repo, only once every has passed since the repo's latest
-// request on any hold, ended ones too. It goes to the due hold asked longest ago, a hold never asked counting from when
-// it began, so the oldest hold is asked first and the others take their turns. Each repo's file is read from its
-// default branch once per call. The request is recorded before it is posted, so a crash between the two loses one
-// request rather than posting it twice.
+// since the hold began before the first, until the hold got its tries. A reviewer such as CodeRabbit refuses a review
+// at its rate limit and never asks itself again, so a pass posts at most one request per repo, only once every has
+// passed since the repo's latest request on any hold, ended ones too. It goes to the due hold asked longest ago, a hold
+// never asked counting from when it began, so the oldest hold is asked first and the others take their turns. Each
+// repo's file is read from its default branch once per call. The request is recorded before it is posted, so a crash
+// between the two loses one request rather than posting it twice. A hold that got its tries is watched for the
+// reviewer's verdict on the head instead, which is recorded once seen, so the hold no longer waits for a person.
 func (r *Runner) askReviewersAgain(ctx context.Context, waits []Wait) {
 	if r.Pulls == nil {
 		return
@@ -29,6 +30,26 @@ func (r *Runner) askReviewersAgain(ctx context.Context, waits []Wait) {
 		if request == nil {
 			continue
 		}
+		askings, err := r.Store.ReviewAskings(ctx, runIDs(held))
+		if err != nil {
+			r.Logger.Error("read the review requests of a repo's held work items; no request this pass", "repo", repo,
+				"err", err)
+			continue
+		}
+		var due []askedHold
+		for _, w := range held {
+			asking, asked := askings[w.RunID]
+			switch {
+			case asked && asking.Asked >= request.Tries:
+				if asking.SpentTries() && !asking.Reviewed {
+					r.watchSilentReviewer(ctx, w, asking.Reviewer)
+				}
+			case asked:
+				due = append(due, askedHold{Wait: w, lastAsked: asking.LastAsked})
+			default:
+				due = append(due, askedHold{Wait: w, lastAsked: w.HeldAt})
+			}
+		}
 		latest, found, err := r.Store.LatestReviewRequest(ctx, repo)
 		if err != nil {
 			r.Logger.Error("read a repo's latest review request; no request this pass", "repo", repo, "err", err)
@@ -38,12 +59,46 @@ func (r *Runner) askReviewersAgain(ctx context.Context, waits []Wait) {
 		if found && now.Sub(latest) < request.Every {
 			continue
 		}
-		for _, h := range r.byLastAsked(ctx, held) {
+		for _, h := range byLastAsked(due) {
 			if now.Sub(h.lastAsked) >= request.Every && r.askReviewerAgain(ctx, h.Wait, *request) {
 				break
 			}
 		}
 	}
+}
+
+func runIDs(waits []Wait) []int64 {
+	ids := make([]int64, len(waits))
+	for i, w := range waits {
+		ids[i] = w.RunID
+	}
+	return ids
+}
+
+// watchSilentReviewer records reviewer's verdict on the head of w's open PR once it has given one.
+func (r *Runner) watchSilentReviewer(ctx context.Context, w Wait, reviewer string) {
+	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR, "reviewer", reviewer)
+	pr, err := r.Pulls.PullRequest(ctx, w.Item.Repo, w.PR)
+	if err != nil {
+		log.Error("read PR of a held work item whose review requests are spent", "err", err)
+		return
+	}
+	if pr.State != "open" {
+		return
+	}
+	reviewed, err := r.reviewedHead(ctx, w, reviewer, pr.HeadSHA)
+	if err != nil {
+		log.Error("read reviews of a held work item whose review requests are spent", "err", err)
+		return
+	}
+	if !reviewed {
+		return
+	}
+	if err := r.Store.AddReviewerVerdict(ctx, w.RunID, reviewer, pr.HeadSHA, r.now()); err != nil {
+		log.Error("record the reviewer's verdict on a held work item whose review requests are spent", "err", err)
+		return
+	}
+	r.Events.Changed(w.Item.Ref())
 }
 
 // heldForApprovalByRepo groups the waits held for approval on a PR by repo, compared case-insensitively, the groups
@@ -70,27 +125,13 @@ type askedHold struct {
 	lastAsked time.Time
 }
 
-// byLastAsked is held ordered by when each was last asked, then by when its hold began, then by work item. A hold whose
-// requests cannot be read is logged and left out.
-func (r *Runner) byLastAsked(ctx context.Context, held []Wait) []askedHold {
-	asked := make([]askedHold, 0, len(held))
-	for _, w := range held {
-		posted, err := r.Store.ReviewRequests(ctx, w.RunID)
-		if err != nil {
-			r.Logger.Error("read the review requests of a held work item", "work_item", w.Item.Ref(), "err", err)
-			continue
-		}
-		last := w.HeldAt
-		if len(posted) > 0 {
-			last = posted[len(posted)-1]
-		}
-		asked = append(asked, askedHold{Wait: w, lastAsked: last})
-	}
-	slices.SortFunc(asked, func(a, b askedHold) int {
+// byLastAsked is held ordered by when each was last asked, then by when its hold began, then by work item.
+func byLastAsked(held []askedHold) []askedHold {
+	slices.SortFunc(held, func(a, b askedHold) int {
 		return cmp.Or(a.lastAsked.Compare(b.lastAsked), a.HeldAt.Compare(b.HeldAt),
 			cmp.Compare(a.Item.Letter, b.Item.Letter), cmp.Compare(a.Item.Number, b.Item.Number))
 	})
-	return asked
+	return held
 }
 
 // reviewRequestOf is the review_request of repo's .factory/repo.yaml on its default branch, nil when the file is
@@ -138,7 +179,10 @@ func (r *Runner) askReviewerAgain(ctx context.Context, w Wait, request repoyaml.
 	if reviewed {
 		return false
 	}
-	if err := r.Store.AddReviewRequest(ctx, w.RunID, w.Item.Repo, r.now()); err != nil {
+	post := ReviewRequestPost{
+		Repo: w.Item.Repo, Reviewer: request.Reviewer, Tries: request.Tries, Every: request.Every, At: r.now(),
+	}
+	if err := r.Store.AddReviewRequest(ctx, w.RunID, post); err != nil {
 		log.Error("record a review request; nothing is posted", "err", err)
 		return false
 	}

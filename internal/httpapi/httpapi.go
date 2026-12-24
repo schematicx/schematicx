@@ -277,10 +277,13 @@ type workItemWire struct {
 	StartedAt      string `json:"startedAt"`
 	ElapsedSeconds *int64 `json:"elapsedSeconds,omitempty"`
 	// WaitingOn, WaitingFor and WaitingPR say what a work item held at its station after its agent finished waits for.
-	WaitingOn  string  `json:"waitingOn,omitempty"`
-	WaitingFor string  `json:"waitingFor,omitempty"`
-	WaitingPR  int     `json:"waitingPr,omitempty"`
-	PR         *prWire `json:"pr,omitempty"`
+	WaitingOn  string `json:"waitingOn,omitempty"`
+	WaitingFor string `json:"waitingFor,omitempty"`
+	WaitingPR  int    `json:"waitingPr,omitempty"`
+	// ReviewerSilent is the reviewer's login while the work item waits for a person because the factory asked the
+	// reviewer its tries without a verdict on the PR's head; absent otherwise.
+	ReviewerSilent string  `json:"reviewerSilent,omitempty"`
+	PR             *prWire `json:"pr,omitempty"`
 	// PullRequests is the work item's pull requests, set in the work items list only; absent when it has none.
 	PullRequests []pullRequestWire `json:"pullRequests,omitempty"`
 	// AskingStation is the station of a spawned agent waiting for the person's reply while the work item runs on.
@@ -297,10 +300,12 @@ type workItemWire struct {
 	SpawnStations []string `json:"spawnStations,omitempty"`
 }
 
-// heldWait is what a work item held at its station waits for, For empty when it is not held, and its PR, 0 for none.
+// heldWait is what a work item held at its station waits for, For empty when it is not held, its PR, 0 for none, and
+// how its reviewer was asked again, nil when it was not.
 type heldWait struct {
-	For string
-	PR  int
+	For    string
+	PR     int
+	Asking *run.ReviewAsking
 }
 
 type workItemsResponse struct {
@@ -366,13 +371,17 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, pr *store
 	}
 	if wait.For != "" {
 		wire.WaitingOn, wire.WaitingFor, wire.WaitingPR = run.WaitingOn(wait.For), wait.For, wait.PR
+		if wait.Asking != nil {
+			wire.ReviewerSilent = wait.Asking.SilentReviewer(now)
+		}
 	}
 	return wire
 }
 
 // listWorkItems handles GET /api/work-items: every work item newest first, at the state of its latest run (status
 // running, also while its agent waits on the agents it spawned, needs-input while its agent waits for the person or it
-// is held at its station after its agent finished, with waitingOn, waitingFor and waitingPr then, done or failed;
+// is held at its station after its agent finished, with waitingOn, waitingFor and waitingPr then, and reviewerSilent
+// while the hold's reviewer was asked its tries without a verdict on the PR's head, done or failed;
 // elapsedSeconds only when running; askingStation while a spawned agent waits for the person; replied while its run's
 // reply is pending), its factory key and its pull request as pr {number, url, merged} when it has one, merged true only
 // when the PR's merge is recorded, and again as pullRequests [{number, url, title, merged, spec, additions, deletions}],
@@ -400,7 +409,7 @@ func (a *api) workItemsSnapshot(ctx context.Context, factory string) (workItemsR
 		if factory != "" && item.Item.Factory != factory {
 			continue
 		}
-		wire := toWorkItemWire(item.Item, item.Run, heldWait{For: item.WaitFor, PR: item.WaitPR}, item.PR, now)
+		wire := toWorkItemWire(item.Item, item.Run, heldWait{For: item.WaitFor, PR: item.WaitPR, Asking: item.ReviewAsking}, item.PR, now)
 		wire.AskingStation, wire.Replied, wire.SpawnStations = item.AskingStation, item.Replied, item.SpawnStations
 		wire.PullRequests = toPullRequestsWire(item.PR)
 		items = append(items, wire)
@@ -494,7 +503,8 @@ func toPullRequestsWire(pr *store.PullRequest) []pullRequestWire {
 // item at the state of its latest run, its change count, that run with its entries, its agents, one per visit to a
 // station, oldest first, each at the state of its latest run (running, waiting for the person, done or failed), and its
 // PR when one is stored. A spawned agent carries its parent, the agent that spawned it, and its title, and shows queued
-// until it starts. askingStation and askingAgent name a spawned agent waiting for the person. waitingOnSpawns counts
+// until it starts. askingStation and askingAgent name a spawned agent waiting for the person. reviewerSilent is the
+// reviewer's login while the hold's reviewer was asked its tries without a verdict on the head. waitingOnSpawns counts
 // the spawns the latest run has not collected while it waits on them. The run's entries include a question entry
 // {kind: "question", text, at} for each question its agent asked the person. A work item without a run yet shows a
 // running run without entries, started when it was admitted, and one running agent at its station, number 1. An
@@ -520,7 +530,7 @@ func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
 		a.internalError(w, r, err)
 		return
 	}
-	wait := heldWait{For: d.WaitFor}
+	wait := heldWait{For: d.WaitFor, Asking: d.ReviewAsking}
 	if d.PR != nil {
 		wait.PR = d.PR.Number
 	}

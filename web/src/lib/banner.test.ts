@@ -151,6 +151,21 @@ test.each([
   },
 );
 
+test("Given a work item whose reviewer was silent through its tries When choosing the banner Then it waits for you", () => {
+  // Given
+  const wire: WorkItemDetailResponse = { ...HELD_FOR_GITHUB, reviewerSilent: "coderabbitai[bot]" };
+
+  // When
+  const banner = bannerOf(wire, "UTC");
+
+  // Then
+  expect({ title: banner.title, body: banner.body, link: banner.link }).toEqual({
+    title: "Waiting for you: coderabbitai[bot] did not review PR #12",
+    body: "The factory stopped asking for a review after its tries. You decide how the work item goes on.",
+    link: { text: "Open PR #12", url: "https://github.com/acme/layout-studio/pull/12" },
+  });
+});
+
 test("Given a work item held for GitHub without a PR in its detail When choosing the banner Then it has no link", () => {
   // Given
   const { pr: _pr, ...wire } = HELD_FOR_GITHUB;

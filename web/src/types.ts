@@ -49,6 +49,11 @@ export interface WorkItemWire {
   waitingFor?: "pr_merged" | "person_approval" | "person_reply" | "pr_settled" | "github_approvals";
   /** The number of the PR a held work item waits on. */
   waitingPr?: number;
+  /**
+   * The reviewer's login while the work item waits for a person because the factory asked the reviewer all its tries
+   * without a verdict on the PR's head; absent otherwise.
+   */
+  reviewerSilent?: string;
   /** The station of a spawned agent waiting for the person's reply while the work item runs on; absent otherwise. */
   askingStation?: string;
   /** True while the latest run waits with the person's reply, not yet resumed on it; absent otherwise. */

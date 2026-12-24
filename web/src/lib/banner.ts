@@ -26,10 +26,12 @@ function githubWaitBanner(wire: WorkItemDetailResponse): WorkItemDetail["banner"
   if (number === undefined) {
     return { title: "Waiting for a PR", body: "This work item has no PR yet, so what it waits for cannot happen." };
   }
-  const banner: WorkItemDetail["banner"] = {
-    title: githubWaitTitle(wire.waitingFor, number),
-    body: "It goes on by itself once GitHub shows it.",
-  };
+  const banner: WorkItemDetail["banner"] = wire.reviewerSilent
+    ? {
+        title: `Waiting for you: ${wire.reviewerSilent} did not review PR #${number}`,
+        body: "The factory stopped asking for a review after its tries. You decide how the work item goes on.",
+      }
+    : { title: githubWaitTitle(wire.waitingFor, number), body: "It goes on by itself once GitHub shows it." };
   if (wire.pr) banner.link = { text: `Open PR #${wire.pr.number}`, url: wire.pr.url };
   return banner;
 }

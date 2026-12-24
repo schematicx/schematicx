@@ -150,11 +150,13 @@ type Store interface {
 		entrySeq, endSeq int64, err error)
 	// ListGitHubWaits returns every held work item that is not settled yet.
 	ListGitHubWaits(ctx context.Context) ([]Wait, error)
-	// AddReviewRequest records that a review request was posted, or tried, on repo's PR of the work item held by run
-	// waitRunID at at.
-	AddReviewRequest(ctx context.Context, waitRunID int64, repo string, at time.Time) error
-	// ReviewRequests returns when the review requests recorded for the hold of run waitRunID were posted, oldest first.
-	ReviewRequests(ctx context.Context, waitRunID int64) ([]time.Time, error)
+	// AddReviewRequest records that request was posted, or tried, on the PR of the work item held by run waitRunID.
+	AddReviewRequest(ctx context.Context, waitRunID int64, request ReviewRequestPost) error
+	// ReviewAskings returns the ReviewAsking of each run in waitRunIDs whose hold got a review request.
+	ReviewAskings(ctx context.Context, waitRunIDs []int64) (map[int64]ReviewAsking, error)
+	// AddReviewerVerdict records that reviewer was seen at at to have given a verdict on head of the PR of the work item
+	// held by run waitRunID.
+	AddReviewerVerdict(ctx context.Context, waitRunID int64, reviewer, head string, at time.Time) error
 	// LatestReviewRequest returns when the latest review request recorded in repo was posted, across every hold,
 	// ended ones too; found is false when repo has none.
 	LatestReviewRequest(ctx context.Context, repo string) (at time.Time, found bool, err error)

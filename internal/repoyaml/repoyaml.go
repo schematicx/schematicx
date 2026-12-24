@@ -7,6 +7,7 @@ package repoyaml
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -45,12 +46,15 @@ type ReviewRequest struct {
 	Reviewer string
 	// Every is the least time between two requests, and between the hold beginning and the first.
 	Every time.Duration
+	// Tries is how many requests one hold gets; after the last the hold waits for a person.
+	Tries int
 }
 
-// The default and the least interval of a review_request.
+// The default and the least interval of a review_request, and its default tries: six hours at the default interval.
 const (
 	DefaultReviewRequestEvery = time.Hour
 	MinReviewRequestEvery     = time.Minute
+	DefaultReviewRequestTries = 6
 )
 
 // Defaults are the settings of a repository without the file, or with an empty one.
@@ -130,7 +134,7 @@ func reviewRequest(node *yaml.Node) (*ReviewRequest, error) {
 	if node.Kind != yaml.MappingNode {
 		return nil, errors.New("review_request must be a mapping")
 	}
-	request := ReviewRequest{Every: DefaultReviewRequestEvery}
+	request := ReviewRequest{Every: DefaultReviewRequestEvery, Tries: DefaultReviewRequestTries}
 	var hasComment, hasReviewer bool
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		key, value := node.Content[i], node.Content[i+1]
@@ -144,8 +148,10 @@ func reviewRequest(node *yaml.Node) (*ReviewRequest, error) {
 			request.Reviewer, err = nonBlankText(value, "review_request reviewer")
 		case "every":
 			request.Every, err = every(value)
+		case "tries":
+			request.Tries, err = tries(value)
 		default:
-			err = fmt.Errorf("review_request: unknown setting %s (known: comment, every, reviewer)", key.Value)
+			err = fmt.Errorf("review_request: unknown setting %s (known: comment, every, reviewer, tries)", key.Value)
 		}
 		if err != nil {
 			return nil, err
@@ -179,6 +185,14 @@ func every(node *yaml.Node) (time.Duration, error) {
 		return 0, fmt.Errorf("review_request every must be at least 1m, not %s", node.Value)
 	}
 	return d, nil
+}
+
+func tries(node *yaml.Node) (int, error) {
+	n, err := strconv.Atoi(node.Value)
+	if node.Kind != yaml.ScalarNode || node.ShortTag() != "!!int" || err != nil || n < 1 {
+		return 0, fmt.Errorf("review_request tries must be a positive whole number, not %s", describe(node))
+	}
+	return n, nil
 }
 
 // oneOf is node's value when it is a or b, and an error naming key otherwise.
