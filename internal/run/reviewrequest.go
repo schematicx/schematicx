@@ -3,6 +3,7 @@ package run
 import (
 	"cmp"
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -12,15 +13,16 @@ import (
 )
 
 // askReviewersAgain posts the review_request comment of each repo's .factory/repo.yaml on the PR of a wait held for
-// approval whose reviewer has given no verdict on the PR's head, once every has passed since its last request, or
-// since the hold began before the first, until the hold got its tries. A reviewer such as CodeRabbit refuses a review
-// at its rate limit and never asks itself again, so a pass posts at most one request per repo, only once every has
-// passed since the repo's latest request on any hold, ended ones too. It goes to the due hold asked longest ago, a hold
-// never asked counting from when it began, so the oldest hold is asked first and the others take their turns. Each
-// repo's file is read from its default branch once per call. The request is recorded before it is posted, so a crash
-// between the two loses one request rather than posting it twice. A hold that got its tries is watched for the
-// PR's head and the reviewer's verdict on it instead, both recorded once seen, so a verdict on the head ends the wait
-// for a person and a new head without one brings it back.
+// approval whose reviewer has given no verdict on the PR's head, once every has passed since its last request, or since
+// the hold began before the first, until the hold got its tries. The tries and every the file names now apply to holds
+// already asked too, and are recorded on them, so the page judges a hold spent as the engine does. A reviewer such as
+// CodeRabbit refuses a review at its rate limit and never asks itself again, so a pass posts at most one request per
+// repo, only once every has passed since the repo's latest request on any hold, ended ones too. It goes to the due hold
+// asked longest ago, a hold never asked counting from when it began, so the oldest hold is asked first and the others
+// take their turns. Each repo's file is read from its default branch once per call. The request is recorded before it
+// is posted, so a crash between the two loses one request rather than posting it twice. A hold that got its tries is
+// watched for the PR's head and the reviewer's verdict on it instead, both recorded once seen, so a verdict on the head
+// ends the wait for a person and a new head without one brings it back.
 func (r *Runner) askReviewersAgain(ctx context.Context, waits []Wait) {
 	if r.Pulls == nil {
 		return
@@ -40,11 +42,17 @@ func (r *Runner) askReviewersAgain(ctx context.Context, waits []Wait) {
 		var due []askedHold
 		for _, w := range held {
 			asking, asked := askings[w.RunID]
-			switch {
-			case asked && asking.Asked >= request.Tries:
-				if asking.SpentTries() {
-					r.watchSilentReviewer(ctx, w, asking)
+			if asked && (asking.Tries != request.Tries || asking.Every != request.Every) {
+				if err := r.Store.SetReviewLimits(ctx, w.RunID, request.Tries, request.Every); err != nil {
+					r.Logger.Error("record a repo's review request limits on a held work item; no request this pass",
+						"work_item", w.Item.Ref(), "err", err)
+					continue
 				}
+				asking.Tries, asking.Every = request.Tries, request.Every
+			}
+			switch {
+			case asked && asking.SpentTries():
+				r.watchSilentReviewer(ctx, w, asking)
 			case asked:
 				due = append(due, askedHold{Wait: w, lastAsked: asking.LastAsked})
 			default:
@@ -195,9 +203,15 @@ func (r *Runner) askReviewerAgain(ctx context.Context, w Wait, request repoyaml.
 		return false
 	}
 	post := ReviewRequestPost{
-		Repo: w.Item.Repo, Reviewer: request.Reviewer, Tries: request.Tries, Every: request.Every, At: r.now(),
+		HeldAt: w.HeldAt, Repo: w.Item.Repo, Reviewer: request.Reviewer, Tries: request.Tries, Every: request.Every,
+		At: r.now(),
 	}
-	if err := r.Store.AddReviewRequest(ctx, w.RunID, post); err != nil {
+	err = r.Store.AddReviewRequest(ctx, w.RunID, post)
+	if errors.Is(err, ErrHoldEnded) {
+		log.Info("the hold ended before its review request was recorded; nothing is posted")
+		return false
+	}
+	if err != nil {
 		log.Error("record a review request; nothing is posted", "err", err)
 		return false
 	}

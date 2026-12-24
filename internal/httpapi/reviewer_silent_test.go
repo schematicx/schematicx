@@ -24,7 +24,7 @@ func heldForApprovalAskedTwice(t *testing.T, f fixture, last time.Time) int64 {
 	}
 	for _, at := range []time.Time{last.Add(-time.Hour), last} {
 		request := run.ReviewRequestPost{
-			Repo: "acme/widgets", Reviewer: "coderabbitai[bot]", Tries: 2, Every: time.Hour, At: at,
+			HeldAt: held, Repo: "acme/widgets", Reviewer: "coderabbitai[bot]", Tries: 2, Every: time.Hour, At: at,
 		}
 		if err := f.store.AddReviewRequest(t.Context(), runID, request); err != nil {
 			t.Fatalf("add review request: %v", err)

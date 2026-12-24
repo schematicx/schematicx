@@ -11,11 +11,11 @@ import (
 	"strings"
 )
 
-const addReviewRequest = `-- name: AddReviewRequest :exec
+const addReviewRequest = `-- name: AddReviewRequest :execrows
 INSERT INTO review_requests (work_item_id, wait_run_id, repo, posted_at, reviewer, tries, every_seconds)
-SELECT work_item_id, ?1, ?2, ?3, ?4, ?5,
+SELECT id, ?1, ?2, ?3, ?4, ?5,
     ?6
-FROM runs WHERE runs.id = ?1
+FROM work_items WHERE wait_run_id = ?1 AND held_at = ?7
 `
 
 type AddReviewRequestParams struct {
@@ -25,24 +25,30 @@ type AddReviewRequestParams struct {
 	Reviewer     string
 	Tries        int64
 	EverySeconds int64
+	HeldAt       sql.NullString
 }
 
-func (q *Queries) AddReviewRequest(ctx context.Context, arg AddReviewRequestParams) error {
-	_, err := q.db.ExecContext(ctx, addReviewRequest,
+// Records nothing once the hold that began at held_at has ended, even when the same run holds the work item again.
+func (q *Queries) AddReviewRequest(ctx context.Context, arg AddReviewRequestParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, addReviewRequest,
 		arg.WaitRunID,
 		arg.Repo,
 		arg.PostedAt,
 		arg.Reviewer,
 		arg.Tries,
 		arg.EverySeconds,
+		arg.HeldAt,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const addReviewerVerdict = `-- name: AddReviewerVerdict :exec
 INSERT INTO reviewer_verdicts (wait_run_id, reviewer, head_sha, seen_at)
 VALUES (?1, ?2, ?3, ?4)
-ON CONFLICT (wait_run_id, head_sha) DO NOTHING
+ON CONFLICT (wait_run_id, head_sha) DO UPDATE SET reviewer = excluded.reviewer, seen_at = excluded.seen_at
 `
 
 type AddReviewerVerdictParams struct {
@@ -194,5 +200,24 @@ type SetReviewHeadParams struct {
 
 func (q *Queries) SetReviewHead(ctx context.Context, arg SetReviewHeadParams) error {
 	_, err := q.db.ExecContext(ctx, setReviewHead, arg.HeadSha, arg.WaitRunID)
+	return err
+}
+
+const setReviewRequestLimits = `-- name: SetReviewRequestLimits :exec
+UPDATE review_requests SET tries = ?1, every_seconds = ?2
+WHERE id = (
+    SELECT l.id FROM review_requests l WHERE l.wait_run_id = ?3
+    ORDER BY l.posted_at DESC, l.id DESC LIMIT 1
+)
+`
+
+type SetReviewRequestLimitsParams struct {
+	Tries        int64
+	EverySeconds int64
+	WaitRunID    int64
+}
+
+func (q *Queries) SetReviewRequestLimits(ctx context.Context, arg SetReviewRequestLimitsParams) error {
+	_, err := q.db.ExecContext(ctx, setReviewRequestLimits, arg.Tries, arg.EverySeconds, arg.WaitRunID)
 	return err
 }

@@ -233,6 +233,69 @@ func TestCheckWaits_MakesTheReviewerSilentAgainOnANewHeadAfterAVerdictOnTheOldOn
 	}
 }
 
+func (g *mergeGitHub) setRepoYAML(content string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.files["main"] = content
+}
+
+func TestCheckWaits_MakesTheReviewerSilentOnceTriesAreLoweredToTheRequestsPosted(t *testing.T) {
+	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, six tries, posted at the first and second
+	// hour, and then repo.yaml lowered to two tries
+	f, gh, clock := heldForReview(t, asksCodeRabbitAgain)
+	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
+	gh.setRepoYAML(asksCodeRabbitTwice)
+
+	// When the waits are checked another hour later
+	checkWaitsAt(t, f.runner, clock, now.Add(3*time.Hour))
+
+	// Then no third request is posted and CodeRabbit is silent on the hold
+	if got := len(gh.commentsPosted()); got != 2 {
+		t.Errorf("%d comments posted, want 2", got)
+	}
+	runID := heldRunID(t, f)
+	askings, err := f.store.ReviewAskings(t.Context(), []int64{runID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := askings[runID].SilentReviewer(now.Add(3 * time.Hour)); got != "CodeRabbitAI[bot]" {
+		t.Errorf("silent reviewer = %q, want CodeRabbitAI[bot]", got)
+	}
+}
+
+func TestCheckWaits_AsksAgainOnAnApprovedHoldWhoseWayOnIsAtItsMaxVisits(t *testing.T) {
+	// Given G-1 held since now at implement for a person's approval, leading to review, which has reached its
+	// max_visits, in a repo asking CodeRabbit again every hour, and alice's approval of head abc
+	f, gh, clock := heldForReview(t, asksCodeRabbitAgain)
+	for i, st := range f.runner.Definition.Current().Factories[0].Stations {
+		if st.Name == "review" {
+			f.runner.Definition.Current().Factories[0].Stations[i].MaxVisits = 1
+		}
+	}
+	event, err := run.NewEntry(run.KindEvent, run.EventData{Event: run.EventApproved, PR: 5, At: now.Format(time.RFC3339)},
+		now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	to := run.Arrival{Station: "implement", Wait: run.WaitStation{WaitFor: run.WaitPersonApproval, Next: "review"}}
+	if _, _, _, err := f.store.SettleWait(t.Context(), heldRunID(t, f), event, to, now); err != nil {
+		t.Fatalf("settle: %v", err)
+	}
+	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
+
+	// When the waits are checked an hour later
+	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+
+	// Then G-1 is still held at implement and CodeRabbit was asked again
+	if d := detail(t, f.store); d.Item.Station != "implement" || d.WaitFor != run.WaitPersonApproval {
+		t.Errorf("G-1 at %q waiting for %q, want implement waiting for person_approval", d.Item.Station, d.WaitFor)
+	}
+	if diff := cmp.Diff([]string{"@coderabbitai review"}, gh.commentsPosted()); diff != "" {
+		t.Errorf("comments (-want +got):\n%s", diff)
+	}
+}
+
 func TestCheckWaits_PostsNoReviewRequestOnceTheReviewerGaveAVerdictOnTheHead(t *testing.T) {
 	for _, state := range []string{"APPROVED", "CHANGES_REQUESTED"} {
 		t.Run(state, func(t *testing.T) {

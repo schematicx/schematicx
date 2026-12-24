@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -9,9 +10,12 @@ import (
 	"github.com/schematicx/schematicx/internal/run"
 )
 
-// request is a review request posted at at in acme/widgets asking CodeRabbit, two tries an hour apart.
+// request is a review request posted at at on the hold of G-1 that heldG1 began, in acme/widgets asking CodeRabbit,
+// two tries an hour apart.
 func request(at time.Time) run.ReviewRequestPost {
-	return run.ReviewRequestPost{Repo: "acme/widgets", Reviewer: "coderabbitai[bot]", Tries: 2, Every: time.Hour, At: at}
+	return run.ReviewRequestPost{
+		HeldAt: admitted, Repo: "acme/widgets", Reviewer: "coderabbitai[bot]", Tries: 2, Every: time.Hour, At: at,
+	}
 }
 
 func TestListGitHubWaits_SaysTheHoldBeganWhenTheHeldRunEnded(t *testing.T) {
@@ -128,7 +132,9 @@ func TestReviewAskings_CountsTheHoldsRequestsAndKeepsTheLatestsSettings(t *testi
 	if err := s.AddReviewRequest(t.Context(), runID, request(first)); err != nil {
 		t.Fatalf("AddReviewRequest: %v", err)
 	}
-	later := run.ReviewRequestPost{Repo: "acme/widgets", Reviewer: "alice", Tries: 3, Every: 30 * time.Minute, At: last}
+	later := run.ReviewRequestPost{
+		HeldAt: admitted, Repo: "acme/widgets", Reviewer: "alice", Tries: 3, Every: 30 * time.Minute, At: last,
+	}
 	if err := s.AddReviewRequest(t.Context(), runID, later); err != nil {
 		t.Fatalf("AddReviewRequest: %v", err)
 	}
@@ -296,5 +302,99 @@ func TestReviewAskings_LeavesOutTheRequestsOfAnEarlierHoldOfTheSameRun(t *testin
 	}
 	if len(got) != 0 {
 		t.Errorf("askings = %+v, want none", got)
+	}
+}
+
+func TestAddReviewRequest_RecordsNothingOnceTheHoldEnded(t *testing.T) {
+	// Given G-1 held since admitted, then settled an hour later into another wait station held by the same run
+	s := openRunStore(t)
+	runID, _ := heldG1(t, s)
+	heldAgainAtMerge(t, s, runID, admitted.Add(time.Hour))
+
+	// When recording a review request on the hold that began at admitted
+	err := s.AddReviewRequest(t.Context(), runID, request(admitted.Add(2*time.Hour)))
+
+	// Then it is refused as an ended hold and nothing is recorded
+	if !errors.Is(err, run.ErrHoldEnded) {
+		t.Errorf("AddReviewRequest = %v, want ErrHoldEnded", err)
+	}
+	if got, err := s.ReviewRequests(t.Context(), runID); err != nil || len(got) != 0 {
+		t.Errorf("review requests = %v, %v; want none", got, err)
+	}
+}
+
+func TestReviewAskings_SaysReviewedWhenTheReviewersVerdictIsOnAHeadAnotherReviewerAlsoReviewed(t *testing.T) {
+	// Given G-1 held with one review request of CodeRabbit on head abc, and verdicts on abc seen from alice, then
+	// CodeRabbit
+	s := openRunStore(t)
+	runID, _ := heldG1(t, s)
+	at := admitted.Add(time.Hour)
+	if err := s.AddReviewRequest(t.Context(), runID, request(at)); err != nil {
+		t.Fatalf("AddReviewRequest: %v", err)
+	}
+	if err := s.SetReviewHead(t.Context(), runID, "abc"); err != nil {
+		t.Fatalf("SetReviewHead: %v", err)
+	}
+	for i, reviewer := range []string{"alice", "coderabbitai[bot]"} {
+		if err := s.AddReviewerVerdict(t.Context(), runID, reviewer, "abc", at.Add(time.Duration(i+1)*time.Hour)); err != nil {
+			t.Fatalf("AddReviewerVerdict: %v", err)
+		}
+	}
+
+	// When reading the hold's asking
+	got, err := s.ReviewAskings(t.Context(), []int64{runID})
+	// Then it is reviewed
+	if err != nil {
+		t.Fatalf("ReviewAskings: %v", err)
+	}
+	if !got[runID].Reviewed {
+		t.Errorf("asking = %+v, want it reviewed", got[runID])
+	}
+}
+
+func TestReviewAskings_NeverGivesAShorterIntervalThanTheRequestNamed(t *testing.T) {
+	// Given G-1 held with one review request every 60.5 seconds
+	s := openRunStore(t)
+	runID, _ := heldG1(t, s)
+	every := 60*time.Second + 500*time.Millisecond
+	post := request(admitted.Add(time.Hour))
+	post.Every = every
+	if err := s.AddReviewRequest(t.Context(), runID, post); err != nil {
+		t.Fatalf("AddReviewRequest: %v", err)
+	}
+
+	// When reading the hold's asking
+	got, err := s.ReviewAskings(t.Context(), []int64{runID})
+	// Then its interval is at least 60.5 seconds
+	if err != nil {
+		t.Fatalf("ReviewAskings: %v", err)
+	}
+	if got[runID].Every < every {
+		t.Errorf("every = %s, want at least %s", got[runID].Every, every)
+	}
+}
+
+func TestSetReviewLimits_SetsTheTriesAndIntervalOfTheHoldsAsking(t *testing.T) {
+	// Given G-1 held with two review requests, two tries an hour apart
+	s := openRunStore(t)
+	runID, _ := heldG1(t, s)
+	for _, at := range []time.Time{admitted.Add(time.Hour), admitted.Add(2 * time.Hour)} {
+		if err := s.AddReviewRequest(t.Context(), runID, request(at)); err != nil {
+			t.Fatalf("AddReviewRequest: %v", err)
+		}
+	}
+
+	// When setting its limits to five tries two hours apart
+	if err := s.SetReviewLimits(t.Context(), runID, 5, 2*time.Hour); err != nil {
+		t.Fatalf("SetReviewLimits: %v", err)
+	}
+
+	// Then the hold's asking has them, still asked twice
+	got, err := s.ReviewAskings(t.Context(), []int64{runID})
+	if err != nil {
+		t.Fatalf("ReviewAskings: %v", err)
+	}
+	if a := got[runID]; a.Tries != 5 || a.Every != 2*time.Hour || a.Asked != 2 {
+		t.Errorf("asking = %+v, want asked 2 of 5 tries, 2h apart", a)
 	}
 }

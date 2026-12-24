@@ -35,6 +35,9 @@ var ErrNoIssue = errors.New("the work item has no GitHub issue")
 // ErrIssueUnreadable is RefreshIssue's answer when GitHub cannot be read or answers an error.
 var ErrIssueUnreadable = errors.New("the issue cannot be read from GitHub")
 
+// ErrHoldEnded is a store's answer to a review request on a hold that has ended, so the request is not posted.
+var ErrHoldEnded = errors.New("the hold has ended")
+
 // The kinds of entry a run holds.
 const (
 	KindIssue    = "issue"
@@ -359,9 +362,10 @@ type Wait struct {
 	Answered []string
 }
 
-// ReviewRequestPost is a review request posted, or tried, at At in Repo, with the reviewer, tries and interval its
-// repo.yaml named then.
+// ReviewRequestPost is a review request posted, or tried, at At in Repo on the hold that began at HeldAt, with the
+// reviewer, tries and interval its repo.yaml named then.
 type ReviewRequestPost struct {
+	HeldAt   time.Time
 	Repo     string
 	Reviewer string
 	Tries    int
@@ -370,8 +374,8 @@ type ReviewRequestPost struct {
 }
 
 // ReviewAsking is how a hold's reviewer was asked again: Asked requests out of Tries, the last at LastAsked, Every
-// apart, Head the PR's head the engine last saw, "" before it looked, and whether it saw Reviewer give a verdict on
-// Head after the last request.
+// apart, Tries and Every as the repo.yaml named them at the engine's latest pass, Head the PR's head the engine last
+// saw, "" before it looked, and whether it saw Reviewer give a verdict on Head after the last request.
 type ReviewAsking struct {
 	Reviewer  string
 	Asked     int

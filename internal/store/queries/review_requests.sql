@@ -1,8 +1,16 @@
--- name: AddReviewRequest :exec
+-- name: AddReviewRequest :execrows
+-- Records nothing once the hold that began at held_at has ended, even when the same run holds the work item again.
 INSERT INTO review_requests (work_item_id, wait_run_id, repo, posted_at, reviewer, tries, every_seconds)
-SELECT work_item_id, sqlc.arg(wait_run_id), sqlc.arg(repo), sqlc.arg(posted_at), sqlc.arg(reviewer), sqlc.arg(tries),
+SELECT id, sqlc.arg(wait_run_id), sqlc.arg(repo), sqlc.arg(posted_at), sqlc.arg(reviewer), sqlc.arg(tries),
     sqlc.arg(every_seconds)
-FROM runs WHERE runs.id = sqlc.arg(wait_run_id);
+FROM work_items WHERE wait_run_id = sqlc.arg(wait_run_id) AND held_at = sqlc.arg(held_at);
+
+-- name: SetReviewRequestLimits :exec
+UPDATE review_requests SET tries = sqlc.arg(tries), every_seconds = sqlc.arg(every_seconds)
+WHERE id = (
+    SELECT l.id FROM review_requests l WHERE l.wait_run_id = sqlc.arg(wait_run_id)
+    ORDER BY l.posted_at DESC, l.id DESC LIMIT 1
+);
 
 -- name: ListReviewRequestsOfRun :many
 SELECT posted_at FROM review_requests
@@ -18,7 +26,7 @@ LIMIT 1;
 -- name: AddReviewerVerdict :exec
 INSERT INTO reviewer_verdicts (wait_run_id, reviewer, head_sha, seen_at)
 VALUES (sqlc.arg(wait_run_id), sqlc.arg(reviewer), sqlc.arg(head_sha), sqlc.arg(seen_at))
-ON CONFLICT (wait_run_id, head_sha) DO NOTHING;
+ON CONFLICT (wait_run_id, head_sha) DO UPDATE SET reviewer = excluded.reviewer, seen_at = excluded.seen_at;
 
 -- name: SetReviewHead :exec
 UPDATE work_items SET review_head = sqlc.arg(head_sha) WHERE wait_run_id = sqlc.arg(wait_run_id);

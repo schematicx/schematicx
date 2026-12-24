@@ -10,21 +10,41 @@ import (
 	"github.com/schematicx/schematicx/internal/run"
 )
 
-// AddReviewRequest records that request was posted, or tried, on the PR of the work item held by run waitRunID. The
-// rows stay after the hold ends.
+// AddReviewRequest records that request was posted, or tried, on the PR of the work item held by run waitRunID, or
+// answers run.ErrHoldEnded when the hold that began at request.HeldAt has ended. The rows stay after the hold ends.
 func (s *Store) AddReviewRequest(ctx context.Context, waitRunID int64, request run.ReviewRequestPost) error {
-	err := New(s.writer).AddReviewRequest(ctx, AddReviewRequestParams{
+	added, err := New(s.writer).AddReviewRequest(ctx, AddReviewRequestParams{
 		WaitRunID: waitRunID, Repo: request.Repo, PostedAt: formatPreciseTime(request.At), Reviewer: request.Reviewer,
-		Tries: int64(request.Tries), EverySeconds: int64(request.Every / time.Second),
+		Tries: int64(request.Tries), EverySeconds: everySeconds(request.Every),
+		HeldAt: sql.NullString{String: formatPreciseTime(request.HeldAt), Valid: true},
 	})
 	if err != nil {
 		return fmt.Errorf("add review request of run %d: %w", waitRunID, err)
 	}
+	if added == 0 {
+		return fmt.Errorf("add review request of run %d: %w", waitRunID, run.ErrHoldEnded)
+	}
 	return nil
 }
 
+// SetReviewLimits sets the tries and interval of the latest review request of run waitRunID's hold.
+func (s *Store) SetReviewLimits(ctx context.Context, waitRunID int64, tries int, every time.Duration) error {
+	err := New(s.writer).SetReviewRequestLimits(ctx, SetReviewRequestLimitsParams{
+		WaitRunID: waitRunID, Tries: int64(tries), EverySeconds: everySeconds(every),
+	})
+	if err != nil {
+		return fmt.Errorf("set review limits of run %d: %w", waitRunID, err)
+	}
+	return nil
+}
+
+// everySeconds is every in whole seconds, rounded up so an interval read back is never shorter than the one named.
+func everySeconds(every time.Duration) int64 {
+	return int64((every + time.Second - 1) / time.Second)
+}
+
 // AddReviewerVerdict records that reviewer was seen at at to have given a verdict on head of the PR of the work item
-// held by run waitRunID, once per head.
+// held by run waitRunID, one per head: a later verdict on the same head, by another reviewer too, takes its place.
 func (s *Store) AddReviewerVerdict(ctx context.Context, waitRunID int64, reviewer, head string, at time.Time) error {
 	err := New(s.writer).AddReviewerVerdict(ctx, AddReviewerVerdictParams{
 		WaitRunID: waitRunID, Reviewer: reviewer, HeadSha: head, SeenAt: formatPreciseTime(at),

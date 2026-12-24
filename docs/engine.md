@@ -398,7 +398,10 @@ a failed post is logged and still counts as the try.
 
 A hold gets at most `tries` requests (default 6, six hours at the default `every`); a new hold, also one at a later
 wait station the work item moved on to, starts again at zero and counts its first `every` from when it began.
-After the last try the engine posts nothing more on that hold. Once the last request is `every` old and the reviewer
+The `tries` and `every` the file names now apply to holds already asked too: lowering `tries` to the requests a hold
+already got makes it spent, raising it asks again. A hold that ended between a pass reading it and recording its
+request gets none. A held work item whose approval is in but whose way on is full (see above) stays held and is asked
+again like any other. After the last try the engine posts nothing more on that hold. Once the last request is `every` old and the reviewer
 still has no `APPROVED` or `CHANGES_REQUESTED` review on the head, the hold is spent: the work item waits for a person,
 not for the reviewer, and the web API names the reviewer in `reviewerSilent` (see [web-api.md](web-api.md)), so the
 page says `Waiting for you: <login> did not review PR #<n>`. Each pass reads the PR of a hold that got its tries and

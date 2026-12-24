@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -214,5 +215,36 @@ func TestUsageMigration_RefusesAPullRequestSizeOutOfRange(t *testing.T) {
 				t.Errorf("insert of number %d with %d changed lines: %v, want a failed CHECK", tt.number, tt.changedLines, err)
 			}
 		})
+	}
+}
+
+func TestHeldAtMigration_StartsAHoldNoEarlierThanTheMigration(t *testing.T) {
+	// Given a database at migration 0036 holding G-1 for a person's approval by a run that ended at admitted
+	path := filepath.Join(t.TempDir(), "schematicx.db")
+	s, _, err := open(t.Context(), path, migrationsUpTo(t, 36))
+	if err != nil {
+		t.Fatalf("open at 0036: %v", err)
+	}
+	insertWorkItemAtSchema(t, s)
+	runID := insertRunAtSchema(t, s, "done")
+	if _, err := s.writer.ExecContext(t.Context(),
+		"UPDATE work_items SET wait_for = 'person_approval', wait_run_id = ?", runID); err != nil {
+		t.Fatalf("hold: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	// When opening it with every migration
+	migrated := time.Now().UTC().Truncate(time.Second)
+	s, _ = openFS(t, path, migrationFiles)
+
+	// Then G-1's hold began no earlier than the migration, as the move into its station may have come after admitted
+	waits, err := s.ListGitHubWaits(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(waits) != 1 || waits[0].HeldAt.Before(migrated) {
+		t.Errorf("waits = %+v, want one held no earlier than %s", waits, migrated)
 	}
 }
