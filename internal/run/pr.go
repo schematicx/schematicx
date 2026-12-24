@@ -578,8 +578,9 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 		return refused(fmt.Sprintf("answer_thread cannot post as %s yet: %s", s.station.PostsAs,
 			uncheckedIdentities)), nil
 	}
+	answered, last, known := alreadyAnswered(thread, body, login)
 	// A long thread is read whole before posting: an earlier answer may lie among the comments its read skipped.
-	if thread.Skipped > 0 && !answerIn(thread, body, login) {
+	if thread.Skipped > 0 && !answered {
 		comments, err := s.runner.Pulls.ReviewThreadComments(ctx, thread.ID)
 		if err != nil {
 			return refused(fmt.Sprintf("answer_thread could not read every comment of the review thread on %s, so it "+
@@ -587,8 +588,8 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 				firstLine(err.Error(), err))), nil
 		}
 		thread.Comments, thread.Skipped = comments, 0
+		answered, last, known = alreadyAnswered(thread, body, login)
 	}
-	answered, last, known := alreadyAnswered(thread, body, login)
 	if !known {
 		return refused(fmt.Sprintf("answer_thread could not read %s login from GitHub, so it cannot tell "+
 			"whether the last comment of the review thread on %s is its own answer; call it again later.",
@@ -750,13 +751,6 @@ func alreadyAnswered(thread github.ReviewThread, body, login string) (answered, 
 		}
 	}
 	return false, false, !matched || login != ""
-}
-
-// answerIn reports whether a comment of thread is body by login; false while login is "".
-func answerIn(thread github.ReviewThread, body, login string) bool {
-	return login != "" && slices.ContainsFunc(thread.Comments, func(c github.ReviewComment) bool {
-		return strings.EqualFold(c.Author, login) && sameBody(c.Body, body)
-	})
 }
 
 // endsWithAnswer reports whether thread's last comment is body by login; false while login is "".
