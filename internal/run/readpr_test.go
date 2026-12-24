@@ -615,99 +615,78 @@ func TestReadPR_CutsAReviewTextLongerThan20000Characters(t *testing.T) {
 	}
 }
 
-func TestReadPR_IsAnErrorAndStoresNoReadHeadWhenTheReviewsCannotBeRead(t *testing.T) {
-	// Given a run of G-1 that read old000, its PR #12 at abc123, whose reviews GitHub answers a 500
-	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer(), reviewsDown: true})
-	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
-	if err != nil {
-		t.Fatal(err)
+func TestReadPR_IsAnErrorAndStoresNoReadHeadWhenItCannotShowTheReviews(t *testing.T) {
+	tests := []struct {
+		name    string
+		github  *readPRGitHub
+		want    string
+		wantNot string
+	}{
+		{
+			name:   "GitHub answers the reviews a 500",
+			github: &readPRGitHub{threads: reviewThreadsAnswer(), reviewsDown: true},
+			want:   "reviews",
+		},
+		{
+			name: "the token's login is unknown and a listed author's review could be shown",
+			github: &readPRGitHub{
+				threads: reviewThreadsAnswer(),
+				reviews: "[" + reviewAnswer("alice", "COMMENTED", "abc123", "Own words, perhaps.") + "]",
+			},
+			want:    "login",
+			wantNot: "Own words",
+		},
 	}
-	runID, _, err := f.store.StartRun(t.Context(), "G", 1, now.Add(-time.Minute), issue)
-	if err != nil {
-		t.Fatalf("start run: %v", err)
-	}
-	if err := f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.store.SetReadHead(t.Context(), runID, "old000"); err != nil {
-		t.Fatal(err)
-	}
-	const token = "read-token"
-	sum := sha256.Sum256([]byte(token))
-	if err := f.store.SetRunMCPTokenHash(t.Context(), runID, hex.EncodeToString(sum[:])); err != nil {
-		t.Fatal(err)
-	}
-	tools, ok, err := f.runner.MCPTools(t.Context(), token)
-	if err != nil || !ok {
-		t.Fatalf("MCPTools = %t, %v; want the run's tools", ok, err)
-	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a run of G-1 that read old000, its PR #12 at abc123, a token whose login GitHub does not name, and
+			// the case's reviews
+			f := readPRFixture(t, tt.github)
+			f.runner.Trust = github.NewTrust("", []string{"alice"})
+			issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runID, _, err := f.store.StartRun(t.Context(), "G", 1, now.Add(-time.Minute), issue)
+			if err != nil {
+				t.Fatalf("start run: %v", err)
+			}
+			if err := f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.SetReadHead(t.Context(), runID, "old000"); err != nil {
+				t.Fatal(err)
+			}
+			const token = "read-token"
+			sum := sha256.Sum256([]byte(token))
+			if err := f.store.SetRunMCPTokenHash(t.Context(), runID, hex.EncodeToString(sum[:])); err != nil {
+				t.Fatal(err)
+			}
+			tools, ok, err := f.runner.MCPTools(t.Context(), token)
+			if err != nil || !ok {
+				t.Fatalf("MCPTools = %t, %v; want the run's tools", ok, err)
+			}
 
-	// When the agent calls read_pr
-	answer, err := tools.Call(t.Context(), "read_pr", json.RawMessage(`{}`))
-	if err != nil {
-		t.Fatalf("Call read_pr: %v", err)
-	}
+			// When the agent calls read_pr
+			answer, err := tools.Call(t.Context(), "read_pr", json.RawMessage(`{}`))
+			if err != nil {
+				t.Fatalf("Call read_pr: %v", err)
+			}
 
-	// Then the answer is an error naming the reviews read, and the run's read head is still old000
-	if !answer.IsError || !strings.Contains(answer.Text, "reviews") {
-		t.Errorf("answer = %+v, want an error naming the reviews read", answer)
-	}
-	head, err := f.store.ReadHead(t.Context(), runID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if head != "old000" {
-		t.Errorf("read head = %q, want old000", head)
-	}
-}
-
-func TestReadPR_IsAnErrorAndStoresNoReadHeadWhenTheTokensLoginIsUnknownAndAReviewCouldBeShown(t *testing.T) {
-	// Given a run of G-1 that read old000, its PR #12 at abc123 with a review by the listed alice, and a token whose
-	// login GitHub does not name
-	f := readPRFixture(t, &readPRGitHub{
-		threads: reviewThreadsAnswer(),
-		reviews: "[" + reviewAnswer("alice", "COMMENTED", "abc123", "Own words, perhaps.") + "]",
-	})
-	f.runner.Trust = github.NewTrust("", []string{"alice"})
-	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runID, _, err := f.store.StartRun(t.Context(), "G", 1, now.Add(-time.Minute), issue)
-	if err != nil {
-		t.Fatalf("start run: %v", err)
-	}
-	if err := f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.store.SetReadHead(t.Context(), runID, "old000"); err != nil {
-		t.Fatal(err)
-	}
-	const token = "read-token"
-	sum := sha256.Sum256([]byte(token))
-	if err := f.store.SetRunMCPTokenHash(t.Context(), runID, hex.EncodeToString(sum[:])); err != nil {
-		t.Fatal(err)
-	}
-	tools, ok, err := f.runner.MCPTools(t.Context(), token)
-	if err != nil || !ok {
-		t.Fatalf("MCPTools = %t, %v; want the run's tools", ok, err)
-	}
-
-	// When the agent calls read_pr
-	answer, err := tools.Call(t.Context(), "read_pr", json.RawMessage(`{}`))
-	if err != nil {
-		t.Fatalf("Call read_pr: %v", err)
-	}
-
-	// Then the answer is an error naming the token's login, shows no review, and the run's read head is still old000
-	if !answer.IsError || !strings.Contains(answer.Text, "login") || strings.Contains(answer.Text, "Own words") {
-		t.Errorf("answer = %+v, want an error naming the token's login", answer)
-	}
-	head, err := f.store.ReadHead(t.Context(), runID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if head != "old000" {
-		t.Errorf("read head = %q, want old000", head)
+			// Then the answer is an error naming what failed, shows no review, and the run's read head is still old000
+			if !answer.IsError || !strings.Contains(answer.Text, tt.want) {
+				t.Errorf("answer = %+v, want an error naming %q", answer, tt.want)
+			}
+			if tt.wantNot != "" && strings.Contains(answer.Text, tt.wantNot) {
+				t.Errorf("answer %q contains %q", answer.Text, tt.wantNot)
+			}
+			head, err := f.store.ReadHead(t.Context(), runID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if head != "old000" {
+				t.Errorf("read head = %q, want old000", head)
+			}
+		})
 	}
 }
