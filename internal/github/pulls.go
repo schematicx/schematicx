@@ -206,7 +206,7 @@ type reviewThreadsWire struct {
 	Data struct {
 		Repository *struct {
 			PullRequest *struct {
-				ReviewThreads struct {
+				ReviewThreads *struct {
 					PageInfo struct {
 						HasNextPage bool   `json:"hasNextPage"`
 						EndCursor   string `json:"endCursor"`
@@ -286,6 +286,9 @@ func (c *Client) reviewThreadsPage(
 		return nil, nil, errNoPullRequest
 	}
 	threads := wire.Data.Repository.PullRequest.ReviewThreads
+	if threads == nil {
+		return nil, nil, errors.New("GitHub answered no review threads for the pull request")
+	}
 	out := make([]ReviewThread, 0, len(threads.Nodes))
 	for _, n := range threads.Nodes {
 		thread := ReviewThread{ID: n.ID, Path: n.Path, Resolved: n.IsResolved}

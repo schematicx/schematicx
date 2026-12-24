@@ -351,6 +351,16 @@ func TestReviewThreads_FailsWhenALaterPageFails(t *testing.T) {
 			second: pullPage{body: threadsPage(true, "", false, "PRRT_2")},
 			want:   "no cursor",
 		},
+		{
+			name:   "a null list of threads",
+			second: pullPage{body: `{"data":{"repository":{"pullRequest":{"reviewThreads":null}}}}`},
+			want:   "no review threads",
+		},
+		{
+			name:   "no list of threads",
+			second: pullPage{body: `{"data":{"repository":{"pullRequest":{}}}}`},
+			want:   "no review threads",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

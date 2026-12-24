@@ -26,11 +26,11 @@ const (
 )
 
 // readPRGitHub's liveDiff is PR #12's own diff, which follows its branch; abc123's pinned diff is always readPRDiff.
-// threadPages, when set, answers the threads query by its after variable ("" when null) instead of threads.
+// threadPages, when set, answers the threads query over its pages instead of threads.
 type readPRGitHub struct {
 	pulls         pullsGitHub
 	threads       string
-	threadPages   map[string]string
+	threadPages   *threadPages
 	mu            sync.Mutex
 	headAfterDiff string
 	diffRead      bool
@@ -57,17 +57,7 @@ func (g *readPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(pr)
 	case r.Method == http.MethodPost && r.URL.Path == "/graphql" && g.threadPages != nil:
-		var request struct {
-			Variables struct {
-				After *string `json:"after"`
-			} `json:"variables"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&request)
-		after := ""
-		if request.Variables.After != nil {
-			after = *request.Variables.After
-		}
-		_, _ = w.Write([]byte(g.threadPages[after]))
+		g.threadPages.serve(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/graphql":
 		_, _ = w.Write([]byte(g.threads))
 	default:
@@ -160,41 +150,34 @@ func TestReadPR_EscapesATrustedCommentsMarkup(t *testing.T) {
 	}
 }
 
-// firstThreadsPage is a GraphQL page of one resolved thread by alice, saying a next page follows after cursor c1.
-const firstThreadsPage = `{"data":{"repository":{"pullRequest":{"reviewThreads":{` +
-	`"pageInfo":{"hasNextPage":true,"endCursor":"c1"},"nodes":[{"id":"PRRT_1","path":"made.txt","line":1,` +
-	`"isResolved":true,"comments":{"nodes":[{"author":{"login":"alice"},"body":"Done before."}]}}]}}}}}`
-
 func TestReadPR_ShowsAnOpenThreadFromTheSecondPageOfThreads(t *testing.T) {
-	// Given a PR whose threads come in two pages, the second holding an open thread by alice
-	f := readPRFixture(t, &readPRGitHub{threadPages: map[string]string{
-		"":   firstThreadsPage,
-		"c1": threadAnswer("PRRT_2", `{"author":{"login":"alice"},"body":"Rename this on page two."}`),
-	}})
+	// Given a PR whose threads come in two pages, the second holding alice's open thread on later.txt
+	pages := openThreadOnSecondPage()
+	f := readPRFixture(t, &readPRGitHub{threadPages: &pages})
 
 	// When the agent opens the PR and calls read_pr
 	answer := readPRRun(t, f, openPRScript(t), "{}")
 
 	// Then the review threads show the second page's open thread
 	_, threads, _ := strings.Cut(answer.Content[0].Text, "<review_threads>")
-	if answer.IsError || !strings.Contains(threads, "PRRT_2") || !strings.Contains(threads, "Rename this on page two.") {
+	if answer.IsError || !strings.Contains(threads, "PRRT_101") || !strings.Contains(threads, "later.txt") {
 		t.Errorf("answer = %+v, want the second page's thread in review_threads", answer)
 	}
 }
 
 func TestReadPR_IsAnErrorWhenALaterPageOfThreadsFails(t *testing.T) {
-	// Given a PR whose second page of threads answers a GraphQL error
-	f := readPRFixture(t, &readPRGitHub{threadPages: map[string]string{
-		"":   firstThreadsPage,
-		"c1": `{"data":null,"errors":[{"message":"Something went wrong"}]}`,
-	}})
+	// Given a PR whose second page of threads answers a 500
+	pages := openThreadOnSecondPage()
+	pages.down = 2
+	f := readPRFixture(t, &readPRGitHub{threadPages: &pages})
 
 	// When the agent opens the PR and calls read_pr
 	answer := readPRRun(t, f, openPRScript(t), "{}")
 
-	// Then the answer is an error naming the reason
-	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "Something went wrong") {
-		t.Errorf("answer = %+v, want an error naming the failing page's reason", answer)
+	// Then the answer is an error naming the failing page and its reason
+	text := answer.Content[0].Text
+	if !answer.IsError || !strings.Contains(text, "page 2") || !strings.Contains(text, "500") {
+		t.Errorf("answer = %+v, want an error naming page 2's 500", answer)
 	}
 }
 

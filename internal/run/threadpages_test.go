@@ -6,6 +6,10 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 // threadPages serves GitHub's review threads over pages, as the client reads them: the request without an after cursor
@@ -67,4 +71,70 @@ func openThreadOnSecondPage() threadPages {
 	}
 	second := []string{threadNode(101, "later.txt", 7, false, ghCommentWithID("C101", "alice", "Rename this."))}
 	return threadPages{pages: [][]string{first, second}}
+}
+
+func TestMergePR_RefusesNamingAnOpenThreadOnTheSecondPageOfReviewThreads(t *testing.T) {
+	// Given a repo that needs a person's approval, alice's approval of the head abc, a first page of 100 threads all
+	// resolved or answered, and her open thread on later.txt:7 on the second page
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
+	gh.setThreadPages(openThreadOnSecondPage())
+
+	// When the agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then it is refused naming the thread on the second page, and nothing merged
+	want := "a trusted reviewer left review threads to answer on pull request #5: later.txt:7 by alice; it cannot " +
+		"merge. Do not work around this."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+	if asked := gh.mergesAsked(); len(asked) != 0 {
+		t.Errorf("merges asked = %v, want none", asked)
+	}
+}
+
+func TestMergePR_RefusesWithoutMergingWhenTheSecondPageOfReviewThreadsFails(t *testing.T) {
+	// Given a repo that needs a person's approval, alice's approval of the head abc, a first page of 100 threads all
+	// resolved or answered, and GitHub failing the second page
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
+	pages := openThreadOnSecondPage()
+	pages.down = 2
+	gh.setThreadPages(pages)
+
+	// When the agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then it is refused saying the review threads' second page could not be read, and nothing merged
+	prefix := "merge_pr could not read the review threads of pull request #5: "
+	if !answer.IsError || !strings.HasPrefix(answer.Content[0].Text, prefix) ||
+		!strings.Contains(answer.Content[0].Text, "page 2") {
+		t.Errorf("answer = %+v, want an error starting %q naming page 2", answer, prefix)
+	}
+	if asked := gh.mergesAsked(); len(asked) != 0 {
+		t.Errorf("merges asked = %v, want none", asked)
+	}
+}
+
+func TestCheckWaits_BringsAPRHeldForApprovalBackWhenTheOpenThreadIsOnTheSecondPage(t *testing.T) {
+	// Given G-1 held at implement for a person's approval, and alice then posting a COMMENTED review, with a first page
+	// of 100 threads all resolved or answered and her open thread on the second page
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	mergeRunOnce(t, f)
+	gh.setReviews(ghReview("alice", "COMMENTED", "abc"))
+	gh.setThreadPages(openThreadOnSecondPage())
+
+	// When the runner checks the waits
+	checkWaits(t, f.runner)
+
+	// Then the held run ended with the threads_open event of PR #5 and led back to implement under a second agent
+	want := map[string]any{"event": "threads_open", "pr": 5.0, "at": now.UTC().Format(time.RFC3339)}
+	if diff := cmp.Diff(want, heldEvent(t, f)); diff != "" {
+		t.Errorf("event data (-want +got):\n%s", diff)
+	}
+	if implement := implementVisits(t, f); len(implement) != 2 || implement[0].Next != "implement" ||
+		implement[1].Number != 2 {
+		t.Errorf("implement visits = %+v, want the held one leading back to implement and a second agent", implement)
+	}
 }
