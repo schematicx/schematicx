@@ -505,15 +505,16 @@ station's `provider` now, starts fresh with the full prompt. The resumed agent:
   `prompt` is left out, as the session holds it already;
 - works in a fresh worktree at `<home>/worktrees/<ref>`, checked out at the branch's current head, so commits made after
   its earlier visit are there; the path is the same on every visit, as claude keeps its sessions per working directory;
-- gets a new MCP token and the station's `time_limit` afresh, and its run counts only its own tokens.
+- gets a new MCP token and the station's `time_limit` afresh, and its run counts only its own tokens;
+- at a review station, holds its checkout's head as its read head until it calls `read_pr`, as a fresh review does,
+  since its session's earlier reading was of an older head.
 
 A stored session can be gone (a cleared `~/.claude` or `~/.codex`, another machine, a pruned project), and then
 `claude --resume` or `codex exec resume` ends with an error before its stream names a session or thread. The run then
 does not fail: it adds a `{ event: "session_not_resumed" }` entry to its history, logs a warning, and runs the turn
 again as a fresh session with the full prompt a `fresh` visit gets, the station's `prompt`, the issue, the `<handoff>`
-block and How to finish; a review station stores its checkout's head for that session as any fresh review does. It
-falls back once: when the fresh turn fails too, the run fails with that turn's reason. A reply or a waiting run's resume
-whose session the provider refuses fails as before.
+block and How to finish. It falls back once: when the fresh turn fails too, the run fails with that turn's reason. A
+reply or a waiting run's resume whose session the provider refuses fails as before.
 
 The run's history opens with the issue and handoff entries as a fresh visit's does. A Retry of a failed run at the
 station is the same agent again and starts as Retry always does, replies resume their own waiting run, and spawned

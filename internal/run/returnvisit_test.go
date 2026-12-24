@@ -401,3 +401,48 @@ func TestRunOnce_AStationThatSendsTheWorkItemBackToItselfResumesItsLastSession(t
 		t.Errorf("second build's --resume = %q, want %q", second.resume, recordedSession)
 	}
 }
+
+// buildTwiceThenFailingReview runs G-1 at a context: resume build through build, changes, build and a failing review,
+// sets the second build's run with update, retries the review and lets it send G-1 back to a third build. It returns
+// the claude starts.
+func buildTwiceThenFailingReview(t *testing.T, update string) []claudeStart {
+	t.Helper()
+	f := newFixture(t, "")
+	buildAndReview(t, f, "resume")
+	starts := recordedClaude(t, "finish_ok", finishWith("changes"), "finish_ok", "exit 1", finishWith("changes"),
+		"finish_ok", finishWith("pass"))
+	runOnce(t, f.runner)
+	execSQL(t, f, "UPDATE runs SET "+update+
+		" WHERE id = (SELECT id FROM runs WHERE station = 'build' ORDER BY id LIMIT 1 OFFSET 1)")
+	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	runOnce(t, f.runner)
+	got := starts()
+	if len(got) != 7 {
+		t.Fatalf("claude started %d times, want 7", len(got))
+	}
+	return got
+}
+
+func TestRunOnce_AThirdVisitStartsFreshWhenTheSecondVisitRanOnAnotherProvider(t *testing.T) {
+	// Given G-1's first build on claude, its second build recorded as a codex run, and a review that sends it back
+	// When the work item comes back to build a third time
+	got := buildTwiceThenFailingReview(t, "provider = 'codex'")
+
+	// Then the third build starts a fresh session instead of the first build's
+	if third := got[5]; third.resume != "" {
+		t.Errorf("third build's --resume = %q, want none", third.resume)
+	}
+}
+
+func TestRunOnce_AThirdVisitStartsFreshWhenTheSecondVisitStoredNoSession(t *testing.T) {
+	// Given G-1's first build with a session, its second build without one, and a review that sends it back
+	// When the work item comes back to build a third time
+	got := buildTwiceThenFailingReview(t, "session_id = ''")
+
+	// Then the third build starts a fresh session instead of the first build's
+	if third := got[5]; third.resume != "" {
+		t.Errorf("third build's --resume = %q, want none", third.resume)
+	}
+}

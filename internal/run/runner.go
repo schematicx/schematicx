@@ -159,9 +159,9 @@ type Store interface {
 		eventSeq, endSeq int64, err error)
 	// QueuedResume returns how the work item's queued run resumes its agent's session, zero for a fresh start.
 	QueuedResume(ctx context.Context, letter string, number int) (QueuedResume, error)
-	// EarlierSession returns the session of the work item's latest done main-line run at station that ran on provider
-	// and stored one, and the issue text of its issue entry; false when there is none, or when the work item's latest
-	// started main-line run is a failed one at station, as on a Retry of a visit's failed run.
+	// EarlierSession returns the session of the work item's latest done main-line run at station, and the issue text of
+	// its issue entry; false when there is none, when that run ran on another provider or stored no session, or when the
+	// work item's latest started main-line run is a failed one at station, as on a Retry of a visit's failed run.
 	EarlierSession(ctx context.Context, letter string, number int, station, provider string) (EarlierSession, bool,
 		error)
 	// ListRunningRuns returns every running run, oldest first.
@@ -1171,9 +1171,10 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			killProcessesIn(worktree, log)
 		}
 	}()
-	// A codex resume without a thread is a fresh exec, which holds no earlier reading but its checkout's.
-	freshAgent := start.resume == nil || start.resume.session == ""
-	if station.IsReviewStation() && freshAgent {
+	// A codex resume without a thread is a fresh exec, which holds no earlier reading but its checkout's; a return
+	// visit's session read an older head, which is no reading of this run's.
+	freshReading := start.resume == nil || start.resume.session == "" || start.resume.fallback != ""
+	if station.IsReviewStation() && freshReading {
 		if err := r.storeCheckoutHead(storeCtx, runID, worktree, log); err != nil {
 			return "", nil, err
 		}
@@ -1262,11 +1263,6 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			}
 			if err := r.addRunEntry(storeCtx, runID, ref, event, t.agent); err != nil {
 				return "", nil, err
-			}
-			if station.IsReviewStation() {
-				if err := r.storeCheckoutHead(storeCtx, runID, worktree, log); err != nil {
-					return "", nil, err
-				}
 			}
 			prompt, session, fallback = fallback, "", ""
 			t.session.stored = false
