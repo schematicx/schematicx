@@ -668,30 +668,19 @@ func (s *Store) SetRunTokens(ctx context.Context, runID int64, usage run.Usage) 
 	return nil
 }
 
-// SetRunStationPrompt stores prompt as the station prompt run runID's agent was given or already held; an unknown run
-// answers ErrNotFound.
-func (s *Store) SetRunStationPrompt(ctx context.Context, runID int64, prompt string) error {
-	n, err := New(s.writer).SetRunStationPrompt(ctx, SetRunStationPromptParams{
-		StationPrompt: sql.NullString{String: prompt, Valid: true}, ID: runID,
-	})
+// SetRunStationPrompt stores prompt as the station prompt run runID's agent was given or already held; a nil prompt
+// marks it as unknown. An unknown run answers ErrNotFound.
+func (s *Store) SetRunStationPrompt(ctx context.Context, runID int64, prompt *string) error {
+	stored := sql.NullString{}
+	if prompt != nil {
+		stored = sql.NullString{String: *prompt, Valid: true}
+	}
+	n, err := New(s.writer).SetRunStationPrompt(ctx, SetRunStationPromptParams{StationPrompt: stored, ID: runID})
 	if err == nil && n == 0 {
 		err = ErrNotFound
 	}
 	if err != nil {
 		return fmt.Errorf("set station prompt of run %d: %w", runID, err)
-	}
-	return nil
-}
-
-// ForgetRunStationPrompt marks the station prompt run runID's session holds as unknown; an unknown run answers
-// ErrNotFound.
-func (s *Store) ForgetRunStationPrompt(ctx context.Context, runID int64) error {
-	n, err := New(s.writer).ForgetRunStationPrompt(ctx, runID)
-	if err == nil && n == 0 {
-		err = ErrNotFound
-	}
-	if err != nil {
-		return fmt.Errorf("forget station prompt of run %d: %w", runID, err)
 	}
 	return nil
 }

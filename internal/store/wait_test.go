@@ -298,7 +298,7 @@ func TestResumeHeldRun_KeepsTheStationPromptTheResumedSessionHeldForTheNextVisit
 	if err := s.SetRunSession(t.Context(), runID, "S"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetRunStationPrompt(t.Context(), runID, "P"); err != nil {
+	if err := s.SetRunStationPrompt(t.Context(), runID, new("P")); err != nil {
 		t.Fatal(err)
 	}
 

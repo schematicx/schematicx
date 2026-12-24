@@ -75,10 +75,9 @@ type Store interface {
 		text *IssueText, history *workitem.HistoryEntry) (int64, error)
 	// SetIssueText stores text as the work item's issue title and body for its next run.
 	SetIssueText(ctx context.Context, letter string, number int, text IssueText, history *workitem.HistoryEntry) error
-	// SetRunStationPrompt stores prompt as the station prompt run runID's agent was given or its session already held.
-	SetRunStationPrompt(ctx context.Context, runID int64, prompt string) error
-	// ForgetRunStationPrompt marks the station prompt run runID's session holds as unknown.
-	ForgetRunStationPrompt(ctx context.Context, runID int64) error
+	// SetRunStationPrompt stores prompt as the station prompt run runID's agent was given or its session already held;
+	// a nil prompt marks it as unknown.
+	SetRunStationPrompt(ctx context.Context, runID int64, prompt *string) error
 	// AddWorkItemHistory adds h to the history of the work item letter-number.
 	AddWorkItemHistory(ctx context.Context, letter string, number int, h workitem.HistoryEntry) error
 	// StartRun starts the work item's queued run, or a new one when it has none, with first and more as its first
@@ -1123,9 +1122,9 @@ type returnVisit struct {
 func (r *Runner) storeStationPrompt(ctx context.Context, runID int64, resume *resumeTurn, prompt string) error {
 	switch {
 	case resume == nil || resume.fallback != "":
-		return r.Store.SetRunStationPrompt(ctx, runID, prompt)
+		return r.Store.SetRunStationPrompt(ctx, runID, &prompt)
 	case resume.session == "":
-		return r.Store.ForgetRunStationPrompt(ctx, runID)
+		return r.Store.SetRunStationPrompt(ctx, runID, nil)
 	}
 	return nil
 }
