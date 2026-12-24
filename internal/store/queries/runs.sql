@@ -397,7 +397,7 @@ JOIN work_items w ON w.id = r.work_item_id
 WHERE w.letter = sqlc.arg(letter) AND w.number = sqlc.arg(number) AND r.station = sqlc.arg(station)
     AND r.provider = sqlc.arg(provider)
     AND r.parent_run_id IS NULL AND r.status = 'done' AND r.session_id != ''
-    AND COALESCE((SELECT p.station FROM runs p
+    AND COALESCE((SELECT p.station = sqlc.arg(station) AND p.status = 'failed' FROM runs p
         WHERE p.work_item_id = r.work_item_id AND p.parent_run_id IS NULL AND p.status != 'queued'
-        ORDER BY p.id DESC LIMIT 1), '') != sqlc.arg(station)
+        ORDER BY p.id DESC LIMIT 1), 0) = 0
 ORDER BY r.id DESC LIMIT 1;

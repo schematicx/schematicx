@@ -493,8 +493,10 @@ branch is kept. Like the station labels, GitHub only mirrors the store, so a fai
 
 ## Returning to a resume station
 
-At a station with `context: resume`, a visit that brings the work item back to the station goes on with the claude
-session, or the codex thread, of the station's latest done run of the work item instead of starting a new one. A first
+At a station with `context: resume`, a visit that brings the work item back to the station, also through an exit of
+the station that leads to itself, goes on with the claude session, or the codex thread, of the station's latest done run
+of the work item instead of starting a new one. The new run stores the session its stream names as its own, so a reply
+to it, a `wait` for its spawns and the station's next visit go on with it. A first
 visit, a station whose earlier run stored no session, and one whose earlier run ran on another provider than the
 station's `provider` now, starts fresh with the full prompt. The resumed agent:
 

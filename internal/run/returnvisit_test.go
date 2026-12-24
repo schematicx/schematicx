@@ -313,3 +313,91 @@ func TestRetry_AFailedReturnVisitAtAResumeStationStartsFreshAsBefore(t *testing.
 		}
 	}
 }
+
+func TestRunOnce_AThirdVisitToAResumeStationResumesTheSecondVisitsSession(t *testing.T) {
+	// Given G-1 at a context: resume build station whose review sends it back twice, and a second build whose
+	// resumed claude names a session of its own
+	f := newFixture(t, "")
+	buildAndReview(t, f, "resume")
+	const secondSession = "9a1d4c7e-3b2f-4e8a-b6c0-7d5e1f2a3b49"
+	stream := filepath.Join(t.TempDir(), "second.jsonl")
+	secondStream := `{"type":"system","subtype":"init","session_id":"` + secondSession + `"}
+{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Done.","session_id":"` +
+		secondSession + `","usage":{"input_tokens":1,"output_tokens":1}}
+`
+	if err := os.WriteFile(stream, []byte(secondStream), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	starts := recordedClaude(t, "finish_ok", finishWith("changes"), "finish_ok\ncat '"+stream+"'\nexit 0",
+		finishWith("changes"), "finish_ok", finishWith("pass"))
+
+	// When the runner runs once
+	runOnce(t, f.runner)
+
+	// Then the third build resumes the second build's session
+	got := starts()
+	if len(got) != 6 {
+		t.Fatalf("claude started %d times, want 6", len(got))
+	}
+	if third := got[4]; third.resume != secondSession {
+		t.Errorf("third build's --resume = %q, want %q", third.resume, secondSession)
+	}
+}
+
+func TestReply_ResumesTheSessionOfAResumedReturnVisitThatAskedThePerson(t *testing.T) {
+	// Given G-1 at a context: resume build station listing ask_person, whose review sent it back, and whose resumed
+	// return visit asked the person and waits
+	f := newFixture(t, "")
+	build := station("build", to("review"))
+	build.Context = "resume"
+	build.Tools = []definition.Tool{{Name: "ask_person"}}
+	withStations(t, f, build,
+		station("review", definition.Next{Outcomes: map[string]string{"pass": run.End, "changes": "build"}}))
+	starts := recordedClaude(t, "finish_ok", finishWith("changes"), `tool ask_person '{"question":"Which colour?"}'`,
+		"finish_ok", finishWith("pass"))
+	runOnce(t, f.runner)
+
+	// When the person replies to build 2 and the runner runs once more
+	if err := f.runner.Reply(t.Context(), "G", 1, "build", 2, "Blue.", nil); err != nil {
+		t.Fatalf("Reply: %v", err)
+	}
+	runOnce(t, f.runner)
+
+	// Then the reply resumes the return visit's session and build 2 ends done
+	got := starts()
+	if len(got) < 4 {
+		t.Fatalf("claude started %d times, want at least 4", len(got))
+	}
+	if reply := got[3]; reply.resume != recordedSession || !strings.Contains(reply.prompt, "<person_reply>") {
+		t.Errorf("reply's start = %+v, want --resume %s with the person's reply", reply, recordedSession)
+	}
+	build2, err := f.store.AgentRun(t.Context(), "G", 1, "build", 2)
+	if err != nil {
+		t.Fatalf("read build 2: %v", err)
+	}
+	if build2.Run.Status != run.Done {
+		t.Errorf("build 2 = %+v, want done", build2.Run)
+	}
+}
+
+func TestRunOnce_AStationThatSendsTheWorkItemBackToItselfResumesItsLastSession(t *testing.T) {
+	// Given G-1 at a context: resume build station whose exit "again" leads back to build, and a build that takes it
+	// once
+	f := newFixture(t, "")
+	build := station("build", definition.Next{Outcomes: map[string]string{"again": "build", "done": run.End}})
+	build.Context = "resume"
+	withStations(t, f, build)
+	starts := recordedClaude(t, finishWith("again"), finishWith("done"))
+
+	// When the runner runs once
+	runOnce(t, f.runner)
+
+	// Then the second build resumes the first build's session
+	got := starts()
+	if len(got) != 2 {
+		t.Fatalf("claude started %d times, want 2", len(got))
+	}
+	if second := got[1]; second.resume != recordedSession {
+		t.Errorf("second build's --resume = %q, want %q", second.resume, recordedSession)
+	}
+}

@@ -254,7 +254,8 @@ type ReplyData struct {
 
 // The kinds of event entry: what a held work item waited for happened, its PR closed while its checks ran, as a
 // retried run's entry after its issue, that the run works from issue text changed on GitHub since the run before, or
-// that claude could not resume a context: resume station's earlier session, so the run went on in a fresh one.
+// that the provider could not resume a context: resume station's earlier session or thread, so the run went on in a
+// fresh one.
 const (
 	EventMerged            = "merged"
 	EventApproved          = "approved"

@@ -223,9 +223,9 @@ JOIN work_items w ON w.id = r.work_item_id
 WHERE w.letter = ?1 AND w.number = ?2 AND r.station = ?3
     AND r.provider = ?4
     AND r.parent_run_id IS NULL AND r.status = 'done' AND r.session_id != ''
-    AND COALESCE((SELECT p.station FROM runs p
+    AND COALESCE((SELECT p.station = ?3 AND p.status = 'failed' FROM runs p
         WHERE p.work_item_id = r.work_item_id AND p.parent_run_id IS NULL AND p.status != 'queued'
-        ORDER BY p.id DESC LIMIT 1), '') != ?3
+        ORDER BY p.id DESC LIMIT 1), 0) = 0
 ORDER BY r.id DESC LIMIT 1
 `
 

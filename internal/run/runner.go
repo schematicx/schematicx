@@ -161,7 +161,7 @@ type Store interface {
 	QueuedResume(ctx context.Context, letter string, number int) (QueuedResume, error)
 	// EarlierSession returns the session of the work item's latest done main-line run at station that ran on provider
 	// and stored one, and the issue text of its issue entry; false when there is none, or when the work item's latest
-	// started main-line run is at station itself, as on a Retry of a visit's failed run.
+	// started main-line run is a failed one at station, as on a Retry of a visit's failed run.
 	EarlierSession(ctx context.Context, letter string, number int, station, provider string) (EarlierSession, bool,
 		error)
 	// ListRunningRuns returns every running run, oldest first.
@@ -1203,7 +1203,8 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	switch {
 	case start.resume != nil:
 		prompt, session = start.resume.prompt, start.resume.session
-		t.session.stored = session != ""
+		// A return visit is a new run: the session its stream names is stored on it, for a reply or a later visit.
+		t.session.stored = session != "" && start.resume.fallback == ""
 	case start.spawn != nil:
 		prompt = spawnedPrompt(station, *start.spawn)
 	default:
