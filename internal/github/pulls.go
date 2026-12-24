@@ -208,7 +208,7 @@ type reviewThreadsWire struct {
 			PullRequest *struct {
 				ReviewThreads *struct {
 					PageInfo struct {
-						HasNextPage bool   `json:"hasNextPage"`
+						HasNextPage *bool  `json:"hasNextPage"`
 						EndCursor   string `json:"endCursor"`
 					} `json:"pageInfo"`
 					Nodes []struct {
@@ -289,6 +289,12 @@ func (c *Client) reviewThreadsPage(
 	if threads == nil {
 		return nil, nil, errors.New("GitHub answered no review threads for the pull request")
 	}
+	if threads.Nodes == nil {
+		return nil, nil, errors.New("GitHub answered review threads with no nodes")
+	}
+	if threads.PageInfo.HasNextPage == nil {
+		return nil, nil, errors.New("GitHub did not say whether more review threads follow")
+	}
 	out := make([]ReviewThread, 0, len(threads.Nodes))
 	for _, n := range threads.Nodes {
 		thread := ReviewThread{ID: n.ID, Path: n.Path, Resolved: n.IsResolved}
@@ -306,7 +312,7 @@ func (c *Client) reviewThreadsPage(
 		}
 		out = append(out, thread)
 	}
-	if !threads.PageInfo.HasNextPage {
+	if !*threads.PageInfo.HasNextPage {
 		return out, nil, nil
 	}
 	if threads.PageInfo.EndCursor == "" {

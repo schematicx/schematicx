@@ -330,6 +330,20 @@ func TestReviewThreads_ReadsEveryPageOfThreadsInOrder(t *testing.T) {
 	}
 }
 
+func TestReviewThreads_AnswersNoThreadsForAPRWithoutAny(t *testing.T) {
+	// Given a fake GitHub whose only page of threads holds none
+	client := newPullClient(t, &pullGitHub{answer: `{"data":{"repository":{"pullRequest":{"reviewThreads":{` +
+		`"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}`})
+
+	// When reading PR #12's review threads
+	threads, err := client.ReviewThreads(t.Context(), "acme/widgets", 12)
+
+	// Then the answer is an empty list and no error
+	if err != nil || threads == nil || len(threads) != 0 {
+		t.Errorf("ReviewThreads = %#v, %v, want an empty list", threads, err)
+	}
+}
+
 func TestReviewThreads_FailsWhenALaterPageFails(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -360,6 +374,29 @@ func TestReviewThreads_FailsWhenALaterPageFails(t *testing.T) {
 			name:   "no list of threads",
 			second: pullPage{body: `{"data":{"repository":{"pullRequest":{}}}}`},
 			want:   "no review threads",
+		},
+		{
+			name: "a null list of nodes",
+			second: pullPage{body: `{"data":{"repository":{"pullRequest":{"reviewThreads":{` +
+				`"pageInfo":{"hasNextPage":false},"nodes":null}}}}}`},
+			want: "no nodes",
+		},
+		{
+			name: "no list of nodes",
+			second: pullPage{body: `{"data":{"repository":{"pullRequest":{"reviewThreads":{` +
+				`"pageInfo":{"hasNextPage":false}}}}}}`},
+			want: "no nodes",
+		},
+		{
+			name:   "no page info",
+			second: pullPage{body: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}`},
+			want:   "whether more review threads follow",
+		},
+		{
+			name: "no hasNextPage",
+			second: pullPage{body: `{"data":{"repository":{"pullRequest":{"reviewThreads":{` +
+				`"pageInfo":{"endCursor":"c2"},"nodes":[]}}}}}`},
+			want: "whether more review threads follow",
 		},
 	}
 	for _, tt := range tests {

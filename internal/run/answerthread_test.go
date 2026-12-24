@@ -207,7 +207,9 @@ func (g *answerThreadGitHub) writeThreads(w http.ResponseWriter, number float64)
 		})
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": map[string]any{
-		"pullRequest": map[string]any{"reviewThreads": map[string]any{"nodes": nodes}},
+		"pullRequest": map[string]any{"reviewThreads": map[string]any{
+			"pageInfo": map[string]any{"hasNextPage": false}, "nodes": nodes,
+		}},
 	}}})
 	if g.afterRead != nil {
 		g.threads[12][1].comments = append(g.threads[12][1].comments, g.afterRead)
