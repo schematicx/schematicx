@@ -3,6 +3,7 @@ package repoyaml_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -31,6 +32,27 @@ func TestParse_ReadsTheSettingsFillingTheDefaultsForWhatIsLeftOut(t *testing.T) 
 		{
 			name: "review person_approval and merge person written out", data: "review: person_approval\nmerge: person\n",
 			want: repoyaml.Settings{Review: "person_approval", Merge: "person"},
+		},
+		{
+			name: "a review_request with every key",
+			data: "review_request:\n  comment: '@coderabbitai review'\n  reviewer: coderabbitai[bot]\n  every: 30m\n",
+			want: repoyaml.Settings{Review: "person_approval", Merge: "person", ReviewRequest: &repoyaml.ReviewRequest{
+				Comment: "@coderabbitai review", Reviewer: "coderabbitai[bot]", Every: 30 * time.Minute,
+			}},
+		},
+		{
+			name: "a review_request without every",
+			data: "review_request:\n  comment: '@coderabbitai review'\n  reviewer: coderabbitai[bot]\n",
+			want: repoyaml.Settings{Review: "person_approval", Merge: "person", ReviewRequest: &repoyaml.ReviewRequest{
+				Comment: "@coderabbitai review", Reviewer: "coderabbitai[bot]", Every: time.Hour,
+			}},
+		},
+		{
+			name: "a review_request every minute",
+			data: "review_request: {comment: please review, reviewer: alice, every: 1m}\n",
+			want: repoyaml.Settings{Review: "person_approval", Merge: "person", ReviewRequest: &repoyaml.ReviewRequest{
+				Comment: "please review", Reviewer: "alice", Every: time.Minute,
+			}},
 		},
 	}
 	for _, tt := range tests {
@@ -61,7 +83,7 @@ func TestParse_RejectsAnInvalidFileNamingTheRepoAndWhatIsWrong(t *testing.T) {
 		{name: "text at the top", data: "merge factory\n", want: "must be a mapping"},
 		{
 			name: "an unknown setting", data: "merge: person\nautomerge: true\n",
-			want: "unknown setting automerge (known: check, merge, review)",
+			want: "unknown setting automerge (known: check, merge, review, review_request)",
 		},
 		{name: "a check that is text", data: "check: make check\n", want: "check must be a list of text"},
 		{name: "a check holding a number", data: "check: [make, 3]\n", want: "check must be a list of text"},
@@ -77,6 +99,45 @@ func TestParse_RejectsAnInvalidFileNamingTheRepoAndWhatIsWrong(t *testing.T) {
 		{
 			name: "a merge that is a mapping", data: "merge: {by: factory}\n",
 			want: "merge must be person or factory, not a mapping",
+		},
+		{
+			name: "a review_request that is text", data: "review_request: '@coderabbitai review'\n",
+			want: "review_request must be a mapping",
+		},
+		{
+			name: "a review_request without a comment", data: "review_request: {reviewer: alice}\n",
+			want: "review_request needs a comment",
+		},
+		{
+			name: "a review_request with a blank comment", data: "review_request: {comment: '  ', reviewer: alice}\n",
+			want: "review_request comment must be non-blank text",
+		},
+		{
+			name: "a review_request with a list as comment", data: "review_request: {comment: [a], reviewer: alice}\n",
+			want: "review_request comment must be non-blank text",
+		},
+		{
+			name: "a review_request without a reviewer", data: "review_request: {comment: please review}\n",
+			want: "review_request needs a reviewer",
+		},
+		{
+			name: "a review_request with a blank reviewer", data: "review_request: {comment: please review, reviewer: ''}\n",
+			want: "review_request reviewer must be non-blank text",
+		},
+		{
+			name: "a review_request with a bad duration",
+			data: "review_request: {comment: please review, reviewer: alice, every: often}\n",
+			want: "review_request every must be a duration such as 30m or 1h, not often",
+		},
+		{
+			name: "a review_request more often than a minute",
+			data: "review_request: {comment: please review, reviewer: alice, every: 30s}\n",
+			want: "review_request every must be at least 1m, not 30s",
+		},
+		{
+			name: "a review_request with an unknown key",
+			data: "review_request: {comment: please review, reviewer: alice, tries: 3}\n",
+			want: "review_request: unknown setting tries (known: comment, every, reviewer)",
 		},
 	}
 	for _, tt := range tests {

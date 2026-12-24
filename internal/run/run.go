@@ -353,6 +353,8 @@ type Wait struct {
 	Next    string
 	Outcome string
 	PR      int
+	// HeldAt is when the hold began: the end of the held run.
+	HeldAt time.Time
 	// Answered holds the ids of the review comments a person_reply wait already resumed the agent for.
 	Answered []string
 }
