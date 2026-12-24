@@ -164,6 +164,10 @@ stdin; a run with no stored thread starts a fresh `exec` with that prompt instea
 new run that carries the failed run's thread and resumes it with the prompt a fresh start gets; claude's retry starts a
 new session.
 
+At a codex station with `context: resume`, a visit that brings the work item back resumes the thread of the station's
+latest done run with `resume <thread id>`, the return prompt on stdin, and falls back to a fresh `exec` with the full
+prompt when codex cannot resume the thread, as [Returning to a resume station](#returning-to-a-resume-station) says.
+
 codex runs on the login `codex login` made on the machine. The engine removes `OPENAI_API_KEY` from codex's
 environment, so a key meant for something else is never billed, and it neither reads nor sets codex's own settings
 (`~/.codex`, `CODEX_HOME`).
@@ -486,6 +490,37 @@ work item has none. When a work item reaches `end` with its PR merged, in a fact
 `merge_pr` or a person merged the PR and whether it ends from the merge station or a later one, the engine closes its
 issue and each of its open sub-issues, in the repo each lives in, as completed, and the issue gets `factory:done`. The
 branch is kept. Like the station labels, GitHub only mirrors the store, so a failing call is logged and the move stands.
+
+## Returning to a resume station
+
+At a station with `context: resume`, a visit that brings the work item back to the station, also through an exit of
+the station that leads to itself, goes on with the claude session, or the codex thread, of the station's latest done run
+of the work item instead of starting a new one. The new run stores the session its stream names as its own, so a reply
+to it, a `wait` for its spawns and the station's next visit go on with it. A first
+visit, a station whose earlier run stored no session, and one whose earlier run ran on another provider than the
+station's `provider` now, starts fresh with the full prompt. The run builds its prompt from the station as it reads it
+when its agent starts, so a definition reload since the session was chosen that makes the station `fresh` or moves it
+to another provider starts it fresh as well. The resumed agent:
+
+- is told the work item is back at this station, then gets the `<handoff>` block of what happened since, the issue's
+  title and body only when they differ from the text the earlier run started with, and How to finish; the station's
+  `prompt` is left out, as the session holds it already;
+- works in a fresh worktree at `<home>/worktrees/<ref>`, checked out at the branch's current head, so commits made after
+  its earlier visit are there; the path is the same on every visit, as claude keeps its sessions per working directory;
+- gets a new MCP token and the station's `time_limit` afresh, and its run counts only its own tokens;
+- at a review station, holds its checkout's head as its read head until it calls `read_pr`, as a fresh review does,
+  since its session's earlier reading was of an older head.
+
+A stored session can be gone (a cleared `~/.claude` or `~/.codex`, another machine, a pruned project), and then
+`claude --resume` or `codex exec resume` ends with an error before its stream names a session or thread. The run then
+does not fail: it adds a `{ event: "session_not_resumed" }` entry to its history, logs a warning, and runs the turn
+again as a fresh session with the full prompt a `fresh` visit gets, the station's `prompt`, the issue, the `<handoff>`
+block and How to finish. It falls back once: when the fresh turn fails too, the run fails with that turn's reason. A
+reply or a waiting run's resume whose session the provider refuses fails as before.
+
+The run's history opens with the issue and handoff entries as a fresh visit's does. A Retry of a failed run at the
+station is the same agent again and starts as Retry always does, replies resume their own waiting run, and spawned
+agents are unchanged.
 
 ## Retry and replies
 

@@ -159,6 +159,11 @@ type Store interface {
 		eventSeq, endSeq int64, err error)
 	// QueuedResume returns how the work item's queued run resumes its agent's session, zero for a fresh start.
 	QueuedResume(ctx context.Context, letter string, number int) (QueuedResume, error)
+	// EarlierSession returns the session of the work item's latest done main-line run at station, and the issue text of
+	// its issue entry; false when there is none, when that run ran on another provider or stored no session, or when the
+	// work item's latest started main-line run is a failed one at station, as on a Retry of a visit's failed run.
+	EarlierSession(ctx context.Context, letter string, number int, station, provider string) (EarlierSession, bool,
+		error)
 	// ListRunningRuns returns every running run, oldest first.
 	ListRunningRuns(ctx context.Context) ([]RunningRun, error)
 	// SetRunSession stores claude's session of run runID unless the run has one already.
@@ -821,6 +826,10 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agen
 		}
 		entries = append(entries, handoff)
 	}
+	returning, err := r.returningSession(ctx, w, resume)
+	if err != nil {
+		return 0, agentStart{}, err
+	}
 	unlock := r.lockRef(w.Ref())
 	runID, seq, err := r.Store.StartRun(ctx, w.Letter, w.Number, started, entries[0], entries[1:]...)
 	if err != nil {
@@ -836,10 +845,55 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agen
 	switch {
 	case resume.Prompt != "":
 		return runID, agentStart{resume: &resumeTurn{session: resume.Session, prompt: resume.Prompt}}, nil
+	case returning != nil:
+		var handoff *HandoffData
+		if hasHandoff {
+			handoff = &data
+		}
+		return runID, agentStart{returning: &returnVisit{
+			session: returning.Session, provider: returning.Provider, issue: returning.Issue, handoff: handoff,
+		}}, nil
 	case hasHandoff:
 		return runID, agentStart{handoff: &data, thread: resume.Session, note: resume.Note}, nil
 	}
 	return runID, agentStart{thread: resume.Session, note: resume.Note}, nil
+}
+
+// returningSession is the earlier visit's session or thread a new visit of w to a context: resume station goes on with,
+// nil when the visit starts fresh: at another station, a first visit, an earlier visit on another provider, a Retry of
+// the visit's own run, or a queued run that resumes a session of its own.
+func (r *Runner) returningSession(ctx context.Context, w workitem.WorkItem, resume QueuedResume) (*returningSession,
+	error,
+) {
+	_, station, found := r.findStation(w.Factory, w.Station)
+	if !found || station.Context != "resume" || resume.Session != "" || resume.Prompt != "" {
+		return nil, nil
+	}
+	provider := station.RunsOn()
+	earlier, ok, err := r.Store.EarlierSession(ctx, w.Letter, w.Number, w.Station, provider)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return &returningSession{EarlierSession: earlier, Provider: provider}, nil
+}
+
+// returningSession is an earlier session a return visit goes on with, and the provider it was chosen for.
+type returningSession struct {
+	EarlierSession
+	Provider string
+}
+
+// returnStart is how the return visit v of w to station starts: resuming v's session, or as a fresh start when a reload
+// since v was chosen made station context: fresh or moved it to another provider. Its prompts are built from station,
+// the same snapshot the run executes with.
+func returnStart(station definition.Station, w workitem.WorkItem, v returnVisit) agentStart {
+	if station.Context != "resume" || station.RunsOn() != v.provider {
+		return agentStart{handoff: v.handoff}
+	}
+	return agentStart{resume: &resumeTurn{
+		session: v.session, prompt: returnPrompt(station, w, v.issue, v.handoff),
+		fallback: freshPrompt(station, w, v.handoff, ""),
+	}}
 }
 
 // runStarted runs the agent of the started run runID of w as start says, and ends the run. Its error is only a failing
@@ -853,6 +907,9 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 	factory, station, found := r.findStation(w.Factory, stationName)
 	if start.spawn != nil {
 		station = spawnedStation(station)
+	}
+	if start.returning != nil {
+		start = returnStart(station, w, *start.returning)
 	}
 	end := func(ctx context.Context, reason string, finish *Finish) error {
 		if start.spawn != nil {
@@ -1044,19 +1101,32 @@ type agentStart struct {
 	handoff *HandoffData
 	resume  *resumeTurn
 	spawn   *QueuedSpawn
+	// returning is a return visit to a context: resume station, which runStarted turns into a resume or a fresh start.
+	returning *returnVisit
 	// thread is the codex thread a fresh start resumes with its prompt: a codex retry's, the failed run's thread.
 	thread string
 	// note is the person's note on the retry that queued a fresh start.
 	note string
 }
 
+// returnVisit is the earlier session a return visit chose on provider, the issue that session last read, and the
+// visit's handoff.
+type returnVisit struct {
+	session  string
+	provider string
+	issue    IssueText
+	handoff  *HandoffData
+}
+
 // resumeTurn resumes claude's session with prompt, adding to usage, the tokens the run used so far. inPlace goes on
-// in the worktree the run's earlier turn left, as a waiting run does; else the turn gets a fresh worktree.
+// in the worktree the run's earlier turn left, as a waiting run does; else the turn gets a fresh worktree. A fallback
+// other than "" is the prompt of a fresh session the run starts instead when claude cannot resume session.
 type resumeTurn struct {
-	session string
-	prompt  string
-	usage   Usage
-	inPlace bool
+	session  string
+	prompt   string
+	usage    Usage
+	inPlace  bool
+	fallback string
 }
 
 // runAgent runs claude for w in a fresh worktree, or in the waiting run's own one when resuming it, and stores its
@@ -1088,6 +1158,8 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	if start.spawn != nil {
 		spawnRunID = runID
 	}
+	// Every visit of the main line uses the same path: claude keeps sessions per working directory, so a return visit
+	// to a context: resume station finds its earlier session only there.
 	worktree := r.worktreePath(ref, spawnRunID)
 	storeCtx := context.WithoutCancel(ctx)
 	limit := station.TimeLimit
@@ -1131,9 +1203,10 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			killProcessesIn(worktree, log)
 		}
 	}()
-	// A codex resume without a thread is a fresh exec, which holds no earlier reading but its checkout's.
-	freshAgent := start.resume == nil || start.resume.session == ""
-	if station.IsReviewStation() && freshAgent {
+	// A codex resume without a thread is a fresh exec, which holds no earlier reading but its checkout's; a return
+	// visit's session read an older head, which is no reading of this run's.
+	freshReading := start.resume == nil || start.resume.session == "" || start.resume.fallback != ""
+	if station.IsReviewStation() && freshReading {
 		if err := r.storeCheckoutHead(storeCtx, runID, worktree, log); err != nil {
 			return "", nil, err
 		}
@@ -1163,18 +1236,12 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	switch {
 	case start.resume != nil:
 		prompt, session = start.resume.prompt, start.resume.session
-		t.session.stored = session != ""
+		// A return visit is a new run: the session its stream names is stored on it, for a reply or a later visit.
+		t.session.stored = session != "" && start.resume.fallback == ""
 	case start.spawn != nil:
 		prompt = spawnedPrompt(station, *start.spawn)
 	default:
-		prompt = station.Prompt + "\n\n" + issueBlock(w)
-		if start.handoff != nil {
-			prompt += handoffBlock(*start.handoff) + "\n\n"
-		}
-		if start.note != "" {
-			prompt += "A person's note on this retry: " + start.note + "\n\n"
-		}
-		prompt += finishSection(station)
+		prompt = freshPrompt(station, w, start.handoff, start.note)
 		if provider == definition.ProviderCodex {
 			session = start.thread
 			t.session.stored = session != ""
@@ -1193,10 +1260,11 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		}
 	}
 	var total Usage
+	var fallback string
 	if start.resume != nil {
-		total = start.resume.usage
+		total, fallback = start.resume.usage, start.resume.fallback
 	}
-	for reminded := false; ; reminded = true {
+	for reminded := false; ; {
 		end, err := r.runTurn(ctx, procCtx, t, args, &total)
 		if err != nil {
 			return "", nil, err
@@ -1217,6 +1285,28 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			return why, nil, nil
 		}
 		_, sawResult := end.parser.Result()
+		if fallback != "" && resumeRefused(provider, end) && !errors.Is(context.Cause(runCtx), errTimeLimit) {
+			log.Warn("could not resume the station's last session; starting a fresh one", "session", session,
+				"reason", refusalReason(provider, end))
+			at := r.now()
+			event, err := NewEntry(KindEvent, EventData{Event: EventSessionNotResumed, At: formatTime(at)}, at)
+			if err != nil {
+				return "", nil, fmt.Errorf("fall back from session %s: %w", session, err)
+			}
+			if err := r.addRunEntry(storeCtx, runID, ref, event, t.agent); err != nil {
+				return "", nil, err
+			}
+			prompt, session, fallback = fallback, "", ""
+			t.session.stored = false
+			if provider == definition.ProviderCodex {
+				t.stdin = prompt
+				args = codexArgs(r.mcpURL(token), limit, model, "")
+			} else {
+				args = claudeArgs(prompt, factory, station, mcpConfig)
+			}
+			continue
+		}
+		fallback = ""
 		switch {
 		case errors.Is(context.Cause(runCtx), errTimeLimit):
 			return "stopped at the time limit of " + formatLimit(limit), nil, nil
@@ -1255,7 +1345,33 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		default:
 			args = append(claudeArgs(finishReminder, factory, station, mcpConfig), "--resume", session)
 		}
+		reminded = true
 	}
+}
+
+// resumeRefused reports whether the turn end shows provider refused to resume its session: no session or thread named,
+// no result, and an error. claude's error is its exit; codex may also report it as an error line, and does not name the
+// thread when it cannot resume it.
+func resumeRefused(provider string, end turnEnd) bool {
+	_, sawResult := end.parser.Result()
+	if sawResult || end.parser.SessionID() != "" {
+		return false
+	}
+	if provider == definition.ProviderCodex {
+		return end.waitErr != nil || end.parser.ResultError() != ""
+	}
+	return end.waitErr != nil && end.parser.ResultError() == ""
+}
+
+// refusalReason is why provider refused to resume, for a turn end resumeRefused accepts.
+func refusalReason(provider string, end turnEnd) string {
+	switch {
+	case end.parser.ResultError() != "":
+		return end.parser.ResultError()
+	case provider == definition.ProviderCodex:
+		return codexExitReason(end.stderr, end.waitErr)
+	}
+	return exitReason(end.stderr, end.waitErr)
 }
 
 // addRunWorktree checks the work item w's branch out at worktree in clone under runCtx, making the branch when no

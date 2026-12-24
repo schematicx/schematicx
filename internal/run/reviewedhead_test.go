@@ -457,3 +457,24 @@ sed -n '$p' '`+testdataPath(t, "codex/success.jsonl")+`'`)
 	wantAnswer(t, "second finish", second, "cannot pass the review: you read "+checkoutCommit(t, f)+
 		" but pull request #12 is now at def456; call read_pr to read the new diff, then finish again")
 }
+
+func TestReview_AcceptsAPassFromTheCheckoutAloneOnAResumedReturnVisit(t *testing.T) {
+	// Given G-1 at a context: resume review that asks for changes, a build that sends it back, PR #12 at the checkout
+	// commit, and a second review that resumes the first one's session and passes without read_pr
+	f := newFixture(t, "")
+	review := reviewStation(run.End, "build")
+	review.Context = "resume"
+	withStations(t, f, review, station("build", to("review")))
+	reviewGitHub(t, f, 0)
+	passed := filepath.Join(t.TempDir(), "pass")
+	starts := recordedClaude(t, finishWith("changes"), "finish_ok", "finish '"+passArgs+"' '"+passed+"'")
+
+	// When the runner runs once
+	runOnce(t, f.runner)
+
+	// Then the second review resumed its session and its pass is accepted on the commit it checked out
+	if got := starts(); len(got) < 3 || got[2].resume != recordedSession {
+		t.Fatalf("claude starts = %+v, want the third to resume %s", got, recordedSession)
+	}
+	wantAnswer(t, "pass", passed, "")
+}

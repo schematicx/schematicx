@@ -270,6 +270,9 @@ func (r *reader) readStation(file, path string) Station {
 	station.Prompt = string(body)
 	if root := r.decode(file, front, stationKeys, requiredStationKeys, &station); root != nil {
 		station.ProviderSet = mapValue(root, "provider") != nil
+		if mapValue(root, "context") != nil {
+			r.checkContext(file, station.Context)
+		}
 		if mapValue(root, "skip") != nil && station.Skip == nil {
 			// A bare or null skip: decodes to no skip, which would hide its missing when and to.
 			station.Skip = &Skip{}
@@ -687,6 +690,13 @@ func (r *reader) checkProvider(file string, station Station) {
 		}
 	default:
 		r.add(file, "provider", "provider must be claude or codex, not "+station.Provider)
+	}
+}
+
+// checkContext refuses a context other than fresh and resume, an empty one included, so a typo does not run as fresh.
+func (r *reader) checkContext(file, context string) {
+	if context != "fresh" && context != "resume" {
+		r.add(file, "context", "context must be fresh or resume, not "+context)
 	}
 }
 

@@ -212,6 +212,48 @@ func (q *Queries) CountedVisits(ctx context.Context, arg CountedVisitsParams) (C
 	return i, err
 }
 
+const earlierVisitSession = `-- name: EarlierVisitSession :one
+SELECT r.session_id,
+    CAST(COALESCE((SELECT json_extract(e.data, '$.title') FROM run_entries e
+        WHERE e.run_id = r.id AND e.kind = 'issue' ORDER BY e.seq LIMIT 1), '') AS TEXT) AS issue_title,
+    CAST(COALESCE((SELECT json_extract(e.data, '$.body') FROM run_entries e
+        WHERE e.run_id = r.id AND e.kind = 'issue' ORDER BY e.seq LIMIT 1), '') AS TEXT) AS issue_body
+FROM runs r
+JOIN work_items w ON w.id = r.work_item_id
+WHERE w.letter = ?1 AND w.number = ?2
+    AND r.id = (SELECT MAX(v.id) FROM runs v WHERE v.work_item_id = w.id AND v.station = ?3
+        AND v.parent_run_id IS NULL AND v.status = 'done')
+    AND r.provider = ?4 AND r.session_id != ''
+    AND COALESCE((SELECT p.station = ?3 AND p.status = 'failed' FROM runs p
+        WHERE p.work_item_id = r.work_item_id AND p.parent_run_id IS NULL AND p.status != 'queued'
+        ORDER BY p.id DESC LIMIT 1), 0) = 0
+`
+
+type EarlierVisitSessionParams struct {
+	Letter   string
+	Number   int64
+	Station  string
+	Provider string
+}
+
+type EarlierVisitSessionRow struct {
+	SessionID  string
+	IssueTitle string
+	IssueBody  string
+}
+
+func (q *Queries) EarlierVisitSession(ctx context.Context, arg EarlierVisitSessionParams) (EarlierVisitSessionRow, error) {
+	row := q.db.QueryRowContext(ctx, earlierVisitSession,
+		arg.Letter,
+		arg.Number,
+		arg.Station,
+		arg.Provider,
+	)
+	var i EarlierVisitSessionRow
+	err := row.Scan(&i.SessionID, &i.IssueTitle, &i.IssueBody)
+	return i, err
+}
+
 const endRun = `-- name: EndRun :execrows
 UPDATE runs SET status = ?, failure_reason = ?, ended_at = ?,
     finish_summary = ?, finish_short = ?, finish_outcome = ?, finish_next = ?, reviewed_head = ?
