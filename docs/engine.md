@@ -386,11 +386,14 @@ While a work item is held for `person_approval` or `github_approvals` with a PR,
 a review at its rate limit and never asks itself again. After settling the waits that are over, each pass reads the file
 from each held repository's default branch once, and posts the request's `comment` verbatim on the PR with the main
 token once `every` has passed since the hold began, and again each time another `every` has passed since the last
-request. An `APPROVED` or `CHANGES_REQUESTED` review by the request's `reviewer` (compared case-insensitively) on the
+request. A reviewer's rate limit is per repository (about one review an hour on CodeRabbit's free plan), so a pass
+posts at most one request per repository, and only once `every` has passed since that repository's latest request on
+any hold, ended ones too. It goes to the due hold asked longest ago, a hold not yet asked counting from when it began:
+the oldest hold first, ties broken by work item, and the others in turn on later passes. An `APPROVED` or `CHANGES_REQUESTED` review by the request's `reviewer` (compared case-insensitively) on the
 PR's head commit stops the requests, as does a closed PR; such a review on an older commit does not, nor does a
 `COMMENTED` one. A missing file, or one without `review_request`, posts nothing; a file that cannot be read or parsed is logged
 and the repository is skipped that pass. Each request is recorded in the store before it is posted, so a restarted
-server keeps counting from the last one, and a crash between the two loses one request rather than posting it twice;
+server keeps counting from the last one, for each hold and for the repository, and a crash between the two loses one request rather than posting it twice;
 a failed post is logged and still counts as the try.
 
 `person_reply` settles on an unresolved review thread whose last comment is by a trusted login other than the token's

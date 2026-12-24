@@ -272,7 +272,7 @@ review_request:         # optional: ask a reviewer again while the work item is 
 | `review_request` | Optional. While a work item is held for a person's approval (`person_approval`) or for `github_approvals`, the engine posts `comment` on its PR every `every` until `reviewer` approves or requests changes on the PR's head commit (see "Holding for a merge" in [engine.md](engine.md)). Without it, nothing is posted. |
 | `review_request.comment` | Required: non-blank text, posted verbatim with the main token, such as `@coderabbitai review`. |
 | `review_request.reviewer` | Required: the reviewer's GitHub login, such as `coderabbitai[bot]`, compared case-insensitively. |
-| `review_request.every` | Optional: a Go duration such as `30m` or `2h`, at least `1m`; default `1h`. The first request comes `every` after the hold began, each next one `every` after the last. |
+| `review_request.every` | Optional: a Go duration such as `30m` or `2h`, at least `1m`; default `1h`. The first request comes `every` after the hold began, each next one `every` after the last. Requests in one repository are also spaced `every` apart, whichever hold they are on: a pass posts at most one per repository, to the due hold asked longest ago, so the oldest hold goes first and the others take turns. |
 
 Without the file, or with an empty one, `review` is `person_approval` and `merge` is `person`. An unknown setting or a value other than those above makes `merge_pr` refuse, naming the problem: so does a `review_request` that is not a mapping, lacks `comment` or `reviewer`, has a blank one, an `every` that is not a duration or under `1m`, or an unknown key. A `review_request` the engine cannot parse posts nothing, logged.
 

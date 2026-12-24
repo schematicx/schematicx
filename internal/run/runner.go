@@ -155,6 +155,9 @@ type Store interface {
 	AddReviewRequest(ctx context.Context, waitRunID int64, repo string, at time.Time) error
 	// ReviewRequests returns when the review requests recorded for the hold of run waitRunID were posted, oldest first.
 	ReviewRequests(ctx context.Context, waitRunID int64) ([]time.Time, error)
+	// LatestReviewRequest returns when the latest review request recorded in repo was posted, across every hold,
+	// ended ones too; found is false when repo has none.
+	LatestReviewRequest(ctx context.Context, repo string) (at time.Time, found bool, err error)
 	// SettleWait appends event, then the skipped entries of to, to the held run runID, clears its work item's wait and
 	// moves it to to.Station as FinishRunAndMove does, in one change. A work item no longer held by the run answers an
 	// error and nothing changes.

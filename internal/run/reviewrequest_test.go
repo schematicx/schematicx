@@ -1,6 +1,9 @@
 package run_test
 
 import (
+	"context"
+	"database/sql"
+	"fmt"
 	"io"
 	"log/slog"
 	"sync"
@@ -9,8 +12,11 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/repoyaml"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // asksCodeRabbitAgain is a repo.yaml that holds for a person's approval and asks CodeRabbit again every hour, the
@@ -200,6 +206,217 @@ func TestCheckWaits_ARestartedRunnerDoesNotPostAReviewRequestAgainBeforeTheInter
 
 	// Then only the request from before the restart was posted
 	if diff := cmp.Diff([]string{"@coderabbitai review"}, gh.commentsPosted()); diff != "" {
+		t.Errorf("comments (-want +got):\n%s", diff)
+	}
+}
+
+// reviewPulls is GitHub for review requests: every repo's default branch main has asksCodeRabbitAgain, every PR is
+// open at head abc with no reviews, and the comments posted are kept as "repo#pr".
+type reviewPulls struct {
+	run.Pulls
+	mu       sync.Mutex
+	comments []string
+}
+
+func (p *reviewPulls) DefaultBranch(context.Context, string) (string, error) { return "main", nil }
+
+func (p *reviewPulls) FileAt(_ context.Context, _, path, _ string) (string, bool, error) {
+	return asksCodeRabbitAgain, path == repoyaml.Path, nil
+}
+
+func (p *reviewPulls) PullRequest(_ context.Context, _ string, number int) (github.PullRequest, error) {
+	return github.PullRequest{Number: number, State: "open", HeadSHA: "abc"}, nil
+}
+
+func (p *reviewPulls) Reviews(context.Context, string, int) ([]github.Review, error) { return nil, nil }
+
+func (p *reviewPulls) CreateComment(_ context.Context, repo string, number int, _ string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.comments = append(p.comments, fmt.Sprintf("%s#%d", repo, number))
+	return nil
+}
+
+func (p *reviewPulls) posted() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.comments...)
+}
+
+// heldItem is a work item to hold for a person's approval: its repo, its PR and when its hold began.
+type heldItem struct {
+	repo   string
+	pr     int
+	heldAt time.Time
+}
+
+// heldInRepos is a runner reading clock, set at now, over a store holding a work item for a person's approval per item,
+// G-1 for the first and G-2, G-3… for the next, with GitHub as reviewPulls. It returns the held runs' ids in order.
+func heldInRepos(t *testing.T, items ...heldItem) (fixture, *reviewPulls, *testClock, []int64) {
+	t.Helper()
+	first := items[0]
+	f := newFixtureForItem(t, "", workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: first.repo, Issue: 1, Title: "Item 1", Author: "octocat",
+		IssueCreatedAt: now.Add(-time.Hour), Station: "implement", CreatedAt: now.Add(-time.Hour),
+	}, nil)
+	pulls := &reviewPulls{}
+	clock := &testClock{at: now}
+	f.runner.Pulls, f.runner.Now, f.runner.Trust = pulls, clock.now, nil
+	runIDs := make([]int64, len(items))
+	for i, item := range items {
+		number := 1
+		if i > 0 {
+			var err error
+			number, err = f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
+				Factory: "gizmo", Letter: "G", Repo: item.repo, Issue: i + 1, Title: fmt.Sprintf("Item %d", i+1),
+				Author: "octocat", IssueCreatedAt: now.Add(-time.Hour), Station: "implement", CreatedAt: now.Add(-time.Hour),
+			})
+			if err != nil {
+				t.Fatalf("insert work item %d: %v", i+1, err)
+			}
+		}
+		runIDs[i] = holdForApproval(t, f, number, item)
+	}
+	return f, pulls, clock, runIDs
+}
+
+// holdForApproval sets G-number's PR to item's and holds it at implement for a person's approval from item.heldAt.
+func holdForApproval(t *testing.T, f fixture, number int, item heldItem) int64 {
+	t.Helper()
+	db, err := sql.Open("sqlite", f.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.ExecContext(t.Context(), "UPDATE work_items SET pr_number = ?, pr_url = ? WHERE number = ?",
+		item.pr, fmt.Sprintf("https://github.com/%s/pull/%d", item.repo, item.pr), number); err != nil {
+		t.Fatal(err)
+	}
+	start, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Item"}, item.heldAt.Add(-time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID, _, err := f.store.StartRun(t.Context(), "G", number, item.heldAt.Add(-time.Minute), start)
+	if err != nil {
+		t.Fatalf("start run of G-%d: %v", number, err)
+	}
+	done, err := run.NewEntry(run.KindDone, map[string]string{}, item.heldAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish := run.Finish{Summary: "Opened the PR.", Short: "opened the pr", Next: run.End}
+	if _, _, err := f.store.FinishRunAndHold(t.Context(), runID, done, finish, run.WaitPersonApproval,
+		item.heldAt); err != nil {
+		t.Fatalf("hold G-%d: %v", number, err)
+	}
+	return runID
+}
+
+func TestCheckWaits_PostsTheRequestsOfOneRepoOneIntervalApartOldestHoldFirst(t *testing.T) {
+	// Given G-1 held since 10 minutes after now and G-2 since now, in one repo asking CodeRabbit again every hour
+	f, pulls, clock, _ := heldInRepos(t,
+		heldItem{repo: "acme/widgets", pr: 5, heldAt: now.Add(10 * time.Minute)},
+		heldItem{repo: "acme/widgets", pr: 6, heldAt: now},
+	)
+
+	// When the waits are checked at two hours, a second before three, and at three
+	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
+	first := pulls.posted()
+	checkWaitsAt(t, f.runner, clock, now.Add(3*time.Hour-time.Second))
+	before := pulls.posted()
+	checkWaitsAt(t, f.runner, clock, now.Add(3*time.Hour))
+
+	// Then the older hold G-2 was asked for first, alone, and G-1 only an hour later
+	if diff := cmp.Diff([]string{"acme/widgets#6"}, first); diff != "" {
+		t.Errorf("comments of the first pass (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(first, before); diff != "" {
+		t.Errorf("comments before the hour since the first (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"acme/widgets#6", "acme/widgets#5"}, pulls.posted()); diff != "" {
+		t.Errorf("comments (-want +got):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_BreaksATieInHoldTimeByTheWorkItem(t *testing.T) {
+	// Given G-1 and G-2 held since now in one repo asking CodeRabbit again every hour
+	f, pulls, clock, _ := heldInRepos(t,
+		heldItem{repo: "acme/widgets", pr: 5, heldAt: now},
+		heldItem{repo: "acme/widgets", pr: 6, heldAt: now},
+	)
+
+	// When the waits are checked at the hour
+	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+
+	// Then only G-1 is asked for
+	if diff := cmp.Diff([]string{"acme/widgets#5"}, pulls.posted()); diff != "" {
+		t.Errorf("comments (-want +got):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_PostsTheRequestsOfTwoReposInOnePass(t *testing.T) {
+	// Given G-1 held in acme/widgets and G-2 in acme/gadgets, both since now, each repo asking again every hour
+	f, pulls, clock, _ := heldInRepos(t,
+		heldItem{repo: "acme/widgets", pr: 5, heldAt: now},
+		heldItem{repo: "acme/gadgets", pr: 6, heldAt: now},
+	)
+
+	// When the waits are checked at the hour
+	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+
+	// Then both are asked for
+	if diff := cmp.Diff([]string{"acme/gadgets#6", "acme/widgets#5"}, pulls.posted()); diff != "" {
+		t.Errorf("comments (-want +got):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_ARequestOnAnEndedHoldStillDelaysTheNextRequestInTheRepo(t *testing.T) {
+	// Given G-1 and G-2 held since now in one repo asking again every hour, G-1 asked for at the hour, then its hold ended
+	f, pulls, clock, runIDs := heldInRepos(t,
+		heldItem{repo: "acme/widgets", pr: 5, heldAt: now},
+		heldItem{repo: "acme/widgets", pr: 6, heldAt: now.Add(time.Minute)},
+	)
+	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+	settled, err := run.NewEntry(run.KindEvent, run.EventData{
+		Event: run.EventApproved, PR: 5,
+		At: now.Add(90 * time.Minute).Format(time.RFC3339),
+	}, now.Add(90*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := f.store.SettleWait(t.Context(), runIDs[0], settled, run.Arrival{Station: run.End},
+		now.Add(90*time.Minute)); err != nil {
+		t.Fatalf("SettleWait: %v", err)
+	}
+
+	// When the waits are checked a second before two hours, then at two hours
+	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour-time.Second))
+	before := pulls.posted()
+	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
+
+	// Then G-2 was asked for only an hour after G-1's request
+	if diff := cmp.Diff([]string{"acme/widgets#5"}, before); diff != "" {
+		t.Errorf("comments before two hours (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"acme/widgets#5", "acme/widgets#6"}, pulls.posted()); diff != "" {
+		t.Errorf("comments (-want +got):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_ARestartedRunnerKeepsTheRepoSpacing(t *testing.T) {
+	// Given G-1 and G-2 held since now in one repo asking again every hour, G-1 asked for at the hour, then a restart
+	f, pulls, clock, _ := heldInRepos(t,
+		heldItem{repo: "acme/widgets", pr: 5, heldAt: now},
+		heldItem{repo: "acme/widgets", pr: 6, heldAt: now.Add(time.Minute)},
+	)
+	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+	restarted := restartedOnNewStore(t, f, clock)
+
+	// When the restarted runner checks the waits a second before two hours
+	checkWaitsAt(t, restarted, clock, now.Add(2*time.Hour-time.Second))
+
+	// Then only G-1's request from before the restart was posted
+	if diff := cmp.Diff([]string{"acme/widgets#5"}, pulls.posted()); diff != "" {
 		t.Errorf("comments (-want +got):\n%s", diff)
 	}
 }
