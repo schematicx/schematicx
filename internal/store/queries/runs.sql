@@ -217,9 +217,6 @@ FROM work_items
 WHERE wait_for != '' AND wait_run_id IS NOT NULL
 ORDER BY id;
 
--- name: WaitNextOfRun :one
-SELECT wait_next FROM work_items WHERE wait_run_id = sqlc.arg(run_id) AND wait_for != '';
-
 -- name: ClearWaitOfRun :execrows
 UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_run_id = NULL
 WHERE wait_run_id = sqlc.arg(run_id) AND wait_for != '';

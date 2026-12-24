@@ -253,7 +253,7 @@ func startRun(t *testing.T, s *Store, number int) int64 {
 func finishToEnd(t *testing.T, s *Store, runID int64) {
 	t.Helper()
 	_, _, _, err := s.FinishRunAndMove(t.Context(), runID, newEntry(t, run.KindDone), run.Finish{Next: run.End},
-		run.WaitStation{}, admitted)
+		run.Arrival{Station: run.End}, admitted)
 	if err != nil {
 		t.Fatalf("finish run %d to end: %v", runID, err)
 	}
@@ -354,7 +354,7 @@ func TestHasOpenScheduled_IsOpenUntilTheLatestItemReachesEnd(t *testing.T) {
 				run.Finish{Next: run.End}, "pr_merged", admitted); err != nil {
 				t.Fatalf("finish and hold: %v", err)
 			}
-			if _, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), run.WaitStation{},
+			if _, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), run.Arrival{Station: run.End},
 				admitted); err != nil {
 				t.Fatalf("settle wait: %v", err)
 			}

@@ -1,5 +1,5 @@
 import type { ChatEvent, Provider } from "../issueTypes";
-import { cleanText, clockTime, safePullUrl } from "./text";
+import { cleanText, clockTime, safePullUrl, skippedText } from "./text";
 
 export interface ToolStep {
   id?: string;
@@ -94,6 +94,8 @@ function eventLine(payload: Record<string, unknown>, stationTitle: (name: string
       return pr === undefined ? "The PR was closed" : `PR #${pr} was closed`;
     case "issue_updated":
       return "Issue text updated from GitHub";
+    case "skipped":
+      return skippedText(cleanText(stationTitle(str(payload['station']) ?? "")));
     case null:
     default:
       return null;

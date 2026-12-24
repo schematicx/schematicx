@@ -22,6 +22,12 @@ type keptReview struct {
 // after the one before, and leaves G-1 queued at check.
 func keepReviews(t *testing.T, f fixture, reviews ...keptReview) {
 	t.Helper()
+	keepReviewsAt(t, f, "check", reviews...)
+}
+
+// keepReviewsAt keeps reviews as keepReviews does and leaves G-1 queued at station.
+func keepReviewsAt(t *testing.T, f fixture, station string, reviews ...keptReview) {
+	t.Helper()
 	for i, r := range reviews {
 		at := now.Add(time.Duration(i-len(reviews)) * time.Minute)
 		start, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, at)
@@ -47,8 +53,8 @@ func keepReviews(t *testing.T, f fixture, reviews ...keptReview) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		finish := run.Finish{Summary: "Reviewed.", Short: "reviewed", Next: "check"}
-		if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, run.WaitStation{}, at); err != nil {
+		finish := run.Finish{Summary: "Reviewed.", Short: "reviewed", Next: station}
+		if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, run.Arrival{Station: finish.Next}, at); err != nil {
 			t.Fatalf("finish run %d: %v", i, err)
 		}
 	}
@@ -250,7 +256,7 @@ func keepReviewRuns(t *testing.T, f fixture, reviewedHeads ...string) {
 		if i < len(reviewedHeads)-1 {
 			finish.Next = "review"
 		}
-		if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, run.WaitStation{}, at); err != nil {
+		if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, run.Arrival{Station: finish.Next}, at); err != nil {
 			t.Fatalf("finish run %d: %v", i, err)
 		}
 	}

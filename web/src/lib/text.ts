@@ -38,3 +38,8 @@ export function elapsed(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
+
+/** The line for a skipped event: no agent ran at station, as its skip conditions were met. */
+export function skippedText(station: string): string {
+  return `Skipped ${station}: its conditions were met`;
+}

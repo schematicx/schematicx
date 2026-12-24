@@ -155,7 +155,7 @@ func insertBuiltAndReviewed(t *testing.T, f fixture) {
 	}
 	built := run.Finish{Summary: "Built.", Short: "built it", Outcome: "built", Next: "review"}
 	done := entry(t, run.KindDone, run.EndData{At: at.Format(time.RFC3339), Text: built.Short}, at)
-	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), retry, done, built, run.WaitStation{}, at); err != nil {
+	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), retry, done, built, run.Arrival{Station: built.Next}, at); err != nil {
 		t.Fatalf("finish build: %v", err)
 	}
 	review := startRun("Reviewing.", run.Usage{InputTokens: 1, CacheCreationTokens: 400, OutputTokens: 1})

@@ -127,12 +127,13 @@ type Store interface {
 	// in the same change.
 	EndRunWithHistory(ctx context.Context, runID int64, last Entry, status Status, reason string, finish Finish,
 		at time.Time, history *workitem.HistoryEntry) (entrySeq, endSeq int64, err error)
-	// FinishRunAndMove appends the done entry last and ends the running run done with finish in one change, and
-	// unless finish.Next is End moves the work item there with a queued run of its next agent, returned as moved. When
-	// finish.Next is a wait station, which wait describes, no run is queued: the work item is held there by this run,
-	// the move numbered 0 at seq endSeq-1 and the hold at endSeq. It returns the entry's seq and the seq after the whole
-	// change; a run already ended answers an error and moves nothing.
-	FinishRunAndMove(ctx context.Context, runID int64, last Entry, finish Finish, wait WaitStation, at time.Time) (
+	// FinishRunAndMove appends the done entry last, then the skipped entries of to at the seqs following it, and ends
+	// the running run done with finish in one change, and unless to.Station is End, moves the work item there with a queued
+	// run of its next agent, returned as moved. When to.Station is a wait station, which to.Wait describes, no run is
+	// queued: the work item is held there by this run, the move numbered 0 at seq endSeq-1 and the hold at endSeq. It
+	// returns the done entry's seq and the seq after the whole change; a run already ended answers an error and
+	// nothing changes.
+	FinishRunAndMove(ctx context.Context, runID int64, last Entry, finish Finish, to Arrival, at time.Time) (
 		entrySeq, endSeq int64, moved *Move, err error)
 	// EndWorkItem ends the work item letter-number without an agent, as FinishRunAndMove does toward End: a new
 	// main-line run at its station ends done with finish and last, the work item is ended and its wait cleared, in one
@@ -146,10 +147,10 @@ type Store interface {
 		entrySeq, endSeq int64, err error)
 	// ListGitHubWaits returns every held work item that is not settled yet.
 	ListGitHubWaits(ctx context.Context) ([]Wait, error)
-	// SettleWait appends event to the held run runID, clears its work item's wait and moves it to the stored exit as
-	// FinishRunAndMove does with wait, in one change. A work item no longer held by the run answers an error and nothing
-	// changes.
-	SettleWait(ctx context.Context, runID int64, event Entry, wait WaitStation, at time.Time) (eventSeq, endSeq int64,
+	// SettleWait appends event, then the skipped entries of to, to the held run runID, clears its work item's wait and
+	// moves it to to.Station as FinishRunAndMove does, in one change. A work item no longer held by the run answers an
+	// error and nothing changes.
+	SettleWait(ctx context.Context, runID int64, event Entry, to Arrival, at time.Time) (eventSeq, endSeq int64,
 		moved *Move, err error)
 	// ResumeHeldRun clears the wait of the work item held by run runID, queues a run of the same agent that resumes the
 	// held run's claude session with prompt, appends event to that queued run and records the answered review comment
@@ -912,13 +913,20 @@ func (r *Runner) end(ctx context.Context, runID int64, w workitem.WorkItem, reas
 		if _, st, _ := r.station(w); st.WaitsFor != "" && finish.Next != w.Station {
 			return r.endHeld(ctx, runID, w.Ref(), *finish, st.WaitsFor, at)
 		}
-		if err := r.endDone(ctx, runID, w.Ref(), *finish, r.waitStation(w.Factory, finish.Next), at); err != nil {
+		// Outside lockRef: GitHub may be slow, and a failed GitHub call must not hold up or fail the move.
+		to, ok := r.finishedArrival(runID, finish.Next)
+		if !ok {
+			var err error
+			if to, _, err = r.moveToolSet(w, runID).arrival(ctx, finish.Next); err != nil {
+				return err
+			}
+		}
+		if err := r.endDone(ctx, runID, w.Ref(), *finish, to, at); err != nil {
 			return err
 		}
-		// Outside lockRef: GitHub may be slow, and a failed label call must not hold up or fail the move.
-		r.moveLabels(ctx, w, finish.Next)
-		r.closeOutOnEnd(ctx, w, runID, finish.Next)
-		r.measureOnEnd(ctx, w, runID, finish.Next)
+		r.moveLabels(ctx, w, to.Station)
+		r.closeOutOnEnd(ctx, w, runID, to.Station)
+		r.measureOnEnd(ctx, w, runID, to.Station)
 		return nil
 	}
 	ref := w.Ref()
@@ -973,21 +981,23 @@ func (r *Runner) endHeld(ctx context.Context, runID int64, ref string, finish Fi
 	return nil
 }
 
-func (r *Runner) endDone(ctx context.Context, runID int64, ref string, finish Finish, wait WaitStation,
-	at time.Time,
-) error {
+func (r *Runner) endDone(ctx context.Context, runID int64, ref string, finish Finish, to Arrival, at time.Time) error {
 	entry, err := doneEntry(runID, finish, at)
 	if err != nil {
 		return err
 	}
 	unlock := r.lockRef(ref)
 	defer unlock()
-	entrySeq, endSeq, moved, err := r.Store.FinishRunAndMove(ctx, runID, entry, finish, wait, at)
+	entrySeq, endSeq, moved, err := r.Store.FinishRunAndMove(ctx, runID, entry, finish, to, at)
 	if err != nil {
 		return err
 	}
 	entry.Seq = entrySeq
 	r.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry})
+	for i := range to.Skipped {
+		to.Skipped[i].Seq = entrySeq + 1 + int64(i)
+		r.Events.Publish(Event{WorkItem: ref, Seq: to.Skipped[i].Seq, Entry: &to.Skipped[i]})
+	}
 	r.publishMove(ref, endSeq, moved)
 	return nil
 }

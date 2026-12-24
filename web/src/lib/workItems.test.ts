@@ -421,6 +421,23 @@ test("Given a run's issue_updated event entry When shown as a chat Then it reads
   ]);
 });
 
+test("Given a run's skipped event entry When shown as a chat Then it reads that the station was skipped", () => {
+  // Given
+  const entry = { kind: "event", event: "skipped", station: "review-altair", at: "2026-12-03T14:30:00Z" } as const;
+  const run = { ...DETAIL.run, entries: [entry] };
+
+  // When
+  const chat = toAgentChat(WIRE.issue, run, "UTC");
+
+  // Then
+  expect(chat).toEqual([
+    {
+      kind: "event", event: "skipped", station: "review-altair", text: "Skipped review-altair: its conditions were met",
+      label: "14:30",
+    },
+  ]);
+});
+
 test("Given a run's planned subissue entry When shown as a chat Then it reads as one event line naming the sub-issue", () => {
   // Given
   const entry = { kind: "subissue", action: "planned", number: 12, title: "Add the label", at: "2026-12-03T14:30:00Z" } as const;

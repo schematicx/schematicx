@@ -307,6 +307,12 @@ func (s ToolSet) unmetPasses(ctx context.Context, passed []string) ([]string, er
 	}
 	var unmet []string
 	for _, name := range passed {
+		if p := s.pending; p != nil && p.station == name {
+			if !p.passes {
+				unmet = append(unmet, fmt.Sprintf("- %s did not pass in its latest review", name))
+			}
+			continue
+		}
 		latest, ok := LatestReview(runs, func(r Run) bool {
 			if r.Station != name {
 				return false

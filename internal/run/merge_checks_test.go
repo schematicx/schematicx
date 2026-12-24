@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -173,6 +174,36 @@ func TestCheckWaits_MergesAWorkItemHeldForRunningChecksOnceTheyPass(t *testing.T
 	}
 	if diff := cmp.Diff([]map[string]string{{"merge_method": "squash", "sha": "abc"}}, gh.mergesAsked()); diff != "" {
 		t.Errorf("merges asked (-want +got):\n%s", diff)
+	}
+	if answer.IsError || answer.Content[0].Text != mergedAnswer {
+		t.Errorf("answer = %+v, want %q", answer, mergedAnswer)
+	}
+}
+
+func TestCheckWaits_BringsAWorkItemHeldForRunningChecksBackToItsStationAtMaxVisitsOnceTheyPass(t *testing.T) {
+	// Given G-1 held at implement, whose max_visits is 1, while its build check ran, and the check then succeeding
+	gh := &mergeGitHub{checkRuns: [][]map[string]any{
+		{checkRun("build", "in_progress", "")},
+		{checkRun("build", "completed", "success")},
+	}}
+	f := queuedChecksFixture(t, gh)
+	stations := f.runner.Definition.Current().Factories[0].Stations
+	for i := range stations {
+		if stations[i].Name == "implement" {
+			stations[i].MaxVisits = 1
+		}
+	}
+	if held := mergeRunOnce(t, f); held.Content[0].Text != checksHold {
+		t.Fatalf("first answer = %+v, want %q", held, checksHold)
+	}
+
+	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.runner)
+	answer := mergeRunOnce(t, f)
+
+	// Then the hold returned G-1 to implement, as the visit it held, and its next agent merged PR #5
+	if got := implementVisits(t, f); len(got) != 2 || got[0].Next != "implement" || got[1].Number != 2 {
+		t.Errorf("implement visits = %+v, want the held one leading back to implement and a second agent", got)
 	}
 	if answer.IsError || answer.Content[0].Text != mergedAnswer {
 		t.Errorf("answer = %+v, want %q", answer, mergedAnswer)
@@ -385,5 +416,33 @@ func TestMergePR_TellsASpawnedRunThatNothingHoldsItWhileChecksStillRun(t *testin
 		"until they finish: call merge_pr again once they have. Do not work around this."
 	if !answer.IsError || answer.Text != want {
 		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+}
+
+func TestCheckWaits_BringsAHeldWorkItemBackToItsStationWhenItsSkipLeadsToAStationAtMaxVisits(t *testing.T) {
+	// Given G-1 held at implement, whose max_visits is 1 and whose skip leads to review (max_visits 1, visited once)
+	// once the checks passed, while its build check ran, and the check then succeeding
+	gh := &mergeGitHub{checkRuns: [][]map[string]any{
+		{checkRun("build", "in_progress", "")},
+		{checkRun("build", "completed", "success")},
+	}}
+	f := queuedChecksFixture(t, gh)
+	stations := f.runner.Definition.Current().Factories[0].Stations
+	for i := range stations {
+		stations[i].MaxVisits = 1
+		if stations[i].Name == "implement" {
+			stations[i].Skip = &definition.Skip{When: &definition.Requires{ChecksPassed: true}, To: "review"}
+		}
+	}
+	if held := mergeRunOnce(t, f); held.Content[0].Text != checksHold {
+		t.Fatalf("first answer = %+v, want %q", held, checksHold)
+	}
+
+	// When the runner checks the waits
+	checkWaits(t, f.runner)
+
+	// Then the hold returned G-1 to implement, as the visit it held, rather than keeping it waiting
+	if d := detail(t, f.store); d.Item.Station != "implement" || d.WaitFor != "" {
+		t.Errorf("G-1 at %s waits for %q, want back at implement with no wait", d.Item.Station, d.WaitFor)
 	}
 }

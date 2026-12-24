@@ -350,35 +350,58 @@ const (
 	reviewChangesRequested = "CHANGES_REQUESTED"
 )
 
-// settle ends w's wait with an event entry holding data and moves its work item on, publishing the entry, then the
-// move, followed by the waiting status when the exit is a wait station, or the done status when the exit is End.
+// settle ends w's wait with an event entry holding data and moves its work item on, past each station whose skip
+// holds as for a finish, publishing the entry, then each skipped entry, then the move, followed by the waiting status
+// when it arrives at a wait station, or the done status at End. A hold back to w's station goes on with its visit
+// there when every station after it on the way has reached its max_visits. When every station on the way has and the
+// way leads away from w's station, the wait is left as it is, for a later check to settle.
 func (r *Runner) settle(ctx context.Context, w Wait, data EventData) error {
 	at := r.now()
 	entry, err := NewEntry(KindEvent, data, at)
 	if err != nil {
 		return fmt.Errorf("settle wait of %s: %w", w.Item.Ref(), err)
 	}
-	if err := r.settleLocked(ctx, w, entry, at); err != nil {
+	judge := r.moveToolSet(w.Item, w.RunID)
+	if w.Next == w.Item.Station {
+		// A hold that returns to its own station continues the visit it held, so its limit does not apply.
+		judge.continuing = w.Item.Station
+	}
+	// Outside lockRef, as judging a skip may read GitHub.
+	to, full, err := judge.arrival(ctx, w.Next)
+	if err != nil {
+		return fmt.Errorf("settle wait of %s: %w", w.Item.Ref(), err)
+	}
+	if full && to.Station != w.Item.Station {
+		// No agent is left to choose another exit and no run to fail, so the wait goes on until a skip opens the way.
+		r.Logger.Info("every station a settled wait leads to has reached its max_visits; the work item keeps waiting",
+			"work_item", w.Item.Ref(), "station", to.Station)
+		return nil
+	}
+	if err := r.settleLocked(ctx, w, entry, to, at); err != nil {
 		return err
 	}
 	// Outside lockRef: GitHub may be slow, and a failed label call must not hold up or fail the move.
-	r.moveLabels(ctx, w.Item, w.Next)
-	r.closeOutOnEnd(ctx, w.Item, w.RunID, w.Next)
-	r.measureOnEnd(ctx, w.Item, w.RunID, w.Next)
+	r.moveLabels(ctx, w.Item, to.Station)
+	r.closeOutOnEnd(ctx, w.Item, w.RunID, to.Station)
+	r.measureOnEnd(ctx, w.Item, w.RunID, to.Station)
 	r.Wake()
 	return nil
 }
 
-func (r *Runner) settleLocked(ctx context.Context, w Wait, entry Entry, at time.Time) error {
+func (r *Runner) settleLocked(ctx context.Context, w Wait, entry Entry, to Arrival, at time.Time) error {
 	ref := w.Item.Ref()
 	unlock := r.lockRef(ref)
 	defer unlock()
-	eventSeq, endSeq, moved, err := r.Store.SettleWait(ctx, w.RunID, entry, r.waitStation(w.Item.Factory, w.Next), at)
+	eventSeq, endSeq, moved, err := r.Store.SettleWait(ctx, w.RunID, entry, to, at)
 	if err != nil {
 		return fmt.Errorf("settle wait of %s: %w", ref, err)
 	}
 	entry.Seq = eventSeq
 	r.Events.Publish(Event{WorkItem: ref, Seq: eventSeq, Entry: &entry})
+	for i := range to.Skipped {
+		to.Skipped[i].Seq = eventSeq + 1 + int64(i)
+		r.Events.Publish(Event{WorkItem: ref, Seq: to.Skipped[i].Seq, Entry: &to.Skipped[i]})
+	}
 	r.publishMove(ref, endSeq, moved)
 	return nil
 }
