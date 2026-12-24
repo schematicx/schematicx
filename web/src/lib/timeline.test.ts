@@ -258,6 +258,17 @@ describe("spawned agents in the timeline", () => {
     expect(rows.map((r) => `${r.station}${r.agent}:${r.depth}`)).toEqual(["plan1:0", "coder1:0"]);
   });
 
+  it("Given a spawned Coder whose spawner is not listed When counting the visits Then only the own agents count", () => {
+    // Given
+    const t = ticket([entry("plan", 1, 1), spawned("coder", 1, 6, "Orphan")]);
+
+    // When
+    const timeline = timelineOf(t, 0, STATIONS);
+
+    // Then
+    expect(timeline.count).toBe(1);
+  });
+
   it("Given Build spawned two Coders When counting the visits Then only the own agents count", () => {
     // Given
     const t = ticket([entry("plan", 1, 1), entry("build", 1, 5, "running"), spawned("coder", 1, 6, "One"), spawned("coder", 2, 7, "Two")]);
@@ -443,6 +454,19 @@ describe("long timelines", () => {
 
     // Then
     expect(shown).toEqual({ head: 3, hidden: 2, hiddenSpawned: 0, tail: 4 });
+  });
+
+  it("Given a spawned agent whose spawner is not listed in the folded middle When not expanded Then it is hidden as spawned", () => {
+    // Given nine own Build agents and, between Build 5 and Build 6, a Fix spawned by a Build that is not listed
+    const builds = Array.from({ length: 9 }, (_, i) => entry("build", i + 1, i * 10, "done", i * 10 + 5));
+    const orphan: AgentView = { ...entry("fix", 1, 45, "done", 48), parent: { station: "build", number: 99 }, title: "Orphan" };
+    const timeline = timelineOf(ticket([...builds, orphan]), 0);
+
+    // When
+    const shown = visibleRows(timeline, false);
+
+    // Then
+    expect(shown).toEqual({ head: 3, hidden: 2, hiddenSpawned: 1, tail: 4 });
   });
 
   // One own Build agent per size, each followed by size − 1 Fix agents it spawned.

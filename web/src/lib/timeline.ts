@@ -138,7 +138,7 @@ export function timelineOf(workItem: WorkItem, now: number, stations: StationInf
     pastFailure:
       entry.state === "failed" && (done || latestAgent.get(entry.station) !== entry.number || startedAfter(entry.startedAt)),
   }));
-  const count = rows.filter((r) => r.depth === 0).length;
+  const count = rows.filter((r) => !r.spawned).length;
   if (!done) return { rows, count, done, total: "" };
   return {
     rows,
@@ -178,7 +178,7 @@ export function visibleRows(
   while (tailGroups < sizes.length - headGroups && tail < TAIL) tail += sizes[sizes.length - 1 - tailGroups++]!;
   if (headGroups + tailGroups >= sizes.length) return all;
   const middle = timeline.rows.slice(head, total - tail);
-  return { head, hidden: middle.filter((r) => r.depth === 0).length, hiddenSpawned: middle.filter((r) => r.depth > 0).length, tail };
+  return { head, hidden: middle.filter((r) => !r.spawned).length, hiddenSpawned: middle.filter((r) => r.spawned).length, tail };
 }
 
 /** The Timeline's open or collapsed flag, one for all tickets, kept in localStorage. */
