@@ -248,6 +248,13 @@ Each unmet condition is one line, and they come in three kinds:
   reviews, or a token login that cannot be read makes no condition count as met, and refuses rather than holds:
   `<what> could not be read from GitHub (<why>), so no condition counts as met. Call finish again`.
 
+When the work item's PR is merged on GitHub, `finish` does not judge the exit's `requires`, at any station: they exist
+to hold back a merge, and that merge has already happened, so the work item leaves through the exit. The merged state
+is read only when a condition is unmet or would hold, so an exit whose conditions all hold costs no extra read. A
+failed read counts as not merged, and the refusal adds a line saying why the PR could not be read. A
+`github_approvals` hold that a person's merge ends (see [Holding for a merge](#holding-for-a-merge)) runs the station's
+agent once more, and its `finish` leaves through the exit rather than being held again.
+
 ### Failure
 
 A station's `max_visits` caps how often a work item may enter it; `end` has no limit. Its visits are the done runs at

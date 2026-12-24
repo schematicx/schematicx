@@ -22,13 +22,18 @@ type exitHold struct {
 // unmetRequires is why finish through the exit of outcome ("" for the single exit) is refused: each condition of its
 // requires that does not hold, or "" when all do or it has none. hold is set instead when the only unmet conditions are
 // what the factory waits out rather than acts on: checks still running on GitHub, or else approvals on GitHub from
-// outside reviewers or a person not given yet. The error is only a failing store or the run's end.
+// outside reviewers or a person not given yet. Once the work item's PR is merged, nothing is refused or held, as the
+// conditions only hold back a merge. The error is only a failing store or the run's end.
 func (s ToolSet) unmetRequires(ctx context.Context, outcome string) (refusal string, hold exitHold, err error) {
 	requires := s.station.Next.ExitRequires(outcome)
 	if requires == nil {
 		return "", exitHold{}, nil
 	}
 	pr, err := s.workItemPR(ctx, requires)
+	prUnread := err != nil
+	if pr.merged {
+		return "", exitHold{}, nil
+	}
 	var unmet []string
 	if err == nil {
 		unmet, hold, err = s.requiresOn(ctx, requires, pr)
@@ -39,6 +44,20 @@ func (s ToolSet) unmetRequires(ctx context.Context, outcome string) (refusal str
 			return "", exitHold{}, err
 		}
 		unmet, hold = []string{line}, exitHold{}
+	}
+	if len(unmet) == 0 && hold.why == "" {
+		return "", exitHold{}, nil
+	}
+	if !prUnread {
+		merged, line, err := s.prMerged(ctx, pr)
+		switch {
+		case err != nil:
+			return "", exitHold{}, err
+		case merged:
+			return "", exitHold{}, nil
+		case line != "":
+			unmet, hold = append(unmet, line), exitHold{}
+		}
 	}
 	if len(unmet) == 0 {
 		return "", hold, nil
@@ -56,11 +75,37 @@ func (s ToolSet) unmetRequires(ctx context.Context, outcome string) (refusal str
 }
 
 // prOnGitHub is the work item's PR as the conditions on GitHub are judged on it: its number and the head commit its
-// checks and approvals are read for, or, in unread, the line saying why it cannot be read.
+// checks and approvals are read for, or, in unread, the line saying why it cannot be read. read is set when it was
+// read from GitHub, merged then saying whether it is merged.
 type prOnGitHub struct {
 	number int
 	head   string
 	unread string
+	read   bool
+	merged bool
+}
+
+// prMerged reports whether the work item's PR is merged, reading it from GitHub unless pr already was; with no PR or no
+// GitHub client nothing is merged. A failing read is not merged, with unread the line saying why.
+func (s ToolSet) prMerged(ctx context.Context, pr prOnGitHub) (merged bool, unread string, err error) {
+	if pr.read {
+		return pr.merged, "", nil
+	}
+	number := pr.number
+	if number == 0 {
+		if number, _, err = s.runner.Store.PullRequest(ctx, s.run.ID); err != nil {
+			return false, "", err
+		}
+	}
+	if number == 0 || s.runner.Pulls == nil {
+		return false, "", nil
+	}
+	got, err := s.runner.Pulls.PullRequest(s.githubCtx(ctx), s.run.Repo, number)
+	if err != nil {
+		unread, err := s.unreadOnGitHub(ctx, err, fmt.Sprintf("pull request #%d", number))
+		return false, unread, err
+	}
+	return got.Merged, "", nil
 }
 
 // githubUnreadError is a GitHub read of what that failed with err, so no condition counts as met.
@@ -121,7 +166,7 @@ func (s ToolSet) workItemPR(ctx context.Context, requires *definition.Requires) 
 	if err != nil {
 		return prOnGitHub{}, &githubUnreadError{what: fmt.Sprintf("pull request #%d", number), err: err}
 	}
-	return prOnGitHub{number: number, head: pr.HeadSHA}, nil
+	return prOnGitHub{number: number, head: pr.HeadSHA, read: true, merged: pr.Merged}, nil
 }
 
 // requiresOn judges requires with those on GitHub judged on pr: unmet is a line for each condition that does not hold,
