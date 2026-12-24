@@ -214,11 +214,13 @@ UPDATE work_items SET wait_for = sqlc.arg(wait_for), wait_next = sqlc.arg(wait_n
 WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id));
 
 -- name: ListWaits :many
-SELECT letter, number, repo, issue_number, factory, station, start_station, pr_number, wait_for, wait_next, wait_outcome,
-    CAST(wait_run_id AS INTEGER) AS wait_run_id
-FROM work_items
-WHERE wait_for != '' AND wait_run_id IS NOT NULL
-ORDER BY id;
+-- held_at is when the hold began: the held run's end.
+SELECT w.letter, w.number, w.repo, w.issue_number, w.factory, w.station, w.start_station, w.pr_number, w.wait_for,
+    w.wait_next, w.wait_outcome, CAST(w.wait_run_id AS INTEGER) AS wait_run_id, r.ended_at AS held_at
+FROM work_items w
+JOIN runs r ON r.id = w.wait_run_id
+WHERE w.wait_for != '' AND w.wait_run_id IS NOT NULL
+ORDER BY w.id;
 
 -- name: ClearWaitOfRun :execrows
 UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_run_id = NULL

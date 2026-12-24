@@ -380,6 +380,19 @@ waiting, whatever its exit and even on an approval, and the next pass tries agai
 approval: it reads no threads, so an approval of the head settles it even with a thread open, and requested changes
 keep it waiting. A latest `CHANGES_REQUESTED` on an older commit settles nothing: the hold stays, with no agent running,
 until that reviewer approves the head, which settles it as `approved`, or someone requests changes on the head.
+
+While a work item is held for `person_approval` or `github_approvals` with a PR, the repository's `review_request` in
+`.factory/repo.yaml` (see [definition.md](definition.md)) asks its reviewer again: a reviewer such as CodeRabbit refuses
+a review at its rate limit and never asks itself again. After settling the waits that are over, each pass reads the file
+from each held repository's default branch once, and posts the request's `comment` verbatim on the PR with the main
+token once `every` has passed since the hold began, and again each time another `every` has passed since the last
+request. An `APPROVED` or `CHANGES_REQUESTED` review by the request's `reviewer` (compared case-insensitively) on the
+PR's head commit stops the requests, as does a closed PR; such a review on an older commit does not, nor does a
+`COMMENTED` one. A missing file, or one without `review_request`, posts nothing; a file that cannot be read or parsed is logged
+and the repository is skipped that pass. Each request is recorded in the store before it is posted, so a restarted
+server keeps counting from the last one, and a crash between the two loses one request rather than posting it twice;
+a failed post is logged and still counts as the try.
+
 `person_reply` settles on an unresolved review thread whose last comment is by a trusted login other than the token's
 own and is not schematicx's own comment, with the token's login read again as above, and keeps waiting while it stays unknown; a merged PR does not settle it. At a wait station it moves on as above. At an
 agent station the work item does not move: in one change the engine ends the hold, queues a run of the same agent that

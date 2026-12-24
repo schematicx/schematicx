@@ -14,6 +14,7 @@ import (
 // CheckWaits looks once at every work item held at its station and settles each whose wait is over: it stores and
 // publishes the event entry, then moves the work item to the exit its agent chose, with its issue's station label. A
 // person's reply at an agent's own station instead queues that agent again, resuming its claude session with the reply.
+// The reviewer a repo's review_request names is then asked again on the PRs still held for approval.
 // A wait that is not over, a PR closed without merging, or a GitHub call that fails leaves the work item waiting for
 // the next pass, logged. Waits live only in the store, so a restarted server picks them up on its first pass. The PRs
 // of the work items it moved to End are measured in the background; WaitMeasures joins them. Its error is only a
@@ -23,12 +24,14 @@ func (r *Runner) CheckWaits(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("check waits: %w", err)
 	}
+	var held []Wait
 	for _, w := range waits {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		event, threads, over := r.waitOver(ctx, w)
 		if !over || !r.waitStationExitAllows(ctx, w) {
+			held = append(held, w)
 			continue
 		}
 		if event.Event == EventReplied && !r.atWaitStation(w) {
@@ -40,6 +43,7 @@ func (r *Runner) CheckWaits(ctx context.Context) error {
 			return fmt.Errorf("check waits: %w", err)
 		}
 	}
+	r.askReviewersAgain(ctx, held)
 	return nil
 }
 

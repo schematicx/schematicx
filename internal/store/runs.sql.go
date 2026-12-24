@@ -1472,11 +1472,12 @@ func (q *Queries) ListWaitingWorkItems(ctx context.Context) ([]WorkItem, error) 
 }
 
 const listWaits = `-- name: ListWaits :many
-SELECT letter, number, repo, issue_number, factory, station, start_station, pr_number, wait_for, wait_next, wait_outcome,
-    CAST(wait_run_id AS INTEGER) AS wait_run_id
-FROM work_items
-WHERE wait_for != '' AND wait_run_id IS NOT NULL
-ORDER BY id
+SELECT w.letter, w.number, w.repo, w.issue_number, w.factory, w.station, w.start_station, w.pr_number, w.wait_for,
+    w.wait_next, w.wait_outcome, CAST(w.wait_run_id AS INTEGER) AS wait_run_id, r.ended_at AS held_at
+FROM work_items w
+JOIN runs r ON r.id = w.wait_run_id
+WHERE w.wait_for != '' AND w.wait_run_id IS NOT NULL
+ORDER BY w.id
 `
 
 type ListWaitsRow struct {
@@ -1492,8 +1493,10 @@ type ListWaitsRow struct {
 	WaitNext     string
 	WaitOutcome  string
 	WaitRunID    int64
+	HeldAt       sql.NullString
 }
 
+// held_at is when the hold began: the held run's end.
 func (q *Queries) ListWaits(ctx context.Context) ([]ListWaitsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listWaits)
 	if err != nil {
@@ -1516,6 +1519,7 @@ func (q *Queries) ListWaits(ctx context.Context) ([]ListWaitsRow, error) {
 			&i.WaitNext,
 			&i.WaitOutcome,
 			&i.WaitRunID,
+			&i.HeldAt,
 		); err != nil {
 			return nil, err
 		}

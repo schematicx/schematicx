@@ -83,6 +83,14 @@ type PullRequestSize struct {
 	ChangedLines int64
 }
 
+type ReviewRequest struct {
+	ID         int64
+	WorkItemID int64
+	WaitRunID  int64
+	Repo       string
+	PostedAt   string
+}
+
 type Run struct {
 	ID                  int64
 	WorkItemID          int64
