@@ -291,6 +291,43 @@ func TestResumeHeldRun_QueuesTheSameAgentToResumeItsSessionWithThePromptWithoutM
 	}
 }
 
+func TestResumeHeldRun_KeepsTheStationPromptTheResumedSessionHeldForTheNextVisit(t *testing.T) {
+	// Given G-1 held at implement by its claude run in session S, which stored the station prompt P
+	s := openRunStore(t)
+	runID, finish := heldG1(t, s)
+	if err := s.SetRunSession(t.Context(), runID, "S"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRunStationPrompt(t.Context(), runID, "P"); err != nil {
+		t.Fatal(err)
+	}
+
+	// When the held run is resumed and the resumed run ends done, moving G-1 to review
+	if _, _, err := s.ResumeHeldRun(t.Context(), runID, eventEntry(t), "Answer the reply.", nil, admitted); err != nil {
+		t.Fatalf("ResumeHeldRun: %v", err)
+	}
+	resumedID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindMessage))
+	if err != nil {
+		t.Fatalf("start resumed run: %v", err)
+	}
+	if err := s.SetRunProvider(t.Context(), resumedID, "claude", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := s.FinishRunAndMove(t.Context(), resumedID, newEntry(t, run.KindDone), finish, toReview,
+		admitted); err != nil {
+		t.Fatalf("FinishRunAndMove: %v", err)
+	}
+
+	// Then the next visit to implement finds session S with the known prompt P
+	earlier, ok, err := s.EarlierSession(t.Context(), "G", 1, "implement", "claude")
+	if err != nil || !ok {
+		t.Fatalf("EarlierSession = %v, %v; want a session", ok, err)
+	}
+	if earlier.Session != "S" || !earlier.PromptKnown || earlier.Prompt != "P" {
+		t.Errorf("earlier session = %+v, want S with the known prompt P", earlier)
+	}
+}
+
 func TestResumeHeldRun_RefusesARunNoLongerHoldingTheWorkItemAndChangesNothing(t *testing.T) {
 	// Given G-1 whose held run's wait was settled already
 	s := openRunStore(t)

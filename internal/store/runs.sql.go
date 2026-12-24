@@ -1690,9 +1690,10 @@ func (q *Queries) ParkRunOnSpawns(ctx context.Context, id int64) (int64, error) 
 }
 
 const queueResumeOfRun = `-- name: QueueResumeOfRun :one
-INSERT INTO runs (work_item_id, status, started_at, station, agent_number, session_id, resume_prompt, read_head)
+INSERT INTO runs (work_item_id, status, started_at, station, agent_number, session_id, resume_prompt, read_head,
+    station_prompt)
 SELECT work_item_id, 'queued', ?1, station, agent_number, session_id, ?2,
-    CASE WHEN session_id != '' THEN read_head ELSE '' END
+    CASE WHEN session_id != '' THEN read_head ELSE '' END, station_prompt
 FROM runs WHERE runs.id = ?3
 RETURNING id
 `
