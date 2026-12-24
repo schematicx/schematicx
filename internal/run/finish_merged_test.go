@@ -25,37 +25,55 @@ func mergedWithout(t *testing.T, requires definition.Requires) (fixture, *subIss
 	return f, gh, labels
 }
 
-func TestFinish_EndsAWorkItemWhosePRAPersonMergedWithoutTheOutsideReviewersApprovalItsExitRequires(t *testing.T) {
-	// Given G-1 at the merge station, whose exit to end requires coderabbit's approval, and PR #5 merged without it
-	f, gh, labels := mergedWithout(t, definition.Requires{Approved: []string{"coderabbit"}})
-	out := filepath.Join(t.TempDir(), "finish.json")
-
-	// When the agent finishes toward end
-	runMergeStation(t, f, finishInto(out))
-
-	// Then finish is accepted, G-1 ended and its issue was closed out
-	if answer := readToolAnswer(t, out); answer.IsError {
-		t.Errorf("answer = %+v, want finish accepted", answer)
+func TestFinish_EndsAWorkItemWhosePRAPersonMergedWithoutTheApprovalItsExitRequires(t *testing.T) {
+	tests := []struct {
+		name     string
+		approver string
+	}{
+		{name: "outside reviewer", approver: "coderabbit"},
+		{name: "identity", approver: "altair"},
 	}
-	assertDoneAtEnd(t, f)
-	assertClosedOut(t, gh, labels)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given G-1 at the merge station, whose exit to end requires the case's approval, which was never given,
+			// and PR #5 merged
+			f, gh, labels := mergedWithout(t, definition.Requires{Approved: []string{tt.approver}})
+			out := filepath.Join(t.TempDir(), "finish.json")
+
+			// When the agent finishes toward end
+			runMergeStation(t, f, finishInto(out))
+
+			// Then finish is accepted, G-1 ended and its issue was closed out
+			if answer := readToolAnswer(t, out); answer.IsError {
+				t.Errorf("answer = %+v, want finish accepted", answer)
+			}
+			assertDoneAtEnd(t, f)
+			assertClosedOut(t, gh, labels)
+		})
+	}
 }
 
-func TestFinish_EndsAWorkItemWhosePRAPersonMergedWithoutTheIdentitysApprovalItsExitRequires(t *testing.T) {
-	// Given G-1 at the merge station, whose exit to end requires altair's approval, which it never gave, and PR #5
-	// merged
-	f, gh, labels := mergedWithout(t, definition.Requires{Approved: []string{"altair"}})
-	out := filepath.Join(t.TempDir(), "finish.json")
+func TestFinish_DoesNotReadTheReviewsOfAPRItKnowsIsMerged(t *testing.T) {
+	// Given G-1 at check, whose done requires coderabbit's approval on GitHub, and its PR #5 merged
+	f := newFixture(t, "")
+	gh := &mergeGitHub{}
+	githubRequiring(t, f, definition.Requires{Approved: []string{"coderabbit"}}, gh)
+	f.runner.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
+	gh.setPull(mergePull(branch, "closed", true))
 
-	// When the agent finishes toward end
-	runMergeStation(t, f, finishInto(out))
+	// When G-1's agent finishes with done
+	answer := finishDoneOnce(t, f)
 
-	// Then finish is accepted, G-1 ended and its issue was closed out
-	if answer := readToolAnswer(t, out); answer.IsError {
-		t.Errorf("answer = %+v, want finish accepted", answer)
+	// Then finish is accepted without asking GitHub for PR #5's reviews
+	if answer.IsError {
+		t.Errorf("answer = %+v, want accepted", answer)
 	}
-	assertDoneAtEnd(t, f)
-	assertClosedOut(t, gh, labels)
+	for _, r := range gh.recorded() {
+		if strings.HasPrefix(r, "GET /repos/acme/widgets/pulls/5/reviews?") {
+			t.Errorf("requests = %v, want no read of PR #5's reviews", gh.recorded())
+			break
+		}
+	}
 }
 
 func TestFinish_MovesOnFromAStationThatIsNotTheMergeStationWhenItsPRIsMergedThoughAnApprovalIsMissing(t *testing.T) {

@@ -31,6 +31,9 @@ func (s ToolSet) unmetRequires(ctx context.Context, outcome string) (refusal str
 	}
 	pr, err := s.workItemPR(ctx, requires)
 	prUnread := err != nil
+	if pr.merged {
+		return "", exitHold{}, nil
+	}
 	var unmet []string
 	if err == nil {
 		unmet, hold, err = s.requiresOn(ctx, requires, pr)
