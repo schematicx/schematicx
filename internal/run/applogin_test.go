@@ -18,6 +18,14 @@ const (
 	appNamedUser = `{"__typename":"User","login":"example-app"}`
 )
 
+// graphQLAuthor is login as GraphQL names a comment's author: an app's "<app>[bot]" as the Bot "<app>".
+func graphQLAuthor(login string) map[string]any {
+	if app, ok := strings.CutSuffix(login, "[bot]"); ok {
+		return map[string]any{"__typename": "Bot", "login": app}
+	}
+	return map[string]any{"login": login}
+}
+
 // answerThreadAsAppFixture is answerThreadFixture whose main token is the app example-app[bot], read from viewer.
 func answerThreadAsAppFixture(t *testing.T, gh *answerThreadGitHub) fixture {
 	t.Helper()
@@ -31,48 +39,39 @@ func answerThreadAsAppFixture(t *testing.T, gh *answerThreadGitHub) fixture {
 	return f
 }
 
-func TestAnswerThread_AsAnAppTokenResolvesTheThreadAndPostsNothingWhenRepeated(t *testing.T) {
-	// Given a main token that is the app example-app[bot], and PR #12 with the bot's thread PRRT_2
-	gh := newAnswerThreadGitHub("open", false)
-	f := answerThreadAsAppFixture(t, gh)
-	setPR(t, f, 12)
-
-	// When the agent answers PRRT_2 with resolve, twice with the same text
-	args := resolveArgs(t, "PRRT_2", "Fixed.")
-	answer := answerThreadRun(t, f, args, args)
-
-	// Then PRRT_2 is resolved and only one reply is posted
-	if answer.IsError {
-		t.Fatalf("answer = %+v, want it accepted", answer)
+func TestAnswerThread_AsAnAppResolvesTheThreadAndPostsNothingWhenRepeated(t *testing.T) {
+	tests := []struct {
+		name    string
+		fixture func(t *testing.T, gh *answerThreadGitHub) fixture
+	}{
+		{name: "the main token is the app", fixture: answerThreadAsAppFixture},
+		{name: "an identity is the app", fixture: func(t *testing.T, gh *answerThreadGitHub) fixture {
+			gh.viewers = map[string]string{"Bearer altair-token": appLogin}
+			return answerThreadAsAltairFixture(t, gh)
+		}},
 	}
-	if replies, _ := gh.posted(); len(replies) != 1 {
-		t.Errorf("replies = %+v, want one", replies)
-	}
-	if diff := cmp.Diff([]string{"PRRT_2"}, gh.resolved()); diff != "" {
-		t.Errorf("resolved threads (-want +got):\n%s", diff)
-	}
-}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a station posting as the app example-app[bot], and PR #12 with the bot's thread PRRT_2
+			gh := newAnswerThreadGitHub("open", false)
+			f := tt.fixture(t, gh)
+			setPR(t, f, 12)
 
-func TestAnswerThread_AsAnIdentityThatIsAnAppResolvesTheThreadAndPostsNothingWhenRepeated(t *testing.T) {
-	// Given a station posting as altair, whose token is the app example-app[bot], and PR #12's bot thread PRRT_2
-	gh := newAnswerThreadGitHub("open", false)
-	gh.viewers = map[string]string{"Bearer altair-token": appLogin}
-	f := answerThreadAsAltairFixture(t, gh)
-	setPR(t, f, 12)
+			// When the agent answers PRRT_2 with resolve, twice with the same text
+			args := resolveArgs(t, "PRRT_2", "Fixed.")
+			answer := answerThreadRun(t, f, args, args)
 
-	// When the agent answers PRRT_2 with resolve, twice with the same text
-	args := resolveArgs(t, "PRRT_2", "Fixed.")
-	answer := answerThreadRun(t, f, args, args)
-
-	// Then PRRT_2 is resolved and only one reply is posted
-	if answer.IsError {
-		t.Fatalf("answer = %+v, want it accepted", answer)
-	}
-	if replies, _ := gh.posted(); len(replies) != 1 {
-		t.Errorf("replies = %+v, want one", replies)
-	}
-	if diff := cmp.Diff([]string{"PRRT_2"}, gh.resolved()); diff != "" {
-		t.Errorf("resolved threads (-want +got):\n%s", diff)
+			// Then PRRT_2 is resolved and only one reply is posted
+			if answer.IsError {
+				t.Fatalf("answer = %+v, want it accepted", answer)
+			}
+			if replies, _ := gh.posted(); len(replies) != 1 {
+				t.Errorf("replies = %+v, want one", replies)
+			}
+			if diff := cmp.Diff([]string{"PRRT_2"}, gh.resolved()); diff != "" {
+				t.Errorf("resolved threads (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 
