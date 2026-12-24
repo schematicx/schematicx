@@ -158,7 +158,7 @@ func (g *answerThreadGitHub) reply(w http.ResponseWriter, threadID, body, author
 			if t.id == threadID {
 				thread := &g.threads[number][i]
 				thread.comments = append(thread.comments, map[string]any{
-					"id": "R", "author": map[string]any{"login": author}, "body": body,
+					"id": "R", "author": graphQLAuthor(author), "body": body,
 				})
 				g.replies = append(g.replies, answerReply{Thread: threadID, Body: body})
 				if g.afterReply != nil {
@@ -173,6 +173,14 @@ func (g *answerThreadGitHub) reply(w http.ResponseWriter, threadID, body, author
 		}
 	}
 	_, _ = w.Write([]byte(`{"data":null,"errors":[{"message":"Could not resolve to a node"}]}`))
+}
+
+// graphQLAuthor is login as GraphQL names a comment's author: an app's "<app>[bot]" as the Bot "<app>".
+func graphQLAuthor(login string) map[string]any {
+	if app, ok := strings.CutSuffix(login, "[bot]"); ok {
+		return map[string]any{"__typename": "Bot", "login": app}
+	}
+	return map[string]any{"login": login}
 }
 
 func (g *answerThreadGitHub) author(auth string) string {

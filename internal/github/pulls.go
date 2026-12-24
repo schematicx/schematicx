@@ -158,8 +158,9 @@ type ReviewThread struct {
 	Skipped  int
 }
 
-// ReviewComment is one comment of a review thread; Author is "" for a deleted account. ID is GitHub's node id.
-// AuthorIsBot is true when GitHub types the author as a Bot rather than a User.
+// ReviewComment is one comment of a review thread; Author is the login REST gives, so an app's is "<app>[bot]", and
+// "" for a deleted account. ID is GitHub's node id. AuthorIsBot is true when GitHub types the author as a Bot rather
+// than a User.
 type ReviewComment struct {
 	ID          string
 	Author      string
@@ -198,6 +199,10 @@ func (cm reviewCommentWire) comment() ReviewComment {
 	if cm.Author != nil {
 		comment.Author = cm.Author.Login
 		comment.AuthorIsBot = cm.Author.Typename == "Bot"
+		// GraphQL names an app "<app>" where REST and viewer name it "<app>[bot]"; the REST form is the one compared.
+		if comment.AuthorIsBot && !strings.HasSuffix(strings.ToLower(comment.Author), "[bot]") {
+			comment.Author += "[bot]"
+		}
 	}
 	return comment
 }
