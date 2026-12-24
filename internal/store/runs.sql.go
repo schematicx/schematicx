@@ -221,6 +221,7 @@ SELECT r.session_id,
 FROM runs r
 JOIN work_items w ON w.id = r.work_item_id
 WHERE w.letter = ?1 AND w.number = ?2 AND r.station = ?3
+    AND r.provider = ?4
     AND r.parent_run_id IS NULL AND r.status = 'done' AND r.session_id != ''
     AND COALESCE((SELECT p.station FROM runs p
         WHERE p.work_item_id = r.work_item_id AND p.parent_run_id IS NULL AND p.status != 'queued'
@@ -229,9 +230,10 @@ ORDER BY r.id DESC LIMIT 1
 `
 
 type EarlierVisitSessionParams struct {
-	Letter  string
-	Number  int64
-	Station string
+	Letter   string
+	Number   int64
+	Station  string
+	Provider string
 }
 
 type EarlierVisitSessionRow struct {
@@ -241,7 +243,12 @@ type EarlierVisitSessionRow struct {
 }
 
 func (q *Queries) EarlierVisitSession(ctx context.Context, arg EarlierVisitSessionParams) (EarlierVisitSessionRow, error) {
-	row := q.db.QueryRowContext(ctx, earlierVisitSession, arg.Letter, arg.Number, arg.Station)
+	row := q.db.QueryRowContext(ctx, earlierVisitSession,
+		arg.Letter,
+		arg.Number,
+		arg.Station,
+		arg.Provider,
+	)
 	var i EarlierVisitSessionRow
 	err := row.Scan(&i.SessionID, &i.IssueTitle, &i.IssueBody)
 	return i, err

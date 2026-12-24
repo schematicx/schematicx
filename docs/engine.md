@@ -164,6 +164,10 @@ stdin; a run with no stored thread starts a fresh `exec` with that prompt instea
 new run that carries the failed run's thread and resumes it with the prompt a fresh start gets; claude's retry starts a
 new session.
 
+At a codex station with `context: resume`, a visit that brings the work item back resumes the thread of the station's
+latest done run with `resume <thread id>`, the return prompt on stdin, and falls back to a fresh `exec` with the full
+prompt when codex cannot resume the thread, as [Returning to a resume station](#returning-to-a-resume-station) says.
+
 codex runs on the login `codex login` made on the machine. The engine removes `OPENAI_API_KEY` from codex's
 environment, so a key meant for something else is never billed, and it neither reads nor sets codex's own settings
 (`~/.codex`, `CODEX_HOME`).
@@ -489,9 +493,10 @@ branch is kept. Like the station labels, GitHub only mirrors the store, so a fai
 
 ## Returning to a resume station
 
-At a claude station with `context: resume`, a visit that brings the work item back to the station goes on with the
-claude session of the station's latest done run of the work item instead of starting a new one. A first visit, and a
-station whose earlier run stored no session, starts fresh with the full prompt. The resumed agent:
+At a station with `context: resume`, a visit that brings the work item back to the station goes on with the claude
+session, or the codex thread, of the station's latest done run of the work item instead of starting a new one. A first
+visit, a station whose earlier run stored no session, and one whose earlier run ran on another provider than the
+station's `provider` now, starts fresh with the full prompt. The resumed agent:
 
 - is told the work item is back at this station, then gets the `<handoff>` block of what happened since, the issue's
   title and body only when they differ from the text the earlier run started with, and How to finish; the station's
@@ -500,17 +505,17 @@ station whose earlier run stored no session, starts fresh with the full prompt. 
   its earlier visit are there; the path is the same on every visit, as claude keeps its sessions per working directory;
 - gets a new MCP token and the station's `time_limit` afresh, and its run counts only its own tokens.
 
-A stored session can be gone (a cleared `~/.claude`, another machine, a pruned project), and then `claude --resume`
-exits with an error before its stream names a session. The run then does not fail: it adds a
+A stored session can be gone (a cleared `~/.claude` or `~/.codex`, another machine, a pruned project), and then
+`claude --resume` or `codex exec resume` ends with an error before its stream names a session or thread. The run then does not fail: it adds a
 `{ event: "session_not_resumed" }` entry to its history, logs a warning, and runs the turn again as a fresh session with
 the full prompt a `fresh` visit gets, the station's `prompt`, the issue, the `<handoff>` block and How to finish; a
 review station stores its checkout's head for that session as any fresh review does. It falls back once: when the fresh
-turn fails too, the run fails with that turn's reason. A reply or a waiting run's resume whose session claude refuses
+turn fails too, the run fails with that turn's reason. A reply or a waiting run's resume whose session the provider refuses
 fails as before.
 
 The run's history opens with the issue and handoff entries as a fresh visit's does. A Retry of a failed run at the
 station is the same agent again and starts as Retry always does, replies resume their own waiting run, and spawned
-agents are unchanged. Codex stations always start fresh.
+agents are unchanged.
 
 ## Retry and replies
 
