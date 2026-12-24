@@ -262,6 +262,7 @@ review_request:         # optional: ask a reviewer again while the work item is 
   comment: "@coderabbitai review"
   reviewer: coderabbitai[bot]
   every: 1h
+  tries: 6
 ```
 
 | Setting | Meaning |
@@ -269,12 +270,13 @@ review_request:         # optional: ask a reviewer again while the work item is 
 | `check` | The repository's check command, as a list of words. Stored only: the engine does not run it; the PR's GitHub checks are what `merge_pr` reads, and while they run the engine holds the work item until they finish. |
 | `review` | `person_approval` (default): a trusted person approves the PR's head commit before `merge_pr` merges it. `none`: no approval is needed. A work item filed by a station's `create_issue` follows that tool's `approval` setting instead (see "Tool settings"). |
 | `merge` | `factory`: `merge_pr` may merge, when `may_merge` lists the repository too. `person` (default): a person merges every PR on GitHub. |
-| `review_request` | Optional. While a work item is held for a person's approval (`person_approval`) or for `github_approvals`, the engine posts `comment` on its PR every `every` until `reviewer` approves or requests changes on the PR's head commit (see "Holding for a merge" in [engine.md](engine.md)). Without it, nothing is posted. |
+| `review_request` | Optional. While a work item is held for a person's approval (`person_approval`) or for `github_approvals`, the engine posts `comment` on its PR every `every`, at most `tries` times, until `reviewer` approves or requests changes on the PR's head commit (see "Holding for a merge" in [engine.md](engine.md)). Without it, nothing is posted. |
 | `review_request.comment` | Required: non-blank text, posted verbatim with the main token, such as `@coderabbitai review`. |
 | `review_request.reviewer` | Required: the reviewer's GitHub login, such as `coderabbitai[bot]`, compared case-insensitively. |
 | `review_request.every` | Optional: a Go duration such as `30m` or `2h`, at least `1m`; default `1h`. The first request comes `every` after the hold began, each next one `every` after the last. Requests in one repository are also spaced `every` apart, whichever hold they are on: a pass posts at most one per repository, to the due hold asked longest ago, so the oldest hold goes first and the others take turns. |
+| `review_request.tries` | Optional: a positive whole number; default `6`, six hours at the default `every`. A hold gets at most this many requests, then nothing more is posted; once the last is `every` old without the reviewer's verdict on the head, the work item waits for a person and the page says `Waiting for you: <login> did not review PR #<n>`. A new hold starts again at zero. |
 
-Without the file, or with an empty one, `review` is `person_approval` and `merge` is `person`. An unknown setting or a value other than those above makes `merge_pr` refuse, naming the problem: so does a `review_request` that is not a mapping, lacks `comment` or `reviewer`, has a blank one, an `every` that is not a duration or under `1m`, or an unknown key. A `review_request` the engine cannot parse posts nothing, logged.
+Without the file, or with an empty one, `review` is `person_approval` and `merge` is `person`. An unknown setting or a value other than those above makes `merge_pr` refuse, naming the problem: so does a `review_request` that is not a mapping, lacks `comment` or `reviewer`, has a blank one, an `every` that is not a duration or under `1m`, `tries` that is not a positive whole number, or an unknown key. A `review_request` the engine cannot parse posts nothing, logged.
 
 The file is read from the repository's default branch on every `merge_pr` call, never from the pull request's branch, so a pull request cannot change the rules it merges under. A pull request that changes `.factory/repo.yaml` (edits it, or renames a file into or out of that path), or whose changed files GitHub lists only in part, is never merged by the factory: `merge_pr` ends the run and the work item waits until a person merges the PR on GitHub (see "Holding for a merge" in [engine.md](engine.md)).
 

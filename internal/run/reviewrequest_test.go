@@ -101,6 +101,78 @@ func TestCheckWaits_PostsTheReviewRequestAgainOnlyAfterAnotherInterval(t *testin
 	}
 }
 
+// asksCodeRabbitTwice is asksCodeRabbitAgain with two tries.
+const asksCodeRabbitTwice = asksCodeRabbitAgain + "  tries: 2\n"
+
+func TestCheckWaits_PostsNoReviewRequestOnceTheHoldGotItsTries(t *testing.T) {
+	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, two tries
+	f, gh, clock := heldForReview(t, asksCodeRabbitTwice)
+
+	// When the waits are checked at the first, second and third hour
+	for hour := 1; hour <= 3; hour++ {
+		checkWaitsAt(t, f.runner, clock, now.Add(time.Duration(hour)*time.Hour))
+	}
+
+	// Then exactly two requests were posted
+	if diff := cmp.Diff([]string{"@coderabbitai review", "@coderabbitai review"}, gh.commentsPosted()); diff != "" {
+		t.Errorf("comments (-want +got):\n%s", diff)
+	}
+}
+
+// heldRunID is the held run of G-1's only hold.
+func heldRunID(t *testing.T, f fixture) int64 {
+	t.Helper()
+	waits, err := f.store.ListGitHubWaits(t.Context())
+	if err != nil || len(waits) != 1 {
+		t.Fatalf("waits = %+v, %v; want one", waits, err)
+	}
+	return waits[0].RunID
+}
+
+func TestCheckWaits_RecordsTheVerdictOnTheHeadOnceTheHoldGotItsTries(t *testing.T) {
+	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, two tries, both posted, and then
+	// CodeRabbit's approval of head abc
+	f, gh, clock := heldForReview(t, asksCodeRabbitTwice)
+	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
+	gh.setReviews(ghReview(codeRabbitBot, "APPROVED", "abc"))
+
+	// When the waits are checked another hour later
+	checkWaitsAt(t, f.runner, clock, now.Add(3*time.Hour))
+
+	// Then the hold is recorded as reviewed, so its reviewer is not silent
+	runID := heldRunID(t, f)
+	askings, err := f.store.ReviewAskings(t.Context(), []int64{runID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := askings[runID]; !got.Reviewed || got.SilentReviewer(now.Add(3*time.Hour)) != "" {
+		t.Errorf("asking = %+v, want it reviewed", got)
+	}
+}
+
+func TestCheckWaits_LeavesTheReviewerSilentWithoutAVerdictOnTheHead(t *testing.T) {
+	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, two tries, both posted, and CodeRabbit's
+	// approval of an older commit
+	f, gh, clock := heldForReview(t, asksCodeRabbitTwice)
+	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
+	gh.setReviews(ghReview(codeRabbitBot, "APPROVED", "old1"))
+
+	// When the waits are checked another hour later
+	checkWaitsAt(t, f.runner, clock, now.Add(3*time.Hour))
+
+	// Then CodeRabbit, as repo.yaml names it, is silent on the hold
+	runID := heldRunID(t, f)
+	askings, err := f.store.ReviewAskings(t.Context(), []int64{runID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := askings[runID].SilentReviewer(now.Add(3 * time.Hour)); got != "CodeRabbitAI[bot]" {
+		t.Errorf("silent reviewer = %q, want CodeRabbitAI[bot]", got)
+	}
+}
+
 func TestCheckWaits_PostsNoReviewRequestOnceTheReviewerGaveAVerdictOnTheHead(t *testing.T) {
 	for _, state := range []string{"APPROVED", "CHANGES_REQUESTED"} {
 		t.Run(state, func(t *testing.T) {

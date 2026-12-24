@@ -24,6 +24,8 @@ type WorkItemRun struct {
 	AskingStation string
 	// SpawnStations holds the station of each spawn of Run's agent that has not ended, in start order; nil for none.
 	SpawnStations []string
+	// ReviewAsking is how the reviewer of the work item's hold was asked again, nil when it is not held or was not asked.
+	ReviewAsking *run.ReviewAsking
 }
 
 // ListWorkItemsWithRuns returns every work item with its latest run, newest admission first.
@@ -66,6 +68,16 @@ func (s *Store) ListWorkItemsWithRuns(ctx context.Context) ([]WorkItemRun, error
 	for _, row := range spawnRows {
 		spawns[row.WorkItemID] = append(spawns[row.WorkItemID], row.Station)
 	}
+	var holds []int64
+	for _, row := range rows {
+		if row.WaitFor != "" && row.WaitRunID.Valid {
+			holds = append(holds, row.WaitRunID.Int64)
+		}
+	}
+	askings, err := reviewAskings(ctx, q, holds)
+	if err != nil {
+		return nil, fmt.Errorf("list work items with runs: %w", err)
+	}
 	latest := make(map[int64]*run.Run, len(runRows))
 	replied := make(map[int64]bool, len(runRows))
 	for _, row := range runRows {
@@ -87,6 +99,9 @@ func (s *Store) ListWorkItemsWithRuns(ctx context.Context) ([]WorkItemRun, error
 			Replied: replied[row.ID], SpawnStations: spawns[row.ID],
 		}
 		item.PR = workItemPullRequest(row, merged[row.ID])
+		if asking, ok := askings[row.WaitRunID.Int64]; ok && row.WaitFor != "" && row.WaitRunID.Valid {
+			item.ReviewAsking = &asking
+		}
 		items = append(items, item)
 	}
 	return items, nil

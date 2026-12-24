@@ -7,22 +7,57 @@ package store
 
 import (
 	"context"
+	"strings"
 )
 
 const addReviewRequest = `-- name: AddReviewRequest :exec
-INSERT INTO review_requests (work_item_id, wait_run_id, repo, posted_at)
-SELECT work_item_id, ?1, ?2, ?3
+INSERT INTO review_requests (work_item_id, wait_run_id, repo, posted_at, reviewer, tries, every_seconds)
+SELECT work_item_id, ?1, ?2, ?3, ?4, ?5,
+    ?6
 FROM runs WHERE runs.id = ?1
 `
 
 type AddReviewRequestParams struct {
-	WaitRunID int64
-	Repo      string
-	PostedAt  string
+	WaitRunID    int64
+	Repo         string
+	PostedAt     string
+	Reviewer     string
+	Tries        int64
+	EverySeconds int64
 }
 
 func (q *Queries) AddReviewRequest(ctx context.Context, arg AddReviewRequestParams) error {
-	_, err := q.db.ExecContext(ctx, addReviewRequest, arg.WaitRunID, arg.Repo, arg.PostedAt)
+	_, err := q.db.ExecContext(ctx, addReviewRequest,
+		arg.WaitRunID,
+		arg.Repo,
+		arg.PostedAt,
+		arg.Reviewer,
+		arg.Tries,
+		arg.EverySeconds,
+	)
+	return err
+}
+
+const addReviewerVerdict = `-- name: AddReviewerVerdict :exec
+INSERT INTO reviewer_verdicts (wait_run_id, reviewer, head_sha, seen_at)
+VALUES (?1, ?2, ?3, ?4)
+ON CONFLICT (wait_run_id, head_sha) DO NOTHING
+`
+
+type AddReviewerVerdictParams struct {
+	WaitRunID int64
+	Reviewer  string
+	HeadSha   string
+	SeenAt    string
+}
+
+func (q *Queries) AddReviewerVerdict(ctx context.Context, arg AddReviewerVerdictParams) error {
+	_, err := q.db.ExecContext(ctx, addReviewerVerdict,
+		arg.WaitRunID,
+		arg.Reviewer,
+		arg.HeadSha,
+		arg.SeenAt,
+	)
 	return err
 }
 
@@ -38,6 +73,73 @@ func (q *Queries) LatestReviewRequestOfRepo(ctx context.Context, repo string) (s
 	var posted_at string
 	err := row.Scan(&posted_at)
 	return posted_at, err
+}
+
+const listReviewAskingOfHolds = `-- name: ListReviewAskingOfHolds :many
+SELECT latest.wait_run_id, latest.reviewer, latest.tries, latest.every_seconds, latest.posted_at,
+    (SELECT COUNT(*) FROM review_requests c WHERE c.wait_run_id = latest.wait_run_id) AS asked,
+    EXISTS (
+        SELECT 1 FROM reviewer_verdicts v WHERE v.wait_run_id = latest.wait_run_id AND v.seen_at >= latest.posted_at
+    ) AS reviewed
+FROM review_requests latest
+WHERE latest.wait_run_id IN (/*SLICE:wait_run_ids*/?)
+    AND latest.id = (
+        SELECT l.id FROM review_requests l WHERE l.wait_run_id = latest.wait_run_id
+        ORDER BY l.posted_at DESC, l.id DESC LIMIT 1
+    )
+`
+
+type ListReviewAskingOfHoldsRow struct {
+	WaitRunID    int64
+	Reviewer     string
+	Tries        int64
+	EverySeconds int64
+	PostedAt     string
+	Asked        int64
+	Reviewed     bool
+}
+
+// The latest review request of each run in wait_run_ids, with how many requests its hold got and whether the engine
+// saw the reviewer's verdict since.
+func (q *Queries) ListReviewAskingOfHolds(ctx context.Context, waitRunIds []int64) ([]ListReviewAskingOfHoldsRow, error) {
+	query := listReviewAskingOfHolds
+	var queryParams []interface{}
+	if len(waitRunIds) > 0 {
+		for _, v := range waitRunIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:wait_run_ids*/?", strings.Repeat(",?", len(waitRunIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:wait_run_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReviewAskingOfHoldsRow
+	for rows.Next() {
+		var i ListReviewAskingOfHoldsRow
+		if err := rows.Scan(
+			&i.WaitRunID,
+			&i.Reviewer,
+			&i.Tries,
+			&i.EverySeconds,
+			&i.PostedAt,
+			&i.Asked,
+			&i.Reviewed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listReviewRequestsOfRun = `-- name: ListReviewRequestsOfRun :many

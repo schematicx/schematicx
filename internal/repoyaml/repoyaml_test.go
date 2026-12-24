@@ -37,21 +37,28 @@ func TestParse_ReadsTheSettingsFillingTheDefaultsForWhatIsLeftOut(t *testing.T) 
 			name: "a review_request with every key",
 			data: "review_request:\n  comment: '@coderabbitai review'\n  reviewer: coderabbitai[bot]\n  every: 30m\n",
 			want: repoyaml.Settings{Review: "person_approval", Merge: "person", ReviewRequest: &repoyaml.ReviewRequest{
-				Comment: "@coderabbitai review", Reviewer: "coderabbitai[bot]", Every: 30 * time.Minute,
+				Comment: "@coderabbitai review", Reviewer: "coderabbitai[bot]", Every: 30 * time.Minute, Tries: 6,
+			}},
+		},
+		{
+			name: "a review_request with two tries",
+			data: "review_request: {comment: please review, reviewer: alice, tries: 2}\n",
+			want: repoyaml.Settings{Review: "person_approval", Merge: "person", ReviewRequest: &repoyaml.ReviewRequest{
+				Comment: "please review", Reviewer: "alice", Every: time.Hour, Tries: 2,
 			}},
 		},
 		{
 			name: "a review_request without every",
 			data: "review_request:\n  comment: '@coderabbitai review'\n  reviewer: coderabbitai[bot]\n",
 			want: repoyaml.Settings{Review: "person_approval", Merge: "person", ReviewRequest: &repoyaml.ReviewRequest{
-				Comment: "@coderabbitai review", Reviewer: "coderabbitai[bot]", Every: time.Hour,
+				Comment: "@coderabbitai review", Reviewer: "coderabbitai[bot]", Every: time.Hour, Tries: 6,
 			}},
 		},
 		{
 			name: "a review_request every minute",
 			data: "review_request: {comment: please review, reviewer: alice, every: 1m}\n",
 			want: repoyaml.Settings{Review: "person_approval", Merge: "person", ReviewRequest: &repoyaml.ReviewRequest{
-				Comment: "please review", Reviewer: "alice", Every: time.Minute,
+				Comment: "please review", Reviewer: "alice", Every: time.Minute, Tries: 6,
 			}},
 		},
 	}
@@ -136,8 +143,22 @@ func TestParse_RejectsAnInvalidFileNamingTheRepoAndWhatIsWrong(t *testing.T) {
 		},
 		{
 			name: "a review_request with an unknown key",
-			data: "review_request: {comment: please review, reviewer: alice, tries: 3}\n",
-			want: "review_request: unknown setting tries (known: comment, every, reviewer)",
+			data: "review_request: {comment: please review, reviewer: alice, attempts: 3}\n",
+			want: "review_request: unknown setting attempts (known: comment, every, reviewer, tries)",
+		},
+		{
+			name: "a review_request with no tries", data: "review_request: {comment: please review, reviewer: alice, tries: 0}\n",
+			want: "review_request tries must be a positive whole number, not 0",
+		},
+		{
+			name: "a review_request with negative tries",
+			data: "review_request: {comment: please review, reviewer: alice, tries: -1}\n",
+			want: "review_request tries must be a positive whole number, not -1",
+		},
+		{
+			name: "a review_request with tries as text",
+			data: "review_request: {comment: please review, reviewer: alice, tries: often}\n",
+			want: "review_request tries must be a positive whole number, not often",
 		},
 	}
 	for _, tt := range tests {

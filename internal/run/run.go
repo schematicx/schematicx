@@ -359,6 +359,41 @@ type Wait struct {
 	Answered []string
 }
 
+// ReviewRequestPost is a review request posted, or tried, at At in Repo, with the reviewer, tries and interval its
+// repo.yaml named then.
+type ReviewRequestPost struct {
+	Repo     string
+	Reviewer string
+	Tries    int
+	Every    time.Duration
+	At       time.Time
+}
+
+// ReviewAsking is how a hold's reviewer was asked again: Asked requests out of Tries, the last at LastAsked, Every
+// apart, and whether the engine saw Reviewer give a verdict on the PR's head after the last.
+type ReviewAsking struct {
+	Reviewer  string
+	Asked     int
+	Tries     int
+	Every     time.Duration
+	LastAsked time.Time
+	Reviewed  bool
+}
+
+// SpentTries reports whether the hold got all its requests, so the engine asks no more.
+func (a ReviewAsking) SpentTries() bool {
+	return a.Tries > 0 && a.Asked >= a.Tries
+}
+
+// SilentReviewer is the reviewer while the hold is spent at now, so it waits for a person: it got all its requests,
+// the last at least Every before now, and the reviewer gave no verdict on the head since; "" otherwise.
+func (a ReviewAsking) SilentReviewer(now time.Time) string {
+	if !a.SpentTries() || a.Reviewed || now.Sub(a.LastAsked) < a.Every {
+		return ""
+	}
+	return a.Reviewer
+}
+
 // QueuedResume is how a queued run resumes its agent's session instead of starting fresh: the session and the prompt
 // of the resuming turn, both "" for a fresh start. A codex retry has the failed run's thread and no prompt: it resumes
 // the thread with the prompt a fresh start gets.
