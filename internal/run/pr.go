@@ -828,12 +828,29 @@ func writeReviews(b *strings.Builder, r reviewsReading, trusted func(string) boo
 			continue
 		}
 		review := latest[author]
-		fmt.Fprintf(b, "<review author=\"%s\" state=\"%s\" commit=\"%s\" on_head=\"%t\">\n%s\n</review>\n",
+		fmt.Fprintf(b, "<review author=\"%s\" state=\"%s\" commit=\"%s\" on_head=\"%t\"",
 			attrEscaper.Replace(author), attrEscaper.Replace(strings.ToLower(review.State)),
-			attrEscaper.Replace(review.CommitID), review.CommitID == r.head, tagEscaper.Replace(review.Body))
+			attrEscaper.Replace(review.CommitID), review.CommitID == r.head)
+		body, cut := cutReviewText(review.Body)
+		if cut > 0 {
+			fmt.Fprintf(b, " cut=\"%d\"", cut)
+		}
+		fmt.Fprintf(b, ">\n%s\n</review>\n", tagEscaper.Replace(body))
 	}
 	b.WriteString("</reviews>\n")
 	return left
+}
+
+// maxReviewText is how many characters of a review's text read_pr shows, so a long report cannot crowd out the diff.
+const maxReviewText = 20000
+
+// cutReviewText answers text's first maxReviewText characters and how many characters it left out.
+func cutReviewText(text string) (string, int) {
+	runes := []rune(text)
+	if len(runes) <= maxReviewText {
+		return text, 0
+	}
+	return string(runes[:maxReviewText]), len(runes) - maxReviewText
 }
 
 // writeReviewThreads writes the trusted comments of threads inside a review_threads tag, escaping their text so it

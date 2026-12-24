@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
@@ -547,6 +548,50 @@ func TestReadPR_EscapesAReviewsMarkup(t *testing.T) {
 	}
 	if n := strings.Count(text, "</reviews>"); n != 1 {
 		t.Errorf("answer %q closes reviews %d times, want 1", text, n)
+	}
+}
+
+func TestReadPR_CutsAReviewTextLongerThan20000Characters(t *testing.T) {
+	tests := []struct {
+		name     string
+		body     string
+		wantBody string
+		wantTag  string
+	}{
+		{
+			name:     "a text of exactly 20,000 characters",
+			body:     strings.Repeat("ä", 20000),
+			wantBody: strings.Repeat("ä", 20000),
+			wantTag:  `on_head="true">`,
+		},
+		{
+			name:     "a text of 20,005 characters",
+			body:     strings.Repeat("ä", 19999) + "€" + "<<<<<",
+			wantBody: strings.Repeat("ä", 19999) + "€",
+			wantTag:  `on_head="true" cut="5">`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a PR whose trusted review has the case's multi-byte text
+			f := readPRFixture(t, &readPRGitHub{
+				threads: reviewThreadsAnswer(),
+				reviews: "[" + reviewAnswer("alice", "COMMENTED", "abc123", tt.body) + "]",
+			})
+
+			// When the agent opens the PR and calls read_pr
+			answer := readPRRun(t, f, openPRScript(t), "{}")
+
+			// Then the review's block holds the first 20,000 characters, valid UTF-8, and says how many were cut
+			text := answer.Content[0].Text
+			want := tt.wantTag + "\n" + tt.wantBody + "\n</review>"
+			if answer.IsError || !strings.Contains(text, want) {
+				t.Errorf("answer = %+v, want it to contain the block ending %q", answer, tt.wantTag)
+			}
+			if !utf8.ValidString(text) {
+				t.Error("answer is not valid UTF-8")
+			}
+		})
 	}
 }
 
