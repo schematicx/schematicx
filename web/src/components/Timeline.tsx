@@ -105,7 +105,7 @@ export function Timeline({ workItem, stations, expanded, onExpand, onOpenStation
   const [closed, setClosed] = useState(collapsed.read);
   const running = workItem.agents.some((entry) => entry.state === "running");
   const timeline = timelineOf(workItem, useNow(running), stations);
-  const { head, hidden, tail } = visibleRows(timeline, expanded);
+  const { head, hidden, hiddenSpawned, tail } = visibleRows(timeline, expanded);
   const toggle = () => {
     collapsed.write(!closed);
     setClosed(!closed);
@@ -176,7 +176,8 @@ export function Timeline({ workItem, stations, expanded, onExpand, onOpenStation
             <div className="tl-gap">
               <span className="tl-gap-line" />
               <button type="button" className="tl-gap-pill" onClick={onExpand}>
-                {hidden} more visits
+                {hidden} more {hidden === 1 ? "visit" : "visits"}
+                {hiddenSpawned > 0 && ` · ${hiddenSpawned} spawned`}
               </button>
               <span className="tl-gap-line" />
             </div>

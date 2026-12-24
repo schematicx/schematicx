@@ -442,7 +442,67 @@ describe("long timelines", () => {
     const shown = visibleRows(rowsFor(8, true), false);
 
     // Then
-    expect(shown).toEqual({ head: 3, hidden: 2, tail: 4 });
+    expect(shown).toEqual({ head: 3, hidden: 2, hiddenSpawned: 0, tail: 4 });
+  });
+
+  // One own Build agent per size, each followed by size − 1 Fix agents it spawned.
+  const groupsOf = (sizes: number[]) => {
+    const agents: AgentView[] = [];
+    let fixes = 0;
+    sizes.forEach((size, g) => {
+      agents.push(entry("build", g + 1, g * 100, "done", g * 100 + 5));
+      for (let k = 1; k < size; k++) {
+        fixes++;
+        agents.push({ ...entry("fix", fixes, g * 100 + k * 10, "done", g * 100 + k * 10 + 5), parent: { station: "build", number: g + 1 }, title: `Task ${fixes}` });
+      }
+    });
+    return timelineOf(ticket(agents), 0);
+  };
+
+  it("Given a spawner whose group straddles the fold When not expanded Then its spawned agents show on its side", () => {
+    // Given Build 2 and its two Fix agents fill rows 2 to 4, across the third row
+    const timeline = groupsOf([1, 3, 1, 1, 1, 1, 1]);
+
+    // When
+    const shown = visibleRows(timeline, false);
+
+    // Then
+    const head = timeline.rows.slice(0, shown.head).map((r) => `${r.station}${r.agent}`);
+    expect(head).toEqual(["build1", "build2", "fix1", "fix2"]);
+    expect(shown).toEqual({ head: 4, hidden: 1, hiddenSpawned: 0, tail: 4 });
+  });
+
+  it("Given a first group bigger than the head When not expanded Then the head holds the whole group", () => {
+    // Given Build 1 spawned four Fix agents
+    const timeline = groupsOf([5, 1, 1, 1, 1, 1, 1]);
+
+    // When
+    const shown = visibleRows(timeline, false);
+
+    // Then
+    expect(shown).toEqual({ head: 5, hidden: 2, hiddenSpawned: 0, tail: 4 });
+  });
+
+  it("Given whole groups leave nothing for the middle When not expanded Then nothing folds", () => {
+    // Given nine rows in three groups
+    const timeline = groupsOf([2, 2, 5]);
+
+    // When
+    const shown = visibleRows(timeline, false);
+
+    // Then
+    expect(shown).toEqual({ head: 9, hidden: 0, hiddenSpawned: 0, tail: 0 });
+  });
+
+  it("Given spawned agents in the middle When not expanded Then they are counted apart from the visits", () => {
+    // Given
+    const timeline = groupsOf([1, 1, 1, 4, 4, 1, 1, 1, 1]);
+
+    // When
+    const shown = visibleRows(timeline, false);
+
+    // Then
+    expect(shown).toEqual({ head: 3, hidden: 2, hiddenSpawned: 6, tail: 4 });
   });
 
   it("Given a long timeline When expanded Then nothing is hidden", () => {

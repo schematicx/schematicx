@@ -359,6 +359,48 @@ describe("long timelines", () => {
     expect(screen.getByRole("button", { name: "2 more visits" })).toBeTruthy();
   });
 
+  // One own Build agent per size, each followed by size − 1 Fix agents it spawned.
+  const grouped = (sizes: number[]) => {
+    const agents: AgentView[] = [];
+    let fixes = 0;
+    sizes.forEach((size, g) => {
+      agents.push(entry("build", g + 1, g * 10));
+      for (let k = 1; k < size; k++) {
+        fixes++;
+        agents.push({ ...entry("fix", fixes, g * 10 + k), parent: { station: "build", number: g + 1 }, title: `Task ${fixes}` });
+      }
+    });
+    return ticket(agents);
+  };
+
+  it("Given two hidden visits that spawned six agents When not expanded Then the pill reads 2 more visits · 6 spawned", () => {
+    // When
+    mount(grouped([1, 1, 1, 4, 4, 1, 1, 1, 1]));
+
+    // Then
+    expect(screen.getByRole("button", { name: "2 more visits · 6 spawned" })).toBeTruthy();
+  });
+
+  it("Given one hidden visit with no spawned agents When not expanded Then the pill reads 1 more visit", () => {
+    // Given the tail's whole groups leave one visit in the middle
+    const t = grouped([1, 1, 1, 1, 2, 3]);
+
+    // When
+    mount(t);
+
+    // Then
+    expect(screen.getByRole("button", { name: "1 more visit" })).toBeTruthy();
+  });
+
+  it("Given more than 8 rows in groups that fill the head and tail When rendered Then every row shows and no pill", () => {
+    // When
+    mount(grouped([2, 2, 5]));
+
+    // Then
+    expect(rowTexts()).toHaveLength(9);
+    expect(screen.queryByText(/more visit/)).toBeNull();
+  });
+
   it("Given 7 runs on a done ticket When rendered Then 8 rows with the Done row show without a pill", () => {
     // When
     mount(long(7, { status: "done" }));
