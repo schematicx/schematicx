@@ -214,3 +214,34 @@ func TestFinish_LeavesThroughAnExitRequiringApprovalsOnGitHubOnlyWhenTheRightLog
 		})
 	}
 }
+
+func TestCheckWaits_RunsTheStationsAgentOnceMoreAndLetsItLeaveWhenAPersonMergesThePRDuringAnApprovalsHold(t *testing.T) {
+	// Given G-1 held at check for coderabbit's approval its done requires, on an open PR #5
+	f := newFixture(t, "")
+	gh := &mergeGitHub{}
+	approvalsRequiring(t, f, gh, "coderabbit")
+	finishDoneOnce(t, f)
+	checkWaits(t, f.runner)
+	assertHeldForApprovals(t, f)
+
+	// When a person merges PR #5, the runner checks the waits and runs G-1's next agent, which finishes with done,
+	// and then checks the waits and runs once more
+	gh.setPull(mergePull(branch, "closed", true))
+	checkWaits(t, f.runner)
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	checkWaits(t, f.runner)
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then one more agent ran at check and left through done, and G-1 is not held again
+	want := []visit{heldForApprovals, {Station: "check", Number: 2, Status: run.Done, Outcome: "done", Next: run.End}}
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+	if d := detail(t, f.store); d.WaitFor != "" {
+		t.Errorf("G-1 waits for %q, want no hold", d.WaitFor)
+	}
+}
