@@ -51,6 +51,8 @@ type mergeGitHub struct {
 	// threads is the GraphQL answer to a review-threads read, one with no threads when "", and a 500 when threadsDown.
 	threads     string
 	threadsDown bool
+	// threadPages, when set, answers the review-threads reads over its pages instead of threads.
+	threadPages *threadPages
 	// reviewsDown answers a reviews read with a 500.
 	reviewsDown bool
 }
@@ -129,6 +131,10 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"message":"Server Error"}`, http.StatusInternalServerError)
 			return
 		}
+		if g.threadPages != nil {
+			g.threadPages.serve(w, r)
+			return
+		}
 		threads := g.threads
 		if threads == "" {
 			threads = noThreads
@@ -172,6 +178,12 @@ func (g *mergeGitHub) setReviews(reviews ...map[string]any) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.reviews = reviews
+}
+
+func (g *mergeGitHub) setThreadPages(pages threadPages) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.threadPages = &pages
 }
 
 func (g *mergeGitHub) setThreads(threads string) {

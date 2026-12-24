@@ -26,9 +26,11 @@ const (
 )
 
 // readPRGitHub's liveDiff is PR #12's own diff, which follows its branch; abc123's pinned diff is always readPRDiff.
+// threadPages, when set, answers the threads query over its pages instead of threads.
 type readPRGitHub struct {
 	pulls         pullsGitHub
 	threads       string
+	threadPages   *threadPages
 	mu            sync.Mutex
 	headAfterDiff string
 	diffRead      bool
@@ -54,6 +56,8 @@ func (g *readPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			pr["head"] = map[string]any{"sha": g.headAfterDiff}
 		}
 		_ = json.NewEncoder(w).Encode(pr)
+	case r.Method == http.MethodPost && r.URL.Path == "/graphql" && g.threadPages != nil:
+		g.threadPages.serve(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/graphql":
 		_, _ = w.Write([]byte(g.threads))
 	default:
@@ -146,18 +150,34 @@ func TestReadPR_EscapesATrustedCommentsMarkup(t *testing.T) {
 	}
 }
 
-func TestReadPR_IsAnErrorWhenThePRHasMoreThanOnePageOfThreads(t *testing.T) {
-	// Given a PR whose GraphQL answer says more threads follow
-	f := readPRFixture(t, &readPRGitHub{
-		threads: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":true},"nodes":[]}}}}}`,
-	})
+func TestReadPR_ShowsAnOpenThreadFromTheSecondPageOfThreads(t *testing.T) {
+	// Given a PR whose threads come in two pages, the second holding alice's open thread on later.txt
+	pages := openThreadOnSecondPage()
+	f := readPRFixture(t, &readPRGitHub{threadPages: &pages})
 
 	// When the agent opens the PR and calls read_pr
 	answer := readPRRun(t, f, openPRScript(t), "{}")
 
-	// Then the answer is an error saying there are more than 100 threads
-	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "more than 100 review threads") {
-		t.Errorf("answer = %+v, want an error naming more than 100 review threads", answer)
+	// Then the review threads show the second page's open thread
+	_, threads, _ := strings.Cut(answer.Content[0].Text, "<review_threads>")
+	if answer.IsError || !strings.Contains(threads, "PRRT_101") || !strings.Contains(threads, "later.txt") {
+		t.Errorf("answer = %+v, want the second page's thread in review_threads", answer)
+	}
+}
+
+func TestReadPR_IsAnErrorWhenALaterPageOfThreadsFails(t *testing.T) {
+	// Given a PR whose second page of threads answers a 500
+	pages := openThreadOnSecondPage()
+	pages.down = 2
+	f := readPRFixture(t, &readPRGitHub{threadPages: &pages})
+
+	// When the agent opens the PR and calls read_pr
+	answer := readPRRun(t, f, openPRScript(t), "{}")
+
+	// Then the answer is an error naming the failing page and its reason
+	text := answer.Content[0].Text
+	if !answer.IsError || !strings.Contains(text, "page 2") || !strings.Contains(text, "500") {
+		t.Errorf("answer = %+v, want an error naming page 2's 500", answer)
 	}
 }
 

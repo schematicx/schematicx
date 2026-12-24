@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,6 +35,10 @@ type answerThreadGitHub struct {
 	viewers map[string]string
 	// afterReply is a comment added to a thread right after a reply to it, as a reviewer's reply arriving then.
 	afterReply map[string]any
+	// afterReplies is how many times afterReply is added; 0 adds it once.
+	afterReplies int
+	// commentsFail makes every read of a thread's whole comments answer a GraphQL error.
+	commentsFail bool
 	// afterRead is a comment added to PRRT_2 once a read of the threads is answered, as a reviewer's reply then.
 	afterRead map[string]any
 
@@ -91,6 +96,7 @@ func (g *answerThreadGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				Thread string  `json:"thread"`
 				Body   string  `json:"body"`
 				Number float64 `json:"number"`
+				After  *string `json:"after"`
 			} `json:"variables"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
@@ -114,6 +120,15 @@ func (g *answerThreadGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(in.Query, "resolveReviewThread") {
 			g.recordAuth("resolve", auth)
 			g.resolve(w, in.Variables.Thread)
+			return
+		}
+		if strings.Contains(in.Query, "PullRequestReviewThread") {
+			g.recordAuth("comments", auth)
+			if g.commentsFail {
+				_, _ = w.Write([]byte(`{"data":null,"errors":[{"message":"Something went wrong"}]}`))
+				return
+			}
+			g.writeComments(w, in.Variables.Thread, in.Variables.After)
 			return
 		}
 		g.recordAuth("threads", auth)
@@ -147,7 +162,9 @@ func (g *answerThreadGitHub) reply(w http.ResponseWriter, threadID, body, author
 				})
 				g.replies = append(g.replies, answerReply{Thread: threadID, Body: body})
 				if g.afterReply != nil {
-					thread.comments = append(thread.comments, g.afterReply)
+					for range max(1, g.afterReplies) {
+						thread.comments = append(thread.comments, g.afterReply)
+					}
 					g.afterReply = nil
 				}
 				_, _ = w.Write([]byte(`{"data":{"addPullRequestReviewThreadReply":{"comment":{"id":"R"}}}}`))
@@ -195,18 +212,51 @@ func (g *answerThreadGitHub) resolve(w http.ResponseWriter, threadID string) {
 func (g *answerThreadGitHub) writeThreads(w http.ResponseWriter, number float64) {
 	nodes := []map[string]any{}
 	for _, t := range g.threads[number] {
+		// As GitHub answers the query: the thread's last 100 comments, and its first one apart.
+		last := t.comments[max(0, len(t.comments)-100):]
 		nodes = append(nodes, map[string]any{
 			"id": t.id, "path": "made.txt", "line": 1, "isResolved": t.resolved,
-			"comments": map[string]any{"nodes": t.comments},
+			"firstComment": map[string]any{"nodes": t.comments[:1]},
+			"comments": map[string]any{
+				"totalCount": len(t.comments), "pageInfo": map[string]any{"hasPreviousPage": len(last) < len(t.comments)},
+				"nodes": last,
+			},
 		})
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": map[string]any{
-		"pullRequest": map[string]any{"reviewThreads": map[string]any{"nodes": nodes}},
+		"pullRequest": map[string]any{"reviewThreads": map[string]any{
+			"pageInfo": map[string]any{"hasNextPage": false}, "nodes": nodes,
+		}},
 	}}})
 	if g.afterRead != nil {
 		g.threads[12][1].comments = append(g.threads[12][1].comments, g.afterRead)
 		g.afterRead = nil
 	}
+}
+
+// writeComments answers the page of threadID's comments after the cursor after, 100 to a page, the cursor being the
+// index of the page's first comment.
+func (g *answerThreadGitHub) writeComments(w http.ResponseWriter, threadID string, after *string) {
+	for _, threads := range g.threads {
+		for _, t := range threads {
+			if t.id != threadID {
+				continue
+			}
+			start := 0
+			if after != nil {
+				start, _ = strconv.Atoi(*after)
+			}
+			end := min(start+100, len(t.comments))
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"node": map[string]any{
+				"comments": map[string]any{
+					"pageInfo": map[string]any{"hasNextPage": end < len(t.comments), "endCursor": strconv.Itoa(end)},
+					"nodes":    t.comments[start:end],
+				},
+			}}})
+			return
+		}
+	}
+	_, _ = w.Write([]byte(`{"data":{"node":null}}`))
 }
 
 func (g *answerThreadGitHub) resolved() []string {
@@ -595,29 +645,6 @@ func TestAnswerThread_IsRefusedAndPostsNothingOnArgumentsOutsideItsSchema(t *tes
 				t.Errorf("resolved = %v, want none", resolved)
 			}
 		})
-	}
-}
-
-func TestAnswerThread_IsRefusedAndPostsNothingOnAThreadOf100Comments(t *testing.T) {
-	// Given a station listing answer_thread whose work item's open PR #12 has PRRT_1 holding 100 comments
-	gh := newAnswerThreadGitHub("open", false)
-	comments := make([]map[string]any, 0, 100)
-	for range 100 {
-		comments = append(comments, map[string]any{"id": "C", "author": map[string]any{"login": "alice"}, "body": "?"})
-	}
-	gh.threads[12][0].comments = comments
-	f := answerThreadFixture(t, gh)
-	setPR(t, f, 12)
-
-	// When the agent answers PRRT_1
-	answer := answerThreadRun(t, f, threadArgs(t, "PRRT_1", "Renamed it."))
-
-	// Then the answer is an error naming the limit, and nothing is posted
-	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "100 comments") {
-		t.Errorf("answer = %+v, want an error naming 100 comments", answer)
-	}
-	if replies, comments := gh.posted(); len(replies) != 0 || len(comments) != 0 {
-		t.Errorf("replies = %+v, comments = %q, want none", replies, comments)
 	}
 }
 

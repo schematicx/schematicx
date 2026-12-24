@@ -31,8 +31,11 @@ type Pulls interface {
 	FileAt(ctx context.Context, repo, path, ref string) (string, bool, error)
 	// CompareDiff returns the diff of commit head against its merge base with commit base in repo.
 	CompareDiff(ctx context.Context, repo, base, head string) (string, error)
-	// ReviewThreads returns the review threads of PR number in repo, failing rather than cutting a long list.
+	// ReviewThreads returns every review thread of PR number in repo, reading all pages, failing rather than cutting a
+	// long list when a page cannot be read.
 	ReviewThreads(ctx context.Context, repo string, number int) ([]github.ReviewThread, error)
+	// ReviewThreadComments returns every comment of the review thread whose node id is threadID, in order.
+	ReviewThreadComments(ctx context.Context, threadID string) ([]github.ReviewComment, error)
 	// Reviews returns every review of PR number in repo, oldest first.
 	Reviews(ctx context.Context, repo string, number int) ([]github.Review, error)
 	// PullRequestFiles returns every file PR number in repo changes, with a rename's old name.
@@ -576,6 +579,17 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 			uncheckedIdentities)), nil
 	}
 	answered, last, known := alreadyAnswered(thread, body, login)
+	// A long thread is read whole before posting: an earlier answer may lie among the comments its read skipped.
+	if thread.Skipped > 0 && !answered {
+		comments, err := s.runner.Pulls.ReviewThreadComments(ctx, thread.ID)
+		if err != nil {
+			return refused(fmt.Sprintf("answer_thread could not read every comment of the review thread on %s, so it "+
+				"cannot tell whether it already holds this answer; nothing was posted: %s", threadPlace(thread),
+				firstLine(err.Error(), err))), nil
+		}
+		thread.Comments, thread.Skipped = comments, 0
+		answered, last, known = alreadyAnswered(thread, body, login)
+	}
 	if !known {
 		return refused(fmt.Sprintf("answer_thread could not read %s login from GitHub, so it cannot tell "+
 			"whether the last comment of the review thread on %s is its own answer; call it again later.",
@@ -587,11 +601,6 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 			"again later.", whose, threadPlace(thread))), nil
 	}
 	data := CommentData{PR: number, Text: in.Text, Thread: threadPlace(thread), ThreadID: thread.ID}
-	if !answered && len(thread.Comments) >= github.ReviewThreadMaxComments {
-		return refused(fmt.Sprintf("answer_thread: the review thread on %s has %d comments; past %d a thread is "+
-			"not read whole, so a retry could not find this answer again.", threadPlace(thread),
-			len(thread.Comments), github.ReviewThreadMaxComments)), nil
-	}
 	if !answered {
 		// A reply GitHub may already hold must reach the history even when the agent's call is canceled meanwhile.
 		ctx = context.WithoutCancel(ctx)
