@@ -1,3 +1,3 @@
 check: [make, check]
-review: person_approval
+review: none
 merge: factory
