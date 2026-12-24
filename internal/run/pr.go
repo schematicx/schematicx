@@ -31,7 +31,8 @@ type Pulls interface {
 	FileAt(ctx context.Context, repo, path, ref string) (string, bool, error)
 	// CompareDiff returns the diff of commit head against its merge base with commit base in repo.
 	CompareDiff(ctx context.Context, repo, base, head string) (string, error)
-	// ReviewThreads returns the review threads of PR number in repo, failing rather than cutting a long list.
+	// ReviewThreads returns every review thread of PR number in repo, reading all pages, failing rather than cutting a
+	// long list when a page cannot be read.
 	ReviewThreads(ctx context.Context, repo string, number int) ([]github.ReviewThread, error)
 	// Reviews returns every review of PR number in repo, oldest first.
 	Reviews(ctx context.Context, repo string, number int) ([]github.Review, error)
