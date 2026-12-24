@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -29,4 +31,21 @@ func (s *Store) ReviewRequests(ctx context.Context, waitRunID int64) ([]time.Tim
 		return nil, fmt.Errorf("list review requests of run %d: %w", waitRunID, err)
 	}
 	return posted, nil
+}
+
+// LatestReviewRequest returns when the latest review request recorded in repo was posted, compared case-insensitively,
+// across every hold including ended ones; found is false when repo has none.
+func (s *Store) LatestReviewRequest(ctx context.Context, repo string) (at time.Time, found bool, err error) {
+	text, err := New(s.reader).LatestReviewRequestOfRepo(ctx, repo)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("latest review request of %s: %w", repo, err)
+	}
+	at, err = time.Parse(time.RFC3339, text)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("latest review request of %s: parse %q: %w", repo, text, err)
+	}
+	return at, true, nil
 }

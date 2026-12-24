@@ -26,6 +26,20 @@ func (q *Queries) AddReviewRequest(ctx context.Context, arg AddReviewRequestPara
 	return err
 }
 
+const latestReviewRequestOfRepo = `-- name: LatestReviewRequestOfRepo :one
+SELECT posted_at FROM review_requests
+WHERE repo = ?1 COLLATE NOCASE
+ORDER BY posted_at DESC, id DESC
+LIMIT 1
+`
+
+func (q *Queries) LatestReviewRequestOfRepo(ctx context.Context, repo string) (string, error) {
+	row := q.db.QueryRowContext(ctx, latestReviewRequestOfRepo, repo)
+	var posted_at string
+	err := row.Scan(&posted_at)
+	return posted_at, err
+}
+
 const listReviewRequestsOfRun = `-- name: ListReviewRequestsOfRun :many
 SELECT posted_at FROM review_requests
 WHERE wait_run_id = ?1

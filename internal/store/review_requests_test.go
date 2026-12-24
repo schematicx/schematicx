@@ -68,3 +68,47 @@ func TestReviewRequests_KeepsTheRequestsAfterTheHoldEnds(t *testing.T) {
 		t.Errorf("review requests (-want +got):\n%s", diff)
 	}
 }
+
+func TestLatestReviewRequest_IsTheLatestInTheRepoEvenAfterItsHoldEnded(t *testing.T) {
+	// Given G-1 held with two review requests recorded in acme/widgets, then its wait settled
+	s := openRunStore(t)
+	runID, _ := heldG1(t, s)
+	earlier, later := admitted.Add(time.Hour), admitted.Add(2*time.Hour)
+	for _, at := range []time.Time{later, earlier} {
+		if err := s.AddReviewRequest(t.Context(), runID, "acme/widgets", at); err != nil {
+			t.Fatalf("AddReviewRequest: %v", err)
+		}
+	}
+	if _, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), toReview, admitted.Add(3*time.Hour)); err != nil {
+		t.Fatalf("SettleWait: %v", err)
+	}
+
+	// When asking for the repo's latest request, named in another case
+	got, found, err := s.LatestReviewRequest(t.Context(), "Acme/Widgets")
+	// Then it is the later one
+	if err != nil {
+		t.Fatalf("LatestReviewRequest: %v", err)
+	}
+	if !found || !got.Equal(later) {
+		t.Errorf("latest = %s, found %t; want %s", got, found, later)
+	}
+}
+
+func TestLatestReviewRequest_FindsNoneInARepoWithoutRequests(t *testing.T) {
+	// Given G-1 held with one review request recorded in acme/widgets
+	s := openRunStore(t)
+	runID, _ := heldG1(t, s)
+	if err := s.AddReviewRequest(t.Context(), runID, "acme/widgets", admitted.Add(time.Hour)); err != nil {
+		t.Fatalf("AddReviewRequest: %v", err)
+	}
+
+	// When asking for the latest request of another repo
+	_, found, err := s.LatestReviewRequest(t.Context(), "acme/gadgets")
+	// Then there is none
+	if err != nil {
+		t.Fatalf("LatestReviewRequest: %v", err)
+	}
+	if found {
+		t.Error("found a request in acme/gadgets, want none")
+	}
+}
