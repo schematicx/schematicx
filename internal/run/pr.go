@@ -588,11 +588,6 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 			"again later.", whose, threadPlace(thread))), nil
 	}
 	data := CommentData{PR: number, Text: in.Text, Thread: threadPlace(thread), ThreadID: thread.ID}
-	if !answered && len(thread.Comments) >= github.ReviewThreadMaxComments {
-		return refused(fmt.Sprintf("answer_thread: the review thread on %s has %d comments; past %d a thread is "+
-			"not read whole, so a retry could not find this answer again.", threadPlace(thread),
-			len(thread.Comments), github.ReviewThreadMaxComments)), nil
-	}
 	if !answered {
 		// A reply GitHub may already hold must reach the history even when the agent's call is canceled meanwhile.
 		ctx = context.WithoutCancel(ctx)

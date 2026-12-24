@@ -152,8 +152,8 @@ type ReviewThread struct {
 	// Line is the line of the diff's new side the thread is on, 0 when GitHub gives none.
 	Line     int
 	Resolved bool
-	// Comments are the thread's comments in order; of a thread longer than ReviewThreadMaxComments, its first and
-	// its last ReviewThreadMaxComments, with the Skipped ones between them left out.
+	// Comments are the thread's comments in order; of a thread of more than 101, its first and its last 100, with
+	// the Skipped ones between them left out.
 	Comments []ReviewComment
 	Skipped  int
 }
@@ -235,9 +235,6 @@ type reviewThreadsWire struct {
 		Message string `json:"message"`
 	} `json:"errors"`
 }
-
-// ReviewThreadMaxComments is how many of the last comments of one review thread ReviewThreads reads, besides its first.
-const ReviewThreadMaxComments = 100
 
 // ReviewThreads returns the review threads of pull request number in repo (owner/repo) through GitHub's GraphQL API,
 // reading every page of them. A page that cannot be read, or answers GraphQL errors, fails the whole read rather than

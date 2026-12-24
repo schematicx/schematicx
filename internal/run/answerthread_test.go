@@ -3,6 +3,7 @@ package run_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -195,9 +196,15 @@ func (g *answerThreadGitHub) resolve(w http.ResponseWriter, threadID string) {
 func (g *answerThreadGitHub) writeThreads(w http.ResponseWriter, number float64) {
 	nodes := []map[string]any{}
 	for _, t := range g.threads[number] {
+		// As GitHub answers the query: the thread's last 100 comments, and its first one apart.
+		last := t.comments[max(0, len(t.comments)-100):]
 		nodes = append(nodes, map[string]any{
 			"id": t.id, "path": "made.txt", "line": 1, "isResolved": t.resolved,
-			"comments": map[string]any{"nodes": t.comments},
+			"firstComment": map[string]any{"nodes": t.comments[:1]},
+			"comments": map[string]any{
+				"totalCount": len(t.comments), "pageInfo": map[string]any{"hasPreviousPage": len(last) < len(t.comments)},
+				"nodes": last,
+			},
 		})
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": map[string]any{
@@ -598,26 +605,99 @@ func TestAnswerThread_IsRefusedAndPostsNothingOnArgumentsOutsideItsSchema(t *tes
 	}
 }
 
-func TestAnswerThread_IsRefusedAndPostsNothingOnAThreadOf100Comments(t *testing.T) {
-	// Given a station listing answer_thread whose work item's open PR #12 has PRRT_1 holding 100 comments
-	gh := newAnswerThreadGitHub("open", false)
-	comments := make([]map[string]any, 0, 100)
-	for range 100 {
-		comments = append(comments, map[string]any{"id": "C", "author": map[string]any{"login": "alice"}, "body": "?"})
+// lengthenThread adds comments by alice to the thread at index i of PR #12 until it holds 150.
+func lengthenThread(gh *answerThreadGitHub, i int) {
+	thread := &gh.threads[12][i]
+	for len(thread.comments) < 150 {
+		thread.comments = append(thread.comments, map[string]any{
+			"id": fmt.Sprintf("L%d", len(thread.comments)), "author": map[string]any{"login": "alice"}, "body": "And this?",
+		})
 	}
-	gh.threads[12][0].comments = comments
+}
+
+func TestAnswerThread_PostsTheReplyOnAThreadOf150Comments(t *testing.T) {
+	// Given a station listing answer_thread whose work item's open PR #12 has PRRT_1 holding 150 comments
+	gh := newAnswerThreadGitHub("open", false)
+	lengthenThread(gh, 0)
 	f := answerThreadFixture(t, gh)
 	setPR(t, f, 12)
 
 	// When the agent answers PRRT_1
 	answer := answerThreadRun(t, f, threadArgs(t, "PRRT_1", "Renamed it."))
 
-	// Then the answer is an error naming the limit, and nothing is posted
-	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "100 comments") {
-		t.Errorf("answer = %+v, want an error naming 100 comments", answer)
+	// Then the answer is a success and the reply is posted once in PRRT_1
+	if answer.IsError {
+		t.Errorf("answer = %+v, want a non-error", answer)
 	}
-	if replies, comments := gh.posted(); len(replies) != 0 || len(comments) != 0 {
-		t.Errorf("replies = %+v, comments = %q, want none", replies, comments)
+	replies, _ := gh.posted()
+	want := []answerReply{{Thread: "PRRT_1", Body: "Renamed it.\n\n" + threadAnswerMarker(t)}}
+	if diff := cmp.Diff(want, replies); diff != "" {
+		t.Errorf("replies (-want +got):\n%s", diff)
+	}
+}
+
+func TestAnswerThread_PostsOnceWhenCalledTwiceWithTheSameTextOnAThreadOfMoreThan100Comments(t *testing.T) {
+	// Given a station listing answer_thread whose work item's open PR #12 has PRRT_1 holding 150 comments
+	gh := newAnswerThreadGitHub("open", false)
+	lengthenThread(gh, 0)
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_1 twice with the same text
+	args := threadArgs(t, "PRRT_1", "Renamed it.")
+	answer := answerThreadRun(t, f, args, args)
+
+	// Then the second answer is a success and one reply is posted in total
+	if answer.IsError {
+		t.Errorf("answer = %+v, want a non-error", answer)
+	}
+	if replies, _ := gh.posted(); len(replies) != 1 {
+		t.Errorf("replies = %+v, want one", replies)
+	}
+}
+
+func TestAnswerThread_PostsADifferentTextAfterAnEarlierAnswerOnAThreadOfMoreThan100Comments(t *testing.T) {
+	// Given a station listing answer_thread whose work item's open PR #12 has PRRT_1 holding 150 comments
+	gh := newAnswerThreadGitHub("open", false)
+	lengthenThread(gh, 0)
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_1 and then answers it again with another text
+	answerThreadRun(t, f, threadArgs(t, "PRRT_1", "Renamed it."), threadArgs(t, "PRRT_1", "Renamed the test too."))
+
+	// Then both replies are posted, in order
+	replies, _ := gh.posted()
+	want := []answerReply{
+		{Thread: "PRRT_1", Body: "Renamed it.\n\n" + threadAnswerMarker(t)},
+		{Thread: "PRRT_1", Body: "Renamed the test too.\n\n" + threadAnswerMarker(t)},
+	}
+	if diff := cmp.Diff(want, replies); diff != "" {
+		t.Errorf("replies (-want +got):\n%s", diff)
+	}
+}
+
+func TestAnswerThread_WithResolvePostsAndResolvesOnceOnABotThreadOfMoreThan100Comments(t *testing.T) {
+	// Given a station listing answer_thread whose work item's open PR #12 has PRRT_2, started by a bot, holding 150
+	// comments
+	gh := newAnswerThreadGitHub("open", false)
+	lengthenThread(gh, 1)
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent answers and resolves PRRT_2 twice with the same text
+	args := resolveArgs(t, "PRRT_2", "Fixed in the last commit.")
+	answer := answerThreadRun(t, f, args, args)
+
+	// Then the second answer is a success, and one reply and one resolve of PRRT_2 are sent in total
+	if answer.IsError {
+		t.Errorf("answer = %+v, want a non-error", answer)
+	}
+	if replies, _ := gh.posted(); len(replies) != 1 {
+		t.Errorf("replies = %+v, want one", replies)
+	}
+	if diff := cmp.Diff([]string{"PRRT_2"}, gh.resolved()); diff != "" {
+		t.Errorf("resolved threads (-want +got):\n%s", diff)
 	}
 }
 
