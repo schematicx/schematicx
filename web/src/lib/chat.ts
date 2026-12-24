@@ -94,6 +94,8 @@ function eventLine(payload: Record<string, unknown>, stationTitle: (name: string
       return pr === undefined ? "The PR was closed" : `PR #${pr} was closed`;
     case "issue_updated":
       return "Issue text updated from GitHub";
+    case "session_not_resumed":
+      return "Could not resume the last session; started a fresh one";
     case "skipped":
       return skippedText(cleanText(stationTitle(str(payload['station']) ?? "")));
     case null:

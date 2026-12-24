@@ -252,19 +252,21 @@ type ReplyData struct {
 	At   string `json:"at"`
 }
 
-// The kinds of event entry: what a held work item waited for happened, its PR closed while its checks ran, or, as a
-// retried run's entry after its issue, that the run works from issue text changed on GitHub since the run before.
+// The kinds of event entry: what a held work item waited for happened, its PR closed while its checks ran, as a
+// retried run's entry after its issue, that the run works from issue text changed on GitHub since the run before, or
+// that claude could not resume a context: resume station's earlier session, so the run went on in a fresh one.
 const (
-	EventMerged           = "merged"
-	EventApproved         = "approved"
-	EventChangesRequested = "changes_requested"
-	EventThreadsOpen      = "threads_open"
-	EventConflict         = "conflict"
-	EventReplied          = "replied"
-	EventSettled          = "settled"
-	EventClosed           = "closed"
-	EventIssueUpdated     = "issue_updated"
-	EventSkipped          = "skipped"
+	EventMerged            = "merged"
+	EventApproved          = "approved"
+	EventChangesRequested  = "changes_requested"
+	EventThreadsOpen       = "threads_open"
+	EventConflict          = "conflict"
+	EventReplied           = "replied"
+	EventSettled           = "settled"
+	EventClosed            = "closed"
+	EventIssueUpdated      = "issue_updated"
+	EventSkipped           = "skipped"
+	EventSessionNotResumed = "session_not_resumed"
 )
 
 // EventData is an event entry's data: what happened that a held work item waited for, the PR it happened to, if any,

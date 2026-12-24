@@ -500,6 +500,14 @@ station whose earlier run stored no session, starts fresh with the full prompt. 
   its earlier visit are there; the path is the same on every visit, as claude keeps its sessions per working directory;
 - gets a new MCP token and the station's `time_limit` afresh, and its run counts only its own tokens.
 
+A stored session can be gone (a cleared `~/.claude`, another machine, a pruned project), and then `claude --resume`
+exits with an error before its stream names a session. The run then does not fail: it adds a
+`{ event: "session_not_resumed" }` entry to its history, logs a warning, and runs the turn again as a fresh session with
+the full prompt a `fresh` visit gets, the station's `prompt`, the issue, the `<handoff>` block and How to finish; a
+review station stores its checkout's head for that session as any fresh review does. It falls back once: when the fresh
+turn fails too, the run fails with that turn's reason. A reply or a waiting run's resume whose session claude refuses
+fails as before.
+
 The run's history opens with the issue and handoff entries as a fresh visit's does. A Retry of a failed run at the
 station is the same agent again and starts as Retry always does, replies resume their own waiting run, and spawned
 agents are unchanged. Codex stations always start fresh.

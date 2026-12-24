@@ -284,10 +284,12 @@ func TestRunOnce_AResumedReturnVisitGetsAFreshTokenTheBranchHeadAndOnlyItsOwnUsa
 }
 
 func TestRetry_AFailedReturnVisitAtAResumeStationStartsFreshAsBefore(t *testing.T) {
-	// Given G-1 at a context: resume build station whose review sent it back, and whose return visit failed
+	// Given G-1 at a context: resume build station whose review sent it back, and whose return visit failed in the
+	// resumed session
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
-	starts := recordedClaude(t, "finish_ok", finishWith("changes"), "exit 1", "finish_ok", finishWith("pass"))
+	failsInSession := "sed -n 1p '" + testdataPath(t, "success.jsonl") + "'\nexit 1"
+	starts := recordedClaude(t, "finish_ok", finishWith("changes"), failsInSession, "finish_ok", finishWith("pass"))
 	runOnce(t, f.runner)
 
 	// When the return visit is retried and the runner runs once more

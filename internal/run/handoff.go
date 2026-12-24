@@ -51,6 +51,19 @@ func handoffBlock(h HandoffData) string {
 	return b.String()
 }
 
+// freshPrompt is the prompt of a fresh session of station for w: the station's prompt, the issue, the handoff when it
+// is not nil, the person's retry note when it is not "", and the finish section.
+func freshPrompt(station definition.Station, w workitem.WorkItem, handoff *HandoffData, note string) string {
+	prompt := station.Prompt + "\n\n" + issueBlock(w)
+	if handoff != nil {
+		prompt += handoffBlock(*handoff) + "\n\n"
+	}
+	if note != "" {
+		prompt += "A person's note on this retry: " + note + "\n\n"
+	}
+	return prompt + finishSection(station)
+}
+
 // returnPrompt is the prompt of the turn that resumes a context: resume station's earlier session when w comes back to
 // it: what happened since, w's issue when it differs from earlier, the issue text that session started with, and the
 // finish section. The station's prompt is in the session already.
