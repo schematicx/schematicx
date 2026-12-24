@@ -46,7 +46,9 @@ WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?);
 SELECT COUNT(*) FROM runs WHERE work_item_id = ? AND status IN ('queued', 'running', 'waiting');
 
 -- name: ClearWaitOfWorkItem :exec
-UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_run_id = NULL, held_at = NULL WHERE id = ?;
+UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_run_id = NULL, held_at = NULL,
+    review_head = NULL
+WHERE id = ?;
 
 -- name: InsertRunEntry :exec
 INSERT INTO run_entries (run_id, seq, kind, data, created_at) VALUES (?, ?, ?, ?, ?);
@@ -210,7 +212,8 @@ WHERE id = ? AND status = 'waiting' AND replied_at IS NOT NULL;
 
 -- name: HoldWorkItemForRun :execrows
 UPDATE work_items SET wait_for = sqlc.arg(wait_for), wait_next = sqlc.arg(wait_next),
-    wait_outcome = sqlc.arg(wait_outcome), wait_run_id = sqlc.arg(run_id), held_at = sqlc.arg(held_at)
+    wait_outcome = sqlc.arg(wait_outcome), wait_run_id = sqlc.arg(run_id), held_at = sqlc.arg(held_at),
+    review_head = NULL
 WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id));
 
 -- name: ListWaits :many
@@ -221,7 +224,8 @@ WHERE wait_for != '' AND wait_run_id IS NOT NULL
 ORDER BY id;
 
 -- name: ClearWaitOfRun :execrows
-UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_run_id = NULL, held_at = NULL
+UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_run_id = NULL, held_at = NULL,
+    review_head = NULL
 WHERE wait_run_id = sqlc.arg(run_id) AND wait_for != '';
 
 -- name: QueueResumeOfRun :one

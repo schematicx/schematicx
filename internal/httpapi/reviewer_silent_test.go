@@ -75,6 +75,9 @@ func TestGetWorkItem_NamesNoSilentReviewerOnceTheReviewerGaveAVerdictOnTheHead(t
 	// the reviewer's verdict on the head seen since
 	f := newServer(t)
 	runID := heldForApprovalAskedTwice(t, f, f.clock.now().Add(-time.Hour))
+	if err := f.store.SetReviewHead(t.Context(), runID, "abc"); err != nil {
+		t.Fatalf("set head: %v", err)
+	}
 	if err := f.store.AddReviewerVerdict(t.Context(), runID, "coderabbitai[bot]", "abc", f.clock.now()); err != nil {
 		t.Fatalf("add verdict: %v", err)
 	}

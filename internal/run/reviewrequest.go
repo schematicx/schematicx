@@ -19,7 +19,8 @@ import (
 // never asked counting from when it began, so the oldest hold is asked first and the others take their turns. Each
 // repo's file is read from its default branch once per call. The request is recorded before it is posted, so a crash
 // between the two loses one request rather than posting it twice. A hold that got its tries is watched for the
-// reviewer's verdict on the head instead, which is recorded once seen, so the hold no longer waits for a person.
+// PR's head and the reviewer's verdict on it instead, both recorded once seen, so a verdict on the head ends the wait
+// for a person and a new head without one brings it back.
 func (r *Runner) askReviewersAgain(ctx context.Context, waits []Wait) {
 	if r.Pulls == nil {
 		return
@@ -41,8 +42,8 @@ func (r *Runner) askReviewersAgain(ctx context.Context, waits []Wait) {
 			asking, asked := askings[w.RunID]
 			switch {
 			case asked && asking.Asked >= request.Tries:
-				if asking.SpentTries() && !asking.Reviewed {
-					r.watchSilentReviewer(ctx, w, asking.Reviewer)
+				if asking.SpentTries() {
+					r.watchSilentReviewer(ctx, w, asking)
 				}
 			case asked:
 				due = append(due, askedHold{Wait: w, lastAsked: asking.LastAsked})
@@ -75,18 +76,32 @@ func runIDs(waits []Wait) []int64 {
 	return ids
 }
 
-// watchSilentReviewer records reviewer's verdict on the head of w's open PR once it has given one.
-func (r *Runner) watchSilentReviewer(ctx context.Context, w Wait, reviewer string) {
-	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR, "reviewer", reviewer)
+// watchSilentReviewer records the head of w's open PR when it differs from asking's, and the reviewer's verdict on it
+// once given.
+func (r *Runner) watchSilentReviewer(ctx context.Context, w Wait, asking ReviewAsking) {
+	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR, "reviewer", asking.Reviewer)
 	pr, err := r.Pulls.PullRequest(ctx, w.Item.Repo, w.PR)
 	if err != nil {
 		log.Error("read PR of a held work item whose review requests are spent", "err", err)
 		return
 	}
-	if pr.State != "open" {
+	if pr.State != "open" || (asking.Reviewed && pr.HeadSHA == asking.Head) {
 		return
 	}
-	reviewed, err := r.reviewedHead(ctx, w, reviewer, pr.HeadSHA)
+	changed := false
+	defer func() {
+		if changed {
+			r.Events.Changed(w.Item.Ref())
+		}
+	}()
+	if pr.HeadSHA != asking.Head {
+		if err := r.Store.SetReviewHead(ctx, w.RunID, pr.HeadSHA); err != nil {
+			log.Error("record the head of a held work item whose review requests are spent", "err", err)
+			return
+		}
+		changed = true
+	}
+	reviewed, err := r.reviewedHead(ctx, w, asking.Reviewer, pr.HeadSHA)
 	if err != nil {
 		log.Error("read reviews of a held work item whose review requests are spent", "err", err)
 		return
@@ -94,11 +109,11 @@ func (r *Runner) watchSilentReviewer(ctx context.Context, w Wait, reviewer strin
 	if !reviewed {
 		return
 	}
-	if err := r.Store.AddReviewerVerdict(ctx, w.RunID, reviewer, pr.HeadSHA, r.now()); err != nil {
+	if err := r.Store.AddReviewerVerdict(ctx, w.RunID, asking.Reviewer, pr.HeadSHA, r.now()); err != nil {
 		log.Error("record the reviewer's verdict on a held work item whose review requests are spent", "err", err)
 		return
 	}
-	r.Events.Changed(w.Item.Ref())
+	changed = true
 }
 
 // heldForApprovalByRepo groups the waits held for approval on a PR by repo, compared case-insensitively, the groups

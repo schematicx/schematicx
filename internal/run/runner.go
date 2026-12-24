@@ -157,6 +157,9 @@ type Store interface {
 	// AddReviewerVerdict records that reviewer was seen at at to have given a verdict on head of the PR of the work item
 	// held by run waitRunID.
 	AddReviewerVerdict(ctx context.Context, waitRunID int64, reviewer, head string, at time.Time) error
+	// SetReviewHead records head as the head of the PR of the work item held by run waitRunID, the head a verdict
+	// counts on.
+	SetReviewHead(ctx context.Context, waitRunID int64, head string) error
 	// LatestReviewRequest returns when the latest review request recorded in repo was posted, across every hold,
 	// ended ones too; found is false when repo has none.
 	LatestReviewRequest(ctx context.Context, repo string) (at time.Time, found bool, err error)

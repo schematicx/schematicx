@@ -401,8 +401,9 @@ wait station the work item moved on to, starts again at zero and counts its firs
 After the last try the engine posts nothing more on that hold. Once the last request is `every` old and the reviewer
 still has no `APPROVED` or `CHANGES_REQUESTED` review on the head, the hold is spent: the work item waits for a person,
 not for the reviewer, and the web API names the reviewer in `reviewerSilent` (see [web-api.md](web-api.md)), so the
-page says `Waiting for you: <login> did not review PR #<n>`. Each pass reads the reviews of a hold that got its tries
-until it sees such a review on the head; it records it, and the hold is no longer spent. Each request keeps the
+page says `Waiting for you: <login> did not review PR #<n>`. Each pass reads the PR of a hold that got its tries and
+records its head, and reads the reviews until it sees such a review on that head; it records it, and the hold is no
+longer spent. A push of a new head without such a review makes the hold spent again, with no more requests. Each request keeps the
 `reviewer`, `tries` and `every` the file named when it was posted, so whether a hold is spent is read from the store.
 
 `person_reply` settles on an unresolved review thread whose last comment is by a trusted login other than the token's

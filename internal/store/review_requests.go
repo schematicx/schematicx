@@ -14,7 +14,7 @@ import (
 // rows stay after the hold ends.
 func (s *Store) AddReviewRequest(ctx context.Context, waitRunID int64, request run.ReviewRequestPost) error {
 	err := New(s.writer).AddReviewRequest(ctx, AddReviewRequestParams{
-		WaitRunID: waitRunID, Repo: request.Repo, PostedAt: formatTime(request.At), Reviewer: request.Reviewer,
+		WaitRunID: waitRunID, Repo: request.Repo, PostedAt: formatPreciseTime(request.At), Reviewer: request.Reviewer,
 		Tries: int64(request.Tries), EverySeconds: int64(request.Every / time.Second),
 	})
 	if err != nil {
@@ -27,10 +27,21 @@ func (s *Store) AddReviewRequest(ctx context.Context, waitRunID int64, request r
 // held by run waitRunID, once per head.
 func (s *Store) AddReviewerVerdict(ctx context.Context, waitRunID int64, reviewer, head string, at time.Time) error {
 	err := New(s.writer).AddReviewerVerdict(ctx, AddReviewerVerdictParams{
-		WaitRunID: waitRunID, Reviewer: reviewer, HeadSha: head, SeenAt: formatTime(at),
+		WaitRunID: waitRunID, Reviewer: reviewer, HeadSha: head, SeenAt: formatPreciseTime(at),
 	})
 	if err != nil {
 		return fmt.Errorf("add reviewer verdict of run %d: %w", waitRunID, err)
+	}
+	return nil
+}
+
+// SetReviewHead records head as the head of the PR of the work item held by run waitRunID, the head a verdict counts on.
+func (s *Store) SetReviewHead(ctx context.Context, waitRunID int64, head string) error {
+	err := New(s.writer).SetReviewHead(ctx, SetReviewHeadParams{
+		WaitRunID: sql.NullInt64{Int64: waitRunID, Valid: true}, HeadSha: sql.NullString{String: head, Valid: true},
+	})
+	if err != nil {
+		return fmt.Errorf("set review head of run %d: %w", waitRunID, err)
 	}
 	return nil
 }
@@ -56,7 +67,7 @@ func reviewAskings(ctx context.Context, q *Queries, waitRunIDs []int64) (map[int
 		}
 		askings[row.WaitRunID] = run.ReviewAsking{
 			Reviewer: row.Reviewer, Asked: int(row.Asked), Tries: int(row.Tries),
-			Every: time.Duration(row.EverySeconds) * time.Second, LastAsked: last, Reviewed: row.Reviewed,
+			Every: time.Duration(row.EverySeconds) * time.Second, LastAsked: last, Head: row.ReviewHead, Reviewed: row.Reviewed,
 		}
 	}
 	return askings, nil
@@ -90,4 +101,9 @@ func (s *Store) LatestReviewRequest(ctx context.Context, repo string) (at time.T
 		return time.Time{}, false, fmt.Errorf("latest review request of %s: parse %q: %w", repo, text, err)
 	}
 	return at, true, nil
+}
+
+// formatPreciseTime keeps nanoseconds at a fixed width, so the texts order as the times do.
+func formatPreciseTime(t time.Time) string {
+	return t.UTC().Format("2006-01-02T15:04:05.000000000Z")
 }

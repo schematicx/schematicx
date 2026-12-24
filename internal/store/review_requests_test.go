@@ -155,6 +155,9 @@ func TestReviewAskings_SaysReviewedOnceAVerdictIsSeenAfterTheLastRequest(t *test
 	if err := s.AddReviewRequest(t.Context(), runID, request(at)); err != nil {
 		t.Fatalf("AddReviewRequest: %v", err)
 	}
+	if err := s.SetReviewHead(t.Context(), runID, "abc"); err != nil {
+		t.Fatalf("SetReviewHead: %v", err)
+	}
 	if err := s.AddReviewerVerdict(t.Context(), runID, "coderabbitai[bot]", "abc", at.Add(time.Hour)); err != nil {
 		t.Fatalf("AddReviewerVerdict: %v", err)
 	}
@@ -167,6 +170,35 @@ func TestReviewAskings_SaysReviewedOnceAVerdictIsSeenAfterTheLastRequest(t *test
 	}
 	if !got[runID].Reviewed {
 		t.Errorf("asking = %+v, want it reviewed", got[runID])
+	}
+}
+
+func TestReviewAskings_LeavesItUnreviewedWhenTheVerdictIsOnAnotherHeadThanTheLastSeen(t *testing.T) {
+	// Given G-1 held with one review request, the reviewer's verdict seen on head abc, and then head def seen
+	s := openRunStore(t)
+	runID, _ := heldG1(t, s)
+	at := admitted.Add(time.Hour)
+	if err := s.AddReviewRequest(t.Context(), runID, request(at)); err != nil {
+		t.Fatalf("AddReviewRequest: %v", err)
+	}
+	if err := s.SetReviewHead(t.Context(), runID, "abc"); err != nil {
+		t.Fatalf("SetReviewHead: %v", err)
+	}
+	if err := s.AddReviewerVerdict(t.Context(), runID, "coderabbitai[bot]", "abc", at.Add(time.Hour)); err != nil {
+		t.Fatalf("AddReviewerVerdict: %v", err)
+	}
+	if err := s.SetReviewHead(t.Context(), runID, "def"); err != nil {
+		t.Fatalf("SetReviewHead: %v", err)
+	}
+
+	// When reading the hold's asking
+	got, err := s.ReviewAskings(t.Context(), []int64{runID})
+	// Then it is not reviewed
+	if err != nil {
+		t.Fatalf("ReviewAskings: %v", err)
+	}
+	if got[runID].Reviewed {
+		t.Errorf("asking = %+v, want it not reviewed", got[runID])
 	}
 }
 

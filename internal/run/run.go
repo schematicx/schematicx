@@ -370,13 +370,15 @@ type ReviewRequestPost struct {
 }
 
 // ReviewAsking is how a hold's reviewer was asked again: Asked requests out of Tries, the last at LastAsked, Every
-// apart, and whether the engine saw Reviewer give a verdict on the PR's head after the last.
+// apart, Head the PR's head the engine last saw, "" before it looked, and whether it saw Reviewer give a verdict on
+// Head after the last request.
 type ReviewAsking struct {
 	Reviewer  string
 	Asked     int
 	Tries     int
 	Every     time.Duration
 	LastAsked time.Time
+	Head      string
 	Reviewed  bool
 }
 

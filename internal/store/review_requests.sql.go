@@ -7,6 +7,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 )
 
@@ -77,12 +78,15 @@ func (q *Queries) LatestReviewRequestOfRepo(ctx context.Context, repo string) (s
 
 const listReviewAskingOfHolds = `-- name: ListReviewAskingOfHolds :many
 SELECT latest.wait_run_id, latest.reviewer, latest.tries, latest.every_seconds, latest.posted_at,
+    CAST(COALESCE(h.review_head, '') AS TEXT) AS review_head,
     (
         SELECT COUNT(*) FROM review_requests c
         WHERE c.wait_run_id = latest.wait_run_id AND c.posted_at > COALESCE(h.held_at, '')
     ) AS asked,
     EXISTS (
-        SELECT 1 FROM reviewer_verdicts v WHERE v.wait_run_id = latest.wait_run_id AND v.seen_at >= latest.posted_at
+        SELECT 1 FROM reviewer_verdicts v
+        WHERE v.wait_run_id = latest.wait_run_id AND v.head_sha = h.review_head
+            AND v.reviewer = latest.reviewer COLLATE NOCASE AND v.seen_at >= latest.posted_at
     ) AS reviewed
 FROM review_requests latest
 JOIN work_items h ON h.wait_run_id = latest.wait_run_id
@@ -100,13 +104,14 @@ type ListReviewAskingOfHoldsRow struct {
 	Tries        int64
 	EverySeconds int64
 	PostedAt     string
+	ReviewHead   string
 	Asked        int64
 	Reviewed     bool
 }
 
-// The latest review request of the current hold of each run in wait_run_ids, with how many requests that hold got and
-// whether the engine saw the reviewer's verdict since. A request posted before the hold began belongs to an earlier
-// hold of the same run.
+// The latest review request of the current hold of each run in wait_run_ids, with how many requests that hold got, the
+// head the engine last saw, and whether it saw the reviewer's verdict on that head since. A request posted before the
+// hold began belongs to an earlier hold of the same run.
 func (q *Queries) ListReviewAskingOfHolds(ctx context.Context, waitRunIds []int64) ([]ListReviewAskingOfHoldsRow, error) {
 	query := listReviewAskingOfHolds
 	var queryParams []interface{}
@@ -132,6 +137,7 @@ func (q *Queries) ListReviewAskingOfHolds(ctx context.Context, waitRunIds []int6
 			&i.Tries,
 			&i.EverySeconds,
 			&i.PostedAt,
+			&i.ReviewHead,
 			&i.Asked,
 			&i.Reviewed,
 		); err != nil {
@@ -175,4 +181,18 @@ func (q *Queries) ListReviewRequestsOfRun(ctx context.Context, waitRunID int64) 
 		return nil, err
 	}
 	return items, nil
+}
+
+const setReviewHead = `-- name: SetReviewHead :exec
+UPDATE work_items SET review_head = ?1 WHERE wait_run_id = ?2
+`
+
+type SetReviewHeadParams struct {
+	HeadSha   sql.NullString
+	WaitRunID sql.NullInt64
+}
+
+func (q *Queries) SetReviewHead(ctx context.Context, arg SetReviewHeadParams) error {
+	_, err := q.db.ExecContext(ctx, setReviewHead, arg.HeadSha, arg.WaitRunID)
+	return err
 }

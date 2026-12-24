@@ -44,7 +44,7 @@ func finishRunAndHold(ctx context.Context, q *Queries, runID int64, last run.Ent
 	_, err = q.HoldWorkItemForRun(ctx, HoldWorkItemForRunParams{
 		WaitFor: waitFor, WaitNext: finish.Next, WaitOutcome: finish.Outcome,
 		RunID:  sql.NullInt64{Int64: runID, Valid: true},
-		HeldAt: sql.NullString{String: formatTime(at), Valid: true},
+		HeldAt: sql.NullString{String: formatPreciseTime(at), Valid: true},
 	})
 	if err != nil {
 		return 0, 0, fmt.Errorf("hold: %w", err)
@@ -254,7 +254,7 @@ func moveToWaitStation(ctx context.Context, q *Queries, runID int64, station str
 	}
 	_, err := q.HoldWorkItemForRun(ctx, HoldWorkItemForRunParams{
 		WaitFor: wait.WaitFor, WaitNext: wait.Next, RunID: sql.NullInt64{Int64: runID, Valid: true},
-		HeldAt: sql.NullString{String: formatTime(at), Valid: true},
+		HeldAt: sql.NullString{String: formatPreciseTime(at), Valid: true},
 	})
 	if err != nil {
 		return nil, 0, fmt.Errorf("hold: %w", err)

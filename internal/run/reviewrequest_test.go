@@ -204,6 +204,35 @@ func TestCheckWaits_LeavesTheReviewerSilentWithoutAVerdictOnTheHead(t *testing.T
 	}
 }
 
+func TestCheckWaits_MakesTheReviewerSilentAgainOnANewHeadAfterAVerdictOnTheOldOne(t *testing.T) {
+	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, two tries, both posted, CodeRabbit's
+	// approval of head abc seen, and then a push of head def
+	f, gh, clock := heldForReview(t, asksCodeRabbitTwice)
+	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
+	gh.setReviews(ghReview(codeRabbitBot, "APPROVED", "abc"))
+	checkWaitsAt(t, f.runner, clock, now.Add(3*time.Hour))
+	pull := mergePull(branch, "open", false)
+	pull["head"] = map[string]any{"sha": "def", "ref": branch}
+	gh.setPull(pull)
+
+	// When the waits are checked another hour later
+	checkWaitsAt(t, f.runner, clock, now.Add(4*time.Hour))
+
+	// Then CodeRabbit is silent on the hold again, and no request is posted past the two tries
+	runID := heldRunID(t, f)
+	askings, err := f.store.ReviewAskings(t.Context(), []int64{runID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := askings[runID].SilentReviewer(now.Add(4 * time.Hour)); got != "CodeRabbitAI[bot]" {
+		t.Errorf("silent reviewer = %q, want CodeRabbitAI[bot]", got)
+	}
+	if got := len(gh.commentsPosted()); got != 2 {
+		t.Errorf("%d comments posted, want 2", got)
+	}
+}
+
 func TestCheckWaits_PostsNoReviewRequestOnceTheReviewerGaveAVerdictOnTheHead(t *testing.T) {
 	for _, state := range []string{"APPROVED", "CHANGES_REQUESTED"} {
 		t.Run(state, func(t *testing.T) {
@@ -306,6 +335,22 @@ func TestCheckWaits_ARestartedRunnerDoesNotPostAReviewRequestAgainBeforeTheInter
 
 	// When the restarted runner checks the waits a second before another hour is up
 	checkWaitsAt(t, restarted, clock, now.Add(2*time.Hour-time.Second))
+
+	// Then only the request from before the restart was posted
+	if diff := cmp.Diff([]string{"@coderabbitai review"}, gh.commentsPosted()); diff != "" {
+		t.Errorf("comments (-want +got):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_ARestartedRunnerDoesNotPostAReviewRequestAgainAFractionOfASecondBeforeTheInterval(t *testing.T) {
+	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, asked at 900ms past the hour, then a
+	// restart
+	f, gh, clock := heldForReview(t, asksCodeRabbitAgain)
+	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour+900*time.Millisecond))
+	restarted := restartedOnNewStore(t, f, clock)
+
+	// When the restarted runner checks the waits at 100ms past the next hour, 800ms short of the interval
+	checkWaitsAt(t, restarted, clock, now.Add(2*time.Hour+100*time.Millisecond))
 
 	// Then only the request from before the restart was posted
 	if diff := cmp.Diff([]string{"@coderabbitai review"}, gh.commentsPosted()); diff != "" {
