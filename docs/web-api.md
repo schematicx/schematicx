@@ -196,7 +196,8 @@ A work item's page shows one Timeline row per agent: each visit to a station is 
 
 The work item's own agents sit on the Timeline's main line. A spawned agent's row follows its spawner on a branch: its
 icon sits one step in per level of the spawn chain, joined by an elbow to the line it hangs from, and it reads
-`<station> <task> ← <spawner>`, the task and the spawner in grey; a long task ends in an ellipsis. A spawned agent whose
+`<station> <task> ← <spawner>`, the task and the spawner in grey; a long task ends in an ellipsis. When the spawner
+is itself spawned, its task, at most half the row's name, is cut first, so both tasks stay in view. A spawned agent whose
 `parent` is not in `agents` gets a row of its own on the main line. A spawner's row says `spawned N`, counting every
 agent whose `parent` it is, queued ones included. A failed spawned agent's duration reads `31m · failed`. The count
 beside "Timeline" counts the work item's own agents only, not spawned ones nor the Done row. A Timeline of more than 8

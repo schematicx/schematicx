@@ -1,4 +1,4 @@
-import { workItemAgentLabel as agentLabel, workItemParentLabel as parentLabel, stationTitleIn as stationTitle } from "./agents";
+import { workItemAgentLabel as agentLabel, workItemAgent, stationTitleIn as stationTitle } from "./agents";
 import { cleanText } from "./text";
 import { storedFlag } from "./storage";
 import type { AgentState, AgentView, StationInfo, WorkItem } from "../issueTypes";
@@ -22,8 +22,8 @@ export interface TimelineRow {
   depth: number;
   /** How many agents this one spawned, queued ones included; 0 when none. */
   spawnedCount: number;
-  /** The label of the agent that spawned this one; absent on the work item's own agents. */
-  from?: string | undefined;
+  /** The agent that spawned this one, its name and its task as its own row shows them; absent on the work item's own agents. */
+  from?: { name: string; task?: string | undefined } | undefined;
   startedAt: number;
   state: AgentState;
   duration: string;
@@ -117,16 +117,23 @@ export function timelineOf(workItem: WorkItem, now: number, stations: StationInf
   for (const e of workItem.agents) latestAgent.set(e.station, Math.max(latestAgent.get(e.station) ?? 0, e.number));
   const startedAfter = (at: number) => workItem.agents.some((e) => e.startedAt > at);
   const titleOf = stationTitle(stations);
+  const nameOf = (entry: AgentView) => ({
+    name: entry.parent === undefined ? agentLabel(workItem, entry, titleOf) : cleanText(titleOf(entry.station)),
+    task: entry.parent === undefined || entry.title === undefined ? undefined : cleanText(entry.title),
+  });
+  const spawnerOf = (entry: AgentView) => {
+    const spawner = entry.parent && workItemAgent(workItem, entry.parent.station, entry.parent.number);
+    return spawner ? nameOf(spawner) : undefined;
+  };
   const rows = spawnerOrder(workItem.agents).map(({ entry, depth, spawnedCount }) => ({
     station: entry.station,
     agent: entry.number,
     label: agentLabel(workItem, entry, titleOf),
-    name: entry.parent === undefined ? agentLabel(workItem, entry, titleOf) : cleanText(titleOf(entry.station)),
-    task: entry.parent === undefined || entry.title === undefined ? undefined : cleanText(entry.title),
+    ...nameOf(entry),
     spawned: entry.parent !== undefined,
     depth,
     spawnedCount,
-    from: parentLabel(workItem, entry, titleOf),
+    from: spawnerOf(entry),
     startedAt: entry.startedAt,
     state: entry.state,
     duration: durationOf(entry.state, entry.startedAt, entry.finishedAt, now),

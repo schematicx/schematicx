@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState, type CSSProperties } from "react";
 import { stationSlug } from "../lib/building";
-import { cleanText, clockTime } from "../lib/text";
+import { clockTime } from "../lib/text";
 import { collapsed, timelineOf, visibleRows, type TimelineRow } from "../lib/timeline";
 import type { AgentState, StationInfo, WorkItem } from "../issueTypes";
 
@@ -116,7 +116,8 @@ export function Timeline({ workItem, stations, expanded, onExpand, onOpenStation
 
   const item = (row: TimelineRow, rail: RailEnds) => {
     const failed = row.pastFailure || (row.state === "failed" && row.spawned);
-    const title = cleanText(row.from === undefined ? row.label : `${row.label} ← ${row.from}`);
+    const from = row.from && (row.from.task === undefined ? row.from.name : `${row.from.name} · ${row.from.task}`);
+    const title = from === undefined ? row.label : `${row.label} ← ${from}`;
     const kind = row.pastFailure ? "pastfail" : ICON_CLASS[row.state];
     return (
       <button
@@ -132,7 +133,8 @@ export function Timeline({ workItem, stations, expanded, onExpand, onOpenStation
         <span className="tl-name">
           <span className="tl-station">{row.name}</span>
           {row.task !== undefined && <span className="tl-task">{row.task}</span>}
-          {row.from !== undefined && <span className="tl-from">← {cleanText(row.from)}</span>}
+          {row.from !== undefined && <span className="tl-from">← {row.from.name}</span>}
+          {row.from?.task !== undefined && <span className="tl-from-task"> · {row.from.task}</span>}
           {row.spawnedCount > 0 && <span className="tl-spawned">spawned {row.spawnedCount}</span>}
         </span>
         <span className={`tl-dur${failed ? " failed" : ""}`}>{failed ? `${row.duration} · failed` : row.duration}</span>

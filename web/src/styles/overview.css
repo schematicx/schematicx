@@ -335,28 +335,35 @@ a.tracker-link:hover {
 .tl-station {
   flex: none;
 }
-/* A spawned agent's task, "← <spawner>" and the spawner's "spawned N" are grey. A long task ends in an ellipsis
-   first; the spawner's label, which carries its own task, is cut only once the task is gone. */
+/* A spawned agent's task, "← <spawner>" and the spawner's "spawned N" are grey. The spawner's task, at most half the
+   name, is cut first down to a few letters, then the row's own task, so both stay in view and the station stays whole. */
 .tl-task,
 .tl-from,
+.tl-from-task,
 .tl-spawned {
   margin-left: 8px;
   font-size: 12.5px;
   font-weight: 400;
   color: var(--t3);
 }
-.tl-task,
-.tl-from {
+.tl-task {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.tl-task {
-  flex: 0 1000 auto;
-}
 .tl-from {
-  flex: 0 1 auto;
+  flex: none;
   margin-left: 6px;
+}
+.tl-from-task {
+  flex: 0 1000 auto;
+  min-width: 3em;
+  max-width: 50%;
+  margin-left: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
 }
 .tl-spawned {
   flex: none;

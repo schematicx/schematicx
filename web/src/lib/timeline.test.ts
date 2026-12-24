@@ -206,7 +206,7 @@ describe("spawned agents in the timeline", () => {
     const rows = timelineOf(t, 0, STATIONS).rows;
 
     // Then
-    expect(rows.map((r) => [r.name, r.task, r.from, r.depth])).toEqual([
+    expect(rows.map((r) => [r.name, r.task, r.from?.name, r.depth])).toEqual([
       ["Build", undefined, undefined, 0],
       ["Coder", "Round credits", "Build", 1],
     ]);
@@ -332,7 +332,7 @@ describe("spawned agents in the timeline", () => {
     const rows = timelineOf(spawning, 0, stations).rows;
 
     // Then
-    expect(rows.map((r) => (r.from === undefined ? r.label : `${r.label} ← ${r.from}`))).toEqual([
+    expect(rows.map((r) => (r.from === undefined ? r.label : `${r.label} ← ${r.from.name}`))).toEqual([
       "Triage",
       "Plan",
       "Build",
