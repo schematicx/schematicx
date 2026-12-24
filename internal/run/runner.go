@@ -159,6 +159,10 @@ type Store interface {
 		eventSeq, endSeq int64, err error)
 	// QueuedResume returns how the work item's queued run resumes its agent's session, zero for a fresh start.
 	QueuedResume(ctx context.Context, letter string, number int) (QueuedResume, error)
+	// EarlierSession returns the session of the work item's latest done main-line run at station that stored one, and
+	// the issue text of its issue entry; false when there is none, or when the work item's latest started main-line run
+	// is at station itself, as on a Retry of a visit's failed run.
+	EarlierSession(ctx context.Context, letter string, number int, station string) (EarlierSession, bool, error)
 	// ListRunningRuns returns every running run, oldest first.
 	ListRunningRuns(ctx context.Context) ([]RunningRun, error)
 	// SetRunSession stores claude's session of run runID unless the run has one already.
@@ -821,6 +825,10 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agen
 		}
 		entries = append(entries, handoff)
 	}
+	returning, err := r.returningSession(ctx, w, resume)
+	if err != nil {
+		return 0, agentStart{}, err
+	}
 	unlock := r.lockRef(w.Ref())
 	runID, seq, err := r.Store.StartRun(ctx, w.Letter, w.Number, started, entries[0], entries[1:]...)
 	if err != nil {
@@ -836,10 +844,36 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agen
 	switch {
 	case resume.Prompt != "":
 		return runID, agentStart{resume: &resumeTurn{session: resume.Session, prompt: resume.Prompt}}, nil
+	case returning != nil:
+		var handoff *HandoffData
+		if hasHandoff {
+			handoff = &data
+		}
+		_, station, _ := r.findStation(w.Factory, w.Station)
+		prompt := returnPrompt(station, w, returning.Issue, handoff)
+		return runID, agentStart{resume: &resumeTurn{session: returning.Session, prompt: prompt}}, nil
 	case hasHandoff:
 		return runID, agentStart{handoff: &data, thread: resume.Session, note: resume.Note}, nil
 	}
 	return runID, agentStart{thread: resume.Session, note: resume.Note}, nil
+}
+
+// returningSession is the earlier visit's session a new visit of w to a context: resume claude station goes on with,
+// nil when the visit starts fresh: at another station, a first visit, a Retry of the visit's own run, or a queued run
+// that resumes a session of its own.
+func (r *Runner) returningSession(ctx context.Context, w workitem.WorkItem, resume QueuedResume) (*EarlierSession,
+	error,
+) {
+	_, station, found := r.findStation(w.Factory, w.Station)
+	if !found || station.Context != "resume" || station.RunsOn() != definition.ProviderClaude ||
+		resume.Session != "" || resume.Prompt != "" {
+		return nil, nil
+	}
+	earlier, ok, err := r.Store.EarlierSession(ctx, w.Letter, w.Number, w.Station)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return &earlier, nil
 }
 
 // runStarted runs the agent of the started run runID of w as start says, and ends the run. Its error is only a failing
@@ -1088,6 +1122,8 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	if start.spawn != nil {
 		spawnRunID = runID
 	}
+	// Every visit of the main line uses the same path: claude keeps sessions per working directory, so a return visit
+	// to a context: resume station finds its earlier session only there.
 	worktree := r.worktreePath(ref, spawnRunID)
 	storeCtx := context.WithoutCancel(ctx)
 	limit := station.TimeLimit

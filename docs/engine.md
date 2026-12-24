@@ -487,6 +487,23 @@ work item has none. When a work item reaches `end` with its PR merged, in a fact
 issue and each of its open sub-issues, in the repo each lives in, as completed, and the issue gets `factory:done`. The
 branch is kept. Like the station labels, GitHub only mirrors the store, so a failing call is logged and the move stands.
 
+## Returning to a resume station
+
+At a claude station with `context: resume`, a visit that brings the work item back to the station goes on with the
+claude session of the station's latest done run of the work item instead of starting a new one. A first visit, and a
+station whose earlier run stored no session, starts fresh with the full prompt. The resumed agent:
+
+- is told the work item is back at this station, then gets the `<handoff>` block of what happened since, the issue's
+  title and body only when they differ from the text the earlier run started with, and How to finish; the station's
+  `prompt` is left out, as the session holds it already;
+- works in a fresh worktree at `<home>/worktrees/<ref>`, checked out at the branch's current head, so commits made after
+  its earlier visit are there; the path is the same on every visit, as claude keeps its sessions per working directory;
+- gets a new MCP token and the station's `time_limit` afresh, and its run counts only its own tokens.
+
+The run's history opens with the issue and handoff entries as a fresh visit's does. A Retry of a failed run at the
+station is the same agent again and starts as Retry always does, replies resume their own waiting run, and spawned
+agents are unchanged. Codex stations always start fresh.
+
 ## Retry and replies
 
 A failed run is retried as the same agent; a waiting one goes on with the person's reply. On a retry, before the run
