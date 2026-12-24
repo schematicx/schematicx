@@ -1,4 +1,5 @@
 import { workItemAgentLabel as agentLabel, workItemParentLabel as parentLabel, stationTitleIn as stationTitle } from "./agents";
+import { cleanText } from "./text";
 import { storedFlag } from "./storage";
 import type { AgentState, AgentView, StationInfo, WorkItem } from "../issueTypes";
 
@@ -11,8 +12,16 @@ export interface TimelineRow {
    * station's title and its task, like `Reviewer · Round credits`.
    */
   label: string;
-  /** The row is an agent another agent spawned; it sits indented right after its spawner. */
+  /** What the row shows first: the own agent's label, or a spawned agent's station title. */
+  name: string;
+  /** A spawned agent's task, drawn grey after its name; absent on the work item's own agents. */
+  task?: string | undefined;
+  /** The row is an agent another agent spawned; it sits on a branch right after its spawner. */
   spawned: boolean;
+  /** How far in the row sits: 0 for the work item's own agents, 1 for one they spawned, 2 for one that spawned, and so on. */
+  depth: number;
+  /** How many agents this one spawned, queued ones included; 0 when none. */
+  spawnedCount: number;
   /** The label of the agent that spawned this one; absent on the work item's own agents. */
   from?: string | undefined;
   startedAt: number;
@@ -24,7 +33,7 @@ export interface TimelineRow {
 
 export interface Timeline {
   rows: TimelineRow[];
-  /** The number of visits; the Done row of a finished ticket is not one. */
+  /** The number of visits: the work item's own agents. Spawned agents and the Done row are not counted. */
   count: number;
   done: boolean;
   /** When the Merge visit started; set only for a finished ticket that has one. */
@@ -55,6 +64,7 @@ export function durationText(ms: number): string {
 const RANK: Record<AgentState, number> = { done: 0, failed: 0, waiting: 1, queued: 1, running: 2 };
 
 const refKey = (station: string, number: number) => `${station}/${number}`;
+const parentKey = (agent: AgentView) => (agent.parent === undefined ? undefined : refKey(agent.parent.station, agent.parent.number));
 const byStart = (a: AgentView, b: AgentView) => a.startedAt - b.startedAt || a.number - b.number;
 
 // The work item's own agents in row order, each followed by the agents it spawned (and theirs), in start order.
@@ -103,11 +113,24 @@ export function timelineOf(workItem: WorkItem, now: number, stations: StationInf
   for (const e of workItem.agents) latestAgent.set(e.station, Math.max(latestAgent.get(e.station) ?? 0, e.number));
   const startedAfter = (at: number) => workItem.agents.some((e) => e.startedAt > at);
   const titleOf = stationTitle(stations);
-  const rows = spawnerOrder(workItem.agents).map((entry) => ({
+  const ordered = spawnerOrder(workItem.agents);
+  // Depth follows the spawn chain; an agent whose spawner the snapshot does not list sits at depth 0, as a root.
+  const depth = new Map<string, number>();
+  for (const entry of ordered) {
+    const parent = parentKey(entry);
+    const parentDepth = parent === undefined ? undefined : depth.get(parent);
+    depth.set(refKey(entry.station, entry.number), parentDepth === undefined ? 0 : parentDepth + 1);
+  }
+  const spawnedCount = (entry: AgentView) => workItem.agents.filter((a) => parentKey(a) === refKey(entry.station, entry.number)).length;
+  const rows = ordered.map((entry) => ({
     station: entry.station,
     agent: entry.number,
     label: agentLabel(workItem, entry, titleOf),
+    name: entry.parent === undefined ? agentLabel(workItem, entry, titleOf) : cleanText(titleOf(entry.station)),
+    task: entry.parent === undefined || entry.title === undefined ? undefined : cleanText(entry.title),
     spawned: entry.parent !== undefined,
+    depth: depth.get(refKey(entry.station, entry.number)) ?? 0,
+    spawnedCount: spawnedCount(entry),
     from: parentLabel(workItem, entry, titleOf),
     startedAt: entry.startedAt,
     state: entry.state,
@@ -115,10 +138,11 @@ export function timelineOf(workItem: WorkItem, now: number, stations: StationInf
     pastFailure:
       entry.state === "failed" && (done || latestAgent.get(entry.station) !== entry.number || startedAfter(entry.startedAt)),
   }));
-  if (!done) return { rows, count: rows.length, done, total: "" };
+  const count = rows.filter((r) => r.depth === 0).length;
+  if (!done) return { rows, count, done, total: "" };
   return {
     rows,
-    count: rows.length,
+    count,
     done,
     finish: mergeVisit?.startedAt,
     total: totalText(firstStart, mergeVisit?.finishedAt),

@@ -325,9 +325,38 @@ a.tracker-link:hover {
 .tl-name {
   flex: 1;
   min-width: 0;
+  display: flex;
+  align-items: baseline;
   font-size: 13.5px;
   font-weight: 500;
   color: var(--t1);
+  white-space: nowrap;
+}
+.tl-station {
+  flex: none;
+}
+/* A spawned agent's task, "← <spawner>" and the spawner's "spawned N" are grey; a long task ends in an ellipsis
+   and the rest stays whole. */
+.tl-task,
+.tl-from,
+.tl-spawned {
+  margin-left: 8px;
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--t3);
+}
+.tl-task {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tl-from {
+  flex: none;
+  margin-left: 6px;
+}
+.tl-spawned {
+  flex: none;
 }
 .tl-row.dimmed {
   opacity: 0.85;
@@ -349,23 +378,23 @@ a.tracker-link:hover {
   font-weight: 400;
   color: var(--done-ink);
 }
-.tl-row.spawn .tl-name {
-  padding-left: 18px;
-}
-.tl-from {
-  margin-left: 8px;
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--t4);
-}
 .tl-rail {
   position: relative;
-  width: 15px;
+  /* a spawned agent's icon sits 22px in per depth; the main line stays at 7px */
+  width: calc(15px + var(--depth, 0) * 22px);
   flex: none;
   align-self: stretch;
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-end;
+}
+/* The elbow: 1px from the line the agent hangs from to its icon, at the row's middle, like the Issues tree. */
+.tl-elbow {
+  position: absolute;
+  top: 50%;
+  left: calc(7px + (var(--depth, 1) - 1) * 22px);
+  width: 15px;
+  border-top: 1px solid var(--tl-rail);
 }
 .tl-seg {
   position: absolute;
