@@ -159,10 +159,11 @@ type Store interface {
 		eventSeq, endSeq int64, err error)
 	// QueuedResume returns how the work item's queued run resumes its agent's session, zero for a fresh start.
 	QueuedResume(ctx context.Context, letter string, number int) (QueuedResume, error)
-	// EarlierSession returns the session of the work item's latest done main-line run at station that stored one, and
-	// the issue text of its issue entry; false when there is none, or when the work item's latest started main-line run
-	// is at station itself, as on a Retry of a visit's failed run.
-	EarlierSession(ctx context.Context, letter string, number int, station string) (EarlierSession, bool, error)
+	// EarlierSession returns the session of the work item's latest done main-line run at station that ran on provider
+	// and stored one, and the issue text of its issue entry; false when there is none, or when the work item's latest
+	// started main-line run is at station itself, as on a Retry of a visit's failed run.
+	EarlierSession(ctx context.Context, letter string, number int, station, provider string) (EarlierSession, bool,
+		error)
 	// ListRunningRuns returns every running run, oldest first.
 	ListRunningRuns(ctx context.Context) ([]RunningRun, error)
 	// SetRunSession stores claude's session of run runID unless the run has one already.
@@ -860,18 +861,17 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agen
 	return runID, agentStart{thread: resume.Session, note: resume.Note}, nil
 }
 
-// returningSession is the earlier visit's session a new visit of w to a context: resume claude station goes on with,
-// nil when the visit starts fresh: at another station, a first visit, a Retry of the visit's own run, or a queued run
-// that resumes a session of its own.
+// returningSession is the earlier visit's session or thread a new visit of w to a context: resume station goes on with,
+// nil when the visit starts fresh: at another station, a first visit, an earlier visit on another provider, a Retry of
+// the visit's own run, or a queued run that resumes a session of its own.
 func (r *Runner) returningSession(ctx context.Context, w workitem.WorkItem, resume QueuedResume) (*EarlierSession,
 	error,
 ) {
 	_, station, found := r.findStation(w.Factory, w.Station)
-	if !found || station.Context != "resume" || station.RunsOn() != definition.ProviderClaude ||
-		resume.Session != "" || resume.Prompt != "" {
+	if !found || station.Context != "resume" || resume.Session != "" || resume.Prompt != "" {
 		return nil, nil
 	}
-	earlier, ok, err := r.Store.EarlierSession(ctx, w.Letter, w.Number, w.Station)
+	earlier, ok, err := r.Store.EarlierSession(ctx, w.Letter, w.Number, w.Station, station.RunsOn())
 	if err != nil || !ok {
 		return nil, err
 	}
@@ -1251,10 +1251,9 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			return why, nil, nil
 		}
 		_, sawResult := end.parser.Result()
-		if fallback != "" && end.waitErr != nil && !sawResult && end.parser.SessionID() == "" &&
-			end.parser.ResultError() == "" && !errors.Is(context.Cause(runCtx), errTimeLimit) {
+		if fallback != "" && resumeRefused(provider, end) && !errors.Is(context.Cause(runCtx), errTimeLimit) {
 			log.Warn("could not resume the station's last session; starting a fresh one", "session", session,
-				"reason", exitReason(end.stderr, end.waitErr))
+				"reason", refusalReason(provider, end))
 			at := r.now()
 			event, err := NewEntry(KindEvent, EventData{Event: EventSessionNotResumed, At: formatTime(at)}, at)
 			if err != nil {
@@ -1270,7 +1269,12 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			}
 			prompt, session, fallback = fallback, "", ""
 			t.session.stored = false
-			args = claudeArgs(prompt, factory, station, mcpConfig)
+			if provider == definition.ProviderCodex {
+				t.stdin = prompt
+				args = codexArgs(r.mcpURL(token), limit, model, "")
+			} else {
+				args = claudeArgs(prompt, factory, station, mcpConfig)
+			}
 			continue
 		}
 		fallback = ""
@@ -1314,6 +1318,31 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		}
 		reminded = true
 	}
+}
+
+// resumeRefused reports whether the turn end shows provider refused to resume its session: no session or thread named,
+// no result, and an error. claude's error is its exit; codex may also report it as an error line, and does not name the
+// thread when it cannot resume it.
+func resumeRefused(provider string, end turnEnd) bool {
+	_, sawResult := end.parser.Result()
+	if sawResult || end.parser.SessionID() != "" {
+		return false
+	}
+	if provider == definition.ProviderCodex {
+		return end.waitErr != nil || end.parser.ResultError() != ""
+	}
+	return end.waitErr != nil && end.parser.ResultError() == ""
+}
+
+// refusalReason is why provider refused to resume, for a turn end resumeRefused accepts.
+func refusalReason(provider string, end turnEnd) string {
+	switch {
+	case end.parser.ResultError() != "":
+		return end.parser.ResultError()
+	case provider == definition.ProviderCodex:
+		return codexExitReason(end.stderr, end.waitErr)
+	}
+	return exitReason(end.stderr, end.waitErr)
 }
 
 // addRunWorktree checks the work item w's branch out at worktree in clone under runCtx, making the branch when no

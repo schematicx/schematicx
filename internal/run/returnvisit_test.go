@@ -119,15 +119,15 @@ WHERE work_items.number = 1 ORDER BY runs.id`)
 }
 
 // sentBackOnce is the scripts of build, a review that asks for changes, build again, and a review that passes.
-func sentBackOnce(secondBuild string) []string {
-	return []string{"finish_ok", finishWith("changes"), secondBuild, finishWith("pass")}
+func sentBackOnce() []string {
+	return []string{"finish_ok", finishWith("changes"), "finish_ok", finishWith("pass")}
 }
 
 func TestRunOnce_AReturnVisitToAResumeStationResumesItsLastSessionWithTheHandoffAndFinishSection(t *testing.T) {
 	// Given G-1 at a context: resume build station whose review sends it back once
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
-	starts := recordedClaude(t, sentBackOnce("finish_ok")...)
+	starts := recordedClaude(t, sentBackOnce()...)
 
 	// When the runner runs once
 	runOnce(t, f.runner)
@@ -156,7 +156,7 @@ func TestRunOnce_AResumedReturnVisitLeavesTheIssueOutWhenItDidNotChange(t *testi
 	// Given G-1 at a context: resume build station whose review sends it back once, its issue unchanged
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
-	starts := recordedClaude(t, sentBackOnce("finish_ok")...)
+	starts := recordedClaude(t, sentBackOnce()...)
 
 	// When the runner runs once
 	runOnce(t, f.runner)
@@ -224,7 +224,7 @@ func TestRunOnce_AReturnVisitToAFreshStationStartsFreshWithTheFullPrompt(t *test
 			// Given G-1 at a build station with this context whose review sends it back once
 			f := newFixture(t, "")
 			buildAndReview(t, f, context)
-			starts := recordedClaude(t, sentBackOnce("finish_ok")...)
+			starts := recordedClaude(t, sentBackOnce()...)
 
 			// When the runner runs once
 			runOnce(t, f.runner)
