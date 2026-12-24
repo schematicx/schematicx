@@ -18,11 +18,12 @@ import (
 )
 
 // replyGitHub is a fake GitHub with PR #12 of acme/widgets open, or merged, answering the GraphQL review threads query
-// with threads, a GraphQL answer.
+// with threads, a GraphQL answer, or over the pages of threadPages when it is set.
 type replyGitHub struct {
-	mu      sync.Mutex
-	threads string
-	merged  bool
+	mu          sync.Mutex
+	threads     string
+	threadPages *threadPages
+	merged      bool
 }
 
 func (g *replyGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -36,6 +37,8 @@ func (g *replyGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		pr["head"] = map[string]any{"sha": "abc123"}
 		_ = json.NewEncoder(w).Encode(pr)
+	case r.Method == http.MethodPost && r.URL.Path == "/graphql" && g.threadPages != nil:
+		g.threadPages.serve(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/graphql":
 		threads := g.threads
 		if threads == "" {
@@ -45,6 +48,12 @@ func (g *replyGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (g *replyGitHub) setPages(pages threadPages) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.threadPages = &pages
 }
 
 func (g *replyGitHub) set(threads string) {
@@ -355,5 +364,30 @@ func TestCheckWaits_LeavesAPersonReplyStationWaitingOnTheFactorysAnswerWhenTheKe
 			}
 			assertHeldForReply(t, f, 1)
 		})
+	}
+}
+
+func TestCheckWaits_ResumesAPersonReplyStationForAReplyOnTheSecondPageOfReviewThreads(t *testing.T) {
+	// Given G-1 held at review for person_reply, PR #12 with a first page of 100 threads all resolved or answered and
+	// alice's open thread on the second page, and a subscriber
+	gh := &replyGitHub{}
+	f, starts := personReplyFixture(t, gh)
+	gh.setPages(openThreadOnSecondPage())
+	f.runner.Events = &run.Events{}
+	events, unsubscribe := f.runner.Events.Subscribe("G-1")
+	defer unsubscribe()
+
+	// When the waits are checked and the runner runs once
+	checkWaits(t, f.runner)
+	runOnce(t, f.runner)
+
+	// Then the replied event of PR #12 is published and the resumed agent's prompt holds the second page's thread
+	want := map[string]any{"event": "replied", "pr": 12.0, "at": now.UTC().Format(time.RFC3339)}
+	if diff := cmp.Diff(want, eventOf(t, <-events)); diff != "" {
+		t.Errorf("event data (-want +got):\n%s", diff)
+	}
+	_, prompts := starts()
+	if len(prompts) != 2 || !strings.Contains(prompts[1], `<thread id="PRRT_101" path="later.txt" line="7"`) {
+		t.Errorf("prompts = %q, want a second one holding thread PRRT_101 on later.txt:7", prompts)
 	}
 }

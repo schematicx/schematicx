@@ -283,3 +283,42 @@ func TestFinish_RefusesAnExitRequiringPassedChecksWithoutAGitHubClient(t *testin
 		t.Errorf("answer = %+v, want isError saying no GitHub client is set up", answer)
 	}
 }
+
+func TestFinish_RefusesAnExitRequiringAnsweredThreadsWhileTheOpenThreadIsOnTheSecondPage(t *testing.T) {
+	// Given G-1 at check, whose done requires answered threads, a first page of 100 threads all resolved or answered,
+	// and alice's open thread on later.txt:7 on the second page
+	f := newFixture(t, "")
+	pages := openThreadOnSecondPage()
+	githubRequiring(t, f, definition.Requires{ThreadsAnswered: true}, &mergeGitHub{threadPages: &pages})
+
+	// When G-1's agent finishes with done
+	answer := finishDoneOnce(t, f)
+
+	// Then finish is refused naming the thread on the second page, and G-1 stays at check, not held
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "later.txt:7 by alice") {
+		t.Errorf("answer = %+v, want isError naming later.txt:7 by alice", answer)
+	}
+	if d := detail(t, f.store); d.Item.Station != "check" || d.WaitFor != "" {
+		t.Errorf("G-1 at %q waiting for %q, want at check, not waiting", d.Item.Station, d.WaitFor)
+	}
+}
+
+func TestFinish_RefusesAnExitRequiringAnsweredThreadsWhenTheSecondPageFails(t *testing.T) {
+	// Given G-1 at check, whose done requires answered threads, a first page of 100 threads all resolved or answered,
+	// and GitHub failing the second page
+	f := newFixture(t, "")
+	pages := openThreadOnSecondPage()
+	pages.down = 2
+	githubRequiring(t, f, definition.Requires{ThreadsAnswered: true}, &mergeGitHub{threadPages: &pages})
+
+	// When G-1's agent finishes with done
+	answer := finishDoneOnce(t, f)
+
+	// Then finish is refused saying the read failed, and G-1 stays at check
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "could not be read from GitHub") {
+		t.Errorf("answer = %+v, want isError saying the read failed", answer)
+	}
+	if d := detail(t, f.store); d.Item.Station != "check" || d.WaitFor != "" {
+		t.Errorf("G-1 at %q waiting for %q, want at check, not waiting", d.Item.Station, d.WaitFor)
+	}
+}
