@@ -392,6 +392,19 @@ describe("long timelines", () => {
     expect(screen.getByRole("button", { name: "1 more visit" })).toBeTruthy();
   });
 
+  it("Given 9 rows whose middle holds only agents spawned by an unlisted Build When not expanded Then it folds behind a pill for 2 spawned", () => {
+    // Given Plan 1, Build 1 and 2, two Fix agents whose Build 9 isn't listed, and Build 3 to 6
+    const orphan = (n: number, minute: number): AgentView => ({ ...entry("fix", n, minute), parent: { station: "build", number: 9 }, title: `Task ${n}` });
+    const t = ticket([entry("plan", 1, 0), entry("build", 1, 1), entry("build", 2, 2), orphan(1, 3), orphan(2, 4), ...[3, 4, 5, 6].map((n) => entry("build", n, n + 2))]);
+
+    // When
+    mount(t);
+
+    // Then
+    expect(rowTexts()).toHaveLength(7);
+    expect(screen.getByRole("button", { name: "2 spawned" })).toBeTruthy();
+  });
+
   it("Given more than 8 rows in groups that fill the head and tail When rendered Then every row shows and no pill", () => {
     // When
     mount(grouped([2, 2, 5]));
