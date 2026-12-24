@@ -67,22 +67,26 @@ const refKey = (station: string, number: number) => `${station}/${number}`;
 const parentKey = (agent: AgentView) => (agent.parent === undefined ? undefined : refKey(agent.parent.station, agent.parent.number));
 const byStart = (a: AgentView, b: AgentView) => a.startedAt - b.startedAt || a.number - b.number;
 
+type Placed = { entry: AgentView; depth: number; spawnedCount: number };
+
 // The work item's own agents in row order, each followed by the agents it spawned (and theirs), in start order.
-function spawnerOrder(agents: AgentView[]): AgentView[] {
+// An agent whose spawner the snapshot does not list is a root, at depth 0.
+function spawnerOrder(agents: AgentView[]): Placed[] {
   const known = new Set(agents.map((a) => refKey(a.station, a.number)));
   const children = new Map<string, AgentView[]>();
   const roots: AgentView[] = [];
   for (const agent of agents) {
-    const parent = agent.parent === undefined ? undefined : refKey(agent.parent.station, agent.parent.number);
+    const parent = parentKey(agent);
     if (parent === undefined || !known.has(parent)) roots.push(agent);
     else children.set(parent, [...(children.get(parent) ?? []), agent]);
   }
-  const ordered: AgentView[] = [];
-  const visit = (agent: AgentView) => {
-    ordered.push(agent);
-    for (const child of (children.get(refKey(agent.station, agent.number)) ?? []).toSorted(byStart)) visit(child);
+  const ordered: Placed[] = [];
+  const visit = (agent: AgentView, depth: number) => {
+    const own = children.get(refKey(agent.station, agent.number)) ?? [];
+    ordered.push({ entry: agent, depth, spawnedCount: own.length });
+    for (const child of own.toSorted(byStart)) visit(child, depth + 1);
   };
-  for (const root of roots.toSorted((a, b) => RANK[a.state] - RANK[b.state] || byStart(a, b))) visit(root);
+  for (const root of roots.toSorted((a, b) => RANK[a.state] - RANK[b.state] || byStart(a, b))) visit(root, 0);
   return ordered;
 }
 
@@ -113,24 +117,15 @@ export function timelineOf(workItem: WorkItem, now: number, stations: StationInf
   for (const e of workItem.agents) latestAgent.set(e.station, Math.max(latestAgent.get(e.station) ?? 0, e.number));
   const startedAfter = (at: number) => workItem.agents.some((e) => e.startedAt > at);
   const titleOf = stationTitle(stations);
-  const ordered = spawnerOrder(workItem.agents);
-  // Depth follows the spawn chain; an agent whose spawner the snapshot does not list sits at depth 0, as a root.
-  const depth = new Map<string, number>();
-  for (const entry of ordered) {
-    const parent = parentKey(entry);
-    const parentDepth = parent === undefined ? undefined : depth.get(parent);
-    depth.set(refKey(entry.station, entry.number), parentDepth === undefined ? 0 : parentDepth + 1);
-  }
-  const spawnedCount = (entry: AgentView) => workItem.agents.filter((a) => parentKey(a) === refKey(entry.station, entry.number)).length;
-  const rows = ordered.map((entry) => ({
+  const rows = spawnerOrder(workItem.agents).map(({ entry, depth, spawnedCount }) => ({
     station: entry.station,
     agent: entry.number,
     label: agentLabel(workItem, entry, titleOf),
     name: entry.parent === undefined ? agentLabel(workItem, entry, titleOf) : cleanText(titleOf(entry.station)),
     task: entry.parent === undefined || entry.title === undefined ? undefined : cleanText(entry.title),
     spawned: entry.parent !== undefined,
-    depth: depth.get(refKey(entry.station, entry.number)) ?? 0,
-    spawnedCount: spawnedCount(entry),
+    depth,
+    spawnedCount,
     from: parentLabel(workItem, entry, titleOf),
     startedAt: entry.startedAt,
     state: entry.state,

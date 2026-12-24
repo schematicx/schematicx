@@ -374,8 +374,11 @@ describe("long timelines", () => {
   };
 
   it("Given two hidden visits that spawned six agents When not expanded Then the pill reads 2 more visits · 6 spawned", () => {
+    // Given nine groups whose middle two are Builds that each spawned three Fix agents
+    const t = grouped([1, 1, 1, 4, 4, 1, 1, 1, 1]);
+
     // When
-    mount(grouped([1, 1, 1, 4, 4, 1, 1, 1, 1]));
+    mount(t);
 
     // Then
     expect(screen.getByRole("button", { name: "2 more visits · 6 spawned" })).toBeTruthy();
@@ -406,8 +409,11 @@ describe("long timelines", () => {
   });
 
   it("Given more than 8 rows in groups that fill the head and tail When rendered Then every row shows and no pill", () => {
+    // Given 9 rows in three groups, the last of five filling the tail
+    const t = grouped([2, 2, 5]);
+
     // When
-    mount(grouped([2, 2, 5]));
+    mount(t);
 
     // Then
     expect(rowTexts()).toHaveLength(9);
