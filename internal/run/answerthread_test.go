@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,6 +37,8 @@ type answerThreadGitHub struct {
 	afterReply map[string]any
 	// afterReplies is how many times afterReply is added; 0 adds it once.
 	afterReplies int
+	// commentsFail makes every read of a thread's whole comments answer a GraphQL error.
+	commentsFail bool
 	// afterRead is a comment added to PRRT_2 once a read of the threads is answered, as a reviewer's reply then.
 	afterRead map[string]any
 
@@ -93,6 +96,7 @@ func (g *answerThreadGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				Thread string  `json:"thread"`
 				Body   string  `json:"body"`
 				Number float64 `json:"number"`
+				After  *string `json:"after"`
 			} `json:"variables"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
@@ -116,6 +120,15 @@ func (g *answerThreadGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(in.Query, "resolveReviewThread") {
 			g.recordAuth("resolve", auth)
 			g.resolve(w, in.Variables.Thread)
+			return
+		}
+		if strings.Contains(in.Query, "PullRequestReviewThread") {
+			g.recordAuth("comments", auth)
+			if g.commentsFail {
+				_, _ = w.Write([]byte(`{"data":null,"errors":[{"message":"Something went wrong"}]}`))
+				return
+			}
+			g.writeComments(w, in.Variables.Thread, in.Variables.After)
 			return
 		}
 		g.recordAuth("threads", auth)
@@ -219,6 +232,31 @@ func (g *answerThreadGitHub) writeThreads(w http.ResponseWriter, number float64)
 		g.threads[12][1].comments = append(g.threads[12][1].comments, g.afterRead)
 		g.afterRead = nil
 	}
+}
+
+// writeComments answers the page of threadID's comments after the cursor after, 100 to a page, the cursor being the
+// index of the page's first comment.
+func (g *answerThreadGitHub) writeComments(w http.ResponseWriter, threadID string, after *string) {
+	for _, threads := range g.threads {
+		for _, t := range threads {
+			if t.id != threadID {
+				continue
+			}
+			start := 0
+			if after != nil {
+				start, _ = strconv.Atoi(*after)
+			}
+			end := min(start+100, len(t.comments))
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"node": map[string]any{
+				"comments": map[string]any{
+					"pageInfo": map[string]any{"hasNextPage": end < len(t.comments), "endCursor": strconv.Itoa(end)},
+					"nodes":    t.comments[start:end],
+				},
+			}}})
+			return
+		}
+	}
+	_, _ = w.Write([]byte(`{"data":{"node":null}}`))
 }
 
 func (g *answerThreadGitHub) resolved() []string {

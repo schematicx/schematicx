@@ -321,6 +321,92 @@ func (c *Client) reviewThreadsPage(
 	return out, &threads.PageInfo.EndCursor, nil
 }
 
+const reviewThreadCommentsQuery = `query($thread: ID!, $after: String) {
+  node(id: $thread) {
+    ... on PullRequestReviewThread {
+      comments(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor } nodes { id author { __typename login } body }
+      }
+    }
+  }
+}`
+
+type reviewThreadCommentsWire struct {
+	Data struct {
+		Node *struct {
+			Comments *struct {
+				PageInfo struct {
+					HasNextPage *bool  `json:"hasNextPage"`
+					EndCursor   string `json:"endCursor"`
+				} `json:"pageInfo"`
+				Nodes []reviewCommentWire `json:"nodes"`
+			} `json:"comments"`
+		} `json:"node"`
+	} `json:"data"`
+	Errors []struct {
+		Message string `json:"message"`
+	} `json:"errors"`
+}
+
+// ReviewThreadComments returns every comment of the review thread whose node id is threadID, in order, reading every
+// page of them. A page that cannot be read, or answers GraphQL errors, fails the whole read rather than cutting it.
+func (c *Client) ReviewThreadComments(ctx context.Context, threadID string) ([]ReviewComment, error) {
+	out := []ReviewComment{}
+	var after *string
+	for page := 1; ; page++ {
+		comments, next, err := c.reviewThreadCommentsPage(ctx, threadID, after)
+		if err != nil {
+			return nil, fmt.Errorf("read comments of review thread %s, page %d: %w", threadID, page, err)
+		}
+		out = append(out, comments...)
+		if next == nil {
+			return out, nil
+		}
+		after = next
+	}
+}
+
+func (c *Client) reviewThreadCommentsPage(
+	ctx context.Context, threadID string, after *string,
+) ([]ReviewComment, *string, error) {
+	request := map[string]any{
+		"query":     reviewThreadCommentsQuery,
+		"variables": map[string]any{"thread": threadID, "after": after},
+	}
+	var wire reviewThreadCommentsWire
+	if _, err := c.send(ctx, http.MethodPost, c.base()+"/graphql", request, &wire); err != nil {
+		return nil, nil, err
+	}
+	if len(wire.Errors) > 0 {
+		messages := make([]string, 0, len(wire.Errors))
+		for _, e := range wire.Errors {
+			messages = append(messages, e.Message)
+		}
+		return nil, nil, fmt.Errorf("GraphQL: %s", strings.Join(messages, "; "))
+	}
+	if wire.Data.Node == nil || wire.Data.Node.Comments == nil {
+		return nil, nil, errors.New("GitHub answered no such review thread")
+	}
+	comments := wire.Data.Node.Comments
+	if comments.Nodes == nil {
+		return nil, nil, errors.New("GitHub answered the thread's comments with no nodes")
+	}
+	if comments.PageInfo.HasNextPage == nil {
+		return nil, nil, errors.New("GitHub did not say whether more comments follow")
+	}
+	out := make([]ReviewComment, 0, len(comments.Nodes))
+	for _, cm := range comments.Nodes {
+		out = append(out, cm.comment())
+	}
+	if !*comments.PageInfo.HasNextPage {
+		return out, nil, nil
+	}
+	if comments.PageInfo.EndCursor == "" {
+		return nil, nil, errors.New("GitHub says more comments follow but gives no cursor to them")
+	}
+	return out, &comments.PageInfo.EndCursor, nil
+}
+
 const replyToReviewThreadMutation = `mutation($thread: ID!, $body: String!) {
   addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $thread, body: $body}) { comment { id } }
 }`

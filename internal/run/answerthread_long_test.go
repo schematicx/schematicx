@@ -126,3 +126,53 @@ func TestAnswerThread_WithResolveNeitherPostsNorResolvesWhenTheEarlierAnswerIsPu
 		t.Errorf("answer = %+v, want a success saying a comment follows the earlier answer", answer)
 	}
 }
+
+func TestAnswerThread_WithResolveNeitherPostsNorResolvesWhenALostAnswerIsPushedOutOfTheLast100(t *testing.T) {
+	// Given PR #12 whose bot thread PRRT_2 holds factory-bot's answer "Fixed.", posted by a call whose response was
+	// lost, and then 150 reviewer comments
+	gh := newAnswerThreadGitHub("open", false)
+	thread := &gh.threads[12][1]
+	thread.comments = append(thread.comments, map[string]any{
+		"id": "R", "author": map[string]any{"login": "factory-bot"}, "body": answerThreadBody(t, "Fixed."),
+	})
+	lengthenThread(gh, 1)
+	thread.comments = append(thread.comments, map[string]any{
+		"id": "L", "author": map[string]any{"login": "alice"}, "body": "Still broken.",
+	})
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent retries the answer with the same text and resolve
+	answer := answerThreadRun(t, f, resolveArgs(t, "PRRT_2", "Fixed."))
+
+	// Then nothing is posted or resolved, and the answer says a comment follows the earlier answer
+	if replies, _ := gh.posted(); len(replies) != 0 {
+		t.Errorf("replies = %+v, want none", replies)
+	}
+	if resolved := gh.resolved(); len(resolved) != 0 {
+		t.Errorf("resolved = %v, want none", resolved)
+	}
+	if answer.IsError || !strings.Contains(answer.Content[0].Text, "a comment follows it") {
+		t.Errorf("answer = %+v, want a success saying a comment follows the earlier answer", answer)
+	}
+}
+
+func TestAnswerThread_IsRefusedAndPostsNothingWhenALongThreadsCommentsCannotBeReadWhole(t *testing.T) {
+	// Given PR #12 whose thread PRRT_1 holds 150 comments, the whole of which GitHub cannot answer
+	gh := newAnswerThreadGitHub("open", false)
+	lengthenThread(gh, 0)
+	gh.commentsFail = true
+	f := answerThreadFixture(t, gh)
+	setPR(t, f, 12)
+
+	// When the agent answers PRRT_1
+	answer := answerThreadRun(t, f, threadArgs(t, "PRRT_1", "Renamed it."))
+
+	// Then the answer is an error saying nothing was posted, and no reply is sent
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "nothing was posted") {
+		t.Errorf("answer = %+v, want an error saying nothing was posted", answer)
+	}
+	if replies, _ := gh.posted(); len(replies) != 0 {
+		t.Errorf("replies = %+v, want none", replies)
+	}
+}

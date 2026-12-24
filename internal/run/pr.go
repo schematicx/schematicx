@@ -34,6 +34,8 @@ type Pulls interface {
 	// ReviewThreads returns every review thread of PR number in repo, reading all pages, failing rather than cutting a
 	// long list when a page cannot be read.
 	ReviewThreads(ctx context.Context, repo string, number int) ([]github.ReviewThread, error)
+	// ReviewThreadComments returns every comment of the review thread whose node id is threadID, in order.
+	ReviewThreadComments(ctx context.Context, threadID string) ([]github.ReviewComment, error)
 	// Reviews returns every review of PR number in repo, oldest first.
 	Reviews(ctx context.Context, repo string, number int) ([]github.Review, error)
 	// PullRequestFiles returns every file PR number in repo changes, with a rename's old name.
@@ -576,6 +578,16 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 		return refused(fmt.Sprintf("answer_thread cannot post as %s yet: %s", s.station.PostsAs,
 			uncheckedIdentities)), nil
 	}
+	// A long thread is read whole before posting: an earlier answer may lie among the comments its read skipped.
+	if thread.Skipped > 0 && !answerIn(thread, body, login) {
+		comments, err := s.runner.Pulls.ReviewThreadComments(ctx, thread.ID)
+		if err != nil {
+			return refused(fmt.Sprintf("answer_thread could not read every comment of the review thread on %s, so it "+
+				"cannot tell whether it already holds this answer; nothing was posted: %s", threadPlace(thread),
+				firstLine(err.Error(), err))), nil
+		}
+		thread.Comments, thread.Skipped = comments, 0
+	}
 	answered, last, known := alreadyAnswered(thread, body, login)
 	if !known {
 		return refused(fmt.Sprintf("answer_thread could not read %s login from GitHub, so it cannot tell "+
@@ -588,14 +600,6 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 			"again later.", whose, threadPlace(thread))), nil
 	}
 	data := CommentData{PR: number, Text: in.Text, Thread: threadPlace(thread), ThreadID: thread.ID}
-	// An answer the run recorded but the read does not show lies among the skipped comments, so at least 100 follow it.
-	if !answered && thread.Skipped > 0 {
-		recorded, err := s.recordedAnswer(ctx, data)
-		if err != nil {
-			return ToolResult{}, fmt.Errorf("answer thread on PR #%d of run %d: %w", number, s.run.ID, err)
-		}
-		answered, last = recorded, false
-	}
 	if !answered {
 		// A reply GitHub may already hold must reach the history even when the agent's call is canceled meanwhile.
 		ctx = context.WithoutCancel(ctx)
@@ -679,9 +683,16 @@ func answerThreadArgs(args json.RawMessage) (answerThreadInput, error) {
 // for the same text in the same thread: a retry then records an answer whose posting the earlier call lost.
 func (s ToolSet) recordAnswer(ctx context.Context, data CommentData, posted bool) error {
 	if !posted {
-		recorded, err := s.recordedAnswer(ctx, data)
-		if err != nil || recorded {
+		entries, err := s.runner.Store.RunEntries(ctx, s.run.ID)
+		if err != nil {
 			return err
+		}
+		for _, e := range entries {
+			var c CommentData
+			if e.Kind == KindComment && json.Unmarshal(e.Data, &c) == nil && c.ThreadID == data.ThreadID &&
+				c.Text == data.Text {
+				return nil
+			}
 		}
 	}
 	at := s.runner.now()
@@ -691,22 +702,6 @@ func (s ToolSet) recordAnswer(ctx context.Context, data CommentData, posted bool
 		return err
 	}
 	return s.runner.addRunEntry(ctx, s.run.ID, workitem.Ref(s.run.Letter, s.run.Number), entry, s.run.spawnAgent())
-}
-
-// recordedAnswer reports whether the run holds a comment entry for data's text in data's thread.
-func (s ToolSet) recordedAnswer(ctx context.Context, data CommentData) (bool, error) {
-	entries, err := s.runner.Store.RunEntries(ctx, s.run.ID)
-	if err != nil {
-		return false, err
-	}
-	for _, e := range entries {
-		var c CommentData
-		if e.Kind == KindComment && json.Unmarshal(e.Data, &c) == nil && c.ThreadID == data.ThreadID &&
-			c.Text == data.Text {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 const uncheckedIdentities = "the identities' GitHub logins are not yet checked to differ from the main login and " +
@@ -755,6 +750,13 @@ func alreadyAnswered(thread github.ReviewThread, body, login string) (answered, 
 		}
 	}
 	return false, false, !matched || login != ""
+}
+
+// answerIn reports whether a comment of thread is body by login; false while login is "".
+func answerIn(thread github.ReviewThread, body, login string) bool {
+	return login != "" && slices.ContainsFunc(thread.Comments, func(c github.ReviewComment) bool {
+		return strings.EqualFold(c.Author, login) && sameBody(c.Body, body)
+	})
 }
 
 // endsWithAnswer reports whether thread's last comment is body by login; false while login is "".
