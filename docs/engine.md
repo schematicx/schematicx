@@ -407,7 +407,8 @@ not for the reviewer, and the web API names the reviewer in `reviewerSilent` (se
 page says `Waiting for you: <login> did not review PR #<n>`. Each pass reads the PR of a hold that got its tries and
 records its head, and reads the reviews until it sees such a review on that head; it records it, and the hold is no
 longer spent. A push of a new head without such a review makes the hold spent again, with no more requests. Each request keeps the
-`reviewer`, `tries` and `every` the file named when it was posted, so whether a hold is spent is read from the store.
+`reviewer` the file named when it was posted, and each pass records the file's current `tries` and `every` on the hold,
+so whether a hold is spent is read from the store.
 
 `person_reply` settles on an unresolved review thread whose last comment is by a trusted login other than the token's
 own and is not schematicx's own comment, with the token's login read again as above, and keeps waiting while it stays unknown; a merged PR does not settle it. At a wait station it moves on as above. At an
