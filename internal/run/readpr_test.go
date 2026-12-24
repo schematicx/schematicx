@@ -636,6 +636,15 @@ func TestReadPR_IsAnErrorAndStoresNoReadHeadWhenItCannotShowTheReviews(t *testin
 			want:    "login",
 			wantNot: "Own words",
 		},
+		{
+			name: "the token's login is unknown and an unlisted author's review would be counted",
+			github: &readPRGitHub{
+				threads: reviewThreadsAnswer(),
+				reviews: "[" + reviewAnswer("factory-bot", "COMMENTED", "abc123", "Own words, perhaps.") + "]",
+			},
+			want:    "login",
+			wantNot: "left out",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -408,8 +408,8 @@ func callReadPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	}
 	ownLogin := s.currentLogin(ctx)
 	shown, leftReviews := latestReviews(reviews, ownLogin, s.runner.trusted)
-	// A listed login may be the token's own, so while the token's login is unknown its own review could be shown.
-	if ownLogin == "" && len(shown) > 0 {
+	// While the token's login is unknown its own review could be shown, if it is listed, or else counted as untrusted.
+	if ownLogin == "" && (len(shown) > 0 || leftReviews > 0) {
 		return refused("read_pr could not read the token's GitHub login, so it cannot leave out the factory's own " +
 			"reviews; call read_pr again."), nil
 	}
