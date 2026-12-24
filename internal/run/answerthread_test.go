@@ -34,6 +34,8 @@ type answerThreadGitHub struct {
 	viewers map[string]string
 	// afterReply is a comment added to a thread right after a reply to it, as a reviewer's reply arriving then.
 	afterReply map[string]any
+	// afterReplies is how many times afterReply is added; 0 adds it once.
+	afterReplies int
 	// afterRead is a comment added to PRRT_2 once a read of the threads is answered, as a reviewer's reply then.
 	afterRead map[string]any
 
@@ -147,7 +149,9 @@ func (g *answerThreadGitHub) reply(w http.ResponseWriter, threadID, body, author
 				})
 				g.replies = append(g.replies, answerReply{Thread: threadID, Body: body})
 				if g.afterReply != nil {
-					thread.comments = append(thread.comments, g.afterReply)
+					for range max(1, g.afterReplies) {
+						thread.comments = append(thread.comments, g.afterReply)
+					}
 					g.afterReply = nil
 				}
 				_, _ = w.Write([]byte(`{"data":{"addPullRequestReviewThreadReply":{"comment":{"id":"R"}}}}`))

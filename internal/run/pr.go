@@ -588,6 +588,14 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 			"again later.", whose, threadPlace(thread))), nil
 	}
 	data := CommentData{PR: number, Text: in.Text, Thread: threadPlace(thread), ThreadID: thread.ID}
+	// An answer the run recorded but the read does not show lies among the skipped comments, so at least 100 follow it.
+	if !answered && thread.Skipped > 0 {
+		recorded, err := s.recordedAnswer(ctx, data)
+		if err != nil {
+			return ToolResult{}, fmt.Errorf("answer thread on PR #%d of run %d: %w", number, s.run.ID, err)
+		}
+		answered, last = recorded, false
+	}
 	if !answered {
 		// A reply GitHub may already hold must reach the history even when the agent's call is canceled meanwhile.
 		ctx = context.WithoutCancel(ctx)
@@ -671,16 +679,9 @@ func answerThreadArgs(args json.RawMessage) (answerThreadInput, error) {
 // for the same text in the same thread: a retry then records an answer whose posting the earlier call lost.
 func (s ToolSet) recordAnswer(ctx context.Context, data CommentData, posted bool) error {
 	if !posted {
-		entries, err := s.runner.Store.RunEntries(ctx, s.run.ID)
-		if err != nil {
+		recorded, err := s.recordedAnswer(ctx, data)
+		if err != nil || recorded {
 			return err
-		}
-		for _, e := range entries {
-			var c CommentData
-			if e.Kind == KindComment && json.Unmarshal(e.Data, &c) == nil && c.ThreadID == data.ThreadID &&
-				c.Text == data.Text {
-				return nil
-			}
 		}
 	}
 	at := s.runner.now()
@@ -690,6 +691,22 @@ func (s ToolSet) recordAnswer(ctx context.Context, data CommentData, posted bool
 		return err
 	}
 	return s.runner.addRunEntry(ctx, s.run.ID, workitem.Ref(s.run.Letter, s.run.Number), entry, s.run.spawnAgent())
+}
+
+// recordedAnswer reports whether the run holds a comment entry for data's text in data's thread.
+func (s ToolSet) recordedAnswer(ctx context.Context, data CommentData) (bool, error) {
+	entries, err := s.runner.Store.RunEntries(ctx, s.run.ID)
+	if err != nil {
+		return false, err
+	}
+	for _, e := range entries {
+		var c CommentData
+		if e.Kind == KindComment && json.Unmarshal(e.Data, &c) == nil && c.ThreadID == data.ThreadID &&
+			c.Text == data.Text {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 const uncheckedIdentities = "the identities' GitHub logins are not yet checked to differ from the main login and " +
