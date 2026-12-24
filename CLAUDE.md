@@ -28,7 +28,7 @@ Packages are named after what they're about, not after a layer: no `utils`, `com
 
 **SQLite:** `modernc.org/sqlite` (pure Go, so the binary needs no C compiler). One database file. On open: `journal_mode=WAL`, `busy_timeout=5000`, `foreign_keys=ON`, `synchronous=NORMAL`. Two pools: a writer with `SetMaxOpenConns(1)`, and a reader pool. Every write goes through the writer, so writes never wait on each other with `database is locked`.
 
-**Migrations:** numbered SQL files in `internal/store/migrations/` (`0001_init.sql`, …), embedded in the binary and applied in order at startup; the applied number is kept in `schema_migrations`. Forward only: a released migration is never edited, a mistake is fixed by the next one.
+**Migrations:** numbered SQL files in `internal/store/migrations/` (`0001_init.sql`, …), embedded in the binary and applied in order at startup; the applied number is kept in `schema_migrations`. Forward only: a released migration is never edited, a mistake is fixed by the next one. Going back to an older version means restoring the database backup made before the update: an older version refuses to open a database with a migration it doesn't know, so a change needs no code to let an older version read newer data.
 
 **SQL:** queries are written as SQL in `internal/store/queries/*.sql`, and sqlc generates the Go code for them. Generated files are committed and never edited by hand; `sqlc diff` in the check catches stale ones. Timestamps are stored as UTC RFC 3339 text, JSON as text with SQLite's JSON functions.
 

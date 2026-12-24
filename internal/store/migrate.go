@@ -34,6 +34,20 @@ const createSchemaMigrations = `CREATE TABLE IF NOT EXISTS schema_migrations (
     applied_at TEXT NOT NULL
 )`
 
+// NewerDatabaseError is returned when opening a database that holds a migration numbered above every migration this
+// binary knows, meaning a newer version wrote it.
+type NewerDatabaseError struct {
+	// Database is the highest migration recorded in the database.
+	Database int64
+	// Known is the highest migration this binary has, 0 when it has none.
+	Known int64
+}
+
+func (e *NewerDatabaseError) Error() string {
+	return fmt.Sprintf("database is at migration %d but this version knows migrations up to %d: "+
+		"restore the backup made before the update, or start the newer version", e.Database, e.Known)
+}
+
 type migration struct {
 	version int64
 	name    string
@@ -71,7 +85,8 @@ func loadMigrations(fsys fs.FS) ([]migration, error) {
 	return ms, nil
 }
 
-// migrate applies, in order, each migration numbered above the highest one recorded, each in its own transaction,
+// migrate refuses, with a *NewerDatabaseError and before applying anything, a database at a migration above the
+// highest in fsys. Otherwise it applies, in order, each migration numbered above the highest one recorded, each in its own transaction,
 // and returns how many it applied.
 func migrate(ctx context.Context, db *sql.DB, fsys fs.FS) (int, error) {
 	ms, err := loadMigrations(fsys)
@@ -84,6 +99,13 @@ func migrate(ctx context.Context, db *sql.DB, fsys fs.FS) (int, error) {
 	latest, err := New(db).LatestMigration(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("read latest migration: %w", err)
+	}
+	var known int64
+	if len(ms) > 0 {
+		known = ms[len(ms)-1].version
+	}
+	if latest > known {
+		return 0, &NewerDatabaseError{Database: latest, Known: known}
 	}
 	applied := 0
 	for _, m := range ms {

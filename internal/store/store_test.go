@@ -2,9 +2,12 @@ package store
 
 import (
 	"database/sql"
+	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -259,5 +262,110 @@ func TestOpen_RejectsTwoMigrationsWithTheSameNumber(t *testing.T) {
 	// Then Open fails
 	if err == nil {
 		t.Fatal("open succeeded, want an error for duplicate numbers")
+	}
+}
+
+// schemaAndVersions reads, through a fresh pool, the SQL of every schema object and the recorded migration versions.
+func schemaAndVersions(t *testing.T, path string) ([]string, []int64) {
+	t.Helper()
+	db, err := openPool(t.Context(), path, true)
+	if err != nil {
+		t.Fatalf("open pool: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	rows, err := db.QueryContext(t.Context(),
+		"SELECT type || ' ' || name || ' ' || COALESCE(sql, '') FROM sqlite_master ORDER BY type, name")
+	if err != nil {
+		t.Fatalf("read schema: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var schema []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			t.Fatalf("scan schema: %v", err)
+		}
+		schema = append(schema, s)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("schema rows: %v", err)
+	}
+	versions, err := New(db).AppliedMigrations(t.Context())
+	if err != nil {
+		t.Fatalf("applied migrations: %v", err)
+	}
+	return schema, versions
+}
+
+func TestOpen_RefusesADatabaseWithAMigrationThisVersionDoesNotKnow(t *testing.T) {
+	// Given a database migrated by a newer version with one migration above this version's last
+	path := filepath.Join(t.TempDir(), "schematicx.db")
+	numbers := embeddedMigrationNumbers(t)
+	known := numbers[len(numbers)-1]
+	newer := fstest.MapFS{}
+	if err := fs.WalkDir(migrationFiles, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := fs.ReadFile(migrationFiles, name)
+		newer[name] = &fstest.MapFile{Data: data}
+		return err
+	}); err != nil {
+		t.Fatalf("copy migrations: %v", err)
+	}
+	newer[fmt.Sprintf("%04d_newer.sql", known+1)] = &fstest.MapFile{Data: []byte("CREATE TABLE newer (x INTEGER);")}
+	s, _, err := open(t.Context(), path, newer)
+	if err != nil {
+		t.Fatalf("open with the newer migrations: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	schemaBefore, versionsBefore := schemaAndVersions(t, path)
+
+	// When this version opens it
+	_, _, err = open(t.Context(), path, migrationFiles)
+
+	// Then it refuses with a NewerDatabaseError naming both numbers, and leaves the database as it was
+	var newerErr *NewerDatabaseError
+	if !errors.As(err, &newerErr) {
+		t.Fatalf("open error = %v, want a *NewerDatabaseError", err)
+	}
+	if newerErr.Database != known+1 || newerErr.Known != known {
+		t.Errorf("error = %+v, want database %d and known %d", newerErr, known+1, known)
+	}
+	for _, n := range []int64{known + 1, known} {
+		if !strings.Contains(err.Error(), strconv.FormatInt(n, 10)) {
+			t.Errorf("error %q does not name %d", err, n)
+		}
+	}
+	schemaAfter, versionsAfter := schemaAndVersions(t, path)
+	if diff := cmp.Diff(versionsBefore, versionsAfter); diff != "" {
+		t.Errorf("applied versions (-before +after):\n%s", diff)
+	}
+	if diff := cmp.Diff(schemaBefore, schemaAfter); diff != "" {
+		t.Errorf("schema (-before +after):\n%s", diff)
+	}
+}
+
+func TestOpen_RefusesANewerDatabaseWhenThisVersionHasNoMigrations(t *testing.T) {
+	// Given a database at migration 0001
+	path := filepath.Join(t.TempDir(), "schematicx.db")
+	first := fstest.MapFS{"0001_init.sql": {Data: []byte("CREATE TABLE things (name TEXT NOT NULL);")}}
+	s, _, err := open(t.Context(), path, first)
+	if err != nil {
+		t.Fatalf("first open: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	// When a version with no migrations opens it
+	_, _, err = open(t.Context(), path, fstest.MapFS{})
+
+	// Then it refuses, knowing migrations up to 0
+	var newerErr *NewerDatabaseError
+	if !errors.As(err, &newerErr) || newerErr.Database != 1 || newerErr.Known != 0 {
+		t.Errorf("open error = %v, want a NewerDatabaseError at 1 knowing 0", err)
 	}
 }
