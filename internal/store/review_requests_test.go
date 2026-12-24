@@ -217,3 +217,52 @@ func TestWorkItemDetail_CarriesTheReviewAskingOfTheHold(t *testing.T) {
 		t.Errorf("list asking (-want +got):\n%s", diff)
 	}
 }
+
+// heldAgainAtMerge settles G-1's hold of run runID at at into the merge station, held there for a person's approval.
+func heldAgainAtMerge(t *testing.T, s *Store, runID int64, at time.Time) {
+	t.Helper()
+	to := run.Arrival{Station: "merge", Wait: run.WaitStation{WaitFor: run.WaitPersonApproval, Next: "end"}}
+	if _, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), to, at); err != nil {
+		t.Fatalf("SettleWait: %v", err)
+	}
+}
+
+func TestListGitHubWaits_SaysAHoldInALaterWaitStationBeganWhenTheWorkItemMovedThere(t *testing.T) {
+	// Given G-1 held after its run ended at admitted, then settled into a wait station two hours later
+	s := openRunStore(t)
+	runID, _ := heldG1(t, s)
+	moved := admitted.Add(2 * time.Hour)
+	heldAgainAtMerge(t, s, runID, moved)
+
+	// When listing the waits
+	waits, err := s.ListGitHubWaits(t.Context())
+	// Then G-1's hold began when it moved
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(waits) != 1 || !waits[0].HeldAt.Equal(moved) {
+		t.Errorf("waits = %+v, want one held at %s", waits, moved)
+	}
+}
+
+func TestReviewAskings_LeavesOutTheRequestsOfAnEarlierHoldOfTheSameRun(t *testing.T) {
+	// Given G-1 held with two review requests recorded, then settled into another wait station held for approval
+	s := openRunStore(t)
+	runID, _ := heldG1(t, s)
+	for _, at := range []time.Time{admitted.Add(time.Hour), admitted.Add(2 * time.Hour)} {
+		if err := s.AddReviewRequest(t.Context(), runID, request(at)); err != nil {
+			t.Fatalf("AddReviewRequest: %v", err)
+		}
+	}
+	heldAgainAtMerge(t, s, runID, admitted.Add(3*time.Hour))
+
+	// When reading the hold's asking
+	got, err := s.ReviewAskings(t.Context(), []int64{runID})
+	// Then the new hold was never asked
+	if err != nil {
+		t.Fatalf("ReviewAskings: %v", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("askings = %+v, want none", got)
+	}
+}

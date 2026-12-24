@@ -129,6 +129,37 @@ func heldRunID(t *testing.T, f fixture) int64 {
 	return waits[0].RunID
 }
 
+func TestCheckWaits_AsksAgainOnALaterHoldOfTheSameRunOnlyAnIntervalAfterItBegan(t *testing.T) {
+	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, two tries, both posted, then its wait
+	// settled at two and a half hours into another station held for a person's approval
+	f, gh, clock := heldForReview(t, asksCodeRabbitTwice)
+	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
+	moved := now.Add(2*time.Hour + 30*time.Minute)
+	event, err := run.NewEntry(run.KindEvent, run.EventData{Event: run.EventApproved, PR: 5, At: moved.Format(time.RFC3339)},
+		moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	to := run.Arrival{Station: "implement", Wait: run.WaitStation{WaitFor: run.WaitPersonApproval, Next: "end"}}
+	if _, _, _, err := f.store.SettleWait(t.Context(), heldRunID(t, f), event, to, moved); err != nil {
+		t.Fatalf("settle: %v", err)
+	}
+
+	// When the waits are checked a second before an hour after the move, then at it
+	checkWaitsAt(t, f.runner, clock, moved.Add(time.Hour-time.Second))
+	before := len(gh.commentsPosted())
+	checkWaitsAt(t, f.runner, clock, moved.Add(time.Hour))
+
+	// Then the later hold got its first request only an hour after it began
+	if before != 2 {
+		t.Errorf("comments before the hour after the move = %d, want 2", before)
+	}
+	if got := len(gh.commentsPosted()); got != 3 {
+		t.Errorf("comments = %d, want 3", got)
+	}
+}
+
 func TestCheckWaits_RecordsTheVerdictOnTheHeadOnceTheHoldGotItsTries(t *testing.T) {
 	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, two tries, both posted, and then
 	// CodeRabbit's approval of head abc

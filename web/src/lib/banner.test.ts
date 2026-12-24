@@ -151,21 +151,6 @@ test.each([
   },
 );
 
-test("Given a work item whose reviewer was silent through its tries When choosing the banner Then it waits for you", () => {
-  // Given
-  const wire: WorkItemDetailResponse = { ...HELD_FOR_GITHUB, reviewerSilent: "coderabbitai[bot]" };
-
-  // When
-  const banner = bannerOf(wire, "UTC");
-
-  // Then
-  expect({ title: banner.title, body: banner.body, link: banner.link }).toEqual({
-    title: "Waiting for you: coderabbitai[bot] did not review PR #12",
-    body: "The factory stopped asking for a review after its tries. You decide how the work item goes on.",
-    link: { text: "Open PR #12", url: "https://github.com/acme/layout-studio/pull/12" },
-  });
-});
-
 test("Given a work item held for GitHub without a PR in its detail When choosing the banner Then it has no link", () => {
   // Given
   const { pr: _pr, ...wire } = HELD_FOR_GITHUB;
@@ -338,6 +323,24 @@ test("Given a station without a role held on GitHub for approvals When the Overv
     tone: "need",
     title: "Merge is waiting for approvals",
     body: "Merge's exit needs approvals on PR #141 that are not given yet. Merge runs again once they are, or once a reviewer requests changes.",
+    primary: { kind: "pr", label: "Open PR #141", url: "https://github.com/example-org/schematicx/pull/141" },
+    secondary: { kind: "open", label: "Open Merge", station: "merge", agent: 1 },
+  });
+});
+
+test("Given a hold for approvals whose reviewer was silent through its tries When the Overview's banner is read Then it waits for you", () => {
+  // Given
+  const held: WorkItem = { ...MERGE_HELD, waitingFor: "github_approvals", reviewerSilent: "coderabbitai[bot]" };
+  const stations: StationInfo[] = [{ name: "merge", title: "Merge", agent: true, waitsFor: "github_approvals" }];
+
+  // When
+  const banner = overviewBanner(held, stations);
+
+  // Then
+  expect(banner).toEqual({
+    tone: "need",
+    title: "Waiting for you: coderabbitai[bot] did not review PR #141",
+    body: "The factory stopped asking for a review after its tries. You decide how the work item goes on.",
     primary: { kind: "pr", label: "Open PR #141", url: "https://github.com/example-org/schematicx/pull/141" },
     secondary: { kind: "open", label: "Open Merge", station: "merge", agent: 1 },
   });

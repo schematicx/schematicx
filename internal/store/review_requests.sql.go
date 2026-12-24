@@ -77,12 +77,17 @@ func (q *Queries) LatestReviewRequestOfRepo(ctx context.Context, repo string) (s
 
 const listReviewAskingOfHolds = `-- name: ListReviewAskingOfHolds :many
 SELECT latest.wait_run_id, latest.reviewer, latest.tries, latest.every_seconds, latest.posted_at,
-    (SELECT COUNT(*) FROM review_requests c WHERE c.wait_run_id = latest.wait_run_id) AS asked,
+    (
+        SELECT COUNT(*) FROM review_requests c
+        WHERE c.wait_run_id = latest.wait_run_id AND c.posted_at > COALESCE(h.held_at, '')
+    ) AS asked,
     EXISTS (
         SELECT 1 FROM reviewer_verdicts v WHERE v.wait_run_id = latest.wait_run_id AND v.seen_at >= latest.posted_at
     ) AS reviewed
 FROM review_requests latest
+JOIN work_items h ON h.wait_run_id = latest.wait_run_id
 WHERE latest.wait_run_id IN (/*SLICE:wait_run_ids*/?)
+    AND latest.posted_at > COALESCE(h.held_at, '')
     AND latest.id = (
         SELECT l.id FROM review_requests l WHERE l.wait_run_id = latest.wait_run_id
         ORDER BY l.posted_at DESC, l.id DESC LIMIT 1
@@ -99,8 +104,9 @@ type ListReviewAskingOfHoldsRow struct {
 	Reviewed     bool
 }
 
-// The latest review request of each run in wait_run_ids, with how many requests its hold got and whether the engine
-// saw the reviewer's verdict since.
+// The latest review request of the current hold of each run in wait_run_ids, with how many requests that hold got and
+// whether the engine saw the reviewer's verdict since. A request posted before the hold began belongs to an earlier
+// hold of the same run.
 func (q *Queries) ListReviewAskingOfHolds(ctx context.Context, waitRunIds []int64) ([]ListReviewAskingOfHoldsRow, error) {
 	query := listReviewAskingOfHolds
 	var queryParams []interface{}

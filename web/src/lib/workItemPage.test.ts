@@ -277,3 +277,14 @@ test("Given a work item whose factory is not known When mapped Then it still map
   // Then
   expect([stations, workItem.route, workItem.title]).toEqual([[], [], "Snap guides between frames"]);
 });
+
+test("Given a work item held on GitHub whose reviewer was silent through its tries When mapped Then it names the reviewer", () => {
+  // Given
+  const wire = detail({ status: "needs-input", waitingOn: "github", waitingFor: "person_approval", waitingPr: 12, reviewerSilent: "coderabbitai[bot]" });
+
+  // When
+  const { workItem } = toPageWorkItem(wire, FACTORY);
+
+  // Then
+  expect(workItem.reviewerSilent).toBe("coderabbitai[bot]");
+});

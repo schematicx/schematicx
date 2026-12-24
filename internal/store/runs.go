@@ -501,7 +501,7 @@ func moveWorkItem(ctx context.Context, q *Queries, runID int64, station string, 
 	*run.Move, int64, error,
 ) {
 	if wait.WaitFor != "" {
-		return moveToWaitStation(ctx, q, runID, station, wait)
+		return moveToWaitStation(ctx, q, runID, station, wait, at)
 	}
 	workItemID, err := q.WorkItemIDOfRun(ctx, runID)
 	if err != nil {

@@ -396,7 +396,8 @@ and the repository is skipped that pass. Each request is recorded in the store b
 server keeps counting from the last one, for each hold and for the repository, and a crash between the two loses one request rather than posting it twice;
 a failed post is logged and still counts as the try.
 
-A hold gets at most `tries` requests (default 6, six hours at the default `every`); a new hold starts again at zero.
+A hold gets at most `tries` requests (default 6, six hours at the default `every`); a new hold, also one at a later
+wait station the work item moved on to, starts again at zero and counts its first `every` from when it began.
 After the last try the engine posts nothing more on that hold. Once the last request is `every` old and the reviewer
 still has no `APPROVED` or `CHANGES_REQUESTED` review on the head, the hold is spent: the work item waits for a person,
 not for the reviewer, and the web API names the reviewer in `reviewerSilent` (see [web-api.md](web-api.md)), so the

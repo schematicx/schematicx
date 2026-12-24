@@ -371,7 +371,7 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, pr *store
 	}
 	if wait.For != "" {
 		wire.WaitingOn, wire.WaitingFor, wire.WaitingPR = run.WaitingOn(wait.For), wait.For, wait.PR
-		if wait.Asking != nil {
+		if wait.Asking != nil && (wait.For == run.WaitPersonApproval || wait.For == run.WaitGitHubApprovals) {
 			wire.ReviewerSilent = wait.Asking.SilentReviewer(now)
 		}
 	}

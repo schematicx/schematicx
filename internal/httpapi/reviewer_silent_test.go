@@ -8,17 +8,18 @@ import (
 	"github.com/schematicx/schematicx/internal/run"
 )
 
-// heldForApprovalAskedTwice holds G-1, with PR #12, for a person's approval at start, and records two review requests
-// of coderabbitai[bot], two tries an hour apart, the last at last.
+// heldForApprovalAskedTwice holds G-1, with PR #12, for a person's approval two hours before last, and records two
+// review requests of coderabbitai[bot], two tries an hour apart, the last at last.
 func heldForApprovalAskedTwice(t *testing.T, f fixture, last time.Time) int64 {
 	t.Helper()
 	runID := insertRunningRun(t, f)
 	if err := f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
 		t.Fatalf("set PR: %v", err)
 	}
-	done := entry(t, run.KindDone, run.EndData{At: "2026-12-16T09:00:00Z", Text: "Done.", Next: "review"}, start)
+	held := last.Add(-2 * time.Hour)
+	done := entry(t, run.KindDone, run.EndData{At: held.Format(time.RFC3339), Text: "Done.", Next: "review"}, held)
 	if _, _, err := f.store.FinishRunAndHold(t.Context(), runID, done, run.Finish{Short: "done", Next: "review"},
-		run.WaitPersonApproval, start); err != nil {
+		run.WaitPersonApproval, held); err != nil {
 		t.Fatalf("hold: %v", err)
 	}
 	for _, at := range []time.Time{last.Add(-time.Hour), last} {
@@ -102,5 +103,26 @@ func TestListWorkItems_NamesTheSilentReviewerOfASpentHold(t *testing.T) {
 	items := decodeWorkItems(t, body).Items
 	if len(items) != 1 || items[0].ReviewerSilent != "coderabbitai[bot]" {
 		t.Errorf("items = %+v, want G-1 with reviewerSilent coderabbitai[bot]", items)
+	}
+}
+
+func TestGetWorkItem_NamesNoSilentReviewerOnceTheSpentHoldMovesOnToAMergeHold(t *testing.T) {
+	// Given a session and G-1 held for approval, its reviewer asked its two tries, the last two hours before now, and
+	// its hold then approved into a station held until the PR is merged
+	f := newServer(t)
+	runID := heldForApprovalAskedTwice(t, f, f.clock.now().Add(-2*time.Hour))
+	approved := entry(t, run.KindEvent, run.EventData{Event: run.EventApproved, PR: 12, At: "2026-12-16T10:00:00Z"},
+		f.clock.now().Add(-time.Hour))
+	to := run.Arrival{Station: "merge", Wait: run.WaitStation{WaitFor: run.WaitPRMerged, Next: "end"}}
+	if _, _, _, err := f.store.SettleWait(t.Context(), runID, approved, to, f.clock.now().Add(-time.Hour)); err != nil {
+		t.Fatalf("settle: %v", err)
+	}
+
+	// When getting G-1
+	got := reviewerSilentOfG1(t, f)
+
+	// Then it names no silent reviewer
+	if got != "" {
+		t.Errorf("reviewerSilent = %q, want none", got)
 	}
 }
