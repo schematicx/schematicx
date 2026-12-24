@@ -208,3 +208,64 @@ func TestRead_AcceptsAStationListingReviewPRWithPostsAs(t *testing.T) {
 		t.Errorf("Read error = %v, want none", err)
 	}
 }
+
+func TestRead_AcceptsFreshResumeOrNoContext(t *testing.T) {
+	tests := []struct {
+		name  string
+		front string
+	}{
+		{name: "no context", front: ""},
+		{name: "fresh", front: "context: fresh\n"},
+		{name: "resume", front: "context: resume\n"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given an agent station with the context
+			dir := t.TempDir()
+			writeMinimalFactory(t, dir)
+			writeFile(t, dir, "factories/minimal/stations/answer.md",
+				"---\nstarts_on: { label: ready }\n"+tc.front+"next: end\n---\nA.\n")
+
+			// When reading it
+			_, err := definition.Read(dir)
+			// Then there are no problems
+			if err != nil {
+				t.Errorf("Read error = %v, want none", err)
+			}
+		})
+	}
+}
+
+func TestRead_RefusesAContextOtherThanFreshOrResume(t *testing.T) {
+	tests := []struct {
+		name    string
+		front   string
+		message string
+	}{
+		{name: "a typo", front: "context: resmue\n", message: "context must be fresh or resume, not resmue"},
+		{name: "another case", front: "context: Resume\n", message: "context must be fresh or resume, not Resume"},
+		{name: "an empty context", front: "context: \"\"\n", message: "context must be fresh or resume, not "},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given an agent station with the context
+			dir := t.TempDir()
+			writeMinimalFactory(t, dir)
+			writeFile(t, dir, "factories/minimal/stations/answer.md",
+				"---\nstarts_on: { label: ready }\n"+tc.front+"next: end\n---\nA.\n")
+
+			// When reading it
+			_, err := definition.Read(dir)
+
+			// Then one problem names the station's file, the context key and the allowed values
+			var problems definition.ProblemErrors
+			if !errors.As(err, &problems) {
+				t.Fatalf("Read error = %v, want problems", err)
+			}
+			want := definition.ProblemErrors{{File: "factories/minimal/stations/answer.md", Key: "context", Message: tc.message}}
+			if diff := cmp.Diff(want, problems); diff != "" {
+				t.Errorf("problems mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
