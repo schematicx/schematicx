@@ -49,6 +49,7 @@ func (r *Runner) askReviewersAgain(ctx context.Context, waits []Wait) {
 					continue
 				}
 				asking.Tries, asking.Every = request.Tries, request.Every
+				r.Events.Changed(w.Item.Ref())
 			}
 			switch {
 			case asked && asking.SpentTries():
