@@ -490,6 +490,18 @@ describe("the branches of spawned agents", () => {
     ]);
   });
 
+  it("Given a Review spawned by a Fix with a long task When rendered Then the row's tooltip names the whole spawner", () => {
+    // Given
+    const fix: AgentView = { ...entry("fix", 1, 11, "running"), parent, title: "Round every credit total to whole cents" };
+    const review: AgentView = { ...entry("review", 1, 12, "running"), parent: { station: "fix", number: 1 }, title: "Inner" };
+
+    // When
+    mount(ticket([entry("build", 1, 10, "running"), fix, review]));
+
+    // Then
+    expect(screen.getByTestId("tl-agent-review-1").title).toBe("Open Review · Inner ← Fix · Round every credit total to whole cents");
+  });
+
   it("Given a spawned Fix whose spawner is not listed When rendered Then its row has no elbow and is not stepped in", () => {
     // Given
     const orphan: AgentView = { ...entry("fix", 1, 11, "running"), parent, title: "Orphan" };

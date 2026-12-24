@@ -199,7 +199,10 @@ icon sits one step in per level of the spawn chain, joined by an elbow to the li
 `<station> <task> ← <spawner>`, the task and the spawner in grey; a long task ends in an ellipsis. A spawned agent whose
 `parent` is not in `agents` gets a row of its own on the main line. A spawner's row says `spawned N`, counting every
 agent whose `parent` it is, queued ones included. A failed spawned agent's duration reads `31m · failed`. The count
-beside "Timeline" counts the work item's own agents only, not spawned ones nor the Done row.
+beside "Timeline" counts the work item's own agents only, not spawned ones nor the Done row. A Timeline of more than 8
+rows folds its middle behind a button, but never between a spawner and the agents it spawned, so a big first group makes
+the top part longer; nothing folds when nothing would be hidden. The button says what it hides, `2 more visits · 6
+spawned` or `1 more visit`, counting the work item's own agents as visits and every spawned agent as spawned.
 
 `GET /api/work-items/{id}` answers the work item with:
 

@@ -116,7 +116,7 @@ export function Timeline({ workItem, stations, expanded, onExpand, onOpenStation
 
   const item = (row: TimelineRow, rail: RailEnds) => {
     const failed = row.pastFailure || (row.state === "failed" && row.spawned);
-    const title = cleanText(row.label);
+    const title = cleanText(row.from === undefined ? row.label : `${row.label} ← ${row.from}`);
     const kind = row.pastFailure ? "pastfail" : ICON_CLASS[row.state];
     return (
       <button
