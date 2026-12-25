@@ -385,8 +385,9 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, pr *store
 // while the hold's reviewer was asked its tries without a verdict on the PR's head, done or failed;
 // elapsedSeconds only when running; askingStation while a spawned agent waits for the person; replied while its run's
 // reply is pending), its factory key and its pull request as pr {number, url, merged} when it has one, merged true only
-// when the PR's merge is recorded, and again as pullRequests [{number, url, title, merged, spec, additions, deletions}],
-// with spec false, additions and deletions absent until GitHub gave them, and the list absent without a PR; failReason when it failed, agentNumber of its current station's agent (2 for the
+// when the PR's merge is recorded, and again as pullRequests [{number, url, title, merged, spec, additions, deletions,
+// reviews}], with spec false, additions and deletions absent until GitHub gave them, reviews [{login, name, kind,
+// state, avatar, at}] absent until read or without reviewers, and the list absent without a PR; failReason when it failed, agentNumber of its current station's agent (2 for the
 // second agent there) and spawnStations with the station of each spawn of that agent that has not ended; with the
 // repositories, the factory and trigger labels and whether GitHub can be read.
 func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
@@ -488,6 +489,18 @@ type pullRequestWire struct {
 	Spec      bool   `json:"spec"`
 	Additions *int   `json:"additions,omitempty"`
 	Deletions *int   `json:"deletions,omitempty"`
+	// Reviews are the PR's reviewers as GitHub last gave them, absent until read and when there are none.
+	Reviews []pullRequestReviewWire `json:"reviews,omitempty"`
+}
+
+// pullRequestReviewWire is one reviewer of a PR; at is ms since the epoch of the deciding review, absent for a request.
+type pullRequestReviewWire struct {
+	Login  string `json:"login"`
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	State  string `json:"state"`
+	Avatar string `json:"avatar,omitempty"`
+	At     *int64 `json:"at,omitempty"`
 }
 
 func toPullRequestsWire(pr *store.PullRequest) []pullRequestWire {
@@ -496,14 +509,31 @@ func toPullRequestsWire(pr *store.PullRequest) []pullRequestWire {
 	}
 	return []pullRequestWire{{
 		Number: pr.Number, URL: pr.URL, Title: pr.Title, Merged: pr.Merged, Additions: pr.Additions,
-		Deletions: pr.Deletions,
+		Deletions: pr.Deletions, Reviews: toPullRequestReviewsWire(pr.Reviews),
 	}}
+}
+
+func toPullRequestReviewsWire(reviews []run.PullRequestReview) []pullRequestReviewWire {
+	if len(reviews) == 0 {
+		return nil
+	}
+	out := make([]pullRequestReviewWire, 0, len(reviews))
+	for _, rv := range reviews {
+		entry := pullRequestReviewWire{Login: rv.Login, Name: rv.Name, Kind: rv.Kind, State: rv.State, Avatar: rv.Avatar}
+		if !rv.At.IsZero() {
+			at := rv.At.UnixMilli()
+			entry.At = &at
+		}
+		out = append(out, entry)
+	}
+	return out
 }
 
 // getWorkItem handles GET /api/work-items/{id}, where id is a reference such as G-12 in either letter case: the work
 // item at the state of its latest run, its change count, that run with its entries, its agents, one per visit to a
 // station, oldest first, each at the state of its latest run (running, waiting for the person, done or failed), and its
-// PR when one is stored, as pr and as pullRequests [{number, url, title, merged, spec, additions, deletions}]. A
+// PR when one is stored, as pr and as pullRequests [{number, url, title, merged, spec, additions, deletions,
+// reviews}], reviews being [{login, name, kind, state, avatar, at}] as the last wait check or merge read them. A
 // spawned agent carries its parent, the agent that spawned it, and its title, and shows queued until it starts.
 // askingStation and askingAgent name a spawned agent waiting for the person. reviewerSilent is the reviewer's login
 // while the hold's reviewer was asked its tries without a verdict on the head. waitingOnSpawns counts the spawns the

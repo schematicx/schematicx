@@ -925,3 +925,55 @@ func TestSetRunSession_KeepsTheFirstSessionOfTheRun(t *testing.T) {
 		t.Errorf("session = %q, want session-1", got)
 	}
 }
+
+func TestSetPullRequestReviews_KeepsTheReviewersForTheDetailAndTheList(t *testing.T) {
+	// Given G-1 with a run whose work item has PR #12
+	s := openRunStore(t)
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if err := s.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
+		t.Fatalf("set PR: %v", err)
+	}
+
+	// When recording an approval by bob and an open request of the app coderabbitai
+	reviews := []run.PullRequestReview{
+		{
+			Login: "bob", Name: "bob", Kind: run.ReviewerPerson, State: run.ReviewApproved,
+			Avatar: "https://avatars.example.com/b", At: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC),
+		},
+		{Login: "coderabbitai[bot]", Name: "coderabbitai", Kind: run.ReviewerApp, State: run.ReviewRequested},
+	}
+	if err := s.SetPullRequestReviews(t.Context(), runID, reviews); err != nil {
+		t.Fatalf("set PR reviews: %v", err)
+	}
+
+	// Then both G-1's detail and the work item list carry the two reviewers as recorded
+	if diff := cmp.Diff(reviews, detail(t, s).PR.Reviews); diff != "" {
+		t.Errorf("detail's reviews (-want +got):\n%s", diff)
+	}
+	items, err := s.ListWorkItemsWithRuns(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].PR == nil {
+		t.Fatalf("items = %+v, want G-1 with its PR", items)
+	}
+	if diff := cmp.Diff(reviews, items[0].PR.Reviews); diff != "" {
+		t.Errorf("list's reviews (-want +got):\n%s", diff)
+	}
+}
+
+func TestSetPullRequestReviews_IsNotFoundForAnUnknownRun(t *testing.T) {
+	// Given a store without runs
+	s := openRunStore(t)
+
+	// When recording reviews for run 99
+	err := s.SetPullRequestReviews(t.Context(), 99, nil)
+
+	// Then it is ErrNotFound
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("err = %v, want ErrNotFound", err)
+	}
+}

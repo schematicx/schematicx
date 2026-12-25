@@ -599,6 +599,25 @@ func (s *Store) SetPullRequestDetails(ctx context.Context, runID int64, title st
 	return nil
 }
 
+// SetPullRequestReviews records reviews as run runID's work item's pull request's reviewers as GitHub last gave them,
+// replacing the ones stored. An unknown run answers ErrNotFound.
+func (s *Store) SetPullRequestReviews(ctx context.Context, runID int64, reviews []run.PullRequestReview) error {
+	text, err := marshalPullRequestReviews(reviews)
+	if err == nil {
+		var n int64
+		n, err = New(s.writer).SetWorkItemPullRequestReviewsForRun(ctx, SetWorkItemPullRequestReviewsForRunParams{
+			Reviews: sql.NullString{String: text, Valid: true}, RunID: runID,
+		})
+		if err == nil && n == 0 {
+			err = ErrNotFound
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("set PR reviews of run %d: %w", runID, err)
+	}
+	return nil
+}
+
 // PullRequest returns the number and URL of run runID's work item's pull request, 0 and "" when it has none; an
 // unknown run answers ErrNotFound.
 func (s *Store) PullRequest(ctx context.Context, runID int64) (number int, url string, err error) {

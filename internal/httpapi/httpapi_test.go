@@ -636,13 +636,14 @@ type workItemWire struct {
 }
 
 type pullRequestWire struct {
-	Number    int    `json:"number"`
-	URL       string `json:"url"`
-	Title     string `json:"title"`
-	Merged    bool   `json:"merged"`
-	Spec      bool   `json:"spec"`
-	Additions *int   `json:"additions,omitempty"`
-	Deletions *int   `json:"deletions,omitempty"`
+	Number    int              `json:"number"`
+	URL       string           `json:"url"`
+	Title     string           `json:"title"`
+	Merged    bool             `json:"merged"`
+	Spec      bool             `json:"spec"`
+	Additions *int             `json:"additions,omitempty"`
+	Deletions *int             `json:"deletions,omitempty"`
+	Reviews   []map[string]any `json:"reviews,omitempty"`
 }
 
 type gitHubError struct {

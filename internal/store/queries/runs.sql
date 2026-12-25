@@ -181,6 +181,10 @@ UPDATE work_items SET pr_title = sqlc.arg(title),
     pr_deletions = COALESCE(sqlc.narg(deletions), pr_deletions)
 WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id));
 
+-- name: SetWorkItemPullRequestReviewsForRun :execrows
+UPDATE work_items SET pr_reviews = sqlc.arg(reviews)
+WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id));
+
 -- name: WorkItemPullRequestForRun :one
 SELECT work_items.pr_number, work_items.pr_url FROM work_items
 JOIN runs ON runs.work_item_id = work_items.id
