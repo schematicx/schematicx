@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/workitem"
@@ -34,7 +36,7 @@ type WorkItemDetail struct {
 }
 
 // PullRequest is the number and URL of a work item's pull request, and whether its size was recorded at its merge,
-// with its title and added and deleted lines as GitHub last gave them: "" and nil until known.
+// with its title, added and deleted lines and reviewers as GitHub last gave them: "", nil and nil until known.
 type PullRequest struct {
 	Number    int
 	URL       string
@@ -42,16 +44,73 @@ type PullRequest struct {
 	Title     string
 	Additions *int
 	Deletions *int
+	Reviews   []run.PullRequestReview
 }
 
-func workItemPullRequest(row WorkItem, merged bool) *PullRequest {
+func workItemPullRequest(row WorkItem, merged bool) (*PullRequest, error) {
 	if !row.PrNumber.Valid {
-		return nil
+		return nil, nil
+	}
+	reviews, err := unmarshalPullRequestReviews(row.PrReviews)
+	if err != nil {
+		return nil, err
 	}
 	return &PullRequest{
 		Number: int(row.PrNumber.Int64), URL: row.PrUrl.String, Merged: merged, Title: row.PrTitle.String,
-		Additions: nullInt(row.PrAdditions), Deletions: nullInt(row.PrDeletions),
+		Additions: nullInt(row.PrAdditions), Deletions: nullInt(row.PrDeletions), Reviews: reviews,
+	}, nil
+}
+
+// pullRequestReviewJSON is a run.PullRequestReview as pr_reviews stores it, at as UTC RFC 3339 text.
+type pullRequestReviewJSON struct {
+	Login  string `json:"login"`
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	State  string `json:"state"`
+	Avatar string `json:"avatar,omitempty"`
+	At     string `json:"at,omitempty"`
+}
+
+func marshalPullRequestReviews(reviews []run.PullRequestReview) (string, error) {
+	stored := make([]pullRequestReviewJSON, 0, len(reviews))
+	for _, rv := range reviews {
+		entry := pullRequestReviewJSON{Login: rv.Login, Name: rv.Name, Kind: rv.Kind, State: rv.State, Avatar: rv.Avatar}
+		if !rv.At.IsZero() {
+			entry.At = rv.At.UTC().Format(time.RFC3339Nano)
+		}
+		stored = append(stored, entry)
 	}
+	text, err := json.Marshal(stored)
+	if err != nil {
+		return "", fmt.Errorf("encode PR reviews: %w", err)
+	}
+	return string(text), nil
+}
+
+// unmarshalPullRequestReviews reads pr_reviews, nil when it was never written.
+func unmarshalPullRequestReviews(text sql.NullString) ([]run.PullRequestReview, error) {
+	if !text.Valid {
+		return nil, nil
+	}
+	var stored []pullRequestReviewJSON
+	if err := json.Unmarshal([]byte(text.String), &stored); err != nil {
+		return nil, fmt.Errorf("decode PR reviews: %w", err)
+	}
+	reviews := make([]run.PullRequestReview, 0, len(stored))
+	for _, entry := range stored {
+		rv := run.PullRequestReview{
+			Login: entry.Login, Name: entry.Name, Kind: entry.Kind, State: entry.State, Avatar: entry.Avatar,
+		}
+		if entry.At != "" {
+			at, err := time.Parse(time.RFC3339Nano, entry.At)
+			if err != nil {
+				return nil, fmt.Errorf("decode PR reviews: time of %s: %w", entry.Login, err)
+			}
+			rv.At = at
+		}
+		reviews = append(reviews, rv)
+	}
+	return reviews, nil
 }
 
 func nullInt(n sql.NullInt64) *int {
@@ -90,7 +149,9 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 		if err != nil {
 			return WorkItemDetail{}, fmt.Errorf("read work item %s: merged: %w", ref, err)
 		}
-		detail.PR = workItemPullRequest(row, merged)
+		if detail.PR, err = workItemPullRequest(row, merged); err != nil {
+			return WorkItemDetail{}, fmt.Errorf("read work item %s: %w", ref, err)
+		}
 	}
 	if row.WaitFor != "" && row.WaitRunID.Valid {
 		askings, err := reviewAskings(ctx, q, []int64{row.WaitRunID.Int64})

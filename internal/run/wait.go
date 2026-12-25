@@ -125,9 +125,11 @@ func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.Revi
 		log.Error("read PR of a waiting work item", "err", err)
 		return EventData{}, nil, false
 	}
-	if err := r.Store.SetPullRequestDetails(ctx, w.RunID, pr.Title, pr.Additions, pr.Deletions); err != nil {
-		log.Error("record the title and size of a waiting work item's PR", "err", err)
-	} else {
+	detailsErr := r.Store.SetPullRequestDetails(ctx, w.RunID, pr.Title, pr.Additions, pr.Deletions)
+	if detailsErr != nil {
+		log.Error("record the title and size of a waiting work item's PR", "err", detailsErr)
+	}
+	if reviewsStored := r.recordReviews(ctx, ctx, w.RunID, w.Item.Repo, pr, log); detailsErr == nil || reviewsStored {
 		r.Events.Changed(w.Item.Ref())
 	}
 	if pr.Merged && w.WaitFor != WaitPersonReply {

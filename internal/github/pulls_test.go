@@ -859,3 +859,62 @@ func TestFindPullRequest_AnswersNoChangedLinesWhenGitHubsListLeavesThemOut(t *te
 		t.Errorf("PR (-want +got):\n%s", diff)
 	}
 }
+
+func TestPullRequest_AnswersTheAuthorAndTheRequestedUsersWithoutTeams(t *testing.T) {
+	// Given a fake GitHub with PR #12 opened by alice, asking bob and the app coderabbitai for a review, and a team
+	fake := &pullGitHub{answer: `{"number":12,` +
+		`"user":{"login":"alice","avatar_url":"https://avatars.example.com/a","type":"User"},` +
+		`"requested_reviewers":[{"login":"bob","avatar_url":"https://avatars.example.com/b","type":"User"},` +
+		`{"login":"coderabbitai[bot]","avatar_url":"https://avatars.example.com/c","type":"Bot"}],` +
+		`"requested_teams":[{"slug":"core"}]}`}
+	client := newPullClient(t, fake)
+
+	// When reading PR #12
+	pr, err := client.PullRequest(t.Context(), "acme/widgets", 12)
+	// Then the author and both requested users come with their avatars, the app as a bot, and no team
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := github.PullRequest{
+		Number: 12,
+		Author: github.User{Login: "alice", AvatarURL: "https://avatars.example.com/a"},
+		RequestedReviewers: []github.User{
+			{Login: "bob", AvatarURL: "https://avatars.example.com/b"},
+			{Login: "coderabbitai[bot]", AvatarURL: "https://avatars.example.com/c", IsBot: true},
+		},
+	}
+	if diff := cmp.Diff(want, pr); diff != "" {
+		t.Errorf("PR (-want +got):\n%s", diff)
+	}
+}
+
+func TestReviews_AnswersEachAuthorsAvatarAndWhetherItIsABot(t *testing.T) {
+	// Given a fake GitHub with a review of PR #12 by alice and one by the app coderabbitai
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /repos/acme/widgets/pulls/12/reviews", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[` +
+			`{"user":{"login":"alice","avatar_url":"https://avatars.example.com/a","type":"User"},"state":"APPROVED"},` +
+			`{"user":{"login":"coderabbitai[bot]","avatar_url":"https://avatars.example.com/c","type":"Bot"},` +
+			`"state":"COMMENTED"}]`))
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When reading the reviews of PR #12
+	reviews, err := client.Reviews(t.Context(), "acme/widgets", 12)
+	// Then each review carries its author's avatar, and the app's says it is a bot
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []github.Review{
+		{Author: "alice", AuthorAvatarURL: "https://avatars.example.com/a", State: "APPROVED"},
+		{
+			Author: "coderabbitai[bot]", AuthorAvatarURL: "https://avatars.example.com/c", AuthorIsBot: true,
+			State: "COMMENTED",
+		},
+	}
+	if diff := cmp.Diff(want, reviews); diff != "" {
+		t.Errorf("reviews (-want +got):\n%s", diff)
+	}
+}
