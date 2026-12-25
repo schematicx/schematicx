@@ -120,6 +120,17 @@ Inputs: `ref`, `reason`, and optional `station` and `number` to name a spawned a
 run is stopped. The agent's processes are killed and the run ends as failed with the connection's name and reason. It
 can be retried.
 
+#### `pause`
+
+Input: `reason`. Pauses the factory: agents already running finish, with the agents they spawn, but no queued run
+starts until `resume`. Answers `paused`, `since` and `reason`. Calling it on a paused factory answers an error naming the
+pause, which stays as it was. A restart ends the pause.
+
+#### `resume`
+
+Input: `reason`. Ends the pause, so the work it held starts at once. Calling it on a factory that is not paused answers
+an error.
+
 #### `refresh_issue`
 
 Inputs: `ref` and `reason`. Rereads the issue's title and body from GitHub and keeps them for the work item's next run,

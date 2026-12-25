@@ -20,6 +20,8 @@ export const ALLOW_TOOLS: AllowTool[] = [
   { name: "retry", group: "write", what: "Starts a failed run again at the same station, as the Retry button does." },
   { name: "reply", group: "write", what: "Answers an agent that is waiting or stuck, as you would in its chat." },
   { name: "stop_run", group: "write", what: "Stops a run that is going. The work item waits at that station." },
+  { name: "pause", group: "write", what: "Pauses the factory: running agents finish, but no queued run starts until resume." },
+  { name: "resume", group: "write", what: "Resumes a paused factory, so the work it held starts." },
   { name: "refresh_issue", group: "write", what: "Reads the issue from GitHub again and updates the work item's title and text." },
   { name: "end_work_item", group: "override", what: "Moves the work item to End, as a run finishing toward End does.", only: "Only when its PR is merged or its issue is closed, and none of its runs is queued, running or waiting." },
   { name: "grant_review_round", group: "override", what: "Lets a review go one more round after it hit its limit.", only: "One more review round past the limit." },

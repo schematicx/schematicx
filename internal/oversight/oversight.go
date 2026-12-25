@@ -35,7 +35,7 @@ type Store interface {
 }
 
 // Runner retries work items, rereads their issues, replies to waiting agents, stops running runs, ends work items,
-// grants review rounds and accepts PR heads as reviewed; *run.Runner is one.
+// grants review rounds, accepts PR heads as reviewed, and pauses and resumes the factory; *run.Runner is one.
 // Each method that takes a history adds it, when not nil, to the work item's history in the same change as its action.
 type Runner interface {
 	// Retry queues a new run of a work item whose latest run failed, with note for its agent; any other answers
@@ -66,6 +66,13 @@ type Runner interface {
 	// store.ErrNotFound.
 	AcceptHead(ctx context.Context, letter string, number int, history *workitem.HistoryEntry) (run.AcceptedHead,
 		error)
+	// Pause holds the factory's queued work from at on, for reason given by connection, while running agents finish; a
+	// paused factory answers run.ErrAlreadyPaused.
+	Pause(at time.Time, connection, reason string) error
+	// Resume ends the pause so held work starts; a factory that is not paused answers run.ErrNotPaused.
+	Resume() error
+	// Paused answers the factory's pause and true while it is paused.
+	Paused() (run.Pause, bool)
 }
 
 // Pulls reads a pull request and the checks on a commit from GitHub; *github.Client is one.
@@ -110,6 +117,8 @@ var catalogue = []Tool{
 	{Name: "retry", Description: retryDescription, InputSchema: retrySchema, Writes: true, write: callRetry},
 	{Name: "reply", Description: replyDescription, InputSchema: replySchema, Writes: true, write: callReply},
 	{Name: "stop_run", Description: stopRunDescription, InputSchema: stopRunSchema, Writes: true, write: callStopRun},
+	{Name: "pause", Description: pauseDescription, InputSchema: pauseSchema, Writes: true, write: callPause},
+	{Name: "resume", Description: resumeDescription, InputSchema: pauseSchema, Writes: true, write: callResume},
 	{
 		Name: "refresh_issue", Description: refreshIssueDescription, InputSchema: refreshIssueSchema, Writes: true,
 		write: callRefreshIssue,

@@ -464,3 +464,68 @@ func TestMCP_ToolsListOffersCommentPROnlyAtAStationThatListsIt(t *testing.T) {
 		})
 	}
 }
+
+// listedTools answers the names tools/list gives the connection whose bearer token is bearer.
+func listedTools(c oauthClient, bearer string) []string {
+	c.t.Helper()
+	reply := c.postMCP("/mcp", bearer, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	var rpc rpcReply
+	reply.decode(c.t, &rpc)
+	var list struct {
+		Tools []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(rpc.Result, &list); err != nil {
+		c.t.Fatalf("tools/list = %s: %v", reply.body, err)
+	}
+	var names []string
+	for _, tool := range list.Tools {
+		names = append(names, tool.Name)
+	}
+	return names
+}
+
+func TestFactoryMCP_PausesTheRunnerForAConnectionGivenPause(t *testing.T) {
+	// Given a connection named "My laptop" given pause
+	c := newOAuthServer(t)
+	token := c.connectWith([]string{"pause"})
+
+	// When it lists its tools and calls pause
+	listed := listedTools(c, token)
+	result := c.callWith(token, "pause", `{"reason":"Updating the factory"}`)
+
+	// Then pause is listed, the call succeeds, and the runner is paused by the connection for the reason
+	if diff := cmp.Diff([]string{"pause"}, listed); diff != "" {
+		t.Errorf("tools/list (-want +got):\n%s", diff)
+	}
+	if result.IsError {
+		t.Fatalf("pause = error %q", result.Content[0].Text)
+	}
+	got, paused := c.f.runner.Paused()
+	if diff := cmp.Diff(run.Pause{Since: start, Connection: "My laptop", Reason: "Updating the factory"}, got); !paused ||
+		diff != "" {
+		t.Errorf("pause (paused %v) (-want +got):\n%s", paused, diff)
+	}
+}
+
+func TestFactoryMCP_RefusesPauseToAConnectionNotGivenIt(t *testing.T) {
+	// Given a connection given only retry
+	c := newOAuthServer(t)
+	token := c.connectWith([]string{"retry"})
+
+	// When it lists its tools and calls pause
+	listed := listedTools(c, token)
+	result := c.callWith(token, "pause", `{"reason":"Updating the factory"}`)
+
+	// Then pause is not listed, the call answers an error, and the runner is not paused
+	if diff := cmp.Diff([]string{"retry"}, listed); diff != "" {
+		t.Errorf("tools/list (-want +got):\n%s", diff)
+	}
+	if !result.IsError {
+		t.Errorf("pause = %q, want an error", result.Content[0].Text)
+	}
+	if _, paused := c.f.runner.Paused(); paused {
+		t.Error("the runner is paused, want not paused")
+	}
+}
