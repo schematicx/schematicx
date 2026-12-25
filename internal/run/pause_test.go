@@ -1,6 +1,7 @@
 package run_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/store"
 )
 
 // pauseGate is a pair of fifos a claude script uses to say it started and wait until the test lets it go on.
@@ -43,7 +45,7 @@ func runOncePausedMidway(t *testing.T, f fixture, gate pauseGate) error {
 	if _, err := os.ReadFile(gate.started); err != nil {
 		t.Fatalf("wait for the agent: %v", err)
 	}
-	if err := f.runner.Pause(now, "ops", "updating"); err != nil {
+	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
 		t.Fatalf("Pause: %v", err)
 	}
 	if err := os.WriteFile(gate.proceed, []byte("go\n"), 0o600); err != nil {
@@ -54,7 +56,7 @@ func runOncePausedMidway(t *testing.T, f fixture, gate pauseGate) error {
 
 func resume(t *testing.T, f fixture) {
 	t.Helper()
-	if err := f.runner.Resume(); err != nil {
+	if err := f.runner.Resume(t.Context(), now, "ops", "updated"); err != nil {
 		t.Fatalf("Resume: %v", err)
 	}
 }
@@ -138,7 +140,7 @@ func TestPause_HoldsARetriedWorkItemUntilResume(t *testing.T) {
 	f := newFixture(t, "")
 	failFirstClaude(t)
 	runOnce(t, f.runner)
-	if err := f.runner.Pause(now, "ops", "updating"); err != nil {
+	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
 		t.Fatalf("Pause: %v", err)
 	}
 
@@ -169,7 +171,7 @@ func TestPause_HoldsAReplyToAMainLineAgentUntilResume(t *testing.T) {
 	withAskPerson(f)
 	resumableClaude(t, "finish_ok")
 	parkG1(t, f)
-	if err := f.runner.Pause(now, "ops", "updating"); err != nil {
+	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
 		t.Fatalf("Pause: %v", err)
 	}
 
@@ -194,39 +196,155 @@ func TestPause_HoldsAReplyToAMainLineAgentUntilResume(t *testing.T) {
 	}
 }
 
+// factoryEvents lists every factory event stored, newest first.
+func factoryEvents(t *testing.T, s *store.Store) []run.FactoryEvent {
+	t.Helper()
+	events, _, err := s.FactoryEvents(t.Context(), nil, 100)
+	if err != nil {
+		t.Fatalf("FactoryEvents: %v", err)
+	}
+	return events
+}
+
 func TestPause_RefusesASecondPauseAndKeepsTheFirst(t *testing.T) {
 	// Given a runner paused by ops for updating
-	r := &run.Runner{}
-	if err := r.Pause(now, "ops", "updating"); err != nil {
+	f := newFixture(t, "")
+	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
 		t.Fatalf("Pause: %v", err)
 	}
 
 	// When pausing again
-	err := r.Pause(now.Add(time.Hour), "other", "again")
+	err := f.runner.Pause(t.Context(), now.Add(time.Hour), "other", "again")
 
 	// Then it answers ErrAlreadyPaused and the first pause stays
 	if !errors.Is(err, run.ErrAlreadyPaused) {
 		t.Errorf("Pause = %v, want ErrAlreadyPaused", err)
 	}
-	got, paused := r.Paused()
+	got, paused := f.runner.Paused()
 	if diff := cmp.Diff(run.Pause{Since: now.UTC(), Connection: "ops", Reason: "updating"}, got); !paused || diff != "" {
 		t.Errorf("pause (paused %v) (-want +got):\n%s", paused, diff)
 	}
 }
 
-func TestResume_RefusesARunnerThatIsNotPaused(t *testing.T) {
+func TestPause_StoresAPausedEventWithTheConnectionAndReason(t *testing.T) {
 	// Given a runner that is not paused
-	r := &run.Runner{}
+	f := newFixture(t, "")
+
+	// When ops pauses it for updating
+	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+
+	// Then one paused event by ops for updating is stored
+	want := []run.FactoryEvent{{At: now.UTC(), Kind: run.FactoryPaused, Connection: "ops", Reason: "updating"}}
+	if diff := cmp.Diff(want, factoryEvents(t, f.store)); diff != "" {
+		t.Errorf("factory events (-want +got):\n%s", diff)
+	}
+}
+
+func TestPause_ARefusedPauseStoresNoEvent(t *testing.T) {
+	// Given a runner paused by ops for updating
+	f := newFixture(t, "")
+	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+
+	// When pausing again
+	_ = f.runner.Pause(t.Context(), now.Add(time.Hour), "other", "again")
+
+	// Then only the first paused event is stored
+	want := []run.FactoryEvent{{At: now.UTC(), Kind: run.FactoryPaused, Connection: "ops", Reason: "updating"}}
+	if diff := cmp.Diff(want, factoryEvents(t, f.store)); diff != "" {
+		t.Errorf("factory events (-want +got):\n%s", diff)
+	}
+}
+
+func TestPause_AFailingStoreLeavesTheFactoryNotPaused(t *testing.T) {
+	// Given a runner whose store fails to add a factory event
+	failure := errors.New("disk full")
+	f := newFaultFixture(t, func(fs *faultStore) {
+		fs.addFactoryEvent = func(context.Context, run.FactoryEvent) error { return failure }
+	})
+
+	// When pausing it
+	err := f.runner.Pause(t.Context(), now, "ops", "updating")
+
+	// Then it answers the store's error and the runner is not paused
+	if !errors.Is(err, failure) {
+		t.Errorf("Pause = %v, want %v", err, failure)
+	}
+	if _, paused := f.runner.Paused(); paused {
+		t.Error("the runner is paused, want not paused")
+	}
+}
+
+func TestResume_StoresAResumedEventWithTheConnectionAndReason(t *testing.T) {
+	// Given a runner paused by ops
+	f := newFixture(t, "")
+	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+
+	// When laptop resumes it an hour later
+	if err := f.runner.Resume(t.Context(), now.Add(time.Hour), "laptop", "updated"); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+
+	// Then a resumed event by laptop is stored after the paused one
+	want := []run.FactoryEvent{
+		{At: now.Add(time.Hour).UTC(), Kind: run.FactoryResumed, Connection: "laptop", Reason: "updated"},
+		{At: now.UTC(), Kind: run.FactoryPaused, Connection: "ops", Reason: "updating"},
+	}
+	if diff := cmp.Diff(want, factoryEvents(t, f.store)); diff != "" {
+		t.Errorf("factory events (-want +got):\n%s", diff)
+	}
+}
+
+func TestResume_RefusesARunnerThatIsNotPausedAndStoresNoEvent(t *testing.T) {
+	// Given a runner that is not paused
+	f := newFixture(t, "")
 
 	// When resuming
-	err := r.Resume()
+	err := f.runner.Resume(t.Context(), now, "ops", "updated")
 
-	// Then it answers ErrNotPaused and the runner stays not paused
+	// Then it answers ErrNotPaused, the runner stays not paused and no event is stored
 	if !errors.Is(err, run.ErrNotPaused) {
 		t.Errorf("Resume = %v, want ErrNotPaused", err)
 	}
-	if _, paused := r.Paused(); paused {
+	if _, paused := f.runner.Paused(); paused {
 		t.Error("the runner is paused, want not paused")
+	}
+	if events := factoryEvents(t, f.store); len(events) != 0 {
+		t.Errorf("factory events = %+v, want none", events)
+	}
+}
+
+func TestResume_AFailingStoreKeepsThePause(t *testing.T) {
+	// Given a runner paused by ops whose store then fails to add a factory event
+	failure := errors.New("disk full")
+	failing := false
+	f := newFaultFixture(t, func(fs *faultStore) {
+		fs.addFactoryEvent = func(ctx context.Context, e run.FactoryEvent) error {
+			if failing {
+				return failure
+			}
+			return fs.Store.AddFactoryEvent(ctx, e)
+		}
+	})
+	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+	failing = true
+
+	// When resuming it
+	err := f.runner.Resume(t.Context(), now.Add(time.Hour), "ops", "updated")
+
+	// Then it answers the store's error and the pause stays
+	if !errors.Is(err, failure) {
+		t.Errorf("Resume = %v, want %v", err, failure)
+	}
+	if _, paused := f.runner.Paused(); !paused {
+		t.Error("the runner is not paused, want the pause kept")
 	}
 }
 

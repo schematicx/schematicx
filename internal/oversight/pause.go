@@ -19,7 +19,7 @@ const resumeDescription = "Resume a paused factory: the work held by the pause s
 var pauseSchema = json.RawMessage(`{"type":"object","properties":{` + reasonSchema +
 	`},"required":["reason"],"additionalProperties":false}`)
 
-func callPause(_ context.Context, o *Oversight, _ string, history *workitem.HistoryEntry,
+func callPause(ctx context.Context, o *Oversight, _ string, history *workitem.HistoryEntry,
 	args json.RawMessage,
 ) (run.ToolResult, error) {
 	var in struct {
@@ -28,7 +28,7 @@ func callPause(_ context.Context, o *Oversight, _ string, history *workitem.Hist
 	if err := decodeArgs(args, &in); err != nil {
 		return toolError("pause takes reason as a string: %v", err), nil
 	}
-	err := o.runner.Pause(history.At, history.Connection, history.Reason)
+	err := o.runner.Pause(ctx, history.At, history.Connection, history.Reason)
 	if errors.Is(err, run.ErrAlreadyPaused) {
 		if p, ok := o.runner.Paused(); ok {
 			return toolError("The factory is already paused since %s by %s: %s.", p.Since.UTC().Format(time.RFC3339),
@@ -44,7 +44,7 @@ func callPause(_ context.Context, o *Oversight, _ string, history *workitem.Hist
 	})
 }
 
-func callResume(_ context.Context, o *Oversight, _ string, history *workitem.HistoryEntry,
+func callResume(ctx context.Context, o *Oversight, _ string, history *workitem.HistoryEntry,
 	args json.RawMessage,
 ) (run.ToolResult, error) {
 	var in struct {
@@ -54,7 +54,7 @@ func callResume(_ context.Context, o *Oversight, _ string, history *workitem.His
 		return toolError("resume takes reason as a string: %v", err), nil
 	}
 	p, _ := o.runner.Paused()
-	err := o.runner.Resume()
+	err := o.runner.Resume(ctx, history.At, history.Connection, history.Reason)
 	if errors.Is(err, run.ErrNotPaused) {
 		return toolError("The factory is not paused."), nil
 	}

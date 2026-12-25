@@ -102,7 +102,9 @@ summary it finished with, why it failed, or the question it waits on.
 #### `activity`
 
 Inputs, both optional: `since` (RFC 3339) and `limit` (50 when left out). What happened lately across every floor,
-newest first: moves, failures, questions, waits and merges. `more` is true when older events were cut.
+newest first: moves, failures, questions, waits and merges, and each pause and resume of the factory. A pause or
+resume has kind `paused` or `resumed`, an empty `ref` and `floor`, and text such as "paused via `<name>`: `<reason>`",
+where `<name>` is the connection's name. `more` is true when older events were cut.
 
 ### Write tools
 

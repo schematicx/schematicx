@@ -50,7 +50,7 @@ func pauseTools(runner *run.Runner, at time.Time) oversight.ToolSet {
 
 func TestPauseTool_PausesTheFactoryAndAnswersSinceAndReason(t *testing.T) {
 	// Given a runner that is not paused
-	runner := &run.Runner{}
+	runner := storedRunner(t)
 	at := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
 
 	// When pause is called by ops
@@ -69,9 +69,9 @@ func TestPauseTool_PausesTheFactoryAndAnswersSinceAndReason(t *testing.T) {
 
 func TestPauseTool_RefusesAPausedFactoryAndKeepsItsPause(t *testing.T) {
 	// Given a runner paused by ops for updating
-	runner := &run.Runner{}
+	runner := storedRunner(t)
 	at := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
-	if err := runner.Pause(at, "ops", "updating"); err != nil {
+	if err := runner.Pause(t.Context(), at, "ops", "updating"); err != nil {
 		t.Fatalf("Pause: %v", err)
 	}
 
@@ -92,7 +92,7 @@ func TestPauseTool_RefusesAPausedFactoryAndKeepsItsPause(t *testing.T) {
 
 func TestResumeTool_RefusesAFactoryThatIsNotPaused(t *testing.T) {
 	// Given a runner that is not paused
-	runner := &run.Runner{}
+	runner := storedRunner(t)
 
 	// When resume is called
 	result, err := pauseTools(runner, time.Now()).Call(t.Context(), "resume", json.RawMessage(`{"reason":"done"}`))
@@ -108,9 +108,9 @@ func TestResumeTool_RefusesAFactoryThatIsNotPaused(t *testing.T) {
 
 func TestResumeTool_EndsThePause(t *testing.T) {
 	// Given a runner paused by ops
-	runner := &run.Runner{}
+	runner := storedRunner(t)
 	at := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
-	if err := runner.Pause(at, "ops", "updating"); err != nil {
+	if err := runner.Pause(t.Context(), at, "ops", "updating"); err != nil {
 		t.Fatalf("Pause: %v", err)
 	}
 
@@ -130,7 +130,7 @@ func TestResumeTool_EndsThePause(t *testing.T) {
 
 func TestPauseTool_RefusesACallWithoutAReason(t *testing.T) {
 	// Given a runner that is not paused
-	runner := &run.Runner{}
+	runner := storedRunner(t)
 
 	// When pause is called without a reason
 	result, err := pauseTools(runner, time.Now()).Call(t.Context(), "pause", json.RawMessage(`{}`))

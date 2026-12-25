@@ -24,6 +24,14 @@ type faultStore struct {
 	listCollectableSpawners func(ctx context.Context) ([]run.WaitingSpawner, error)
 	setReadHead             func(ctx context.Context, runID int64, head string) error
 	keepRunReview           func(ctx context.Context, runID int64, review run.PostedReview, e run.Entry) (int64, error)
+	addFactoryEvent         func(ctx context.Context, e run.FactoryEvent) error
+}
+
+func (f *faultStore) AddFactoryEvent(ctx context.Context, e run.FactoryEvent) error {
+	if f.addFactoryEvent != nil {
+		return f.addFactoryEvent(ctx, e)
+	}
+	return f.Store.AddFactoryEvent(ctx, e)
 }
 
 func (f *faultStore) KeepRunReview(ctx context.Context, runID int64, review run.PostedReview, e run.Entry) (int64,

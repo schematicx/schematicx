@@ -30,6 +30,8 @@ type Store interface {
 	AgentRun(ctx context.Context, letter string, number int, station string, agentNumber int) (store.AgentRun, error)
 	// Activity answers the newest limit events at or after since, and whether older ones were cut.
 	Activity(ctx context.Context, since *time.Time, limit int) ([]activity.Event, bool, error)
+	// FactoryEvents answers the newest limit pauses and resumes at or after since, and whether older ones were cut.
+	FactoryEvents(ctx context.Context, since *time.Time, limit int) ([]run.FactoryEvent, bool, error)
 	// WorkItemHistory lists what connections did to a work item, oldest first.
 	WorkItemHistory(ctx context.Context, letter string, number int) ([]workitem.HistoryEntry, error)
 	// RunningAgents counts the agents still running: running runs and runs waiting on their spawns.
@@ -70,9 +72,10 @@ type Runner interface {
 		error)
 	// Pause holds the factory's queued work from at on, for reason given by connection, while running agents finish; a
 	// paused factory answers run.ErrAlreadyPaused.
-	Pause(at time.Time, connection, reason string) error
-	// Resume ends the pause so held work starts; a factory that is not paused answers run.ErrNotPaused.
-	Resume() error
+	Pause(ctx context.Context, at time.Time, connection, reason string) error
+	// Resume ends the pause at at, for reason given by connection, so held work starts; a factory that is not paused
+	// answers run.ErrNotPaused.
+	Resume(ctx context.Context, at time.Time, connection, reason string) error
 	// Paused answers the factory's pause and true while it is paused.
 	Paused() (run.Pause, bool)
 }
