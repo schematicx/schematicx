@@ -344,3 +344,39 @@ describe("Pull requests across floors", () => {
     expect(window.location.hash).toBe("#prs/state=merged");
   });
 });
+
+describe("App on a work item page", () => {
+  // The list sends only pr, so the title and size can come only from the detail answer.
+  function openWorkItem(pullRequest: PullRequestWire) {
+    window.location.hash = "#work-item/C-1";
+    const listed = item("C-1", "core", { pr: { number: pullRequest.number, url: pullRequest.url } });
+    const list: WorkItemsResponse = { items: [listed], repos: ["acme/app"], factoryLabel: "factory:core", triggerLabel: "ready", github: { ok: true } };
+    const routes: RouteTable = {
+      "GET /api/session": { status: 204 },
+      "GET /api/work-items": { status: 200, body: list },
+      "GET /api/factories": { status: 200, body: FACTORIES },
+      "GET /api/work-items/C-1": { status: 200, body: detail({ ...listed, pullRequests: [pullRequest] }) },
+    };
+    for (const f of FACTORIES) routes[`GET /api/factories/${f.key}/map`] = { status: 404 };
+    render(<App api={createSnapshotApi(strictFetch(routes), silentStreams)} />);
+  }
+
+  it.each([
+    { state: "an open", merged: false },
+    { state: "a merged", merged: true },
+  ])("Given a detail answer with $state PR's title and size When #work-item/C-1 opens Then the Pull requests row shows the title, #141 and the line counts", async ({ merged }) => {
+    // Given
+    const pullRequest: PullRequestWire = { number: 141, url: "https://github.com/acme/app/pull/141", title: "Fix the crash", merged, spec: false, additions: 214, deletions: 38 };
+
+    // When
+    openWorkItem(pullRequest);
+
+    // Then
+    const section = await screen.findByRole("region", { name: "Pull requests" });
+    const row = within(section).getByRole("link");
+    expect(row.querySelector(".link-text")?.textContent).toBe("Fix the crash #141");
+    expect(within(row).getByText("+214")).toBeTruthy();
+    expect(within(row).getByText("−38")).toBeTruthy();
+    expect(row.classList.contains("finished")).toBe(merged);
+  });
+});
