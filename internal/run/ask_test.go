@@ -333,3 +333,40 @@ func TestRunOnce_RunsAStationThatListsAskPerson(t *testing.T) {
 		t.Errorf("run = %+v, want done", d.Run)
 	}
 }
+
+func TestActiveRuns_KeepsARunParkedByAskPersonUntilItsClaudeExits(t *testing.T) {
+	// Given a station listing ask_person, and a claude that asks the person and then waits at a gate before it exits
+	f := newFixture(t, "")
+	withAskPerson(f)
+	gate := newPauseGate(t)
+	askingClaude(t, "tool ask_person '"+`{"question":"Which colour?"}`+"'\n"+gate.script())
+	ran := make(chan error, 1)
+	go func() { ran <- f.runner.RunOnce(t.Context()) }()
+
+	// When its run has been parked and claude has not exited
+	if _, err := os.ReadFile(gate.started); err != nil {
+		t.Fatalf("wait for the agent: %v", err)
+	}
+	parked := detail(t, f.store).Run
+
+	// Then the run waits and is still active
+	if parked.Status != run.Waiting {
+		t.Fatalf("run status = %s, want waiting", parked.Status)
+	}
+	if diff := cmp.Diff([]int64{parked.ID}, f.runner.ActiveRuns()); diff != "" {
+		t.Errorf("active runs while claude runs (-want +got):\n%s", diff)
+	}
+
+	// When claude exits
+	if err := os.WriteFile(gate.proceed, []byte("go\n"), 0o600); err != nil {
+		t.Fatalf("let the agent go on: %v", err)
+	}
+	if err := <-ran; err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then no run is active
+	if got := f.runner.ActiveRuns(); len(got) != 0 {
+		t.Errorf("active runs after claude exited = %v, want none", got)
+	}
+}

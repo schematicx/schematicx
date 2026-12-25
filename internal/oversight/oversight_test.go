@@ -44,7 +44,7 @@ func (listed) WorkItemHistory(context.Context, string, int) ([]workitem.HistoryE
 	return nil, nil
 }
 
-func (listed) RunningAgents(context.Context) (int, error) { return 0, nil }
+func (listed) RunningAgents(context.Context, []int64) (int, error) { return 0, nil }
 
 func item(letter, station string, r *run.Run, waitFor string) store.WorkItemRun {
 	return store.WorkItemRun{Item: workitem.WorkItem{Letter: letter, Station: station}, Run: r, WaitFor: waitFor}

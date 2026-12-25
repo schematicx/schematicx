@@ -82,8 +82,9 @@ Beside `factories` it answers `paused` (true or false) and, only while paused, `
 `pausedBy` (the name of the connection that paused) and `pauseReason`. `runningAgents` is always there: how many
 agents, main-line and spawned, still run, counting a spawned agent a reply starts again, a spawner whose spawns have
 all ended and wait to be collected, and a run waiting on the agents it spawned while one of them counts or is queued
-to start, but not while they all wait on a person's reply. A paused factory with `runningAgents` 0 is idle and safe
-to restart; above 0 it is still finishing.
+to start, but not while they all wait on a person's reply. An agent that asked a question or finished counts until
+its claude has exited. A paused factory with `runningAgents` 0 is idle and safe to restart, as long as nobody replies
+to a waiting agent before the restart; above 0 it is still finishing.
 
 #### `list_work_items`
 

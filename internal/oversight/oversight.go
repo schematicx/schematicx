@@ -34,8 +34,8 @@ type Store interface {
 	FactoryEvents(ctx context.Context, since *time.Time, limit int) ([]run.FactoryEvent, bool, error)
 	// WorkItemHistory lists what connections did to a work item, oldest first.
 	WorkItemHistory(ctx context.Context, letter string, number int) ([]workitem.HistoryEntry, error)
-	// RunningAgents counts the agents still running: running runs and runs waiting on their spawns.
-	RunningAgents(ctx context.Context) (int, error)
+	// RunningAgents counts the agents still running: running runs, runs waiting on their spawns, and each run in active.
+	RunningAgents(ctx context.Context, active []int64) (int, error)
 }
 
 // Runner retries work items, rereads their issues, replies to waiting agents, stops running runs, ends work items,
@@ -78,6 +78,8 @@ type Runner interface {
 	Resume(ctx context.Context, at time.Time, connection, reason string) (run.Pause, error)
 	// Paused answers the factory's pause and true while it is paused.
 	Paused() (run.Pause, bool)
+	// ActiveRuns answers the runs whose agent's turn has not exited, also after it parked or ended its run.
+	ActiveRuns() []int64
 }
 
 // Pulls reads a pull request and the checks on a commit from GitHub; *github.Client is one.

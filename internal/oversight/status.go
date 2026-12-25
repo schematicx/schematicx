@@ -30,7 +30,8 @@ func callFactoryStatus(ctx context.Context, o *Oversight, args json.RawMessage) 
 	}
 	// Read before the count: Pause waits for every admission, so a paused answer counts each agent admitted before it.
 	p, paused := o.runner.Paused()
-	agents, err := o.workItems.RunningAgents(ctx)
+	// Read before the count too: a turn that parks its run in between is still in the list.
+	agents, err := o.workItems.RunningAgents(ctx, o.runner.ActiveRuns())
 	if err != nil {
 		return run.ToolResult{}, fmt.Errorf("factory status: %w", err)
 	}

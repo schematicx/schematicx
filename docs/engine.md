@@ -612,8 +612,10 @@ ends unfinished and has to be retried. To restart without that:
    main-line and spawned, spawned agents a reply starts again, spawners whose spawns have all ended and wait to be
    collected, and runs waiting on agents they spawned while one of those counts or is queued to start. A spawner
    whose spawns all wait on a person's reply is not counted: it survives the restart like its spawns. A reply to such
-   a spawn makes the count rise again.
-3. Restart.
+   a spawn makes the count rise again. An agent that called `ask_person` or `finish` counts until its claude has exited.
+3. Until the restart is done, nobody replies to a waiting agent: a reply to a spawned agent starts it while paused, so a
+   count of 0 only holds while no reply comes. Agree on this with everyone who can reply before the last check.
+4. Restart.
 
 Nothing else is needed: the restarted server is not paused, so queued runs, held work items and new issues are taken
 up at once, and a run waiting on a person's reply stays waiting, as it survives any restart.

@@ -296,3 +296,40 @@ func TestFactoryStatus_CountsARetriedSpawnerThatWaitsOnTheFailedRunsRunningSpawn
 		t.Errorf("runningAgents = %d, want 2", got.RunningAgents)
 	}
 }
+
+// turnsRunner is a runner whose agents' turns for the runs in active have not exited.
+type turnsRunner struct {
+	*run.Runner
+	active []int64
+}
+
+func (r turnsRunner) ActiveRuns() []int64 { return r.active }
+
+func TestFactoryStatus_CountsARunParkedOnAQuestionWhileItsTurnHasNotExited(t *testing.T) {
+	// Given G-1 whose run asks the person, and whose agent's turn has not exited yet
+	s, runs := startedRuns(t, 1)
+	askThePerson(t, s, runs[0])
+	runner := turnsRunner{Runner: &run.Runner{}, active: runs}
+
+	// When calling factory_status
+	got := factoryStatusOf(t, s, runner)
+
+	// Then its agent still runs
+	if got.RunningAgents != 1 {
+		t.Errorf("runningAgents = %d, want 1", got.RunningAgents)
+	}
+}
+
+func TestFactoryStatus_CountsARunningRunWithAnActiveTurnOnce(t *testing.T) {
+	// Given G-1 with a running run whose agent's turn is active
+	s, runs := startedRuns(t, 1)
+	runner := turnsRunner{Runner: &run.Runner{}, active: runs}
+
+	// When calling factory_status
+	got := factoryStatusOf(t, s, runner)
+
+	// Then one agent runs
+	if got.RunningAgents != 1 {
+		t.Errorf("runningAgents = %d, want 1", got.RunningAgents)
+	}
+}

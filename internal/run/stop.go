@@ -68,6 +68,18 @@ func (r *Runner) StopRun(ctx context.Context, runID int64, reason string, histor
 	}
 }
 
+// ActiveRuns answers the runs whose agent this runner has started and not yet seen end, including a run its agent
+// parked with ask_person or ended with finish while its claude has not exited.
+func (r *Runner) ActiveRuns() []int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ids := make([]int64, 0, len(r.stops))
+	for id := range r.stops {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
 // stoppable makes run runID stoppable through stop until forgetStop.
 func (r *Runner) stoppable(runID int64, stop context.CancelCauseFunc) {
 	r.mu.Lock()
