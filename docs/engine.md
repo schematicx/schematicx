@@ -588,7 +588,8 @@ replied main-line runs and queued work items, so a work item's own agent answere
 stays queued. The poll pass only reads the definition again: no issue is admitted, no station schedule ticks and no
 hold is checked. A schedule's last tick stays where it was, so a schedule that missed ticks while paused ticks once
 after resume, not once per missed tick. Held work items are checked at the first poll pass after resume, so a wait
-that ended while paused moves on then.
+that ended while paused moves on then. No `review_request` comment is posted while paused, also not by a pass the pause
+came during; one that came due while paused is posted by the first poll pass after resume.
 
 `pause` returns only once no work it holds is still being started. Each start of held work, a queued run or a
 replied main-line run, an issue's admission, a schedule's tick and the settling of a hold, makes its store change
