@@ -262,3 +262,37 @@ func TestFactoryStatus_CountsAQueuedSpawnWhoseSpawnerFailed(t *testing.T) {
 		t.Errorf("runningAgents = %d, want 1", got.RunningAgents)
 	}
 }
+
+func TestFactoryStatus_CountsARetriedSpawnerThatWaitsOnTheFailedRunsRunningSpawn(t *testing.T) {
+	// Given G-1 whose run started a spawn and failed, and whose retry, the same agent, now waits on that spawn
+	s, runs := startedRuns(t, 1)
+	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", statusAt)
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if err := s.StartQueuedSpawn(t.Context(), spawn, statusAt); err != nil {
+		t.Fatalf("start spawn: %v", err)
+	}
+	if _, err := s.EndRun(t.Context(), runs[0], run.Failed, "crashed", statusAt); err != nil {
+		t.Fatalf("end spawner: %v", err)
+	}
+	if _, err := s.QueueRetry(t.Context(), "G", 1, runs[0], statusAt, nil, "", nil); err != nil {
+		t.Fatalf("queue retry: %v", err)
+	}
+	retry, _, err := s.StartRun(t.Context(), "G", 1, statusAt,
+		newEntry(t, run.KindMessage, run.MessageData{Text: "Again."}))
+	if err != nil {
+		t.Fatalf("start retry: %v", err)
+	}
+	if _, err := s.ParkRunOnSpawns(t.Context(), retry); err != nil {
+		t.Fatalf("park retry on spawns: %v", err)
+	}
+
+	// When calling factory_status
+	got := factoryStatusOf(t, s, &run.Runner{})
+
+	// Then the running spawn and the retry waiting on it both count
+	if got.RunningAgents != 2 {
+		t.Errorf("runningAgents = %d, want 2", got.RunningAgents)
+	}
+}

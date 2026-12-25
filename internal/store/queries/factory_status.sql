@@ -4,8 +4,10 @@
 -- while one of these, or a spawn queued to start, is below it. A queued spawn whose spawner is not counted, as it
 -- ended first, counts itself: it still starts. A spawn waiting on a person without a reply counts not, as it may wait
 -- forever and survives a restart.
-WITH RECURSIVE live(id, parent_run_id) AS (
-    SELECT r.id, r.parent_run_id FROM runs r
+-- A spawner is found by its agent, its work item, station and number, as a retry of a failed spawner collects the
+-- spawns of the run it replaced.
+WITH RECURSIVE live(id, work_item_id, parent_station, parent_number) AS (
+    SELECT r.id, r.work_item_id, r.parent_station, r.parent_number FROM runs r
     WHERE r.status = 'running'
         OR (r.status = 'queued' AND r.parent_run_id IS NOT NULL)
         OR (r.status = 'waiting' AND r.replied_at IS NOT NULL AND r.parent_run_id IS NOT NULL)
@@ -16,12 +18,15 @@ WITH RECURSIVE live(id, parent_run_id) AS (
                 AND s.parent_station = r.station AND s.parent_number = r.agent_number AND s.collected = 0
                 AND s.status NOT IN ('done', 'failed')))
     UNION
-    SELECT p.id, p.parent_run_id FROM runs p
-    JOIN live l ON l.parent_run_id = p.id
+    SELECT p.id, p.work_item_id, p.parent_station, p.parent_number FROM runs p
+    JOIN live l ON l.work_item_id = p.work_item_id AND l.parent_station = p.station AND l.parent_number = p.agent_number
     WHERE p.status = 'waiting' AND p.waits_on_spawns = 1
 )
-SELECT COUNT(*) FROM live
-WHERE id IN (SELECT id FROM runs WHERE status = 'running' OR (status = 'waiting'
-    AND (waits_on_spawns = 1 OR (replied_at IS NOT NULL AND parent_run_id IS NOT NULL))))
-    OR (parent_run_id IS NOT NULL AND parent_run_id NOT IN (SELECT id FROM live)
-        AND id IN (SELECT id FROM runs WHERE status = 'queued'));
+SELECT COUNT(*) FROM live l
+JOIN runs r ON r.id = l.id
+WHERE r.status = 'running'
+    OR (r.status = 'waiting' AND (r.waits_on_spawns = 1 OR (r.replied_at IS NOT NULL AND r.parent_run_id IS NOT NULL)))
+    OR (r.status = 'queued' AND r.parent_run_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM live sl JOIN runs sp ON sp.id = sl.id
+            WHERE sp.work_item_id = r.work_item_id AND sp.station = r.parent_station
+                AND sp.agent_number = r.parent_number));
