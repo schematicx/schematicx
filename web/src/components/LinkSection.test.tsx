@@ -120,6 +120,43 @@ describe("the Pull requests section", () => {
     expect(document.querySelectorAll(".diff-stat")).toHaveLength(0);
   });
 
+  it("Given a PR with an empty, blank or invisible title When rendered Then its row reads Pull request and its number", () => {
+    // Given
+    const t = ticket({ pullRequests: [pr(631, "", false), pr(632, "   ", false), pr(633, "\u200B", false)] });
+
+    // When
+    mount(t);
+
+    // Then
+    const texts = [...document.querySelectorAll(".pulls .link-row .link-text")].map((r) => r.textContent);
+    expect(texts).toEqual(["Pull request #631", "Pull request #632", "Pull request #633"]);
+  });
+
+  it("Given a PR without a stored size When rendered Then its row shows no line counts", () => {
+    // Given
+    const { additions: _a, deletions: _d, ...rest } = pr(631, "", false);
+    const t = ticket({ pullRequests: [rest] });
+
+    // When
+    mount(t);
+
+    // Then
+    const row = document.querySelector(".pulls .link-row")!;
+    expect(row.querySelector(".diff-add")).toBeNull();
+    expect(row.querySelector(".diff-del")).toBeNull();
+  });
+
+  it("Given a PR with a stored title When rendered Then its row shows that title, not Pull request", () => {
+    // Given
+    const t = ticket({ pullRequests: [pr(12, "Prorate seats", false)] });
+
+    // When
+    mount(t);
+
+    // Then
+    expect(document.querySelector(".pulls .link-row .link-text")?.textContent).toBe("Prorate seats #12");
+  });
+
   it("Given a PR row When rendered Then the group is inside the row after the title", () => {
     // Given
     const t = ticket({ pullRequests: [pr(12, "A very long title", false)] });

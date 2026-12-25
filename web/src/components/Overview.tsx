@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { overviewBanner as bannerOf, type BannerAction } from "../lib/banner";
 import type { RetryResult } from "../lib/retry";
-import { issueUrl, safeIssueUrl, safePullUrl } from "../lib/text";
+import { cleanText, issueUrl, safeIssueUrl, safePullUrl } from "../lib/text";
 import { LinkSection } from "./LinkSection";
 import { Timeline } from "./Timeline";
 import type { StationInfo, WorkItem } from "../issueTypes";
@@ -87,7 +87,7 @@ export function Overview({ workItem, stations, onOpenStation, onMessageStation, 
           note={workItem.number === undefined ? NO_ISSUE : undefined}
         />
         {workItem.pullRequests.length > 0 && (
-          <LinkSection section="pulls" label="Pull requests" kind="pr" rows={workItem.pullRequests.map((pr) => ({ number: pr.number, title: pr.title, url: safePullUrl(pr.url), finished: pr.merged, diff: pr.additions != null && pr.deletions != null ? { added: pr.additions, removed: pr.deletions } : undefined }))} />
+          <LinkSection section="pulls" label="Pull requests" kind="pr" rows={workItem.pullRequests.map((pr) => ({ number: pr.number, title: cleanText(pr.title) || "Pull request", url: safePullUrl(pr.url), finished: pr.merged, diff: pr.additions != null && pr.deletions != null ? { added: pr.additions, removed: pr.deletions } : undefined }))} />
         )}
       </div>
     </div>
