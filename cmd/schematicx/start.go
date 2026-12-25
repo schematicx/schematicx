@@ -387,6 +387,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		Issues: client, IssueReader: client, Labels: client, Pulls: client, SubIssues: client, Trust: trust,
 		CodexCommand: cfg.CodexCommand, MayMerge: cfg.MayMerge, Posters: identityPosters(identities),
 		TokenEnvs: identityTokenEnvs(cfg), PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
+		IdentityOrder: cfg.IdentityOrder, OutsideReviewerOrder: cfg.OutsideReviewerOrder,
 	}
 	if err := runner.Recover(ctx); err != nil {
 		_ = listener.Close()

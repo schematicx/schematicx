@@ -1,8 +1,11 @@
 package run
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,9 +14,23 @@ import (
 
 // The kinds of a pull request's reviewer.
 const (
-	ReviewerPerson = "person"
+	ReviewerAgent  = "agent"
 	ReviewerApp    = "app"
+	ReviewerPerson = "person"
 )
+
+// KnownReviewer is a reviewer the configuration names: its name there and its GitHub login.
+type KnownReviewer struct {
+	Name  string
+	Login string
+}
+
+// ConfiguredReviewers are the reviewers the configuration names, each list in the configuration's order: Agents are
+// the factory's identities, Apps the outside reviewers.
+type ConfiguredReviewers struct {
+	Agents []KnownReviewer
+	Apps   []KnownReviewer
+}
 
 // The states of a pull request's reviewer: an open request, or what the reviewer's reviews add up to.
 const (
@@ -24,8 +41,8 @@ const (
 	ReviewDismissed        = "dismissed"
 )
 
-// PullRequestReview is one reviewer of a pull request and where GitHub says their review stands. Name is the login,
-// an app's without "[bot]". At is when the deciding review was submitted, zero for a request, as GitHub does not say
+// PullRequestReview is one reviewer of a pull request and where GitHub says their review stands. Name is an agent's or
+// a configured app's name in the configuration, another app's login without "[bot]", a person's login. At is when the deciding review was submitted, zero for a request, as GitHub does not say
 // when one was made.
 type PullRequestReview struct {
 	Login  string
@@ -39,8 +56,10 @@ type PullRequestReview struct {
 // PullRequestReviews gives one entry for each reviewer of pr, from its requested reviewers and its reviews (oldest
 // first): requested while a request is open, even after an earlier review; else the latest of their approval,
 // requested changes or dismissal, which a later comment does not replace; else commented. Pending reviews and the
-// author's own are left out. The requested reviewers come first, then the others in the order they first reviewed.
-func PullRequestReviews(pr github.PullRequest, reviews []github.Review) []PullRequestReview {
+// author's own are left out. A login of known's Agents is an agent, one of its Apps or any other bot an app, anyone
+// else a person, compared without case. Agents come first, then apps, then people; each kind in known's order, then
+// GitHub's: the requested reviewers, then the others in the order they first reviewed.
+func PullRequestReviews(pr github.PullRequest, reviews []github.Review, known ConfiguredReviewers) []PullRequestReview {
 	var out []PullRequestReview
 	index := map[string]int{}
 	add := func(user github.User) int {
@@ -49,7 +68,12 @@ func PullRequestReviews(pr github.PullRequest, reviews []github.Review) []PullRe
 			return i
 		}
 		kind, name := ReviewerPerson, user.Login
-		if user.IsBot {
+		switch {
+		case knownName(known.Agents, user.Login) != "":
+			kind, name = ReviewerAgent, knownName(known.Agents, user.Login)
+		case knownName(known.Apps, user.Login) != "":
+			kind, name = ReviewerApp, knownName(known.Apps, user.Login)
+		case user.IsBot || strings.HasSuffix(strings.ToLower(user.Login), "[bot]"):
 			kind, name = ReviewerApp, strings.TrimSuffix(user.Login, "[bot]")
 		}
 		index[key] = len(out)
@@ -79,7 +103,75 @@ func PullRequestReviews(pr github.PullRequest, reviews []github.Review) []PullRe
 		}
 		out[i].State, out[i].At = state, submittedAt(rv.SubmittedAt)
 	}
+	slices.SortStableFunc(out, func(a, b PullRequestReview) int {
+		return cmp.Or(cmp.Compare(kindRank(a.Kind), kindRank(b.Kind)),
+			cmp.Compare(knownPlace(known, a), knownPlace(known, b)))
+	})
 	return out
+}
+
+// knownName is the name of the reviewer of list whose login is login, compared without case, "" when none is.
+func knownName(list []KnownReviewer, login string) string {
+	for _, k := range list {
+		if strings.EqualFold(k.Login, login) {
+			return k.Name
+		}
+	}
+	return ""
+}
+
+func kindRank(kind string) int {
+	switch kind {
+	case ReviewerAgent:
+		return 0
+	case ReviewerApp:
+		return 1
+	}
+	return 2
+}
+
+// knownPlace is where review stands among known's reviewers of its kind, after them all when known has none of it.
+func knownPlace(known ConfiguredReviewers, review PullRequestReview) int {
+	list := known.Apps
+	if review.Kind == ReviewerAgent {
+		list = known.Agents
+	}
+	for i, k := range list {
+		if strings.EqualFold(k.Login, review.Login) {
+			return i
+		}
+	}
+	return len(list)
+}
+
+// configuredReviewers are the identities whose login is known and the outside reviewers, each in config.yaml's order.
+func (r *Runner) configuredReviewers(ctx context.Context) ConfiguredReviewers {
+	var known ConfiguredReviewers
+	for _, name := range inOrder(r.IdentityOrder, r.Posters) {
+		if login := r.Posters[name].IdentityLogin(ctx); login != "" {
+			known.Agents = append(known.Agents, KnownReviewer{Name: name, Login: login})
+		}
+	}
+	for _, name := range inOrder(r.OutsideReviewerOrder, r.OutsideReviewers) {
+		known.Apps = append(known.Apps, KnownReviewer{Name: name, Login: r.OutsideReviewers[name]})
+	}
+	return known
+}
+
+// inOrder gives the names of named in order's order, then any order leaves out sorted.
+func inOrder[V any](order []string, named map[string]V) []string {
+	var names []string
+	for _, name := range order {
+		if _, ok := named[name]; ok && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(named)) {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // reviewState is the reviewer state a submitted review of GitHub's state gives, "" for a pending or unknown one.
@@ -116,7 +208,7 @@ func (r *Runner) recordReviews(readCtx, storeCtx context.Context, runID int64, r
 		log.Error("read the reviews of a work item's PR; the stored reviewers stay", "err", err)
 		return false
 	}
-	if err := r.Store.SetPullRequestReviews(storeCtx, runID, PullRequestReviews(pr, reviews)); err != nil {
+	if err := r.Store.SetPullRequestReviews(storeCtx, runID, PullRequestReviews(pr, reviews, r.configuredReviewers(readCtx))); err != nil {
 		log.Error("record the reviewers of a work item's PR", "err", err)
 		return false
 	}

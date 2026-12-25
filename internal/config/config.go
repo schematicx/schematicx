@@ -53,6 +53,10 @@ type Config struct {
 	// OutsideReviewers are the reviewers outside the factory, such as CodeRabbit, whose approval on GitHub an exit's
 	// requires may name, each a GitHub login by name. No name is both an identity and an outside reviewer, nor person.
 	OutsideReviewers map[string]string `yaml:"outside_reviewers,omitempty"`
+	// IdentityOrder are the names of Identities in the order config.yaml writes them.
+	IdentityOrder []string `yaml:"-"`
+	// OutsideReviewerOrder are the names of OutsideReviewers in the order config.yaml writes them.
+	OutsideReviewerOrder []string `yaml:"-"`
 }
 
 // PersonName is the name requires gives the person, so no identity or outside reviewer may take it.
@@ -199,7 +203,36 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("read config %s: %w", path, err)
 	}
+	c.IdentityOrder, c.OutsideReviewerOrder, err = namedOrder(data)
+	if err != nil {
+		return Config{}, fmt.Errorf("read config %s: %w", path, err)
+	}
 	return c, nil
+}
+
+// namedOrder gives the names under identities and under outside_reviewers in data, each in the order written, as the
+// maps they decode into keep none.
+func namedOrder(data []byte) (identities, outside []string, err error) {
+	var f struct {
+		Identities       yaml.Node `yaml:"identities"`
+		OutsideReviewers yaml.Node `yaml:"outside_reviewers"`
+	}
+	if err := yaml.Unmarshal(data, &f); err != nil {
+		return nil, nil, fmt.Errorf("read the order of identities and outside_reviewers: %w", err)
+	}
+	return mappingKeys(f.Identities), mappingKeys(f.OutsideReviewers), nil
+}
+
+// mappingKeys gives the keys of a mapping node in order, nil for any other node or an empty mapping.
+func mappingKeys(node yaml.Node) []string {
+	if node.Kind != yaml.MappingNode {
+		return nil
+	}
+	var keys []string
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		keys = append(keys, node.Content[i].Value)
+	}
+	return keys
 }
 
 // identities checks that each identity has exactly one token source, giving nil when there are none.
