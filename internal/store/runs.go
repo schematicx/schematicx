@@ -998,7 +998,8 @@ func formatTime(t time.Time) string {
 }
 
 // RunningAgents counts the agents still running, main-line and spawned: running runs, and runs waiting on their
-// spawns, which resume when those end.
+// spawns while a spawn below them runs or is queued to start. A spawner whose live spawns all wait on a person is
+// not counted.
 func (s *Store) RunningAgents(ctx context.Context) (int, error) {
 	n, err := New(s.reader).CountRunningAgents(ctx)
 	if err != nil {

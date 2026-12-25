@@ -136,9 +136,20 @@ func (q *Queries) CountLiveSpawnsByStation(ctx context.Context, letter string) (
 }
 
 const countRunningAgents = `-- name: CountRunningAgents :one
-SELECT COUNT(*) FROM runs WHERE status = 'running' OR (status = 'waiting' AND waits_on_spawns = 1)
+WITH RECURSIVE live(id, parent_run_id) AS (
+    SELECT id, parent_run_id FROM runs
+    WHERE status = 'running' OR (status = 'queued' AND parent_run_id IS NOT NULL)
+    UNION
+    SELECT p.id, p.parent_run_id FROM runs p
+    JOIN live l ON l.parent_run_id = p.id
+    WHERE p.status = 'waiting' AND p.waits_on_spawns = 1
+)
+SELECT COUNT(*) FROM live
+WHERE id IN (SELECT id FROM runs WHERE status = 'running' OR (status = 'waiting' AND waits_on_spawns = 1))
 `
 
+// A run parked on its spawns counts only while a spawn below it runs or is queued to start, not when every live
+// spawn below it waits on a person, which may take forever and survives a restart.
 func (q *Queries) CountRunningAgents(ctx context.Context) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countRunningAgents)
 	var count int64

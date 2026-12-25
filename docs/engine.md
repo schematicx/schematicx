@@ -572,7 +572,8 @@ ends unfinished and has to be retried. To restart without that:
 
 1. Call `pause` with a reason. No new run starts; running agents and their spawns go on.
 2. Call `factory_status` until `paused` is true and `runningAgents` is 0. `runningAgents` counts running agents,
-   main-line and spawned, and runs waiting on agents they spawned, since those resume when their spawns end.
+   main-line and spawned, and runs waiting on agents they spawned while one of those runs or is queued to start. A
+   spawner whose spawns all wait on a person's reply is not counted: it survives the restart like its spawns.
 3. Restart.
 
 Nothing else is needed: the restarted server is not paused, so queued runs, held work items and new issues are taken

@@ -135,3 +135,60 @@ func TestFactoryStatus_CountsNoRunningAgentsForDoneQueuedAndQuestionWaitingRuns(
 		t.Errorf("runningAgents = %d, want 0", got.RunningAgents)
 	}
 }
+
+func TestFactoryStatus_CountsNoRunningAgentsForASpawnerWhoseSpawnAsksThePerson(t *testing.T) {
+	// Given G-1 whose run waits on a started spawn that asks the person
+	s, runs := startedRuns(t, 1)
+	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", statusAt)
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if _, err := s.ParkRunOnSpawns(t.Context(), runs[0]); err != nil {
+		t.Fatalf("park on spawns: %v", err)
+	}
+	if err := s.StartQueuedSpawn(t.Context(), spawn, statusAt); err != nil {
+		t.Fatalf("start spawn: %v", err)
+	}
+	askThePerson(t, s, spawn)
+
+	// When calling factory_status
+	got := factoryStatusOf(t, s, &run.Runner{})
+
+	// Then no agent runs
+	if got.RunningAgents != 0 {
+		t.Errorf("runningAgents = %d, want 0", got.RunningAgents)
+	}
+}
+
+func TestFactoryStatus_CountsASpawnerAndItsSpawnWhileANestedSpawnRuns(t *testing.T) {
+	// Given G-1 whose run waits on a spawn that itself waits on a running spawn
+	s, runs := startedRuns(t, 1)
+	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", statusAt)
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if _, err := s.ParkRunOnSpawns(t.Context(), runs[0]); err != nil {
+		t.Fatalf("park on spawns: %v", err)
+	}
+	if err := s.StartQueuedSpawn(t.Context(), spawn, statusAt); err != nil {
+		t.Fatalf("start spawn: %v", err)
+	}
+	nested, _, err := s.SpawnRun(t.Context(), spawn, "implement", "Implement it", "Build it.", statusAt)
+	if err != nil {
+		t.Fatalf("nested spawn: %v", err)
+	}
+	if _, err := s.ParkRunOnSpawns(t.Context(), spawn); err != nil {
+		t.Fatalf("park spawn on spawns: %v", err)
+	}
+	if err := s.StartQueuedSpawn(t.Context(), nested, statusAt); err != nil {
+		t.Fatalf("start nested spawn: %v", err)
+	}
+
+	// When calling factory_status
+	got := factoryStatusOf(t, s, &run.Runner{})
+
+	// Then all three agents still run
+	if got.RunningAgents != 3 {
+		t.Errorf("runningAgents = %d, want 3", got.RunningAgents)
+	}
+}
