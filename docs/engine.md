@@ -241,7 +241,10 @@ Where each condition is read from:
 Each unmet condition is one line, and they come in three kinds:
 
 - **Refused.** An identity not approving, a review not passed, a thread to answer, a failed check or changes
-  requested on the head. `finish` is refused with `cannot leave <Station> through its exit yet, as conditions it
+  requested on the head. On an exit that names an outside reviewer or `person`, a PR that GitHub says conflicts with
+  its base (`mergeable: false` or `mergeable_state: dirty`) is refused too, rather than held for `github_approvals`:
+  no approval lets it merge, and a conflict ends such a hold anyway, so holding would only loop. Unknown mergeability
+  is no conflict. `finish` is refused with `cannot leave <Station> through its exit yet, as conditions it
   requires are not met:` (or `through the outcome` and its name), a line for each, and the station's other
   outcomes; the run goes on, so the agent can choose another exit. `merge_pr` refuses the merge naming each, ending
   `; it cannot merge`.
