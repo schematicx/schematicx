@@ -39,7 +39,9 @@ type mergeGitHub struct {
 	files            map[string]string
 	changed          []map[string]string
 	reviews          []map[string]any
-	merges           []mergeReply
+	// reviewsAtMerge, when set, replace reviews once a merge is answered as merged.
+	reviewsAtMerge []map[string]any
+	merges         []mergeReply
 	// checkRuns and statuses are GitHub's check runs and commit statuses as its JSON has them.
 	checkRuns  [][]map[string]any
 	statuses   []map[string]any
@@ -122,6 +124,9 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if (reply.status == http.StatusOK || g.appliedBehind5xx && reply.status >= 500) && g.pull != nil {
 			g.pull["state"], g.pull["merged_at"] = "closed", "2026-12-01T10:00:00Z"
+		}
+		if reply.status == http.StatusOK && g.reviewsAtMerge != nil {
+			g.reviews = g.reviewsAtMerge
 		}
 		w.WriteHeader(reply.status)
 		_ = json.NewEncoder(w).Encode(map[string]any{

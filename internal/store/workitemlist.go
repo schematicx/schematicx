@@ -98,7 +98,9 @@ func (s *Store) ListWorkItemsWithRuns(ctx context.Context) ([]WorkItemRun, error
 			Item: w, Run: latest[row.ID], WaitFor: row.WaitFor, WaitPR: int(row.PrNumber.Int64), AskingStation: asking[row.ID],
 			Replied: replied[row.ID], SpawnStations: spawns[row.ID],
 		}
-		item.PR = workItemPullRequest(row, merged[row.ID])
+		if item.PR, err = workItemPullRequest(row, merged[row.ID]); err != nil {
+			return nil, fmt.Errorf("list work items with runs: %s: %w", w.Ref(), err)
+		}
 		if asking, ok := askings[row.WaitRunID.Int64]; ok && row.WaitFor != "" && row.WaitRunID.Valid {
 			item.ReviewAsking = &asking
 		}

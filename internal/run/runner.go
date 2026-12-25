@@ -114,6 +114,16 @@ type Store interface {
 	// SetPullRequestDetails records the title and added and deleted lines of run runID's work item's pull request as
 	// GitHub gave them; a nil count keeps the one recorded.
 	SetPullRequestDetails(ctx context.Context, runID int64, title string, additions, deletions *int) error
+	// SetPullRequestReviews records the reviewers of run runID's work item's pull request as GitHub gave them,
+	// replacing the ones recorded, and reports whether it did: once recorded with final, or once the work
+	// item has ended, they stay. SetMergedPullRequestReviews records them as final at a merge the factory made, also
+	// after the work item has ended.
+	SetPullRequestReviews(ctx context.Context, runID int64, reviews []PullRequestReview, final bool) (bool, error)
+	SetMergedPullRequestReviews(ctx context.Context, runID int64, reviews []PullRequestReview) (bool, error)
+	// UnwaitedPullRequests returns the PR of every work item not held for GitHub and not ended, whose reviewers may change.
+	// PullRequestFollowed reports whether run runID's work item's PR is still one of them.
+	UnwaitedPullRequests(ctx context.Context) ([]UnwaitedPullRequest, error)
+	PullRequestFollowed(ctx context.Context, runID int64) (bool, error)
 	// AddFactoryEvent stores a pause or resume of the whole factory.
 	AddFactoryEvent(ctx context.Context, e FactoryEvent) error
 	// RecordPullRequestSize stores a merged pull request's size unless that pull request already has one.
@@ -285,6 +295,9 @@ type Runner struct {
 	Pulls Pulls
 	// Posters post as the config.yaml identity each is named after, for a station whose posts_as names it.
 	Posters map[string]Identity
+	// IdentityOrder are the names of Posters in config.yaml's order, which a PR's reviewers are listed in; names it
+	// leaves out come after it, sorted.
+	IdentityOrder []string
 	// PostersChecked, when set, must report true before anything is posted as an identity: until then an identity's
 	// login may still turn out to repeat the main login or another identity's, which refuses the start.
 	PostersChecked func() bool
@@ -297,6 +310,8 @@ type Runner struct {
 	Trust Trust
 	// OutsideReviewers are the GitHub logins of the reviewers outside the factory an exit's approved may name, by name.
 	OutsideReviewers map[string]string
+	// OutsideReviewerOrder are the names of OutsideReviewers in config.yaml's order, as IdentityOrder is for Posters.
+	OutsideReviewerOrder []string
 	// MayMerge are the repositories, as owner/repo, whose pull requests merge_pr may merge; nil lets it merge none.
 	MayMerge []string
 	// MergeRetryDelay is the wait before merge_pr retries a merge GitHub refused because the base branch moved; zero

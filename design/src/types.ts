@@ -61,6 +61,23 @@ export interface PullRequestLink {
   spec: boolean;
   additions?: number | null;
   deletions?: number | null;
+  /** Each reviewer's latest review state as GitHub reports it, requested reviewers included; absent when unknown. */
+  reviews?: PullRequestReview[];
+}
+
+/** A reviewer of a pull request and where GitHub says their review stands. */
+export interface PullRequestReview {
+  /** GitHub login, e.g. `coderabbitai[bot]`. */
+  login: string;
+  /** Short name to show: the station name for the factory's agents, the app's name, or the login. */
+  name: string;
+  kind: "agent" | "app" | "person";
+  /** GitHub's state: an open request, or the reviewer's latest submitted review (see BRIEF.md for the rule). */
+  state: "requested" | "commented" | "changes_requested" | "approved" | "dismissed";
+  /** The reviewer's GitHub avatar URL (`avatar_url`); absent when unknown, and the face shows the name's first letter. */
+  avatar?: string;
+  /** When the review was submitted, or the request made, ms since the epoch; absent when unknown. */
+  at?: number;
 }
 
 /** A task of the ticket's plan; `done` once merged into the ticket's branch or skipped. */

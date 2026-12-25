@@ -599,6 +599,80 @@ func (s *Store) SetPullRequestDetails(ctx context.Context, runID int64, title st
 	return nil
 }
 
+// SetPullRequestReviews records reviews as run runID's work item's pull request's reviewers as GitHub last gave them,
+// replacing the ones stored, and reports whether it did. Reviewers recorded as final, those at the merge,
+// stay, and so do an ended work item's, also when these are final: such calls store nothing and answer false. An
+// unknown run answers ErrNotFound.
+func (s *Store) SetPullRequestReviews(ctx context.Context, runID int64, reviews []run.PullRequestReview, final bool) (
+	bool, error,
+) {
+	text, err := marshalPullRequestReviews(reviews)
+	var n, finalFlag int64
+	if final {
+		finalFlag = 1
+	}
+	if err == nil {
+		n, err = New(s.writer).SetWorkItemPullRequestReviewsForRun(ctx, SetWorkItemPullRequestReviewsForRunParams{
+			Reviews: sql.NullString{String: text, Valid: true}, Final: finalFlag, RunID: runID,
+		})
+	}
+	return s.reviewsStored(ctx, runID, n, err)
+}
+
+// SetMergedPullRequestReviews records reviews as the reviewers of run runID's work item's pull request at the merge
+// the factory made, as final, also when the work item has ended since, and reports whether it did. Reviewers already
+// final stay, and the call answers false. An unknown run answers ErrNotFound.
+func (s *Store) SetMergedPullRequestReviews(ctx context.Context, runID int64, reviews []run.PullRequestReview) (
+	bool, error,
+) {
+	text, err := marshalPullRequestReviews(reviews)
+	var n int64
+	if err == nil {
+		n, err = New(s.writer).SetWorkItemMergedPullRequestReviewsForRun(ctx,
+			SetWorkItemMergedPullRequestReviewsForRunParams{
+				Reviews: sql.NullString{String: text, Valid: true}, RunID: runID,
+			})
+	}
+	return s.reviewsStored(ctx, runID, n, err)
+}
+
+// reviewsStored answers a reviewers write of run runID that changed n rows or failed with err.
+func (s *Store) reviewsStored(ctx context.Context, runID, n int64, err error) (bool, error) {
+	if err == nil && n == 0 {
+		_, _, err = s.PullRequest(ctx, runID)
+	}
+	if err != nil {
+		return false, fmt.Errorf("set PR reviews of run %d: %w", runID, err)
+	}
+	return n > 0, nil
+}
+
+// PullRequestFollowed reports whether run runID's work item's pull request is still one UnwaitedPullRequests lists:
+// not held for GitHub, not ended, its reviewers not final.
+func (s *Store) PullRequestFollowed(ctx context.Context, runID int64) (bool, error) {
+	followed, err := New(s.reader).WorkItemPullRequestFollowedForRun(ctx, runID)
+	if err != nil {
+		return false, fmt.Errorf("check PR of run %d is followed: %w", runID, err)
+	}
+	return followed, nil
+}
+
+// UnwaitedPullRequests returns the pull request of every work item that has one, has not ended, is not held for GitHub
+// and whose reviewers are not yet final, each with its latest run, oldest work item first.
+func (s *Store) UnwaitedPullRequests(ctx context.Context) ([]run.UnwaitedPullRequest, error) {
+	rows, err := New(s.reader).ListUnwaitedPullRequests(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list unwaited PRs: %w", err)
+	}
+	prs := make([]run.UnwaitedPullRequest, 0, len(rows))
+	for _, row := range rows {
+		prs = append(prs, run.UnwaitedPullRequest{
+			RunID: row.RunID, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo, PR: int(row.PrNumber),
+		})
+	}
+	return prs, nil
+}
+
 // PullRequest returns the number and URL of run runID's work item's pull request, 0 and "" when it has none; an
 // unknown run answers ErrNotFound.
 func (s *Store) PullRequest(ctx context.Context, runID int64) (number int, url string, err error) {

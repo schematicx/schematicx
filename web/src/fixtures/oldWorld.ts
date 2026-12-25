@@ -1,6 +1,7 @@
 import { sentBody, type Answer, type RouteTable } from "../lib/strictFetch";
 import { parseStation } from "../lib/stationText";
 import { stationFiles } from "./oldDefinitions";
+import { GITHUB_AVATAR_URLS } from "./avatars";
 import type { StationEdge, StationInfo, StationTrigger } from "../issueTypes";
 import { EDGES, FINAL, MINIMAL_EDGES, MINIMAL_STATIONS, MOVED_LAYOUT, SHAPED_LAYOUT, STATIONS } from "./oldFloors";
 import type {
@@ -14,6 +15,7 @@ import type {
   LineShape,
   MapEdgeWire,
   MapStationWire,
+  PullRequestReview,
   PullRequestWire,
   RunEntryWire,
   RunWire,
@@ -59,6 +61,28 @@ const pull = (number: number, title: string, merged: boolean, spec = false): Pul
   deletions: ((number * 11) % 90) + 3,
 });
 
+// Reviewers on the old world's pull requests, as the design's world has them: the factory's two review agents,
+// CodeRabbit, and a person, who has no avatar and shows a letter.
+type ReviewState = PullRequestReview["state"];
+const reviewedAt = (hours: number, minutes: number) => Date.UTC(2026, 10, 2, hours, minutes);
+const reviewer = (login: string, name: string, kind: PullRequestReview["kind"], state: ReviewState, at?: number): PullRequestReview => {
+  const avatar = GITHUB_AVATAR_URLS[login];
+  return { login, name, kind, state, ...(avatar === undefined ? {} : { avatar }), ...(at === undefined ? {} : { at }) };
+};
+const reviewers = (states: readonly [ReviewState, ReviewState, ReviewState, ReviewState], times: readonly number[]): PullRequestReview[] => [
+  reviewer("schematicx-amberjack[bot]", "amberjack", "agent", states[0], times[0]),
+  reviewer("schematicx-whitecap[bot]", "whitecap", "agent", states[1], times[1]),
+  reviewer("coderabbitai[bot]", "CodeRabbit", "app", states[2], times[2]),
+  reviewer("mkarlsson", "mkarlsson", "person", states[3], times[3]),
+];
+// A spec PR: the spec review agent and a person approved it before it merged.
+const specReviews = (): PullRequestReview[] => [
+  reviewer("schematicx-amberjack[bot]", "amberjack", "agent", "approved"),
+  reviewer("mkarlsson", "mkarlsson", "person", "approved"),
+];
+const reviewed = (pr: PullRequestWire, reviews: PullRequestReview[]): PullRequestWire => ({ ...pr, reviews });
+const ALL_APPROVED = ["approved", "approved", "approved", "approved"] as const;
+
 // Who opened the issue and on which November day; noon UTC keeps the day in any time zone.
 const openedBy = (login: string, day: number): Pick<WorkItemWire, "openedBy" | "openedAt"> => ({
   openedBy: login,
@@ -79,9 +103,9 @@ const item = (factory: string, issue: number, patch: Patch): WorkItemWire => ({
 const merged = (factory: string, issue: number, title: string, pr: number): WorkItemWire =>
   item(factory, issue, { title, station: "merge", status: "done", pr: { number: pr, url: prUrl(pr), merged: true } });
 // Core's done work items, which merged their spec PR before their code PR.
-const mergedWithSpec = (issue: number, title: string, pr: number, specPr: number): WorkItemWire => ({
+const mergedWithSpec = (issue: number, title: string, pr: number, specPr: number, mergeReviewTimes: readonly number[]): WorkItemWire => ({
   ...merged("core", issue, title, pr),
-  pullRequests: [pull(pr, title, true), pull(specPr, `Spec: ${title}`, true, true)],
+  pullRequests: [reviewed(pull(pr, title, true), reviewers(ALL_APPROVED, mergeReviewTimes)), reviewed(pull(specPr, `Spec: ${title}`, true, true), specReviews())],
 });
 // The bugs and minimal floors' done work items, with the diffs the old world gives their PRs.
 const smallDone = (factory: string, issue: number, title: string, pr: number, additions: number, deletions: number): WorkItemWire => ({
@@ -129,7 +153,10 @@ const OLD_WORK_ITEMS: WorkItemWire[] = [
     waitingFor: "pr_merged",
     waitingPr: 141,
     pr: { number: 141, url: prUrl(141) },
-    pullRequests: [pull(141, "Export invoices as CSV", false), pull(18, "Spec: Export invoices as CSV", true, true)],
+    pullRequests: [
+      reviewed(pull(141, "Export invoices as CSV", false), reviewers(["approved", "approved", "approved", "requested"], [reviewedAt(10, 14), reviewedAt(10, 18), reviewedAt(10, 25), reviewedAt(10, 10)])),
+      reviewed(pull(18, "Spec: Export invoices as CSV", true, true), specReviews()),
+    ],
   }),
   item("core", 39, {
     ...openedBy("jdoe", 13),
@@ -148,11 +175,21 @@ const OLD_WORK_ITEMS: WorkItemWire[] = [
     status: "running",
     elapsedSeconds: 0,
     pr: { number: 130, url: prUrl(130) },
-    pullRequests: [pull(130, "Prorate seat changes mid-cycle", false), pull(22, "Spec: Prorate seat changes mid-cycle", true, true)],
+    pullRequests: [
+      reviewed(pull(130, "Prorate seat changes mid-cycle", false), reviewers(["approved", "commented", "requested", "requested"], [reviewedAt(11, 52), reviewedAt(12, 1), reviewedAt(11, 48), reviewedAt(11, 48)])),
+      reviewed(pull(22, "Spec: Prorate seat changes mid-cycle", true, true), specReviews()),
+    ],
   }),
-  item("core", 135, { title: "Team invites by link", station: "plan", status: "running", elapsedSeconds: 0, ...openedBy("apopescu", 11) }),
-  { ...mergedWithSpec(127, "Webhook retries with backoff", 129, 16), ...openedBy("jdoe", 6) },
-  { ...mergedWithSpec(121, "Dark mode for code blocks", 123, 12), ...openedBy("lnguyen", 2) },
+  item("core", 135, {
+    title: "Team invites by link",
+    station: "plan",
+    status: "running",
+    elapsedSeconds: 0,
+    ...openedBy("apopescu", 11),
+    pullRequests: [reviewed(pull(24, "Spec: Team invites by link", true, true), specReviews())],
+  }),
+  { ...mergedWithSpec(127, "Webhook retries with backoff", 129, 16, [reviewedAt(8, 42), reviewedAt(8, 43), reviewedAt(8, 46), reviewedAt(8, 51)]), ...openedBy("jdoe", 6) },
+  { ...mergedWithSpec(121, "Dark mode for code blocks", 123, 12, [reviewedAt(-16, 42), reviewedAt(-16, 43), reviewedAt(-16, 46), reviewedAt(-16, 51)]), ...openedBy("lnguyen", 2) },
   item("minimal", 12, { title: "Trim noisy log lines", station: "build", status: "running", elapsedSeconds: 0 }),
   item("minimal", 14, { title: "Retry flaky uploads", station: "triage", status: "running", elapsedSeconds: 0 }),
   smallDone("minimal", 9, "Split the largest test files, styles.css and CLAUDE.md so agents read less context per change", 10, 12, 4),

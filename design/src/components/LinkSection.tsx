@@ -2,6 +2,8 @@ import { useState } from "react";
 import { linkCollapsed, type LinkSectionKey } from "../lib/links";
 import { diffBlocks } from "../lib/diffBlocks";
 import { cleanText } from "../lib/text";
+import type { PullRequestReview } from "../types";
+import { ReviewFaces } from "./PrReviews";
 
 export interface LinkRow {
   number: number;
@@ -13,6 +15,8 @@ export interface LinkRow {
   role?: "parent" | "sub";
   // Only meaningful for the final sub-issue: its vertical tree line stops at the elbow.
   last?: boolean;
+  /** A pull request's reviewers and their GitHub states; when there are any, the diff moves under the title. */
+  reviews?: PullRequestReview[];
 }
 
 function DiffStat({ added, removed }: { added: number; removed: number }) {
@@ -117,10 +121,25 @@ export function LinkSection({ section, label, kind, rows, note }: Props) {
                 </>
               )}
               {row.finished ? kind === "pr" ? <MergeIcon /> : <Check /> : <OpenIcon kind={kind} />}
-              <span className="link-text">
-                {cleanText(row.title)} <span className="link-number">#{row.number}</span>
-              </span>
-              {row.diff && <DiffStat added={row.diff.added} removed={row.diff.removed} />}
+              {kind === "pr" && row.reviews && row.reviews.length > 0 ? (
+                // With reviewers, the diff takes a quiet second line under the title and the faces end the row.
+                <>
+                  <span className="link-text pr-title-stack">
+                    <span className="pr-title-line">
+                      {cleanText(row.title)} <span className="link-number">#{row.number}</span>
+                    </span>
+                    {row.diff && <DiffStat added={row.diff.added} removed={row.diff.removed} />}
+                  </span>
+                  <ReviewFaces reviews={row.reviews} />
+                </>
+              ) : (
+                <>
+                  <span className="link-text">
+                    {cleanText(row.title)} <span className="link-number">#{row.number}</span>
+                  </span>
+                  {row.diff && <DiffStat added={row.diff.added} removed={row.diff.removed} />}
+                </>
+              )}
             </>
           );
           const roleClass = row.role === "parent" ? " issue-parent" : row.role === "sub" ? ` issue-sub${row.last ? " last" : ""}` : "";

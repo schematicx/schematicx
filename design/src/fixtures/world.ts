@@ -1,4 +1,4 @@
-import type { AgentState, AgentView, ChatEvent, Factory, FinalStation, PullRequestLink, StationEdge, Snapshot, StationInfo, StationState, StationView, SubIssueLink, WorkItem, WorkItemLink } from "../types";
+import type { AgentState, AgentView, ChatEvent, Factory, FinalStation, PullRequestLink, PullRequestReview, StationEdge, Snapshot, StationInfo, StationState, StationView, SubIssueLink, WorkItem, WorkItemLink } from "../types";
 
 import { startsManually } from "../lib/draftProblems";
 
@@ -178,6 +178,20 @@ const pull = (repo: string, number: number, title: string, merged: boolean, spec
   additions: (number * 37) % 400 + 12,
   deletions: (number * 11) % 90 + 3,
 });
+// Reviewers on the mock world's pull requests: the factory's two review agents, CodeRabbit, and a person.
+type ReviewState = PullRequestReview["state"];
+const reviewers = (states: [ReviewState, ReviewState, ReviewState, ReviewState], times: number[]): PullRequestReview[] => [
+  { login: "schematicx-amberjack[bot]", name: "amberjack", kind: "agent", state: states[0], at: times[0] },
+  { login: "schematicx-whitecap[bot]", name: "whitecap", kind: "agent", state: states[1], at: times[1] },
+  { login: "coderabbitai[bot]", name: "CodeRabbit", kind: "app", state: states[2], at: times[2] },
+  { login: "mkarlsson", name: "mkarlsson", kind: "person", state: states[3], at: times[3] },
+];
+// A spec PR: the spec review agent and a person approved it before it merged.
+const specReviews = (): PullRequestReview[] => [
+  { login: "schematicx-amberjack[bot]", name: "amberjack", kind: "agent", state: "approved" },
+  { login: "mkarlsson", name: "mkarlsson", kind: "person", state: "approved" },
+];
+const withReviews = (pr: PullRequestLink, reviews: PullRequestReview[]): PullRequestLink => ({ ...pr, reviews });
 const sub = (repo: string, number: number, title: string, done: boolean): SubIssueLink => ({ number, title, url: issueUrl(repo, number), done });
 
 // The mock world numbers each work item on its floor by its issue number, so `#42` on floor core is `C-42`.
@@ -227,7 +241,7 @@ const workItem140 = (shape: "waiting" | "done" | "long"): WorkItem => {
     id: "140", number: 140, title: TITLE_140, since: waitingFor(14), currentStation: "merge", currentTitle: finished ? "Done" : "Merge", open: "merge", status: finished ? "done" : "needs-input", ...openedBy("mkarlsson", 10),
     ...(finished ? { pr: 141 } : { waitingOn: "github" as const, waitingPr: 141 }),
     ...history([...runs140, ...extra, merge]),
-    pullRequests: [pull(SCHEMATICX, 141, TITLE_140, finished), pull(SCHEMATICX, 18, `Spec: ${TITLE_140}`, true, true)],
+    pullRequests: [withReviews(pull(SCHEMATICX, 141, TITLE_140, finished), reviewers(["approved", "approved", "approved", finished ? "approved" : "requested"], [at(10, 14), at(10, 18), at(10, 25), finished ? at(10, 31) : at(10, 10)])), withReviews(pull(SCHEMATICX, 18, `Spec: ${TITLE_140}`, true, true), specReviews())],
   });
 };
 
@@ -240,7 +254,7 @@ const mergedWorkItem = (number: number, title: string, codePr: number, specPr: n
       ran(IDS.triage, ...start(0)), ran(IDS.spec, ...start(8)), ran(IDS.specReview, ...start(40)), ran(IDS.plan, ...start(48)),
       ran(IDS.build, ...start(63)), ran(IDS.review, ...start(98)), ran(IDS.merge, ...start(110)),
     ]),
-    pullRequests: [pull(SCHEMATICX, codePr, title, true), pull(SCHEMATICX, specPr, `Spec: ${title}`, true, true)],
+    pullRequests: [withReviews(pull(SCHEMATICX, codePr, title, true), reviewers(["approved", "approved", "approved", "approved"], [start(100), start(101), start(104), start(109)].map(([h, m]) => at(h, m)))), withReviews(pull(SCHEMATICX, specPr, `Spec: ${title}`, true, true), specReviews())],
   });
 };
 
@@ -253,13 +267,13 @@ export const WORK_ITEMS: WorkItem[] = [
   }),
   workItem({
     id: "118", number: 118, title: "Prorate seat changes mid-cycle", repo: "acme/web", currentStation: "review", currentTitle: "Review", open: "review", status: "running", ...openedBy("mkarlsson", 3), ...history(runs118),
-    pullRequests: [pull(SCHEMATICX, 130, "Prorate seat changes mid-cycle", false), pull(SCHEMATICX, 22, "Spec: Prorate seat changes mid-cycle", true, true)],
+    pullRequests: [withReviews(pull(SCHEMATICX, 130, "Prorate seat changes mid-cycle", false), reviewers(["approved", "commented", "requested", "requested"], [at(11, 52), at(12, 1), at(11, 48), at(11, 48)])), withReviews(pull(SCHEMATICX, 22, "Spec: Prorate seat changes mid-cycle", true, true), specReviews())],
     subIssues: [sub(SCHEMATICX, 131, "Round credits in one place", false), sub(SCHEMATICX, 133, "Backfill prorated invoices", false), sub(SCHEMATICX, 134, "Show proration on the billing page", false), sub(SCHEMATICX, 132, "Docs for proration", true)],
   }),
   workItem({
     id: "135", number: 135, title: "Team invites by link", currentStation: "plan", currentTitle: "Plan", open: "plan", status: "running", ...openedBy("apopescu", 11),
     ...history([ran(IDS.triage, 12, 40), ran(IDS.spec, 12, 50), ran(IDS.specReview, 13, 20), running(IDS.plan)]),
-    pullRequests: [pull(SCHEMATICX, 24, "Spec: Team invites by link", true, true)],
+    pullRequests: [withReviews(pull(SCHEMATICX, 24, "Spec: Team invites by link", true, true), specReviews())],
   }),
   { ...mergedWorkItem(127, "Webhook retries with backoff", 129, 16, 7, 2), ...openedBy("jdoe", 6) },
   { ...mergedWorkItem(121, "Dark mode for code blocks", 123, 12, -17, 2), ...openedBy("lnguyen", 2) },

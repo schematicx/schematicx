@@ -87,7 +87,7 @@ export function Overview({ workItem, stations, onOpenStation, onMessageStation, 
           note={workItem.number === undefined ? NO_ISSUE : undefined}
         />
         {workItem.pullRequests.length > 0 && (
-          <LinkSection section="pulls" label="Pull requests" kind="pr" rows={workItem.pullRequests.map((pr) => ({ number: pr.number, title: cleanText(pr.title) || "Pull request", url: safePullUrl(pr.url), finished: pr.merged, diff: pr.additions != null && pr.deletions != null ? { added: pr.additions, removed: pr.deletions } : undefined }))} />
+          <LinkSection section="pulls" label="Pull requests" kind="pr" rows={workItem.pullRequests.map((pr) => ({ number: pr.number, title: cleanText(pr.title) || "Pull request", url: safePullUrl(pr.url), finished: pr.merged, reviews: pr.reviews, diff: pr.additions != null && pr.deletions != null ? { added: pr.additions, removed: pr.deletions } : undefined }))} />
         )}
       </div>
     </div>
