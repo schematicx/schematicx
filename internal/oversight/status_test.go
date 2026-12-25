@@ -371,3 +371,21 @@ func TestFactoryStatus_CountsASpawnWhoseTurnStartsAndParksWhileTheCountIsRead(t 
 		t.Errorf("runningAgents = %d, want 1", got.RunningAgents)
 	}
 }
+
+func TestFactoryStatus_DoesNotCountATurnThatExitedWhileTheCountWasRead(t *testing.T) {
+	// Given G-1 whose run ended and G-2 whose run runs, where G-1's turn is active only at the first read of the turns
+	s, runs := startedRuns(t, 2)
+	if _, err := s.EndRun(t.Context(), runs[0], run.Done, "", statusAt); err != nil {
+		t.Fatalf("end run: %v", err)
+	}
+	turns := [][]int64{{runs[0]}, {runs[1]}, {runs[1]}}
+	runner := laterTurnsRunner{Runner: &run.Runner{}, turns: turns, calls: new(int)}
+
+	// When calling factory_status
+	got := factoryStatusOf(t, s, runner)
+
+	// Then only G-2's agent runs
+	if got.RunningAgents != 1 {
+		t.Errorf("runningAgents = %d, want 1", got.RunningAgents)
+	}
+}

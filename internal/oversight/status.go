@@ -49,8 +49,7 @@ func callFactoryStatus(ctx context.Context, o *Oversight, args json.RawMessage) 
 	return run.ToolResult{Text: string(text)}, nil
 }
 
-// runningAgents counts again while a turn registered during the count: one that started and parked its run meanwhile
-// is in neither the turns read before nor the stored count.
+// runningAgents recounts with the latest turns until they stay the same across a count, as turns start and exit.
 func (o *Oversight) runningAgents(ctx context.Context) (int, error) {
 	active := o.runner.ActiveRuns()
 	for {
@@ -58,17 +57,19 @@ func (o *Oversight) runningAgents(ctx context.Context) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		added := false
-		for _, id := range o.runner.ActiveRuns() {
-			if !slices.Contains(active, id) {
-				active = append(active, id)
-				added = true
-			}
-		}
-		if !added {
+		latest := o.runner.ActiveRuns()
+		if sameRuns(active, latest) {
 			return n, nil
 		}
+		active = latest
 	}
+}
+
+func sameRuns(a, b []int64) bool {
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(a, b)
 }
 
 func noArgs(args json.RawMessage) bool {
