@@ -333,3 +333,41 @@ func TestFactoryStatus_CountsARunningRunWithAnActiveTurnOnce(t *testing.T) {
 		t.Errorf("runningAgents = %d, want 1", got.RunningAgents)
 	}
 }
+
+// laterTurnsRunner answers each ActiveRuns call with the next of turns, then with the last one.
+type laterTurnsRunner struct {
+	*run.Runner
+	turns [][]int64
+	calls *int
+}
+
+func (r laterTurnsRunner) ActiveRuns() []int64 {
+	i := min(*r.calls, len(r.turns)-1)
+	*r.calls++
+	return r.turns[i]
+}
+
+func TestFactoryStatus_CountsASpawnWhoseTurnStartsAndParksWhileTheCountIsRead(t *testing.T) {
+	// Given G-1 parked on a spawn that asks the person, whose turn registers only after the first read of the turns
+	s, runs := startedRuns(t, 1)
+	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", statusAt)
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if _, err := s.ParkRunOnSpawns(t.Context(), runs[0]); err != nil {
+		t.Fatalf("park on spawns: %v", err)
+	}
+	if err := s.StartQueuedSpawn(t.Context(), spawn, statusAt); err != nil {
+		t.Fatalf("start spawn: %v", err)
+	}
+	askThePerson(t, s, spawn)
+	runner := laterTurnsRunner{Runner: &run.Runner{}, turns: [][]int64{{}, {spawn}}, calls: new(int)}
+
+	// When calling factory_status
+	got := factoryStatusOf(t, s, runner)
+
+	// Then the spawn's agent still runs
+	if got.RunningAgents != 1 {
+		t.Errorf("runningAgents = %d, want 1", got.RunningAgents)
+	}
+}

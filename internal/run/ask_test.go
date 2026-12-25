@@ -343,30 +343,28 @@ func TestActiveRuns_KeepsARunParkedByAskPersonUntilItsClaudeExits(t *testing.T) 
 	ran := make(chan error, 1)
 	go func() { ran <- f.runner.RunOnce(t.Context()) }()
 
-	// When its run has been parked and claude has not exited
+	// When its run has been parked, then claude exits
 	if _, err := os.ReadFile(gate.started); err != nil {
 		t.Fatalf("wait for the agent: %v", err)
 	}
 	parked := detail(t, f.store).Run
-
-	// Then the run waits and is still active
-	if parked.Status != run.Waiting {
-		t.Fatalf("run status = %s, want waiting", parked.Status)
-	}
-	if diff := cmp.Diff([]int64{parked.ID}, f.runner.ActiveRuns()); diff != "" {
-		t.Errorf("active runs while claude runs (-want +got):\n%s", diff)
-	}
-
-	// When claude exits
+	activeWhileParked := f.runner.ActiveRuns()
 	if err := os.WriteFile(gate.proceed, []byte("go\n"), 0o600); err != nil {
 		t.Fatalf("let the agent go on: %v", err)
 	}
 	if err := <-ran; err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
+	activeAfterExit := f.runner.ActiveRuns()
 
-	// Then no run is active
-	if got := f.runner.ActiveRuns(); len(got) != 0 {
-		t.Errorf("active runs after claude exited = %v, want none", got)
+	// Then the parked run waits and is active until claude exits, and no run is active after
+	if parked.Status != run.Waiting {
+		t.Errorf("run status = %s, want waiting", parked.Status)
+	}
+	if diff := cmp.Diff([]int64{parked.ID}, activeWhileParked); diff != "" {
+		t.Errorf("active runs while claude runs (-want +got):\n%s", diff)
+	}
+	if len(activeAfterExit) != 0 {
+		t.Errorf("active runs after claude exited = %v, want none", activeAfterExit)
 	}
 }

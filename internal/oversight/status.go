@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
@@ -30,8 +31,7 @@ func callFactoryStatus(ctx context.Context, o *Oversight, args json.RawMessage) 
 	}
 	// Read before the count: Pause waits for every admission, so a paused answer counts each agent admitted before it.
 	p, paused := o.runner.Paused()
-	// Read before the count too: a turn that parks its run in between is still in the list.
-	agents, err := o.workItems.RunningAgents(ctx, o.runner.ActiveRuns())
+	agents, err := o.runningAgents(ctx)
 	if err != nil {
 		return run.ToolResult{}, fmt.Errorf("factory status: %w", err)
 	}
@@ -47,6 +47,28 @@ func callFactoryStatus(ctx context.Context, o *Oversight, args json.RawMessage) 
 		return run.ToolResult{}, fmt.Errorf("factory status: %w", err)
 	}
 	return run.ToolResult{Text: string(text)}, nil
+}
+
+// runningAgents counts again while a turn registered during the count: one that started and parked its run meanwhile
+// is in neither the turns read before nor the stored count.
+func (o *Oversight) runningAgents(ctx context.Context) (int, error) {
+	active := o.runner.ActiveRuns()
+	for {
+		n, err := o.workItems.RunningAgents(ctx, active)
+		if err != nil {
+			return 0, err
+		}
+		added := false
+		for _, id := range o.runner.ActiveRuns() {
+			if !slices.Contains(active, id) {
+				active = append(active, id)
+				added = true
+			}
+		}
+		if !added {
+			return n, nil
+		}
+	}
 }
 
 func noArgs(args json.RawMessage) bool {
