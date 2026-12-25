@@ -1,6 +1,7 @@
 package run
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -19,30 +20,63 @@ type Pause struct {
 	Reason     string
 }
 
+// FactoryEventKind is what happened to the whole factory.
+type FactoryEventKind string
+
+// The kinds of factory event.
+const (
+	FactoryPaused  FactoryEventKind = "paused"
+	FactoryResumed FactoryEventKind = "resumed"
+)
+
+// FactoryEvent is a pause or resume of the whole factory at At, by the connection named Connection, for Reason.
+type FactoryEvent struct {
+	At         time.Time
+	Kind       FactoryEventKind
+	Connection string
+	Reason     string
+}
+
 // Pause holds the runner's queued work from at on, for reason given by the connection named connection: runs already
 // going finish, with the agents they spawn, but no queued main-line run starts until Resume. The pause is kept only in
-// memory, so a new Runner is not paused. A paused runner answers ErrAlreadyPaused and keeps its pause.
-func (r *Runner) Pause(at time.Time, connection, reason string) error {
+// memory, so a new Runner is not paused; its FactoryEvent is stored first, and a store that fails leaves the runner as
+// it was. A paused runner answers ErrAlreadyPaused, keeps its pause and stores nothing.
+func (r *Runner) Pause(ctx context.Context, at time.Time, connection, reason string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.pause != nil {
 		return fmt.Errorf("pause: %w", ErrAlreadyPaused)
 	}
-	r.pause = &Pause{Since: at.UTC(), Connection: connection, Reason: reason}
+	e := FactoryEvent{At: at.UTC(), Kind: FactoryPaused, Connection: connection, Reason: reason}
+	if err := r.Store.AddFactoryEvent(ctx, e); err != nil {
+		return fmt.Errorf("pause: %w", err)
+	}
+	r.pause = &Pause{Since: e.At, Connection: connection, Reason: reason}
 	return nil
 }
 
-// Resume ends the pause and wakes the runner, so the held work starts at once. A runner that is not paused answers
-// ErrNotPaused.
-func (r *Runner) Resume() error {
-	r.mu.Lock()
-	paused := r.pause != nil
-	r.pause = nil
-	r.mu.Unlock()
-	if !paused {
-		return fmt.Errorf("resume: %w", ErrNotPaused)
+// Resume ends the pause at at, for reason given by the connection named connection, and wakes the runner, so the held
+// work starts at once. Its FactoryEvent is stored first, and a store that fails keeps the pause. A runner that is not
+// paused answers ErrNotPaused and stores nothing.
+func (r *Runner) Resume(ctx context.Context, at time.Time, connection, reason string) error {
+	if err := r.endPause(ctx, at, connection, reason); err != nil {
+		return err
 	}
 	r.Wake()
+	return nil
+}
+
+func (r *Runner) endPause(ctx context.Context, at time.Time, connection, reason string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pause == nil {
+		return fmt.Errorf("resume: %w", ErrNotPaused)
+	}
+	e := FactoryEvent{At: at.UTC(), Kind: FactoryResumed, Connection: connection, Reason: reason}
+	if err := r.Store.AddFactoryEvent(ctx, e); err != nil {
+		return fmt.Errorf("resume: %w", err)
+	}
+	r.pause = nil
 	return nil
 }
 

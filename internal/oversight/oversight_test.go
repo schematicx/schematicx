@@ -36,6 +36,10 @@ func (listed) Activity(context.Context, *time.Time, int) ([]activity.Event, bool
 	return nil, false, nil
 }
 
+func (listed) FactoryEvents(context.Context, *time.Time, int) ([]run.FactoryEvent, bool, error) {
+	return nil, false, nil
+}
+
 func (listed) WorkItemHistory(context.Context, string, int) ([]workitem.HistoryEntry, error) {
 	return nil, nil
 }

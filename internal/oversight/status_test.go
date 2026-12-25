@@ -79,8 +79,8 @@ func TestFactoryStatus_AnswersNotPausedWithoutPauseFields(t *testing.T) {
 
 func TestFactoryStatus_AnswersThePausesSinceConnectionAndReason(t *testing.T) {
 	// Given a runner paused by ops for an update
-	runner := &run.Runner{}
-	if err := runner.Pause(statusAt, "ops", "updating"); err != nil {
+	runner := storedRunner(t)
+	if err := runner.Pause(t.Context(), statusAt, "ops", "updating"); err != nil {
 		t.Fatalf("pause: %v", err)
 	}
 

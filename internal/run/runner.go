@@ -114,6 +114,8 @@ type Store interface {
 	// SetPullRequestDetails records the title and added and deleted lines of run runID's work item's pull request as
 	// GitHub gave them; a nil count keeps the one recorded.
 	SetPullRequestDetails(ctx context.Context, runID int64, title string, additions, deletions *int) error
+	// AddFactoryEvent stores a pause or resume of the whole factory.
+	AddFactoryEvent(ctx context.Context, e FactoryEvent) error
 	// RecordPullRequestSize stores a merged pull request's size unless that pull request already has one.
 	RecordPullRequestSize(ctx context.Context, size usage.PullRequestSize) error
 	// UnmeasuredPullRequests lists the numbers of the work items' pull requests in repos that have no stored size.
