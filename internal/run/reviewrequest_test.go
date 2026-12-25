@@ -713,3 +713,27 @@ func TestCheckWaits_PostsNoReviewRequestWhenThePauseComesDuringThePass(t *testin
 		t.Errorf("comments = %q, want none", got)
 	}
 }
+
+func TestCheckWaits_PostsNoReviewRequestWhenThePauseComesWhileTheRequestReadsThePR(t *testing.T) {
+	// Given G-1 held for approval since now, in a repo asking CodeRabbit again every hour, its request due
+	f, pulls, clock, _ := heldInRepos(t, heldItem{repo: "acme/widgets", pr: 5, heldAt: now})
+	clock.set(now.Add(2 * time.Hour))
+
+	// When the factory is paused on the second PR read, the one the review request makes after the pause check
+	reads := 0
+	pulls.onPullRequest = func() {
+		reads++
+		if reads != 2 {
+			return
+		}
+		if err := f.runner.Pause(t.Context(), now.Add(2*time.Hour), "ops", "updating"); err != nil {
+			t.Error(err)
+		}
+	}
+	checkWaits(t, f.runner)
+
+	// Then no request was posted
+	if got := pulls.posted(); len(got) != 0 {
+		t.Errorf("comments = %q, want none", got)
+	}
+}

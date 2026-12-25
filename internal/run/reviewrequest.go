@@ -188,7 +188,8 @@ func (r *Runner) reviewRequestOf(ctx context.Context, repo string) *repoyaml.Rev
 }
 
 // askReviewerAgain posts request's comment on w's PR when it is open and the reviewer has given no verdict on its head,
-// and reports whether it recorded a request, posted or only tried.
+// and reports whether it recorded a request, posted or only tried. The request is recorded and posted inside Admit, so
+// none is posted once Pause has returned.
 func (r *Runner) askReviewerAgain(ctx context.Context, w Wait, request repoyaml.ReviewRequest) bool {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR, "reviewer", request.Reviewer)
 	pr, err := r.Pulls.PullRequest(ctx, w.Item.Repo, w.PR)
@@ -211,7 +212,14 @@ func (r *Runner) askReviewerAgain(ctx context.Context, w Wait, request repoyaml.
 		HeldAt: w.HeldAt, Repo: w.Item.Repo, Reviewer: request.Reviewer, Tries: request.Tries, Every: request.Every,
 		At: r.now(),
 	}
-	err = r.Store.AddReviewRequest(ctx, w.RunID, post)
+	var postErr error
+	admitted, err := r.Admit(func() error {
+		if err := r.Store.AddReviewRequest(ctx, w.RunID, post); err != nil {
+			return err
+		}
+		postErr = r.Pulls.CreateComment(ctx, w.Item.Repo, w.PR, request.Comment)
+		return nil
+	})
 	if errors.Is(err, ErrHoldEnded) {
 		log.Info("the hold ended before its review request was recorded; nothing is posted")
 		return false
@@ -220,8 +228,12 @@ func (r *Runner) askReviewerAgain(ctx context.Context, w Wait, request repoyaml.
 		log.Error("record a review request; nothing is posted", "err", err)
 		return false
 	}
-	if err := r.Pulls.CreateComment(ctx, w.Item.Repo, w.PR, request.Comment); err != nil {
-		log.Error("post a review request; it counts as tried", "err", err)
+	if !admitted {
+		log.Info("the factory was paused before the review request was recorded; nothing is posted")
+		return false
+	}
+	if postErr != nil {
+		log.Error("post a review request; it counts as tried", "err", postErr)
 		return true
 	}
 	log.Info("asked the reviewer again to review a held work item's PR")

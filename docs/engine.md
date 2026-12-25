@@ -593,8 +593,9 @@ came during; one that came due while paused is posted by the first poll pass aft
 
 `pause` returns only once no work it holds is still being started. Each start of held work, a queued run or a
 replied main-line run, an issue's admission, a schedule's tick and the settling of a hold, makes its store change
-inside the runner's `Admit`, which reads the pause and makes the change under one lock that `pause` waits for. A pass
-that read GitHub, or listed work, before the pause therefore starts nothing after it; GitHub is read outside the lock.
+inside the runner's `Admit`, which reads the pause and makes the change under one lock that `pause` waits for. A
+`review_request` is recorded and its comment posted inside `Admit` too. A pass that read GitHub, or listed work, before
+the pause therefore starts and posts nothing after it; GitHub is read outside the lock.
 
 A spawned agent's question is answered and resumed as ever while paused: the reply queues the spawn, and the spawn
 starts again in its own worktree as soon as a working slot is free, so a spawner waiting on it can still end. Its

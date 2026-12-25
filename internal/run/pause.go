@@ -87,7 +87,8 @@ func (r *Runner) endPause(ctx context.Context, at time.Time, connection, reason 
 
 // Admit calls start, which writes the start of main-line work to the store, unless the runner is paused, and reports
 // whether it did. Pause waits for a start already called to return, so after Pause no admitted work is still being
-// written and none is admitted until Resume. start must not call Admit or Pause, nor wait on GitHub, claude or git.
+// written and none is admitted until Resume. start must not call Admit or Pause, nor wait on claude or git, and waits on
+// GitHub for at most one write, as Pause waits for it.
 func (r *Runner) Admit(start func() error) (bool, error) {
 	r.admit.RLock()
 	defer r.admit.RUnlock()
