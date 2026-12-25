@@ -19,7 +19,8 @@ import (
 // CodeRabbit refuses a review at its rate limit and never asks itself again, so a pass posts at most one request per
 // repo, only once every has passed since the repo's latest request on any hold, ended ones too. It goes to the due hold
 // asked longest ago, a hold never asked counting from when it began, so the oldest hold is asked first and the others
-// take their turns. Each repo's file is read from its default branch once per call. The request is recorded before it
+// take their turns. A hold whose PR conflicts with its base is passed over without counting as a try, and the pass's
+// request goes to the next due hold. Each repo's file is read from its default branch once per call. The request is recorded before it
 // is posted, so a crash between the two loses one request rather than posting it twice. A hold that got its tries is
 // watched for the PR's head and the reviewer's verdict on it instead, both recorded once seen, so a verdict on the head
 // ends the wait for a person and a new head without one brings it back. Once the runner is paused it posts
@@ -187,8 +188,8 @@ func (r *Runner) reviewRequestOf(ctx context.Context, repo string) *repoyaml.Rev
 	return settings.ReviewRequest
 }
 
-// askReviewerAgain posts request's comment on w's PR when it is open and the reviewer has given no verdict on its head,
-// and reports whether it recorded a request, posted or only tried. The request is recorded and posted inside Admit, so
+// askReviewerAgain posts request's comment on w's PR when it is open, has no conflict with its base (unknown
+// mergeability is none), and the reviewer has given no verdict on its head, and reports whether it recorded a request, posted or only tried. The request is recorded and posted inside Admit, so
 // none is posted once Pause has returned.
 func (r *Runner) askReviewerAgain(ctx context.Context, w Wait, request repoyaml.ReviewRequest) bool {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR, "reviewer", request.Reviewer)
@@ -197,7 +198,8 @@ func (r *Runner) askReviewerAgain(ctx context.Context, w Wait, request repoyaml.
 		log.Error("read PR of a held work item for a review request", "err", err)
 		return false
 	}
-	if pr.State != "open" {
+	// A PR that conflicts with its base cannot merge, so a review of it would spend one of the repo's limited requests.
+	if pr.State != "open" || hasConflicts(pr) {
 		return false
 	}
 	reviewed, err := r.reviewedHead(ctx, w, request.Reviewer, pr.HeadSHA)

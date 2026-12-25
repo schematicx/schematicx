@@ -241,7 +241,11 @@ Where each condition is read from:
 Each unmet condition is one line, and they come in three kinds:
 
 - **Refused.** An identity not approving, a review not passed, a thread to answer, a failed check or changes
-  requested on the head. `finish` is refused with `cannot leave <Station> through its exit yet, as conditions it
+  requested on the head. When an approval by an outside reviewer or `person` is missing, nothing else is unmet and no check runs,
+  a PR that GitHub says conflicts with its base (`mergeable: false` or `mergeable_state: dirty`) is refused too,
+  rather than held for `github_approvals`: no approval lets it merge, and a conflict ends such a hold anyway, so
+  holding would only loop. Approvals already in still let the exit, a wait station's exit or a skip pass on a
+  conflicting PR. Unknown mergeability is no conflict. `finish` is refused with `cannot leave <Station> through its exit yet, as conditions it
   requires are not met:` (or `through the outcome` and its name), a line for each, and the station's other
   outcomes; the run goes on, so the agent can choose another exit. `merge_pr` refuses the merge naming each, ending
   `; it cannot merge`.
@@ -371,7 +375,8 @@ with `{ event: "conflict" }`, when the PR has conflicts with its base by `merge_
 `mergeable_state` `dirty`), so the next agent's `merge_pr` refuses it and the agent picks its exit: GitHub will not merge
 it, and no approval can help. The conflict comes first, before requested changes, threads and the approval, and needs no
 readable reviews, threads or token login; a PR whose mergeability GitHub has not worked out yet is not treated as a
-conflict, so the conflict check does not end the hold. Requested changes come next, then open threads,
+conflict, so the conflict check does not end the hold. The next agent's handoff says that the PR has conflicts with
+its base. Requested changes come next, then open threads,
 then the approval; while the threads cannot be read, it keeps waiting even on an approval, and the next pass tries
 again: an open thread may be what the read missed, and `merge_pr` refuses a failed read of the threads too. As
 `merge_pr` does, each pass reads the token's login again when its kept read failed, once, for both the verdict and the
@@ -389,7 +394,9 @@ token once `every` has passed since the hold began, and again each time another 
 request. A reviewer's rate limit is per repository (about one review an hour on CodeRabbit's free plan), so a pass
 posts at most one request per repository, and only once `every` has passed since that repository's latest request on
 any hold, ended ones too. It goes to the due hold asked longest ago, a hold not yet asked counting from when it began:
-the oldest hold first, ties broken by work item, and the others in turn on later passes. An `APPROVED` or `CHANGES_REQUESTED` review by the request's `reviewer` (compared case-insensitively) on the
+the oldest hold first, ties broken by work item, and the others in turn on later passes. A PR that has a conflict with
+its base (by `merge_pr`'s rule; unknown mergeability is no conflict) gets no request: that does not count as a try, and
+the pass's request goes to the next due hold in the repository. An `APPROVED` or `CHANGES_REQUESTED` review by the request's `reviewer` (compared case-insensitively) on the
 PR's head commit stops the requests, as does a closed PR; such a review on an older commit does not, nor does a
 `COMMENTED` one. A missing file, or one without `review_request`, posts nothing; a file that cannot be read or parsed is logged
 and the repository is skipped that pass. Each request is recorded in the store before it is posted, so a restarted
@@ -424,6 +431,14 @@ held with the station itself as its exit, keeping the chosen outcome, so the hol
 reads the PR's reviews; once every name is met, or one of them requests changes on the head, the hold settles and the
 station's agent runs again and calls `finish` (or `merge_pr`) again, which then leaves or refuses. A dismissed approval
 is not met, so the hold goes on until that reviewer approves again.
+
+A `github_approvals` hold also settles with `{ event: "conflict" }` when the PR has conflicts with its base by
+`merge_pr`'s rule (`mergeable` false, or `mergeable_state` `dirty`): GitHub will not merge it, so no approval can help.
+The conflict check comes before the reviews, so an approval, a failed reviews read or an unknown token login does not
+hide it. While GitHub has not worked out the PR's mergeability, the conflict does not settle the hold; approvals or
+requested changes still do. The station's agent then runs again, and its handoff says that the hold ended because the PR
+had conflicts with its base, so it resolves the conflict if it is still there or picks another exit. The same line
+is in the handoff after any hold that a conflict ended, and in a retry's after the run that followed it failed.
 
 ### Wait stations
 

@@ -104,7 +104,7 @@ func (r *Runner) atWaitStation(w Wait) bool {
 // decides. Requested changes on the head, or a trusted reviewer's thread to answer, end only a wait whose exit is its
 // own agent station, as merge_pr's hold is: moving a forward exit on them would skip the approval. A conflict with the
 // base ends such a hold too, and comes first, as merge_pr then refuses and its agent picks the exit. A github_approvals
-// wait ends as approvalsOver says.
+// wait ends as approvalsOver says: on a conflict first, by the same rule, then on its approvals.
 func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.ReviewThread, bool) {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR)
 	if w.WaitFor != WaitPRMerged && w.WaitFor != WaitPersonApproval && w.WaitFor != WaitPersonReply &&

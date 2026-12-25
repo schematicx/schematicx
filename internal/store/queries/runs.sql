@@ -126,7 +126,7 @@ WHERE runs.mcp_token_hash = ? AND runs.mcp_token_hash != '' AND runs.status IN (
 SELECT * FROM runs WHERE work_item_id = ? ORDER BY id;
 
 -- name: ListEarlierAgents :many
-SELECT r.station, r.agent_number, r.status, r.ended_at, r.finish_summary, r.finish_short, r.finish_outcome,
+SELECT r.id, r.station, r.agent_number, r.status, r.ended_at, r.finish_summary, r.finish_short, r.finish_outcome,
     r.finish_next, r.provider
 FROM runs r
 JOIN runs latest ON latest.id = (SELECT MAX(l.id) FROM runs l

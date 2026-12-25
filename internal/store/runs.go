@@ -177,7 +177,7 @@ func (s *Store) EarlierAgents(ctx context.Context, letter string, number int) ([
 	agents := make([]run.Agent, 0, len(rows))
 	for _, row := range rows {
 		a := run.Agent{
-			Station: row.Station, Number: int(row.AgentNumber), Status: run.Status(row.Status), Provider: row.Provider,
+			RunID: row.ID, Station: row.Station, Number: int(row.AgentNumber), Status: run.Status(row.Status), Provider: row.Provider,
 			Finish: run.Finish{
 				Summary: row.FinishSummary, Short: row.FinishShort, Outcome: row.FinishOutcome, Next: row.FinishNext,
 			},

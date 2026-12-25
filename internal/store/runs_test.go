@@ -582,9 +582,12 @@ func TestEarlierAgents_ListsTheOtherAgentsInStartOrderWithTheirLatestRunsFinishA
 	// Then they are implement 1 on claude and review 1 on codex, each done with its finish, and not the agent being
 	// retried
 	want := []run.Agent{
-		{Station: "implement", Number: 1, Status: run.Done, EndedAt: admitted, Finish: built, Provider: "claude"},
 		{
-			Station: "review", Number: 1, Status: run.Done, EndedAt: admitted.Add(time.Minute), Finish: reviewed,
+			RunID: implementRun, Station: "implement", Number: 1, Status: run.Done, EndedAt: admitted, Finish: built,
+			Provider: "claude",
+		},
+		{
+			RunID: reviewRun, Station: "review", Number: 1, Status: run.Done, EndedAt: admitted.Add(time.Minute), Finish: reviewed,
 			Provider: "codex",
 		},
 	}

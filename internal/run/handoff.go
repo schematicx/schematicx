@@ -1,7 +1,10 @@
 package run
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/schematicx/schematicx/internal/definition"
@@ -11,16 +14,10 @@ import (
 // newHandoff is what a work item's earlier agents, in start order, hand to its next agent: the latest done agent's
 // finish and a line per earlier agent. A work item without a done earlier agent has no handoff.
 func newHandoff(earlier []Agent) (HandoffData, bool) {
-	from := -1
-	for i, a := range earlier {
-		if a.Status == Done {
-			from = i
-		}
-	}
-	if from < 0 {
+	prev, ok := handoffSource(earlier)
+	if !ok {
 		return HandoffData{}, false
 	}
-	prev := earlier[from]
 	lines := make([]string, 0, len(earlier))
 	for _, a := range earlier {
 		lines = append(lines, fmt.Sprintf("%s (%d): %s", stationTitle(a.Station), a.Number, a.Finish.Short))
@@ -34,6 +31,43 @@ func newHandoff(earlier []Agent) (HandoffData, bool) {
 	}, true
 }
 
+// handoffSource is the latest of earlier whose latest run is done, the agent a handoff is written from.
+func handoffSource(earlier []Agent) (Agent, bool) {
+	for _, a := range slices.Backward(earlier) {
+		if a.Status == Done {
+			return a, true
+		}
+	}
+	return Agent{}, false
+}
+
+// heldConflict is the PR whose conflict with its base ended the hold of the run the handoff from earlier is written
+// from, 0 when that run is at a station other than w's or its last event is no conflict.
+func (r *Runner) heldConflict(ctx context.Context, w workitem.WorkItem, earlier []Agent) (int, error) {
+	prev, ok := handoffSource(earlier)
+	if !ok || prev.Station != w.Station {
+		return 0, nil
+	}
+	entries, err := r.Store.RunEntries(ctx, prev.RunID)
+	if err != nil {
+		return 0, fmt.Errorf("read the entries of run %d: %w", prev.RunID, err)
+	}
+	for _, e := range slices.Backward(entries) {
+		if e.Kind != KindEvent {
+			continue
+		}
+		var data EventData
+		if err := json.Unmarshal(e.Data, &data); err != nil {
+			return 0, fmt.Errorf("read the event of run %d: %w", prev.RunID, err)
+		}
+		if data.Event != EventConflict {
+			return 0, nil
+		}
+		return data.PR, nil
+	}
+	return 0, nil
+}
+
 // handoffBlock is the <handoff> block of the prompt, written from h.
 func handoffBlock(h HandoffData) string {
 	var b strings.Builder
@@ -42,6 +76,11 @@ func handoffBlock(h HandoffData) string {
 	b.WriteString("Its summary:\n" + h.Text + "\n")
 	if h.Outcome != "" {
 		b.WriteString("\nIts outcome: " + h.Outcome + "\n")
+	}
+	if h.Conflict != 0 {
+		fmt.Fprintf(&b, "\nThe hold ended because pull request #%d had conflicts with its base, and GitHub will not "+
+			"merge it while it does, whatever approves it. If it still has them, resolve the conflict or pick another "+
+			"exit.\n", h.Conflict)
 	}
 	b.WriteString("\nAgents on this work item so far, in start order:\n")
 	for _, line := range h.Earlier {

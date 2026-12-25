@@ -422,12 +422,13 @@ func TestCheckWaits_ARestartedRunnerDoesNotPostAReviewRequestAgainAFractionOfASe
 }
 
 // reviewPulls is GitHub for review requests: every repo's default branch main has asksCodeRabbitAgain, every PR is
-// open at head abc with no reviews, and the comments posted are kept as "repo#pr". onPullRequest, when set, is called
-// on each PR read.
+// open at head abc with no reviews unless prs has it, and the comments posted are kept as "repo#pr". onPullRequest, when
+// set, is called on each PR read.
 type reviewPulls struct {
 	run.Pulls
 	mu            sync.Mutex
 	comments      []string
+	prs           map[int]github.PullRequest
 	onPullRequest func()
 }
 
@@ -440,6 +441,9 @@ func (p *reviewPulls) FileAt(_ context.Context, _, path, _ string) (string, bool
 func (p *reviewPulls) PullRequest(_ context.Context, _ string, number int) (github.PullRequest, error) {
 	if p.onPullRequest != nil {
 		p.onPullRequest()
+	}
+	if pr, ok := p.prs[number]; ok {
+		return pr, nil
 	}
 	return github.PullRequest{Number: number, State: "open", HeadSHA: "abc"}, nil
 }
@@ -550,6 +554,64 @@ func TestCheckWaits_PostsTheRequestsOfOneRepoOneIntervalApartOldestHoldFirst(t *
 		t.Errorf("comments before the hour since the first (-want +got):\n%s", diff)
 	}
 	if diff := cmp.Diff([]string{"acme/widgets#6", "acme/widgets#5"}, pulls.posted()); diff != "" {
+		t.Errorf("comments (-want +got):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_PostsNoReviewRequestOnAPRThatConflictsWithItsBase(t *testing.T) {
+	// Given G-1 held for a person's approval since now with its exit past the station, so a conflict does not end the
+	// hold, in a repo asking CodeRabbit again every hour, its PR #5 not mergeable
+	f, pulls, clock, runIDs := heldInRepos(t, heldItem{repo: "acme/widgets", pr: 5, heldAt: now})
+	conflicting := false
+	pulls.prs = map[int]github.PullRequest{
+		5: {Number: 5, State: "open", HeadSHA: "abc", Mergeable: &conflicting, MergeableState: "dirty"},
+	}
+
+	// When the waits are checked once the hour has passed
+	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+
+	// Then no comment was posted and no request recorded
+	if got := pulls.posted(); len(got) != 0 {
+		t.Errorf("comments = %q, want none", got)
+	}
+	askings, err := f.store.ReviewAskings(t.Context(), runIDs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(askings) != 0 {
+		t.Errorf("review askings = %+v, want none", askings)
+	}
+}
+
+func TestCheckWaits_GivesThePassesRequestToTheNextHoldWhenTheOlderOnesPRConflicts(t *testing.T) {
+	// Given G-1 held since now and G-2 since 10 minutes after, in one repo asking CodeRabbit again every hour, G-1's
+	// PR #5 conflicting with its base
+	f, pulls, clock, _ := heldInRepos(t,
+		heldItem{repo: "acme/widgets", pr: 5, heldAt: now},
+		heldItem{repo: "acme/widgets", pr: 6, heldAt: now.Add(10 * time.Minute)},
+	)
+	conflicting := false
+	pulls.prs = map[int]github.PullRequest{5: {Number: 5, State: "open", HeadSHA: "abc", Mergeable: &conflicting}}
+
+	// When the waits are checked once at two hours
+	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
+
+	// Then the request was posted on G-2's PR
+	if diff := cmp.Diff([]string{"acme/widgets#6"}, pulls.posted()); diff != "" {
+		t.Errorf("comments (-want +got):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_PostsTheReviewRequestOnAPROfUnknownMergeability(t *testing.T) {
+	// Given G-1 held since now in a repo asking CodeRabbit again every hour, GitHub not yet knowing whether PR #5 merges
+	f, pulls, clock, _ := heldInRepos(t, heldItem{repo: "acme/widgets", pr: 5, heldAt: now})
+	pulls.prs = map[int]github.PullRequest{5: {Number: 5, State: "open", HeadSHA: "abc", MergeableState: "unknown"}}
+
+	// When the waits are checked once the hour has passed
+	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+
+	// Then the request was posted on its PR
+	if diff := cmp.Diff([]string{"acme/widgets#5"}, pulls.posted()); diff != "" {
 		t.Errorf("comments (-want +got):\n%s", diff)
 	}
 }
