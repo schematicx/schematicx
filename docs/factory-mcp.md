@@ -56,7 +56,7 @@ Paste it into the sign-in prompt rather than a chat, so it stays out of the conv
 The Allow page offers three levels; the tools of each are listed below.
 
 - **Read only**: the read tools. Changes nothing.
-- **Read and write**: the read and the write tools.
+- **Read and write**: the read and the write tools, `pause` and `resume` among them.
 - **Full access**: read and write, plus the overrides, each only in the case it names.
 
 A connection lasts 30 days unless the Allow page says otherwise; it can last 1 to 365 days. The agent gets an access
@@ -129,14 +129,36 @@ can be retried.
 
 #### `pause`
 
-Input: `reason`. Pauses the factory: agents already running finish, with the agents they spawn, but no queued run
-starts until `resume`. Answers `paused`, `since` and `reason`. Calling it on a paused factory answers an error naming the
-pause, which stays as it was. A restart ends the pause.
+Input: `reason`. Pauses the whole factory, every floor, so it can be restarted without losing work. Answers `paused`
+(true), `since` (RFC 3339, UTC) and `reason`.
+
+What the pause holds, until `resume`:
+
+- queued runs: no work item's queued run starts;
+- new work items: no issue is admitted and no station schedule ticks;
+- held work items: a work item held on a wait or a merge is not checked, so it does not move on even when its wait is
+  over;
+- answered and retried work items: a work item's own agent answered with `reply`, or a failed one run again with
+  `retry`, is queued and starts after `resume`.
+
+What goes on:
+
+- running agents finish, with the agents they spawn: queued spawned agents still start, a spawner whose spawns have all
+  ended is resumed with their results, and a spawned agent whose question is answered resumes;
+- the read tools, and `reply`, `retry` and `stop_run`, work as ever; only the runs they would start wait.
+
+Calling `pause` on a paused factory answers the error "The factory is already paused since `<since>` by `<name>`:
+`<reason>`.", and the pause stays as it was. The pause is kept only in memory: a restart ends it. Each pause shows in
+`activity` with kind `paused` and the text "paused via `<name>`: `<reason>`". To restart without losing work, pause,
+call `factory_status` until `runningAgents` is 0, then restart; see
+[Restarting without losing work](engine.md#restarting-without-losing-work).
 
 #### `resume`
 
-Input: `reason`. Ends the pause, so the work it held starts at once. Calling it on a factory that is not paused answers
-an error.
+Input: `reason`. Ends the pause, so the queued work it held starts at once; new issues, schedules and held work items
+are taken up at the next poll pass, and a schedule that missed ticks while paused ticks once. Answers `paused` (false),
+`since` (when the pause began) and `reason`. Calling it on a factory that is not paused answers the error "The factory
+is not paused.". Each resume shows in `activity` with kind `resumed` and the text "resumed via `<name>`: `<reason>`".
 
 #### `refresh_issue`
 
