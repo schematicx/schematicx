@@ -162,13 +162,14 @@ type RunningRun struct {
 }
 
 // UnwaitedPullRequest is the pull request PR in Repo of the work item Letter-Number, which no wait holds, with RunID
-// the work item's latest run.
+// the work item's latest run and Ended whether the work item has ended.
 type UnwaitedPullRequest struct {
 	RunID  int64
 	Letter string
 	Number int
 	Repo   string
 	PR     int
+	Ended  bool
 }
 
 // StationRun is a running run with the factory and station its work item is at, and the station the run is an agent

@@ -43,10 +43,11 @@ and the added and deleted line counts as read from GitHub, with `additions` and 
 them. `pullRequests` is left out for a work item without a PR.
 
 `reviews: [{ login, name, kind, state, avatar?, at? }]` holds the PR's reviewers as GitHub reports them, read on each
-check of the waits for every work item not ended, whether or not it waits, and at `merge_pr`, never when a page is
-opened. Once the PR merged, the reviewers as they stood at the merge stay: `merge_pr` reads them after its merge, or the
-first read that sees the PR merged does, and later reviews change nothing. When GitHub cannot be read, the last ones
-read stay. It is left out until they were first read, and when the PR has none. Each reviewer is a requested reviewer
+check of the waits for every work item, whether or not it waits and also after it ended, and at `merge_pr`, never
+when a page is opened. Once the PR merged, the reviewers as they stood at the merge stay: `merge_pr` reads them after
+its merge, or the first read that sees the PR merged does, leaving out reviews submitted after GitHub's `merged_at`, and
+later reviews change nothing. An ended work item's PR closed without a merge is read once more and then kept as it
+stood. When GitHub cannot be read, the last ones read stay. It is left out until they were first read, and when the PR has none. Each reviewer is a requested reviewer
 (users only, not teams) or someone who submitted a review; a reviewer that no request or review on GitHub names, such as
 one a station's `requires` lists, is not in it. The PR's author and pending reviews are left out. `state` is `requested`
 while a request is open, also after an earlier review; else the latest of the reviewer's `approved`, `changes_requested`

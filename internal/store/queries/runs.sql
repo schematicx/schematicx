@@ -187,9 +187,9 @@ WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id)) AND 
 
 -- name: ListUnwaitedPullRequests :many
 SELECT w.letter, w.number, w.repo, CAST(w.pr_number AS INTEGER) AS pr_number,
-    CAST((SELECT MAX(runs.id) FROM runs WHERE runs.work_item_id = w.id) AS INTEGER) AS run_id
+    CAST((SELECT MAX(runs.id) FROM runs WHERE runs.work_item_id = w.id) AS INTEGER) AS run_id, w.ended
 FROM work_items w
-WHERE w.ended = 0 AND w.wait_for = '' AND w.pr_number > 0 AND w.pr_reviews_final = 0
+WHERE w.wait_for = '' AND w.pr_number > 0 AND w.pr_reviews_final = 0
     AND EXISTS (SELECT 1 FROM runs WHERE runs.work_item_id = w.id)
 ORDER BY w.id;
 

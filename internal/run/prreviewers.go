@@ -57,8 +57,8 @@ type PullRequestReview struct {
 
 // PullRequestReviews gives one entry for each reviewer of pr, from its requested reviewers and its reviews (oldest
 // first): requested while a request is open, even after an earlier review; else the latest of their approval,
-// requested changes or dismissal, which a later comment does not replace; else commented. Pending reviews and the
-// author's own are left out. A login of known's Agents is an agent; a bot is an app, by its name in known's Apps when
+// requested changes or dismissal, which a later comment does not replace; else commented. Pending reviews, the
+// author's own and, for a merged pr, those submitted after its merge are left out. A login of known's Agents is an agent; a bot is an app, by its name in known's Apps when
 // it has one; anyone else is a person by login, also one known's Apps names; logins compare without case. Agents come
 // first, then apps, then people; each kind in known's order, then GitHub's: the requested reviewers, then the others in the order they first reviewed.
 func PullRequestReviews(pr github.PullRequest, reviews []github.Review, known ConfiguredReviewers) []PullRequestReview {
@@ -91,7 +91,8 @@ func PullRequestReviews(pr github.PullRequest, reviews []github.Review, known Co
 	}
 	for _, rv := range reviews {
 		state := reviewState(rv.State)
-		if rv.Author == "" || isAuthor(rv.Author) || state == "" {
+		at := submittedAt(rv.SubmittedAt)
+		if rv.Author == "" || isAuthor(rv.Author) || state == "" || !pr.MergedAt.IsZero() && at.After(pr.MergedAt) {
 			continue
 		}
 		i := add(github.User{Login: rv.Author, AvatarURL: rv.AuthorAvatarURL, IsBot: rv.AuthorIsBot})
@@ -101,7 +102,7 @@ func PullRequestReviews(pr github.PullRequest, reviews []github.Review, known Co
 		if out[i].State == ReviewRequested || state == ReviewCommented && out[i].State != "" && out[i].State != ReviewCommented {
 			continue
 		}
-		out[i].State, out[i].At = state, submittedAt(rv.SubmittedAt)
+		out[i].State, out[i].At = state, at
 	}
 	slices.SortStableFunc(out, func(a, b PullRequestReview) int {
 		return cmp.Or(cmp.Compare(kindRank(a.Kind), kindRank(b.Kind)),
@@ -199,24 +200,26 @@ func submittedAt(at string) time.Time {
 }
 
 // recordPullRequest stores the title, size and reviewers of pr, the PR in repo of the work item ref and run runID, and
-// tells the page when it stored any. A failed read or write is logged and keeps what was stored.
+// tells the page when it stored any. The reviewers are final, kept by later reads, when pr is merged or final is set.
+// A failed read or write is logged and keeps what was stored.
 func (r *Runner) recordPullRequest(ctx context.Context, runID int64, repo, ref string, pr github.PullRequest,
-	log *slog.Logger,
+	final bool, log *slog.Logger,
 ) {
 	detailsErr := r.Store.SetPullRequestDetails(ctx, runID, pr.Title, pr.Additions, pr.Deletions)
 	if detailsErr != nil {
 		log.Error("record the title and size of a work item's PR", "err", detailsErr)
 	}
-	if reviewsStored := r.recordReviews(ctx, ctx, runID, repo, pr, log); detailsErr == nil || reviewsStored {
+	reviewsStored := r.recordReviews(ctx, ctx, runID, repo, pr, pr.Merged || final, log)
+	if detailsErr == nil || reviewsStored {
 		r.Events.Changed(ref)
 	}
 }
 
 // recordReviews reads the reviews of pr in repo from GitHub within readCtx and stores its reviewers for run runID
-// within storeCtx, reporting whether it stored them. The reviewers of a merged pr are the final ones: the first stored
-// stay, so a review after the merge does not change them. A failed read or write is logged and keeps the stored ones.
+// within storeCtx, reporting whether it stored them. Reviewers stored as final, such as those of a merged pr, stay:
+// later reads do not change them. A failed read or write is logged and keeps the stored ones.
 func (r *Runner) recordReviews(readCtx, storeCtx context.Context, runID int64, repo string, pr github.PullRequest,
-	log *slog.Logger,
+	final bool, log *slog.Logger,
 ) bool {
 	reviews, err := r.Pulls.Reviews(readCtx, repo, pr.Number)
 	if err != nil {
@@ -224,7 +227,7 @@ func (r *Runner) recordReviews(readCtx, storeCtx context.Context, runID int64, r
 		return false
 	}
 	stored, err := r.Store.SetPullRequestReviews(storeCtx, runID, PullRequestReviews(pr, reviews,
-		r.configuredReviewers(readCtx)), pr.Merged)
+		r.configuredReviewers(readCtx)), final)
 	if err != nil {
 		log.Error("record the reviewers of a work item's PR", "err", err)
 		return false
@@ -233,7 +236,8 @@ func (r *Runner) recordReviews(readCtx, storeCtx context.Context, runID int64, r
 }
 
 // refreshPullRequests reads the PR of every work item that no wait holds, so its reviewers show on the next pass at
-// any station, as CheckWaits reads the waiting ones. A failed read is logged and keeps what was stored.
+// any station or after the end, as CheckWaits reads the waiting ones. An ended work item's closed PR is read a last
+// time. A failed read is logged and keeps what was stored.
 func (r *Runner) refreshPullRequests(ctx context.Context) error {
 	if r.Pulls == nil {
 		return nil
@@ -253,7 +257,7 @@ func (r *Runner) refreshPullRequests(ctx context.Context) error {
 			log.Error("read the PR of a work item; its stored details stay", "err", err)
 			continue
 		}
-		r.recordPullRequest(ctx, p.RunID, p.Repo, ref, pr, log)
+		r.recordPullRequest(ctx, p.RunID, p.Repo, ref, pr, p.Ended && pr.State == "closed", log)
 	}
 	return nil
 }

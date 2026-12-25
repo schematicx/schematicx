@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // PullRequest is a pull request as GitHub's pulls API gives it.
@@ -20,6 +21,8 @@ type PullRequest struct {
 	// State is open or closed; a merged PR is closed with Merged set.
 	State  string
 	Merged bool
+	// MergedAt is when the PR was merged, zero when it is not or GitHub's merged_at is not RFC 3339.
+	MergedAt time.Time
 	// HeadSHA is the commit the PR's branch points at.
 	HeadSHA string
 	// HeadRef is the name of the PR's branch.
@@ -93,7 +96,19 @@ func (w pullWire) pullRequest() PullRequest {
 		HeadSHA: w.Head.SHA, HeadRef: w.Head.Ref, BaseSHA: w.Base.SHA, Draft: w.Draft, Mergeable: w.Mergeable,
 		MergeableState: w.MergeableState, ChangedFiles: w.ChangedFiles, Title: w.Title, Additions: w.Additions,
 		Deletions: w.Deletions, Author: w.User.user(), RequestedReviewers: requested(w.Requested),
+		MergedAt: mergedAt(w.MergedAt),
 	}
+}
+
+func mergedAt(at *string) time.Time {
+	if at == nil {
+		return time.Time{}
+	}
+	parsed, err := time.Parse(time.RFC3339, *at)
+	if err != nil {
+		return time.Time{}
+	}
+	return parsed.UTC()
 }
 
 func requested(wire []userWire) []User {

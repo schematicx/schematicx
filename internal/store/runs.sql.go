@@ -1437,9 +1437,9 @@ func (q *Queries) ListUnendedSpawnStations(ctx context.Context) ([]ListUnendedSp
 
 const listUnwaitedPullRequests = `-- name: ListUnwaitedPullRequests :many
 SELECT w.letter, w.number, w.repo, CAST(w.pr_number AS INTEGER) AS pr_number,
-    CAST((SELECT MAX(runs.id) FROM runs WHERE runs.work_item_id = w.id) AS INTEGER) AS run_id
+    CAST((SELECT MAX(runs.id) FROM runs WHERE runs.work_item_id = w.id) AS INTEGER) AS run_id, w.ended
 FROM work_items w
-WHERE w.ended = 0 AND w.wait_for = '' AND w.pr_number > 0 AND w.pr_reviews_final = 0
+WHERE w.wait_for = '' AND w.pr_number > 0 AND w.pr_reviews_final = 0
     AND EXISTS (SELECT 1 FROM runs WHERE runs.work_item_id = w.id)
 ORDER BY w.id
 `
@@ -1450,6 +1450,7 @@ type ListUnwaitedPullRequestsRow struct {
 	Repo     string
 	PrNumber int64
 	RunID    int64
+	Ended    int64
 }
 
 func (q *Queries) ListUnwaitedPullRequests(ctx context.Context) ([]ListUnwaitedPullRequestsRow, error) {
@@ -1467,6 +1468,7 @@ func (q *Queries) ListUnwaitedPullRequests(ctx context.Context) ([]ListUnwaitedP
 			&i.Repo,
 			&i.PrNumber,
 			&i.RunID,
+			&i.Ended,
 		); err != nil {
 			return nil, err
 		}

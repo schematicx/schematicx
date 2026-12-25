@@ -119,6 +119,23 @@ func TestPullRequestReviews_GivesEachReviewerTheStateGitHubsReviewsAndRequestsDe
 	}
 }
 
+func TestPullRequestReviews_LeavesOutReviewsSubmittedAfterTheMerge(t *testing.T) {
+	// Given a PR merged at 10:01 after bob's approval at 10:00, then carol's comment at 10:02
+	pr := github.PullRequest{Number: 12, Merged: true, MergedAt: instant("2026-12-01T10:01:00Z")}
+	reviews := []github.Review{
+		review("bob", "APPROVED", "2026-12-01T10:00:00Z"), review("carol", "COMMENTED", "2026-12-01T10:02:00Z"),
+	}
+
+	// When its reviewers are worked out
+	got := run.PullRequestReviews(pr, reviews, run.ConfiguredReviewers{})
+
+	// Then bob's approval is the only reviewer
+	want := []run.PullRequestReview{bobAs(run.ReviewApproved, instant("2026-12-01T10:00:00Z"))}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("reviews (-want +got):\n%s", diff)
+	}
+}
+
 var configured = run.ConfiguredReviewers{
 	Agents: []run.KnownReviewer{
 		{Name: "vega", Login: "schematicx-vega[bot]"}, {Name: "altair", Login: "schematicx-altair[bot]"},

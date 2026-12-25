@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -127,7 +128,10 @@ func TestFindPullRequest_AsksForTheOwnersBranchInAnyStateAndAnswersTheFirstMatch
 	if diff := cmp.Diff(wantReq, fake.requests); diff != "" {
 		t.Errorf("requests (-want +got):\n%s", diff)
 	}
-	want := &github.PullRequest{Number: 3, URL: "https://github.com/acme/widgets/pull/3", State: "closed", Merged: true}
+	want := &github.PullRequest{
+		Number: 3, URL: "https://github.com/acme/widgets/pull/3", State: "closed", Merged: true,
+		MergedAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC),
+	}
 	if diff := cmp.Diff(want, pr); diff != "" {
 		t.Errorf("PR (-want +got):\n%s", diff)
 	}
@@ -154,7 +158,7 @@ func TestPullRequest_GetsThePRByNumberAndAnswersItsStateMergeAndHead(t *testing.
 
 	// When reading PR #12
 	pr, err := client.PullRequest(t.Context(), "acme/widgets", 12)
-	// Then GitHub is asked for that PR and the answer is closed, merged, at head abc123
+	// Then GitHub is asked for that PR and the answer is closed, merged at 10:00, at head abc123
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,6 +168,7 @@ func TestPullRequest_GetsThePRByNumberAndAnswersItsStateMergeAndHead(t *testing.
 	}
 	want := github.PullRequest{
 		Number: 12, URL: "https://github.com/acme/widgets/pull/12", State: "closed", Merged: true, HeadSHA: "abc123",
+		MergedAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC),
 	}
 	if diff := cmp.Diff(want, pr); diff != "" {
 		t.Errorf("PR (-want +got):\n%s", diff)

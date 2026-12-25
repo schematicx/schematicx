@@ -169,6 +169,26 @@ func TestCheckWaits_KeepsTheReviewersOfAMergedPRWhenAReviewFollowsTheMerge(t *te
 	}
 }
 
+func TestCheckWaits_LeavesOutAReviewSubmittedAfterTheMergeOnTheFirstPassThatSeesIt(t *testing.T) {
+	// Given G-1 running at implement with PR #5 merged at 10:00 after bob's approval, and carol's comment at 10:02,
+	// both on GitHub before any pass
+	gh := &mergeGitHub{pull: mergePull(branch, "closed", true)}
+	f := mergePRFixture(t, gh)
+	startRunningRun(t, f)
+	setPR(t, f, 5)
+	carol := ghReview("carol", "COMMENTED", "abc")
+	carol["submitted_at"] = "2026-12-01T10:02:00Z"
+	gh.setReviews(ghReview("bob", "APPROVED", "abc"), carol)
+
+	// When the waits are checked
+	checkWaits(t, f.runner)
+
+	// Then G-1's PR has bob's approval alone, as at the merge
+	if diff := cmp.Diff([]run.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
+		t.Errorf("reviews (-want +got):\n%s", diff)
+	}
+}
+
 func TestMergePR_KeepsTheReviewersStoredAtTheMergeOnALaterCall(t *testing.T) {
 	// Given G-1's PR #5 already merged after bob's approval, a merge_pr call that stored that, then carol's request
 	// for changes
@@ -180,6 +200,64 @@ func TestMergePR_KeepsTheReviewersStoredAtTheMergeOnALaterCall(t *testing.T) {
 
 	// When its agent calls merge_pr again
 	callMergePR(t, f, 5, "{}")
+
+	// Then G-1's PR keeps bob's approval alone
+	if diff := cmp.Diff([]run.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
+		t.Errorf("reviews (-want +got):\n%s", diff)
+	}
+}
+
+// endedWithPR is G-1 ended after a failed run, with PR #5 on the fake GitHub gh in state, not merged.
+func endedWithPR(t *testing.T, gh *mergeGitHub, state string) fixture {
+	t.Helper()
+	gh.pull = mergePull(branch, state, false)
+	f := mergePRFixture(t, gh)
+	startRunningRun(t, f)
+	if err := f.runner.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	setPR(t, f, 5)
+	done, err := run.NewEntry(run.KindDone, run.EndData{Text: "Ended."}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := f.store.EndWorkItem(t.Context(), "G", 1, done, run.Finish{Summary: "Ended.", Next: run.End},
+		now, nil); err != nil {
+		t.Fatalf("end G-1: %v", err)
+	}
+	return f
+}
+
+func TestCheckWaits_StoresANewReviewOfAnEndedWorkItemsOpenPR(t *testing.T) {
+	// Given G-1 ended while its PR #5 is still open, bob's approval on it and a watch on every work item
+	gh := &mergeGitHub{}
+	f := endedWithPR(t, gh, "open")
+	gh.setReviews(ghReview("bob", "APPROVED", "abc"))
+	changes := watchChanges(f.runner)
+
+	// When the waits are checked
+	checkWaits(t, f.runner)
+
+	// Then G-1's PR has bob's approval and G-1 was told as changed
+	if diff := cmp.Diff([]run.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
+		t.Errorf("reviews (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"G-1"}, changes()); diff != "" {
+		t.Errorf("changed work items (-want +got):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_KeepsTheReviewersOfAnEndedWorkItemsPRFromThePassThatSawItClosed(t *testing.T) {
+	// Given G-1 ended with its PR #5 closed without a merge after bob's approval, a pass that saw it closed, and then
+	// carol's request for changes
+	gh := &mergeGitHub{}
+	f := endedWithPR(t, gh, "closed")
+	gh.setReviews(ghReview("bob", "APPROVED", "abc"))
+	checkWaits(t, f.runner)
+	gh.setReviews(ghReview("bob", "APPROVED", "abc"), carolRequestedChanges())
+
+	// When the waits are checked again
+	checkWaits(t, f.runner)
 
 	// Then G-1's PR keeps bob's approval alone
 	if diff := cmp.Diff([]run.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {

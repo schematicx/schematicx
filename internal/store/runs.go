@@ -600,7 +600,7 @@ func (s *Store) SetPullRequestDetails(ctx context.Context, runID int64, title st
 }
 
 // SetPullRequestReviews records reviews as run runID's work item's pull request's reviewers as GitHub last gave them,
-// replacing the ones stored, and reports whether it did. Reviewers recorded with final, those at the merge, stay: later
+// replacing the ones stored, and reports whether it did. Reviewers recorded with final, those at the end, stay: later
 // calls store nothing and answer false. An unknown run answers ErrNotFound.
 func (s *Store) SetPullRequestReviews(ctx context.Context, runID int64, reviews []run.PullRequestReview, final bool) (
 	bool, error,
@@ -624,8 +624,8 @@ func (s *Store) SetPullRequestReviews(ctx context.Context, runID int64, reviews 
 	return n > 0, nil
 }
 
-// UnwaitedPullRequests returns the pull request of every work item that has one, is not ended, is not held for GitHub
-// and whose reviewers are not yet those at the merge, each with its latest run, oldest work item first.
+// UnwaitedPullRequests returns the pull request of every work item that has one, ended or not, is not held for GitHub
+// and whose reviewers are not yet final, each with its latest run, oldest work item first.
 func (s *Store) UnwaitedPullRequests(ctx context.Context) ([]run.UnwaitedPullRequest, error) {
 	rows, err := New(s.reader).ListUnwaitedPullRequests(ctx)
 	if err != nil {
@@ -635,6 +635,7 @@ func (s *Store) UnwaitedPullRequests(ctx context.Context) ([]run.UnwaitedPullReq
 	for _, row := range rows {
 		prs = append(prs, run.UnwaitedPullRequest{
 			RunID: row.RunID, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo, PR: int(row.PrNumber),
+			Ended: row.Ended != 0,
 		})
 	}
 	return prs, nil
