@@ -120,3 +120,58 @@ func TestSetPullRequestReviews_StoresNothingForAnEndedWorkItem(t *testing.T) {
 		t.Errorf("reviews (-want +got):\n%s", diff)
 	}
 }
+
+// endedWithRequest is G-1 ended after its failed run, with PR #12 and bob's request stored before the end; it returns
+// the run and the stored reviewers.
+func endedWithRequest(t *testing.T, s *Store) (int64, []run.PullRequestReview) {
+	t.Helper()
+	runID := failedRun(t, s)
+	if err := s.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
+		t.Fatalf("set PR: %v", err)
+	}
+	requested := []run.PullRequestReview{{Login: "bob", Name: "bob", Kind: run.ReviewerPerson, State: run.ReviewRequested}}
+	if _, err := s.SetPullRequestReviews(t.Context(), runID, requested, false); err != nil {
+		t.Fatalf("set PR reviews: %v", err)
+	}
+	if _, _, _, err := s.EndWorkItem(t.Context(), "G", 1, newEntry(t, run.KindDone),
+		run.Finish{Summary: "Ended.", Next: run.End}, admitted, nil); err != nil {
+		t.Fatalf("end G-1: %v", err)
+	}
+	return runID, requested
+}
+
+func TestSetPullRequestReviews_StoresNothingForAnEndedWorkItemAlsoWhenGitHubReportsItsPRMerged(t *testing.T) {
+	// Given G-1 ended with bob's request on PR #12
+	s := openRunStore(t)
+	runID, requested := endedWithRequest(t, s)
+
+	// When recording bob's approval as final, as a poll that reads the PR merged after the end would
+	approved := []run.PullRequestReview{{Login: "bob", Name: "bob", Kind: run.ReviewerPerson, State: run.ReviewApproved}}
+	stored, err := s.SetPullRequestReviews(t.Context(), runID, approved, true)
+
+	// Then nothing is stored and G-1's PR keeps bob's request
+	if err != nil || stored {
+		t.Errorf("SetPullRequestReviews = %t, %v; want false, nil", stored, err)
+	}
+	if diff := cmp.Diff(requested, detail(t, s).PR.Reviews); diff != "" {
+		t.Errorf("reviews (-want +got):\n%s", diff)
+	}
+}
+
+func TestSetMergedPullRequestReviews_StoresTheReviewersAtTheFactorysMergeOfAnEndedWorkItem(t *testing.T) {
+	// Given G-1 ended with bob's request on PR #12
+	s := openRunStore(t)
+	runID, _ := endedWithRequest(t, s)
+
+	// When recording bob's approval as it stood at the merge the factory made
+	approved := []run.PullRequestReview{{Login: "bob", Name: "bob", Kind: run.ReviewerPerson, State: run.ReviewApproved}}
+	stored, err := s.SetMergedPullRequestReviews(t.Context(), runID, approved)
+
+	// Then it is stored and G-1's PR has bob's approval
+	if err != nil || !stored {
+		t.Errorf("SetMergedPullRequestReviews = %t, %v; want true, nil", stored, err)
+	}
+	if diff := cmp.Diff(approved, detail(t, s).PR.Reviews); diff != "" {
+		t.Errorf("reviews (-want +got):\n%s", diff)
+	}
+}

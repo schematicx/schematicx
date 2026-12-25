@@ -1,12 +1,14 @@
 package run_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/store"
 )
 
 // reviewsWaitFixture is G-1 held at review, which waits for pr_merged, with its open PR #5 on the fake GitHub gh.
@@ -208,10 +210,9 @@ func TestMergePR_KeepsTheReviewersStoredAtTheMergeOnALaterCall(t *testing.T) {
 	}
 }
 
-func TestCheckWaits_ReadsNothingFromGitHubForAnEndedWorkItemsOpenPR(t *testing.T) {
-	// Given G-1 ended while its PR #5 is open with bob requested, and bob's approval on GitHub after the end
-	gh := &mergeGitHub{pull: mergePull(branch, "open", false)}
-	f := mergePRFixture(t, gh)
+// requestedOnOpenPR is G-1 running with its open PR #5 on gh and bob's request stored; it returns the stored reviewers.
+func requestedOnOpenPR(t *testing.T, f fixture) []run.PullRequestReview {
+	t.Helper()
 	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)
@@ -228,14 +229,61 @@ func TestCheckWaits_ReadsNothingFromGitHubForAnEndedWorkItemsOpenPR(t *testing.T
 	if _, err := f.store.SetPullRequestReviews(t.Context(), runID, requested, false); err != nil {
 		t.Fatalf("store bob's request: %v", err)
 	}
+	return requested
+}
+
+func endG1(t *testing.T, s *store.Store) {
+	t.Helper()
 	done, err := run.NewEntry(run.KindDone, run.EndData{Text: "Ended."}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := f.store.EndWorkItem(t.Context(), "G", 1, done, run.Finish{Summary: "Ended.", Next: run.End},
+	if _, _, _, err := s.EndWorkItem(t.Context(), "G", 1, done, run.Finish{Summary: "Ended.", Next: run.End},
 		now, nil); err != nil {
 		t.Fatalf("end G-1: %v", err)
 	}
+}
+
+func TestCheckWaits_ReadsNothingFromGitHubForAnEndedWorkItemsOpenPR(t *testing.T) {
+	// Given G-1 ended while its PR #5 is open with bob requested, and bob's approval on GitHub after the end
+	gh := &mergeGitHub{pull: mergePull(branch, "open", false)}
+	f := mergePRFixture(t, gh)
+	requested := requestedOnOpenPR(t, f)
+	endG1(t, f.store)
+	gh.setReviews(ghReview("bob", "APPROVED", "abc"))
+
+	// When the waits are checked
+	checkWaits(t, f.runner)
+
+	// Then GitHub got no request and G-1's PR keeps bob's request
+	if got := gh.recorded(); len(got) != 0 {
+		t.Errorf("requests = %v, want none", got)
+	}
+	if diff := cmp.Diff(requested, detail(t, f.store).PR.Reviews); diff != "" {
+		t.Errorf("reviews (-want +got):\n%s", diff)
+	}
+}
+
+// endsAfterListing is a store whose list of unwaited PRs is followed by end, as when a work item ends during a pass.
+type endsAfterListing struct {
+	*store.Store
+	end func()
+}
+
+func (s endsAfterListing) UnwaitedPullRequests(ctx context.Context) ([]run.UnwaitedPullRequest, error) {
+	prs, err := s.Store.UnwaitedPullRequests(ctx)
+	s.end()
+	return prs, err
+}
+
+func TestCheckWaits_ReadsNothingFromGitHubForAWorkItemEndedAfterThePassListedItsPR(t *testing.T) {
+	// Given G-1 with bob requested on its open PR #5, which ends once the pass has listed it, and PR #5 merged on
+	// GitHub with bob's approval
+	gh := &mergeGitHub{pull: mergePull(branch, "open", false)}
+	f := mergePRFixture(t, gh)
+	requested := requestedOnOpenPR(t, f)
+	f.runner.Store = endsAfterListing{Store: f.store, end: func() { endG1(t, f.store) }}
+	gh.setPull(mergePull(branch, "closed", true))
 	gh.setReviews(ghReview("bob", "APPROVED", "abc"))
 
 	// When the waits are checked

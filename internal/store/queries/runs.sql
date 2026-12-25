@@ -183,8 +183,17 @@ WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id));
 
 -- name: SetWorkItemPullRequestReviewsForRun :execrows
 UPDATE work_items SET pr_reviews = sqlc.arg(reviews), pr_reviews_final = sqlc.arg(final)
-WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id)) AND pr_reviews_final = 0
-    AND (ended = 0 OR sqlc.arg(final) = 1);
+WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id)) AND pr_reviews_final = 0 AND ended = 0;
+
+-- name: SetWorkItemMergedPullRequestReviewsForRun :execrows
+UPDATE work_items SET pr_reviews = sqlc.arg(reviews), pr_reviews_final = 1
+WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id)) AND pr_reviews_final = 0;
+
+-- name: WorkItemPullRequestFollowedForRun :one
+SELECT EXISTS (
+    SELECT 1 FROM work_items w JOIN runs ON runs.work_item_id = w.id
+    WHERE runs.id = ? AND w.wait_for = '' AND w.pr_reviews_final = 0 AND w.ended = 0
+) AS followed;
 
 -- name: ListUnwaitedPullRequests :many
 SELECT w.letter, w.number, w.repo, CAST(w.pr_number AS INTEGER) AS pr_number,

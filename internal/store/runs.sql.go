@@ -2060,6 +2060,24 @@ func (q *Queries) SetRunTokens(ctx context.Context, arg SetRunTokensParams) (int
 	return result.RowsAffected()
 }
 
+const setWorkItemMergedPullRequestReviewsForRun = `-- name: SetWorkItemMergedPullRequestReviewsForRun :execrows
+UPDATE work_items SET pr_reviews = ?1, pr_reviews_final = 1
+WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?2) AND pr_reviews_final = 0
+`
+
+type SetWorkItemMergedPullRequestReviewsForRunParams struct {
+	Reviews sql.NullString
+	RunID   int64
+}
+
+func (q *Queries) SetWorkItemMergedPullRequestReviewsForRun(ctx context.Context, arg SetWorkItemMergedPullRequestReviewsForRunParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setWorkItemMergedPullRequestReviewsForRun, arg.Reviews, arg.RunID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setWorkItemPullRequestDetailsForRun = `-- name: SetWorkItemPullRequestDetailsForRun :execrows
 UPDATE work_items SET pr_title = ?1,
     pr_additions = COALESCE(?2, pr_additions),
@@ -2108,8 +2126,7 @@ func (q *Queries) SetWorkItemPullRequestForRun(ctx context.Context, arg SetWorkI
 
 const setWorkItemPullRequestReviewsForRun = `-- name: SetWorkItemPullRequestReviewsForRun :execrows
 UPDATE work_items SET pr_reviews = ?1, pr_reviews_final = ?2
-WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?3) AND pr_reviews_final = 0
-    AND (ended = 0 OR ?2 = 1)
+WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?3) AND pr_reviews_final = 0 AND ended = 0
 `
 
 type SetWorkItemPullRequestReviewsForRunParams struct {
@@ -2259,6 +2276,20 @@ func (q *Queries) WorkItemIDOfRun(ctx context.Context, id int64) (int64, error) 
 	var work_item_id int64
 	err := row.Scan(&work_item_id)
 	return work_item_id, err
+}
+
+const workItemPullRequestFollowedForRun = `-- name: WorkItemPullRequestFollowedForRun :one
+SELECT EXISTS (
+    SELECT 1 FROM work_items w JOIN runs ON runs.work_item_id = w.id
+    WHERE runs.id = ? AND w.wait_for = '' AND w.pr_reviews_final = 0 AND w.ended = 0
+) AS followed
+`
+
+func (q *Queries) WorkItemPullRequestFollowedForRun(ctx context.Context, id int64) (bool, error) {
+	row := q.db.QueryRowContext(ctx, workItemPullRequestFollowedForRun, id)
+	var followed bool
+	err := row.Scan(&followed)
+	return followed, err
 }
 
 const workItemPullRequestForRun = `-- name: WorkItemPullRequestForRun :one

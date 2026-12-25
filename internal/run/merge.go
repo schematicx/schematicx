@@ -78,7 +78,7 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 	}
 	ref := workitem.Ref(s.run.Letter, s.run.Number)
 	log := s.runner.Logger.With("work_item", ref, "pr", number)
-	s.runner.recordReviews(s.githubCtx(ctx), runCtx, s.run.ID, s.run.Repo, pr, pr.Merged, log)
+	s.runner.recordReviews(s.githubCtx(ctx), runCtx, s.run.ID, s.run.Repo, pr, false, log)
 	s.runner.Events.Changed(ref)
 	if pr.Merged {
 		return ToolResult{Text: fmt.Sprintf("Pull request #%d is already merged. Now call finish.", number)}, nil
