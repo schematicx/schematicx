@@ -16,8 +16,8 @@ From the top:
 - **Name:** an editable field, "Claude on my laptop" in the fixture, with "Shown in work item history next to everything it does."
 - **Access level:** three cards to pick one from.
   - **Read only:** `factory_status`, `list_work_items`, `get_work_item`, `read_run`, `activity`.
-  - **Read and write:** Read only plus `retry`, `reply`, `stop_run`, `pause`, `resume`, `refresh_issue`. The card's text says it can pause and resume the whole factory.
-  - **Full access:** Read and write plus the three overrides, `end_work_item`, `grant_review_round` and `accept_head`. The card's text says it can pause and resume the whole factory, names the overrides and says each works only in the case it names.
+  - **Read and write:** Read only plus `retry`, `reply`, `stop_run`, `refresh_issue`.
+  - **Full access:** Read and write plus the three overrides, `end_work_item`, `grant_review_round` and `accept_head`. The card's text names them and says each works only in the case it names.
 - **Advanced:** a card that folds out to one field holding the picked permissions as chips. Each chip has a × to remove it; "+ Add" opens a list of the permissions not in the field, grouped Read, Write and Overrides, each with its one-line description, and for an override its condition. Editing the field by hand clears the picked level, unless the result is exactly one level's set, which picks that level again.
 - **Expires:** four buttons, 1, 7, 30 and 90 days, 30 picked, and Custom, which opens a box for a number of days (1 to 365). The end date is next to the heading and updates as you choose.
 - **Deny** and **Allow.** Allow says what it grants: "Allow read only", "Allow read and write", "Allow full access", or "Allow 8 permissions" after a hand edit. It is disabled while nothing is picked.
