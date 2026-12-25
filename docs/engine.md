@@ -393,7 +393,9 @@ token once `every` has passed since the hold began, and again each time another 
 request. A reviewer's rate limit is per repository (about one review an hour on CodeRabbit's free plan), so a pass
 posts at most one request per repository, and only once `every` has passed since that repository's latest request on
 any hold, ended ones too. It goes to the due hold asked longest ago, a hold not yet asked counting from when it began:
-the oldest hold first, ties broken by work item, and the others in turn on later passes. An `APPROVED` or `CHANGES_REQUESTED` review by the request's `reviewer` (compared case-insensitively) on the
+the oldest hold first, ties broken by work item, and the others in turn on later passes. A PR that has a conflict with
+its base (by `merge_pr`'s rule; unknown mergeability is no conflict) gets no request: that does not count as a try, and
+the pass's request goes to the next due hold in the repository. An `APPROVED` or `CHANGES_REQUESTED` review by the request's `reviewer` (compared case-insensitively) on the
 PR's head commit stops the requests, as does a closed PR; such a review on an older commit does not, nor does a
 `COMMENTED` one. A missing file, or one without `review_request`, posts nothing; a file that cannot be read or parsed is logged
 and the repository is skipped that pass. Each request is recorded in the store before it is posted, so a restarted
