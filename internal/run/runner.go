@@ -117,10 +117,8 @@ type Store interface {
 	// SetPullRequestReviews records the reviewers of run runID's work item's pull request as GitHub gave them,
 	// replacing the ones recorded, and reports whether it did: once recorded with final, they stay.
 	SetPullRequestReviews(ctx context.Context, runID int64, reviews []PullRequestReview, final bool) (bool, error)
-	// UnwaitedPullRequests returns the PR of every work item not held for GitHub, ended or not, whose reviewers may change.
+	// UnwaitedPullRequests returns the PR of every work item not held for GitHub and not ended, whose reviewers may change.
 	UnwaitedPullRequests(ctx context.Context) ([]UnwaitedPullRequest, error)
-	// SetPullRequestLastRead records lastRead as what the last read of run runID's work item's PR saw.
-	SetPullRequestLastRead(ctx context.Context, runID int64, lastRead string) error
 	// AddFactoryEvent stores a pause or resume of the whole factory.
 	AddFactoryEvent(ctx context.Context, e FactoryEvent) error
 	// RecordPullRequestSize stores a merged pull request's size unless that pull request already has one.

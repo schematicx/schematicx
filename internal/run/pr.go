@@ -25,8 +25,6 @@ type Pulls interface {
 	OpenPullRequest(ctx context.Context, repo, title, head, base, body string) (github.PullRequest, error)
 	// PullRequest returns PR number of repo; a PR GitHub does not have is an error wrapping github.ErrNoSuchPullRequest.
 	PullRequest(ctx context.Context, repo string, number int) (github.PullRequest, error)
-	// ListOpenPullRequests returns every open PR of repo, following GitHub's pages.
-	ListOpenPullRequests(ctx context.Context, repo string) ([]github.PullRequest, error)
 	// DefaultBranch returns the name of repo's default branch.
 	DefaultBranch(ctx context.Context, repo string) (string, error)
 	// FileAt returns the content of the file at path in repo at ref, and false when ref has no such file.

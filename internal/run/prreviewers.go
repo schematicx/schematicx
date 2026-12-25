@@ -3,7 +3,6 @@ package run
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -201,11 +200,11 @@ func submittedAt(at string) time.Time {
 }
 
 // recordPullRequest stores the title, size and reviewers of pr, the PR in repo of the work item ref and run runID, and
-// tells the page when it stored any. The reviewers of a merged pr are final, kept by later reads. It reports whether it
-// stored all of them; a failed read or write is logged and keeps what was stored.
+// tells the page when it stored any. The reviewers of a merged pr are final, kept by later reads. A failed read or
+// write is logged and keeps what was stored.
 func (r *Runner) recordPullRequest(ctx context.Context, runID int64, repo, ref string, pr github.PullRequest,
 	log *slog.Logger,
-) bool {
+) {
 	detailsErr := r.Store.SetPullRequestDetails(ctx, runID, pr.Title, pr.Additions, pr.Deletions)
 	if detailsErr != nil {
 		log.Error("record the title and size of a work item's PR", "err", detailsErr)
@@ -214,7 +213,6 @@ func (r *Runner) recordPullRequest(ctx context.Context, runID int64, repo, ref s
 	if detailsErr == nil || reviewsStored {
 		r.Events.Changed(ref)
 	}
-	return detailsErr == nil && reviewsStored
 }
 
 // recordReviews reads the reviews of pr in repo from GitHub within readCtx and stores its reviewers for run runID
@@ -237,11 +235,9 @@ func (r *Runner) recordReviews(readCtx, storeCtx context.Context, runID int64, r
 	return stored
 }
 
-// closedRead is the last read of an ended work item's PR that found it closed or missing.
-const closedRead = "closed"
-
 // refreshPullRequests reads the PR of every work item that no wait holds, so its reviewers show on the next pass at
-// any station or after the end, as CheckWaits reads the waiting ones. A failed read is logged and keeps what was stored.
+// any station, as CheckWaits reads the waiting ones. An ended work item's PR is not read: its last reviewers read stay.
+// A failed read is logged and keeps what was stored.
 func (r *Runner) refreshPullRequests(ctx context.Context) error {
 	if r.Pulls == nil {
 		return nil
@@ -250,17 +246,12 @@ func (r *Runner) refreshPullRequests(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("refresh PRs: %w", err)
 	}
-	openByRepo := map[string]map[int]github.PullRequest{}
 	for _, p := range prs {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		ref := workitem.Ref(p.Letter, p.Number)
 		log := r.Logger.With("work_item", ref, "pr", p.PR)
-		if p.Ended {
-			r.refreshEndedPullRequest(ctx, p, ref, openByRepo, log)
-			continue
-		}
 		pr, err := r.Pulls.PullRequest(ctx, p.Repo, p.PR)
 		if err != nil {
 			log.Error("read the PR of a work item; its stored details stay", "err", err)
@@ -269,47 +260,4 @@ func (r *Runner) refreshPullRequests(ctx context.Context) error {
 		r.recordPullRequest(ctx, p.RunID, p.Repo, ref, pr, log)
 	}
 	return nil
-}
-
-// refreshEndedPullRequest reads the PR p of an ended work item only when GitHub's open PRs of its repo, listed once a
-// pass into openByRepo, show it changed since the last read, or once after it left that list: ended work items pile
-// up, and their abandoned PRs must not cost GitHub calls on every pass. A reopened PR shows in the list again.
-func (r *Runner) refreshEndedPullRequest(ctx context.Context, p UnwaitedPullRequest, ref string,
-	openByRepo map[string]map[int]github.PullRequest, log *slog.Logger,
-) {
-	open, listed := openByRepo[p.Repo]
-	if !listed {
-		pulls, err := r.Pulls.ListOpenPullRequests(ctx, p.Repo)
-		if err != nil {
-			log.Error("list the open PRs of an ended work item's repo; its stored details stay", "err", err)
-		} else {
-			open = make(map[int]github.PullRequest, len(pulls))
-			for _, pull := range pulls {
-				open[pull.Number] = pull
-			}
-		}
-		openByRepo[p.Repo] = open
-	}
-	if open == nil {
-		return
-	}
-	if pull, isOpen := open[p.PR]; isOpen && pull.UpdatedAt == p.LastRead || !isOpen && p.LastRead == closedRead {
-		return
-	}
-	lastRead := closedRead
-	pr, err := r.Pulls.PullRequest(ctx, p.Repo, p.PR)
-	switch {
-	case errors.Is(err, github.ErrNoSuchPullRequest):
-		log.Warn("the PR of an ended work item is not on GitHub; it is read again once it is open", "err", err)
-	case err != nil:
-		log.Error("read the PR of a work item; its stored details stay", "err", err)
-		return
-	case !r.recordPullRequest(ctx, p.RunID, p.Repo, ref, pr, log):
-		return
-	case pr.State == "open":
-		lastRead = pr.UpdatedAt
-	}
-	if err := r.Store.SetPullRequestLastRead(ctx, p.RunID, lastRead); err != nil {
-		log.Error("record the last read of an ended work item's PR", "err", err)
-	}
 }

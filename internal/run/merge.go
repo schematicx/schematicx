@@ -338,7 +338,7 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 }
 
 // recordMergedReviews stores the reviewers of PR number, which merge_pr just merged, as they stand at the merge. A
-// failed read leaves them to the first later read that sees the PR merged.
+// failed read keeps the ones last read.
 func (s ToolSet) recordMergedReviews(ctx context.Context, number int) {
 	pr, err := s.runner.Pulls.PullRequest(s.githubCtx(ctx), s.run.Repo, number)
 	if err != nil {

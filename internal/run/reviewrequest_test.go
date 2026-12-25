@@ -423,7 +423,7 @@ func TestCheckWaits_ARestartedRunnerDoesNotPostAReviewRequestAgainAFractionOfASe
 
 // reviewPulls is GitHub for review requests: every repo's default branch main has asksCodeRabbitAgain, every PR is
 // open at head abc with no reviews unless prs has it, and the comments posted are kept as "repo#pr". onPullRequest, when
-// set, is called on each PR read. Its list of a repo's open PRs holds the open ones of prs.
+// set, is called on each PR read.
 type reviewPulls struct {
 	run.Pulls
 	mu            sync.Mutex
@@ -446,16 +446,6 @@ func (p *reviewPulls) PullRequest(_ context.Context, _ string, number int) (gith
 		return pr, nil
 	}
 	return github.PullRequest{Number: number, State: "open", HeadSHA: "abc"}, nil
-}
-
-func (p *reviewPulls) ListOpenPullRequests(context.Context, string) ([]github.PullRequest, error) {
-	var open []github.PullRequest
-	for _, pr := range p.prs {
-		if pr.State == "open" {
-			open = append(open, pr)
-		}
-	}
-	return open, nil
 }
 
 func (p *reviewPulls) Reviews(context.Context, string, int) ([]github.Review, error) { return nil, nil }
