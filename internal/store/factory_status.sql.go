@@ -29,12 +29,15 @@ WITH RECURSIVE live(id, parent_run_id) AS (
 SELECT COUNT(*) FROM live
 WHERE id IN (SELECT id FROM runs WHERE status = 'running' OR (status = 'waiting'
     AND (waits_on_spawns = 1 OR (replied_at IS NOT NULL AND parent_run_id IS NOT NULL))))
+    OR (parent_run_id IS NOT NULL AND parent_run_id NOT IN (SELECT id FROM live)
+        AND id IN (SELECT id FROM runs WHERE status = 'queued'))
 `
 
 // An agent still runs while its run runs, while its spawned run has a reply and starts again, and while its run is
 // parked on spawns that have all ended, so it is collected and runs again. A run parked on its spawns also counts
-// while one of these, or a spawn queued to start, is below it. A spawn waiting on a person without a reply counts not,
-// as it may wait forever and survives a restart.
+// while one of these, or a spawn queued to start, is below it. A queued spawn whose spawner is not counted, as it
+// ended first, counts itself: it still starts. A spawn waiting on a person without a reply counts not, as it may wait
+// forever and survives a restart.
 func (q *Queries) CountRunningAgents(ctx context.Context) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countRunningAgents)
 	var count int64

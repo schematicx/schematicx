@@ -243,3 +243,22 @@ func TestFactoryStatus_CountsASpawnTheReplyStartsAgainAndItsSpawner(t *testing.T
 		t.Errorf("runningAgents = %d, want 2", got.RunningAgents)
 	}
 }
+
+func TestFactoryStatus_CountsAQueuedSpawnWhoseSpawnerFailed(t *testing.T) {
+	// Given G-1 whose run queued a spawn and then failed before waiting on it
+	s, runs := startedRuns(t, 1)
+	if _, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", statusAt); err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if _, err := s.EndRun(t.Context(), runs[0], run.Failed, "crashed", statusAt); err != nil {
+		t.Fatalf("end spawner: %v", err)
+	}
+
+	// When calling factory_status
+	got := factoryStatusOf(t, s, &run.Runner{})
+
+	// Then the queued spawn counts as a running agent, as it still starts
+	if got.RunningAgents != 1 {
+		t.Errorf("runningAgents = %d, want 1", got.RunningAgents)
+	}
+}
