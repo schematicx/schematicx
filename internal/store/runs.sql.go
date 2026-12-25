@@ -135,6 +135,17 @@ func (q *Queries) CountLiveSpawnsByStation(ctx context.Context, letter string) (
 	return items, nil
 }
 
+const countRunningAgents = `-- name: CountRunningAgents :one
+SELECT COUNT(*) FROM runs WHERE status = 'running' OR (status = 'waiting' AND waits_on_spawns = 1)
+`
+
+func (q *Queries) CountRunningAgents(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countRunningAgents)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countUncollectedSpawns = `-- name: CountUncollectedSpawns :one
 SELECT COUNT(*) FROM runs agent
 JOIN runs s ON s.parent_run_id IS NOT NULL AND s.work_item_id = agent.work_item_id

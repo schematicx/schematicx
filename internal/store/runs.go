@@ -996,3 +996,13 @@ func toRun(row Run) (run.Run, error) {
 func formatTime(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
+
+// RunningAgents counts the agents still running, main-line and spawned: running runs, and runs waiting on their
+// spawns, which resume when those end.
+func (s *Store) RunningAgents(ctx context.Context) (int, error) {
+	n, err := New(s.reader).CountRunningAgents(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("count running agents: %w", err)
+	}
+	return int(n), nil
+}

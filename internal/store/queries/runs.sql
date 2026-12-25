@@ -406,3 +406,6 @@ WHERE w.letter = sqlc.arg(letter) AND w.number = sqlc.arg(number)
     AND COALESCE((SELECT p.station = sqlc.arg(station) AND p.status = 'failed' FROM runs p
         WHERE p.work_item_id = r.work_item_id AND p.parent_run_id IS NULL AND p.status != 'queued'
         ORDER BY p.id DESC LIMIT 1), 0) = 0;
+
+-- name: CountRunningAgents :one
+SELECT COUNT(*) FROM runs WHERE status = 'running' OR (status = 'waiting' AND waits_on_spawns = 1);

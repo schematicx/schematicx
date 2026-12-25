@@ -1,0 +1,137 @@
+package oversight_test
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/oversight"
+	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/workitem"
+)
+
+type factoryStatusAnswer struct {
+	Paused        bool    `json:"paused"`
+	PausedSince   *string `json:"pausedSince"`
+	PausedBy      *string `json:"pausedBy"`
+	PauseReason   *string `json:"pauseReason"`
+	RunningAgents int     `json:"runningAgents"`
+}
+
+func factoryStatusOf(t *testing.T, s oversight.Store, runner oversight.Runner) factoryStatusAnswer {
+	t.Helper()
+	tools := oversight.New(s, gizmo, nil, runner, time.Now).For("My laptop", []string{"factory_status"})
+	result, err := tools.Call(t.Context(), "factory_status", json.RawMessage(`{}`))
+	if err != nil || result.IsError {
+		t.Fatalf("factory_status = %+v, %v", result, err)
+	}
+	var got factoryStatusAnswer
+	if err := json.Unmarshal([]byte(result.Text), &got); err != nil {
+		t.Fatalf("decode %s: %v", result.Text, err)
+	}
+	return got
+}
+
+var statusAt = time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+
+// startedRuns stores one gizmo work item per started run and answers the store and the runs, in order.
+func startedRuns(t *testing.T, n int) (*store.Store, []int64) {
+	t.Helper()
+	s, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	var runs []int64
+	for i := range n {
+		if _, err := s.InsertWorkItem(t.Context(), workitem.WorkItem{
+			Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7 + i, Title: "Label the button",
+			Station: "build", IssueCreatedAt: statusAt, CreatedAt: statusAt,
+		}); err != nil {
+			t.Fatalf("insert work item: %v", err)
+		}
+		id, _, err := s.StartRun(t.Context(), "G", i+1, statusAt,
+			newEntry(t, run.KindMessage, run.MessageData{Text: "Building."}))
+		if err != nil {
+			t.Fatalf("start run: %v", err)
+		}
+		runs = append(runs, id)
+	}
+	return s, runs
+}
+
+func TestFactoryStatus_AnswersNotPausedWithoutPauseFields(t *testing.T) {
+	// Given a runner that is not paused
+	runner := &run.Runner{}
+
+	// When calling factory_status
+	got := factoryStatusOf(t, listed{}, runner)
+
+	// Then it answers paused false and no pause fields
+	if diff := cmp.Diff(factoryStatusAnswer{}, got); diff != "" {
+		t.Errorf("answer (-want +got):\n%s", diff)
+	}
+}
+
+func TestFactoryStatus_AnswersThePausesSinceConnectionAndReason(t *testing.T) {
+	// Given a runner paused by ops for an update
+	runner := &run.Runner{}
+	if err := runner.Pause(statusAt, "ops", "updating"); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+
+	// When calling factory_status
+	got := factoryStatusOf(t, listed{}, runner)
+
+	// Then it answers paused since then, by ops, for the update
+	since, by, reason := "2026-12-24T09:00:00Z", "ops", "updating"
+	want := factoryStatusAnswer{Paused: true, PausedSince: &since, PausedBy: &by, PauseReason: &reason}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("answer (-want +got):\n%s", diff)
+	}
+}
+
+func TestFactoryStatus_CountsRunningRunsAndRunsWaitingOnSpawnsAsRunningAgents(t *testing.T) {
+	// Given G-1 with a running run and G-2 whose run waits on a spawn that is still queued
+	s, runs := startedRuns(t, 2)
+	if _, _, err := s.SpawnRun(t.Context(), runs[1], "review", "Review it", "Check it.", statusAt); err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if _, err := s.ParkRunOnSpawns(t.Context(), runs[1]); err != nil {
+		t.Fatalf("park on spawns: %v", err)
+	}
+
+	// When calling factory_status
+	got := factoryStatusOf(t, s, &run.Runner{})
+
+	// Then two agents still run
+	if got.RunningAgents != 2 {
+		t.Errorf("runningAgents = %d, want 2", got.RunningAgents)
+	}
+}
+
+func TestFactoryStatus_CountsNoRunningAgentsForDoneQueuedAndQuestionWaitingRuns(t *testing.T) {
+	// Given G-1 with a done run, G-2 with a queued run after a done one, and G-3 whose run asks the person
+	s, runs := startedRuns(t, 3)
+	for _, id := range runs[:2] {
+		if _, err := s.EndRun(t.Context(), id, run.Done, "", statusAt); err != nil {
+			t.Fatalf("end run: %v", err)
+		}
+	}
+	if _, err := s.QueueRun(t.Context(), "G", 2, run.Done, statusAt); err != nil {
+		t.Fatalf("queue run: %v", err)
+	}
+	askThePerson(t, s, runs[2])
+
+	// When calling factory_status
+	got := factoryStatusOf(t, s, &run.Runner{})
+
+	// Then no agent runs
+	if got.RunningAgents != 0 {
+		t.Errorf("runningAgents = %d, want 0", got.RunningAgents)
+	}
+}
