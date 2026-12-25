@@ -173,8 +173,9 @@ func (p *Poller) Run(ctx context.Context) {
 // that are due, then lists, for each repo and factory, the open issues labelled factory:<key> and admits each new one at
 // the starting station whose label it carries. It carries on past a failing repo or factory and returns every failure,
 // except that GitHub being unreachable or refusing the token ends the poll at once and is kept as Problem; a poll
-// without GitHub failures clears Problem. While Paused, it only reads the definition again. This recreates the Kotlin AgentsScheduler.enter and its "Factory labels"
-// rules.
+// without GitHub failures clears Problem. While Paused, it ticks no schedule and admits nothing, but still lists the
+// labelled issues so that Problem stays current. This recreates the Kotlin AgentsScheduler.enter and its "Factory
+// labels" rules.
 func (p *Poller) PollOnce(ctx context.Context) error {
 	if p.AfterPass != nil {
 		defer p.AfterPass(ctx)
@@ -182,15 +183,16 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 	p.Definition.ReloadIfChanged()
 	def := p.Definition.Current()
 	// A schedule's last tick stays put while paused, so after resume it ticks once, not once per missed tick.
-	if p.Paused != nil && p.Paused() {
-		return nil
+	paused := p.Paused != nil && p.Paused()
+	var scheduleErr error
+	if !paused {
+		scheduleErr = p.startDueStations(ctx, def)
 	}
-	scheduleErr := p.startDueStations(ctx, def)
 	var errs []error
 	skipped := map[string]bool{}
 	for _, repo := range p.Repos {
 		for _, f := range def.Factories {
-			err := p.pollFactory(ctx, def, repo, f, skipped)
+			err := p.pollFactory(ctx, def, repo, f, skipped, paused)
 			if err == nil {
 				continue
 			}
@@ -208,16 +210,17 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 }
 
 // pollFactory admits repo's new issues into f; skipped holds the ambiguous issues already logged in this poll, as
-// repo#number, since an issue with two factory labels is listed for each factory.
+// repo#number, since an issue with two factory labels is listed for each factory. While paused it only lists them, so
+// the pass still sees GitHub fail.
 func (p *Poller) pollFactory(ctx context.Context, def *definition.Definition, repo string, f definition.Factory,
-	skipped map[string]bool,
+	skipped map[string]bool, paused bool,
 ) error {
 	starting := startingStations(f)
 	if len(starting) == 0 {
 		return nil
 	}
 	issues, err := p.Issues.ListOpenIssues(ctx, repo, FactoryLabelPrefix+f.Key)
-	if err != nil {
+	if err != nil || paused {
 		return err
 	}
 	for _, issue := range issues {

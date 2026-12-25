@@ -171,8 +171,8 @@ func (s ToolSet) workItemPR(ctx context.Context, requires *definition.Requires) 
 }
 
 // requiresOn judges requires with those on GitHub judged on pr: unmet is a line for each condition that does not hold,
-// hold what is only waited for when nothing else is unmet. Approvals on GitHub missing on a pr that conflicts with its
-// base refuse rather than hold, as no approval can let it merge; approvals already in still let it pass. A GitHub read that fails ends the judging with a
+// hold what is only waited for when nothing else is unmet. On a pr that conflicts with its base, missing GitHub
+// approvals refuse rather than hold, as no approval can let it merge. A GitHub read that fails ends the judging with a
 // *githubUnreadError or *unknownTokenLoginError error, so nothing unread counts as met or as only waiting.
 func (s ToolSet) requiresOn(ctx context.Context, requires *definition.Requires, pr prOnGitHub) (unmet []string,
 	hold exitHold, err error,
