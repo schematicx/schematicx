@@ -14,6 +14,7 @@ export interface InboxItem {
   factory: string;
   workItem: WorkItem;
   line: string;
+  stations: StationInfo[];
 }
 
 // A spawned agent asks from its own station while the work item stays at its spawner's, which keeps running.
@@ -43,7 +44,7 @@ export function inboxItems(workItems: FactoryWorkItem[], query = ""): InboxItem[
     [...searchKeys(workItem), cleanText(workItem.title), line].join("\n").toLowerCase().includes(needle);
   return workItems
     .filter(({ workItem }) => waitsForPerson(workItem))
-    .map(({ factory, workItem, stations }) => ({ factory, workItem, line: lineOf(workItem, stations ?? []) }))
+    .map(({ factory, workItem, stations }) => ({ factory, workItem, line: lineOf(workItem, stations ?? []), stations: stations ?? [] }))
     .filter(matches)
     .sort((a, b) => b.workItem.since - a.workItem.since || (b.workItem.number ?? 0) - (a.workItem.number ?? 0));
 }
