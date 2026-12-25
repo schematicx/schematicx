@@ -159,7 +159,7 @@ What goes on:
 - the read tools, and `reply`, `retry` and `stop_run`, work as ever; only the runs they would start wait;
 - the GitHub connection state still updates: each poll pass reads the labelled issues of each factory with a labelled
   start, admitting none, so a problem reaching GitHub shows and clears as it would unpaused. With no labelled start,
-  a pass reads nothing from GitHub, so a cleared problem does not show the connection works.
+  the poller lists no issues, so a cleared problem does not establish that the GitHub connection works.
 
 Calling `pause` on a paused factory answers the error "The factory is already paused since `<since>` by `<name>`:
 `<reason>`.", and the pause stays as it was. The pause is kept only in memory: a restart ends it. Each pause shows in

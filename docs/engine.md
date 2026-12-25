@@ -602,8 +602,8 @@ agents, spawners whose spawns have all ended, and queued spawns, in that order, 
 replied main-line runs and queued work items, so a work item's own agent answered by a reply, or run again by a retry,
 stays queued. The poll pass reads the definition again and, for each factory with a labelled start, each repo's
 labelled issues, to keep GitHub's state current, but admits none of them: no station schedule ticks and no hold is
-checked. With no labelled start in any factory, a pass reads nothing from GitHub, so a cleared problem then says
-nothing about the connection, paused or not. A schedule's last tick stays where it was, so a schedule that missed ticks
+checked. With no labelled start in any factory, the poller lists no issues, so a cleared problem does not establish
+that the GitHub connection works, paused or not. A schedule's last tick stays where it was, so a schedule that missed ticks
 while paused ticks once after resume, not once per missed tick. Held work items are checked at the first poll pass
 after resume, so a wait that ended while paused moves on then. No `review_request` comment is posted while paused, also
 not by a pass the pause came during. A pass posts no `review_request` in a repo until `every` has passed since the
