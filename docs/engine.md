@@ -546,6 +546,38 @@ The run then ends as any run does: `finish` moves the work item on, another `ask
 other ending fails it, after the one finish reminder. One reply is taken at a time: while a reply waits for a slot,
 another answers 409.
 
+## Pausing
+
+The factory MCP's `pause` and `resume` (see [factory-mcp.md](factory-mcp.md#pause)) hold and release the runner's
+work. The pause lives only in the runner's memory, beside the `paused` and `resumed` entries it stores for `activity`:
+a restarted server is never paused, whatever it was before.
+
+While paused, each time the engine looks for work it still starts the work of agents already running: replied spawned
+agents, spawners whose spawns have all ended, and queued spawns, in that order, within `max_working`. It skips
+replied main-line runs and queued work items, so a work item's own agent answered by a reply, or run again by a retry,
+stays queued. The poll pass only reads the definition again: no issue is admitted, no station schedule ticks and no
+hold is checked. A schedule's last tick stays where it was, so a schedule that missed ticks while paused ticks once
+after resume, not once per missed tick. Held work items are checked at the first poll pass after resume, so a wait
+that ended while paused moves on then.
+
+A spawned agent's question is answered and resumed as ever while paused: the reply queues the spawn, and the spawn
+starts again in its own worktree as soon as a working slot is free, so a spawner waiting on it can still end. Its
+spawner, when resumed with the results, may spawn again; those spawns start too. `resume` wakes the runner, so the
+held queued runs start at once.
+
+## Restarting without losing work
+
+A restart fails every run it finds running with `RestartReason`, `stopped by a restart`, so each of those turns
+ends unfinished and has to be retried. To restart without that:
+
+1. Call `pause` with a reason. No new run starts; running agents and their spawns go on.
+2. Call `factory_status` until `paused` is true and `runningAgents` is 0. `runningAgents` counts running agents,
+   main-line and spawned, and runs waiting on agents they spawned, since those resume when their spawns end.
+3. Restart.
+
+Nothing else is needed: the restarted server is not paused, so queued runs, held work items and new issues are taken
+up at once, and a run waiting on a person's reply stays waiting, as it survives any restart.
+
 ## Spawning
 
 An agent at a station with `spawns` gets the `spawn` and `wait` tools. `spawn` starts a helper agent at one of those
