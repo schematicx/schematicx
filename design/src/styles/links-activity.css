@@ -675,3 +675,81 @@ button.us-day:enabled:hover {
   margin-top: 0;
   height: 30px;
 }
+
+/* A PR's reviewers: the diff moves to a quiet second line under the title, and the faces end the row. */
+.pr-title-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pr-title-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pr-title-stack .diff-stat {
+  font-size: 11.5px;
+}
+.pr-faces {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: 8px;
+  padding-right: 4px;
+}
+.pr-face {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+.pr-face-avatar {
+  display: block;
+  width: 22px;
+  height: 22px;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.1);
+}
+.pr-face-avatar.round {
+  border-radius: 50%;
+}
+/* Agents and apps are square, as GitHub draws bot avatars. */
+.pr-face-avatar.square {
+  border-radius: 5px;
+}
+.pr-face-avatar.letter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-chip);
+  color: var(--t2);
+  font-size: 10px;
+  font-weight: 600;
+}
+/* GitHub's icon on a page-coloured disc ringed 1px in the state's colour. */
+.pr-face-badge {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 15px;
+  height: 15px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--bg-page);
+  box-shadow: inset 0 0 0 1px var(--review-tint);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  fill: var(--review-tint);
+}
+.pr-face.approved {
+  --review-tint: var(--review-ok);
+}
+.pr-face.changes_requested {
+  --review-tint: var(--review-changes);
+}
+.pr-face.requested {
+  --review-tint: var(--review-pending);
+}
+.pr-face.commented,
+.pr-face.dismissed {
+  --review-tint: var(--t3);
+}
