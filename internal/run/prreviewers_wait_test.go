@@ -105,3 +105,84 @@ func TestMergePR_StoresThePRsReviewersAsGitHubGivesThemAtTheMerge(t *testing.T) 
 		t.Errorf("reviews (-want +got):\n%s", diff)
 	}
 }
+
+func carolRequestedChanges() map[string]any {
+	return ghReview("carol", "CHANGES_REQUESTED", "abc")
+}
+
+func TestCheckWaits_StoresANewReviewOfAWorkItemThatNoWaitHolds(t *testing.T) {
+	// Given G-1 running at implement with its open PR #5, no wait, bob's approval on it and a watch on every work item
+	gh := &mergeGitHub{pull: mergePull(branch, "open", false)}
+	f := mergePRFixture(t, gh)
+	startRunningRun(t, f)
+	setPR(t, f, 5)
+	gh.setReviews(ghReview("bob", "APPROVED", "abc"))
+	changes := watchChanges(f.runner)
+
+	// When the waits are checked
+	checkWaits(t, f.runner)
+
+	// Then G-1's PR has bob's approval and G-1 was told as changed
+	if diff := cmp.Diff([]run.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
+		t.Errorf("reviews (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"G-1"}, changes()); diff != "" {
+		t.Errorf("changed work items (-want +got):\n%s", diff)
+	}
+}
+
+func TestMergePR_StoresTheReviewersAsGitHubGivesThemOnceItMerged(t *testing.T) {
+	// Given G-1's open PR #5, reviewed at its head abc, which merge_pr may merge, and bob's approval arriving with the
+	// merge
+	gh := &mergeGitHub{reviewsAtMerge: []map[string]any{ghReview("bob", "APPROVED", "abc")}}
+	f := checksFixture(t, gh)
+
+	// When its agent calls merge_pr
+	answer := callMergePR(t, f, 5, "{}")
+
+	// Then the PR merged and its reviewers are bob's approval
+	if answer.Text != mergedAnswer {
+		t.Fatalf("answer = %+v, want %q", answer, mergedAnswer)
+	}
+	if diff := cmp.Diff([]run.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
+		t.Errorf("reviews (-want +got):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_KeepsTheReviewersOfAMergedPRWhenAReviewFollowsTheMerge(t *testing.T) {
+	// Given G-1 running at implement with PR #5 merged after bob's approval, a pass that saw it merged, and then
+	// carol's request for changes
+	gh := &mergeGitHub{pull: mergePull(branch, "closed", true)}
+	f := mergePRFixture(t, gh)
+	startRunningRun(t, f)
+	setPR(t, f, 5)
+	gh.setReviews(ghReview("bob", "APPROVED", "abc"))
+	checkWaits(t, f.runner)
+	gh.setReviews(ghReview("bob", "APPROVED", "abc"), carolRequestedChanges())
+
+	// When the waits are checked again
+	checkWaits(t, f.runner)
+
+	// Then G-1's PR keeps bob's approval alone, as at the merge
+	if diff := cmp.Diff([]run.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
+		t.Errorf("reviews (-want +got):\n%s", diff)
+	}
+}
+
+func TestMergePR_KeepsTheReviewersStoredAtTheMergeOnALaterCall(t *testing.T) {
+	// Given G-1's PR #5 already merged after bob's approval, a merge_pr call that stored that, then carol's request
+	// for changes
+	gh := &mergeGitHub{pull: mergePull(branch, "closed", true)}
+	gh.setReviews(ghReview("bob", "APPROVED", "abc"))
+	f := mergePRFixture(t, gh, "acme/widgets")
+	callMergePR(t, f, 5, "{}")
+	gh.setReviews(ghReview("bob", "APPROVED", "abc"), carolRequestedChanges())
+
+	// When its agent calls merge_pr again
+	callMergePR(t, f, 5, "{}")
+
+	// Then G-1's PR keeps bob's approval alone
+	if diff := cmp.Diff([]run.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
+		t.Errorf("reviews (-want +got):\n%s", diff)
+	}
+}

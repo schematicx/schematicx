@@ -123,7 +123,11 @@ var configured = run.ConfiguredReviewers{
 	Agents: []run.KnownReviewer{
 		{Name: "vega", Login: "schematicx-vega[bot]"}, {Name: "altair", Login: "schematicx-altair[bot]"},
 	},
-	Apps: []run.KnownReviewer{{Name: "greptile", Login: "greptile-apps[bot]"}, {Name: "coderabbit", Login: "coderabbitai[bot]"}},
+	Apps: []run.KnownReviewer{
+		{Name: "greptile", Login: "greptile-apps[bot]"},
+		{Name: "coderabbit", Login: "coderabbitai[bot]"},
+		{Name: "lead", Login: "carol"},
+	},
 }
 
 func TestPullRequestReviews_NamesEachReviewerByKind(t *testing.T) {
@@ -137,6 +141,7 @@ func TestPullRequestReviews_NamesEachReviewerByKind(t *testing.T) {
 		{"an outside reviewer's login is an app by its outside_reviewers name", github.User{Login: "coderabbitai[bot]", IsBot: true}, "coderabbit", run.ReviewerApp},
 		{"another bot is an app by its login without [bot]", github.User{Login: "dependabot[bot]", IsBot: true}, "dependabot", run.ReviewerApp},
 		{"a [bot] login GitHub does not call a bot is an app", github.User{Login: "renovate[bot]"}, "renovate", run.ReviewerApp},
+		{"an outside reviewer who is a user is a person by login", github.User{Login: "Carol"}, "Carol", run.ReviewerPerson},
 		{"anyone else is a person by login", github.User{Login: "bob"}, "bob", run.ReviewerPerson},
 	}
 	for _, c := range cases {
@@ -144,7 +149,7 @@ func TestPullRequestReviews_NamesEachReviewerByKind(t *testing.T) {
 			// Given a PR whose requested reviewer is the case's user
 			pr := github.PullRequest{Number: 12, Author: github.User{Login: "alice"}, RequestedReviewers: []github.User{c.user}}
 
-			// When its reviewers are worked out with two identities and two outside reviewers configured
+			// When its reviewers are worked out with two identities and three outside reviewers configured
 			got := run.PullRequestReviews(pr, nil, configured)
 
 			// Then the reviewer has the case's name and kind

@@ -161,6 +161,16 @@ type RunningRun struct {
 	ParentRunID int64
 }
 
+// UnwaitedPullRequest is the pull request PR in Repo of the work item Letter-Number, which no wait holds, with RunID
+// the work item's latest run.
+type UnwaitedPullRequest struct {
+	RunID  int64
+	Letter string
+	Number int
+	Repo   string
+	PR     int
+}
+
 // StationRun is a running run with the factory and station its work item is at, and the station the run is an agent
 // of, which differs from Station once the work item has moved on, or for a spawned run.
 type StationRun struct {

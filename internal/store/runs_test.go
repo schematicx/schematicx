@@ -945,7 +945,7 @@ func TestSetPullRequestReviews_KeepsTheReviewersForTheDetailAndTheList(t *testin
 		},
 		{Login: "coderabbitai[bot]", Name: "coderabbitai", Kind: run.ReviewerApp, State: run.ReviewRequested},
 	}
-	if err := s.SetPullRequestReviews(t.Context(), runID, reviews); err != nil {
+	if _, err := s.SetPullRequestReviews(t.Context(), runID, reviews, false); err != nil {
 		t.Fatalf("set PR reviews: %v", err)
 	}
 
@@ -970,10 +970,40 @@ func TestSetPullRequestReviews_IsNotFoundForAnUnknownRun(t *testing.T) {
 	s := openRunStore(t)
 
 	// When recording reviews for run 99
-	err := s.SetPullRequestReviews(t.Context(), 99, nil)
+	_, err := s.SetPullRequestReviews(t.Context(), 99, nil, false)
 
 	// Then it is ErrNotFound
 	if !errors.Is(err, ErrNotFound) {
 		t.Errorf("err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestSetPullRequestReviews_KeepsTheReviewersRecordedAtTheMerge(t *testing.T) {
+	// Given G-1 with PR #12 whose reviewers were recorded at its merge as bob's approval
+	s := openRunStore(t)
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if err := s.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
+		t.Fatalf("set PR: %v", err)
+	}
+	atMerge := []run.PullRequestReview{{Login: "bob", Name: "bob", Kind: run.ReviewerPerson, State: run.ReviewApproved}}
+	if _, err := s.SetPullRequestReviews(t.Context(), runID, atMerge, true); err != nil {
+		t.Fatalf("set PR reviews at the merge: %v", err)
+	}
+
+	// When recording carol's request for changes after it
+	later := []run.PullRequestReview{atMerge[0], {
+		Login: "carol", Name: "carol", Kind: run.ReviewerPerson, State: run.ReviewChangesRequested,
+	}}
+	stored, err := s.SetPullRequestReviews(t.Context(), runID, later, false)
+
+	// Then nothing is stored and G-1's PR keeps bob's approval alone
+	if err != nil || stored {
+		t.Errorf("SetPullRequestReviews = %t, %v; want false, nil", stored, err)
+	}
+	if diff := cmp.Diff(atMerge, detail(t, s).PR.Reviews); diff != "" {
+		t.Errorf("reviews (-want +got):\n%s", diff)
 	}
 }

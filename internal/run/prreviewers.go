@@ -3,6 +3,7 @@ package run
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // The kinds of a pull request's reviewer.
@@ -42,8 +44,8 @@ const (
 )
 
 // PullRequestReview is one reviewer of a pull request and where GitHub says their review stands. Name is an agent's or
-// a configured app's name in the configuration, another app's login without "[bot]", a person's login. At is when the deciding review was submitted, zero for a request, as GitHub does not say
-// when one was made.
+// a configured app's name in the configuration, another app's login without "[bot]", a person's login. At is when the
+// deciding review was submitted, zero for a request, as GitHub does not say when one was made.
 type PullRequestReview struct {
 	Login  string
 	Name   string
@@ -56,9 +58,9 @@ type PullRequestReview struct {
 // PullRequestReviews gives one entry for each reviewer of pr, from its requested reviewers and its reviews (oldest
 // first): requested while a request is open, even after an earlier review; else the latest of their approval,
 // requested changes or dismissal, which a later comment does not replace; else commented. Pending reviews and the
-// author's own are left out. A login of known's Agents is an agent, one of its Apps or any other bot an app, anyone
-// else a person, compared without case. Agents come first, then apps, then people; each kind in known's order, then
-// GitHub's: the requested reviewers, then the others in the order they first reviewed.
+// author's own are left out. A login of known's Agents is an agent; a bot is an app, by its name in known's Apps when
+// it has one; anyone else is a person by login, also one known's Apps names; logins compare without case. Agents come
+// first, then apps, then people; each kind in known's order, then GitHub's: the requested reviewers, then the others in the order they first reviewed.
 func PullRequestReviews(pr github.PullRequest, reviews []github.Review, known ConfiguredReviewers) []PullRequestReview {
 	var out []PullRequestReview
 	index := map[string]int{}
@@ -71,9 +73,10 @@ func PullRequestReviews(pr github.PullRequest, reviews []github.Review, known Co
 		switch {
 		case knownName(known.Agents, user.Login) != "":
 			kind, name = ReviewerAgent, knownName(known.Agents, user.Login)
+		case !user.IsBot && !strings.HasSuffix(strings.ToLower(user.Login), "[bot]"):
 		case knownName(known.Apps, user.Login) != "":
 			kind, name = ReviewerApp, knownName(known.Apps, user.Login)
-		case user.IsBot || strings.HasSuffix(strings.ToLower(user.Login), "[bot]"):
+		default:
 			kind, name = ReviewerApp, strings.TrimSuffix(user.Login, "[bot]")
 		}
 		index[key] = len(out)
@@ -81,12 +84,9 @@ func PullRequestReviews(pr github.PullRequest, reviews []github.Review, known Co
 		return len(out) - 1
 	}
 	isAuthor := func(login string) bool { return pr.Author.Login != "" && strings.EqualFold(login, pr.Author.Login) }
-	requested := map[int]bool{}
 	for _, user := range pr.RequestedReviewers {
 		if user.Login != "" && !isAuthor(user.Login) {
-			i := add(user)
-			out[i].State = ReviewRequested
-			requested[i] = true
+			out[add(user)].State = ReviewRequested
 		}
 	}
 	for _, rv := range reviews {
@@ -98,7 +98,7 @@ func PullRequestReviews(pr github.PullRequest, reviews []github.Review, known Co
 		if rv.AuthorAvatarURL != "" {
 			out[i].Avatar = rv.AuthorAvatarURL
 		}
-		if requested[i] || state == ReviewCommented && out[i].State != "" && out[i].State != ReviewCommented {
+		if out[i].State == ReviewRequested || state == ReviewCommented && out[i].State != "" && out[i].State != ReviewCommented {
 			continue
 		}
 		out[i].State, out[i].At = state, submittedAt(rv.SubmittedAt)
@@ -198,8 +198,23 @@ func submittedAt(at string) time.Time {
 	return parsed.UTC()
 }
 
+// recordPullRequest stores the title, size and reviewers of pr, the PR in repo of the work item ref and run runID, and
+// tells the page when it stored any. A failed read or write is logged and keeps what was stored.
+func (r *Runner) recordPullRequest(ctx context.Context, runID int64, repo, ref string, pr github.PullRequest,
+	log *slog.Logger,
+) {
+	detailsErr := r.Store.SetPullRequestDetails(ctx, runID, pr.Title, pr.Additions, pr.Deletions)
+	if detailsErr != nil {
+		log.Error("record the title and size of a work item's PR", "err", detailsErr)
+	}
+	if reviewsStored := r.recordReviews(ctx, ctx, runID, repo, pr, log); detailsErr == nil || reviewsStored {
+		r.Events.Changed(ref)
+	}
+}
+
 // recordReviews reads the reviews of pr in repo from GitHub within readCtx and stores its reviewers for run runID
-// within storeCtx, reporting whether it stored them. A failed read or write is logged and keeps the stored reviewers.
+// within storeCtx, reporting whether it stored them. The reviewers of a merged pr are the final ones: the first stored
+// stay, so a review after the merge does not change them. A failed read or write is logged and keeps the stored ones.
 func (r *Runner) recordReviews(readCtx, storeCtx context.Context, runID int64, repo string, pr github.PullRequest,
 	log *slog.Logger,
 ) bool {
@@ -208,9 +223,37 @@ func (r *Runner) recordReviews(readCtx, storeCtx context.Context, runID int64, r
 		log.Error("read the reviews of a work item's PR; the stored reviewers stay", "err", err)
 		return false
 	}
-	if err := r.Store.SetPullRequestReviews(storeCtx, runID, PullRequestReviews(pr, reviews, r.configuredReviewers(readCtx))); err != nil {
+	stored, err := r.Store.SetPullRequestReviews(storeCtx, runID, PullRequestReviews(pr, reviews,
+		r.configuredReviewers(readCtx)), pr.Merged)
+	if err != nil {
 		log.Error("record the reviewers of a work item's PR", "err", err)
 		return false
 	}
-	return true
+	return stored
+}
+
+// refreshPullRequests reads the PR of every work item that no wait holds, so its reviewers show on the next pass at
+// any station, as CheckWaits reads the waiting ones. A failed read is logged and keeps what was stored.
+func (r *Runner) refreshPullRequests(ctx context.Context) error {
+	if r.Pulls == nil {
+		return nil
+	}
+	prs, err := r.Store.UnwaitedPullRequests(ctx)
+	if err != nil {
+		return fmt.Errorf("refresh PRs: %w", err)
+	}
+	for _, p := range prs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		ref := workitem.Ref(p.Letter, p.Number)
+		log := r.Logger.With("work_item", ref, "pr", p.PR)
+		pr, err := r.Pulls.PullRequest(ctx, p.Repo, p.PR)
+		if err != nil {
+			log.Error("read the PR of a work item; its stored details stay", "err", err)
+			continue
+		}
+		r.recordPullRequest(ctx, p.RunID, p.Repo, ref, pr, log)
+	}
+	return nil
 }

@@ -600,22 +600,44 @@ func (s *Store) SetPullRequestDetails(ctx context.Context, runID int64, title st
 }
 
 // SetPullRequestReviews records reviews as run runID's work item's pull request's reviewers as GitHub last gave them,
-// replacing the ones stored. An unknown run answers ErrNotFound.
-func (s *Store) SetPullRequestReviews(ctx context.Context, runID int64, reviews []run.PullRequestReview) error {
+// replacing the ones stored, and reports whether it did. Reviewers recorded with final, those at the merge, stay: later
+// calls store nothing and answer false. An unknown run answers ErrNotFound.
+func (s *Store) SetPullRequestReviews(ctx context.Context, runID int64, reviews []run.PullRequestReview, final bool) (
+	bool, error,
+) {
 	text, err := marshalPullRequestReviews(reviews)
+	var n, finalFlag int64
+	if final {
+		finalFlag = 1
+	}
 	if err == nil {
-		var n int64
 		n, err = New(s.writer).SetWorkItemPullRequestReviewsForRun(ctx, SetWorkItemPullRequestReviewsForRunParams{
-			Reviews: sql.NullString{String: text, Valid: true}, RunID: runID,
+			Reviews: sql.NullString{String: text, Valid: true}, Final: finalFlag, RunID: runID,
 		})
-		if err == nil && n == 0 {
-			err = ErrNotFound
-		}
+	}
+	if err == nil && n == 0 {
+		_, _, err = s.PullRequest(ctx, runID)
 	}
 	if err != nil {
-		return fmt.Errorf("set PR reviews of run %d: %w", runID, err)
+		return false, fmt.Errorf("set PR reviews of run %d: %w", runID, err)
 	}
-	return nil
+	return n > 0, nil
+}
+
+// UnwaitedPullRequests returns the pull request of every work item that has one, is not ended, is not held for GitHub
+// and whose reviewers are not yet those at the merge, each with its latest run, oldest work item first.
+func (s *Store) UnwaitedPullRequests(ctx context.Context) ([]run.UnwaitedPullRequest, error) {
+	rows, err := New(s.reader).ListUnwaitedPullRequests(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list unwaited PRs: %w", err)
+	}
+	prs := make([]run.UnwaitedPullRequest, 0, len(rows))
+	for _, row := range rows {
+		prs = append(prs, run.UnwaitedPullRequest{
+			RunID: row.RunID, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo, PR: int(row.PrNumber),
+		})
+	}
+	return prs, nil
 }
 
 // PullRequest returns the number and URL of run runID's work item's pull request, 0 and "" when it has none; an

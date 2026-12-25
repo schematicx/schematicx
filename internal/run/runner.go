@@ -115,8 +115,10 @@ type Store interface {
 	// GitHub gave them; a nil count keeps the one recorded.
 	SetPullRequestDetails(ctx context.Context, runID int64, title string, additions, deletions *int) error
 	// SetPullRequestReviews records the reviewers of run runID's work item's pull request as GitHub gave them,
-	// replacing the ones recorded.
-	SetPullRequestReviews(ctx context.Context, runID int64, reviews []PullRequestReview) error
+	// replacing the ones recorded, and reports whether it did: once recorded with final, at the merge, they stay.
+	SetPullRequestReviews(ctx context.Context, runID int64, reviews []PullRequestReview, final bool) (bool, error)
+	// UnwaitedPullRequests returns the PR of every work item not ended or held for GitHub whose reviewers may change.
+	UnwaitedPullRequests(ctx context.Context) ([]UnwaitedPullRequest, error)
 	// AddFactoryEvent stores a pause or resume of the whole factory.
 	AddFactoryEvent(ctx context.Context, e FactoryEvent) error
 	// RecordPullRequestSize stores a merged pull request's size unless that pull request already has one.

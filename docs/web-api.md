@@ -43,18 +43,20 @@ and the added and deleted line counts as read from GitHub, with `additions` and 
 them. `pullRequests` is left out for a work item without a PR.
 
 `reviews: [{ login, name, kind, state, avatar?, at? }]` holds the PR's reviewers as GitHub reports them, read on each
-check of a GitHub wait and at `merge_pr`, never when a page is opened. It is left out until they were first read, and
-when the PR has none. Each reviewer is a requested reviewer (users only, not teams) or someone who submitted a review;
-a reviewer that no request or review on GitHub names, such as one a station's `requires` lists, is not in it. The PR's
-author and pending reviews are left out. `state` is `requested` while a request is open, also after an earlier
-review; else the latest of the reviewer's `approved`, `changes_requested` or `dismissed` reviews, which a later comment
-does not replace; else `commented`. `kind` is `agent` for one of the factory's `identities` whose login is known,
-named by its name in `config.yaml`; `app` for an `outside_reviewers` login, named by its name there, or any other bot,
-named by its login without `[bot]`; else `person`, named by its login. Logins compare without case. `avatar` is
-GitHub's `avatar_url`; `at` is when the deciding review was submitted, in ms since the epoch, left out for a request,
-as GitHub does not say when one was made. Agents come first, then apps, then people; within each kind, the ones
-`config.yaml` names in the order it writes them, then the requested reviewers, then the others in the order they first
-reviewed.
+check of the waits for every work item not ended, whether or not it waits, and at `merge_pr`, never when a page is
+opened. Once the PR merged, the reviewers as they stood at the merge stay: `merge_pr` reads them after its merge, or the
+first read that sees the PR merged does, and later reviews change nothing. When GitHub cannot be read, the last ones
+read stay. It is left out until they were first read, and when the PR has none. Each reviewer is a requested reviewer
+(users only, not teams) or someone who submitted a review; a reviewer that no request or review on GitHub names, such as
+one a station's `requires` lists, is not in it. The PR's author and pending reviews are left out. `state` is `requested`
+while a request is open, also after an earlier review; else the latest of the reviewer's `approved`, `changes_requested`
+or `dismissed` reviews, which a later comment does not replace; else `commented`. `kind` is `agent` for one of the
+factory's `identities` whose login is known, named by its name in `config.yaml`; `app` for a bot, named by its name in
+`outside_reviewers` when it has one there, else by its login without `[bot]`; else `person`, named by its login, also
+when `outside_reviewers` names it. Logins compare without case. `avatar` is GitHub's `avatar_url`; `at` is when the
+deciding review was submitted, in ms since the epoch, left out for a request, as GitHub does not say when one was made.
+Agents come first, then apps, then people; within each kind, the ones `config.yaml` names in the order it writes them,
+then the requested reviewers, then the others in the order they first reviewed.
 
 ## The work items stream
 
