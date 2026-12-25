@@ -192,12 +192,7 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 	skipped := map[string]bool{}
 	for _, repo := range p.Repos {
 		for _, f := range def.Factories {
-			var err error
-			if paused {
-				err = p.listFactory(ctx, repo, f)
-			} else {
-				err = p.pollFactory(ctx, def, repo, f, skipped)
-			}
+			err := p.pollFactory(ctx, def, repo, f, skipped, paused)
 			if err == nil {
 				continue
 			}
@@ -214,26 +209,18 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 	return errors.Join(append([]error{scheduleErr}, errs...)...)
 }
 
-// listFactory reads repo's open issues labelled for f, admitting none, so that a paused pass still sees GitHub fail.
-func (p *Poller) listFactory(ctx context.Context, repo string, f definition.Factory) error {
-	if len(startingStations(f)) == 0 {
-		return nil
-	}
-	_, err := p.Issues.ListOpenIssues(ctx, repo, FactoryLabelPrefix+f.Key)
-	return err
-}
-
 // pollFactory admits repo's new issues into f; skipped holds the ambiguous issues already logged in this poll, as
-// repo#number, since an issue with two factory labels is listed for each factory.
+// repo#number, since an issue with two factory labels is listed for each factory. While paused it only lists them, so
+// the pass still sees GitHub fail.
 func (p *Poller) pollFactory(ctx context.Context, def *definition.Definition, repo string, f definition.Factory,
-	skipped map[string]bool,
+	skipped map[string]bool, paused bool,
 ) error {
 	starting := startingStations(f)
 	if len(starting) == 0 {
 		return nil
 	}
 	issues, err := p.Issues.ListOpenIssues(ctx, repo, FactoryLabelPrefix+f.Key)
-	if err != nil {
+	if err != nil || paused {
 		return err
 	}
 	for _, issue := range issues {

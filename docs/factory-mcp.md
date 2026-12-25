@@ -60,7 +60,7 @@ The Allow page offers three levels; the tools of each are listed below.
 - **Full access**: read and write, plus the overrides, each only in the case it names.
 
 A connection keeps the tools it was given when it was approved, so one approved before `pause` and `resume` existed
-lacks them, even at Read and write. Approve it again on the Allow page to get them.
+lacks them, even at Read and write. Sign the agent in again, as above, and approve it on the Allow page to get them.
 
 A connection lasts 30 days unless the Allow page says otherwise; it can last 1 to 365 days. The agent gets an access
 token valid for 1 hour and a refresh token, and refreshes the access token on its own until the connection expires.
@@ -156,9 +156,10 @@ What goes on:
 
 - running agents finish, with the agents they spawn: queued spawned agents still start, a spawner whose spawns have all
   ended is resumed with their results, and a spawned agent whose question is answered resumes;
-- the read tools, and `reply`, `retry` and `stop_run`, work as ever; only the runs they would start wait.
-- the GitHub connection state still updates: each poll pass reads the labelled issues, admitting none, so a problem
-  reaching GitHub shows and clears as it would unpaused.
+- the read tools, and `reply`, `retry` and `stop_run`, work as ever; only the runs they would start wait;
+- the GitHub connection state still updates: each poll pass reads the labelled issues of each factory with a labelled
+  start, admitting none, so a problem reaching GitHub shows and clears as it would unpaused. With no labelled start,
+  a pass reads nothing from GitHub, so a cleared problem does not show the connection works.
 
 Calling `pause` on a paused factory answers the error "The factory is already paused since `<since>` by `<name>`:
 `<reason>`.", and the pause stays as it was. The pause is kept only in memory: a restart ends it. Each pause shows in
