@@ -137,7 +137,7 @@ export function timelineOf(workItem: WorkItem, now: number, stations: StationInf
     pastFailure:
       entry.state === "failed" && (done || latestAgent.get(entry.station) !== entry.number || startedAfter(entry.startedAt)),
   }));
-  const count = rows.filter((r) => r.depth === 0).length;
+  const count = rows.filter((r) => !r.spawned).length;
   if (!done) return { rows, count, done, total: "" };
   return {
     rows,
@@ -151,9 +151,9 @@ export function timelineOf(workItem: WorkItem, now: number, stations: StationInf
 
 /**
  * How many leading and trailing items (Done row included) show, and what the gap hides: `hidden` visits (own agents)
- * and `hiddenSpawned` agents they spawned. The fold works on groups, an own agent with everything it spawned, so it
- * never parts a spawned agent from its spawner: the head takes whole groups until it has HEAD rows, the tail until it
- * has TAIL. When that leaves nothing to hide, everything shows.
+ * and `hiddenSpawned` spawned agents, whether or not their spawner is listed. The fold works on groups, a depth-0 row
+ * with everything under it, so it never parts a spawned agent from its spawner: the head takes whole groups until it
+ * has HEAD rows, the tail until it has TAIL. When that leaves nothing to hide, everything shows.
  */
 export function visibleRows(timeline: Timeline, expanded: boolean): { head: number; hidden: number; hiddenSpawned: number; tail: number } {
   const sizes: number[] = [];
@@ -170,7 +170,7 @@ export function visibleRows(timeline: Timeline, expanded: boolean): { head: numb
   while (tailGroups < sizes.length - headGroups && tail < TAIL) tail += sizes[sizes.length - 1 - tailGroups++];
   if (headGroups + tailGroups >= sizes.length) return all;
   const middle = timeline.rows.slice(head, timeline.rows.length + (timeline.done ? 1 : 0) - tail);
-  return { head, hidden: middle.filter((r) => r.depth === 0).length, hiddenSpawned: middle.filter((r) => r.depth > 0).length, tail };
+  return { head, hidden: middle.filter((r) => !r.spawned).length, hiddenSpawned: middle.filter((r) => r.spawned).length, tail };
 }
 
 /** The Timeline's open or collapsed flag, one for all tickets, kept in localStorage. */
