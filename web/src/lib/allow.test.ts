@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ALLOW_TOOLS } from "./allow";
+import { ALLOW_TOOLS, LEVELS } from "./allow";
 
 const describedAs = (name: string) => {
   const tool = ALLOW_TOOLS.find((t) => t.name === name);
@@ -30,4 +30,25 @@ describe("ALLOW_TOOLS", () => {
     expect(text).toMatch(/queued, running or waiting/);
     expect(text).not.toMatch(/stops? (its |the )?runs/i);
   });
+});
+
+describe("LEVELS", () => {
+  const factoryWide = [/pause/i, /resume/i, /whole factory/i];
+
+  it.each(LEVELS.map((level) => [level.title, level] as const))(
+    "Given the %s level When the Allow page describes it Then it mentions pausing and resuming the whole factory exactly when its tools include pause or resume",
+    (_title, level) => {
+      // Given
+      const canPause = level.tools.includes("pause") || level.tools.includes("resume");
+
+      // When
+      const text = level.what;
+
+      // Then
+      for (const pattern of factoryWide) {
+        if (canPause) expect(text).toMatch(pattern);
+        else expect(text).not.toMatch(pattern);
+      }
+    },
+  );
 });
