@@ -37,6 +37,11 @@ A work item in `GET /api/work-items`, `GET /api/work-items/{id}` and a factory m
 factory's key, and `pr: { number, url, merged? }` once its PR is stored; `merged` is `true` only when the PR's merge is
 recorded in the PR sizes (see Usage in [engine.md](engine.md)), and `pr` is left out for a work item without one.
 
+A work item in `GET /api/work-items` and `GET /api/work-items/{id}`, but not in a factory map's `workItems`, also has
+`pullRequests: [{ number, url, title, merged, spec, additions?, deletions? }]` once its PR is stored: `title` and the
+added and deleted line counts as read from GitHub, with `additions` and `deletions` left out until GitHub gave them.
+`pullRequests` is left out for a work item without a PR.
+
 ## The work items stream
 
 `GET /api/work-items/stream` is server-sent events of `GET /api/work-items`'s body, so the client need not poll it. With
