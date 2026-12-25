@@ -2,6 +2,7 @@ package run_test
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -177,5 +178,79 @@ func TestRunOnce_TellsTheAgentAfterAnApprovalsHoldEndedByAConflictAboutTheConfli
 				t.Errorf("second prompt mentions the conflict = %v, want %v; prompt:\n%s", mentions, tt.mentions, got[1])
 			}
 		})
+	}
+}
+
+func TestFinish_RefusesAnExitRequiringAnOutsideReviewersApprovalWhileThePRConflictsWithItsBase(t *testing.T) {
+	tests := map[string]map[string]any{
+		"not mergeable":           conflictingPull(false, "dirty"),
+		"a dirty mergeable state": conflictingPull(nil, "dirty"),
+	}
+	for name, pull := range tests {
+		t.Run(name, func(t *testing.T) {
+			// Given G-1 at check, whose done requires coderabbit's approval, which is missing, and its PR #5 conflicting
+			f := newFixture(t, "")
+			gh := &mergeGitHub{}
+			approvalsRequiring(t, f, gh, "coderabbit")
+			gh.setPull(pull)
+
+			// When G-1's agent finishes with done
+			answer := finishDoneOnce(t, f)
+
+			// Then finish is refused saying PR #5 conflicts with its base, and G-1 stays at check, not held
+			if !answer.IsError || !strings.Contains(answer.Content[0].Text, "pull request #5 has conflicts with its base") {
+				t.Errorf("answer = %+v, want isError saying pull request #5 has conflicts with its base", answer)
+			}
+			if d := detail(t, f.store); d.Item.Station != "check" || d.WaitFor != "" {
+				t.Errorf("G-1 at %q waiting for %q, want at check, not waiting", d.Item.Station, d.WaitFor)
+			}
+		})
+	}
+}
+
+func TestFinish_HoldsAnExitRequiringAnOutsideReviewersApprovalWhileThePRsMergeabilityIsUnknown(t *testing.T) {
+	// Given G-1 at check, whose done requires coderabbit's approval, which is missing, and PR #5 of unknown mergeability
+	f := newFixture(t, "")
+	gh := &mergeGitHub{}
+	approvalsRequiring(t, f, gh, "coderabbit")
+	gh.setPull(conflictingPull(nil, "unknown"))
+
+	// When G-1's agent finishes with done
+	finishDoneOnce(t, f)
+
+	// Then G-1 is held at check for the approvals on GitHub
+	assertHeldForApprovals(t, f)
+}
+
+func TestFinish_RefusesTheSameExitAfterAConflictEndedAnApprovalsHoldSoNoSecondHoldStarts(t *testing.T) {
+	// Given G-1 held at check for coderabbit's approval its done requires, and the hold ended by PR #5 conflicting
+	f := newFixture(t, "")
+	gh := &mergeGitHub{}
+	approvalsRequiring(t, f, gh, "coderabbit")
+	out := filepath.Join(t.TempDir(), "answer")
+	promptedClaude(t, finishWith("done"), finishWith("done")+" '"+out+"'\n"+finishWith("other"), finishToBuildsNext)
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	gh.setPull(conflictingPull(false, "dirty"))
+	checkWaits(t, f.runner)
+
+	// When the runner runs G-1's next agent at check, which finishes with done, then with other
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then its finish with done is refused for the conflict, and it left through other with no second hold
+	answer := readToolAnswer(t, out)
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "pull request #5 has conflicts with its base") {
+		t.Errorf("answer = %+v, want isError saying pull request #5 has conflicts with its base", answer)
+	}
+	want := []visit{
+		heldForApprovals,
+		{Station: "check", Number: 2, Status: run.Done, Outcome: "other", Next: "build"},
+		{Station: "build", Number: 1, Status: run.Done, Next: run.End},
+	}
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 }

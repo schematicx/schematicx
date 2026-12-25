@@ -76,13 +76,14 @@ func (s ToolSet) unmetRequires(ctx context.Context, outcome string) (refusal str
 
 // prOnGitHub is the work item's PR as the conditions on GitHub are judged on it: its number and the head commit its
 // checks and approvals are read for, or, in unread, the line saying why it cannot be read. read is set when it was
-// read from GitHub, merged then saying whether it is merged.
+// read from GitHub, merged then saying whether it is merged and conflicts whether GitHub says it conflicts with its base.
 type prOnGitHub struct {
-	number int
-	head   string
-	unread string
-	read   bool
-	merged bool
+	number    int
+	head      string
+	unread    string
+	read      bool
+	merged    bool
+	conflicts bool
 }
 
 // prMerged reports whether the work item's PR is merged, reading it from GitHub unless pr already was; with no PR or no
@@ -166,11 +167,12 @@ func (s ToolSet) workItemPR(ctx context.Context, requires *definition.Requires) 
 	if err != nil {
 		return prOnGitHub{}, &githubUnreadError{what: fmt.Sprintf("pull request #%d", number), err: err}
 	}
-	return prOnGitHub{number: number, head: pr.HeadSHA, read: true, merged: pr.Merged}, nil
+	return prOnGitHub{number: number, head: pr.HeadSHA, read: true, merged: pr.Merged, conflicts: hasConflicts(pr)}, nil
 }
 
 // requiresOn judges requires with those on GitHub judged on pr: unmet is a line for each condition that does not hold,
-// hold what is only waited for when nothing else is unmet. A GitHub read that fails ends the judging with a
+// hold what is only waited for when nothing else is unmet. A pr that conflicts with its base refuses an exit naming
+// approvers on GitHub, as no approval can let it merge. A GitHub read that fails ends the judging with a
 // *githubUnreadError or *unknownTokenLoginError error, so nothing unread counts as met or as only waiting.
 func (s ToolSet) requiresOn(ctx context.Context, requires *definition.Requires, pr prOnGitHub) (unmet []string,
 	hold exitHold, err error,
@@ -190,6 +192,11 @@ func (s ToolSet) requiresOn(ctx context.Context, requires *definition.Requires, 
 	}
 	if pr.unread != "" {
 		return append(unmet, pr.unread), exitHold{}, nil
+	}
+	// Held instead, the wait pass would end the hold for the conflict and the agent's next finish would hold it again.
+	if len(names) > 0 && pr.conflicts {
+		unmet = append(unmet, fmt.Sprintf("- pull request #%d has conflicts with its base, so no approval can help: "+
+			"resolve the conflict or pick another exit", pr.number))
 	}
 	var running string
 	if requires.ThreadsAnswered {
