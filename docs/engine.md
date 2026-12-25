@@ -600,8 +600,8 @@ a restarted server is never paused, whatever it was before.
 While paused, each time the engine looks for work it still starts the work of agents already running: replied spawned
 agents, spawners whose spawns have all ended, and queued spawns, in that order, within `max_working`. It skips
 replied main-line runs and queued work items, so a work item's own agent answered by a reply, or run again by a retry,
-stays queued. The poll pass only reads the definition again: no issue is admitted, no station schedule ticks and no
-hold is checked. A schedule's last tick stays where it was, so a schedule that missed ticks while paused ticks once
+stays queued. The poll pass reads the definition again and each repo's labelled issues, to keep GitHub's state
+current, but admits none of them: no station schedule ticks and no hold is checked. A schedule's last tick stays where it was, so a schedule that missed ticks while paused ticks once
 after resume, not once per missed tick. Held work items are checked at the first poll pass after resume, so a wait
 that ended while paused moves on then. No `review_request` comment is posted while paused, also not by a pass the pause
 came during; one that came due while paused is posted by the first poll pass after resume. A pass posts at most one
