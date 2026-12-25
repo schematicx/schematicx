@@ -371,7 +371,8 @@ with `{ event: "conflict" }`, when the PR has conflicts with its base by `merge_
 `mergeable_state` `dirty`), so the next agent's `merge_pr` refuses it and the agent picks its exit: GitHub will not merge
 it, and no approval can help. The conflict comes first, before requested changes, threads and the approval, and needs no
 readable reviews, threads or token login; a PR whose mergeability GitHub has not worked out yet is not treated as a
-conflict, so the conflict check does not end the hold. Requested changes come next, then open threads,
+conflict, so the conflict check does not end the hold. The next agent's handoff says that the PR has conflicts with
+its base. Requested changes come next, then open threads,
 then the approval; while the threads cannot be read, it keeps waiting even on an approval, and the next pass tries
 again: an open thread may be what the read missed, and `merge_pr` refuses a failed read of the threads too. As
 `merge_pr` does, each pass reads the token's login again when its kept read failed, once, for both the verdict and the
@@ -424,6 +425,13 @@ held with the station itself as its exit, keeping the chosen outcome, so the hol
 reads the PR's reviews; once every name is met, or one of them requests changes on the head, the hold settles and the
 station's agent runs again and calls `finish` (or `merge_pr`) again, which then leaves or refuses. A dismissed approval
 is not met, so the hold goes on until that reviewer approves again.
+
+A `github_approvals` hold also settles with `{ event: "conflict" }` when the PR has conflicts with its base by
+`merge_pr`'s rule (`mergeable` false, or `mergeable_state` `dirty`): GitHub will not merge it, so no approval can help.
+The conflict check comes before the reviews, so an approval, a failed reviews read or an unknown token login does not
+hide it. While GitHub has not worked out the PR's mergeability, the hold stays. The station's agent then runs again,
+and its handoff says that the PR now has conflicts with its base and that the hold for approvals ended because of it, so
+it resolves the conflict or picks another exit. The same line is in the handoff after any hold that a conflict ended.
 
 ### Wait stations
 

@@ -862,6 +862,9 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agen
 	// A resumed session already holds its earlier agents' handoff.
 	hasHandoff = hasHandoff && resume.Prompt == ""
 	if hasHandoff {
+		if data.Conflict, err = r.heldConflict(ctx, w); err != nil {
+			return 0, agentStart{}, err
+		}
 		handoff, err := NewEntry(KindHandoff, data, started)
 		if err != nil {
 			return 0, agentStart{}, fmt.Errorf("start run of %s: %w", w.Ref(), err)

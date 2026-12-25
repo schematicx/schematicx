@@ -146,10 +146,15 @@ func (s ToolSet) unmetGitHubApprovals(ctx context.Context, names []string, pr pr
 	return changed, missing, nil
 }
 
-// approvalsOver reports whether w, a hold for the approvals on GitHub its exit requires, is over: every one of them is
-// in, or one requested changes on pr's head. An exit that no longer requires any ends it too, so its agent decides
-// again. A failed read is not over.
+// approvalsOver reports whether w, a hold for the approvals on GitHub its exit requires, is over: pr conflicts with its
+// base, which no approval, failed read or unknown login hides, every one of them is in, or one requested changes on
+// pr's head. An exit that no longer requires any ends it too, so its agent decides again. Unknown mergeability and a
+// failed read are not over.
 func (r *Runner) approvalsOver(ctx context.Context, w Wait, pr github.PullRequest, log *slog.Logger) (EventData, bool) {
+	// GitHub will not merge a conflicting PR, so no approval can help the hold.
+	if hasConflicts(pr) {
+		return r.event(EventConflict, w), true
+	}
 	var approved []string
 	if _, st, found := r.findStation(w.Item.Factory, w.Item.Station); found {
 		if requires := st.Next.ExitRequires(w.Outcome); requires != nil {
