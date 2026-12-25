@@ -395,6 +395,10 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	}
 	poller := newPoller(client, opts, cfg, def, s, logger)
 	poller.Created = events.Changed
+	poller.Paused = func() bool {
+		_, paused := runner.Paused()
+		return paused
+	}
 	poller.ProblemChanged = func() { events.Changed("") }
 	poller.AfterPass = func(ctx context.Context) {
 		if err := runner.CheckWaits(ctx); err != nil && ctx.Err() == nil {

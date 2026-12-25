@@ -17,8 +17,11 @@ import (
 // A wait that is not over, a PR closed without merging, or a GitHub call that fails leaves the work item waiting for
 // the next pass, logged. Waits live only in the store, so a restarted server picks them up on its first pass. The PRs
 // of the work items it moved to End are measured in the background; WaitMeasures joins them. Its error is only a
-// failing store.
+// failing store. While the runner is paused it does nothing, so a wait that is over stays held until resume.
 func (r *Runner) CheckWaits(ctx context.Context) error {
+	if _, paused := r.Paused(); paused {
+		return nil
+	}
 	waits, err := r.Store.ListGitHubWaits(ctx)
 	if err != nil {
 		return fmt.Errorf("check waits: %w", err)
