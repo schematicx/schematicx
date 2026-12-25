@@ -45,13 +45,13 @@ export const LEVELS: LevelInfo[] = [
   {
     key: "write",
     title: "Read and write",
-    what: "Also retry and stop runs, reply to agents and refresh issues, as you would yourself.",
+    what: "Also retry and stop runs, reply to agents, refresh issues and pause or resume the whole factory, as you would yourself.",
     tools: [...toolsIn("read"), ...toolsIn("write")],
   },
   {
     key: "full",
     title: "Full access",
-    what: "Read and write, plus the overrides: end work items, grant a review round, accept a new head. Each only in the case it names.",
+    what: "Read and write, including pause and resume of the whole factory, plus the overrides: end work items, grant a review round, accept a new head. Each only in the case it names.",
     tools: ALLOW_TOOLS.map((t) => t.name),
   },
 ];
