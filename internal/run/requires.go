@@ -219,13 +219,13 @@ func (s ToolSet) requiresOn(ctx context.Context, requires *definition.Requires, 
 	}
 	unmet = append(unmet, changed...)
 	switch {
+	case len(unmet) == 0 && running != "":
+		return nil, exitHold{why: running, waitFor: WaitPRSettled}, nil
 	// Held instead, the wait pass would end the hold for the conflict and the agent's next finish would hold it again.
 	case len(unmet) == 0 && len(missing) > 0 && pr.conflicts:
 		unmet = append(unmet, fmt.Sprintf("- pull request #%d has conflicts with its base, so no approval can help: "+
 			"resolve the conflict or pick another exit", pr.number))
 		return append(unmet, missing...), exitHold{}, nil
-	case len(unmet) == 0 && running != "":
-		return nil, exitHold{why: running, waitFor: WaitPRSettled}, nil
 	case len(unmet) == 0 && len(missing) > 0:
 		return nil, exitHold{
 			why:     "approvals on GitHub are missing:\n" + strings.Join(missing, "\n"),

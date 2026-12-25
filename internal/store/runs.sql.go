@@ -832,7 +832,7 @@ func (q *Queries) ListCollectableSpawners(ctx context.Context) ([]ListCollectabl
 }
 
 const listEarlierAgents = `-- name: ListEarlierAgents :many
-SELECT r.station, r.agent_number, r.status, r.ended_at, r.finish_summary, r.finish_short, r.finish_outcome,
+SELECT r.id, r.station, r.agent_number, r.status, r.ended_at, r.finish_summary, r.finish_short, r.finish_outcome,
     r.finish_next, r.provider
 FROM runs r
 JOIN runs latest ON latest.id = (SELECT MAX(l.id) FROM runs l
@@ -846,6 +846,7 @@ ORDER BY (SELECT MIN(v.id) FROM runs v
 `
 
 type ListEarlierAgentsRow struct {
+	ID            int64
 	Station       string
 	AgentNumber   int64
 	Status        string
@@ -867,6 +868,7 @@ func (q *Queries) ListEarlierAgents(ctx context.Context, workItemID int64) ([]Li
 	for rows.Next() {
 		var i ListEarlierAgentsRow
 		if err := rows.Scan(
+			&i.ID,
 			&i.Station,
 			&i.AgentNumber,
 			&i.Status,

@@ -241,7 +241,7 @@ Where each condition is read from:
 Each unmet condition is one line, and they come in three kinds:
 
 - **Refused.** An identity not approving, a review not passed, a thread to answer, a failed check or changes
-  requested on the head. When an approval by an outside reviewer or `person` is missing and nothing else is unmet,
+  requested on the head. When an approval by an outside reviewer or `person` is missing, nothing else is unmet and no check runs,
   a PR that GitHub says conflicts with its base (`mergeable: false` or `mergeable_state: dirty`) is refused too,
   rather than held for `github_approvals`: no approval lets it merge, and a conflict ends such a hold anyway, so
   holding would only loop. Approvals already in still let the exit, a wait station's exit or a skip pass on a
@@ -436,8 +436,8 @@ A `github_approvals` hold also settles with `{ event: "conflict" }` when the PR 
 `merge_pr`'s rule (`mergeable` false, or `mergeable_state` `dirty`): GitHub will not merge it, so no approval can help.
 The conflict check comes before the reviews, so an approval, a failed reviews read or an unknown token login does not
 hide it. While GitHub has not worked out the PR's mergeability, the conflict does not settle the hold; approvals or
-requested changes still do. The station's agent then runs again, and its handoff says that the PR now has conflicts
-with its base and that the hold ended because of it, so it resolves the conflict or picks another exit. The same line
+requested changes still do. The station's agent then runs again, and its handoff says that the hold ended because the PR
+had conflicts with its base, so it resolves the conflict if it is still there or picks another exit. The same line
 is in the handoff after any hold that a conflict ended, and in a retry's after the run that followed it failed.
 
 ### Wait stations

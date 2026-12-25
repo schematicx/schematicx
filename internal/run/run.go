@@ -106,8 +106,10 @@ type Finish struct {
 	HoldFor string
 }
 
-// Agent is one agent of a work item, its station and number, with its latest run's status, end, finish and provider.
+// Agent is one agent of a work item, its station and number, with its latest run's id, status, end, finish and
+// provider.
 type Agent struct {
+	RunID    int64
 	Station  string
 	Number   int
 	Status   Status

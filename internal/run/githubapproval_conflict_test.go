@@ -10,11 +10,12 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
 // conflictMention is what the prompt of the agent after a hold ended by a conflict says of PR #5.
-const conflictMention = "pull request #5 now has conflicts with its base"
+const conflictMention = "pull request #5 had conflicts with its base"
 
 // heldAtCheckEvent is the data of the event entry that ends the run of G-1's agent held at check.
 func heldAtCheckEvent(t *testing.T, f fixture) map[string]any {
@@ -324,5 +325,68 @@ func TestCheckWaits_MovesFromAPersonApprovalWaitStationWhosePersonApprovedWhileT
 	// Then G-1 moved on to deploy
 	if d := detail(t, f.store); d.Item.Station != "deploy" {
 		t.Errorf("G-1 at %q, want deploy", d.Item.Station)
+	}
+}
+
+func TestRetry_TellsTheRetriedAgentAboutTheConflictAfterItsRunHeldForAReplyAndItsResumeFailed(t *testing.T) {
+	// Given G-1 at check, which waits for person_reply, held for coderabbit's approval its done requires, the hold
+	// ended by PR #5 conflicting, the next agent held for a reply after leaving through other, resumed by alice's
+	// reply, and failed there
+	f := newFixture(t, "")
+	gh := &mergeGitHub{}
+	approvalsRequiring(t, f, gh, "coderabbit")
+	stations := f.runner.Definition.Current().Factories[0].Stations
+	stations[0].WaitsFor = run.WaitPersonReply
+	prompts := promptedClaude(t, finishWith("done"), finishWith("other"), "exit 1", finishWith("other"))
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	gh.setPull(conflictingPull(false, "dirty"))
+	checkWaits(t, f.runner)
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	gh.mu.Lock()
+	gh.threads = aliceThread
+	gh.mu.Unlock()
+	checkWaits(t, f.runner)
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+
+	// When the runner runs the retry
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the retried agent's prompt says PR #5 has conflicts with its base
+	got := prompts()
+	if len(got) != 4 {
+		t.Fatalf("prompts = %d, want check's four", len(got))
+	}
+	if !strings.Contains(strings.ToLower(got[3]), conflictMention) {
+		t.Errorf("retried prompt does not mention the conflict; prompt:\n%s", got[3])
+	}
+}
+
+func TestFinish_HoldsForRunningChecksAnExitRequiringThemAndAnOutsideReviewersApprovalWhileThePRConflicts(t *testing.T) {
+	// Given G-1 at check, whose done requires passed checks and coderabbit's approval, which is missing, build running
+	// on the head, and PR #5 conflicting
+	f := newFixture(t, "")
+	gh := &mergeGitHub{checkRuns: [][]map[string]any{{checkRun("build", "in_progress", "")}}}
+	githubRequiring(t, f, definition.Requires{ChecksPassed: true, Approved: []string{"coderabbit"}}, gh)
+	f.runner.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
+	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice", coderabbitLogin})
+	gh.setPull(conflictingPull(false, "dirty"))
+
+	// When G-1's agent finishes with done
+	finishDoneOnce(t, f)
+
+	// Then G-1 is held at check for its PR to settle
+	if d := detail(t, f.store); d.Item.Station != "check" || d.WaitFor != run.WaitPRSettled {
+		t.Errorf("G-1 at %q waiting for %q, want held at check for %s", d.Item.Station, d.WaitFor, run.WaitPRSettled)
 	}
 }
