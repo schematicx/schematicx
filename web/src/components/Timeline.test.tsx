@@ -32,7 +32,7 @@ afterEach(() => {
 });
 
 describe("the Timeline section", () => {
-  it("Given Build spawned a Fix agent and Review started later When rendered Then the Fix row follows Build, indented, naming its task and Build", () => {
+  it("Given Build spawned a Fix agent and Review started later When rendered Then the Fix row follows Build, naming its task and Build", () => {
     // Given
     const spawn: AgentView = { ...entry("fix", 1, 12, "running"), state: "queued", parent: { station: "build", number: 1 }, title: "Round credits" };
     const t = ticket([entry("build", 1, 10, "running"), spawn, entry("review", 1, 11)]);
@@ -42,8 +42,57 @@ describe("the Timeline section", () => {
 
     // Then
     const rows = [...document.querySelectorAll(".tl-row")];
-    expect(rows.map((r) => r.textContent)).toEqual(["14:11Review4m", "14:10Build50m · now", "14:12Fix · Round credits← Buildqueued"]);
+    expect(rows.map((r) => r.textContent)).toEqual(["14:11Review4m", "14:10Buildspawned 150m · now", "14:12FixRound credits← Buildqueued"]);
     expect(rows.map((r) => r.classList.contains("spawn"))).toEqual([false, false, true]);
+  });
+
+  it("Given Build spawned a Fix agent When rendered Then the task and the spawner are grey parts apart from the station", () => {
+    // Given
+    const spawn: AgentView = { ...entry("fix", 1, 12, "running"), parent: { station: "build", number: 1 }, title: "Round credits" };
+
+    // When
+    mount(ticket([entry("build", 1, 10, "running"), spawn]));
+
+    // Then
+    const row = screen.getByTestId("tl-agent-fix-1");
+    expect([".tl-station", ".tl-task", ".tl-from"].map((s) => row.querySelector(s)?.textContent)).toEqual(["Fix", "Round credits", "← Build"]);
+  });
+
+  it("Given a spawned Fix agent When its row is clicked Then that agent's page opens", () => {
+    // Given
+    const agents: [string, number][] = [];
+    const spawn: AgentView = { ...entry("fix", 2, 12, "running"), parent: { station: "build", number: 1 }, title: "Round credits" };
+    const t = ticket([entry("build", 1, 10, "running"), entry("fix", 1, 11), spawn]);
+    render(<Timeline workItem={t} stations={STATIONS} expanded={false} onExpand={() => {}} onOpenStation={(name, agent) => agents.push([name, agent])} />);
+
+    // When
+    fireEvent.click(screen.getByTestId("tl-agent-fix-2"));
+
+    // Then
+    expect(agents).toEqual([["fix", 2]]);
+  });
+
+  it("Given Build spawned two Fix agents When rendered Then the count beside the heading leaves them out", () => {
+    // Given
+    const parent = { station: "build", number: 1 };
+    const t = ticket([entry("triage", 1, 0), entry("build", 1, 10, "running"), { ...entry("fix", 1, 11), parent }, { ...entry("fix", 2, 12), parent }]);
+
+    // When
+    mount(t);
+
+    // Then
+    expect(document.querySelector(".section-count")?.textContent).toBe("2");
+  });
+
+  it("Given a spawned agent that failed When rendered Then its duration reads the duration, then failed", () => {
+    // Given
+    const spawn: AgentView = { ...entry("fix", 1, 12, "failed", 31 * MIN), parent: { station: "build", number: 1 }, title: "Round credits" };
+
+    // When
+    mount(ticket([entry("build", 1, 10, "running"), spawn]));
+
+    // Then
+    expect(screen.getByTestId("tl-agent-fix-1").querySelector(".tl-dur.failed")?.textContent).toBe("31m · failed");
   });
 
   it("Given finished, waiting and running runs When rendered Then each row shows start time, station and duration with waiting and running last", () => {
@@ -178,7 +227,7 @@ describe("the Timeline section", () => {
     const row = document.querySelectorAll(".tl-row")[0]!;
     expect(row).toBeDefined();
     expect(row.querySelector(".tl-icon.done.pastfail path")?.getAttribute("d")).toBe("M3 3l6 6M9 3l-6 6");
-    expect(row.querySelector(".tl-dur.failed")?.textContent).toBe("failed · 4m");
+    expect(row.querySelector(".tl-dur.failed")?.textContent).toBe("4m · failed");
   });
 
   it("Given a past failure When rendered Then its row has the quiet done styling", () => {
@@ -263,7 +312,7 @@ describe("the Timeline section", () => {
 
     // Then
     expect(document.querySelector(".tl-name b")).toBeNull();
-    expect(screen.getByText("<b>Triage</b>", { selector: ".tl-name" })).toBeTruthy();
+    expect(screen.getByText("<b>Triage</b>", { selector: ".tl-station" })).toBeTruthy();
   });
 });
 
@@ -308,6 +357,67 @@ describe("long timelines", () => {
     expect(rowTexts()[2]).toContain("14:02");
     expect(rowTexts()[3]).toContain("14:05");
     expect(screen.getByRole("button", { name: "2 more visits" })).toBeTruthy();
+  });
+
+  // One own Build agent per size, each followed by size − 1 Fix agents it spawned.
+  const grouped = (sizes: number[]) => {
+    const agents: AgentView[] = [];
+    let fixes = 0;
+    sizes.forEach((size, g) => {
+      agents.push(entry("build", g + 1, g * 10));
+      for (let k = 1; k < size; k++) {
+        fixes++;
+        agents.push({ ...entry("fix", fixes, g * 10 + k), parent: { station: "build", number: g + 1 }, title: `Task ${fixes}` });
+      }
+    });
+    return ticket(agents);
+  };
+
+  it("Given two hidden visits that spawned six agents When not expanded Then the pill reads 2 more visits · 6 spawned", () => {
+    // Given nine groups whose middle two are Builds that each spawned three Fix agents
+    const t = grouped([1, 1, 1, 4, 4, 1, 1, 1, 1]);
+
+    // When
+    mount(t);
+
+    // Then
+    expect(screen.getByRole("button", { name: "2 more visits · 6 spawned" })).toBeTruthy();
+  });
+
+  it("Given one hidden visit with no spawned agents When not expanded Then the pill reads 1 more visit", () => {
+    // Given the tail's whole groups leave one visit in the middle
+    const t = grouped([1, 1, 1, 1, 2, 3]);
+
+    // When
+    mount(t);
+
+    // Then
+    expect(screen.getByRole("button", { name: "1 more visit" })).toBeTruthy();
+  });
+
+  it("Given 9 rows whose middle holds only agents spawned by an unlisted Build When not expanded Then it folds behind a pill for 2 spawned", () => {
+    // Given Plan 1, Build 1 and 2, two Fix agents whose Build 9 isn't listed, and Build 3 to 6
+    const orphan = (n: number, minute: number): AgentView => ({ ...entry("fix", n, minute), parent: { station: "build", number: 9 }, title: `Task ${n}` });
+    const t = ticket([entry("plan", 1, 0), entry("build", 1, 1), entry("build", 2, 2), orphan(1, 3), orphan(2, 4), ...[3, 4, 5, 6].map((n) => entry("build", n, n + 2))]);
+
+    // When
+    mount(t);
+
+    // Then
+    expect(rowTexts()).toHaveLength(7);
+    expect(screen.getByRole("button", { name: "2 spawned" })).toBeTruthy();
+  });
+
+  it("Given more than 8 rows in groups that fill the head and tail When rendered Then every row shows and no pill", () => {
+    // Given 9 rows in three groups, the last of five filling the tail
+    const t = grouped([2, 2, 5]);
+
+    // When
+    mount(t);
+
+    // Then
+    expect(rowTexts()).toHaveLength(9);
+    expect(screen.queryByText(/more visit/)).toBeNull();
   });
 
   it("Given 7 runs on a done ticket When rendered Then 8 rows with the Done row show without a pill", () => {
@@ -356,6 +466,85 @@ describe("long timelines", () => {
     // Then
     expect(rowTexts()).toHaveLength(12);
     expect(screen.queryByText(/more visits/)).toBeNull();
+  });
+});
+
+describe("the branches of spawned agents", () => {
+  const parent = { station: "build", number: 1 };
+  const elbowAt = (testId: string) => screen.getByTestId(testId).querySelector(".tl-elbow") !== null;
+  const depthAt = (testId: string) => screen.getByTestId(testId).querySelector<HTMLElement>(".tl-rail")!.style.getPropertyValue("--depth");
+
+  it("Given Build spawned a Fix that spawned a Review When rendered Then each sits one more step in, joined by an elbow", () => {
+    // Given
+    const fix: AgentView = { ...entry("fix", 1, 11, "running"), parent, title: "Outer" };
+    const review: AgentView = { ...entry("review", 1, 12, "running"), parent: { station: "fix", number: 1 }, title: "Inner" };
+
+    // When
+    mount(ticket([entry("build", 1, 10, "running"), fix, review]));
+
+    // Then
+    expect(["tl-agent-build-1", "tl-agent-fix-1", "tl-agent-review-1"].map((id) => [depthAt(id), elbowAt(id)])).toEqual([
+      ["", false],
+      ["1", true],
+      ["2", true],
+    ]);
+  });
+
+  it("Given a Review spawned by a Fix with a long task When rendered Then the row's tooltip names the whole spawner", () => {
+    // Given
+    const fix: AgentView = { ...entry("fix", 1, 11, "running"), parent, title: "Round every credit total to whole cents" };
+    const review: AgentView = { ...entry("review", 1, 12, "running"), parent: { station: "fix", number: 1 }, title: "Inner" };
+
+    // When
+    mount(ticket([entry("build", 1, 10, "running"), fix, review]));
+
+    // Then
+    expect(screen.getByTestId("tl-agent-review-1").title).toBe("Open Review · Inner ← Fix · Round every credit total to whole cents");
+  });
+
+  it("Given a Review spawned by a Fix with a task When rendered Then the spawner's task is a part apart from its station", () => {
+    // Given
+    const fix: AgentView = { ...entry("fix", 1, 11, "running"), parent, title: "Round every credit total to whole cents" };
+    const review: AgentView = { ...entry("review", 1, 12, "running"), parent: { station: "fix", number: 1 }, title: "Inner" };
+
+    // When
+    mount(ticket([entry("build", 1, 10, "running"), fix, review]));
+
+    // Then
+    const row = screen.getByTestId("tl-agent-review-1");
+    expect([".tl-task", ".tl-from", ".tl-from-task"].map((s) => row.querySelector(s)?.textContent)).toEqual([
+      "Inner",
+      "← Fix",
+      " · Round every credit total to whole cents",
+    ]);
+  });
+
+  it("Given a spawned Fix whose spawner is not listed When rendered Then its row has no elbow and is not stepped in", () => {
+    // Given
+    const orphan: AgentView = { ...entry("fix", 1, 11, "running"), parent, title: "Orphan" };
+
+    // When
+    mount(ticket([entry("triage", 1, 0), orphan]));
+
+    // Then
+    expect([depthAt("tl-agent-fix-1"), elbowAt("tl-agent-fix-1")]).toEqual(["", false]);
+  });
+
+  it("Given Triage and Build each spawned agents When rendered Then each spawner shows its own spawned count", () => {
+    // Given
+    const t = ticket([
+      entry("triage", 1, 0),
+      { ...entry("review", 1, 1), parent: { station: "triage", number: 1 } },
+      entry("build", 1, 10, "running"),
+      { ...entry("fix", 1, 11), parent },
+      { ...entry("fix", 2, 12), state: "queued", parent },
+    ]);
+
+    // When
+    mount(t);
+
+    // Then
+    expect([...document.querySelectorAll(".tl-spawned")].map((n) => n.textContent)).toEqual(["spawned 1", "spawned 2"]);
   });
 });
 

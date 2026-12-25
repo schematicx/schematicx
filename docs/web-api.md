@@ -194,6 +194,17 @@ These per-item saves change one entry at a time, so two tabs moving different st
 A work item's page shows one Timeline row per agent: each visit to a station is one agent, numbered 1, 2, … per station
 (see [engine.md](engine.md)). Each row opens that agent's chat page, the agent thread: its run's entries, oldest first.
 
+The work item's own agents sit on the Timeline's main line. A spawned agent's row follows its spawner on a branch: its
+icon sits one step in per level of the spawn chain, joined by an elbow to the line it hangs from, and it reads
+`<station> <task> ← <spawner>`, the task and the spawner in grey; a long task ends in an ellipsis. When the spawner
+is itself spawned, its task, at most half the row's name, is cut first, so both tasks stay in view. A spawned agent whose
+`parent` is not in `agents` gets a row of its own on the main line. A spawner's row says `spawned N`, counting every
+agent whose `parent` it is, queued ones included. A failed spawned agent's duration reads `31m · failed`. The count
+beside "Timeline" counts the work item's own agents only, not spawned ones nor the Done row. A Timeline of more than 8
+rows folds its middle behind a button, but never between a spawner and the agents it spawned, so a big first group makes
+the top part longer; nothing folds when nothing would be hidden. The button says what it hides, `2 more visits · 6
+spawned` or `1 more visit`, counting the work item's own agents as visits and every spawned agent as spawned.
+
 `GET /api/work-items/{id}` answers the work item with:
 
 - `run`: the current agent's run, the latest run of the work item, with its entries. Its `provider` is the CLI its

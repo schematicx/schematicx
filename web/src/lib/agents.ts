@@ -152,13 +152,6 @@ export function workItemAgentLabel(workItem: WorkItem, agent: AgentView, titleOf
   return agent.title === undefined ? title : `${title} · ${cleanText(agent.title)}`;
 }
 
-/** The label of the agent that spawned `agent`; undefined for an own agent or a parent the work item does not list. */
-export function workItemParentLabel(workItem: WorkItem, agent: AgentView, titleOf: (station: string) => string): string | undefined {
-  if (agent.parent === undefined) return undefined;
-  const parent = workItemAgent(workItem, agent.parent.station, agent.parent.number);
-  return parent === undefined ? undefined : workItemAgentLabel(workItem, parent, titleOf);
-}
-
 const STATE_WORDS: Record<AgentState, string> = { running: "running", done: "finished", failed: "failed", waiting: "waiting for you", queued: "queued" };
 
 /** An agent's state as its page's head line reads it. */
