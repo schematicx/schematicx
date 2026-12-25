@@ -50,10 +50,12 @@ type ReviewRequest struct {
 	Tries int
 }
 
-// The default and the least interval of a review_request, and its default tries: six hours at the default interval.
+// The default, least and greatest interval of a review_request, and its default tries: six hours at the default
+// interval. The greatest keeps rounding and deadlines far from time.Duration's overflow.
 const (
 	DefaultReviewRequestEvery = time.Hour
 	MinReviewRequestEvery     = time.Minute
+	MaxReviewRequestEvery     = 7 * 24 * time.Hour
 	DefaultReviewRequestTries = 6
 )
 
@@ -183,6 +185,9 @@ func every(node *yaml.Node) (time.Duration, error) {
 	}
 	if d < MinReviewRequestEvery {
 		return 0, fmt.Errorf("review_request every must be at least 1m, not %s", node.Value)
+	}
+	if d > MaxReviewRequestEvery {
+		return 0, fmt.Errorf("review_request every must be at most 168h, not %s", node.Value)
 	}
 	// Rounded up to whole seconds as the store keeps it, so an interval read back equals the one named.
 	return (d + time.Second - 1).Truncate(time.Second), nil

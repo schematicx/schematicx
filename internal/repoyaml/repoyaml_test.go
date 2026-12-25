@@ -149,6 +149,11 @@ func TestParse_RejectsAnInvalidFileNamingTheRepoAndWhatIsWrong(t *testing.T) {
 			want: "review_request every must be at least 1m, not 30s",
 		},
 		{
+			name: "a review_request less often than a week",
+			data: "review_request: {comment: please review, reviewer: alice, every: 2562047h47m16s}\n",
+			want: "review_request every must be at most 168h, not 2562047h47m16s",
+		},
+		{
 			name: "a review_request with an unknown key",
 			data: "review_request: {comment: please review, reviewer: alice, attempts: 3}\n",
 			want: "review_request: unknown setting attempts (known: comment, every, reviewer, tries)",
