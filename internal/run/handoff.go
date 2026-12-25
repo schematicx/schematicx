@@ -1,7 +1,10 @@
 package run
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/schematicx/schematicx/internal/definition"
@@ -34,6 +37,42 @@ func newHandoff(earlier []Agent) (HandoffData, bool) {
 	}, true
 }
 
+// heldConflict is the PR whose conflict with its base ended the hold of w's latest ended main-line run at w's station,
+// 0 when that run's last event is no conflict.
+func (r *Runner) heldConflict(ctx context.Context, w workitem.WorkItem) (int, error) {
+	runs, err := r.Store.Runs(ctx, w.Letter, w.Number)
+	if err != nil {
+		return 0, fmt.Errorf("read the runs of %s: %w", w.Ref(), err)
+	}
+	for _, prev := range slices.Backward(runs) {
+		if prev.SpawnedBy != nil || prev.EndedAt.IsZero() {
+			continue
+		}
+		if prev.Station != w.Station || prev.Status != Done {
+			return 0, nil
+		}
+		entries, err := r.Store.RunEntries(ctx, prev.ID)
+		if err != nil {
+			return 0, fmt.Errorf("read the entries of run %d: %w", prev.ID, err)
+		}
+		for _, e := range slices.Backward(entries) {
+			if e.Kind != KindEvent {
+				continue
+			}
+			var data EventData
+			if err := json.Unmarshal(e.Data, &data); err != nil {
+				return 0, fmt.Errorf("read the event of run %d: %w", prev.ID, err)
+			}
+			if data.Event != EventConflict {
+				return 0, nil
+			}
+			return data.PR, nil
+		}
+		return 0, nil
+	}
+	return 0, nil
+}
+
 // handoffBlock is the <handoff> block of the prompt, written from h.
 func handoffBlock(h HandoffData) string {
 	var b strings.Builder
@@ -42,6 +81,10 @@ func handoffBlock(h HandoffData) string {
 	b.WriteString("Its summary:\n" + h.Text + "\n")
 	if h.Outcome != "" {
 		b.WriteString("\nIts outcome: " + h.Outcome + "\n")
+	}
+	if h.Conflict != 0 {
+		fmt.Fprintf(&b, "\nPull request #%d now has conflicts with its base, so the hold for its approvals ended: GitHub "+
+			"will not merge it, whatever approves it. Resolve the conflict, or pick another exit.\n", h.Conflict)
 	}
 	b.WriteString("\nAgents on this work item so far, in start order:\n")
 	for _, line := range h.Earlier {

@@ -211,6 +211,8 @@ type HandoffData struct {
 	Text    string   `json:"text"`
 	Outcome string   `json:"outcome,omitempty"`
 	Earlier []string `json:"earlier"`
+	// Conflict is the PR whose conflict with its base ended the hold of the previous agent's run, 0 when none did.
+	Conflict int `json:"conflict,omitempty"`
 }
 
 // MessageData is a message entry's data: text the agent wrote.
