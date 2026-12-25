@@ -35,6 +35,14 @@ type ConnectionToken struct {
 	ExpiresAt    string
 }
 
+type FactoryEvent struct {
+	ID         int64
+	At         string
+	Kind       string
+	Connection string
+	Reason     string
+}
+
 type FactoryLayout struct {
 	Factory   string
 	Layout    string

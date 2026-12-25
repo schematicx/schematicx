@@ -36,9 +36,15 @@ func (listed) Activity(context.Context, *time.Time, int) ([]activity.Event, bool
 	return nil, false, nil
 }
 
+func (listed) FactoryEvents(context.Context, *time.Time, int) ([]run.FactoryEvent, bool, error) {
+	return nil, false, nil
+}
+
 func (listed) WorkItemHistory(context.Context, string, int) ([]workitem.HistoryEntry, error) {
 	return nil, nil
 }
+
+func (listed) RunningAgents(context.Context, []int64) (int, error) { return 0, nil }
 
 func item(letter, station string, r *run.Run, waitFor string) store.WorkItemRun {
 	return store.WorkItemRun{Item: workitem.WorkItem{Letter: letter, Station: station}, Run: r, WaitFor: waitFor}
@@ -67,7 +73,7 @@ func TestFactoryStatus_CountsEachFactorysWorkItemsByState(t *testing.T) {
 		item("w", "implement", &run.Run{Status: run.Failed}, ""),
 		item("X", "implement", &run.Run{Status: run.Failed}, ""),
 	}
-	tools := oversight.New(items, def, nil, nil, time.Now).For("My laptop", []string{"factory_status"})
+	tools := oversight.New(items, def, nil, &run.Runner{}, time.Now).For("My laptop", []string{"factory_status"})
 
 	// When calling factory_status
 	result, err := tools.Call(t.Context(), "factory_status", json.RawMessage(`{}`))
@@ -159,7 +165,7 @@ var gizmo = definition.Fixed(definition.Definition{Factories: []definition.Facto
 
 func callFactoryStatus(t *testing.T, s *store.Store) []oversight.FactoryStatus {
 	t.Helper()
-	tools := oversight.New(s, gizmo, nil, nil, time.Now).For("My laptop", []string{"factory_status"})
+	tools := oversight.New(s, gizmo, nil, &run.Runner{}, time.Now).For("My laptop", []string{"factory_status"})
 	result, err := tools.Call(t.Context(), "factory_status", json.RawMessage(`{}`))
 	if err != nil || result.IsError {
 		t.Fatalf("factory_status = %+v, %v", result, err)

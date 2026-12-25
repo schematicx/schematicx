@@ -22,7 +22,8 @@ import (
 // take their turns. Each repo's file is read from its default branch once per call. The request is recorded before it
 // is posted, so a crash between the two loses one request rather than posting it twice. A hold that got its tries is
 // watched for the PR's head and the reviewer's verdict on it instead, both recorded once seen, so a verdict on the head
-// ends the wait for a person and a new head without one brings it back.
+// ends the wait for a person and a new head without one brings it back. Once the runner is paused it posts
+// nothing more.
 func (r *Runner) askReviewersAgain(ctx context.Context, waits []Wait) {
 	if r.Pulls == nil {
 		return
@@ -70,6 +71,9 @@ func (r *Runner) askReviewersAgain(ctx context.Context, waits []Wait) {
 			continue
 		}
 		for _, h := range byLastAsked(due) {
+			if _, paused := r.Paused(); paused {
+				return
+			}
 			if now.Sub(h.lastAsked) >= request.Every && r.askReviewerAgain(ctx, h.Wait, *request) {
 				break
 			}
@@ -184,7 +188,8 @@ func (r *Runner) reviewRequestOf(ctx context.Context, repo string) *repoyaml.Rev
 }
 
 // askReviewerAgain posts request's comment on w's PR when it is open and the reviewer has given no verdict on its head,
-// and reports whether it recorded a request, posted or only tried.
+// and reports whether it recorded a request, posted or only tried. The request is recorded and posted inside Admit, so
+// none is posted once Pause has returned.
 func (r *Runner) askReviewerAgain(ctx context.Context, w Wait, request repoyaml.ReviewRequest) bool {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR, "reviewer", request.Reviewer)
 	pr, err := r.Pulls.PullRequest(ctx, w.Item.Repo, w.PR)
@@ -207,7 +212,14 @@ func (r *Runner) askReviewerAgain(ctx context.Context, w Wait, request repoyaml.
 		HeldAt: w.HeldAt, Repo: w.Item.Repo, Reviewer: request.Reviewer, Tries: request.Tries, Every: request.Every,
 		At: r.now(),
 	}
-	err = r.Store.AddReviewRequest(ctx, w.RunID, post)
+	var postErr error
+	admitted, err := r.Admit(func() error {
+		if err := r.Store.AddReviewRequest(ctx, w.RunID, post); err != nil {
+			return err
+		}
+		postErr = r.Pulls.CreateComment(ctx, w.Item.Repo, w.PR, request.Comment)
+		return nil
+	})
 	if errors.Is(err, ErrHoldEnded) {
 		log.Info("the hold ended before its review request was recorded; nothing is posted")
 		return false
@@ -216,8 +228,12 @@ func (r *Runner) askReviewerAgain(ctx context.Context, w Wait, request repoyaml.
 		log.Error("record a review request; nothing is posted", "err", err)
 		return false
 	}
-	if err := r.Pulls.CreateComment(ctx, w.Item.Repo, w.PR, request.Comment); err != nil {
-		log.Error("post a review request; it counts as tried", "err", err)
+	if !admitted {
+		log.Info("the factory was paused before the review request was recorded; nothing is posted")
+		return false
+	}
+	if postErr != nil {
+		log.Error("post a review request; it counts as tried", "err", postErr)
 		return true
 	}
 	log.Info("asked the reviewer again to review a held work item's PR")

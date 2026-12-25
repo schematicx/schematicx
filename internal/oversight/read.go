@@ -46,7 +46,8 @@ var readRunSchema = json.RawMessage(`{"type":"object","properties":{` + refSchem
 const defaultActivityLimit = 50
 
 var activityDescription = "Read what happened lately across every floor, newest first: moves, failures, questions, " +
-	"waits and merges, each with its time, work item ref, floor and a sentence. since (RFC 3339) leaves older events " +
+	"waits and merges, each with its time, work item ref, floor and a sentence, and each pause and resume of the " +
+	"factory, with an empty ref and floor and a sentence naming the connection and its reason. since (RFC 3339) leaves older events " +
 	"out; limit is at most " + strconv.Itoa(activity.Limit) + ", " + strconv.Itoa(defaultActivityLimit) +
 	" when left out; more is true when older events were cut."
 
@@ -414,16 +415,32 @@ func callActivity(ctx context.Context, o *Oversight, args json.RawMessage) (run.
 		}
 		since = &t
 	}
-	events, more, err := o.workItems.Activity(ctx, since, limit)
+	events, moreEvents, err := o.workItems.Activity(ctx, since, limit)
 	if err != nil {
 		return run.ToolResult{}, fmt.Errorf("activity: %w", err)
 	}
-	listed := make([]activityEvent, 0, len(events))
-	for _, e := range events {
+	factoryEvents, moreFactory, err := o.workItems.FactoryEvents(ctx, since, limit)
+	if err != nil {
+		return run.ToolResult{}, fmt.Errorf("activity: %w", err)
+	}
+	listed := make([]activityEvent, 0, len(events)+len(factoryEvents))
+	for len(events) > 0 || len(factoryEvents) > 0 {
+		if len(factoryEvents) > 0 && (len(events) == 0 || !factoryEvents[0].At.Before(events[0].At)) {
+			f := factoryEvents[0]
+			factoryEvents = factoryEvents[1:]
+			listed = append(listed, activityEvent{
+				At: formatTime(f.At), Kind: string(f.Kind), Text: string(f.Kind) + " via " + f.Connection + ": " + f.Reason,
+			})
+			continue
+		}
+		e := events[0]
+		events = events[1:]
 		listed = append(listed, activityEvent{
 			At: formatTime(e.At), Ref: e.Item.Ref(), Floor: e.Item.Factory, Kind: string(e.Kind), Title: e.Item.Title,
 			Text: e.Text(),
 		})
 	}
+	more := moreEvents || moreFactory || len(listed) > limit
+	listed = listed[:min(len(listed), limit)]
 	return answer("activity", map[string]any{"events": listed, "more": more})
 }

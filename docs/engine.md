@@ -576,6 +576,50 @@ The run then ends as any run does: `finish` moves the work item on, another `ask
 other ending fails it, after the one finish reminder. One reply is taken at a time: while a reply waits for a slot,
 another answers 409.
 
+## Pausing
+
+The factory MCP's `pause` and `resume` (see [factory-mcp.md](factory-mcp.md#pause)) hold and release the runner's
+work. The pause lives only in the runner's memory, beside the `paused` and `resumed` entries it stores for `activity`:
+a restarted server is never paused, whatever it was before.
+
+While paused, each time the engine looks for work it still starts the work of agents already running: replied spawned
+agents, spawners whose spawns have all ended, and queued spawns, in that order, within `max_working`. It skips
+replied main-line runs and queued work items, so a work item's own agent answered by a reply, or run again by a retry,
+stays queued. The poll pass only reads the definition again: no issue is admitted, no station schedule ticks and no
+hold is checked. A schedule's last tick stays where it was, so a schedule that missed ticks while paused ticks once
+after resume, not once per missed tick. Held work items are checked at the first poll pass after resume, so a wait
+that ended while paused moves on then. No `review_request` comment is posted while paused, also not by a pass the pause
+came during; one that came due while paused is posted by the first poll pass after resume.
+
+`pause` returns only once no work it holds is still being started. Each start of held work, a queued run or a
+replied main-line run, an issue's admission, a schedule's tick and the settling of a hold, makes its store change
+inside the runner's `Admit`, which reads the pause and makes the change under one lock that `pause` waits for. A
+`review_request` is recorded and its comment posted inside `Admit` too. A pass that read GitHub, or listed work, before
+the pause therefore starts and posts nothing after it; GitHub is read outside the lock.
+
+A spawned agent's question is answered and resumed as ever while paused: the reply queues the spawn, and the spawn
+starts again in its own worktree as soon as a working slot is free, so a spawner waiting on it can still end. Its
+spawner, when resumed with the results, may spawn again; those spawns start too. `resume` wakes the runner, so the
+held queued runs start at once.
+
+## Restarting without losing work
+
+A restart fails every run it finds running with `RestartReason`, `stopped by a restart`, so each of those turns
+ends unfinished and has to be retried. To restart without that:
+
+1. Call `pause` with a reason. No new run starts; running agents and their spawns go on.
+2. Call `factory_status` until `paused` is true and `runningAgents` is 0. `runningAgents` counts running agents,
+   main-line and spawned, spawned agents a reply starts again, spawners whose spawns have all ended and wait to be
+   collected, and runs waiting on agents they spawned while one of those counts or is queued to start. A spawner
+   whose spawns all wait on a person's reply is not counted: it survives the restart like its spawns. A reply to such
+   a spawn makes the count rise again. An agent that called `ask_person` or `finish` counts until its claude has exited.
+3. Until the restart is done, nobody replies to a waiting agent: a reply to a spawned agent starts it while paused, so a
+   count of 0 only holds while no reply comes. Agree on this with everyone who can reply before the last check.
+4. Restart.
+
+Nothing else is needed: the restarted server is not paused, so queued runs, held work items and new issues are taken
+up at once, and a run waiting on a person's reply stays waiting, as it survives any restart.
+
 ## Spawning
 
 An agent at a station with `spawns` gets the `spawn` and `wait` tools. `spawn` starts a helper agent at one of those
