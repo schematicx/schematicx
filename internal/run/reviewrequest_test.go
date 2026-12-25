@@ -422,11 +422,13 @@ func TestCheckWaits_ARestartedRunnerDoesNotPostAReviewRequestAgainAFractionOfASe
 }
 
 // reviewPulls is GitHub for review requests: every repo's default branch main has asksCodeRabbitAgain, every PR is
-// open at head abc with no reviews, and the comments posted are kept as "repo#pr".
+// open at head abc with no reviews, and the comments posted are kept as "repo#pr". onPullRequest, when set, is called
+// on each PR read.
 type reviewPulls struct {
 	run.Pulls
-	mu       sync.Mutex
-	comments []string
+	mu            sync.Mutex
+	comments      []string
+	onPullRequest func()
 }
 
 func (p *reviewPulls) DefaultBranch(context.Context, string) (string, error) { return "main", nil }
@@ -436,6 +438,9 @@ func (p *reviewPulls) FileAt(_ context.Context, _, path, _ string) (string, bool
 }
 
 func (p *reviewPulls) PullRequest(_ context.Context, _ string, number int) (github.PullRequest, error) {
+	if p.onPullRequest != nil {
+		p.onPullRequest()
+	}
 	return github.PullRequest{Number: number, State: "open", HeadSHA: "abc"}, nil
 }
 
@@ -662,5 +667,49 @@ func TestCheckWaits_TellsTheListWhenAnIntervalHasPassedSinceTheLastTry(t *testin
 	// Then the list is told that G-1 changed, as it now waits for a person
 	if diff := cmp.Diff([]string{"G-1"}, listChanges(ch)); diff != "" {
 		t.Errorf("list changes (-want +got):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_PostsNoReviewRequestWhilePausedAndPostsTheOneDueAfterResume(t *testing.T) {
+	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, and the factory paused
+	f, gh, clock := heldForReview(t, asksCodeRabbitAgain)
+	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
+		t.Fatal(err)
+	}
+
+	// When the waits are checked at two hours while paused, then the factory resumes and they are checked again
+	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
+	whilePaused := gh.commentsPosted()
+	if err := f.runner.Resume(t.Context(), now.Add(2*time.Hour), "ops", "updated"); err != nil {
+		t.Fatal(err)
+	}
+	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
+
+	// Then nothing was posted during the pause, and the request that came due was posted once after resume
+	if len(whilePaused) != 0 {
+		t.Errorf("comments while paused = %q, want none", whilePaused)
+	}
+	if diff := cmp.Diff([]string{"@coderabbitai review"}, gh.commentsPosted()); diff != "" {
+		t.Errorf("comments (-want +got):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_PostsNoReviewRequestWhenThePauseComesDuringThePass(t *testing.T) {
+	// Given G-1 held for approval since now, in a repo asking CodeRabbit again every hour, its request due
+	f, pulls, clock, _ := heldInRepos(t, heldItem{repo: "acme/widgets", pr: 5, heldAt: now})
+	clock.set(now.Add(2 * time.Hour))
+
+	// When the factory is paused while the pass reads the held PR
+	pulls.onPullRequest = func() {
+		pulls.onPullRequest = nil
+		if err := f.runner.Pause(t.Context(), now.Add(2*time.Hour), "ops", "updating"); err != nil {
+			t.Error(err)
+		}
+	}
+	checkWaits(t, f.runner)
+
+	// Then no request was posted
+	if got := pulls.posted(); len(got) != 0 {
+		t.Errorf("comments = %q, want none", got)
 	}
 }

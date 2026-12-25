@@ -22,7 +22,8 @@ import (
 // take their turns. Each repo's file is read from its default branch once per call. The request is recorded before it
 // is posted, so a crash between the two loses one request rather than posting it twice. A hold that got its tries is
 // watched for the PR's head and the reviewer's verdict on it instead, both recorded once seen, so a verdict on the head
-// ends the wait for a person and a new head without one brings it back.
+// ends the wait for a person and a new head without one brings it back. Once the runner is paused it posts
+// nothing more.
 func (r *Runner) askReviewersAgain(ctx context.Context, waits []Wait) {
 	if r.Pulls == nil {
 		return
@@ -70,6 +71,9 @@ func (r *Runner) askReviewersAgain(ctx context.Context, waits []Wait) {
 			continue
 		}
 		for _, h := range byLastAsked(due) {
+			if _, paused := r.Paused(); paused {
+				return
+			}
 			if now.Sub(h.lastAsked) >= request.Every && r.askReviewerAgain(ctx, h.Wait, *request) {
 				break
 			}

@@ -19,7 +19,8 @@ import (
 // the next pass, logged. Waits live only in the store, so a restarted server picks them up on its first pass. The PRs
 // of the work items it moved to End are measured in the background; WaitMeasures joins them. Its error is only a
 // failing store. While the runner is paused it does nothing, so a wait that is over stays held until resume; a pause
-// that comes during the GitHub reads holds it too, as each settling goes through Admit.
+// that comes during the GitHub reads holds it too, as each settling goes through Admit, and no review request is
+// posted after it. A review request that came due during the pause is posted by the first pass after resume.
 func (r *Runner) CheckWaits(ctx context.Context) error {
 	if _, paused := r.Paused(); paused {
 		return nil
