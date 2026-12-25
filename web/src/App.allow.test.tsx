@@ -54,7 +54,7 @@ test("Given a live request When a name, Read and write and 7 days are picked and
     {
       allow: true,
       name: "Claude on the desk",
-      tools: ["factory_status", "list_work_items", "get_work_item", "read_run", "activity", "retry", "reply", "stop_run", "refresh_issue"],
+      tools: ["factory_status", "list_work_items", "get_work_item", "read_run", "activity", "retry", "reply", "stop_run", "pause", "resume", "refresh_issue"],
       days: 7,
     },
   ]);

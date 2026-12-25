@@ -304,6 +304,7 @@ type Runner struct {
 	// refLocks holds one lock per work item ref, taken around each store change and its publication so subscribers
 	// see them in seq order. Never hold one while waiting on claude or git.
 	refLocks map[string]*sync.Mutex
+	pause    *Pause
 
 	measures background
 }
@@ -407,16 +408,22 @@ func (r *Runner) RunOnce(ctx context.Context) error {
 
 // startWaiting starts runs for work items without one or with a queued one, oldest first, while fewer than MaxWorking
 // are going. Each run goes on in runs, reports a failing store to failed and wakes the runner when it ends. left says
-// whether work items may be waiting for a free place; the error is only a failing store or ctx ending.
+// whether work items may be waiting for a free place; the error is only a failing store or ctx ending. While paused,
+// only the work of agents still running starts: their replied spawned runs, collectable spawners and queued spawns.
+// Work held by the pause is not left, as only Resume, which wakes the runner, can start it.
 func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed func(error)) (left bool, err error) {
 	if r.workingCount() >= r.maxWorking() {
 		return true, nil
 	}
+	_, paused := r.Paused()
 	replied, err := r.Store.ListRepliedRuns(ctx)
 	if err != nil {
 		return false, err
 	}
 	for _, rr := range replied {
+		if paused && rr.Spawn == nil {
+			continue
+		}
 		if r.workingCount() >= r.maxWorking() {
 			return true, nil
 		}
@@ -497,6 +504,9 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 				failed(err)
 			}
 		})
+	}
+	if paused {
+		return left, nil
 	}
 	items, err := r.Store.ListWaitingWorkItems(ctx)
 	if err != nil {
