@@ -631,3 +631,36 @@ func TestCheckWaits_ARestartedRunnerKeepsTheRepoSpacing(t *testing.T) {
 		t.Errorf("comments (-want +got):\n%s", diff)
 	}
 }
+
+// listChanges is the work items of the events waiting on ch, read without blocking.
+func listChanges(ch <-chan run.Event) []string {
+	var refs []string
+	for {
+		select {
+		case e := <-ch:
+			refs = append(refs, e.WorkItem)
+		default:
+			return refs
+		}
+	}
+}
+
+func TestCheckWaits_TellsTheListWhenAnIntervalHasPassedSinceTheLastTry(t *testing.T) {
+	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, two tries, both posted, a pass half an
+	// hour after the second, and a subscriber to the list
+	f, _, clock := heldForReview(t, asksCodeRabbitTwice)
+	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
+	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour+30*time.Minute))
+	f.runner.Events = &run.Events{}
+	ch, unsubscribe := f.runner.Events.SubscribeAll()
+	defer unsubscribe()
+
+	// When the waits are checked an hour after the second try
+	checkWaitsAt(t, f.runner, clock, now.Add(3*time.Hour))
+
+	// Then the list is told that G-1 changed, as it now waits for a person
+	if diff := cmp.Diff([]string{"G-1"}, listChanges(ch)); diff != "" {
+		t.Errorf("list changes (-want +got):\n%s", diff)
+	}
+}

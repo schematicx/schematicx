@@ -61,6 +61,13 @@ func TestParse_ReadsTheSettingsFillingTheDefaultsForWhatIsLeftOut(t *testing.T) 
 				Comment: "please review", Reviewer: "alice", Every: time.Minute, Tries: 6,
 			}},
 		},
+		{
+			name: "a review_request every fraction of a second, rounded up to whole seconds",
+			data: "review_request: {comment: please review, reviewer: alice, every: 1m0.5s}\n",
+			want: repoyaml.Settings{Review: "person_approval", Merge: "person", ReviewRequest: &repoyaml.ReviewRequest{
+				Comment: "please review", Reviewer: "alice", Every: 61 * time.Second, Tries: 6,
+			}},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

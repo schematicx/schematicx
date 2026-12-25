@@ -44,7 +44,7 @@ type ReviewRequest struct {
 	Comment string
 	// Reviewer is the reviewer's GitHub login, such as "coderabbitai[bot]", compared case-insensitively.
 	Reviewer string
-	// Every is the least time between two requests, and between the hold beginning and the first.
+	// Every is the least time between two requests, and between the hold beginning and the first, in whole seconds.
 	Every time.Duration
 	// Tries is how many requests one hold gets; after the last the hold waits for a person.
 	Tries int
@@ -184,7 +184,8 @@ func every(node *yaml.Node) (time.Duration, error) {
 	if d < MinReviewRequestEvery {
 		return 0, fmt.Errorf("review_request every must be at least 1m, not %s", node.Value)
 	}
-	return d, nil
+	// Rounded up to whole seconds as the store keeps it, so an interval read back equals the one named.
+	return (d + time.Second - 1).Truncate(time.Second), nil
 }
 
 func tries(node *yaml.Node) (int, error) {
