@@ -23,6 +23,8 @@ type PullRequest struct {
 	Merged bool
 	// MergedAt is when the PR was merged, zero when it is not or GitHub's merged_at is not RFC 3339.
 	MergedAt time.Time
+	// UpdatedAt is GitHub's updated_at as it gives it, which a new review, request or push moves.
+	UpdatedAt string
 	// HeadSHA is the commit the PR's branch points at.
 	HeadSHA string
 	// HeadRef is the name of the PR's branch.
@@ -88,6 +90,7 @@ type pullWire struct {
 	Deletions      *int       `json:"deletions"`
 	User           *userWire  `json:"user"`
 	Requested      []userWire `json:"requested_reviewers"`
+	UpdatedAt      string     `json:"updated_at"`
 }
 
 func (w pullWire) pullRequest() PullRequest {
@@ -96,7 +99,7 @@ func (w pullWire) pullRequest() PullRequest {
 		HeadSHA: w.Head.SHA, HeadRef: w.Head.Ref, BaseSHA: w.Base.SHA, Draft: w.Draft, Mergeable: w.Mergeable,
 		MergeableState: w.MergeableState, ChangedFiles: w.ChangedFiles, Title: w.Title, Additions: w.Additions,
 		Deletions: w.Deletions, Author: w.User.user(), RequestedReviewers: requested(w.Requested),
-		MergedAt: mergedAt(w.MergedAt),
+		MergedAt: mergedAt(w.MergedAt), UpdatedAt: w.UpdatedAt,
 	}
 }
 

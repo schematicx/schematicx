@@ -264,3 +264,56 @@ func TestCheckWaits_KeepsTheReviewersOfAnEndedWorkItemsPRFromThePassThatSawItClo
 		t.Errorf("reviews (-want +got):\n%s", diff)
 	}
 }
+
+func TestCheckWaits_StoresTheApprovalOfAnEndedWorkItemsPRReopenedAfterAPassSawItClosed(t *testing.T) {
+	// Given G-1 ended with its PR #5 closed without a merge and a pass that saw it closed, then the PR reopened and
+	// approved by bob
+	gh := &mergeGitHub{}
+	f := endedWithPR(t, gh, "closed")
+	checkWaits(t, f.runner)
+	gh.setPull(mergePull(branch, "open", false))
+	gh.setReviews(ghReview("bob", "APPROVED", "abc"))
+
+	// When the waits are checked again
+	checkWaits(t, f.runner)
+
+	// Then G-1's PR has bob's approval
+	if diff := cmp.Diff([]run.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
+		t.Errorf("reviews (-want +got):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_ListsTheOpenPRsOfTheRepoAloneForAnEndedWorkItemsPRThatDidNotChange(t *testing.T) {
+	// Given G-1 ended while its PR #5 is still open, and a pass that read it
+	gh := &mergeGitHub{}
+	f := endedWithPR(t, gh, "open")
+	checkWaits(t, f.runner)
+	before := gh.requestCount()
+
+	// When the waits are checked again with nothing changed on GitHub
+	checkWaits(t, f.runner)
+
+	// Then the only request to GitHub is the list of acme/widgets' open PRs
+	want := []string{"GET /repos/acme/widgets/pulls?per_page=100&state=open"}
+	if diff := cmp.Diff(want, gh.requestsSince(before)); diff != "" {
+		t.Errorf("requests (-want +got):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_ListsTheOpenPRsOfTheRepoAloneForAnEndedWorkItemsPRThatGitHubDoesNotHave(t *testing.T) {
+	// Given G-1 ended with a PR #5 that GitHub answers 404 for, and a pass that tried to read it
+	gh := &mergeGitHub{}
+	f := endedWithPR(t, gh, "open")
+	gh.setPull(nil)
+	checkWaits(t, f.runner)
+	before := gh.requestCount()
+
+	// When the waits are checked again
+	checkWaits(t, f.runner)
+
+	// Then the only request to GitHub is the list of acme/widgets' open PRs
+	want := []string{"GET /repos/acme/widgets/pulls?per_page=100&state=open"}
+	if diff := cmp.Diff(want, gh.requestsSince(before)); diff != "" {
+		t.Errorf("requests (-want +got):\n%s", diff)
+	}
+}

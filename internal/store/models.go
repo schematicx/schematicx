@@ -229,6 +229,7 @@ type WorkItem struct {
 	ReviewHead     sql.NullString
 	PrReviews      sql.NullString
 	PrReviewsFinal int64
+	PrLastRead     string
 }
 
 type WorkItemHistory struct {

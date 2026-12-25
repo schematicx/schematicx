@@ -4,9 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -59,6 +61,9 @@ type mergeGitHub struct {
 	reviewsDown bool
 	// comments are the bodies of the comments posted on PR #5, in order.
 	comments []string
+	// updates counts the changes to pull and reviews made through setPull and setReviews; pull's updated_at is the
+	// time that many seconds after 10:00, as GitHub moves a PR's updated_at on each review and change.
+	updates int
 }
 
 // lostMerge is how a merge request that gets no answer ends on GitHub.
@@ -172,9 +177,16 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/repos/acme/widgets/pulls/5":
 		if g.pull != nil {
-			_ = json.NewEncoder(w).Encode(g.pull)
+			_ = json.NewEncoder(w).Encode(g.updatedPull())
 			return
 		}
+	case "/repos/acme/widgets/pulls":
+		open := []map[string]any{}
+		if g.pull != nil && g.pull["state"] == "open" {
+			open = append(open, g.updatedPull())
+		}
+		_ = json.NewEncoder(w).Encode(open)
+		return
 	case "/repos/acme/widgets/contents/.factory/repo.yaml":
 		if content, ok := g.files[r.URL.Query().Get("ref")]; ok {
 			_, _ = w.Write([]byte(content))
@@ -188,12 +200,34 @@ func (g *mergeGitHub) setPull(pull map[string]any) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.pull = pull
+	g.updates++
 }
 
 func (g *mergeGitHub) setReviews(reviews ...map[string]any) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.reviews = reviews
+	g.updates++
+}
+
+// updatedPull is pull with its updated_at; g.mu is held.
+func (g *mergeGitHub) updatedPull() map[string]any {
+	pull := maps.Clone(g.pull)
+	pull["updated_at"] = time.Date(2026, 12, 1, 10, 0, g.updates, 0, time.UTC).Format(time.RFC3339)
+	return pull
+}
+
+// requestsSince are the requests after the first n.
+func (g *mergeGitHub) requestsSince(n int) []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.requests[n:])
+}
+
+func (g *mergeGitHub) requestCount() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.requests)
 }
 
 func (g *mergeGitHub) setThreadPages(pages threadPages) {

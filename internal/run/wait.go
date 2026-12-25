@@ -125,7 +125,7 @@ func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.Revi
 		log.Error("read PR of a waiting work item", "err", err)
 		return EventData{}, nil, false
 	}
-	r.recordPullRequest(ctx, w.RunID, w.Item.Repo, w.Item.Ref(), pr, false, log)
+	r.recordPullRequest(ctx, w.RunID, w.Item.Repo, w.Item.Ref(), pr, log)
 	if pr.Merged && w.WaitFor != WaitPersonReply {
 		return r.event(EventMerged, w), nil, true
 	}
