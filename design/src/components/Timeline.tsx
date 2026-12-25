@@ -99,6 +99,9 @@ export function Timeline({ workItem, stations, expanded, onExpand, onOpenStation
   const running = workItem.agents.some((entry) => entry.state === "running");
   const timeline = timelineOf(workItem, useNow(running), stations);
   const { head, hidden, hiddenSpawned, tail } = visibleRows(timeline, expanded);
+  const folded = hidden + hiddenSpawned > 0;
+  const visits = hidden === 0 ? [] : [`${hidden} more ${hidden === 1 ? "visit" : "visits"}`];
+  const pill = [...visits, ...(hiddenSpawned === 0 ? [] : [`${hiddenSpawned} spawned`])].join(" · ");
   const toggle = () => {
     collapsed.write(!closed);
     setClosed(!closed);
@@ -145,8 +148,8 @@ export function Timeline({ workItem, stations, expanded, onExpand, onOpenStation
   // The rail joins neighbouring rows but breaks at the "N more visits" divider.
   const items = rendered.map((entry, i) => {
     const rail = {
-      top: i > 0 && !(hidden > 0 && i === rendered.length - tail),
-      bottom: i < rendered.length - 1 && !(hidden > 0 && i === head - 1),
+      top: i > 0 && !(folded && i === rendered.length - tail),
+      bottom: i < rendered.length - 1 && !(folded && i === head - 1),
     };
     return entry === "done" ? doneRow(rail) : item(entry, { ...rail, depth: entry.depth, branches: branchesAt(timeline.rows, i) });
   });
@@ -161,7 +164,7 @@ export function Timeline({ workItem, stations, expanded, onExpand, onOpenStation
         <span className="section-count">{timeline.count}</span>
       </button>
       {!closed &&
-        (hidden === 0 ? (
+        (!folded ? (
           items
         ) : (
           <Fragment>
@@ -169,8 +172,7 @@ export function Timeline({ workItem, stations, expanded, onExpand, onOpenStation
             <div className="tl-gap">
               <span className="tl-gap-line" />
               <button type="button" className="tl-gap-pill" onClick={onExpand}>
-                {hidden} more {hidden === 1 ? "visit" : "visits"}
-                {hiddenSpawned > 0 && ` · ${hiddenSpawned} spawned`}
+                {pill}
               </button>
               <span className="tl-gap-line" />
             </div>
