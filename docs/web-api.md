@@ -13,7 +13,10 @@ The factory's MCP endpoint, `POST /mcp`, and its OAuth sign-in are not for the c
   agent finished there or at a wait station, where no agent runs and `agents` has none (see
   [engine.md](engine.md)); like done and failed, it then has no `elapsedSeconds`. A held
   work item also has `waitingOn`, who it waits on (`github`), `waitingFor`, the station's `waits_for` value
-  (`pr_merged`), and `waitingPr`, its PR's number; the three are left out otherwise. A work item whose latest run
+  (`pr_merged`), and `waitingPr`, its PR's number; the three are left out otherwise. A work item held for approval
+  whose reviewer the factory asked all of `review_request`'s `tries`, the last at least `every` ago, without the
+  reviewer giving an approval or a request for changes on the PR's head since, waits for a person: it has
+  `reviewerSilent`, the reviewer's login as `.factory/repo.yaml` names it; the key is left out otherwise. A work item whose latest run
   waits on the agents it spawned is `running`, not `needs-input`: the work goes on in its spawns. While one of its
   spawned agents waits for a reply the person has not given yet, `GET /api/work-items` names that agent's station in
   `askingStation`; the key is left out otherwise. A work item whose latest run waits with a reply the runner has not

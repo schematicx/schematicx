@@ -14,6 +14,7 @@ import (
 // CheckWaits looks once at every work item held at its station and settles each whose wait is over: it stores and
 // publishes the event entry, then moves the work item to the exit its agent chose, with its issue's station label. A
 // person's reply at an agent's own station instead queues that agent again, resuming its claude session with the reply.
+// The reviewer a repo's review_request names is then asked again on the PRs still held for approval.
 // A wait that is not over, a PR closed without merging, or a GitHub call that fails leaves the work item waiting for
 // the next pass, logged. Waits live only in the store, so a restarted server picks them up on its first pass. The PRs
 // of the work items it moved to End are measured in the background; WaitMeasures joins them. Its error is only a
@@ -23,23 +24,30 @@ func (r *Runner) CheckWaits(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("check waits: %w", err)
 	}
+	var held []Wait
 	for _, w := range waits {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		event, threads, over := r.waitOver(ctx, w)
 		if !over || !r.waitStationExitAllows(ctx, w) {
+			held = append(held, w)
 			continue
 		}
+		moved := true
 		if event.Event == EventReplied && !r.atWaitStation(w) {
 			err = r.resumeHeld(ctx, w, event, threads)
 		} else {
-			err = r.settle(ctx, w, event)
+			moved, err = r.settle(ctx, w, event)
 		}
 		if err != nil {
 			return fmt.Errorf("check waits: %w", err)
 		}
+		if !moved {
+			held = append(held, w)
+		}
 	}
+	r.askReviewersAgain(ctx, held)
 	return nil
 }
 
@@ -354,12 +362,12 @@ const (
 // holds as for a finish, publishing the entry, then each skipped entry, then the move, followed by the waiting status
 // when it arrives at a wait station, or the done status at End. A hold back to w's station goes on with its visit
 // there when every station after it on the way has reached its max_visits. When every station on the way has and the
-// way leads away from w's station, the wait is left as it is, for a later check to settle.
-func (r *Runner) settle(ctx context.Context, w Wait, data EventData) error {
+// way leads away from w's station, the wait is left as it is, for a later check to settle, and moved is false.
+func (r *Runner) settle(ctx context.Context, w Wait, data EventData) (moved bool, err error) {
 	at := r.now()
 	entry, err := NewEntry(KindEvent, data, at)
 	if err != nil {
-		return fmt.Errorf("settle wait of %s: %w", w.Item.Ref(), err)
+		return false, fmt.Errorf("settle wait of %s: %w", w.Item.Ref(), err)
 	}
 	judge := r.moveToolSet(w.Item, w.RunID)
 	if w.Next == w.Item.Station {
@@ -369,23 +377,23 @@ func (r *Runner) settle(ctx context.Context, w Wait, data EventData) error {
 	// Outside lockRef, as judging a skip may read GitHub.
 	to, full, err := judge.arrival(ctx, w.Next)
 	if err != nil {
-		return fmt.Errorf("settle wait of %s: %w", w.Item.Ref(), err)
+		return false, fmt.Errorf("settle wait of %s: %w", w.Item.Ref(), err)
 	}
 	if full && to.Station != w.Item.Station {
 		// No agent is left to choose another exit and no run to fail, so the wait goes on until a skip opens the way.
 		r.Logger.Info("every station a settled wait leads to has reached its max_visits; the work item keeps waiting",
 			"work_item", w.Item.Ref(), "station", to.Station)
-		return nil
+		return false, nil
 	}
 	if err := r.settleLocked(ctx, w, entry, to, at); err != nil {
-		return err
+		return false, err
 	}
 	// Outside lockRef: GitHub may be slow, and a failed label call must not hold up or fail the move.
 	r.moveLabels(ctx, w.Item, to.Station)
 	r.closeOutOnEnd(ctx, w.Item, w.RunID, to.Station)
 	r.measureOnEnd(ctx, w.Item, w.RunID, to.Station)
 	r.Wake()
-	return nil
+	return true, nil
 }
 
 func (r *Runner) settleLocked(ctx context.Context, w Wait, entry Entry, to Arrival, at time.Time) error {

@@ -380,6 +380,36 @@ waiting, whatever its exit and even on an approval, and the next pass tries agai
 approval: it reads no threads, so an approval of the head settles it even with a thread open, and requested changes
 keep it waiting. A latest `CHANGES_REQUESTED` on an older commit settles nothing: the hold stays, with no agent running,
 until that reviewer approves the head, which settles it as `approved`, or someone requests changes on the head.
+
+While a work item is held for `person_approval` or `github_approvals` with a PR, the repository's `review_request` in
+`.factory/repo.yaml` (see [definition.md](definition.md)) asks its reviewer again: a reviewer such as CodeRabbit refuses
+a review at its rate limit and never asks itself again. After settling the waits that are over, each pass reads the file
+from each held repository's default branch once, and posts the request's `comment` verbatim on the PR with the main
+token once `every` has passed since the hold began, and again each time another `every` has passed since the last
+request. A reviewer's rate limit is per repository (about one review an hour on CodeRabbit's free plan), so a pass
+posts at most one request per repository, and only once `every` has passed since that repository's latest request on
+any hold, ended ones too. It goes to the due hold asked longest ago, a hold not yet asked counting from when it began:
+the oldest hold first, ties broken by work item, and the others in turn on later passes. An `APPROVED` or `CHANGES_REQUESTED` review by the request's `reviewer` (compared case-insensitively) on the
+PR's head commit stops the requests, as does a closed PR; such a review on an older commit does not, nor does a
+`COMMENTED` one. A missing file, or one without `review_request`, posts nothing; a file that cannot be read or parsed is logged
+and the repository is skipped that pass. Each request is recorded in the store before it is posted, so a restarted
+server keeps counting from the last one, for each hold and for the repository, and a crash between the two loses one request rather than posting it twice;
+a failed post is logged and still counts as the try.
+
+A hold gets at most `tries` requests (default 6, six hours at the default `every`); a new hold, also one at a later
+wait station the work item moved on to, starts again at zero and counts its first `every` from when it began.
+The `tries` and `every` the file names now apply to holds already asked too: lowering `tries` to the requests a hold
+already got makes it spent, raising it asks again. A hold that ended between a pass reading it and recording its
+request gets none. A held work item whose approval is in but whose way on is full (see above) stays held and is asked
+again like any other. After the last try the engine posts nothing more on that hold. Once the last request is `every` old and the reviewer
+still has no `APPROVED` or `CHANGES_REQUESTED` review on the head, the hold is spent: the work item waits for a person,
+not for the reviewer, and the web API names the reviewer in `reviewerSilent` (see [web-api.md](web-api.md)), so the
+page says `Waiting for you: <login> did not review PR #<n>`. Each pass reads the PR of a hold that got its tries and
+records its head, and reads the reviews until it sees such a review on that head; it records it, and the hold is no
+longer spent. A push of a new head without such a review makes the hold spent again, with no more requests. Each request keeps the
+`reviewer` the file named when it was posted, and each pass records the file's current `tries` and `every` on the hold,
+so whether a hold is spent is read from the store.
+
 `person_reply` settles on an unresolved review thread whose last comment is by a trusted login other than the token's
 own and is not schematicx's own comment, with the token's login read again as above, and keeps waiting while it stays unknown; a merged PR does not settle it. At a wait station it moves on as above. At an
 agent station the work item does not move: in one change the engine ends the hold, queues a run of the same agent that

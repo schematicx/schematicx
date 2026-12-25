@@ -100,6 +100,7 @@ export function toPageWorkItem(wire: WorkItemDetailResponse, factory: FactoryWir
   if (status === "needs-input") workItem.waitingOn = wire.waitingOn ?? "person";
   if (wire.waitingFor !== undefined) workItem.waitingFor = wire.waitingFor;
   if (wire.waitingPr !== undefined) workItem.waitingPr = wire.waitingPr;
+  if (wire.reviewerSilent !== undefined) workItem.reviewerSilent = wire.reviewerSilent;
   if (wire.askingStation !== undefined) workItem.askingStation = wire.askingStation;
   if (wire.askingAgent !== undefined) workItem.askingAgent = wire.askingAgent;
   if (wire.pr !== undefined) workItem.pr = wire.pr.number;
