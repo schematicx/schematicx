@@ -37,18 +37,19 @@ func newHandoff(earlier []Agent) (HandoffData, bool) {
 	}, true
 }
 
-// heldConflict is the PR whose conflict with its base ended the hold of w's latest ended main-line run at w's station,
-// 0 when that run's last event is no conflict.
+// heldConflict is the PR whose conflict with its base ended the hold of w's latest done main-line run, the one the
+// handoff is written from, 0 when that run is at another station or its last event is no conflict. Failed attempts
+// after it are passed over, so a retry is told about the conflict as the failed run was.
 func (r *Runner) heldConflict(ctx context.Context, w workitem.WorkItem) (int, error) {
 	runs, err := r.Store.Runs(ctx, w.Letter, w.Number)
 	if err != nil {
 		return 0, fmt.Errorf("read the runs of %s: %w", w.Ref(), err)
 	}
 	for _, prev := range slices.Backward(runs) {
-		if prev.SpawnedBy != nil || prev.EndedAt.IsZero() {
+		if prev.SpawnedBy != nil || prev.EndedAt.IsZero() || prev.Status != Done {
 			continue
 		}
-		if prev.Station != w.Station || prev.Status != Done {
+		if prev.Station != w.Station {
 			return 0, nil
 		}
 		entries, err := r.Store.RunEntries(ctx, prev.ID)
@@ -83,8 +84,8 @@ func handoffBlock(h HandoffData) string {
 		b.WriteString("\nIts outcome: " + h.Outcome + "\n")
 	}
 	if h.Conflict != 0 {
-		fmt.Fprintf(&b, "\nPull request #%d now has conflicts with its base, so the hold for its approvals ended: GitHub "+
-			"will not merge it, whatever approves it. Resolve the conflict, or pick another exit.\n", h.Conflict)
+		fmt.Fprintf(&b, "\nPull request #%d now has conflicts with its base, so the hold ended: GitHub will not merge it, "+
+			"whatever approves it. Resolve the conflict, or pick another exit.\n", h.Conflict)
 	}
 	b.WriteString("\nAgents on this work item so far, in start order:\n")
 	for _, line := range h.Earlier {

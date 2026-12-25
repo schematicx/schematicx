@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -252,5 +253,76 @@ func TestFinish_RefusesTheSameExitAfterAConflictEndedAnApprovalsHoldSoNoSecondHo
 	}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+}
+
+func TestRetry_TellsTheRetriedAgentAfterAnApprovalsHoldEndedByAConflictAboutTheConflict(t *testing.T) {
+	// Given G-1 held at check for coderabbit's approval, the hold ended by PR #5 conflicting, and the next agent failed
+	f := newFixture(t, "")
+	gh := &mergeGitHub{}
+	approvalsRequiring(t, f, gh, "coderabbit")
+	prompts := promptedClaude(t, finishWith("done"), "exit 1", finishWith("other"), finishToBuildsNext)
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	gh.setPull(conflictingPull(false, "dirty"))
+	checkWaits(t, f.runner)
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+
+	// When the runner runs the retry
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the retried agent's prompt says PR #5 has conflicts with its base
+	got := prompts()
+	if len(got) < 3 {
+		t.Fatalf("prompts = %d, want at least check's three", len(got))
+	}
+	if !strings.Contains(strings.ToLower(got[2]), conflictMention) {
+		t.Errorf("retried prompt does not mention the conflict; prompt:\n%s", got[2])
+	}
+}
+
+func TestFinish_LeavesThroughAnExitWhoseOutsideReviewerApprovedWhileThePRConflictsWithItsBase(t *testing.T) {
+	// Given G-1 at check, whose done requires coderabbit's approval, given on PR #5's head, and PR #5 conflicting
+	f := newFixture(t, "")
+	gh := &mergeGitHub{}
+	approvalsRequiring(t, f, gh, "coderabbit")
+	gh.setReviews(ghReview(coderabbitLogin, "APPROVED", "abc"))
+	gh.setPull(conflictingPull(false, "dirty"))
+
+	// When G-1's agent finishes with done
+	finishDoneOnce(t, f)
+
+	// Then G-1 left check through done
+	want := []visit{{Station: "check", Number: 1, Status: run.Done, Outcome: "done", Next: run.End}}
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_MovesFromAPersonApprovalWaitStationWhosePersonApprovedWhileThePRConflictsWithItsBase(t *testing.T) {
+	// Given G-1 waiting at approve, whose exit requires a person's approval, alice's approval of the head, and PR #12
+	// conflicting with its base
+	gh := &approvalGitHub{}
+	f := approvalFixture(t, gh)
+	waitStationRequiring(f, definition.Requires{Approved: []string{definition.PersonApprover}})
+	gh.review("alice", "APPROVED", "abc123")
+	gh.mu.Lock()
+	gh.conflicting = true
+	gh.mu.Unlock()
+
+	// When the runner checks the waits
+	checkWaits(t, f.runner)
+
+	// Then G-1 moved on to deploy
+	if d := detail(t, f.store); d.Item.Station != "deploy" {
+		t.Errorf("G-1 at %q, want deploy", d.Item.Station)
 	}
 }

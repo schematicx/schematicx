@@ -171,8 +171,8 @@ func (s ToolSet) workItemPR(ctx context.Context, requires *definition.Requires) 
 }
 
 // requiresOn judges requires with those on GitHub judged on pr: unmet is a line for each condition that does not hold,
-// hold what is only waited for when nothing else is unmet. A pr that conflicts with its base refuses an exit naming
-// approvers on GitHub, as no approval can let it merge. A GitHub read that fails ends the judging with a
+// hold what is only waited for when nothing else is unmet. Approvals on GitHub missing on a pr that conflicts with its
+// base refuse rather than hold, as no approval can let it merge; approvals already in still let it pass. A GitHub read that fails ends the judging with a
 // *githubUnreadError or *unknownTokenLoginError error, so nothing unread counts as met or as only waiting.
 func (s ToolSet) requiresOn(ctx context.Context, requires *definition.Requires, pr prOnGitHub) (unmet []string,
 	hold exitHold, err error,
@@ -192,11 +192,6 @@ func (s ToolSet) requiresOn(ctx context.Context, requires *definition.Requires, 
 	}
 	if pr.unread != "" {
 		return append(unmet, pr.unread), exitHold{}, nil
-	}
-	// Held instead, the wait pass would end the hold for the conflict and the agent's next finish would hold it again.
-	if len(names) > 0 && pr.conflicts {
-		unmet = append(unmet, fmt.Sprintf("- pull request #%d has conflicts with its base, so no approval can help: "+
-			"resolve the conflict or pick another exit", pr.number))
 	}
 	var running string
 	if requires.ThreadsAnswered {
@@ -224,6 +219,11 @@ func (s ToolSet) requiresOn(ctx context.Context, requires *definition.Requires, 
 	}
 	unmet = append(unmet, changed...)
 	switch {
+	// Held instead, the wait pass would end the hold for the conflict and the agent's next finish would hold it again.
+	case len(unmet) == 0 && len(missing) > 0 && pr.conflicts:
+		unmet = append(unmet, fmt.Sprintf("- pull request #%d has conflicts with its base, so no approval can help: "+
+			"resolve the conflict or pick another exit", pr.number))
+		return append(unmet, missing...), exitHold{}, nil
 	case len(unmet) == 0 && running != "":
 		return nil, exitHold{why: running, waitFor: WaitPRSettled}, nil
 	case len(unmet) == 0 && len(missing) > 0:
