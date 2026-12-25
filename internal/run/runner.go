@@ -288,6 +288,9 @@ type Runner struct {
 	Pulls Pulls
 	// Posters post as the config.yaml identity each is named after, for a station whose posts_as names it.
 	Posters map[string]Identity
+	// IdentityOrder are the names of Posters in config.yaml's order, which a PR's reviewers are listed in; names it
+	// leaves out come after it, sorted.
+	IdentityOrder []string
 	// PostersChecked, when set, must report true before anything is posted as an identity: until then an identity's
 	// login may still turn out to repeat the main login or another identity's, which refuses the start.
 	PostersChecked func() bool
@@ -300,6 +303,8 @@ type Runner struct {
 	Trust Trust
 	// OutsideReviewers are the GitHub logins of the reviewers outside the factory an exit's approved may name, by name.
 	OutsideReviewers map[string]string
+	// OutsideReviewerOrder are the names of OutsideReviewers in config.yaml's order, as IdentityOrder is for Posters.
+	OutsideReviewerOrder []string
 	// MayMerge are the repositories, as owner/repo, whose pull requests merge_pr may merge; nil lets it merge none.
 	MayMerge []string
 	// MergeRetryDelay is the wait before merge_pr retries a merge GitHub refused because the base branch moved; zero

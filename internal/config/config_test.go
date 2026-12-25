@@ -596,3 +596,27 @@ func TestLoad_RejectsABadOutsideReviewer(t *testing.T) {
 		})
 	}
 }
+
+func TestLoad_KeepsTheOrderIdentitiesAndOutsideReviewersAreWrittenIn(t *testing.T) {
+	// Given a config file whose identities and outside reviewers are written out of alphabetical order
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	content := "identities:\n  vega:\n    token_env: VEGA_TOKEN\n  altair:\n    token_env: ALTAIR_TOKEN\n" +
+		"  mira:\n    token_env: MIRA_TOKEN\n" +
+		"outside_reviewers:\n  greptile: greptile-apps[bot]\n  coderabbit: coderabbitai[bot]\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When loading it
+	got, err := Load(path)
+	// Then the names of each are in the order written
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if diff := cmp.Diff([]string{"vega", "altair", "mira"}, got.IdentityOrder); diff != "" {
+		t.Errorf("identity order (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"greptile", "coderabbit"}, got.OutsideReviewerOrder); diff != "" {
+		t.Errorf("outside reviewer order (-want +got):\n%s", diff)
+	}
+}

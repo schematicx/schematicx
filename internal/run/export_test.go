@@ -1,6 +1,10 @@
 package run
 
-import "context"
+import (
+	"context"
+
+	"github.com/schematicx/schematicx/internal/github"
+)
 
 // AfterStopLands calls landed once a StopRun of run runID has cancelled the run's context; false when the run is not
 // stoppable.
@@ -17,4 +21,9 @@ func (r *Runner) AfterStopLands(runID int64, landed func()) bool {
 		landed()
 	})
 	return true
+}
+
+// ReviewersOf gives the reviewers of pr with reviews as the runner names and orders them when it records them.
+func (r *Runner) ReviewersOf(ctx context.Context, pr github.PullRequest, reviews []github.Review) []PullRequestReview {
+	return PullRequestReviews(pr, reviews, r.configuredReviewers(ctx))
 }
