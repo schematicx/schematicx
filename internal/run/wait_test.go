@@ -355,3 +355,31 @@ func TestRunOnce_AnExitBackToAPRMergedStationMovesAtOnce(t *testing.T) {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 }
+
+func TestCheckWaits_KeepsAWaitThatIsOverHeldWhilePausedAndSettlesItAfterResume(t *testing.T) {
+	// Given G-1 held at review, its PR #12 merged, and the runner paused
+	gh := &prGitHub{}
+	f, _ := waitFixture(t, gh, true)
+	finishHeld(t, f)
+	gh.set("closed", true, 0)
+	if err := f.runner.Pause(now, "ops", "updating"); err != nil {
+		t.Fatal(err)
+	}
+
+	// When the waits are checked while paused, then again after Resume
+	checkWaits(t, f.runner)
+	heldWhilePaused := detail(t, f.store)
+	if err := f.runner.Resume(); err != nil {
+		t.Fatal(err)
+	}
+	checkWaits(t, f.runner)
+
+	// Then the paused check left G-1 waiting at review, and the check after resume moved it to deploy
+	if heldWhilePaused.Item.Station != "review" || heldWhilePaused.WaitFor != run.WaitPRMerged {
+		t.Errorf("while paused G-1 at %q waiting for %q, want review waiting for pr_merged",
+			heldWhilePaused.Item.Station, heldWhilePaused.WaitFor)
+	}
+	if d := detail(t, f.store); d.Item.Station != "deploy" {
+		t.Errorf("after resume G-1 at %q, want deploy", d.Item.Station)
+	}
+}

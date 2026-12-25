@@ -67,6 +67,9 @@ type Poller struct {
 	Now      func() time.Time
 	// Zone is where the stations' schedules read their wall-clock times; nil means UTC.
 	Zone *time.Location
+	// Paused, when set and true, keeps a pass from starting work: no schedule ticks and no issue is admitted. Nil means
+	// never paused.
+	Paused func() bool
 	// AfterPass, when set, runs at the end of every PollOnce, whatever its result.
 	AfterPass func(context.Context)
 	// Created, when set, is told the reference of each work item the poller stores, such as G-12.
@@ -167,7 +170,7 @@ func (p *Poller) Run(ctx context.Context) {
 // that are due, then lists, for each repo and factory, the open issues labelled factory:<key> and admits each new one at
 // the starting station whose label it carries. It carries on past a failing repo or factory and returns every failure,
 // except that GitHub being unreachable or refusing the token ends the poll at once and is kept as Problem; a poll
-// without GitHub failures clears Problem. This recreates the Kotlin AgentsScheduler.enter and its "Factory labels"
+// without GitHub failures clears Problem. While Paused, it only reads the definition again. This recreates the Kotlin AgentsScheduler.enter and its "Factory labels"
 // rules.
 func (p *Poller) PollOnce(ctx context.Context) error {
 	if p.AfterPass != nil {
@@ -175,6 +178,10 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 	}
 	p.Definition.ReloadIfChanged()
 	def := p.Definition.Current()
+	// A schedule's last tick stays put while paused, so after resume it ticks once, not once per missed tick.
+	if p.Paused != nil && p.Paused() {
+		return nil
+	}
 	scheduleErr := p.startDueStations(ctx, def)
 	var errs []error
 	skipped := map[string]bool{}

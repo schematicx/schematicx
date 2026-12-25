@@ -949,3 +949,30 @@ func TestPollOnce_AStoreFailureAfterAGitHubProblemKeepsTheProblem(t *testing.T) 
 		})
 	}
 }
+
+func TestPollOnce_AdmitsNoLabelledIssueWhilePausedAndAdmitsItAfterResume(t *testing.T) {
+	// Given acme/widgets#7 labelled factory:g and ready, a labeler, and a paused poller
+	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}})
+	labels := &fakeLabeler{}
+	f.poller.Labels = labels
+	paused := true
+	f.poller.Paused = func() bool { return paused }
+
+	// When polling while paused, then again after the pause ends
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	whilePaused, labelsWhilePaused := f.issues(t), len(labels.calls)
+	paused = false
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the paused poll admitted nothing and wrote no label, and the poll after resume admitted #7
+	if len(whilePaused) != 0 || labelsWhilePaused != 0 {
+		t.Errorf("while paused admitted %v and made %d label calls, want none", whilePaused, labelsWhilePaused)
+	}
+	if diff := cmp.Diff([]int{7}, f.issues(t)); diff != "" {
+		t.Errorf("admitted issues after resume (-want +got):\n%s", diff)
+	}
+}
