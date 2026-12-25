@@ -188,3 +188,22 @@ func TestRunOnce_EndsTheRunFailedWithTheStartErrorWhenClaudeCannotStart(t *testi
 			"Could not start claude: ")
 	}
 }
+
+func TestActiveRuns_LeavesOutARunWhoseAgentExitedWhileTheStoreFailedToEndIt(t *testing.T) {
+	// Given G-1 whose agent is running, and a store whose first EndRunWithHistory fails
+	f := newFaultFixture(t, failingEndOnce)
+	ran := startHangingRun(t, f, "")
+	runID := detail(t, f.store).Run.ID
+
+	// When the run is stopped, so its agent exits and its end is not stored
+	_ = f.runner.StopRun(t.Context(), runID, "It loops", stopHistoryEntry("It loops"))
+	if err := <-ran; !errors.Is(err, errDiskFull) {
+		t.Fatalf("RunOnce = %v, want the store's error", err)
+	}
+	active := f.runner.ActiveRuns()
+
+	// Then no run is active, since no agent's turn is left
+	if len(active) != 0 {
+		t.Errorf("active runs = %v, want none", active)
+	}
+}

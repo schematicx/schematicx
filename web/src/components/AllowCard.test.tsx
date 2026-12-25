@@ -32,7 +32,7 @@ test("Given Read only picked When one permission is removed Then the level turns
   // Then no level is checked, four chips stay and Allow names the count
   expect(["read", "write", "full"].map(checked)).toEqual(["false", "false", "false"]);
   expect(chips()).toEqual(READ.slice(0, 4));
-  expect(screen.getByTestId("allow-advanced").textContent).toContain("4 of 12");
+  expect(screen.getByTestId("allow-advanced").textContent).toContain("4 of 14");
   expect(allow().textContent).toBe("Allow 4 permissions");
 });
 
@@ -221,8 +221,8 @@ test("Given Full access with one override removed When Allow is clicked Then the
   // When the owner allows
   fireEvent.click(allow());
 
-  // Then the end page names 11 permissions and 2 overrides
-  expect((await screen.findByTestId("allow-allowed")).textContent).toContain("As Claude Code, with 11 permissions (2 overrides), until 2 Dec.");
+  // Then the end page names 13 permissions and 2 overrides
+  expect((await screen.findByTestId("allow-allowed")).textContent).toContain("As Claude Code, with 13 permissions (2 overrides), until 2 Dec.");
 });
 
 test("Given Read and write plus one override When Allow is clicked Then the end page says one override", async () => {
@@ -235,8 +235,8 @@ test("Given Read and write plus one override When Allow is clicked Then the end 
   // When the owner allows
   fireEvent.click(allow());
 
-  // Then the end page names 10 permissions and 1 override
-  expect((await screen.findByTestId("allow-allowed")).textContent).toContain("with 10 permissions (1 override), until 2 Dec.");
+  // Then the end page names 12 permissions and 1 override
+  expect((await screen.findByTestId("allow-allowed")).textContent).toContain("with 12 permissions (1 override), until 2 Dec.");
 });
 
 test("Given an answer that is not taken When Deny is clicked Then the card stays to choose again", async () => {

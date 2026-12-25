@@ -33,9 +33,14 @@ type prGitHub struct {
 	merged    bool
 	status    int
 	additions int
+	// whileReading, when set, runs while a PR read is answered, before the answer is sent.
+	whileReading func()
 }
 
 func (g *prGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if g.whileReading != nil {
+		g.whileReading()
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.status != 0 {
@@ -353,5 +358,56 @@ func TestRunOnce_AnExitBackToAPRMergedStationMovesAtOnce(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+}
+
+func TestCheckWaits_KeepsAWaitThatIsOverHeldWhilePausedAndSettlesItAfterResume(t *testing.T) {
+	// Given G-1 held at review, its PR #12 merged, and the runner paused
+	gh := &prGitHub{}
+	f, _ := waitFixture(t, gh, true)
+	finishHeld(t, f)
+	gh.set("closed", true, 0)
+	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
+		t.Fatal(err)
+	}
+
+	// When the waits are checked while paused, then again after Resume
+	checkWaits(t, f.runner)
+	heldWhilePaused := detail(t, f.store)
+	if _, err := f.runner.Resume(t.Context(), now, "ops", "updated"); err != nil {
+		t.Fatal(err)
+	}
+	checkWaits(t, f.runner)
+
+	// Then the paused check left G-1 waiting at review, and the check after resume moved it to deploy
+	if heldWhilePaused.Item.Station != "review" || heldWhilePaused.WaitFor != run.WaitPRMerged {
+		t.Errorf("while paused G-1 at %q waiting for %q, want review waiting for pr_merged",
+			heldWhilePaused.Item.Station, heldWhilePaused.WaitFor)
+	}
+	if d := detail(t, f.store); d.Item.Station != "deploy" {
+		t.Errorf("after resume G-1 at %q, want deploy", d.Item.Station)
+	}
+}
+
+func TestCheckWaits_KeepsAWaitHeldWhenThePauseComesDuringItsPRRead(t *testing.T) {
+	// Given G-1 held at review, its PR #12 merged, and a GitHub that pauses the runner while it answers the PR read
+	gh := &prGitHub{}
+	f, _ := waitFixture(t, gh, true)
+	finishHeld(t, f)
+	gh.set("closed", true, 0)
+	gh.whileReading = func() {
+		if _, paused := f.runner.Paused(); !paused {
+			if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
+				t.Errorf("Pause: %v", err)
+			}
+		}
+	}
+
+	// When the waits are checked
+	checkWaits(t, f.runner)
+
+	// Then G-1 still waits at review for its PR to merge
+	if d := detail(t, f.store); d.Item.Station != "review" || d.WaitFor != run.WaitPRMerged {
+		t.Errorf("G-1 at %q waiting for %q, want review waiting for pr_merged", d.Item.Station, d.WaitFor)
 	}
 }

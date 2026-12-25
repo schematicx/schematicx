@@ -60,6 +60,8 @@ type fakeGitHub struct {
 	stall chan struct{}
 	// requests, when not nil, gets each request's method, dropped when the channel is full.
 	requests chan string
+	// whileListing, when set, runs while a listing of issues is answered, before the answer is sent.
+	whileListing func()
 }
 
 func (f *fakeGitHub) cutOffBodies(cut bool) {
@@ -86,6 +88,9 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.paths = append(f.paths, r.URL.Path)
 	status, cutOff, stall, repos := f.status, f.cutOff, f.stall, f.repos
 	f.mu.Unlock()
+	if f.whileListing != nil && strings.HasSuffix(r.URL.Path, "/issues") {
+		f.whileListing()
+	}
 	if f.requests != nil && strings.HasSuffix(r.URL.Path, "/issues") {
 		select {
 		case f.requests <- r.Method:

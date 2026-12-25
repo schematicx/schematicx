@@ -499,7 +499,7 @@ func TestOAuthRequests_ShowTheRequestToTheSignedInOwner(t *testing.T) {
 	}
 	reply.decode(t, &body)
 	if reply.status != http.StatusOK || body.AppName != "Claude Code" || body.RedirectURI != oauthRedirect ||
-		!body.Valid || body.DefaultDays != 30 || len(body.Tools) != 12 || body.Tools[0].Name != "factory_status" ||
+		!body.Valid || body.DefaultDays != 30 || len(body.Tools) != 14 || body.Tools[0].Name != "factory_status" ||
 		!body.Tools[0].Available {
 		t.Errorf("request = %d %s", reply.status, reply.body)
 	}

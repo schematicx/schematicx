@@ -56,7 +56,7 @@ Paste it into the sign-in prompt rather than a chat, so it stays out of the conv
 The Allow page offers three levels; the tools of each are listed below.
 
 - **Read only**: the read tools. Changes nothing.
-- **Read and write**: the read and the write tools.
+- **Read and write**: the read and the write tools, `pause` and `resume` among them.
 - **Full access**: read and write, plus the overrides, each only in the case it names.
 
 A connection lasts 30 days unless the Allow page says otherwise; it can last 1 to 365 days. The agent gets an access
@@ -78,6 +78,14 @@ No inputs. Per factory, how many work items are running, waiting on a person, fa
 stalled when it is not at End, its latest main-line run is neither running, queued, waiting nor failed, and it has no
 hold, so nothing will move it.
 
+Beside `factories` it answers `paused` (true or false) and, only while paused, `pausedSince` (RFC 3339, UTC),
+`pausedBy` (the name of the connection that paused) and `pauseReason`. `runningAgents` is always there: how many
+agents, main-line and spawned, still run, counting a spawned agent a reply starts again, a spawner whose spawns have
+all ended and wait to be collected, and a run waiting on the agents it spawned while one of them counts or is queued
+to start, but not while they all wait on a person's reply. An agent that asked a question or finished counts until
+its claude has exited. A paused factory with `runningAgents` 0 is idle and safe to restart, as long as nobody replies
+to a waiting agent before the restart; above 0 it is still finishing.
+
 #### `list_work_items`
 
 Inputs, all optional: `floor` (a factory key), `state` (`running`, `waiting`, `failed`, `stalled` or `done`) and
@@ -97,7 +105,9 @@ summary it finished with, why it failed, or the question it waits on.
 #### `activity`
 
 Inputs, both optional: `since` (RFC 3339) and `limit` (50 when left out). What happened lately across every floor,
-newest first: moves, failures, questions, waits and merges. `more` is true when older events were cut.
+newest first: moves, failures, questions, waits and merges, and each pause and resume of the factory. A pause or
+resume has kind `paused` or `resumed`, an empty `ref` and `floor`, and text such as "paused via `<name>`: `<reason>`",
+where `<name>` is the connection's name. `more` is true when older events were cut.
 
 ### Write tools
 
@@ -119,6 +129,40 @@ web client's reply does; its run resumes.
 Inputs: `ref`, `reason`, and optional `station` and `number` to name a spawned agent; without them the work item's own
 run is stopped. The agent's processes are killed and the run ends as failed with the connection's name and reason. It
 can be retried.
+
+#### `pause`
+
+Input: `reason`. Pauses the whole factory, every floor, so it can be restarted without losing work. Answers `paused`
+(true), `since` (RFC 3339, UTC) and `reason`. It answers once nothing it holds is still being started, so a poll pass or a check of
+the holds already under way starts nothing after it.
+
+What the pause holds, until `resume`:
+
+- queued runs: no work item's queued run starts;
+- new work items: no issue is admitted and no station schedule ticks;
+- held work items: a work item held on a wait or a merge is not checked, so it does not move on even when its wait is
+  over;
+- answered and retried work items: a work item's own agent answered with `reply`, or a failed one run again with
+  `retry`, is queued and starts after `resume`.
+
+What goes on:
+
+- running agents finish, with the agents they spawn: queued spawned agents still start, a spawner whose spawns have all
+  ended is resumed with their results, and a spawned agent whose question is answered resumes;
+- the read tools, and `reply`, `retry` and `stop_run`, work as ever; only the runs they would start wait.
+
+Calling `pause` on a paused factory answers the error "The factory is already paused since `<since>` by `<name>`:
+`<reason>`.", and the pause stays as it was. The pause is kept only in memory: a restart ends it. Each pause shows in
+`activity` with kind `paused` and the text "paused via `<name>`: `<reason>`". To restart without losing work, pause,
+call `factory_status` until `runningAgents` is 0, then restart; see
+[Restarting without losing work](engine.md#restarting-without-losing-work).
+
+#### `resume`
+
+Input: `reason`. Ends the pause, so the queued work it held starts at once; new issues, schedules and held work items
+are taken up at the next poll pass, and a schedule that missed ticks while paused ticks once. Answers `paused` (false),
+`since` (when the pause began) and `reason`. Calling it on a factory that is not paused answers the error "The factory
+is not paused.". Each resume shows in `activity` with kind `resumed` and the text "resumed via `<name>`: `<reason>`".
 
 #### `refresh_issue`
 

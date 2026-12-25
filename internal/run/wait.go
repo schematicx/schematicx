@@ -18,8 +18,13 @@ import (
 // A wait that is not over, a PR closed without merging, or a GitHub call that fails leaves the work item waiting for
 // the next pass, logged. Waits live only in the store, so a restarted server picks them up on its first pass. The PRs
 // of the work items it moved to End are measured in the background; WaitMeasures joins them. Its error is only a
-// failing store.
+// failing store. While the runner is paused it does nothing, so a wait that is over stays held until resume; a pause
+// that comes during the GitHub reads holds it too, as each settling goes through Admit, and no review request is
+// posted after it. A review request that came due during the pause is posted by the first pass after resume.
 func (r *Runner) CheckWaits(ctx context.Context) error {
+	if _, paused := r.Paused(); paused {
+		return nil
+	}
 	waits, err := r.Store.ListGitHubWaits(ctx)
 	if err != nil {
 		return fmt.Errorf("check waits: %w", err)
@@ -36,7 +41,7 @@ func (r *Runner) CheckWaits(ctx context.Context) error {
 		}
 		moved := true
 		if event.Event == EventReplied && !r.atWaitStation(w) {
-			err = r.resumeHeld(ctx, w, event, threads)
+			_, err = r.Admit(func() error { return r.resumeHeld(ctx, w, event, threads) })
 		} else {
 			moved, err = r.settle(ctx, w, event)
 		}
@@ -385,7 +390,8 @@ func (r *Runner) settle(ctx context.Context, w Wait, data EventData) (moved bool
 			"work_item", w.Item.Ref(), "station", to.Station)
 		return false, nil
 	}
-	if err := r.settleLocked(ctx, w, entry, to, at); err != nil {
+	admitted, err := r.Admit(func() error { return r.settleLocked(ctx, w, entry, to, at) })
+	if err != nil || !admitted {
 		return false, err
 	}
 	// Outside lockRef: GitHub may be slow, and a failed label call must not hold up or fail the move.
