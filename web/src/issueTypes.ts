@@ -117,6 +117,8 @@ export interface WorkItem {
   /** What a work item held on GitHub waits for on `waitingPr`; absent when it is not held there. */
   waitingFor?: "pr_merged" | "person_approval" | "person_reply" | "pr_settled" | "github_approvals";
   waitingPr?: number;
+  /** The reviewer asked its tries for a review of `waitingPr` without a verdict on the head; absent otherwise. */
+  reviewerSilent?: string;
   /** The station of a spawned agent waiting for the person's reply; absent when none asks. */
   askingStation?: string;
   /** The number of the agent at `askingStation` that asks; absent when none asks. */

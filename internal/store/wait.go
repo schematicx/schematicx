@@ -43,7 +43,8 @@ func finishRunAndHold(ctx context.Context, q *Queries, runID int64, last run.Ent
 	}
 	_, err = q.HoldWorkItemForRun(ctx, HoldWorkItemForRunParams{
 		WaitFor: waitFor, WaitNext: finish.Next, WaitOutcome: finish.Outcome,
-		RunID: sql.NullInt64{Int64: runID, Valid: true},
+		RunID:  sql.NullInt64{Int64: runID, Valid: true},
+		HeldAt: sql.NullString{String: formatPreciseTime(at), Valid: true},
 	})
 	if err != nil {
 		return 0, 0, fmt.Errorf("hold: %w", err)
@@ -52,8 +53,8 @@ func finishRunAndHold(ctx context.Context, q *Queries, runID int64, last run.Ent
 }
 
 // ListGitHubWaits returns every work item held at its station by FinishRunAndHold and not settled yet, oldest
-// admission first, for the runner to check against GitHub, each with the review comments ResumeHeldRun already
-// answered for its work item.
+// admission first, for the runner to check against GitHub, each with when its hold began and the review comments
+// ResumeHeldRun already answered for its work item.
 func (s *Store) ListGitHubWaits(ctx context.Context) ([]run.Wait, error) {
 	q := New(s.reader)
 	rows, err := q.ListWaits(ctx)
@@ -66,8 +67,15 @@ func (s *Store) ListGitHubWaits(ctx context.Context) ([]run.Wait, error) {
 		if err != nil {
 			return nil, fmt.Errorf("list waits: answered comments: %w", err)
 		}
+		var heldAt time.Time
+		if row.HeldAt.Valid {
+			if heldAt, err = time.Parse(time.RFC3339, row.HeldAt.String); err != nil {
+				return nil, fmt.Errorf("list waits: held_at %q of run %d: %w", row.HeldAt.String, row.WaitRunID, err)
+			}
+		}
 		waits = append(waits, run.Wait{
 			Answered: answered,
+			HeldAt:   heldAt,
 			RunID:    row.WaitRunID,
 			Item: workitem.WorkItem{
 				Factory: row.Factory, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo,
@@ -233,7 +241,9 @@ func (s *Store) EarlierSession(ctx context.Context, letter string, number int, s
 	}, true, nil
 }
 
-func moveToWaitStation(ctx context.Context, q *Queries, runID int64, station string, wait run.WaitStation) (
+func moveToWaitStation(ctx context.Context, q *Queries, runID int64, station string, wait run.WaitStation,
+	at time.Time,
+) (
 	*run.Move, int64, error,
 ) {
 	if _, err := q.SetWorkItemStationForRun(ctx, SetWorkItemStationForRunParams{Station: station, ID: runID}); err != nil {
@@ -244,6 +254,7 @@ func moveToWaitStation(ctx context.Context, q *Queries, runID int64, station str
 	}
 	_, err := q.HoldWorkItemForRun(ctx, HoldWorkItemForRunParams{
 		WaitFor: wait.WaitFor, WaitNext: wait.Next, RunID: sql.NullInt64{Int64: runID, Valid: true},
+		HeldAt: sql.NullString{String: formatPreciseTime(at), Valid: true},
 	})
 	if err != nil {
 		return nil, 0, fmt.Errorf("hold: %w", err)

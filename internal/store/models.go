@@ -91,6 +91,25 @@ type PullRequestSize struct {
 	ChangedLines int64
 }
 
+type ReviewRequest struct {
+	ID           int64
+	WorkItemID   int64
+	WaitRunID    int64
+	Repo         string
+	PostedAt     string
+	Reviewer     string
+	Tries        int64
+	EverySeconds int64
+}
+
+type ReviewerVerdict struct {
+	ID        int64
+	WaitRunID int64
+	Reviewer  string
+	HeadSha   string
+	SeenAt    string
+}
+
 type Run struct {
 	ID                  int64
 	WorkItemID          int64
@@ -206,6 +225,8 @@ type WorkItem struct {
 	PrTitle        sql.NullString
 	PrAdditions    sql.NullInt64
 	PrDeletions    sql.NullInt64
+	HeldAt         sql.NullString
+	ReviewHead     sql.NullString
 }
 
 type WorkItemHistory struct {

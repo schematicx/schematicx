@@ -328,6 +328,24 @@ test("Given a station without a role held on GitHub for approvals When the Overv
   });
 });
 
+test("Given a hold for approvals whose reviewer was silent through its tries When the Overview's banner is read Then it waits for you", () => {
+  // Given
+  const held: WorkItem = { ...MERGE_HELD, waitingFor: "github_approvals", reviewerSilent: "coderabbitai[bot]" };
+  const stations: StationInfo[] = [{ name: "merge", title: "Merge", agent: true, waitsFor: "github_approvals" }];
+
+  // When
+  const banner = overviewBanner(held, stations);
+
+  // Then
+  expect(banner).toEqual({
+    tone: "need",
+    title: "Waiting for you: coderabbitai[bot] did not review PR #141",
+    body: "The factory stopped asking for a review after its tries. You decide how the work item goes on.",
+    primary: { kind: "pr", label: "Open PR #141", url: "https://github.com/example-org/schematicx/pull/141" },
+    secondary: { kind: "open", label: "Open Merge", station: "merge", agent: 1 },
+  });
+});
+
 test("Given Merge held on GitHub for a reply on its PR When the Overview's banner is read Then it asks for a reply on GitHub", () => {
   // Given
   const held: WorkItem = { ...MERGE_HELD, waitingFor: "person_reply" };

@@ -74,7 +74,8 @@ func (q *Queries) CarryRunSession(ctx context.Context, arg CarryRunSessionParams
 }
 
 const clearWaitOfRun = `-- name: ClearWaitOfRun :execrows
-UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_run_id = NULL
+UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_run_id = NULL, held_at = NULL,
+    review_head = NULL
 WHERE wait_run_id = ?1 AND wait_for != ''
 `
 
@@ -87,7 +88,9 @@ func (q *Queries) ClearWaitOfRun(ctx context.Context, runID sql.NullInt64) (int6
 }
 
 const clearWaitOfWorkItem = `-- name: ClearWaitOfWorkItem :exec
-UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_run_id = NULL WHERE id = ?
+UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_run_id = NULL, held_at = NULL,
+    review_head = NULL
+WHERE id = ?
 `
 
 func (q *Queries) ClearWaitOfWorkItem(ctx context.Context, id int64) error {
@@ -308,7 +311,7 @@ func (q *Queries) EndWorkItemForRun(ctx context.Context, id int64) error {
 }
 
 const getWorkItemByRef = `-- name: GetWorkItemByRef :one
-SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made, pr_number, pr_url, wait_for, wait_next, wait_outcome, wait_run_id, scheduled_by, ended, origin_factory, origin_station, start_station, pr_title, pr_additions, pr_deletions FROM work_items WHERE letter = ? AND number = ?
+SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made, pr_number, pr_url, wait_for, wait_next, wait_outcome, wait_run_id, scheduled_by, ended, origin_factory, origin_station, start_station, pr_title, pr_additions, pr_deletions, held_at, review_head FROM work_items WHERE letter = ? AND number = ?
 `
 
 type GetWorkItemByRefParams struct {
@@ -348,13 +351,16 @@ func (q *Queries) GetWorkItemByRef(ctx context.Context, arg GetWorkItemByRefPara
 		&i.PrTitle,
 		&i.PrAdditions,
 		&i.PrDeletions,
+		&i.HeldAt,
+		&i.ReviewHead,
 	)
 	return i, err
 }
 
 const holdWorkItemForRun = `-- name: HoldWorkItemForRun :execrows
 UPDATE work_items SET wait_for = ?1, wait_next = ?2,
-    wait_outcome = ?3, wait_run_id = ?4
+    wait_outcome = ?3, wait_run_id = ?4, held_at = ?5,
+    review_head = NULL
 WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?4)
 `
 
@@ -363,6 +369,7 @@ type HoldWorkItemForRunParams struct {
 	WaitNext    string
 	WaitOutcome string
 	RunID       sql.NullInt64
+	HeldAt      sql.NullString
 }
 
 func (q *Queries) HoldWorkItemForRun(ctx context.Context, arg HoldWorkItemForRunParams) (int64, error) {
@@ -371,6 +378,7 @@ func (q *Queries) HoldWorkItemForRun(ctx context.Context, arg HoldWorkItemForRun
 		arg.WaitNext,
 		arg.WaitOutcome,
 		arg.RunID,
+		arg.HeldAt,
 	)
 	if err != nil {
 		return 0, err
@@ -735,7 +743,7 @@ func (q *Queries) ListAskingSpawnStations(ctx context.Context) ([]ListAskingSpaw
 
 const listCollectableSpawners = `-- name: ListCollectableSpawners :many
 SELECT runs.id AS run_id, runs.station AS run_station, runs.agent_number, CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id, runs.parent_station,
-    runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.issue_number, work_items.title, work_items.body, work_items.author, work_items.issue_created_at, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id, work_items.scheduled_by, work_items.ended, work_items.origin_factory, work_items.origin_station, work_items.start_station, work_items.pr_title, work_items.pr_additions, work_items.pr_deletions
+    runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.issue_number, work_items.title, work_items.body, work_items.author, work_items.issue_created_at, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id, work_items.scheduled_by, work_items.ended, work_items.origin_factory, work_items.origin_station, work_items.start_station, work_items.pr_title, work_items.pr_additions, work_items.pr_deletions, work_items.held_at, work_items.review_head
 FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE runs.status = 'waiting' AND runs.waits_on_spawns = 1
@@ -807,6 +815,8 @@ func (q *Queries) ListCollectableSpawners(ctx context.Context) ([]ListCollectabl
 			&i.WorkItem.PrTitle,
 			&i.WorkItem.PrAdditions,
 			&i.WorkItem.PrDeletions,
+			&i.WorkItem.HeldAt,
+			&i.WorkItem.ReviewHead,
 		); err != nil {
 			return nil, err
 		}
@@ -1004,7 +1014,7 @@ func (q *Queries) ListLatestRuns(ctx context.Context) ([]Run, error) {
 
 const listQueuedSpawns = `-- name: ListQueuedSpawns :many
 SELECT runs.id AS run_id, runs.station AS run_station, runs.agent_number, CAST(runs.parent_run_id AS INTEGER) AS parent_run_id,
-    runs.parent_station, runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.issue_number, work_items.title, work_items.body, work_items.author, work_items.issue_created_at, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id, work_items.scheduled_by, work_items.ended, work_items.origin_factory, work_items.origin_station, work_items.start_station, work_items.pr_title, work_items.pr_additions, work_items.pr_deletions
+    runs.parent_station, runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.issue_number, work_items.title, work_items.body, work_items.author, work_items.issue_created_at, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id, work_items.scheduled_by, work_items.ended, work_items.origin_factory, work_items.origin_station, work_items.start_station, work_items.pr_title, work_items.pr_additions, work_items.pr_deletions, work_items.held_at, work_items.review_head
 FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE runs.status = 'queued' AND runs.parent_run_id IS NOT NULL
@@ -1071,6 +1081,8 @@ func (q *Queries) ListQueuedSpawns(ctx context.Context) ([]ListQueuedSpawnsRow, 
 			&i.WorkItem.PrTitle,
 			&i.WorkItem.PrAdditions,
 			&i.WorkItem.PrDeletions,
+			&i.WorkItem.HeldAt,
+			&i.WorkItem.ReviewHead,
 		); err != nil {
 			return nil, err
 		}
@@ -1090,7 +1102,7 @@ SELECT runs.id AS run_id, runs.session_id, runs.reply, runs.input_tokens, runs.o
     runs.cache_creation_tokens,
     runs.station AS run_station,
     runs.agent_number, CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id, runs.parent_station,
-    runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.issue_number, work_items.title, work_items.body, work_items.author, work_items.issue_created_at, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id, work_items.scheduled_by, work_items.ended, work_items.origin_factory, work_items.origin_station, work_items.start_station, work_items.pr_title, work_items.pr_additions, work_items.pr_deletions FROM runs
+    runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.issue_number, work_items.title, work_items.body, work_items.author, work_items.issue_created_at, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id, work_items.scheduled_by, work_items.ended, work_items.origin_factory, work_items.origin_station, work_items.start_station, work_items.pr_title, work_items.pr_additions, work_items.pr_deletions, work_items.held_at, work_items.review_head FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE runs.status = 'waiting' AND runs.replied_at IS NOT NULL
 ORDER BY runs.replied_at, runs.id
@@ -1168,6 +1180,8 @@ func (q *Queries) ListRepliedRuns(ctx context.Context) ([]ListRepliedRunsRow, er
 			&i.WorkItem.PrTitle,
 			&i.WorkItem.PrAdditions,
 			&i.WorkItem.PrDeletions,
+			&i.WorkItem.HeldAt,
+			&i.WorkItem.ReviewHead,
 		); err != nil {
 			return nil, err
 		}
@@ -1412,7 +1426,7 @@ func (q *Queries) ListUnendedSpawnStations(ctx context.Context) ([]ListUnendedSp
 }
 
 const listWaitingWorkItems = `-- name: ListWaitingWorkItems :many
-SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made, pr_number, pr_url, wait_for, wait_next, wait_outcome, wait_run_id, scheduled_by, ended, origin_factory, origin_station, start_station, pr_title, pr_additions, pr_deletions FROM work_items
+SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made, pr_number, pr_url, wait_for, wait_next, wait_outcome, wait_run_id, scheduled_by, ended, origin_factory, origin_station, start_station, pr_title, pr_additions, pr_deletions, held_at, review_head FROM work_items
 WHERE NOT EXISTS (SELECT 1 FROM runs WHERE runs.work_item_id = work_items.id AND runs.parent_run_id IS NULL)
     OR (SELECT runs.status FROM runs WHERE runs.work_item_id = work_items.id AND runs.parent_run_id IS NULL
         ORDER BY runs.id DESC LIMIT 1) = 'queued'
@@ -1457,6 +1471,8 @@ func (q *Queries) ListWaitingWorkItems(ctx context.Context) ([]WorkItem, error) 
 			&i.PrTitle,
 			&i.PrAdditions,
 			&i.PrDeletions,
+			&i.HeldAt,
+			&i.ReviewHead,
 		); err != nil {
 			return nil, err
 		}
@@ -1473,7 +1489,7 @@ func (q *Queries) ListWaitingWorkItems(ctx context.Context) ([]WorkItem, error) 
 
 const listWaits = `-- name: ListWaits :many
 SELECT letter, number, repo, issue_number, factory, station, start_station, pr_number, wait_for, wait_next, wait_outcome,
-    CAST(wait_run_id AS INTEGER) AS wait_run_id
+    CAST(wait_run_id AS INTEGER) AS wait_run_id, held_at
 FROM work_items
 WHERE wait_for != '' AND wait_run_id IS NOT NULL
 ORDER BY id
@@ -1492,6 +1508,7 @@ type ListWaitsRow struct {
 	WaitNext     string
 	WaitOutcome  string
 	WaitRunID    int64
+	HeldAt       sql.NullString
 }
 
 func (q *Queries) ListWaits(ctx context.Context) ([]ListWaitsRow, error) {
@@ -1516,6 +1533,7 @@ func (q *Queries) ListWaits(ctx context.Context) ([]ListWaitsRow, error) {
 			&i.WaitNext,
 			&i.WaitOutcome,
 			&i.WaitRunID,
+			&i.HeldAt,
 		); err != nil {
 			return nil, err
 		}

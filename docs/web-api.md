@@ -13,7 +13,10 @@ The factory's MCP endpoint, `POST /mcp`, and its OAuth sign-in are not for the c
   agent finished there or at a wait station, where no agent runs and `agents` has none (see
   [engine.md](engine.md)); like done and failed, it then has no `elapsedSeconds`. A held
   work item also has `waitingOn`, who it waits on (`github`), `waitingFor`, the station's `waits_for` value
-  (`pr_merged`), and `waitingPr`, its PR's number; the three are left out otherwise. A work item whose latest run
+  (`pr_merged`), and `waitingPr`, its PR's number; the three are left out otherwise. A work item held for approval
+  whose reviewer the factory asked all of `review_request`'s `tries`, the last at least `every` ago, without the
+  reviewer giving an approval or a request for changes on the PR's head since, waits for a person: it has
+  `reviewerSilent`, the reviewer's login as `.factory/repo.yaml` names it; the key is left out otherwise. A work item whose latest run
   waits on the agents it spawned is `running`, not `needs-input`: the work goes on in its spawns. While one of its
   spawned agents waits for a reply the person has not given yet, `GET /api/work-items` names that agent's station in
   `askingStation`; the key is left out otherwise. A work item whose latest run waits with a reply the runner has not
@@ -193,6 +196,17 @@ These per-item saves change one entry at a time, so two tabs moving different st
 
 A work item's page shows one Timeline row per agent: each visit to a station is one agent, numbered 1, 2, … per station
 (see [engine.md](engine.md)). Each row opens that agent's chat page, the agent thread: its run's entries, oldest first.
+
+The work item's own agents sit on the Timeline's main line. A spawned agent's row follows its spawner on a branch: its
+icon sits one step in per level of the spawn chain, joined by an elbow to the line it hangs from, and it reads
+`<station> <task> ← <spawner>`, the task and the spawner in grey; a long task ends in an ellipsis. When the spawner
+is itself spawned, its task, at most half the row's name, is cut first, so both tasks stay in view. A spawned agent whose
+`parent` is not in `agents` gets a row of its own on the main line. A spawner's row says `spawned N`, counting every
+agent whose `parent` it is, queued ones included. A failed spawned agent's duration reads `31m · failed`. The count
+beside "Timeline" counts the work item's own agents only, not spawned ones nor the Done row. A Timeline of more than 8
+rows folds its middle behind a button, but never between a spawner and the agents it spawned, so a big first group makes
+the top part longer; nothing folds when nothing would be hidden. The button says what it hides, `2 more visits · 6
+spawned` or `1 more visit`, counting the work item's own agents as visits and every spawned agent as spawned.
 
 `GET /api/work-items/{id}` answers the work item with:
 

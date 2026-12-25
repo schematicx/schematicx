@@ -152,6 +152,22 @@ type Store interface {
 		entrySeq, endSeq int64, err error)
 	// ListGitHubWaits returns every held work item that is not settled yet.
 	ListGitHubWaits(ctx context.Context) ([]Wait, error)
+	// AddReviewRequest records that request was posted, or tried, on the PR of the work item held by run waitRunID,
+	// or answers ErrHoldEnded when the hold that began at request.HeldAt has ended.
+	AddReviewRequest(ctx context.Context, waitRunID int64, request ReviewRequestPost) error
+	// SetReviewLimits sets the tries and interval of the latest review request of run waitRunID's hold.
+	SetReviewLimits(ctx context.Context, waitRunID int64, tries int, every time.Duration) error
+	// ReviewAskings returns the ReviewAsking of each run in waitRunIDs whose hold got a review request.
+	ReviewAskings(ctx context.Context, waitRunIDs []int64) (map[int64]ReviewAsking, error)
+	// AddReviewerVerdict records that reviewer was seen at at to have given a verdict on head of the PR of the work item
+	// held by run waitRunID.
+	AddReviewerVerdict(ctx context.Context, waitRunID int64, reviewer, head string, at time.Time) error
+	// SetReviewHead records head as the head of the PR of the work item held by run waitRunID, the head a verdict
+	// counts on.
+	SetReviewHead(ctx context.Context, waitRunID int64, head string) error
+	// LatestReviewRequest returns when the latest review request recorded in repo was posted, across every hold,
+	// ended ones too; found is false when repo has none.
+	LatestReviewRequest(ctx context.Context, repo string) (at time.Time, found bool, err error)
 	// SettleWait appends event, then the skipped entries of to, to the held run runID, clears its work item's wait and
 	// moves it to to.Station as FinishRunAndMove does, in one change. A work item no longer held by the run answers an
 	// error and nothing changes.

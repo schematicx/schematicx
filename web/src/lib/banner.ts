@@ -111,7 +111,7 @@ function quiet(tone: BannerTone, title: string, body: string, action: BannerActi
   return { tone, title, body, ...(action && { secondary: action }) };
 }
 
-/** What the Overview's status banner says for a work item: the first of ten rules that matches. */
+/** What the Overview's status banner says for a work item: the first of eleven rules that matches. */
 export function overviewBanner(workItem: WorkItem, stations: StationInfo[]): Banner {
   const name = (station: string) => cleanText(stations.find((s) => s.name === station)?.title ?? station);
   const withRole = (role: StationInfo["role"]) => stations.find((s) => s.role === role)?.name;
@@ -170,6 +170,11 @@ export function overviewBanner(workItem: WorkItem, stations: StationInfo[]): Ban
     const number = workItem.waitingPr;
     const s = newestName(waitingInfo.name);
     return banner("run", `${s} is waiting for GitHub`, `The checks on ${number === undefined ? "the PR" : `PR #${number}`} are still running. ${s} runs again once they finish; nothing is needed from you.`, pr(number), open(waitingInfo.name));
+  }
+  if (waitingInfo !== undefined && workItem.waitingOn === "github" && workItem.reviewerSilent !== undefined && (waitingInfo.waitsFor === "person_approval" || waitingInfo.waitsFor === "github_approvals")) {
+    const number = workItem.waitingPr;
+    const which = number === undefined ? "the PR" : `PR #${number}`;
+    return banner("need", `Waiting for you: ${cleanText(workItem.reviewerSilent)} did not review ${which}`, "The factory stopped asking for a review after its tries. You decide how the work item goes on.", pr(number), open(waitingInfo.name));
   }
   if (waitingInfo !== undefined && workItem.waitingOn === "github" && waitingInfo.waitsFor === "github_approvals") {
     const number = workItem.waitingPr;

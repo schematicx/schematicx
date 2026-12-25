@@ -35,6 +35,9 @@ var ErrNoIssue = errors.New("the work item has no GitHub issue")
 // ErrIssueUnreadable is RefreshIssue's answer when GitHub cannot be read or answers an error.
 var ErrIssueUnreadable = errors.New("the issue cannot be read from GitHub")
 
+// ErrHoldEnded is a store's answer to a review request on a hold that has ended, so the request is not posted.
+var ErrHoldEnded = errors.New("the hold has ended")
+
 // The kinds of entry a run holds.
 const (
 	KindIssue    = "issue"
@@ -353,8 +356,48 @@ type Wait struct {
 	Next    string
 	Outcome string
 	PR      int
+	// HeldAt is when the hold began: the end of the held run, or the move into a wait station after an earlier hold.
+	HeldAt time.Time
 	// Answered holds the ids of the review comments a person_reply wait already resumed the agent for.
 	Answered []string
+}
+
+// ReviewRequestPost is a review request posted, or tried, at At in Repo on the hold that began at HeldAt, with the
+// reviewer, tries and interval its repo.yaml named then.
+type ReviewRequestPost struct {
+	HeldAt   time.Time
+	Repo     string
+	Reviewer string
+	Tries    int
+	Every    time.Duration
+	At       time.Time
+}
+
+// ReviewAsking is how a hold's reviewer was asked again: Asked requests out of Tries, the last at LastAsked, Every
+// apart, Tries and Every as the repo.yaml named them at the engine's latest pass, Head the PR's head the engine last
+// saw, "" before it looked, and whether it saw Reviewer give a verdict on Head after the last request.
+type ReviewAsking struct {
+	Reviewer  string
+	Asked     int
+	Tries     int
+	Every     time.Duration
+	LastAsked time.Time
+	Head      string
+	Reviewed  bool
+}
+
+// SpentTries reports whether the hold got all its requests, so the engine asks no more.
+func (a ReviewAsking) SpentTries() bool {
+	return a.Tries > 0 && a.Asked >= a.Tries
+}
+
+// SilentReviewer is the reviewer while the hold is spent at now, so it waits for a person: it got all its requests,
+// the last at least Every before now, and the reviewer gave no verdict on the head since; "" otherwise.
+func (a ReviewAsking) SilentReviewer(now time.Time) string {
+	if !a.SpentTries() || a.Reviewed || now.Sub(a.LastAsked) < a.Every {
+		return ""
+	}
+	return a.Reviewer
 }
 
 // QueuedResume is how a queued run resumes its agent's session instead of starting fresh: the session and the prompt

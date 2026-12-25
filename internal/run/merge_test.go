@@ -55,6 +55,8 @@ type mergeGitHub struct {
 	threadPages *threadPages
 	// reviewsDown answers a reviews read with a 500.
 	reviewsDown bool
+	// comments are the bodies of the comments posted on PR #5, in order.
+	comments []string
 }
 
 // lostMerge is how a merge request that gets no answer ends on GitHub.
@@ -148,6 +150,15 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(append([]map[string]any{}, g.reviews...))
 		return
+	case "/repos/acme/widgets/issues/5/comments":
+		if r.Method == http.MethodPost {
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			g.comments = append(g.comments, body["body"])
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":1}`))
+			return
+		}
 	case "/repos/acme/widgets/pulls/5/files":
 		_ = json.NewEncoder(w).Encode(append([]map[string]string{}, g.changed...))
 		return
@@ -199,6 +210,12 @@ func (g *mergeGitHub) mergesAsked() []map[string]string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return append([]map[string]string(nil), g.puts...)
+}
+
+func (g *mergeGitHub) commentsPosted() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]string(nil), g.comments...)
 }
 
 func (g *mergeGitHub) checkRunReads() int {
@@ -469,7 +486,7 @@ func TestMergePR_RefusesWhenTheRepoSettingsAreInvalid(t *testing.T) {
 
 	// Then it is refused saying the settings cannot be read, naming the repo, the file and the problem
 	want := "the repository settings cannot be read, so nothing is merged: acme/widgets .factory/repo.yaml: " +
-		"unknown setting automerge (known: check, merge, review). Do not work around this."
+		"unknown setting automerge (known: check, merge, review, review_request). Do not work around this."
 	if !answer.IsError || answer.Text != want {
 		t.Errorf("answer = %+v, want the error %q", answer, want)
 	}

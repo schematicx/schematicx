@@ -1,4 +1,5 @@
-import { workItemAgentLabel as agentLabel, workItemParentLabel as parentLabel, stationTitleIn as stationTitle } from "./agents";
+import { workItemAgentLabel as agentLabel, workItemAgent, stationTitleIn as stationTitle } from "./agents";
+import { cleanText } from "./text";
 import { storedFlag } from "./storage";
 import type { AgentState, AgentView, StationInfo, WorkItem } from "../issueTypes";
 
@@ -11,10 +12,18 @@ export interface TimelineRow {
    * station's title and its task, like `Reviewer · Round credits`.
    */
   label: string;
-  /** The row is an agent another agent spawned; it sits indented right after its spawner. */
+  /** What the row shows first: the own agent's label, or a spawned agent's station title. */
+  name: string;
+  /** A spawned agent's task, drawn grey after its name; absent on the work item's own agents. */
+  task?: string | undefined;
+  /** The row is an agent another agent spawned; it sits on a branch right after its spawner. */
   spawned: boolean;
-  /** The label of the agent that spawned this one; absent on the work item's own agents. */
-  from?: string | undefined;
+  /** How far in the row sits: 0 for the work item's own agents, 1 for one they spawned, 2 for one that spawned, and so on. */
+  depth: number;
+  /** How many agents this one spawned, queued ones included; 0 when none. */
+  spawnedCount: number;
+  /** The agent that spawned this one, its name and its task as its own row shows them; absent on the work item's own agents. */
+  from?: { name: string; task?: string | undefined } | undefined;
   startedAt: number;
   state: AgentState;
   duration: string;
@@ -24,7 +33,7 @@ export interface TimelineRow {
 
 export interface Timeline {
   rows: TimelineRow[];
-  /** The number of visits; the Done row of a finished ticket is not one. */
+  /** The number of visits: the work item's own agents. Spawned agents and the Done row are not counted. */
   count: number;
   done: boolean;
   /** When the Merge visit started; set only for a finished ticket that has one. */
@@ -55,24 +64,29 @@ export function durationText(ms: number): string {
 const RANK: Record<AgentState, number> = { done: 0, failed: 0, waiting: 1, queued: 1, running: 2 };
 
 const refKey = (station: string, number: number) => `${station}/${number}`;
+const parentKey = (agent: AgentView) => (agent.parent === undefined ? undefined : refKey(agent.parent.station, agent.parent.number));
 const byStart = (a: AgentView, b: AgentView) => a.startedAt - b.startedAt || a.number - b.number;
 
+type Placed = { entry: AgentView; depth: number; spawnedCount: number };
+
 // The work item's own agents in row order, each followed by the agents it spawned (and theirs), in start order.
-function spawnerOrder(agents: AgentView[]): AgentView[] {
+// An agent whose spawner the snapshot does not list is a root, at depth 0.
+function spawnerOrder(agents: AgentView[]): Placed[] {
   const known = new Set(agents.map((a) => refKey(a.station, a.number)));
   const children = new Map<string, AgentView[]>();
   const roots: AgentView[] = [];
   for (const agent of agents) {
-    const parent = agent.parent === undefined ? undefined : refKey(agent.parent.station, agent.parent.number);
+    const parent = parentKey(agent);
     if (parent === undefined || !known.has(parent)) roots.push(agent);
     else children.set(parent, [...(children.get(parent) ?? []), agent]);
   }
-  const ordered: AgentView[] = [];
-  const visit = (agent: AgentView) => {
-    ordered.push(agent);
-    for (const child of (children.get(refKey(agent.station, agent.number)) ?? []).toSorted(byStart)) visit(child);
+  const ordered: Placed[] = [];
+  const visit = (agent: AgentView, depth: number) => {
+    const own = children.get(refKey(agent.station, agent.number)) ?? [];
+    ordered.push({ entry: agent, depth, spawnedCount: own.length });
+    for (const child of own.toSorted(byStart)) visit(child, depth + 1);
   };
-  for (const root of roots.toSorted((a, b) => RANK[a.state] - RANK[b.state] || byStart(a, b))) visit(root);
+  for (const root of roots.toSorted((a, b) => RANK[a.state] - RANK[b.state] || byStart(a, b))) visit(root, 0);
   return ordered;
 }
 
@@ -103,22 +117,34 @@ export function timelineOf(workItem: WorkItem, now: number, stations: StationInf
   for (const e of workItem.agents) latestAgent.set(e.station, Math.max(latestAgent.get(e.station) ?? 0, e.number));
   const startedAfter = (at: number) => workItem.agents.some((e) => e.startedAt > at);
   const titleOf = stationTitle(stations);
-  const rows = spawnerOrder(workItem.agents).map((entry) => ({
+  const nameOf = (entry: AgentView) => ({
+    name: entry.parent === undefined ? agentLabel(workItem, entry, titleOf) : cleanText(titleOf(entry.station)),
+    task: entry.parent === undefined || entry.title === undefined ? undefined : cleanText(entry.title),
+  });
+  const spawnerOf = (entry: AgentView) => {
+    const spawner = entry.parent && workItemAgent(workItem, entry.parent.station, entry.parent.number);
+    return spawner ? nameOf(spawner) : undefined;
+  };
+  const rows = spawnerOrder(workItem.agents).map(({ entry, depth, spawnedCount }) => ({
     station: entry.station,
     agent: entry.number,
     label: agentLabel(workItem, entry, titleOf),
+    ...nameOf(entry),
     spawned: entry.parent !== undefined,
-    from: parentLabel(workItem, entry, titleOf),
+    depth,
+    spawnedCount,
+    from: spawnerOf(entry),
     startedAt: entry.startedAt,
     state: entry.state,
     duration: durationOf(entry.state, entry.startedAt, entry.finishedAt, now),
     pastFailure:
       entry.state === "failed" && (done || latestAgent.get(entry.station) !== entry.number || startedAfter(entry.startedAt)),
   }));
-  if (!done) return { rows, count: rows.length, done, total: "" };
+  const count = rows.filter((r) => !r.spawned).length;
+  if (!done) return { rows, count, done, total: "" };
   return {
     rows,
-    count: rows.length,
+    count,
     done,
     finish: mergeVisit?.startedAt,
     total: totalText(firstStart, mergeVisit?.finishedAt),
@@ -126,11 +152,35 @@ export function timelineOf(workItem: WorkItem, now: number, stations: StationInf
   };
 }
 
-/** How many leading and trailing items (Done row included) show, and how many visits the gap hides. */
-export function visibleRows(timeline: Timeline, expanded: boolean): { head: number; hidden: number; tail: number } {
-  const total = timeline.rows.length + (timeline.done ? 1 : 0);
-  if (expanded || total <= MAX_ROWS) return { head: total, hidden: 0, tail: 0 };
-  return { head: HEAD, hidden: total - HEAD - TAIL, tail: TAIL };
+/**
+ * How many leading and trailing items (Done row included) show, and what the gap hides: `hidden` visits (own agents)
+ * and `hiddenSpawned` agents they spawned. The fold works on groups, an own agent with everything it spawned, so it
+ * never parts a spawned agent from its spawner: the head takes whole groups until it has HEAD rows, the tail until it
+ * has TAIL. When that leaves nothing to hide, everything shows.
+ */
+export function visibleRows(
+  timeline: Timeline,
+  expanded: boolean,
+): { head: number; hidden: number; hiddenSpawned: number; tail: number } {
+  const sizes: number[] = [];
+  for (const row of timeline.rows) {
+    const last = sizes.length - 1;
+    if (row.depth === 0 || last < 0) sizes.push(1);
+    else sizes[last] = sizes[last]! + 1;
+  }
+  if (timeline.done) sizes.push(1);
+  const total = sizes.reduce((a, n) => a + n, 0);
+  const all = { head: total, hidden: 0, hiddenSpawned: 0, tail: 0 };
+  if (expanded || total <= MAX_ROWS) return all;
+  let head = 0;
+  let headGroups = 0;
+  while (headGroups < sizes.length && head < HEAD) head += sizes[headGroups++]!;
+  let tail = 0;
+  let tailGroups = 0;
+  while (tailGroups < sizes.length - headGroups && tail < TAIL) tail += sizes[sizes.length - 1 - tailGroups++]!;
+  if (headGroups + tailGroups >= sizes.length) return all;
+  const middle = timeline.rows.slice(head, total - tail);
+  return { head, hidden: middle.filter((r) => !r.spawned).length, hiddenSpawned: middle.filter((r) => r.spawned).length, tail };
 }
 
 /** The Timeline's open or collapsed flag, one for all tickets, kept in localStorage. */
