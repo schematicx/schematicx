@@ -83,6 +83,7 @@ export function pullRequestLinks(wire: WorkItemWire): PullRequestLink[] {
       spec: pr.spec,
       additions: pr.additions ?? null,
       deletions: pr.deletions ?? null,
+      ...(pr.reviews === undefined ? {} : { reviews: pr.reviews }),
     }));
   }
   return wire.pr ? [{ number: wire.pr.number, title: "", url: wire.pr.url, merged: wire.pr.merged === true, spec: false }] : [];
