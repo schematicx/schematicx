@@ -604,7 +604,9 @@ stays queued. The poll pass only reads the definition again: no issue is admitte
 hold is checked. A schedule's last tick stays where it was, so a schedule that missed ticks while paused ticks once
 after resume, not once per missed tick. Held work items are checked at the first poll pass after resume, so a wait
 that ended while paused moves on then. No `review_request` comment is posted while paused, also not by a pass the pause
-came during; one that came due while paused is posted by the first poll pass after resume.
+came during; one that came due while paused is posted by the first poll pass after resume. A pass posts at most one
+`review_request` per repo, so when two holds in one repo came due during a pause, only the one asked longest ago gets
+its request on the first pass after resume; the other gets its request at a later pass, once `every` has passed.
 
 `pause` returns only once no work it holds is still being started. Each start of held work, a queued run or a
 replied main-line run, an issue's admission, a schedule's tick and the settling of a hold, makes its store change
@@ -627,7 +629,8 @@ ends unfinished and has to be retried. To restart without that:
    main-line and spawned, spawned agents a reply starts again, spawners whose spawns have all ended and wait to be
    collected, and runs waiting on agents they spawned while one of those counts or is queued to start. A spawner
    whose spawns all wait on a person's reply is not counted: it survives the restart like its spawns. A reply to such
-   a spawn makes the count rise again. An agent that called `ask_person` or `finish` counts until its claude has exited.
+   a spawn makes the count rise again. A queued spawn whose spawner is not counted, as it ended first, counts itself,
+   as it still starts. An agent that called `ask_person` or `finish` counts until its claude has exited.
 3. Until the restart is done, nobody replies to a waiting agent: a reply to a spawned agent starts it while paused, so a
    count of 0 only holds while no reply comes. Agree on this with everyone who can reply before the last check.
 4. Restart.

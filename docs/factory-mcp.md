@@ -59,6 +59,9 @@ The Allow page offers three levels; the tools of each are listed below.
 - **Read and write**: the read and the write tools, `pause` and `resume` among them.
 - **Full access**: read and write, plus the overrides, each only in the case it names.
 
+A connection keeps the tools it was given when it was approved, so one approved before `pause` and `resume` existed
+lacks them, even at Read and write. Approve it again on the Allow page to get them.
+
 A connection lasts 30 days unless the Allow page says otherwise; it can last 1 to 365 days. The agent gets an access
 token valid for 1 hour and a refresh token, and refreshes the access token on its own until the connection expires.
 After that it has to sign in again.
@@ -82,8 +85,9 @@ Beside `factories` it answers `paused` (true or false) and, only while paused, `
 `pausedBy` (the name of the connection that paused) and `pauseReason`. `runningAgents` is always there: how many
 agents, main-line and spawned, still run, counting a spawned agent a reply starts again, a spawner whose spawns have
 all ended and wait to be collected, and a run waiting on the agents it spawned while one of them counts or is queued
-to start, but not while they all wait on a person's reply. An agent that asked a question or finished counts until
-its claude has exited. A paused factory with `runningAgents` 0 is idle and safe to restart, as long as nobody replies
+to start, but not while they all wait on a person's reply. A queued spawn whose spawner is not counted, as it ended
+first, counts itself, as it still starts. An agent that asked a question or finished counts until its claude has
+exited. A paused factory with `runningAgents` 0 is idle and safe to restart, as long as nobody replies
 to a waiting agent before the restart; above 0 it is still finishing.
 
 #### `list_work_items`
@@ -129,6 +133,9 @@ web client's reply does; its run resumes.
 Inputs: `ref`, `reason`, and optional `station` and `number` to name a spawned agent; without them the work item's own
 run is stopped. The agent's processes are killed and the run ends as failed with the connection's name and reason. It
 can be retried.
+
+When storing a run's end failed, the run stays `running` in the store with no agent left, and `runningAgents` stays
+above 0. Call `stop_run` on it again: the run is still stoppable, and that call stores it failed with the new reason.
 
 #### `pause`
 
