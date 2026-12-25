@@ -78,6 +78,11 @@ No inputs. Per factory, how many work items are running, waiting on a person, fa
 stalled when it is not at End, its latest main-line run is neither running, queued, waiting nor failed, and it has no
 hold, so nothing will move it.
 
+Beside `factories` it answers `paused` (true or false) and, only while paused, `pausedSince` (RFC 3339, UTC),
+`pausedBy` (the name of the connection that paused) and `pauseReason`. `runningAgents` is always there: how many
+agents, main-line and spawned, still run, counting a run waiting on the agents it spawned since it resumes when they
+end. A paused factory with `runningAgents` 0 is idle and safe to restart; above 0 it is still finishing.
+
 #### `list_work_items`
 
 Inputs, all optional: `floor` (a factory key), `state` (`running`, `waiting`, `failed`, `stalled` or `done`) and

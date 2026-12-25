@@ -28,7 +28,18 @@ func callFactoryStatus(ctx context.Context, o *Oversight, args json.RawMessage) 
 	if err != nil {
 		return run.ToolResult{}, err
 	}
-	text, err := json.Marshal(map[string]any{"factories": statuses})
+	agents, err := o.workItems.RunningAgents(ctx)
+	if err != nil {
+		return run.ToolResult{}, fmt.Errorf("factory status: %w", err)
+	}
+	answer := map[string]any{"factories": statuses, "runningAgents": agents, "paused": false}
+	if p, paused := o.runner.Paused(); paused {
+		answer["paused"] = true
+		answer["pausedSince"] = formatTime(p.Since)
+		answer["pausedBy"] = p.Connection
+		answer["pauseReason"] = p.Reason
+	}
+	text, err := json.Marshal(answer)
 	if err != nil {
 		return run.ToolResult{}, fmt.Errorf("factory status: %w", err)
 	}
