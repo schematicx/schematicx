@@ -192,3 +192,54 @@ func TestFactoryStatus_CountsASpawnerAndItsSpawnWhileANestedSpawnRuns(t *testing
 		t.Errorf("runningAgents = %d, want 3", got.RunningAgents)
 	}
 }
+
+// spawnerParkedOnAStartedSpawn is G-1 whose run waits on its one started review spawn, and that spawn's run ID.
+func spawnerParkedOnAStartedSpawn(t *testing.T) (*store.Store, int64) {
+	t.Helper()
+	s, runs := startedRuns(t, 1)
+	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", statusAt)
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if _, err := s.ParkRunOnSpawns(t.Context(), runs[0]); err != nil {
+		t.Fatalf("park on spawns: %v", err)
+	}
+	if err := s.StartQueuedSpawn(t.Context(), spawn, statusAt); err != nil {
+		t.Fatalf("start spawn: %v", err)
+	}
+	return s, spawn
+}
+
+func TestFactoryStatus_CountsASpawnerWhoseSpawnsHaveEndedUntilItIsCollected(t *testing.T) {
+	// Given G-1 whose run waits on a spawn that has ended done and is not collected yet
+	s, spawn := spawnerParkedOnAStartedSpawn(t)
+	if _, err := s.EndRun(t.Context(), spawn, run.Done, "", statusAt); err != nil {
+		t.Fatalf("end spawn: %v", err)
+	}
+
+	// When calling factory_status
+	got := factoryStatusOf(t, s, &run.Runner{})
+
+	// Then the spawner counts as a running agent
+	if got.RunningAgents != 1 {
+		t.Errorf("runningAgents = %d, want 1", got.RunningAgents)
+	}
+}
+
+func TestFactoryStatus_CountsASpawnTheReplyStartsAgainAndItsSpawner(t *testing.T) {
+	// Given G-1 whose run waits on a spawn that asked the person, who replied
+	s, spawn := spawnerParkedOnAStartedSpawn(t)
+	askThePerson(t, s, spawn)
+	reply := newEntry(t, run.KindReply, run.ReplyData{Text: "Blue.", At: "2026-12-16T09:00:00Z"})
+	if _, _, err := s.ReplyToRun(t.Context(), "G", 1, "review", 1, reply, "Blue.", nil); err != nil {
+		t.Fatalf("reply: %v", err)
+	}
+
+	// When calling factory_status
+	got := factoryStatusOf(t, s, &run.Runner{})
+
+	// Then the spawn and its spawner count as running agents
+	if got.RunningAgents != 2 {
+		t.Errorf("runningAgents = %d, want 2", got.RunningAgents)
+	}
+}

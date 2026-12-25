@@ -25,6 +25,14 @@ type faultStore struct {
 	setReadHead             func(ctx context.Context, runID int64, head string) error
 	keepRunReview           func(ctx context.Context, runID int64, review run.PostedReview, e run.Entry) (int64, error)
 	addFactoryEvent         func(ctx context.Context, e run.FactoryEvent) error
+	listWaitingWorkItems    func(ctx context.Context) ([]workitem.WorkItem, error)
+}
+
+func (f *faultStore) ListWaitingWorkItems(ctx context.Context) ([]workitem.WorkItem, error) {
+	if f.listWaitingWorkItems != nil {
+		return f.listWaitingWorkItems(ctx)
+	}
+	return f.Store.ListWaitingWorkItems(ctx)
 }
 
 func (f *faultStore) AddFactoryEvent(ctx context.Context, e run.FactoryEvent) error {

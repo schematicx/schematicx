@@ -32,7 +32,8 @@ func (p *Poller) startDueStations(ctx context.Context, def *definition.Definitio
 				if !servesRepo(st.StartsOn.Repos, repo) {
 					continue
 				}
-				if err := p.tick(ctx, f, st, cron, repo); err != nil {
+				_, err := p.admit(func() error { return p.tick(ctx, f, st, cron, repo) })
+				if err != nil {
 					errs = append(errs, err)
 				}
 			}
@@ -42,7 +43,8 @@ func (p *Poller) startDueStations(ctx context.Context, def *definition.Definitio
 }
 
 // tick starts st's work item on repo when its schedule has run since the stored tick. The tick is stored before the
-// item is started, so a failure or restart in between skips that tick rather than starting it twice.
+// item is started, so a failure or restart in between skips that tick rather than starting it twice. It only reads and
+// writes the store, so it can run inside the poller's Admit.
 func (p *Poller) tick(ctx context.Context, f definition.Factory, st definition.Station, cron schedule.Cron,
 	repo string,
 ) error {

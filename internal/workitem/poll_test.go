@@ -60,6 +60,8 @@ type fakeGitHub struct {
 	stall chan struct{}
 	// requests, when not nil, gets each request's method, dropped when the channel is full.
 	requests chan string
+	// whileListing, when set, runs while a listing of issues is answered, before the answer is sent.
+	whileListing func()
 }
 
 func (f *fakeGitHub) cutOffBodies(cut bool) {
@@ -86,6 +88,9 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.paths = append(f.paths, r.URL.Path)
 	status, cutOff, stall, repos := f.status, f.cutOff, f.stall, f.repos
 	f.mu.Unlock()
+	if f.whileListing != nil && strings.HasSuffix(r.URL.Path, "/issues") {
+		f.whileListing()
+	}
 	if f.requests != nil && strings.HasSuffix(r.URL.Path, "/issues") {
 		select {
 		case f.requests <- r.Method:
@@ -974,5 +979,48 @@ func TestPollOnce_AdmitsNoLabelledIssueWhilePausedAndAdmitsItAfterResume(t *test
 	}
 	if diff := cmp.Diff([]int{7}, f.issues(t)); diff != "" {
 		t.Errorf("admitted issues after resume (-want +got):\n%s", diff)
+	}
+}
+
+// pauseGate is a stand-in for the runner's Admit: it calls each start until pause is called.
+type pauseGate struct {
+	mu     sync.Mutex
+	paused bool
+}
+
+func (g *pauseGate) pause() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.paused = true
+}
+
+func (g *pauseGate) admit(start func() error) (bool, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.paused {
+		return false, nil
+	}
+	return true, start()
+}
+
+func TestPollOnce_AdmitsNoIssueWhenThePauseComesWhileItsListingIsRead(t *testing.T) {
+	// Given acme/widgets#7 labelled factory:g and ready, a labeler, and a GitHub that pauses the factory while it
+	// answers the listing of issues
+	gate := &pauseGate{}
+	gh := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}}
+	gh.whileListing = gate.pause
+	f := newPoller(t, gh)
+	labels := &fakeLabeler{}
+	f.poller.Labels = labels
+	f.poller.Admit = gate.admit
+
+	// When polling
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then nothing was admitted and no label was written
+	if got := f.issues(t); len(got) != 0 || len(labels.calls) != 0 {
+		t.Errorf("admitted %v and made %d label calls, want none", got, len(labels.calls))
 	}
 }

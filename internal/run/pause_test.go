@@ -3,6 +3,8 @@ package run_test
 import (
 	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // pauseGate is a pair of fifos a claude script uses to say it started and wait until the test lets it go on.
@@ -132,6 +135,54 @@ fi`, reviewByMessage)
 	}
 	if _, paused := f.runner.Paused(); !paused {
 		t.Error("the runner is not paused, want still paused")
+	}
+}
+
+func TestPause_HoldsAWorkItemAPassListedBeforeThePause(t *testing.T) {
+	// Given G-1 without a run, and a store whose listing of waiting work items blocks until the test lets it go on
+	listed, proceed := make(chan struct{}), make(chan struct{})
+	f := newFaultFixture(t, func(fs *faultStore) {
+		fs.listWaitingWorkItems = func(ctx context.Context) ([]workitem.WorkItem, error) {
+			items, err := fs.Store.ListWaitingWorkItems(ctx)
+			close(listed)
+			<-proceed
+			return items, err
+		}
+	})
+	fakeClaude(t, "")
+
+	// When a pass lists G-1, the runner is paused, and the pass goes on
+	ran := make(chan error, 1)
+	go func() { ran <- f.runner.RunOnce(t.Context()) }()
+	<-listed
+	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+	close(proceed)
+	if err := <-ran; err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then G-1 has no run
+	if runs := runsOfG1(t, f); len(runs) != 0 {
+		t.Errorf("runs = %+v, want none", runs)
+	}
+}
+
+func TestAdmit_CallsNothingWhilePausedAndReportsItAdmittedNothing(t *testing.T) {
+	// Given a paused runner
+	f := newFixture(t, "")
+	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+
+	// When admitting a start
+	called := false
+	admitted, err := f.runner.Admit(func() error { called = true; return nil })
+
+	// Then the start was not called and nothing was admitted
+	if err != nil || admitted || called {
+		t.Errorf("Admit = %v, %v and called %v, want false, nil and not called", admitted, err, called)
 	}
 }
 
@@ -345,6 +396,41 @@ func TestResume_AFailingStoreKeepsThePause(t *testing.T) {
 	}
 	if _, paused := f.runner.Paused(); !paused {
 		t.Error("the runner is not paused, want the pause kept")
+	}
+}
+
+func TestRecover_ARunnerRestartedOnThePausedDatabaseIsNotPausedAndStartsTheQueuedWork(t *testing.T) {
+	// Given G-1 without a run, held by a paused runner through one pass, and a claude that finishes
+	f := newFixture(t, "")
+	fakeClaude(t, "")
+	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+	runOnce(t, f.runner)
+
+	// When a new runner on a newly opened store of the same database recovers and runs once
+	s, err := store.Open(t.Context(), f.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	restarted := &run.Runner{
+		Store: s, Definition: f.runner.Definition, Repos: f.runner.Repos, Home: f.runner.Home,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.runner.Now,
+	}
+	serveMCP(t, s, restarted)
+	if err := restarted.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	_, paused := restarted.Paused()
+	runOnce(t, restarted)
+
+	// Then it is not paused, and G-1's run started and ended done
+	if paused {
+		t.Error("the restarted runner is paused, want not paused")
+	}
+	if d := detail(t, f.store); d.Run.Status != run.Done {
+		t.Errorf("G-1 run = %+v, want done", d.Run)
 	}
 }
 

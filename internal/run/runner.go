@@ -307,6 +307,9 @@ type Runner struct {
 	// see them in seq order. Never hold one while waiting on claude or git.
 	refLocks map[string]*sync.Mutex
 	pause    *Pause
+	// admit is held for writing by Pause and for reading by each admission of main-line work, so no admission that
+	// read "not paused" is still writing once Pause returns. Take it before mu, and never twice in one goroutine.
+	admit sync.RWMutex
 
 	measures background
 }
@@ -411,21 +414,18 @@ func (r *Runner) RunOnce(ctx context.Context) error {
 // startWaiting starts runs for work items without one or with a queued one, oldest first, while fewer than MaxWorking
 // are going. Each run goes on in runs, reports a failing store to failed and wakes the runner when it ends. left says
 // whether work items may be waiting for a free place; the error is only a failing store or ctx ending. While paused,
-// only the work of agents still running starts: their replied spawned runs, collectable spawners and queued spawns.
-// Work held by the pause is not left, as only Resume, which wakes the runner, can start it.
+// only the work of agents still running starts: their replied spawned runs, collectable spawners and queued spawns;
+// each main-line start goes through Admit. Work held by the pause is not left, as only Resume, which wakes the runner,
+// can start it.
 func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed func(error)) (left bool, err error) {
 	if r.workingCount() >= r.maxWorking() {
 		return true, nil
 	}
-	_, paused := r.Paused()
 	replied, err := r.Store.ListRepliedRuns(ctx)
 	if err != nil {
 		return false, err
 	}
 	for _, rr := range replied {
-		if paused && rr.Spawn == nil {
-			continue
-		}
 		if r.workingCount() >= r.maxWorking() {
 			return true, nil
 		}
@@ -437,8 +437,14 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 			left = true
 			continue
 		}
-		if err := r.resumeRun(ctx, rr.ID, rr.Item.Ref(), spawnAgent(rr.Spawn)); err != nil {
+		admitted, err := r.admitUnlessSpawned(rr.Spawn, func() error {
+			return r.resumeRun(ctx, rr.ID, rr.Item.Ref(), spawnAgent(rr.Spawn))
+		})
+		if err != nil {
 			return true, err
+		}
+		if !admitted {
+			continue
 		}
 		r.addWorking(1)
 		runs.Go(func() {
@@ -507,9 +513,6 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 			}
 		})
 	}
-	if paused {
-		return left, nil
-	}
 	items, err := r.Store.ListWaitingWorkItems(ctx)
 	if err != nil {
 		return false, err
@@ -521,9 +524,17 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 		if err := ctx.Err(); err != nil {
 			return true, err
 		}
-		runID, start, err := r.startRun(ctx, w)
+		var runID int64
+		var start agentStart
+		admitted, err := r.Admit(func() (err error) {
+			runID, start, err = r.startRun(ctx, w)
+			return err
+		})
 		if err != nil {
 			return true, err
+		}
+		if !admitted {
+			return left, nil
 		}
 		r.addWorking(1)
 		runs.Go(func() {

@@ -41,7 +41,10 @@ type FactoryEvent struct {
 // going finish, with the agents they spawn, but no queued main-line run starts until Resume. The pause is kept only in
 // memory, so a new Runner is not paused; its FactoryEvent is stored first, and a store that fails leaves the runner as
 // it was. A paused runner answers ErrAlreadyPaused, keeps its pause and stores nothing.
+// Pause first waits for every Admit already admitting to return.
 func (r *Runner) Pause(ctx context.Context, at time.Time, connection, reason string) error {
+	r.admit.Lock()
+	defer r.admit.Unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.pause != nil {
@@ -78,6 +81,27 @@ func (r *Runner) endPause(ctx context.Context, at time.Time, connection, reason 
 	}
 	r.pause = nil
 	return nil
+}
+
+// Admit calls start, which writes the start of main-line work to the store, unless the runner is paused, and reports
+// whether it did. Pause waits for a start already called to return, so after Pause no admitted work is still being
+// written and none is admitted until Resume. start must not call Admit or Pause, nor wait on GitHub, claude or git.
+func (r *Runner) Admit(start func() error) (bool, error) {
+	r.admit.RLock()
+	defer r.admit.RUnlock()
+	if _, paused := r.Paused(); paused {
+		return false, nil
+	}
+	return true, start()
+}
+
+// admitUnlessSpawned calls start through Admit for main-line work, and at once for a spawned run, whose spawner's
+// agent is still running and finishes during a pause.
+func (r *Runner) admitUnlessSpawned(spawn *QueuedSpawn, start func() error) (bool, error) {
+	if spawn != nil {
+		return true, start()
+	}
+	return r.Admit(start)
 }
 
 // Paused returns the runner's pause and true while it is paused.

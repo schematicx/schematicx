@@ -33,9 +33,14 @@ type prGitHub struct {
 	merged    bool
 	status    int
 	additions int
+	// whileReading, when set, runs while a PR read is answered, before the answer is sent.
+	whileReading func()
 }
 
 func (g *prGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if g.whileReading != nil {
+		g.whileReading()
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.status != 0 {
@@ -381,5 +386,28 @@ func TestCheckWaits_KeepsAWaitThatIsOverHeldWhilePausedAndSettlesItAfterResume(t
 	}
 	if d := detail(t, f.store); d.Item.Station != "deploy" {
 		t.Errorf("after resume G-1 at %q, want deploy", d.Item.Station)
+	}
+}
+
+func TestCheckWaits_KeepsAWaitHeldWhenThePauseComesDuringItsPRRead(t *testing.T) {
+	// Given G-1 held at review, its PR #12 merged, and a GitHub that pauses the runner while it answers the PR read
+	gh := &prGitHub{}
+	f, _ := waitFixture(t, gh, true)
+	finishHeld(t, f)
+	gh.set("closed", true, 0)
+	gh.whileReading = func() {
+		if _, paused := f.runner.Paused(); !paused {
+			if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
+				t.Errorf("Pause: %v", err)
+			}
+		}
+	}
+
+	// When the waits are checked
+	checkWaits(t, f.runner)
+
+	// Then G-1 still waits at review for its PR to merge
+	if d := detail(t, f.store); d.Item.Station != "review" || d.WaitFor != run.WaitPRMerged {
+		t.Errorf("G-1 at %q waiting for %q, want review waiting for pr_merged", d.Item.Station, d.WaitFor)
 	}
 }

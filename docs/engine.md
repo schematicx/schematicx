@@ -560,6 +560,11 @@ hold is checked. A schedule's last tick stays where it was, so a schedule that m
 after resume, not once per missed tick. Held work items are checked at the first poll pass after resume, so a wait
 that ended while paused moves on then.
 
+`pause` returns only once no work it holds is still being started. Each start of held work, a queued run or a
+replied main-line run, an issue's admission, a schedule's tick and the settling of a hold, makes its store change
+inside the runner's `Admit`, which reads the pause and makes the change under one lock that `pause` waits for. A pass
+that read GitHub, or listed work, before the pause therefore starts nothing after it; GitHub is read outside the lock.
+
 A spawned agent's question is answered and resumed as ever while paused: the reply queues the spawn, and the spawn
 starts again in its own worktree as soon as a working slot is free, so a spawner waiting on it can still end. Its
 spawner, when resumed with the results, may spawn again; those spawns start too. `resume` wakes the runner, so the
@@ -572,8 +577,10 @@ ends unfinished and has to be retried. To restart without that:
 
 1. Call `pause` with a reason. No new run starts; running agents and their spawns go on.
 2. Call `factory_status` until `paused` is true and `runningAgents` is 0. `runningAgents` counts running agents,
-   main-line and spawned, and runs waiting on agents they spawned while one of those runs or is queued to start. A
-   spawner whose spawns all wait on a person's reply is not counted: it survives the restart like its spawns.
+   main-line and spawned, spawned agents a reply starts again, spawners whose spawns have all ended and wait to be
+   collected, and runs waiting on agents they spawned while one of those counts or is queued to start. A spawner
+   whose spawns all wait on a person's reply is not counted: it survives the restart like its spawns. A reply to such
+   a spawn makes the count rise again.
 3. Restart.
 
 Nothing else is needed: the restarted server is not paused, so queued runs, held work items and new issues are taken

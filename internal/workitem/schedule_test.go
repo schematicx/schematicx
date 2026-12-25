@@ -353,3 +353,25 @@ func TestPollOnce_StartsNothingWhilePausedAndOneItemPerRepoAfterResume(t *testin
 		t.Errorf("items (-want +got):\n%s", diff)
 	}
 }
+
+func TestPollOnce_StartsNoLaterTickOfThePassOnceThePauseComes(t *testing.T) {
+	// Given a sweep station on 0 9 * * * on two repos, first seen on the 16th at 10:00, and a factory paused as soon
+	// as the first tick of a pass is admitted
+	f := newSchedulePoller(t)
+	f.passAt(t, at(16, 10, 0))
+	gate := &pauseGate{}
+	f.poller.Admit = func(start func() error) (bool, error) {
+		admitted, err := gate.admit(start)
+		gate.pause()
+		return admitted, err
+	}
+
+	// When the poller polls on the 17th at 9:00
+	f.passAt(t, at(17, 9, 0))
+
+	// Then only the first repo's item started
+	want := []scheduled{{1, "acme/widgets", "sweep", "sweep", 0, "Sweep · Thu 09:00"}}
+	if diff := cmp.Diff(want, f.items(t)); diff != "" {
+		t.Errorf("items (-want +got):\n%s", diff)
+	}
+}

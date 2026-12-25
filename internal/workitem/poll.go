@@ -70,6 +70,9 @@ type Poller struct {
 	// Paused, when set and true, keeps a pass from starting work: no schedule ticks and no issue is admitted. Nil means
 	// never paused.
 	Paused func() bool
+	// Admit, when set, makes each admission's store write: it calls start unless the factory is paused, holding off a
+	// pause until start returns, and reports whether it did. Nil admits every one.
+	Admit func(start func() error) (bool, error)
 	// AfterPass, when set, runs at the end of every PollOnce, whatever its result.
 	AfterPass func(context.Context)
 	// Created, when set, is told the reference of each work item the poller stores, such as G-12.
@@ -259,11 +262,21 @@ func (p *Poller) pollFactory(ctx context.Context, def *definition.Definition, re
 			StartStation:   station,
 			CreatedAt:      p.now(),
 		}
-		w.Number, err = p.Store.InsertWorkItem(ctx, w)
+		admitted, err := p.admit(func() error {
+			number, err := p.Store.InsertWorkItem(ctx, w)
+			if err != nil {
+				return fmt.Errorf("admit %s#%d into %s: %w", repo, issue.Number, f.Key, err)
+			}
+			w.Number = number
+			p.created(w)
+			return nil
+		})
 		if err != nil {
-			return fmt.Errorf("admit %s#%d into %s: %w", repo, issue.Number, f.Key, err)
+			return err
 		}
-		p.created(w)
+		if !admitted {
+			return nil
+		}
 		MoveLabels(ctx, p.Labels, p.Logger, w, "", station)
 	}
 	return nil
@@ -402,6 +415,13 @@ func startingStations(f definition.Factory) []definition.Station {
 		}
 	}
 	return starting
+}
+
+func (p *Poller) admit(start func() error) (bool, error) {
+	if p.Admit == nil {
+		return true, start()
+	}
+	return p.Admit(start)
 }
 
 func (p *Poller) created(w WorkItem) {

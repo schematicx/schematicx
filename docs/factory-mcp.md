@@ -80,8 +80,10 @@ hold, so nothing will move it.
 
 Beside `factories` it answers `paused` (true or false) and, only while paused, `pausedSince` (RFC 3339, UTC),
 `pausedBy` (the name of the connection that paused) and `pauseReason`. `runningAgents` is always there: how many
-agents, main-line and spawned, still run, counting a run waiting on the agents it spawned while one of them runs or
-is queued to start, but not while they all wait on a person's reply. A paused factory with `runningAgents` 0 is idle and safe to restart; above 0 it is still finishing.
+agents, main-line and spawned, still run, counting a spawned agent a reply starts again, a spawner whose spawns have
+all ended and wait to be collected, and a run waiting on the agents it spawned while one of them counts or is queued
+to start, but not while they all wait on a person's reply. A paused factory with `runningAgents` 0 is idle and safe
+to restart; above 0 it is still finishing.
 
 #### `list_work_items`
 
@@ -130,7 +132,8 @@ can be retried.
 #### `pause`
 
 Input: `reason`. Pauses the whole factory, every floor, so it can be restarted without losing work. Answers `paused`
-(true), `since` (RFC 3339, UTC) and `reason`.
+(true), `since` (RFC 3339, UTC) and `reason`. It answers once nothing it holds is still being started, so a poll pass or a check of
+the holds already under way starts nothing after it.
 
 What the pause holds, until `resume`:
 
