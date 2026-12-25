@@ -680,7 +680,7 @@ func TestCheckWaits_PostsNoReviewRequestWhilePausedAndPostsTheOneDueAfterResume(
 	// When the waits are checked at two hours while paused, then the factory resumes and they are checked again
 	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
 	whilePaused := gh.commentsPosted()
-	if err := f.runner.Resume(t.Context(), now.Add(2*time.Hour), "ops", "updated"); err != nil {
+	if _, err := f.runner.Resume(t.Context(), now.Add(2*time.Hour), "ops", "updated"); err != nil {
 		t.Fatal(err)
 	}
 	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))

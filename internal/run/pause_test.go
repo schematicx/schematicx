@@ -59,7 +59,7 @@ func runOncePausedMidway(t *testing.T, f fixture, gate pauseGate) error {
 
 func resume(t *testing.T, f fixture) {
 	t.Helper()
-	if err := f.runner.Resume(t.Context(), now, "ops", "updated"); err != nil {
+	if _, err := f.runner.Resume(t.Context(), now, "ops", "updated"); err != nil {
 		t.Fatalf("Resume: %v", err)
 	}
 }
@@ -337,7 +337,7 @@ func TestResume_StoresAResumedEventWithTheConnectionAndReason(t *testing.T) {
 	}
 
 	// When laptop resumes it an hour later
-	if err := f.runner.Resume(t.Context(), now.Add(time.Hour), "laptop", "updated"); err != nil {
+	if _, err := f.runner.Resume(t.Context(), now.Add(time.Hour), "laptop", "updated"); err != nil {
 		t.Fatalf("Resume: %v", err)
 	}
 
@@ -351,12 +351,32 @@ func TestResume_StoresAResumedEventWithTheConnectionAndReason(t *testing.T) {
 	}
 }
 
+func TestResume_ReturnsThePauseItEnds(t *testing.T) {
+	// Given a runner paused by ops at now
+	f := newFixture(t, "")
+	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+
+	// When laptop resumes it an hour later
+	ended, err := f.runner.Resume(t.Context(), now.Add(time.Hour), "laptop", "updated")
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+
+	// Then it returns ops's pause from now
+	want := run.Pause{Since: now.UTC(), Connection: "ops", Reason: "updating"}
+	if diff := cmp.Diff(want, ended); diff != "" {
+		t.Errorf("ended pause (-want +got):\n%s", diff)
+	}
+}
+
 func TestResume_RefusesARunnerThatIsNotPausedAndStoresNoEvent(t *testing.T) {
 	// Given a runner that is not paused
 	f := newFixture(t, "")
 
 	// When resuming
-	err := f.runner.Resume(t.Context(), now, "ops", "updated")
+	_, err := f.runner.Resume(t.Context(), now, "ops", "updated")
 
 	// Then it answers ErrNotPaused, the runner stays not paused and no event is stored
 	if !errors.Is(err, run.ErrNotPaused) {
@@ -388,7 +408,7 @@ func TestResume_AFailingStoreKeepsThePause(t *testing.T) {
 	failing = true
 
 	// When resuming it
-	err := f.runner.Resume(t.Context(), now.Add(time.Hour), "ops", "updated")
+	_, err := f.runner.Resume(t.Context(), now.Add(time.Hour), "ops", "updated")
 
 	// Then it answers the store's error and the pause stays
 	if !errors.Is(err, failure) {

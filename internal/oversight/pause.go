@@ -53,8 +53,7 @@ func callResume(ctx context.Context, o *Oversight, _ string, history *workitem.H
 	if err := decodeArgs(args, &in); err != nil {
 		return toolError("resume takes reason as a string: %v", err), nil
 	}
-	p, _ := o.runner.Paused()
-	err := o.runner.Resume(ctx, history.At, history.Connection, history.Reason)
+	p, err := o.runner.Resume(ctx, history.At, history.Connection, history.Reason)
 	if errors.Is(err, run.ErrNotPaused) {
 		return toolError("The factory is not paused."), nil
 	}

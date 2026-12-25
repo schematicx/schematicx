@@ -73,9 +73,9 @@ type Runner interface {
 	// Pause holds the factory's queued work from at on, for reason given by connection, while running agents finish; a
 	// paused factory answers run.ErrAlreadyPaused.
 	Pause(ctx context.Context, at time.Time, connection, reason string) error
-	// Resume ends the pause at at, for reason given by connection, so held work starts; a factory that is not paused
-	// answers run.ErrNotPaused.
-	Resume(ctx context.Context, at time.Time, connection, reason string) error
+	// Resume ends the pause at at, for reason given by connection, so held work starts, and returns the pause it ended; a
+	// factory that is not paused answers run.ErrNotPaused.
+	Resume(ctx context.Context, at time.Time, connection, reason string) (run.Pause, error)
 	// Paused answers the factory's pause and true while it is paused.
 	Paused() (run.Pause, bool)
 }

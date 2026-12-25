@@ -374,7 +374,7 @@ func TestCheckWaits_KeepsAWaitThatIsOverHeldWhilePausedAndSettlesItAfterResume(t
 	// When the waits are checked while paused, then again after Resume
 	checkWaits(t, f.runner)
 	heldWhilePaused := detail(t, f.store)
-	if err := f.runner.Resume(t.Context(), now, "ops", "updated"); err != nil {
+	if _, err := f.runner.Resume(t.Context(), now, "ops", "updated"); err != nil {
 		t.Fatal(err)
 	}
 	checkWaits(t, f.runner)
