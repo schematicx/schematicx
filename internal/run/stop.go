@@ -29,6 +29,8 @@ type runStop struct {
 	failedWith string
 	endErr     error
 	stopping   bool
+	// agentExited marks a run kept stoppable only so its end can still be stored: its agent's turn is over.
+	agentExited bool
 	// reason and history are the stop's, once stopping.
 	reason  string
 	history *workitem.HistoryEntry
@@ -74,8 +76,10 @@ func (r *Runner) ActiveRuns() []int64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	ids := make([]int64, 0, len(r.stops))
-	for id := range r.stops {
-		ids = append(ids, id)
+	for id, s := range r.stops {
+		if !s.agentExited {
+			ids = append(ids, id)
+		}
 	}
 	return ids
 }
@@ -108,8 +112,9 @@ func (r *Runner) forgetStop(runID int64, failedWith string, endErr error, endFai
 		r.stops = map[int64]*runStop{}
 	}
 	r.stops[runID] = &runStop{
-		stop:  func(cause error) { go r.endStopped(runID, cause, endFailed) },
-		ended: make(chan struct{}),
+		stop:        func(cause error) { go r.endStopped(runID, cause, endFailed) },
+		ended:       make(chan struct{}),
+		agentExited: true,
 	}
 }
 

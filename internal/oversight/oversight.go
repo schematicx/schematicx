@@ -110,7 +110,8 @@ const factoryStatusDescription = "Per factory: how many work items are running, 
 	"stalled when it is not at End and its latest main-line run is neither running, queued, waiting nor failed and it " +
 	"has no hold, so nothing will move it. Also whether the factory is paused and, when it is, pausedSince (RFC " +
 	"3339), pausedBy (the connection that paused it) and pauseReason; and runningAgents, how many agents still run " +
-	"(running, or waiting on agents they spawned), so 0 while paused means it is idle and safe to restart."
+	"(running, or waiting on agents they spawned). It is a current count: 0 while paused means it is idle now, and it " +
+	"stays safe to restart only while the factory stays paused and nobody replies to a waiting agent until the restart."
 
 // catalogue is every factory tool, in the order tools/list answers them. Tools without a handler are known by name
 // so that approvals can be checked against them, but cannot be granted yet.
