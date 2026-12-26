@@ -10,6 +10,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/ticket"
 )
 
 // Recreates the list_issues half of RepoIssueTools of the old engine at 723c29a5.
@@ -24,10 +25,10 @@ type IssueLister interface {
 	ListIssues(ctx context.Context, repo, state, label string, limit int) ([]github.Issue, error)
 }
 
-// IssueReader reads one GitHub issue; *github.Client is one.
-type IssueReader interface {
-	// Issue returns issue number of repo (owner/repo) as GitHub has it now.
-	Issue(ctx context.Context, repo string, number int) (github.Issue, error)
+// TicketReader reads one ticket from its tracker; every ticket.Tracker is one.
+type TicketReader interface {
+	// Read returns the ticket with key as the tracker has it now.
+	Read(ctx context.Context, key string) (ticket.Ticket, error)
 }
 
 var issueStates = []string{"open", "closed", "all"}
