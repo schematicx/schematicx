@@ -805,6 +805,20 @@ func (r *Runner) removeWorktree(ctx context.Context, repo, ref, worktree string)
 	r.gitRemoveWorktree(ctx, clone.Path, worktree, r.Logger.With("work_item", ref))
 }
 
+// removeRunWorktree is gitRemoveWorktree holding the clone's lock, so a spawn never reads its source commit from the
+// worktree while git removes it.
+func (r *Runner) removeRunWorktree(ctx context.Context, clone, worktree string, log *slog.Logger) {
+	lockCtx, cancel := r.removeLimitContext(ctx)
+	defer cancel()
+	unlock, err := lockClone(lockCtx, clone)
+	if err != nil {
+		log.Error("remove worktree", "err", err)
+		return
+	}
+	defer unlock()
+	r.gitRemoveWorktree(ctx, clone, worktree, log)
+}
+
 // gitRemoveWorktree kills the processes working inside worktree, then force-removes it from clone within
 // WorktreeRemoveLimit, even after ctx is done, logging a failure.
 func (r *Runner) gitRemoveWorktree(ctx context.Context, clone, worktree string, log *slog.Logger) {
@@ -1280,7 +1294,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			keepsWork = changed || err != nil
 		}
 		if !box.hasAsked() && !keepsWork {
-			r.gitRemoveWorktree(ctx, repo.Path, worktree, log)
+			r.removeRunWorktree(ctx, repo.Path, worktree, log)
 		} else {
 			killProcessesIn(worktree, log)
 		}
