@@ -561,7 +561,7 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	case progressMerged:
 		text := fmt.Sprintf("#%d is already merged; nothing more to merge.", number)
 		if !slices.Contains(sub.Labels, doneLabel) {
-			text += s.addDoneLabel(ctx, number, doneLabel)
+			text += s.addDoneLabel(ctx, sub, doneLabel)
 		}
 		return ToolResult{Text: text}, nil
 	}
@@ -594,7 +594,7 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		return refused(fmt.Sprintf("Could not merge %s for #%d, so the merge was aborted and your worktree "+
 			"is as it was. Git said:\n%s", spawn.Branch, number, res.conflict)), nil
 	}
-	labelProblem := s.addDoneLabel(ctx, number, doneLabel)
+	labelProblem := s.addDoneLabel(ctx, sub, doneLabel)
 	if err := s.recordSubissue(ctx, SubissueMerged, sub); err != nil {
 		return ToolResult{}, err
 	}
@@ -628,13 +628,14 @@ func (s ToolSet) ownEndedSpawn(ctx context.Context, branch string) (Spawn, strin
 	return spawn, "", nil
 }
 
-// addDoneLabel adds label to sub-issue number, answering a sentence on why it could not, else "".
-func (s ToolSet) addDoneLabel(ctx context.Context, number int, label string) string {
+// addDoneLabel adds label to sub, answering a sentence on why it could not, else "".
+func (s ToolSet) addDoneLabel(ctx context.Context, sub ticket.Ticket, label string) string {
 	if s.runner.Labels == nil {
 		return ""
 	}
-	if err := s.runner.Labels.AddLabels(ctx, s.run.Repo, number, label); err != nil {
-		return fmt.Sprintf(" The label %s could not be added to #%d: %s", label, number, firstLine(err.Error(), err))
+	if err := s.runner.Labels.AddLabel(ctx, sub.Key, label); err != nil {
+		return fmt.Sprintf(" The label %s could not be added to #%d: %s", label, keyNumber(sub.Key),
+			firstLine(err.Error(), err))
 	}
 	return ""
 }

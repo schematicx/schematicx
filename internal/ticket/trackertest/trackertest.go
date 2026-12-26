@@ -239,6 +239,71 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 		}
 	})
 
+	t.Run("AddLabelPutsTheLabelOnTheTicketOnce", func(t *testing.T) {
+		// Given #6 to do with ready
+		h := newTracker(t)
+		put(t, h, sample(h, 6, ticket.ToDo, "ready"), nil)
+
+		// When adding done twice
+		for range 2 {
+			if err := h.Tracker.AddLabel(t.Context(), key(h, 6), "done"); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// Then the ticket carries ready and done, done once
+		got, err := h.Tracker.Read(t.Context(), key(h, 6))
+		if err != nil {
+			t.Fatal(err)
+		}
+		byName := cmpopts.SortSlices(func(a, b string) bool { return a < b })
+		if diff := cmp.Diff([]string{"done", "ready"}, got.Labels, byName); diff != "" {
+			t.Errorf("labels (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("ListAnswersTheTicketsInTheStateCarryingTheLabelNewestFirstUpToTheLimit", func(t *testing.T) {
+		tests := []struct {
+			name  string
+			query ticket.ListQuery
+			want  []int
+		}{
+			{name: "not done", query: ticket.ListQuery{States: ticket.NotDone, Limit: 10}, want: []int{4, 2, 1}},
+			{name: "done", query: ticket.ListQuery{States: ticket.DoneOnly, Limit: 10}, want: []int{3}},
+			{name: "any state", query: ticket.ListQuery{States: ticket.AnyState, Limit: 10}, want: []int{4, 3, 2, 1}},
+			{name: "label", query: ticket.ListQuery{States: ticket.AnyState, Label: "bug", Limit: 10}, want: []int{3, 1}},
+			{name: "limit", query: ticket.ListQuery{States: ticket.AnyState, Limit: 2}, want: []int{4, 3}},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				// Given #1 to do with bug, #2 to do, #3 done with bug and #4 to do, each opened after the one before
+				h := newTracker(t)
+				tickets := map[int]ticket.Ticket{
+					1: sample(h, 1, ticket.ToDo, "bug"), 2: sample(h, 2, ticket.ToDo),
+					3: sample(h, 3, ticket.Done, "bug"), 4: sample(h, 4, ticket.ToDo, "ready"),
+				}
+				for n := 1; n <= 4; n++ {
+					put(t, h, tickets[n], nil)
+				}
+
+				// When listing the repo's tickets with the query
+				got, err := h.Tracker.List(t.Context(), h.Repo, tt.query)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				// Then the tickets the query picks are listed newest first with their fields and labels
+				var want []ticket.Ticket
+				for _, n := range tt.want {
+					want = append(want, tickets[n])
+				}
+				if diff := cmp.Diff(want, got, trackerOwnFields, cmpopts.EquateEmpty()); diff != "" {
+					t.Errorf("List (-want +got):\n%s", diff)
+				}
+			})
+		}
+	})
+
 	t.Run("CommentArrivesAsMarkdown", func(t *testing.T) {
 		// Given #11, to do
 		h := newTracker(t)

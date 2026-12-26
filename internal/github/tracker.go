@@ -173,6 +173,40 @@ func (tr IssueTracker) SubTasks(ctx context.Context, parentKey string) ([]ticket
 	return tickets, nil
 }
 
+// AddLabel adds label to the issue with key (owner/repo#12).
+func (tr IssueTracker) AddLabel(ctx context.Context, key, label string) error {
+	repo, number, err := splitKey(key)
+	if err != nil {
+		return err
+	}
+	return tr.Client.AddLabels(ctx, repo, number, label)
+}
+
+// List returns up to query.Limit issues of repo that query picks, newest first, leaving pull requests out. An issue
+// is not done while it is open.
+func (tr IssueTracker) List(ctx context.Context, repo string, query ticket.ListQuery) ([]ticket.Ticket, error) {
+	var state string
+	switch query.States {
+	case ticket.NotDone:
+		state = "open"
+	case ticket.DoneOnly:
+		state = "closed"
+	case ticket.AnyState:
+		state = "all"
+	default:
+		return nil, fmt.Errorf("list issues of %s in states %q: %w", repo, query.States, ticket.ErrUnsupported)
+	}
+	issues, err := tr.Client.ListIssues(ctx, repo, state, query.Label, query.Limit)
+	if err != nil {
+		return nil, err
+	}
+	tickets := make([]ticket.Ticket, 0, len(issues))
+	for _, issue := range issues {
+		tickets = append(tickets, issueTicket(repo, issue))
+	}
+	return tickets, nil
+}
+
 // Comment posts markdown, which GitHub shows as it is, as a comment on the issue with key (owner/repo#12).
 func (tr IssueTracker) Comment(ctx context.Context, key, markdown string) error {
 	repo, number, err := splitKey(key)
