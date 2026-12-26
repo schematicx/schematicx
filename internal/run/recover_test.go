@@ -103,6 +103,8 @@ func TestRecover_FailsARunWhoseWorktreeIsAlreadyGone(t *testing.T) {
 }
 
 func TestRecover_LeavesADoneRunUnchanged(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run ended done
 	f := newFixture(t, "")
 	fakeClaude(t, f.runner, "")
@@ -123,6 +125,8 @@ func TestRecover_LeavesADoneRunUnchanged(t *testing.T) {
 }
 
 func TestRecover_LetsTheFailedRunBeRetried(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run a restart failed, and a claude that succeeds
 	f := newFixture(t, "")
 	startRunningRun(t, f)
@@ -146,6 +150,8 @@ func TestRecover_LetsTheFailedRunBeRetried(t *testing.T) {
 }
 
 func TestRecover_LetsARetryGoOnFromTheBranchOfARunStoppedBeforeItWasRecorded(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with a run left running whose worktree made the branch and committed on it, but was stopped
 	// before the branch was recorded, and a claude that notes the commit it starts on
 	f := newFixture(t, "")
@@ -183,6 +189,8 @@ func TestRecover_LetsARetryGoOnFromTheBranchOfARunStoppedBeforeItWasRecorded(t *
 }
 
 func TestRecover_LetsARetryGoOnFromTheBranchWhenATagSharesItsName(t *testing.T) {
+	t.Parallel()
+
 	// Given a clone with a tag named like G-1's branch, and G-1 with a run left running whose worktree committed on branch
 	// the branch before the branch was recorded, and a claude that notes the commit it starts on
 	f := newFixture(t, "")
@@ -292,6 +300,8 @@ func restartedRunner(t *testing.T, f fixture) *run.Runner {
 }
 
 func TestRecover_KeepsAWaitingRunWaitingWithItsWorktreeAndFailsTheRunningOne(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose agent asked the person and waits, and G-2 with a run left running
 	f := newFixture(t, "")
 	withAskPerson(f)
@@ -347,6 +357,8 @@ func TestRecover_KeepsAWaitingRunWaitingWithItsWorktreeAndFailsTheRunningOne(t *
 }
 
 func TestRecover_LetsAReplyToARestartedRunnerResumeTheWaitingSession(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at implement, which leads to review, whose agent asked the person in session S and waits, a
 	// restarted runner that recovered, and a claude that records its --resume and calls finish when resumed
 	f := newFixture(t, "")
@@ -418,6 +430,8 @@ func spawnerWaitingOn(t *testing.T, f fixture, running bool) int64 {
 }
 
 func TestRecover_FailsARunningSpawnSoTheNextPassResumesItsSpawnerOnceWithTheReason(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build waiting on a review left running in its own worktree, and a claude that records each resume
 	// of Build with its prompt and finishes
 	f := newFixture(t, "")
@@ -459,6 +473,8 @@ func TestRecover_FailsARunningSpawnSoTheNextPassResumesItsSpawnerOnceWithTheReas
 }
 
 func TestRecover_KeepsAQueuedSpawnQueuedAndStartsItBeforeAWorkItemAdmittedEarlier(t *testing.T) {
+	t.Parallel()
+
 	// Given max_working 1, G-1 at build waiting on a queued review, G-2 at build admitted before G-1 with no run, and a
 	// claude that records the order of its starts
 	f := newFixture(t, "")

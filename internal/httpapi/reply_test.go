@@ -169,6 +169,8 @@ func TestReplyToAgent_AnswersNotFoundForAnUnknownAgentOrWorkItem(t *testing.T) {
 }
 
 func TestReplyToAgent_StreamsTheReplyEntryThenTheRunningStatusAfterTheQuestionAndWaiting(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run asked a question in a claude session and waits, a runner whose claude waits for a gate, and
 	// G-1's event stream open past its stored events up to the waiting status
 	f := newServer(t)

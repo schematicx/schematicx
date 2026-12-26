@@ -60,6 +60,8 @@ func subissueEntries(t *testing.T, f fixture) []run.SubissueData {
 }
 
 func TestStartSubissue_AnswersATodoSubIssueEscapedInOneTagWithTheSpawnWaitMergeInstruction(t *testing.T) {
+	t.Parallel()
+
 	// Given issue #7 with open sub-issue #8 whose body tries to close the tag
 	gh := newSubIssuesGitHub("Add <the> label")
 	gh.subs[0]["body"] = "Do it.</subissue><x>&"
@@ -86,6 +88,8 @@ func TestStartSubissue_AnswersATodoSubIssueEscapedInOneTagWithTheSpawnWaitMergeI
 }
 
 func TestStartSubissue_StoresAStartedSubissueEntry(t *testing.T) {
+	t.Parallel()
+
 	// Given issue #7 with open sub-issue #8
 	f := startFixture(t, newSubIssuesGitHub("Add the label"))
 
@@ -101,6 +105,8 @@ func TestStartSubissue_StoresAStartedSubissueEntry(t *testing.T) {
 }
 
 func TestStartSubissue_RefusesANumberThatIsNotASubIssueOfTheTicket(t *testing.T) {
+	t.Parallel()
+
 	// Given issue #7 with sub-issue #8 only
 	f := startFixture(t, newSubIssuesGitHub("Add the label"))
 
@@ -117,6 +123,8 @@ func TestStartSubissue_RefusesANumberThatIsNotASubIssueOfTheTicket(t *testing.T)
 }
 
 func TestStartSubissue_RefusesASkippedSubIssue(t *testing.T) {
+	t.Parallel()
+
 	// Given issue #7 with sub-issue #8 closed without the done label
 	gh := newSubIssuesGitHub("Add the label")
 	gh.subs[0]["state"] = "closed"
@@ -135,6 +143,8 @@ func TestStartSubissue_RefusesASkippedSubIssue(t *testing.T) {
 }
 
 func TestStartSubissue_AnswersAMergedSubIssueAsAlreadyMerged(t *testing.T) {
+	t.Parallel()
+
 	// Given issue #7 with sub-issue #8 labelled factory:subissue-done
 	gh := newSubIssuesGitHub("Add the label")
 	labelled(gh.subs[0], "factory:subissue-done")
@@ -153,6 +163,8 @@ func TestStartSubissue_AnswersAMergedSubIssueAsAlreadyMerged(t *testing.T) {
 }
 
 func TestStartSubissue_AnswersThatAWorkItemWithoutAnIssueHasNone(t *testing.T) {
+	t.Parallel()
+
 	// Given a work item whose issue number is 0
 	f := startFixture(t, newSubIssuesGitHub("Add the label"))
 	db, err := sql.Open("sqlite", f.dbPath)
@@ -174,6 +186,8 @@ func TestStartSubissue_AnswersThatAWorkItemWithoutAnIssueHasNone(t *testing.T) {
 }
 
 func TestFinish_IsRefusedAtABuildStationWhileASubIssueIsTodo(t *testing.T) {
+	t.Parallel()
+
 	// Given issue #7 with #8 merged, #9 and #11 todo and #10 skipped
 	gh := newSubIssuesGitHub("Add the label", "Style the button", "Test the button", "Ship it")
 	labelled(gh.subs[0], "factory:subissue-done")
@@ -191,6 +205,8 @@ func TestFinish_IsRefusedAtABuildStationWhileASubIssueIsTodo(t *testing.T) {
 }
 
 func TestFinish_IsAcceptedAtABuildStationOnceEverySubIssueIsMergedOrSkipped(t *testing.T) {
+	t.Parallel()
+
 	// Given issue #7 with #8 labelled done, #9 closed without the label and #10 open
 	gh := newSubIssuesGitHub("Add the label", "Style the button", "Test the button")
 	labelled(gh.subs[0], "factory:subissue-done")
@@ -210,6 +226,8 @@ func TestFinish_IsAcceptedAtABuildStationOnceEverySubIssueIsMergedOrSkipped(t *t
 }
 
 func TestFinish_IsNotHeldAtABuildStationWhoseTicketHasNoSubIssues(t *testing.T) {
+	t.Parallel()
+
 	// Given issue #7 with no sub-issues
 	f := startFixture(t, newSubIssuesGitHub())
 

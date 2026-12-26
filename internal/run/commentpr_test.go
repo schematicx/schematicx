@@ -97,6 +97,8 @@ func textArgs(t *testing.T, text string) string {
 }
 
 func TestCommentPR_PostsOneCommentWithTheTextOnTheOpenPR(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing comment_pr whose work item's PR #12 is open
 	gh := &commentPRGitHub{state: "open"}
 	f := commentPRFixture(t, gh)
@@ -131,6 +133,8 @@ func commentEntries(t *testing.T, f fixture) []run.CommentData {
 }
 
 func TestCommentPR_RecordsACommentEntryWithTheFullText(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing comment_pr whose work item's PR #12 is open, and a text of 3,000 characters
 	gh := &commentPRGitHub{state: "open"}
 	f := commentPRFixture(t, gh)
@@ -149,6 +153,8 @@ func TestCommentPR_RecordsACommentEntryWithTheFullText(t *testing.T) {
 }
 
 func TestCommentPR_RecordsNoCommentEntryWhenRefused(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing comment_pr whose work item's PR #12 is closed
 	gh := &commentPRGitHub{state: "closed"}
 	f := commentPRFixture(t, gh)
@@ -164,6 +170,8 @@ func TestCommentPR_RecordsNoCommentEntryWhenRefused(t *testing.T) {
 }
 
 func TestCommentPR_PostsATextOfExactly4000Characters(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing comment_pr whose work item's PR #12 is open, and a text of 4,000 characters
 	gh := &commentPRGitHub{state: "open"}
 	f := commentPRFixture(t, gh)
@@ -183,6 +191,8 @@ func TestCommentPR_PostsATextOfExactly4000Characters(t *testing.T) {
 }
 
 func TestCommentPR_IsRefusedAndPostsNoComment(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name   string
 		state  string
@@ -228,6 +238,8 @@ func TestCommentPR_IsRefusedAndPostsNoComment(t *testing.T) {
 }
 
 func TestCommentPR_IsAnErrorWhenGitHubFailsTheComment(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing comment_pr whose open PR #12 GitHub answers 500 to a comment on
 	gh := &commentPRGitHub{state: "open", commentStatus: http.StatusInternalServerError}
 	f := commentPRFixture(t, gh)

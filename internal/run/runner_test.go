@@ -182,6 +182,8 @@ func TestRunOnce_RunsTheClaudeOnPATHWithoutAClaudeCommand(t *testing.T) {
 }
 
 func TestRunOnce_EndsTheRunDoneWithTheIssueMessageAndDoneEntriesInOrder(t *testing.T) {
+	t.Parallel()
+
 	// Given work item G-1 with no run and a claude that calls finish and prints the recorded successful stream
 	f := newFixture(t, "")
 	fakeClaude(t, f.runner, "")
@@ -225,6 +227,8 @@ func TestRunOnce_EndsTheRunDoneWithTheIssueMessageAndDoneEntriesInOrder(t *testi
 }
 
 func TestRunOnce_RemovesTheWorktreeAndKeepsTheBranch(t *testing.T) {
+	t.Parallel()
+
 	// Given work item G-1 with no run and a claude that prints the recorded successful stream
 	f := newFixture(t, "")
 	fakeClaude(t, f.runner, "")
@@ -288,6 +292,8 @@ func flagValue(t *testing.T, args []string, flag string) string {
 }
 
 func TestRunOnce_RunsClaudeInTheWorktreeWithTheFlagsToolsModelAndPrompt(t *testing.T) {
+	t.Parallel()
+
 	// Given a station with the tools Edit and Bash and its own model, and a claude that records how it was run
 	f := newFixture(t, "claude-sonnet-5-5")
 	called := recordClaude(t, f.runner)
@@ -323,6 +329,8 @@ func TestRunOnce_RunsClaudeInTheWorktreeWithTheFlagsToolsModelAndPrompt(t *testi
 }
 
 func TestRunOnce_GivesClaudeTheFactoryModelWhenTheStationHasNone(t *testing.T) {
+	t.Parallel()
+
 	// Given a station without a model in a factory with the model claude-opus-5-5
 	f := newFixture(t, "")
 	called := recordClaude(t, f.runner)
@@ -339,6 +347,8 @@ func TestRunOnce_GivesClaudeTheFactoryModelWhenTheStationHasNone(t *testing.T) {
 }
 
 func TestRunOnce_DoesNotStartAWorkItemThatAlreadyHasARun(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that counts its runs, and G-1 already run once
 	f := newFixture(t, "")
 	count := filepath.Join(t.TempDir(), "count")
@@ -363,6 +373,8 @@ func TestRunOnce_DoesNotStartAWorkItemThatAlreadyHasARun(t *testing.T) {
 }
 
 func TestRunOnce_StoresTheResultsTokensOnTheRun(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that calls finish and prints the recorded stream with tool calls, whose result used 1200 input and
 	// 210 output tokens
 	f := newFixture(t, "")
@@ -381,6 +393,8 @@ func TestRunOnce_StoresTheResultsTokensOnTheRun(t *testing.T) {
 }
 
 func TestRunOnce_SkipsMalformedAndUnknownLinesAndEndsTheRunDone(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that calls finish and whose stream holds a non-JSON line, a cut-off line and unknown line types
 	// among the others
 	f := newFixture(t, "")
@@ -422,6 +436,8 @@ func entriesOfKind(t *testing.T, d store.WorkItemDetail, kind string) []map[stri
 }
 
 func TestRunOnce_EndsTheRunFailedWithTheErrorClaudePrintedWhenItExitsNonZero(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that prints a blank line and boom: bad credentials to stderr and exits 3
 	f := newFixture(t, "")
 	fakeClaude(t, f.runner, "echo >&2; echo 'boom: bad credentials' >&2; echo 'second line' >&2; exit 3")
@@ -447,6 +463,8 @@ func TestRunOnce_EndsTheRunFailedWithTheErrorClaudePrintedWhenItExitsNonZero(t *
 }
 
 func TestRunOnce_EndsTheRunFailed(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name   string
 		stream string
@@ -501,6 +519,8 @@ func alive(t *testing.T, pid string) bool {
 }
 
 func TestRunOnce_StopsAHangingClaudeAndItsChildrenAtTheTimeLimit(t *testing.T) {
+	t.Parallel()
+
 	// Given a station with a time limit of 1s and a claude that starts a child sleep and then sleeps itself
 	f := newFixture(t, "")
 	// The limit counts from before the worktree is added; on a loaded runner claude starts its child after ~330ms.
@@ -540,6 +560,8 @@ func TestRunOnce_StopsAHangingClaudeAndItsChildrenAtTheTimeLimit(t *testing.T) {
 }
 
 func TestRunOnce_LeavesTheRunRunningWhenShutDown(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that signals it started and then hangs
 	f := newFixture(t, "")
 	started := filepath.Join(t.TempDir(), "started")
@@ -588,6 +610,8 @@ func waitFor(t *testing.T, what string, done func() bool) {
 }
 
 func TestRun_RunsAtMostMaxWorkingClaudesAtOnceAndStartsTheNextWhenOneEnds(t *testing.T) {
+	t.Parallel()
+
 	// Given three work items, max_working 2, no tick within the test, and a claude that counts the claudes running
 	// beside it on start and waits for a release file
 	f := newFixture(t, "")
@@ -663,6 +687,8 @@ func TestRun_RunsAtMostMaxWorkingClaudesAtOnceAndStartsTheNextWhenOneEnds(t *tes
 }
 
 func TestRunOnce_PublishesEachStoredEntryAndTheEndStatusWithTheirSeq(t *testing.T) {
+	t.Parallel()
+
 	// Given work item G-1 with no run, a claude that prints the recorded successful stream and a subscriber to G-1
 	f := newFixture(t, "")
 	fakeClaude(t, f.runner, "")
@@ -702,6 +728,8 @@ func TestRunOnce_PublishesEachStoredEntryAndTheEndStatusWithTheirSeq(t *testing.
 }
 
 func TestRetry_PublishesRunningOnlyAfterTheFailedRunsEntryAndStatus(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that fails, a subscriber to G-1, and a store whose first end of a run stores it, then waits
 	stored, release := make(chan struct{}), make(chan struct{})
 	var first sync.Once
@@ -776,6 +804,8 @@ func failFirstClaude(t *testing.T, runner *run.Runner) {
 }
 
 func TestRetry_RunsAFailedWorkItemAgainAsANewRunThatEndsDone(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose first run failed, with a claude that fails only on its first call
 	f := newFixture(t, "")
 	failFirstClaude(t, f.runner)
@@ -807,6 +837,8 @@ func TestRetry_RunsAFailedWorkItemAgainAsANewRunThatEndsDone(t *testing.T) {
 }
 
 func TestRetry_PublishesTheRunningStatusAtAHigherSeq(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run failed, and a subscriber to G-1
 	f := newFixture(t, "")
 	fakeClaude(t, f.runner, "exit 1")
@@ -832,6 +864,8 @@ func TestRetry_PublishesTheRunningStatusAtAHigherSeq(t *testing.T) {
 }
 
 func TestRetry_RefusesAWorkItemWhoseLatestRunIsDoneAndStartsNothing(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run ended done
 	f := newFixture(t, "")
 	fakeClaude(t, f.runner, "")
@@ -877,6 +911,8 @@ func testdataPath(t *testing.T, name string) string {
 }
 
 func TestRunOnce_RefusesABranchOfItsNameThatItDidNotMakeWithoutStartingClaude(t *testing.T) {
+	t.Parallel()
+
 	// Given a clone that already has a branch the branch holding a commit its HEAD lacks, and a claude that counts
 	// its calls
 	f := newFixture(t, "")
@@ -907,6 +943,8 @@ func TestRunOnce_RefusesABranchOfItsNameThatItDidNotMakeWithoutStartingClaude(t 
 }
 
 func TestRetry_GoesOnFromTheCommitOfTheFailedRun(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose first run committed on its branch and then failed, with a claude that notes the commit it starts
 	// on when called again
 	f := newFixture(t, "")
@@ -947,6 +985,8 @@ func TestRetry_GoesOnFromTheCommitOfTheFailedRun(t *testing.T) {
 }
 
 func TestRunOnce_StoresAndPublishesOnlyTheFailureWhenClaudeExitsNonZeroAfterAResult(t *testing.T) {
+	t.Parallel()
+
 	// Given work item G-1, a subscriber to it and a claude that prints the successful stream, then exits 3
 	f := newFixture(t, "")
 	fakeClaudeScript(t, f.runner, "cat '"+testdataPath(t, "success.jsonl")+"'\nexit 3")
@@ -993,6 +1033,8 @@ func TestRunOnce_StoresAndPublishesOnlyTheFailureWhenClaudeExitsNonZeroAfterARes
 }
 
 func TestRunOnce_SkipsALineOverTheLimitAndKeepsTheResultAfterIt(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that prints a line of 11 MiB, then the recorded successful stream
 	f := newFixture(t, "")
 	fakeClaudeScript(t, f.runner, "finish_ok\nhead -c 11534336 /dev/zero | tr '\\0' a\necho\ncat '"+

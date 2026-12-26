@@ -63,6 +63,8 @@ func waitUntilGone(t *testing.T, pid int) bool {
 }
 
 func TestRunOnce_StopsAProcessInTheWorktreeThatLeftTheAgentsGroup(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that starts a sleep in its own session working in G-1's worktree, then finishes
 	f := newFixture(t, "")
 	worktree := filepath.Join(f.home, "worktrees", "G-1")
@@ -85,6 +87,8 @@ func TestRunOnce_StopsAProcessInTheWorktreeThatLeftTheAgentsGroup(t *testing.T) 
 }
 
 func TestRunOnce_LeavesAProcessInAFolderThatOnlySharesTheWorktreesNamePrefix(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that starts a sleep in its own session working in worktrees/G-10, beside G-1's worktree
 	f := newFixture(t, "")
 	sibling := filepath.Join(f.home, "worktrees", "G-10")
@@ -107,6 +111,8 @@ func TestRunOnce_LeavesAProcessInAFolderThatOnlySharesTheWorktreesNamePrefix(t *
 }
 
 func TestRunOnce_StopsAProcessInAWritingSpawnsCheckoutThatKeepsItsEdits(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, which spawns an implement agent that leaves label.txt uncommitted and starts a sleep in its
 	// own session working in its checkout
 	f := newFixture(t, "")

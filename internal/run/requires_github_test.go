@@ -47,6 +47,8 @@ func finishDoneOnce(t *testing.T, f fixture) toolAnswer {
 }
 
 func TestFinish_RefusesAnExitRequiringAnsweredThreadsWhileATrustedReviewersThreadIsOpen(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires answered threads, and alice's open thread on made.txt:1
 	f := newFixture(t, "")
 	githubRequiring(t, f, definition.Requires{ThreadsAnswered: true}, &mergeGitHub{threads: aliceThread})
@@ -64,6 +66,8 @@ func TestFinish_RefusesAnExitRequiringAnsweredThreadsWhileATrustedReviewersThrea
 }
 
 func TestFinish_LeavesThroughAnExitRequiringAnsweredThreadsWhenNoneIsOpen(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires answered threads, and a PR without threads
 	f := newFixture(t, "")
 	githubRequiring(t, f, definition.Requires{ThreadsAnswered: true}, &mergeGitHub{})
@@ -82,6 +86,8 @@ func TestFinish_LeavesThroughAnExitRequiringAnsweredThreadsWhenNoneIsOpen(t *tes
 }
 
 func TestFinish_RefusesAnExitRequiringAnsweredThreadsWhileTheTokensLoginIsUnknown(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires answered threads, a PR without threads, and the token's login unknown
 	f := newFixture(t, "")
 	githubRequiring(t, f, definition.Requires{ThreadsAnswered: true}, &mergeGitHub{})
@@ -100,6 +106,8 @@ func TestFinish_RefusesAnExitRequiringAnsweredThreadsWhileTheTokensLoginIsUnknow
 }
 
 func TestFinish_RefusesAnExitRequiringPassedChecksNamingTheFailedCheck(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires passed checks, with test failed on the head
 	f := newFixture(t, "")
 	githubRequiring(t, f, definition.Requires{ChecksPassed: true}, &mergeGitHub{checkRuns: [][]map[string]any{{
@@ -119,6 +127,8 @@ func TestFinish_RefusesAnExitRequiringPassedChecksNamingTheFailedCheck(t *testin
 }
 
 func TestFinish_RefusesToHoldForRunningChecksWhileThePushingWorktreeHasUncommittedChanges(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, which lists push_branch and whose done requires passed checks, with build running on the
 	// head, and an agent that leaves an uncommitted file before it finishes with done
 	f := newFixture(t, "")
@@ -147,6 +157,8 @@ func TestFinish_RefusesToHoldForRunningChecksWhileThePushingWorktreeHasUncommitt
 }
 
 func TestFinish_HoldsTheWorkItemWhileTheChecksAnExitRequiresStillRunThenRunsItsAgentAgain(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires passed checks, with build running on the head and later succeeding
 	f := newFixture(t, "")
 	gh := &mergeGitHub{checkRuns: [][]map[string]any{
@@ -181,6 +193,8 @@ func TestFinish_HoldsTheWorkItemWhileTheChecksAnExitRequiresStillRunThenRunsItsA
 }
 
 func TestCheckWaits_ARestartedRunnerEndsAHoldForTheChecksAnExitRequires(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at check by one runner while the checks its done requires ran, which then succeeded
 	f := newFixture(t, "")
 	gh := &mergeGitHub{checkRuns: [][]map[string]any{
@@ -216,6 +230,8 @@ func TestCheckWaits_ARestartedRunnerEndsAHoldForTheChecksAnExitRequires(t *testi
 }
 
 func TestFinish_RefusesWithoutHoldingWhenAnExitHasAnOpenThreadAndRunningChecks(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires answered threads and passed checks, with alice's open thread and build
 	// still running
 	f := newFixture(t, "")
@@ -237,6 +253,8 @@ func TestFinish_RefusesWithoutHoldingWhenAnExitHasAnOpenThreadAndRunningChecks(t
 }
 
 func TestFinish_RefusesAnExitWhoseGitHubReadFailsCountingNoConditionAsMet(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name     string
 		requires definition.Requires
@@ -270,6 +288,8 @@ func TestFinish_RefusesAnExitWhoseGitHubReadFailsCountingNoConditionAsMet(t *tes
 }
 
 func TestFinish_RefusesAnExitRequiringPassedChecksWithoutAGitHubClient(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires passed checks, and no GitHub client
 	f := newFixture(t, "")
 	githubRequiring(t, f, definition.Requires{ChecksPassed: true}, &mergeGitHub{})
@@ -285,6 +305,8 @@ func TestFinish_RefusesAnExitRequiringPassedChecksWithoutAGitHubClient(t *testin
 }
 
 func TestFinish_RefusesAnExitRequiringAnsweredThreadsWhileTheOpenThreadIsOnTheSecondPage(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires answered threads, a first page of 100 threads all resolved or answered,
 	// and alice's open thread on later.txt:7 on the second page
 	f := newFixture(t, "")
@@ -304,6 +326,8 @@ func TestFinish_RefusesAnExitRequiringAnsweredThreadsWhileTheOpenThreadIsOnTheSe
 }
 
 func TestFinish_RefusesAnExitRequiringAnsweredThreadsWhenTheSecondPageFails(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires answered threads, a first page of 100 threads all resolved or answered,
 	// and GitHub failing the second page
 	f := newFixture(t, "")

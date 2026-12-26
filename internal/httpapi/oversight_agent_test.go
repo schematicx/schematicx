@@ -17,12 +17,11 @@ import (
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
 
-// installClaude puts a fake claude first on PATH that runs script after fakeclaude's header.
-func installClaude(t *testing.T, script string) {
+// installClaude makes runner's claude a fake that runs script after fakeclaude's header.
+func installClaude(t *testing.T, runner *run.Runner, script string) {
 	t.Helper()
-	bin := t.TempDir()
-	fakeclaude.WriteExecutable(t, filepath.Join(bin, "claude"), "#!/bin/sh\n"+fakeclaude.Header(t)+script+"\n")
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	runner.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
+	fakeclaude.WriteExecutable(t, runner.ClaudeCommand, "#!/bin/sh\n"+fakeclaude.Header(t)+script+"\n")
 }
 
 // newOversightRunServer serves gizmo's G-1 at implement, whose agent may ask the person, through a runner set up to
@@ -67,6 +66,8 @@ func historyTexts(t *testing.T, f fixture) []string {
 }
 
 func TestReplyTool_ResumesTheWaitingAgentWithTheTextAndRecordsIt(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose agent implement 1 asked the person, a claude that records the prompt it resumes with, and a
 	// connection named "My laptop" given reply
 	c, runner := newOversightRunServer(t)
@@ -75,7 +76,7 @@ func TestReplyTool_ResumesTheWaitingAgentWithTheTextAndRecordsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	promptFile := filepath.Join(t.TempDir(), "prompt")
-	installClaude(t, "if [ -z \"$resume\" ]; then sed -n 1p '"+stream+"'; "+
+	installClaude(t, runner, "if [ -z \"$resume\" ]; then sed -n 1p '"+stream+"'; "+
 		"tool ask_person '{\"question\":\"Which label?\"}'; sed -n 3p '"+stream+"'; exit 0; fi\n"+
 		"printf '%s' \"$prompt\" > '"+promptFile+"'\nfinish_ok\ncat '"+stream+"'")
 	runOnce(t, runner)
@@ -140,13 +141,15 @@ func TestReplyTool_RefusesAnAgentThatIsNotWaitingAndRecordsNothing(t *testing.T)
 }
 
 func TestStopRunTool_EndsTheRunningRunAsFailedRemovesItsWorktreeAndLetsItBeRetried(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose agent is running in its worktree, and a connection named "My laptop" given stop_run and retry
 	c, runner := newOversightRunServer(t)
 	started := filepath.Join(t.TempDir(), "started")
 	if out, err := exec.CommandContext(t.Context(), "mkfifo", started).CombinedOutput(); err != nil {
 		t.Fatalf("mkfifo: %v\n%s", err, out)
 	}
-	installClaude(t, "echo started > '"+started+"'\nexec sleep 60")
+	installClaude(t, runner, "echo started > '"+started+"'\nexec sleep 60")
 	token := c.connectWith([]string{"stop_run", "retry"})
 	ran := make(chan error, 1)
 	go func() { ran <- runner.RunOnce(t.Context()) }()
@@ -182,13 +185,15 @@ func TestStopRunTool_EndsTheRunningRunAsFailedRemovesItsWorktreeAndLetsItBeRetri
 }
 
 func TestStopRunTool_RefusesARunThatFinishedBeforeItsProcessExitedAndRecordsNothing(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose agent has called finish and is still running, and a connection given stop_run
 	c, runner := newOversightRunServer(t)
 	started := filepath.Join(t.TempDir(), "started")
 	if out, err := exec.CommandContext(t.Context(), "mkfifo", started).CombinedOutput(); err != nil {
 		t.Fatalf("mkfifo: %v\n%s", err, out)
 	}
-	installClaude(t, "finish_ok\necho started > '"+started+"'\nexec sleep 60")
+	installClaude(t, runner, "finish_ok\necho started > '"+started+"'\nexec sleep 60")
 	token := c.connectWith([]string{"stop_run"})
 	ran := make(chan error, 1)
 	go func() { ran <- runner.RunOnce(t.Context()) }()

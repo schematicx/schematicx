@@ -29,7 +29,7 @@ func (g fakeIssues) Issue(context.Context, string, int) (github.Issue, error) { 
 
 // failFirstClaudeRecording puts a claude on PATH that fails its first call and finishes every later one, and returns
 // the file each call writes its prompt to.
-func failFirstClaudeRecording(t *testing.T) (promptFile string) {
+func failFirstClaudeRecording(t *testing.T, runner *run.Runner) (promptFile string) {
 	t.Helper()
 	stream, err := filepath.Abs(filepath.Join("..", "run", "testdata", "success.jsonl"))
 	if err != nil {
@@ -37,13 +37,12 @@ func failFirstClaudeRecording(t *testing.T) (promptFile string) {
 	}
 	dir := t.TempDir()
 	calls, promptFile := filepath.Join(dir, "calls"), filepath.Join(dir, "prompt")
-	bin := t.TempDir()
 	script := "#!/bin/sh\n" + fakeclaude.Header(t) + "echo call >> '" + calls + "'\n" +
 		"printf '%s' \"$prompt\" > '" + promptFile + "'\n" +
 		"if [ \"$(wc -l < '" + calls + "')\" -eq 1 ]; then echo 'first call fails' >&2; exit 1; fi\n" +
 		"finish_ok\ncat '" + stream + "'\n"
-	fakeclaude.WriteExecutable(t, filepath.Join(bin, "claude"), script)
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	runner.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
+	fakeclaude.WriteExecutable(t, runner.ClaudeCommand, script)
 	return promptFile
 }
 
@@ -56,7 +55,7 @@ func newFailedRunServer(t *testing.T) (c oauthClient, runner *run.Runner, prompt
 	}})
 	f := newServerWith(t, workItems)
 	runner, _ = newStreamRunner(t, f)
-	promptFile = failFirstClaudeRecording(t)
+	promptFile = failFirstClaudeRecording(t, runner)
 	if err := runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("first RunOnce: %v", err)
 	}
@@ -82,6 +81,8 @@ func latestRunStatus(t *testing.T, f fixture) run.Status {
 }
 
 func TestRetryTool_RecordsOneHistoryEntryWithTheConnectionsNameAndReason(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run failed, and a connection named "My laptop" given retry
 	c, _, _ := newFailedRunServer(t)
 	token := c.connectWith([]string{"retry"})
@@ -107,6 +108,8 @@ func TestRetryTool_RecordsOneHistoryEntryWithTheConnectionsNameAndReason(t *test
 }
 
 func TestRetryTool_GivesTheNoteToTheNextRunsAgent(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run failed, and a connection given retry
 	c, runner, promptFile := newFailedRunServer(t)
 	token := c.connectWith([]string{"retry"})
@@ -266,6 +269,8 @@ func TestReadTools_RecordNoHistory(t *testing.T) {
 }
 
 func TestGetWorkItemTool_AnswersTheWorkItemsHistory(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 retried by the connection "My laptop", which is also given get_work_item
 	c, _, _ := newFailedRunServer(t)
 	token := c.connectWith([]string{"retry", "get_work_item"})

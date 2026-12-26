@@ -51,6 +51,8 @@ func labelled(sub map[string]any, labels ...string) {
 }
 
 func TestListSubissues_AnswersEachSubIssuesProgressInGitHubsOrder(t *testing.T) {
+	t.Parallel()
+
 	// Given issue #7 with #8 labelled factory:subissue-done, #9 closed without it and #10 open
 	gh := newSubIssuesGitHub("Add the label", "Style the button", "Test <the> button")
 	labelled(gh.subs[0], "factory:subissue-done")
@@ -68,6 +70,8 @@ func TestListSubissues_AnswersEachSubIssuesProgressInGitHubsOrder(t *testing.T) 
 }
 
 func TestListSubissues_CountsASubtaskTrailerOnTheBranchAsMerged(t *testing.T) {
+	t.Parallel()
+
 	// Given issue #7 with open sub-issues #8 and #9, none labelled
 	gh := newSubIssuesGitHub("Add the label", "Style the button")
 	f := buildFixture(t, gh, "")
@@ -83,6 +87,8 @@ func TestListSubissues_CountsASubtaskTrailerOnTheBranchAsMerged(t *testing.T) {
 }
 
 func TestListSubissues_CountsTheFactorysOwnDoneLabelInsteadOfTheDefault(t *testing.T) {
+	t.Parallel()
+
 	// Given a factory whose subissue_done_label is done-x, and #8 labelled done-x, #9 labelled factory:subissue-done
 	gh := newSubIssuesGitHub("Add the label", "Style the button")
 	labelled(gh.subs[0], "done-x")
@@ -100,6 +106,8 @@ func TestListSubissues_CountsTheFactorysOwnDoneLabelInsteadOfTheDefault(t *testi
 }
 
 func TestListSubissues_TellsTheAgentToBuildItselfWhenThereAreNone(t *testing.T) {
+	t.Parallel()
+
 	// Given issue #7 with no sub-issues
 	f := buildFixture(t, newSubIssuesGitHub(), "")
 
@@ -114,6 +122,8 @@ func TestListSubissues_TellsTheAgentToBuildItselfWhenThereAreNone(t *testing.T) 
 }
 
 func TestListSubissues_IsAnErrorWhenTheIssueHasMoreThanOnePageOfSubIssues(t *testing.T) {
+	t.Parallel()
+
 	// Given issue #7 whose sub-issues go on to a next page
 	gh := newSubIssuesGitHub("Add the label")
 	gh.link = `<http://x/repos/acme/widgets/issues/7/sub_issues?page=2>; rel="next"`
@@ -129,6 +139,8 @@ func TestListSubissues_IsAnErrorWhenTheIssueHasMoreThanOnePageOfSubIssues(t *tes
 }
 
 func TestListSubissues_RefusesAnyArgument(t *testing.T) {
+	t.Parallel()
+
 	// Given issue #7 with one sub-issue
 	f := buildFixture(t, newSubIssuesGitHub("Add the label"), "")
 
@@ -142,6 +154,8 @@ func TestListSubissues_RefusesAnyArgument(t *testing.T) {
 }
 
 func TestListSubissues_AnswersThatAWorkItemWithoutAnIssueHasNone(t *testing.T) {
+	t.Parallel()
+
 	// Given a work item whose issue number is 0
 	f := buildFixture(t, newSubIssuesGitHub("Add the label"), "")
 	db, err := sql.Open("sqlite", f.dbPath)

@@ -101,6 +101,8 @@ func assertClosedOut(t *testing.T, gh *subIssuesGitHub, labels *fakeLabeler) {
 }
 
 func TestFinish_RefusesLeavingTheMergeStationForEndWhileThePRIsOpen(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at implement, the merge station, which leads to end, with its PR #5 open
 	f := mergePRFixture(t, &mergeGitHub{pull: mergePull(branch, "open", false)}, "acme/widgets")
 	withoutExitConditions(f)
@@ -120,6 +122,8 @@ func TestFinish_RefusesLeavingTheMergeStationForEndWhileThePRIsOpen(t *testing.T
 }
 
 func TestFinish_LeavesTheMergeStationForEndOnceThePRIsMerged(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at implement, the merge station, which leads to end, with its PR #5 merged
 	f := mergePRFixture(t, &mergeGitHub{pull: mergePull(branch, "closed", true)}, "acme/widgets")
 	withoutExitConditions(f)
@@ -139,6 +143,8 @@ func TestFinish_LeavesTheMergeStationForEndOnceThePRIsMerged(t *testing.T) {
 }
 
 func TestFinish_LeavesAStationThatIsNotTheMergeStationForEndWithThePROpen(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at docs, which leads to end, in a factory whose merge station is implement, with its PR #5 open
 	f := mergePRFixture(t, &mergeGitHub{pull: mergePull(branch, "open", false)}, "acme/widgets")
 	withStations(t, f, f.runner.Definition.Current().Factories[0].Stations[0],
@@ -160,6 +166,8 @@ func TestFinish_LeavesAStationThatIsNotTheMergeStationForEndWithThePROpen(t *tes
 }
 
 func TestRunOnce_ClosesTheIssueAndItsOpenSubIssuesOnceMergePRMergedAndFinishReachedEnd(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at implement with its reviewed open PR #5 in a repo the factory merges without approval, and issue #7
 	// with an open sub-issue #8 and a closed one #9
 	f, _ := mergeApprovalFixture(t, mergesWithoutReview, nil, "")
@@ -174,6 +182,8 @@ func TestRunOnce_ClosesTheIssueAndItsOpenSubIssuesOnceMergePRMergedAndFinishReac
 }
 
 func TestCheckWaits_ClosesOutAWorkItemHeldForRepoYAMLOnceAPersonMergesIt(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement because its PR #5 changes repo.yaml, its issue #7 with an open sub-issue #8 and a
 	// closed one #9, and the PR then merged by a person
 	f, pulls := mergeApprovalFixture(t, mergesWithoutReview, nil, "")
@@ -191,6 +201,8 @@ func TestCheckWaits_ClosesOutAWorkItemHeldForRepoYAMLOnceAPersonMergesIt(t *test
 }
 
 func TestCheckWaits_ClosesOutAWorkItemHeldForApprovalOnceAPersonMergesItAndTheStationFinishes(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement for a person's approval of PR #5, its issue #7 with an open sub-issue #8 and a
 	// closed one #9, and the PR then merged by a person
 	f, pulls := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
@@ -208,6 +220,8 @@ func TestCheckWaits_ClosesOutAWorkItemHeldForApprovalOnceAPersonMergesItAndTheSt
 }
 
 func TestFinish_RefusesLeavingTheMergeStationForEndWithoutAPR(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at implement, the merge station, which leads to end, with no PR
 	f := mergePRFixture(t, &mergeGitHub{}, "acme/widgets")
 	withoutExitConditions(f)
@@ -234,6 +248,8 @@ func TestFinish_RefusesLeavingTheMergeStationForEndWithoutAPR(t *testing.T) {
 }
 
 func TestRunOnce_ClosesAnOpenSubIssueInAnotherRepoInItsOwnRepo(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at implement with its reviewed open PR #5 in a repo the factory merges without approval, and issue #7
 	// with an open sub-issue #8 that lives in acme/other
 	f, _ := mergeApprovalFixture(t, mergesWithoutReview, nil, "")
@@ -254,6 +270,8 @@ func TestRunOnce_ClosesAnOpenSubIssueInAnotherRepoInItsOwnRepo(t *testing.T) {
 }
 
 func TestRunOnce_ClosesOutAWorkItemThatReachesEndThroughAStationAfterTheMerge(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at implement, the merge station, which leads to verify and verify to end, with its reviewed open PR #5
 	// in a repo the factory merges without approval, and issue #7 with an open sub-issue #8 and a closed one #9
 	f, _ := mergeApprovalFixture(t, mergesWithoutReview, nil, "")
@@ -274,6 +292,8 @@ func TestRunOnce_ClosesOutAWorkItemThatReachesEndThroughAStationAfterTheMerge(t 
 }
 
 func TestRunOnce_DoesNotCloseOutAWorkItemThatReachesEndWithItsPROpen(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at implement, the merge station, which leads to verify and verify to end, with its PR #5 open, and
 	// issue #7 with an open sub-issue #8
 	f := mergePRFixture(t, &mergeGitHub{pull: mergePull(branch, "open", false)}, "acme/widgets")

@@ -108,6 +108,8 @@ func assertAtApprove(t *testing.T, f fixture) {
 }
 
 func TestCheckWaits_StaysAtAPersonApprovalStationWithoutATrustedApprovalOfTheHead(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name    string
 		reviews [][3]string
@@ -139,6 +141,8 @@ func TestCheckWaits_StaysAtAPersonApprovalStationWithoutATrustedApprovalOfTheHea
 }
 
 func TestCheckWaits_MovesFromAPersonApprovalStationWithTheApprovedEventOnATrustedApprovalOfTheHead(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 waiting at approve after a pass with no reviews, then alice's approval of head abc123, and a subscriber
 	gh := &approvalGitHub{}
 	f := approvalFixture(t, gh)
@@ -171,6 +175,8 @@ func TestCheckWaits_MovesFromAPersonApprovalStationWithTheApprovedEventOnATruste
 }
 
 func TestCheckWaits_MovesFromAPersonApprovalStationWhenThePRIsMergedByHand(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 waiting at approve, with PR #12 merged without any review
 	gh := &approvalGitHub{}
 	f := approvalFixture(t, gh)
@@ -186,6 +192,8 @@ func TestCheckWaits_MovesFromAPersonApprovalStationWhenThePRIsMergedByHand(t *te
 }
 
 func TestCheckWaits_KeepsAnAgentStationsApprovalWaitWithAForwardExitWhenATrustedPersonRequestsChanges(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with PR #12 held at approve, an agent station that waits for person_approval and leads to deploy, and
 	// alice then requesting changes at head abc123
 	gh := &approvalGitHub{state: "open"}
@@ -226,6 +234,8 @@ var approvalHolds = map[string]func(t *testing.T, gh *approvalGitHub) fixture{
 }
 
 func TestCheckWaits_KeepsAnApprovalWaitPastTheMergeStationWhenThePRConflictsWithItsBase(t *testing.T) {
+	t.Parallel()
+
 	for name, setUp := range approvalHolds {
 		t.Run(name, func(t *testing.T) {
 			// Given G-1 with PR #12 held at approve for person_approval by the case's station, which leads to deploy,
@@ -250,6 +260,8 @@ func TestCheckWaits_KeepsAnApprovalWaitPastTheMergeStationWhenThePRConflictsWith
 }
 
 func TestCheckWaits_KeepsAnApprovalWaitPastTheMergeStationWhenATrustedReviewerOpensAThread(t *testing.T) {
+	t.Parallel()
+
 	for name, setUp := range approvalHolds {
 		t.Run(name, func(t *testing.T) {
 			// Given G-1 with PR #12 held at approve for person_approval by the case's station, which leads to deploy,
@@ -271,6 +283,8 @@ func TestCheckWaits_KeepsAnApprovalWaitPastTheMergeStationWhenATrustedReviewerOp
 }
 
 func TestCheckWaits_KeepsAnApprovalWaitStationWaitingOnTheTokensOwnApprovalWhileItsLoginIsUnknown(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with PR #12 held at the wait station approve, which leads to deploy, a trust listing factory-bot whose
 	// token's login cannot be read, and factory-bot then approving head abc123
 	gh := &approvalGitHub{state: "open"}

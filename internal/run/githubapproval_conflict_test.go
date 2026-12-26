@@ -40,6 +40,8 @@ const finishToBuildsNext = `finish '{"summary":"Built it.","short":"built it"}'`
 var conflictAt = map[string]any{"event": "conflict", "pr": 5.0, "at": now.UTC().Format(time.RFC3339)}
 
 func TestCheckWaits_EndsAHoldForAnOutsideReviewersApprovalAsConflictAndRunsTheStationsAgentAgain(t *testing.T) {
+	t.Parallel()
+
 	tests := map[string]map[string]any{
 		"not mergeable":           conflictingPull(false, "dirty"),
 		"a dirty mergeable state": conflictingPull(nil, "dirty"),
@@ -81,6 +83,8 @@ func TestCheckWaits_EndsAHoldForAnOutsideReviewersApprovalAsConflictAndRunsTheSt
 }
 
 func TestCheckWaits_EndsAHoldForAnOutsideReviewersApprovalAsConflictWhateverItsReviewsSay(t *testing.T) {
+	t.Parallel()
+
 	tests := map[string]func(gh *mergeGitHub){
 		"coderabbit approved the head": func(gh *mergeGitHub) {
 			gh.setReviews(ghReview(coderabbitLogin, "APPROVED", "abc"))
@@ -113,6 +117,8 @@ func TestCheckWaits_EndsAHoldForAnOutsideReviewersApprovalAsConflictWhateverItsR
 }
 
 func TestCheckWaits_KeepsAHoldForApprovalsOnGitHubWhileMergeabilityIsUnknownAndEndsItAsConflictOnceItIsNot(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at check for coderabbit's approval, and its PR #5 then of unknown mergeability
 	f := newFixture(t, "")
 	gh := &mergeGitHub{}
@@ -140,6 +146,8 @@ func TestCheckWaits_KeepsAHoldForApprovalsOnGitHubWhileMergeabilityIsUnknownAndE
 }
 
 func TestRunOnce_TellsTheAgentAfterAnApprovalsHoldEndedByAConflictAboutTheConflict(t *testing.T) {
+	t.Parallel()
+
 	tests := map[string]struct {
 		end      func(gh *mergeGitHub)
 		mentions bool
@@ -184,6 +192,8 @@ func TestRunOnce_TellsTheAgentAfterAnApprovalsHoldEndedByAConflictAboutTheConfli
 }
 
 func TestFinish_RefusesAnExitRequiringAnOutsideReviewersApprovalWhileThePRConflictsWithItsBase(t *testing.T) {
+	t.Parallel()
+
 	tests := map[string]map[string]any{
 		"not mergeable":           conflictingPull(false, "dirty"),
 		"a dirty mergeable state": conflictingPull(nil, "dirty"),
@@ -211,6 +221,8 @@ func TestFinish_RefusesAnExitRequiringAnOutsideReviewersApprovalWhileThePRConfli
 }
 
 func TestFinish_HoldsAnExitRequiringAnOutsideReviewersApprovalWhileThePRsMergeabilityIsUnknown(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires coderabbit's approval, which is missing, and PR #5 of unknown mergeability
 	f := newFixture(t, "")
 	gh := &mergeGitHub{}
@@ -225,6 +237,8 @@ func TestFinish_HoldsAnExitRequiringAnOutsideReviewersApprovalWhileThePRsMergeab
 }
 
 func TestFinish_RefusesTheSameExitAfterAConflictEndedAnApprovalsHoldSoNoSecondHoldStarts(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at check for coderabbit's approval its done requires, and the hold ended by PR #5 conflicting
 	f := newFixture(t, "")
 	gh := &mergeGitHub{}
@@ -258,6 +272,8 @@ func TestFinish_RefusesTheSameExitAfterAConflictEndedAnApprovalsHoldSoNoSecondHo
 }
 
 func TestRetry_TellsTheRetriedAgentAfterAnApprovalsHoldEndedByAConflictAboutTheConflict(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at check for coderabbit's approval, the hold ended by PR #5 conflicting, and the next agent failed
 	f := newFixture(t, "")
 	gh := &mergeGitHub{}
@@ -291,6 +307,8 @@ func TestRetry_TellsTheRetriedAgentAfterAnApprovalsHoldEndedByAConflictAboutTheC
 }
 
 func TestFinish_LeavesThroughAnExitWhoseOutsideReviewerApprovedWhileThePRConflictsWithItsBase(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires coderabbit's approval, given on PR #5's head, and PR #5 conflicting
 	f := newFixture(t, "")
 	gh := &mergeGitHub{}
@@ -309,6 +327,8 @@ func TestFinish_LeavesThroughAnExitWhoseOutsideReviewerApprovedWhileThePRConflic
 }
 
 func TestCheckWaits_MovesFromAPersonApprovalWaitStationWhosePersonApprovedWhileThePRConflictsWithItsBase(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 waiting at approve, whose exit requires a person's approval, alice's approval of the head, and PR #12
 	// conflicting with its base
 	gh := &approvalGitHub{}
@@ -329,6 +349,8 @@ func TestCheckWaits_MovesFromAPersonApprovalWaitStationWhosePersonApprovedWhileT
 }
 
 func TestRetry_TellsTheRetriedAgentAboutTheConflictAfterItsRunHeldForAReplyAndItsResumeFailed(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, which waits for person_reply, held for coderabbit's approval its done requires, the hold
 	// ended by PR #5 conflicting, the next agent held for a reply after leaving through other, resumed by alice's
 	// reply, and failed there
@@ -373,6 +395,8 @@ func TestRetry_TellsTheRetriedAgentAboutTheConflictAfterItsRunHeldForAReplyAndIt
 }
 
 func TestFinish_HoldsForRunningChecksAnExitRequiringThemAndAnOutsideReviewersApprovalWhileThePRConflicts(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires passed checks and coderabbit's approval, which is missing, build running
 	// on the head, and PR #5 conflicting
 	f := newFixture(t, "")

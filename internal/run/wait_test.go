@@ -132,6 +132,8 @@ func assertHeld(t *testing.T, f fixture) {
 }
 
 func TestRunOnce_HoldsTheWorkItemAtAPRMergedStationWhenItsAgentFinishes(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with PR #12 at review, which waits for pr_merged, a claude that finishes, a labeler and a subscriber
 	f, _ := waitFixture(t, &prGitHub{}, true)
 	labels := &fakeLabeler{}
@@ -164,6 +166,8 @@ func TestRunOnce_HoldsTheWorkItemAtAPRMergedStationWhenItsAgentFinishes(t *testi
 }
 
 func TestCheckWaits_KeepsWaitingWhileThePRIsOpen(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at review and its PR #12 open
 	f, _ := waitFixture(t, &prGitHub{}, true)
 	finishHeld(t, f)
@@ -176,6 +180,8 @@ func TestCheckWaits_KeepsWaitingWhileThePRIsOpen(t *testing.T) {
 }
 
 func TestCheckWaits_RecordsThePRsTitleAndChangedLinesAsGitHubGivesThem(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at review and its PR #12 open, titled Label the button, after a push to 220 added lines
 	f, _ := waitFixture(t, &prGitHub{additions: 220}, true)
 	finishHeld(t, f)
@@ -192,6 +198,8 @@ func TestCheckWaits_RecordsThePRsTitleAndChangedLinesAsGitHubGivesThem(t *testin
 }
 
 func TestCheckWaits_PublishesTheMergedEventThenMovesToTheExitWithAQueuedRun(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at review after a pass that saw PR #12 open, then PR #12 merged, a labeler and a subscriber
 	gh := &prGitHub{}
 	f, _ := waitFixture(t, gh, true)
@@ -236,6 +244,8 @@ func TestCheckWaits_PublishesTheMergedEventThenMovesToTheExitWithAQueuedRun(t *t
 }
 
 func TestCheckWaits_KeepsWaitingOnAPRClosedWithoutMergingAndLogsEachPass(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at review and its PR #12 closed without merging
 	gh := &prGitHub{}
 	f, logs := waitFixture(t, gh, true)
@@ -258,6 +268,8 @@ func TestCheckWaits_KeepsWaitingOnAPRClosedWithoutMergingAndLogsEachPass(t *test
 }
 
 func TestCheckWaits_KeepsWaitingWhenGitHubFailsAndSettlesOnTheNextPass(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at review, its PR #12 merged, and GitHub answering 500
 	gh := &prGitHub{}
 	f, logs := waitFixture(t, gh, true)
@@ -280,6 +292,8 @@ func TestCheckWaits_KeepsWaitingWhenGitHubFailsAndSettlesOnTheNextPass(t *testin
 }
 
 func TestCheckWaits_ARestartedRunnerSettlesAWaitStoredBeforeTheRestart(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at review by one runner, and its PR #12 merged
 	gh := &prGitHub{}
 	f, _ := waitFixture(t, gh, true)
@@ -312,6 +326,8 @@ func TestCheckWaits_ARestartedRunnerSettlesAWaitStoredBeforeTheRestart(t *testin
 }
 
 func TestFinish_RefusesToLeaveAPRMergedStationWhenTheWorkItemHasNoPR(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 without a PR at review, which waits for pr_merged, and a claude that calls finish, then gives up
 	f, _ := waitFixture(t, &prGitHub{}, false)
 	out := filepath.Join(t.TempDir(), "answer")
@@ -334,6 +350,8 @@ func TestFinish_RefusesToLeaveAPRMergedStationWhenTheWorkItemHasNoPR(t *testing.
 }
 
 func TestRunOnce_AnExitBackToAPRMergedStationMovesAtOnce(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with PR #12 at review, which waits for pr_merged and whose outcome again leads back to review and
 	// done to end, and a claude that finishes with again, then with done
 	f := newFixture(t, "")
@@ -362,6 +380,8 @@ func TestRunOnce_AnExitBackToAPRMergedStationMovesAtOnce(t *testing.T) {
 }
 
 func TestCheckWaits_KeepsAWaitThatIsOverHeldWhilePausedAndSettlesItAfterResume(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at review, its PR #12 merged, and the runner paused
 	gh := &prGitHub{}
 	f, _ := waitFixture(t, gh, true)
@@ -390,6 +410,8 @@ func TestCheckWaits_KeepsAWaitThatIsOverHeldWhilePausedAndSettlesItAfterResume(t
 }
 
 func TestCheckWaits_KeepsAWaitHeldWhenThePauseComesDuringItsPRRead(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at review, its PR #12 merged, and a GitHub that pauses the runner while it answers the PR read
 	gh := &prGitHub{}
 	f, _ := waitFixture(t, gh, true)

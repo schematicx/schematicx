@@ -38,6 +38,8 @@ func askingClaude(t *testing.T, runner *run.Runner, script string) {
 }
 
 func TestAskPerson_ParksTheRunAsWaitingAndFreesItsSlotForTheNextWorkItem(t *testing.T) {
+	t.Parallel()
+
 	// Given max_working 1, work items G-1 and G-2 at a station listing ask_person, and a claude that counts its calls,
 	// prints its init line and asks the person
 	f := newFixture(t, "")
@@ -89,6 +91,8 @@ func TestAskPerson_ParksTheRunAsWaitingAndFreesItsSlotForTheNextWorkItem(t *test
 }
 
 func TestAskPerson_KeepsTheWorktreeOfTheWaitingRun(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing ask_person and a claude that leaves a file in its worktree and asks the person
 	f := newFixture(t, "")
 	withAskPerson(f)
@@ -107,6 +111,8 @@ func TestAskPerson_KeepsTheWorktreeOfTheWaitingRun(t *testing.T) {
 }
 
 func TestAskPerson_RefusesABlankQuestionAndLeavesTheRunRunning(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing ask_person and a claude that asks a blank question, then calls finish
 	f := newFixture(t, "")
 	withAskPerson(f)
@@ -129,6 +135,8 @@ func TestAskPerson_RefusesABlankQuestionAndLeavesTheRunRunning(t *testing.T) {
 }
 
 func TestAskPerson_CutsAQuestionOver4000CharactersThere(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing ask_person and a claude that asks a question of 5,000 characters
 	f := newFixture(t, "")
 	withAskPerson(f)
@@ -162,6 +170,8 @@ func waitForFile(path string) error {
 }
 
 func TestAskPerson_ASecondAskInTheSameTurnAnswersThatTheAgentAlreadyAsked(t *testing.T) {
+	t.Parallel()
+
 	// Given a store that parks a run only once a second ask has answered, and a claude that asks, then asks again
 	// while the first ask is parking the run
 	dir := t.TempDir()
@@ -198,6 +208,8 @@ func TestAskPerson_ASecondAskInTheSameTurnAnswersThatTheAgentAlreadyAsked(t *tes
 }
 
 func TestAskPerson_AnAskAfterTheFirstHasParkedTheRunAnswersThatTheAgentAlreadyAsked(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing ask_person and a claude that asks, and once that ask has answered asks again
 	f := newFixture(t, "")
 	withAskPerson(f)
@@ -221,6 +233,8 @@ func TestAskPerson_AnAskAfterTheFirstHasParkedTheRunAnswersThatTheAgentAlreadyAs
 }
 
 func TestAskPerson_AnotherToolCalledInTheTurnAfterTheAskAnswersThatTheRunHasEnded(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing ask_person and a claude that asks, and once that ask has answered calls finish
 	f := newFixture(t, "")
 	withAskPerson(f)
@@ -244,6 +258,8 @@ func TestAskPerson_AnotherToolCalledInTheTurnAfterTheAskAnswersThatTheRunHasEnde
 }
 
 func TestAskPerson_TheTokenOfAWaitingRunAnswers404(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing ask_person and a claude that notes its MCP config and asks the person, run to its end
 	f := newFixture(t, "")
 	withAskPerson(f)
@@ -276,6 +292,8 @@ func TestAskPerson_TheTokenOfAWaitingRunAnswers404(t *testing.T) {
 }
 
 func TestAskPerson_RefusesWhenTheWorkItemHasMovedOffTheRunsStationAndParksNothing(t *testing.T) {
+	t.Parallel()
+
 	// Given stations implement and review that list ask_person, a store that moves G-1 to review as its run starts,
 	// and a claude that asks the person
 	var dbPath string
@@ -318,6 +336,8 @@ func TestAskPerson_RefusesWhenTheWorkItemHasMovedOffTheRunsStationAndParksNothin
 }
 
 func TestRunOnce_RunsAStationThatListsAskPerson(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing ask_person and a claude that calls finish
 	f := newFixture(t, "")
 	withAskPerson(f)
@@ -335,6 +355,8 @@ func TestRunOnce_RunsAStationThatListsAskPerson(t *testing.T) {
 }
 
 func TestActiveRuns_KeepsARunParkedByAskPersonUntilItsClaudeExits(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing ask_person, and a claude that asks the person and then waits at a gate before it exits
 	f := newFixture(t, "")
 	withAskPerson(f)

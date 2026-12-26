@@ -128,6 +128,8 @@ func TestMergePR_RefusesAHeadWithAFailedCheck(t *testing.T) {
 }
 
 func TestMergePR_HoldsTheWorkItemAtOnceWhileChecksStillRun(t *testing.T) {
+	t.Parallel()
+
 	// Given a check run and a commit status that still run, and one check run that succeeded
 	gh := &mergeGitHub{
 		checkRuns: [][]map[string]any{{checkRun("build", "queued", ""), checkRun("lint", "completed", "success")}},
@@ -160,6 +162,8 @@ func TestMergePR_HoldsTheWorkItemAtOnceWhileChecksStillRun(t *testing.T) {
 }
 
 func TestCheckWaits_MergesAWorkItemHeldForRunningChecksOnceTheyPass(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement while its build check ran, and the check then succeeding
 	gh := &mergeGitHub{checkRuns: [][]map[string]any{
 		{checkRun("build", "in_progress", "")},
@@ -187,6 +191,8 @@ func TestCheckWaits_MergesAWorkItemHeldForRunningChecksOnceTheyPass(t *testing.T
 }
 
 func TestCheckWaits_BringsAWorkItemHeldForRunningChecksBackToItsStationAtMaxVisitsOnceTheyPass(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement, whose max_visits is 1, while its build check ran, and the check then succeeding
 	gh := &mergeGitHub{checkRuns: [][]map[string]any{
 		{checkRun("build", "in_progress", "")},
@@ -217,6 +223,8 @@ func TestCheckWaits_BringsAWorkItemHeldForRunningChecksBackToItsStationAtMaxVisi
 }
 
 func TestCheckWaits_KeepsAWorkItemHeldWhileItsChecksStillRun(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement while its build check runs, and the check still running
 	gh := &mergeGitHub{checkRuns: [][]map[string]any{{checkRun("build", "in_progress", "")}}}
 	f := queuedChecksFixture(t, gh)
@@ -236,6 +244,8 @@ func TestCheckWaits_KeepsAWorkItemHeldWhileItsChecksStillRun(t *testing.T) {
 }
 
 func TestCheckWaits_BringsAWorkItemWhoseCheckFailedWhileHeldBackToMergeWhichRefusesIt(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name  string
 		check string
@@ -299,6 +309,8 @@ func TestMergePR_MergesAHeadWithNoChecksAtAll(t *testing.T) {
 }
 
 func TestCheckWaits_BringsAWorkItemHeldForRunningChecksBackToMergeOnceItsPRIsClosed(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement while its build check runs, and a person then closing PR #5 without merging
 	gh := &mergeGitHub{checkRuns: [][]map[string]any{{checkRun("build", "in_progress", "")}}}
 	f := queuedChecksFixture(t, gh)
@@ -321,6 +333,8 @@ func TestCheckWaits_BringsAWorkItemHeldForRunningChecksBackToMergeOnceItsPRIsClo
 }
 
 func TestCheckWaits_HandsTheMergeAgentAfterACheckHoldTheSummaryTheHeldAgentGot(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 reviewed with the summary "Reviewed.", then held at implement while its build check ran, and the check
 	// then succeeding
 	gh := &mergeGitHub{checkRuns: [][]map[string]any{
@@ -345,6 +359,8 @@ func TestCheckWaits_HandsTheMergeAgentAfterACheckHoldTheSummaryTheHeldAgentGot(t
 }
 
 func TestCheckWaits_RecordsAPRClosedDuringACheckHoldAsClosedRatherThanAsFinishedChecks(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement while its build check runs, and a person then closing PR #5 without merging
 	gh := &mergeGitHub{checkRuns: [][]map[string]any{{checkRun("build", "in_progress", "")}}}
 	f := queuedChecksFixture(t, gh)
@@ -430,6 +446,8 @@ func TestMergePR_TellsASpawnedRunThatNothingHoldsItWhileChecksStillRun(t *testin
 }
 
 func TestCheckWaits_BringsAHeldWorkItemBackToItsStationWhenItsSkipLeadsToAStationAtMaxVisits(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement, whose max_visits is 1 and whose skip leads to review (max_visits 1, visited once)
 	// once the checks passed, while its build check ran, and the check then succeeding
 	gh := &mergeGitHub{checkRuns: [][]map[string]any{

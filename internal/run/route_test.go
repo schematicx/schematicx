@@ -114,6 +114,8 @@ func visitsOf(t *testing.T, f fixture, number int) []visit {
 }
 
 func TestRunOnce_TakesAWorkItemThroughEveryStationToEnd(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at station a of a factory a → b → c → end, and a claude that finishes at every station
 	f := newFixture(t, "")
 	withStations(t, f, station("a", to("b")), station("b", to("c")), station("c", to(run.End)))
@@ -146,6 +148,8 @@ func TestRunOnce_TakesAWorkItemThroughEveryStationToEnd(t *testing.T) {
 }
 
 func TestRunOnce_SendsTheWorkItemWhereTheChosenOutcomeLeadsAndNumbersEachRevisit(t *testing.T) {
+	t.Parallel()
+
 	for _, names := range [][3]string{{"build", "review", "merge"}, {"make_it", "look_over", "ship_it"}} {
 		build, review, merge := names[0], names[1], names[2]
 		t.Run(build, func(t *testing.T) {
@@ -216,6 +220,8 @@ func drain(events <-chan run.Event) []run.Event {
 }
 
 func TestRetry_QueuesTheSameAgentAsTheFailedVisit(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 that went from a to b, whose agent at b failed
 	f := newFixture(t, "")
 	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
@@ -238,6 +244,8 @@ func TestRetry_QueuesTheSameAgentAsTheFailedVisit(t *testing.T) {
 }
 
 func TestRunOnce_ANextStationsRunWaitsForAWorkingSlot(t *testing.T) {
+	t.Parallel()
+
 	// Given MaxWorking 1, G-1 at a of a factory a → b → end, G-2 admitted after it at a, and a claude that logs when
 	// it starts and when it is about to exit
 	f := newFixture(t, "")
@@ -278,6 +286,8 @@ func TestRunOnce_ANextStationsRunWaitsForAWorkingSlot(t *testing.T) {
 }
 
 func TestRunOnce_TheNextStationsWorktreeHoldsWhatTheFirstStationCommitted(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at a of a factory a → b → end, and a claude that commits a file at a and copies it out at b
 	f := newFixture(t, "")
 	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
@@ -303,6 +313,8 @@ func TestRunOnce_TheNextStationsWorktreeHoldsWhatTheFirstStationCommitted(t *tes
 }
 
 func TestRunOnce_TheNextStationsIssueEntryCarriesTheLabelTheWorkItemEnteredOn(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at a, which starts on the label ready, of a factory a → b → end, where b starts on no label
 	f := newFixture(t, "")
 	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
@@ -364,6 +376,8 @@ func (s moveHeldStore) FinishRunAndMove(ctx context.Context, runID int64, last r
 }
 
 func TestRunOnce_PublishesTheMoveBeforeTheNextStationsRunPublishesAnything(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at a of a factory a → b → end with a spare working slot, and a store that, right after the move
 	// commits, wakes the runner and holds back the move's events until b's run published its issue entry
 	f := newFixture(t, "")

@@ -334,6 +334,7 @@ type Runner struct {
 
 	mu       sync.Mutex
 	working  int
+	started  int
 	finishes map[int64]*finishBox
 	stops    map[int64]*runStop
 	// refLocks holds one lock per work item ref, taken around each store change and its publication so subscribers
@@ -426,10 +427,11 @@ func (r *Runner) RunOnce(ctx context.Context) error {
 	}
 	wake := r.wakeChan()
 	for {
-		// A run that ends while startWaiting reads the store is missed by those reads; its Wake brings another pass.
-		idle := r.workingCount() == 0
+		// A run that ends while startWaiting reads the store is missed by those reads; its Wake brings another pass. A run
+		// startWaiting starts can end before it returns, so idle alone does not prove that no such Wake is pending.
+		idle, started := r.workingCount() == 0, r.startedCount()
 		left, err := r.startWaiting(ctx, &runs, failed)
-		if err != nil || failedErr() != nil || (!left && idle && r.workingCount() == 0) {
+		if err != nil || failedErr() != nil || (!left && idle && r.startedCount() == started && r.workingCount() == 0) {
 			runs.Wait()
 			r.measures.Wait()
 			return errors.Join(err, failedErr())
@@ -834,10 +836,20 @@ func (r *Runner) workingCount() int {
 	return r.working
 }
 
+// startedCount is how many times addWorking has counted a run starting.
+func (r *Runner) startedCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.started
+}
+
 func (r *Runner) addWorking(n int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.working += n
+	if n > 0 {
+		r.started += n
+	}
 }
 
 // startRun stores a new running run of w that opens with its issue entry and, when w had an earlier agent, the

@@ -50,6 +50,8 @@ fi`)
 }
 
 func TestRunOnce_GivesAnAgentThatNeverCallsFinishOneReminderTurnThenFailsTheRun(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that prints the successful stream and exits 0 without calling finish, every time it is started
 	f := newFixture(t, "")
 	stream := "cat '" + testdataPath(t, "success.jsonl") + "'"
@@ -89,6 +91,8 @@ func TestRunOnce_GivesAnAgentThatNeverCallsFinishOneReminderTurnThenFailsTheRun(
 }
 
 func TestRunOnce_EndsTheRunDoneWhenTheAgentCallsFinishOnTheReminderTurn(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that skips finish on its first start and calls it on the next
 	f := newFixture(t, "")
 	stream := "cat '" + testdataPath(t, "success.jsonl") + "'"
@@ -107,6 +111,8 @@ func TestRunOnce_EndsTheRunDoneWhenTheAgentCallsFinishOnTheReminderTurn(t *testi
 }
 
 func TestRunOnce_FailsWithTheAgentsMessageWithoutAReminderWhenItStartsWithIStopped(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude whose last message starts with "I stopped:" and that does not call finish
 	f := newFixture(t, "")
 	stream := "cat '" + testdataPath(t, "stopped.jsonl") + "'"
@@ -129,6 +135,8 @@ func TestRunOnce_FailsWithTheAgentsMessageWithoutAReminderWhenItStartsWithIStopp
 }
 
 func TestRunOnce_GivesNoReminderToAFirstTurnThatHangsPastTheTimeLimit(t *testing.T) {
+	t.Parallel()
+
 	// Given a station with a time limit of 200ms and a claude that hangs on its first start
 	f := newFixture(t, "")
 	f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = 200 * time.Millisecond
@@ -151,6 +159,8 @@ func TestRunOnce_GivesNoReminderToAFirstTurnThatHangsPastTheTimeLimit(t *testing
 }
 
 func TestRunOnce_StoresTheTokensOfBothTurnsWhenTheAgentGetsAReminder(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that prints the stream with tool calls, of 1200 input and 210 output tokens, and never calls finish
 	f := newFixture(t, "")
 	stream := "cat '" + testdataPath(t, "tools.jsonl") + "'"
@@ -169,6 +179,8 @@ func TestRunOnce_StoresTheTokensOfBothTurnsWhenTheAgentGetsAReminder(t *testing.
 }
 
 func TestRunOnce_StoresEachKindOfTokensOfBothTurnsApartWhenTheAgentGetsAReminder(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that skips finish on its first start and calls it on the next, each turn's result reporting
 	// 10 input, 20 cache creation, 30 cache read and 40 output tokens
 	f := newFixture(t, "")

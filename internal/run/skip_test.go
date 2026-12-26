@@ -44,6 +44,8 @@ func skippedStations(t *testing.T, f fixture, runID int64) []string {
 }
 
 func TestFinish_SkipsAStationWhoseSkipConditionsAreMet(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, whose next station review-altair is skipped to review-polaris when altair approved, with
 	// altair's approve kept, and agents that finish
 	f := newFixture(t, "")
@@ -76,6 +78,8 @@ func TestFinish_SkipsAStationWhoseSkipConditionsAreMet(t *testing.T) {
 }
 
 func TestFinish_RunsASkippableStationWhenItsConditionsAreNotMet(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name    string
 		reviews []keptReview
@@ -117,6 +121,8 @@ func TestFinish_RunsASkippableStationWhenItsConditionsAreNotMet(t *testing.T) {
 }
 
 func TestFinish_EntersASkippedStationUpToItsMaxVisitsOnceItsConditionsNoLongerHold(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose build finished into review-altair (max_visits 1), skipped while altair's approve stood, whose
 	// agent at review-polaris then failed, and altair's later request_changes kept
 	f := newFixture(t, "")
@@ -161,6 +167,8 @@ func TestFinish_EntersASkippedStationUpToItsMaxVisitsOnceItsConditionsNoLongerHo
 }
 
 func TestSpawn_StartsAnAgentAtASkippableStationWhileItsConditionsHold(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, which may spawn at review-altair, skipped to review-polaris when altair approved, with
 	// altair's approve kept, a build agent that spawns at review-altair and finishes, and a spawned agent that finishes
 	f := newFixture(t, "")
@@ -206,6 +214,8 @@ func twoReviewers(t *testing.T, f fixture) {
 }
 
 func TestFinish_FollowsSkipsThroughBothReviewStationsToMerge(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build of build → review-altair → review-polaris → merge, each review skipped when its reviewer
 	// approved, with altair's and polaris's approves kept, and an agent that finishes
 	f := newFixture(t, "")
@@ -237,6 +247,8 @@ func TestFinish_FollowsSkipsThroughBothReviewStationsToMerge(t *testing.T) {
 }
 
 func TestFinish_StopsTheSkipChainAtTheFirstStationWhoseConditionsAreNotMet(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build of build → review-altair → review-polaris → merge, each review skipped when its reviewer
 	// approved, with only altair's approve kept, and agents that finish
 	f := newFixture(t, "")
@@ -267,6 +279,8 @@ func TestFinish_StopsTheSkipChainAtTheFirstStationWhoseConditionsAreNotMet(t *te
 }
 
 func TestFinish_EndsASkipChainThatLeadsInACircleAtAStationOfTheChain(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build of build → review-altair ⇄ review-polaris, each review skipped to the other when altair
 	// approved, a circle the definition check would refuse, with altair's approve kept, and agents that finish
 	f := newFixture(t, "")
@@ -299,6 +313,8 @@ func TestFinish_EndsASkipChainThatLeadsInACircleAtAStationOfTheChain(t *testing.
 }
 
 func TestFinish_SkipsAStationThatHasReachedItsMaxVisitsWhenItsConditionsAreMet(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose build finished into review-altair (max_visits 1), which ran once, whose agent at review-polaris
 	// then failed, and altair's approve kept since
 	f := newFixture(t, "")
@@ -342,6 +358,8 @@ func TestFinish_SkipsAStationThatHasReachedItsMaxVisitsWhenItsConditionsAreMet(t
 }
 
 func TestFinish_RunsASkippableStationWhoseSkipLeadsToAStationThatHasReachedItsMaxVisits(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose build went through review-altair to review-polaris (max_visits 1), which sent it back to build,
 	// whose agent then failed, and altair's approve kept since
 	f := newFixture(t, "")
@@ -392,6 +410,8 @@ func skippedCheck(t *testing.T, f fixture) {
 }
 
 func TestFinish_CountsTheFinishingReviewTowardASkipThatRequiresItsPass(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at review, which has not reviewed before, whose exits lead to check, skipped on to ship when review
 	// passed, and a review agent that passes
 	f := newFixture(t, "")
@@ -415,6 +435,8 @@ func TestFinish_CountsTheFinishingReviewTowardASkipThatRequiresItsPass(t *testin
 }
 
 func TestFinish_RunsAStationWhoseSkipRequiresAPassWhenTheFinishingReviewFindsChanges(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at review, whose exits lead to check, skipped on to ship when review passed, a review agent that
 	// passes, an agent at ship that sends G-1 back to review, a review agent that then finds changes, and agents that
 	// finish
@@ -443,6 +465,8 @@ func TestFinish_RunsAStationWhoseSkipRequiresAPassWhenTheFinishingReviewFindsCha
 }
 
 func TestFinish_FollowsTheSkipOfAStationThatHasReachedItsMaxVisits(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build of build → review-altair → review-polaris (max_visits 1, run twice) → ship, each review
 	// skipped when its reviewer approved, with both approves kept, and agents that finish
 	f := newFixture(t, "")
@@ -476,6 +500,8 @@ func TestFinish_FollowsTheSkipOfAStationThatHasReachedItsMaxVisits(t *testing.T)
 }
 
 func TestFinish_RefusesAnOutcomeIntoAFullStationWhileAnotherOutcomeToItIsSkippedPast(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at review, whose pass and changes both lead to check (max_visits 1), skipped on to ship when review
 	// passed; a review that finds changes, check, and ship sending G-1 back; then a review that tries changes, which
 	// would enter check a second time, and passes after the refusal
@@ -505,6 +531,8 @@ func TestFinish_RefusesAnOutcomeIntoAFullStationWhileAnotherOutcomeToItIsSkipped
 }
 
 func TestFinish_HoldsAtAWaitingStationWhoseOnlyExitIsFullButSkippedPast(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at review, which waits for pr_merged and leads to review-altair (max_visits 1, run once), skipped on
 	// to review-polaris when altair approved, with altair's approve kept, PR #12 open, and an agent that finishes
 	f := newFixture(t, "")
@@ -538,6 +566,8 @@ func TestFinish_HoldsAtAWaitingStationWhoseOnlyExitIsFullButSkippedPast(t *testi
 }
 
 func TestFinish_StopsAtTheSkippedStationWhenItsSkipLeadsBackToTheFinishingStationAtItsMaxVisits(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at its first visit of build (max_visits 1), whose next station review-altair is skipped back to
 	// build when altair approved, with altair's approve kept, and agents that finish
 	f := newFixture(t, "")

@@ -70,6 +70,8 @@ func (l liveDefinition) pollOnce(t *testing.T) {
 }
 
 func TestRunOnce_KeepsThePreviousDefinitionWhenTheChangedOneHasProblems(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at implement of a live definition where implement ends, changed on disk to go next to a missing station
 	f := newFixture(t, "")
 	live := newLiveDefinition(t, f, run.End)
@@ -95,6 +97,8 @@ func TestRunOnce_KeepsThePreviousDefinitionWhenTheChangedOneHasProblems(t *testi
 }
 
 func TestRunOnce_MovesOnTheRouteChangedOnDiskAfterOnePollPass(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at implement of a live definition where implement ends, changed on disk to go next to review
 	f := newFixture(t, "")
 	live := newLiveDefinition(t, f, run.End)
@@ -118,6 +122,8 @@ func TestRunOnce_MovesOnTheRouteChangedOnDiskAfterOnePollPass(t *testing.T) {
 }
 
 func TestRunOnce_FailsAWorkItemAtAStationRemovedFromTheDefinition(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 queued at review of a live definition, whose review is then removed from disk with implement ending
 	f := newFixture(t, "")
 	live := newLiveDefinition(t, f, "review")

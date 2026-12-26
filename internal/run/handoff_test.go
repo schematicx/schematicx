@@ -129,6 +129,8 @@ func handoffBlock(prompt string) string {
 }
 
 func TestRunOnce_HandsTheNextStationsAgentThePreviousAgentsSummaryInItsPromptAndAHandoffEntry(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at a of a factory a → b → c → end, and a claude that finishes at every station
 	f := newFixture(t, "")
 	withStations(t, f, station("a", to("b")), station("b", to("c")), station("c", to(run.End)))
@@ -163,6 +165,8 @@ func TestRunOnce_HandsTheNextStationsAgentThePreviousAgentsSummaryInItsPromptAnd
 }
 
 func TestRunOnce_GivesTheFirstStationsAgentNoHandoff(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at the first station with no run, and a claude that records how it was run
 	f := newFixture(t, "")
 	called := recordClaude(t, f.runner)
@@ -182,6 +186,8 @@ func TestRunOnce_GivesTheFirstStationsAgentNoHandoff(t *testing.T) {
 }
 
 func TestRunOnce_HandsAnAgentSentBackTheSendersOutcomeAndALinePerEarlierAgent(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build of a factory build → review, whose review sends it back to build on changes, and a claude
 	// that asks for changes once and then passes
 	f := newFixture(t, "")
@@ -216,6 +222,8 @@ func TestRunOnce_HandsAnAgentSentBackTheSendersOutcomeAndALinePerEarlierAgent(t 
 }
 
 func TestRetry_StartsTheRetriedRunWithTheSameHandoffAsTheFailedRun(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 that went from a to b, whose agent at b failed, retried
 	f := newFixture(t, "")
 	withStations(t, f, station("a", to("b")), station("b", to(run.End)))

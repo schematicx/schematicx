@@ -30,6 +30,8 @@ func bobApproved() run.PullRequestReview {
 }
 
 func TestCheckWaits_StoresANewReviewAndTellsTheSubscribersWhileWaitingForTheMerge(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at review for pr_merged after a pass that saw no reviews, then bob's approval of PR #5, and a
 	// watch on every work item
 	gh := &mergeGitHub{}
@@ -54,6 +56,8 @@ func TestCheckWaits_StoresANewReviewAndTellsTheSubscribersWhileWaitingForTheMerg
 }
 
 func TestCheckWaits_KeepsTheStoredReviewsAndWaitingWhenGitHubsReviewsCannotBeRead(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at review for pr_merged after a pass that stored bob's approval, then GitHub failing to answer
 	// the PR's reviews
 	gh := &mergeGitHub{}
@@ -78,6 +82,8 @@ func TestCheckWaits_KeepsTheStoredReviewsAndWaitingWhenGitHubsReviewsCannotBeRea
 }
 
 func TestCheckWaits_LeavesOutARequiredReviewerWhoHasNeitherReviewedNorBeenRequested(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at check until coderabbit approves, and only bob's approval on PR #5
 	f := newFixture(t, "")
 	gh := &mergeGitHub{}

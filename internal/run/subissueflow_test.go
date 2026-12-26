@@ -78,6 +78,8 @@ func subissueFlowFixture(t *testing.T, gh *subIssuesGitHub) fixture {
 }
 
 func TestSubissueFlow_PlanFilesSubIssuesAndBuildMergesEachThroughASpawnedImplement(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at plan on issue #7, which has no sub-issue, a plan agent that files three sub-issues, the third blocked
 	// by the first, a build agent that spawns implement for each todo sub-issue and merges the branches, and implement
 	// agents that each leave one file uncommitted

@@ -48,6 +48,8 @@ func reviewThenMerge(t *testing.T, f fixture, gh *mergeGitHub) {
 }
 
 func TestMergeStation_MergesTheReviewedHeadAndClosesOutTheWorkItem(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at review with PR #5 at head abc, approved by a person with green checks
 	f, gh, subs, labels := mergeLineFixture(t, "abc")
 
@@ -70,6 +72,8 @@ func TestMergeStation_MergesTheReviewedHeadAndClosesOutTheWorkItem(t *testing.T)
 }
 
 func TestMergeStation_MergesAHeadPushedAfterTheReviewOnceAPersonApprovesIt(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at review with PR #5 at an earlier head old, and a person's approval and green checks at abc
 	f, gh, subs, labels := mergeLineFixture(t, "old")
 	scriptedClaude(t, f.runner, "tool read_pr '{}'\nfinish '"+passArgs+"'", "tool merge_pr '{}'\nfinish_ok",
@@ -92,6 +96,8 @@ func TestMergeStation_MergesAHeadPushedAfterTheReviewOnceAPersonApprovesIt(t *te
 }
 
 func TestMergeStation_SendsAWorkItemWhoseChecksFailedWhileHeldBackToBuild(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at review with PR #5 at head abc in a repo the factory may merge without approval, its test check
 	// running on the first read and failed on the next, and a merge station whose check_failed outcome leads to build
 	pull := mergePull(branch, "open", false)

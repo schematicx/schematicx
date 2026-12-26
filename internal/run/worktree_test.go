@@ -18,6 +18,8 @@ import (
 )
 
 func TestRunOnce_StopsAHangingPostCheckoutHookAndItsChildrenAtTheTimeLimit(t *testing.T) {
+	t.Parallel()
+
 	// Given a station with a time limit of 500ms, a post-checkout hook that starts a child sleep and then sleeps
 	// itself, and a claude that counts its calls
 	f := newFixture(t, "")
@@ -121,6 +123,8 @@ func branchExists(t *testing.T, clone, branch string) bool {
 }
 
 func TestRunOnce_RemovesTheWorktreeAndNewBranchAFailedAddLeftSoARetryEndsDone(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose first run failed on a post-checkout hook that exits 1
 	f := newFixture(t, "")
 	flag := failingPostCheckoutHook(t, f)
@@ -161,6 +165,8 @@ func TestRunOnce_RemovesTheWorktreeAndNewBranchAFailedAddLeftSoARetryEndsDone(t 
 }
 
 func TestRunOnce_KeepsABranchThatExistedBeforeAFailedAdd(t *testing.T) {
+	t.Parallel()
+
 	// Given a branch the branch someone else made with its own commit, and a post-checkout hook that exits 1
 	f := newFixture(t, "")
 	gitIn(t, f.clone, "checkout", "--quiet", "-b", branch)
@@ -187,6 +193,8 @@ func TestRunOnce_KeepsABranchThatExistedBeforeAFailedAdd(t *testing.T) {
 }
 
 func TestRunOnce_KeepsAWorktreeThatWasAtItsPathBeforeAFailedAdd(t *testing.T) {
+	t.Parallel()
+
 	// Given a worktree someone else added at G-1's worktree path, holding an edit not yet committed
 	f := newFixture(t, "")
 	worktree := filepath.Join(f.home, "worktrees", "G-1")
@@ -213,6 +221,8 @@ func TestRunOnce_KeepsAWorktreeThatWasAtItsPathBeforeAFailedAdd(t *testing.T) {
 }
 
 func TestRunOnce_KeepsACheckoutThatWasAtASpawnsPathBeforeAFailedAdd(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build waiting on a queued review, and a checkout someone else added at the review's path, holding an
 	// edit not yet committed
 	f := newFixture(t, "")
@@ -243,6 +253,8 @@ func TestRunOnce_KeepsACheckoutThatWasAtASpawnsPathBeforeAFailedAdd(t *testing.T
 }
 
 func TestRunOnce_RemovesALeftoverFolderAtTheWorktreePathAndAddsTheWorktree(t *testing.T) {
+	t.Parallel()
+
 	// Given a folder git doesn't know as a worktree at G-1's worktree path, with a file in it
 	f := newFixture(t, "")
 	leftover := filepath.Join(f.home, "worktrees", "G-1", "web", ".vite")
@@ -271,6 +283,8 @@ func TestRunOnce_RemovesALeftoverFolderAtTheWorktreePathAndAddsTheWorktree(t *te
 }
 
 func TestRunOnce_KeepsAFileThatIsAtTheWorktreePath(t *testing.T) {
+	t.Parallel()
+
 	// Given a regular file, not a folder, at G-1's worktree path
 	f := newFixture(t, "")
 	file := filepath.Join(f.home, "worktrees", "G-1")
@@ -298,6 +312,8 @@ func TestRunOnce_KeepsAFileThatIsAtTheWorktreePath(t *testing.T) {
 }
 
 func TestRetry_EndsDoneAfterRecordingTheNewBranchFailedOnce(t *testing.T) {
+	t.Parallel()
+
 	// Given a store whose first record of a made branch fails, and a claude that succeeds
 	var calls atomic.Int32
 	f := newFaultFixture(t, func(fs *faultStore) {
@@ -332,6 +348,8 @@ func TestRetry_EndsDoneAfterRecordingTheNewBranchFailedOnce(t *testing.T) {
 }
 
 func TestRetry_EndsDoneAfterAFailedAddIntoAnEmptyFolderAtTheWorktreePath(t *testing.T) {
+	t.Parallel()
+
 	// Given an empty folder at G-1's worktree path and G-1 whose first run failed on a post-checkout hook that exits 1
 	f := newFixture(t, "")
 	if err := os.MkdirAll(filepath.Join(f.home, "worktrees", "G-1"), 0o755); err != nil {
@@ -365,6 +383,8 @@ func TestRetry_EndsDoneAfterAFailedAddIntoAnEmptyFolderAtTheWorktreePath(t *test
 }
 
 func TestRunOnce_StopsABackgroundProcessTheAgentLeftBehind(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that starts a background sleep working outside its worktree, then finishes and exits as usual
 	f := newFixture(t, "")
 	outside := t.TempDir()

@@ -53,6 +53,8 @@ func assertAtWaitStation(t *testing.T, f fixture) {
 }
 
 func TestRunOnce_MovesIntoAWaitStationWithoutStartingClaudeThere(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with PR #12 at build, which leads to the wait station merge, a labeler and a subscriber
 	f, _, started := waitStationFixture(t, &prGitHub{}, true)
 	labels := &fakeLabeler{}
@@ -91,6 +93,8 @@ func TestRunOnce_MovesIntoAWaitStationWithoutStartingClaudeThere(t *testing.T) {
 }
 
 func TestCheckWaits_MovesFromAWaitStationToItsNextOnlyOnThePassAfterThePRMerges(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at the wait station merge after build finished, a pass that saw PR #12 open, then PR #12 merged, a
 	// labeler and a subscriber
 	gh := &prGitHub{}
@@ -140,6 +144,8 @@ func TestCheckWaits_MovesFromAWaitStationToItsNextOnlyOnThePassAfterThePRMerges(
 }
 
 func TestCheckWaits_KeepsAWorkItemWithoutAPRWaitingAtAWaitStationAndLogsEachPass(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 without a PR at the wait station merge after build finished
 	f, logs, _ := waitStationFixture(t, &prGitHub{}, false)
 	runOnce(t, f.runner)
@@ -160,6 +166,8 @@ func TestCheckWaits_KeepsAWorkItemWithoutAPRWaitingAtAWaitStationAndLogsEachPass
 }
 
 func TestRunOnce_FailsAQueuedRunAtAWaitStationWithoutStartingClaude(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with a queued run at merge, a wait station, as no move ever makes
 	f, _, started := waitStationFixture(t, &prGitHub{}, true)
 	setStation(t, f, "merge")
@@ -221,6 +229,8 @@ func eventsOf(t *testing.T, f fixture, runID int64) []string {
 }
 
 func TestCheckWaits_SkipsTheStationASettledWaitSendsTheWorkItemToWhenItsSkipConditionsAreMet(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at merged, whose exit review-altair is skipped to review-polaris when altair approved, with
 	// altair's approve kept, and PR #12 merged
 	f, merge := waitIntoSkippingReview(t, keptReview{"altair", "approve", "aaa"})
@@ -275,6 +285,8 @@ func TestCheckWaits_EntersTheSkippableStationASettledWaitSendsTheWorkItemToWhenI
 }
 
 func TestCheckWaits_KeepsWaitingWhileTheWayIsFullAndSettlesOnceASkipOpensIt(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at the wait station merged, whose exit review-altair (max_visits 1) ran once and is skipped on
 	// to review-polaris when altair approved, with altair's latest review a request_changes, and PR #12 merged
 	f := newFixture(t, "")

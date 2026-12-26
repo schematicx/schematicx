@@ -86,6 +86,8 @@ func assertEndedDone(t *testing.T, f fixture) {
 }
 
 func TestEnd_StoresTheSizeOfTheSquashMergedPullRequest(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with PR #7, squash-merged on origin's main as "Add x (#7)" with a lockfile among its changes
 	f := newFixture(t, "")
 	sha := pushSquash(t, squashOrigin(t, f.clone), "Add x (#7)", addXFiles)
@@ -111,6 +113,8 @@ func TestEnd_StoresTheSizeOfTheSquashMergedPullRequest(t *testing.T) {
 }
 
 func TestEnd_StoresNoSizeForAPullRequestWithoutASquashCommit(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with PR #7, whose number no commit on origin's main names
 	f := newFixture(t, "")
 	pushSquash(t, squashOrigin(t, f.clone), "Add y (#8)", addXFiles)
@@ -128,6 +132,8 @@ func TestEnd_StoresNoSizeForAPullRequestWithoutASquashCommit(t *testing.T) {
 }
 
 func TestMeasurePullRequest_KeepsTheStoredSizeWhenTheSquashCommitChanged(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 ended with the size of PR #7 stored, after which origin's main got another "Add x (#7)" commit
 	f := newFixture(t, "")
 	origin := squashOrigin(t, f.clone)
@@ -154,6 +160,8 @@ func TestMeasurePullRequest_KeepsTheStoredSizeWhenTheSquashCommitChanged(t *test
 }
 
 func TestEnd_MeasuresWithWhatTheCloneHasWhenTheFetchFails(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with PR #7, squash-merged on main and fetched into the clone, and an agent that removes origin
 	f := newFixture(t, "")
 	origin := squashOrigin(t, f.clone)
@@ -178,6 +186,8 @@ func TestEnd_MeasuresWithWhatTheCloneHasWhenTheFetchFails(t *testing.T) {
 }
 
 func TestMeasureUnmeasured_StoresThePullRequestOnceItsSquashCommitIsOnMain(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 ended with PR #7 before any commit on origin's main named it, so #7 has no size
 	f := newFixture(t, "")
 	origin := squashOrigin(t, f.clone)
@@ -281,6 +291,8 @@ func TestMeasureUnmeasured_LogsAFailedFetchAndMeasuresWithWhatTheCloneHas(t *tes
 }
 
 func TestCheckWaits_ReturnsWhileThePRItEndedIsStillBeingMeasured(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at review until PR #12 merges, PR #12 merged and squash-merged on origin's main, and an origin
 	// whose upload-pack blocks until released
 	gh := &prGitHub{}

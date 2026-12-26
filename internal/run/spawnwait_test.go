@@ -97,6 +97,8 @@ func statusesOf(events <-chan run.Event) (statuses []run.Status, moved bool) {
 }
 
 func TestWait_ResumesTheSpawnerOnceWithEverySpawnsResultWhileTheWorkItemStaysAtItsStation(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, a build agent that spawns two reviews and waits, and review agents that finish approved
 	f := newFixture(t, "")
 	withSpawns(t, f)
@@ -141,6 +143,8 @@ func TestWait_ResumesTheSpawnerOnceWithEverySpawnsResultWhileTheWorkItemStaysAtI
 }
 
 func TestWait_PublishesEachSpawnsEntriesAndEndForItsAgent(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, a build agent that spawns two reviews and waits, and review agents that finish approved
 	f := newFixture(t, "")
 	withSpawns(t, f)
@@ -185,6 +189,8 @@ func TestWait_PublishesEachSpawnsEntriesAndEndForItsAgent(t *testing.T) {
 }
 
 func TestWait_DoesNotResumeTheSpawnerUntilItsLastSpawnHasEnded(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, a build agent that spawns two reviews and waits, a label review that finishes at once, a
 	// docs review that finishes only when the test lets it, and a store that tells when the runner looks for spawners
 	// to resume after the label review ended
@@ -251,6 +257,8 @@ esac
 }
 
 func TestWait_RefusesWhenNoSpawnedResultIsToComeAndTheRunGoesOn(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, which may spawn, and a build agent that calls wait without spawning, then finishes
 	f := newFixture(t, "")
 	withSpawns(t, f)
@@ -273,6 +281,8 @@ func TestWait_RefusesWhenNoSpawnedResultIsToComeAndTheRunGoesOn(t *testing.T) {
 }
 
 func TestWait_FreesTheSpawnersSlotSoAQueuedSpawnStarts(t *testing.T) {
+	t.Parallel()
+
 	// Given max_working 1, G-1 at build, a build agent that spawns a review, queued as no slot is free, and waits, and
 	// a review agent that finishes approved
 	f := newFixture(t, "")
@@ -301,6 +311,8 @@ func TestWait_FreesTheSpawnersSlotSoAQueuedSpawnStarts(t *testing.T) {
 }
 
 func TestWait_EscapesASpawnsSummarySoItCannotCloseTheResultsBlock(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, a build agent that spawns a review and waits, and a review agent whose summary holds the
 	// closing tag of the results block
 	f := newFixture(t, "")
@@ -322,6 +334,8 @@ func TestWait_EscapesASpawnsSummarySoItCannotCloseTheResultsBlock(t *testing.T) 
 }
 
 func TestWait_GivesAFailedSpawnsReasonInItsResult(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, a build agent that spawns a review and waits, and a review agent that exits with an error
 	f := newFixture(t, "")
 	withSpawns(t, f)

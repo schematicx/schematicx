@@ -150,6 +150,8 @@ func reviewedHeadOfReview(t *testing.T, f fixture) string {
 }
 
 func TestSpawnedReview_StoresThePRHeadWhenItPassesAndNoneOnChanges(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name string
 		args string
@@ -182,6 +184,8 @@ func TestSpawnedReview_StoresThePRHeadWhenItPassesAndNoneOnChanges(t *testing.T)
 }
 
 func TestMainLineReview_StoresThePRHeadOnAnExitToTheMergeStationAndNoneBackToBuild(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name string
 		args string
@@ -214,6 +218,8 @@ func TestMainLineReview_StoresThePRHeadOnAnExitToTheMergeStationAndNoneBackToBui
 }
 
 func TestMainLineReview_RefusesFinishWhileThePRHeadCannotBeReadAndAcceptsItOnceGitHubRecovers(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at review with GitHub failing its first PR read, and a review agent that finishes pass twice
 	f := newFixture(t, "")
 	withMainLineReview(t, f, 1)
@@ -240,6 +246,8 @@ func TestMainLineReview_RefusesFinishWhileThePRHeadCannotBeReadAndAcceptsItOnceG
 }
 
 func TestReview_StoresTheReadHeadWhenItPassesWithThePRUnchanged(t *testing.T) {
+	t.Parallel()
+
 	for _, path := range reviewPaths {
 		t.Run(path.name, func(t *testing.T) {
 			// Given G-1's review, which calls read_pr and finishes pass while PR #12's head stays at the checkout commit
@@ -267,6 +275,8 @@ func TestReview_StoresTheReadHeadWhenItPassesWithThePRUnchanged(t *testing.T) {
 }
 
 func TestReview_RefusesAPassAfterThePRHeadMovedAndAcceptsItAfterANewReadPR(t *testing.T) {
+	t.Parallel()
+
 	for _, path := range reviewPaths {
 		t.Run(path.name, func(t *testing.T) {
 			// Given G-1's review, which reads PR #12 at the checkout commit, sees its head move to def456 and finishes
@@ -292,6 +302,8 @@ func TestReview_RefusesAPassAfterThePRHeadMovedAndAcceptsItAfterANewReadPR(t *te
 }
 
 func TestReview_FinishesWithChangesAfterThePRHeadMovedAndStoresNoReviewedHead(t *testing.T) {
+	t.Parallel()
+
 	for _, path := range reviewPaths {
 		t.Run(path.name, func(t *testing.T) {
 			// Given G-1's review, which reads PR #12 at the checkout commit, sees its head move to def456 and asks for changes
@@ -313,6 +325,8 @@ func TestReview_FinishesWithChangesAfterThePRHeadMovedAndStoresNoReviewedHead(t 
 }
 
 func TestReview_RefusesAPassWithoutReadPRAfterThePRHeadMovedPastTheCheckout(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name string
 		then string
@@ -346,6 +360,8 @@ func TestReview_RefusesAPassWithoutReadPRAfterThePRHeadMovedPastTheCheckout(t *t
 }
 
 func TestReview_RefusesAPassWithNeitherACheckoutCommitNorAReadPR(t *testing.T) {
+	t.Parallel()
+
 	for _, path := range reviewPaths {
 		t.Run(path.name, func(t *testing.T) {
 			// Given G-1's review, whose store keeps no read head, which finishes pass without calling read_pr while
@@ -459,6 +475,8 @@ sed -n '$p' '`+testdataPath(t, "codex/success.jsonl")+`'`)
 }
 
 func TestReview_AcceptsAPassFromTheCheckoutAloneOnAResumedReturnVisit(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at a context: resume review that asks for changes, a build that sends it back, PR #12 at the checkout
 	// commit, and a second review that resumes the first one's session and passes without read_pr
 	f := newFixture(t, "")

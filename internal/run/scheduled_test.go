@@ -33,6 +33,8 @@ func newScheduledFixture(t *testing.T) fixture {
 }
 
 func TestRunOnce_EndsAScheduledItemDoneAtEndWithNoIssueCall(t *testing.T) {
+	t.Parallel()
+
 	// Given a scheduled G-1 at a station with create_subissue, a labeler, a GitHub, and a claude that calls
 	// create_subissue and then finish
 	f := newScheduledFixture(t)
@@ -68,6 +70,8 @@ func TestRunOnce_EndsAScheduledItemDoneAtEndWithNoIssueCall(t *testing.T) {
 }
 
 func TestRunOnce_KeepsAScheduledItemsStationAndNoIssueOnceItEnds(t *testing.T) {
+	t.Parallel()
+
 	// Given a scheduled G-1 and a claude that calls finish
 	f := newScheduledFixture(t)
 	fakeClaude(t, f.runner, "")
@@ -88,6 +92,8 @@ func TestRunOnce_KeepsAScheduledItemsStationAndNoIssueOnceItEnds(t *testing.T) {
 }
 
 func TestRunOnce_GivesAScheduledItemsAgentTheStationPromptAndTitleWithoutAModelOrBody(t *testing.T) {
+	t.Parallel()
+
 	// Given a scheduled G-1 in a factory and at a station without a model, and a claude that records how it was run
 	f := newScheduledFixture(t)
 	f.runner.Definition.Current().Factories[0].Model = ""
@@ -115,6 +121,8 @@ func TestRunOnce_GivesAScheduledItemsAgentTheStationPromptAndTitleWithoutAModelO
 }
 
 func TestRunOnce_StoresAScheduledItemsIssueEntryWithItsTitleAndNoLabel(t *testing.T) {
+	t.Parallel()
+
 	// Given a scheduled G-1 and a claude that calls finish
 	f := newScheduledFixture(t)
 	fakeClaude(t, f.runner, "")
@@ -133,6 +141,8 @@ func TestRunOnce_StoresAScheduledItemsIssueEntryWithItsTitleAndNoLabel(t *testin
 }
 
 func TestFinish_RefusesAScheduledItemsFinishWithoutASummary(t *testing.T) {
+	t.Parallel()
+
 	// Given a scheduled G-1 and a claude that calls finish without a summary, then finishes properly
 	f := newScheduledFixture(t)
 	out := filepath.Join(t.TempDir(), "answer")
@@ -151,6 +161,8 @@ func TestFinish_RefusesAScheduledItemsFinishWithoutASummary(t *testing.T) {
 }
 
 func TestRunOnce_FailsAScheduledItemsRunAsAnIssueItems(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name   string
 		limit  time.Duration

@@ -73,6 +73,8 @@ func wantAnswer(t *testing.T, name, out, refusal string) {
 }
 
 func TestSpawn_RefusesASpawnAtDepthTwoAndLetsASpawnAtDepthOneSpawn(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, which spawns a plan agent; the plan agent spawns a check agent, which tries to spawn a plan
 	// agent
 	f := newFixture(t, "")
@@ -105,6 +107,8 @@ esac`)
 }
 
 func TestSpawn_RefusesAFifthWaitingSpawnUntilWaitCollectsThem(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, whose agent spawns four reviews and a fifth, then waits, and resumed spawns once more
 	f := newFixture(t, "")
 	withStations(t, f,
@@ -132,6 +136,8 @@ func TestSpawn_RefusesAFifthWaitingSpawnUntilWaitCollectsThem(t *testing.T) {
 }
 
 func TestSpawn_RefusesTheThirteenthSpawnOfAnAgentCountingCollectedOnes(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, whose agent spawns four reviews and waits three times over, then spawns a thirteenth
 	f := newFixture(t, "")
 	withStations(t, f,
@@ -172,6 +178,8 @@ func withReviewSpawns(t *testing.T, f fixture) {
 }
 
 func TestSpawn_AcceptsAFifthSpawnOfAReviewStation(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, whose agent spawns four reviews and waits, then a fifth review
 	f := newFixture(t, "")
 	withReviewSpawns(t, f)
@@ -194,6 +202,8 @@ func TestSpawn_AcceptsAFifthSpawnOfAReviewStation(t *testing.T) {
 }
 
 func TestSpawn_RefusesWithTheFirstLimitThatAppliesInOrder(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, whose agent has spawned twelve implements, the last four uncollected, then spawns an
 	// implement, waits and spawns an implement again
 	f := newFixture(t, "")
@@ -219,6 +229,8 @@ func TestSpawn_RefusesWithTheFirstLimitThatAppliesInOrder(t *testing.T) {
 }
 
 func TestSpawn_AcceptsAReviewAfterTwelveOtherSpawns(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, whose agent spawns four implements and waits three times over, then spawns a review
 	f := newFixture(t, "")
 	withReviewSpawns(t, f)
@@ -243,6 +255,8 @@ func TestSpawn_AcceptsAReviewAfterTwelveOtherSpawns(t *testing.T) {
 }
 
 func TestSpawn_RefusesTheThirteenthOtherSpawnWhateverTheReviews(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, whose agent spawns four reviews and waits, then four implements and waits three times over,
 	// then spawns a thirteenth implement
 	f := newFixture(t, "")
@@ -269,6 +283,8 @@ func TestSpawn_RefusesTheThirteenthOtherSpawnWhateverTheReviews(t *testing.T) {
 }
 
 func TestSpawn_RefusesAReviewSpawnAtDepthTwo(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, which spawns a plan agent; the plan agent spawns a check agent, which tries to spawn a review
 	f := newFixture(t, "")
 	withStations(t, f,
@@ -298,6 +314,8 @@ esac`)
 }
 
 func TestSpawn_RefusesAFifthWaitingReview(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, whose agent spawns four reviews and, without waiting, a fifth
 	f := newFixture(t, "")
 	withReviewSpawns(t, f)

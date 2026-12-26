@@ -129,6 +129,8 @@ func hostOf(server *httptest.Server) string {
 }
 
 func TestFetchDesign_WritesAFileFromAListedHostWithTheRightHashIntoTheGitIgnoredDesignFolder(t *testing.T) {
+	t.Parallel()
+
 	// Given an issue naming mock.png on a listed host with its sha256
 	server := newDesignHost(t)
 	body := "Label the save button.\n\n" + designLine(server.URL+"/files/mock.png", mockPNG) + "\n"
@@ -152,6 +154,8 @@ func TestFetchDesign_WritesAFileFromAListedHostWithTheRightHashIntoTheGitIgnored
 }
 
 func TestFetchDesign_WritesAFileNamedOnALineEndingInCRLF(t *testing.T) {
+	t.Parallel()
+
 	// Given an issue body with Windows line endings naming mock.png on a listed host with its sha256
 	server := newDesignHost(t)
 	body := "Label the save button.\r\n\r\n" + designLine(server.URL+"/files/mock.png", mockPNG) + "\r\n"
@@ -166,6 +170,8 @@ func TestFetchDesign_WritesAFileNamedOnALineEndingInCRLF(t *testing.T) {
 }
 
 func TestFetchDesign_WritesNothingForARefusedFileAndNamesTheReason(t *testing.T) {
+	t.Parallel()
+
 	server := newDesignHost(t)
 	tests := []struct {
 		name   string
@@ -219,6 +225,8 @@ func TestFetchDesign_WritesNothingForARefusedFileAndNamesTheReason(t *testing.T)
 }
 
 func TestFetchDesign_WritesTheGoodFileAndListsTheSkippedOneWithoutAnError(t *testing.T) {
+	t.Parallel()
+
 	// Given an issue naming mock.png with its sha256 and missing.png that the host does not have
 	server := newDesignHost(t)
 	body := designLine(server.URL+"/files/mock.png", mockPNG) + "\n" +
@@ -238,6 +246,8 @@ func TestFetchDesign_WritesTheGoodFileAndListsTheSkippedOneWithoutAnError(t *tes
 }
 
 func TestFetchDesign_MatchesTheDesignHostCaseInsensitively(t *testing.T) {
+	t.Parallel()
+
 	// Given a design host example.com, listed as EXAMPLE.com, and an issue naming mock.png on it
 	server := newDesignHost(t)
 	_, port, err := net.SplitHostPort(server.Listener.Addr().String())
@@ -269,6 +279,8 @@ func TestFetchDesign_MatchesTheDesignHostCaseInsensitively(t *testing.T) {
 }
 
 func TestFetchDesign_RefusesArgumentsAndWritesNothing(t *testing.T) {
+	t.Parallel()
+
 	// Given an issue naming mock.png on a listed host with its sha256
 	server := newDesignHost(t)
 	body := designLine(server.URL+"/files/mock.png", mockPNG)
@@ -286,6 +298,8 @@ func TestFetchDesign_RefusesArgumentsAndWritesNothing(t *testing.T) {
 }
 
 func TestRunOnce_GivesClaudeFetchDesignAsAnMCPToolWhenTheStationListsIt(t *testing.T) {
+	t.Parallel()
+
 	// Given a station that lists fetch_design, and a claude that records how it was run
 	f := newFixture(t, "")
 	station := &f.runner.Definition.Current().Factories[0].Stations[0]
@@ -312,6 +326,8 @@ func TestRunOnce_GivesClaudeFetchDesignAsAnMCPToolWhenTheStationListsIt(t *testi
 }
 
 func TestFetchDesign_RefusesARedirectToPlainHTTPOrAnUnlistedHostWithoutRequestingIt(t *testing.T) {
+	t.Parallel()
+
 	var hits atomic.Int32
 	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)

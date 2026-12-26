@@ -53,6 +53,8 @@ func stopHistoryEntry(reason string) *workitem.HistoryEntry {
 }
 
 func TestStopRun_ReportsTheStoresErrorWhenStoringTheStoppedRunFails(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose agent is running, and a store whose first EndRunWithHistory fails
 	f := newFaultFixture(t, failingEndOnce)
 	ran := startHangingRun(t, f, "")
@@ -72,6 +74,8 @@ func TestStopRun_ReportsTheStoresErrorWhenStoringTheStoppedRunFails(t *testing.T
 }
 
 func TestStopRun_EndsARunWhoseStoppedEndFailedToStoreOnTheNextStopAndLetsItBeRetried(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run was stopped while the store failed to end it, so it is still running
 	f := newFaultFixture(t, failingEndOnce)
 	ran := startHangingRun(t, f, "")
@@ -107,6 +111,8 @@ func TestStopRun_EndsARunWhoseStoppedEndFailedToStoreOnTheNextStopAndLetsItBeRet
 }
 
 func TestStopRun_AnswersEndedFirstForARunWhoseAgentFinishedBeforeTheStop(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose agent has called finish and is still running
 	f := newFixture(t, "")
 	ran := startHangingRun(t, f, "finish_ok")
@@ -125,6 +131,8 @@ func TestStopRun_AnswersEndedFirstForARunWhoseAgentFinishedBeforeTheStop(t *test
 }
 
 func TestStopRun_EndsTheRunFailedWithTheStopsReasonWhenItLandsBeforeTheAgentsCommandStarts(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run is stopped once its worktree is added and before its claude starts
 	var runner *run.Runner
 	stopped := make(chan error, 1)
@@ -169,6 +177,8 @@ func TestStopRun_EndsTheRunFailedWithTheStopsReasonWhenItLandsBeforeTheAgentsCom
 }
 
 func TestRunOnce_EndsTheRunFailedWithTheStartErrorWhenClaudeCannotStart(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 and a claude whose interpreter does not exist
 	f := newFixture(t, "")
 	f.runner.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
@@ -188,6 +198,8 @@ func TestRunOnce_EndsTheRunFailedWithTheStartErrorWhenClaudeCannotStart(t *testi
 }
 
 func TestActiveRuns_LeavesOutARunWhoseAgentExitedWhileTheStoreFailedToEndIt(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose agent is running, and a store whose first EndRunWithHistory fails
 	f := newFaultFixture(t, failingEndOnce)
 	ran := startHangingRun(t, f, "")

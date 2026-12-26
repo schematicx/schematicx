@@ -97,6 +97,8 @@ func latestReview(t *testing.T, f fixture) run.Run {
 }
 
 func TestAcceptHead_MovesThePassingReviewToANewHeadWithTheSameTree(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose review passed at head abc123 (tree t1), and PR #12 now at def456 with the same tree t1
 	f := acceptFixture(t, passArgs, "def456")
 
@@ -116,6 +118,8 @@ func TestAcceptHead_MovesThePassingReviewToANewHeadWithTheSameTree(t *testing.T)
 }
 
 func TestAcceptHead_RefusesANewHeadWithAnotherTreeNamingBothHeadsAndTrees(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose review passed at head abc123 (tree t1), and PR #12 now at fff999 with tree t2
 	f := acceptFixture(t, passArgs, "fff999")
 
@@ -138,6 +142,8 @@ func TestAcceptHead_RefusesANewHeadWithAnotherTreeNamingBothHeadsAndTrees(t *tes
 }
 
 func TestAcceptHead_RefusesAWorkItemWhoseLatestReviewDidNotPass(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose review asked for changes, and PR #12 now at def456
 	f := acceptFixture(t, changesArgs, "def456")
 
@@ -155,6 +161,8 @@ func TestAcceptHead_RefusesAWorkItemWhoseLatestReviewDidNotPass(t *testing.T) {
 }
 
 func TestAcceptHead_RefusesAHeadThatHasNotChanged(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose review passed at head abc123, and PR #12 still at abc123
 	f := acceptFixture(t, passArgs, "abc123")
 
@@ -172,6 +180,8 @@ func TestAcceptHead_RefusesAHeadThatHasNotChanged(t *testing.T) {
 }
 
 func TestAcceptHead_RefusesWhenANewerReviewFinishesWhileAccepting(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose review passed at head abc123 (tree t1), PR #12 now at def456 with the same tree t1, and a
 	// newer review that did not pass finishing while GitHub answers the first commit tree
 	f, gh := acceptFixtureOn(t, passArgs, "def456")

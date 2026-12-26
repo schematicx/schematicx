@@ -126,6 +126,8 @@ func sentBackOnce() []string {
 }
 
 func TestRunOnce_AReturnVisitToAResumeStationResumesItsLastSessionWithTheHandoffAndFinishSection(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at a context: resume build station whose review sends it back once
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
@@ -155,6 +157,8 @@ func TestRunOnce_AReturnVisitToAResumeStationResumesItsLastSessionWithTheHandoff
 }
 
 func TestRunOnce_AResumedReturnVisitLeavesTheIssueOutWhenItDidNotChange(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at a context: resume build station whose review sends it back once, its issue unchanged
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
@@ -171,6 +175,8 @@ func TestRunOnce_AResumedReturnVisitLeavesTheIssueOutWhenItDidNotChange(t *testi
 }
 
 func TestRunOnce_AResumedReturnVisitHoldsTheIssueWhenItsBodyChanged(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at a context: resume build station that finished, a review that failed, and the issue body then
 	// edited before the review was retried
 	f := newFixture(t, "")
@@ -200,6 +206,8 @@ func TestRunOnce_AResumedReturnVisitHoldsTheIssueWhenItsBodyChanged(t *testing.T
 }
 
 func TestRunOnce_AFirstVisitToAResumeStationStartsFreshWithTheFullPrompt(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at a context: resume build station it never visited
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
@@ -221,6 +229,8 @@ func TestRunOnce_AFirstVisitToAResumeStationStartsFreshWithTheFullPrompt(t *test
 }
 
 func TestRunOnce_AReturnVisitToAFreshStationStartsFreshWithTheFullPrompt(t *testing.T) {
+	t.Parallel()
+
 	for _, context := range []string{"fresh", ""} {
 		t.Run("context "+context, func(t *testing.T) {
 			// Given G-1 at a build station with this context whose review sends it back once
@@ -246,6 +256,8 @@ func TestRunOnce_AReturnVisitToAFreshStationStartsFreshWithTheFullPrompt(t *test
 }
 
 func TestRunOnce_AResumedReturnVisitGetsAFreshTokenTheBranchHeadAndOnlyItsOwnUsage(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at a context: resume build station, a review that commits a file on the branch and sends it back,
 	// and a second build that copies the file out and reports usage of its own
 	f := newFixture(t, "")
@@ -286,6 +298,8 @@ func TestRunOnce_AResumedReturnVisitGetsAFreshTokenTheBranchHeadAndOnlyItsOwnUsa
 }
 
 func TestRetry_AFailedReturnVisitAtAResumeStationStartsFreshAsBefore(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at a context: resume build station whose review sent it back, and whose return visit failed in the
 	// resumed session
 	f := newFixture(t, "")
@@ -317,6 +331,8 @@ func TestRetry_AFailedReturnVisitAtAResumeStationStartsFreshAsBefore(t *testing.
 }
 
 func TestRunOnce_AThirdVisitToAResumeStationResumesTheSecondVisitsSession(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at a context: resume build station whose review sends it back twice, and a second build whose
 	// resumed claude names a session of its own
 	f := newFixture(t, "")
@@ -347,6 +363,8 @@ func TestRunOnce_AThirdVisitToAResumeStationResumesTheSecondVisitsSession(t *tes
 }
 
 func TestReply_ResumesTheSessionOfAResumedReturnVisitThatAskedThePerson(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at a context: resume build station listing ask_person, whose review sent it back, and whose resumed
 	// return visit asked the person and waits
 	f := newFixture(t, "")
@@ -383,6 +401,8 @@ func TestReply_ResumesTheSessionOfAResumedReturnVisitThatAskedThePerson(t *testi
 }
 
 func TestRunOnce_AStationThatSendsTheWorkItemBackToItselfResumesItsLastSession(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at a context: resume build station whose exit "again" leads back to build, and a build that takes it
 	// once
 	f := newFixture(t, "")
@@ -428,6 +448,8 @@ func buildTwiceThenFailingReview(t *testing.T, update string) []claudeStart {
 }
 
 func TestRunOnce_AThirdVisitStartsFreshWhenTheSecondVisitRanOnAnotherProvider(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1's first build on claude, its second build recorded as a codex run, and a review that sends it back
 	// When the work item comes back to build a third time
 	got := buildTwiceThenFailingReview(t, "provider = 'codex'")
@@ -439,6 +461,8 @@ func TestRunOnce_AThirdVisitStartsFreshWhenTheSecondVisitRanOnAnotherProvider(t 
 }
 
 func TestRunOnce_AThirdVisitStartsFreshWhenTheSecondVisitStoredNoSession(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1's first build with a session, its second build without one, and a review that sends it back
 	// When the work item comes back to build a third time
 	got := buildTwiceThenFailingReview(t, "session_id = ''")
@@ -473,6 +497,8 @@ func newFixtureWithChangedBuildPrompt(t *testing.T) fixture {
 }
 
 func TestRunOnce_AResumedReturnVisitGetsTheStationsCurrentPromptWhenItChanged(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at a context: resume build station whose review sends it back once, and build's prompt changed in the
 	// definition before the return visit starts
 	f := newFixtureWithChangedBuildPrompt(t)
@@ -495,6 +521,8 @@ func TestRunOnce_AResumedReturnVisitGetsTheStationsCurrentPromptWhenItChanged(t 
 }
 
 func TestRunOnce_AResumedReturnVisitLeavesTheStationPromptOutWhenItDidNotChange(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at a context: resume build station whose review sends it back once, build's prompt unchanged
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
@@ -514,6 +542,8 @@ func TestRunOnce_AResumedReturnVisitLeavesTheStationPromptOutWhenItDidNotChange(
 }
 
 func TestRunOnce_AThirdVisitLeavesOutAChangedPromptTheSecondVisitAlreadyGot(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at a context: resume build station whose review sends it back twice, and build's prompt changed before
 	// the second build, which resumed with it
 	f := newFixtureWithChangedBuildPrompt(t)
@@ -538,6 +568,8 @@ func TestRunOnce_AThirdVisitLeavesOutAChangedPromptTheSecondVisitAlreadyGot(t *t
 }
 
 func TestRunOnce_AResumedReturnVisitGetsTheStationsPromptWhenTheEarlierRunsPromptIsUnknown(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at a context: resume build station that finished, a review that failed, the build run's prompt unknown
 	// as for a run from before prompts were stored, and the review retried
 	f := newFixture(t, "")
@@ -569,6 +601,8 @@ func TestRunOnce_AResumedReturnVisitGetsTheStationsPromptWhenTheEarlierRunsPromp
 }
 
 func TestRunOnce_AThirdVisitLeavesTheStationPromptOutAfterTheSecondFellBackToAFreshSession(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at a context: resume build station whose review sends it back twice, and a claude that refuses to
 	// resume the second build's session but finishes in a fresh one
 	f := newFixture(t, "")

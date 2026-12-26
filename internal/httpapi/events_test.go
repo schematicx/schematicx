@@ -138,13 +138,12 @@ func newStreamRunnerOf(t *testing.T, f fixture, stations ...definition.Station) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	bin := t.TempDir()
 	gate = filepath.Join(t.TempDir(), "gate")
 	script := "#!/bin/sh\n" + fakeclaude.Header(t) + "while [ ! -e '" + gate + "' ]; do sleep 0.01; done\nfinish_ok\n" +
 		"while IFS= read -r line; do printf '%s\\n' \"$line\"; sleep 0.05; done < '" + stream + "'\n"
-	fakeclaude.WriteExecutable(t, filepath.Join(bin, "claude"), script)
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	runner = f.runner
+	runner.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
+	fakeclaude.WriteExecutable(t, runner.ClaudeCommand, script)
 	runner.Definition = definition.Fixed(definition.Definition{Factories: []definition.Factory{{
 		Key: "gizmo", Letter: "G", Stations: stations,
 	}}})
@@ -196,6 +195,8 @@ func assertIncreasingSeq(t *testing.T, events []streamEvent) {
 }
 
 func TestWorkItemEvents_StreamsTheRunsEntriesThenItsDoneStatusAndEnds(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run is going, held by its claude before printing anything
 	f := newServer(t)
 	runner, gate := newStreamRunner(t, f)
@@ -231,6 +232,8 @@ func TestWorkItemEvents_StreamsTheRunsEntriesThenItsDoneStatusAndEnds(t *testing
 }
 
 func TestWorkItemEvents_StreamsAMoveBetweenTheDoneEntryAndTheNextStationsRunAndEndsAtEnd(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at implement of a factory implement → review → end, its run held by its claude before printing
 	f := newServer(t)
 	runner, gate := newStreamRunnerOf(t, f,
@@ -280,6 +283,8 @@ func TestWorkItemEvents_StreamsAMoveBetweenTheDoneEntryAndTheNextStationsRunAndE
 }
 
 func TestWorkItemEvents_ReplaysAnEndedRunsEntriesAndStatusThenEnds(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run has ended done
 	f := newServer(t)
 	runner, gate := newStreamRunner(t, f)

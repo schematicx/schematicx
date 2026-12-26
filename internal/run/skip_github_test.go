@@ -39,6 +39,8 @@ var skippedReview = []visit{
 }
 
 func TestFinish_RunsAStationSkippedOnGitHubConditionsWhenGitHubCannotSayTheyHold(t *testing.T) {
+	t.Parallel()
+
 	open := mergePull(branch, "open", false)
 	tests := []struct {
 		name   string
@@ -96,6 +98,8 @@ func TestFinish_RunsAStationSkippedOnGitHubConditionsWhenGitHubCannotSayTheyHold
 }
 
 func TestFinish_SkipsAStationOnGitHubConditionsThatHold(t *testing.T) {
+	t.Parallel()
+
 	open := mergePull(branch, "open", false)
 	tests := []struct {
 		name string

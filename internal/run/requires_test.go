@@ -79,6 +79,8 @@ func mainRuns(t *testing.T, f fixture, kept int) []visit {
 }
 
 func TestFinish_RefusesAnExitWhoseApprovalIsMissingNamingOnlyTheMissingIdentity(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires altair's and polaris's approval, with only altair's approve kept, and
 	// an agent that finishes with done, then stops
 	f := newFixture(t, "")
@@ -105,6 +107,8 @@ func TestFinish_RefusesAnExitWhoseApprovalIsMissingNamingOnlyTheMissingIdentity(
 }
 
 func TestFinish_TakesAnotherOutcomeAfterARefusedExitWithoutUsingATry(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires polaris's approval, which is not kept, and an agent that finishes with
 	// done three times, then with other
 	f := newFixture(t, "")
@@ -128,6 +132,8 @@ func TestFinish_TakesAnotherOutcomeAfterARefusedExitWithoutUsingATry(t *testing.
 }
 
 func TestFinish_LeavesThroughAnExitWhoseRequiresIsEmpty(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done has requires: {}, and an agent that finishes with done
 	f := newFixture(t, "")
 	withStations(t, f, station("check", definition.Next{
@@ -160,6 +166,8 @@ func singleExitToMerge(t *testing.T, f fixture) {
 }
 
 func TestFinish_KeepsAnApprovalOnAnEarlierCommitAfterThePRMoved(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose single exit to merge requires altair's approval, with altair's approve kept on
 	// commit aaa and a later review by vega on the new head bbb, and an agent that finishes
 	f := newFixture(t, "")
@@ -183,6 +191,8 @@ func TestFinish_KeepsAnApprovalOnAnEarlierCommitAfterThePRMoved(t *testing.T) {
 }
 
 func TestFinish_RefusesAnExitOnceTheApproverLaterRequestedChanges(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose single exit to merge requires altair's approval, with altair's approve on aaa and
 	// then its request_changes on bbb kept, and an agent that finishes, then stops
 	f := newFixture(t, "")
@@ -276,6 +286,8 @@ func checkRuns(t *testing.T, f fixture) []visit {
 }
 
 func TestFinish_RefusesAnExitRequiringAPassWhenTheStationHasNotReviewed(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose exit requires that review passed, with no run at review, and an agent that finishes,
 	// then stops
 	f := newFixture(t, "")
@@ -299,6 +311,8 @@ func TestFinish_RefusesAnExitRequiringAPassWhenTheStationHasNotReviewed(t *testi
 }
 
 func TestFinish_LeavesThroughAnExitRequiringAPassOnceTheReviewPassed(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose exit requires that review passed, with a review that passed on head aaa, and an
 	// agent that finishes
 	f := newFixture(t, "")
@@ -322,6 +336,8 @@ func TestFinish_LeavesThroughAnExitRequiringAPassOnceTheReviewPassed(t *testing.
 }
 
 func TestFinish_CountsAMainLineReviewThatPassedTowardAStationBeforeMerge(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at review, whose pass leads to check, whose exit requires that review passed, with PR #12 at head aaa
 	f := newFixture(t, "")
 	passingStations(t, f, "aaa")
@@ -344,6 +360,8 @@ func TestFinish_CountsAMainLineReviewThatPassedTowardAStationBeforeMerge(t *test
 }
 
 func TestFinish_KeepsAPassOnAnEarlierCommitAfterThePRMoved(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose exit requires that review passed, with a review that passed on aaa while PR #12's
 	// head is now bbb, and an agent that finishes
 	f := newFixture(t, "")
@@ -367,6 +385,8 @@ func TestFinish_KeepsAPassOnAnEarlierCommitAfterThePRMoved(t *testing.T) {
 }
 
 func TestFinish_RefusesAnExitRequiringAPassOnceTheLatestReviewSentTheWorkItemBack(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose exit requires that review passed, with a review that passed on aaa and a later one
 	// that sent G-1 back with changes, and an agent that finishes, then stops
 	f := newFixture(t, "")
@@ -391,6 +411,8 @@ func TestFinish_RefusesAnExitRequiringAPassOnceTheLatestReviewSentTheWorkItemBac
 }
 
 func TestFinish_NamesEveryUnmetConditionOfAnExit(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose exit requires altair's approval and that review passed, with neither, and an agent
 	// that finishes, then stops
 	f := newFixture(t, "")

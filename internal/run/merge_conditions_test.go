@@ -38,6 +38,8 @@ func TestMergePR_MergesAPRNoReviewLookedAtWhenItsExitRequiresNothingAndTheRepoNe
 }
 
 func TestMergePR_HoldsForAPersonsApprovalWhenItsExitRequiresNothingAndTheRepoNeedsApproval(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo with review: person_approval, no approval of PR #5, and an exit to end with requires: {}
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
 	requiresNothing(f)

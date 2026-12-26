@@ -55,6 +55,8 @@ func runsOfG1(t *testing.T, f fixture) []run.Run {
 }
 
 func TestSpawn_StartsASpawnedRunAtTheStationThatFinishesDoneWithItsOutcome(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, which may spawn at review, a build agent that spawns a review and finishes, and a review
 	// agent that keeps its prompt and finishes approved
 	f := newFixture(t, "")
@@ -108,6 +110,8 @@ func TestSpawn_StartsASpawnedRunAtTheStationThatFinishesDoneWithItsOutcome(t *te
 }
 
 func TestSpawn_LeavesTheWorkItemOnItsMainLineWhileAndAfterTheSpawnRuns(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build with a labeler, a build agent that spawns a review and finishes, and a review agent that says
 	// it started and waits for the test before it finishes approved
 	f := newFixture(t, "")
@@ -159,6 +163,8 @@ func TestSpawn_LeavesTheWorkItemOnItsMainLineWhileAndAfterTheSpawnRuns(t *testin
 }
 
 func TestSpawn_RefusesBadArgumentsAndStoresNoRun(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name, args, want string
 	}{{
@@ -204,6 +210,8 @@ func TestSpawn_RefusesBadArgumentsAndStoresNoRun(t *testing.T) {
 }
 
 func TestSpawn_QueuesTheSpawnUntilAWorkingSlotFrees(t *testing.T) {
+	t.Parallel()
+
 	// Given max_working 1, G-1 at build, a build agent that spawns a review and finishes, and a review agent that
 	// finishes approved
 	f := newFixture(t, "")
@@ -230,6 +238,8 @@ func TestSpawn_QueuesTheSpawnUntilAWorkingSlotFrees(t *testing.T) {
 }
 
 func TestSpawnedFinish_RefusesWhatItsResultCannotBe(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name, args, want string
 	}{{
@@ -336,6 +346,8 @@ func readNote(t *testing.T, dir, name string) string {
 }
 
 func TestSpawn_StartsAWritingSpawnOnItsOwnBranchAtTheSpawnersUnpushedHead(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, a build agent that commits without pushing and spawns an implement agent with Edit, Write and
 	// Bash, which commits and finishes
 	f := newFixture(t, "")
@@ -360,6 +372,8 @@ func TestSpawn_StartsAWritingSpawnOnItsOwnBranchAtTheSpawnersUnpushedHead(t *tes
 }
 
 func TestSpawn_KeepsAWritingSpawnsBranchLocalAndNamesItInTheSpawnersResults(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, a build agent that spawns an implement agent and waits, and an implement agent that commits
 	// and finishes
 	f := newFixture(t, "")
@@ -392,6 +406,8 @@ func TestSpawn_KeepsAWritingSpawnsBranchLocalAndNamesItInTheSpawnersResults(t *t
 }
 
 func TestSpawn_StartsASpawnOfASpawnAtTheFirstSpawnsHead(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, a build agent that spawns an implement agent, which commits, spawns a fix agent and waits
 	f := newFixture(t, "")
 	withWritingSpawns(t, f)
@@ -411,6 +427,8 @@ func TestSpawn_StartsASpawnOfASpawnAtTheFirstSpawnsHead(t *testing.T) {
 }
 
 func TestSpawn_OffersAWritingSpawnNoToolThatPushes(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, which spawns an implement agent whose station lists push_branch, and an implement agent that
 	// calls push_branch and finishes
 	f := newFixture(t, "")
@@ -434,6 +452,8 @@ func TestSpawn_OffersAWritingSpawnNoToolThatPushes(t *testing.T) {
 }
 
 func TestSpawn_ChecksAReadOnlySpawnOutWithoutABranchAndReportsBranchNone(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, a build agent that spawns a review and waits, and a review agent without writing tools that
 	// notes its branch and finishes approved
 	f := newFixture(t, "")
@@ -479,6 +499,8 @@ esac`)
 }
 
 func TestSpawn_ResumesTheSpawnerWithAFailedSpawnsReasonWhileTheWorkItemStaysAtBuild(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name    string
 		spawned func(t *testing.T) string
@@ -570,6 +592,8 @@ sed -n 3p '`+stream+`'`)
 }
 
 func TestSpawn_ParksOnlyTheAskingSpawnAndAReplyResumesItBeforeItsSpawner(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, a build agent that spawns a writing review and waits, and a review agent that asks the person
 	// and finishes approved once replied to
 	f := newFixture(t, "")
@@ -627,6 +651,8 @@ func TestSpawn_ParksOnlyTheAskingSpawnAndAReplyResumesItBeforeItsSpawner(t *test
 }
 
 func TestReply_PublishesTheReplyToASpawnedAgentForThatAgent(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, whose build agent spawned a review that asked the person and waits on the reply
 	f := newFixture(t, "")
 	withStations(t, f,

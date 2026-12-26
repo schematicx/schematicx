@@ -39,6 +39,8 @@ func grantedVisits(t *testing.T, f fixture, station string) int {
 }
 
 func TestGrantReviewRound_LetsExactlyOneMoreVisitThroughAndTheNextFailsAtTheLimitAgain(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose second review run failed with "Build limit reached" at build (max_visits 2) → review → build,
 	// and agents that finish at every station after it
 	f := buildLimitFixture(t, "finish_ok", "finish_ok", "finish_ok")
@@ -75,6 +77,8 @@ func TestGrantReviewRound_LetsExactlyOneMoreVisitThroughAndTheNextFailsAtTheLimi
 }
 
 func TestGrantReviewRound_RefusesAWorkItemThatFailedForAnotherReasonAndGrantsNothing(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build (max_visits 2) → review → build whose first run failed because claude exited 1
 	f := newFixture(t, "")
 	withStations(t, f, limitedBuild(to("review"), 2), station("review", to("build")))
@@ -100,6 +104,8 @@ func TestGrantReviewRound_RefusesAWorkItemThatFailedForAnotherReasonAndGrantsNot
 }
 
 func TestGrantReviewRound_RefusesAWorkItemWhoseLatestRunIsQueuedAndGrantsNothing(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose review run failed at Build's limit and was retried, so its latest run is queued
 	f := buildLimitFixture(t)
 	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
@@ -120,6 +126,8 @@ func TestGrantReviewRound_RefusesAWorkItemWhoseLatestRunIsQueuedAndGrantsNothing
 }
 
 func TestGrantReviewRound_RefusesAStationOtherThanTheOneWhoseLimitFailedTheRun(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose review run failed with "Build limit reached"
 	f := buildLimitFixture(t)
 

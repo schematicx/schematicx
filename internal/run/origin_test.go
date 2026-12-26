@@ -45,6 +45,8 @@ func readLines(t *testing.T, seen string) func() []string {
 }
 
 func TestRunOnce_BranchesTheFirstVisitFromOriginsDefaultBranchNotTheClonesHead(t *testing.T) {
+	t.Parallel()
+
 	// Given origin's main has a commit pushed from elsewhere that the clone has not fetched, the clone's HEAD is on a
 	// local commit of its own, and a claude that notes the commit it starts on
 	f := newFixture(t, "")
@@ -69,6 +71,8 @@ func TestRunOnce_BranchesTheFirstVisitFromOriginsDefaultBranchNotTheClonesHead(t
 }
 
 func TestRetry_KeepsTheFirstBranchNameAfterTheTitleIsEdited(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose first run made its branch and failed, then whose title was edited, and a claude that notes its
 	// branch
 	f := newFixture(t, "")
@@ -108,6 +112,8 @@ func TestRetry_KeepsTheFirstBranchNameAfterTheTitleIsEdited(t *testing.T) {
 }
 
 func TestRunOnce_FailsTheFirstVisitWithGitsReasonAndLeavesNoBranchWhenOriginIsGone(t *testing.T) {
+	t.Parallel()
+
 	// Given a clone whose origin is no longer there
 	f := newFixture(t, "")
 	if err := os.RemoveAll(originOf(t, f.clone)); err != nil {

@@ -38,6 +38,8 @@ func mcpServerURL(t *testing.T, args []string) string {
 }
 
 func TestRunOnce_PointsClaudeAtTheRunsOwnMCPEndpointOnly(t *testing.T) {
+	t.Parallel()
+
 	// Given a runner whose server listens at its Listen address, and a claude that records how it was run
 	f := newFixture(t, "")
 	called := recordClaude(t, f.runner)
@@ -60,6 +62,8 @@ func TestRunOnce_PointsClaudeAtTheRunsOwnMCPEndpointOnly(t *testing.T) {
 }
 
 func TestRunOnce_StoresOnlyTheSHA256OfTheRunsMCPToken(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that records how it was run
 	f := newFixture(t, "")
 	called := recordClaude(t, f.runner)
@@ -87,6 +91,8 @@ func TestRunOnce_StoresOnlyTheSHA256OfTheRunsMCPToken(t *testing.T) {
 }
 
 func TestRunOnce_GivesClaudeTheTimeLimitAsItsMCPToolTimeout(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name  string
 		limit time.Duration
@@ -116,6 +122,8 @@ func TestRunOnce_GivesClaudeTheTimeLimitAsItsMCPToolTimeout(t *testing.T) {
 }
 
 func TestRunOnce_FailsAStationWithADeferredToolWithoutStartingClaude(t *testing.T) {
+	t.Parallel()
+
 	for _, tool := range []string{"open_spec_pr", "create_issue"} {
 		t.Run(tool, func(t *testing.T) {
 			// Given a station that lists the deferred tool, and a claude that counts its calls
@@ -144,6 +152,8 @@ func TestRunOnce_FailsAStationWithADeferredToolWithoutStartingClaude(t *testing.
 }
 
 func TestRunOnce_PointsClaudeAtLoopbackWhenTheServerListensOnEveryAddress(t *testing.T) {
+	t.Parallel()
+
 	for _, listen := range []string{"0.0.0.0:4620", "[::]:4620", ":4620"} {
 		t.Run(listen, func(t *testing.T) {
 			// Given a runner whose server listens on a wildcard address, and a claude that records how it was run

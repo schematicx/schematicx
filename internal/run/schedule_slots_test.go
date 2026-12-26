@@ -68,6 +68,8 @@ echo "end $ref" >> '`+log+`'`)
 }
 
 func TestRunOnce_AScheduledItemWaitsWhileTheSlotsAreFull(t *testing.T) {
+	t.Parallel()
+
 	// Given max_working 1, labelled G-1 waiting, and a poller that then starts scheduled G-2
 	f := newFixture(t, "")
 	f.runner.MaxWorking = 1
@@ -86,6 +88,8 @@ func TestRunOnce_AScheduledItemWaitsWhileTheSlotsAreFull(t *testing.T) {
 }
 
 func TestRunOnce_AScheduledItemTakesTheSlotFromALaterLabelledIssue(t *testing.T) {
+	t.Parallel()
+
 	// Given max_working 1, scheduled G-1 waiting, and labelled G-2 admitted after it
 	f := newScheduledFixture(t)
 	f.runner.MaxWorking = 1

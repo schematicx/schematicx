@@ -76,6 +76,8 @@ func doneTexts(t *testing.T, d store.WorkItemDetail) []string {
 }
 
 func TestRunOnce_EndsTheRunDoneWithWhatTheAgentHandedInThroughFinish(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that calls finish with a summary ending in its own Next line, then prints the successful stream
 	f := newFixture(t, "")
 	fakeClaudeStream(t, f.runner, "success.jsonl",
@@ -100,6 +102,8 @@ func TestRunOnce_EndsTheRunDoneWithWhatTheAgentHandedInThroughFinish(t *testing.
 }
 
 func TestRunOnce_KeepsASummaryLineThatOnlyContainsNextAndAddsTheNextLine(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that calls finish with a summary whose last line has "Next:" inside it
 	f := newFixture(t, "")
 	fakeClaudeStream(t, f.runner, "success.jsonl",
@@ -119,6 +123,8 @@ func TestRunOnce_KeepsASummaryLineThatOnlyContainsNextAndAddsTheNextLine(t *test
 }
 
 func TestFinish_RefusesWithAnErrorResultThatLeavesTheRunRunning(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name string
 		args string
@@ -164,6 +170,8 @@ func TestFinish_RefusesWithAnErrorResultThatLeavesTheRunRunning(t *testing.T) {
 }
 
 func TestFinish_AcceptsAShortOf40Characters(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that calls finish with a short of 40 characters
 	f := newFixture(t, "")
 	short := strings.Repeat("a", 40)
@@ -181,6 +189,8 @@ func TestFinish_AcceptsAShortOf40Characters(t *testing.T) {
 }
 
 func TestFinish_AToolCallAfterASuccessfulFinishAnswersThatTheRunHasEnded(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that calls finish, then calls it again with another short
 	f := newFixture(t, "")
 	out := filepath.Join(t.TempDir(), "answer")
@@ -202,6 +212,8 @@ func TestFinish_AToolCallAfterASuccessfulFinishAnswersThatTheRunHasEnded(t *test
 }
 
 func TestFinish_TheTokenOfAnEndedRunAnswers404(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that notes its MCP config and calls finish, run to its end
 	f := newFixture(t, "")
 	configFile := filepath.Join(t.TempDir(), "mcp-config")
@@ -229,6 +241,8 @@ func TestFinish_TheTokenOfAnEndedRunAnswers404(t *testing.T) {
 }
 
 func TestRunOnce_FailsTheRunWhenClaudeEndsAfterAResultWithoutCallingFinish(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that prints the successful stream and exits 0 without calling finish
 	f := newFixture(t, "")
 	fakeClaudeStream(t, f.runner, "success.jsonl", "")
@@ -246,6 +260,8 @@ func TestRunOnce_FailsTheRunWhenClaudeEndsAfterAResultWithoutCallingFinish(t *te
 }
 
 func TestRunOnce_StopsAClaudeThatHangsAfterFinishAndEndsTheRunDone(t *testing.T) {
+	t.Parallel()
+
 	// Given a finish grace of 100ms and a claude that calls finish, prints the successful stream and then hangs
 	f := newFixture(t, "")
 	f.runner.FinishGrace = 100 * time.Millisecond
@@ -270,6 +286,8 @@ func TestRunOnce_StopsAClaudeThatHangsAfterFinishAndEndsTheRunDone(t *testing.T)
 }
 
 func TestRunOnce_GivesClaudeAHowToFinishSectionNamingTheNextStation(t *testing.T) {
+	t.Parallel()
+
 	// Given a station whose next is end, and a claude that records how it was run
 	f := newFixture(t, "")
 	called := recordClaude(t, f.runner)
@@ -297,6 +315,8 @@ func withOutcomes(f fixture) {
 const approveFinish = `finish '{"outcome":"approve","summary":"Looked it over.","short":"approved it"}'`
 
 func TestFinish_MatchesAnOutcomeIgnoringCaseQuotesBackticksAndTrailingPunctuation(t *testing.T) {
+	t.Parallel()
+
 	for _, outcome := range []string{`Approve`, `\"approve\"`, "`approve`", `approve.`} {
 		t.Run(outcome, func(t *testing.T) {
 			// Given a station with outcomes and a claude that finishes with the case's spelling of approve
@@ -320,6 +340,8 @@ func TestFinish_MatchesAnOutcomeIgnoringCaseQuotesBackticksAndTrailingPunctuatio
 }
 
 func TestFinish_ARunWithAValidOutcomeEndsDoneHoldingTheOutcomeAndItsExitStation(t *testing.T) {
+	t.Parallel()
+
 	// Given a station with outcomes and a claude that finishes with the outcome approve
 	f := newFixture(t, "")
 	withOutcomes(f)
@@ -339,6 +361,8 @@ func TestFinish_ARunWithAValidOutcomeEndsDoneHoldingTheOutcomeAndItsExitStation(
 }
 
 func TestFinish_RefusesAnInvalidOutcomeListingEveryOutcomeAndTheTriesLeft(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name string
 		args string
@@ -380,6 +404,8 @@ func TestFinish_RefusesAnInvalidOutcomeListingEveryOutcomeAndTheTriesLeft(t *tes
 }
 
 func TestFinish_TheThirdInvalidOutcomeFailsTheRunWithNoValidOutcome(t *testing.T) {
+	t.Parallel()
+
 	// Given a station with outcomes, a subscriber to G-1, and a claude that finishes three times with an unknown outcome
 	f := newFixture(t, "")
 	withOutcomes(f)
@@ -416,6 +442,8 @@ func TestFinish_TheThirdInvalidOutcomeFailsTheRunWithNoValidOutcome(t *testing.T
 }
 
 func TestRunOnce_GivesAStationWithOutcomesAHowToFinishSectionListingEachOutcomeAndItsStation(t *testing.T) {
+	t.Parallel()
+
 	// Given a station with outcomes approve and rework, and a claude that records how it was run
 	f := newFixture(t, "")
 	withOutcomes(f)
@@ -446,6 +474,8 @@ func limitedBuild(next definition.Next, maxVisits int) definition.Station {
 }
 
 func TestFinish_RefusesAnExitToAFullStationWhileAnotherExitIsOpen(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build of build (max_visits 1) → review, whose review leads to merge on pass and back to build on
 	// changes, and a review agent that asks for changes, then passes
 	f := newFixture(t, "")
@@ -478,6 +508,8 @@ func TestFinish_RefusesAnExitToAFullStationWhileAnotherExitIsOpen(t *testing.T) 
 }
 
 func TestFinish_FailsTheRunWithLimitReachedWhenEveryExitIsFull(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build of build (max_visits 1) → review → build, and agents that finish at both
 	f := newFixture(t, "")
 	withStations(t, f, limitedBuild(to("review"), 1), station("review", to("build")))
@@ -502,6 +534,8 @@ func TestFinish_FailsTheRunWithLimitReachedWhenEveryExitIsFull(t *testing.T) {
 }
 
 func TestRetry_GivesTheStationWhoseLimitFailedTheRunAFreshAllowance(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose review run failed with "Build limit reached" at build (max_visits 1) → review → build
 	f := newFixture(t, "")
 	withStations(t, f, limitedBuild(to("review"), 1), station("review", to("build")))
@@ -531,6 +565,8 @@ func TestRetry_GivesTheStationWhoseLimitFailedTheRunAFreshAllowance(t *testing.T
 }
 
 func TestFinish_NeverRefusesAStationWithoutMaxVisits(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build of build → review, whose review leads to merge on pass and back to build on changes, and a
 	// claude that asks for changes three times, then passes
 	f := newFixture(t, "")

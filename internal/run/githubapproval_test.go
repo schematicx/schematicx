@@ -42,6 +42,8 @@ func assertHeldForApprovals(t *testing.T, f fixture) {
 }
 
 func TestFinish_HoldsTheWorkItemWhileAnOutsideReviewersApprovalIsMissingThenGoesOnOnceItApproves(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires coderabbit's approval, held after its agent finished with no reviews
 	f := newFixture(t, "")
 	gh := &mergeGitHub{}
@@ -68,6 +70,8 @@ func TestFinish_HoldsTheWorkItemWhileAnOutsideReviewersApprovalIsMissingThenGoes
 }
 
 func TestCheckWaits_ARestartedRunnerEndsAHoldForAnOutsideReviewersApproval(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at check by one runner for coderabbit's approval its done requires, which coderabbit then gave
 	f := newFixture(t, "")
 	gh := &mergeGitHub{}
@@ -99,6 +103,8 @@ func TestCheckWaits_ARestartedRunnerEndsAHoldForAnOutsideReviewersApproval(t *te
 }
 
 func TestCheckWaits_RunsTheStationsAgentAgainWhenAnOutsideReviewerRequestsChangesDuringTheHold(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at check for coderabbit's approval its done requires
 	f := newFixture(t, "")
 	gh := &mergeGitHub{}
@@ -117,6 +123,8 @@ func TestCheckWaits_RunsTheStationsAgentAgainWhenAnOutsideReviewerRequestsChange
 }
 
 func TestCheckWaits_KeepsTheHoldWhileAnOutsideReviewersChangesAreOnAnOlderCommit(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at check for coderabbit's approval its done requires
 	f := newFixture(t, "")
 	gh := &mergeGitHub{}
@@ -132,6 +140,8 @@ func TestCheckWaits_KeepsTheHoldWhileAnOutsideReviewersChangesAreOnAnOlderCommit
 }
 
 func TestFinish_RefusesAnExitWhileAnOutsideReviewerRequestsChangesOnTheHead(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires coderabbit's approval, and coderabbit's changes requested on the head
 	f := newFixture(t, "")
 	gh := &mergeGitHub{}
@@ -151,6 +161,8 @@ func TestFinish_RefusesAnExitWhileAnOutsideReviewerRequestsChangesOnTheHead(t *t
 }
 
 func TestFinish_CountsNoOutsideReviewersApprovalGitHubDismissedUntilItApprovesAgain(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires coderabbit's approval, whose one approval GitHub dismissed
 	f := newFixture(t, "")
 	gh := &mergeGitHub{}
@@ -175,6 +187,8 @@ func TestFinish_CountsNoOutsideReviewersApprovalGitHubDismissedUntilItApprovesAg
 }
 
 func TestFinish_LeavesThroughAnExitRequiringApprovalsOnGitHubOnlyWhenTheRightLoginApproved(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name     string
 		approved string
@@ -216,6 +230,8 @@ func TestFinish_LeavesThroughAnExitRequiringApprovalsOnGitHubOnlyWhenTheRightLog
 }
 
 func TestCheckWaits_RunsTheStationsAgentOnceMoreAndLetsItLeaveWhenAPersonMergesThePRDuringAnApprovalsHold(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at check for coderabbit's approval its done requires, on an open PR #5
 	f := newFixture(t, "")
 	gh := &mergeGitHub{}

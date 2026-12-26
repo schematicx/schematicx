@@ -101,6 +101,8 @@ func TestWorkItemsStream_SendsTheListsBodyAsAWorkItemsEventOnConnect(t *testing.
 }
 
 func TestWorkItemsStream_SendsANewSnapshotWithinASecondOfAMoveToTheNextStation(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at implement of a factory implement → review → end, its run held by its claude, and a stream open on it
 	f := newServer(t)
 	runner, gate := newStreamRunnerOf(t, f,

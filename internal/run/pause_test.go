@@ -65,6 +65,8 @@ func resume(t *testing.T, f fixture) {
 }
 
 func TestPause_LetsARunningAgentFinishButHoldsTheNextStationsRunUntilResume(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, which leads to review, and a claude whose first agent waits at a gate before it finishes
 	f := newFixture(t, "")
 	withStations(t, f, station("build", to("review")), station("review", to(run.End)))
@@ -99,6 +101,8 @@ func TestPause_LetsARunningAgentFinishButHoldsTheNextStationsRunUntilResume(t *t
 }
 
 func TestPause_LetsARunningAgentsSpawnsRunAndResumesItWithTheirResults(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, which may spawn at review, whose agent waits at a gate, then spawns two reviews and waits,
 	// and finishes when resumed with their results
 	f := newFixture(t, "")
@@ -139,6 +143,8 @@ fi`, reviewByMessage)
 }
 
 func TestPause_HoldsAWorkItemAPassListedBeforeThePause(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 without a run, and a store whose listing of waiting work items blocks until the test lets it go on
 	listed, proceed := make(chan struct{}), make(chan struct{})
 	f := newFaultFixture(t, func(fs *faultStore) {
@@ -189,6 +195,8 @@ func TestAdmit_CallsNothingWhilePausedAndReportsItAdmittedNothing(t *testing.T) 
 }
 
 func TestPause_HoldsARetriedWorkItemUntilResume(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose first run failed, a claude that fails only on its first call, and a paused runner
 	f := newFixture(t, "")
 	failFirstClaude(t, f.runner)
@@ -219,6 +227,8 @@ func TestPause_HoldsARetriedWorkItemUntilResume(t *testing.T) {
 }
 
 func TestPause_HoldsAReplyToAMainLineAgentUntilResume(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose agent asked the person and waits, a claude that finishes when resumed, and a paused runner
 	f := newFixture(t, "")
 	withAskPerson(f)
@@ -438,6 +448,8 @@ func TestResume_AFailingStoreKeepsThePause(t *testing.T) {
 }
 
 func TestRecover_ARunnerRestartedOnThePausedDatabaseIsNotPausedAndStartsTheQueuedWork(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 without a run, held by a paused runner through one pass, and a claude that finishes
 	f := newFixture(t, "")
 	fakeClaude(t, f.runner, "")

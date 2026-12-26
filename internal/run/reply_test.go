@@ -46,6 +46,8 @@ func readFile(t *testing.T, path string) string {
 }
 
 func TestReply_ResumesTheSessionWithTheEscapedReplyAndItsFinishMovesTheWorkItemOn(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at implement, which leads to review, whose agent asked the person in session S and waits, and a
 	// claude that records its --resume and prompt and calls finish when the prompt holds the person's reply
 	f := newFixture(t, "")
@@ -95,6 +97,8 @@ case "$prompt" in *"<person_reply>"*) finish_ok ;; esac`)
 }
 
 func TestReply_StoresTheReplyButWaitsForAFreeSlotBeforeResuming(t *testing.T) {
+	t.Parallel()
+
 	// Given max_working 1, G-1 waiting for a reply, and G-2 whose claude holds the one slot until released
 	f := newFixture(t, "")
 	withAskPerson(f)
@@ -153,6 +157,8 @@ fi`)
 }
 
 func TestReply_AResumedRunThatAsksAgainWaitsWithTheSecondQuestion(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 waiting for a reply, and a claude that asks a second question when resumed
 	f := newFixture(t, "")
 	withAskPerson(f)
@@ -174,6 +180,8 @@ func TestReply_AResumedRunThatAsksAgainWaitsWithTheSecondQuestion(t *testing.T) 
 }
 
 func TestReply_RefusesTheParkedTurnsMCPTokenAfterTheResumeAndAcceptsTheNewOne(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 waiting for a reply, its asking turn's MCP config noted, and a claude that, resumed, calls finish with
 	// the noted config, records how that ended, then calls finish with its own
 	f := newFixture(t, "")
@@ -208,6 +216,8 @@ fi`)
 }
 
 func TestReply_AnswersErrNotWaitingForARunThatIsNotWaiting(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run ended done
 	f := newFixture(t, "")
 	fakeClaude(t, f.runner, "")
@@ -228,6 +238,8 @@ func TestReply_AnswersErrNotWaitingForARunThatIsNotWaiting(t *testing.T) {
 }
 
 func TestReply_AnswersNotFoundForAnUnknownAgent(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 waiting for a reply
 	f := newFixture(t, "")
 	withAskPerson(f)

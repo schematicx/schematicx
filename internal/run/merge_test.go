@@ -534,6 +534,8 @@ func mergeRunOnce(t *testing.T, f fixture) toolAnswer {
 }
 
 func TestMergePR_HoldsAPRThatChangesRepoYAMLUntilAPersonMergesIt(t *testing.T) {
+	t.Parallel()
+
 	tests := map[string]map[string]string{
 		"edited":             {"filename": ".factory/repo.yaml", "status": "modified"},
 		"renamed away from":  {"filename": ".factory/old.yaml", "previous_filename": ".factory/repo.yaml"},
@@ -573,6 +575,8 @@ func TestMergePR_HoldsAPRThatChangesRepoYAMLUntilAPersonMergesIt(t *testing.T) {
 }
 
 func TestCheckWaits_MovesAPRHeldForRepoYAMLToEndOnceAPersonMergesIt(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement because its PR #5 changes repo.yaml, and the PR then merged by a person
 	gh := &mergeGitHub{
 		pull: mergePull(branch, "open", false), files: map[string]string{"main": factoryMerges},
@@ -597,6 +601,8 @@ func TestCheckWaits_MovesAPRHeldForRepoYAMLToEndOnceAPersonMergesIt(t *testing.T
 }
 
 func TestMergePR_HoldsAPRWhoseFilesGitHubListsOnlyInPart(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo the factory may merge and the work item's open PR #5, which changes 3,001 files of which GitHub
 	// lists one that leaves repo.yaml alone
 	pull := mergePull(branch, "open", false)
@@ -626,6 +632,8 @@ func TestMergePR_HoldsAPRWhoseFilesGitHubListsOnlyInPart(t *testing.T) {
 }
 
 func TestMergePR_HoldsAPRThatChangesRepoYAMLAtAStationWhoseOneOutcomeLeadsElsewhereAndReleasesIt(t *testing.T) {
+	t.Parallel()
+
 	tests := map[string]struct {
 		outcomes  map[string]string
 		wantNext  string
@@ -673,6 +681,8 @@ func TestMergePR_HoldsAPRThatChangesRepoYAMLAtAStationWhoseOneOutcomeLeadsElsewh
 }
 
 func TestMergePR_DoesNotHoldAPRWhoseFilesLeaveRepoYAMLAlone(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo the factory may merge and the work item's open PR #5, which changes other files only
 	gh := &mergeGitHub{
 		pull: mergePull(branch, "open", false), files: map[string]string{"main": factoryMerges},
@@ -754,6 +764,8 @@ func TestMergePR_TellsTheSubscribersOfEveryWorkItemThatTheWorkItemChanged(t *tes
 }
 
 func TestCheckWaits_TellsTheSubscribersOfEveryWorkItemThatAHeldWorkItemsPRChanged(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement because its PR #5 changes repo.yaml, and a watch on every work item
 	gh := &mergeGitHub{
 		pull: mergePull(branch, "open", false), files: map[string]string{"main": factoryMerges},

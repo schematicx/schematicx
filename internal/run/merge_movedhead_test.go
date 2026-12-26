@@ -86,6 +86,8 @@ const refusedPassAtDef456 = "cannot pass the review: you read abc but pull reque
 	"to read the new diff, then finish again"
 
 func TestMergeStation_NeverReachedWhenAMainLineReviewsPassIsRefusedForACommitPushedAfterItsRead(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at review, whose agent reads PR #5 at abc, sees def456 pushed and finishes pass, then asks for changes
 	f, gh, headFile := withMainLineReviewBeforeMerge(t)
 	refused := filepath.Join(t.TempDir(), "refused")
@@ -105,6 +107,8 @@ func TestMergeStation_NeverReachedWhenAMainLineReviewsPassIsRefusedForACommitPus
 }
 
 func TestMergeStation_DoesNotMergeWhenASpawnedReviewsPassIsRefusedForACommitPushedAfterItsRead(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, whose agent spawns a review that reads PR #5 at abc, sees def456 pushed and finishes pass,
 	// then asks for changes, and goes on to merge anyway, where the agent calls merge_pr
 	f, gh, headFile := withSpawnedReviewBeforeMerge(t)
@@ -129,6 +133,8 @@ func TestMergeStation_DoesNotMergeWhenASpawnedReviewsPassIsRefusedForACommitPush
 }
 
 func TestMergePR_MergesACommitPushedAfterTheReviewPassedPinnedToIt(t *testing.T) {
+	t.Parallel()
+
 	paths := []struct {
 		name   string
 		setUp  func(t *testing.T) (fixture, *mergeGitHub, string)

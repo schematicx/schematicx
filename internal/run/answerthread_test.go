@@ -329,6 +329,8 @@ func threadAnswerMarker(t *testing.T) string {
 }
 
 func TestAnswerThread_RepliesInsideTheThreadAndNotInThePRsConversation(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing answer_thread whose work item's open PR #12 has the review thread PRRT_1
 	gh := newAnswerThreadGitHub("open", false)
 	f := answerThreadFixture(t, gh)
@@ -352,6 +354,8 @@ func TestAnswerThread_RepliesInsideTheThreadAndNotInThePRsConversation(t *testin
 }
 
 func TestAnswerThread_RecordsACommentEntryWithTheTextAndTheThreadsPlace(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing answer_thread whose work item's open PR #12 has the review thread PRRT_1 on made.txt:1
 	gh := newAnswerThreadGitHub("open", false)
 	f := answerThreadFixture(t, gh)
@@ -368,6 +372,8 @@ func TestAnswerThread_RecordsACommentEntryWithTheTextAndTheThreadsPlace(t *testi
 }
 
 func TestAnswerThread_PostsOnceWhenCalledTwiceWithTheSameThreadAndText(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing answer_thread whose work item's open PR #12 has the review thread PRRT_1
 	gh := newAnswerThreadGitHub("open", false)
 	f := answerThreadFixture(t, gh)
@@ -387,6 +393,8 @@ func TestAnswerThread_PostsOnceWhenCalledTwiceWithTheSameThreadAndText(t *testin
 }
 
 func TestAnswerThread_IsRefusedAndPostsNothing(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name   string
 		state  string
@@ -441,6 +449,8 @@ func TestAnswerThread_IsRefusedAndPostsNothing(t *testing.T) {
 }
 
 func TestAnswerThread_IsRefusedWithoutAGitHubClient(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing answer_thread with no GitHub client
 	f := answerThreadFixture(t, newAnswerThreadGitHub("open", false))
 	setPR(t, f, 12)
@@ -470,6 +480,8 @@ func answerThreadBody(t *testing.T, text string) string {
 }
 
 func TestAnswerThread_WithResolveRepliesAndResolvesAThreadABotStarted(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing answer_thread whose work item's open PR #12 has PRRT_2, started by a bot
 	gh := newAnswerThreadGitHub("open", false)
 	f := answerThreadFixture(t, gh)
@@ -493,6 +505,8 @@ func TestAnswerThread_WithResolveRepliesAndResolvesAThreadABotStarted(t *testing
 }
 
 func TestAnswerThread_WithResolveIsRefusedOnAThreadAPersonStarted(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing answer_thread whose work item's open PR #12 has PRRT_1, started by alice
 	gh := newAnswerThreadGitHub("open", false)
 	f := answerThreadFixture(t, gh)
@@ -514,6 +528,8 @@ func TestAnswerThread_WithResolveIsRefusedOnAThreadAPersonStarted(t *testing.T) 
 }
 
 func TestAnswerThread_WithResolveSendsNothingMoreWhenRepeated(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing answer_thread whose work item's open PR #12 has PRRT_2, started by a bot
 	gh := newAnswerThreadGitHub("open", false)
 	f := answerThreadFixture(t, gh)
@@ -536,6 +552,8 @@ func TestAnswerThread_WithResolveSendsNothingMoreWhenRepeated(t *testing.T) {
 }
 
 func TestAnswerThread_WithResolveSaysTheAnswerWasPostedWhenTheResolveFails(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing answer_thread whose PR #12 has PRRT_2, started by a bot, and a GitHub that fails resolves
 	gh := newAnswerThreadGitHub("open", false)
 	gh.failResolve = true
@@ -575,6 +593,8 @@ func (s staleLoginTrust) Resolved(context.Context) *github.Trust {
 func (s staleLoginTrust) CurrentLogin(context.Context) string { return s.fresh }
 
 func TestAnswerThread_PostsOnceWhenTheKeptLoginReadFailedAndAFreshReadNamesIt(t *testing.T) {
+	t.Parallel()
+
 	// Given an open PR #12 with the review thread PRRT_1, and a token login whose kept read failed but reads again
 	gh := newAnswerThreadGitHub("open", false)
 	f := answerThreadFixture(t, gh)
@@ -595,6 +615,8 @@ func TestAnswerThread_PostsOnceWhenTheKeptLoginReadFailedAndAFreshReadNamesIt(t 
 }
 
 func TestAnswerThread_IsRefusedWithoutPostingAgainWhileTheTokensLoginStaysUnknown(t *testing.T) {
+	t.Parallel()
+
 	// Given an open PR #12 with the review thread PRRT_1, and a token login GitHub cannot name
 	gh := newAnswerThreadGitHub("open", false)
 	f := answerThreadFixture(t, gh)
@@ -615,6 +637,8 @@ func TestAnswerThread_IsRefusedWithoutPostingAgainWhileTheTokensLoginStaysUnknow
 }
 
 func TestAnswerThread_IsRefusedAndPostsNothingOnArgumentsOutsideItsSchema(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name string
 		args string
@@ -649,6 +673,8 @@ func TestAnswerThread_IsRefusedAndPostsNothingOnArgumentsOutsideItsSchema(t *tes
 }
 
 func TestAnswerThread_RecordsTheAnswerOnceWhenCalledTwiceWithTheSameThreadAndText(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing answer_thread whose work item's open PR #12 has the review thread PRRT_1
 	gh := newAnswerThreadGitHub("open", false)
 	f := answerThreadFixture(t, gh)
@@ -666,6 +692,8 @@ func TestAnswerThread_RecordsTheAnswerOnceWhenCalledTwiceWithTheSameThreadAndTex
 }
 
 func TestAnswerThread_RecordsAnAnswerGitHubAlreadyHoldsThatTheRunDidNotRecord(t *testing.T) {
+	t.Parallel()
+
 	// Given PR #12 whose thread PRRT_1 already ends with factory-bot's answer, which the run has no entry for
 	gh := newAnswerThreadGitHub("open", false)
 	gh.threads[12][0].comments = append(gh.threads[12][0].comments, map[string]any{
@@ -691,6 +719,8 @@ func TestAnswerThread_RecordsAnAnswerGitHubAlreadyHoldsThatTheRunDidNotRecord(t 
 }
 
 func TestAnswerThread_RecordsAnAnswerAnotherThreadAtTheSamePlaceHoldsTooWhenGitHubAlreadyHoldsIt(t *testing.T) {
+	t.Parallel()
+
 	// Given PR #12 whose PRRT_1 and PRRT_2 are both on made.txt:1, and PRRT_2 already ends with factory-bot's "Fixed."
 	gh := newAnswerThreadGitHub("open", false)
 	gh.threads[12][1].comments = append(gh.threads[12][1].comments, map[string]any{
@@ -717,6 +747,8 @@ func TestAnswerThread_RecordsAnAnswerAnotherThreadAtTheSamePlaceHoldsTooWhenGitH
 }
 
 func TestAnswerThread_PostsOnceWhenTheTokensAccountChangedSinceItsLoginWasRead(t *testing.T) {
+	t.Parallel()
+
 	// Given a token trust that read the login bot-a, and the token's account then switched to bot-b without a 401
 	gh := newAnswerThreadGitHub("open", false)
 	gh.setViewer("bot-a")
@@ -746,6 +778,8 @@ func TestAnswerThread_PostsOnceWhenTheTokensAccountChangedSinceItsLoginWasRead(t
 }
 
 func TestAnswerThread_FirstAnswerCountsAsTheFactorysOwnAfterTheTokensAccountChanged(t *testing.T) {
+	t.Parallel()
+
 	// Given a token trust that read the login bot-a, and the token's account then switched to bot-b without a 401
 	gh := newAnswerThreadGitHub("open", false)
 	gh.setViewer("bot-a")
@@ -775,6 +809,8 @@ func TestAnswerThread_FirstAnswerCountsAsTheFactorysOwnAfterTheTokensAccountChan
 }
 
 func TestAnswerThread_PostsNothingAgainWhenAReviewerCommentedAfterTheEarlierAnswer(t *testing.T) {
+	t.Parallel()
+
 	// Given PR #12 whose thread PRRT_1 holds factory-bot's answer, posted by a call whose response was lost, and then
 	// alice's reply
 	gh := newAnswerThreadGitHub("open", false)
@@ -801,6 +837,8 @@ func TestAnswerThread_PostsNothingAgainWhenAReviewerCommentedAfterTheEarlierAnsw
 }
 
 func TestAnswerThread_PostsTheAnswerWhenOnlyAnotherLoginHoldsTheSameText(t *testing.T) {
+	t.Parallel()
+
 	// Given PR #12 whose thread PRRT_1 holds alice's copy of the factory's answer, marker and all
 	gh := newAnswerThreadGitHub("open", false)
 	gh.threads[12][0].comments = append(gh.threads[12][0].comments, map[string]any{
@@ -819,6 +857,8 @@ func TestAnswerThread_PostsTheAnswerWhenOnlyAnotherLoginHoldsTheSameText(t *test
 }
 
 func TestAnswerThread_WithResolveNeitherPostsNorResolvesWhenTheBotCommentedAfterTheEarlierAnswer(t *testing.T) {
+	t.Parallel()
+
 	// Given PR #12 whose bot thread PRRT_2 holds factory-bot's answer, posted by a call whose response was lost, and
 	// then the bot's reply that the finding still stands
 	gh := newAnswerThreadGitHub("open", false)
@@ -850,6 +890,8 @@ func TestAnswerThread_WithResolveNeitherPostsNorResolvesWhenTheBotCommentedAfter
 }
 
 func TestAnswerThread_WithResolveResolvesWhenTheThreadEndsWithTheSameAnswerPostedAgainAfterAReply(t *testing.T) {
+	t.Parallel()
+
 	// Given PR #12 whose bot thread PRRT_2 holds factory-bot's answer, the bot's reply, and the same answer again
 	answer := answerThreadBody(t, "Fixed.")
 	gh := newAnswerThreadGitHub("open", false)
@@ -876,6 +918,8 @@ func TestAnswerThread_WithResolveResolvesWhenTheThreadEndsWithTheSameAnswerPoste
 }
 
 func TestAnswerThread_WithResolveDoesNotResolveOverAReplyThatFollowsTheNewAnswer(t *testing.T) {
+	t.Parallel()
+
 	// Given PR #12 whose bot thread PRRT_2 gets the bot's reply right after the factory's answer lands
 	gh := newAnswerThreadGitHub("open", false)
 	gh.afterReply = map[string]any{
@@ -900,6 +944,8 @@ func TestAnswerThread_WithResolveDoesNotResolveOverAReplyThatFollowsTheNewAnswer
 }
 
 func TestAnswerThread_WithResolveDoesNotResolveOverAReplyThatArrivesDuringARetry(t *testing.T) {
+	t.Parallel()
+
 	// Given PR #12 whose bot thread PRRT_2 ends with factory-bot's answer, and the bot's reply arriving once the
 	// threads are read
 	gh := newAnswerThreadGitHub("open", false)
@@ -927,6 +973,8 @@ func TestAnswerThread_WithResolveDoesNotResolveOverAReplyThatArrivesDuringARetry
 }
 
 func TestAnswerThread_WithResolveIsRefusedBeforePostingWhileTheTokensLoginIsUnknown(t *testing.T) {
+	t.Parallel()
+
 	// Given an open PR #12 with the bot thread PRRT_2, and a token login GitHub cannot name
 	gh := newAnswerThreadGitHub("open", false)
 	f := answerThreadFixture(t, gh)
@@ -971,6 +1019,8 @@ func (r recoveringLoginTrust) CurrentLogin(context.Context) string {
 }
 
 func TestAnswerThread_WithResolvePostsAndResolvesOnceWhenRetriedAfterTheTokensLoginReadsAgain(t *testing.T) {
+	t.Parallel()
+
 	// Given an open PR #12 with the bot thread PRRT_2, and a token login GitHub names only from its second read on
 	gh := newAnswerThreadGitHub("open", false)
 	f := answerThreadFixture(t, gh)

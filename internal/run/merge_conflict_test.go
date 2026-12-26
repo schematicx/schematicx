@@ -19,6 +19,8 @@ func conflictingPull(mergeable any, state string) map[string]any {
 }
 
 func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhenItConflictsWithItsBase(t *testing.T) {
+	t.Parallel()
+
 	tests := map[string]map[string]any{
 		"not mergeable":           conflictingPull(false, "dirty"),
 		"a dirty mergeable state": conflictingPull(nil, "dirty"),
@@ -57,6 +59,8 @@ func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhenItConflicts
 }
 
 func TestCheckWaits_SettlesAConflictingPRHeldForApprovalAsConflictWhateverElseItsReviewsSay(t *testing.T) {
+	t.Parallel()
+
 	tests := map[string]func(f fixture, gh *mergeGitHub){
 		"its head approved by a trusted login": func(_ fixture, gh *mergeGitHub) {
 			gh.setReviews(ghReview("alice", "APPROVED", "abc"))
@@ -98,6 +102,8 @@ func TestCheckWaits_SettlesAConflictingPRHeldForApprovalAsConflictWhateverElseIt
 }
 
 func TestCheckWaits_KeepsAPRHeldWhileItsMergeabilityIsUnknownAndSettlesAsConflictOnceItIsNot(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement for a person's approval, and its PR #5 then of unknown mergeability
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
 	mergeRunOnce(t, f)
