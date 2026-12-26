@@ -174,7 +174,8 @@ check that each `starts_on.repos` is served; the copy is removed whatever the ou
   1. 404 `unknown factory '<key>': the definition folder has no factories/<key>`.
   2. 400 `the path '<path>' is outside factories/<key>/: an edit may only touch files inside that folder`, for a path
      that does not start with `factories/<key>/` (another factory, a leading `/`) or holds a `..`, `.` or empty
-     segment, a backslash or a control character, or that leads out of the definition folder through a symbolic link.
+     segment, a backslash or a control character, or that leads out of the definition folder through a symbolic link;
+     also, checked on the copy once the edit is applied, naming a symbolic link that the edit makes lead out of it.
   3. 400 `the path '<path>' is not a file of the factory, so it cannot be deleted`.
   4. 400 `the path '<path>' is a folder, not a file`.
   5. 400 `the edit changes nothing: every file already matches factories/<key>/`.

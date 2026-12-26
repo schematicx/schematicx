@@ -83,8 +83,12 @@ func (e *Editor) Check(key string, edit Edit) ([]EditProblem, error) {
 	if err := apply(temp, edit); err != nil {
 		return nil, fmt.Errorf("check edit of factory %s: %w", key, err)
 	}
-	if err := dropEscapingLinks(temp); err != nil {
+	escaping, err := escapingLink(temp)
+	if err != nil {
 		return nil, fmt.Errorf("check edit of factory %s: %w", key, err)
+	}
+	if escaping != "" {
+		return nil, outsideRefusal(key, escaping)
 	}
 	def, err := definition.Read(temp)
 	var problems definition.ProblemErrors
@@ -118,13 +122,6 @@ func (e *Editor) refuse(key string, edit Edit) error {
 	if info, err := root.Stat(filepath.Join("factories", key)); err != nil || !info.IsDir() {
 		return unknown
 	}
-	outside := func(p string) error {
-		return &RefusalError{
-			Kind: RefusedPathOutside,
-			Message: fmt.Sprintf("the path '%s' is outside factories/%s/: an edit may only touch files inside that folder",
-				p, key),
-		}
-	}
 	folder := "factories/" + key + "/"
 	paths := make([]string, 0, len(edit.Changes)+len(edit.Deletes))
 	for _, c := range edit.Changes {
@@ -133,14 +130,14 @@ func (e *Editor) refuse(key string, edit Edit) error {
 	paths = append(paths, edit.Deletes...)
 	for _, p := range paths {
 		if !isInside(p, folder) {
-			return outside(p)
+			return outsideRefusal(key, p)
 		}
 	}
 	live := make(map[string]fs.FileInfo, len(paths))
 	for _, p := range paths {
 		info, err := root.Stat(filepath.FromSlash(p))
-		if err != nil && !isLookupFailure(err) {
-			return outside(p)
+		if err != nil && leadsOut(e.dir, filepath.FromSlash(p), err) {
+			return outsideRefusal(key, p)
 		}
 		live[p] = info
 	}
@@ -170,10 +167,37 @@ func (e *Editor) refuse(key string, edit Edit) error {
 	return nil
 }
 
-// isLookupFailure is a lookup that found no file but did not lead out of the root; any other error is taken as an escape.
+func outsideRefusal(key, path string) error {
+	return &RefusalError{
+		Kind: RefusedPathOutside,
+		Message: fmt.Sprintf("the path '%s' is outside factories/%s/: an edit may only touch files inside that folder",
+			path, key),
+	}
+}
+
+// leadsOut tells whether rel in dir, whose os.Root Stat failed with statErr, leads out of dir. A lookup that found no
+// file stays inside; any other error leads out, but ELOOP, as os.Root stops after 8 links where the OS goes on, so on
+// ELOOP the OS resolves rel and only a real loop or a dead end stays inside.
+func leadsOut(dir, rel string, statErr error) bool {
+	if !errors.Is(statErr, syscall.ELOOP) {
+		return !isLookupFailure(statErr)
+	}
+	end, err := filepath.EvalSymlinks(filepath.Join(dir, rel))
+	if err != nil {
+		return false
+	}
+	base, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return true
+	}
+	up, err := filepath.Rel(base, end)
+	return err != nil || up == ".." || strings.HasPrefix(up, ".."+string(filepath.Separator))
+}
+
+// isLookupFailure is a lookup that found no file but did not lead out of the root.
 func isLookupFailure(err error) bool {
-	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) ||
-		errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.ENAMETOOLONG)
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.EACCES) ||
+		errors.Is(err, syscall.ENAMETOOLONG)
 }
 
 // isInside accepts only a plain relative path below folder, so joining it to any root cannot leave that root.
@@ -212,7 +236,7 @@ func copyDefinition(dir, to string) error {
 		case d.Type().IsRegular():
 			return copyFile(path, target)
 		case d.Type()&fs.ModeSymlink != 0:
-			return copyLocalLink(root, rel, target)
+			return copyLocalLink(root, dir, rel, target)
 		default:
 			return nil
 		}
@@ -221,26 +245,27 @@ func copyDefinition(dir, to string) error {
 
 // copyLocalLink recreates the link at rel in root as to when root resolves it inside itself; it skips any other.
 // It asks root rather than cleaning the link's text, as a '..' after a linked folder leads up from the real folder.
-func copyLocalLink(root *os.Root, rel, to string) error {
+func copyLocalLink(root *os.Root, dir, rel, to string) error {
 	link, err := root.Readlink(rel)
 	if err != nil {
 		return err
 	}
-	if _, err := root.Stat(rel); filepath.IsAbs(link) || err != nil && !isLookupFailure(err) {
+	if _, err := root.Stat(rel); filepath.IsAbs(link) || err != nil && leadsOut(dir, rel, err) {
 		return nil
 	}
 	return os.Symlink(link, to)
 }
 
-// dropEscapingLinks removes each link in dir that leads out of it, as a folder an edit made can turn a dangling link
-// that stayed inside into one that leaves, and the loader that reads dir next is not confined to it.
-func dropEscapingLinks(dir string) error {
+// escapingLink is the slash path of a link in dir that leads out of it, or "" when none does. A folder an edit made can
+// turn a dangling link that stayed inside into one that leaves, and the loader that reads dir next is not confined to it.
+func escapingLink(dir string) (string, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() { _ = root.Close() }()
-	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	escaping := ""
+	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.Type()&fs.ModeSymlink == 0 {
 			return err
 		}
@@ -248,11 +273,13 @@ func dropEscapingLinks(dir string) error {
 		if err != nil {
 			return err
 		}
-		if _, err := root.Stat(rel); err != nil && !isLookupFailure(err) {
-			return root.Remove(rel)
+		if _, err := root.Stat(rel); err != nil && leadsOut(dir, rel, err) {
+			escaping = filepath.ToSlash(rel)
+			return filepath.SkipAll
 		}
 		return nil
 	})
+	return escaping, err
 }
 
 func copyFile(from, to string) error {
