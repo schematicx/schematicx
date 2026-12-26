@@ -49,7 +49,7 @@ func createSubissueRun(t *testing.T, f fixture, args ...string) []toolAnswer {
 	for i, a := range args {
 		script = append(script, "tool create_subissue '"+a+"' '"+filepath.Join(dir, strconv.Itoa(i))+"'")
 	}
-	fakeClaude(t, strings.Join(script, "\n"))
+	fakeClaude(t, f.runner, strings.Join(script, "\n"))
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -61,6 +61,8 @@ func createSubissueRun(t *testing.T, f fixture, args ...string) []toolAnswer {
 }
 
 func TestCreateSubissue_FilesEachTaskAsASubIssueWithItsBlockersAndSections(t *testing.T) {
+	t.Parallel()
+
 	// Given a plan station on issue #7, which has no sub-issue yet
 	gh := newSubIssuesGitHub()
 	f := planFixture(t, gh)
@@ -101,6 +103,8 @@ func TestCreateSubissue_FilesEachTaskAsASubIssueWithItsBlockersAndSections(t *te
 }
 
 func TestCreateSubissue_AddsANotIncludedSectionWhenGiven(t *testing.T) {
+	t.Parallel()
+
 	// Given a plan station on issue #7
 	gh := newSubIssuesGitHub()
 	f := planFixture(t, gh)
@@ -118,6 +122,8 @@ func TestCreateSubissue_AddsANotIncludedSectionWhenGiven(t *testing.T) {
 }
 
 func TestCreateSubissue_AnswersAnExistingSubIssueWithTheSameTitleWithoutCreatingOne(t *testing.T) {
+	t.Parallel()
+
 	// Given issue #7 with sub-issue #8 Add the label
 	gh := newSubIssuesGitHub("Add the label")
 	f := planFixture(t, gh)
@@ -135,6 +141,8 @@ func TestCreateSubissue_AnswersAnExistingSubIssueWithTheSameTitleWithoutCreating
 }
 
 func TestCreateSubissue_RefusesA13thTask(t *testing.T) {
+	t.Parallel()
+
 	// Given issue #7 with 12 sub-issues
 	var titles []string
 	for i := range 12 {
@@ -156,6 +164,8 @@ func TestCreateSubissue_RefusesA13thTask(t *testing.T) {
 }
 
 func TestCreateSubissue_RefusesMalformedInputWithItsOwnMessage(t *testing.T) {
+	t.Parallel()
+
 	const doRefusal = "do must list at least one step of the task, each a string."
 	long := strings.Repeat("x", 20001)
 	tests := []struct {
@@ -210,6 +220,8 @@ func TestCreateSubissue_RefusesMalformedInputWithItsOwnMessage(t *testing.T) {
 }
 
 func TestCreateSubissue_AnswersThatAWorkItemWithoutAnIssueHasNone(t *testing.T) {
+	t.Parallel()
+
 	// Given a plan station and a work item whose issue number is 0
 	gh := newSubIssuesGitHub()
 	f := planFixture(t, gh)
@@ -235,7 +247,7 @@ func TestCreateSubissue_AnswersThatAWorkItemWithoutAnIssueHasNone(t *testing.T) 
 func planFinishRun(t *testing.T, f fixture, script string) toolAnswer {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "finish")
-	fakeClaudeStream(t, "success.jsonl", script+"\nfinish '"+`{"summary":"Planned.","short":"planned"}`+"' '"+out+"'")
+	fakeClaudeStream(t, f.runner, "success.jsonl", script+"\nfinish '"+`{"summary":"Planned.","short":"planned"}`+"' '"+out+"'")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -243,6 +255,8 @@ func planFinishRun(t *testing.T, f fixture, script string) toolAnswer {
 }
 
 func TestFinish_IsRefusedAtAPlanStationUntilTheIssueHasASubIssue(t *testing.T) {
+	t.Parallel()
+
 	// Given a plan station on issue #7, which has no sub-issue
 	f := planFixture(t, newSubIssuesGitHub())
 
@@ -257,6 +271,8 @@ func TestFinish_IsRefusedAtAPlanStationUntilTheIssueHasASubIssue(t *testing.T) {
 }
 
 func TestFinish_IsAcceptedAtAPlanStationOnceASubIssueIsCreated(t *testing.T) {
+	t.Parallel()
+
 	// Given a plan station on issue #7, which has no sub-issue
 	f := planFixture(t, newSubIssuesGitHub())
 
@@ -273,6 +289,8 @@ func TestFinish_IsAcceptedAtAPlanStationOnceASubIssueIsCreated(t *testing.T) {
 }
 
 func TestCreateSubissue_StoresAPlannedSubissueEntryForEachCreation(t *testing.T) {
+	t.Parallel()
+
 	// Given a plan station on issue #7
 	f := planFixture(t, newSubIssuesGitHub())
 

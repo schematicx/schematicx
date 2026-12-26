@@ -33,6 +33,8 @@ func newScheduledFixture(t *testing.T) fixture {
 }
 
 func TestRunOnce_EndsAScheduledItemDoneAtEndWithNoIssueCall(t *testing.T) {
+	t.Parallel()
+
 	// Given a scheduled G-1 at a station with create_subissue, a labeler, a GitHub, and a claude that calls
 	// create_subissue and then finish
 	f := newScheduledFixture(t)
@@ -68,9 +70,11 @@ func TestRunOnce_EndsAScheduledItemDoneAtEndWithNoIssueCall(t *testing.T) {
 }
 
 func TestRunOnce_KeepsAScheduledItemsStationAndNoIssueOnceItEnds(t *testing.T) {
+	t.Parallel()
+
 	// Given a scheduled G-1 and a claude that calls finish
 	f := newScheduledFixture(t)
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 
 	// When the runner runs it
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -88,10 +92,12 @@ func TestRunOnce_KeepsAScheduledItemsStationAndNoIssueOnceItEnds(t *testing.T) {
 }
 
 func TestRunOnce_GivesAScheduledItemsAgentTheStationPromptAndTitleWithoutAModelOrBody(t *testing.T) {
+	t.Parallel()
+
 	// Given a scheduled G-1 in a factory and at a station without a model, and a claude that records how it was run
 	f := newScheduledFixture(t)
 	f.runner.Definition.Current().Factories[0].Model = ""
-	called := recordClaude(t)
+	called := recordClaude(t, f.runner)
 
 	// When the runner runs it
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -115,9 +121,11 @@ func TestRunOnce_GivesAScheduledItemsAgentTheStationPromptAndTitleWithoutAModelO
 }
 
 func TestRunOnce_StoresAScheduledItemsIssueEntryWithItsTitleAndNoLabel(t *testing.T) {
+	t.Parallel()
+
 	// Given a scheduled G-1 and a claude that calls finish
 	f := newScheduledFixture(t)
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 
 	// When the runner runs it
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -133,10 +141,12 @@ func TestRunOnce_StoresAScheduledItemsIssueEntryWithItsTitleAndNoLabel(t *testin
 }
 
 func TestFinish_RefusesAScheduledItemsFinishWithoutASummary(t *testing.T) {
+	t.Parallel()
+
 	// Given a scheduled G-1 and a claude that calls finish without a summary, then finishes properly
 	f := newScheduledFixture(t)
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaudeStream(t, "success.jsonl", `finish '{"short":"swept"}' '`+out+"'\nfinish_ok")
+	fakeClaudeStream(t, f.runner, "success.jsonl", `finish '{"short":"swept"}' '`+out+"'\nfinish_ok")
 
 	// When the runner runs it
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -151,6 +161,8 @@ func TestFinish_RefusesAScheduledItemsFinishWithoutASummary(t *testing.T) {
 }
 
 func TestRunOnce_FailsAScheduledItemsRunAsAnIssueItems(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name   string
 		limit  time.Duration
@@ -173,7 +185,7 @@ func TestRunOnce_FailsAScheduledItemsRunAsAnIssueItems(t *testing.T) {
 			// Given a scheduled G-1 and a claude that runs the case's script, then prints its stream
 			f := newScheduledFixture(t)
 			f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = tt.limit
-			fakeClaudeStream(t, tt.stream, tt.script)
+			fakeClaudeStream(t, f.runner, tt.stream, tt.script)
 
 			// When the runner runs it
 			runOnceWithin(t, f, 5*time.Second)

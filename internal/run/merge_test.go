@@ -330,6 +330,8 @@ func callMergePR(t *testing.T, f fixture, prNumber int, args string) run.ToolRes
 const factoryMerges = "merge: factory\n"
 
 func TestMergePR_RefusesWhatItMustNotMerge(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name     string
 		pull     map[string]any
@@ -370,6 +372,8 @@ func TestMergePR_RefusesWhatItMustNotMerge(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given a repo the factory may merge, whose default branch says merge: factory, and the case's PR
 			gh := &mergeGitHub{pull: tt.pull, files: map[string]string{"main": factoryMerges}}
 			f := mergePRFixture(t, gh, "acme/widgets")
@@ -386,6 +390,8 @@ func TestMergePR_RefusesWhatItMustNotMerge(t *testing.T) {
 }
 
 func TestMergePR_AnswersAnAlreadyMergedPRWithFinish(t *testing.T) {
+	t.Parallel()
+
 	// Given the work item's PR #5, already merged
 	f := mergePRFixture(t, &mergeGitHub{pull: mergePull(branch, "closed", true)}, "acme/widgets")
 
@@ -399,6 +405,8 @@ func TestMergePR_AnswersAnAlreadyMergedPRWithFinish(t *testing.T) {
 }
 
 func TestMergePR_LeavesTheMergeToAPersonWhenTheServerOrTheRepoSaysSo(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name     string
 		mayMerge []string
@@ -421,6 +429,8 @@ func TestMergePR_LeavesTheMergeToAPersonWhenTheServerOrTheRepoSaysSo(t *testing.
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given the work item's open PR #5 and the case's may_merge and repo.yaml
 			gh := &mergeGitHub{pull: mergePull(branch, "open", false), files: tt.files}
 			f := mergePRFixture(t, gh, tt.mayMerge...)
@@ -439,8 +449,12 @@ func TestMergePR_LeavesTheMergeToAPersonWhenTheServerOrTheRepoSaysSo(t *testing.
 }
 
 func TestMergePR_ReadsTheRepoSettingsFromTheDefaultBranchNotThePRsBranch(t *testing.T) {
+	t.Parallel()
+
 	for name, mainFile := range map[string]*string{"says merge: person": new("merge: person\n"), "has none": nil} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given a repo in may_merge whose PR branch carries merge: factory while the default branch's repo.yaml
 			// says merge: person or is missing
 			files := map[string]string{branch: factoryMerges}
@@ -467,6 +481,8 @@ func TestMergePR_ReadsTheRepoSettingsFromTheDefaultBranchNotThePRsBranch(t *test
 }
 
 func TestMergePR_GetsPastThePolicyCheckWhenTheServerAndTheRepoLetTheFactoryMerge(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo in may_merge whose default branch says merge: factory with no review, and the work item's open PR
 	// #5, never reviewed, at a station whose exit to end requires that review passed
 	gh := &mergeGitHub{pull: mergePull(branch, "open", false), files: map[string]string{"main": mergesWithoutReview}}
@@ -482,6 +498,8 @@ func TestMergePR_GetsPastThePolicyCheckWhenTheServerAndTheRepoLetTheFactoryMerge
 }
 
 func TestMergePR_RefusesWhenTheRepoSettingsAreInvalid(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo in may_merge whose default branch's repo.yaml has an unknown setting
 	gh := &mergeGitHub{pull: mergePull(branch, "open", false), files: map[string]string{"main": "automerge: true\n"}}
 	f := mergePRFixture(t, gh, "acme/widgets")
@@ -508,7 +526,7 @@ func mergeRunOnce(t *testing.T, f fixture) toolAnswer {
 	t.Helper()
 	setPR(t, f, 5)
 	out := filepath.Join(t.TempDir(), "answer.json")
-	scriptedClaude(t, "tool merge_pr '{}' '"+out+"'")
+	scriptedClaude(t, f.runner, "tool merge_pr '{}' '"+out+"'")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -516,6 +534,8 @@ func mergeRunOnce(t *testing.T, f fixture) toolAnswer {
 }
 
 func TestMergePR_HoldsAPRThatChangesRepoYAMLUntilAPersonMergesIt(t *testing.T) {
+	t.Parallel()
+
 	tests := map[string]map[string]string{
 		"edited":             {"filename": ".factory/repo.yaml", "status": "modified"},
 		"renamed away from":  {"filename": ".factory/old.yaml", "previous_filename": ".factory/repo.yaml"},
@@ -555,6 +575,8 @@ func TestMergePR_HoldsAPRThatChangesRepoYAMLUntilAPersonMergesIt(t *testing.T) {
 }
 
 func TestCheckWaits_MovesAPRHeldForRepoYAMLToEndOnceAPersonMergesIt(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement because its PR #5 changes repo.yaml, and the PR then merged by a person
 	gh := &mergeGitHub{
 		pull: mergePull(branch, "open", false), files: map[string]string{"main": factoryMerges},
@@ -579,6 +601,8 @@ func TestCheckWaits_MovesAPRHeldForRepoYAMLToEndOnceAPersonMergesIt(t *testing.T
 }
 
 func TestMergePR_HoldsAPRWhoseFilesGitHubListsOnlyInPart(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo the factory may merge and the work item's open PR #5, which changes 3,001 files of which GitHub
 	// lists one that leaves repo.yaml alone
 	pull := mergePull(branch, "open", false)
@@ -608,6 +632,8 @@ func TestMergePR_HoldsAPRWhoseFilesGitHubListsOnlyInPart(t *testing.T) {
 }
 
 func TestMergePR_HoldsAPRThatChangesRepoYAMLAtAStationWhoseOneOutcomeLeadsElsewhereAndReleasesIt(t *testing.T) {
+	t.Parallel()
+
 	tests := map[string]struct {
 		outcomes  map[string]string
 		wantNext  string
@@ -655,6 +681,8 @@ func TestMergePR_HoldsAPRThatChangesRepoYAMLAtAStationWhoseOneOutcomeLeadsElsewh
 }
 
 func TestMergePR_DoesNotHoldAPRWhoseFilesLeaveRepoYAMLAlone(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo the factory may merge and the work item's open PR #5, which changes other files only
 	gh := &mergeGitHub{
 		pull: mergePull(branch, "open", false), files: map[string]string{"main": factoryMerges},
@@ -676,6 +704,8 @@ func TestMergePR_DoesNotHoldAPRWhoseFilesLeaveRepoYAMLAlone(t *testing.T) {
 
 // Recreates MergeReadinessTest of the old engine at 723c29a5.
 func TestMergePR_RefusesAPRGitHubCannotMergeNowWithTheReason(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name   string
 		change func(pr map[string]any)
@@ -697,6 +727,8 @@ func TestMergePR_RefusesAPRGitHubCannotMergeNowWithTheReason(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given a repo the factory may merge and the work item's open PR #5 in the case's state
 			pull := mergePull(branch, "open", false)
 			tt.change(pull)
@@ -716,6 +748,8 @@ func TestMergePR_RefusesAPRGitHubCannotMergeNowWithTheReason(t *testing.T) {
 }
 
 func TestMergePR_TellsTheSubscribersOfEveryWorkItemThatTheWorkItemChanged(t *testing.T) {
+	t.Parallel()
+
 	// Given the work item's PR #5, already merged, and a watch on every work item
 	f := mergePRFixture(t, &mergeGitHub{pull: mergePull(branch, "closed", true)}, "acme/widgets")
 	changes := watchChanges(f.runner)
@@ -730,6 +764,8 @@ func TestMergePR_TellsTheSubscribersOfEveryWorkItemThatTheWorkItemChanged(t *tes
 }
 
 func TestCheckWaits_TellsTheSubscribersOfEveryWorkItemThatAHeldWorkItemsPRChanged(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement because its PR #5 changes repo.yaml, and a watch on every work item
 	gh := &mergeGitHub{
 		pull: mergePull(branch, "open", false), files: map[string]string{"main": factoryMerges},

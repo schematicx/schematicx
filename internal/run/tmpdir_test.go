@@ -64,7 +64,7 @@ func TestRun_GivesTwoRunsAtOnceTheirOwnTmpdirUnderHomeReadableByTheEngineOnly(t 
 	f.runner.Interval = time.Hour
 	tmpdirs := recordTmpdirs(t)
 	release := filepath.Join(t.TempDir(), "release")
-	fakeClaude(t, "while [ ! -e '"+release+"' ]; do sleep 0.01; done")
+	fakeClaude(t, f.runner, "while [ ! -e '"+release+"' ]; do sleep 0.01; done")
 
 	// When the runner runs both work items at once
 	ctx, cancel := context.WithCancel(t.Context())
@@ -122,7 +122,7 @@ func TestRunOnce_AGoCommandOfTheAgentWritesItsWorkFolderUnderTheAgentsTmpdir(t *
 	tmpdirs := recordTmpdirs(t)
 	t.Setenv(fakeclaude.EnvRun, "cd '"+module+"' && GOTOOLCHAIN=local GOWORK=off GOFLAGS= go build -work -o /dev/null . 2> '"+
 		work+"'")
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -196,7 +196,7 @@ func TestRunOnce_RemovesTheTmpdirWhenTheRunEnds(t *testing.T) {
 			if tt.timeLimit > 0 {
 				f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = tt.timeLimit
 			}
-			fakeClaude(t, tt.script)
+			fakeClaude(t, f.runner, tt.script)
 
 			// When the runner runs once
 			if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -216,7 +216,7 @@ func TestRunOnce_RemovesATmpdirHoldingAReadOnlyTreeTheAgentMade(t *testing.T) {
 	// Given a claude that makes a tree like Go's module cache in its TMPDIR: a file 0444 inside folders 0555
 	f := newFixture(t, "")
 	writableOnCleanup(t, f.home)
-	fakeClaude(t, `mkdir -p "$TMPDIR/gomodcache/mod@v1"; echo module > "$TMPDIR/gomodcache/mod@v1/go.mod"
+	fakeClaude(t, f.runner, `mkdir -p "$TMPDIR/gomodcache/mod@v1"; echo module > "$TMPDIR/gomodcache/mod@v1/go.mod"
 chmod 444 "$TMPDIR/gomodcache/mod@v1/go.mod"; chmod 555 "$TMPDIR/gomodcache/mod@v1" "$TMPDIR/gomodcache"`)
 
 	// When the runner runs once
@@ -257,7 +257,7 @@ func TestAskPerson_RemovesTheTmpdirOfTheParkedRunAndKeepsItsWorktree(t *testing.
 	// Given a station listing ask_person and a claude that writes a file into its TMPDIR and asks the person
 	f := newFixture(t, "")
 	withAskPerson(f)
-	askingClaude(t, `touch "$TMPDIR/scratch"`+"\ntool ask_person '"+`{"question":"Which colour?"}`+"'")
+	askingClaude(t, f.runner, `touch "$TMPDIR/scratch"`+"\ntool ask_person '"+`{"question":"Which colour?"}`+"'")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -281,7 +281,7 @@ func TestRunOnce_LogsATmpdirItCannotRemoveAndEndsTheRunDoneAsWithout(t *testing.
 	var logs bytes.Buffer
 	f.runner.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	f.runner.FailEveryTmpRemoval(errors.New("device busy"))
-	fakeClaude(t, `touch "$TMPDIR/scratch"`)
+	fakeClaude(t, f.runner, `touch "$TMPDIR/scratch"`)
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -310,7 +310,7 @@ func TestRunOnce_NodeStartedByTheAgentUsesTheAgentsTmpdir(t *testing.T) {
 	tmpdirs := recordTmpdirs(t)
 	printed := filepath.Join(t.TempDir(), "printed")
 	t.Setenv(fakeclaude.EnvRun, `node -e 'console.log(require("os").tmpdir())' > '`+printed+`'`)
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -332,7 +332,7 @@ func TestRunOnce_FailsTheRunAndLeavesTheTargetWhenHomesTmpIsALink(t *testing.T) 
 	if err := os.Symlink(outside, filepath.Join(f.home, "tmp")); err != nil {
 		t.Fatal(err)
 	}
-	fakeClaude(t, "finish_ok")
+	fakeClaude(t, f.runner, "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {

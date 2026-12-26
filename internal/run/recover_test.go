@@ -35,6 +35,8 @@ func startRunningRun(t *testing.T, f fixture) {
 }
 
 func TestRecover_FailsARunningRunWithTheRestartReasonAndAFailedEntry(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with a run left running
 	f := newFixture(t, "")
 	startRunningRun(t, f)
@@ -63,6 +65,8 @@ func TestRecover_FailsARunningRunWithTheRestartReasonAndAFailedEntry(t *testing.
 }
 
 func TestRecover_RemovesTheRunsWorktreeFromTheClone(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with a run left running and its worktree still in the clone
 	f := newFixture(t, "")
 	startRunningRun(t, f)
@@ -84,6 +88,8 @@ func TestRecover_RemovesTheRunsWorktreeFromTheClone(t *testing.T) {
 }
 
 func TestRecover_FailsARunWhoseWorktreeIsAlreadyGone(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with a run left running and no worktree
 	f := newFixture(t, "")
 	startRunningRun(t, f)
@@ -100,9 +106,11 @@ func TestRecover_FailsARunWhoseWorktreeIsAlreadyGone(t *testing.T) {
 }
 
 func TestRecover_LeavesADoneRunUnchanged(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run ended done
 	f := newFixture(t, "")
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -120,13 +128,15 @@ func TestRecover_LeavesADoneRunUnchanged(t *testing.T) {
 }
 
 func TestRecover_LetsTheFailedRunBeRetried(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run a restart failed, and a claude that succeeds
 	f := newFixture(t, "")
 	startRunningRun(t, f)
 	if err := f.runner.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 
 	// When retrying G-1 and running once
 	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
@@ -143,6 +153,8 @@ func TestRecover_LetsTheFailedRunBeRetried(t *testing.T) {
 }
 
 func TestRecover_LetsARetryGoOnFromTheBranchOfARunStoppedBeforeItWasRecorded(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with a run left running whose worktree made the branch and committed on it, but was stopped
 	// before the branch was recorded, and a claude that notes the commit it starts on
 	f := newFixture(t, "")
@@ -153,7 +165,7 @@ func TestRecover_LetsARetryGoOnFromTheBranchOfARunStoppedBeforeItWasRecorded(t *
 		"-m", "stopped run")
 	stopped := strings.TrimSpace(gitIn(t, worktree, "rev-parse", "HEAD"))
 	seen := filepath.Join(t.TempDir(), "seen")
-	fakeClaudeScript(t, "git rev-parse HEAD > '"+seen+"'\nfinish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
+	fakeClaudeScript(t, f.runner, "git rev-parse HEAD > '"+seen+"'\nfinish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
 
 	// When the runner recovers, G-1 is retried and the runner runs once
 	if err := f.runner.Recover(t.Context()); err != nil {
@@ -180,6 +192,8 @@ func TestRecover_LetsARetryGoOnFromTheBranchOfARunStoppedBeforeItWasRecorded(t *
 }
 
 func TestRecover_LetsARetryGoOnFromTheBranchWhenATagSharesItsName(t *testing.T) {
+	t.Parallel()
+
 	// Given a clone with a tag named like G-1's branch, and G-1 with a run left running whose worktree committed on branch
 	// the branch before the branch was recorded, and a claude that notes the commit it starts on
 	f := newFixture(t, "")
@@ -191,7 +205,7 @@ func TestRecover_LetsARetryGoOnFromTheBranchWhenATagSharesItsName(t *testing.T) 
 		"-m", "stopped run")
 	stopped := strings.TrimSpace(gitIn(t, worktree, "rev-parse", "HEAD"))
 	seen := filepath.Join(t.TempDir(), "seen")
-	fakeClaudeScript(t, "git rev-parse HEAD > '"+seen+"'\nfinish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
+	fakeClaudeScript(t, f.runner, "git rev-parse HEAD > '"+seen+"'\nfinish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
 
 	// When the runner recovers, G-1 is retried and the runner runs once
 	if err := f.runner.Recover(t.Context()); err != nil {
@@ -218,6 +232,8 @@ func TestRecover_LetsARetryGoOnFromTheBranchWhenATagSharesItsName(t *testing.T) 
 }
 
 func TestRecover_KeepsTheRunRunningWhenRecordingTheBranchFails(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with a run left running whose worktree is on its branch, and a store that fails to record branches
 	f := newFaultFixture(t, func(fs *faultStore) {
 		fs.markBranchMade = func(context.Context, int64) error { return errors.New("disk full") }
@@ -245,6 +261,8 @@ func TestRecover_KeepsTheRunRunningWhenRecordingTheBranchFails(t *testing.T) {
 }
 
 func TestRecover_DoesNotClaimTheBranchOfADetachedWorktree(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with a run left running whose worktree has a detached HEAD
 	f := newFixture(t, "")
 	startRunningRun(t, f)
@@ -272,22 +290,25 @@ func TestRecover_DoesNotClaimTheBranchOfADetachedWorktree(t *testing.T) {
 func restartedRunner(t *testing.T, f fixture) *run.Runner {
 	t.Helper()
 	runner := &run.Runner{
-		Store:      f.store,
-		Definition: f.runner.Definition,
-		Repos:      f.runner.Repos,
-		Home:       f.home,
-		Logger:     f.runner.Logger,
-		Now:        f.runner.Now,
+		Store:         f.store,
+		Definition:    f.runner.Definition,
+		Repos:         f.runner.Repos,
+		Home:          f.home,
+		Logger:        f.runner.Logger,
+		Now:           f.runner.Now,
+		ClaudeCommand: f.runner.ClaudeCommand,
 	}
 	serveMCP(t, f.store, runner)
 	return runner
 }
 
 func TestRecover_KeepsAWaitingRunWaitingWithItsWorktreeAndFailsTheRunningOne(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose agent asked the person and waits, and G-2 with a run left running
 	f := newFixture(t, "")
 	withAskPerson(f)
-	resumableClaude(t, "finish_ok")
+	resumableClaude(t, f.runner, "finish_ok")
 	parkG1(t, f)
 	worktree := filepath.Join(f.home, "worktrees", "G-1")
 	if _, err := os.Stat(worktree); err != nil {
@@ -339,6 +360,8 @@ func TestRecover_KeepsAWaitingRunWaitingWithItsWorktreeAndFailsTheRunningOne(t *
 }
 
 func TestRecover_LetsAReplyToARestartedRunnerResumeTheWaitingSession(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at implement, which leads to review, whose agent asked the person in session S and waits, a
 	// restarted runner that recovered, and a claude that records its --resume and calls finish when resumed
 	f := newFixture(t, "")
@@ -350,7 +373,7 @@ func TestRecover_LetsAReplyToARestartedRunnerResumeTheWaitingSession(t *testing.
 		Prompt: "Review it.",
 	})
 	resumeFile := filepath.Join(t.TempDir(), "resume")
-	resumableClaude(t, `printf '%s' "$resume" > '`+resumeFile+`'
+	resumableClaude(t, f.runner, `printf '%s' "$resume" > '`+resumeFile+`'
 finish_ok`)
 	parkG1(t, f)
 	restarted := restartedRunner(t, f)
@@ -410,6 +433,8 @@ func spawnerWaitingOn(t *testing.T, f fixture, running bool) int64 {
 }
 
 func TestRecover_FailsARunningSpawnSoTheNextPassResumesItsSpawnerOnceWithTheReason(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build waiting on a review left running in its own worktree, and a claude that records each resume
 	// of Build with its prompt and finishes
 	f := newFixture(t, "")
@@ -417,7 +442,7 @@ func TestRecover_FailsARunningSpawnSoTheNextPassResumesItsSpawnerOnceWithTheReas
 	review := spawnerWaitingOn(t, f, true)
 	worktree := filepath.Join(f.home, "worktrees", fmt.Sprintf("G-1-spawn-%d", review))
 	gitIn(t, f.clone, "worktree", "add", "--quiet", "--detach", worktree)
-	starts := waitingSpawner(t, "finish_ok")
+	starts := waitingSpawner(t, f.runner, "finish_ok")
 
 	// When a restarted runner recovers and runs once
 	restarted := restartedRunner(t, f)
@@ -451,6 +476,8 @@ func TestRecover_FailsARunningSpawnSoTheNextPassResumesItsSpawnerOnceWithTheReas
 }
 
 func TestRecover_KeepsAQueuedSpawnQueuedAndStartsItBeforeAWorkItemAdmittedEarlier(t *testing.T) {
+	t.Parallel()
+
 	// Given max_working 1, G-1 at build waiting on a queued review, G-2 at build admitted before G-1 with no run, and a
 	// claude that records the order of its starts
 	f := newFixture(t, "")
@@ -465,7 +492,7 @@ func TestRecover_KeepsAQueuedSpawnQueuedAndStartsItBeforeAWorkItemAdmittedEarlie
 		t.Fatalf("insert work item: %v", err)
 	}
 	order := filepath.Join(t.TempDir(), "order")
-	fakeClaudeStream(t, "success.jsonl", `case "$prompt" in
+	fakeClaudeStream(t, f.runner, "success.jsonl", `case "$prompt" in
 *'<spawn_message>'*) echo spawn >> '`+order+`'; finish '`+approvedArgs+`' ;;
 *'# Another'*) echo item >> '`+order+`'; finish_ok ;;
 *) echo spawner >> '`+order+`'; finish_ok ;;
@@ -537,7 +564,7 @@ func TestRecover_RemovesTheTmpFoldersOfTheRunningAndTheWaitingRunAndKeepsTheWait
 	// <home>/tmp for each run
 	f := newFixture(t, "")
 	withAskPerson(f)
-	resumableClaude(t, "finish_ok")
+	resumableClaude(t, f.runner, "finish_ok")
 	parkG1(t, f)
 	waitingDir := leaveReadOnlyTmpFolder(t, f, strconv.FormatInt(detail(t, f.store).Run.ID, 10))
 	runningDir := leaveReadOnlyTmpFolder(t, f, strconv.FormatInt(startG2Running(t, f), 10))
@@ -564,7 +591,7 @@ func TestRecover_LetsAReplyResumeTheWaitingRunInANewEmptyTmpdir(t *testing.T) {
 	f := newFixture(t, "")
 	withAskPerson(f)
 	listing := filepath.Join(t.TempDir(), "listing")
-	resumableClaude(t, `ls -A "$TMPDIR" > '`+listing+`' || exit 1
+	resumableClaude(t, f.runner, `ls -A "$TMPDIR" > '`+listing+`' || exit 1
 finish_ok`)
 	parkG1(t, f)
 	leaveReadOnlyTmpFolder(t, f, strconv.FormatInt(detail(t, f.store).Run.ID, 10))

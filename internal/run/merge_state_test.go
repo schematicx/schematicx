@@ -40,6 +40,8 @@ func advanceClock(f fixture, d time.Duration) {
 }
 
 func TestMergePR_HoldsTheWorkItemAtOnceWhileGitHubHasNotWorkedOutWhetherThePRCanMerge(t *testing.T) {
+	t.Parallel()
+
 	// Given PR #5 whose mergeability GitHub has not worked out yet
 	gh := &mergeGitHub{}
 	f := unknownMergeStateFixture(t, gh)
@@ -63,6 +65,8 @@ func TestMergePR_HoldsTheWorkItemAtOnceWhileGitHubHasNotWorkedOutWhetherThePRCan
 }
 
 func TestCheckWaits_KeepsAWorkItemHeldWhileGitHubStillHasNotWorkedOutWhetherThePRCanMerge(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement because GitHub had not worked out whether PR #5 can merge, and it still has not
 	// five minutes later
 	gh := &mergeGitHub{}
@@ -84,6 +88,8 @@ func TestCheckWaits_KeepsAWorkItemHeldWhileGitHubStillHasNotWorkedOutWhetherTheP
 }
 
 func TestCheckWaits_MergesAWorkItemHeldForAnUnknownMergeStateOnceGitHubReportsThePRCanMerge(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement because GitHub had not worked out whether PR #5 can merge, and GitHub then reporting
 	// it mergeable
 	gh := &mergeGitHub{}
@@ -107,6 +113,8 @@ func TestCheckWaits_MergesAWorkItemHeldForAnUnknownMergeStateOnceGitHubReportsTh
 }
 
 func TestMergePR_FailsTheRunWhenGitHubNeverReportsWhetherThePRCanMerge(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement because GitHub had not worked out whether PR #5 can merge, and it still has not
 	// eleven minutes later
 	gh := &mergeGitHub{}
@@ -132,6 +140,8 @@ func TestMergePR_FailsTheRunWhenGitHubNeverReportsWhetherThePRCanMerge(t *testin
 }
 
 func TestMergePR_HoldsAgainRatherThanFailingWhenGitHubAnsweredTheEarlierHoldAndTheStateIsUnknownAgain(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement for an unknown mergeability, GitHub reporting it mergeable at once, G-1's next agent
 	// starting eleven minutes later, and the base branch having moved so the PR reads unknown again
 	gh := &mergeGitHub{}
@@ -155,6 +165,8 @@ func TestMergePR_HoldsAgainRatherThanFailingWhenGitHubAnsweredTheEarlierHoldAndT
 }
 
 func TestCheckWaits_MergesAfterASecondUnknownMergeStateHoldOnceGitHubReportsThePRCanMerge(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held for an unknown mergeability that GitHub answered, then held again eleven minutes later as the PR
 	// read unknown once more, and GitHub then reporting it mergeable
 	gh := &mergeGitHub{}

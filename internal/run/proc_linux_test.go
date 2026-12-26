@@ -63,11 +63,13 @@ func waitUntilGone(t *testing.T, pid int) bool {
 }
 
 func TestRunOnce_StopsAProcessInTheWorktreeThatLeftTheAgentsGroup(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that starts a sleep in its own session working in G-1's worktree, then finishes
 	f := newFixture(t, "")
 	worktree := filepath.Join(f.home, "worktrees", "G-1")
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	fakeClaude(t, startDetachedSleepScript(worktree, pidFile))
+	fakeClaude(t, f.runner, startDetachedSleepScript(worktree, pidFile))
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -85,6 +87,8 @@ func TestRunOnce_StopsAProcessInTheWorktreeThatLeftTheAgentsGroup(t *testing.T) 
 }
 
 func TestRunOnce_LeavesAProcessInAFolderThatOnlySharesTheWorktreesNamePrefix(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that starts a sleep in its own session working in worktrees/G-10, beside G-1's worktree
 	f := newFixture(t, "")
 	sibling := filepath.Join(f.home, "worktrees", "G-10")
@@ -92,7 +96,7 @@ func TestRunOnce_LeavesAProcessInAFolderThatOnlySharesTheWorktreesNamePrefix(t *
 		t.Fatal(err)
 	}
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	fakeClaude(t, startDetachedSleepScript(sibling, pidFile))
+	fakeClaude(t, f.runner, startDetachedSleepScript(sibling, pidFile))
 
 	// When the runner runs once and removes G-1's worktree
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -107,13 +111,15 @@ func TestRunOnce_LeavesAProcessInAFolderThatOnlySharesTheWorktreesNamePrefix(t *
 }
 
 func TestRunOnce_StopsAProcessInAWritingSpawnsCheckoutThatKeepsItsEdits(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, which spawns an implement agent that leaves label.txt uncommitted and starts a sleep in its
 	// own session working in its checkout
 	f := newFixture(t, "")
 	withWritingSpawns(t, f)
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "pid")
-	writingSpawnClaude(t, dir, "echo Save > label.txt\npwd > '"+dir+"/checkout'\n"+
+	writingSpawnClaude(t, f.runner, dir, "echo Save > label.txt\npwd > '"+dir+"/checkout'\n"+
 		startDetachedSleepScript(".", pidFile)+"\nfinish_ok")
 
 	// When the runner runs once

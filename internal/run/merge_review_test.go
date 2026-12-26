@@ -49,6 +49,8 @@ func reviewedAt(t *testing.T, f fixture, heads ...string) {
 }
 
 func TestMergePR_RefusesAPRWhoseLatestReviewDidNotPass(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name    string
 		reviews []string
@@ -65,6 +67,8 @@ func TestMergePR_RefusesAPRWhoseLatestReviewDidNotPass(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given a repo the factory may merge, the work item's open PR #5 at head abc, the case's reviews, and an
 			// exit to end that requires review passed
 			gh := &mergeGitHub{pull: mergePull(branch, "open", false), files: map[string]string{"main": mergesWithoutReview}}
@@ -86,6 +90,8 @@ func TestMergePR_RefusesAPRWhoseLatestReviewDidNotPass(t *testing.T) {
 }
 
 func TestMergePR_SquashMergesAPRReviewedAtItsHeadPinnedToThatHead(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo the factory may merge without approval, and the work item's open PR #5 reviewed at its head abc
 	gh := &mergeGitHub{pull: mergePull(branch, "open", false), files: map[string]string{"main": mergesWithoutReview}}
 	f := mergePRFixture(t, gh, "acme/widgets")
@@ -105,6 +111,8 @@ func TestMergePR_SquashMergesAPRReviewedAtItsHeadPinnedToThatHead(t *testing.T) 
 }
 
 func TestMergePR_RetriesOnlyABaseBranchModifiedRefusal(t *testing.T) {
+	t.Parallel()
+
 	const baseModified = "Base branch was modified. Review and try the merge again."
 	merged := "Merged pull request #5 by squash; its branch is kept. Now call finish."
 	tests := []struct {
@@ -137,6 +145,8 @@ func TestMergePR_RetriesOnlyABaseBranchModifiedRefusal(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given the work item's open PR #5 reviewed at its head, which GitHub answers with the case's merges
 			gh := &mergeGitHub{
 				pull: mergePull(branch, "open", false), files: map[string]string{"main": mergesWithoutReview},
@@ -183,6 +193,8 @@ func endedDone(t *testing.T, f fixture, runID int64, outcome string) {
 }
 
 func TestMergePR_MergesWhenAMainLineRunAtAMergingStationEndedAfterThePass(t *testing.T) {
+	t.Parallel()
+
 	// Given PR #5 reviewed at its head abc, then a main-line run at a station listing read_pr and merge_pr that
 	// ended with no reviewed head, as a run held for its checks does
 	gh := &mergeGitHub{pull: mergePull(branch, "open", false), files: map[string]string{"main": mergesWithoutReview}}
@@ -214,6 +226,8 @@ func TestMergePR_MergesWhenAMainLineRunAtAMergingStationEndedAfterThePass(t *tes
 }
 
 func TestMergePR_RefusesWhenASpawnedReviewAtAMergingStationAskedForChangesAfterThePass(t *testing.T) {
+	t.Parallel()
+
 	// Given PR #5 reviewed at its head abc, then a spawned run at recheck, a station listing read_pr and merge_pr,
 	// that asked for changes, and an exit to end that requires review and recheck passed
 	gh := &mergeGitHub{pull: mergePull(branch, "open", false), files: map[string]string{"main": mergesWithoutReview}}

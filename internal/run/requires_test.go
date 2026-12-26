@@ -79,13 +79,15 @@ func mainRuns(t *testing.T, f fixture, kept int) []visit {
 }
 
 func TestFinish_RefusesAnExitWhoseApprovalIsMissingNamingOnlyTheMissingIdentity(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires altair's and polaris's approval, with only altair's approve kept, and
 	// an agent that finishes with done, then stops
 	f := newFixture(t, "")
 	requiringStations(t, f, "altair", "polaris")
 	keepReviews(t, f, keptReview{"altair", "approve", "aaa"})
 	out := filepath.Join(t.TempDir(), "answer")
-	scriptedClaude(t, `finish '{"outcome":"done","summary":"Did it.","short":"did it"}' '`+out+"'")
+	scriptedClaude(t, f.runner, `finish '{"outcome":"done","summary":"Did it.","short":"did it"}' '`+out+"'")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -105,12 +107,14 @@ func TestFinish_RefusesAnExitWhoseApprovalIsMissingNamingOnlyTheMissingIdentity(
 }
 
 func TestFinish_TakesAnotherOutcomeAfterARefusedExitWithoutUsingATry(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires polaris's approval, which is not kept, and an agent that finishes with
 	// done three times, then with other
 	f := newFixture(t, "")
 	requiringStations(t, f, "polaris")
 	done := `finish '{"outcome":"done","summary":"Did it.","short":"did it"}'`
-	scriptedClaude(t, done+"\n"+done+"\n"+done+"\n"+finishWith("other"), "finish_ok")
+	scriptedClaude(t, f.runner, done+"\n"+done+"\n"+done+"\n"+finishWith("other"), "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -128,13 +132,15 @@ func TestFinish_TakesAnotherOutcomeAfterARefusedExitWithoutUsingATry(t *testing.
 }
 
 func TestFinish_LeavesThroughAnExitWhoseRequiresIsEmpty(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done has requires: {}, and an agent that finishes with done
 	f := newFixture(t, "")
 	withStations(t, f, station("check", definition.Next{
 		Outcomes: map[string]string{"done": run.End, "other": "check"},
 		Requires: map[string]*definition.Requires{"done": {}},
 	}))
-	scriptedClaude(t, finishWith("done"))
+	scriptedClaude(t, f.runner, finishWith("done"))
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -160,12 +166,14 @@ func singleExitToMerge(t *testing.T, f fixture) {
 }
 
 func TestFinish_KeepsAnApprovalOnAnEarlierCommitAfterThePRMoved(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose single exit to merge requires altair's approval, with altair's approve kept on
 	// commit aaa and a later review by vega on the new head bbb, and an agent that finishes
 	f := newFixture(t, "")
 	singleExitToMerge(t, f)
 	keepReviews(t, f, keptReview{"altair", "approve", "aaa"}, keptReview{"vega", "comment", "bbb"})
-	scriptedClaude(t, "finish_ok", "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -183,13 +191,15 @@ func TestFinish_KeepsAnApprovalOnAnEarlierCommitAfterThePRMoved(t *testing.T) {
 }
 
 func TestFinish_RefusesAnExitOnceTheApproverLaterRequestedChanges(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose single exit to merge requires altair's approval, with altair's approve on aaa and
 	// then its request_changes on bbb kept, and an agent that finishes, then stops
 	f := newFixture(t, "")
 	singleExitToMerge(t, f)
 	keepReviews(t, f, keptReview{"altair", "approve", "aaa"}, keptReview{"altair", "request_changes", "bbb"})
 	out := filepath.Join(t.TempDir(), "answer")
-	scriptedClaude(t, `finish '`+`{"summary":"Did it.","short":"did it"}`+`' '`+out+"'")
+	scriptedClaude(t, f.runner, `finish '`+`{"summary":"Did it.","short":"did it"}`+`' '`+out+"'")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -276,12 +286,14 @@ func checkRuns(t *testing.T, f fixture) []visit {
 }
 
 func TestFinish_RefusesAnExitRequiringAPassWhenTheStationHasNotReviewed(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose exit requires that review passed, with no run at review, and an agent that finishes,
 	// then stops
 	f := newFixture(t, "")
 	passingStations(t, f, "aaa")
 	out := filepath.Join(t.TempDir(), "answer")
-	scriptedClaude(t, `finish '{"summary":"Did it.","short":"did it"}' '`+out+"'")
+	scriptedClaude(t, f.runner, `finish '{"summary":"Did it.","short":"did it"}' '`+out+"'")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -299,12 +311,14 @@ func TestFinish_RefusesAnExitRequiringAPassWhenTheStationHasNotReviewed(t *testi
 }
 
 func TestFinish_LeavesThroughAnExitRequiringAPassOnceTheReviewPassed(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose exit requires that review passed, with a review that passed on head aaa, and an
 	// agent that finishes
 	f := newFixture(t, "")
 	passingStations(t, f, "aaa")
 	keepReviewRuns(t, f, "aaa")
-	scriptedClaude(t, "finish_ok", "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -322,11 +336,13 @@ func TestFinish_LeavesThroughAnExitRequiringAPassOnceTheReviewPassed(t *testing.
 }
 
 func TestFinish_CountsAMainLineReviewThatPassedTowardAStationBeforeMerge(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at review, whose pass leads to check, whose exit requires that review passed, with PR #12 at head aaa
 	f := newFixture(t, "")
 	passingStations(t, f, "aaa")
 	setStation(t, f, "review")
-	scriptedClaude(t, "tool read_pr '{}'\nfinish '"+passArgs+"'", "finish_ok", "finish_ok")
+	scriptedClaude(t, f.runner, "tool read_pr '{}'\nfinish '"+passArgs+"'", "finish_ok", "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -344,12 +360,14 @@ func TestFinish_CountsAMainLineReviewThatPassedTowardAStationBeforeMerge(t *test
 }
 
 func TestFinish_KeepsAPassOnAnEarlierCommitAfterThePRMoved(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose exit requires that review passed, with a review that passed on aaa while PR #12's
 	// head is now bbb, and an agent that finishes
 	f := newFixture(t, "")
 	passingStations(t, f, "bbb")
 	keepReviewRuns(t, f, "aaa")
-	scriptedClaude(t, "finish_ok", "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -367,13 +385,15 @@ func TestFinish_KeepsAPassOnAnEarlierCommitAfterThePRMoved(t *testing.T) {
 }
 
 func TestFinish_RefusesAnExitRequiringAPassOnceTheLatestReviewSentTheWorkItemBack(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose exit requires that review passed, with a review that passed on aaa and a later one
 	// that sent G-1 back with changes, and an agent that finishes, then stops
 	f := newFixture(t, "")
 	passingStations(t, f, "aaa")
 	keepReviewRuns(t, f, "aaa", "")
 	out := filepath.Join(t.TempDir(), "answer")
-	scriptedClaude(t, `finish '{"summary":"Did it.","short":"did it"}' '`+out+"'")
+	scriptedClaude(t, f.runner, `finish '{"summary":"Did it.","short":"did it"}' '`+out+"'")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -391,6 +411,8 @@ func TestFinish_RefusesAnExitRequiringAPassOnceTheLatestReviewSentTheWorkItemBac
 }
 
 func TestFinish_NamesEveryUnmetConditionOfAnExit(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose exit requires altair's approval and that review passed, with neither, and an agent
 	// that finishes, then stops
 	f := newFixture(t, "")
@@ -398,7 +420,7 @@ func TestFinish_NamesEveryUnmetConditionOfAnExit(t *testing.T) {
 	check := &f.runner.Definition.Current().Factories[0].Stations[0]
 	check.Next.Requires[""].Approved = []string{"altair"}
 	out := filepath.Join(t.TempDir(), "answer")
-	scriptedClaude(t, `finish '{"summary":"Did it.","short":"did it"}' '`+out+"'")
+	scriptedClaude(t, f.runner, `finish '{"summary":"Did it.","short":"did it"}' '`+out+"'")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {

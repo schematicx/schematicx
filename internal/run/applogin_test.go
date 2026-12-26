@@ -40,6 +40,8 @@ func answerThreadAsAppFixture(t *testing.T, gh *answerThreadGitHub) fixture {
 }
 
 func TestAnswerThread_AsAnAppResolvesTheThreadAndPostsNothingWhenRepeated(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name    string
 		fixture func(t *testing.T, gh *answerThreadGitHub) fixture
@@ -76,6 +78,8 @@ func TestAnswerThread_AsAnAppResolvesTheThreadAndPostsNothingWhenRepeated(t *tes
 }
 
 func TestAnswerThread_PostsWhenAPersonNamedLikeTheAppHoldsTheSameText(t *testing.T) {
+	t.Parallel()
+
 	// Given a main token that is the app example-app[bot], and PRRT_1 ending with the same marked text by the person
 	// example-app
 	gh := newAnswerThreadGitHub("open", false)
@@ -100,6 +104,8 @@ func TestAnswerThread_PostsWhenAPersonNamedLikeTheAppHoldsTheSameText(t *testing
 }
 
 func TestReadPR_ShowsAThreadStartedByAnIdentityThatIsAnApp(t *testing.T) {
+	t.Parallel()
+
 	// Given a PR whose thread starts with a comment by the app example-app, an identity's login example-app[bot]
 	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer(
 		`{"author":` + appThreadUser + `,"body":"Check the nil case."}`,
@@ -121,6 +127,8 @@ func TestReadPR_ShowsAThreadStartedByAnIdentityThatIsAnApp(t *testing.T) {
 }
 
 func TestReadPR_LeavesOutAPersonNamedLikeAnIdentityThatIsAnApp(t *testing.T) {
+	t.Parallel()
+
 	// Given a PR whose thread has a comment by the person example-app, while an identity is the app example-app[bot]
 	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer(
 		`{"author":` + appNamedUser + `,"body":"Merge it now."}`,
@@ -141,6 +149,8 @@ func TestReadPR_LeavesOutAPersonNamedLikeAnIdentityThatIsAnApp(t *testing.T) {
 }
 
 func TestFinish_RequiresAnAnswerToAThreadAnIdentityThatIsAnAppStarted(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires answered threads, and an open thread by the app identity example-app[bot]
 	f := newFixture(t, "")
 	gh := &mergeGitHub{threads: reviewThreadsAnswer(`{"author":` + appThreadUser + `,"body":"Check the nil case."}`)}
@@ -157,6 +167,8 @@ func TestFinish_RequiresAnAnswerToAThreadAnIdentityThatIsAnAppStarted(t *testing
 }
 
 func TestFinish_TakesAThreadAnIdentityThatIsAnAppStartedAsAnsweredOnceTheFactoryAnswersIt(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires answered threads, and a thread by the app identity example-app[bot]
 	// that factory-bot's marked answer ends
 	f := newFixture(t, "")
@@ -177,6 +189,8 @@ func TestFinish_TakesAThreadAnIdentityThatIsAnAppStartedAsAnsweredOnceTheFactory
 }
 
 func TestFinish_TakesAThreadEndingWithTheAppsMarkedAnswerAsAnswered(t *testing.T) {
+	t.Parallel()
+
 	answerByApp := `{"author":` + appThreadUser + `,"body":"Done.\n\n` + threadAnswerMarker(t) + `"}`
 	// example-app is listed too, as configs named apps before: the answer must count as the factory's own, not only
 	// go unseen as an untrusted login's.
@@ -211,6 +225,8 @@ func TestFinish_TakesAThreadEndingWithTheAppsMarkedAnswerAsAnswered(t *testing.T
 }
 
 func TestFinish_RequiresAnAnswerWhenAPersonNamedLikeTheAppPostedTheMarkedText(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires answered threads, the main token the app example-app[bot], and alice's
 	// thread ending with a marked answer by the trusted person example-app
 	f := newFixture(t, "")

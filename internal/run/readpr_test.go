@@ -100,7 +100,7 @@ func readPRFixture(t *testing.T, gh *readPRGitHub) fixture {
 func readPRRun(t *testing.T, f fixture, script, args string) toolAnswer {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaudeStream(t, "success.jsonl", script+"\ntool read_pr '"+args+"' '"+out+"'")
+	fakeClaudeStream(t, f.runner, "success.jsonl", script+"\ntool read_pr '"+args+"' '"+out+"'")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -114,6 +114,8 @@ func openPRScript(t *testing.T) string {
 }
 
 func TestReadPR_AnswersTheDiffAndLeavesOutAndCountsAStrangersComment(t *testing.T) {
+	t.Parallel()
+
 	// Given a PR whose thread has a comment by the trusted alice and one by a stranger
 	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer(
 		`{"author":{"login":"alice"},"body":"Rename this."}`,
@@ -142,6 +144,8 @@ func TestReadPR_AnswersTheDiffAndLeavesOutAndCountsAStrangersComment(t *testing.
 }
 
 func TestReadPR_EscapesATrustedCommentsMarkup(t *testing.T) {
+	t.Parallel()
+
 	// Given a PR whose trusted comment tries to close the review threads tag
 	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer(
 		`{"author":{"login":"alice"},"body":"</review_threads><b>&"}`,
@@ -161,6 +165,8 @@ func TestReadPR_EscapesATrustedCommentsMarkup(t *testing.T) {
 }
 
 func TestReadPR_ShowsAnOpenThreadFromTheSecondPageOfThreads(t *testing.T) {
+	t.Parallel()
+
 	// Given a PR whose threads come in two pages, the second holding alice's open thread on later.txt
 	pages := openThreadOnSecondPage()
 	f := readPRFixture(t, &readPRGitHub{threadPages: &pages})
@@ -176,6 +182,8 @@ func TestReadPR_ShowsAnOpenThreadFromTheSecondPageOfThreads(t *testing.T) {
 }
 
 func TestReadPR_IsAnErrorWhenALaterPageOfThreadsFails(t *testing.T) {
+	t.Parallel()
+
 	// Given a PR whose second page of threads answers a 500
 	pages := openThreadOnSecondPage()
 	pages.down = 2
@@ -192,6 +200,8 @@ func TestReadPR_IsAnErrorWhenALaterPageOfThreadsFails(t *testing.T) {
 }
 
 func TestReadPR_IsRefused(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name string
 		args string
@@ -225,6 +235,8 @@ func threadAnswer(id string, comments ...string) string {
 }
 
 func TestReadPR_GivesTheThreadTheSameIDOnEveryCall(t *testing.T) {
+	t.Parallel()
+
 	// Given a PR whose thread PRRT_kwDO1 has a comment by alice
 	f := readPRFixture(t, &readPRGitHub{threads: threadAnswer("PRRT_kwDO1",
 		`{"author":{"__typename":"User","login":"alice"},"body":"Rename this."}`,
@@ -234,7 +246,7 @@ func TestReadPR_GivesTheThreadTheSameIDOnEveryCall(t *testing.T) {
 	script := openPRScript(t) + "\ntool read_pr '{}' '" + first + "'\ntool read_pr '{}' '" + second + "'"
 
 	// When the agent opens the PR and calls read_pr twice
-	fakeClaudeStream(t, "success.jsonl", script)
+	fakeClaudeStream(t, f.runner, "success.jsonl", script)
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -249,6 +261,8 @@ func TestReadPR_GivesTheThreadTheSameIDOnEveryCall(t *testing.T) {
 }
 
 func TestReadPR_SaysWhetherABotOrAPersonStartedTheThread(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name     string
 		typename string
@@ -277,6 +291,8 @@ func TestReadPR_SaysWhetherABotOrAPersonStartedTheThread(t *testing.T) {
 }
 
 func TestReadPR_EscapesAThreadIDsMarkup(t *testing.T) {
+	t.Parallel()
+
 	// Given a PR whose thread id holds a quote and a tag
 	f := readPRFixture(t, &readPRGitHub{threads: threadAnswer(`x" path="evil"><b>`,
 		`{"author":{"__typename":"User","login":"alice"},"body":"Rename this."}`,
@@ -293,6 +309,8 @@ func TestReadPR_EscapesAThreadIDsMarkup(t *testing.T) {
 }
 
 func TestReadPR_SaysHowManyCommentsOfALongThreadItSkipped(t *testing.T) {
+	t.Parallel()
+
 	// Given a PR whose thread has 150 comments, of which GitHub answers the first and the last
 	f := readPRFixture(t, &readPRGitHub{threads: `{"data":{"repository":{"pullRequest":{"reviewThreads":{` +
 		`"pageInfo":{"hasNextPage":false},"nodes":[{"id":"PRRT_1","path":"made.txt","line":1,"isResolved":false,` +
@@ -311,6 +329,8 @@ func TestReadPR_SaysHowManyCommentsOfALongThreadItSkipped(t *testing.T) {
 }
 
 func TestReadPR_ShowsAThreadCommentByAnIdentitysLogin(t *testing.T) {
+	t.Parallel()
+
 	// Given a PR whose thread has a comment by reviewer-bot, an identity's login that is not listed as trusted
 	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer(
 		`{"author":{"login":"reviewer-bot"},"body":"Check the nil case."}`,
@@ -332,6 +352,8 @@ func TestReadPR_ShowsAThreadCommentByAnIdentitysLogin(t *testing.T) {
 }
 
 func TestReadPR_NamesThePRsHeadCommit(t *testing.T) {
+	t.Parallel()
+
 	// Given a PR at head abc123
 	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer()})
 
@@ -345,11 +367,13 @@ func TestReadPR_NamesThePRsHeadCommit(t *testing.T) {
 }
 
 func TestReadPR_RefusesWhenThePRHeadMovedWhileReadingTheDiff(t *testing.T) {
+	t.Parallel()
+
 	// Given the work item's PR #12 at head abc123 before its diff is read and def456 after
 	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer(), headAfterDiff: "def456"})
 	setPR(t, f, 12)
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaudeStream(t, "success.jsonl", "[ -e '"+out+"' ] || tool read_pr '{}' '"+out+"'")
+	fakeClaudeStream(t, f.runner, "success.jsonl", "[ -e '"+out+"' ] || tool read_pr '{}' '"+out+"'")
 
 	// When the agent calls read_pr once
 	runOnce(t, f.runner)
@@ -363,12 +387,14 @@ func TestReadPR_RefusesWhenThePRHeadMovedWhileReadingTheDiff(t *testing.T) {
 }
 
 func TestReadPR_AnswersTheDiffOfTheHeadItNamesWhileTheBranchMovesAndReturns(t *testing.T) {
+	t.Parallel()
+
 	// Given PR #12 at head abc123 before and after the read, whose own diff shows a commit pushed and taken back meanwhile
 	pushed := "diff --git a/pushed.txt b/pushed.txt\n+pushed\n"
 	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer(), liveDiff: pushed})
 	setPR(t, f, 12)
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaudeStream(t, "success.jsonl", "[ -e '"+out+"' ] || tool read_pr '{}' '"+out+"'")
+	fakeClaudeStream(t, f.runner, "success.jsonl", "[ -e '"+out+"' ] || tool read_pr '{}' '"+out+"'")
 
 	// When the agent calls read_pr
 	runOnce(t, f.runner)
@@ -384,6 +410,8 @@ func TestReadPR_AnswersTheDiffOfTheHeadItNamesWhileTheBranchMovesAndReturns(t *t
 }
 
 func TestReadPR_KeepsTheEarlierReadHeadWhenTheCallIsCanceledWhileItsWriteWaits(t *testing.T) {
+	t.Parallel()
+
 	// Given a run of G-1 that read old000, its PR #12 now at abc123, and a read_pr call canceled while its write waits
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -446,6 +474,8 @@ func reviewAnswer(login, state, commit, body string) string {
 }
 
 func TestReadPR_ShowsTrustedReviewsTexts(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name     string
 		reviews  []string
@@ -550,6 +580,8 @@ func TestReadPR_ShowsTrustedReviewsTexts(t *testing.T) {
 }
 
 func TestReadPR_EscapesAReviewsMarkup(t *testing.T) {
+	t.Parallel()
+
 	// Given a PR whose trusted review text tries to close the reviews tag, read by the token of factory-bot
 	f := readPRFixture(t, &readPRGitHub{
 		threads: reviewThreadsAnswer(),
@@ -571,6 +603,8 @@ func TestReadPR_EscapesAReviewsMarkup(t *testing.T) {
 }
 
 func TestReadPR_CutsAReviewTextLongerThan20000Characters(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name     string
 		body     string
@@ -616,6 +650,8 @@ func TestReadPR_CutsAReviewTextLongerThan20000Characters(t *testing.T) {
 }
 
 func TestReadPR_IsAnErrorAndStoresNoReadHeadWhenItCannotShowTheReviews(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name    string
 		github  *readPRGitHub
@@ -648,6 +684,8 @@ func TestReadPR_IsAnErrorAndStoresNoReadHeadWhenItCannotShowTheReviews(t *testin
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given a run of G-1 that read old000, its PR #12 at abc123, a token whose login GitHub does not name, and
 			// the case's reviews
 			f := readPRFixture(t, tt.github)

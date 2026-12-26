@@ -25,10 +25,10 @@ func noteHead(seen string) string {
 
 // claudeNotingHead puts a claude on PATH that notes its HEAD with noteHead and finishes, and returns a reader of the
 // lines noted.
-func claudeNotingHead(t *testing.T) func() []string {
+func claudeNotingHead(t *testing.T, runner *run.Runner) func() []string {
 	t.Helper()
 	seen := filepath.Join(t.TempDir(), "seen")
-	fakeClaude(t, noteHead(seen))
+	fakeClaude(t, runner, noteHead(seen))
 	return readLines(t, seen)
 }
 
@@ -45,6 +45,8 @@ func readLines(t *testing.T, seen string) func() []string {
 }
 
 func TestRunOnce_BranchesTheFirstVisitFromOriginsDefaultBranchNotTheClonesHead(t *testing.T) {
+	t.Parallel()
+
 	// Given origin's main has a commit pushed from elsewhere that the clone has not fetched, the clone's HEAD is on a
 	// local commit of its own, and a claude that notes the commit it starts on
 	f := newFixture(t, "")
@@ -54,7 +56,7 @@ func TestRunOnce_BranchesTheFirstVisitFromOriginsDefaultBranchNotTheClonesHead(t
 	gitIn(t, other, "push", "--quiet", "origin", "main")
 	pushed := strings.TrimSpace(gitIn(t, other, "rev-parse", "HEAD"))
 	gitIn(t, f.clone, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "local")
-	seen := claudeNotingHead(t)
+	seen := claudeNotingHead(t, f.runner)
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -69,11 +71,13 @@ func TestRunOnce_BranchesTheFirstVisitFromOriginsDefaultBranchNotTheClonesHead(t
 }
 
 func TestRetry_KeepsTheFirstBranchNameAfterTheTitleIsEdited(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose first run made its branch and failed, then whose title was edited, and a claude that notes its
 	// branch
 	f := newFixture(t, "")
 	seenPath := filepath.Join(t.TempDir(), "seen")
-	fakeClaudeScript(t, noteHead(seenPath)+"\nexit 1")
+	fakeClaudeScript(t, f.runner, noteHead(seenPath)+"\nexit 1")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("first RunOnce: %v", err)
 	}
@@ -85,7 +89,7 @@ func TestRetry_KeepsTheFirstBranchNameAfterTheTitleIsEdited(t *testing.T) {
 	if _, err := db.ExecContext(t.Context(), "UPDATE work_items SET title = 'Rename the menu' WHERE number = 1"); err != nil {
 		t.Fatalf("edit the title of G-1: %v", err)
 	}
-	fakeClaude(t, noteHead(seenPath))
+	fakeClaude(t, f.runner, noteHead(seenPath))
 	seen := readLines(t, seenPath)
 
 	// When G-1 is retried and the runner runs once more
@@ -108,12 +112,14 @@ func TestRetry_KeepsTheFirstBranchNameAfterTheTitleIsEdited(t *testing.T) {
 }
 
 func TestRunOnce_FailsTheFirstVisitWithGitsReasonAndLeavesNoBranchWhenOriginIsGone(t *testing.T) {
+	t.Parallel()
+
 	// Given a clone whose origin is no longer there
 	f := newFixture(t, "")
 	if err := os.RemoveAll(originOf(t, f.clone)); err != nil {
 		t.Fatal(err)
 	}
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {

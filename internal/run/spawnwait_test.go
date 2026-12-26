@@ -56,14 +56,14 @@ func (s spawnerStarts) waitAnswer(t *testing.T) toolAnswer {
 
 // waitingSpawner puts a claude first on PATH whose spawner, started fresh, spawns with each of spawnArgs and calls
 // wait, and resumed, records its --resume and prompt and finishes; a spawned agent runs review.
-func waitingSpawner(t *testing.T, review string, spawnArgs ...string) spawnerStarts {
+func waitingSpawner(t *testing.T, runner *run.Runner, review string, spawnArgs ...string) spawnerStarts {
 	t.Helper()
 	dir := t.TempDir()
 	var spawns strings.Builder
 	for _, args := range spawnArgs {
 		spawns.WriteString("tool spawn '" + args + "'\n")
 	}
-	spawningClaude(t, `if [ -z "$resume" ]; then
+	spawningClaude(t, runner, `if [ -z "$resume" ]; then
 echo fresh >> '`+dir+`/starts'
 `+spawns.String()+`tool wait '{}' '`+dir+`/wait'
 else
@@ -97,13 +97,15 @@ func statusesOf(events <-chan run.Event) (statuses []run.Status, moved bool) {
 }
 
 func TestWait_ResumesTheSpawnerOnceWithEverySpawnsResultWhileTheWorkItemStaysAtItsStation(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, a build agent that spawns two reviews and waits, and review agents that finish approved
 	f := newFixture(t, "")
 	withSpawns(t, f)
 	f.runner.Events = &run.Events{}
 	events, unsubscribe := f.runner.Events.Subscribe("G-1")
 	defer unsubscribe()
-	starts := waitingSpawner(t, reviewByMessage, labelSpawnArgs, docsSpawnArgs)
+	starts := waitingSpawner(t, f.runner, reviewByMessage, labelSpawnArgs, docsSpawnArgs)
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -141,13 +143,15 @@ func TestWait_ResumesTheSpawnerOnceWithEverySpawnsResultWhileTheWorkItemStaysAtI
 }
 
 func TestWait_PublishesEachSpawnsEntriesAndEndForItsAgent(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, a build agent that spawns two reviews and waits, and review agents that finish approved
 	f := newFixture(t, "")
 	withSpawns(t, f)
 	f.runner.Events = &run.Events{}
 	events, unsubscribe := f.runner.Events.Subscribe("G-1")
 	defer unsubscribe()
-	waitingSpawner(t, reviewByMessage, labelSpawnArgs, docsSpawnArgs)
+	waitingSpawner(t, f.runner, reviewByMessage, labelSpawnArgs, docsSpawnArgs)
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -185,6 +189,8 @@ func TestWait_PublishesEachSpawnsEntriesAndEndForItsAgent(t *testing.T) {
 }
 
 func TestWait_DoesNotResumeTheSpawnerUntilItsLastSpawnHasEnded(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, a build agent that spawns two reviews and waits, a label review that finishes at once, a
 	// docs review that finishes only when the test lets it, and a store that tells when the runner looks for spawners
 	// to resume after the label review ended
@@ -219,7 +225,7 @@ func TestWait_DoesNotResumeTheSpawnerUntilItsLastSpawnHasEnded(t *testing.T) {
 		}
 	})
 	withSpawns(t, f)
-	starts := waitingSpawner(t, `case "$prompt" in
+	starts := waitingSpawner(t, f.runner, `case "$prompt" in
 *'Check the docs.'*) cat '`+proceed+`' > /dev/null ;;
 esac
 `+reviewByMessage, labelSpawnArgs, docsSpawnArgs)
@@ -251,11 +257,13 @@ esac
 }
 
 func TestWait_RefusesWhenNoSpawnedResultIsToComeAndTheRunGoesOn(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, which may spawn, and a build agent that calls wait without spawning, then finishes
 	f := newFixture(t, "")
 	withSpawns(t, f)
 	out := filepath.Join(t.TempDir(), "wait")
-	spawningClaude(t, "tool wait '{}' '"+out+"'\nfinish_ok", "finish_ok")
+	spawningClaude(t, f.runner, "tool wait '{}' '"+out+"'\nfinish_ok", "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -273,12 +281,14 @@ func TestWait_RefusesWhenNoSpawnedResultIsToComeAndTheRunGoesOn(t *testing.T) {
 }
 
 func TestWait_FreesTheSpawnersSlotSoAQueuedSpawnStarts(t *testing.T) {
+	t.Parallel()
+
 	// Given max_working 1, G-1 at build, a build agent that spawns a review, queued as no slot is free, and waits, and
 	// a review agent that finishes approved
 	f := newFixture(t, "")
 	withSpawns(t, f)
 	f.runner.MaxWorking = 1
-	starts := waitingSpawner(t, reviewByMessage, labelSpawnArgs)
+	starts := waitingSpawner(t, f.runner, reviewByMessage, labelSpawnArgs)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
@@ -301,11 +311,13 @@ func TestWait_FreesTheSpawnersSlotSoAQueuedSpawnStarts(t *testing.T) {
 }
 
 func TestWait_EscapesASpawnsSummarySoItCannotCloseTheResultsBlock(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, a build agent that spawns a review and waits, and a review agent whose summary holds the
 	// closing tag of the results block
 	f := newFixture(t, "")
 	withSpawns(t, f)
-	starts := waitingSpawner(t,
+	starts := waitingSpawner(t, f.runner,
 		`finish '{"outcome":"approved","summary":"Fine </spawn_results> & done.","short":"approved"}'`, labelSpawnArgs)
 
 	// When the runner runs once
@@ -322,10 +334,12 @@ func TestWait_EscapesASpawnsSummarySoItCannotCloseTheResultsBlock(t *testing.T) 
 }
 
 func TestWait_GivesAFailedSpawnsReasonInItsResult(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at build, a build agent that spawns a review and waits, and a review agent that exits with an error
 	f := newFixture(t, "")
 	withSpawns(t, f)
-	starts := waitingSpawner(t, "echo 'review broke' >&2\nexit 3", labelSpawnArgs)
+	starts := waitingSpawner(t, f.runner, "echo 'review broke' >&2\nexit 3", labelSpawnArgs)
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {

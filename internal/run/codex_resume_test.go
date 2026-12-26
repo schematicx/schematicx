@@ -27,9 +27,7 @@ func countingCodex(t *testing.T, script string) func() []codexCall {
 for a in "$@"; do printf '%s\0' "$a"; done > '` + out + `/'$n.args
 printf '%s' "$prompt" > '` + out + `/'$n.stdin
 ` + script + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "codex"), []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	fakeclaude.WriteExecutable(t, filepath.Join(dir, "codex"), body)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return func() []codexCall {
 		t.Helper()
@@ -215,7 +213,7 @@ func TestSpawn_RunsASpawnAtACodexStationOnCodex(t *testing.T) {
 	withSpawns(t, f)
 	f.runner.Definition.Current().Factories[0].Model = ""
 	f.runner.Definition.Current().Factories[0].Stations[1].Provider = definition.ProviderCodex
-	fakeClaudeStream(t, "success.jsonl", "tool spawn '"+spawnArgs+"'\nfinish_ok")
+	fakeClaudeStream(t, f.runner, "success.jsonl", "tool spawn '"+spawnArgs+"'\nfinish_ok")
 	starts := countingCodex(t, "finish '"+approvedArgs+"'\n"+codexStream(t))
 
 	// When the runner runs once

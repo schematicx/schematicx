@@ -84,10 +84,10 @@ type claudeStarts func() (resumes, prompts []string)
 
 // recordingClaude puts a claude first on PATH that prints the init line of testdata/success.jsonl, records its
 // --resume and -p, calls finish_ok and prints that stream's result line.
-func recordingClaude(t *testing.T) claudeStarts {
+func recordingClaude(t *testing.T, runner *run.Runner) claudeStarts {
 	t.Helper()
 	dir := t.TempDir()
-	askingClaude(t, `n=$(( $(ls '`+dir+`' | wc -l) / 2 + 1 ))
+	askingClaude(t, runner, `n=$(( $(ls '`+dir+`' | wc -l) / 2 + 1 ))
 printf '%s' "$resume" > '`+dir+`/resume'$n
 printf '%s' "$prompt" > '`+dir+`/prompt'$n
 finish_ok`)
@@ -121,7 +121,7 @@ func personReplyFixture(t *testing.T, gh *replyGitHub) (fixture, claudeStarts) {
 	setPR(t, f, 12)
 	f.runner.Pulls = githubClient(t, gh)
 	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
-	starts := recordingClaude(t)
+	starts := recordingClaude(t, f.runner)
 	runOnce(t, f.runner)
 	assertHeldForReply(t, f, 1)
 	return f, starts
@@ -155,6 +155,8 @@ func eventOf(t *testing.T, e run.Event) map[string]any {
 }
 
 func TestCheckWaits_ResumesTheSameAgentsSessionWithATrustedReplyAtAPersonReplyStation(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at review for person_reply after its agent's run in session S, then alice's reply on PR #12, and
 	// a subscriber
 	gh := &replyGitHub{}
@@ -195,6 +197,8 @@ func TestCheckWaits_ResumesTheSameAgentsSessionWithATrustedReplyAtAPersonReplySt
 }
 
 func TestCheckWaits_LeavesAPersonReplyStationWaitingWithoutATrustedOpenReply(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name    string
 		threads string
@@ -229,6 +233,8 @@ func TestCheckWaits_LeavesAPersonReplyStationWaitingWithoutATrustedOpenReply(t *
 }
 
 func TestCheckWaits_MovesFromAPersonReplyWaitStationWithTheRepliedEventOnATrustedReply(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at the wait station answer of build → answer → deploy → end, which waits for person_reply, then
 	// alice's reply on PR #12, and a subscriber
 	f := newFixture(t, "")
@@ -240,7 +246,7 @@ func TestCheckWaits_MovesFromAPersonReplyWaitStationWithTheRepliedEventOnATruste
 	gh := &replyGitHub{}
 	f.runner.Pulls = githubClient(t, gh)
 	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
-	recordingClaude(t)
+	recordingClaude(t, f.runner)
 	runOnce(t, f.runner)
 	gh.set(threadsAnswer(false, ghComment("alice", "Looks right?")))
 	f.runner.Events = &run.Events{}
@@ -260,6 +266,8 @@ func TestCheckWaits_MovesFromAPersonReplyWaitStationWithTheRepliedEventOnATruste
 }
 
 func TestCheckWaits_DoesNotResumeAgainForAReplyTheAgentWasAlreadyResumedFor(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 resumed once for alice's comment C1, whose resumed run finished and is held at review again, with C1
 	// still the last comment of its thread
 	gh := &replyGitHub{}
@@ -281,6 +289,8 @@ func TestCheckWaits_DoesNotResumeAgainForAReplyTheAgentWasAlreadyResumedFor(t *t
 }
 
 func TestCheckWaits_ResumesAgainForANewReplyAfterAnAnsweredOne(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 resumed once for alice's comment C1 and held at review again
 	gh := &replyGitHub{}
 	f, starts := personReplyFixture(t, gh)
@@ -304,6 +314,8 @@ func TestCheckWaits_ResumesAgainForANewReplyAfterAnAnsweredOne(t *testing.T) {
 }
 
 func TestCheckWaits_KeepsTheRepliedEventInTheResumedAgentsChat(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at review for person_reply, then alice's reply on PR #12
 	gh := &replyGitHub{}
 	f, _ := personReplyFixture(t, gh)
@@ -324,6 +336,8 @@ func TestCheckWaits_KeepsTheRepliedEventInTheResumedAgentsChat(t *testing.T) {
 }
 
 func TestCheckWaits_KeepsAPersonReplyStationWaitingWhenThePRIsMergedWithoutAReply(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at review for person_reply, then PR #12 merged with no review thread
 	gh := &replyGitHub{}
 	f, starts := personReplyFixture(t, gh)
@@ -343,6 +357,8 @@ func TestCheckWaits_KeepsAPersonReplyStationWaitingWhenThePRIsMergedWithoutARepl
 }
 
 func TestCheckWaits_LeavesAPersonReplyStationWaitingOnTheFactorysAnswerWhenTheKeptLoginReadFailed(t *testing.T) {
+	t.Parallel()
+
 	tests := map[string]string{"a fresh read names the login": "factory-bot", "the login stays unknown": ""}
 	for name, fresh := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -368,6 +384,8 @@ func TestCheckWaits_LeavesAPersonReplyStationWaitingOnTheFactorysAnswerWhenTheKe
 }
 
 func TestCheckWaits_ResumesAPersonReplyStationForAReplyOnTheSecondPageOfReviewThreads(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at review for person_reply, PR #12 with a first page of 100 threads all resolved or answered and
 	// alice's open thread on the second page, and a subscriber
 	gh := &replyGitHub{}

@@ -53,12 +53,14 @@ func runOnceWithin(t *testing.T, f fixture, limit time.Duration) {
 }
 
 func TestRunOnce_EndsTheRunDoneWhenAChildOfClaudeKeepsItsOutputOpen(t *testing.T) {
+	t.Parallel()
+
 	// Given a time limit and finish grace of 1 minute and a claude that calls finish, prints the successful stream,
 	// leaves a sleep holding its stdout and exits 0
 	f := newFixture(t, "")
 	f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = time.Minute
 	f.runner.FinishGrace = time.Minute
-	fakeClaudeStream(t, "success.jsonl", "finish_ok\n"+leftoverSleep(t))
+	fakeClaudeStream(t, f.runner, "success.jsonl", "finish_ok\n"+leftoverSleep(t))
 
 	// When the runner runs once
 	runOnceWithin(t, f, 5*time.Second)
@@ -71,12 +73,14 @@ func TestRunOnce_EndsTheRunDoneWhenAChildOfClaudeKeepsItsOutputOpen(t *testing.T
 }
 
 func TestRunOnce_EndsTheRunFailedWithoutAResultWhenAChildOfASilentClaudeKeepsItsOutputOpen(t *testing.T) {
+	t.Parallel()
+
 	// Given a time limit and finish grace of 1 minute and a claude that leaves a sleep holding its stdout and exits 0
 	// having printed nothing
 	f := newFixture(t, "")
 	f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = time.Minute
 	f.runner.FinishGrace = time.Minute
-	fakeClaudeScript(t, leftoverSleep(t)+"\nexit 0")
+	fakeClaudeScript(t, f.runner, leftoverSleep(t)+"\nexit 0")
 
 	// When the runner runs once
 	runOnceWithin(t, f, 5*time.Second)
@@ -90,12 +94,14 @@ func TestRunOnce_EndsTheRunFailedWithoutAResultWhenAChildOfASilentClaudeKeepsIts
 }
 
 func TestRunOnce_EndsTheRunFailedWhenAnEntryCannotBeStored(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that prints the recorded successful stream and a store whose first entry write fails
 	injected := errors.New("disk I/O error")
 	f := newFaultFixture(t, func(fs *faultStore) {
 		fs.addRunEntry = func(context.Context, int64, run.Entry) (int64, error) { return 0, injected }
 	})
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 
 	// When the runner runs once
 	err := f.runner.RunOnce(t.Context())
@@ -114,6 +120,8 @@ func TestRunOnce_EndsTheRunFailedWhenAnEntryCannotBeStored(t *testing.T) {
 }
 
 func TestRunOnce_StopsClaudeAndItsChildrenAtOnceWhenAnEntryCannotBeStored(t *testing.T) {
+	t.Parallel()
+
 	// Given a station with a time limit of 1 minute, a store whose first entry write fails, and a claude that starts a
 	// child sleep, then prints the recorded stream over and over
 	injected := errors.New("disk I/O error")
@@ -123,7 +131,7 @@ func TestRunOnce_StopsClaudeAndItsChildrenAtOnceWhenAnEntryCannotBeStored(t *tes
 	f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = time.Minute
 	pidFile := filepath.Join(t.TempDir(), "child")
 	stream := testdataPath(t, "success.jsonl")
-	fakeClaudeScript(t, "sleep 30 & echo $! > '"+pidFile+"'; while :; do cat '"+stream+"'; done")
+	fakeClaudeScript(t, f.runner, "sleep 30 & echo $! > '"+pidFile+"'; while :; do cat '"+stream+"'; done")
 
 	// When the runner runs once
 	done := make(chan error, 1)
@@ -153,6 +161,8 @@ func TestRunOnce_StopsClaudeAndItsChildrenAtOnceWhenAnEntryCannotBeStored(t *tes
 }
 
 func TestRunOnce_LeavesTheRunRunningWhenTheStoreCannotEndIt(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that prints the recorded successful stream and a store that fails every entry write and end
 	f := newFaultFixture(t, func(fs *faultStore) {
 		fs.addRunEntry = func(context.Context, int64, run.Entry) (int64, error) {
@@ -164,7 +174,7 @@ func TestRunOnce_LeavesTheRunRunningWhenTheStoreCannotEndIt(t *testing.T) {
 			return 0, 0, errors.New("database is closed")
 		}
 	})
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 
 	// When the runner runs once
 	err := f.runner.RunOnce(t.Context())
@@ -179,9 +189,11 @@ func TestRunOnce_LeavesTheRunRunningWhenTheStoreCannotEndIt(t *testing.T) {
 }
 
 func TestRunOnce_StoresALaterToolCallWhenAnEarlierOnesResultWasOverTheLimit(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude whose first tool result is padded past 10 MiB and whose second tool call ends normally
 	f := newFixture(t, "")
-	fakeClaudeScript(t, "finish_ok\n"+
+	fakeClaudeScript(t, f.runner, "finish_ok\n"+
 		`echo '{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"a","name":"Read","input":{"file_path":"a.go"}}]}}'`+"\n"+
 		`printf '%s' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"'`+"\n"+
 		"head -c 11534336 /dev/zero | tr '\\0' a\n"+

@@ -293,7 +293,7 @@ func (r *Runner) addSpawnWorktree(ctx, runCtx context.Context, clone, ref, workt
 	}
 	var commit string
 	if err == nil && !branchExisted {
-		commit, err = r.spawnSource(runCtx, clone, ref, r.worktreePath(ref, spawnerRun))
+		commit, err = r.lockedSpawnSource(runCtx, clone, ref, r.worktreePath(ref, spawnerRun))
 	}
 	if err == nil {
 		err = r.clearLeftoverFolder(runCtx, clone, worktree, log)
@@ -323,6 +323,16 @@ func (r *Runner) addSpawnWorktree(ctx, runCtx context.Context, clone, ref, workt
 		return "stopped at the time limit of " + formatLimit(limit), nil
 	}
 	return fmt.Sprintf("Could not add a git worktree for %s's spawned agent: %v", ref, err), nil
+}
+
+// lockedSpawnSource is spawnSource holding the clone's lock, which the spawner's run holds while removing its worktree.
+func (r *Runner) lockedSpawnSource(ctx context.Context, clone, ref, spawnerWorktree string) (string, error) {
+	unlock, err := lockClone(ctx, clone)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	return r.spawnSource(ctx, clone, ref, spawnerWorktree)
 }
 
 // spawnSource is the commit a spawn reads: the HEAD of the spawner's worktree, else the head of the work item's branch.

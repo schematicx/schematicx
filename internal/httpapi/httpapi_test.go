@@ -9,10 +9,12 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -201,6 +203,20 @@ func get(t *testing.T, f fixture, path string) (int, string) {
 	return resp.StatusCode, string(body)
 }
 
+func getContentType(t *testing.T, f fixture, path string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.server.URL+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := f.server.Client().Do(req)
+	if err != nil {
+		t.Fatalf("GET %s: %v", path, err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode, resp.Header.Get("Content-Type")
+}
+
 func TestRouter_ServesTheClientIndexAtTheRoot(t *testing.T) {
 	// Given the router
 	server := newServer(t)
@@ -234,6 +250,66 @@ func TestRouter_ServesAnAssetTheIndexReferences(t *testing.T) {
 	// Then it answers 200
 	if code != http.StatusOK {
 		t.Errorf("GET %s = %d, want 200", match[1], code)
+	}
+}
+
+var (
+	linkTag  = regexp.MustCompile(`<link\b[^>]*>`)
+	tagAttr  = regexp.MustCompile(`\b([a-z-]+)="([^"]*)"`)
+	iconType = map[string]string{"/icon.svg": "image/svg+xml", "/icon-32.png": "image/png"}
+)
+
+func iconHrefs(html string) []string {
+	var hrefs []string
+	for _, tag := range linkTag.FindAllString(html, -1) {
+		attrs := map[string]string{}
+		for _, attr := range tagAttr.FindAllStringSubmatch(tag, -1) {
+			attrs[attr[1]] = attr[2]
+		}
+		if attrs["rel"] == "icon" {
+			hrefs = append(hrefs, attrs["href"])
+		}
+	}
+	return hrefs
+}
+
+func TestRouter_ServesEachIconTheIndexLinksWithoutASession(t *testing.T) {
+	// Given the router, no session cookie, and the icons the index links
+	server := newServer(t)
+	_, index := get(t, server, "/")
+	hrefs := iconHrefs(index)
+	slices.Sort(hrefs)
+	want := slices.Sorted(maps.Keys(iconType))
+	if diff := cmp.Diff(want, hrefs); diff != "" {
+		t.Fatalf("index icon links (-want +got):\n%s", diff)
+	}
+
+	for _, href := range hrefs {
+		t.Run(href, func(t *testing.T) {
+			// When getting the icon
+			code, got := getContentType(t, server, href)
+
+			// Then it answers 200 with the icon's Content-Type
+			if code != http.StatusOK {
+				t.Errorf("GET %s = %d, want 200", href, code)
+			}
+			if got != iconType[href] {
+				t.Errorf("GET %s Content-Type = %q, want %q", href, got, iconType[href])
+			}
+		})
+	}
+}
+
+func TestRouter_AnswersNotFoundForAMissingIconWithoutASession(t *testing.T) {
+	// Given the router and no session cookie
+	server := newServer(t)
+
+	// When getting an icon path the client doesn't have
+	code, _ := get(t, server, "/missing-icon.svg")
+
+	// Then it answers 404
+	if code != http.StatusNotFound {
+		t.Errorf("GET /missing-icon.svg = %d, want 404", code)
 	}
 }
 

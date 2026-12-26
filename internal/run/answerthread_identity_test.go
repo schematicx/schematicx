@@ -30,6 +30,8 @@ func answerThreadAsAltairFixture(t *testing.T, gh *answerThreadGitHub) fixture {
 }
 
 func TestAnswerThread_RepliesAndResolvesWithTheTokenOfTheIdentityTheStationPostsAs(t *testing.T) {
+	t.Parallel()
+
 	// Given a station posting as altair whose work item's open PR #12 has the bot's review thread PRRT_2
 	gh := newAnswerThreadGitHub("open", false)
 	f := answerThreadAsAltairFixture(t, gh)
@@ -54,6 +56,8 @@ func TestAnswerThread_RepliesAndResolvesWithTheTokenOfTheIdentityTheStationPosts
 }
 
 func TestAnswerThread_PostsNothingNewWhenTheThreadEndsWithTheIdentitysMarkedAnswer(t *testing.T) {
+	t.Parallel()
+
 	// Given a station posting as altair whose PR #12's thread PRRT_2 already ends with the marked answer by altair
 	gh := newAnswerThreadGitHub("open", false)
 	gh.threads[12][1].comments = append(gh.threads[12][1].comments, map[string]any{
@@ -75,6 +79,8 @@ func TestAnswerThread_PostsNothingNewWhenTheThreadEndsWithTheIdentitysMarkedAnsw
 }
 
 func TestAnswerThread_RefusesNamingTheIdentityWhenItsLoginCannotBeRead(t *testing.T) {
+	t.Parallel()
+
 	// Given a station posting as altair, whose login GitHub does not answer, and PR #12's bot thread PRRT_2
 	gh := newAnswerThreadGitHub("open", false)
 	gh.viewers = map[string]string{"Bearer altair-token": ""}
@@ -94,6 +100,8 @@ func TestAnswerThread_RefusesNamingTheIdentityWhenItsLoginCannotBeRead(t *testin
 }
 
 func TestAnswerThread_RefusesWhenTheIdentityTheStationPostsAsIsNotSetUp(t *testing.T) {
+	t.Parallel()
+
 	// Given a station posting as vega, an identity that is not set up, whose PR #12 has the thread PRRT_1
 	gh := newAnswerThreadGitHub("open", false)
 	f := answerThreadAsAltairFixture(t, gh)
@@ -113,6 +121,8 @@ func TestAnswerThread_RefusesWhenTheIdentityTheStationPostsAsIsNotSetUp(t *testi
 }
 
 func TestAnswerThread_RefusesToPostAsAnIdentityBeforeTheIdentitiesLoginsAreChecked(t *testing.T) {
+	t.Parallel()
+
 	// Given a station posting as altair whose PR #12 has the thread PRRT_1, while the identities' logins are not checked
 	gh := newAnswerThreadGitHub("open", false)
 	f := answerThreadAsAltairFixture(t, gh)
@@ -156,6 +166,8 @@ func answerThreadAsSwitchingAltairFixture(t *testing.T, gh *answerThreadGitHub) 
 }
 
 func TestAnswerThread_RefusesNamingBothLoginsWhenTheIdentitysTokenBelongsToAnotherLogin(t *testing.T) {
+	t.Parallel()
+
 	// Given a station posting as altair, whose token now belongs to app-b, and PR #12's bot thread PRRT_2
 	gh := newAnswerThreadGitHub("open", false)
 	f, tokens := answerThreadAsSwitchingAltairFixture(t, gh)
@@ -180,6 +192,8 @@ func TestAnswerThread_RefusesNamingBothLoginsWhenTheIdentitysTokenBelongsToAnoth
 }
 
 func TestAnswerThread_AnswersAndResolvesOnceTheIdentitysTokenIsItsLoginsAgain(t *testing.T) {
+	t.Parallel()
+
 	// Given a station posting as altair whose comment was refused while its token was app-b's, and is altair's again
 	gh := newAnswerThreadGitHub("open", false)
 	f, tokens := answerThreadAsSwitchingAltairFixture(t, gh)

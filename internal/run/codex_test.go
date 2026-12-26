@@ -39,6 +39,8 @@ func mcpToolCallStarted(tool, arguments string) string {
 }
 
 func TestCodexParser_GivesTheEntriesOfEachLine(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name  string
 		lines []string
@@ -84,6 +86,8 @@ func TestCodexParser_GivesTheEntriesOfEachLine(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given the lines of a case
 			want := make([]parsedEntry, 0, len(tt.want))
 			for _, e := range tt.want {
@@ -102,6 +106,8 @@ func TestCodexParser_GivesTheEntriesOfEachLine(t *testing.T) {
 }
 
 func TestCodexParser_TakesTheThreadStartedThreadIDAsItsSession(t *testing.T) {
+	t.Parallel()
+
 	// Given a recorded codex stream
 	lines := recordedLines(t, "codex/success.jsonl")
 
@@ -115,6 +121,8 @@ func TestCodexParser_TakesTheThreadStartedThreadIDAsItsSession(t *testing.T) {
 }
 
 func TestCodexParser_KeepsTheLastAgentMessage(t *testing.T) {
+	t.Parallel()
+
 	// Given two agent messages
 	lines := []string{
 		`{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"First."}}`,
@@ -131,6 +139,8 @@ func TestCodexParser_KeepsTheLastAgentMessage(t *testing.T) {
 }
 
 func TestCodexParser_ReportsACompletedTurnsUsageWithCachedInputKeptApart(t *testing.T) {
+	t.Parallel()
+
 	// Given a recorded stream whose turn completed with 24763 input tokens, 24448 of them cached, and 122 output
 	lines := recordedLines(t, "codex/success.jsonl")
 
@@ -149,6 +159,8 @@ func TestCodexParser_ReportsACompletedTurnsUsageWithCachedInputKeptApart(t *test
 }
 
 func TestCodexParser_ReportsNoResultWithoutACompletedTurn(t *testing.T) {
+	t.Parallel()
+
 	// Given a stream that stops before its turn completed
 	lines := recordedLines(t, "codex/no_turn_completed.jsonl")
 
@@ -162,6 +174,8 @@ func TestCodexParser_ReportsNoResultWithoutACompletedTurn(t *testing.T) {
 }
 
 func TestCodexParser_GivesTheErrorOfAFailedTurnOrErrorLine(t *testing.T) {
+	t.Parallel()
+
 	long := strings.Repeat("x", 400)
 	tests := []struct {
 		name string
@@ -185,6 +199,8 @@ func TestCodexParser_GivesTheErrorOfAFailedTurnOrErrorLine(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given the line
 			lines := []string{tt.line}
 
