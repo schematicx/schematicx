@@ -32,6 +32,8 @@ func startRunningRun(t *testing.T, f fixture) {
 }
 
 func TestRecover_FailsARunningRunWithTheRestartReasonAndAFailedEntry(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with a run left running
 	f := newFixture(t, "")
 	startRunningRun(t, f)
@@ -60,6 +62,8 @@ func TestRecover_FailsARunningRunWithTheRestartReasonAndAFailedEntry(t *testing.
 }
 
 func TestRecover_RemovesTheRunsWorktreeFromTheClone(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with a run left running and its worktree still in the clone
 	f := newFixture(t, "")
 	startRunningRun(t, f)
@@ -81,6 +85,8 @@ func TestRecover_RemovesTheRunsWorktreeFromTheClone(t *testing.T) {
 }
 
 func TestRecover_FailsARunWhoseWorktreeIsAlreadyGone(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with a run left running and no worktree
 	f := newFixture(t, "")
 	startRunningRun(t, f)
@@ -215,6 +221,8 @@ func TestRecover_LetsARetryGoOnFromTheBranchWhenATagSharesItsName(t *testing.T) 
 }
 
 func TestRecover_KeepsTheRunRunningWhenRecordingTheBranchFails(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with a run left running whose worktree is on its branch, and a store that fails to record branches
 	f := newFaultFixture(t, func(fs *faultStore) {
 		fs.markBranchMade = func(context.Context, int64) error { return errors.New("disk full") }
@@ -242,6 +250,8 @@ func TestRecover_KeepsTheRunRunningWhenRecordingTheBranchFails(t *testing.T) {
 }
 
 func TestRecover_DoesNotClaimTheBranchOfADetachedWorktree(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with a run left running whose worktree has a detached HEAD
 	f := newFixture(t, "")
 	startRunningRun(t, f)

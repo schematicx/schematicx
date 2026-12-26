@@ -243,6 +243,8 @@ func TestCommentPR_IsAnErrorWhenGitHubFailsTheComment(t *testing.T) {
 }
 
 func TestCommentPR_RecordsThePostedCommentWhenTheCallIsCanceledAfterGitHubTookIt(t *testing.T) {
+	t.Parallel()
+
 	// Given a run of G-1 at a station listing comment_pr whose PR #12 is open, and a call canceled once GitHub took it
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

@@ -62,6 +62,8 @@ const checksHold = "the checks on pull request #5 are still running (build). The
 	"this."
 
 func TestMergePR_MergesAHeadWhoseChecksAllPassed(t *testing.T) {
+	t.Parallel()
+
 	// Given a head whose check run and commit status both succeeded
 	gh := &mergeGitHub{
 		checkRuns: [][]map[string]any{{checkRun("build", "completed", "success")}},
@@ -82,6 +84,8 @@ func TestMergePR_MergesAHeadWhoseChecksAllPassed(t *testing.T) {
 }
 
 func TestMergePR_RefusesAHeadWithAFailedCheck(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name string
 		gh   *mergeGitHub
@@ -104,6 +108,8 @@ func TestMergePR_RefusesAHeadWithAFailedCheck(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given the PR's head with the case's failed check
 			f := checksFixture(t, tt.gh)
 
@@ -274,6 +280,8 @@ func TestCheckWaits_BringsAWorkItemWhoseCheckFailedWhileHeldBackToMergeWhichRefu
 }
 
 func TestMergePR_MergesAHeadWithNoChecksAtAll(t *testing.T) {
+	t.Parallel()
+
 	// Given a head with no check runs and no commit statuses
 	gh := &mergeGitHub{}
 	f := checksFixture(t, gh)
@@ -404,6 +412,8 @@ func spawnedMergePR(t *testing.T, f fixture) run.ToolResult {
 }
 
 func TestMergePR_TellsASpawnedRunThatNothingHoldsItWhileChecksStillRun(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose PR #5's build check still runs
 	gh := &mergeGitHub{checkRuns: [][]map[string]any{{checkRun("build", "in_progress", "")}}}
 	f := checksFixture(t, gh)

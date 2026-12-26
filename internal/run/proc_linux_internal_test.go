@@ -14,6 +14,8 @@ import (
 )
 
 func TestKillProcessesIn_LeavesTheProcessesOfTheFolderASymlinkAtDirPointsTo(t *testing.T) {
+	t.Parallel()
+
 	// Given a sleep working in G-2, and G-1 a symbolic link to G-2
 	root := t.TempDir()
 	target := filepath.Join(root, "G-2")

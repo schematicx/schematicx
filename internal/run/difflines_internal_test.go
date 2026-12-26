@@ -62,6 +62,8 @@ index 8888888..0000000
 `
 
 func TestNewSideLines_AnswersEachFilesAddedAndContextLines(t *testing.T) {
+	t.Parallel()
+
 	// Given a recorded diff with several hunks in one file, a new file, a deletion-only hunk, renames and a deletion
 	diff := recordedDiff
 
@@ -83,6 +85,8 @@ func TestNewSideLines_AnswersEachFilesAddedAndContextLines(t *testing.T) {
 }
 
 func TestNewSideLines_ReadsAHunkLineThatLooksLikeAFileHeaderAsContent(t *testing.T) {
+	t.Parallel()
+
 	// Given a diff whose hunk adds a line starting "++ b/other" and removes one starting "-- a/other"
 	diff := "diff --git a/notes.md b/notes.md\n--- a/notes.md\n+++ b/notes.md\n@@ -1,2 +1,2 @@\n" +
 		" first\n--- a/other\n+++ b/other\n"
@@ -98,6 +102,8 @@ func TestNewSideLines_ReadsAHunkLineThatLooksLikeAFileHeaderAsContent(t *testing
 }
 
 func TestNewSideLines_DecodesThePathsGitQuotes(t *testing.T) {
+	t.Parallel()
+
 	// Given a diff that edits café.txt and renames a file to naïve.md, each path quoted with octal escapes as git does
 	diff := `diff --git "a/caf\303\251.txt" "b/caf\303\251.txt"` + "\n" +
 		"index 1111111..2222222 100644\n" +
@@ -120,6 +126,8 @@ func TestNewSideLines_DecodesThePathsGitQuotes(t *testing.T) {
 }
 
 func TestNewSideLines_LeavesOutTheTabGitPutsAfterANameWithASpace(t *testing.T) {
+	t.Parallel()
+
 	// Given a diff that edits "space name.txt" and "spaced é.md", whose file headers git ends with a TAB
 	diff := "diff --git a/space name.txt b/space name.txt\n" +
 		"index 1111111..2222222 100644\n" +

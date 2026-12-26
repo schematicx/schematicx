@@ -17,6 +17,8 @@ func requiresNothing(f fixture) {
 }
 
 func TestMergePR_MergesAPRNoReviewLookedAtWhenItsExitRequiresNothingAndTheRepoNeedsNoReview(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo with review: none, the work item's open PR #5 at abc that no review looked at, and an exit to end
 	// with requires: {}
 	gh := &mergeGitHub{pull: mergePull(branch, "open", false), files: map[string]string{"main": mergesWithoutReview}}
@@ -67,6 +69,8 @@ func movedHeadMerge(t *testing.T) (fixture, *mergeGitHub) {
 }
 
 func TestMergePR_MergesAHeadPushedAfterThePassedReviewPinnedToThatHead(t *testing.T) {
+	t.Parallel()
+
 	// Given PR #5 at head abc, its review passed on old1, no open threads and no checks
 	f, gh := movedHeadMerge(t)
 
@@ -83,6 +87,8 @@ func TestMergePR_MergesAHeadPushedAfterThePassedReviewPinnedToThatHead(t *testin
 }
 
 func TestMergePR_RefusesAHeadPushedAfterThePassedReviewNamingTheUnmetCondition(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name  string
 		setUp func(gh *mergeGitHub)
@@ -102,6 +108,8 @@ func TestMergePR_RefusesAHeadPushedAfterThePassedReviewNamingTheUnmetCondition(t
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given PR #5 at head abc, its review passed on old1, and the case's unmet condition
 			f, gh := movedHeadMerge(t)
 			tt.setUp(gh)
@@ -121,6 +129,8 @@ func TestMergePR_RefusesAHeadPushedAfterThePassedReviewNamingTheUnmetCondition(t
 }
 
 func TestMergePR_RefusesWhenGitHubCannotBeReadForTheExitsConditions(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name   string
 		setUp  func(gh *mergeGitHub)
@@ -137,6 +147,8 @@ func TestMergePR_RefusesWhenGitHubCannotBeReadForTheExitsConditions(t *testing.T
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given PR #5 at head abc, its review passed on old1, and GitHub failing the case's read
 			f, gh := movedHeadMerge(t)
 			tt.setUp(gh)

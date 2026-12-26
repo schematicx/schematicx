@@ -33,6 +33,8 @@ func instant(at string) time.Time {
 }
 
 func TestPullRequestReviews_GivesEachReviewerTheStateGitHubsReviewsAndRequestsDecide(t *testing.T) {
+	t.Parallel()
+
 	const t1, t2, t3 = "2026-12-01T10:00:00Z", "2026-12-02T10:00:00Z", "2026-12-03T10:00:00Z"
 	bob := github.User{Login: "bob", AvatarURL: "https://avatars.example.com/bob"}
 	cases := []struct {
@@ -105,6 +107,8 @@ func TestPullRequestReviews_GivesEachReviewerTheStateGitHubsReviewsAndRequestsDe
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given a PR opened by alice with the case's requested reviewers and reviews
 			pr := github.PullRequest{Number: 12, Author: github.User{Login: "alice"}, RequestedReviewers: c.requested}
 
@@ -120,6 +124,8 @@ func TestPullRequestReviews_GivesEachReviewerTheStateGitHubsReviewsAndRequestsDe
 }
 
 func TestPullRequestReviews_LeavesOutReviewsSubmittedAfterTheMerge(t *testing.T) {
+	t.Parallel()
+
 	// Given a PR merged at 10:01 after bob's approval at 10:00, then carol's comment at 10:02
 	pr := github.PullRequest{Number: 12, Merged: true, MergedAt: instant("2026-12-01T10:01:00Z")}
 	reviews := []github.Review{
@@ -148,6 +154,8 @@ var configured = run.ConfiguredReviewers{
 }
 
 func TestPullRequestReviews_NamesEachReviewerByKind(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name     string
 		user     github.User
@@ -163,6 +171,8 @@ func TestPullRequestReviews_NamesEachReviewerByKind(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given a PR whose requested reviewer is the case's user
 			pr := github.PullRequest{Number: 12, Author: github.User{Login: "alice"}, RequestedReviewers: []github.User{c.user}}
 
@@ -181,6 +191,8 @@ func TestPullRequestReviews_NamesEachReviewerByKind(t *testing.T) {
 }
 
 func TestPullRequestReviews_OrdersAgentsThenAppsThenPeopleEachInTheConfigurationsOrder(t *testing.T) {
+	t.Parallel()
+
 	// Given a PR whose reviewers come from GitHub mixed, each kind against the configuration's order
 	const at = "2026-12-01T10:00:00Z"
 	pr := github.PullRequest{Number: 12, Author: github.User{Login: "alice"}, RequestedReviewers: []github.User{
@@ -217,6 +229,8 @@ type loginOnly struct {
 func (l loginOnly) IdentityLogin(context.Context) string { return l.login }
 
 func TestRunnerReviewers_LeavesAnIdentityWhoseLoginIsUnknownToTheOtherRules(t *testing.T) {
+	t.Parallel()
+
 	// Given a runner whose identity vega's login cannot be found yet, and altair's can, written vega first
 	runner := &run.Runner{
 		Posters: map[string]run.Identity{
@@ -243,6 +257,8 @@ func TestRunnerReviewers_LeavesAnIdentityWhoseLoginIsUnknownToTheOtherRules(t *t
 }
 
 func TestRunnerReviewers_OrdersByTheWrittenOrderNotTheMaps(t *testing.T) {
+	t.Parallel()
+
 	// Given a runner whose identities and outside reviewers are written against alphabetical order
 	runner := &run.Runner{
 		Posters: map[string]run.Identity{

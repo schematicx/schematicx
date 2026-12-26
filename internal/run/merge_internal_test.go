@@ -7,6 +7,8 @@ import (
 )
 
 func TestMergeBlocker_NamesAPRThatIsNotOpenByItsState(t *testing.T) {
+	t.Parallel()
+
 	// Given a closed PR that GitHub would otherwise merge
 	mergeable := true
 	pr := github.PullRequest{State: "closed", HeadSHA: "abc", Mergeable: &mergeable, MergeableState: "clean"}
@@ -21,6 +23,8 @@ func TestMergeBlocker_NamesAPRThatIsNotOpenByItsState(t *testing.T) {
 }
 
 func TestMergeBlocker_LetsAnOpenCleanPRWithAHeadMerge(t *testing.T) {
+	t.Parallel()
+
 	// Given an open, ready PR with no conflicts and a head commit
 	mergeable := true
 	pr := github.PullRequest{State: "open", HeadSHA: "abc", Mergeable: &mergeable, MergeableState: "clean"}

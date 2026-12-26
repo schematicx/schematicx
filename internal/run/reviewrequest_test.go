@@ -533,6 +533,8 @@ func holdForApproval(t *testing.T, f fixture, number int, item heldItem) int64 {
 }
 
 func TestCheckWaits_PostsTheRequestsOfOneRepoOneIntervalApartOldestHoldFirst(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held since 10 minutes after now and G-2 since now, in one repo asking CodeRabbit again every hour
 	f, pulls, clock, _ := heldInRepos(t,
 		heldItem{repo: "acme/widgets", pr: 5, heldAt: now.Add(10 * time.Minute)},
@@ -559,6 +561,8 @@ func TestCheckWaits_PostsTheRequestsOfOneRepoOneIntervalApartOldestHoldFirst(t *
 }
 
 func TestCheckWaits_PostsNoReviewRequestOnAPRThatConflictsWithItsBase(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held for a person's approval since now with its exit past the station, so a conflict does not end the
 	// hold, in a repo asking CodeRabbit again every hour, its PR #5 not mergeable
 	f, pulls, clock, runIDs := heldInRepos(t, heldItem{repo: "acme/widgets", pr: 5, heldAt: now})
@@ -584,6 +588,8 @@ func TestCheckWaits_PostsNoReviewRequestOnAPRThatConflictsWithItsBase(t *testing
 }
 
 func TestCheckWaits_GivesThePassesRequestToTheNextHoldWhenTheOlderOnesPRConflicts(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held since now and G-2 since 10 minutes after, in one repo asking CodeRabbit again every hour, G-1's
 	// PR #5 conflicting with its base
 	f, pulls, clock, _ := heldInRepos(t,
@@ -603,6 +609,8 @@ func TestCheckWaits_GivesThePassesRequestToTheNextHoldWhenTheOlderOnesPRConflict
 }
 
 func TestCheckWaits_PostsTheReviewRequestOnAPROfUnknownMergeability(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held since now in a repo asking CodeRabbit again every hour, GitHub not yet knowing whether PR #5 merges
 	f, pulls, clock, _ := heldInRepos(t, heldItem{repo: "acme/widgets", pr: 5, heldAt: now})
 	pulls.prs = map[int]github.PullRequest{5: {Number: 5, State: "open", HeadSHA: "abc", MergeableState: "unknown"}}
@@ -617,6 +625,8 @@ func TestCheckWaits_PostsTheReviewRequestOnAPROfUnknownMergeability(t *testing.T
 }
 
 func TestCheckWaits_BreaksATieInHoldTimeByTheWorkItem(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 and G-2 held since now in one repo asking CodeRabbit again every hour
 	f, pulls, clock, _ := heldInRepos(t,
 		heldItem{repo: "acme/widgets", pr: 5, heldAt: now},
@@ -633,6 +643,8 @@ func TestCheckWaits_BreaksATieInHoldTimeByTheWorkItem(t *testing.T) {
 }
 
 func TestCheckWaits_PostsTheRequestsOfTwoReposInOnePass(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held in acme/widgets and G-2 in acme/gadgets, both since now, each repo asking again every hour
 	f, pulls, clock, _ := heldInRepos(t,
 		heldItem{repo: "acme/widgets", pr: 5, heldAt: now},
@@ -649,6 +661,8 @@ func TestCheckWaits_PostsTheRequestsOfTwoReposInOnePass(t *testing.T) {
 }
 
 func TestCheckWaits_ARequestOnAnEndedHoldStillDelaysTheNextRequestInTheRepo(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 and G-2 held since now in one repo asking again every hour, G-1 asked for at the hour, then its hold ended
 	f, pulls, clock, runIDs := heldInRepos(t,
 		heldItem{repo: "acme/widgets", pr: 5, heldAt: now},
@@ -682,6 +696,8 @@ func TestCheckWaits_ARequestOnAnEndedHoldStillDelaysTheNextRequestInTheRepo(t *t
 }
 
 func TestCheckWaits_ARestartedRunnerKeepsTheRepoSpacing(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 and G-2 held since now in one repo asking again every hour, G-1 asked for at the hour, then a restart
 	f, pulls, clock, _ := heldInRepos(t,
 		heldItem{repo: "acme/widgets", pr: 5, heldAt: now},
@@ -757,6 +773,8 @@ func TestCheckWaits_PostsNoReviewRequestWhilePausedAndPostsTheOneDueAfterResume(
 }
 
 func TestCheckWaits_PostsNoReviewRequestWhenThePauseComesDuringThePass(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held for approval since now, in a repo asking CodeRabbit again every hour, its request due
 	f, pulls, clock, _ := heldInRepos(t, heldItem{repo: "acme/widgets", pr: 5, heldAt: now})
 	clock.set(now.Add(2 * time.Hour))
@@ -777,6 +795,8 @@ func TestCheckWaits_PostsNoReviewRequestWhenThePauseComesDuringThePass(t *testin
 }
 
 func TestCheckWaits_PostsNoReviewRequestWhenThePauseComesWhileTheRequestReadsThePR(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held for approval since now, in a repo asking CodeRabbit again every hour, its request due
 	f, pulls, clock, _ := heldInRepos(t, heldItem{repo: "acme/widgets", pr: 5, heldAt: now})
 	clock.set(now.Add(2 * time.Hour))
