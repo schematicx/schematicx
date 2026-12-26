@@ -259,6 +259,7 @@ describe("Activity page", () => {
     mount(events);
 
     // Then
+    expect(rows()).toHaveLength(2);
     expect(rows().filter((r) => /core|retired/.test(r.textContent))).toEqual([]);
   });
 

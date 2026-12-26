@@ -275,6 +275,20 @@ describe("issueWorkItems in the Inbox", () => {
     expect(item?.line).toBe("Ux probe · Waiting for your reply");
   });
 
+  it("Given a work item held while its checks run whose spawn asks and no factory is known When the Inbox is derived Then it names Ux probe", () => {
+    // Given
+    const items = [wire("7", {
+      title: "Prorate", status: "needs-input", agentNumber: 1, waitingOn: "github", waitingFor: "pr_settled", waitingPr: 40,
+      askingStation: "ux_probe",
+    })];
+
+    // When
+    const [item] = inboxItems(issueWorkItems(items, []));
+
+    // Then
+    expect(item?.line).toBe("Ux probe · Waiting for your reply");
+  });
+
   it("Given a needs-input work item whose own agent asks When the Inbox is derived Then the line names its own station", () => {
     // Given
     const items = [wire("7", { title: "Prorate", status: "needs-input", agentNumber: 1 })];

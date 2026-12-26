@@ -1,5 +1,5 @@
 import type { FactoryWorkItem, StationInfo, WorkItem } from "../issueTypes";
-import { currentAgentLabel, ownAgentName, workItemAgent } from "./agents";
+import { currentAgentLabel, ownAgentName, stationTitle, workItemAgent } from "./agents";
 import { githubWaitTitle } from "./banner";
 import { issueReason } from "./issues";
 import { cleanText } from "./text";
@@ -19,10 +19,11 @@ export interface InboxItem {
 // A spawned agent asks from its own station while the work item stays at its spawner's, which keeps running.
 function spawnedAsker(workItem: WorkItem, stations: StationInfo[]): string | undefined {
   if (workItem.waitingOn !== "person" || workItem.stations[workItem.currentStation]?.state === "waiting") return undefined;
-  const station = workItem.route.find((name) => name !== workItem.currentStation && workItem.stations[name]?.state === "waiting");
+  const station = Object.keys(workItem.stations).find((name) => name !== workItem.currentStation && workItem.stations[name]?.state === "waiting");
   const agent = station === undefined ? undefined : workItemAgent(workItem, station, null);
   if (station === undefined || agent === undefined) return undefined;
-  return ownAgentName(workItem, station, cleanText(stations.find((s) => s.name === station)?.title ?? station), agent.number);
+  const title = stations.find((s) => s.name === station)?.title ?? stationTitle(station);
+  return ownAgentName(workItem, station, cleanText(title), agent.number);
 }
 
 function reasonOf(workItem: WorkItem): string {
