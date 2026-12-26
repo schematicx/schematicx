@@ -27,6 +27,13 @@ const (
 // with --output-format text, as for a PR summary. Unset, such a call exits 1 with no output.
 const EnvPRSummary = "SCHEMATICX_FAKE_CLAUDE_PR_SUMMARY"
 
+// EnvRecordTmpdir names a file to which a fake claude appends the TMPDIR it got, as one line, before its own script.
+const EnvRecordTmpdir = "SCHEMATICX_FAKE_CLAUDE_RECORD_TMPDIR"
+
+// EnvRun is an sh command a fake claude runs after recording its TMPDIR and before its own script, exiting 8 when the
+// command fails.
+const EnvRun = "SCHEMATICX_FAKE_CLAUDE_RUN"
+
 // OKFinishArgs are the finish arguments the header's finish_ok hands in.
 const OKFinishArgs = `{"summary":"The button gets the label Save.","short":"labelled the button"}`
 
@@ -49,7 +56,9 @@ func Main() {
 // ARGS on the run's MCP endpoint as claude would, without the race detector's 1s sleep at exit, writing the JSON-RPC
 // answer to OUT when given and exiting 9 when the call fails, `finish ARGS [OUT]`, which calls finish that way, and
 // `finish_ok`, which calls finish with OKFinishArgs.
-// $mcp_config is the --mcp-config claude got, $prompt its -p and $resume its --resume, empty without one. A call with --output-format text runs the script EnvPRSummary names.
+// $mcp_config is the --mcp-config claude got, $prompt its -p and $resume its --resume, empty without one. A call with
+// --output-format text runs the script EnvPRSummary names; any other call first does what EnvRecordTmpdir and EnvRun
+// ask.
 func Header(t testing.TB) string {
 	t.Helper()
 	self, err := os.Executable()
@@ -68,6 +77,8 @@ if [ -n "$summary" ]; then
   [ -n "$` + EnvPRSummary + `" ] && exec sh "$` + EnvPRSummary + `" "$@"
   exit 1
 fi
+[ -n "$` + EnvRecordTmpdir + `" ] && printf '%s\n' "$TMPDIR" >> "$` + EnvRecordTmpdir + `"
+if [ -n "$` + EnvRun + `" ]; then sh -c "$` + EnvRun + `" || exit 8; fi
 tool() { GORACE="${GORACE:+$GORACE }atexit_sleep_ms=0" ` + envTool + `="$1" ` + envArgs + `="$2" ` + envOut + `="$3" ` + envMCPConfig + `="$mcp_config" '` +
 		self + `' || exit 9; }
 finish() { tool finish "$1" "$2"; }

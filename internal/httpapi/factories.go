@@ -235,8 +235,9 @@ type editResponse struct {
 // branch factory-edit/<key>-<n>, pushed and opened as a pull request, answering 201 {key, problems: [], pullRequest,
 // url}; while the factory has an open edit pull request it answers 409, a refused push answers 502 with git's message
 // and a pull request not opened after its push answers 502 naming the pushed branch. A file that cannot be written
-// answers 500 naming it. An unknown key answers 404; a path outside factories/<key>/, a delete of no live file, a
-// change of a folder or an edit that changes nothing answers 400, as does a malformed body.
+// answers 500 naming it. An unknown key answers 404; a definition folder that holds a symbolic link, a path outside
+// factories/<key>/, a delete of no live file, a change of a folder or an edit that changes nothing answers 400, as
+// does a malformed body.
 func (a *api) editFactory(w http.ResponseWriter, r *http.Request) {
 	var body editRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxEditBody))
