@@ -423,6 +423,41 @@ func TestSavePullRequest_LeavesNoLocalEditBranchWhenRefused(t *testing.T) {
 	}
 }
 
+func TestSavePullRequest_KeepsABranchAnotherProcessCreatedWhenTheWorktreeCannotBeAdded(t *testing.T) {
+	// Given another process that creates factory-edit/full-1 at an unpushed commit just before the worktree is added
+	d := newDefinitionClone(t)
+	git(t, d.clone, "commit", "--quiet", "--allow-empty", "-m", "Unpushed")
+	unpushed := git(t, d.clone, "rev-parse", "HEAD")
+	git(t, d.clone, "reset", "--quiet", "--hard", "HEAD~1")
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	wrapper := "#!/bin/sh\n" +
+		"if [ \"$3\" = worktree ] && [ \"$4\" = add ]; then\n" +
+		"  '" + real + "' -C \"$2\" branch factory-edit/full-1 " + unpushed + "\n" +
+		"fi\n" +
+		"exec '" + real + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(wrapper), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	// When a save by pull request fails because the branch now exists
+	_, _, err = d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
+		Changes: []factoryedit.FileChange{{Path: reviewPath, Content: d.live(t, reviewPath) + "More.\n"}},
+	})
+	if err == nil {
+		t.Fatal("SavePullRequest succeeded, want it to fail")
+	}
+
+	// Then the other process's branch still points at its commit
+	if got := git(t, d.clone, "rev-parse", "refs/heads/factory-edit/full-1"); got != unpushed {
+		t.Errorf("factory-edit/full-1 = %s, want %s", got, unpushed)
+	}
+}
+
 func TestSavePullRequest_RefusesAnEditWhenTheFetchedDefinitionFolderIsALink(t *testing.T) {
 	cases := []struct {
 		name   string

@@ -156,13 +156,14 @@ func (e *Editor) openEditPullRequest(ctx context.Context, c clone, key string, e
 		return fail(err)
 	}
 	worktree := filepath.Join(temp, "worktree")
-	pushed := false
+	added, pushed := false, false
 	defer func() {
 		cleanup := context.WithoutCancel(ctx)
 		_, _ = gitOut(cleanup, c.top, "worktree", "remove", "--force", worktree)
 		_ = os.RemoveAll(temp)
 		_, _ = gitOut(cleanup, c.top, "worktree", "prune")
-		if !pushed {
+		// Until worktree add succeeds the branch may be another process's, which a delete would lose.
+		if added && !pushed {
 			_, _ = gitOut(cleanup, c.top, "branch", "-D", branch)
 		}
 	}()
@@ -170,6 +171,7 @@ func (e *Editor) openEditPullRequest(ctx context.Context, c clone, key string, e
 		"refs/remotes/origin/"+base); err != nil {
 		return fail(err)
 	}
+	added = true
 	refused := func(err error) (github.PullRequest, error) {
 		var refusal *RefusalError
 		if errors.As(err, &refusal) {
