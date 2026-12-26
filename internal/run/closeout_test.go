@@ -3,6 +3,7 @@ package run_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
@@ -42,8 +44,11 @@ func withCloseOut(t *testing.T, f fixture) (*subIssuesGitHub, *fakeLabeler) {
 	t.Helper()
 	gh := newSubIssuesGitHub("Open part", "Closed part")
 	gh.subs[1]["state"], gh.subs[1]["state_reason"] = "closed", "completed"
+	server := httptest.NewServer(gh)
+	t.Cleanup(server.Close)
+	f.runner.SubIssues = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
 	labels := &fakeLabeler{}
-	labelWith(t, f, labels, gh)
+	f.runner.Labels = labels
 	return gh, labels
 }
 

@@ -2,9 +2,7 @@ package github
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -12,7 +10,7 @@ import (
 )
 
 // IssueTracker is GitHub's issues as a ticket.Tracker, a label being a start signal. An open issue is to do and a
-// closed one done; GitHub has no state for in progress, which an open issue shows by its station label alone.
+// closed one done; GitHub has no state for in progress.
 type IssueTracker struct {
 	Client *Client
 }
@@ -52,168 +50,6 @@ func (tr IssueTracker) StartedBy(ctx context.Context, key string) (map[string]st
 		return nil, err
 	}
 	return tr.Client.LabelAdders(ctx, repo, number)
-}
-
-// FactoryLabelPrefix starts the label that puts an issue in a factory, factory:<key>, and an issue's station label.
-const FactoryLabelPrefix = "factory:"
-
-// DoneLabel is the label of an issue whose work item has reached the end of its factory.
-const DoneLabel = FactoryLabelPrefix + "done"
-
-// StationLabel is the label that shows a work item at station on its issue: factory:<station>, or DoneLabel at end.
-func StationLabel(station string) string {
-	if station == ticket.EndStation {
-		return DoneLabel
-	}
-	return FactoryLabelPrefix + station
-}
-
-// SetState sets the issue with key (owner/repo#12) to change: it adds the label of the station moved to, then removes
-// the one moved from, removes the trigger label unless it is DoneLabel or the factory's label, which the issue keeps at
-// end, and then closes the issue for done or reopens it for to do. Every call is tried; the error joins each failure.
-func (tr IssueTracker) SetState(ctx context.Context, key string, change ticket.StateChange) error {
-	repo, number, err := splitKey(key)
-	if err != nil {
-		return err
-	}
-	var errs []error
-	if change.To != "" {
-		added := StationLabel(change.To)
-		errs = append(errs, tr.Client.AddLabels(ctx, repo, number, added))
-		if removed := StationLabel(change.From); change.From != "" && removed != added {
-			errs = append(errs, tr.Client.RemoveLabel(ctx, repo, number, removed))
-		}
-	}
-	if t := change.Trigger; t != "" && t != DoneLabel && t != FactoryLabelPrefix+change.Factory {
-		errs = append(errs, tr.Client.RemoveLabel(ctx, repo, number, t))
-	}
-	switch change.State {
-	case ticket.Done:
-		reason := string(ticket.Completed)
-		if change.Reason == ticket.NotPlanned {
-			reason = string(ticket.NotPlanned)
-		}
-		errs = append(errs, tr.Client.CloseIssue(ctx, repo, number, reason))
-	case ticket.ToDo:
-		errs = append(errs, tr.Client.ReopenIssue(ctx, repo, number))
-	case ticket.InProgress:
-	default:
-		errs = append(errs, fmt.Errorf("set %s to state %q: %w", key, change.State, ticket.ErrUnsupported))
-	}
-	return errors.Join(errs...)
-}
-
-// CreateSubTask opens an issue with in's title and Markdown text in the repo of the issue with parentKey
-// (owner/repo#12), marks it blocked by each of in.BlockedBy, which must be sub-issues of that issue, and adds it as
-// its sub-issue. A blocker GitHub refuses answers the issue with a *ticket.BlockerError naming the first one; failing
-// to add the sub-issue answers the issue with that error.
-func (tr IssueTracker) CreateSubTask(ctx context.Context, parentKey string, in ticket.NewSubTask) (ticket.Ticket, error) {
-	repo, parent, err := splitKey(parentKey)
-	if err != nil {
-		return ticket.Ticket{}, err
-	}
-	blockerIDs, err := tr.subIssueIDs(ctx, repo, parent, in.BlockedBy)
-	if err != nil {
-		return ticket.Ticket{}, err
-	}
-	created, err := tr.Client.CreateIssue(ctx, repo, in.Title, in.Text)
-	if err != nil {
-		return ticket.Ticket{}, err
-	}
-	tk := *Ticket(repo, Issue{ID: created.ID, Number: created.Number, Title: in.Title, Body: in.Text}, ticket.ToDo)
-	var blockerErr error
-	for i, id := range blockerIDs {
-		if err := tr.Client.AddBlockedBy(ctx, repo, created.Number, id); err != nil && blockerErr == nil {
-			blockerErr = &ticket.BlockerError{Blocker: in.BlockedBy[i], Err: err}
-		}
-	}
-	if err := tr.Client.AddSubIssue(ctx, repo, parent, created.ID); err != nil {
-		return tk, err
-	}
-	return tk, blockerErr
-}
-
-// subIssueIDs is GitHub's id of each of keys, in order, each a sub-issue of issue parent of repo.
-func (tr IssueTracker) subIssueIDs(ctx context.Context, repo string, parent int, keys []string) ([]int64, error) {
-	if len(keys) == 0 {
-		return nil, nil
-	}
-	subs, err := tr.Client.ListSubIssues(ctx, repo, parent)
-	if err != nil {
-		return nil, err
-	}
-	ids := make([]int64, 0, len(keys))
-	for _, key := range keys {
-		i := slices.IndexFunc(subs, func(sub SubIssue) bool { return TicketKey(sub.Repo, sub.Number) == key })
-		if i < 0 {
-			return nil, fmt.Errorf("blocker %s is not a sub-issue of %s", key, TicketKey(repo, parent))
-		}
-		ids = append(ids, subs[i].ID)
-	}
-	return ids, nil
-}
-
-// SubTasks returns the sub-issues of the issue with parentKey (owner/repo#12) in GitHub's order, failing on more than
-// 100.
-func (tr IssueTracker) SubTasks(ctx context.Context, parentKey string) ([]ticket.Ticket, error) {
-	repo, parent, err := splitKey(parentKey)
-	if err != nil {
-		return nil, err
-	}
-	subs, err := tr.Client.ListSubIssues(ctx, repo, parent)
-	if err != nil {
-		return nil, err
-	}
-	tickets := make([]ticket.Ticket, 0, len(subs))
-	for _, sub := range subs {
-		tickets = append(tickets, issueTicket(sub.Repo, Issue{
-			ID: sub.ID, Number: sub.Number, Title: sub.Title, Body: sub.Body, State: sub.State, Labels: sub.Labels,
-		}))
-	}
-	return tickets, nil
-}
-
-// AddLabel adds label to the issue with key (owner/repo#12).
-func (tr IssueTracker) AddLabel(ctx context.Context, key, label string) error {
-	repo, number, err := splitKey(key)
-	if err != nil {
-		return err
-	}
-	return tr.Client.AddLabels(ctx, repo, number, label)
-}
-
-// List returns up to query.Limit issues of repo that query picks, newest first, leaving pull requests out. An issue
-// is not done while it is open.
-func (tr IssueTracker) List(ctx context.Context, repo string, query ticket.ListQuery) ([]ticket.Ticket, error) {
-	var state string
-	switch query.States {
-	case ticket.NotDone:
-		state = "open"
-	case ticket.DoneOnly:
-		state = "closed"
-	case ticket.AnyState:
-		state = "all"
-	default:
-		return nil, fmt.Errorf("list issues of %s in states %q: %w", repo, query.States, ticket.ErrUnsupported)
-	}
-	issues, err := tr.Client.ListIssues(ctx, repo, state, query.Label, query.Limit)
-	if err != nil {
-		return nil, err
-	}
-	tickets := make([]ticket.Ticket, 0, len(issues))
-	for _, issue := range issues {
-		tickets = append(tickets, issueTicket(repo, issue))
-	}
-	return tickets, nil
-}
-
-// Comment posts markdown, which GitHub shows as it is, as a comment on the issue with key (owner/repo#12).
-func (tr IssueTracker) Comment(ctx context.Context, key, markdown string) error {
-	repo, number, err := splitKey(key)
-	if err != nil {
-		return err
-	}
-	return tr.Client.CreateComment(ctx, repo, number, markdown)
 }
 
 func issueTicket(repo string, issue Issue) ticket.Ticket {

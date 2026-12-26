@@ -15,7 +15,7 @@ import (
 
 func newMemory(*testing.T) trackertest.Harness {
 	m := &trackertest.Memory{}
-	return trackertest.Harness{Tracker: m, Repo: "acme/widgets", Put: m.Put, Comments: m.Comments}
+	return trackertest.Harness{Tracker: m, Repo: "acme/widgets", Put: m.Put}
 }
 
 func TestMemory_PassesTheSharedTrackerTests(t *testing.T) {
@@ -35,25 +35,6 @@ func TestMemory_PuttingATicketInProgressAnswersErrUnsupported(t *testing.T) {
 	}
 	if _, err := m.Read(context.Background(), "acme/widgets#1"); err == nil {
 		t.Error("Read = nil error, want no ticket")
-	}
-}
-
-func TestMemory_SettingATicketInProgressAnswersErrUnsupportedAndKeepsItsState(t *testing.T) {
-	// Given a memory tracker holding acme/widgets#1, to do
-	m := &trackertest.Memory{}
-	if err := m.Put(ticket.Ticket{Key: "acme/widgets#1", State: ticket.ToDo}, nil); err != nil {
-		t.Fatal(err)
-	}
-
-	// When setting #1 in progress
-	err := m.SetState(t.Context(), "acme/widgets#1", ticket.StateChange{State: ticket.InProgress, To: "build"})
-
-	// Then it answers an error wrapping ErrUnsupported and #1 is still to do
-	if !errors.Is(err, ticket.ErrUnsupported) {
-		t.Errorf("SetState = %v, want an error wrapping ticket.ErrUnsupported", err)
-	}
-	if got, err := m.Read(t.Context(), "acme/widgets#1"); err != nil || got.State != ticket.ToDo {
-		t.Errorf("Read = %+v, %v, want #1 to do", got, err)
 	}
 }
 

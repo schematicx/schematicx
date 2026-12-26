@@ -10,14 +10,11 @@ import (
 	"github.com/schematicx/schematicx/internal/ticket"
 )
 
-// Memory is a small tracker kept in memory, with tickets keyed repo#n. It cannot show a ticket in progress or create
-// sub-tasks, though PutSubTask can give a ticket some.
+// Memory is a small tracker kept in memory, with tickets keyed repo#n. It cannot show a ticket in progress.
 type Memory struct {
 	mu        sync.Mutex
 	tickets   map[string]ticket.Ticket
 	startedBy map[string]map[string]string
-	subTasks  map[string][]string
-	comments  map[string][]string
 }
 
 // Put adds tk under its key, its start signals given by the logins in startedBy. A ticket in progress answers an
@@ -28,36 +25,14 @@ func (m *Memory) Put(tk ticket.Ticket, startedBy map[string]string) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.put(tk, startedBy)
-	return nil
-}
-
-// PutSubTask adds tk as Put does and lists it as the last sub-task of the ticket with parentKey, failing when there is
-// no such ticket.
-func (m *Memory) PutSubTask(parentKey string, tk ticket.Ticket) error {
-	if tk.State == ticket.InProgress {
-		return fmt.Errorf("put %s in progress: %w", tk.Key, ticket.ErrUnsupported)
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, ok := m.tickets[parentKey]; !ok {
-		return fmt.Errorf("put a sub-task of ticket %s: no such ticket", parentKey)
-	}
-	m.put(tk, nil)
-	m.subTasks[parentKey] = append(m.subTasks[parentKey], tk.Key)
-	return nil
-}
-
-func (m *Memory) put(tk ticket.Ticket, startedBy map[string]string) {
 	if m.tickets == nil {
 		m.tickets = map[string]ticket.Ticket{}
 		m.startedBy = map[string]map[string]string{}
-		m.subTasks = map[string][]string{}
-		m.comments = map[string][]string{}
 	}
 	tk.Labels = slices.Clone(tk.Labels)
 	m.tickets[tk.Key] = tk
 	m.startedBy[tk.Key] = clonedMap(startedBy)
+	return nil
 }
 
 // Started returns repo's tickets that are not done and carry signal, ordered by key.
@@ -95,94 +70,6 @@ func (m *Memory) StartedBy(_ context.Context, key string) (map[string]string, er
 		return nil, fmt.Errorf("read who started ticket %s: no such ticket", key)
 	}
 	return clonedMap(m.startedBy[key]), nil
-}
-
-// SetState sets the ticket with key to change.State, failing when there is none. In progress answers an error wrapping
-// ticket.ErrUnsupported and leaves the ticket as it was.
-func (m *Memory) SetState(_ context.Context, key string, change ticket.StateChange) error {
-	if change.State == ticket.InProgress {
-		return fmt.Errorf("set ticket %s in progress: %w", key, ticket.ErrUnsupported)
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	tk, ok := m.tickets[key]
-	if !ok {
-		return fmt.Errorf("set the state of ticket %s: no such ticket", key)
-	}
-	tk.State = change.State
-	m.tickets[key] = tk
-	return nil
-}
-
-// CreateSubTask answers an error wrapping ticket.ErrUnsupported: this tracker has no sub-tasks.
-func (m *Memory) CreateSubTask(_ context.Context, parentKey string, _ ticket.NewSubTask) (ticket.Ticket, error) {
-	return ticket.Ticket{}, fmt.Errorf("create a sub-task of ticket %s: %w", parentKey, ticket.ErrUnsupported)
-}
-
-// SubTasks answers the sub-tasks PutSubTask gave the ticket with parentKey in the order they were put, failing when
-// there is no such ticket.
-func (m *Memory) SubTasks(_ context.Context, parentKey string) ([]ticket.Ticket, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, ok := m.tickets[parentKey]; !ok {
-		return nil, fmt.Errorf("list the sub-tasks of ticket %s: no such ticket", parentKey)
-	}
-	var subs []ticket.Ticket
-	for _, key := range m.subTasks[parentKey] {
-		tk := m.tickets[key]
-		tk.Labels = slices.Clone(tk.Labels)
-		subs = append(subs, tk)
-	}
-	return subs, nil
-}
-
-// AddLabel puts label on the ticket with key, failing when there is none.
-func (m *Memory) AddLabel(_ context.Context, key, label string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	tk, ok := m.tickets[key]
-	if !ok {
-		return fmt.Errorf("label ticket %s: no such ticket", key)
-	}
-	if !slices.Contains(tk.Labels, label) {
-		tk.Labels = append(slices.Clone(tk.Labels), label)
-		m.tickets[key] = tk
-	}
-	return nil
-}
-
-// List returns up to query.Limit of repo's tickets that query picks, newest first.
-func (m *Memory) List(_ context.Context, repo string, query ticket.ListQuery) ([]ticket.Ticket, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var listed []ticket.Ticket
-	for key, tk := range m.tickets {
-		if strings.HasPrefix(key, repo+"#") && query.States.Picks(tk.State) &&
-			(query.Label == "" || slices.Contains(tk.Labels, query.Label)) {
-			tk.Labels = slices.Clone(tk.Labels)
-			listed = append(listed, tk)
-		}
-	}
-	slices.SortFunc(listed, func(a, b ticket.Ticket) int { return b.CreatedAt.Compare(a.CreatedAt) })
-	return listed[:min(len(listed), max(query.Limit, 0))], nil
-}
-
-// Comment keeps markdown as the latest comment on the ticket with key, failing when there is none.
-func (m *Memory) Comment(_ context.Context, key, markdown string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, ok := m.tickets[key]; !ok {
-		return fmt.Errorf("comment on ticket %s: no such ticket", key)
-	}
-	m.comments[key] = append(m.comments[key], markdown)
-	return nil
-}
-
-// Comments answers the comments the ticket with key got, oldest first.
-func (m *Memory) Comments(key string) []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Clone(m.comments[key])
 }
 
 func clonedMap(m map[string]string) map[string]string {

@@ -135,7 +135,7 @@ func TestRunOnce_HoldsTheWorkItemAtAPRMergedStationWhenItsAgentFinishes(t *testi
 	// Given G-1 with PR #12 at review, which waits for pr_merged, a claude that finishes, a labeler and a subscriber
 	f, _ := waitFixture(t, &prGitHub{}, true)
 	labels := &fakeLabeler{}
-	labelWith(t, f, labels, nil)
+	f.runner.Labels = labels
 	f.runner.Events = &run.Events{}
 	events, unsubscribe := f.runner.Events.Subscribe("G-1")
 	defer unsubscribe()
@@ -199,7 +199,7 @@ func TestCheckWaits_PublishesTheMergedEventThenMovesToTheExitWithAQueuedRun(t *t
 	checkWaits(t, f.runner)
 	gh.set("closed", true, 0)
 	labels := &fakeLabeler{}
-	labelWith(t, f, labels, nil)
+	f.runner.Labels = labels
 	f.runner.Events = &run.Events{}
 	events, unsubscribe := f.runner.Events.Subscribe("G-1")
 	defer unsubscribe()

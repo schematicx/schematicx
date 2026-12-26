@@ -51,10 +51,6 @@ func (readyIssue) StartedBy(context.Context, string) (map[string]string, error) 
 	return map[string]string{"factory:full": "factory-bot", "factory:ready": "factory-bot"}, nil
 }
 
-func (readyIssue) SetState(context.Context, string, ticket.StateChange) error {
-	return ticket.ErrUnsupported
-}
-
 // savingServer serves the real router over a copy of examples/full, held by one holder that a poller shares, and
 // answers the server, the folder, the poller and a signed-in session cookie.
 func savingServer(t *testing.T) (*httptest.Server, string, *workitem.Poller, *http.Cookie) {
@@ -205,17 +201,3 @@ func TestSaveEdit_WritesTheFolderAndTheRunningEngineTakesTheNewRoute(t *testing.
 		t.Errorf("map work items = %+v, want one admitted at triage", route.WorkItems)
 	}
 }
-
-func (readyIssue) CreateSubTask(context.Context, string, ticket.NewSubTask) (ticket.Ticket, error) {
-	return ticket.Ticket{}, ticket.ErrUnsupported
-}
-
-func (readyIssue) SubTasks(context.Context, string) ([]ticket.Ticket, error) { return nil, nil }
-
-func (readyIssue) AddLabel(context.Context, string, string) error { return ticket.ErrUnsupported }
-
-func (readyIssue) List(context.Context, string, ticket.ListQuery) ([]ticket.Ticket, error) {
-	return nil, ticket.ErrUnsupported
-}
-
-func (readyIssue) Comment(context.Context, string, string) error { return nil }

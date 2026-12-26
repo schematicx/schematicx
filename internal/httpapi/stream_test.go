@@ -257,10 +257,6 @@ func (labelledIssues) StartedBy(context.Context, string) (map[string]string, err
 	return map[string]string{"factory:gizmo": "octocat", "ready": "octocat"}, nil
 }
 
-func (labelledIssues) SetState(context.Context, string, ticket.StateChange) error {
-	return ticket.ErrUnsupported
-}
-
 type trustEveryone struct{}
 
 func (trustEveryone) MayStart(string) bool { return true }
@@ -370,17 +366,3 @@ func TestWorkItemEvents_NeitherEndsNorSendsAnythingOnAChangeOutsideTheRun(t *tes
 		t.Errorf("first event (-want +got):\n%s", diff)
 	}
 }
-
-func (labelledIssues) CreateSubTask(context.Context, string, ticket.NewSubTask) (ticket.Ticket, error) {
-	return ticket.Ticket{}, ticket.ErrUnsupported
-}
-
-func (labelledIssues) SubTasks(context.Context, string) ([]ticket.Ticket, error) { return nil, nil }
-
-func (labelledIssues) AddLabel(context.Context, string, string) error { return ticket.ErrUnsupported }
-
-func (labelledIssues) List(context.Context, string, ticket.ListQuery) ([]ticket.Ticket, error) {
-	return nil, ticket.ErrUnsupported
-}
-
-func (labelledIssues) Comment(context.Context, string, string) error { return nil }

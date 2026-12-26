@@ -11,8 +11,10 @@ import (
 )
 
 func TestPollOnce_AdmitsNoLabelledIssueWhilePausedAndAdmitsItAfterResume(t *testing.T) {
-	// Given acme/widgets#7 labelled factory:g and ready, and a paused poller
+	// Given acme/widgets#7 labelled factory:g and ready, a labeler, and a paused poller
 	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}})
+	labels := &fakeLabeler{}
+	f.poller.Labels = labels
 	paused := true
 	f.poller.Paused = func() bool { return paused }
 
@@ -20,7 +22,7 @@ func TestPollOnce_AdmitsNoLabelledIssueWhilePausedAndAdmitsItAfterResume(t *test
 	if err := f.poller.PollOnce(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	whilePaused, labelsWhilePaused := f.issues(t), len(f.github.labelWrites())
+	whilePaused, labelsWhilePaused := f.issues(t), len(labels.calls)
 	paused = false
 	if err := f.poller.PollOnce(t.Context()); err != nil {
 		t.Fatal(err)
@@ -57,12 +59,14 @@ func (g *pauseGate) admit(start func() error) (bool, error) {
 }
 
 func TestPollOnce_AdmitsNoIssueWhenThePauseComesWhileItsListingIsRead(t *testing.T) {
-	// Given acme/widgets#7 labelled factory:g and ready, and a GitHub that pauses the factory while it answers the
-	// listing of issues
+	// Given acme/widgets#7 labelled factory:g and ready, a labeler, and a GitHub that pauses the factory while it
+	// answers the listing of issues
 	gate := &pauseGate{}
 	gh := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}}
 	gh.whileListing = gate.pause
 	f := newPoller(t, gh)
+	labels := &fakeLabeler{}
+	f.poller.Labels = labels
 	f.poller.Admit = gate.admit
 
 	// When polling
@@ -71,8 +75,8 @@ func TestPollOnce_AdmitsNoIssueWhenThePauseComesWhileItsListingIsRead(t *testing
 	}
 
 	// Then nothing was admitted and no label was written
-	if writes := f.github.labelWrites(); len(f.issues(t)) != 0 || len(writes) != 0 {
-		t.Errorf("admitted %v and wrote labels %q, want none", f.issues(t), writes)
+	if got := f.issues(t); len(got) != 0 || len(labels.calls) != 0 {
+		t.Errorf("admitted %v and made %d label calls, want none", got, len(labels.calls))
 	}
 }
 

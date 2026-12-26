@@ -13,8 +13,8 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
-	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 const (
@@ -113,7 +113,7 @@ func TestSpawn_LeavesTheWorkItemOnItsMainLineWhileAndAfterTheSpawnRuns(t *testin
 	f := newFixture(t, "")
 	withSpawns(t, f)
 	labels := &fakeLabeler{}
-	labelWith(t, f, labels, nil)
+	f.runner.Labels = labels
 	dir := t.TempDir()
 	started, proceed := filepath.Join(dir, "started"), filepath.Join(dir, "proceed")
 	for _, fifo := range []string{started, proceed} {
@@ -151,7 +151,7 @@ func TestSpawn_LeavesTheWorkItemOnItsMainLineWhileAndAfterTheSpawnRuns(t *testin
 		}
 	}
 	want := []string{
-		"add " + github.DoneLabel + " to acme/widgets#7", "remove " + github.StationLabel("build") + " from acme/widgets#7",
+		"add " + workitem.DoneLabel + " to acme/widgets#7", "remove " + workitem.StationLabel("build") + " from acme/widgets#7",
 	}
 	if diff := cmp.Diff(want, labels.recorded()); diff != "" {
 		t.Errorf("label calls (-want +got):\n%s", diff)

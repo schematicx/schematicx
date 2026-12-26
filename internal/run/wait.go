@@ -68,7 +68,6 @@ func (r *Runner) waitStationExitAllows(ctx context.Context, w Wait) bool {
 	s := ToolSet{run: StationRun{
 		RunningRun: RunningRun{ID: w.RunID, Letter: w.Item.Letter, Number: w.Item.Number, Repo: w.Item.Repo},
 		Factory:    w.Item.Factory, Station: w.Item.Station, RunStation: w.Item.Station, Issue: github.IssueNumber(w.Item.Ticket),
-		TicketKey: ticketKey(w.Item.Ticket),
 	}, station: st, runner: r}
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR)
 	pr, err := s.workItemPR(ctx, requires)
@@ -391,8 +390,8 @@ func (r *Runner) settle(ctx context.Context, w Wait, data EventData) (moved bool
 	if err != nil || !admitted {
 		return false, err
 	}
-	// Outside lockRef: GitHub may be slow, and a failed tracker call must not hold up or fail the move.
-	r.moveTicket(ctx, w.Item, to.Station)
+	// Outside lockRef: GitHub may be slow, and a failed label call must not hold up or fail the move.
+	r.moveLabels(ctx, w.Item, to.Station)
 	r.closeOutOnEnd(ctx, w.Item, w.RunID, to.Station)
 	r.measureOnEnd(ctx, w.Item, w.RunID, to.Station)
 	r.Wake()

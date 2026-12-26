@@ -146,14 +146,3 @@ func (c *Client) CloseIssue(ctx context.Context, repo string, number int, reason
 	}
 	return nil
 }
-
-// ReopenIssue reopens issue number of repo (owner/repo).
-func (c *Client) ReopenIssue(ctx context.Context, repo string, number int) error {
-	in := struct {
-		State string `json:"state"`
-	}{State: "open"}
-	if _, err := c.send(ctx, http.MethodPatch, c.issueURL(repo, number), in, nil); err != nil {
-		return fmt.Errorf("reopen %s#%d: %w", repo, number, err)
-	}
-	return nil
-}

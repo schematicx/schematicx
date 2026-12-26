@@ -70,9 +70,7 @@ func listIssuesRun(t *testing.T, gh *issuesGitHub, args string) (toolAnswer, *ru
 	station.Tools = append(station.Tools, definition.Tool{Name: "list_issues"})
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
-	f.runner.Issues = github.IssueTracker{
-		Client: &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")},
-	}
+	f.runner.Issues = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
 	out := filepath.Join(t.TempDir(), "answer")
 	fakeClaude(t, `tool list_issues '`+args+`' '`+out+`'`)
 
@@ -243,9 +241,7 @@ func TestListIssues_IsNotOfferedAtAStationThatDoesNotListIt(t *testing.T) {
 	gh := &issuesGitHub{}
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
-	f.runner.Issues = github.IssueTracker{
-		Client: &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")},
-	}
+	f.runner.Issues = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
 	out := filepath.Join(t.TempDir(), "answer")
 	fakeClaude(t, `tool list_issues '{}' '`+out+`'`)
 

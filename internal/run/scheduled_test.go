@@ -1,6 +1,7 @@
 package run_test
 
 import (
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -36,8 +38,11 @@ func TestRunOnce_EndsAScheduledItemDoneAtEndWithNoIssueCall(t *testing.T) {
 	f := newScheduledFixture(t)
 	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{{Name: "create_subissue"}}
 	labels := &fakeLabeler{}
+	f.runner.Labels = labels
 	gh := newSubIssuesGitHub()
-	labelWith(t, f, labels, gh)
+	server := httptest.NewServer(gh)
+	t.Cleanup(server.Close)
+	f.runner.SubIssues = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
 
 	// When the runner runs it
 	answers := createSubissueRun(t, f, subissueArgs("Add the label"))

@@ -56,7 +56,7 @@ func TestRunOnce_MovesIntoAWaitStationWithoutStartingClaudeThere(t *testing.T) {
 	// Given G-1 with PR #12 at build, which leads to the wait station merge, a labeler and a subscriber
 	f, _, started := waitStationFixture(t, &prGitHub{}, true)
 	labels := &fakeLabeler{}
-	labelWith(t, f, labels, nil)
+	f.runner.Labels = labels
 	f.runner.Events = &run.Events{}
 	events, unsubscribe := f.runner.Events.Subscribe("G-1")
 	defer unsubscribe()
@@ -100,7 +100,7 @@ func TestCheckWaits_MovesFromAWaitStationToItsNextOnlyOnThePassAfterThePRMerges(
 	assertAtWaitStation(t, f)
 	gh.set("closed", true, 0)
 	labels := &fakeLabeler{}
-	labelWith(t, f, labels, nil)
+	f.runner.Labels = labels
 	f.runner.Events = &run.Events{}
 	events, unsubscribe := f.runner.Events.Subscribe("G-1")
 	defer unsubscribe()

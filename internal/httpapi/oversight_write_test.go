@@ -13,23 +13,19 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
-	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
-// fakeTickets answers every ticket read with tk, or with err, and sets no state.
-type fakeTickets struct {
-	tk  ticket.Ticket
-	err error
+// fakeIssues answers every issue with issue, or with err.
+type fakeIssues struct {
+	issue github.Issue
+	err   error
 }
 
-func (g fakeTickets) Read(context.Context, string) (ticket.Ticket, error) { return g.tk, g.err }
-
-func (fakeTickets) SetState(context.Context, string, ticket.StateChange) error {
-	return ticket.ErrUnsupported
-}
+func (g fakeIssues) Issue(context.Context, string, int) (github.Issue, error) { return g.issue, g.err }
 
 // failFirstClaudeRecording puts a claude on PATH that fails its first call and finishes every later one, and returns
 // the file each call writes its prompt to.
@@ -165,7 +161,7 @@ func TestWriteTools_RefuseACallWithoutAReasonAndRecordNothing(t *testing.T) {
 			// Given G-1 whose run failed, its issue edited on GitHub, and a connection given retry and refresh_issue
 			c := newOAuthServer(t)
 			failActivityRun(t, c.f, "G", start)
-			c.f.runner.Tickets = fakeTickets{tk: ticket.Ticket{Title: "Label the save button", Text: "Use Save."}}
+			c.f.runner.IssueReader = fakeIssues{issue: github.Issue{Title: "Label the save button", Body: "Use Save."}}
 			token := c.connectWith([]string{"retry", "refresh_issue"})
 			tool, _, _ := strings.Cut(name, " ")
 
@@ -193,7 +189,7 @@ func TestWriteTools_RefuseACallWithoutAReasonAndRecordNothing(t *testing.T) {
 func TestRefreshIssueTool_StoresTheEditedIssueTextAndRecordsIt(t *testing.T) {
 	// Given G-1 whose issue was edited on GitHub, and a connection named "My laptop" given refresh_issue
 	c := newOAuthServer(t)
-	c.f.runner.Tickets = fakeTickets{tk: ticket.Ticket{Title: "Label the save button", Text: "Use Save."}}
+	c.f.runner.IssueReader = fakeIssues{issue: github.Issue{Title: "Label the save button", Body: "Use Save."}}
 	token := c.connectWith([]string{"refresh_issue"})
 
 	// When it refreshes G-1's issue
@@ -228,7 +224,7 @@ func TestRefreshIssueTool_StoresTheEditedIssueTextAndRecordsIt(t *testing.T) {
 func TestRefreshIssueTool_AnswersAToolErrorWhenGitHubFailsAndRecordsNothing(t *testing.T) {
 	// Given G-1 and a GitHub that fails, and a connection given refresh_issue
 	c := newOAuthServer(t)
-	c.f.runner.Tickets = fakeTickets{err: errors.New("GitHub answered 502")}
+	c.f.runner.IssueReader = fakeIssues{err: errors.New("GitHub answered 502")}
 	token := c.connectWith([]string{"refresh_issue"})
 
 	// When it refreshes G-1's issue
@@ -291,17 +287,3 @@ func TestGetWorkItemTool_AnswersTheWorkItemsHistory(t *testing.T) {
 		t.Errorf("history entry = %+v, want the retry with its note", h)
 	}
 }
-
-func (fakeTickets) CreateSubTask(context.Context, string, ticket.NewSubTask) (ticket.Ticket, error) {
-	return ticket.Ticket{}, ticket.ErrUnsupported
-}
-
-func (fakeTickets) SubTasks(context.Context, string) ([]ticket.Ticket, error) { return nil, nil }
-
-func (fakeTickets) AddLabel(context.Context, string, string) error { return ticket.ErrUnsupported }
-
-func (fakeTickets) List(context.Context, string, ticket.ListQuery) ([]ticket.Ticket, error) {
-	return nil, ticket.ErrUnsupported
-}
-
-func (fakeTickets) Comment(context.Context, string, string) error { return nil }

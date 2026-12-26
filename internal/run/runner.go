@@ -24,7 +24,6 @@ import (
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/usage"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -128,10 +127,6 @@ type Store interface {
 	PullRequestFollowed(ctx context.Context, runID int64) (bool, error)
 	// AddFactoryEvent stores a pause or resume of the whole factory.
 	AddFactoryEvent(ctx context.Context, e FactoryEvent) error
-	// TicketCommentPosted reports whether a comment of kind on the ticket with key is recorded for run runID's work
-	// item; RecordTicketComment records one, posted at at, keeping one already recorded.
-	TicketCommentPosted(ctx context.Context, runID int64, key, kind string) (bool, error)
-	RecordTicketComment(ctx context.Context, runID int64, key, kind string, at time.Time) error
 	// RecordPullRequestSize stores a merged pull request's size unless that pull request already has one.
 	RecordPullRequestSize(ctx context.Context, size usage.PullRequestSize) error
 	// UnmeasuredPullRequests lists the numbers of the work items' pull requests in repos that have no stored size.
@@ -290,14 +285,13 @@ type Runner struct {
 	// DesignHosts are the hosts fetch_design may download from; DesignClient downloads, nil meaning a plain client.
 	DesignHosts  []string
 	DesignClient *http.Client
-	// Issues lists the run's repo's tickets for list_issues; nil answers list_issues an error.
-	Issues TicketLister
-	// Tickets rereads the work item's ticket on Retry so the new run gets its title and text as the tracker has them
-	// now, on RefreshIssue, and for the end check, sets the ticket's state on each move and closes it when its PR is
-	// merged at end; nil keeps the stored text on Retry and sets no state.
-	Tickets TicketTracker
-	// Labels adds the done label to a merged sub-issue; nil adds none.
-	Labels Labeler
+	// Issues lists the run's repo's issues for list_issues; nil answers list_issues an error.
+	Issues IssueLister
+	// IssueReader rereads the work item's issue on Retry so the new run gets its title and body as GitHub has them now;
+	// nil keeps the stored text.
+	IssueReader IssueReader
+	// Labels mirrors each move onto the work item's issue as its station label; nil writes no labels.
+	Labels workitem.Labeler
 	// Pulls finds and opens the work item's PR for open_pr and the finish check; nil answers both an error.
 	Pulls Pulls
 	// Posters post as the config.yaml identity each is named after, for a station whose posts_as names it.
@@ -311,6 +305,8 @@ type Runner struct {
 	// TokenEnvs are the environment variables holding the identities' tokens; no agent's process gets them, as the
 	// engine posts for it.
 	TokenEnvs []string
+	// SubIssues files and lists the sub-issues of the work item's issue; nil answers the sub-issue tools an error.
+	SubIssues SubIssues
 	// Trust tells whose review comments read_pr shows; nil trusts nobody.
 	Trust Trust
 	// OutsideReviewers are the GitHub logins of the reviewers outside the factory an exit's approved may name, by name.
@@ -639,29 +635,30 @@ func (r *Runner) latestFailedRun(ctx context.Context, letter string, number int)
 	return 0, ErrNotRetryable
 }
 
-// changedIssueText returns the work item's ticket title and text as its tracker has them now when they differ from
-// the stored ones, else nil. The tracker failing keeps the stored text, so a retry never waits on it; only a failing
-// store is an error.
+// changedIssueText returns the work item's issue title and body as GitHub has them now when they differ from the
+// stored ones, else nil. GitHub failing keeps the stored text, so a retry never waits on GitHub; only a failing store
+// is an error.
 func (r *Runner) changedIssueText(ctx context.Context, letter string, number int, ref string) (*IssueText, error) {
-	if r.Tickets == nil {
+	if r.IssueReader == nil {
 		return nil, nil
 	}
 	w, err := r.Store.WorkItem(ctx, letter, number)
 	if err != nil {
 		return nil, fmt.Errorf("retry %s: read work item: %w", ref, err)
 	}
-	if w.Ticket == nil {
+	issueNumber := github.IssueNumber(w.Ticket)
+	if issueNumber == 0 {
 		return nil, nil
 	}
-	tk, err := r.Tickets.Read(ctx, w.Ticket.Key)
+	issue, err := r.IssueReader.Issue(ctx, w.Repo, issueNumber)
 	if err != nil {
-		r.Logger.Warn("reread ticket on retry", "workItem", ref, "err", err)
+		r.Logger.Warn("reread issue on retry", "workItem", ref, "err", err)
 		return nil, nil
 	}
-	if tk.Title == w.Title && tk.Text == w.Body {
+	if issue.Title == w.Title && issue.Body == w.Body {
 		return nil, nil
 	}
-	return &IssueText{Title: tk.Title, Body: tk.Text}, nil
+	return &IssueText{Title: issue.Title, Body: issue.Body}, nil
 }
 
 func (r *Runner) queueRetry(ctx context.Context, letter string, number int, ref string, failedRunID int64,
@@ -680,9 +677,9 @@ func (r *Runner) queueRetry(ctx context.Context, letter string, number int, ref 
 	return nil
 }
 
-// RefreshIssue rereads the work item letter-number's ticket title and text from its tracker and, when they changed,
-// stores them for its next run without queueing one; it reports whether they changed. A work item without a ticket
-// answers ErrNoIssue, and the tracker failing, or no tracker, an error wrapping ErrIssueUnreadable. history, when not nil, is
+// RefreshIssue rereads the work item letter-number's issue title and body from GitHub and, when they changed, stores
+// them for its next run without queueing one; it reports whether they changed. A work item without an issue answers
+// ErrNoIssue, and GitHub failing, or no GitHub client, an error wrapping ErrIssueUnreadable. history, when not nil, is
 // added with the text, or alone when it did not change, with Detail saying whether it changed.
 func (r *Runner) RefreshIssue(ctx context.Context, letter string, number int, history *workitem.HistoryEntry) (bool,
 	error,
@@ -692,17 +689,18 @@ func (r *Runner) RefreshIssue(ctx context.Context, letter string, number int, hi
 	if err != nil {
 		return false, fmt.Errorf("refresh issue of %s: %w", ref, err)
 	}
-	if w.Ticket == nil {
+	issueNumber := github.IssueNumber(w.Ticket)
+	if issueNumber == 0 {
 		return false, fmt.Errorf("refresh issue of %s: %w", ref, ErrNoIssue)
 	}
-	if r.Tickets == nil {
-		return false, fmt.Errorf("refresh issue of %s: %w: no tracker client", ref, ErrIssueUnreadable)
+	if r.IssueReader == nil {
+		return false, fmt.Errorf("refresh issue of %s: %w: no GitHub client", ref, ErrIssueUnreadable)
 	}
-	tk, err := r.Tickets.Read(ctx, w.Ticket.Key)
+	issue, err := r.IssueReader.Issue(ctx, w.Repo, issueNumber)
 	if err != nil {
 		return false, fmt.Errorf("refresh issue of %s: %w: %w", ref, ErrIssueUnreadable, err)
 	}
-	changed := tk.Title != w.Title || tk.Text != w.Body
+	changed := issue.Title != w.Title || issue.Body != w.Body
 	history, err = withDetail(history, struct {
 		Changed bool `json:"changed"`
 	}{Changed: changed})
@@ -711,7 +709,7 @@ func (r *Runner) RefreshIssue(ctx context.Context, letter string, number int, hi
 	}
 	switch {
 	case changed:
-		err = r.Store.SetIssueText(ctx, letter, number, IssueText{Title: tk.Title, Body: tk.Text}, history)
+		err = r.Store.SetIssueText(ctx, letter, number, IssueText{Title: issue.Title, Body: issue.Body}, history)
 	case history != nil:
 		err = r.Store.AddWorkItemHistory(ctx, letter, number, *history)
 	}
@@ -1044,7 +1042,7 @@ func (r *Runner) end(ctx context.Context, runID int64, w workitem.WorkItem, reas
 		if err := r.endDone(ctx, runID, w.Ref(), *finish, to, at); err != nil {
 			return err
 		}
-		r.moveTicket(ctx, w, to.Station)
+		r.moveLabels(ctx, w, to.Station)
 		r.closeOutOnEnd(ctx, w, runID, to.Station)
 		r.measureOnEnd(ctx, w, runID, to.Station)
 		return nil
@@ -1888,16 +1886,16 @@ func (r *Runner) station(w workitem.WorkItem) (definition.Factory, definition.St
 	return r.findStation(w.Factory, w.Station)
 }
 
-// moveTicket sets w's ticket in progress, moved from its station to station to; at End it also hands on the trigger
-// that admitted w at its start station, to be taken off the ticket. The ticket is closed only by closeOutOnEnd.
-func (r *Runner) moveTicket(ctx context.Context, w workitem.WorkItem, to string) {
-	change := ticket.StateChange{State: ticket.InProgress, Factory: w.Factory, From: w.Station, To: to}
-	if to == End && w.StartStation != "" {
-		if _, st, found := r.findStation(w.Factory, w.StartStation); found {
-			change.Trigger = st.StartsOn.Label
-		}
+// moveLabels mirrors w's move from its station to station to on its issue; at End it also removes the trigger label
+// that admitted w at its start station, so the issue is left with factory:done and its factory label.
+func (r *Runner) moveLabels(ctx context.Context, w workitem.WorkItem, to string) {
+	workitem.MoveLabels(ctx, r.Labels, r.Logger, w, w.Station, to)
+	if to != End || w.StartStation == "" {
+		return
 	}
-	workitem.SetTicketState(ctx, r.Tickets, r.Logger, w, change)
+	if _, st, found := r.findStation(w.Factory, w.StartStation); found {
+		workitem.RemoveTriggerLabel(ctx, r.Labels, r.Logger, w, st.StartsOn.Label)
+	}
 }
 
 func (r *Runner) findStation(factory, station string) (definition.Factory, definition.Station, bool) {

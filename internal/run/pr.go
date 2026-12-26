@@ -88,6 +88,22 @@ func (s ToolSet) poster() (Poster, bool) {
 	return poster, ok
 }
 
+// SubIssues files and lists the sub-issues of an issue on GitHub; *github.Client is one.
+type SubIssues interface {
+	// CreateIssue opens an issue in repo (owner/repo) and answers its number and id.
+	CreateIssue(ctx context.Context, repo, title, body string) (github.CreatedIssue, error)
+	// AddBlockedBy marks issue number as blocked by the issue whose id is blockerID.
+	AddBlockedBy(ctx context.Context, repo string, number int, blockerID int64) error
+	// AddSubIssue makes the issue whose id is childID a sub-issue of issue parent.
+	AddSubIssue(ctx context.Context, repo string, parent int, childID int64) error
+	// ListSubIssues returns the sub-issues of issue parent in GitHub's order, failing on more than 100.
+	ListSubIssues(ctx context.Context, repo string, parent int) ([]github.SubIssue, error)
+	// CreateComment posts body as a comment on issue number.
+	CreateComment(ctx context.Context, repo string, number int, body string) error
+	// CloseIssue closes issue number with GitHub's state_reason reason.
+	CloseIssue(ctx context.Context, repo string, number int, reason string) error
+}
+
 // Trust tells the logins whose words an agent may read; *github.Trust is one.
 type Trust interface {
 	// Trusted reports whether login is trusted.

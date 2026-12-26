@@ -3,14 +3,13 @@ package run
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
 	"github.com/schematicx/schematicx/internal/definition"
-	"github.com/schematicx/schematicx/internal/ticket"
+	"github.com/schematicx/schematicx/internal/github"
 )
 
 // Recreates the list_issues half of RepoIssueTools of the old engine at 723c29a5.
@@ -18,37 +17,20 @@ import (
 // maxListedIssues is the most issues list_issues answers.
 const maxListedIssues = 30
 
-// TicketLister lists a repository's tickets; every ticket.Tracker is one.
-type TicketLister interface {
-	// List returns repo's tickets that query picks, newest first, as ticket.Tracker's List does.
-	List(ctx context.Context, repo string, query ticket.ListQuery) ([]ticket.Ticket, error)
+// IssueLister lists a GitHub repository's issues; *github.Client is one.
+type IssueLister interface {
+	// ListIssues returns up to limit issues of repo (owner/repo) in state, newest first, carrying label when it is not
+	// "", without pull requests.
+	ListIssues(ctx context.Context, repo, state, label string, limit int) ([]github.Issue, error)
 }
 
-// TicketTracker reads one ticket from its tracker, sets its state, comments on it and creates and lists its
-// sub-tasks; every ticket.Tracker is one.
-type TicketTracker interface {
-	// Read returns the ticket with key as the tracker has it now.
-	Read(ctx context.Context, key string) (ticket.Ticket, error)
-	// SetState sets the ticket with key to change, as ticket.Tracker's SetState does.
-	SetState(ctx context.Context, key string, change ticket.StateChange) error
-	// CreateSubTask creates a sub-task of the ticket with parentKey, as ticket.Tracker's CreateSubTask does.
-	CreateSubTask(ctx context.Context, parentKey string, in ticket.NewSubTask) (ticket.Ticket, error)
-	// SubTasks returns the sub-tasks of the ticket with parentKey in the tracker's order.
-	SubTasks(ctx context.Context, parentKey string) ([]ticket.Ticket, error)
-	// Comment posts markdown as a comment on the ticket with key, as ticket.Tracker's Comment does.
-	Comment(ctx context.Context, key, markdown string) error
+// IssueReader reads one GitHub issue; *github.Client is one.
+type IssueReader interface {
+	// Issue returns issue number of repo (owner/repo) as GitHub has it now.
+	Issue(ctx context.Context, repo string, number int) (github.Issue, error)
 }
 
-// Labeler puts labels on tickets; every ticket.Tracker is one.
-type Labeler interface {
-	// AddLabel puts label on the ticket with key, as ticket.Tracker's AddLabel does.
-	AddLabel(ctx context.Context, key, label string) error
-}
-
-// issueStates are list_issues' states and the tickets each picks.
-var issueStates = map[string]ticket.StateFilter{
-	"open": ticket.NotDone, "closed": ticket.DoneOnly, "all": ticket.AnyState,
-}
+var issueStates = []string{"open", "closed", "all"}
 
 var listIssuesTool = mcpTool{
 	name:   "list_issues",
@@ -73,21 +55,13 @@ func callListIssues(ctx context.Context, s ToolSet, args json.RawMessage) (ToolR
 		return ToolResult{Text: refusal, IsError: true}, nil
 	}
 	if s.runner.Issues == nil {
-		return ToolResult{Text: "list_issues cannot reach the tracker: no tracker is set up.", IsError: true}, nil
+		return ToolResult{Text: "list_issues cannot reach GitHub: no GitHub client is set up.", IsError: true}, nil
 	}
-	tickets, err := s.runner.Issues.List(ctx, s.run.Repo, ticket.ListQuery{
-		States: issueStates[state], Label: label, Limit: maxListedIssues,
-	})
-	if errors.Is(err, ticket.ErrUnsupported) {
-		return ToolResult{
-			Text:    "list_issues cannot list issues: this run's tracker does not support listing.",
-			IsError: true,
-		}, nil
-	}
+	issues, err := s.runner.Issues.ListIssues(ctx, s.run.Repo, state, label, maxListedIssues)
 	if err != nil {
 		return ToolResult{Text: "list_issues could not read GitHub: " + firstLine(err.Error(), err), IsError: true}, nil
 	}
-	return ToolResult{Text: issueList(s.run.Repo, state, tickets)}, nil
+	return ToolResult{Text: issueList(s.run.Repo, state, issues)}, nil
 }
 
 // listIssuesArgs reads list_issues' arguments, answering a refusal when they are anything but a string state of
@@ -110,7 +84,7 @@ func listIssuesArgs(args json.RawMessage, repo string) (state, label, refusal st
 		}
 	}
 	if raw, ok := in["state"]; ok {
-		if json.Unmarshal(raw, &state) != nil || issueStates[state] == "" {
+		if json.Unmarshal(raw, &state) != nil || !slices.Contains(issueStates, state) {
 			return "", "", fmt.Sprintf("list_issues' state must be open, closed or all, not %s.", raw)
 		}
 	}
@@ -122,23 +96,18 @@ func listIssuesArgs(args json.RawMessage, repo string) (state, label, refusal st
 
 var tagEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
-// issueList answers tickets inside an <issue> tag, escaping their text so it cannot close the tag.
-func issueList(repo, state string, tickets []ticket.Ticket) string {
+// issueList answers issues inside an <issue> tag, escaping their text so it cannot close the tag.
+func issueList(repo, state string, issues []github.Issue) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d %s issues of %s, newest first:\n<issue>\n", len(tickets), state, repo)
-	for _, tk := range tickets {
-		labels := make([]string, 0, len(tk.Labels))
-		for _, l := range tk.Labels {
+	fmt.Fprintf(&b, "%d %s issues of %s, newest first:\n<issue>\n", len(issues), state, repo)
+	for _, i := range issues {
+		labels := make([]string, 0, len(i.Labels))
+		for _, l := range i.Labels {
 			labels = append(labels, tagEscaper.Replace(l))
 		}
-		openness := "open"
-		if tk.State == ticket.Done {
-			openness = "closed"
-		}
-		number := strings.TrimPrefix(tk.Key, repo)
-		fmt.Fprintf(&b, "%s [%s] %s | labels: %s | by %s | created %s\n", tagEscaper.Replace(number), openness,
-			tagEscaper.Replace(tk.Title), strings.Join(labels, ", "), tagEscaper.Replace(tk.Author),
-			tk.CreatedAt.UTC().Format("2006-01-02"))
+		fmt.Fprintf(&b, "#%d [%s] %s | labels: %s | by %s | created %s\n", i.Number, tagEscaper.Replace(i.State),
+			tagEscaper.Replace(i.Title), strings.Join(labels, ", "), tagEscaper.Replace(i.Author),
+			i.CreatedAt.UTC().Format("2006-01-02"))
 	}
 	b.WriteString("</issue>")
 	return b.String()

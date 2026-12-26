@@ -725,9 +725,6 @@ func (s *Store) LiveRunByMCPTokenHash(ctx context.Context, hash string) (run.Sta
 		Waiting:     run.Status(row.Status) == run.Waiting,
 		Issue:       github.IssueNumber(t),
 	}
-	if t != nil {
-		sr.TicketKey = t.Key
-	}
 	if row.ParentRunID != 0 {
 		sr.Spawner = &run.SpawnedBy{RunID: row.ParentRunID, Station: row.ParentStation, Number: int(row.ParentNumber)}
 	}

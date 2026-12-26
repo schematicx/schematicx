@@ -29,10 +29,6 @@ func (noIssues) Read(context.Context, string) (ticket.Ticket, error) {
 
 func (noIssues) StartedBy(context.Context, string) (map[string]string, error) { return nil, nil }
 
-func (noIssues) SetState(context.Context, string, ticket.StateChange) error {
-	return ticket.ErrUnsupported
-}
-
 // startScheduledByPoll makes implement run on 0 9 * * * and has a poller start its item due at now on acme/widgets.
 func startScheduledByPoll(t *testing.T, f fixture) {
 	t.Helper()
@@ -119,17 +115,3 @@ func TestRunOnce_AScheduledItemTakesTheSlotFromALaterLabelledIssue(t *testing.T)
 		t.Errorf("run order (-want +got):\n%s", diff)
 	}
 }
-
-func (noIssues) CreateSubTask(context.Context, string, ticket.NewSubTask) (ticket.Ticket, error) {
-	return ticket.Ticket{}, ticket.ErrUnsupported
-}
-
-func (noIssues) SubTasks(context.Context, string) ([]ticket.Ticket, error) { return nil, nil }
-
-func (noIssues) AddLabel(context.Context, string, string) error { return ticket.ErrUnsupported }
-
-func (noIssues) List(context.Context, string, ticket.ListQuery) ([]ticket.Ticket, error) {
-	return nil, ticket.ErrUnsupported
-}
-
-func (noIssues) Comment(context.Context, string, string) error { return nil }

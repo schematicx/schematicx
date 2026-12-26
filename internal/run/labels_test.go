@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"maps"
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,10 +15,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/ticket/trackertest"
 )
 
 // Recreates the "the station label is swapped" case of MultiFactoryEndToEndTest of the old engine at 723c29a5.
@@ -90,53 +85,6 @@ func (l *issueLabels) on(issue string) []string {
 	return slices.Sorted(maps.Keys(l.labels[issue]))
 }
 
-// issueLabeler adds labels to and removes a label from a GitHub issue, as fakeLabeler and issueLabels do.
-type issueLabeler interface {
-	AddLabels(ctx context.Context, repo string, number int, labels ...string) error
-	RemoveLabel(ctx context.Context, repo string, number int, label string) error
-}
-
-// labelWith makes f's runner set its work items' tickets through GitHub's issue tracker, over a fake GitHub that hands
-// each label call to labels, answering a failing one 422, and every other request to rest, or answers it 404 when rest
-// is nil; labels also takes the runner's sub-issue labels.
-func labelWith(t *testing.T, f fixture, labels issueLabeler, rest http.Handler) {
-	t.Helper()
-	mux := http.NewServeMux()
-	fail := func(w http.ResponseWriter, err error) {
-		http.Error(w, `{"message":`+strconv.Quote(err.Error())+`}`, http.StatusUnprocessableEntity)
-	}
-	mux.HandleFunc("POST /repos/{owner}/{repo}/issues/{number}/labels", func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			Labels []string `json:"labels"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		number, _ := strconv.Atoi(r.PathValue("number"))
-		if err := labels.AddLabels(r.Context(), r.PathValue("owner")+"/"+r.PathValue("repo"), number, in.Labels...); err != nil {
-			fail(w, err)
-			return
-		}
-		_, _ = w.Write([]byte(`[]`))
-	})
-	mux.HandleFunc("DELETE /repos/{owner}/{repo}/issues/{number}/labels/{label}", func(w http.ResponseWriter, r *http.Request) {
-		number, _ := strconv.Atoi(r.PathValue("number"))
-		repo := r.PathValue("owner") + "/" + r.PathValue("repo")
-		if err := labels.RemoveLabel(r.Context(), repo, number, r.PathValue("label")); err != nil {
-			fail(w, err)
-			return
-		}
-		_, _ = w.Write([]byte(`[]`))
-	})
-	if rest == nil {
-		rest = http.NotFoundHandler()
-	}
-	mux.Handle("/", rest)
-	f.runner.Tickets = github.IssueTracker{Client: githubClient(t, mux)}
-	f.runner.Labels = github.IssueTracker{Client: githubClient(t, mux)}
-}
-
 func (f *fakeLabeler) recorded() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -149,7 +97,7 @@ func TestRunOnce_SwapsTheStationLabelOnEachMoveAndEndsOnFactoryDone(t *testing.T
 	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
 	scriptedClaude(t, "finish_ok", "finish_ok")
 	labels := &fakeLabeler{}
-	labelWith(t, f, labels, nil)
+	f.runner.Labels = labels
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -173,7 +121,7 @@ func TestRunOnce_AFailingLabelerStillMovesTheWorkItemAndRunsItsNextAgent(t *test
 	f := newFixture(t, "")
 	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
 	scriptedClaude(t, "finish_ok", "finish_ok")
-	labelWith(t, f, &fakeLabeler{err: errors.New("GitHub is down")}, nil)
+	f.runner.Labels = &fakeLabeler{err: errors.New("GitHub is down")}
 	var logs bytes.Buffer
 	f.runner.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 
@@ -182,7 +130,7 @@ func TestRunOnce_AFailingLabelerStillMovesTheWorkItemAndRunsItsNextAgent(t *test
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then both runs are done, G-1 is at b, and the log names the label that could not be added and the work item
+	// Then both runs are done, G-1 is at b, and the log names the label that could not be added
 	want := []visit{
 		{Station: "a", Number: 1, Status: run.Done, Next: "b"},
 		{Station: "b", Number: 1, Status: run.Done, Next: run.End},
@@ -193,7 +141,7 @@ func TestRunOnce_AFailingLabelerStillMovesTheWorkItemAndRunsItsNextAgent(t *test
 	if d := detail(t, f.store); d.Item.Station != "b" {
 		t.Errorf("G-1 at %q, want b", d.Item.Station)
 	}
-	if !strings.Contains(logs.String(), "factory:b") || !strings.Contains(logs.String(), "work_item=G-1") {
+	if !strings.Contains(logs.String(), "label=factory:b") || !strings.Contains(logs.String(), "work_item=G-1") {
 		t.Errorf("log %q does not name label factory:b and work item G-1", logs.String())
 	}
 }
@@ -225,7 +173,7 @@ func TestRunOnce_AFinishToEndRemovesTheTriggerLabelOfTheStartStation(t *testing.
 	startedAt(t, f, "a", "factory:ready")
 	scriptedClaude(t, "finish_ok", "finish_ok")
 	labels := newIssueLabels("acme/widgets#7", "factory:gizmo", "factory:ready", "factory:a")
-	labelWith(t, f, labels, nil)
+	f.runner.Labels = labels
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -238,77 +186,24 @@ func TestRunOnce_AFinishToEndRemovesTheTriggerLabelOfTheStartStation(t *testing.
 	}
 }
 
-// recordingTracker is the small memory tracker, which cannot show a ticket in progress, recording the state of each
-// SetState call.
-type recordingTracker struct {
-	trackertest.Memory
-	mu  sync.Mutex
-	set []ticket.State
-}
-
-func (r *recordingTracker) SetState(ctx context.Context, key string, change ticket.StateChange) error {
-	r.mu.Lock()
-	r.set = append(r.set, change.State)
-	r.mu.Unlock()
-	return r.Memory.SetState(ctx, key, change)
-}
-
-func (r *recordingTracker) states() []ticket.State {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return slices.Clone(r.set)
-}
-
-func TestRunOnce_MovesToTheNextStationAlthoughTheTrackerCannotShowInProgress(t *testing.T) {
-	// Given G-1 at station a of a factory a → b → end, a claude that finishes at both, and a tracker answering
-	// ErrUnsupported to in progress
-	f := newFixture(t, "")
-	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
-	scriptedClaude(t, "finish_ok", "finish_ok")
-	tracker := &recordingTracker{}
-	f.runner.Tickets = tracker
-	var logs bytes.Buffer
-	f.runner.Logger = slog.New(slog.NewTextHandler(&logs, nil))
-
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
-		t.Fatalf("RunOnce: %v", err)
-	}
-
-	// Then the tracker was asked for in progress on both moves, both runs are done, and nothing is logged as an error
-	if diff := cmp.Diff([]ticket.State{ticket.InProgress, ticket.InProgress}, tracker.states()); diff != "" {
-		t.Errorf("states set (-want +got):\n%s", diff)
-	}
-	want := []visit{
-		{Station: "a", Number: 1, Status: run.Done, Next: "b"},
-		{Station: "b", Number: 1, Status: run.Done, Next: run.End},
-	}
-	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
-		t.Errorf("runs (-want +got):\n%s", diff)
-	}
-	if strings.Contains(logs.String(), "level=ERROR") {
-		t.Errorf("log = %q, want no error", logs.String())
-	}
-}
-
-func TestRunOnce_AScheduledItemReachingEndMakesNoTrackerCall(t *testing.T) {
-	// Given a scheduled G-1, which has no ticket, a claude that finishes to end, and a tracker
+func TestRunOnce_AScheduledItemReachingEndMakesNoLabelCall(t *testing.T) {
+	// Given a scheduled G-1, which has no issue, a claude that finishes to end, and a labeler
 	f := newScheduledFixture(t)
 	fakeClaude(t, "")
-	tracker := &recordingTracker{}
-	f.runner.Tickets = tracker
+	labels := &fakeLabeler{}
+	f.runner.Labels = labels
 
 	// When the runner runs it
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then its run ended done to end and the tracker was not called
+	// Then its run ended done to end and no label call was made
 	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Done || d.Run.Finish.Next != run.End {
 		t.Errorf("run = %+v, want done to end", d.Run)
 	}
-	if states := tracker.states(); len(states) != 0 {
-		t.Errorf("states set = %q, want none", states)
+	if calls := labels.recorded(); len(calls) != 0 {
+		t.Errorf("label calls = %q, want none", calls)
 	}
 }
 
@@ -327,7 +222,7 @@ func TestCheckWaits_SettlingAWaitToEndRemovesTheTriggerLabelOfTheStartStation(t 
 	finishHeld(t, f)
 	gh.set("closed", true, 0)
 	labels := newIssueLabels("acme/widgets#7", "factory:gizmo", "factory:ready", "factory:review")
-	labelWith(t, f, labels, nil)
+	f.runner.Labels = labels
 
 	// When the waits are checked
 	checkWaits(t, f.runner)
@@ -348,7 +243,7 @@ func TestRunOnce_AFinishToEndKeepsATriggerLabelThatIsAlsoTheDoneOrFactoryLabel(t
 			startedAt(t, f, "a", trigger)
 			scriptedClaude(t, "finish_ok")
 			labels := newIssueLabels("acme/widgets#7", "factory:gizmo", "factory:a", trigger)
-			labelWith(t, f, labels, nil)
+			f.runner.Labels = labels
 
 			// When the runner runs once
 			if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -362,11 +257,3 @@ func TestRunOnce_AFinishToEndKeepsATriggerLabelThatIsAlsoTheDoneOrFactoryLabel(t
 		})
 	}
 }
-
-func (*recordingTracker) CreateSubTask(context.Context, string, ticket.NewSubTask) (ticket.Ticket, error) {
-	return ticket.Ticket{}, ticket.ErrUnsupported
-}
-
-func (*recordingTracker) SubTasks(context.Context, string) ([]ticket.Ticket, error) { return nil, nil }
-
-func (*recordingTracker) Comment(context.Context, string, string) error { return nil }

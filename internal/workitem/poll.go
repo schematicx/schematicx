@@ -18,7 +18,7 @@ import (
 )
 
 // FactoryLabelPrefix starts the label that puts an issue in a factory: factory:<key>.
-const FactoryLabelPrefix = github.FactoryLabelPrefix
+const FactoryLabelPrefix = "factory:"
 
 // DefaultPollInterval is how often GitHub is polled for labelled issues.
 const DefaultPollInterval = 60 * time.Second
@@ -51,6 +51,8 @@ type Poller struct {
 	// Trust decides whose labels admit an issue; nil trusts nobody.
 	Trust Trust
 	Store Store
+	// Labels puts each admitted issue's station label on it; nil writes no labels.
+	Labels Labeler
 	// Definition is read again at the start of every pass when its folder changed.
 	Definition *definition.Holder
 	// Repos are the GitHub repositories polled, as owner/repo.
@@ -272,7 +274,7 @@ func (p *Poller) pollFactory(ctx context.Context, def *definition.Definition, re
 		if !admitted {
 			return nil
 		}
-		SetTicketState(ctx, p.Tracker, p.Logger, w, ticket.StateChange{State: ticket.InProgress, Factory: f.Key, To: station})
+		MoveLabels(ctx, p.Labels, p.Logger, w, "", station)
 	}
 	return nil
 }
@@ -382,12 +384,12 @@ func isFactorySelector(def definition.Definition, label string) bool {
 }
 
 func isStationLabel(def definition.Definition, label string) bool {
-	if label == github.DoneLabel {
+	if label == DoneLabel {
 		return true
 	}
 	for _, f := range def.Factories {
 		for _, st := range f.Stations {
-			if github.StationLabel(st.Name) == label {
+			if StationLabel(st.Name) == label {
 				return true
 			}
 		}
