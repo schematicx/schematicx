@@ -362,3 +362,9 @@ func TestRunOnce_AFinishToEndKeepsATriggerLabelThatIsAlsoTheDoneOrFactoryLabel(t
 		})
 	}
 }
+
+func (*recordingTracker) CreateSubTask(context.Context, string, ticket.NewSubTask) (ticket.Ticket, error) {
+	return ticket.Ticket{}, ticket.ErrUnsupported
+}
+
+func (*recordingTracker) SubTasks(context.Context, string) ([]ticket.Ticket, error) { return nil, nil }

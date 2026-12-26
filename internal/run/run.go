@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -187,6 +188,16 @@ type StationRun struct {
 	Waiting bool
 	// Issue is the work item's GitHub issue number, 0 when it has none.
 	Issue int
+	// TicketKey is the key of the work item's ticket, "" when it has none.
+	TicketKey string
+}
+
+// ticketKey is t's key, "" when t is nil.
+func ticketKey(t *ticket.Ticket) string {
+	if t == nil {
+		return ""
+	}
+	return t.Key
 }
 
 // spawnAgent is the run's agent when the run is spawned, nil on the main line.

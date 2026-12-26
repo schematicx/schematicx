@@ -15,6 +15,8 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/ticket"
+	"github.com/schematicx/schematicx/internal/ticket/trackertest"
 )
 
 func planFixture(t *testing.T, gh *subIssuesGitHub) fixture {
@@ -23,7 +25,8 @@ func planFixture(t *testing.T, gh *subIssuesGitHub) fixture {
 	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{{Name: "create_subissue"}}
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
-	f.runner.SubIssues = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	f.runner.SubIssues, f.runner.Tickets = client, newSubTaskTracker(client)
 	return f
 }
 
@@ -298,5 +301,37 @@ func TestCreateSubissue_StoresAPlannedSubissueEntryForEachCreation(t *testing.T)
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("subissue entries (-want +got):\n%s", diff)
+	}
+}
+
+func TestCreateSubissue_AnswersAnErrorAndTheRunGoesOnWhenTheTrackerCannotCreateSubTasks(t *testing.T) {
+	// Given a plan station whose work item's ticket acme/widgets#7 is in a tracker that cannot create sub-tasks
+	f := newFixture(t, "")
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{
+		{Name: "create_subissue"}, {Name: "list_subissues"},
+	}
+	tracker := &trackertest.Memory{}
+	if err := tracker.Put(ticket.Ticket{Key: "acme/widgets#7", Title: "Label the button", State: ticket.ToDo}, nil); err != nil {
+		t.Fatal(err)
+	}
+	f.runner.Tickets = tracker
+	dir := t.TempDir()
+
+	// When the agent creates a sub-issue, then lists the sub-issues
+	fakeClaude(t, "tool create_subissue '"+subissueArgs("Add the label")+"' '"+filepath.Join(dir, "create")+"'\n"+
+		"tool list_subissues '{}' '"+filepath.Join(dir, "list")+"'")
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then create_subissue answers an error saying the tracker cannot create sub-tasks, and list_subissues still answers
+	created := readToolAnswer(t, filepath.Join(dir, "create"))
+	want := "This work item's tracker cannot create sub-tasks; build the work without them."
+	if !created.IsError || created.Content[0].Text != want {
+		t.Errorf("create_subissue = %+v, want the error %q", created, want)
+	}
+	listed := readToolAnswer(t, filepath.Join(dir, "list"))
+	if listed.IsError || listed.Content[0].Text != "This ticket has no sub-issues: build the work yourself." {
+		t.Errorf("list_subissues = %+v, want the answer that there are no sub-issues", listed)
 	}
 }

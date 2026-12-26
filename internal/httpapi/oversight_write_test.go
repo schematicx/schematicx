@@ -291,3 +291,9 @@ func TestGetWorkItemTool_AnswersTheWorkItemsHistory(t *testing.T) {
 		t.Errorf("history entry = %+v, want the retry with its note", h)
 	}
 }
+
+func (fakeTickets) CreateSubTask(context.Context, string, ticket.NewSubTask) (ticket.Ticket, error) {
+	return ticket.Ticket{}, ticket.ErrUnsupported
+}
+
+func (fakeTickets) SubTasks(context.Context, string) ([]ticket.Ticket, error) { return nil, nil }

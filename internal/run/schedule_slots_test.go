@@ -119,3 +119,9 @@ func TestRunOnce_AScheduledItemTakesTheSlotFromALaterLabelledIssue(t *testing.T)
 		t.Errorf("run order (-want +got):\n%s", diff)
 	}
 }
+
+func (noIssues) CreateSubTask(context.Context, string, ticket.NewSubTask) (ticket.Ticket, error) {
+	return ticket.Ticket{}, ticket.ErrUnsupported
+}
+
+func (noIssues) SubTasks(context.Context, string) ([]ticket.Ticket, error) { return nil, nil }
