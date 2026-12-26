@@ -187,6 +187,11 @@ func isInside(path, folder string) bool {
 // copyDefinition copies the folders, regular files and in-folder links of dir into to, leaving out .git, which the
 // loader never reads. A link is kept so an edit through it changes the same file in the copy as in a pull request.
 func copyDefinition(dir, to string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
 	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -204,20 +209,21 @@ func copyDefinition(dir, to string) error {
 		case d.Type().IsRegular():
 			return copyFile(path, target)
 		case d.Type()&fs.ModeSymlink != 0:
-			return copyLocalLink(path, rel, target)
+			return copyLocalLink(root, rel, target)
 		default:
 			return nil
 		}
 	})
 }
 
-// copyLocalLink recreates the link at from as to when it is relative and stays inside the folder; it skips any other.
-func copyLocalLink(from, rel, to string) error {
-	link, err := os.Readlink(from)
+// copyLocalLink recreates the link at rel in root as to when root resolves it inside itself; it skips any other.
+// It asks root rather than cleaning the link's text, as a '..' after a linked folder leads up from the real folder.
+func copyLocalLink(root *os.Root, rel, to string) error {
+	link, err := root.Readlink(rel)
 	if err != nil {
 		return err
 	}
-	if filepath.IsAbs(link) || !filepath.IsLocal(filepath.Join(filepath.Dir(rel), link)) {
+	if _, err := root.Stat(rel); filepath.IsAbs(link) || err != nil && !isLookupFailure(err) {
 		return nil
 	}
 	return os.Symlink(link, to)

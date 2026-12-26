@@ -646,6 +646,32 @@ func TestEditFactory_SaveWritesThroughALinkThatStaysInTheFactory(t *testing.T) {
 	}
 }
 
+func TestEditFactory_SaveChecksAnEditThroughALinkWhoseDotDotsGoThroughALinkedFolder(t *testing.T) {
+	// Given the full example, a root link shortcut to its stations, and alias.txt linking via shortcut/../.. to review.md
+	f := newEditServer(t)
+	if err := os.Symlink(filepath.Join("factories", "full", "stations"), filepath.Join(f.dir, "shortcut")); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(f.dir, "factories", "full", "alias.txt")
+	if err := os.Symlink("../../shortcut/../../full/stations/review.md", alias); err != nil {
+		t.Fatal(err)
+	}
+	review := liveFile(t, f.dir, reviewPath)
+
+	// When saving an edit of alias.txt that sends review's pass to a missing station
+	code, answer := postEdit(t, f, "full", editJSON(t, editBody{Changes: []fileChange{
+		{Path: "factories/full/alias.txt", Content: reviewPassingTo(t, f, "missing")},
+	}}))
+
+	// Then it answers 422 and review.md is unchanged
+	if code != http.StatusUnprocessableEntity {
+		t.Errorf("POST edits = %d %q, want 422", code, answer)
+	}
+	if liveFile(t, f.dir, reviewPath) != review {
+		t.Error("review.md changed, want it unchanged")
+	}
+}
+
 func TestEditFactory_SaveRemovesTheDeletedFiles(t *testing.T) {
 	// Given a session and a copy of the full example
 	f := newEditServer(t)
