@@ -13,6 +13,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -61,76 +62,103 @@ type subissueInput struct {
 	BlockedBy   []int    `json:"blocked_by"`
 }
 
-// subIssueClient answers the GitHub client of the run's sub-issue tools, or the refusal when there is none or the
-// work item has no issue.
-func (s ToolSet) subIssueClient(tool string) (SubIssues, ToolResult, bool) {
-	if s.run.Issue == 0 {
-		return nil, noIssue, false
+// subTasks answers the run's tracker and the sub-tasks of the work item's ticket, or tool's refusal when there is no
+// tracker, the work item has no ticket or the sub-tasks cannot be read.
+func (s ToolSet) subTasks(ctx context.Context, tool string) (TicketTracker, []ticket.Ticket, ToolResult, bool) {
+	if s.run.TicketKey == "" {
+		return nil, nil, noIssue, false
 	}
-	if s.runner.SubIssues == nil {
-		return nil, refused(tool + " cannot reach GitHub: no GitHub client is set up."), false
+	if s.runner.Tickets == nil {
+		return nil, nil, refused(tool + " cannot reach GitHub: no GitHub client is set up."), false
 	}
-	return s.runner.SubIssues, ToolResult{}, true
+	subs, err := s.runner.Tickets.SubTasks(ctx, s.run.TicketKey)
+	if err != nil {
+		return nil, nil, refused(tool + " could not read GitHub: " + firstLine(err.Error(), err)), false
+	}
+	return s.runner.Tickets, subs, ToolResult{}, true
+}
+
+// subTask is the sub-task of subs numbered number, or tool's refusal when there is none.
+func (s ToolSet) subTask(subs []ticket.Ticket, number int) (ticket.Ticket, ToolResult, bool) {
+	i := slices.IndexFunc(subs, func(sub ticket.Ticket) bool { return keyNumber(sub.Key) == number })
+	if i < 0 {
+		return ticket.Ticket{}, refused(fmt.Sprintf("#%d is not a sub-issue of #%d.", number,
+			keyNumber(s.run.TicketKey))), false
+	}
+	return subs[i], ToolResult{}, true
+}
+
+// keyNumber is the number after the last # of a ticket key such as owner/repo#12, 0 when it has none.
+func keyNumber(key string) int {
+	n, err := strconv.Atoi(key[strings.LastIndexByte(key, '#')+1:])
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
 }
 
 func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
-	gh, refusal, ok := s.subIssueClient(createSubissueName)
-	if !ok {
-		return refusal, nil
+	if s.run.TicketKey == "" {
+		return noIssue, nil
 	}
 	in, problem := readSubissueInput(args)
 	if problem != "" {
 		return refused(problem), nil
 	}
-	subs, err := gh.ListSubIssues(ctx, s.run.Repo, s.run.Issue)
-	if err != nil {
-		return refused("create_subissue could not read GitHub: " + firstLine(err.Error(), err)), nil
+	tracker, subs, refusal, ok := s.subTasks(ctx, createSubissueName)
+	if !ok {
+		return refusal, nil
 	}
-	if i := slices.IndexFunc(subs, func(sub github.SubIssue) bool { return strings.TrimSpace(sub.Title) == in.Title }); i >= 0 {
+	if i := slices.IndexFunc(subs, func(sub ticket.Ticket) bool { return strings.TrimSpace(sub.Title) == in.Title }); i >= 0 {
 		return ToolResult{Text: fmt.Sprintf("#%d %s already exists as a sub-issue; it is not filed again.",
-			subs[i].Number, subs[i].Title)}, nil
+			keyNumber(subs[i].Key), subs[i].Title)}, nil
 	}
-	blockerIDs := make([]int64, 0, len(in.BlockedBy))
+	blockers := make([]string, 0, len(in.BlockedBy))
 	for _, n := range in.BlockedBy {
-		i := slices.IndexFunc(subs, func(sub github.SubIssue) bool { return sub.Number == n })
+		i := slices.IndexFunc(subs, func(sub ticket.Ticket) bool { return keyNumber(sub.Key) == n })
 		if i < 0 {
-			return refused(fmt.Sprintf("blocked_by #%d is not a sub-issue of #%d.", n, s.run.Issue)), nil
+			return refused(fmt.Sprintf("blocked_by #%d is not a sub-issue of #%d.", n, keyNumber(s.run.TicketKey))), nil
 		}
-		blockerIDs = append(blockerIDs, subs[i].ID)
+		blockers = append(blockers, subs[i].Key)
 	}
 	if len(subs) >= maxPlanTasks {
 		return refused(fmt.Sprintf("The plan already has %d tasks, the most a plan may have; finish with these.",
 			len(subs))), nil
 	}
-	created, err := gh.CreateIssue(ctx, s.run.Repo, in.Title, subissueBody(in))
-	if err != nil {
-		return refused("create_subissue could not create the issue: " + firstLine(err.Error(), err)), nil
-	}
+	created, err := tracker.CreateSubTask(ctx, s.run.TicketKey,
+		ticket.NewSubTask{Title: in.Title, Text: subissueBody(in), BlockedBy: blockers})
 	var blockerProblem string
-	for i, id := range blockerIDs {
-		if err := gh.AddBlockedBy(ctx, s.run.Repo, created.Number, id); err != nil && blockerProblem == "" {
-			blockerProblem = fmt.Sprintf("could not mark it blocked by #%d: %s", in.BlockedBy[i], firstLine(err.Error(), err))
-		}
+	var blockerErr *ticket.BlockerError
+	if errors.As(err, &blockerErr) {
+		blockerProblem = fmt.Sprintf("could not mark it blocked by #%d: %s", keyNumber(blockerErr.Blocker),
+			firstLine(blockerErr.Err.Error(), blockerErr.Err))
+		err = nil
 	}
-	if err := gh.AddSubIssue(ctx, s.run.Repo, s.run.Issue, created.ID); err != nil {
+	switch {
+	case errors.Is(err, ticket.ErrUnsupported):
+		return refused("This work item's tracker cannot create sub-tasks; build the work without them."), nil
+	case err != nil && created.Key == "":
+		return refused("create_subissue could not create the issue: " + firstLine(err.Error(), err)), nil
+	case err != nil:
 		return refused(fmt.Sprintf("create_subissue created #%d but could not add it as a sub-issue of #%d: %s",
-			created.Number, s.run.Issue, firstLine(err.Error(), err))), nil
+			keyNumber(created.Key), keyNumber(s.run.TicketKey), firstLine(err.Error(), err))), nil
 	}
+	number := keyNumber(created.Key)
 	at := s.runner.now()
 	entry, err := NewEntry(KindSubissue, SubissueData{
-		Action: SubissuePlanned, Number: created.Number, Title: in.Title, At: formatTime(at),
+		Action: SubissuePlanned, Number: number, Title: in.Title, At: formatTime(at),
 	}, at)
 	if err != nil {
-		return ToolResult{}, fmt.Errorf("record sub-issue #%d of run %d: %w", created.Number, s.run.ID, err)
+		return ToolResult{}, fmt.Errorf("record sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
 	ref := workitem.Ref(s.run.Letter, s.run.Number)
 	if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, s.run.spawnAgent()); err != nil {
-		return ToolResult{}, fmt.Errorf("record sub-issue #%d of run %d: %w", created.Number, s.run.ID, err)
+		return ToolResult{}, fmt.Errorf("record sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
 	if blockerProblem != "" {
-		return refused(fmt.Sprintf("Created sub-issue #%d: %s, but %s", created.Number, in.Title, blockerProblem)), nil
+		return refused(fmt.Sprintf("Created sub-issue #%d: %s, but %s", number, in.Title, blockerProblem)), nil
 	}
-	return ToolResult{Text: fmt.Sprintf("Created sub-issue #%d: %s", created.Number, in.Title)}, nil
+	return ToolResult{Text: fmt.Sprintf("Created sub-issue #%d: %s", number, in.Title)}, nil
 }
 
 const (
@@ -257,15 +285,15 @@ func subissueBody(in subissueInput) string {
 // needsSubIssue is why a finish at a station listing create_subissue is refused: the work item's issue has no
 // sub-issue yet. A work item without an issue can file none, so it is not held back.
 func (s ToolSet) needsSubIssue(ctx context.Context) string {
-	if s.run.Issue == 0 ||
+	if s.run.TicketKey == "" ||
 		!slices.ContainsFunc(s.station.Tools, func(t definition.Tool) bool { return t.Name == createSubissueName }) {
 		return ""
 	}
 	const refusal = "this station needs at least one sub-issue before finish: call create_subissue"
-	if s.runner.SubIssues == nil {
+	if s.runner.Tickets == nil {
 		return refusal + "; no GitHub client is set up to check"
 	}
-	subs, err := s.runner.SubIssues.ListSubIssues(ctx, s.run.Repo, s.run.Issue)
+	subs, err := s.runner.Tickets.SubTasks(ctx, s.run.TicketKey)
 	if err != nil {
 		return refusal + "; could not read GitHub: " + firstLine(err.Error(), err)
 	}
@@ -304,13 +332,9 @@ func callListSubissues(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	if !noArguments(args) {
 		return refused(listSubissuesName + " takes no arguments."), nil
 	}
-	gh, refusal, ok := s.subIssueClient(listSubissuesName)
+	_, subs, refusal, ok := s.subTasks(ctx, listSubissuesName)
 	if !ok {
 		return refusal, nil
-	}
-	subs, err := gh.ListSubIssues(ctx, s.run.Repo, s.run.Issue)
-	if err != nil {
-		return refused(listSubissuesName + " could not read GitHub: " + firstLine(err.Error(), err)), nil
 	}
 	if len(subs) == 0 {
 		return ToolResult{Text: "This ticket has no sub-issues: build the work yourself."}, nil
@@ -322,7 +346,7 @@ func callListSubissues(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	doneLabel := s.subissueDoneLabel()
 	lines := make([]string, 0, len(subs))
 	for _, sub := range subs {
-		lines = append(lines, fmt.Sprintf("#%d [%s] %s", sub.Number, progressOf(sub, doneLabel, merged),
+		lines = append(lines, fmt.Sprintf("#%d [%s] %s", keyNumber(sub.Key), progressOf(sub, doneLabel, merged),
 			tagEscaper.Replace(sub.Title)))
 	}
 	return ToolResult{Text: strings.Join(lines, "\n")}, nil
@@ -330,11 +354,11 @@ func callListSubissues(ctx context.Context, s ToolSet, args json.RawMessage) (To
 
 // progressOf is sub's progress, merged, skipped or todo, given the factory's done label and the sub-issue numbers that
 // commits of the work item's branch name.
-func progressOf(sub github.SubIssue, doneLabel string, merged map[int]bool) string {
+func progressOf(sub ticket.Ticket, doneLabel string, merged map[int]bool) string {
 	switch {
-	case slices.Contains(sub.Labels, doneLabel) || merged[sub.Number]:
+	case slices.Contains(sub.Labels, doneLabel) || merged[keyNumber(sub.Key)]:
 		return progressMerged
-	case sub.State == "closed":
+	case sub.State == ticket.Done:
 		return progressSkipped
 	default:
 		return progressTodo
@@ -409,59 +433,55 @@ func callStartSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	if in.Number <= 0 {
 		return refused("number must be the number of a sub-issue, as list_subissues shows it."), nil
 	}
-	gh, refusal, ok := s.subIssueClient(startSubissueName)
+	_, subs, refusal, ok := s.subTasks(ctx, startSubissueName)
 	if !ok {
 		return refusal, nil
 	}
-	subs, err := gh.ListSubIssues(ctx, s.run.Repo, s.run.Issue)
-	if err != nil {
-		return refused(startSubissueName + " could not read GitHub: " + firstLine(err.Error(), err)), nil
+	sub, refusal, ok := s.subTask(subs, in.Number)
+	if !ok {
+		return refusal, nil
 	}
-	i := slices.IndexFunc(subs, func(sub github.SubIssue) bool { return sub.Number == in.Number })
-	if i < 0 {
-		return refused(fmt.Sprintf("#%d is not a sub-issue of #%d.", in.Number, s.run.Issue)), nil
-	}
-	sub := subs[i]
+	number := keyNumber(sub.Key)
 	merged, err := s.mergedSubtasks(ctx)
 	if err != nil {
 		return refused(startSubissueName + " could not read the work item's branch: " + firstLine(err.Error(), err)), nil
 	}
 	switch progressOf(sub, s.subissueDoneLabel(), merged) {
 	case progressMerged:
-		return ToolResult{Text: fmt.Sprintf("#%d is already merged; nothing to build.", sub.Number)}, nil
+		return ToolResult{Text: fmt.Sprintf("#%d is already merged; nothing to build.", number)}, nil
 	case progressSkipped:
 		return refused(fmt.Sprintf("#%d is skipped: it is closed without being merged, so it is not built.",
-			sub.Number)), nil
+			number)), nil
 	}
 	at := s.runner.now()
 	entry, err := NewEntry(KindSubissue, SubissueData{
-		Action: SubissueStarted, Number: sub.Number, Title: sub.Title, At: formatTime(at),
+		Action: SubissueStarted, Number: number, Title: sub.Title, At: formatTime(at),
 	}, at)
 	if err != nil {
-		return ToolResult{}, fmt.Errorf("record start of sub-issue #%d of run %d: %w", sub.Number, s.run.ID, err)
+		return ToolResult{}, fmt.Errorf("record start of sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
 	ref := workitem.Ref(s.run.Letter, s.run.Number)
 	if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, s.run.spawnAgent()); err != nil {
-		return ToolResult{}, fmt.Errorf("record start of sub-issue #%d of run %d: %w", sub.Number, s.run.ID, err)
+		return ToolResult{}, fmt.Errorf("record start of sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
 	return ToolResult{Text: fmt.Sprintf("<subissue>\n#%d %s\n\n%s\n</subissue>\n\n"+
 		"Spawn the implement station with this sub-issue as its message (spawn), then wait for it (wait), then call "+
 		"merge_subissue with number %d and the spawn's branch.",
-		sub.Number, tagEscaper.Replace(sub.Title), tagEscaper.Replace(strings.TrimSpace(sub.Body)), sub.Number)}, nil
+		number, tagEscaper.Replace(sub.Title), tagEscaper.Replace(strings.TrimSpace(sub.Text)), number)}, nil
 }
 
 // needsSubIssuesDone is why a finish at a station listing start_subissue is refused: a sub-issue of the work item's
 // issue is still todo. A work item without an issue, or an issue without sub-issues, is not held back.
 func (s ToolSet) needsSubIssuesDone(ctx context.Context) string {
-	if s.run.Issue == 0 ||
+	if s.run.TicketKey == "" ||
 		!slices.ContainsFunc(s.station.Tools, func(t definition.Tool) bool { return t.Name == startSubissueName }) {
 		return ""
 	}
 	const refusal = "this station needs every sub-issue merged or skipped before finish"
-	if s.runner.SubIssues == nil {
+	if s.runner.Tickets == nil {
 		return refusal + "; no GitHub client is set up to check"
 	}
-	subs, err := s.runner.SubIssues.ListSubIssues(ctx, s.run.Repo, s.run.Issue)
+	subs, err := s.runner.Tickets.SubTasks(ctx, s.run.TicketKey)
 	if err != nil {
 		return refusal + "; could not read GitHub: " + firstLine(err.Error(), err)
 	}
@@ -476,7 +496,7 @@ func (s ToolSet) needsSubIssuesDone(ctx context.Context) string {
 	var todo []string
 	for _, sub := range subs {
 		if progressOf(sub, doneLabel, merged) == progressTodo {
-			todo = append(todo, "#"+strconv.Itoa(sub.Number))
+			todo = append(todo, "#"+strconv.Itoa(keyNumber(sub.Key)))
 		}
 	}
 	if len(todo) == 0 {
@@ -521,19 +541,15 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	if in.Branch == "" {
 		return refused("branch must be the branch the spawn's result names."), nil
 	}
-	gh, refusal, ok := s.subIssueClient(mergeSubissueName)
+	_, subs, refusal, ok := s.subTasks(ctx, mergeSubissueName)
 	if !ok {
 		return refusal, nil
 	}
-	subs, err := gh.ListSubIssues(ctx, s.run.Repo, s.run.Issue)
-	if err != nil {
-		return refused(mergeSubissueName + " could not read GitHub: " + firstLine(err.Error(), err)), nil
+	sub, refusal, ok := s.subTask(subs, in.Number)
+	if !ok {
+		return refusal, nil
 	}
-	i := slices.IndexFunc(subs, func(sub github.SubIssue) bool { return sub.Number == in.Number })
-	if i < 0 {
-		return refused(fmt.Sprintf("#%d is not a sub-issue of #%d.", in.Number, s.run.Issue)), nil
-	}
-	sub := subs[i]
+	number := keyNumber(sub.Key)
 	merged, err := s.mergedSubtasks(ctx)
 	if err != nil {
 		return refused(mergeSubissueName + " could not read the work item's branch: " + firstLine(err.Error(), err)), nil
@@ -541,11 +557,11 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	doneLabel := s.subissueDoneLabel()
 	switch progressOf(sub, doneLabel, merged) {
 	case progressSkipped:
-		return refused(fmt.Sprintf("#%d was skipped, which is final; it cannot be merged.", sub.Number)), nil
+		return refused(fmt.Sprintf("#%d was skipped, which is final; it cannot be merged.", number)), nil
 	case progressMerged:
-		text := fmt.Sprintf("#%d is already merged; nothing more to merge.", sub.Number)
+		text := fmt.Sprintf("#%d is already merged; nothing more to merge.", number)
 		if !slices.Contains(sub.Labels, doneLabel) {
-			text += s.addDoneLabel(ctx, sub.Number, doneLabel)
+			text += s.addDoneLabel(ctx, number, doneLabel)
 		}
 		return ToolResult{Text: text}, nil
 	}
@@ -565,25 +581,25 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	res, err := s.runner.mergeSubtask(ctx, clone.Path, s.runner.worktreePath(ref, spawn.RunID), worktree, spawn.Branch,
 		sub)
 	if err != nil {
-		return refused(fmt.Sprintf("Could not merge %s for #%d: %s", spawn.Branch, sub.Number, err)), nil
+		return refused(fmt.Sprintf("Could not merge %s for #%d: %s", spawn.Branch, number, err)), nil
 	}
 	if res.nothingNew {
 		return refused(fmt.Sprintf("%s holds nothing that is not already on the work item's branch, so #%d is not "+
-			"merged. Spawn implement for it again, or skip it.", spawn.Branch, sub.Number)), nil
+			"merged. Spawn implement for it again, or skip it.", spawn.Branch, number)), nil
 	}
 	if res.conflict != "" {
 		if err := s.recordSubissue(ctx, SubissueFailed, sub); err != nil {
 			return ToolResult{}, err
 		}
 		return refused(fmt.Sprintf("Could not merge %s for #%d, so the merge was aborted and your worktree "+
-			"is as it was. Git said:\n%s", spawn.Branch, sub.Number, res.conflict)), nil
+			"is as it was. Git said:\n%s", spawn.Branch, number, res.conflict)), nil
 	}
-	labelProblem := s.addDoneLabel(ctx, sub.Number, doneLabel)
+	labelProblem := s.addDoneLabel(ctx, number, doneLabel)
 	if err := s.recordSubissue(ctx, SubissueMerged, sub); err != nil {
 		return ToolResult{}, err
 	}
 	return ToolResult{Text: fmt.Sprintf("Merged %s as %s: sub-issue #%d %s is done.%s", spawn.Branch, res.commit,
-		sub.Number, tagEscaper.Replace(sub.Title), labelProblem)}, nil
+		number, tagEscaper.Replace(sub.Title), labelProblem)}, nil
 }
 
 // ownEndedSpawn is the latest spawn of the run's agent on branch, or why it is refused: no spawn of the agent works on
@@ -623,16 +639,17 @@ func (s ToolSet) addDoneLabel(ctx context.Context, number int, label string) str
 	return ""
 }
 
-func (s ToolSet) recordSubissue(ctx context.Context, action string, sub github.SubIssue) error {
+func (s ToolSet) recordSubissue(ctx context.Context, action string, sub ticket.Ticket) error {
+	number := keyNumber(sub.Key)
 	at := s.runner.now()
 	entry, err := NewEntry(KindSubissue, SubissueData{
-		Action: action, Number: sub.Number, Title: sub.Title, At: formatTime(at),
+		Action: action, Number: number, Title: sub.Title, At: formatTime(at),
 	}, at)
 	if err == nil {
 		err = s.runner.addRunEntry(ctx, s.run.ID, workitem.Ref(s.run.Letter, s.run.Number), entry, s.run.spawnAgent())
 	}
 	if err != nil {
-		return fmt.Errorf("record %s sub-issue #%d of run %d: %w", action, sub.Number, s.run.ID, err)
+		return fmt.Errorf("record %s sub-issue #%d of run %d: %w", action, number, s.run.ID, err)
 	}
 	return nil
 }
@@ -648,15 +665,16 @@ type subtaskMerge struct {
 // removes that worktree, then merges branch into worktree without fast-forward, the merge commit carrying the
 // trailer Subtask: #<n> of sub. A merge that fails is aborted, leaving worktree's HEAD and status as they were. The
 // git calls hold the clone's lock, as they move refs of the clone.
-func (r *Runner) mergeSubtask(ctx context.Context, clone, spawnWorktree, worktree, branch string, sub github.SubIssue) (
+func (r *Runner) mergeSubtask(ctx context.Context, clone, spawnWorktree, worktree, branch string, sub ticket.Ticket) (
 	subtaskMerge, error,
 ) {
+	number := keyNumber(sub.Key)
 	unlock, err := lockClone(ctx, clone)
 	if err != nil {
 		return subtaskMerge{}, err
 	}
 	defer unlock()
-	trailer := fmt.Sprintf("Subtask: #%d", sub.Number)
+	trailer := fmt.Sprintf("Subtask: #%d", number)
 	if _, err := os.Stat(spawnWorktree); err == nil {
 		changed, err := hasChanges(ctx, spawnWorktree)
 		if err != nil {
@@ -666,7 +684,7 @@ func (r *Runner) mergeSubtask(ctx context.Context, clone, spawnWorktree, worktre
 			if out, err := git(ctx, spawnWorktree, "add", "-A"); err != nil {
 				return subtaskMerge{}, errors.New(firstLine(out, err))
 			}
-			msg := fmt.Sprintf("Commit the work left uncommitted for #%d", sub.Number)
+			msg := fmt.Sprintf("Commit the work left uncommitted for #%d", number)
 			if out, err := git(ctx, spawnWorktree, "commit", "--quiet", "-m", msg, "-m", trailer); err != nil {
 				return subtaskMerge{}, errors.New(firstLine(out, err))
 			}
@@ -681,7 +699,7 @@ func (r *Runner) mergeSubtask(ctx context.Context, clone, spawnWorktree, worktre
 	if err != nil {
 		return subtaskMerge{}, errors.New(firstLine(before, err))
 	}
-	msg := fmt.Sprintf("Merge #%d: %s", sub.Number, strings.TrimSpace(sub.Title))
+	msg := fmt.Sprintf("Merge #%d: %s", number, strings.TrimSpace(sub.Title))
 	out, err := git(ctx, worktree, "merge", "--no-ff", "--no-edit", "-m", msg, "-m", trailer, "refs/heads/"+branch)
 	if err != nil {
 		return subtaskMerge{conflict: r.abortMerge(ctx, worktree, before, out)}, nil
@@ -756,43 +774,42 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	if in.Reason == "" {
 		return refused("reason must say why the sub-issue need not be built."), nil
 	}
-	gh, refusal, ok := s.subIssueClient(skipSubissueName)
+	if s.run.TicketKey != "" && s.runner.SubIssues == nil {
+		return refused(skipSubissueName + " cannot reach GitHub: no GitHub client is set up."), nil
+	}
+	tracker, subs, refusal, ok := s.subTasks(ctx, skipSubissueName)
 	if !ok {
 		return refusal, nil
 	}
-	subs, err := gh.ListSubIssues(ctx, s.run.Repo, s.run.Issue)
-	if err != nil {
-		return refused(skipSubissueName + " could not read GitHub: " + firstLine(err.Error(), err)), nil
+	sub, refusal, ok := s.subTask(subs, in.Number)
+	if !ok {
+		return refusal, nil
 	}
-	i := slices.IndexFunc(subs, func(sub github.SubIssue) bool { return sub.Number == in.Number })
-	if i < 0 {
-		return refused(fmt.Sprintf("#%d is not a sub-issue of #%d.", in.Number, s.run.Issue)), nil
-	}
-	sub := subs[i]
+	number := keyNumber(sub.Key)
 	merged, err := s.mergedSubtasks(ctx)
 	if err != nil {
 		return refused(skipSubissueName + " could not read the work item's branch: " + firstLine(err.Error(), err)), nil
 	}
 	switch progressOf(sub, s.subissueDoneLabel(), merged) {
 	case progressMerged:
-		return refused(fmt.Sprintf("#%d is already merged, so it cannot be skipped.", sub.Number)), nil
+		return refused(fmt.Sprintf("#%d is already merged, so it cannot be skipped.", number)), nil
 	case progressSkipped:
-		return ToolResult{Text: fmt.Sprintf("#%d is already skipped; nothing more to do.", sub.Number)}, nil
+		return ToolResult{Text: fmt.Sprintf("#%d is already skipped; nothing more to do.", number)}, nil
 	}
 	marker, err := github.CommentMarker("skip", workitem.Ref(s.run.Letter, s.run.Number))
 	if err != nil {
-		return ToolResult{}, fmt.Errorf("skip sub-issue #%d of run %d: %w", sub.Number, s.run.ID, err)
+		return ToolResult{}, fmt.Errorf("skip sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
-	if err := gh.CreateComment(ctx, s.run.Repo, sub.Number, "Skipped: "+in.Reason+"\n\n"+marker); err != nil {
-		return refused(fmt.Sprintf("Could not comment on #%d: %s", sub.Number, firstLine(err.Error(), err))), nil
+	if err := s.runner.SubIssues.CreateComment(ctx, s.run.Repo, number, "Skipped: "+in.Reason+"\n\n"+marker); err != nil {
+		return refused(fmt.Sprintf("Could not comment on #%d: %s", number, firstLine(err.Error(), err))), nil
 	}
-	if err := gh.CloseIssue(ctx, s.run.Repo, sub.Number, "not_planned"); err != nil {
-		return refused(fmt.Sprintf("Commented on #%d but could not close it: %s", sub.Number,
+	if err := tracker.SetState(ctx, sub.Key, ticket.StateChange{State: ticket.Done, Reason: ticket.NotPlanned}); err != nil {
+		return refused(fmt.Sprintf("Commented on #%d but could not close it: %s", number,
 			firstLine(err.Error(), err))), nil
 	}
 	if err := s.recordSubissue(ctx, SubissueSkipped, sub); err != nil {
 		return ToolResult{}, err
 	}
-	return ToolResult{Text: fmt.Sprintf("Skipped sub-issue #%d %s: it is closed as not planned.", sub.Number,
+	return ToolResult{Text: fmt.Sprintf("Skipped sub-issue #%d %s: it is closed as not planned.", number,
 		tagEscaper.Replace(sub.Title))}, nil
 }

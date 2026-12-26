@@ -68,6 +68,7 @@ func (r *Runner) waitStationExitAllows(ctx context.Context, w Wait) bool {
 	s := ToolSet{run: StationRun{
 		RunningRun: RunningRun{ID: w.RunID, Letter: w.Item.Letter, Number: w.Item.Number, Repo: w.Item.Repo},
 		Factory:    w.Item.Factory, Station: w.Item.Station, RunStation: w.Item.Station, Issue: github.IssueNumber(w.Item.Ticket),
+		TicketKey: ticketKey(w.Item.Ticket),
 	}, station: st, runner: r}
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR)
 	pr, err := s.workItemPR(ctx, requires)

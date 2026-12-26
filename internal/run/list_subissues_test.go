@@ -21,7 +21,8 @@ func buildFixture(t *testing.T, gh *subIssuesGitHub, doneLabel string) fixture {
 	}
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
-	f.runner.SubIssues = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	f.runner.SubIssues, f.runner.Tickets = client, newSubTaskTracker(client)
 	return f
 }
 

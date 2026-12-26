@@ -22,6 +22,7 @@ func (r *Runner) moveToolSet(w workitem.WorkItem, runID int64) ToolSet {
 	return ToolSet{run: StationRun{
 		RunningRun: RunningRun{ID: runID, Letter: w.Letter, Number: w.Number, Repo: w.Repo},
 		Factory:    w.Factory, Station: w.Station, RunStation: w.Station, Issue: github.IssueNumber(w.Ticket),
+		TicketKey: ticketKey(w.Ticket),
 	}, station: st, runner: r}
 }
 
