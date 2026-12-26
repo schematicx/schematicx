@@ -83,6 +83,9 @@ func (e *Editor) Check(key string, edit Edit) ([]EditProblem, error) {
 	if err := apply(temp, edit); err != nil {
 		return nil, fmt.Errorf("check edit of factory %s: %w", key, err)
 	}
+	if err := dropEscapingLinks(temp); err != nil {
+		return nil, fmt.Errorf("check edit of factory %s: %w", key, err)
+	}
 	def, err := definition.Read(temp)
 	var problems definition.ProblemErrors
 	switch {
@@ -227,6 +230,29 @@ func copyLocalLink(root *os.Root, rel, to string) error {
 		return nil
 	}
 	return os.Symlink(link, to)
+}
+
+// dropEscapingLinks removes each link in dir that leads out of it, as a folder an edit made can turn a dangling link
+// that stayed inside into one that leaves, and the loader that reads dir next is not confined to it.
+func dropEscapingLinks(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.Type()&fs.ModeSymlink == 0 {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		if _, err := root.Stat(rel); err != nil && !isLookupFailure(err) {
+			return root.Remove(rel)
+		}
+		return nil
+	})
 }
 
 func copyFile(from, to string) error {

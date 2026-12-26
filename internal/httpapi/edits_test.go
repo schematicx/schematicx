@@ -672,6 +672,28 @@ func TestEditFactory_SaveChecksAnEditThroughALinkWhoseDotDotsGoThroughALinkedFol
 	}
 }
 
+func TestEditFactory_DryRunDoesNotReadOutsideTheCopyThroughALinkTheEditMakesLeadOut(t *testing.T) {
+	// Given a station file beside the copy, and a dangling station link that leads to it once factories/full/new exists
+	f := newEditServer(t)
+	if err := os.WriteFile(filepath.Join(f.tempRoot, "outside.md"), []byte("not a station\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	escape := filepath.Join(f.dir, "factories", "full", "stations", "escape.md")
+	if err := os.Symlink("../new/../../../../outside.md", escape); err != nil {
+		t.Fatal(err)
+	}
+
+	// When dry-running an edit that adds factories/full/new/notes.txt
+	code, answer := postEdit(t, f, "full", editJSON(t, editBody{DryRun: true, Changes: []fileChange{{
+		Path: "factories/full/new/notes.txt", Content: "notes\n",
+	}}}))
+
+	// Then it answers 200 with no problems, as the check never reads the file outside its copy
+	if code != http.StatusOK || answer != `{"key":"full","problems":[]}` {
+		t.Errorf("POST edits = %d %q, want 200 with no problems", code, answer)
+	}
+}
+
 func TestEditFactory_SaveRemovesTheDeletedFiles(t *testing.T) {
 	// Given a session and a copy of the full example
 	f := newEditServer(t)
