@@ -71,13 +71,20 @@ function homeWithMergedWorkItem(binary, clone) {
   const db = new DatabaseSync(path.join(home, "schematicx.db"));
   try {
     const now = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+    const ticket = db
+      .prepare(
+        `INSERT INTO tickets (tracker, key, tracker_id, url, title, text, author, created_at, state)
+         VALUES ('github', 'acme/widgets#3', '', 'https://github.com/acme/widgets/issues/3', 'Add x', '', 'octo', ?,
+           'done')`,
+      )
+      .run(now);
     const { lastInsertRowid } = db
       .prepare(
-        `INSERT INTO work_items (factory, letter, number, repo, issue_number, title, body, author, issue_created_at,
-           station, created_at, ended, pr_number)
-         VALUES ('minimal', 'M', 1, 'acme/widgets', 3, 'Add x', '', 'octo', ?, 'answer', ?, 1, 7)`,
+        `INSERT INTO work_items (factory, letter, number, repo, ticket_id, title, body, station, created_at, ended,
+           pr_number)
+         VALUES ('minimal', 'M', 1, 'acme/widgets', ?, 'Add x', '', 'answer', ?, 1, 7)`,
       )
-      .run(now, now);
+      .run(ticket.lastInsertRowid, now);
     db.prepare("INSERT INTO letter_counters (letter, last_number) VALUES ('M', 1)").run();
     db.prepare(
       `INSERT INTO runs (work_item_id, status, started_at, ended_at, station, input_tokens, output_tokens)
