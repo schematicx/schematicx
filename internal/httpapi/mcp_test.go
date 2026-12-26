@@ -142,6 +142,8 @@ func callTool(t *testing.T, f fixture, params string) callResult {
 }
 
 func TestMCP_InitializeAnswersTheServerInfoAndTheToolsCapability(t *testing.T) {
+	t.Parallel()
+
 	// Given a running run with an MCP token
 	f := newMCPServer(t)
 
@@ -172,6 +174,8 @@ func TestMCP_InitializeAnswersTheServerInfoAndTheToolsCapability(t *testing.T) {
 }
 
 func TestMCP_PingAnswersAnEmptyObject(t *testing.T) {
+	t.Parallel()
+
 	// Given a running run with an MCP token
 	f := newMCPServer(t)
 
@@ -185,6 +189,8 @@ func TestMCP_PingAnswersAnEmptyObject(t *testing.T) {
 }
 
 func TestMCP_ToolsListAnswersReportAndFinishWithTheirSchemas(t *testing.T) {
+	t.Parallel()
+
 	// Given a running run with an MCP token at a station whose only listed tool is Edit
 	f := newMCPServer(t)
 
@@ -220,6 +226,8 @@ func TestMCP_ToolsListAnswersReportAndFinishWithTheirSchemas(t *testing.T) {
 }
 
 func TestMCP_ToolsListOffersFetchDesignAtAStationThatListsIt(t *testing.T) {
+	t.Parallel()
+
 	// Given a running run with an MCP token at a station that lists Edit and fetch_design
 	f := newMCPServer(t)
 	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{{Name: "Edit"}, {Name: "fetch_design"}}
@@ -246,6 +254,8 @@ func TestMCP_ToolsListOffersFetchDesignAtAStationThatListsIt(t *testing.T) {
 }
 
 func TestMCP_ReportWithASentenceAnswersANonErrorResult(t *testing.T) {
+	t.Parallel()
+
 	// Given a running run with an MCP token
 	f := newMCPServer(t)
 
@@ -259,8 +269,11 @@ func TestMCP_ReportWithASentenceAnswersANonErrorResult(t *testing.T) {
 }
 
 func TestMCP_ReportWithoutAProgressSentenceAnswersAnErrorResult(t *testing.T) {
+	t.Parallel()
 	for _, args := range []string{`{"progress":""}`, `{"progress":"   "}`, `{}`} {
 		t.Run(args, func(t *testing.T) {
+			t.Parallel()
+
 			// Given a running run with an MCP token
 			f := newMCPServer(t)
 
@@ -276,6 +289,8 @@ func TestMCP_ReportWithoutAProgressSentenceAnswersAnErrorResult(t *testing.T) {
 }
 
 func TestMCP_CallingAToolTheStationDoesNotOfferAnswersAnErrorResultNamingIt(t *testing.T) {
+	t.Parallel()
+
 	// Given a running run with an MCP token
 	f := newMCPServer(t)
 
@@ -289,6 +304,7 @@ func TestMCP_CallingAToolTheStationDoesNotOfferAnswersAnErrorResultNamingIt(t *t
 }
 
 func TestMCP_AnswersJSONRPCErrorsForMalformedMessages(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		body string
@@ -301,6 +317,8 @@ func TestMCP_AnswersJSONRPCErrorsForMalformedMessages(t *testing.T) {
 		{"an unknown method", `{"jsonrpc":"2.0","id":1,"method":"foo"}`, -32601},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given a running run with an MCP token
 			f := newMCPServer(t)
 
@@ -316,6 +334,8 @@ func TestMCP_AnswersJSONRPCErrorsForMalformedMessages(t *testing.T) {
 }
 
 func TestMCP_ANotificationAnswers202WithAnEmptyBody(t *testing.T) {
+	t.Parallel()
+
 	// Given a running run with an MCP token
 	f := newMCPServer(t)
 
@@ -329,6 +349,8 @@ func TestMCP_ANotificationAnswers202WithAnEmptyBody(t *testing.T) {
 }
 
 func TestMCP_RefusesABodyOver100000Characters(t *testing.T) {
+	t.Parallel()
+
 	// Given a running run with an MCP token
 	f := newMCPServer(t)
 
@@ -344,6 +366,8 @@ func TestMCP_RefusesABodyOver100000Characters(t *testing.T) {
 }
 
 func TestMCP_AcceptsABodyOf100000CharactersThatTakeMoreBytes(t *testing.T) {
+	t.Parallel()
+
 	// Given a running run with an MCP token
 	f := newMCPServer(t)
 
@@ -358,6 +382,8 @@ func TestMCP_AcceptsABodyOf100000CharactersThatTakeMoreBytes(t *testing.T) {
 }
 
 func TestMCP_GetAnswers405AllowingPost(t *testing.T) {
+	t.Parallel()
+
 	// Given a running run with an MCP token
 	f := newMCPServer(t)
 
@@ -371,6 +397,8 @@ func TestMCP_GetAnswers405AllowingPost(t *testing.T) {
 }
 
 func TestMCP_AnswersNotFoundForATokenWithoutARunningRun(t *testing.T) {
+	t.Parallel()
+
 	// Given a running run with an MCP token, and a second work item whose run has ended with its own token
 	f := newMCPServer(t)
 	insertWorkItem(t, f.store, workitem.WorkItem{
@@ -400,6 +428,8 @@ func TestMCP_AnswersNotFoundForATokenWithoutARunningRun(t *testing.T) {
 		{"the stored hash instead of the token", hex.EncodeToString(sum[:])},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			// When pinging with the token
 			r := postMCPAs(t, f, http.MethodPost, "", tc.token, ping)
 
@@ -412,6 +442,8 @@ func TestMCP_AnswersNotFoundForATokenWithoutARunningRun(t *testing.T) {
 }
 
 func TestMCP_RefusesAForeignHostWith403(t *testing.T) {
+	t.Parallel()
+
 	// Given a running run with an MCP token
 	f := newMCPServer(t)
 
@@ -425,6 +457,7 @@ func TestMCP_RefusesAForeignHostWith403(t *testing.T) {
 }
 
 func TestMCP_ToolsListOffersCommentPROnlyAtAStationThatListsIt(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		tools []definition.Tool
@@ -438,6 +471,8 @@ func TestMCP_ToolsListOffersCommentPROnlyAtAStationThatListsIt(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given a running run at a station with the case's tools
 			f := newMCPServer(t)
 			f.runner.Definition.Current().Factories[0].Stations[0].Tools = tt.tools
@@ -487,6 +522,8 @@ func listedTools(c oauthClient, bearer string) []string {
 }
 
 func TestFactoryMCP_PausesTheRunnerForAConnectionGivenPause(t *testing.T) {
+	t.Parallel()
+
 	// Given a connection named "My laptop" given pause
 	c := newOAuthServer(t)
 	token := c.connectWith([]string{"pause"})
@@ -510,6 +547,8 @@ func TestFactoryMCP_PausesTheRunnerForAConnectionGivenPause(t *testing.T) {
 }
 
 func TestFactoryMCP_RefusesPauseToAConnectionNotGivenIt(t *testing.T) {
+	t.Parallel()
+
 	// Given a connection given only retry
 	c := newOAuthServer(t)
 	token := c.connectWith([]string{"retry"})

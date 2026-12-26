@@ -218,6 +218,8 @@ func getContentType(t *testing.T, f fixture, path string) (int, string) {
 }
 
 func TestRouter_ServesTheClientIndexAtTheRoot(t *testing.T) {
+	t.Parallel()
+
 	// Given the router
 	server := newServer(t)
 
@@ -236,6 +238,8 @@ func TestRouter_ServesTheClientIndexAtTheRoot(t *testing.T) {
 var assetRef = regexp.MustCompile(`(?:src|href)="(/assets/[^"]+)"`)
 
 func TestRouter_ServesAnAssetTheIndexReferences(t *testing.T) {
+	t.Parallel()
+
 	// Given the router and an asset path named in the index
 	server := newServer(t)
 	_, index := get(t, server, "/")
@@ -274,6 +278,8 @@ func iconHrefs(html string) []string {
 }
 
 func TestRouter_ServesEachIconTheIndexLinksWithoutASession(t *testing.T) {
+	t.Parallel()
+
 	// Given the router, no session cookie, and the icons the index links
 	server := newServer(t)
 	_, index := get(t, server, "/")
@@ -286,6 +292,8 @@ func TestRouter_ServesEachIconTheIndexLinksWithoutASession(t *testing.T) {
 
 	for _, href := range hrefs {
 		t.Run(href, func(t *testing.T) {
+			t.Parallel()
+
 			// When getting the icon
 			code, got := getContentType(t, server, href)
 
@@ -301,6 +309,8 @@ func TestRouter_ServesEachIconTheIndexLinksWithoutASession(t *testing.T) {
 }
 
 func TestRouter_AnswersNotFoundForAMissingIconWithoutASession(t *testing.T) {
+	t.Parallel()
+
 	// Given the router and no session cookie
 	server := newServer(t)
 
@@ -314,6 +324,8 @@ func TestRouter_AnswersNotFoundForAMissingIconWithoutASession(t *testing.T) {
 }
 
 func TestSignIn_RightTokenSetsAStrictHTTPOnlyCookieThatOpensTheSession(t *testing.T) {
+	t.Parallel()
+
 	// Given the router with an access token
 	f := newServer(t)
 
@@ -345,12 +357,15 @@ func TestSignIn_RightTokenSetsAStrictHTTPOnlyCookieThatOpensTheSession(t *testin
 }
 
 func TestSignIn_RefusesWithoutACookie(t *testing.T) {
+	t.Parallel()
 	for name, body := range map[string]string{
 		"wrong token":    `{"token":"not-the-token"}`,
 		"malformed body": `{"token":`,
 		"empty body":     ``,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given the router with an access token
 			f := newServer(t)
 
@@ -369,6 +384,8 @@ func TestSignIn_RefusesWithoutACookie(t *testing.T) {
 }
 
 func TestSignIn_StoresTheSessionIDOnlyAsItsSHA256(t *testing.T) {
+	t.Parallel()
+
 	// Given the router with an access token
 	f := newServer(t)
 
@@ -386,6 +403,7 @@ func TestSignIn_StoresTheSessionIDOnlyAsItsSHA256(t *testing.T) {
 }
 
 func TestSession_ExpiresAfterTheIdleDays(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		days int
 		want int
@@ -394,6 +412,8 @@ func TestSession_ExpiresAfterTheIdleDays(t *testing.T) {
 		{days: 90, want: http.StatusUnauthorized},
 	} {
 		t.Run(strconv.Itoa(tc.days), func(t *testing.T) {
+			t.Parallel()
+
 			// Given a session, with 90 idle days allowed, left unused for the days
 			f := newServer(t)
 			cookie := sessionCookie(t, f.server)
@@ -411,6 +431,8 @@ func TestSession_ExpiresAfterTheIdleDays(t *testing.T) {
 }
 
 func TestSession_UseRenewsIt(t *testing.T) {
+	t.Parallel()
+
 	// Given a session used at day 60, with 90 idle days allowed
 	f := newServer(t)
 	cookie := sessionCookie(t, f.server)
@@ -430,6 +452,7 @@ func TestSession_UseRenewsIt(t *testing.T) {
 }
 
 func TestRouter_AnswersAPIPathsWith401WithoutASession(t *testing.T) {
+	t.Parallel()
 	for _, cookie := range []struct {
 		name   string
 		cookie *http.Cookie
@@ -439,6 +462,8 @@ func TestRouter_AnswersAPIPathsWith401WithoutASession(t *testing.T) {
 	} {
 		for _, path := range []string{"/api/session", "/api/work-items", "/api/usage", "/api/activity", "/api/"} {
 			t.Run(cookie.name+" "+path, func(t *testing.T) {
+				t.Parallel()
+
 				// Given the router, with a session signed in by someone else
 				f := newServer(t)
 				sessionCookie(t, f.server)
@@ -486,6 +511,8 @@ func failFiveTimes(t *testing.T, f fixture) {
 }
 
 func TestSignIn_SixthWrongTokenFromOneAddressAnswers429WithTheMinutesLeft(t *testing.T) {
+	t.Parallel()
+
 	// Given five wrong tokens from one address, each answered 401
 	f := newServer(t)
 	failFiveTimes(t, f)
@@ -512,6 +539,8 @@ func TestSignIn_SixthWrongTokenFromOneAddressAnswers429WithTheMinutesLeft(t *tes
 }
 
 func TestSignIn_RightTokenFromALockedAddressAnswers429WithoutACookie(t *testing.T) {
+	t.Parallel()
+
 	// Given an address locked by five wrong tokens
 	f := newServer(t)
 	failFiveTimes(t, f)
@@ -530,6 +559,8 @@ func TestSignIn_RightTokenFromALockedAddressAnswers429WithoutACookie(t *testing.
 }
 
 func TestSignIn_RightTokenAnswers204OnceTheLockWindowHasPassed(t *testing.T) {
+	t.Parallel()
+
 	// Given an address locked by five wrong tokens, and 15 minutes passed since
 	f := newServer(t)
 	failFiveTimes(t, f)
@@ -546,6 +577,8 @@ func TestSignIn_RightTokenAnswers204OnceTheLockWindowHasPassed(t *testing.T) {
 }
 
 func TestSignIn_LockOnOneAddressLeavesAnotherAddressOpen(t *testing.T) {
+	t.Parallel()
+
 	// Given an address locked by five wrong tokens
 	f := newServer(t)
 	failFiveTimes(t, f)
@@ -566,6 +599,7 @@ func TestSignIn_LockOnOneAddressLeavesAnotherAddressOpen(t *testing.T) {
 }
 
 func TestRouter_RefusesAForeignHostOrAMismatchedOriginWith403(t *testing.T) {
+	t.Parallel()
 	const right = `{"token":"` + accessToken + `"}`
 	for _, tc := range []struct {
 		name   string
@@ -596,6 +630,8 @@ func TestRouter_RefusesAForeignHostOrAMismatchedOriginWith403(t *testing.T) {
 		{"head with a foreign origin", http.MethodHead, "/", "127.0.0.1:4600", "http://evil.example", http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given the router listening on 127.0.0.1:4600
 			f := newRouter(t, "127.0.0.1:4600")
 
@@ -627,6 +663,7 @@ func TestRouter_RefusesAForeignHostOrAMismatchedOriginWith403(t *testing.T) {
 }
 
 func TestRouter_AcceptsLoopbackHostsOnlyWhenTheListenHostIsAWildcardOrLoopback(t *testing.T) {
+	t.Parallel()
 	const right = `{"token":"` + accessToken + `"}`
 	for _, tc := range []struct {
 		name   string
@@ -658,6 +695,8 @@ func TestRouter_AcceptsLoopbackHostsOnlyWhenTheListenHostIsAWildcardOrLoopback(t
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given the router listening on the case's address
 			f := newRouter(t, tc.listen)
 
@@ -786,6 +825,8 @@ func insertWorkItem(t *testing.T, s *store.Store, w workitem.WorkItem) {
 }
 
 func TestListWorkItems_AnswersTheStoredItemsNewestFirstWithReposLabelAndGitHub(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and two stored work items of factory gizmo, admitted 10 and 5 minutes before now
 	f := newServer(t)
 	older := start.Add(-10 * time.Minute)
@@ -829,6 +870,8 @@ func TestListWorkItems_AnswersTheStoredItemsNewestFirstWithReposLabelAndGitHub(t
 }
 
 func TestListWorkItems_AnswersAnEmptyItemsArrayWhenNoneAreStored(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and no stored work items
 	f := newServer(t)
 
@@ -922,6 +965,8 @@ func newPollingServer(t *testing.T) pollingServer {
 }
 
 func TestListWorkItems_KeepsTheItemsAndAnswersTheGitHubErrorAfterARefusedPoll(t *testing.T) {
+	t.Parallel()
+
 	// Given a poll that admitted acme/widgets#7, then a poll GitHub answered 401
 	f := newPollingServer(t)
 	if err := f.poller.PollOnce(t.Context()); err != nil {
@@ -950,6 +995,8 @@ func TestListWorkItems_KeepsTheItemsAndAnswersTheGitHubErrorAfterARefusedPoll(t 
 }
 
 func TestListWorkItems_AnswersGitHubOKWithoutAnErrorKeyAfterALaterSuccessfulPoll(t *testing.T) {
+	t.Parallel()
+
 	// Given a poll GitHub answered 401, then a poll it answered
 	f := newPollingServer(t)
 	f.github.setRefuse(true)
@@ -975,6 +1022,8 @@ func TestListWorkItems_AnswersGitHubOKWithoutAnErrorKeyAfterALaterSuccessfulPoll
 }
 
 func TestListWorkItems_NamesEachItemsFactory(t *testing.T) {
+	t.Parallel()
+
 	// Given a session, a work item of factory gizmo and a newer one of factory sprocket
 	f := newServer(t)
 	older := start.Add(-10 * time.Minute)

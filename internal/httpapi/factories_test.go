@@ -98,6 +98,8 @@ func decodeStrict(t *testing.T, body string, out any) {
 }
 
 func TestListFactories_AnswersTheFactoriesInKeyOrderWithoutAnEmptyDescription(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and the factories full, without a description, and assembly, with one, in a folder-saved definition
 	f := newFactoriesServer(t)
 
@@ -130,6 +132,8 @@ func TestListFactories_AnswersTheFactoriesInKeyOrderWithoutAnEmptyDescription(t 
 }
 
 func TestListFactories_NamesEachFactorysStationsWithTheirKindInDefinitionOrder(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and a factory whose stations are the agent station review, the wait station sign_off, then build
 	shop := definition.Factory{
 		Key: "shop", Name: "Shop", Letter: "S", Color: "oklch(0.7 0.1 30)",
@@ -163,6 +167,8 @@ func TestListFactories_NamesEachFactorysStationsWithTheirKindInDefinitionOrder(t
 }
 
 func TestFactoryMap_AnswersTheFullExamplesStationsEdgesAndOpenWorkItems(t *testing.T) {
+	t.Parallel()
+
 	// Given a session, the full example, F-1 done, F-2 still running and A-1 of another factory
 	f := newFactoriesServer(t)
 	insertFinishedWorkItem(t, f, "F", "Shipped already", run.Done)
@@ -218,6 +224,8 @@ func TestFactoryMap_AnswersTheFullExamplesStationsEdgesAndOpenWorkItems(t *testi
 }
 
 func TestFactoryMap_LeavesAMissingOutcomeOutOfTheJSON(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and the full example, whose triage goes to build without an outcome
 	f := newFactoriesServer(t)
 
@@ -247,6 +255,8 @@ func TestFactoryMap_LeavesAMissingOutcomeOutOfTheJSON(t *testing.T) {
 }
 
 func TestFactoryMap_AnswersNotFoundForAnUnknownKey(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and no factory nope
 	f := newFactoriesServer(t)
 
@@ -280,6 +290,8 @@ func insertFinishedWorkItem(t *testing.T, f fixture, letter, title string, statu
 }
 
 func TestFactoryMap_CountsTheRunningAndQueuedSpawnedAgentsAtEachStation(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and F-1 whose build run spawned implement agents: one running, one queued and one done
 	f := newFactoriesServer(t)
 	admitted := start.Add(-5 * time.Minute)
@@ -324,6 +336,8 @@ func TestFactoryMap_CountsTheRunningAndQueuedSpawnedAgentsAtEachStation(t *testi
 }
 
 func TestFactoryMap_AnswersAWorkItemsPRAsTheWorkItemsListDoes(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and F-1 of the full example, running, with PR #7 stored
 	f := newFactoriesServer(t)
 	admitted := start.Add(-5 * time.Minute)

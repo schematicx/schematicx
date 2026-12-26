@@ -65,6 +65,8 @@ func decodeJSON(t *testing.T, body string) any {
 }
 
 func TestGetLayout_AnswersTheEmptyLayoutWhenNothingIsStored(t *testing.T) {
+	t.Parallel()
+
 	// Given a factory with no stored layout
 	f := newFactoriesServer(t)
 
@@ -78,6 +80,8 @@ func TestGetLayout_AnswersTheEmptyLayoutWhenNothingIsStored(t *testing.T) {
 }
 
 func TestPutLayout_AnswersTheStoredLayoutWhichGetThenReturns(t *testing.T) {
+	t.Parallel()
+
 	// Given a factory with no stored layout
 	f := newFactoriesServer(t)
 
@@ -98,6 +102,8 @@ func TestPutLayout_AnswersTheStoredLayoutWhichGetThenReturns(t *testing.T) {
 }
 
 func TestPutLayout_ReplacesTheStoredLayoutWhole(t *testing.T) {
+	t.Parallel()
+
 	// Given a stored layout
 	f := newFactoriesServer(t)
 	putLayout(t, f, storedLayout)
@@ -113,6 +119,8 @@ func TestPutLayout_ReplacesTheStoredLayoutWhole(t *testing.T) {
 }
 
 func TestPutLayout_LeavesOtherFactoriesEmpty(t *testing.T) {
+	t.Parallel()
+
 	// Given a layout stored for full
 	f := newFactoriesServer(t)
 	putLayout(t, f, storedLayout)
@@ -127,6 +135,8 @@ func TestPutLayout_LeavesOtherFactoriesEmpty(t *testing.T) {
 }
 
 func TestPutLayout_KeepsEntriesForStationsTheDefinitionLacks(t *testing.T) {
+	t.Parallel()
+
 	// Given a layout for stations ghost and phantom, which the definition does not have
 	f := newFactoriesServer(t)
 	stray := `{"pos":{"ghost":[-5,7.25]},"lines":{"ghost>phantom":` + otherLine + `}}`
@@ -141,6 +151,8 @@ func TestPutLayout_KeepsEntriesForStationsTheDefinitionLacks(t *testing.T) {
 }
 
 func TestPutLayout_RefusesAnInvalidLayoutWith400AndKeepsTheStoredOne(t *testing.T) {
+	t.Parallel()
+
 	anchor := `{"side":"t","t":0.5}`
 	line := func(c, a0, a1 string) string {
 		return `{"pos":{},"lines":{"a>b":{"c":` + c + `,"a0":` + a0 + `,"a1":` + a1 + `}}}`
@@ -178,6 +190,8 @@ func TestPutLayout_RefusesAnInvalidLayoutWith400AndKeepsTheStoredOne(t *testing.
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given a stored layout
 			f := newFactoriesServer(t)
 			putLayout(t, f, storedLayout)
@@ -200,6 +214,8 @@ func TestPutLayout_RefusesAnInvalidLayoutWith400AndKeepsTheStoredOne(t *testing.
 }
 
 func TestDeleteLayoutLine_RemovesThatLineAndKeepsThePositionsAndOtherLines(t *testing.T) {
+	t.Parallel()
+
 	// Given a stored layout with the lines intake>review and review>intake
 	f := newFactoriesServer(t)
 	two := `{"pos":{"intake":[10,20.5]},"lines":{"intake>review":` + otherLine + `,"review>intake":` + otherLine + `}}`
@@ -219,6 +235,8 @@ func TestDeleteLayoutLine_RemovesThatLineAndKeepsThePositionsAndOtherLines(t *te
 }
 
 func TestDeleteLayoutLine_Answers204AndKeepsTheLayoutWhenTheLineIsNotStored(t *testing.T) {
+	t.Parallel()
+
 	// Given a stored layout without the line x>y
 	f := newFactoriesServer(t)
 	putLayout(t, f, storedLayout)
@@ -236,6 +254,8 @@ func TestDeleteLayoutLine_Answers204AndKeepsTheLayoutWhenTheLineIsNotStored(t *t
 }
 
 func TestDeleteLayoutLine_Answers204AndStoresNothingWhenNothingIsStored(t *testing.T) {
+	t.Parallel()
+
 	// Given a factory with no stored layout
 	f := newFactoriesServer(t)
 
@@ -252,6 +272,8 @@ func TestDeleteLayoutLine_Answers204AndStoresNothingWhenNothingIsStored(t *testi
 }
 
 func TestPutLayoutPosition_ChangesOnlyThatPosition(t *testing.T) {
+	t.Parallel()
+
 	// Given a stored layout with the positions intake and review and the line intake>review
 	f := newFactoriesServer(t)
 	putLayout(t, f, storedLayout)
@@ -274,6 +296,8 @@ func TestPutLayoutPosition_ChangesOnlyThatPosition(t *testing.T) {
 }
 
 func TestPutLayoutLine_ChangesOnlyThatLine(t *testing.T) {
+	t.Parallel()
+
 	// Given a stored layout with the line intake>review and the line a>b
 	f := newFactoriesServer(t)
 	two := `{"pos":{"intake":[10,20.5]},"lines":{"intake>review":` + otherLine + `,"a>b":` + otherLine + `}}`
@@ -297,6 +321,8 @@ func TestPutLayoutLine_ChangesOnlyThatLine(t *testing.T) {
 }
 
 func TestPutLayoutItem_CreatesTheLayoutWithJustThatEntryWhenNothingIsStored(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name, path, body, want string
 	}{
@@ -305,6 +331,8 @@ func TestPutLayoutItem_CreatesTheLayoutWithJustThatEntryWhenNothingIsStored(t *t
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given a factory with no stored layout
 			f := newFactoriesServer(t)
 
@@ -323,6 +351,8 @@ func TestPutLayoutItem_CreatesTheLayoutWithJustThatEntryWhenNothingIsStored(t *t
 }
 
 func TestPutLayoutItem_RefusesABadBodyWith400AndKeepsTheStoredLayoutByteForByte(t *testing.T) {
+	t.Parallel()
+
 	anchor := `{"side":"t","t":0.5}`
 	line := func(c, a0, a1 string) string { return `{"c":` + c + `,"a0":` + a0 + `,"a1":` + a1 + `}` }
 	const pos, lines = "/api/factories/full/layout/pos/review", "/api/factories/full/layout/lines/a%3Eb"
@@ -349,6 +379,8 @@ func TestPutLayoutItem_RefusesABadBodyWith400AndKeepsTheStoredLayoutByteForByte(
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given a stored layout
 			f := newFactoriesServer(t)
 			putLayout(t, f, storedLayout)
@@ -372,6 +404,8 @@ func TestPutLayoutItem_RefusesABadBodyWith400AndKeepsTheStoredLayoutByteForByte(
 }
 
 func TestDeleteLayout_Answers204AndTheGetThenReturnsTheEmptyLayout(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name   string
 		stored string
@@ -381,6 +415,8 @@ func TestDeleteLayout_Answers204AndTheGetThenReturnsTheEmptyLayout(t *testing.T)
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given a factory with or without a stored layout
 			f := newFactoriesServer(t)
 			if tc.stored != "" {
@@ -402,6 +438,8 @@ func TestDeleteLayout_Answers204AndTheGetThenReturnsTheEmptyLayout(t *testing.T)
 }
 
 func TestLayout_AnswersAnUnknownKeyWith404(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		method, path, body string
 	}{
@@ -415,6 +453,8 @@ func TestLayout_AnswersAnUnknownKeyWith404(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			t.Parallel()
+
 			// Given the factories full and assembly
 			f := newFactoriesServer(t)
 

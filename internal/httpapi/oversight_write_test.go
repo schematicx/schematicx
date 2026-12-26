@@ -29,7 +29,7 @@ func (g fakeIssues) Issue(context.Context, string, int) (github.Issue, error) { 
 
 // failFirstClaudeRecording puts a claude on PATH that fails its first call and finishes every later one, and returns
 // the file each call writes its prompt to.
-func failFirstClaudeRecording(t *testing.T) (promptFile string) {
+func failFirstClaudeRecording(t *testing.T, runner *run.Runner) (promptFile string) {
 	t.Helper()
 	stream, err := filepath.Abs(filepath.Join("..", "run", "testdata", "success.jsonl"))
 	if err != nil {
@@ -37,15 +37,12 @@ func failFirstClaudeRecording(t *testing.T) (promptFile string) {
 	}
 	dir := t.TempDir()
 	calls, promptFile := filepath.Join(dir, "calls"), filepath.Join(dir, "prompt")
-	bin := t.TempDir()
 	script := "#!/bin/sh\n" + fakeclaude.Header(t) + "echo call >> '" + calls + "'\n" +
 		"printf '%s' \"$prompt\" > '" + promptFile + "'\n" +
 		"if [ \"$(wc -l < '" + calls + "')\" -eq 1 ]; then echo 'first call fails' >&2; exit 1; fi\n" +
 		"finish_ok\ncat '" + stream + "'\n"
-	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	runner.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
+	fakeclaude.WriteExecutable(t, runner.ClaudeCommand, script)
 	return promptFile
 }
 
@@ -58,7 +55,7 @@ func newFailedRunServer(t *testing.T) (c oauthClient, runner *run.Runner, prompt
 	}})
 	f := newServerWith(t, workItems)
 	runner, _ = newStreamRunner(t, f)
-	promptFile = failFirstClaudeRecording(t)
+	promptFile = failFirstClaudeRecording(t, runner)
 	if err := runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("first RunOnce: %v", err)
 	}
@@ -84,6 +81,8 @@ func latestRunStatus(t *testing.T, f fixture) run.Status {
 }
 
 func TestRetryTool_RecordsOneHistoryEntryWithTheConnectionsNameAndReason(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run failed, and a connection named "My laptop" given retry
 	c, _, _ := newFailedRunServer(t)
 	token := c.connectWith([]string{"retry"})
@@ -109,6 +108,8 @@ func TestRetryTool_RecordsOneHistoryEntryWithTheConnectionsNameAndReason(t *test
 }
 
 func TestRetryTool_GivesTheNoteToTheNextRunsAgent(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run failed, and a connection given retry
 	c, runner, promptFile := newFailedRunServer(t)
 	token := c.connectWith([]string{"retry"})
@@ -134,6 +135,8 @@ func TestRetryTool_GivesTheNoteToTheNextRunsAgent(t *testing.T) {
 }
 
 func TestRetryTool_RefusesAWorkItemThatHasNotFailedAndRecordsNothing(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with a running run, and a connection given retry
 	c := newOAuthServer(t)
 	startActivityRun(t, c.f, "G", start)
@@ -152,12 +155,15 @@ func TestRetryTool_RefusesAWorkItemThatHasNotFailedAndRecordsNothing(t *testing.
 }
 
 func TestWriteTools_RefuseACallWithoutAReasonAndRecordNothing(t *testing.T) {
+	t.Parallel()
 	for name, args := range map[string]string{
 		"retry without reason":           `{"ref":"G-1"}`,
 		"retry with a blank reason":      `{"ref":"G-1","reason":"  "}`,
 		"refresh_issue without a reason": `{"ref":"G-1"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given G-1 whose run failed, its issue edited on GitHub, and a connection given retry and refresh_issue
 			c := newOAuthServer(t)
 			failActivityRun(t, c.f, "G", start)
@@ -187,6 +193,8 @@ func TestWriteTools_RefuseACallWithoutAReasonAndRecordNothing(t *testing.T) {
 }
 
 func TestRefreshIssueTool_StoresTheEditedIssueTextAndRecordsIt(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose issue was edited on GitHub, and a connection named "My laptop" given refresh_issue
 	c := newOAuthServer(t)
 	c.f.runner.IssueReader = fakeIssues{issue: github.Issue{Title: "Label the save button", Body: "Use Save."}}
@@ -222,6 +230,8 @@ func TestRefreshIssueTool_StoresTheEditedIssueTextAndRecordsIt(t *testing.T) {
 }
 
 func TestRefreshIssueTool_AnswersAToolErrorWhenGitHubFailsAndRecordsNothing(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 and a GitHub that fails, and a connection given refresh_issue
 	c := newOAuthServer(t)
 	c.f.runner.IssueReader = fakeIssues{err: errors.New("GitHub answered 502")}
@@ -240,6 +250,8 @@ func TestRefreshIssueTool_AnswersAToolErrorWhenGitHubFailsAndRecordsNothing(t *t
 }
 
 func TestReadTools_RecordNoHistory(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 and a connection given get_work_item
 	c := newOAuthServer(t)
 	token := c.connectWith([]string{"get_work_item"})
@@ -257,6 +269,8 @@ func TestReadTools_RecordNoHistory(t *testing.T) {
 }
 
 func TestGetWorkItemTool_AnswersTheWorkItemsHistory(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 retried by the connection "My laptop", which is also given get_work_item
 	c, _, _ := newFailedRunServer(t)
 	token := c.connectWith([]string{"retry", "get_work_item"})

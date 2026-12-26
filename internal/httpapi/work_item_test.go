@@ -117,6 +117,8 @@ func insertDoneRun(t *testing.T, f fixture) {
 }
 
 func TestGetWorkItem_AnswersTheRunWithItsEntriesAndTheChangeCount(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 whose run holds three entries and ended done
 	f := newServer(t)
 	insertDoneRun(t, f)
@@ -158,6 +160,8 @@ func TestGetWorkItem_AnswersTheRunWithItsEntriesAndTheChangeCount(t *testing.T) 
 }
 
 func TestGetWorkItem_AnswersAToolsEntryAsRunEntryWire(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 whose running run holds a tools entry with an ok and a failed tool call
 	f := newServer(t)
 	admitted := start.Add(-5 * time.Minute)
@@ -202,6 +206,8 @@ func TestGetWorkItem_AnswersAToolsEntryAsRunEntryWire(t *testing.T) {
 }
 
 func TestGetWorkItem_ShowsAWorkItemWithoutARunAsRunningSinceItsAdmission(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 admitted 5 minutes before now, with no run yet
 	f := newServer(t)
 	admitted := start.Add(-5 * time.Minute)
@@ -237,6 +243,8 @@ func TestGetWorkItem_ShowsAWorkItemWithoutARunAsRunningSinceItsAdmission(t *test
 }
 
 func TestGetWorkItem_AnswersAnUnknownReferenceWith404(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 stored
 	f := newServer(t)
 	insertDoneRun(t, f)
@@ -251,6 +259,8 @@ func TestGetWorkItem_AnswersAnUnknownReferenceWith404(t *testing.T) {
 }
 
 func TestListWorkItems_ShowsAWorkItemWhoseRunIsDoneAsDoneWithoutElapsedSeconds(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 whose run started 8 minutes before now and ended done
 	f := newServer(t)
 	insertDoneRun(t, f)
@@ -299,6 +309,8 @@ func insertFailedRun(t *testing.T, f fixture) {
 }
 
 func TestGetWorkItem_AnswersAFailedRunWithItsEndAndFailureReason(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 whose run ended failed with boom: bad credentials
 	f := newServer(t)
 	insertFailedRun(t, f)
@@ -326,6 +338,8 @@ func TestGetWorkItem_AnswersAFailedRunWithItsEndAndFailureReason(t *testing.T) {
 }
 
 func TestListWorkItems_ShowsAWorkItemWhoseRunFailedAsFailed(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 whose run ended failed
 	f := newServer(t)
 	insertFailedRun(t, f)
@@ -365,6 +379,8 @@ func insertRunningRun(t *testing.T, f fixture) int64 {
 }
 
 func TestGetWorkItem_AnswersTheStoredPRWithItsNumberAndURL(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 whose work item has PR #12 stored
 	f := newServer(t)
 	runID := insertRunningRun(t, f)
@@ -386,6 +402,8 @@ func TestGetWorkItem_AnswersTheStoredPRWithItsNumberAndURL(t *testing.T) {
 }
 
 func TestGetWorkItem_AnswersMergedForAPRRecordedAsMerged(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 whose PR #12 is recorded as merged
 	f := newServer(t)
 	runID := insertRunningRun(t, f)
@@ -412,6 +430,8 @@ func TestGetWorkItem_AnswersMergedForAPRRecordedAsMerged(t *testing.T) {
 }
 
 func TestGetWorkItem_OmitsPRWhenNoneIsStored(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 without a PR
 	f := newServer(t)
 	insertRunningRun(t, f)
@@ -446,6 +466,8 @@ func parkRun(t *testing.T, f fixture, runID int64) (question run.Entry, waitSeq 
 }
 
 func TestListWorkItems_ShowsAWorkItemWhoseRunWaitsAsNeedsInputWithoutElapsedSeconds(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 whose run started 5 minutes before now and waits for the person
 	f := newServer(t)
 	parkRun(t, f, insertRunningRun(t, f))
@@ -481,6 +503,8 @@ func holdRun(t *testing.T, f fixture, runID int64) {
 }
 
 func TestListWorkItems_ShowsAWorkItemHeldForItsPRAsNeedsInputWaitingOnGitHub(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 whose run finished at implement and is held there until PR #12 merges
 	f := newServer(t)
 	holdRun(t, f, insertRunningRun(t, f))
@@ -505,6 +529,8 @@ func TestListWorkItems_ShowsAWorkItemHeldForItsPRAsNeedsInputWaitingOnGitHub(t *
 }
 
 func TestGetWorkItem_ShowsAWorkItemHeldForItsPRAsNeedsInputWaitingOnGitHub(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 whose run finished at implement and is held there until PR #12 merges
 	f := newServer(t)
 	holdRun(t, f, insertRunningRun(t, f))
@@ -524,6 +550,8 @@ func TestGetWorkItem_ShowsAWorkItemHeldForItsPRAsNeedsInputWaitingOnGitHub(t *te
 }
 
 func TestGetWorkItem_ShowsAWorkItemAtAWaitStationAsNeedsInputWithNoAgentThere(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 with PR #12 whose run at implement finished into merge, a wait station for pr_merged
 	f := newServer(t)
 	runID := insertRunningRun(t, f)
@@ -558,6 +586,8 @@ func TestGetWorkItem_ShowsAWorkItemAtAWaitStationAsNeedsInputWithNoAgentThere(t 
 }
 
 func TestGetWorkItem_LeavesOutTheWaitFieldsOfAWorkItemThatIsNotHeld(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 with a running run
 	f := newServer(t)
 	insertRunningRun(t, f)
@@ -581,6 +611,8 @@ func TestGetWorkItem_LeavesOutTheWaitFieldsOfAWorkItemThatIsNotHeld(t *testing.T
 }
 
 func TestGetWorkItem_ShowsAWaitingRunsAgentAsWaitingWithItsQuestionEntry(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 whose run asked "Which label?" and waits for the person
 	f := newServer(t)
 	parkRun(t, f, insertRunningRun(t, f))
@@ -615,6 +647,8 @@ func TestGetWorkItem_ShowsAWaitingRunsAgentAsWaitingWithItsQuestionEntry(t *test
 }
 
 func TestGetWorkItem_CountsTheSpawnsBuildWaitsOnAndDoesNotNeedInput(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 whose build 1 spawned two reviews and waits on them
 	f := newServer(t)
 	build, _, _ := insertBuildWithTwoReviews(t, f)
@@ -642,6 +676,8 @@ func TestGetWorkItem_CountsTheSpawnsBuildWaitsOnAndDoesNotNeedInput(t *testing.T
 }
 
 func TestGetWorkItem_CountsNoSpawnsOnceBuildCollectedThem(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 whose build 1 waited on two reviews, both done, and collected them
 	f := newServer(t)
 	build, review1, review2 := insertBuildWithTwoReviews(t, f)
@@ -674,6 +710,8 @@ func TestGetWorkItem_CountsNoSpawnsOnceBuildCollectedThem(t *testing.T) {
 }
 
 func TestGetWorkItem_AnswersTheProviderAndModelOfACodexRunAndItsAgent(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 whose running run is a codex run given the model gpt-5
 	f := newServer(t)
 	runID := insertRunningRun(t, f)
@@ -698,6 +736,8 @@ func TestGetWorkItem_AnswersTheProviderAndModelOfACodexRunAndItsAgent(t *testing
 }
 
 func TestGetWorkItem_AnswersClaudeWithoutAModelForARunStoredWithoutAProvider(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 whose running run was stored without a provider, as runs before providers were
 	f := newServer(t)
 	insertRunningRun(t, f)
@@ -741,6 +781,8 @@ func rawItemKeys(t *testing.T, body string) map[string]json.RawMessage {
 }
 
 func TestListWorkItems_ShowsTheStationThatScheduledAnItemAndNoneForAnIssueItem(t *testing.T) {
+	t.Parallel()
+
 	// Given a session, G-1 made from issue 7 and G-2 scheduled by station sweep
 	f := newServer(t)
 	insertScheduledAndIssueItems(t, f)
@@ -774,6 +816,8 @@ func TestListWorkItems_ShowsTheStationThatScheduledAnItemAndNoneForAnIssueItem(t
 }
 
 func TestGetWorkItem_ShowsTheStationThatScheduledTheItem(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-2 scheduled by station sweep
 	f := newServer(t)
 	insertScheduledAndIssueItems(t, f)
@@ -792,6 +836,8 @@ func TestGetWorkItem_ShowsTheStationThatScheduledTheItem(t *testing.T) {
 }
 
 func TestGetWorkItem_LeavesOutScheduledByForAnIssueItem(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 made from issue 7
 	f := newServer(t)
 	insertScheduledAndIssueItems(t, f)
@@ -820,6 +866,8 @@ func insertBuildWaitingOnAnAskingReview(t *testing.T, f fixture) {
 }
 
 func TestListWorkItems_NamesTheStationOfASpawnedAgentWaitingForThePerson(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 whose build waits on its reviews, the first of which asks the person
 	f := newServer(t)
 	insertBuildWaitingOnAnAskingReview(t, f)
@@ -841,6 +889,8 @@ func TestListWorkItems_NamesTheStationOfASpawnedAgentWaitingForThePerson(t *test
 }
 
 func TestGetWorkItem_NamesTheSpawnedAgentWaitingForThePerson(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 whose build waits on its reviews, the first of which asks the person
 	f := newServer(t)
 	insertBuildWaitingOnAnAskingReview(t, f)
@@ -859,6 +909,8 @@ func TestGetWorkItem_NamesTheSpawnedAgentWaitingForThePerson(t *testing.T) {
 }
 
 func TestListWorkItems_NamesNoAskingStationOnceThePersonRepliedToTheSpawnedAgent(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 whose asking review has a reply the runner has not resumed it on yet
 	f := newServer(t)
 	insertBuildWaitingOnAnAskingReview(t, f)
@@ -884,6 +936,8 @@ func TestListWorkItems_NamesNoAskingStationOnceThePersonRepliedToTheSpawnedAgent
 }
 
 func TestListWorkItems_MarksAWaitingRunWhoseReplyIsPendingAsReplied(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 whose run asked the person and has a reply the runner has not resumed it on yet
 	f := newServer(t)
 	parkRun(t, f, insertRunningRun(t, f))
@@ -909,6 +963,8 @@ func TestListWorkItems_MarksAWaitingRunWhoseReplyIsPendingAsReplied(t *testing.T
 }
 
 func TestGetWorkItem_AnswersWhoOpenedTheIssueAndWhen(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 made from issue 7, opened by octocat an hour before its admission
 	f := newServer(t)
 	insertScheduledAndIssueItems(t, f)
@@ -928,6 +984,8 @@ func TestGetWorkItem_AnswersWhoOpenedTheIssueAndWhen(t *testing.T) {
 }
 
 func TestGetWorkItem_LeavesOutWhoOpenedForAScheduledItem(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-2 scheduled by station sweep, which has no issue
 	f := newServer(t)
 	insertScheduledAndIssueItems(t, f)
