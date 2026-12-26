@@ -125,7 +125,8 @@ func approverName(name string) string {
 
 // unmetGitHubApprovals judges names, of an exit's approved that approve on GitHub, against pr: changed is a line for
 // each that requested changes on its head and missing a line for each that has not approved yet, or approved only an
-// earlier commit where the head's approval is needed, which the factory waits for rather than acts on. A failed read is a *githubUnreadError or *unknownTokenLoginError error.
+// earlier commit where the head's approval is needed, which the factory waits for rather than acts on. A failed read
+// is a *githubUnreadError or *unknownTokenLoginError error.
 func (s ToolSet) unmetGitHubApprovals(ctx context.Context, names []string, pr prOnGitHub) (changed, missing []string,
 	err error,
 ) {
