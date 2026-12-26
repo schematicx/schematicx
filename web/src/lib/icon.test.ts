@@ -80,6 +80,25 @@ describe("public/icon.svg", () => {
   });
 });
 
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+describe("public/icon-32.png", () => {
+  it("Given the PNG icon When its header is read Then it is a 32x32 PNG", () => {
+    // Given
+    const png = readFileSync("public/icon-32.png");
+
+    // When
+    const signature = [...png.subarray(0, 8)];
+    const chunk = png.toString("latin1", 12, 16);
+    const [width, height] = [png.readUInt32BE(16), png.readUInt32BE(20)];
+
+    // Then
+    expect(signature).toEqual(PNG_SIGNATURE);
+    expect(chunk).toBe("IHDR");
+    expect([width, height]).toEqual([32, 32]);
+  });
+});
+
 describe("index.html", () => {
   it("Given the page When its icon links are read Then one links /icon.svg as image/svg+xml", () => {
     // Given
@@ -90,5 +109,20 @@ describe("index.html", () => {
 
     // Then
     expect(icons).toContainEqual(["/icon.svg", "image/svg+xml"]);
+  });
+
+  it("Given the page When its icon links are read Then one links /icon-32.png as a 32x32 image/png", () => {
+    // Given
+    const doc = new DOMParser().parseFromString(readFileSync("index.html", "utf8"), "text/html");
+
+    // When
+    const icons = [...doc.querySelectorAll('link[rel="icon"]')].map((link) => [
+      link.getAttribute("href"),
+      link.getAttribute("type"),
+      link.getAttribute("sizes"),
+    ]);
+
+    // Then
+    expect(icons).toContainEqual(["/icon-32.png", "image/png", "32x32"]);
   });
 });
