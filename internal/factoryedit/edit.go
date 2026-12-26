@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"unicode"
 
 	"github.com/schematicx/schematicx/internal/definition"
@@ -51,10 +50,11 @@ const (
 	RefusedNotAFile
 	// RefusedNoChanges is an edit whose every file already matches the live one.
 	RefusedNoChanges
+	// RefusedSymbolicLink is an edit of a definition folder that holds a symbolic link outside .git.
+	RefusedSymbolicLink
 )
 
-// RefusalError is an edit refused before the definition folder is written: most rules are checked before anything is
-// copied, and a link that the edit makes lead out is found on the copy once the edit is applied. Message names the rule.
+// RefusalError is an edit refused before anything is copied or written; Message names the rule broken.
 type RefusalError struct {
 	Kind    RefusalKind
 	Message string
@@ -67,10 +67,18 @@ var factoryKey = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 // Check applies edit to a temporary copy of the definition folder and answers the problems definition.Read,
 // definition.CheckRepos and definition.CheckIdentities find there, in every factory, possibly none. It never writes to
 // the definition folder, and the copy is removed whatever the outcome. An edit that breaks a rule answers a
-// *RefusalError: before any copy is made, or, for a link the edit makes lead out, on the copy before it is read.
+// *RefusalError before any copy is made.
 // Recreates FactoryEdits.validate of the Kotlin application.
 func (e *Editor) Check(key string, edit Edit) ([]EditProblem, error) {
-	if err := e.refuse(key, edit); err != nil {
+	if !factoryKey.MatchString(key) {
+		return nil, unknownFactory(key)
+	}
+	root, err := os.OpenRoot(e.dir)
+	if err != nil {
+		return nil, fmt.Errorf("check edit of factory %s: %w", key, err)
+	}
+	defer func() { _ = root.Close() }()
+	if err := refuse(root, key, edit); err != nil {
 		return nil, err
 	}
 	temp, err := os.MkdirTemp(e.tempRoot, "factory-edit-")
@@ -78,18 +86,11 @@ func (e *Editor) Check(key string, edit Edit) ([]EditProblem, error) {
 		return nil, fmt.Errorf("check edit of factory %s: %w", key, err)
 	}
 	defer func() { _ = os.RemoveAll(temp) }()
-	if err := copyDefinition(e.dir, temp); err != nil {
+	if err := copyDefinition(root, temp); err != nil {
 		return nil, fmt.Errorf("check edit of factory %s: %w", key, err)
 	}
 	if err := apply(temp, edit); err != nil {
 		return nil, fmt.Errorf("check edit of factory %s: %w", key, err)
-	}
-	escaping, err := escapingLink(temp)
-	if err != nil {
-		return nil, fmt.Errorf("check edit of factory %s: %w", key, err)
-	}
-	if escaping != "" {
-		return nil, outsideRefusal(key, escaping)
 	}
 	def, err := definition.Read(temp)
 	var problems definition.ProblemErrors
@@ -107,21 +108,20 @@ func (e *Editor) Check(key string, edit Edit) ([]EditProblem, error) {
 	return out, nil
 }
 
-func (e *Editor) refuse(key string, edit Edit) error {
-	unknown := &RefusalError{
+func unknownFactory(key string) error {
+	return &RefusalError{
 		Kind:    RefusedUnknownFactory,
 		Message: fmt.Sprintf("unknown factory '%s': the definition folder has no factories/%s", key, key),
 	}
-	if !factoryKey.MatchString(key) {
-		return unknown
-	}
-	root, err := os.OpenRoot(e.dir)
-	if err != nil {
-		return fmt.Errorf("open definition folder: %w", err)
-	}
-	defer func() { _ = root.Close() }()
+}
+
+// refuse checks edit of key against the rules, for a key that matches factoryKey; root is the definition folder.
+func refuse(root *os.Root, key string, edit Edit) error {
 	if info, err := root.Stat(filepath.Join("factories", key)); err != nil || !info.IsDir() {
-		return unknown
+		return unknownFactory(key)
+	}
+	if err := refuseLinks(root); err != nil {
+		return err
 	}
 	folder := "factories/" + key + "/"
 	paths := make([]string, 0, len(edit.Changes)+len(edit.Deletes))
@@ -131,19 +131,15 @@ func (e *Editor) refuse(key string, edit Edit) error {
 	paths = append(paths, edit.Deletes...)
 	for _, p := range paths {
 		if !isInside(p, folder) {
-			return outsideRefusal(key, p)
+			return &RefusalError{
+				Kind: RefusedPathOutside,
+				Message: fmt.Sprintf("the path '%s' is outside factories/%s/: an edit may only touch files inside that folder",
+					p, key),
+			}
 		}
-	}
-	live := make(map[string]fs.FileInfo, len(paths))
-	for _, p := range paths {
-		info, err := root.Stat(filepath.FromSlash(p))
-		if err != nil && leadsOut(e.dir, filepath.FromSlash(p), err) {
-			return outsideRefusal(key, p)
-		}
-		live[p] = info
 	}
 	for _, p := range edit.Deletes {
-		if info := live[p]; info == nil || !info.Mode().IsRegular() {
+		if info, err := root.Stat(filepath.FromSlash(p)); err != nil || !info.Mode().IsRegular() {
 			return &RefusalError{
 				Kind:    RefusedNotAFile,
 				Message: fmt.Sprintf("the path '%s' is not a file of the factory, so it cannot be deleted", p),
@@ -151,7 +147,7 @@ func (e *Editor) refuse(key string, edit Edit) error {
 		}
 	}
 	for _, c := range edit.Changes {
-		if info := live[c.Path]; info != nil && info.IsDir() {
+		if info, err := root.Stat(filepath.FromSlash(c.Path)); err == nil && info.IsDir() {
 			return &RefusalError{Kind: RefusedNotAFile, Message: fmt.Sprintf("the path '%s' is a folder, not a file", c.Path)}
 		}
 	}
@@ -168,78 +164,33 @@ func (e *Editor) refuse(key string, edit Edit) error {
 	return nil
 }
 
-func outsideRefusal(key, path string) error {
-	return &RefusalError{
-		Kind: RefusedPathOutside,
-		Message: fmt.Sprintf("the path '%s' is outside factories/%s/: an edit may only touch files inside that folder",
-			path, key),
-	}
-}
-
-// leadsOut tells whether rel in dir, whose os.Root Stat failed with statErr, leads out of dir. A lookup that found no
-// file stays inside; any other error leads out, but ELOOP, as os.Root stops after 8 links where the OS goes on.
-func leadsOut(dir, rel string, statErr error) bool {
-	if !errors.Is(statErr, syscall.ELOOP) {
-		return !isLookupFailure(statErr)
-	}
-	base, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return true
-	}
-	return resolvesOut(base, rel)
-}
-
-// maxLinks is the links resolvesOut follows before it takes rel for a loop, as Linux's 40 for one lookup.
-const maxLinks = 40
-
-// resolvesOut follows rel from base one component at a time, as the OS does, and tells whether a step leaves base,
-// even when a later component is missing, as a file made there later would then be read from outside. An absolute
-// link leads out, as os.Root refuses one; a loop or a dead end inside base stays inside.
-func resolvesOut(base, rel string) bool {
-	current := base
-	rest := strings.Split(rel, string(filepath.Separator))
-	for links := 0; len(rest) > 0; {
-		name := rest[0]
-		rest = rest[1:]
-		switch name {
-		case "", ".":
-			continue
-		case "..":
-			current = filepath.Dir(current)
-			up, err := filepath.Rel(base, current)
-			if err != nil || up == ".." || strings.HasPrefix(up, ".."+string(filepath.Separator)) {
-				return true
-			}
-			continue
-		}
-		next := filepath.Join(current, name)
-		info, err := os.Lstat(next)
+// refuseLinks refuses a definition folder that holds a symbolic link outside .git. Following links safely cost more
+// than any known definition gains from them, so such a definition is edited in its files only.
+func refuseLinks(root *os.Root) error {
+	link := ""
+	err := fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
-			return false
-		case info.Mode()&fs.ModeSymlink != 0:
-			links++
-			link, err := os.Readlink(next)
-			if err != nil || links > maxLinks {
-				return false
-			}
-			if filepath.IsAbs(link) {
-				return true
-			}
-			rest = append(strings.Split(link, string(filepath.Separator)), rest...)
-		case info.IsDir():
-			current = next
-		case len(rest) > 0:
-			return false
+			return err
+		case d.IsDir() && d.Name() == ".git":
+			return fs.SkipDir
+		case d.Type()&fs.ModeSymlink != 0:
+			link = path
+			return fs.SkipAll
 		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("look for links in the definition folder: %w", err)
 	}
-	return false
-}
-
-// isLookupFailure is a lookup that found no file but did not lead out of the root.
-func isLookupFailure(err error) bool {
-	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.EACCES) ||
-		errors.Is(err, syscall.ENAMETOOLONG)
+	if link == "" {
+		return nil
+	}
+	return &RefusalError{
+		Kind: RefusedSymbolicLink,
+		Message: fmt.Sprintf("the definition folder holds a symbolic link at '%s': a definition with links "+
+			"can't be edited here, only in its files", link),
+	}
 }
 
 // isInside accepts only a plain relative path below folder, so joining it to any root cannot leave that root.
@@ -253,79 +204,28 @@ func isInside(path, folder string) bool {
 	return !slices.ContainsFunc(strings.Split(path, "/"), func(s string) bool { return s == "" || s == "." || s == ".." })
 }
 
-// copyDefinition copies the folders, regular files and in-folder links of dir into to, leaving out .git, which the
-// loader never reads. A link is kept so an edit through it changes the same file in the copy as in a pull request.
-func copyDefinition(dir, to string) error {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Close() }()
-	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+// copyDefinition copies the folders and regular files of root into to, leaving out .git, which the loader never reads.
+func copyDefinition(root *os.Root, to string) error {
+	return fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(dir, path)
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(to, rel)
+		target := filepath.Join(to, filepath.FromSlash(path))
 		switch {
 		case d.IsDir() && d.Name() == ".git":
-			return filepath.SkipDir
+			return fs.SkipDir
 		case d.IsDir():
 			return os.MkdirAll(target, 0o755) //nolint:gosec // the copy is a definition repo that git and people read
 		case d.Type().IsRegular():
-			return copyFile(path, target)
-		case d.Type()&fs.ModeSymlink != 0:
-			return copyLocalLink(root, dir, rel, target)
+			return copyFile(root, path, target)
 		default:
 			return nil
 		}
 	})
 }
 
-// copyLocalLink recreates the link at rel in root as to when root resolves it inside itself; it skips any other.
-// It asks root rather than cleaning the link's text, as a '..' after a linked folder leads up from the real folder.
-func copyLocalLink(root *os.Root, dir, rel, to string) error {
-	link, err := root.Readlink(rel)
-	if err != nil {
-		return err
-	}
-	if _, err := root.Stat(rel); filepath.IsAbs(link) || err != nil && leadsOut(dir, rel, err) {
-		return nil
-	}
-	return os.Symlink(link, to)
-}
-
-// escapingLink is the slash path of a link in dir that leads out of it, or "" when none does. A folder an edit made can
-// turn a dangling link that stayed inside into one that leaves, and the loader that reads dir next is not confined to it.
-func escapingLink(dir string) (string, error) {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = root.Close() }()
-	escaping := ""
-	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.Type()&fs.ModeSymlink == 0 {
-			return err
-		}
-		rel, err := filepath.Rel(dir, path)
-		if err != nil {
-			return err
-		}
-		if _, err := root.Stat(rel); err != nil && leadsOut(dir, rel, err) {
-			escaping = filepath.ToSlash(rel)
-			return filepath.SkipAll
-		}
-		return nil
-	})
-	return escaping, err
-}
-
-func copyFile(from, to string) error {
-	in, err := os.Open(from) //nolint:gosec // from is a file inside the definition folder being copied
+func copyFile(root *os.Root, from, to string) error {
+	in, err := root.Open(filepath.FromSlash(from))
 	if err != nil {
 		return err
 	}
@@ -389,9 +289,9 @@ func (e *WriteError) Unwrap() error { return e.Err }
 
 // Save checks edit as Check does and, only when it is clean, writes it into the definition folder and reloads def,
 // when def is not nil, so the engine takes it at once. It answers the problems of an edit that is not clean and writes
-// nothing then. Each change is written to a temporary file beside its target, or the file a link leads to, and renamed
-// into place, then the deletes are removed; a file that cannot be written or deleted answers a *WriteError naming it,
-// and def is not reloaded.
+// nothing then. Each change is written to a temporary file beside its target and renamed into place,
+// then the deletes are removed; a file that cannot be written or deleted answers a *WriteError naming it, and def is
+// not reloaded.
 // Saves of one editor run one at a time, so no save writes between another's check and its writes.
 func (e *Editor) Save(key string, edit Edit, def *definition.Holder) ([]EditProblem, error) {
 	e.saving.Lock()
@@ -422,12 +322,7 @@ func (e *Editor) Save(key string, edit Edit, def *definition.Holder) ([]EditProb
 }
 
 // writeAtomically renames a finished temporary file over target in root, so a reader never sees a half-written station.
-// When target is a link, the file it leads to is replaced and the link kept, as Check's copy writes through it.
 func writeAtomically(root *os.Root, target, content string) error {
-	target, err := followLinks(root, target)
-	if err != nil {
-		return err
-	}
 	dir, _ := filepath.Split(target)
 	if err := root.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -455,34 +350,7 @@ func writeAtomically(root *os.Root, target, content string) error {
 	return err
 }
 
-// followLinks is the path that the links at the end of path lead to; os.Root keeps each step inside root.
-func followLinks(root *os.Root, path string) (string, error) {
-	for range 40 {
-		info, err := root.Lstat(path)
-		if errors.Is(err, fs.ErrNotExist) {
-			return path, nil
-		}
-		if err != nil {
-			return "", err
-		}
-		if info.Mode()&fs.ModeSymlink == 0 {
-			return path, nil
-		}
-		link, err := root.Readlink(path)
-		if err != nil {
-			return "", err
-		}
-		if filepath.IsAbs(link) {
-			return "", &fs.PathError{Op: "readlink", Path: path, Err: errors.New("the link leads out of the definition folder")}
-		}
-		// Not joined with filepath.Join, whose cleaning would read a '..' against the link's text, not the real folder.
-		dir, _ := filepath.Split(path)
-		path = dir + link
-	}
-	return "", &fs.PathError{Op: "readlink", Path: path, Err: syscall.ELOOP}
-}
-
-// writeThrough writes into an existing file in place, so its mode and a link inside root to it stay as git has them.
+// writeThrough writes into an existing file in place, so its mode stays as git has it.
 func writeThrough(root *os.Root, target, content string) error {
 	if err := root.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err

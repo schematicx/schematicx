@@ -59,7 +59,12 @@ type editFixture struct {
 // root.
 func newEditServer(t *testing.T) editFixture {
 	t.Helper()
-	dir := copyFullExample(t)
+	return newEditServerAt(t, copyFullExample(t))
+}
+
+// newEditServerAt is newEditServer on the definition folder dir.
+func newEditServerAt(t *testing.T, dir string) editFixture {
+	t.Helper()
 	tempRoot := t.TempDir()
 	holder, err := definition.NewHolder(dir, testWorkItems.Repos, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
@@ -387,6 +392,9 @@ func TestEditFactory_LeavesNoTempCopyAfterACleanAProblemOrARefusedEdit(t *testin
 }
 
 func TestEditFactory_RefusesABrokenRuleWithItsStatusAndText(t *testing.T) {
+	outside := func(path string) string {
+		return "the path '" + path + "' is outside factories/full/: an edit may only touch files inside that folder"
+	}
 	cases := []struct {
 		name     string
 		key      string
@@ -406,49 +414,49 @@ func TestEditFactory_RefusesABrokenRuleWithItsStatusAndText(t *testing.T) {
 			body: func(*testing.T, string) editBody {
 				return editBody{Changes: []fileChange{{Path: "factories/full/../other/x.md", Content: "x"}}}
 			},
-			wantCode: http.StatusBadRequest, wantText: outsideFull("factories/full/../other/x.md"),
+			wantCode: http.StatusBadRequest, wantText: outside("factories/full/../other/x.md"),
 		},
 		{
 			name: "a path with .",
 			body: func(*testing.T, string) editBody {
 				return editBody{Changes: []fileChange{{Path: "factories/full/./x.md", Content: "x"}}}
 			},
-			wantCode: http.StatusBadRequest, wantText: outsideFull("factories/full/./x.md"),
+			wantCode: http.StatusBadRequest, wantText: outside("factories/full/./x.md"),
 		},
 		{
 			name: "a path with an empty segment",
 			body: func(*testing.T, string) editBody {
 				return editBody{Changes: []fileChange{{Path: "factories/full//x.md", Content: "x"}}}
 			},
-			wantCode: http.StatusBadRequest, wantText: outsideFull("factories/full//x.md"),
+			wantCode: http.StatusBadRequest, wantText: outside("factories/full//x.md"),
 		},
 		{
 			name: "an absolute path",
 			body: func(*testing.T, string) editBody {
 				return editBody{Changes: []fileChange{{Path: "/factories/full/x.md", Content: "x"}}}
 			},
-			wantCode: http.StatusBadRequest, wantText: outsideFull("/factories/full/x.md"),
+			wantCode: http.StatusBadRequest, wantText: outside("/factories/full/x.md"),
 		},
 		{
 			name: "a path with a backslash",
 			body: func(*testing.T, string) editBody {
 				return editBody{Changes: []fileChange{{Path: `factories/full/stations\x.md`, Content: "x"}}}
 			},
-			wantCode: http.StatusBadRequest, wantText: outsideFull(`factories/full/stations\x.md`),
+			wantCode: http.StatusBadRequest, wantText: outside(`factories/full/stations\x.md`),
 		},
 		{
 			name: "a path with a control character",
 			body: func(*testing.T, string) editBody {
 				return editBody{Deletes: []string{"factories/full/stations/tri\tage.md"}}
 			},
-			wantCode: http.StatusBadRequest, wantText: outsideFull("factories/full/stations/tri\tage.md"),
+			wantCode: http.StatusBadRequest, wantText: outside("factories/full/stations/tri\tage.md"),
 		},
 		{
 			name: "another factory's path",
 			body: func(*testing.T, string) editBody {
 				return editBody{Deletes: []string{"factories/other/stations/x.md"}}
 			},
-			wantCode: http.StatusBadRequest, wantText: outsideFull("factories/other/stations/x.md"),
+			wantCode: http.StatusBadRequest, wantText: outside("factories/other/stations/x.md"),
 		},
 		{
 			name: "a delete of a path that is not a live file",
@@ -465,17 +473,6 @@ func TestEditFactory_RefusesABrokenRuleWithItsStatusAndText(t *testing.T) {
 			},
 			wantCode: http.StatusBadRequest,
 			wantText: "the path 'factories/full/" + strings.Repeat("a", 256) + "' is not a file of the factory, so it cannot be deleted",
-		},
-		{
-			name: "a delete of a link that loops to itself",
-			body: func(t *testing.T, dir string) editBody {
-				if err := os.Symlink("loop.md", filepath.Join(dir, "factories", "full", "stations", "loop.md")); err != nil {
-					t.Fatal(err)
-				}
-				return editBody{Deletes: []string{"factories/full/stations/loop.md"}}
-			},
-			wantCode: http.StatusBadRequest,
-			wantText: "the path 'factories/full/stations/loop.md' is not a file of the factory, so it cannot be deleted",
 		},
 		{
 			name: "a change whose path is a folder",
@@ -603,162 +600,6 @@ func TestEditFactory_SavesACleanEditIntoTheFolderAndReloadsTheDefinition(t *test
 	}
 }
 
-func TestEditFactory_SavesAFileWhoseNameTakesNearlyTheWholeNameLimit(t *testing.T) {
-	// Given a session, and a path whose file name is 230 bytes, close to the usual limit of 255
-	f := newEditServer(t)
-	path := "factories/full/" + strings.Repeat("a", 226) + ".txt"
-
-	// When saving an edit that adds that file
-	code, answer := postEdit(t, f, "full", editJSON(t, editBody{Changes: []fileChange{{Path: path, Content: "notes\n"}}}))
-
-	// Then it answers 200 with no problems and the file holds the edit
-	if code != http.StatusOK || answer != `{"key":"full","problems":[]}` {
-		t.Errorf("POST edits = %d %q, want 200 with no problems", code, answer)
-	}
-	if got := liveFile(t, f.dir, path); got != "notes\n" {
-		t.Errorf("file = %q, want the edit's content", got)
-	}
-}
-
-func TestEditFactory_SaveWritesThroughALinkThatStaysInTheFactory(t *testing.T) {
-	// Given a session and a copy of the full example whose stations/alias.txt is a relative link to review.md
-	f := newEditServer(t)
-	link := filepath.Join(f.dir, "factories", "full", "stations", "alias.txt")
-	if err := os.Symlink("review.md", link); err != nil {
-		t.Fatal(err)
-	}
-	review := reviewPassingTo(t, f, "build")
-
-	// When saving an edit of alias.txt that sends review's pass to build
-	code, answer := postEdit(t, f, "full", editJSON(t, editBody{Changes: []fileChange{
-		{Path: "factories/full/stations/alias.txt", Content: review},
-	}}))
-
-	// Then it answers 200, alias.txt is still the link and review.md holds the edit
-	if code != http.StatusOK || answer != `{"key":"full","problems":[]}` {
-		t.Errorf("POST edits = %d %q, want 200 with no problems", code, answer)
-	}
-	if target, err := os.Readlink(link); err != nil || target != "review.md" {
-		t.Errorf("alias.txt links to %q (%v), want review.md", target, err)
-	}
-	if got := liveFile(t, f.dir, reviewPath); got != review {
-		t.Errorf("review.md = %q, want the edit's content", got)
-	}
-}
-
-func TestEditFactory_SaveChecksAnEditThroughALinkWhoseDotDotsGoThroughALinkedFolder(t *testing.T) {
-	// Given the full example, a root link shortcut to its stations, and alias.txt linking via shortcut/../.. to review.md
-	f := newEditServer(t)
-	if err := os.Symlink(filepath.Join("factories", "full", "stations"), filepath.Join(f.dir, "shortcut")); err != nil {
-		t.Fatal(err)
-	}
-	alias := filepath.Join(f.dir, "factories", "full", "alias.txt")
-	if err := os.Symlink("../../shortcut/../../full/stations/review.md", alias); err != nil {
-		t.Fatal(err)
-	}
-	review := liveFile(t, f.dir, reviewPath)
-
-	// When saving an edit of alias.txt that sends review's pass to a missing station
-	code, answer := postEdit(t, f, "full", editJSON(t, editBody{Changes: []fileChange{
-		{Path: "factories/full/alias.txt", Content: reviewPassingTo(t, f, "missing")},
-	}}))
-
-	// Then it answers 422 and review.md is unchanged
-	if code != http.StatusUnprocessableEntity {
-		t.Errorf("POST edits = %d %q, want 422", code, answer)
-	}
-	if liveFile(t, f.dir, reviewPath) != review {
-		t.Error("review.md changed, want it unchanged")
-	}
-}
-
-func TestEditFactory_DryRunRefusesAnEditThatMakesALinkLeadOut(t *testing.T) {
-	cases := []struct {
-		name   string
-		prefix string
-	}{
-		{name: "a link that leads out once the edit's folder exists"},
-		{name: "a chain of more links than os.Root follows", prefix: strings.Repeat("hop/", 8)},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			// Given a file beside the copy, and a dangling station link that leads to it once factories/full/new exists
-			f := newEditServer(t)
-			if err := os.WriteFile(filepath.Join(f.tempRoot, "outside.md"), []byte("not a station\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			stations := filepath.Join(f.dir, "factories", "full", "stations")
-			if err := os.Symlink(".", filepath.Join(stations, "hop")); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(c.prefix+"../new/../../../../outside.md", filepath.Join(stations, "escape.md")); err != nil {
-				t.Fatal(err)
-			}
-
-			// When dry-running an edit that adds factories/full/new/notes.txt
-			code, answer := postEdit(t, f, "full", editJSON(t, editBody{DryRun: true, Changes: []fileChange{{
-				Path: "factories/full/new/notes.txt", Content: "notes\n",
-			}}}))
-
-			// Then it answers 400 naming the link as outside
-			want := `{"error":"` + outsideFull("factories/full/stations/escape.md") + `"}`
-			if code != http.StatusBadRequest || answer != want {
-				t.Errorf("POST edits = %d %s, want 400 %s", code, answer, want)
-			}
-		})
-	}
-}
-
-func TestEditFactory_SaveRefusesAnEditThatMakesALinkLeadOutAndWritesNothing(t *testing.T) {
-	cases := []struct {
-		name   string
-		prefix string
-	}{
-		{name: "a link that leads out once the edit's folder exists"},
-		{name: "a chain of more links than os.Root follows", prefix: strings.Repeat("hop/", 8)},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			// Given a PR prompt beside the definition folder, and pr-summary.md as a link to it once factories/full/new
-			// exists
-			f := newEditServer(t)
-			if err := os.WriteFile(filepath.Join(filepath.Dir(f.dir), "outside.md"), []byte("outside prompt\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			full := filepath.Join(f.dir, "factories", "full")
-			if err := os.Symlink(".", filepath.Join(full, "hop")); err != nil {
-				t.Fatal(err)
-			}
-			summary := filepath.Join(full, "pr-summary.md")
-			if err := os.Remove(summary); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(c.prefix+"new/../../../../outside.md", summary); err != nil {
-				t.Fatal(err)
-			}
-			f.definition.Reload()
-			before := f.definition.Current().Factories[0].PRSummary
-
-			// When saving an edit that adds factories/full/new/notes.txt
-			code, answer := postEdit(t, f, "full", editJSON(t, editBody{Changes: []fileChange{{
-				Path: "factories/full/new/notes.txt", Content: "notes\n",
-			}}}))
-
-			// Then it answers 400 naming the link, factories/full/new is not made and the held PR prompt is unchanged
-			want := `{"error":"` + outsideFull("factories/full/pr-summary.md") + `"}`
-			if code != http.StatusBadRequest || answer != want {
-				t.Errorf("POST edits = %d %s, want 400 %s", code, answer, want)
-			}
-			if _, err := os.Lstat(filepath.Join(full, "new")); !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("stat factories/full/new = %v, want it absent", err)
-			}
-			if got := f.definition.Current().Factories[0].PRSummary; got != before {
-				t.Errorf("held PR prompt = %q, want %q", got, before)
-			}
-		})
-	}
-}
-
 func TestEditFactory_SaveRemovesTheDeletedFiles(t *testing.T) {
 	// Given a session and a copy of the full example
 	f := newEditServer(t)
@@ -830,86 +671,107 @@ func TestEditFactory_AnswersServerErrorNamingAFileThatCannotBeWritten(t *testing
 	}
 }
 
-func outsideFull(path string) string {
-	return "the path '" + path + "' is outside factories/full/: an edit may only touch files inside that folder"
+func TestEditFactory_SavesAFileWhoseNameTakesNearlyTheWholeNameLimit(t *testing.T) {
+	// Given a session, and a path whose file name is 230 bytes, close to the usual limit of 255
+	f := newEditServer(t)
+	path := "factories/full/" + strings.Repeat("a", 226) + ".txt"
+
+	// When saving an edit that adds that file
+	code, answer := postEdit(t, f, "full", editJSON(t, editBody{Changes: []fileChange{{Path: path, Content: "notes\n"}}}))
+
+	// Then it answers 200 with no problems and the file holds the edit
+	if code != http.StatusOK || answer != `{"key":"full","problems":[]}` {
+		t.Errorf("POST edits = %d %q, want 200 with no problems", code, answer)
+	}
+	if got := liveFile(t, f.dir, path); got != "notes\n" {
+		t.Errorf("file = %q, want the edit's content", got)
+	}
 }
 
-func TestEditFactory_RefusesAPathThroughALinkedFolderOutsideTheDefinition(t *testing.T) {
+func TestEditFactory_RefusesADefinitionWithALinkAndWritesNothing(t *testing.T) {
 	cases := []struct {
-		name string
-		path string
-		body func(path string) editBody
+		name   string
+		target func(t *testing.T) string
+		dryRun bool
 	}{
-		{
-			name: "a change of a new file",
-			path: "factories/full/stations/out/x.md",
-			body: func(p string) editBody { return editBody{Changes: []fileChange{{Path: p, Content: "x"}}} },
-		},
-		{
-			name: "a delete of a file",
-			path: "factories/full/stations/out/secret.md",
-			body: func(p string) editBody { return editBody{Deletes: []string{p}} },
-		},
+		{"a check, with a link to a file outside", outsideFile, true},
+		{"a check, with a link to a folder outside", outsideFolder, true},
+		{"a check, with a link to a file inside", inside("stations/review.md"), true},
+		{"a check, with a link to a folder inside", inside("stations"), true},
+		{"a check, with a link that leads nowhere", inside("nowhere.md"), true},
+		{"a save, with a link to a file outside", outsideFile, false},
+		{"a save, with a link to a folder outside", outsideFolder, false},
+		{"a save, with a link to a file inside", inside("stations/review.md"), false},
+		{"a save, with a link to a folder inside", inside("stations"), false},
+		{"a save, with a link that leads nowhere", inside("nowhere.md"), false},
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			// Given a session, a folder outside the definition holding a file, and a link to it in the stations folder
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a session and a copy of the full example whose factories/full/shared is a link
 			f := newEditServer(t)
-			outside := t.TempDir()
-			if err := os.WriteFile(filepath.Join(outside, "secret.md"), []byte("secret"), 0o600); err != nil {
+			if err := os.Symlink(tc.target(t), filepath.Join(f.dir, "factories", "full", "shared")); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Symlink(outside, filepath.Join(f.dir, "factories", "full", "stations", "out")); err != nil {
-				t.Fatal(err)
-			}
+			before := liveFile(t, f.dir, reviewPath)
 
-			// When posting the edit through the link
-			code, answer := postEdit(t, f, "full", editJSON(t, c.body(c.path)))
+			// When posting a clean edit of review.md and a new notes.md
+			code, answer := postEdit(t, f, "full", editJSON(t, editBody{DryRun: tc.dryRun, Changes: []fileChange{
+				{Path: reviewPath, Content: before + "More.\n"},
+				{Path: "factories/full/notes.md", Content: "notes\n"},
+			}}))
 
-			// Then it answers 400 naming the path outside, and the outside folder is unchanged
-			want := `{"error":"` + outsideFull(c.path) + `"}`
+			// Then it answers 400 naming the link, and review.md and notes.md are as they were
+			want := `{"error":"the definition folder holds a symbolic link at 'factories/full/shared': ` +
+				`a definition with links can't be edited here, only in its files"}`
 			if code != http.StatusBadRequest || answer != want {
 				t.Errorf("POST edits = %d %s, want 400 %s", code, answer, want)
 			}
-			if diff := cmp.Diff(map[string]string{"secret.md": "secret"}, filesUnder(t, outside)); diff != "" {
-				t.Errorf("outside folder (-want +got):\n%s", diff)
+			if got := liveFile(t, f.dir, reviewPath); got != before {
+				t.Errorf("review.md = %q, want it unchanged", got)
+			}
+			if _, err := os.Lstat(filepath.Join(f.dir, "factories", "full", "notes.md")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("notes.md: %v, want it not written", err)
 			}
 		})
 	}
 }
 
-func TestEditFactory_RefusesALinkedFileThatPointsOutsideTheDefinition(t *testing.T) {
-	const leakPath = "factories/full/stations/leak.md"
-	cases := []struct {
-		name string
-		body editBody
-	}{
-		{name: "a change", body: editBody{Changes: []fileChange{{Path: leakPath, Content: "x"}}}},
-		{name: "a delete", body: editBody{Deletes: []string{leakPath}}},
+func outsideFile(t *testing.T) string {
+	path := filepath.Join(t.TempDir(), "outside.md")
+	if err := os.WriteFile(path, []byte("outside\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			// Given a session and a station file that links to a file outside the definition
-			f := newEditServer(t)
-			outside := t.TempDir()
-			if err := os.WriteFile(filepath.Join(outside, "leak.md"), []byte("secret"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(filepath.Join(outside, "leak.md"), filepath.Join(f.dir, filepath.FromSlash(leakPath))); err != nil {
-				t.Fatal(err)
-			}
+	return path
+}
 
-			// When posting the edit of the linked file
-			code, answer := postEdit(t, f, "full", editJSON(t, c.body))
+func outsideFolder(t *testing.T) string { return t.TempDir() }
 
-			// Then it answers 400 naming the path outside, and the outside file is unchanged
-			want := `{"error":"` + outsideFull(leakPath) + `"}`
-			if code != http.StatusBadRequest || answer != want {
-				t.Errorf("POST edits = %d %s, want 400 %s", code, answer, want)
-			}
-			if diff := cmp.Diff(map[string]string{"leak.md": "secret"}, filesUnder(t, outside)); diff != "" {
-				t.Errorf("outside folder (-want +got):\n%s", diff)
-			}
-		})
+func inside(target string) func(*testing.T) string { return func(*testing.T) string { return target } }
+
+func TestEditFactory_SavesIntoADefinitionFolderReachedThroughALink(t *testing.T) {
+	// Given a session on a definition folder whose path is a link to a copy of the full example
+	linked := filepath.Join(t.TempDir(), "linked")
+	if err := os.Symlink(copyFullExample(t), linked); err != nil {
+		t.Fatal(err)
+	}
+	f := newEditServerAt(t, linked)
+	review := reviewPassingTo(t, f, "probe")
+	probe := "---\ntools: [read_pr]\nnext: end\n---\nProbe it.\n"
+
+	// When posting a clean edit that sends review's pass to a new station probe
+	code, answer := postEdit(t, f, "full", editJSON(t, editBody{Changes: []fileChange{
+		{Path: reviewPath, Content: review},
+		{Path: "factories/full/stations/probe.md", Content: probe},
+	}}))
+
+	// Then it answers 200 with no problems and both files hold the edit
+	if code != http.StatusOK || answer != `{"key":"full","problems":[]}` {
+		t.Errorf("POST edits = %d %q, want 200 with no problems", code, answer)
+	}
+	if got := liveFile(t, f.dir, reviewPath); got != review {
+		t.Errorf("review.md = %q, want the edit's content", got)
+	}
+	if got := liveFile(t, f.dir, "factories/full/stations/probe.md"); got != probe {
+		t.Errorf("probe.md = %q, want the edit's content", got)
 	}
 }

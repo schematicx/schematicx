@@ -170,18 +170,17 @@ check that each `starts_on.repos` is served; the copy is removed whatever the ou
   letter clash). `file` is relative to the definition folder; `station` is set when the file is
   `factories/<k>/stations/<name>.md`; `key` is the front-matter key at fault, such as `next.pass` or `starts_on.label`.
 - The body is at most 1 MB, and a malformed body or an unknown field answers 400.
-- Refusals answer `{ "error": "…" }`. These are checked in this order before any copy is made:
+- Refusals, checked in this order before any copy is made, answer `{ "error": "…" }`:
   1. 404 `unknown factory '<key>': the definition folder has no factories/<key>`.
-  2. 400 `the path '<path>' is outside factories/<key>/: an edit may only touch files inside that folder`, for a path
+  2. 400 `the definition folder holds a symbolic link at '<path>': a definition with links can't be edited here, only
+     in its files`, naming the first link found outside `.git`. The editor follows no links; the definition folder's
+     own path may be one. A save by pull request checks the fetched branch the same way and pushes nothing.
+  3. 400 `the path '<path>' is outside factories/<key>/: an edit may only touch files inside that folder`, for a path
      that does not start with `factories/<key>/` (another factory, a leading `/`) or holds a `..`, `.` or empty
-     segment, a backslash or a control character, or that leads out of the definition folder through a symbolic link.
-  3. 400 `the path '<path>' is not a file of the factory, so it cannot be deleted`.
-  4. 400 `the path '<path>' is a folder, not a file`.
-  5. 400 `the edit changes nothing: every file already matches factories/<key>/`.
-
-  Then, on the copy once the edit is applied and before it is read, the same 400 `the path '<path>' is outside
-  factories/<key>/: …` names a symbolic link that the edit makes lead out of the definition folder. Both kinds of
-  refusal come before anything is written to the definition folder.
+     segment, a backslash or a control character.
+  4. 400 `the path '<path>' is not a file of the factory, so it cannot be deleted`.
+  5. 400 `the path '<path>' is a folder, not a file`.
+  6. 400 `the edit changes nothing: every file already matches factories/<key>/`.
 
 ### The overview-map layout
 

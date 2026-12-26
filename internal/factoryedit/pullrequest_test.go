@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -345,53 +344,68 @@ func TestSavePullRequest_KeepsTheModeOfAnExecutableFileItChanges(t *testing.T) {
 	}
 }
 
-func TestSavePullRequest_WritesThroughALinkThatStaysInTheFactory(t *testing.T) {
-	// Given a definition clone whose main holds shared.txt and notes.txt, a relative link to it
-	d := newDefinitionClone(t)
-	folder := filepath.Join(d.dir, "factories", "full")
-	if err := os.WriteFile(filepath.Join(folder, "shared.txt"), []byte("old\n"), 0o600); err != nil {
-		t.Fatal(err)
+func TestSavePullRequest_RefusesADefinitionWithALinkAndPushesNothing(t *testing.T) {
+	cases := []struct{ name, target string }{
+		{"a link to a file outside", filepath.Join(t.TempDir(), "outside.md")},
+		{"a link to a folder outside", t.TempDir()},
+		{"a link to a file inside", "stations/review.md"},
+		{"a link to a folder inside", "stations"},
+		{"a link that leads nowhere", "nowhere.md"},
 	}
-	if err := os.Symlink("shared.txt", filepath.Join(folder, "notes.txt")); err != nil {
-		t.Fatal(err)
-	}
-	git(t, d.clone, "add", "--all")
-	git(t, d.clone, "commit", "--quiet", "-m", "Add notes")
-	git(t, d.clone, "push", "--quiet", "origin", "main")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a definition clone whose main holds factories/full/shared, a link
+			d := newDefinitionClone(t)
+			if err := os.Symlink(tc.target, filepath.Join(d.dir, "factories", "full", "shared")); err != nil {
+				t.Fatal(err)
+			}
+			git(t, d.clone, "add", "--all")
+			git(t, d.clone, "commit", "--quiet", "-m", "Add a link")
+			git(t, d.clone, "push", "--quiet", "origin", "main")
 
-	// When saving an edit of notes.txt by pull request
-	_, _, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
-		Changes: []factoryedit.FileChange{{Path: "factories/full/notes.txt", Content: "new\n"}},
-	})
-	// Then the branch's commit changes shared.txt and keeps notes.txt a link
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := git(t, d.bare, "diff", "--name-status", "main", "factory-edit/full-1")
-	if want := "M\tdefinition/factories/full/shared.txt"; got != want {
-		t.Errorf("changes = %q, want %q", got, want)
+			// When saving a clean edit of review.md by pull request
+			_, _, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
+				Changes: []factoryedit.FileChange{{Path: reviewPath, Content: d.live(t, reviewPath) + "More.\n"}},
+			})
+
+			// Then it is refused naming the link, and no edit branch is pushed
+			assertLinkRefusal(t, err, "factories/full/shared")
+			if got := git(t, d.bare, "for-each-ref", "refs/heads/factory-edit/"); got != "" {
+				t.Errorf("remote edit branches = %q, want none", got)
+			}
+		})
 	}
 }
 
-func TestSavePullRequest_AnswersTheProblemOfAnEditThroughALinkToAStation(t *testing.T) {
-	// Given a definition clone whose main holds stations/notes.txt, a relative link to review.md
+func TestSavePullRequest_RefusesAnEditWhenTheFetchedBranchHoldsALink(t *testing.T) {
+	// Given a definition clone whose origin's main gained factories/full/shared, a link, that the live checkout lacks
 	d := newDefinitionClone(t)
-	if err := os.Symlink("review.md", filepath.Join(d.dir, "factories", "full", "stations", "notes.txt")); err != nil {
+	if err := os.Symlink("stations", filepath.Join(d.dir, "factories", "full", "shared")); err != nil {
 		t.Fatal(err)
 	}
 	git(t, d.clone, "add", "--all")
-	git(t, d.clone, "commit", "--quiet", "-m", "Add notes")
+	git(t, d.clone, "commit", "--quiet", "-m", "Add a link")
 	git(t, d.clone, "push", "--quiet", "origin", "main")
+	git(t, d.clone, "reset", "--quiet", "--hard", "HEAD~1")
 
-	// When saving an edit of notes.txt that sends review's pass to a station that does not exist
-	problems, _, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
-		Changes: []factoryedit.FileChange{{Path: "factories/full/stations/notes.txt", Content: d.reviewPassingTo(t, "nowhere")}},
+	// When saving a clean edit of review.md by pull request
+	_, _, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
+		Changes: []factoryedit.FileChange{{Path: reviewPath, Content: d.live(t, reviewPath) + "More.\n"}},
 	})
-	// Then it answers the problem in review.md and pushes no edit branch
-	if err != nil || !slices.ContainsFunc(problems, func(p factoryedit.EditProblem) bool { return p.File == reviewPath }) {
-		t.Fatalf("SavePullRequest = %v, %v, want a problem in %s", problems, err, reviewPath)
-	}
+
+	// Then it is refused naming the link, and no edit branch is pushed
+	assertLinkRefusal(t, err, "factories/full/shared")
 	if got := git(t, d.bare, "for-each-ref", "refs/heads/factory-edit/"); got != "" {
 		t.Errorf("remote edit branches = %q, want none", got)
+	}
+}
+
+func assertLinkRefusal(t *testing.T, err error, link string) {
+	t.Helper()
+	var refusal *factoryedit.RefusalError
+	want := "the definition folder holds a symbolic link at '" + link +
+		"': a definition with links can't be edited here, only in its files"
+	if !errors.As(err, &refusal) || refusal.Kind != factoryedit.RefusedSymbolicLink || refusal.Message != want {
+		t.Errorf("err = %v, want a RefusedSymbolicLink refusal %q", err, want)
 	}
 }

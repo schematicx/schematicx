@@ -59,9 +59,10 @@ func (e *NotOpenedError) Unwrap() error { return e.Err }
 // factory-edit/<key>-<n> of the definition's GitHub repository, pushes the branch and opens a pull request into the
 // default branch, which a person merges to change the factory. It answers the problems of an edit that is not clean
 // and opens nothing then. While the factory has an open edit pull request it answers an *OpenEditError; a refused push
-// answers a *PushError, and a pull request not opened after the push a *NotOpenedError. The commit is made in a
-// temporary git worktree of origin/<default branch>, removed whatever the outcome, so the live checkout's files and
-// HEAD never change. Recreates FactoryEditPullRequests.submit of the Kotlin application.
+// answers a *PushError, and a pull request not opened after the push a *NotOpenedError. A symbolic link in the
+// definition folder of the fetched branch answers a *RefusalError, as in Check, and nothing is pushed. The commit is
+// made in a temporary git worktree of origin/<default branch>, removed whatever the outcome, so the live checkout's
+// files and HEAD never change. Recreates FactoryEditPullRequests.submit of the Kotlin application.
 func (e *Editor) SavePullRequest(ctx context.Context, key string, edit Edit) ([]EditProblem, github.PullRequest, error) {
 	e.saving.Lock()
 	defer e.saving.Unlock()
@@ -164,7 +165,15 @@ func (e *Editor) openEditPullRequest(ctx context.Context, c clone, key string, e
 		"refs/remotes/origin/"+base); err != nil {
 		return fail(err)
 	}
-	if err := apply(filepath.Join(worktree, filepath.FromSlash(c.prefix)), edit); err != nil {
+	definitionDir := filepath.Join(worktree, filepath.FromSlash(c.prefix))
+	if err := refuseLinksIn(definitionDir); err != nil {
+		var refusal *RefusalError
+		if errors.As(err, &refusal) {
+			return github.PullRequest{}, refusal
+		}
+		return fail(err)
+	}
+	if err := apply(definitionDir, edit); err != nil {
 		return fail(err)
 	}
 	folder := c.prefix + "factories/" + key + "/"
@@ -223,4 +232,13 @@ func gitOut(ctx context.Context, dir string, args ...string) (string, error) {
 		return trimmed, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, trimmed)
 	}
 	return trimmed, nil
+}
+
+func refuseLinksIn(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	return refuseLinks(root)
 }
