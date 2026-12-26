@@ -52,11 +52,15 @@ export function exclusionProblem(exclusions, stateNames) {
 const excluded = (exclusions, { state, rule, target }) =>
   exclusions.some((entry) => entry.rule === rule && entry.target === target && (entry.states === undefined || entry.states.includes(state)));
 
-// `results` holds each checked page's axe violations as { state, theme, violations }. A node counts by its own impact,
-// or its rule's when axe gives it none.
+// `results` holds each checked page's axe violations as { state, theme, violations }, or { state, theme, error } for a
+// page that could not be checked. A node counts by its own impact, or its rule's when axe gives it none.
 export function a11yDecision(results, exclusions) {
   const failures = [];
-  for (const { state, theme, violations } of results)
+  for (const { state, theme, violations, error } of results) {
+    if (error !== undefined) {
+      failures.push(`FAIL ${theme} ${state} ${error}`);
+      continue;
+    }
     for (const violation of violations)
       for (const node of violation.nodes) {
         if (!FAILING_IMPACTS.has(node.impact ?? violation.impact)) continue;
@@ -64,6 +68,7 @@ export function a11yDecision(results, exclusions) {
         if (excluded(exclusions, { state, rule: violation.id, target })) continue;
         failures.push(`FAIL ${theme} ${state} ${violation.id} ${target} ${violation.helpUrl}`);
       }
+  }
   return { code: failures.length > 0 ? 1 : 0, failures };
 }
 
@@ -93,9 +98,16 @@ async function pageViolations(browser, url, state, theme, targets) {
   }
 }
 
-// Each { theme, state } job's violations from `violationsOf(state, theme)`, in the jobs' order.
+// Each { theme, state } job's violations from `violationsOf(state, theme)`, in the jobs' order. A job that throws gives
+// its error's first line, so the other states are still checked and reported.
 export const checkStates = (jobs, workers, violationsOf) =>
-  runPool(jobs, workers, async ({ theme, state }) => ({ state: state.name, theme, violations: await violationsOf(state, theme) }));
+  runPool(jobs, workers, async ({ theme, state }) => {
+    try {
+      return { state: state.name, theme, violations: await violationsOf(state, theme) };
+    } catch (error) {
+      return { state: state.name, theme, error: String(error?.message ?? error).split("\n")[0] };
+    }
+  });
 
 // Returns the exit code: 2 for a setup mistake, with one sentence on stderr.
 export async function check(argv, { exclusions = A11Y_EXCLUSIONS } = {}) {
@@ -147,7 +159,7 @@ export async function check(argv, { exclusions = A11Y_EXCLUSIONS } = {}) {
   }
   const decision = a11yDecision(results, exclusions);
   for (const line of decision.failures) console.error(line);
-  console.error(`Checked ${checked.length} ${checked.length === 1 ? "state" : "states"} in ${THEMES.join(" and ")}: ${decision.failures.length} serious or critical violations.`);
+  console.error(`Checked ${checked.length} ${checked.length === 1 ? "state" : "states"} in ${THEMES.join(" and ")}: ${decision.failures.length} failures (serious or critical violations, or states that could not be checked).`);
   return decision.code;
 }
 

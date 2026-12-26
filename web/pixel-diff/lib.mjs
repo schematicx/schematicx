@@ -68,18 +68,26 @@ const rootRendered = (page) => page.locator("#root > *").first();
 // that hash, as the page reads its route only when it loads.
 export async function openStatePage(browser, url, { theme, scene, world, start = START, watchErrors = false }) {
   const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1, timezoneId: "UTC", locale: "en-US", reducedMotion: "no-preference" });
-  await context.addInitScript(themeInitScript(theme));
-  await context.clock.install({ time: start });
-  await context.clock.pauseAt(start + 1000);
-  const page = await context.newPage();
-  const watcher = watchErrors ? watchPageErrors(page) : undefined;
-  const waitForRoot = async () => {
-    const ready = rootRendered(page);
-    await (watcher ? watcher.waitFor(ready, { state: "attached" }) : ready.waitFor({ state: "attached" }));
-    await page.addStyleTag({ content: FREEZE });
-  };
-  await page.goto(liveAddress(url, { scene, world }));
-  await waitForRoot();
+  let page;
+  let waitForRoot;
+  try {
+    await context.addInitScript(themeInitScript(theme));
+    await context.clock.install({ time: start });
+    await context.clock.pauseAt(start + 1000);
+    page = await context.newPage();
+    const watcher = watchErrors ? watchPageErrors(page) : undefined;
+    waitForRoot = async () => {
+      const ready = rootRendered(page);
+      await (watcher ? watcher.waitFor(ready, { state: "attached" }) : ready.waitFor({ state: "attached" }));
+      await page.addStyleTag({ content: FREEZE });
+    };
+    await page.goto(liveAddress(url, { scene, world }));
+    await waitForRoot();
+  } catch (error) {
+    // The caller gets no context to close, so a page that never opened would hold its context until the browser closes.
+    await context.close();
+    throw error;
+  }
   const gotoHash = async (hash) => {
     const address = new URL(page.url());
     address.hash = hash;

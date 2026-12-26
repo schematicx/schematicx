@@ -126,6 +126,28 @@ describe("the accessibility check over a pool", () => {
     assert.deepEqual(decision, { code: 1, failures: ["FAIL light settings color-contrast .muted https://dequeuniversity.com/rules/axe/4.14/color-contrast"] });
   });
 
+  test("Given a state whose page throws, a later serious violation and a passing state When checking them on two workers Then the run fails with the error's line and the violation's line in order", async () => {
+    // Given
+    const states = ["inbox", "settings", "workitem"].map((name) => ({ name }));
+    const jobs = ["dark", "light"].flatMap((theme) => states.map((state) => ({ theme, state })));
+    const violationsOf = async (state, theme) => {
+      if (theme === "dark" && state.name === "inbox") throw new Error("locator.waitFor: Timeout 10000ms exceeded.\nCall log: ...");
+      return theme === "light" && state.name === "settings" ? [violation("color-contrast", "serious", ".muted")] : [];
+    };
+
+    // When
+    const decision = a11yDecision(await checkStates(jobs, 2, violationsOf), []);
+
+    // Then
+    assert.deepEqual(decision, {
+      code: 1,
+      failures: [
+        "FAIL dark inbox locator.waitFor: Timeout 10000ms exceeded.",
+        "FAIL light settings color-contrast .muted https://dequeuniversity.com/rules/axe/4.14/color-contrast",
+      ],
+    });
+  });
+
   for (const raw of ["0", "two"])
     test(`Given --workers ${raw} When running the check Then it exits with the setup-error code 2 before opening a page`, async () => {
       // Given
