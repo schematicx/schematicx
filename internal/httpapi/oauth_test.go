@@ -223,6 +223,8 @@ func (c oauthClient) callTool(bearer, name string) callResult {
 }
 
 func TestFactoryMCP_AClientConnectsWithOAuthAndCallsFactoryStatus(t *testing.T) {
+	t.Parallel()
+
 	// Given a factory gizmo with one running work item, and the owner signed in
 	c := newOAuthServer(t)
 	origin := c.f.server.URL
@@ -284,6 +286,8 @@ func TestFactoryMCP_AClientConnectsWithOAuthAndCallsFactoryStatus(t *testing.T) 
 }
 
 func TestFactoryMCP_RefusesAnAccessTokenAfterAnHour(t *testing.T) {
+	t.Parallel()
+
 	// Given a connected client
 	c := newOAuthServer(t)
 	_, tokens := c.connect()
@@ -299,6 +303,8 @@ func TestFactoryMCP_RefusesAnAccessTokenAfterAnHour(t *testing.T) {
 }
 
 func TestOAuthToken_RefusesARefreshTokenAlreadyRefreshedAway(t *testing.T) {
+	t.Parallel()
+
 	// Given a connected client that refreshed its tokens once
 	c := newOAuthServer(t)
 	clientID, tokens := c.connect()
@@ -316,6 +322,8 @@ func TestOAuthToken_RefusesARefreshTokenAlreadyRefreshedAway(t *testing.T) {
 }
 
 func TestOAuthToken_RefusesACodeUsedBefore(t *testing.T) {
+	t.Parallel()
+
 	// Given a code already traded for tokens
 	c := newOAuthServer(t)
 	clientID := c.clientID()
@@ -334,6 +342,8 @@ func TestOAuthToken_RefusesACodeUsedBefore(t *testing.T) {
 }
 
 func TestOAuthAuthorize_RefusesThePlainMethodByRedirect(t *testing.T) {
+	t.Parallel()
+
 	// Given a registered client
 	c := newOAuthServer(t)
 	clientID := c.clientID()
@@ -350,6 +360,8 @@ func TestOAuthAuthorize_RefusesThePlainMethodByRedirect(t *testing.T) {
 }
 
 func TestFactoryMCP_RefusesAToolTheConnectionWasNotGiven(t *testing.T) {
+	t.Parallel()
+
 	// Given a client connected with factory_status only
 	c := newOAuthServer(t)
 	_, tokens := c.connect()
@@ -364,6 +376,8 @@ func TestFactoryMCP_RefusesAToolTheConnectionWasNotGiven(t *testing.T) {
 }
 
 func TestFactoryMCP_ListsOnlyTheConnectionsTools(t *testing.T) {
+	t.Parallel()
+
 	// Given a client connected with factory_status only
 	c := newOAuthServer(t)
 	_, tokens := c.connect()
@@ -386,6 +400,8 @@ func TestFactoryMCP_ListsOnlyTheConnectionsTools(t *testing.T) {
 }
 
 func TestFactoryMCP_RefusesARunToken(t *testing.T) {
+	t.Parallel()
+
 	// Given a running run with its MCP token
 	f := newMCPServer(t)
 	c := oauthClient{t: t, f: f}
@@ -400,6 +416,8 @@ func TestFactoryMCP_RefusesARunToken(t *testing.T) {
 }
 
 func TestRunMCP_DoesNotAcceptAConnectionToken(t *testing.T) {
+	t.Parallel()
+
 	// Given a connected client
 	c := newOAuthServer(t)
 	_, tokens := c.connect()
@@ -414,6 +432,8 @@ func TestRunMCP_DoesNotAcceptAConnectionToken(t *testing.T) {
 }
 
 func TestFactoryMCP_AnswersGetWith405(t *testing.T) {
+	t.Parallel()
+
 	// Given the router
 	c := newOAuthServer(t)
 
@@ -427,6 +447,8 @@ func TestFactoryMCP_AnswersGetWith405(t *testing.T) {
 }
 
 func TestOAuthRegister_RefusesANonLoopbackRedirectURI(t *testing.T) {
+	t.Parallel()
+
 	// Given the router
 	c := newOAuthServer(t)
 
@@ -442,6 +464,8 @@ func TestOAuthRegister_RefusesANonLoopbackRedirectURI(t *testing.T) {
 }
 
 func TestOAuthAuthorize_RefusesANonLoopbackRedirectURIWithoutRedirecting(t *testing.T) {
+	t.Parallel()
+
 	// Given a registered client
 	c := newOAuthServer(t)
 	clientID := c.clientID()
@@ -456,6 +480,8 @@ func TestOAuthAuthorize_RefusesANonLoopbackRedirectURIWithoutRedirecting(t *test
 }
 
 func TestOAuthRequests_AnswerAnAnsweredRequestWith410(t *testing.T) {
+	t.Parallel()
+
 	// Given a request the owner denied
 	c := newOAuthServer(t)
 	id := c.requestID(c.clientID())
@@ -478,6 +504,8 @@ func TestOAuthRequests_AnswerAnAnsweredRequestWith410(t *testing.T) {
 }
 
 func TestOAuthRequests_ShowTheRequestToTheSignedInOwner(t *testing.T) {
+	t.Parallel()
+
 	// Given a pending request
 	c := newOAuthServer(t)
 	id := c.requestID(c.clientID())
@@ -506,6 +534,8 @@ func TestOAuthRequests_ShowTheRequestToTheSignedInOwner(t *testing.T) {
 }
 
 func TestOAuthRequests_NeedASession(t *testing.T) {
+	t.Parallel()
+
 	// Given a pending request
 	c := newOAuthServer(t)
 	id := c.requestID(c.clientID())
@@ -521,6 +551,8 @@ func TestOAuthRequests_NeedASession(t *testing.T) {
 }
 
 func TestOAuthAuthorize_AcceptsTheRegisteredLoopbackURIOnAnotherPort(t *testing.T) {
+	t.Parallel()
+
 	// Given a client registered for http://127.0.0.1:43123/callback
 	c := newOAuthServer(t)
 	clientID := c.clientID()

@@ -127,6 +127,7 @@ func TestRetryWorkItem_ShowsTheRetriedWorkItemRunningWithoutEntriesUntilItStarts
 }
 
 func TestRetryWorkItem_AnswersConflictForARunningOrDoneWorkItemAndStartsNothing(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		given func(t *testing.T, f fixture)
@@ -147,6 +148,8 @@ func TestRetryWorkItem_AnswersConflictForARunningOrDoneWorkItemAndStartsNothing(
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given G-1 whose latest run is the case's
 			f := newServer(t)
 			tc.given(t, f)
@@ -197,6 +200,8 @@ func insertRunWaitingOnAFailedSpawn(t *testing.T, f fixture) {
 }
 
 func TestRetryWorkItem_AnswersAnUnknownWorkItemWith404(t *testing.T) {
+	t.Parallel()
+
 	// Given no work items
 	f := newServer(t)
 
