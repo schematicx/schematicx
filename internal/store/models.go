@@ -227,6 +227,8 @@ type WorkItem struct {
 	PrDeletions    sql.NullInt64
 	HeldAt         sql.NullString
 	ReviewHead     sql.NullString
+	PrReviews      sql.NullString
+	PrReviewsFinal int64
 }
 
 type WorkItemHistory struct {

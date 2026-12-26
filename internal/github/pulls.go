@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // PullRequest is a pull request as GitHub's pulls API gives it.
@@ -20,6 +21,8 @@ type PullRequest struct {
 	// State is open or closed; a merged PR is closed with Merged set.
 	State  string
 	Merged bool
+	// MergedAt is when the PR was merged, zero when it is not or GitHub's merged_at is not RFC 3339.
+	MergedAt time.Time
 	// HeadSHA is the commit the PR's branch points at.
 	HeadSHA string
 	// HeadRef is the name of the PR's branch.
@@ -37,6 +40,31 @@ type PullRequest struct {
 	// pulls list does.
 	Additions *int
 	Deletions *int
+	// Author is who opened the PR; its login is "" for a deleted account.
+	Author User
+	// RequestedReviewers are the users asked for a review who have not given it since; requested teams are left out.
+	RequestedReviewers []User
+}
+
+// User is a GitHub account as the REST API gives it: an app's login is "<app>[bot]" and its IsBot is true.
+type User struct {
+	Login     string
+	AvatarURL string
+	IsBot     bool
+}
+
+type userWire struct {
+	Login     string `json:"login"`
+	AvatarURL string `json:"avatar_url"`
+	Type      string `json:"type"`
+}
+
+// user is w as a User, the zero User for a deleted account (nil).
+func (w *userWire) user() User {
+	if w == nil {
+		return User{}
+	}
+	return User{Login: w.Login, AvatarURL: w.AvatarURL, IsBot: w.Type == "Bot"}
 }
 
 type pullWire struct {
@@ -51,13 +79,15 @@ type pullWire struct {
 	Base struct {
 		SHA string `json:"sha"`
 	} `json:"base"`
-	Draft          bool   `json:"draft"`
-	Mergeable      *bool  `json:"mergeable"`
-	MergeableState string `json:"mergeable_state"`
-	ChangedFiles   int    `json:"changed_files"`
-	Title          string `json:"title"`
-	Additions      *int   `json:"additions"`
-	Deletions      *int   `json:"deletions"`
+	Draft          bool       `json:"draft"`
+	Mergeable      *bool      `json:"mergeable"`
+	MergeableState string     `json:"mergeable_state"`
+	ChangedFiles   int        `json:"changed_files"`
+	Title          string     `json:"title"`
+	Additions      *int       `json:"additions"`
+	Deletions      *int       `json:"deletions"`
+	User           *userWire  `json:"user"`
+	Requested      []userWire `json:"requested_reviewers"`
 }
 
 func (w pullWire) pullRequest() PullRequest {
@@ -65,8 +95,31 @@ func (w pullWire) pullRequest() PullRequest {
 		Number: w.Number, URL: w.HTMLURL, State: w.State, Merged: w.MergedAt != nil,
 		HeadSHA: w.Head.SHA, HeadRef: w.Head.Ref, BaseSHA: w.Base.SHA, Draft: w.Draft, Mergeable: w.Mergeable,
 		MergeableState: w.MergeableState, ChangedFiles: w.ChangedFiles, Title: w.Title, Additions: w.Additions,
-		Deletions: w.Deletions,
+		Deletions: w.Deletions, Author: w.User.user(), RequestedReviewers: requested(w.Requested),
+		MergedAt: mergedAt(w.MergedAt),
 	}
+}
+
+func mergedAt(at *string) time.Time {
+	if at == nil {
+		return time.Time{}
+	}
+	parsed, err := time.Parse(time.RFC3339, *at)
+	if err != nil {
+		return time.Time{}
+	}
+	return parsed.UTC()
+}
+
+func requested(wire []userWire) []User {
+	if len(wire) == 0 {
+		return nil
+	}
+	users := make([]User, 0, len(wire))
+	for i := range wire {
+		users = append(users, wire[i].user())
+	}
+	return users
 }
 
 // ErrNoSuchPullRequest is what PullRequest's error wraps when GitHub answers that the pull request does not exist.
@@ -462,12 +515,15 @@ func (c *Client) mutate(ctx context.Context, mutation string, variables map[stri
 
 var errNoPullRequest = errors.New("GitHub answered no such pull request")
 
-// Review is one review of a pull request; Author is "" for a deleted account.
+// Review is one review of a pull request; Author is "" for a deleted account. AuthorAvatarURL and AuthorIsBot are the
+// author's avatar and whether GitHub types the author as a Bot.
 type Review struct {
-	ID     int64
-	Author string
-	Body   string
-	URL    string
+	ID              int64
+	Author          string
+	AuthorAvatarURL string
+	AuthorIsBot     bool
+	Body            string
+	URL             string
 	// State is APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED or PENDING.
 	State string
 	// CommitID is the commit the review was given on.
@@ -476,15 +532,13 @@ type Review struct {
 }
 
 type reviewWire struct {
-	User *struct {
-		Login string `json:"login"`
-	} `json:"user"`
-	ID          int64  `json:"id"`
-	Body        string `json:"body"`
-	HTMLURL     string `json:"html_url"`
-	State       string `json:"state"`
-	CommitID    string `json:"commit_id"`
-	SubmittedAt string `json:"submitted_at"`
+	User        *userWire `json:"user"`
+	ID          int64     `json:"id"`
+	Body        string    `json:"body"`
+	HTMLURL     string    `json:"html_url"`
+	State       string    `json:"state"`
+	CommitID    string    `json:"commit_id"`
+	SubmittedAt string    `json:"submitted_at"`
 }
 
 // Reviews returns every review of pull request number in repo (owner/repo), oldest first, following GitHub's pages.
@@ -501,9 +555,8 @@ func (c *Client) Reviews(ctx context.Context, repo string, number int) ([]Review
 			review := Review{
 				ID: w.ID, Body: w.Body, URL: w.HTMLURL, State: w.State, CommitID: w.CommitID, SubmittedAt: w.SubmittedAt,
 			}
-			if w.User != nil {
-				review.Author = w.User.Login
-			}
+			author := w.User.user()
+			review.Author, review.AuthorAvatarURL, review.AuthorIsBot = author.Login, author.AvatarURL, author.IsBot
 			reviews = append(reviews, review)
 		}
 		next = nextLink(link)

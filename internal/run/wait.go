@@ -16,7 +16,7 @@ import (
 // person's reply at an agent's own station instead queues that agent again, resuming its claude session with the reply.
 // The reviewer a repo's review_request names is then asked again on the PRs still held for approval.
 // A wait that is not over, a PR closed without merging, or a GitHub call that fails leaves the work item waiting for
-// the next pass, logged. Waits live only in the store, so a restarted server picks them up on its first pass. The PRs
+// the next pass, logged. The PRs of work items without a wait are read too, for their reviewers. Waits live only in the store, so a restarted server picks them up on its first pass. The PRs
 // of the work items it moved to End are measured in the background; WaitMeasures joins them. Its error is only a
 // failing store. While the runner is paused it does nothing, so a wait that is over stays held until resume; a pause
 // that comes during the GitHub reads holds it too, as each settling goes through Admit, and no review request is
@@ -53,7 +53,7 @@ func (r *Runner) CheckWaits(ctx context.Context) error {
 		}
 	}
 	r.askReviewersAgain(ctx, held)
-	return nil
+	return r.refreshPullRequests(ctx)
 }
 
 // waitStationExitAllows reports whether the conditions on the exit of w's wait station hold, as no agent there calls
@@ -125,11 +125,7 @@ func (r *Runner) waitOver(ctx context.Context, w Wait) (EventData, []github.Revi
 		log.Error("read PR of a waiting work item", "err", err)
 		return EventData{}, nil, false
 	}
-	if err := r.Store.SetPullRequestDetails(ctx, w.RunID, pr.Title, pr.Additions, pr.Deletions); err != nil {
-		log.Error("record the title and size of a waiting work item's PR", "err", err)
-	} else {
-		r.Events.Changed(w.Item.Ref())
-	}
+	r.recordPullRequest(ctx, w.RunID, w.Item.Repo, w.Item.Ref(), pr, log)
 	if pr.Merged && w.WaitFor != WaitPersonReply {
 		return r.event(EventMerged, w), nil, true
 	}

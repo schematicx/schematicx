@@ -1,7 +1,7 @@
 // The work item shapes of the old client's snapshot, which its pages read; lib/issueItems.ts builds them from Go's
 // GET /api/work-items and GET /api/factories, lib/workItemPage.ts from GET /api/work-items/{id}.
 
-import type { StationFileWire } from "./types";
+import type { PullRequestReview, StationFileWire } from "./types";
 
 export type StationState = "running" | "waiting" | "failed" | "done";
 export type WorkItemStatus = "needs-input" | "failed" | "running" | "idle" | "held" | "done" | "closed";
@@ -76,6 +76,8 @@ export interface PullRequestLink {
   spec: boolean;
   additions?: number | null;
   deletions?: number | null;
+  /** The pull request's reviewers in GitHub's order; absent when unknown. */
+  reviews?: PullRequestReview[];
 }
 
 /** A task of the work item's plan; `done` once merged into the work item's branch or skipped. */

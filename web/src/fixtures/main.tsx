@@ -11,6 +11,7 @@ import type { Route } from "../router";
 import { KEPT_DRAFTS } from "./sample";
 import { oldScenes } from "./oldWorld";
 import { AllowFixture, allowFixtureState } from "./allow";
+import { INLINED_AVATARS } from "./avatars";
 
 pageTheme().start();
 
@@ -22,6 +23,24 @@ const SAMPLE_PASTED_TOKEN = "sxk_8f3a1c9e7b2d4f60a5e1c3b7";
 const container = document.getElementById("root");
 if (!container) throw new Error("no #root element");
 const rootElement: HTMLElement = container;
+
+// The fake server sends GitHub avatar URLs, which the page loads as it would from Go; the demo page has no network, so
+// each is swapped for its inlined image as it lands in the DOM, before its request can fail.
+function inlineAvatars(images: Iterable<HTMLImageElement>) {
+  for (const img of images) {
+    const inlined = INLINED_AVATARS[img.getAttribute("src") ?? ""];
+    if (inlined !== undefined) img.setAttribute("src", inlined);
+  }
+}
+new MutationObserver((mutations) => {
+  for (const m of mutations) {
+    if (m.target instanceof HTMLImageElement) inlineAvatars([m.target]);
+    for (const node of m.addedNodes) {
+      if (node instanceof HTMLImageElement) inlineAvatars([node]);
+      else if (node instanceof Element) inlineAvatars(node.querySelectorAll("img"));
+    }
+  }
+}).observe(rootElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
 
 function whenRendered(selector: string): Promise<HTMLElement> {
   return new Promise((resolve) => {

@@ -20,6 +20,22 @@ export interface PullRequestWire {
   spec: boolean;
   additions?: number;
   deletions?: number;
+  /** Each reviewer's latest review state as GitHub reports it, requested reviewers included; absent when unknown. */
+  reviews?: PullRequestReview[];
+}
+
+/** A reviewer of a pull request and where GitHub says their review stands. */
+export interface PullRequestReview {
+  /** GitHub login, e.g. `coderabbitai[bot]`. */
+  login: string;
+  /** Short name to show: the station name for the factory's agents, the app's name, or the login. */
+  name: string;
+  kind: "agent" | "app" | "person";
+  state: "requested" | "commented" | "changes_requested" | "approved" | "dismissed";
+  /** The reviewer's GitHub avatar URL; absent when unknown. */
+  avatar?: string;
+  /** When the review was submitted, or the request made, ms since the epoch; absent when unknown. */
+  at?: number;
 }
 
 export interface WorkItemWire {

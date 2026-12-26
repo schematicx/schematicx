@@ -76,7 +76,10 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 	if err := s.runner.Store.SetPullRequestDetails(runCtx, s.run.ID, pr.Title, pr.Additions, pr.Deletions); err != nil {
 		return ToolResult{}, err
 	}
-	s.runner.Events.Changed(workitem.Ref(s.run.Letter, s.run.Number))
+	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	log := s.runner.Logger.With("work_item", ref, "pr", number)
+	s.runner.recordReviews(s.githubCtx(ctx), runCtx, s.run.ID, s.run.Repo, pr, false, log)
+	s.runner.Events.Changed(ref)
 	if pr.Merged {
 		return ToolResult{Text: fmt.Sprintf("Pull request #%d is already merged. Now call finish.", number)}, nil
 	}
@@ -290,6 +293,7 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 		answer, err := s.runner.Pulls.MergePullRequest(reqCtx, s.run.Repo, number, head)
 		// GitHub's answer that it merged holds even when the budget ran out as it arrived.
 		if err == nil && answer.Merged {
+			s.recordMergedReviews(ctx, number)
 			return merged(number), nil
 		}
 		if spent(ctx) {
@@ -333,6 +337,30 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 	}
 }
 
+// recordMergedReviews stores the reviewers of PR number, which merge_pr just merged, as they stand at the merge. A
+// failed read keeps the ones last read.
+func (s ToolSet) recordMergedReviews(ctx context.Context, number int) {
+	pr, err := s.runner.Pulls.PullRequest(s.githubCtx(ctx), s.run.Repo, number)
+	if err != nil {
+		s.runner.Logger.Error("read the merged PR for its reviewers at the merge", "work_item",
+			workitem.Ref(s.run.Letter, s.run.Number), "pr", number, "err", err)
+		return
+	}
+	// GitHub may still call the PR open just after it answered the merge.
+	pr.Merged = true
+	s.recordFinalReviews(ctx, pr)
+}
+
+// recordFinalReviews stores the reviewers of the merged pr, which later reads keep. The store write outlives ctx's
+// budget, as the merge has happened.
+func (s ToolSet) recordFinalReviews(ctx context.Context, pr github.PullRequest) {
+	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	log := s.runner.Logger.With("work_item", ref, "pr", pr.Number)
+	if s.runner.recordReviews(s.githubCtx(ctx), context.WithoutCancel(ctx), s.run.ID, s.run.Repo, pr, true, log) {
+		s.runner.Events.Changed(ref)
+	}
+}
+
 func merged(number int) ToolResult {
 	return ToolResult{Text: fmt.Sprintf("Merged pull request #%d by squash; its branch is kept. Now call finish.", number)}
 }
@@ -351,6 +379,7 @@ func (s ToolSet) mergeUnanswered(ctx context.Context, number int, noAnswer strin
 	pr, err := s.runner.Pulls.PullRequest(reqCtx, s.run.Repo, number)
 	switch {
 	case err == nil && pr.Merged:
+		s.recordFinalReviews(ctx, pr)
 		return merged(number), nil
 	case err == nil && pr.State == "open":
 		return mergeRefused(fmt.Sprintf("pull request #%d may not be merged: %s, and the pull request was still open "+
