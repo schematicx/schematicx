@@ -81,8 +81,8 @@ func (r *Runner) EndWorkItem(ctx context.Context, letter string, number int, sum
 	if err != nil {
 		return "", err
 	}
-	// Outside lockRef: GitHub may be slow, and a failed label call must not hold up or fail the move.
-	r.moveLabels(ctx, w, End)
+	// Outside lockRef: GitHub may be slow, and a failed tracker call must not hold up or fail the move.
+	r.moveTicket(ctx, w, End)
 	r.closeOutOnEnd(ctx, w, runID, End)
 	r.measureOnEnd(ctx, w, runID, End)
 	return grounds, nil

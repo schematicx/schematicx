@@ -504,7 +504,7 @@ func TestPollOnce_AdmitsIssuesSpreadOverTwoPages(t *testing.T) {
 	}
 }
 
-func TestPollOnce_SendsOnlyReadRequests(t *testing.T) {
+func TestPollOnce_SendsOnlyReadRequestsBesidesTheAdmittedIssuesStationLabel(t *testing.T) {
 	// Given a labelled issue
 	fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}}
 	f := newPoller(t, fake)
@@ -516,12 +516,19 @@ func TestPollOnce_SendsOnlyReadRequests(t *testing.T) {
 		}
 	}
 
-	// Then GitHub saw only GETs, besides the POST to /graphql that reads the token's login
+	// Then GitHub saw only GETs, besides the POST to /graphql that reads the token's login and the one POST that labels
+	// the admitted issue with its station
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
+	writes := 0
 	for i, m := range fake.methods {
-		if m != http.MethodGet && (m != http.MethodPost || fake.paths[i] != "/graphql") {
-			t.Errorf("methods = %v at paths %v, want only GET besides POST /graphql", fake.methods, fake.paths)
+		if m == http.MethodGet || m == http.MethodPost && fake.paths[i] == "/graphql" {
+			continue
+		}
+		writes++
+		if m != http.MethodPost || fake.paths[i] != "/repos/acme/widgets/issues/7/labels" || writes > 1 {
+			t.Errorf("methods = %v at paths %v, want only GET besides POST /graphql and one label POST to #7",
+				fake.methods, fake.paths)
 			break
 		}
 	}

@@ -25,10 +25,17 @@ type IssueLister interface {
 	ListIssues(ctx context.Context, repo, state, label string, limit int) ([]github.Issue, error)
 }
 
-// TicketReader reads one ticket from its tracker; every ticket.Tracker is one.
-type TicketReader interface {
+// TicketTracker reads one ticket from its tracker and sets its state; every ticket.Tracker is one.
+type TicketTracker interface {
 	// Read returns the ticket with key as the tracker has it now.
 	Read(ctx context.Context, key string) (ticket.Ticket, error)
+	// SetState sets the ticket with key to change, as ticket.Tracker's SetState does.
+	SetState(ctx context.Context, key string, change ticket.StateChange) error
+}
+
+// Labeler adds labels to a GitHub issue; *github.Client is one.
+type Labeler interface {
+	AddLabels(ctx context.Context, repo string, number int, labels ...string) error
 }
 
 var issueStates = []string{"open", "closed", "all"}

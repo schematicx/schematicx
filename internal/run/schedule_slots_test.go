@@ -29,6 +29,10 @@ func (noIssues) Read(context.Context, string) (ticket.Ticket, error) {
 
 func (noIssues) StartedBy(context.Context, string) (map[string]string, error) { return nil, nil }
 
+func (noIssues) SetState(context.Context, string, ticket.StateChange) error {
+	return ticket.ErrUnsupported
+}
+
 // startScheduledByPoll makes implement run on 0 9 * * * and has a poller start its item due at now on acme/widgets.
 func startScheduledByPoll(t *testing.T, f fixture) {
 	t.Helper()

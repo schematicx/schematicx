@@ -5,26 +5,30 @@ import (
 
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
-// closeOutOnEnd closes w's issue and its open sub-issues as completed when w moves to End in a factory with a merge
-// station and its PR, stored with run runID, is merged, whether the factory or a person merged it and whichever
-// station w ends from. Like the station labels, GitHub only mirrors the store, so a failing call is logged and
-// swallowed. The branch is kept. Call it outside lockRef.
+// closeOutOnEnd sets w's ticket done as completed, and closes its issue's open sub-issues as completed, when w moves to
+// End in a factory with a merge station and its PR, stored with run runID, is merged, whether the factory or a person
+// merged it and whichever station w ends from. Like the moves, the tracker only mirrors the store, so a failing call
+// is logged and swallowed. The branch is kept. Call it outside lockRef.
 // Recreates MergeCloseout.closeOut of the old engine at 723c29a5.
 func (r *Runner) closeOutOnEnd(ctx context.Context, w workitem.WorkItem, runID int64, next string) {
 	issue := github.IssueNumber(w.Ticket)
-	if next != End || r.SubIssues == nil || r.Pulls == nil || issue == 0 || !r.hasMergeStation(w.Factory) {
+	closesSubs := r.SubIssues != nil && issue != 0
+	closesTicket := r.Tickets != nil && w.Ticket != nil
+	if next != End || r.Pulls == nil || !closesSubs && !closesTicket || !r.hasMergeStation(w.Factory) {
 		return
 	}
 	if !r.prMerged(ctx, w, runID) {
 		return
 	}
-	log := r.Logger.With("work_item", w.Ref(), "repo", w.Repo, "issue", issue)
-	if err := r.SubIssues.CloseIssue(ctx, w.Repo, issue, "completed"); err != nil {
-		log.Error("close the issue of a merged work item", "err", err)
+	workitem.SetTicketState(ctx, r.Tickets, r.Logger, w, ticket.StateChange{State: ticket.Done, Reason: ticket.Completed})
+	if !closesSubs {
+		return
 	}
+	log := r.Logger.With("work_item", w.Ref(), "repo", w.Repo, "issue", issue)
 	subs, err := r.SubIssues.ListSubIssues(ctx, w.Repo, issue)
 	if err != nil {
 		log.Error("list the sub-issues of a merged work item", "err", err)
