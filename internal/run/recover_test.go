@@ -549,8 +549,11 @@ func leaveReadOnlyTmpFolder(t *testing.T, f fixture, name string) string {
 func startG2Running(t *testing.T, f fixture) int64 {
 	t.Helper()
 	_, err := f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 8, Title: "Another", Body: "More.",
-		Author: "octocat", IssueCreatedAt: now.Add(-time.Hour), Station: "implement", CreatedAt: now,
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 8, Author: "octocat", CreatedAt: now.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Another", Body: "More.", Station: "implement", CreatedAt: now,
 	})
 	if err != nil {
 		t.Fatalf("insert work item: %v", err)
