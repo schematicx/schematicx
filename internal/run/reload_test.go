@@ -48,7 +48,7 @@ func newLiveDefinition(t *testing.T, f fixture, implementNext string) liveDefini
 	}
 	f.runner.Definition = holder
 	live.poller = &workitem.Poller{
-		Issues: noIssues{}, Store: f.store, Definition: holder, Repos: []string{"acme/widgets"},
+		Tracker: noIssues{}, Store: f.store, Definition: holder, Repos: []string{"acme/widgets"},
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return now },
 	}
 	return live

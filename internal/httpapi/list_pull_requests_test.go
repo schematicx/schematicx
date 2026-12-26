@@ -8,7 +8,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/usage"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -21,8 +23,12 @@ func TestListWorkItems_AnswersEachItemsFactoryAndItsPROnlyWhenItHasOne(t *testin
 		t.Fatalf("set PR: %v", err)
 	}
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/gadgets", Issue: 3, Title: "No PR", Body: "b", Author: "octocat",
-		IssueCreatedAt: start.Add(-time.Hour), Station: "implement", CreatedAt: start.Add(-time.Minute),
+		Factory: "gizmo", Letter: "G", Repo: "acme/gadgets",
+		Ticket: github.Ticket("acme/gadgets", github.Issue{
+			Number: 3, Author: "octocat", CreatedAt: start.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "No PR", Body: "b",
+		Station: "implement", CreatedAt: start.Add(-time.Minute),
 	})
 
 	// When getting the work items
@@ -66,8 +72,12 @@ func TestListWorkItems_SendsThePullRequestsTitleAndSize(t *testing.T) {
 		t.Fatalf("set PR details: %v", err)
 	}
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/gadgets", Issue: 3, Title: "No PR", Body: "b", Author: "octocat",
-		IssueCreatedAt: start.Add(-time.Hour), Station: "implement", CreatedAt: start.Add(-time.Minute),
+		Factory: "gizmo", Letter: "G", Repo: "acme/gadgets",
+		Ticket: github.Ticket("acme/gadgets", github.Issue{
+			Number: 3, Author: "octocat", CreatedAt: start.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "No PR", Body: "b",
+		Station: "implement", CreatedAt: start.Add(-time.Minute),
 	})
 
 	// When getting the work items
@@ -134,8 +144,12 @@ func TestListWorkItems_AnswersMergedOnlyForAPRRecordedAsMerged(t *testing.T) {
 		t.Fatalf("record size: %v", err)
 	}
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 3, Title: "Open", Body: "b", Author: "octocat",
-		IssueCreatedAt: start.Add(-time.Hour), Station: "implement", CreatedAt: start.Add(-time.Minute),
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 3, Author: "octocat", CreatedAt: start.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Open", Body: "b",
+		Station: "implement", CreatedAt: start.Add(-time.Minute),
 	})
 	otherRun, _, err := f.store.StartRun(t.Context(), "G", 2, start.Add(-time.Minute),
 		entry(t, run.KindIssue, run.IssueData{Title: "Open"}, start.Add(-time.Minute)))

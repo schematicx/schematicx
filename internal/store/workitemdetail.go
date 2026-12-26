@@ -130,7 +130,7 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := New(tx)
-	row, err := q.GetWorkItemByRef(ctx, GetWorkItemByRefParams{
+	got, err := q.GetWorkItemByRef(ctx, GetWorkItemByRefParams{
 		Letter: workitem.NormalLetter(letter), Number: int64(number),
 	})
 	if errors.Is(err, sql.ErrNoRows) {
@@ -139,7 +139,8 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 	if err != nil {
 		return WorkItemDetail{}, fmt.Errorf("read work item %s: %w", ref, err)
 	}
-	w, err := toWorkItem(row)
+	row := got.WorkItem
+	w, err := toWorkItem(row, got.Ticket)
 	if err != nil {
 		return WorkItemDetail{}, fmt.Errorf("read work item %s: %w", ref, err)
 	}

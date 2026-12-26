@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -20,7 +21,7 @@ func (r *Runner) moveToolSet(w workitem.WorkItem, runID int64) ToolSet {
 	_, st, _ := r.findStation(w.Factory, w.Station)
 	return ToolSet{run: StationRun{
 		RunningRun: RunningRun{ID: runID, Letter: w.Letter, Number: w.Number, Repo: w.Repo},
-		Factory:    w.Factory, Station: w.Station, RunStation: w.Station, Issue: w.Issue,
+		Factory:    w.Factory, Station: w.Station, RunStation: w.Station, Issue: github.IssueNumber(w.Ticket),
 	}, station: st, runner: r}
 }
 

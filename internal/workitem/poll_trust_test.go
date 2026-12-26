@@ -203,7 +203,7 @@ func TestPollOnce_SkipsALabelByTheTokensWouldBeLoginWhenTheLoginCannotBeLearned(
 	}))
 	t.Cleanup(refusing.Close)
 	client := &github.Client{BaseURL: refusing.URL, HTTP: refusing.Client(), Tokens: staticToken("t")}
-	f.poller.Issues = client
+	f.poller.Tracker = github.IssueTracker{Client: client}
 	f.poller.Trust = github.NewTokenTrust(t.Context(), client, []string{"alice"})
 
 	// When polling once

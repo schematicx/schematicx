@@ -20,9 +20,11 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -90,8 +92,12 @@ func newFaultFixture(t *testing.T, faults func(*faultStore)) fixture {
 func newFixtureWithStore(t *testing.T, stationModel, body string, wrap func(*store.Store) run.Store) fixture {
 	t.Helper()
 	return newFixtureForItem(t, stationModel, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button",
-		Body: body, Author: "octocat", IssueCreatedAt: now.Add(-time.Hour),
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 7, Author: "octocat", CreatedAt: now.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title:   "Label the button",
+		Body:    body,
 		Station: "implement", CreatedAt: now.Add(-time.Minute),
 	}, wrap)
 }
@@ -617,8 +623,12 @@ func TestRun_RunsAtMostMaxWorkingClaudesAtOnceAndStartsTheNextWhenOneEnds(t *tes
 	f := newFixture(t, "")
 	for issue := 8; issue <= 9; issue++ {
 		_, err := f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
-			Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: issue, Title: "Another", Body: "More.",
-			Author: "octocat", IssueCreatedAt: now.Add(-time.Hour), Station: "implement", CreatedAt: now,
+			Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+			Ticket: github.Ticket("acme/widgets", github.Issue{
+				Number: issue, Author: "octocat", CreatedAt: now.Add(-time.Hour),
+			}, ticket.InProgress),
+			Title: "Another", Body: "More.",
+			Station: "implement", CreatedAt: now,
 		})
 		if err != nil {
 			t.Fatalf("insert work item: %v", err)

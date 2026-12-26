@@ -24,7 +24,7 @@ func newScheduledFixture(t *testing.T) fixture {
 	t.Helper()
 	f := newFixtureForItem(t, "", workitem.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Title: "Sweep stale branches", ScheduledBy: "implement",
-		IssueCreatedAt: now.Add(-time.Minute), Station: "implement", CreatedAt: now.Add(-time.Minute),
+		Station: "implement", CreatedAt: now.Add(-time.Minute),
 	}, nil)
 	f.runner.Definition.Current().Factories[0].Stations[0].StartsOn = definition.StartsOn{
 		Schedule: "@daily", Repos: []string{"acme/widgets"},
@@ -86,7 +86,7 @@ func TestRunOnce_KeepsAScheduledItemsStationAndNoIssueOnceItEnds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	if len(items) != 1 || items[0].ScheduledBy != "implement" || items[0].Issue != 0 {
+	if len(items) != 1 || items[0].ScheduledBy != "implement" || items[0].Ticket != nil {
 		t.Errorf("work items = %+v, want one scheduled by implement with issue 0", items)
 	}
 }

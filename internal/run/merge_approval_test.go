@@ -12,6 +12,7 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -40,8 +41,12 @@ func mergeApprovalFixture(t *testing.T, repoYAML string, origin *workitem.Origin
 	t.Helper()
 	gh := &mergeGitHub{pull: mergePull(branch, "open", false), files: map[string]string{"main": repoYAML}}
 	f := withMergePR(t, newFixtureForItem(t, "", workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button",
-		Body: "The save button has no label.", Author: "octocat", IssueCreatedAt: now.Add(-time.Hour),
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 7, Author: "octocat", CreatedAt: now.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title:   "Label the button",
+		Body:    "The save button has no label.",
 		Station: "implement", CreatedAt: now.Add(-time.Minute), Origin: origin,
 	}, nil), gh, "acme/widgets")
 	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})

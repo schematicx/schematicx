@@ -28,6 +28,7 @@ import (
 	"github.com/schematicx/schematicx/internal/httpapi"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -791,12 +792,20 @@ func TestListWorkItems_AnswersTheStoredItemsNewestFirstWithReposLabelAndGitHub(t
 	older := start.Add(-10 * time.Minute)
 	newer := start.Add(-5 * time.Minute)
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Older", Body: "b", Author: "octocat",
-		IssueCreatedAt: older.Add(-time.Hour), Station: "implement", CreatedAt: older,
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 7, Author: "octocat", CreatedAt: older.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Older", Body: "b",
+		Station: "implement", CreatedAt: older,
 	})
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/gadgets", Issue: 3, Title: "Newer", Body: "b", Author: "octocat",
-		IssueCreatedAt: newer.Add(-time.Hour), Station: "review", CreatedAt: newer,
+		Factory: "gizmo", Letter: "G", Repo: "acme/gadgets",
+		Ticket: github.Ticket("acme/gadgets", github.Issue{
+			Number: 3, Author: "octocat", CreatedAt: newer.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Newer", Body: "b",
+		Station: "review", CreatedAt: newer,
 	})
 
 	// When getting the work items
@@ -915,7 +924,7 @@ func newPollingServer(t *testing.T) pollingServer {
 		LookupEnv: func(string) (string, bool) { return "", false },
 		GHToken:   func(context.Context) ([]byte, error) { return []byte("from-gh\n"), nil },
 	}
-	poller.Issues = &github.Client{BaseURL: gh.URL, HTTP: gh.Client(), Tokens: tokens}
+	poller.Tracker = github.IssueTracker{Client: &github.Client{BaseURL: gh.URL, HTTP: gh.Client(), Tokens: tokens}}
 	poller.Trust = github.NewTrust("factory-bot", nil)
 	poller.Store = f.store
 	return pollingServer{fixture: f, poller: poller, github: fake}
@@ -980,12 +989,20 @@ func TestListWorkItems_NamesEachItemsFactory(t *testing.T) {
 	older := start.Add(-10 * time.Minute)
 	newer := start.Add(-5 * time.Minute)
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Older", Body: "b", Author: "octocat",
-		IssueCreatedAt: older.Add(-time.Hour), Station: "implement", CreatedAt: older,
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 7, Author: "octocat", CreatedAt: older.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Older", Body: "b",
+		Station: "implement", CreatedAt: older,
 	})
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "sprocket", Letter: "S", Repo: "acme/widgets", Issue: 8, Title: "Newer", Body: "b", Author: "octocat",
-		IssueCreatedAt: newer.Add(-time.Hour), Station: "review", CreatedAt: newer,
+		Factory: "sprocket", Letter: "S", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 8, Author: "octocat", CreatedAt: newer.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Newer", Body: "b",
+		Station: "review", CreatedAt: newer,
 	})
 
 	// When getting the work items

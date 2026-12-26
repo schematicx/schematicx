@@ -13,7 +13,9 @@ import (
 
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factoryedit"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -168,12 +170,20 @@ func TestFactoryMap_AnswersTheFullExamplesStationsEdgesAndOpenWorkItems(t *testi
 	insertFinishedWorkItem(t, f, "F", "Shipped already", run.Done)
 	admitted := start.Add(-5 * time.Minute)
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "full", Letter: "F", Repo: "acme/widgets", Issue: 8, Title: "Still building", Body: "b",
-		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "build", CreatedAt: admitted,
+		Factory: "full", Letter: "F", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 8, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Still building", Body: "b",
+		Station: "build", CreatedAt: admitted,
 	})
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "assembly", Letter: "A", Repo: "acme/widgets", Issue: 9, Title: "Other factory", Body: "b",
-		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "fit", CreatedAt: admitted,
+		Factory: "assembly", Letter: "A", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 9, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Other factory", Body: "b",
+		Station: "fit", CreatedAt: admitted,
 	})
 
 	// When getting full's map
@@ -264,8 +274,12 @@ func insertFinishedWorkItem(t *testing.T, f fixture, letter, title string, statu
 	t.Helper()
 	admitted := start.Add(-10 * time.Minute)
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "full", Letter: letter, Repo: "acme/widgets", Issue: 7, Title: title, Body: "b", Author: "octocat",
-		IssueCreatedAt: admitted.Add(-time.Hour), Station: "merge", CreatedAt: admitted,
+		Factory: "full", Letter: letter, Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 7, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: title, Body: "b",
+		Station: "merge", CreatedAt: admitted,
 	})
 	started := admitted.Add(time.Minute)
 	runID, _, err := f.store.StartRun(t.Context(), letter, 1, started, entry(t, run.KindIssue, run.IssueData{
@@ -284,8 +298,12 @@ func TestFactoryMap_CountsTheRunningAndQueuedSpawnedAgentsAtEachStation(t *testi
 	f := newFactoriesServer(t)
 	admitted := start.Add(-5 * time.Minute)
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "full", Letter: "F", Repo: "acme/widgets", Issue: 8, Title: "Still building", Body: "b",
-		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "build", CreatedAt: admitted,
+		Factory: "full", Letter: "F", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 8, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Still building", Body: "b",
+		Station: "build", CreatedAt: admitted,
 	})
 	build, _, err := f.store.StartRun(t.Context(), "F", 1, admitted,
 		entry(t, run.KindMessage, run.MessageData{Text: "Building."}, admitted))
@@ -328,8 +346,12 @@ func TestFactoryMap_AnswersAWorkItemsPRAsTheWorkItemsListDoes(t *testing.T) {
 	f := newFactoriesServer(t)
 	admitted := start.Add(-5 * time.Minute)
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "full", Letter: "F", Repo: "acme/widgets", Issue: 8, Title: "Still building", Body: "b",
-		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "build", CreatedAt: admitted,
+		Factory: "full", Letter: "F", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 8, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Still building", Body: "b",
+		Station: "build", CreatedAt: admitted,
 	})
 	runID, _, err := f.store.StartRun(t.Context(), "F", 1, admitted,
 		entry(t, run.KindIssue, run.IssueData{Title: "Still building"}, admitted))

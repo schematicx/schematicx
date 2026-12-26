@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -184,7 +185,7 @@ func (r *Runner) openFinishBox(runID int64, w workitem.WorkItem) *finishBox {
 	if r.finishes == nil {
 		r.finishes = map[int64]*finishBox{}
 	}
-	box := &finishBox{done: make(chan struct{}), body: w.Body, issue: w.Issue, title: w.Title}
+	box := &finishBox{done: make(chan struct{}), body: w.Body, issue: github.IssueNumber(w.Ticket), title: w.Title}
 	r.finishes[runID] = box
 	return box
 }

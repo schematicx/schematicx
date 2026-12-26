@@ -13,9 +13,11 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/usage"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -246,7 +248,9 @@ func TestMeasureUnmeasured_SkipsThePullRequestOfARepoNotInTheConfig(t *testing.T
 
 	// Given G-1 on other/repo with PR #7, and a configured clone of acme/widgets whose main has "Add x (#7)"
 	f := newFixtureForItem(t, "", workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "other/repo", Issue: 7, Title: "Label the button", Author: "octocat",
+		Factory: "gizmo", Letter: "G", Repo: "other/repo",
+		Ticket:  github.Ticket("other/repo", github.Issue{Number: 7, Author: "octocat"}, ticket.InProgress),
+		Title:   "Label the button",
 		Station: "implement",
 	}, nil)
 	pushSquash(t, squashOrigin(t, f.clone), "Add x (#7)", addXFiles)

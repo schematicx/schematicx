@@ -11,44 +11,79 @@ import (
 )
 
 const hasWorkItem = `-- name: HasWorkItem :one
-SELECT EXISTS (SELECT 1 FROM work_items WHERE repo = ? AND issue_number = ?)
+SELECT EXISTS (
+    SELECT 1 FROM work_items w JOIN tickets t ON t.id = w.ticket_id WHERE t.tracker = ? AND t.key = ?
+)
 `
 
 type HasWorkItemParams struct {
-	Repo        string
-	IssueNumber int64
+	Tracker string
+	Key     string
 }
 
 func (q *Queries) HasWorkItem(ctx context.Context, arg HasWorkItemParams) (bool, error) {
-	row := q.db.QueryRowContext(ctx, hasWorkItem, arg.Repo, arg.IssueNumber)
+	row := q.db.QueryRowContext(ctx, hasWorkItem, arg.Tracker, arg.Key)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
 }
 
+const insertTicket = `-- name: InsertTicket :one
+INSERT INTO tickets (tracker, key, tracker_id, url, title, text, author, created_at, state)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id
+`
+
+type InsertTicketParams struct {
+	Tracker   string
+	Key       string
+	TrackerID string
+	Url       string
+	Title     string
+	Text      string
+	Author    string
+	CreatedAt string
+	State     string
+}
+
+func (q *Queries) InsertTicket(ctx context.Context, arg InsertTicketParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, insertTicket,
+		arg.Tracker,
+		arg.Key,
+		arg.TrackerID,
+		arg.Url,
+		arg.Title,
+		arg.Text,
+		arg.Author,
+		arg.CreatedAt,
+		arg.State,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const insertWorkItem = `-- name: InsertWorkItem :exec
 INSERT INTO work_items (
-    factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, scheduled_by,
-    origin_factory, origin_station, start_station
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    factory, letter, number, repo, ticket_id, title, body, station, created_at, scheduled_by, origin_factory,
+    origin_station, start_station
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertWorkItemParams struct {
-	Factory        string
-	Letter         string
-	Number         int64
-	Repo           string
-	IssueNumber    int64
-	Title          string
-	Body           string
-	Author         string
-	IssueCreatedAt string
-	Station        string
-	CreatedAt      string
-	ScheduledBy    sql.NullString
-	OriginFactory  sql.NullString
-	OriginStation  sql.NullString
-	StartStation   sql.NullString
+	Factory       string
+	Letter        string
+	Number        int64
+	Repo          string
+	TicketID      sql.NullInt64
+	Title         string
+	Body          string
+	Station       string
+	CreatedAt     string
+	ScheduledBy   sql.NullString
+	OriginFactory sql.NullString
+	OriginStation sql.NullString
+	StartStation  sql.NullString
 }
 
 func (q *Queries) InsertWorkItem(ctx context.Context, arg InsertWorkItemParams) error {
@@ -57,11 +92,9 @@ func (q *Queries) InsertWorkItem(ctx context.Context, arg InsertWorkItemParams) 
 		arg.Letter,
 		arg.Number,
 		arg.Repo,
-		arg.IssueNumber,
+		arg.TicketID,
 		arg.Title,
 		arg.Body,
-		arg.Author,
-		arg.IssueCreatedAt,
 		arg.Station,
 		arg.CreatedAt,
 		arg.ScheduledBy,
@@ -110,51 +143,58 @@ func (q *Queries) LatestScheduledAtEnd(ctx context.Context, arg LatestScheduledA
 }
 
 const listWorkItems = `-- name: ListWorkItems :many
-SELECT id, factory, letter, number, repo, issue_number, title, body, author, issue_created_at, station, created_at, seq, branch_made, pr_number, pr_url, wait_for, wait_next, wait_outcome, wait_run_id, scheduled_by, ended, origin_factory, origin_station, start_station, pr_title, pr_additions, pr_deletions, held_at, review_head, pr_reviews, pr_reviews_final FROM work_items ORDER BY created_at DESC, id DESC
+SELECT work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.ticket_id, work_items.title, work_items.body, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id, work_items.scheduled_by, work_items.ended, work_items.origin_factory, work_items.origin_station, work_items.start_station, work_items.pr_title, work_items.pr_additions, work_items.pr_deletions, work_items.held_at, work_items.review_head, work_items.pr_reviews, work_items.pr_reviews_final, CAST(COALESCE((SELECT json_object('tracker', t.tracker, 'key', t.key, 'tracker_id', t.tracker_id, 'url', t.url,
+    'title', t.title, 'text', t.text, 'author', t.author, 'created_at', t.created_at, 'state', t.state)
+    FROM tickets t WHERE t.id = work_items.ticket_id), '') AS TEXT) AS ticket
+FROM work_items ORDER BY created_at DESC, id DESC
 `
 
-func (q *Queries) ListWorkItems(ctx context.Context) ([]WorkItem, error) {
+type ListWorkItemsRow struct {
+	WorkItem WorkItem
+	Ticket   string
+}
+
+func (q *Queries) ListWorkItems(ctx context.Context) ([]ListWorkItemsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listWorkItems)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []WorkItem
+	var items []ListWorkItemsRow
 	for rows.Next() {
-		var i WorkItem
+		var i ListWorkItemsRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.Factory,
-			&i.Letter,
-			&i.Number,
-			&i.Repo,
-			&i.IssueNumber,
-			&i.Title,
-			&i.Body,
-			&i.Author,
-			&i.IssueCreatedAt,
-			&i.Station,
-			&i.CreatedAt,
-			&i.Seq,
-			&i.BranchMade,
-			&i.PrNumber,
-			&i.PrUrl,
-			&i.WaitFor,
-			&i.WaitNext,
-			&i.WaitOutcome,
-			&i.WaitRunID,
-			&i.ScheduledBy,
-			&i.Ended,
-			&i.OriginFactory,
-			&i.OriginStation,
-			&i.StartStation,
-			&i.PrTitle,
-			&i.PrAdditions,
-			&i.PrDeletions,
-			&i.HeldAt,
-			&i.ReviewHead,
-			&i.PrReviews,
-			&i.PrReviewsFinal,
+			&i.WorkItem.ID,
+			&i.WorkItem.Factory,
+			&i.WorkItem.Letter,
+			&i.WorkItem.Number,
+			&i.WorkItem.Repo,
+			&i.WorkItem.TicketID,
+			&i.WorkItem.Title,
+			&i.WorkItem.Body,
+			&i.WorkItem.Station,
+			&i.WorkItem.CreatedAt,
+			&i.WorkItem.Seq,
+			&i.WorkItem.BranchMade,
+			&i.WorkItem.PrNumber,
+			&i.WorkItem.PrUrl,
+			&i.WorkItem.WaitFor,
+			&i.WorkItem.WaitNext,
+			&i.WorkItem.WaitOutcome,
+			&i.WorkItem.WaitRunID,
+			&i.WorkItem.ScheduledBy,
+			&i.WorkItem.Ended,
+			&i.WorkItem.OriginFactory,
+			&i.WorkItem.OriginStation,
+			&i.WorkItem.StartStation,
+			&i.WorkItem.PrTitle,
+			&i.WorkItem.PrAdditions,
+			&i.WorkItem.PrDeletions,
+			&i.WorkItem.HeldAt,
+			&i.WorkItem.ReviewHead,
+			&i.WorkItem.PrReviews,
+			&i.WorkItem.PrReviewsFinal,
+			&i.Ticket,
 		); err != nil {
 			return nil, err
 		}

@@ -222,14 +222,14 @@ func TestCreateSubissue_RefusesMalformedInputWithItsOwnMessage(t *testing.T) {
 func TestCreateSubissue_AnswersThatAWorkItemWithoutAnIssueHasNone(t *testing.T) {
 	t.Parallel()
 
-	// Given a plan station and a work item whose issue number is 0
+	// Given a plan station and a work item without a ticket
 	gh := newSubIssuesGitHub()
 	f := planFixture(t, gh)
 	db, err := sql.Open("sqlite", f.dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(t.Context(), `UPDATE work_items SET issue_number = 0`); err != nil {
+	if _, err := db.ExecContext(t.Context(), `UPDATE work_items SET ticket_id = NULL`); err != nil {
 		t.Fatal(err)
 	}
 	_ = db.Close()

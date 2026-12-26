@@ -185,14 +185,14 @@ func TestSkipSubissue_AnswersASecondSkipAsSkippedWithoutWritingAgain(t *testing.
 func TestSkipSubissue_AnswersThatAWorkItemWithoutAnIssueHasNone(t *testing.T) {
 	t.Parallel()
 
-	// Given a work item whose issue number is 0
+	// Given a work item without a ticket
 	gh := newSubIssuesGitHub("Add the label")
 	f := skipFixture(t, gh)
 	db, err := sql.Open("sqlite", f.dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(t.Context(), `UPDATE work_items SET issue_number = 0`); err != nil {
+	if _, err := db.ExecContext(t.Context(), `UPDATE work_items SET ticket_id = NULL`); err != nil {
 		t.Fatal(err)
 	}
 	_ = db.Close()
