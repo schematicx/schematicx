@@ -722,10 +722,41 @@
   gap: 12px;
 }
 
+/* A row with its GitHub issue: the link is the row's last column, inside the row's rule, lined up under the page's
+   right-hand control. A row without one keeps the empty column, so every row ends at the same x. */
 .row-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 14px;
+  box-shadow: 0 1px 0 var(--hair);
+}
+.row-item > .is-row,
+.row-item > .list-row {
+  box-shadow: none;
+}
+/* Activity rows put their floor on the first line, so the issue link sits on that line too. */
+.row-item:has(> .ac-row) {
+  align-items: flex-start;
+  box-shadow: none;
+  border-top: 1px solid var(--hair);
+}
+.row-item:has(> .ac-row) > .row-links {
+  height: 16px;
+  margin-top: 10px;
+  align-items: center;
+}
+.row-item > .ac-row {
+  border-top: none;
+}
+/* The hover fills the whole row, the issue link included. */
+.row-item:has(> .ac-row):hover {
+  background: var(--bg-hover);
+}
+/* Right-aligned, so every row's issue number ends on the list's right edge, under the page's right-hand control. */
+.row-item > .row-links {
+  justify-content: flex-end;
+  padding-right: 4px;
+  color: var(--t3);
 }
 .row-item > button {
   flex: 1;

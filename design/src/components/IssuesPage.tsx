@@ -157,7 +157,6 @@ function IssueRow({ floor, workItem, stations, onOpen }: RowProps) {
             {`#${pr}`}
           </span>
         )}
-        <span className="list-chev" aria-hidden="true">›</span>
       </button>
     </RowLinks>
   );
