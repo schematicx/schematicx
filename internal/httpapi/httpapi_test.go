@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -201,6 +202,20 @@ func get(t *testing.T, f fixture, path string) (int, string) {
 	return resp.StatusCode, string(body)
 }
 
+func getContentType(t *testing.T, f fixture, path string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.server.URL+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := f.server.Client().Do(req)
+	if err != nil {
+		t.Fatalf("GET %s: %v", path, err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode, resp.Header.Get("Content-Type")
+}
+
 func TestRouter_ServesTheClientIndexAtTheRoot(t *testing.T) {
 	// Given the router
 	server := newServer(t)
@@ -234,6 +249,53 @@ func TestRouter_ServesAnAssetTheIndexReferences(t *testing.T) {
 	// Then it answers 200
 	if code != http.StatusOK {
 		t.Errorf("GET %s = %d, want 200", match[1], code)
+	}
+}
+
+var iconRef = regexp.MustCompile(`<link\b[^>]*\brel="icon"[^>]*\bhref="([^"]+)"`)
+
+func TestRouter_ServesEachIconTheIndexLinksWithoutASession(t *testing.T) {
+	// Given the router, no session cookie, and the icons the index links
+	server := newServer(t)
+	_, index := get(t, server, "/")
+	links := iconRef.FindAllStringSubmatch(index, -1)
+	if len(links) == 0 {
+		t.Fatalf("index %q links no icon", index)
+	}
+	wantType := map[string]string{".svg": "image/svg+xml", ".png": "image/png"}
+
+	for _, link := range links {
+		href := link[1]
+		t.Run(href, func(t *testing.T) {
+			want, ok := wantType[path.Ext(href)]
+			if !ok {
+				t.Fatalf("icon %s has no expected Content-Type", href)
+			}
+
+			// When getting the icon
+			code, got := getContentType(t, server, href)
+
+			// Then it answers 200 with the icon's Content-Type
+			if code != http.StatusOK {
+				t.Errorf("GET %s = %d, want 200", href, code)
+			}
+			if got != want {
+				t.Errorf("GET %s Content-Type = %q, want %q", href, got, want)
+			}
+		})
+	}
+}
+
+func TestRouter_AnswersNotFoundForAMissingIconWithoutASession(t *testing.T) {
+	// Given the router and no session cookie
+	server := newServer(t)
+
+	// When getting an icon path the client doesn't have
+	code, _ := get(t, server, "/missing-icon.svg")
+
+	// Then it answers 404
+	if code != http.StatusNotFound {
+		t.Errorf("GET /missing-icon.svg = %d, want 404", code)
 	}
 }
 
