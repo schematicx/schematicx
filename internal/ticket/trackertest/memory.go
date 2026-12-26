@@ -72,6 +72,23 @@ func (m *Memory) StartedBy(_ context.Context, key string) (map[string]string, er
 	return clonedMap(m.startedBy[key]), nil
 }
 
+// SetState sets the ticket with key to change.State, failing when there is none. In progress answers an error wrapping
+// ticket.ErrUnsupported and leaves the ticket as it was.
+func (m *Memory) SetState(_ context.Context, key string, change ticket.StateChange) error {
+	if change.State == ticket.InProgress {
+		return fmt.Errorf("set ticket %s in progress: %w", key, ticket.ErrUnsupported)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tk, ok := m.tickets[key]
+	if !ok {
+		return fmt.Errorf("set the state of ticket %s: no such ticket", key)
+	}
+	tk.State = change.State
+	m.tickets[key] = tk
+	return nil
+}
+
 func clonedMap(m map[string]string) map[string]string {
 	clone := make(map[string]string, len(m))
 	for k, v := range m {

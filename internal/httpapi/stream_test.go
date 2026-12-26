@@ -257,6 +257,10 @@ func (labelledIssues) StartedBy(context.Context, string) (map[string]string, err
 	return map[string]string{"factory:gizmo": "octocat", "ready": "octocat"}, nil
 }
 
+func (labelledIssues) SetState(context.Context, string, ticket.StateChange) error {
+	return ticket.ErrUnsupported
+}
+
 type trustEveryone struct{}
 
 func (trustEveryone) MayStart(string) bool { return true }

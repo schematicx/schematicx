@@ -222,7 +222,7 @@ func TestRetry_RefusesAnOverlappingRetryWhoseFailedRunWasRetriedMeanwhile(t *tes
 func TestRetry_AsksGitHubNothingWhenTheWorkItemIsNotRetryable(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 whose run ended done, and a GitHub that counts its requests
+	// Given G-1 whose run ended done, and a GitHub that counts its requests from then on
 	f := newFixture(t, "")
 	gh := &issueGitHub{title: "Label the button"}
 	f.runner.Tickets = github.IssueTracker{Client: githubClient(t, gh)}
@@ -230,6 +230,9 @@ func TestRetry_AsksGitHubNothingWhenTheWorkItemIsNotRetryable(t *testing.T) {
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
+	gh.mu.Lock()
+	gh.asked = 0
+	gh.mu.Unlock()
 
 	// When retrying G-1
 	err := f.runner.Retry(t.Context(), "G", 1, "", nil)

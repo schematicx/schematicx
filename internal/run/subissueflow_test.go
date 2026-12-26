@@ -71,7 +71,7 @@ func subissueFlowFixture(t *testing.T, gh *subIssuesGitHub) fixture {
 	t.Cleanup(server.Close)
 	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
 	f.runner.SubIssues = client
-	f.runner.Labels = client
+	f.runner.Labels, f.runner.Tickets = client, github.IssueTracker{Client: client}
 	gitIn(t, f.clone, "config", "user.name", "test")
 	gitIn(t, f.clone, "config", "user.email", "test@example.com")
 	return f
