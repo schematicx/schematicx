@@ -27,3 +27,8 @@ func (r *Runner) AfterStopLands(runID int64, landed func()) bool {
 func (r *Runner) ReviewersOf(ctx context.Context, pr github.PullRequest, reviews []github.Review) []PullRequestReview {
 	return PullRequestReviews(pr, reviews, r.configuredReviewers(ctx))
 }
+
+// RemoveRunTmpDir removes dir, a run's folder directly under <home>/tmp, as a run's end does.
+func RemoveRunTmpDir(home, dir string) error {
+	return removeRunTmpDir(home, dir)
+}

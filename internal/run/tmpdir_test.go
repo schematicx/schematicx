@@ -211,6 +211,25 @@ func TestRunOnce_RemovesTheTmpdirWhenTheRunEnds(t *testing.T) {
 	}
 }
 
+func TestRunOnce_RemovesATmpdirHoldingAReadOnlyTreeTheAgentMade(t *testing.T) {
+	// Given a claude that makes a tree like Go's module cache in its TMPDIR: a file 0444 inside folders 0555
+	f := newFixture(t, "")
+	writableOnCleanup(t, f.home)
+	fakeClaude(t, `mkdir -p "$TMPDIR/gomodcache/mod@v1"; echo module > "$TMPDIR/gomodcache/mod@v1/go.mod"
+chmod 444 "$TMPDIR/gomodcache/mod@v1/go.mod"; chmod 555 "$TMPDIR/gomodcache/mod@v1" "$TMPDIR/gomodcache"`)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run is done and its TMPDIR is gone
+	if d := detail(t, f.store); d.Run.Status != run.Done {
+		t.Fatalf("run = %+v, want done", d.Run)
+	}
+	assertGone(t, runTmpdir(t, f))
+}
+
 func TestStopRun_RemovesTheRunsTmpdir(t *testing.T) {
 	// Given G-1 whose agent wrote a file into its TMPDIR and hangs
 	f := newFixture(t, "")
