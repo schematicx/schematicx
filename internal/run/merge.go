@@ -118,6 +118,12 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 	if blocker := mergeBlocker(pr); blocker != "" {
 		return mergeRefused(fmt.Sprintf("pull request #%d cannot be merged now: %s", number, blocker)), nil
 	}
+	if failure, failed, err := s.failIfUpdateUnreported(runCtx, number); failed || err != nil {
+		return failure, err
+	}
+	if behind(pr) {
+		return s.updateBranch(ctx, number, pr.HeadSHA)
+	}
 	required, err := s.requiresApproval(runCtx, settings)
 	if err != nil {
 		return ToolResult{}, err
@@ -316,6 +322,9 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 			return s.mergeUnanswered(ctx, number, fmt.Sprintf("GitHub answered the merge with %d %s", answer.Status,
 				strings.TrimSuffix(answer.Message, ".")))
 		}
+		if headOutOfDate(answer) {
+			return s.updateBranch(ctx, number, head)
+		}
 		refusal = mergeRefused(fmt.Sprintf("pull request #%d was not merged: GitHub refused the merge: %d %s", number,
 			answer.Status, strings.TrimSuffix(answer.Message, ".")))
 		if !baseModified(answer) || attempt == baseModifiedRetries {
@@ -405,6 +414,14 @@ func (s ToolSet) mergeUnanswered(ctx context.Context, number int, noAnswer strin
 
 func baseModified(answer github.MergeAnswer) bool {
 	return answer.Status == http.StatusMethodNotAllowed && strings.Contains(answer.Message, "Base branch was modified")
+}
+
+// headOutOfDate reports whether GitHub refused a merge because the base branch's protection wants the head branch up
+// to date with it.
+func headOutOfDate(answer github.MergeAnswer) bool {
+	message := strings.ToLower(answer.Message)
+	return answer.Status == http.StatusMethodNotAllowed &&
+		(strings.Contains(message, "not up to date") || strings.Contains(message, "out of date"))
 }
 
 // IsReview reports whether r, a run at station st, is a review: a run at a review station, but not one on the main line
@@ -528,7 +545,7 @@ func (s ToolSet) holdForMergeState(ctx, runCtx context.Context, number int) (Too
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("read the runs of %s: %w", workitem.Ref(s.run.Letter, s.run.Number), err)
 	}
-	unreported, err := s.runner.unreportedHold(runCtx, runs, s.station.Name)
+	unreported, err := s.runner.unreportedHold(runCtx, runs, func(r Run) bool { return isMergeStateHold(r, s.station.Name) })
 	if err != nil {
 		return ToolResult{}, err
 	}
@@ -546,14 +563,14 @@ func (s ToolSet) holdForMergeState(ctx, runCtx context.Context, number int) (Too
 		number), mergeStateHoldShort), nil
 }
 
-// unreportedHold reports whether the latest ended main-line run among runs is a hold for an unknown mergeability at
-// station whose wait settled because GitHub never reported it, rather than because GitHub answered.
-func (r *Runner) unreportedHold(ctx context.Context, runs []Run, station string) (bool, error) {
+// unreportedHold reports whether the latest ended main-line run among runs is a hold that isHold accepts whose wait
+// settled because GitHub never reported what it waited for, rather than because GitHub answered.
+func (r *Runner) unreportedHold(ctx context.Context, runs []Run, isHold func(Run) bool) (bool, error) {
 	for _, prev := range slices.Backward(runs) {
 		if prev.SpawnedBy != nil || prev.EndedAt.IsZero() {
 			continue
 		}
-		if !isMergeStateHold(prev, station) {
+		if !isHold(prev) {
 			return false, nil
 		}
 		entries, err := r.Store.RunEntries(ctx, prev.ID)
@@ -577,6 +594,70 @@ func (r *Runner) unreportedHold(ctx context.Context, runs []Run, station string)
 
 func isMergeStateHold(r Run, station string) bool {
 	return r.Station == station && r.Status == Done && r.Finish.Short == mergeStateHoldShort
+}
+
+// branchUpdateHoldShort is the finish short of a run held after merge_pr updated a behind PR's branch, which tells
+// those holds apart from the others: their wait judges the new head, not the one merge_pr read.
+const branchUpdateHoldShort = "waits for checks after update"
+
+func isBranchUpdateHold(r Run, station string) bool {
+	return r.Station == station && r.Status == Done && r.Finish.Short == branchUpdateHoldShort
+}
+
+// behind reports whether GitHub says pr's branch lacks commits of its base, which a base branch protection that wants
+// branches up to date before merging refuses to merge.
+func behind(pr github.PullRequest) bool {
+	return pr.MergeableState == "behind"
+}
+
+// updateBranch asks GitHub to bring PR number's branch up to date with its base, pinned to head, records head as the
+// one updated from, and holds the work item until GitHub has finished with the new head; merge_pr then runs again.
+func (s ToolSet) updateBranch(ctx context.Context, number int, head string) (ToolResult, error) {
+	answer, err := s.runner.Pulls.UpdatePullRequestBranch(s.githubCtx(ctx), s.run.Repo, number, head)
+	switch {
+	case err != nil && ctx.Err() != nil && !spent(ctx):
+		return ToolResult{}, ctx.Err()
+	case err != nil:
+		return mergeRefused(fmt.Sprintf("pull request #%d is behind its base and merge_pr could not ask GitHub to "+
+			"update its branch: %s; nothing was merged. Call merge_pr again, which reads the PR first", number,
+			firstLine(err.Error(), err))), nil
+	case answer.Status != http.StatusAccepted:
+		return mergeRefused(fmt.Sprintf("pull request #%d is behind its base and GitHub refused to update its branch: "+
+			"%d %s; nothing was merged", number, answer.Status, strings.TrimSuffix(answer.Message, "."))), nil
+	}
+	at := s.runner.now()
+	entry, err := NewEntry(KindEvent, EventData{Event: EventBranchUpdated, PR: number, Head: head, At: formatTime(at)}, at)
+	if err != nil {
+		return ToolResult{}, fmt.Errorf("record the branch update of PR #%d of run %d: %w", number, s.run.ID, err)
+	}
+	// GitHub is updating the branch, so the record must reach the store even when merge_pr's budget ran out meanwhile.
+	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	if err := s.runner.addRunEntry(context.WithoutCancel(ctx), s.run.ID, ref, entry, s.run.spawnAgent()); err != nil {
+		return ToolResult{}, fmt.Errorf("record the branch update of PR #%d of run %d: %w", number, s.run.ID, err)
+	}
+	return s.holdUntilSettled(ctx, fmt.Sprintf("pull request #%d was behind its base, so merge_pr had GitHub update "+
+		"its branch; the checks on the new head have to finish first", number), branchUpdateHoldShort), nil
+}
+
+// failIfUpdateUnreported fails the run, failed set, when the hold just before it, after a branch update of PR number,
+// settled because GitHub never started the checks on the new head in time, so a head nobody checked never merges.
+func (s ToolSet) failIfUpdateUnreported(ctx context.Context, number int) (answer ToolResult, failed bool, err error) {
+	runs, err := s.runner.Store.Runs(ctx, s.run.Letter, s.run.Number)
+	if err != nil {
+		return ToolResult{}, false, fmt.Errorf("read the runs of %s: %w", workitem.Ref(s.run.Letter, s.run.Number), err)
+	}
+	unreported, err := s.runner.unreportedHold(ctx, runs, func(r Run) bool { return isBranchUpdateHold(r, s.station.Name) })
+	if err != nil || !unreported {
+		return ToolResult{}, false, err
+	}
+	reason := fmt.Sprintf("GitHub never ran the checks on the updated branch of pull request #%d within %d minutes",
+		number, int(mergeStateWaitLimit.Minutes()))
+	box, ok := s.runner.finishBox(s.run.ID)
+	if !ok || !box.fail(reason) {
+		return runEnded, true, nil
+	}
+	return refused(reason + ", so the run has failed and nothing was merged. Stop now: end your turn without " +
+		"another tool call."), true, nil
 }
 
 // withHandoff is summary followed by the summary the run was handed, so the agent that runs after a hold back at the

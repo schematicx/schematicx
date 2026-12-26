@@ -42,6 +42,10 @@ type Pulls interface {
 	PullRequestFiles(ctx context.Context, repo string, number int) ([]github.PullRequestFile, error)
 	// MergePullRequest squash-merges PR number in repo pinned to its head sha; GitHub's refusal is an answer.
 	MergePullRequest(ctx context.Context, repo string, number int, sha string) (github.MergeAnswer, error)
+	// UpdatePullRequestBranch asks GitHub to merge PR number's base into its branch, pinned to its head
+	// expectedHeadSHA; 202 is the answer that GitHub took it on, and GitHub's refusal is an answer too.
+	UpdatePullRequestBranch(ctx context.Context, repo string, number int, expectedHeadSHA string,
+	) (github.UpdateAnswer, error)
 	// Checks returns the check runs and commit statuses of commit sha in repo.
 	Checks(ctx context.Context, repo, sha string) ([]github.Check, error)
 	// CommitTree returns the SHA of the tree of commit sha in repo.

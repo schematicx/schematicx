@@ -548,6 +548,21 @@ with `{ event: "settled", unreported: true }` once it has lasted 10 minutes. The
 other gates say; finding it unknown again, it holds again after an answered hold, so each hold has its own 10 minutes,
 and fails the run after an unreported one, saying GitHub never reported whether the PR can merge.
 
+**Up-to-date gate.** With the branch protection rule "Require branches to be up to date before merging"
+([GitHub docs](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging)),
+GitHub refuses to merge a PR whose branch is behind its base, and reads its `mergeable_state` as `behind`. After the
+conflict and mergeability gates and before the approval gate, `merge_pr` asks GitHub to update a behind PR's branch
+(`PUT /repos/{repo}/pulls/{n}/update-branch`, pinned with `expected_head_sha` to the head it read), merges nothing, and
+on GitHub's 202 records the head it updated from in a `{ event: "branch_updated", head }` entry and ends the run held
+for `pr_settled`, its finish short `waits for checks after update`. A merge GitHub refuses with 405 because the head
+branch is not up to date does the same. That hold judges the new head, not the old one: it settles once the PR's head
+is no longer the head it updated from, GitHub reports its mergeability, and the new head has checks of which none still
+runs. A new head without checks keeps waiting, as GitHub registers its check suites a little after the update; past 10
+minutes the hold settles with `unreported: true` and the next `merge_pr` fails the run, saying GitHub never ran the
+checks on the updated branch. Otherwise the next `merge_pr` reads the PR afresh, so the merge is pinned to the updated
+head and the check gate judges that head's checks; a base that moved again during the hold reads `behind` once more and
+leads to another update and hold. A merged or closed PR settles the hold as any other.
+
 `pr_settled` is the engine's own hold for GitHub not having finished with the PR's head, not a `waits_for` a station
 can set. A whole `merge_pr` call answers within 4 minutes: every exchange with GitHub it makes, each page of a
 listing included, gives up after 20 seconds of its own, and no merge retry starts that the budget cannot hold. The `check` in `.factory/repo.yaml`
