@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -286,4 +287,36 @@ export function cacheCheckReport({ added, removed, hashChanged }) {
   if (removed.length > 0) lines.push(`  Removed: ${removed.join(", ")}`);
   if (added.length === 0 && removed.length === 0) lines.push("  The dependency list is the same, but the cache hash changed.");
   return { code: 1, lines };
+}
+
+// Runs `run(job, index)` over the jobs with at most `workers` at once and returns the results in the jobs' order. After
+// a job throws no new job starts; once the running ones settle it rejects with the first failed job's error, in input
+// order, so no page is left open behind the rejection.
+export async function runPool(jobs, workers, run) {
+  const results = Array.from({ length: jobs.length });
+  const failures = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < jobs.length && failures.length === 0) {
+      const index = next++;
+      try {
+        results[index] = await run(jobs[index], index);
+      } catch (error) {
+        failures.push({ index, error });
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(workers, jobs.length)) }, worker));
+  if (failures.length > 0) throw failures.reduce((first, failure) => (failure.index < first.index ? failure : first)).error;
+  return results;
+}
+
+export const defaultWorkers = (jobCount) => Math.max(1, Math.min(os.availableParallelism(), jobCount));
+
+// Returns the worker count (undefined when the flag is absent) or throws a one-sentence Error.
+export function parseWorkers(raw) {
+  if (raw === undefined) return undefined;
+  const value = /^\d+$/.test(raw.trim()) ? Number(raw) : Number.NaN;
+  if (!(Number.isSafeInteger(value) && value >= 1)) throw new Error("--workers must be a whole number of 1 or more, such as 4.");
+  return value;
 }

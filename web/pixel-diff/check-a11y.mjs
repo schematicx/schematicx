@@ -1,12 +1,24 @@
 // Runs axe on the live client in every state of states/app.mjs, in dark and in light, and fails on a violation of
 // impact serious or critical. Without Chromium it fails, unless PIXEL_DIFF_ALLOW_SKIP=1 (a person's own machine only,
 // never CI or the factory) lets it skip loudly. Only the live client is checked, never the design reference.
-// Usage: node check-a11y.mjs [--only <state,...>] [--port <n>]
+// Usage: node check-a11y.mjs [--only <state,...>] [--port <n>] [--workers <n>]
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { freePort, startFixturesServer } from "../explore/lib.mjs";
-import { browserUnavailable, choosePort, loadStateSet, openStatePage, playSteps, SETTLE, START, stateStart } from "./lib.mjs";
+import {
+  browserUnavailable,
+  choosePort,
+  defaultWorkers,
+  loadStateSet,
+  openStatePage,
+  parseWorkers,
+  playSteps,
+  runPool,
+  SETTLE,
+  START,
+  stateStart,
+} from "./lib.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -81,11 +93,17 @@ async function pageViolations(browser, url, state, theme, targets) {
   }
 }
 
+// Each { theme, state } job's violations from `violationsOf(state, theme)`, in the jobs' order.
+export const checkStates = (jobs, workers, violationsOf) =>
+  runPool(jobs, workers, async ({ theme, state }) => ({ state: state.name, theme, violations: await violationsOf(state, theme) }));
+
 // Returns the exit code: 2 for a setup mistake, with one sentence on stderr.
 export async function check(argv, { exclusions = A11Y_EXCLUSIONS } = {}) {
   let values;
+  let workers;
   try {
-    ({ values } = parseArgs({ args: argv, options: { only: { type: "string" }, port: { type: "string" } } }));
+    ({ values } = parseArgs({ args: argv, options: { only: { type: "string" }, port: { type: "string" }, workers: { type: "string" } } }));
+    workers = parseWorkers(values.workers);
   } catch (error) {
     console.error(error.message.split("\n")[0]);
     return 2;
@@ -115,14 +133,14 @@ export async function check(argv, { exclusions = A11Y_EXCLUSIONS } = {}) {
   const port = await choosePort(values.port, freePort);
   let browser;
   let server;
-  const results = [];
+  const jobs = THEMES.flatMap((theme) => checked.map((state) => ({ theme, state })));
+  let results;
   try {
     browser = await chromium.launch();
     server = await startFixturesServer(port);
     const warm = await openStatePage(browser, server.url, { theme: "dark", watchErrors: true });
     await warm.context.close();
-    for (const theme of THEMES)
-      for (const state of checked) results.push({ state: state.name, theme, violations: await pageViolations(browser, server.url, state, theme, targets) });
+    results = await checkStates(jobs, workers ?? defaultWorkers(jobs.length), (state, theme) => pageViolations(browser, server.url, state, theme, targets));
   } finally {
     await browser?.close();
     await server?.stop();
