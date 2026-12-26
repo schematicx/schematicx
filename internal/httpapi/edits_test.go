@@ -145,6 +145,8 @@ func assertNoTempCopy(t *testing.T, tempRoot string) {
 }
 
 func TestEditFactory_AnswersTheLoadersProblemsWith422AndLeavesEveryDefinitionFileUnchanged(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name   string
 		change func(t *testing.T, dir string) editBody
@@ -263,6 +265,8 @@ func TestEditFactory_AnswersTheLoadersProblemsWith422AndLeavesEveryDefinitionFil
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given a session and a copy of the full example
 			f := newEditServer(t)
 			before := filesUnder(t, f.dir)
@@ -296,6 +300,8 @@ func TestEditFactory_AnswersTheLoadersProblemsWith422AndLeavesEveryDefinitionFil
 }
 
 func TestEditFactory_KeepsAProblemInAnotherFactorysFile(t *testing.T) {
+	t.Parallel()
+
 	// Given a copy of the full example with a second factory, other, of letter G
 	f := newEditServer(t)
 	other := filepath.Join(f.dir, "factories", "other")
@@ -333,6 +339,8 @@ func TestEditFactory_KeepsAProblemInAnotherFactorysFile(t *testing.T) {
 }
 
 func TestEditFactory_DryRunOfACleanEditAnswers200WithNoProblems(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and a copy of the full example
 	f := newEditServer(t)
 
@@ -348,6 +356,8 @@ func TestEditFactory_DryRunOfACleanEditAnswers200WithNoProblems(t *testing.T) {
 }
 
 func TestEditFactory_DryRunAcceptsAFileNameHoldingTwoDots(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and a copy of the full example
 	f := newEditServer(t)
 
@@ -363,6 +373,8 @@ func TestEditFactory_DryRunAcceptsAFileNameHoldingTwoDots(t *testing.T) {
 }
 
 func TestEditFactory_LeavesNoTempCopyAfterACleanAProblemOrARefusedEdit(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and a copy of the full example
 	f := newEditServer(t)
 
@@ -387,6 +399,8 @@ func TestEditFactory_LeavesNoTempCopyAfterACleanAProblemOrARefusedEdit(t *testin
 }
 
 func TestEditFactory_RefusesABrokenRuleWithItsStatusAndText(t *testing.T) {
+	t.Parallel()
+
 	outside := func(path string) string {
 		return "the path '" + path + "' is outside factories/full/: an edit may only touch files inside that folder"
 	}
@@ -480,6 +494,8 @@ func TestEditFactory_RefusesABrokenRuleWithItsStatusAndText(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given a session and a copy of the full example
 			f := newEditServer(t)
 			key := c.key
@@ -504,6 +520,8 @@ func TestEditFactory_RefusesABrokenRuleWithItsStatusAndText(t *testing.T) {
 }
 
 func TestEditFactory_AnswersBadRequestForAnUnknownFieldOrMalformedBody(t *testing.T) {
+	t.Parallel()
+
 	for _, body := range []string{
 		`{"changes":[],"deletes":["factories/full/stations/merge.md"],"save":true}`,
 		`{"changes":[{"path":"factories/full/stations/merge.md","content":"x","mode":"0644"}]}`,
@@ -511,6 +529,8 @@ func TestEditFactory_AnswersBadRequestForAnUnknownFieldOrMalformedBody(t *testin
 		`{"deletes":[]} {}`,
 	} {
 		t.Run(body, func(t *testing.T) {
+			t.Parallel()
+
 			// Given a session and a copy of the full example
 			f := newEditServer(t)
 			before := filesUnder(t, f.dir)
@@ -530,6 +550,8 @@ func TestEditFactory_AnswersBadRequestForAnUnknownFieldOrMalformedBody(t *testin
 }
 
 func TestEditFactory_AnswersBadRequestForABodyOverOneMegabyte(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and a copy of the full example
 	f := newEditServer(t)
 
@@ -561,6 +583,8 @@ func reviewPassingTo(t *testing.T, f editFixture, station string) string {
 }
 
 func TestEditFactory_SavesACleanEditIntoTheFolderAndReloadsTheDefinition(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and a copy of the full example held by the engine's definition holder
 	f := newEditServer(t)
 	review := reviewPassingTo(t, f, "probe")
@@ -588,6 +612,8 @@ func TestEditFactory_SavesACleanEditIntoTheFolderAndReloadsTheDefinition(t *test
 }
 
 func TestEditFactory_SaveRemovesTheDeletedFiles(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and a copy of the full example
 	f := newEditServer(t)
 	build := strings.Replace(liveFile(t, f.dir, buildPath), "spawns: [implement]\n", "", 1)
@@ -609,6 +635,8 @@ func TestEditFactory_SaveRemovesTheDeletedFiles(t *testing.T) {
 }
 
 func TestEditFactory_ProblemEditKeepsTheFilesAndTheHeldDefinition(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and a copy of the full example held by the engine's definition holder
 	f := newEditServer(t)
 	before := filesUnder(t, f.dir)
@@ -631,6 +659,8 @@ func TestEditFactory_ProblemEditKeepsTheFilesAndTheHeldDefinition(t *testing.T) 
 }
 
 func TestEditFactory_AnswersServerErrorNamingAFileThatCannotBeWritten(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and a copy of the full example whose stations folder is read-only
 	f := newEditServer(t)
 	stations := filepath.Join(f.dir, "factories", "full", "stations")

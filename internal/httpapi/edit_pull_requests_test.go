@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -21,6 +20,7 @@ import (
 	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
+	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
 
 // factoryGitHub answers acme/factory's default branch main and its pull requests in the asked state, opens a pull
@@ -164,6 +164,8 @@ func moreReview(t *testing.T, f pullRequestEditFixture) string {
 }
 
 func TestEditFactory_OpensAPullRequestForACleanEditOfAGitHubClone(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and the full example in a clone of acme/factory
 	f := newPullRequestEditServer(t)
 	filesBefore := filesUnder(t, f.dir)
@@ -196,6 +198,8 @@ func TestEditFactory_OpensAPullRequestForACleanEditOfAGitHubClone(t *testing.T) 
 }
 
 func TestEditFactory_AnswersConflictWhileTheFactoryHasAnOpenEditPullRequest(t *testing.T) {
+	t.Parallel()
+
 	// Given a session, the full example in a clone of acme/factory and an open edit PR #7 for full
 	f := newPullRequestEditServer(t)
 	f.github.add(7, "factory-edit/full-1", "open")
@@ -212,6 +216,8 @@ func TestEditFactory_AnswersConflictWhileTheFactoryHasAnOpenEditPullRequest(t *t
 }
 
 func TestEditFactory_AnswersBadGatewayNamingTheBranchWhenThePullRequestIsNotOpened(t *testing.T) {
+	t.Parallel()
+
 	// Given a session, the full example in a clone of acme/factory and a GitHub that refuses to open the PR
 	f := newPullRequestEditServer(t)
 	f.github.openStatus = http.StatusUnprocessableEntity
@@ -233,13 +239,13 @@ func TestEditFactory_AnswersBadGatewayNamingTheBranchWhenThePullRequestIsNotOpen
 }
 
 func TestEditFactory_AnswersBadGatewayWithGitsMessageWhenThePushIsRefused(t *testing.T) {
+	t.Parallel()
+
 	// Given a session, the full example in a clone of acme/factory whose remote refuses every push
 	f := newPullRequestEditServer(t)
 	gitIn(t, f.bare, "config", "core.hooksPath", filepath.Join(f.bare, "hooks"))
 	hook := filepath.Join(f.bare, "hooks", "pre-receive")
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'pushes are frozen' >&2\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	fakeclaude.WriteExecutable(t, hook, "#!/bin/sh\necho 'pushes are frozen' >&2\nexit 1\n")
 
 	// When posting a clean edit
 	code, answer := postEdit(t, f.editFixture, "full", moreReview(t, f))
@@ -251,6 +257,8 @@ func TestEditFactory_AnswersBadGatewayWithGitsMessageWhenThePushIsRefused(t *tes
 }
 
 func TestEditFactory_DryRunOfAGitHubCloneMakesNoGitHubCall(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and the full example in a clone of acme/factory
 	f := newPullRequestEditServer(t)
 

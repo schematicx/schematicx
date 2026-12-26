@@ -44,6 +44,8 @@ func withFactory(key, letter string) func(*httpapi.WorkItems) {
 }
 
 func TestListFactories_ListsAnOpenedEditPullRequestUnderItsFactoryOnly(t *testing.T) {
+	t.Parallel()
+
 	// Given a session, the full example in a clone of acme/factory and a factory ful, whose key is a prefix of full
 	f := newPullRequestEditServerWith(t, withFactory("ful", "U"))
 
@@ -64,6 +66,8 @@ func TestListFactories_ListsAnOpenedEditPullRequestUnderItsFactoryOnly(t *testin
 }
 
 func TestListFactories_ListsTheOpenEditPullRequestsOfAFactoryByNumber(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and a clone of acme/factory with open edit PRs #9 and #4 for full
 	f := newPullRequestEditServer(t)
 	f.github.add(9, "factory-edit/full-2", "open")
@@ -83,6 +87,8 @@ func TestListFactories_ListsTheOpenEditPullRequestsOfAFactoryByNumber(t *testing
 }
 
 func TestListFactories_ListsNoPendingEditsForAGitHubCloneWithoutEditPullRequests(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and a clone of acme/factory with no pull requests
 	f := newPullRequestEditServer(t)
 
@@ -96,6 +102,8 @@ func TestListFactories_ListsNoPendingEditsForAGitHubCloneWithoutEditPullRequests
 }
 
 func TestListFactories_DoesNotListAClosedEditPullRequest(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and a clone of acme/factory with a closed edit PR for full
 	f := newPullRequestEditServer(t)
 	f.github.add(3, "factory-edit/full-1", "closed")
@@ -110,6 +118,8 @@ func TestListFactories_DoesNotListAClosedEditPullRequest(t *testing.T) {
 }
 
 func TestListFactories_DoesNotListAnotherFactorysEditPullRequest(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and a clone of acme/factory with an open edit PR for full-extra, whose key starts with full
 	f := newPullRequestEditServer(t)
 	f.github.add(5, "factory-edit/full-extra-1", "open")
@@ -124,6 +134,8 @@ func TestListFactories_DoesNotListAnotherFactorysEditPullRequest(t *testing.T) {
 }
 
 func TestListFactories_ListsTheFactoriesWithNoPendingEditsWhenGitHubCannotBeRead(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and a clone of acme/factory with an open edit PR for full, whose pull requests GitHub fails to list
 	f := newPullRequestEditServer(t)
 	f.github.add(4, "factory-edit/full-1", "open")
@@ -139,6 +151,8 @@ func TestListFactories_ListsTheFactoriesWithNoPendingEditsWhenGitHubCannotBeRead
 }
 
 func TestListFactories_AsksGitHubNothingForAFolderSavedDefinition(t *testing.T) {
+	t.Parallel()
+
 	// Given a session, the full example in a folder outside any git work tree and a GitHub with an open edit PR for full
 	dir := copyFullExample(t)
 	fake := &factoryGitHub{}

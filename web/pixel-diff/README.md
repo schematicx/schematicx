@@ -19,7 +19,7 @@ compare, and `route` and `expect` name the state's screen for people; the compar
 ## The compare
 
 ```
-node check-design.mjs [--out <dir>]
+node check-design.mjs [--out <dir>] [--workers <n>]
 ```
 
 compares every state in dark and light and fails when a state's mismatch is above its limit: `MAX_MISMATCH`, or its
@@ -28,10 +28,17 @@ entry in `KNOWN_DRIFT` with the reason it differs. `node compare.mjs --reference
 both need the same Chromium for playwright-core (`npx playwright-core install --with-deps chromium`), and both fail
 without it unless `PIXEL_DIFF_ALLOW_SKIP=1`, which skips both loudly.
 
+The compare runs its states on several pairs of pages of one browser at once: `--workers <n>`, on `compare.mjs` or
+passed through by `check-design.mjs`, sets how many, and by default it follows the machine's cores
+(`os.availableParallelism()`, at most one per compared state). Every state measures what it measures on one worker,
+and `results.json`, the JSON on stdout and the per-state lines keep the order of one worker, dark states then light. A
+state whose page cannot be driven reports its error as its own FAIL line and fails the run, while the other states
+still report.
+
 ## The accessibility check
 
 ```
-node check-a11y.mjs [--only <state,...>]
+node check-a11y.mjs [--only <state,...>] [--workers <n>]
 ```
 
 runs [axe](https://github.com/dequelabs/axe-core) through `@axe-core/playwright` on the live client in every state, in
@@ -39,6 +46,10 @@ dark and light, after the state's steps, with the compare's viewport, clock and 
 checked, never the design reference. A violation of impact `serious` or `critical` fails the check with one line per
 node, `FAIL <theme> <state> <rule id> <node target> <help URL>`; `moderate` and `minor` ones do not count. Without a
 Chromium it fails, unless `PIXEL_DIFF_ALLOW_SKIP=1` lets it skip loudly.
+
+The states run on several pages of one browser at once: `--workers <n>` sets how many, and by default it follows the
+machine's cores (`os.availableParallelism()`, at most one per checked page). The results are kept in the order of one
+worker, dark states then light, so every run prints the same lines in the same order whatever the count.
 
 A node that is right as it is goes in `A11Y_EXCLUSIONS` in `check-a11y.mjs` as `{ rule, target, states?, reason }`:
 `target` is the node's axe target selector as the FAIL line prints it, matched exactly, `states` limits the entry to
