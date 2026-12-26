@@ -62,7 +62,7 @@ describe("RowLinks", () => {
     expect(tabStops()).toEqual([screen.getByRole("button", { name: "C-3 Prorate seats" }), screen.getByRole("link", { name: "#57" })]);
   });
 
-  it("Given a row without an issue When it renders Then it keeps the empty link column, so it ends where a row with an issue does", () => {
+  it("Given a row without an issue When it renders Then the row is drawn alone, with no link column", () => {
     // When
     const { container } = render(
       <RowLinks links={[]}>
@@ -71,7 +71,6 @@ describe("RowLinks", () => {
     );
 
     // Then
-    const row = container.firstElementChild!;
-    expect([row.className, row.lastElementChild?.className, screen.queryByRole("link")]).toEqual(["row-item", "row-links", null]);
+    expect([container.childElementCount, container.firstElementChild?.tagName, screen.queryByRole("link")]).toEqual([1, "BUTTON", null]);
   });
 });

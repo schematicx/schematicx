@@ -637,3 +637,62 @@ describe("the Inbox across factories", () => {
     expect(sortedRows()).toEqual(EVERY_ROW);
   });
 });
+
+describe("the Inbox pickers in the address", () => {
+  const WORLD = [
+    item("B-57", { factory: "bugs", station: "triage", status: "needs-input", title: "Crash", startedAt: at(T0 - 1_000) }),
+    item("B-58", { factory: "bugs", station: "fix", status: "needs-input", waitingOn: "github", waitingFor: "pr_merged", waitingPr: 9, title: "Merge me" }),
+    item("C-42", { station: "build", status: "needs-input", waitingOn: "github", waitingFor: "person_approval", waitingPr: 8, title: "Approve snap" }),
+    item("C-43", { station: "build", status: "needs-input", waitingOn: "github", waitingFor: "pr_merged", waitingPr: 7, title: "Merge snap" }),
+    item("C-44", { station: "spec", status: "failed", title: "Snap failed" }),
+  ];
+  const mountWorld = () => open(window.location.hash, WORLD, [CORE, BUGS]);
+
+  it("Given the address #inbox/q=snap/ask=merge/floor=core When the app loads Then it shows that search and those picks and core's merges of snap", async () => {
+    // Given
+    window.location.hash = "#inbox/q=snap/ask=merge/floor=core";
+
+    // When
+    await mountWorld();
+    await screen.findByTestId("page-inbox");
+
+    // Then
+    expect([
+      screen.getByTestId<HTMLInputElement>("inbox-search").value,
+      screen.getByTestId("inbox-ask").querySelector(".fr-v")?.firstChild?.textContent,
+      screen.getByTestId("inbox-floor").querySelector(".fr-v")?.textContent,
+      listedInboxRows().sort(),
+    ]).toEqual(["snap", "Merge", "Core", ["inbox-row-C-42", "inbox-row-C-43"]]);
+  });
+
+  it("Given the Inbox opened When Asks Merge is chosen Then the address names it", async () => {
+    // Given
+    await open("#inbox", WORLD, [CORE, BUGS]);
+    fireEvent.click(await screen.findByTestId("inbox-ask"));
+
+    // When
+    fireEvent.click(await screen.findByTestId("inbox-ask-merge"));
+
+    // Then
+    await waitFor(() => expect(window.location.hash).toBe("#inbox/ask=merge"));
+    expect(listedInboxRows().sort()).toEqual(["inbox-row-B-58", "inbox-row-C-42", "inbox-row-C-43"]);
+  });
+
+  it("Given the Inbox searched for snap with Asks Merge and Floor core When a row is opened and the Inbox reopened Then search and picks are kept", async () => {
+    // Given
+    window.location.hash = "#inbox/q=snap/ask=merge/floor=core";
+    await mountWorld();
+    fireEvent.click(await screen.findByTestId("inbox-row-C-43"));
+    await screen.findByTestId("page-ticket");
+
+    // When
+    await openInbox();
+
+    // Then
+    expect([window.location.hash, screen.getByTestId<HTMLInputElement>("inbox-search").value, listedInboxRows().sort()]).toEqual([
+      "#inbox/q=snap/ask=merge/floor=core",
+      "snap",
+      ["inbox-row-C-42", "inbox-row-C-43"],
+    ]);
+  });
+});

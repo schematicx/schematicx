@@ -1168,7 +1168,7 @@ test("Given a scheduled item and an issue item When the list loads Then only the
   const issue = screen.getByTestId("issue-row-full-w-2");
   const issueLink = issue.parentElement?.querySelector('a[href*="github.com"]');
   expect([scheduled.textContent.includes("#0"), issueLink?.textContent]).toEqual([false, "#52"]);
-  expect(scheduled.parentElement?.querySelector("a")).toBeNull();
+  expect(scheduled.closest(".row-item")?.querySelector("a") ?? null).toBeNull();
 });
 
 test("Given a scheduled item When its page loads Then the header says started by Sweep and nothing links to an issue", async () => {
