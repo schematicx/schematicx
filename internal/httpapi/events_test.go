@@ -138,15 +138,12 @@ func newStreamRunnerOf(t *testing.T, f fixture, stations ...definition.Station) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	bin := t.TempDir()
 	gate = filepath.Join(t.TempDir(), "gate")
 	script := "#!/bin/sh\n" + fakeclaude.Header(t) + "while [ ! -e '" + gate + "' ]; do sleep 0.01; done\nfinish_ok\n" +
 		"while IFS= read -r line; do printf '%s\\n' \"$line\"; sleep 0.05; done < '" + stream + "'\n"
-	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	runner = f.runner
+	runner.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
+	fakeclaude.WriteExecutable(t, runner.ClaudeCommand, script)
 	runner.Definition = definition.Fixed(definition.Definition{Factories: []definition.Factory{{
 		Key: "gizmo", Letter: "G", Stations: stations,
 	}}})
@@ -198,6 +195,8 @@ func assertIncreasingSeq(t *testing.T, events []streamEvent) {
 }
 
 func TestWorkItemEvents_StreamsTheRunsEntriesThenItsDoneStatusAndEnds(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run is going, held by its claude before printing anything
 	f := newServer(t)
 	runner, gate := newStreamRunner(t, f)
@@ -233,6 +232,8 @@ func TestWorkItemEvents_StreamsTheRunsEntriesThenItsDoneStatusAndEnds(t *testing
 }
 
 func TestWorkItemEvents_StreamsAMoveBetweenTheDoneEntryAndTheNextStationsRunAndEndsAtEnd(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at implement of a factory implement → review → end, its run held by its claude before printing
 	f := newServer(t)
 	runner, gate := newStreamRunnerOf(t, f,
@@ -282,6 +283,8 @@ func TestWorkItemEvents_StreamsAMoveBetweenTheDoneEntryAndTheNextStationsRunAndE
 }
 
 func TestWorkItemEvents_ReplaysAnEndedRunsEntriesAndStatusThenEnds(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run has ended done
 	f := newServer(t)
 	runner, gate := newStreamRunner(t, f)
@@ -314,6 +317,8 @@ func TestWorkItemEvents_ReplaysAnEndedRunsEntriesAndStatusThenEnds(t *testing.T)
 }
 
 func TestWorkItemEvents_AnswersNotFoundForAnUnknownWorkItem(t *testing.T) {
+	t.Parallel()
+
 	// Given a server without work items
 	f := newServer(t)
 
@@ -327,6 +332,8 @@ func TestWorkItemEvents_AnswersNotFoundForAnUnknownWorkItem(t *testing.T) {
 }
 
 func TestWorkItemEvents_AnswersUnauthorizedWithoutASession(t *testing.T) {
+	t.Parallel()
+
 	// Given a server without a session for the caller
 	f := newServer(t)
 
@@ -359,6 +366,8 @@ func publishEntry(t *testing.T, f fixture, runID int64, e run.Entry) {
 }
 
 func TestWorkItemEvents_StreamsTheQuestionThenTheWaitingStatusAndStaysOpen(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with a running run and its event stream open past the stored issue entry
 	f := newServer(t)
 	runID := insertRunningRun(t, f)
@@ -398,6 +407,8 @@ func TestWorkItemEvents_StreamsTheQuestionThenTheWaitingStatusAndStaysOpen(t *te
 }
 
 func TestWorkItemEvents_ReplaysAWaitingRunsEntriesAndStatusAndStaysOpen(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run asked a question and waits for the person
 	f := newServer(t)
 	runID := insertRunningRun(t, f)
@@ -434,6 +445,8 @@ func TestWorkItemEvents_ReplaysAWaitingRunsEntriesAndStatusAndStaysOpen(t *testi
 }
 
 func TestWorkItemEvents_ReplaysAHeldWorkItemAsWaitingAndStaysOpenForTheMergedEvent(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run finished done and is held at implement until PR #12 merges
 	f := newServer(t)
 	runID := insertRunningRun(t, f)
@@ -469,6 +482,8 @@ func TestWorkItemEvents_ReplaysAHeldWorkItemAsWaitingAndStaysOpenForTheMergedEve
 }
 
 func TestWorkItemEvents_StreamsAMoveIntoAWaitStationWithNumberZeroThenWaiting(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with a running run and its event stream open past the stored issue entry
 	f := newServer(t)
 	insertRunningRun(t, f)
@@ -493,6 +508,8 @@ func TestWorkItemEvents_StreamsAMoveIntoAWaitStationWithNumberZeroThenWaiting(t 
 }
 
 func TestWorkItemEvents_StreamsASpawnedAgentsEntriesAndEndWithItsAgentAndStaysOpen(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose build 1 waits on reviews 1 and 2, and its event stream open past build's entry and waiting status
 	f := newServer(t)
 	build, review1, _ := insertBuildWithTwoReviews(t, f)
