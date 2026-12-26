@@ -14,9 +14,10 @@ import {
   type PrsRoute,
 } from "../lib/pullRequests";
 import { cleanText } from "../lib/text";
-import type { PullRequestLink, WorkItem } from "../issueTypes";
+import type { WorkItem } from "../issueTypes";
 import type { RouteWrite } from "./ActivityPage";
 import { FilterRow, type FilterPicker } from "./FilterRow";
+import { DiffStat } from "./LinkSection";
 import { TopBar } from "./TopBar";
 
 interface Props {
@@ -56,12 +57,6 @@ const STATUS_DOTS: Record<PrStatus, string | undefined> = {
   merged: "var(--pr-merged)",
   all: undefined,
 };
-
-function diffOf(pr: PullRequestLink): string | null {
-  const { additions, deletions } = pr;
-  if (typeof additions !== "number" && typeof deletions !== "number") return null;
-  return `+${additions ?? 0} −${deletions ?? 0}`;
-}
 
 function PrGlyph() {
   return (
@@ -162,19 +157,17 @@ export function PullRequestsPage({ workItems, floors, route, onRoute, onSelect, 
             </div>
           )}
           {rows.map(({ pr, workItem, state, age, floor: rowFloor }) => {
-            const diff = diffOf(pr);
+            const known = typeof pr.additions === "number" || typeof pr.deletions === "number";
             return (
-              <button key={`${rowFloor}-${workItem.id}-${pr.number}`} type="button" className="list-row" data-testid={`pr-row-${pr.number}`} onClick={() => onSelect(rowFloor, workItem.id)} onFocus={showRowStart}>
+              <button key={`${rowFloor}-${workItem.id}-${pr.number}`} type="button" className="is-row pr-row" data-testid={`pr-row-${pr.number}`} onClick={() => onSelect(rowFloor, workItem.id)} onFocus={showRowStart}>
                 <span className={`list-glyph pr-${state}`} data-state={state} aria-hidden="true"><PrGlyph /></span>
-                <span className="list-text">
-                  <span className="list-title">
+                <span className="is-text">
+                  <span className="is-title">
                     <span className="id">{`#${pr.number}`}</span> {cleanText(pr.title)}
                   </span>
-                  <span className="list-sub">{`Work item ${workItem.ref} · ${stateText(state, workItem)}`}</span>
+                  <span className="is-sub">{`Work item ${workItem.ref} · ${stateText(state, workItem)} · ${ago(age, now)}`}</span>
                 </span>
-                {diff && <span className="list-diff">{diff}</span>}
-                <span className="list-age fixed">{ago(age, now)}</span>
-                <span className="list-chev" aria-hidden="true">›</span>
+                {known && <DiffStat added={pr.additions ?? 0} removed={pr.deletions ?? 0} />}
               </button>
             );
           })}
