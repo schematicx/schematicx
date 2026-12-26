@@ -1,0 +1,81 @@
+package trackertest
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/schematicx/schematicx/internal/ticket"
+)
+
+// Memory is a small tracker kept in memory, with tickets keyed repo#n. It cannot show a ticket in progress.
+type Memory struct {
+	mu        sync.Mutex
+	tickets   map[string]ticket.Ticket
+	startedBy map[string]map[string]string
+}
+
+// Put adds tk under its key, its start signals given by the logins in startedBy. A ticket in progress answers an
+// error wrapping ticket.ErrUnsupported.
+func (m *Memory) Put(tk ticket.Ticket, startedBy map[string]string) error {
+	if tk.State == ticket.InProgress {
+		return fmt.Errorf("put %s in progress: %w", tk.Key, ticket.ErrUnsupported)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.tickets == nil {
+		m.tickets = map[string]ticket.Ticket{}
+		m.startedBy = map[string]map[string]string{}
+	}
+	tk.Labels = slices.Clone(tk.Labels)
+	m.tickets[tk.Key] = tk
+	m.startedBy[tk.Key] = clonedMap(startedBy)
+	return nil
+}
+
+// Started returns repo's tickets that are not done and carry signal, ordered by key.
+func (m *Memory) Started(_ context.Context, repo, signal string) ([]ticket.Ticket, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var started []ticket.Ticket
+	for key, tk := range m.tickets {
+		if strings.HasPrefix(key, repo+"#") && tk.State != ticket.Done && slices.Contains(tk.Labels, signal) {
+			tk.Labels = slices.Clone(tk.Labels)
+			started = append(started, tk)
+		}
+	}
+	slices.SortFunc(started, func(a, b ticket.Ticket) int { return strings.Compare(a.Key, b.Key) })
+	return started, nil
+}
+
+// Read returns the ticket with key, failing when there is none.
+func (m *Memory) Read(_ context.Context, key string) (ticket.Ticket, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tk, ok := m.tickets[key]
+	if !ok {
+		return ticket.Ticket{}, fmt.Errorf("read ticket %s: no such ticket", key)
+	}
+	tk.Labels = slices.Clone(tk.Labels)
+	return tk, nil
+}
+
+// StartedBy returns who gave each start signal of the ticket with key, failing when there is none.
+func (m *Memory) StartedBy(_ context.Context, key string) (map[string]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.tickets[key]; !ok {
+		return nil, fmt.Errorf("read who started ticket %s: no such ticket", key)
+	}
+	return clonedMap(m.startedBy[key]), nil
+}
+
+func clonedMap(m map[string]string) map[string]string {
+	clone := make(map[string]string, len(m))
+	for k, v := range m {
+		clone[k] = v
+	}
+	return clone
+}

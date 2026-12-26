@@ -137,7 +137,7 @@ func newPoller(client *github.Client, opts startOptions, cfg config.Config, def 
 		repos = append(repos, r.GitHub)
 	}
 	return &workitem.Poller{
-		Issues:     client,
+		Tracker:    github.IssueTracker{Client: client},
 		Labels:     client,
 		Store:      s,
 		Definition: def,

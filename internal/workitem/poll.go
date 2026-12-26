@@ -23,12 +23,6 @@ const FactoryLabelPrefix = "factory:"
 // DefaultPollInterval is how often GitHub is polled for labelled issues.
 const DefaultPollInterval = 60 * time.Second
 
-// Issues lists a repository's open issues carrying a label, and who last added each label of an issue.
-type Issues interface {
-	ListOpenIssues(ctx context.Context, repo, label string) ([]github.Issue, error)
-	LabelAdders(ctx context.Context, repo string, number int) (map[string]string, error)
-}
-
 // Trust says whether a GitHub login may start work by labelling an issue.
 type Trust interface {
 	MayStart(login string) bool
@@ -50,9 +44,10 @@ type Store interface {
 	HasOpenScheduled(ctx context.Context, factory, station, repo string) (bool, error)
 }
 
-// Poller admits labelled GitHub issues as work items.
+// Poller admits labelled tickets as work items.
 type Poller struct {
-	Issues Issues
+	// Tracker lists each repo's tickets labelled factory:<key>; a ticket one listing misses is admitted in a later one.
+	Tracker ticket.Tracker
 	// Trust decides whose labels admit an issue; nil trusts nobody.
 	Trust Trust
 	Store Store
@@ -210,8 +205,8 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 	return errors.Join(append([]error{scheduleErr}, errs...)...)
 }
 
-// pollFactory admits repo's new issues into f; skipped holds the ambiguous issues already logged in this poll, as
-// repo#number, since an issue with two factory labels is listed for each factory. While paused it only lists them, so
+// pollFactory admits repo's new tickets into f; skipped holds the ambiguous tickets already logged in this poll, by
+// key, since a ticket with two factory labels is listed for each factory. While paused it only lists them, so
 // the pass still sees GitHub fail.
 func (p *Poller) pollFactory(ctx context.Context, def *definition.Definition, repo string, f definition.Factory,
 	skipped map[string]bool, paused bool,
@@ -220,46 +215,46 @@ func (p *Poller) pollFactory(ctx context.Context, def *definition.Definition, re
 	if len(starting) == 0 {
 		return nil
 	}
-	issues, err := p.Issues.ListOpenIssues(ctx, repo, FactoryLabelPrefix+f.Key)
+	tickets, err := p.Tracker.Started(ctx, repo, FactoryLabelPrefix+f.Key)
 	if err != nil || paused {
 		return err
 	}
-	for _, issue := range issues {
-		if issue.PullRequest {
-			continue
-		}
-		station, why := admittingStation(issue, starting, *def)
+	for _, tk := range tickets {
+		station, why := admittingStation(tk, starting, *def)
 		if why != "" {
-			if key := fmt.Sprintf("%s#%d", repo, issue.Number); !skipped[key] {
-				skipped[key] = true
-				p.Logger.Info("skipping an issue: "+why, "repo", repo, "issue", issue.Number)
+			if !skipped[tk.Key] {
+				skipped[tk.Key] = true
+				p.Logger.Info("skipping an issue: "+why, "repo", repo, "issue", keyInRepo(repo, tk))
 			}
 			continue
 		}
 		if station == "" {
 			continue
 		}
-		known, err := p.Store.HasWorkItem(ctx, github.Tracker, github.TicketKey(repo, issue.Number))
+		known, err := p.Store.HasWorkItem(ctx, tk.Tracker, tk.Key)
 		if err != nil {
 			return err
 		}
 		if known {
 			continue
 		}
-		trusted, err := p.labelledByTrusted(ctx, repo, issue, station, f)
+		trusted, err := p.labelledByTrusted(ctx, repo, tk, station, f)
 		if err != nil {
 			return err
 		}
 		if !trusted {
 			continue
 		}
+		stored := tk
+		stored.State = ticket.InProgress
+		stored.Labels = nil
 		w := WorkItem{
 			Factory:      f.Key,
 			Letter:       f.Letter,
 			Repo:         repo,
-			Ticket:       github.Ticket(repo, issue, ticket.InProgress),
-			Title:        issue.Title,
-			Body:         issue.Body,
+			Ticket:       &stored,
+			Title:        tk.Title,
+			Body:         tk.Text,
 			Station:      station,
 			StartStation: station,
 			CreatedAt:    p.now(),
@@ -267,7 +262,7 @@ func (p *Poller) pollFactory(ctx context.Context, def *definition.Definition, re
 		admitted, err := p.admit(func() error {
 			number, err := p.Store.InsertWorkItem(ctx, w)
 			if err != nil {
-				return fmt.Errorf("admit %s#%d into %s: %w", repo, issue.Number, f.Key, err)
+				return fmt.Errorf("admit %s into %s: %w", tk.Key, f.Key, err)
 			}
 			w.Number = number
 			p.created(w)
@@ -286,10 +281,10 @@ func (p *Poller) pollFactory(ctx context.Context, def *definition.Definition, re
 
 // labelledByTrusted reports whether the latest adders of station's trigger label and of f's label both may start work,
 // logging the first that is not once per issue and label set. A label never seen added counts as untrusted.
-func (p *Poller) labelledByTrusted(ctx context.Context, repo string, issue github.Issue, station string,
+func (p *Poller) labelledByTrusted(ctx context.Context, repo string, tk ticket.Ticket, station string,
 	f definition.Factory,
 ) (bool, error) {
-	adders, err := p.Issues.LabelAdders(ctx, repo, issue.Number)
+	adders, err := p.Tracker.StartedBy(ctx, tk.Key)
 	if err != nil {
 		return false, err
 	}
@@ -303,9 +298,9 @@ func (p *Poller) labelledByTrusted(ctx context.Context, repo string, issue githu
 		if trust != nil && trust.MayStart(login) {
 			continue
 		}
-		if p.firstUntrustedLog(untrustedKey(repo, issue)) {
+		if p.firstUntrustedLog(untrustedKey(tk)) {
 			p.Logger.Info("skipping an issue: a label was added by a login that is not trusted",
-				"repo", repo, "issue", issue.Number, "label", label, "login", login)
+				"repo", repo, "issue", keyInRepo(repo, tk), "label", label, "login", login)
 		}
 		return false, nil
 	}
@@ -325,9 +320,14 @@ func (p *Poller) firstUntrustedLog(key string) bool {
 	return true
 }
 
-func untrustedKey(repo string, issue github.Issue) string {
-	labels := slices.Sorted(slices.Values(issue.Labels))
-	return fmt.Sprintf("%s#%d %q", strings.ToLower(repo), issue.Number, labels)
+// keyInRepo is tk's key without its repo, such as 7 for acme/widgets#7.
+func keyInRepo(repo string, tk ticket.Ticket) string {
+	return strings.TrimPrefix(tk.Key, repo+"#")
+}
+
+func untrustedKey(tk ticket.Ticket) string {
+	labels := slices.Sorted(slices.Values(tk.Labels))
+	return fmt.Sprintf("%s %s %q", tk.Tracker, strings.ToLower(tk.Key), labels)
 }
 
 func triggerLabel(f definition.Factory, station string) string {
@@ -339,12 +339,12 @@ func triggerLabel(f definition.Factory, station string) string {
 	return ""
 }
 
-// admittingStation returns the one starting station whose label issue carries, or "" when it carries none. An issue
+// admittingStation returns the one starting station whose label tk carries, or "" when it carries none. A ticket
 // in two factories or at two starting stations is ambiguous, so it is left out with why rather than guessed at. A
 // starting station's label counts as a trigger, not a factory, even when it begins with factory: (factory:ready).
-func admittingStation(issue github.Issue, starting []definition.Station, def definition.Definition) (station, why string) {
+func admittingStation(tk ticket.Ticket, starting []definition.Station, def definition.Definition) (station, why string) {
 	factories := 0
-	for _, l := range issue.Labels {
+	for _, l := range tk.Labels {
 		if isFactorySelector(def, l) {
 			factories++
 		}
@@ -354,7 +354,7 @@ func admittingStation(issue github.Issue, starting []definition.Station, def def
 	}
 	var matches []string
 	for _, st := range starting {
-		if slices.Contains(issue.Labels, st.StartsOn.Label) {
+		if slices.Contains(tk.Labels, st.StartsOn.Label) {
 			matches = append(matches, st.Name)
 		}
 	}
