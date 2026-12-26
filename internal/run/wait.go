@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -239,7 +240,8 @@ func (r *Runner) threadsOpen(ctx context.Context, w Wait, trust *github.Trust) (
 
 // settled reports whether GitHub has finished with w's PR as read in pr, with the settled event. A hold for its
 // mergeability is over once GitHub has worked that out, or, marked unreported, once mergeStateWaitLimit has passed since
-// the hold began. Any other is over once no check on the PR's head still runs. A failed read is not settled.
+// the hold began. A hold after a branch update is over as updateSettled says. Any other is over once no check on the
+// PR's head still runs. A failed read is not settled.
 func (r *Runner) settled(ctx context.Context, w Wait, pr github.PullRequest, log *slog.Logger) (EventData, bool) {
 	event := r.event(EventSettled, w)
 	runs, err := r.Store.Runs(ctx, w.Item.Letter, w.Item.Number)
@@ -247,13 +249,17 @@ func (r *Runner) settled(ctx context.Context, w Wait, pr github.PullRequest, log
 		log.Error("read runs of a waiting work item", "err", err)
 		return EventData{}, false
 	}
-	if i := slices.IndexFunc(runs, func(h Run) bool { return h.ID == w.RunID }); i >= 0 &&
-		isMergeStateHold(runs[i], w.Item.Station) {
-		if !mergeStateUnknown(pr) {
-			return event, true
+	if i := slices.IndexFunc(runs, func(h Run) bool { return h.ID == w.RunID }); i >= 0 {
+		switch held := runs[i]; {
+		case isMergeStateHold(held, w.Item.Station):
+			if !mergeStateUnknown(pr) {
+				return event, true
+			}
+			event.Unreported = true
+			return event, r.now().Sub(held.EndedAt) >= mergeStateWaitLimit
+		case isBranchUpdateHold(held, w.Item.Station):
+			return r.updateSettled(ctx, w, held, pr, event, log)
 		}
-		event.Unreported = true
-		return event, r.now().Sub(runs[i].EndedAt) >= mergeStateWaitLimit
 	}
 	checks, err := r.Pulls.Checks(ctx, w.Item.Repo, pr.HeadSHA)
 	if err != nil {
@@ -262,6 +268,57 @@ func (r *Runner) settled(ctx context.Context, w Wait, pr github.PullRequest, log
 	}
 	_, running := checkVerdict(checks)
 	return event, len(running) == 0
+}
+
+// updateSettled reports whether GitHub has finished with the head of w's PR, read as pr, that the branch update held
+// run made: the head is no longer the one updated from, GitHub reports its mergeability, and it has checks of which
+// none runs. GitHub registers a new head's check suites a little after the push, so a head without checks keeps
+// waiting. Until then the hold settles only, marked unreported, once mergeStateWaitLimit has passed since it began.
+func (r *Runner) updateSettled(ctx context.Context, w Wait, held Run, pr github.PullRequest, event EventData,
+	log *slog.Logger,
+) (EventData, bool) {
+	from, err := r.updatedFrom(ctx, held.ID)
+	if err != nil {
+		log.Error("read the head a waiting work item's PR was updated from", "err", err)
+		return EventData{}, false
+	}
+	unreported := event
+	unreported.Unreported = true
+	waitedOut := r.now().Sub(held.EndedAt) >= mergeStateWaitLimit
+	if pr.HeadSHA == from || mergeStateUnknown(pr) {
+		return unreported, waitedOut
+	}
+	checks, err := r.Pulls.Checks(ctx, w.Item.Repo, pr.HeadSHA)
+	if err != nil {
+		log.Error("read checks of a waiting work item's PR", "err", err)
+		return EventData{}, false
+	}
+	if len(checks) == 0 {
+		return unreported, waitedOut
+	}
+	_, running := checkVerdict(checks)
+	return event, len(running) == 0
+}
+
+// updatedFrom is the head of the latest branch update that run runID recorded, "" when it recorded none.
+func (r *Runner) updatedFrom(ctx context.Context, runID int64) (string, error) {
+	entries, err := r.Store.RunEntries(ctx, runID)
+	if err != nil {
+		return "", fmt.Errorf("read the entries of run %d: %w", runID, err)
+	}
+	for _, e := range slices.Backward(entries) {
+		if e.Kind != KindEvent {
+			continue
+		}
+		var data EventData
+		if err := json.Unmarshal(e.Data, &data); err != nil {
+			return "", fmt.Errorf("read the event of run %d: %w", runID, err)
+		}
+		if data.Event == EventBranchUpdated {
+			return data.Head, nil
+		}
+	}
+	return "", nil
 }
 
 // repliedThreads returns the threads of w's PR that a trusted person replied on with a comment not answered yet, none

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -28,7 +29,8 @@ import (
 // path in hangs gets no answer until the client gives up on it, and one for a path in hangsAfterMerge does so once a
 // merge was asked. A merge answered with a 5xx still merges pull when appliedBehind5xx is set. A merge is never
 // answered when mergeLost is set: mergeApplied merges pull first, mergeClosed closes
-// it without merging and mergeIgnored leaves it.
+// it without merging and mergeIgnored leaves it. An update of PR #5's branch is answered 202, recorded with its body,
+// and gives pull the new head upd<n> for the nth update, mergeable and clean, with no check runs on it yet.
 type mergeGitHub struct {
 	mu               sync.Mutex
 	hangs            map[string]bool
@@ -50,6 +52,8 @@ type mergeGitHub struct {
 	checksDown bool
 	requests   []string
 	puts       []map[string]string
+	// updates are the bodies of the updates of PR #5's branch, in order.
+	updates []map[string]string
 	// threads is the GraphQL answer to a review-threads read, one with no threads when "", and a 500 when threadsDown.
 	threads     string
 	threadsDown bool
@@ -133,6 +137,18 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"merged": reply.status == http.StatusOK, "message": reply.message, "sha": "merged1",
 		})
 		return
+	case "/repos/acme/widgets/pulls/5/update-branch":
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		g.updates = append(g.updates, body)
+		if g.pull != nil {
+			g.pull["head"] = map[string]any{"sha": fmt.Sprintf("upd%d", len(g.updates)), "ref": branch}
+			g.pull["mergeable"], g.pull["mergeable_state"] = true, "clean"
+		}
+		g.checkRuns, g.checkReads = nil, 0
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"message":"Updating pull request branch.","url":"https://github.com/acme/widgets/pull/5"}`))
+		return
 	case "/graphql":
 		if g.threadsDown {
 			http.Error(w, `{"message":"Server Error"}`, http.StatusInternalServerError)
@@ -215,6 +231,26 @@ func (g *mergeGitHub) mergesAsked() []map[string]string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return append([]map[string]string(nil), g.puts...)
+}
+
+func (g *mergeGitHub) updatesAsked() []map[string]string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]map[string]string(nil), g.updates...)
+}
+
+// setCheckRuns makes runs the answers to the next reads of the head's check runs, as checkRuns is.
+func (g *mergeGitHub) setCheckRuns(runs ...[]map[string]any) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.checkRuns, g.checkReads = runs, 0
+}
+
+// setPullField sets PR #5's field key to value.
+func (g *mergeGitHub) setPullField(key string, value any) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.pull[key] = value
 }
 
 func (g *mergeGitHub) commentsPosted() []string {
