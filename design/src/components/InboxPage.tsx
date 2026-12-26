@@ -45,7 +45,6 @@ export function InboxPage({ items, factories, onOpen, query, onQuery, now = Date
                     <span className="list-sub">{line}</span>
                   </span>
                   <span className="list-age">{ago(workItem.since, now)}</span>
-                  <span className="list-chev" aria-hidden="true">›</span>
                 </button>
               </RowLinks>
             );
