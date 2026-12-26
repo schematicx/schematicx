@@ -2,8 +2,9 @@
 // PIXEL_DIFF_ALLOW_SKIP=1 (a person's own machine only, never CI or the factory) lets it skip loudly.
 // Every state of the reference's state set is compared in dark and in light.
 // Usage: node check-design.mjs [--reference <design html>] [--out <dir>]   (keeps the screenshots and results.json there)
+//   [--workers <n>]   (states compared at once; compare.mjs's default without it)
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -72,10 +73,22 @@ export function designDecision(results, { ci = Boolean(process.env.CI) } = {}) {
   return exitDecision(results, limits.maxMismatch, limits.perState);
 }
 
+// compare.mjs prints the FAIL line of each state with an error and exits 1 for it, so only the measured states are judged
+// here, each against its own limit. `compareCode` is compare.mjs's exit code, 0 or 1.
+export function measuredDecision(compareCode, results, options) {
+  const measured = designDecision(
+    results.filter((r) => r.error === undefined),
+    options,
+  );
+  return { code: Math.max(compareCode, measured.code), failures: measured.failures };
+}
+
 const comparePath = path.join(here, "compare.mjs");
 
-// Returns the exit code, or the parsed results.json when compare.mjs exited 0.
+// Returns the exit code, with the parsed results.json when compare.mjs wrote one, which it does when it exits 0 or 1.
 async function compare(args, out) {
+  const resultsPath = path.join(out, "results.json");
+  rmSync(resultsPath, { force: true });
   const child = spawn(process.execPath, [comparePath, ...args, "--out", out], { stdio: "inherit" });
   const [code, signal] = await new Promise((resolve, reject) => {
     child.on("error", reject);
@@ -85,14 +98,14 @@ async function compare(args, out) {
     console.error(`Pixel-diff design compare was killed by ${signal}.`);
     return { code: 1 };
   }
-  if (code !== 0) return { code };
-  return { results: JSON.parse(readFileSync(path.join(out, "results.json"), "utf8")) };
+  if ((code !== 0 && code !== 1) || !existsSync(resultsPath)) return { code: code === 0 ? 1 : code };
+  return { code, results: JSON.parse(readFileSync(resultsPath, "utf8")) };
 }
 
 async function check(argv) {
   let values;
   try {
-    ({ values } = parseArgs({ args: argv, options: { reference: { type: "string" }, out: { type: "string" } } }));
+    ({ values } = parseArgs({ args: argv, options: { reference: { type: "string" }, out: { type: "string" }, workers: { type: "string" } } }));
   } catch (error) {
     console.error(error.message.split("\n")[0]);
     return 2;
@@ -108,9 +121,10 @@ async function check(argv) {
   if (values.out !== undefined) mkdirSync(values.out, { recursive: true });
   const out = values.out ?? mkdtempSync(path.join(tmpdir(), "pixel-diff-check-design-"));
   try {
-    const run = await compare(["--reference", reference, "--theme", "both"], out);
-    if (run.code !== undefined) return run.code;
-    const decision = designDecision(run.results);
+    const workers = values.workers === undefined ? [] : ["--workers", values.workers];
+    const run = await compare(["--reference", reference, "--theme", "both", ...workers], out);
+    if (run.results === undefined) return run.code;
+    const decision = measuredDecision(run.code, run.results);
     for (const line of decision.failures) console.error(line);
     return decision.code;
   } finally {
