@@ -23,6 +23,8 @@ const DefaultBaseURL = "https://api.github.com"
 
 // Issue is an open issue, or a pull request when PullRequest is true, as GitHub's issues list gives it.
 type Issue struct {
+	// ID is GitHub's own id of the issue, unlike Number unique across repositories; 0 when not read.
+	ID          int64
 	Number      int
 	Title       string
 	Body        string
@@ -61,6 +63,7 @@ type Client struct {
 }
 
 type issueWire struct {
+	ID        int64     `json:"id"`
 	Number    int       `json:"number"`
 	Title     string    `json:"title"`
 	Body      string    `json:"body"`
@@ -213,6 +216,7 @@ func (w issueWire) issue() Issue {
 		labels = append(labels, l.Name)
 	}
 	return Issue{
+		ID:          w.ID,
 		Number:      w.Number,
 		Title:       w.Title,
 		Body:        w.Body,

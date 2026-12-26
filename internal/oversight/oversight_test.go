@@ -12,9 +12,11 @@ import (
 
 	"github.com/schematicx/schematicx/internal/activity"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/oversight"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -119,8 +121,10 @@ func buildWithTwoReviews(t *testing.T) (*store.Store, int64, int64) {
 	t.Cleanup(func() { _ = s.Close() })
 	at := time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
 	if _, err := s.InsertWorkItem(t.Context(), workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Station: "build",
-		IssueCreatedAt: at, CreatedAt: at,
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{Number: 7, CreatedAt: at}, ticket.InProgress),
+		Title:  "Label the button", Station: "build",
+		CreatedAt: at,
 	}); err != nil {
 		t.Fatalf("insert work item: %v", err)
 	}

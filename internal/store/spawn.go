@@ -69,7 +69,7 @@ func (s *Store) ListQueuedSpawns(ctx context.Context) ([]run.QueuedSpawn, error)
 	}
 	spawns := make([]run.QueuedSpawn, 0, len(rows))
 	for _, row := range rows {
-		w, err := toWorkItem(row.WorkItem)
+		w, err := toWorkItem(row.WorkItem, row.Ticket)
 		if err != nil {
 			return nil, fmt.Errorf("list queued spawns: %w", err)
 		}
@@ -183,7 +183,7 @@ func (s *Store) ListCollectableSpawners(ctx context.Context) ([]run.WaitingSpawn
 	}
 	spawners := make([]run.WaitingSpawner, 0, len(rows))
 	for _, row := range rows {
-		w, err := toWorkItem(row.WorkItem)
+		w, err := toWorkItem(row.WorkItem, row.Ticket)
 		if err != nil {
 			return nil, fmt.Errorf("list collectable spawners: %w", err)
 		}

@@ -24,23 +24,30 @@ import (
 	"github.com/schematicx/schematicx/internal/httpapi"
 	agentrun "github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // readyIssue is issue 9 of every polled repository, labelled into the full factory's triage by factory-bot.
 type readyIssue struct{}
 
-func (readyIssue) ListOpenIssues(_ context.Context, _, label string) ([]github.Issue, error) {
-	if label != "factory:full" {
+func (readyIssue) Started(_ context.Context, repo, signal string) ([]ticket.Ticket, error) {
+	if signal != "factory:full" {
 		return nil, nil
 	}
-	return []github.Issue{{
+	tk := *github.Ticket(repo, github.Issue{
 		Number: 9, Title: "Probe it", State: "open", Author: "octo",
-		CreatedAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC), Labels: []string{"factory:full", "factory:ready"},
-	}}, nil
+		CreatedAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC),
+	}, ticket.ToDo)
+	tk.Labels = []string{"factory:full", "factory:ready"}
+	return []ticket.Ticket{tk}, nil
 }
 
-func (readyIssue) LabelAdders(context.Context, string, int) (map[string]string, error) {
+func (readyIssue) Read(context.Context, string) (ticket.Ticket, error) {
+	return ticket.Ticket{}, ticket.ErrUnsupported
+}
+
+func (readyIssue) StartedBy(context.Context, string) (map[string]string, error) {
 	return map[string]string{"factory:full": "factory-bot", "factory:ready": "factory-bot"}, nil
 }
 
@@ -71,7 +78,7 @@ func savingServer(t *testing.T) (*httptest.Server, string, *workitem.Poller, *ht
 		t.Fatal(err)
 	}
 	poller := &workitem.Poller{
-		Issues: readyIssue{}, Trust: github.NewTrust("factory-bot", nil), Store: s, Definition: def, Repos: repos,
+		Tracker: readyIssue{}, Trust: github.NewTrust("factory-bot", nil), Store: s, Definition: def, Repos: repos,
 		Logger: logger, Now: time.Now,
 	}
 	server := httptest.NewUnstartedServer(nil)

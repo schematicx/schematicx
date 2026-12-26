@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -13,17 +14,18 @@ import (
 // swallowed. The branch is kept. Call it outside lockRef.
 // Recreates MergeCloseout.closeOut of the old engine at 723c29a5.
 func (r *Runner) closeOutOnEnd(ctx context.Context, w workitem.WorkItem, runID int64, next string) {
-	if next != End || r.SubIssues == nil || r.Pulls == nil || w.Issue == 0 || !r.hasMergeStation(w.Factory) {
+	issue := github.IssueNumber(w.Ticket)
+	if next != End || r.SubIssues == nil || r.Pulls == nil || issue == 0 || !r.hasMergeStation(w.Factory) {
 		return
 	}
 	if !r.prMerged(ctx, w, runID) {
 		return
 	}
-	log := r.Logger.With("work_item", w.Ref(), "repo", w.Repo, "issue", w.Issue)
-	if err := r.SubIssues.CloseIssue(ctx, w.Repo, w.Issue, "completed"); err != nil {
+	log := r.Logger.With("work_item", w.Ref(), "repo", w.Repo, "issue", issue)
+	if err := r.SubIssues.CloseIssue(ctx, w.Repo, issue, "completed"); err != nil {
 		log.Error("close the issue of a merged work item", "err", err)
 	}
-	subs, err := r.SubIssues.ListSubIssues(ctx, w.Repo, w.Issue)
+	subs, err := r.SubIssues.ListSubIssues(ctx, w.Repo, issue)
 	if err != nil {
 		log.Error("list the sub-issues of a merged work item", "err", err)
 		return

@@ -3,6 +3,8 @@ package workitem
 import (
 	"context"
 	"log/slog"
+
+	"github.com/schematicx/schematicx/internal/github"
 )
 
 // DoneLabel is the label of a work item that has reached the end of its factory.
@@ -29,19 +31,20 @@ func StationLabel(station string) string {
 // removes from's. Like the Kotlin LabelMirror.move, a failing call is logged and swallowed, since labels only mirror
 // the store and the next move adds its label again. A nil labels, or a work item with no issue, does nothing.
 func MoveLabels(ctx context.Context, labels Labeler, log *slog.Logger, w WorkItem, from, to string) {
-	if labels == nil || w.Issue == 0 {
+	issue := github.IssueNumber(w.Ticket)
+	if labels == nil || issue == 0 {
 		return
 	}
 	added := StationLabel(to)
-	if err := labels.AddLabels(ctx, w.Repo, w.Issue, added); err != nil {
-		log.Error("add station label", "label", added, "work_item", w.Ref(), "repo", w.Repo, "issue", w.Issue, "err", err)
+	if err := labels.AddLabels(ctx, w.Repo, issue, added); err != nil {
+		log.Error("add station label", "label", added, "work_item", w.Ref(), "repo", w.Repo, "issue", issue, "err", err)
 	}
 	removed := StationLabel(from)
 	if from == "" || removed == added {
 		return
 	}
-	if err := labels.RemoveLabel(ctx, w.Repo, w.Issue, removed); err != nil {
-		log.Error("remove station label", "label", removed, "work_item", w.Ref(), "repo", w.Repo, "issue", w.Issue,
+	if err := labels.RemoveLabel(ctx, w.Repo, issue, removed); err != nil {
+		log.Error("remove station label", "label", removed, "work_item", w.Ref(), "repo", w.Repo, "issue", issue,
 			"err", err)
 	}
 }
@@ -50,11 +53,12 @@ func MoveLabels(ctx context.Context, labels Labeler, log *slog.Logger, w WorkIte
 // MoveLabels, a failing call is logged and swallowed. A nil labels, a work item with no issue, or an empty trigger
 // does nothing, and so does a trigger that is also DoneLabel or w's factory label, which the issue keeps at end.
 func RemoveTriggerLabel(ctx context.Context, labels Labeler, log *slog.Logger, w WorkItem, trigger string) {
-	if labels == nil || w.Issue == 0 || trigger == "" || trigger == DoneLabel || trigger == FactoryLabelPrefix+w.Factory {
+	issue := github.IssueNumber(w.Ticket)
+	if labels == nil || issue == 0 || trigger == "" || trigger == DoneLabel || trigger == FactoryLabelPrefix+w.Factory {
 		return
 	}
-	if err := labels.RemoveLabel(ctx, w.Repo, w.Issue, trigger); err != nil {
-		log.Error("remove trigger label", "label", trigger, "work_item", w.Ref(), "repo", w.Repo, "issue", w.Issue,
+	if err := labels.RemoveLabel(ctx, w.Repo, issue, trigger); err != nil {
+		log.Error("remove trigger label", "label", trigger, "work_item", w.Ref(), "repo", w.Repo, "issue", issue,
 			"err", err)
 	}
 }

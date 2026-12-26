@@ -14,6 +14,7 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -21,11 +22,13 @@ import (
 
 type noIssues struct{}
 
-func (noIssues) ListOpenIssues(context.Context, string, string) ([]github.Issue, error) {
-	return nil, nil
+func (noIssues) Started(context.Context, string, string) ([]ticket.Ticket, error) { return nil, nil }
+
+func (noIssues) Read(context.Context, string) (ticket.Ticket, error) {
+	return ticket.Ticket{}, ticket.ErrUnsupported
 }
 
-func (noIssues) LabelAdders(context.Context, string, int) (map[string]string, error) { return nil, nil }
+func (noIssues) StartedBy(context.Context, string) (map[string]string, error) { return nil, nil }
 
 // startScheduledByPoll makes implement run on 0 9 * * * and has a poller start its item due at now on acme/widgets.
 func startScheduledByPoll(t *testing.T, f fixture) {
@@ -34,7 +37,7 @@ func startScheduledByPoll(t *testing.T, f fixture) {
 	station.StartsOn.Schedule = "0 9 * * *"
 	clock := now.Add(-23 * time.Hour)
 	p := &workitem.Poller{
-		Issues:     noIssues{},
+		Tracker:    noIssues{},
 		Store:      f.store,
 		Definition: f.runner.Definition,
 		Repos:      []string{"acme/widgets"},
@@ -95,8 +98,12 @@ func TestRunOnce_AScheduledItemTakesTheSlotFromALaterLabelledIssue(t *testing.T)
 	f.runner.MaxWorking = 1
 	f.runner.Definition.Current().Factories[0].Stations[0].StartsOn = definition.StartsOn{Label: "ready", Schedule: "@daily"}
 	_, err := f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 8, Title: "Another", Body: "More.",
-		Author: "octocat", IssueCreatedAt: now.Add(-time.Hour), Station: "implement", CreatedAt: now,
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 8, Author: "octocat", CreatedAt: now.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Another", Body: "More.",
+		Station: "implement", CreatedAt: now,
 	})
 	if err != nil {
 		t.Fatalf("insert work item: %v", err)

@@ -15,6 +15,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -42,7 +43,10 @@ func (f *fakeLabeler) RemoveLabel(_ context.Context, repo string, number int, la
 	return f.err
 }
 
-var movedItem = workitem.WorkItem{Letter: "G", Number: 3, Repo: "acme/widgets", Issue: 7}
+var movedItem = workitem.WorkItem{
+	Letter: "G", Number: 3, Repo: "acme/widgets",
+	Ticket: github.Ticket("acme/widgets", github.Issue{Number: 7}, ticket.InProgress),
+}
 
 func TestMoveLabels_AddsTheNewStationsLabelThenRemovesTheOldOne(t *testing.T) {
 	// Given a labeler

@@ -17,6 +17,7 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -68,11 +69,24 @@ func seedReadTools(t *testing.T, f fixture) {
 	t.Helper()
 	admitted := start.Add(-3 * time.Hour)
 	for _, w := range []workitem.WorkItem{
-		{Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Station: "implement"},
-		{Factory: "widget", Letter: "W", Repo: "acme/gadgets", Issue: 4, Title: "Polish the widget", Station: "build"},
-		{Factory: "widget", Letter: "W", Repo: "acme/gadgets", Issue: 5, Title: "Paint the widget", Station: "build"},
+		{
+			Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+			Ticket: github.Ticket("acme/widgets", github.Issue{Number: 7}, ticket.InProgress),
+			Title:  "Label the button", Station: "implement",
+		},
+		{
+			Factory: "widget", Letter: "W", Repo: "acme/gadgets",
+			Ticket: github.Ticket("acme/gadgets", github.Issue{Number: 4}, ticket.InProgress),
+			Title:  "Polish the widget", Station: "build",
+		},
+		{
+			Factory: "widget", Letter: "W", Repo: "acme/gadgets",
+			Ticket: github.Ticket("acme/gadgets", github.Issue{Number: 5}, ticket.InProgress),
+			Title:  "Paint the widget", Station: "build",
+		},
 	} {
-		w.Body, w.Author, w.IssueCreatedAt, w.CreatedAt = "Do it.", "octocat", admitted.Add(-time.Hour), admitted
+		w.Body, w.CreatedAt = "Do it.", admitted
+		w.Ticket.Author, w.Ticket.CreatedAt = "octocat", admitted.Add(-time.Hour)
 		insertWorkItem(t, f.store, w)
 	}
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -23,7 +24,7 @@ func (s *Store) ListWaitingWorkItems(ctx context.Context) ([]workitem.WorkItem, 
 	}
 	items := make([]workitem.WorkItem, 0, len(rows))
 	for _, row := range rows {
-		w, err := toWorkItem(row)
+		w, err := toWorkItem(row.WorkItem, row.Ticket)
 		if err != nil {
 			return nil, fmt.Errorf("list waiting work items: %w", err)
 		}
@@ -389,7 +390,7 @@ func (s *Store) ListRepliedRuns(ctx context.Context) ([]run.RepliedRun, error) {
 	}
 	runs := make([]run.RepliedRun, 0, len(rows))
 	for _, row := range rows {
-		w, err := toWorkItem(row.WorkItem)
+		w, err := toWorkItem(row.WorkItem, row.Ticket)
 		if err != nil {
 			return nil, fmt.Errorf("list replied runs: %w", err)
 		}
@@ -477,7 +478,7 @@ func (s *Store) FinishRunAndMove(ctx context.Context, runID int64, last run.Entr
 		return 0, 0, nil, errors.Join(fmt.Errorf("finish run %d: %w", runID, err), tx.Rollback())
 	}
 	if to.Station == run.End {
-		if err := q.EndWorkItemForRun(ctx, runID); err != nil {
+		if err := endWorkItem(ctx, q, runID); err != nil {
 			return 0, 0, nil, errors.Join(fmt.Errorf("finish run %d: end work item: %w", runID, err), tx.Rollback())
 		}
 	} else {
@@ -708,6 +709,10 @@ func (s *Store) LiveRunByMCPTokenHash(ctx context.Context, hash string) (run.Sta
 	if err != nil {
 		return run.StationRun{}, false, fmt.Errorf("find run by MCP token: %w", err)
 	}
+	t, err := toTicket(row.Ticket)
+	if err != nil {
+		return run.StationRun{}, false, fmt.Errorf("find run by MCP token: run %d: %w", row.ID, err)
+	}
 	sr := run.StationRun{
 		RunningRun: run.RunningRun{
 			ID: row.ID, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo, ParentRunID: row.ParentRunID,
@@ -718,7 +723,7 @@ func (s *Store) LiveRunByMCPTokenHash(ctx context.Context, hash string) (run.Sta
 		AgentNumber: int(row.AgentNumber),
 		Depth:       int(row.Depth),
 		Waiting:     run.Status(row.Status) == run.Waiting,
-		Issue:       int(row.IssueNumber),
+		Issue:       github.IssueNumber(t),
 	}
 	if row.ParentRunID != 0 {
 		sr.Spawner = &run.SpawnedBy{RunID: row.ParentRunID, Station: row.ParentStation, Number: int(row.ParentNumber)}
@@ -888,6 +893,17 @@ func toRun(row Run) (run.Run, error) {
 		}
 	}
 	return r, nil
+}
+
+// endWorkItem marks the work item of run runID as ended, and its ticket, when it has one, as done.
+func endWorkItem(ctx context.Context, q *Queries, runID int64) error {
+	if err := q.EndWorkItemForRun(ctx, runID); err != nil {
+		return err
+	}
+	if err := q.MarkTicketDoneForRun(ctx, runID); err != nil {
+		return fmt.Errorf("mark ticket done: %w", err)
+	}
+	return nil
 }
 
 func formatTime(t time.Time) string {

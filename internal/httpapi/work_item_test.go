@@ -10,7 +10,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/usage"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -93,8 +95,12 @@ func insertDoneRun(t *testing.T, f fixture) {
 	t.Helper()
 	admitted := start.Add(-10 * time.Minute)
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Body: "No label.",
-		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "implement", CreatedAt: admitted,
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 7, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Label the button", Body: "No label.",
+		Station: "implement", CreatedAt: admitted,
 	})
 	started, ended := start.Add(-8*time.Minute), start.Add(-3*time.Minute)
 	runID, _, err := f.store.StartRun(t.Context(), "G", 1, started, entry(t, run.KindIssue, run.IssueData{
@@ -162,8 +168,12 @@ func TestGetWorkItem_AnswersAToolsEntryAsRunEntryWire(t *testing.T) {
 	f := newServer(t)
 	admitted := start.Add(-5 * time.Minute)
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Body: "No label.",
-		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "implement", CreatedAt: admitted,
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 7, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Label the button", Body: "No label.",
+		Station: "implement", CreatedAt: admitted,
 	})
 	runID, _, err := f.store.StartRun(t.Context(), "G", 1, admitted, entry(t, run.KindIssue, run.IssueData{
 		Title: "Label the button", Body: "No label.", Label: "ready", At: "2026-12-16T08:55:00Z",
@@ -206,8 +216,12 @@ func TestGetWorkItem_ShowsAWorkItemWithoutARunAsRunningSinceItsAdmission(t *test
 	f := newServer(t)
 	admitted := start.Add(-5 * time.Minute)
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Body: "No label.",
-		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "implement", CreatedAt: admitted,
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 7, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Label the button", Body: "No label.",
+		Station: "implement", CreatedAt: admitted,
 	})
 
 	// When getting G-1
@@ -278,8 +292,12 @@ func insertFailedRun(t *testing.T, f fixture) {
 	t.Helper()
 	admitted := start.Add(-10 * time.Minute)
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Body: "No label.",
-		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "implement", CreatedAt: admitted,
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 7, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Label the button", Body: "No label.",
+		Station: "implement", CreatedAt: admitted,
 	})
 	started, ended := start.Add(-8*time.Minute), start.Add(-3*time.Minute)
 	runID, _, err := f.store.StartRun(t.Context(), "G", 1, started, entry(t, run.KindIssue, run.IssueData{
@@ -352,8 +370,12 @@ func insertRunningRun(t *testing.T, f fixture) int64 {
 	t.Helper()
 	admitted := start.Add(-5 * time.Minute)
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Body: "No label.",
-		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "implement", CreatedAt: admitted,
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 7, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Label the button", Body: "No label.",
+		Station: "implement", CreatedAt: admitted,
 	})
 	runID, _, err := f.store.StartRun(t.Context(), "G", 1, admitted, entry(t, run.KindIssue, run.IssueData{
 		Title: "Label the button", Body: "No label.", Label: "ready", At: "2026-12-16T08:55:00Z",
@@ -722,8 +744,12 @@ func insertScheduledAndIssueItems(t *testing.T, f fixture) {
 	t.Helper()
 	admitted := start.Add(-5 * time.Minute)
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Body: "No label.",
-		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "implement", CreatedAt: admitted,
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 7, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Label the button", Body: "No label.",
+		Station: "implement", CreatedAt: admitted,
 	})
 	insertWorkItem(t, f.store, workitem.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Station: "sweep", ScheduledBy: "sweep",

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/activity"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
 	"github.com/schematicx/schematicx/internal/workitem"
@@ -133,7 +134,7 @@ func callListWorkItems(ctx context.Context, o *Oversight, args json.RawMessage) 
 	for _, item := range items {
 		w := listedWorkItem{
 			Ref: item.Item.Ref(), Floor: item.Item.Factory, Station: item.Item.Station, State: stateNames[stateOf(item)],
-			Title: item.Item.Title, Issue: item.Item.Issue,
+			Title: item.Item.Title, Issue: github.IssueNumber(item.Item.Ticket),
 		}
 		if item.PR != nil {
 			w.PRNumber = item.PR.Number
@@ -241,7 +242,7 @@ func callGetWorkItem(ctx context.Context, o *Oversight, args json.RawMessage) (r
 	}
 	item := store.WorkItemRun{Item: d.Item, Run: d.Run, WaitFor: d.WaitFor, PR: d.PR, AskingStation: d.AskingStation}
 	a := workItemAnswer{
-		Ref: d.Item.Ref(), Floor: d.Item.Factory, Repo: d.Item.Repo, Issue: d.Item.Issue, Title: d.Item.Title,
+		Ref: d.Item.Ref(), Floor: d.Item.Factory, Repo: d.Item.Repo, Issue: github.IssueNumber(d.Item.Ticket), Title: d.Item.Title,
 		Station: d.Item.Station, State: stateNames[stateOf(item)], Runs: make([]runListed, 0, len(runs)),
 	}
 	for _, r := range runs {

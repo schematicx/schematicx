@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/activity"
+	"github.com/schematicx/schematicx/internal/github"
 )
 
 type activityResponse struct {
@@ -46,7 +47,7 @@ func (a *api) getActivity(w http.ResponseWriter, r *http.Request) {
 	for _, e := range events {
 		body.Events = append(body.Events, activityEventWire{
 			At: formatTime(e.At), Kind: string(e.Kind), WorkItem: e.Item.Ref(), Factory: e.Item.Factory,
-			Repo: e.Item.Repo, IssueNumber: e.Item.Issue, Title: e.Item.Title, Text: e.Text(),
+			Repo: e.Item.Repo, IssueNumber: github.IssueNumber(e.Item.Ticket), Title: e.Item.Title, Text: e.Text(),
 		})
 	}
 	a.writeJSON(w, r, http.StatusOK, body)

@@ -10,7 +10,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/activity"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/usage"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -70,8 +72,12 @@ func insertActivityItem(t *testing.T, f fixture, factory, letter string, issue i
 	t.Helper()
 	at := start.Add(-24 * time.Hour)
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: factory, Letter: letter, Repo: "acme/widgets", Issue: issue, Title: "Work item " + letter,
-		Body: "Do it.", Author: "octocat", IssueCreatedAt: at, Station: "build", CreatedAt: at,
+		Factory: factory, Letter: letter, Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: issue, Author: "octocat", CreatedAt: at,
+		}, ticket.InProgress),
+		Title: "Work item " + letter,
+		Body:  "Do it.", Station: "build", CreatedAt: at,
 	})
 }
 

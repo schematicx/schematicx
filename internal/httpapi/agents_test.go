@@ -9,7 +9,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -51,8 +53,12 @@ func insertBuildReviewBuild(t *testing.T, f fixture) {
 	t.Helper()
 	admitted := start.Add(-21 * time.Minute)
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Body: "No label.",
-		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "build", CreatedAt: admitted,
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 7, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Label the button", Body: "No label.",
+		Station: "build", CreatedAt: admitted,
 	})
 	startAt := func(at time.Time, text string) int64 {
 		runID, _, err := f.store.StartRun(t.Context(), "G", 1, at,
@@ -113,8 +119,12 @@ func TestGetWorkItem_ShowsOneRunningAgentForAWorkItemWithoutARun(t *testing.T) {
 	f := newServer(t)
 	admitted := start.Add(-5 * time.Minute)
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Body: "No label.",
-		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "build", CreatedAt: admitted,
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 7, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Label the button", Body: "No label.",
+		Station: "build", CreatedAt: admitted,
 	})
 
 	// When getting G-1
@@ -233,8 +243,12 @@ func insertBuildWithTwoReviews(t *testing.T, f fixture) (build, review1, review2
 	t.Helper()
 	admitted := start.Add(-11 * time.Minute)
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Body: "No label.",
-		Author: "octocat", IssueCreatedAt: admitted.Add(-time.Hour), Station: "build", CreatedAt: admitted,
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 7, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Label the button", Body: "No label.",
+		Station: "build", CreatedAt: admitted,
 	})
 	building := start.Add(-10 * time.Minute)
 	build, _, err := f.store.StartRun(t.Context(), "G", 1, building,

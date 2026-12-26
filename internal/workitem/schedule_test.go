@@ -11,6 +11,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
 	"github.com/schematicx/schematicx/internal/workitem"
@@ -88,7 +89,7 @@ func (f scheduleFixture) items(t *testing.T) []scheduled {
 	got := []scheduled{}
 	for i := len(items) - 1; i >= 0; i-- {
 		w := items[i]
-		got = append(got, scheduled{w.Number, w.Repo, w.Station, w.ScheduledBy, w.Issue, w.Title})
+		got = append(got, scheduled{w.Number, w.Repo, w.Station, w.ScheduledBy, github.IssueNumber(w.Ticket), w.Title})
 	}
 	return got
 }

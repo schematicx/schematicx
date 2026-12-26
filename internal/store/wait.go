@@ -73,13 +73,17 @@ func (s *Store) ListGitHubWaits(ctx context.Context) ([]run.Wait, error) {
 				return nil, fmt.Errorf("list waits: held_at %q of run %d: %w", row.HeldAt.String, row.WaitRunID, err)
 			}
 		}
+		t, err := toTicket(row.Ticket)
+		if err != nil {
+			return nil, fmt.Errorf("list waits: run %d: %w", row.WaitRunID, err)
+		}
 		waits = append(waits, run.Wait{
 			Answered: answered,
 			HeldAt:   heldAt,
 			RunID:    row.WaitRunID,
 			Item: workitem.WorkItem{
 				Factory: row.Factory, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo,
-				Issue: int(row.IssueNumber), Station: row.Station, StartStation: row.StartStation.String,
+				Ticket: t, Station: row.Station, StartStation: row.StartStation.String,
 			},
 			WaitFor: row.WaitFor, Next: row.WaitNext, Outcome: row.WaitOutcome, PR: int(row.PrNumber.Int64),
 		})
@@ -131,7 +135,7 @@ func settleWait(ctx context.Context, q *Queries, runID int64, event run.Entry, t
 		}
 	}
 	if to.Station == run.End {
-		if err := q.EndWorkItemForRun(ctx, runID); err != nil {
+		if err := endWorkItem(ctx, q, runID); err != nil {
 			return 0, 0, nil, fmt.Errorf("end work item: %w", err)
 		}
 		endSeq, err = q.BumpWorkItemSeqForRun(ctx, runID)
