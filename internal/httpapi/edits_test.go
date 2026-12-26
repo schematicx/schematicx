@@ -657,3 +657,87 @@ func TestEditFactory_AnswersServerErrorNamingAFileThatCannotBeWritten(t *testing
 		t.Errorf("held review passes to %q, want merge", got)
 	}
 }
+
+func outsideFull(path string) string {
+	return "the path '" + path + "' is outside factories/full/: an edit may only touch files inside that folder"
+}
+
+func TestEditFactory_RefusesAPathThroughALinkedFolderOutsideTheDefinition(t *testing.T) {
+	cases := []struct {
+		name string
+		path string
+		body func(path string) editBody
+	}{
+		{
+			name: "a change of a new file",
+			path: "factories/full/stations/out/x.md",
+			body: func(p string) editBody { return editBody{Changes: []fileChange{{Path: p, Content: "x"}}} },
+		},
+		{
+			name: "a delete of a file",
+			path: "factories/full/stations/out/secret.md",
+			body: func(p string) editBody { return editBody{Deletes: []string{p}} },
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// Given a session, a folder outside the definition holding a file, and a link to it in the stations folder
+			f := newEditServer(t)
+			outside := t.TempDir()
+			if err := os.WriteFile(filepath.Join(outside, "secret.md"), []byte("secret"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, filepath.Join(f.dir, "factories", "full", "stations", "out")); err != nil {
+				t.Fatal(err)
+			}
+
+			// When posting the edit through the link
+			code, answer := postEdit(t, f, "full", editJSON(t, c.body(c.path)))
+
+			// Then it answers 400 naming the path outside, and the outside folder is unchanged
+			want := `{"error":"` + outsideFull(c.path) + `"}`
+			if code != http.StatusBadRequest || answer != want {
+				t.Errorf("POST edits = %d %s, want 400 %s", code, answer, want)
+			}
+			if diff := cmp.Diff(map[string]string{"secret.md": "secret"}, filesUnder(t, outside)); diff != "" {
+				t.Errorf("outside folder (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestEditFactory_RefusesALinkedFileThatPointsOutsideTheDefinition(t *testing.T) {
+	const leakPath = "factories/full/stations/leak.md"
+	cases := []struct {
+		name string
+		body editBody
+	}{
+		{name: "a change", body: editBody{Changes: []fileChange{{Path: leakPath, Content: "x"}}}},
+		{name: "a delete", body: editBody{Deletes: []string{leakPath}}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// Given a session and a station file that links to a file outside the definition
+			f := newEditServer(t)
+			outside := t.TempDir()
+			if err := os.WriteFile(filepath.Join(outside, "leak.md"), []byte("secret"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(outside, "leak.md"), filepath.Join(f.dir, filepath.FromSlash(leakPath))); err != nil {
+				t.Fatal(err)
+			}
+
+			// When posting the edit of the linked file
+			code, answer := postEdit(t, f, "full", editJSON(t, c.body))
+
+			// Then it answers 400 naming the path outside, and the outside file is unchanged
+			want := `{"error":"` + outsideFull(leakPath) + `"}`
+			if code != http.StatusBadRequest || answer != want {
+				t.Errorf("POST edits = %d %s, want 400 %s", code, answer, want)
+			}
+			if diff := cmp.Diff(map[string]string{"leak.md": "secret"}, filesUnder(t, outside)); diff != "" {
+				t.Errorf("outside folder (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
