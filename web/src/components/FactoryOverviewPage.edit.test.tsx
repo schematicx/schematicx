@@ -134,7 +134,7 @@ describe("Factory overview edit mode", () => {
     // Then
     expect(screen.getByTestId("fe-map")).toBeTruthy();
     expect(screen.getByTestId("fe-line-merge-build")).toBeTruthy();
-    const drawn = [...document.querySelectorAll("svg.edges path[data-edge]")].map((p) => `fe-line-${p.getAttribute("data-edge")!.replace(">", "-")}`);
+    const drawn = [...document.querySelectorAll("svg.edges path[data-edge]")].map((p) => `fe-line-${p.getAttribute("data-edge")!.replaceAll(">", "-")}`);
     expect(drawn.length).toBeGreaterThan(0);
     expect(drawn.every((id) => screen.queryByTestId(id) !== null)).toBe(true);
   });
